@@ -7,7 +7,6 @@
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/session_info
 import albedo/harness/skills/catalog as skills_catalog
-import albedo_protect
 
 import albedo/daemon/conversation
 import albedo/daemon/operations
@@ -103,22 +102,16 @@ fn saved_fields(term: Dynamic) -> Int {
 }
 
 /// A safe decode refuses an atom nobody created yet, and a submission's
-/// constructors exist only once the modules defining them are loaded: early
-/// in startup (a storage migration) they may not be.
+/// constructor names exist only once modules that use them are loaded: early
+/// in startup (a storage migration) they may not be. This module names its
+/// own; the others hold the images, letter kinds, attached files and skill
+/// loads.
 fn safe_term(payload: BitArray) -> Dynamic {
-  case albedo_protect.attempt(fn() { binary_to_term(payload, [Safe]) }) {
-    Ok(term) -> term
-    Error(_) -> {
-      list.each(
-        [
-          "albedo@openai_api@types", "albedo@harness@sdk@letter",
-          "albedo@daemon@operations", "albedo@harness@skills@catalog",
-        ],
-        fn(module) { ensure_loaded(atom.create(module)) },
-      )
-      binary_to_term(payload, [Safe])
-    }
-  }
+  let _ = types.preload()
+  let _ = mail_value.preload()
+  let _ = operations.preload()
+  let _ = skills_catalog.preload()
+  binary_to_term(payload, [Safe])
 }
 
 /// The `safe` option of `binary_to_term`.
@@ -128,9 +121,6 @@ type DecodeOption {
 
 @external(erlang, "erlang", "binary_to_term")
 fn binary_to_term(payload: BitArray, options: List(DecodeOption)) -> Dynamic
-
-@external(erlang, "code", "ensure_loaded")
-fn ensure_loaded(module: atom.Atom) -> Dynamic
 
 @external(erlang, "erlang", "is_tuple")
 fn is_tuple(term: Dynamic) -> Bool

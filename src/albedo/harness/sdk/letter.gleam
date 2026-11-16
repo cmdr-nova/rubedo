@@ -3,6 +3,15 @@
 import gleam/json
 import gleam/option.{type Option, None, Some}
 
+/// Loads this module, whose code names the constructors a submission's letter
+/// kinds hold: loading it creates their atoms, which a safe `binary_to_term` of
+/// a persisted term needs (robot-docs/migrations.md, "Persisted terms"). A
+/// decoder calls it before decoding, so a rename breaks the build instead of
+/// the decode.
+pub fn preload() -> Nil {
+  Nil
+}
+
 pub type Kind {
   /// The brief a parent hands a child it spawned.
   Task

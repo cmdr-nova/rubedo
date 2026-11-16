@@ -13,6 +13,15 @@ import gleam/order
 import gleam/result
 import gleam/string
 
+/// Loads this module, whose code names the constructors persisted images,
+/// replay items and inputs hold: loading it creates their atoms, which a safe
+/// `binary_to_term` of a persisted term needs (robot-docs/migrations.md,
+/// "Persisted terms"). A decoder calls it before decoding, so a rename breaks
+/// the build instead of the decode.
+pub fn preload() -> Nil {
+  Nil
+}
+
 pub type Protocol {
   Responses
   ChatCompletions

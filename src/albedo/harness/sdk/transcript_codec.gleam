@@ -216,6 +216,7 @@ pub fn unpack_list(
   read: fn(String) -> Result(String, Nil),
 ) -> Result(List(types.Input), Nil) {
   let items = {
+    let _ = image_codec.preload()
     use term <- result.try(term_codec.decode_safe(bytes))
     use packed <- result.try(image_codec.version_one(term))
     list_of(packed)
@@ -273,8 +274,11 @@ pub fn classify(bytes: BitArray) -> Result(String, Nil) {
   }
 }
 
-/// The tag and fields of the row in `{1, Row}`.
+/// The tag and fields of the row in `{1, Row}`. A row's packed images name
+/// `image_codec`'s constructors, whose atoms a safe decode needs, and this
+/// module names the rest.
 fn row(bytes: BitArray) -> Result(#(String, List(Dynamic)), Nil) {
+  let _ = image_codec.preload()
   use term <- result.try(term_codec.decode_safe(bytes))
   use row <- result.try(image_codec.version_one(term))
   term_codec.tagged(row)

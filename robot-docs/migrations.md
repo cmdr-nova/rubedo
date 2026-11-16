@@ -244,6 +244,70 @@ the child table for each deleted parent row and can block the store writer.
 checks this invariant across the schema. Preserve it when adding or changing
 extension tables as well as core tables.
 
+## Persisted terms
+
+Some stored values are Erlang external terms rather than JSON or columns. Gleam
+encodes a record as a tuple tagged with its constructor's name, never its
+module's, so moving or renaming a module keeps the stored bytes readable when
+three things hold: the constructor names, their field order, and their arity
+stay the same. Do not change any of them for a type listed below. Add a new
+layout instead and keep decoding the old one, as each decoder here does.
+
+Every decoder reads with `binary_to_term`'s `safe` option, which refuses an atom
+the VM has not created yet. A constructor's atom exists once a module whose code
+names it is loaded. A daemon preloads most modules first, but a storage
+migration, a helper VM, or a module rename can leave a decoder ahead of the
+module that names an atom, and the row then reads as invalid. A decoder whose
+terms hold another module's constructors calls that module's `preload()` before
+it decodes. `preload()` is a no-op whose call loads the module, so a rename is a
+compile error at the call rather than a decode failure at run time. Bind its
+result with `let _ =`, since Gleam treats the call as pure.
+
+| Term and where it is stored                 | Decoder                                                                                                      | Persisted layouts                                                                                                                                    | Constructors from other modules, loaded first                                                                                                | Fixture families                                  |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `turn.Submission`, an inbox row's `payload` | [`turn.decode`](../src/albedo/daemon/turn.gleam)                                                             | The record with 7, 8, 9 or 10 fields: before title text, attached files, and a skill load                                                            | `types` (images), `letter` (mail kinds, stop reasons, input forms), `operations` (attached files), `skills/catalog` (skill loads and scopes) | `submission`                                      |
+| An operation's saved display                | [`operations.decode_display`](../src/albedo/daemon/operations.gleam)                                         | `{display, ...}` with 5 fields and one image as an option, or 5, 6 or 7 fields with an image list                                                    | None: `operations` names every tag it holds                                                                                                  | `display`                                         |
+| Transcript rows and image fit rows          | [`transcript_codec`](../src/albedo/harness/sdk/transcript_codec.gleam) `unpack`, `unpack_fit`, `unpack_list` | Version 1, `{1, Row}`. A user image row holds a list of images, or one before messages held several; a tool output holds 2 fields before tool images | `image_codec` (packed images, `{stored_data, Hash, Size}`)                                                                                   | `transcript`, `transcript-fit`, `transcript-list` |
+| Kernel cell results and traces              | [`cell_codec`](../src/albedo/harness/kernel/cell_codec.gleam) `unpack`, `unpack_trace`                       | Version 1. An outcome holds 9 fields, 8 before timing, or 6 before images; an error is `busy`, `lost`, `{invalid, _}` or `{unavailable, _}`          | `image_codec` (packed images). `cell_codec` names the outcome, status and error tags itself                                                  | `cell`, `cell-trace`                              |
+| The MCP catalogue, `mcp_catalogues`         | [`catalogue.saved`](../src/albedo/harness/extensions/mcp/catalogue.gleam)                                    | Version 2: atom-keyed maps, whose atoms the decoder creates first                                                                                    | None                                                                                                                                         | `mcp`                                             |
+| Memory import receipts                      | [`files.decode_receipt`](../src/albedo/harness/extensions/memory/files.gleam)                                | Version 1: `{done, Sources}` or `{pending, Sources, Before, After}`                                                                                  | None                                                                                                                                         | `memory`                                          |
+| The models.dev index beside the catalog     | [`catalog_cache.catalog`](../src/albedo/harness/extensions/models/catalog_cache.gleam)                       | Version 4, `{4, Revision, Index, Providers}`, and version 3, which kept the index and providers in a map                                             | None: tuples, binaries and the atoms `null`, `index` and `providers`                                                                         | `models-index`                                    |
+
+Three other decoders read terms with no constructor that a move could rename, so
+they have no fixtures:
+
+- [`albedo_file/journal`](../packages/albedo_file/src/albedo_file/journal.gleam)
+  reads the settings recovery record, version 1, `{Tag, 1, Files}`. It creates
+  the tag atom from the journal's name before it decodes, and the files are a
+  map of binaries.
+- [`active_output_store`](../src/albedo/daemon/active_output_store.gleam) reads
+  its byte total, an integer, and each segment's metadata, a map whose keys are
+  atoms the store itself names. It decodes a segment's owner process only after
+  it checks the segment belongs to this VM.
+- [`extension_cache`](../src/albedo/harness/extension_cache.gleam) reads
+  `.extensions.etf` without `safe`. It holds function captures, which only the
+  build that wrote them can run, and it is keyed on that build's digest, so any
+  other build discards it.
+
+Other external-term values are hashed, never decoded: the compaction,
+capability, skill, instruction, catalog and MCP server fingerprints, the
+selection digest, and memory import keys. The same three rules keep a saved hash
+stable. Port messages that `kernel/native` and `signal_helper` read, and the
+certificates `trust` reads, are not stored.
+
+[persisted_terms_test.py](../test/harness/persisted_terms_test.py) decodes each
+fixture under [test/fixtures/persisted-terms](../test/fixtures/persisted-terms)
+as the first thing a fresh VM does, with no boot list and no daemon, and
+compares the result with what the same build decoded once every module was
+loaded. Funs, such as a stored image's reader, compare as equal. The fixtures
+were recorded on `main` before any module moved, by
+[record_persisted_terms.gleam](../test/manual/record_persisted_terms.gleam) and
+the test's `--record`. Do not re-record them after a move or rename: a failure
+there is the incompatibility the test exists to catch. When a move renames a
+decoder's module, update the decoder's name in the test. When a new persisted
+layout or term appears, record its fixture on a build from before any rename
+that affects it, and add a row above.
+
 ## Migration test inventory
 
 [test/e2e/migrations_test.py](../test/e2e/migrations_test.py) exercises startup
@@ -260,3 +324,4 @@ described in [test execution](testing.md).
 - [The detached kernel](kernel.md)
 - [Extension migrations](extensions.md#migrations)
 - [Moves between versions](workspaces.md#moves-between-versions)
+- [Workspace packages](workspace-packages.md)

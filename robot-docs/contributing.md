@@ -193,6 +193,10 @@ For schema changes, preserve the
 [foreign-key indexing rule](migrations.md#foreign-key-indexes). Unindexed child
 lookups can make deletion block the writer.
 
+Keep the constructor names, field order and arity of every type stored as an
+external term, and load the modules that name its constructors before a safe
+decode. See [persisted terms](migrations.md#persisted-terms).
+
 Decide whether each migration is additive or breaking, and declare it. Prefer an
 additive change. A breaking migration makes every older build refuse the home,
 so users can roll back only by restoring a backup. Never rename a recorded

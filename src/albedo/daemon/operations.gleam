@@ -16,6 +16,15 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import sqlight
 
+/// Loads this module, whose code names the constructors a submission's attached
+/// files hold: loading it creates their atoms, which a safe `binary_to_term` of
+/// a persisted term needs (robot-docs/migrations.md, "Persisted terms"). A
+/// decoder calls it before decoding, so a rename breaks the build instead of
+/// the decode.
+pub fn preload() -> Nil {
+  Nil
+}
+
 /// Hash the canonical submitted descriptor, preserving retained fingerprints.
 /// It is the same quoted SHA-256 that `etag.strong` produces.
 pub fn fingerprint(encoded: String) -> String {

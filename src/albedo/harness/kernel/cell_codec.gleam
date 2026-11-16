@@ -140,8 +140,11 @@ pub fn unpack_trace(bytes: BitArray) -> Result(Dynamic, Nil) {
   }
 }
 
-/// The tag and body of a version 1 `{Tag, Body}` cell result.
+/// The tag and body of a version 1 `{Tag, Body}` cell result. Its packed
+/// images name `image_codec`'s constructors, whose atoms a safe decode needs,
+/// and this module names the rest.
 fn versioned(bytes: BitArray) -> Result(#(Dynamic, Dynamic), Nil) {
+  let _ = image_codec.preload()
   use decoded <- result.try(term_codec.decode_safe(bytes))
   use fields <- result.try(term_codec.tuple(decoded))
   case fields {
