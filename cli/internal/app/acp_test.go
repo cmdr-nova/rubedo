@@ -19,8 +19,18 @@ func TestSessionScopedLevelsReplaceTheProfileCatalogue(t *testing.T) {
 	if !slices.Equal(levels, []string{"low", "medium", "high"}) {
 		t.Fatalf("session levels: %v", levels)
 	}
-	if windows := settings.Windows["github-copilot/gemini-4-hydrogen"]; !slices.Equal(windows, []int{100000, 200000}) {
+	if windows := settings.Windows["github-copilot/gemini-4-hydrogen"]; !slices.Equal(windows, []int{50_000, 100_000}) {
 		t.Fatalf("session windows: %v", windows)
+	}
+
+	settings = scopedTo(settings, daemon.Model{Context: 100_000, MaxContext: 1_000_000, Raised: true})
+	if windows := settings.Windows["github-copilot/gemini-4-hydrogen"]; !slices.Equal(windows, []int{50_000, 100_000, 250_000, 500_000, 750_000, 1_000_000}) {
+		t.Fatalf("raised windows: %v", windows)
+	}
+
+	settings = scopedTo(settings, daemon.Model{Context: 100_000, CompactAt: 60_000})
+	if windows := settings.Windows["github-copilot/gemini-4-hydrogen"]; !slices.Equal(windows, []int{50_000}) {
+		t.Fatalf("compacted windows: %v", windows)
 	}
 }
 
@@ -32,7 +42,7 @@ func TestAnEmptySessionCatalogueKeepsTheProfileOne(t *testing.T) {
 		Windows: map[string][]int{"a/a": {1000}},
 	}
 	settings = scopedTo(settings, daemon.Model{ID: "a"})
-	if !slices.Equal(settings.Efforts["a/a"], profile) || !slices.Equal(settings.Windows["a/a"], []int{1000}) {
+	if !slices.Equal(settings.Efforts["a/a"], profile) {
 		t.Fatalf("an empty session catalogue erased the profile: %+v", settings)
 	}
 }

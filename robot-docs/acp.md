@@ -48,11 +48,13 @@ id, name, category, choices, the value it writes, and what that value means
 locally, so the offered choices are also the validation rule. The selectors are
 `model`, `effort`, `contextWindow`, and `compactionStrategy`. `effort` offers
 `default` and the model's own levels, and a session with no saved level reads as
-`default`, so picking it changes nothing; `contextWindow` always offers `0`
-("Automatic"), which clears the session's window; `compactionStrategy` offers
-`auto`, which clears the session's choice. A model's levels and windows come
-from the provider catalogue, a session's own from its account, and a catalogue
-that cannot be read is reported on the adapter's diagnostics rather than
+`default`, so picking it changes nothing; `contextWindow` offers `0`
+("Automatic") and a fixed ladder of 50k, 100k, 250k, 500k, 750k and 1M, clipped
+to the model's usable window. The catalogue's default and maximum are not
+separate choices, and a window saved outside ACP stays selectable.
+`compactionStrategy` offers `auto`, which clears the session's choice. Model
+levels come from the provider catalogue, a session's own values from its
+account, and an unreadable catalogue is reported on diagnostics instead of
 silently shortening a selector.
 
 [`app/acp.go`](../cli/internal/app/acp.go) owns the backend side. `ACPSettings`

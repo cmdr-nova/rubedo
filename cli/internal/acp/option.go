@@ -69,7 +69,16 @@ func addWindowChoice(choices []choice, tokens int) []choice {
 	if slices.ContainsFunc(choices, func(candidate choice) bool { return candidate.Value == value }) {
 		return choices
 	}
-	return append(choices, choice{Value: value, Name: value + " tokens"})
+	name := value
+	switch {
+	case tokens >= 950_000 && tokens <= 1_000_000:
+		name = "1M"
+	case tokens%1_000_000 == 0:
+		name = strconv.Itoa(tokens/1_000_000) + "M"
+	case tokens%1_000 == 0:
+		name = strconv.Itoa(tokens/1_000) + "k"
+	}
+	return append(choices, choice{Value: value, Name: name})
 }
 
 type setting interface {

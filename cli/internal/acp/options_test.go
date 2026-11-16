@@ -46,7 +46,7 @@ func TestConfigOptionsReportTheSessionCatalogue(t *testing.T) {
 		Model:      "fixture/model",
 		Efforts:    map[string][]string{"fixture/model": {"low", "high"}},
 		Effort:     "high",
-		Windows:    map[string][]int{"fixture/model": {100000, window}},
+		Windows:    map[string][]int{"fixture/model": {100000, window, 980_000}},
 		Window:     &window,
 		Strategies: []string{"rolling", "snapcompact"},
 		Strategy:   "snapcompact",
@@ -72,11 +72,11 @@ func TestConfigOptionsReportTheSessionCatalogue(t *testing.T) {
 	if context.ID != idWindow || context.Category != categoryModifier || context.Current != "200000" {
 		t.Fatalf("window option: %+v", context)
 	}
-	if !equalValues(values(context), []string{"0", "100000", "200000"}) {
+	if !equalValues(values(context), []string{"0", "100000", "200000", "980000"}) {
 		t.Fatalf("window choices: %+v", values(context))
 	}
-	if context.Choices[1].Name != "100000 tokens" {
-		t.Fatalf("window label: %+v", context.Choices[1])
+	if context.Choices[1].Name != "100k" || context.Choices[3].Name != "1M" {
+		t.Fatalf("window labels: %+v", context.Choices)
 	}
 	strategy := options[3]
 	if strategy.ID != idStrategy || strategy.Current != "snapcompact" {

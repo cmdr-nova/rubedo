@@ -189,14 +189,22 @@ func (a *ACPConnection) readSelection(ctx context.Context, session string, setti
 	}
 }
 
+// windowsOf offers a fixed ladder up to the model's usable window.
 func windowsOf(model daemon.Model) []int {
+	ladder := []int{50_000, 100_000, 250_000, 500_000, 750_000, 1_000_000}
+	ceiling := model.Context
+	if model.Raised && model.MaxContext > ceiling {
+		ceiling = model.MaxContext
+	}
+	if model.CompactAt > 0 && (ceiling <= 0 || model.CompactAt < ceiling) {
+		ceiling = model.CompactAt
+	}
 	windows := []int{}
-	seen := map[int]bool{}
-	for _, tokens := range []int{model.Context, model.MaxContext, model.CompactAt} {
-		if tokens > 0 && !seen[tokens] {
-			seen[tokens] = true
-			windows = append(windows, tokens)
+	for _, tokens := range ladder {
+		if ceiling > 0 && tokens > ceiling {
+			break
 		}
+		windows = append(windows, tokens)
 	}
 	return windows
 }
