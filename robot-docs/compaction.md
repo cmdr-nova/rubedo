@@ -17,19 +17,24 @@ or the request forces compaction. It compacts at most once per request, then
 projects again. Errors propagate to the caller.
 
 [`triggered`](../src/albedo/harness/compaction.gleam) triggers a forced
-compaction regardless of capacity. Otherwise it compares the estimated size with
+compaction regardless of capacity. Otherwise it compares the request's size with
 a percentage of known capacity. Without capacity it does not trigger
-automatically. Estimates and provider-reported usage are different measurements.
-`scale` uses the reported count to adjust an estimate, bounded between one and
-four times the estimate.
+automatically.
 
-When the previous successful request's measurement remains compatible, the
-trigger uses its reported input and output tokens plus estimates of newly
-appended inputs. Otherwise it uses the local estimate.
-[`reported_observation`](../src/albedo/harness/compaction.gleam) labels the
-measurement, and [the loop](../src/albedo/harness/loop.gleam) checks whether it
-can be reused. This combined count is still an approximation of the next
-request.
+Every strategy sizes through `Context.sizing` (`compaction.Sizing`); none turns
+lengths into tokens itself. A request's size is the provider's count when its
+route has a count endpoint (`Upstream.count`), else the reported input and
+output of the request it continues plus an estimate of what came after, else an
+estimate of the whole request. [The loop](../src/albedo/harness/loop.gleam)
+keeps how many inputs the measured request carried and their input chain, and a
+request continues it only while it starts with the same inputs. Rows are priced
+from the reported usage of the calls that wrote and first sent them
+(`requests.row_costs`), else estimated.
+[`size`](../src/albedo/harness/size.gleam) is the one module that estimates: a
+crude length measure times a correction each response teaches for its route and
+model, priced high until a route has reported three times and held within one to
+four times the crude measure. Each observation's `estimate_method` says how much
+of its size was counted, reported or estimated.
 
 Each strategy's observation names where it compacts as `trigger_tokens`, in the
 same measure as `estimated_input_tokens`. For `rolling`, `snapcompact` and
@@ -41,17 +46,10 @@ observed. The context meter draws compaction at that point and counts the tokens
 left until it, and draws neither when the strategy reports none. Clients must
 not derive the point from the window themselves.
 
-`persistent-agent` and `coding-lcm` size requests and rows through
-`compaction.Sizing`: the provider's count of the request when the route has a
-count endpoint, else the reported usage of the request it continues plus the
-[`size`](../src/albedo/harness/size.gleam) module's corrected estimate of what
-came after, else that estimate of the whole request. Rows are priced from the
-reported usage of the calls that wrote and first sent them, else estimated. The
-observation names which, in `estimate_method`. Their tails, chunk checks,
-pressure relief and merge guards use the same sizes, and neither strategy turns
-lengths into tokens itself. A request that still overflows comes back as a
-`ContextTooLong` refusal, and [`loop`](../src/albedo/harness/loop.gleam) forces
-one compaction and resends it.
+`persistent-agent` and `coding-lcm` size their tails, chunk checks, pressure
+relief and merge guards the same way. A request that still overflows comes back
+as a `ContextTooLong` refusal, and [`loop`](../src/albedo/harness/loop.gleam)
+forces one compaction and resends it.
 
 ## Strategies
 

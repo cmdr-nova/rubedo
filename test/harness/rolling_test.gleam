@@ -7,6 +7,7 @@ import albedo/harness/extensions/rolling/extension as rolling_extension
 import albedo/harness/extensions/rolling/strategy as rolling
 import albedo/harness/runtime
 import albedo/harness/sdk/store
+import albedo/harness/size
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -155,7 +156,8 @@ pub fn long_eviction_summarizes_in_chunks_test() -> Nil {
   let assert Ok(compaction.SummaryRequest(_, Some(previous), _, _, _, _)) =
     process.receive(requests, 0)
   previous |> should.equal("after " <> int.to_string(list.length(first)))
-  should.be_true(compaction.estimate_inputs(first) <= 1000)
+  let sizing = compaction.estimated_sizing(size.Route("", "model-a"), "", [])
+  should.be_true(size.total_tokens(size.total(sizing.inputs(first))) <= 1000)
   runtime.stop(host)
 }
 
@@ -167,6 +169,7 @@ pub fn image_estimate_uses_dimensions_not_base64_transport_size_test() -> Nil {
   let transport_includes_payload =
     compaction.input_bytes(input) > 5 * 1024 * 1024
   transport_includes_payload |> should.equal(True)
-  let estimate_excludes_payload = compaction.estimate_input(input) < 1000
+  let estimate_excludes_payload =
+    size.tokens(size.estimate(size.Route("", "model"), [input])) < 2000
   estimate_excludes_payload |> should.equal(True)
 }

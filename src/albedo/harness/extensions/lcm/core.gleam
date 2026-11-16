@@ -249,7 +249,7 @@ pub fn project(
         folds,
       ))
     Some(compaction.Capacity(tokens: capacity, source: capacity_source)) -> {
-      use _ <- result.try(compaction.fits_pinned(context, capacity))
+      use _ <- result.try(compaction.fits_prompt(context, capacity))
       let trigger = trigger_percent(config, capacity)
       let over = compaction.triggered(False, measured, Some(capacity), trigger)
       // A fold that would evict less than it keeps verbatim cannot make room:
@@ -305,7 +305,7 @@ pub fn compact(
     window,
     "no configured or catalogued context window to compact against",
   ))
-  use _ <- result.try(compaction.fits_pinned(context, capacity))
+  use _ <- result.try(compaction.fits_prompt(context, capacity))
   use _ <- result.try(case previous {
     [] -> seed(context, history, snapshot)
     _ -> Ok(False)
@@ -766,23 +766,25 @@ fn view(
   folds: Int,
 ) -> compaction.View {
   let observation =
-    compaction.observation(
-      name,
-      status,
-      source,
-      case frontier {
+    compaction.Observation(
+      strategy: name,
+      status:,
+      source:,
+      history_source: case frontier {
         [] -> "durable transcript without an LCM summary"
         _ ->
           "durable transcript through source-backed LCM nodes + verbatim tail"
       },
-      trigger_percent,
-      capacity,
-      estimated,
-      list.length(original),
-      list.length(inputs),
+      trigger_tokens: option.map(capacity, compaction.trigger_tokens(
+        _,
+        trigger_percent,
+      )),
+      input_limit_tokens: capacity,
+      estimated_input_tokens: Some(estimated),
+      estimate_method: Some(method),
+      before_items: Some(list.length(original)),
+      after_items: Some(list.length(inputs)),
     )
-  let observation =
-    compaction.Observation(..observation, estimate_method: Some(method))
   compaction.View(inputs, Some(observation), due, folds)
 }
 

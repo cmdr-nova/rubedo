@@ -50,11 +50,18 @@ fn route() -> size.Route {
   route
 }
 
-/// Sizing whose request the provider reported at `tokens`.
+/// Sizing whose request the provider reported at `tokens`. The prompt alone,
+/// with no history, is no request a provider reported: it is estimated.
 fn reported_sizing(tokens: Int) -> compaction.Sizing {
   let route = route()
   compaction.Sizing(
-    fn(_) { size.total([size.Measured(tokens, size.ReportedUsage)]) },
+    fn(inputs) {
+      case inputs {
+        [] ->
+          size.total([size.Estimated(python_pinned(), size.correction(route))])
+        _ -> size.total([size.Measured(tokens, size.ReportedUsage)])
+      }
+    },
     fn(inputs) { list.map(inputs, fn(input) { size.estimate(route, [input]) }) },
     fn(width, height) { size.estimate_image(route, width, height) },
   )
@@ -481,7 +488,6 @@ pub fn the_trigger_reads_the_tokens_the_provider_reported_test() -> Nil {
       history,
       False,
       types.any_images,
-      reported,
       fn(_) { Nil },
       compaction.unprojected,
       fn() { False },
@@ -526,7 +532,6 @@ pub fn a_leaf_summarizes_its_rows_as_the_requests_provider_reads_them_test() -> 
       history,
       True,
       types.any_images,
-      None,
       fn(_) { Nil },
       fn(rows) { Ok(list.map(rows, fn(_) { types.Assistant("converted") })) },
       fn() { False },
@@ -882,7 +887,6 @@ pub fn the_tail_is_the_uncovered_rows_as_the_provider_reads_them_test() -> Nil {
       history,
       False,
       types.any_images,
-      None,
       fn(_) { Nil },
       project,
       fn() { False },
@@ -955,7 +959,6 @@ fn prepare_reported(
     history,
     False,
     types.any_images,
-    Some(reported),
     fn(_) { Nil },
     compaction.unprojected,
     fn() { False },
@@ -1022,7 +1025,11 @@ fn lcm_storage(ledger: store.Store) -> storage.Storage {
 /// The windows above were sized for the extensions' own text, so they grow by
 /// this much.
 fn python_pinned() -> Int {
-  compaction.estimate_pinned(python_tool.instructions, [
-    python_tool.tool().definition,
-  ])
+  size.estimate_request(
+    size.Route("", "model"),
+    python_tool.instructions,
+    [python_tool.tool().definition],
+    [],
+  )
+  |> size.tokens
 }

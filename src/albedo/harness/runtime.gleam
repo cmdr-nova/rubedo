@@ -1947,7 +1947,6 @@ pub fn prepare_history_with(
     history,
     False,
     types.any_images,
-    None,
     fn(_) { Nil },
     compaction.unprojected,
     fn() { False },
@@ -1993,14 +1992,23 @@ fn with_output_ceiling(
           let options =
             types.Options(
               ..request.options,
-              output_room: extension.output_room(window, request),
+              output_room: extension.output_room(
+                window,
+                request,
+                upstream.endpoint,
+              ),
             )
           let request = case request.max_output_tokens {
             None ->
               types.Request(
                 ..request,
                 max_output_tokens: Some(
-                  extension.output_limit(tokens, window, request).tokens,
+                  extension.output_limit(
+                    tokens,
+                    window,
+                    request,
+                    upstream.endpoint,
+                  ).tokens,
                 ),
                 options:,
               )
@@ -2594,7 +2602,6 @@ pub fn compact_history_scoped(
     history,
     True,
     types.any_images,
-    None,
     fn(_) { Nil },
     compaction.unprojected,
     fn() { False },
@@ -2616,7 +2623,6 @@ pub fn prepare_view_scoped(
   history: List(types.Input),
   force: Bool,
   images: types.ImageLimits,
-  reported: Option(Int),
   compacting: fn(compaction.ProgressUpdate) -> Nil,
   project: compaction.Project,
   replayable: fn() -> Bool,
@@ -2633,7 +2639,6 @@ pub fn prepare_view_scoped(
     history,
     force,
     images,
-    reported,
     compacting,
     project,
     replayable,
@@ -2666,7 +2671,6 @@ pub fn project_view_scoped(
     history,
     False,
     images,
-    None,
     fn(_) { Nil },
     compaction.unprojected,
     fn() { False },
@@ -2687,7 +2691,6 @@ fn view_scoped(
   history: List(types.Input),
   force: Bool,
   images: types.ImageLimits,
-  reported: Option(Int),
   compacting: fn(compaction.ProgressUpdate) -> Nil,
   project: compaction.Project,
   replayable: fn() -> Bool,
@@ -2700,7 +2703,6 @@ fn view_scoped(
   ) -> Result(compaction.Prepared, String),
 ) -> Result(compaction.Prepared, String) {
   use _ <- result.try(owned_by(runtime, prepared.owner))
-  let pinned_tokens = compaction.estimate_pinned(instructions, tools(prepared))
   let enabled = composition.extensions(prepared.composition)
   let info = model_info(prepared, model, endpoint)
   use window <- result.try(session_configuration.context_window(
@@ -2716,7 +2718,6 @@ fn view_scoped(
           prepared.id,
           model,
           source,
-          pinned_tokens,
           capacity(info),
           window,
           force,
@@ -2731,7 +2732,6 @@ fn view_scoped(
           ),
           reader(info),
           images,
-          reported,
           compacting,
           project,
           replayable,

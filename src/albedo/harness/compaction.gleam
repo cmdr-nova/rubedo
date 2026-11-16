@@ -156,7 +156,6 @@ pub type Context {
     session: String,
     model: String,
     source: String,
-    pinned_tokens: Int,
     capacity: Option(Capacity),
     /// A window set on this session, which outranks every other source.
     session_window: Option(Int),
@@ -169,9 +168,6 @@ pub type Context {
     /// The images the provider carrying the request accepts, so a strategy
     /// that renders any makes them fit rather than be refused.
     images: types.ImageLimits,
-    /// A reusable provider count plus estimates for inputs appended since its
-    /// response. None when no matching measurement is available.
-    reported: Option(Int),
     /// Live stage and completion updates for whoever waits on the request.
     compacting: fn(ProgressUpdate) -> Nil,
     /// How this request's provider reads durable rows; see `Project`.
@@ -390,15 +386,6 @@ fn chunk_runs(
           )
       }
   }
-}
-
-/// The pinned system prompt, extension context, and tool schemas leave room
-/// in `capacity` for any history at all.
-pub fn fits_pinned(context: Context, capacity: Int) -> Result(Nil, String) {
-  require(
-    context.pinned_tokens < capacity,
-    "context window is not large enough for pinned system, extension context, and tool schemas",
-  )
 }
 
 /// The system prompt, extension context, and tool schemas, sized as a request
@@ -622,59 +609,6 @@ pub type Observation {
   )
 }
 
-/// The observation every strategy reports: where its trigger fires, a local
-/// estimate, and item counts, around the strategy's own provenance strings.
-pub fn observation(
-  strategy: String,
-  status: String,
-  source: String,
-  history_source: String,
-  trigger_percent: Int,
-  capacity: Option(Int),
-  estimated: Int,
-  before: Int,
-  after: Int,
-) -> Observation {
-  Observation(
-    strategy,
-    status,
-    source,
-    history_source,
-    option.map(capacity, trigger_tokens(_, trigger_percent)),
-    capacity,
-    Some(estimated),
-    Some("local byte-based estimate; not provider token usage"),
-    Some(before),
-    Some(after),
-  )
-}
-
-/// Use the previous request's provider count when it is reusable. The count
-/// includes its input and output plus estimates of newly appended inputs. Keep
-/// the local estimate only as the fallback, never as a floor for opaque replay
-/// bytes. The loop clears reported usage on selection changes and missing usage;
-/// preparation clears it when projecting a newly compacted request.
-///
-/// `estimated_input_tokens` is the inspector's existing measurement field;
-/// `estimate_method` distinguishes this provider count from a local estimate.
-pub fn reported_observation(
-  observation: Observation,
-  reported: Option(Int),
-) -> Observation {
-  case reported {
-    Some(tokens) ->
-      Observation(
-        ..observation,
-        estimated_input_tokens: Some(tokens),
-        estimate_method: Some(reported_method),
-      )
-    None -> observation
-  }
-}
-
-pub const reported_method =
-  "provider-reported input plus output tokens of the previous request plus estimated new inputs"
-
 /// Whether this request reached the configured share of the window.
 pub fn triggered(
   forced: Bool,
@@ -816,7 +750,7 @@ fn compact(
   context.compacting(CompactionStarted(strategy.name))
   use changed <- result.try(strategy.compact(context, history))
   // The provider has not seen the compacted request yet.
-  let viewing = Context(..context, force: False, reported: None, current: None)
+  let viewing = Context(..context, force: False, current: None)
   use view <- result.try(strategy.project(viewing, history))
   case changed {
     True ->
@@ -856,12 +790,6 @@ fn prepared(view: View, compacted: Bool) -> Prepared {
   Prepared(view.inputs, view.observation, compacted, view.folds)
 }
 
-/// A deliberately approximate request-size estimate. It is used only when a
-/// provider has not supplied a tokenizer for the current request.
-fn estimate_text(text: String) -> Int {
-  { string.byte_size(text) + 3 } / 4
-}
-
 pub fn input_bytes(input: types.Input) -> Int {
   case input {
     types.User(text) | types.Assistant(text) -> string.byte_size(text)
@@ -882,92 +810,6 @@ pub fn inputs_bytes(inputs: List(types.Input)) -> Int {
 /// The total of `cost` over `items`.
 fn fold_cost(items: List(a), cost: fn(a) -> Int) -> Int {
   list.fold(items, 0, fn(total, item) { total + cost(item) })
-}
-
-pub fn estimate_input(input: types.Input) -> Int {
-  // Covers request framing, roles, and content-part keys without pretending
-  // to be an exact provider tokenizer. Image payload bytes affect transport
-  // size, not vision tokens, so image cost is estimated from dimensions.
-  case input {
-    types.UserImage(text, images) ->
-      estimate_text(text)
-      + fold_cost(images, fn(image) { estimate_image(image) + 20 })
-    types.ToolOutput(id, output, [_, ..] as images) ->
-      estimate_text(id <> output)
-      + fold_cost(images, fn(image) { estimate_image(image) + 20 })
-      + 12
-    _ -> { input_bytes(input) + 3 } / 4 + 12
-  }
-}
-
-fn estimate_image(image: types.Image) -> Int {
-  let #(_, width, height, _) = types.image_meta(image)
-  image_tokens(width, height)
-}
-
-/// Provider-neutral approximation based on 512px vision tiles. Providers may
-/// tokenize images differently; this is only the compaction trigger signal.
-pub fn image_tokens(width: Int, height: Int) -> Int {
-  85 + 170 * ceiling_div(width, 512) * ceiling_div(height, 512)
-}
-
-fn ceiling_div(value: Int, divisor: Int) -> Int {
-  { value + divisor - 1 } / divisor
-}
-
-pub fn estimate_inputs(inputs: List(types.Input)) -> Int {
-  fold_cost(inputs, estimate_input)
-}
-
-fn estimate_tools(tools: List(types.Tool)) -> Int {
-  fold_cost(tools, fn(tool) {
-    estimate_text(tool.name)
-    + estimate_text(tool.description)
-    + estimate_text(json.to_string(tool.parameters))
-    + 20
-  })
-}
-
-pub fn estimate_pinned(instructions: String, tools: List(types.Tool)) -> Int {
-  16 + estimate_text(instructions) + estimate_tools(tools)
-}
-
-/// An upper bound on the tokens `request` takes before any output: the
-/// estimate at three bytes a token rather than four, plus a reserve for what
-/// a provider adds around it (framing, its own system text).
-pub fn request_upper_bound(request: types.Request) -> Int {
-  let estimate =
-    estimate_pinned(option.unwrap(request.instructions, ""), request.tools)
-    + estimate_inputs(request.input)
-  estimate * 4 / 3 + request_reserve
-}
-
-const request_reserve = 1024
-
-/// Provider tokens per thousand estimated ones: the provider's count for the
-/// previous request over the estimate of the request now, which differs from
-/// it only by what arrived since. Byte estimates miss dense tool schemas,
-/// replayed reasoning and images, so a budget measured in them alone can sit
-/// far below what the provider counts. A thousand, meaning no correction,
-/// until a run has a count, and never less: a count under the estimate keeps
-/// the estimate, since an undercount is the case that overfills a window.
-/// Bounded above so one odd report cannot run away.
-pub fn scale(reported: Option(Int), estimated: Int) -> Int {
-  case reported {
-    Some(tokens) if estimated > 0 ->
-      int.clamp(tokens * 1000 / estimated, min: 1000, max: 4000)
-    _ -> 1000
-  }
-}
-
-/// An estimate in provider tokens, at `scale` per thousand.
-pub fn scaled(estimated: Int, scale: Int) -> Int {
-  estimated * scale / 1000
-}
-
-/// Provider tokens as the estimate that measures them, at `scale`.
-pub fn unscaled(tokens: Int, scale: Int) -> Int {
-  tokens * 1000 / int.max(scale, 1)
 }
 
 /// Where a saved compaction splits history: after `users` user messages. Each
@@ -1074,26 +916,6 @@ pub fn sized_observation(
     before_items: Some(before),
     after_items: Some(after),
   )
-}
-
-/// Splits history into what compaction may evict and a verbatim tail of the
-/// newest whole units (a user message and everything answering it) within
-/// `budget` estimated tokens, never fewer than the newest unit, so a tool
-/// result never loses its call. Evicts nothing from a single unit.
-pub fn split_tail(
-  history: List(types.Input),
-  budget: Int,
-) -> #(List(types.Input), List(types.Input)) {
-  let kept =
-    keep_tail(
-      list.reverse(split_starts(history, is_user)),
-      1,
-      Some(budget),
-      estimate_inputs,
-    )
-    |> list.flatten
-    |> list.length
-  list.split(history, list.length(history) - kept)
 }
 
 /// The newest whole units a projection keeps, in conversation order: at

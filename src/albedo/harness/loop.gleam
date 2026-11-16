@@ -216,6 +216,7 @@ pub fn stopped_message(
   output: List(types.ReplayItem),
   ceiling: extension.OutputCeiling,
   request: types.Request,
+  endpoint: String,
 ) -> String {
   let failure = case finish {
     types.ContentFiltered -> "model stopped: its provider filtered the content"
@@ -229,6 +230,7 @@ pub fn stopped_message(
         tokens,
         window,
         request,
+        endpoint,
         "the model's ceiling is " <> int.to_string(tokens) <> " from " <> source,
       )
     types.LengthLimit, extension.FallbackCeiling(window) ->
@@ -237,6 +239,7 @@ pub fn stopped_message(
         extension.output_fallback,
         window,
         request,
+        endpoint,
         "no output limit in the model list; albedo's fallback of "
           <> int.to_string(extension.output_fallback),
       )
@@ -264,9 +267,10 @@ fn limit_sent(
   tokens: Int,
   window: Option(Int),
   request: types.Request,
+  endpoint: String,
   origin: String,
 ) -> String {
-  case extension.output_limit(tokens, window, request) {
+  case extension.output_limit(tokens, window, request, endpoint) {
     extension.OutputLimit(sent, False) ->
       " at the "
       <> int.to_string(sent)
@@ -602,7 +606,13 @@ fn converse(
         finish ->
           Error(ModelStopped(
             finish,
-            stopped_message(finish, turn.output, state.upstream.output, request),
+            stopped_message(
+              finish,
+              turn.output,
+              state.upstream.output,
+              request,
+              state.upstream.endpoint,
+            ),
           ))
       }
     calls -> {
@@ -1276,7 +1286,6 @@ fn prepare(
     original,
     force,
     state.upstream.images,
-    reported_tokens(state.reported, original),
     state.report_compacting,
     fn(rows) {
       rows
@@ -1381,18 +1390,6 @@ fn row_sizes(
       Ok(tokens) -> size.Measured(tokens, size.ReportedUsage)
       Error(Nil) -> size.estimate(route, [input])
     }
-  })
-}
-
-/// Estimate only inputs appended after the measured response. Its replay,
-/// including opaque reasoning, is already covered by the provider's count.
-fn reported_tokens(
-  reported: Option(ReportedUsage),
-  history: List(types.Input),
-) -> Option(Int) {
-  option.map(reported, fn(usage) {
-    usage.tokens
-    + compaction.estimate_inputs(list.drop(history, usage.history_items))
   })
 }
 

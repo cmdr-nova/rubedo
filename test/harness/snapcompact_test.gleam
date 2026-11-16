@@ -6,6 +6,7 @@
 
 import albedo/harness/compaction
 import albedo/harness/extensions/snapcompact/extension as snapcompact
+import albedo/harness/size
 import albedo/openai_api/types
 import gleam/json
 import gleam/list
@@ -114,6 +115,11 @@ pub fn pagination_with_no_usable_cells_returns_no_pages_test() -> Nil {
   })
 }
 
+/// Rows sized as a provider-less session sizes them.
+fn sizing() -> compaction.Sizing {
+  compaction.estimated_sizing(size.Route("", "model"), "", [])
+}
+
 pub fn split_tail_keeps_whole_units_within_budget_test() -> Nil {
   let history = [
     types.User("first"),
@@ -124,10 +130,14 @@ pub fn split_tail_keeps_whole_units_within_budget_test() -> Nil {
     types.User("third"),
   ]
   // A one-token budget still keeps the newest unit.
-  compaction.split_tail(history, 1)
+  compaction.split_sized_tail(history, 1, sizing())
   |> should.equal(#(list.take(history, 5), [types.User("third")]))
   // A single unit is never split.
-  compaction.split_tail([types.User("only"), types.Assistant("a")], 1)
+  compaction.split_sized_tail(
+    [types.User("only"), types.Assistant("a")],
+    1,
+    sizing(),
+  )
   |> should.equal(#([], [types.User("only"), types.Assistant("a")]))
 }
 
@@ -139,7 +149,7 @@ pub fn split_tail_never_orphans_a_tool_output_test() -> Nil {
     types.ToolOutput("t9", "result", []),
     types.User("third"),
   ]
-  let #(evicted, tail) = compaction.split_tail(history, 1)
+  let #(evicted, tail) = compaction.split_sized_tail(history, 1, sizing())
   evicted |> list.last |> should.equal(Ok(types.ToolOutput("t9", "result", [])))
   tail |> should.equal([types.User("third")])
 }

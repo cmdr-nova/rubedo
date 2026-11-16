@@ -32,6 +32,7 @@ import albedo/harness/sdk/store
 import albedo/harness/sdk/usage_feed
 import albedo/harness/sdk/web_search
 import albedo/harness/settings/declared as declared_settings
+import albedo/harness/size
 import albedo/harness/worktree
 import albedo/openai_api/types
 import albedo/startup
@@ -506,29 +507,47 @@ pub type OutputLimit {
   OutputLimit(tokens: Int, clamped: Bool)
 }
 
-/// The model's ceiling, or less when the window leaves less room after an
-/// upper bound on the prompt: providers refuse a prompt plus limit over the
-/// window. Never below `output_floor`; a prompt that close to the window is
-/// compaction's to shrink.
+/// The model's ceiling, or less when the window leaves less room after the
+/// prompt: providers refuse a prompt plus limit over the window. Never below
+/// `output_floor`; a prompt that close to the window is compaction's to
+/// shrink. `endpoint` is where the request goes, whose reports correct the
+/// prompt's estimate.
 pub fn output_limit(
   tokens: Int,
   window: Option(Int),
   request: types.Request,
+  endpoint: String,
 ) -> OutputLimit {
-  case output_room(window, request) {
+  case output_room(window, request, endpoint) {
     Some(room) if room < tokens -> OutputLimit(room, True)
     _ -> OutputLimit(tokens, False)
   }
 }
 
-/// The output `window` leaves after an upper bound on `request`'s prompt,
-/// never below `output_floor`: that bound counts bytes at three a token, so a
-/// long history with images can put it past the window while the provider's
-/// count is far below, and a 1,024 floor then cut replies off mid-thinking.
-pub fn output_room(window: Option(Int), request: types.Request) -> Option(Int) {
+/// The output `window` leaves after `request`'s prompt and a reserve for what
+/// a provider adds around it, never below `output_floor`. The prompt is
+/// estimated before it is sent (size.estimate_request), priced high until
+/// the route has reported, so a long history with images can still put it
+/// past a window the provider's count stays under; the floor keeps a reply
+/// from being cut off mid-thinking.
+pub fn output_room(
+  window: Option(Int),
+  request: types.Request,
+  endpoint: String,
+) -> Option(Int) {
   use window <- option.map(window)
-  int.max(window - compaction.request_upper_bound(request), output_floor)
+  let prompt =
+    size.estimate_request(
+      size.Route(endpoint, request.model),
+      option.unwrap(request.instructions, ""),
+      request.tools,
+      request.input,
+    )
+  int.max(window - size.tokens(prompt) - request_reserve, output_floor)
 }
+
+/// What a provider adds around a request: framing and its own system text.
+const request_reserve = 1024
 
 const output_floor = 32_768
 
