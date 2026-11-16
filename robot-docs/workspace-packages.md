@@ -211,6 +211,18 @@ Albedo depends on packages. A package never imports albedo. The compiler
 enforces this: a path dependency compiles with only its own declared
 dependencies, so an `albedo/...` import fails to build.
 
+`test/packages.sh check` refuses the declarations that would break the
+direction:
+
+- a package that depends on albedo, by name or by a path to the repository;
+- a package that depends on an extension package, one named `albedo_ext_*`. Only
+  albedo may, so extensions cannot depend on each other either;
+- a path dependency outside `packages/` and `vendor/`;
+- a cycle among workspace packages;
+- an extension package that albedo's `gleam.toml` does not name as a path
+  dependency, or that the
+  [extension registry](../src/albedo/harness/extensions.gleam) does not import.
+
 A package may depend on another workspace package with a path dependency such as
 `albedo_protect = { path = "../albedo_protect" }`. The graph has no cycles:
 
@@ -311,11 +323,25 @@ sandbox as they do in a checkout. [default.nix](../nix/packages/default.nix)
 exposes each as `packages.<name>` and `checks.<name>`, so
 `nix build .#aws_sigv4` builds one and `nix flake check` tests all of them.
 
-The package build has rebar3 with the `pc` plugin, which the NIF build of
-esqlite, under sqlight, loads, so a package may depend on sqlight as
-`albedo_sqlite` does. Rebar3 Hex packages such as mist's `hpack_erl` build
-offline the same way. `albedo_mist_probe` depends on the vendored mist only to
-prove that build; it goes once a real package depends on mist.
+A package's check compiles only the package itself. Its dependencies are
+explicit inputs:
+
+- `workspace-hex`, also exposed as a package and a check, compiles every Hex
+  package the root manifest locks once, in a scratch project that requires each
+  at its locked version. A package's check copies in the ones its manifest locks
+  at the root's version and checksum. Any other compiles from source in the
+  check, so a mismatch costs time, not correctness.
+- Each path dependency, a workspace package or a copy under `vendor/`, has a
+  library derivation, `albedo-gleam-lib-<name>`: its `src` compiled alone with
+  `gleam compile-package --no-dev` against the libraries of its own
+  dependencies. It never reads tests, so a change to a package's tests rebuilds
+  only that package's check, and a change to its `src` rebuilds every dependent.
+
+The Hex build has rebar3 with the `pc` plugin, which the NIF build of esqlite,
+under sqlight, loads, so a package may depend on sqlight as `albedo_sqlite`
+does. Rebar3 Hex packages such as mist's `hpack_erl` build offline the same way.
+`albedo_mist_probe` depends on the vendored mist only to prove that build; it
+goes once a real package depends on mist.
 
 [daemon.nix](../nix/packages/daemon.nix) compiles the packages from source as
 path dependencies. Its source includes each package's `gleam.toml` and `src`
@@ -330,11 +356,50 @@ building it with Nix.
 
 ## Checks
 
-[test/packages.sh](../test/packages.sh) runs in each package directory.
-[test/quick.sh](../test/quick.sh) runs its `check` mode, a format check and a
-build with warnings as errors. [test.sh](../test.sh) runs its `test` mode, the
-package's own tests, beside `gleam test`. `nix fmt` formats packages like the
-rest of the tree.
+[test/packages.sh](../test/packages.sh) checks every package. It runs
+[test/packages.py](../test/packages.py); name packages after the mode to run
+only those. [test/quick.sh](../test/quick.sh) runs its `check` mode: the static
+checks below, a format check, and a build of each package with warnings as
+errors. [test.sh](../test.sh) runs its `test` mode, the tests of each package
+that has a `test/` directory, beside `gleam test`. `nix fmt` formats packages
+like the rest of the tree.
+
+The static checks run before any build:
+
+- A package's manifest locks what its `gleam.toml` asks for, and each locked Hex
+  version meets every requirement the package and its path dependencies declare.
+  A path dependency's own requirements come from its `gleam.toml`. Gleam does
+  not rewrite a path dependency's `requirements` list in a manifest when that
+  dependency changes, so those lists can be stale, as several in the root
+  manifest are, and the check never reads them.
+- Every Hex package in a package's production closure is locked by the root
+  manifest at the same version and checksum, so a package is checked against
+  what albedo ships. A Hex package only its tests use may differ unless the root
+  locks it too. A path dependency the root also locks is the same directory.
+- The [dependency direction](#dependency-direction) rules.
+
+`test/packages.sh sync <name>` re-locks a refused manifest through
+`gleam deps download`, starting from the root's packages and the root's
+requirements together with the package's own. Gleam keeps the root's version of
+everything the package shares with albedo, and resolves only what is new. It
+needs the Hex API. Do not edit a manifest by hand.
+
+Builds run in dependency order, several at once, each in the package's own
+`build/`. The static checks have compared every manifest with every
+`gleam.toml`, so the script marks each path dependency's configuration as
+current and gleam does not resolve versions again over the Hex API. A
+dependency's compiled artefacts are reused from `build/package-artefacts/` at
+the root only under a key over its source checksum, the keys of its own
+dependency closure, the toolchain (the store paths and versions of `gleam`,
+`erl`, `rebar3`, and `cc`), the build mode, and the platform. The package under
+check is never seeded. Its own artefacts stay in its `build/` only while every
+dependency it compiled against keeps its key, and are deleted otherwise. A
+workspace package's cached artefact is compiled from its `src` alone with
+`gleam compile-package --no-dev`, so no dependency's tests are copied. Hex and
+vendored artefacts are taken from the first build that compiled them as
+dependencies. Copies share extents where the filesystem allows, and are never
+hard links, since gleam rewrites what it compiles in place. Entries unused for
+two weeks, and every entry from another toolchain, are deleted.
 
 The default [lint profile](gleam-lint.md) includes `packages/` and excludes each
 package's `build/`. glinter's rules apply to packages. Most of albedo's own
