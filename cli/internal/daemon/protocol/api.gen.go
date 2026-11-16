@@ -3992,6 +3992,9 @@ type ToolActivity struct {
 		Version int64      `json:"version"`
 	} `json:"artifact,omitempty"`
 
+	// Description The optional display() description.
+	Description *string `json:"description,omitempty"`
+
 	// Detail What the person watching sees of the result, as markdown; a web search's answer and sources, or displayed content.
 	Detail *string `json:"detail,omitempty"`
 	Kind   string  `json:"kind"`
@@ -4011,6 +4014,9 @@ type ToolActivity struct {
 		Source string `json:"source"`
 	} `json:"skill,omitempty"`
 	Target string `json:"target"`
+
+	// Title The optional display() title.
+	Title *string `json:"title,omitempty"`
 }
 
 // ToolProgress Examples: {"call_id":"progress-1","intent":"unknown","name":"python","phase":"generating","preview":{"offset_scalars":0,"text":"print(\"hello\")"},"title":"find which go files label python cells","tool_call_id":null}

@@ -120,7 +120,7 @@ type entryFacts struct {
 
 // lookup is one web search or displayed block a call made: its label, its
 // detail, and the key its fold opens by.
-type lookup struct{ key, query, detail string }
+type lookup struct{ key, query, title, description, detail string }
 
 // factsOf reads one entry's contribution, using what append already computed
 // when it can.
@@ -158,10 +158,10 @@ func factsOf(entry HistoryEntry) entryFacts {
 				f.searched = append(f.searched, oneLine(activity.Target))
 			case "web":
 				key := fmt.Sprintf("%x-%x", entry.Timestamp, fnv1a(fnvOffset64, f.key+"\x00"+activity.Target))
-				f.looked = append(f.looked, lookup{key, activity.Target, activity.Detail})
+				f.looked = append(f.looked, lookup{key, activity.Target, activity.Title, activity.Description, activity.Detail})
 			case "display":
 				key := fmt.Sprintf("%x-%x", entry.Timestamp, fnv1a(fnvOffset64, fmt.Sprintf("%s\x00display:%d\x00%s", f.key, len(f.displayed), activity.Target)))
-				f.displayed = append(f.displayed, lookup{key, activity.Target, activity.Detail})
+				f.displayed = append(f.displayed, lookup{key, activity.Target, activity.Title, activity.Description, activity.Detail})
 			case "run":
 				f.ran = append(f.ran, commandName(activity.Target))
 			case "artifact":
@@ -373,7 +373,10 @@ func (r TranscriptRenderer) foldLookup(look lookup, width int) []string {
 
 // renderDisplayRows renders a displayed block with diff or markdown styling,
 // indented by two columns.
-func (r TranscriptRenderer) renderDisplayRows(target, detail string, width int) []string {
+func (r TranscriptRenderer) renderDisplayRows(target, title, description, detail string, width int) []string {
+	if title != "" || description != "" {
+		detail = strings.TrimSpace(strings.Join([]string{title, description, detail}, "\n\n"))
+	}
 	if detail == "" {
 		return nil
 	}
@@ -409,7 +412,7 @@ func (r TranscriptRenderer) renderDisplayRows(target, detail string, width int) 
 // foldDisplay is a displayed block under its burst: rendered with diff or
 // markdown styling and folded past foldRows until its key is in Open.
 func (r TranscriptRenderer) foldDisplay(disp lookup, width int) []string {
-	rows := r.renderDisplayRows(disp.query, disp.detail, width)
+	rows := r.renderDisplayRows(disp.query, disp.title, disp.description, disp.detail, width)
 	if len(rows) == 0 {
 		return nil
 	}

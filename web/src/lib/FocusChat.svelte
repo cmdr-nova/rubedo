@@ -334,6 +334,7 @@
                 entryId={panel.entryId}
                 index={panel.index}
                 title={panel.title}
+                description={panel.description}
                 detail={panel.detail}
                 toolbar
               />{/key}

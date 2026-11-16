@@ -126,9 +126,14 @@ function codeFile(target: string): boolean {
   );
 }
 
-export function parseDisplay(target: string, detail: string): ParsedDisplay {
+export function parseDisplay(
+  target: string,
+  detail: string,
+  description = '',
+): ParsedDisplay {
   const trimmed = target.trim() || 'display';
-  const diff = splitDiff(trimmed, detail);
+  const content = description ? `${description}\n\n${detail}` : detail;
+  const diff = splitDiff(trimmed, content);
   if (diff) {
     const fallback = codeFile(trimmed) ? trimmed : 'display.patch';
     const files = splitPatchFiles(diff.diff, fallback);
@@ -142,9 +147,9 @@ export function parseDisplay(target: string, detail: string): ParsedDisplay {
     };
   }
   if (codeFile(trimmed)) {
-    const { header, body } = splitCodeHeader(trimmed, detail);
+    const { header, body } = splitCodeHeader(trimmed, content);
     return { header, body, natural: 'code', fileName: trimmed, files: [] };
   }
-  const { header, body } = splitCodeHeader(trimmed, detail);
+  const { header, body } = splitCodeHeader(trimmed, content);
   return { header, body, natural: 'markdown', fileName: trimmed, files: [] };
 }

@@ -494,7 +494,7 @@ pub fn restarted(
       <> ended_clauses(jobs, ended, "the restart"),
     )
   let state =
-    set_notice(state, Some(notice))
+    set_notice(state, Some(session_state.KernelNotice(notice, True)))
     |> noted(Some(lost_text(jobs, ended, None)))
   #(state, list.map(ended, fn(cell) { cell.0 }))
 }
@@ -572,7 +572,7 @@ pub fn ready(
 fn adopted(
   state: session_state.State(message),
   kernel: runtime.Session,
-  notice: Option(String),
+  notice: Option(session_state.KernelNotice),
   text: Option(String),
 ) -> session_state.State(message) {
   session_state.State(..state, kernel: Some(kernel))
@@ -585,11 +585,11 @@ fn adopted(
 /// next step. A newer notice replaces one no turn has read yet.
 pub fn set_notice(
   state: session_state.State(message),
-  notice: Option(String),
+  notice: Option(session_state.KernelNotice),
 ) -> session_state.State(message) {
   let db = runtime.ledger(state.host)
   let _ = case notice {
-    Some(text) ->
+    Some(session_state.KernelNotice(text, _)) ->
       mail.post_input(
         db,
         input.Input(
@@ -690,7 +690,14 @@ fn fallen_back(
           <> reason
           <> ". Fix that code; the session's next new kernel uses it once it starts.",
         )
-      set_notice(state, Some(option.unwrap(state.notice, "") <> notice))
+      set_notice(
+        state,
+        Some(session_state.KernelNotice(
+          option.unwrap(state.notice, session_state.KernelNotice("", False)).text
+            <> notice,
+          False,
+        )),
+      )
       |> session_state.emit(view.note("daemon", fallback_text))
     }
   }
@@ -784,7 +791,11 @@ fn resumed(
   let state = session_state.State(..state, kernel: Some(kernel))
   case running, held.rows {
     Running([], []), False -> state
-    _, _ -> set_notice(state, Some(resumed_notice(running)))
+    _, _ ->
+      set_notice(
+        state,
+        Some(session_state.KernelNotice(resumed_notice(running), False)),
+      )
   }
   |> session_state.emit(view.note("daemon", resumed_text(running)))
 }
@@ -842,7 +853,7 @@ fn upgraded(
   adopted(
     state,
     kernel,
-    Some(upgraded_notice(carried, ended)),
+    Some(session_state.KernelNotice(upgraded_notice(carried, ended), False)),
     Some(upgraded_text(carried, ended)),
   )
 }
@@ -926,8 +937,8 @@ fn revive(
   held: conversation.Held,
 ) -> session_state.State(message) {
   let cleared = case state.notice {
-    Some(notice) ->
-      notice == lost_notice || string.contains(notice, restarted_sentence)
+    Some(session_state.KernelNotice(_, True)) -> True
+    Some(_) -> False
     None -> False
   }
   // A lazy kernel's first boot comes after its turn is committed: a
@@ -958,21 +969,29 @@ fn revive_saved(
       adopted(
         state,
         kernel,
-        Some(unreachable_notice(revived, jobs, ended)),
+        Some(session_state.KernelNotice(
+          unreachable_notice(revived, jobs, ended),
+          False,
+        )),
         Some(unreachable_text),
       )
     Ok(saved) ->
       adopted(
         state,
         kernel,
-        restored_notice(saved, jobs, ended, loss_reason),
+        option.map(restored_notice(saved, jobs, ended, loss_reason), fn(text) {
+          session_state.KernelNotice(text, False)
+        }),
         restored_text(saved, jobs, ended, loss_reason),
       )
     _ ->
       adopted(
         state,
         kernel,
-        Some(lost_notice_for(jobs, ended, loss_reason)),
+        Some(session_state.KernelNotice(
+          lost_notice_for(jobs, ended, loss_reason),
+          True,
+        )),
         Some(lost_text(jobs, ended, loss_reason)),
       )
   }

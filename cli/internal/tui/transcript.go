@@ -518,7 +518,7 @@ func (r TranscriptRenderer) RenderToolTrace(trace *daemon.ToolTrace, flags Displ
 		}
 		rows = append(rows, DefaultStyles.Faint.Render(r.traceLine(act.Kind, act.Target, isPath(act), width)))
 		if act.Kind == "display" && act.Detail != "" {
-			rows = append(rows, r.renderDisplayRows(act.Target, act.Detail, width)...)
+			rows = append(rows, r.renderDisplayRows(act.Target, act.Title, act.Description, act.Detail, width)...)
 		}
 	}
 	for _, change := range trace.Changes {

@@ -55,6 +55,10 @@ pub type TitleJob {
   )
 }
 
+pub type KernelNotice {
+  KernelNotice(text: String, resets: Bool)
+}
+
 pub type State(message) {
   State(
     title_job: Option(TitleJob),
@@ -105,7 +109,7 @@ pub type State(message) {
     /// What the kernel last told the model about itself (restored, lost,
     /// restarted), until a turn reads it; it waits in the inbox meanwhile
     /// (`session_namespace.set_notice`).
-    notice: Option(String),
+    notice: Option(KernelNotice),
     context: context_snapshot.Snapshot,
     pin: loop.Pin,
     /// Inputs evicted by the last prepared projection; the next live reload

@@ -6096,7 +6096,9 @@ fn workspace_reset(
           prepared: None,
           context: session_state.unprepared(),
         )
-          |> session_namespace.set_notice(Some(session_namespace.lost_notice)),
+          |> session_namespace.set_notice(
+            Some(session_state.KernelNotice(session_namespace.lost_notice, True)),
+          ),
         pending,
         True,
       )

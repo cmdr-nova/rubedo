@@ -209,7 +209,7 @@ func (r TranscriptRenderer) cardCalls(trace *daemon.ToolTrace, flags DisplayFlag
 		}
 		rows = append(rows, markChrome+panel(head+target+took))
 		if act.Kind == "display" && act.Detail != "" {
-			for _, row := range r.renderDisplayRows(act.Target, act.Detail, width) {
+			for _, row := range r.renderDisplayRows(act.Target, act.Title, act.Description, act.Detail, width) {
 				rows = append(rows, panel(row))
 			}
 		}

@@ -125,6 +125,7 @@ export interface Displayed {
   entryId: string;
   index: number;
   title: string;
+  description: string;
   detail: string;
 }
 
@@ -140,7 +141,8 @@ export function displayedIn(
           {
             entryId,
             index: index++,
-            title: oneLine(activity.target) || 'content',
+            title: activity.title || oneLine(activity.target) || 'content',
+            description: activity.description ?? '',
             detail: activity.detail ?? '',
           },
         ]

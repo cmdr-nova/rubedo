@@ -34,6 +34,9 @@ type ToolActivity struct {
 	Target   string            `json:"target"`
 	Artifact *ArtifactActivity `json:"artifact,omitempty"`
 	Skill    *SkillActivity    `json:"skill,omitempty"`
+	// Title and Description are the display() metadata; they are separate from content.
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
 	// Detail is the markdown a web search answered with or display() showed; empty otherwise.
 	Detail string `json:"detail,omitempty"`
 	// MS and OK are how long the call took and whether it worked, when it

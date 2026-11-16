@@ -1649,6 +1649,7 @@
                 entryId={displayed.entryId}
                 index={displayed.index}
                 title={displayed.title}
+                description={displayed.description}
                 detail={displayed.detail}
                 toolbar
               />{/await}

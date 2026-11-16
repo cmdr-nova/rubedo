@@ -12838,6 +12838,14 @@ components:
         target:
           type: string
           maxLength: 1000
+        title:
+          type: string
+          maxLength: 1000
+          description: The optional display() title.
+        description:
+          type: string
+          maxLength: 4000
+          description: The optional display() description.
         detail:
           type: string
           maxLength: 16000

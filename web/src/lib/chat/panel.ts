@@ -8,6 +8,7 @@ export type Panel =
       entryId: string;
       index: number;
       title: string;
+      description?: string;
       detail?: string;
     }
   | { kind: 'job'; job: string }

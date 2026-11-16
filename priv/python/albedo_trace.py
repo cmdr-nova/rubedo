@@ -142,7 +142,9 @@ class Trace:
         entry: dict[str, object] = {
             "kind": "display",
             "target": label,
-            "detail": detail[:16000],
+            "title": title.strip()[:1000],
+            "description": description.strip()[:4000],
+            "detail": content[:16000],
         }
         self.activities[(f"display:{len(self.activities)}", label)] = entry
 

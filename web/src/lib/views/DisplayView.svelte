@@ -19,6 +19,7 @@
     index = 0,
     title = '',
     detail: initialDetail,
+    description = '',
     windowId = `display:${sessionId}:${entryId}:${index}`,
     chosen = $bindable<'rendered' | 'raw' | null>(null),
     toolbar = false,
@@ -31,6 +32,7 @@
     index?: number;
     title?: string;
     detail?: string;
+    description?: string;
     windowId?: string;
     chosen?: 'rendered' | 'raw' | null;
     toolbar?: boolean;
@@ -59,7 +61,7 @@
   const detail = $derived(
     initialDetail !== undefined ? initialDetail : (loadedDetail ?? ''),
   );
-  const parsed = $derived(parseDisplay(target, detail));
+  const parsed = $derived(parseDisplay(target, detail, description));
   const mode = $derived<DisplayMode>(
     chosen === 'raw'
       ? 'code'

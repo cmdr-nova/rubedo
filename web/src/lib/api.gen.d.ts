@@ -4302,6 +4302,10 @@ export interface components {
             /** @enum {string} */
             kind: "read" | "search" | "list" | "run" | "web" | "display" | "mcp" | "cua" | "artifact" | "skill";
             target: string;
+            /** @description The optional display() title. */
+            title?: string;
+            /** @description The optional display() description. */
+            description?: string;
             /** @description What the person watching sees of the result, as markdown; a web search's answer and sources, or displayed content. */
             detail?: string;
             /** @description How long the call took, when it ended while its cell's trace was open. */
