@@ -31,15 +31,18 @@ E2E suite would miss.
 When a behaviour matters and isn't covered end to end, move it into an E2E
 scenario rather than keep or write a unit test.
 
-## The model unit test
+## An invariant checked end to end
 
-`test/harness/api_docs_test.py` is the example to follow. It builds the model's
-real Python namespace. It collects every string literal the harness can show the
-model. It then fails for each public call the model is never told about. That
-rule spans every plugin, and a normal run can't notice when it breaks. The bug
-has actually happened before (`files.write`, `cells.last_id`, and bash's
-`timeout` were all real but undocumented). The test is cheap, uses no mocks of
-the thing under test, and says why it exists in its docstring.
+`test/e2e/api_docs_test.py` is the example to follow. A whole-system rule can
+often be checked on the real daemon rather than in a unit test. That test
+enables every installed extension. It reads the model's real Python namespace
+from a cell and the text the model was given from the provider request. It then
+fails for each public call the model is never told about. That rule spans every
+plugin, and a normal run can't notice when it breaks. The bug has actually
+happened before (`files.write`, `cells.last_id`, and bash's `timeout` were all
+real but undocumented). It keeps no list of plugins or of instruction files, so
+a new extension is covered without editing it. It uses no mocks of the thing
+under test and says why it exists in its docstring.
 
 ## Delete, or don't write
 
