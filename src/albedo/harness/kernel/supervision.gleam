@@ -292,7 +292,7 @@ pub fn discover(
 ) -> Result(List(Dynamic), String) {
   let runs = native.join(home, "run")
   case list_dir(runs) {
-    Error(reason) if reason == "enoent" -> Ok([])
+    Error(NoDirectory) -> Ok([])
     Ok(entries) -> {
       let recorded =
         list.map(known, fn(path) { #(path, Nil) }) |> dict.from_list
@@ -305,7 +305,7 @@ pub fn discover(
         False -> discover_unknown(home, known)
       }
     }
-    Error(_) -> discover_unknown(home, known)
+    Error(Unlistable) -> discover_unknown(home, known)
   }
 }
 
@@ -485,10 +485,20 @@ fn decode_verdict(buffer: BitArray) -> Result(List(Dynamic), String) {
   }
 }
 
-fn list_dir(path: String) -> Result(List(String), String) {
+/// Why a directory could not be listed: it is not there, or anything else.
+type ListFailure {
+  NoDirectory
+  Unlistable
+}
+
+fn list_dir(path: String) -> Result(List(String), ListFailure) {
   case file_list_dir(path) {
     Ok(entries) -> Ok(list.map(entries, charlist.to_string))
-    Error(reason) -> Error(native.term_text(reason))
+    Error(reason) ->
+      case reason == atom.to_dynamic(atom.create("enoent")) {
+        True -> Error(NoDirectory)
+        False -> Error(Unlistable)
+      }
   }
 }
 

@@ -93,8 +93,8 @@ fn captured_boundary(
     sdk_http_api.page_state(secret, path, token)
     |> result.map_error(fn(error) {
       case error {
-        "continuation_expired" -> expired()
-        _ ->
+        sdk_http_api.ContinuationExpired -> expired()
+        sdk_http_api.ContinuationInvalid ->
           sdk_http_api.invalid(
             "active output snapshot does not belong to this resource",
           )

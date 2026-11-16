@@ -310,35 +310,48 @@ pub fn page_token(secret: String, binding: String, state: String) -> String {
   encoded <> "." <> bit_array.base64_url_encode(mac, False)
 }
 
-/// The state a `page_token` for `binding` carries, or
-/// `continuation_expired` or `invalid_continuation`.
+/// Why a continuation token carries no state: it lapsed, or it is not one this
+/// resource and query issued.
+pub type PageStateError {
+  ContinuationExpired
+  ContinuationInvalid
+}
+
+/// The spelling of `error` where it is shown as a reason.
+pub fn page_state_code(error: PageStateError) -> String {
+  case error {
+    ContinuationExpired -> "continuation_expired"
+    ContinuationInvalid -> "invalid_continuation"
+  }
+}
+
+/// The state a `page_token` for `binding` carries.
 pub fn page_state(
   secret: String,
   binding: String,
   token: String,
-) -> Result(String, String) {
-  let rejected = "invalid_continuation"
+) -> Result(String, PageStateError) {
   use #(encoded, signature) <- result.try(
     case string.byte_size(token) <= 16_384 {
       True ->
         case split_global(token, ".") {
           [encoded, signature] -> Ok(#(encoded, signature))
-          _ -> Error(rejected)
+          _ -> Error(ContinuationInvalid)
         }
-      False -> Error(rejected)
+      False -> Error(ContinuationInvalid)
     },
   )
   use mac <- result.try(
-    base64_url_decode(signature) |> result.replace_error(rejected),
+    base64_url_decode(signature) |> result.replace_error(ContinuationInvalid),
   )
   use <- bool.guard(
     !crypto.secure_compare(token_mac(secret, encoded), mac),
-    Error(rejected),
+    Error(ContinuationInvalid),
   )
   use payload <- result.try(
     base64_url_decode(encoded)
     |> result.try(fn(bytes) { strict_json(bytes) |> result.replace_error(Nil) })
-    |> result.replace_error(rejected),
+    |> result.replace_error(ContinuationInvalid),
   )
   let continuation = {
     use bound <- decode.field("binding", decode.string)
@@ -350,9 +363,9 @@ pub fn page_state(
     Ok(#(bound, state, expires)) if bound == binding ->
       case expires > clock.system_ms() {
         True -> Ok(state)
-        False -> Error("continuation_expired")
+        False -> Error(ContinuationExpired)
       }
-    _ -> Error(rejected)
+    _ -> Error(ContinuationInvalid)
   }
 }
 

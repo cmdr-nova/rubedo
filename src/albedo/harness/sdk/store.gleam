@@ -549,6 +549,12 @@ pub fn write(
   |> result.flatten
 }
 
+/// Whether a store error says a table does not exist. sqlight reports it under
+/// SQLite's generic error code, so the message is the only place it shows.
+pub fn missing_table(reason: String) -> Bool {
+  string.contains(reason, "no such table")
+}
+
 /// Reads rows in the store; an error once the store has closed.
 pub fn read(
   store: Store,

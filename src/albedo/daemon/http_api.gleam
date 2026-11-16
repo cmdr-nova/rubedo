@@ -1004,11 +1004,15 @@ pub fn page_cursor(
         token,
       )
       |> result.map(Some)
-      |> result.map_error(fn(code) {
-        case code {
-          "continuation_expired" ->
-            sdk_http_api.Failure(410, code, "continuation expired")
-          _ ->
+      |> result.map_error(fn(error) {
+        case error {
+          sdk_http_api.ContinuationExpired ->
+            sdk_http_api.Failure(
+              410,
+              "continuation_expired",
+              "continuation expired",
+            )
+          sdk_http_api.ContinuationInvalid ->
             sdk_http_api.invalid(
               "continuation does not belong to this resource and query",
             )

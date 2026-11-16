@@ -1612,7 +1612,7 @@ fn armed(
 fn absent(found: Result(List(a), String)) -> Result(List(a), String) {
   case found {
     Error(reason) ->
-      case string.contains(reason, "no such table") {
+      case store.missing_table(reason) {
         True -> Ok([])
         False -> Error(reason)
       }

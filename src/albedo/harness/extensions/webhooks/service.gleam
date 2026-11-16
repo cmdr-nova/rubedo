@@ -509,7 +509,8 @@ fn page_after(
   case list.key_find(query, "next") {
     Error(_) -> Ok("")
     Ok(token) ->
-      api.page_state(home, binding, token) |> result.map_error(api.invalid)
+      api.page_state(home, binding, token)
+      |> result.map_error(fn(error) { api.invalid(api.page_state_code(error)) })
   }
 }
 
