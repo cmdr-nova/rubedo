@@ -13,6 +13,7 @@ packages = [
   { name = "albedo_ports", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_clock", "albedo_protect", "gleam_erlang", "gleam_stdlib"], source = "local", path = "packages/albedo_ports" },
   { name = "albedo_process", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_clock", "albedo_protect", "gleam_erlang", "gleam_otp", "gleam_stdlib"], source = "local", path = "packages/albedo_process" },
   { name = "albedo_protect", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_erlang", "gleam_stdlib"], source = "local", path = "packages/albedo_protect" },
+  { name = "albedo_sse", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "gleam_stdlib"], source = "local", path = "packages/albedo_sse" },
   { name = "aws_event_stream", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_stdlib"], source = "local", path = "packages/aws_event_stream" },
   { name = "aws_sigv4", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_crypto", "gleam_stdlib"], source = "local", path = "packages/aws_sigv4" },
   { name = "esqlite", version = "0.9.0", build_tools = ["rebar3"], requirements = [], otp_app = "esqlite", source = "hex", outer_checksum = "CCF72258A4EE152EC7AD92AA9A03552EB6CA1B06B65C93AD5B6E55C302E05855" },
@@ -40,6 +41,7 @@ albedo_env = { path = "packages/albedo_env" }
 albedo_ports = { path = "packages/albedo_ports" }
 albedo_process = { path = "packages/albedo_process" }
 albedo_protect = { path = "packages/albedo_protect" }
+albedo_sse = { path = "packages/albedo_sse" }
 aws_event_stream = { path = "packages/aws_event_stream" }
 aws_sigv4 = { path = "packages/aws_sigv4" }
 gleam_crypto = { version = ">= 1.0.0 and < 2.0.0" }

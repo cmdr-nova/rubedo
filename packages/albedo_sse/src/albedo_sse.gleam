@@ -1,4 +1,8 @@
-//// Incremental framing. Only newly received bytes are searched for line endings.
+//// An incremental Server-Sent Events parser. `feed` takes the bytes of a
+//// response body as they arrive, split anywhere, and returns the events they
+//// complete; `finish` flushes the last one when the body ends. Only newly
+//// received bytes are searched for line endings, and an event larger than
+//// the parser's limit is refused rather than buffered.
 
 import albedo_bytes as byte_ops
 import gleam/bit_array

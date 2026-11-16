@@ -1,12 +1,17 @@
 //// Catches framing bugs at exact byte splits that HTTP E2E cannot control.
 
-import albedo/openai_api/sse
+import albedo_sse as sse
 import gleam/bit_array
 import gleam/int
 import gleam/list
 import gleam/option
 import gleam/result
 import gleam/string
+import gleeunit
+
+pub fn main() -> Nil {
+  gleeunit.main()
+}
 
 pub fn split_utf8_bom_and_crlf_test() -> Nil {
   let input = <<

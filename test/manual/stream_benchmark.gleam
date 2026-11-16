@@ -4,10 +4,10 @@
 //// run with eprof for where the time goes.
 
 import albedo/openai_api/request
-import albedo/openai_api/sse
 import albedo/openai_api/stream
 import albedo/openai_api/types
 import albedo_clock
+import albedo_sse as sse
 import gleam/bit_array
 import gleam/float
 import gleam/int

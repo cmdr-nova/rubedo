@@ -25,13 +25,13 @@
 import albedo/openai_api/cost
 import albedo/openai_api/refusal
 import albedo/openai_api/request
-import albedo/openai_api/sse
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/stream_http
 import albedo/openai_api/types.{
   type Client, type Control, type Error, type Event, type Input, type Protocol,
   type Request, type Turn, ChatCompletions, Responses,
 }
+import albedo_sse as sse
 import gleam/list
 import gleam/option.{type Option, None}
 import gleam/result

@@ -1,8 +1,8 @@
 import albedo/openai_api/chat
 import albedo/openai_api/cost
 import albedo/openai_api/responses
-import albedo/openai_api/sse
 import albedo/openai_api/types
+import albedo_sse as sse
 import gleam/option.{type Option}
 import gleam/result
 

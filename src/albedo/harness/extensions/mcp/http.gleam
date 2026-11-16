@@ -8,9 +8,9 @@
 
 import albedo/harness/extensions/mcp/jsonrpc.{type Incoming}
 import albedo/harness/sdk/network_context
-import albedo/openai_api/sse
 import albedo/openai_api/transport
 import albedo_clock
+import albedo_sse as sse
 import gleam/bit_array
 import gleam/bytes_tree.{type BytesTree}
 import gleam/erlang/process

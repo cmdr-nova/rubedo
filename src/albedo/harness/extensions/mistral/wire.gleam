@@ -6,7 +6,6 @@
 import albedo/openai_api
 import albedo/openai_api/refusal as openai_refusal
 import albedo/openai_api/request as shared
-import albedo/openai_api/sse
 import albedo/openai_api/stream
 import albedo/openai_api/types.{
   type Control, type Error, type Event, type Input, type Request, type Turn,
@@ -14,6 +13,7 @@ import albedo/openai_api/types.{
   UserImage,
 }
 import albedo_bytes/scalars
+import albedo_sse as sse
 import gleam/bit_array
 import gleam/crypto
 import gleam/dict

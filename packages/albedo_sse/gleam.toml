@@ -1,0 +1,14 @@
+name = "albedo_sse"
+version = "0.1.0"
+description = "An incremental, bounded Server-Sent Events parser: split chunks, CRLF, BOM, ids and retry"
+# The albedo repository's licence; see robot-docs/workspace-packages.md.
+licences = ["AGPL-3.0-only"]
+gleam = ">= 1.19.0"
+target = "erlang"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+albedo_bytes = { path = "../albedo_bytes" }
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"
