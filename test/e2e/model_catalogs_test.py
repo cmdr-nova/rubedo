@@ -255,6 +255,32 @@ class ModelCatalogReloadTests(unittest.TestCase):
             ["local-a", "local-b"],
         )
 
+    def test_generic_openai_endpoint_filters_by_the_outputs_it_lists(self):
+        def row(model, outputs=None):
+            if outputs is None:
+                return {"id": model}
+            return {"id": model, "architecture": {"output_modalities": outputs}}
+
+        gateway = Provider(
+            lambda _request: text("ok"),
+            catalog={
+                "data": [
+                    # Text out is a chat model whatever its id says.
+                    row("audio-chat", ["text", "audio"]),
+                    row("image-only", ["image"]),
+                    row("plain-chat", ["text"]),
+                    # No listed outputs: the id decides.
+                    row("legacy-tts"),
+                    row("legacy-chat"),
+                ]
+            },
+        )
+        self.addCleanup(gateway.close)
+        self.assertEqual(
+            [item["id"] for item in self.listed("openai", gateway.url)],
+            ["audio-chat", "legacy-chat", "plain-chat"],
+        )
+
     def test_generic_openai_endpoint_answers_from_its_saved_list(self):
         gateway = Provider(lambda _request: text("ok"), catalog=GATEWAY_MODELS)
         self.addCleanup(gateway.close)

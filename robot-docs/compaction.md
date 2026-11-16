@@ -43,9 +43,12 @@ can represent earlier conversation as rendered frames or serialized text, with a
 verbatim tail. Its memory extension exposes `transcript.grep` and
 `transcript.read` to retrieve transcript rows. Its defaults are an 80% trigger,
 10% tail, and 20% archive budget. When `maxFrames` is unset, the frame budget
-depends on capacity, image limits, and provider caps, with an upper bound of 80
-frames. Settings validation requires `0 < tailPercent < triggerPercent < 100`
-and `0 < archivePercent < 100`.
+depends on capacity and the provider's declared image limits, with an upper
+bound of 80 frames. Each provider's `ImageLimits` carries a `VisionProfile`
+(geometry family, whether images ride inline, and a frame cap for a provider
+that states no image count); snapcompact reads only that, never a provider or
+model name. Settings validation requires
+`0 < tailPercent < triggerPercent < 100` and `0 < archivePercent < 100`.
 
 Snapcompact's Gleam extension owns archive normalization and pagination. It
 expands tabs to four spaces and folds adjacent CR/LF runs into full-block cells.

@@ -35,9 +35,22 @@ pub fn bound_keeps_the_first_and_newest_frames_test() -> Nil {
 }
 
 pub fn a_full_frame_renders_inside_the_provider_edge_test() -> Nil {
-  let limits = types.ImageLimits(max_edge: 1000, max_images: None)
+  let limits =
+    types.ImageLimits(
+      max_edge: 1000,
+      max_images: None,
+      vision: types.default_vision,
+    )
   use model <- list.each(["gemini-3-pro", "gpt-5", "claude-opus-5-5"])
-  let shape = snapcompact.fit(snapcompact.shape(model), limits)
+  let shape =
+    snapcompact.fit(
+      snapcompact.shape(case model {
+        "gemini-3-pro" -> types.GeminiGeometry
+        "gpt-5" -> types.OpenaiGeometry
+        _ -> types.AnthropicGeometry
+      }),
+      limits,
+    )
   let assert [page, ..] =
     snapcompact.paginate(shape, string.repeat("x\u{2588}", 100_000))
   let assert Ok(#(width, height, _)) =

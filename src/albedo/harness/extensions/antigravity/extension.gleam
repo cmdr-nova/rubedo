@@ -292,7 +292,10 @@ fn upstream(
     fn(access) { access.access.email },
     case catalog.family(model) {
       family.Claude -> types.anthropic_images
-      family.Gemini | family.GptOss -> types.any_images
+      family.Gemini ->
+        types.ImageLimits(types.max_image_edge, None, types.gemini_vision)
+      family.GptOss ->
+        types.ImageLimits(types.max_image_edge, None, types.openai_vision)
     },
   )
 }

@@ -1,10 +1,10 @@
 //// GitHub Copilot's wire: Chat Completions for most models, OpenAI Responses
 //// for GPT-5 and later, Grok and MAI Code, and Anthropic Messages for Claude.
 ////
-//// Copilot serves each model family on the endpoint its own model list names;
-//// the routing here follows the published families, since a settlement that
-//// cannot stream is worse than a route the live list would have chosen. Every
-//// route converts from and reduces back to portable ChatCompletions replay
+//// Copilot's own /models list names the endpoints each model is served on
+//// (`supported_endpoints`); the catalog keeps that and `client` carries it, so
+//// a model routes by what the list says. Until a list has been fetched, the
+//// published model families stand in for it. Every route converts from and reduces back to portable ChatCompletions replay
 //// items (`openai_api/bridge`), so switching models keeps the conversation.
 
 import albedo/anthropic_api/request as messages_request
@@ -16,6 +16,7 @@ import albedo/openai_api/refusal as openai_refusal
 import albedo/openai_api/request as openai_request
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/types.{type Error, type Request, Responses}
+import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/int
 import gleam/json
@@ -26,12 +27,23 @@ import gleam/string
 import gleam/string_tree
 
 pub type Client {
-  Client(connection: types.Client, session_id: String)
+  Client(
+    connection: types.Client,
+    session_id: String,
+    /// The endpoints each model is served on, by lowercased id, as the
+    /// account's /models list gave them; empty before one was fetched.
+    served: Dict(String, List(String)),
+  )
 }
 
-pub fn client(base_url: String, token: String, session: String) -> Client {
+pub fn client(
+  base_url: String,
+  token: String,
+  session: String,
+  served: Dict(String, List(String)),
+) -> Client {
   let connection = openai_api.client(types.ChatCompletions, base_url, token)
-  Client(types.Client(..connection, timeout_ms: 120_000), session)
+  Client(types.Client(..connection, timeout_ms: 120_000), session, served)
 }
 
 pub const api_version = "2026-08-01"
@@ -107,9 +119,44 @@ pub type Route {
   MessagesRoute
 }
 
-/// Which Copilot endpoint serves `model`.
-pub fn route(model: String) -> Route {
-  let id = string.lowercase(string.trim(model))
+/// The key `served` holds a model under.
+pub fn served_key(model: String) -> String {
+  string.lowercase(string.trim(model))
+}
+
+/// Which Copilot endpoint serves `model`: the one its listed
+/// `supported_endpoints` name. A model listed on several keeps the route its
+/// family usually takes when it is among them, and otherwise takes the first
+/// listed that albedo speaks, Messages before Responses before Chat. A model
+/// the list does not name, or names only on endpoints albedo does not speak,
+/// takes the family's route.
+pub fn route(served: Dict(String, List(String)), model: String) -> Route {
+  let family = family_route(served_key(model))
+  let listed =
+    dict.get(served, served_key(model))
+    |> result.unwrap([])
+    |> list.filter_map(endpoint_route)
+  case list.contains(listed, family) {
+    True -> family
+    False ->
+      [MessagesRoute, ResponsesRoute, ChatRoute]
+      |> list.find(list.contains(listed, _))
+      |> result.unwrap(family)
+  }
+}
+
+fn endpoint_route(endpoint: String) -> Result(Route, Nil) {
+  case endpoint {
+    "/chat/completions" -> Ok(ChatRoute)
+    "/responses" -> Ok(ResponsesRoute)
+    "/v1/messages" -> Ok(MessagesRoute)
+    _ -> Error(Nil)
+  }
+}
+
+/// The route a model family is published on, for a model no fetched list
+/// names.
+fn family_route(id: String) -> Route {
   case string.starts_with(id, "claude-"), responses_model(id) {
     True, _ -> MessagesRoute
     _, True -> ResponsesRoute
@@ -156,7 +203,7 @@ pub fn stream(
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
   use _ <- result.try(validate(client, request.model))
-  case route(request.model) {
+  case route(client.served, request.model) {
     ChatRoute -> {
       use prepared <- result.try(openai_api.encode_request(
         client.connection,

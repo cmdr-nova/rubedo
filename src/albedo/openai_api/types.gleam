@@ -57,20 +57,48 @@ const max_image_pixels = 40_000_000
 /// every request the session will send, so it is the strictest bound the
 /// provider applies as a conversation grows, not the one for a lone image.
 /// `max_images` is how many one request may carry, when the provider says.
+/// `vision` is what a renderer needs to size images for the provider.
 pub type ImageLimits {
-  ImageLimits(max_edge: Int, max_images: Option(Int))
+  ImageLimits(max_edge: Int, max_images: Option(Int), vision: VisionProfile)
 }
+
+/// How a provider reads and carries images, beyond what it refuses:
+/// `geometry` is the vision stack whose glyph legibility frames are sized for,
+/// `uploaded` is whether images reach it through a files API rather than inline
+/// in the request, and `frame_cap` is how many frames a request may carry when
+/// `max_images` states no count.
+pub type VisionProfile {
+  VisionProfile(geometry: VisionGeometry, uploaded: Bool, frame_cap: Int)
+}
+
+pub type VisionGeometry {
+  AnthropicGeometry
+  OpenaiGeometry
+  GeminiGeometry
+  /// A provider that does not say which stack answers.
+  DefaultGeometry
+}
+
+/// oh-my-pi's floor for a provider nobody measured; the strictest seen is 5.
+pub const default_vision = VisionProfile(DefaultGeometry, False, 5)
+
+pub const anthropic_vision = VisionProfile(AnthropicGeometry, False, 90)
+
+pub const openai_vision = VisionProfile(OpenaiGeometry, False, 200)
+
+pub const gemini_vision = VisionProfile(GeminiGeometry, False, 200)
 
 /// The bounds albedo itself validates images against, for a provider that
 /// states none of its own.
-pub const any_images = ImageLimits(max_image_edge, None)
+pub const any_images = ImageLimits(max_image_edge, None, default_vision)
 
 /// Anthropic takes an 8000px image alone, but once a request carries more
 /// than 20 images every one of them, old turns and tool results included,
 /// must fit in 2000px. A working session passes 20 quickly, so that is the
 /// bound an image is held to from the start. A request carries at most 100.
 /// It is Anthropic's rule, so it follows the model family to every route.
-pub const anthropic_images = ImageLimits(max_edge: 2000, max_images: Some(100))
+pub const anthropic_images =
+  ImageLimits(max_edge: 2000, max_images: Some(100), vision: anthropic_vision)
 
 /// Why a provider held to `limits` refuses `image`, or `None` when it takes it.
 pub fn image_refusal(limits: ImageLimits, image: Image) -> Option(String) {

@@ -1,9 +1,10 @@
 """GitHub Copilot is a model provider over the Copilot API.
 
 GitHub's device sign-in stores an account, the daemon mints a short-lived
-Copilot token from the GitHub token, and each model family is served on the
-route Copilot publishes for it: Chat Completions, OpenAI Responses, or Anthropic
-Messages. The request carries GitHub's client identity, and the picker lists
+Copilot token from the GitHub token, and each model is served on the route the
+account's own model list names for it: Chat Completions, OpenAI Responses, or
+Anthropic Messages; its family's published route stands in before a list was
+fetched. The request carries GitHub's client identity, and the picker lists
 only the models the account may actually pick.
 
 The sign-in writes the daemon's own creds, so the class is exclusive.
@@ -29,6 +30,9 @@ from harness import (
 )
 
 CHAT_MODEL = "gemini-3.7-flash"
+# A name the families would send to /responses, which its list serves on
+# /chat/completions only.
+LISTED_CHAT_MODEL = "grok-code-chat"
 RESPONSES_MODEL = "gpt-5.4-luna"
 MESSAGES_MODEL = "claude-haiku-5.5"
 
@@ -69,6 +73,18 @@ API_MODELS = {
             "capabilities": {
                 "family": "claude",
                 "limits": {"max_context_window_tokens": 200000},
+                "supports": {"tool_calls": True, "streaming": True},
+            },
+        },
+        {
+            "id": LISTED_CHAT_MODEL,
+            "name": "Grok Code",
+            "version": "2026-07-15",
+            "model_picker_enabled": True,
+            "supported_endpoints": ["/chat/completions"],
+            "capabilities": {
+                "family": "grok",
+                "limits": {"max_context_window_tokens": 256000},
                 "supports": {"tool_calls": True, "streaming": True},
             },
         },
@@ -299,6 +315,27 @@ class GithubCopilotTests(unittest.TestCase):
             answers[-1]["content"], [{"kind": "text", "text": "from responses"}]
         )
 
+    def test_a_model_routes_by_the_endpoints_the_account_list_names(self):
+        app, provider = self.start(
+            LISTED_CHAT_MODEL, [text("from the list")], token="github-fixture-listed"
+        )
+        # Until the list has been fetched the model's family decides; the
+        # picker's fetch keeps what the list says each model is served on.
+        with app.api(
+            "/models?"
+            + urllib.parse.urlencode(
+                {"provider": "github-copilot", "endpoint": provider.url}
+            )
+        ) as response:
+            listed = [item["id"] for item in json.load(response)["items"]]
+        self.assertIn(LISTED_CHAT_MODEL, listed)
+
+        session = app.session()
+        self.ask(app, session, "hello")
+        [request] = provider.requests
+        self.assertTrue(request["path"].endswith("/chat/completions"), request["path"])
+        self.assertIn("messages", request["request"])
+
     def test_gemini_reasoning_text_with_usage_is_saved_and_replayed_to_compaction(self):
         thought = "compare the two routes"
         frame = {
@@ -444,7 +481,7 @@ class GithubCopilotTests(unittest.TestCase):
             listed = json.load(response)
         self.assertEqual(
             sorted(item["id"] for item in listed["items"]),
-            sorted([CHAT_MODEL, RESPONSES_MODEL, MESSAGES_MODEL]),
+            sorted([CHAT_MODEL, RESPONSES_MODEL, MESSAGES_MODEL, LISTED_CHAT_MODEL]),
         )
 
     @exclusive

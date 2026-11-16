@@ -119,6 +119,7 @@ fn resolve(
     images: types.ImageLimits(
       int.min(image_edge, types.anthropic_images.max_edge),
       types.anthropic_images.max_images,
+      types.anthropic_vision,
     ),
     output: extension.NoCeiling,
     cache_marks: messages.cache_marks(_, wire.cache_ttl_seconds),

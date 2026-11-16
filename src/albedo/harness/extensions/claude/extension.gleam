@@ -182,7 +182,10 @@ fn resolve(
         }
       },
       fn(connection) { wire.owner(connection.auth) },
-      types.anthropic_images,
+      types.ImageLimits(
+        ..types.anthropic_images,
+        vision: types.VisionProfile(..types.anthropic_vision, uploaded: True),
+      ),
     )
   Ok(
     extension.Upstream(..upstream, cache_marks: wire.cache_marks(auth.auth, _)),

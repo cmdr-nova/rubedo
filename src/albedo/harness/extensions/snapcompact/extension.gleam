@@ -46,8 +46,8 @@ const default_archive_percent = 20
 const max_frames = 80
 
 /// Inline base64 frame data one request may carry: gateways fail opaquely
-/// once a request carries a few MB. A frame is about 50 KB. The Claude
-/// provider uploads images through the files API, so it is exempt.
+/// once a request carries a few MB. A frame is about 50 KB. A provider whose
+/// vision profile says it takes uploads is exempt.
 const frame_data_budget = 3_000_000
 
 const frame_data_estimate = 50_000
@@ -556,14 +556,13 @@ fn survey(
       |> result.map(fn(split) { #(archive, split.0, split.1) })
       |> option.from_result
     })
-  let shape = fit(shape(context.model), context.images)
+  let shape = fit(shape(context.images.vision.geometry), context.images)
   let capacity = case context.session_window, context.capacity {
     Some(tokens), _ -> Some(tokens)
     None, Some(compaction.Capacity(tokens, _)) -> Some(tokens)
     None, None -> config.context_window_tokens
   }
-  let limit =
-    frame_budget(config, shape, context.reader, context.images, capacity)
+  let limit = frame_budget(config, shape, context.images, capacity)
   let #(previous, evicted, rest, current, status) = case resumed {
     None -> #(None, [], folded, folded, "not_needed")
     Some(#(archive, evicted, tail)) -> {
@@ -718,12 +717,10 @@ fn view(
 fn frame_budget(
   config: Config,
   shape: Shape,
-  reader: Option(compaction.Reader),
   images: types.ImageLimits,
   capacity: Option(Int),
 ) -> Int {
-  let cap =
-    option.lazy_unwrap(config.max_frames, fn() { provider_cap(reader, images) })
+  let cap = option.lazy_unwrap(config.max_frames, fn() { provider_cap(images) })
   let cost = compaction.image_tokens(shape.width, shape.rows * shape.pitch)
   case capacity {
     Some(tokens) ->
@@ -734,40 +731,18 @@ fn frame_budget(
 
 /// The frames a provider's requests may carry. A provider that states how
 /// many images a request takes keeps a tenth of them for the conversation's
-/// own; otherwise oh-my-pi's per-request image budgets apply: policy caps
-/// under the vendor limits (Anthropic 100, OpenAI 500, Gemini ~2500), with
-/// `antigravity` taking Anthropic's, since it also serves Claude models.
-fn provider_cap(
-  reader: Option(compaction.Reader),
-  limits: types.ImageLimits,
-) -> Int {
-  let provider = option.map(reader, fn(reader) { reader.provider })
-  let images = case limits.max_images, provider {
-    Some(images), _ -> images - images / 10
-    None, provider -> known_cap(provider)
+/// own; otherwise its declared `frame_cap` applies. Inline frames also stay
+/// within the byte budget, which a provider that takes uploads is exempt from.
+fn provider_cap(limits: types.ImageLimits) -> Int {
+  let images = case limits.max_images {
+    Some(images) -> images - images / 10
+    None -> limits.vision.frame_cap
   }
-  let bytes = case provider {
-    Some("claude") -> max_frames
-    _ -> frame_data_budget / frame_data_estimate
+  let bytes = case limits.vision.uploaded {
+    True -> max_frames
+    False -> frame_data_budget / frame_data_estimate
   }
   images |> int.min(bytes) |> int.min(max_frames)
-}
-
-fn known_cap(provider: Option(String)) -> Int {
-  case provider {
-    Some("anthropic")
-    | Some("amazon-bedrock")
-    | Some("openrouter")
-    | Some("antigravity") -> 90
-    Some("openai")
-    | Some("openai-codex")
-    | Some("google")
-    | Some("google-vertex")
-    | Some("google-gemini-cli") -> 200
-    Some("umans") -> 10
-    // oh-my-pi's floor for unmeasured providers; the strictest seen is ~5.
-    _ -> 5
-  }
 }
 
 fn observation(
@@ -815,20 +790,11 @@ pub fn fit(shape: Shape, limits: types.ImageLimits) -> Shape {
 }
 
 /// Geometry per vision stack: billing mode and measured glyph legibility.
-pub fn shape(model: String) -> Shape {
-  let name = string.lowercase(model)
-  case string.contains(name, "gemini") || string.contains(name, "google") {
-    True -> Shape(8, 22, 2048, 64)
-    False ->
-      case
-        string.contains(name, "gpt")
-        || string.contains(name, "codex")
-        || string.contains(name, "o3")
-        || string.contains(name, "o4")
-      {
-        True -> Shape(8, 22, 1568, 56)
-        False -> Shape(11, 16, 1568, 44)
-      }
+pub fn shape(geometry: types.VisionGeometry) -> Shape {
+  case geometry {
+    types.GeminiGeometry -> Shape(8, 22, 2048, 64)
+    types.OpenaiGeometry -> Shape(8, 22, 1568, 56)
+    types.AnthropicGeometry | types.DefaultGeometry -> Shape(11, 16, 1568, 44)
   }
 }
 

@@ -213,9 +213,23 @@ by [`catalog.input_modalities`](../src/albedo/openai_api/catalog.gleam)) in
 with them, completed from models.dev. A model that reports only text input then
 gets its images projected out instead of sent to a server that would refuse
 them. A model whose list entry omits the field keeps the old behavior. The
+extension's picker keeps a model that reports `architecture.output_modalities`
+(read by `catalog.output_modalities`) when it lists `text`, and hides one that
+does not; only a listed model without that field is judged by its ID's name. The
 [ordinary HTTP client](../src/albedo/harness/sdk/http.gleam) preserves response
 headers for conditional catalog requests. Mixed-credential catalog reads do not
 establish model-session affinity.
+
+The
+[GitHub Copilot catalog](../src/albedo/harness/extensions/github_copilot/catalog.gleam)
+keeps the `supported_endpoints` of each model its `/models` fetch lists in
+`github-copilot-endpoints-<hash>.json` per API endpoint. Each session's
+connection carries them, and the
+[wire](../src/albedo/harness/extensions/github_copilot/wire.gleam) sends a model
+to Chat Completions, Responses or Messages by what the list names. A model
+listed on several endpoints keeps the route its family usually takes when that
+is among them. Before a list has been fetched, or for a model it does not name,
+the family decides.
 
 Codex reads `codex-models.json` from the correctly encoded home path. If that
 file is absent, it checks the legacy path that treated UTF-8 bytes as Unicode

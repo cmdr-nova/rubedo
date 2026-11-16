@@ -107,7 +107,12 @@ pub fn pool(
         _ ->
           Ok(Connection(
             access,
-            wire.client(access.session.endpoint, access.session.token, session),
+            wire.client(
+              access.session.endpoint,
+              access.session.token,
+              session,
+              catalog.served_endpoints(home, access.session.endpoint),
+            ),
           ))
       }
     },

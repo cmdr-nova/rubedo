@@ -148,6 +148,7 @@ fn resolve(
       images: types.ImageLimits(
         int.min(config.image_edge, types.max_image_edge),
         None,
+        vision_profile(connection.client.base_url),
       ),
       output: output_ceiling(connection.client.base_url),
       count: case connection.client.protocol {
@@ -174,15 +175,33 @@ fn responses_count(client: types.Client) -> token_count.Endpoint {
 /// limit, so a catalogued ceiling it was not asked for narrows the route; it
 /// gets only a limit the caller names.
 pub fn output_ceiling(base_url: String) -> extension.OutputCeiling {
-  let host =
-    uri.parse(base_url)
-    |> result.map(fn(parsed) { option.unwrap(parsed.host, "") })
-    |> result.unwrap("")
-    |> string.lowercase
-  case host == "openrouter.ai" || string.ends_with(host, ".openrouter.ai") {
+  case is_openrouter(host_of(base_url)) {
     True -> extension.ProviderCeiling
     False -> extension.NoCeiling
   }
+}
+
+/// OpenAI's own endpoint is read by OpenAI's vision stack. OpenRouter fronts
+/// any vendor's, so it states none but takes Anthropic's request budget; any
+/// other host is unmeasured.
+fn vision_profile(base_url: String) -> types.VisionProfile {
+  let host = host_of(base_url)
+  case host == "api.openai.com", is_openrouter(host) {
+    True, _ -> types.openai_vision
+    _, True -> types.VisionProfile(types.DefaultGeometry, False, 90)
+    False, False -> types.default_vision
+  }
+}
+
+fn is_openrouter(host: String) -> Bool {
+  host == "openrouter.ai" || string.ends_with(host, ".openrouter.ai")
+}
+
+fn host_of(base_url: String) -> String {
+  uri.parse(base_url)
+  |> result.map(fn(parsed) { option.unwrap(parsed.host, "") })
+  |> result.unwrap("")
+  |> string.lowercase
 }
 
 fn fast_mode(context: extension.ModelContext) -> extension.FastMode {
@@ -367,7 +386,8 @@ fn models(
   case status {
     200 -> {
       save_modalities(home, endpoint, model_catalog.input_modalities(body))
-      model_catalog.ids(body, is_chat_model)
+      let produces = model_catalog.output_modalities(body)
+      model_catalog.ids(body, fn(id) { is_chat_model(id, produces) })
     }
     _ -> Error("endpoint returned HTTP " <> int.to_string(status))
   }
@@ -428,12 +448,17 @@ fn modalities_file(endpoint: String) -> String {
   "openai-modalities-" <> id <> ".json"
 }
 
-// Keep non-chat entitlements out of every compatible endpoint's picker.
-fn is_chat_model(id: String) -> Bool {
-  let lowered = string.lowercase(id)
+// Keep non-chat entitlements out of every compatible endpoint's picker: a
+// model that lists its outputs is a chat model when it produces text, and the
+// id name filter judges only the models whose row lists none.
+fn is_chat_model(id: String, produces: List(#(String, List(String)))) -> Bool {
   id != "auto"
-  && !list.any(
-    ["audio", "tts", "realtime", "image", "wan", "asr", "livetranslate"],
-    fn(marker) { string.contains(lowered, marker) },
-  )
+  && case list.key_find(produces, id) {
+    Ok(outputs) -> list.contains(outputs, "text")
+    Error(Nil) ->
+      !list.any(
+        ["audio", "tts", "realtime", "image", "wan", "asr", "livetranslate"],
+        fn(marker) { string.contains(string.lowercase(id), marker) },
+      )
+  }
 }

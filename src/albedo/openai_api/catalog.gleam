@@ -38,10 +38,20 @@ pub fn ids(
 /// OpenRouter and llama.cpp-style servers list them. Models without the field
 /// are left out, so an absent list never reads as text-only.
 pub fn input_modalities(body: BitArray) -> List(#(String, List(String))) {
+  modalities(body, "input_modalities")
+}
+
+/// What each model reports it produces under `architecture`; a chat model
+/// lists `text`. Models without the field are left out.
+pub fn output_modalities(body: BitArray) -> List(#(String, List(String))) {
+  modalities(body, "output_modalities")
+}
+
+fn modalities(body: BitArray, field: String) -> List(#(String, List(String))) {
   let row = {
     use id <- decode.field("id", decode.string)
     use modalities <- decode.subfield(
-      ["architecture", "input_modalities"],
+      ["architecture", field],
       decode.list(decode.string),
     )
     decode.success(#(id, modalities))

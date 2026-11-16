@@ -6,6 +6,7 @@ import albedo/harness/extensions/github_copilot/wire as copilot
 import albedo/harness/extensions/opencode_go/wire as opencode
 import albedo/openai_api
 import albedo/openai_api/types
+import gleam/dict
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -17,7 +18,12 @@ import gleam/string_tree.{type StringTree}
 fn materialize(body: StringTree) -> Result(String, String)
 
 fn copilot_client() -> copilot.Client {
-  copilot.client("https://api.githubcopilot.com", "token", "session")
+  copilot.client(
+    "https://api.githubcopilot.com",
+    "token",
+    "session",
+    dict.new(),
+  )
 }
 
 fn opencode_client() -> opencode.Client {

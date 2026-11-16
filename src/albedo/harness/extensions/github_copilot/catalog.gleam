@@ -4,13 +4,17 @@
 //// so a shared model id elsewhere stays another catalog's to describe.
 
 import albedo/harness/extensions/github_copilot/accounts
+import albedo/harness/extensions/github_copilot/wire
 import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/sdk/credentials
+import albedo/harness/sdk/digest
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/file
 import albedo/harness/sdk/http
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/settings
 import gleam/bool
+import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
@@ -76,10 +80,66 @@ fn models(
     http.Timeouts(10_000, 5000),
   ))
   case status {
-    200 -> chat_model_ids(body)
+    200 -> {
+      save_endpoints(home, access.session.endpoint, listed_endpoints(body))
+      chat_model_ids(body)
+    }
     401 -> Error("GitHub Copilot refused the credential")
     _ -> Error("endpoint returned HTTP " <> int.to_string(status))
   }
+}
+
+/// The endpoints each model is served on, by `wire.served_key`, as the list's
+/// `supported_endpoints` give them. A model whose row names none is left out.
+fn listed_endpoints(body: BitArray) -> Dict(String, List(String)) {
+  let row = {
+    use id <- decode.field("id", decode.string)
+    use endpoints <- decode.field(
+      "supported_endpoints",
+      decode.list(decode.string),
+    )
+    decode.success(#(wire.served_key(id), endpoints))
+  }
+  json.parse_bits(body, decode.at(["data"], decode.list(decode.dynamic)))
+  |> result.unwrap([])
+  |> list.filter_map(fn(item) { decode.run(item, row) })
+  |> dict.from_list
+}
+
+fn save_endpoints(
+  home: String,
+  api: String,
+  endpoints: Dict(String, List(String)),
+) -> Nil {
+  let text =
+    json.dict(endpoints, fn(id) { id }, json.array(_, json.string))
+    |> json.to_string
+  let _ = file.home_write(home, endpoints_file(api), text)
+  Nil
+}
+
+/// What the last /models fetch from the Copilot API at `api` said each model
+/// is served on; empty until one was fetched.
+pub fn served_endpoints(
+  home: String,
+  api: String,
+) -> Dict(String, List(String)) {
+  file.home_read(home, endpoints_file(api))
+  |> result.try(fn(bytes) {
+    json.parse_bits(
+      bytes,
+      decode.dict(decode.string, decode.list(decode.string)),
+    )
+    |> result.replace_error(Nil)
+  })
+  |> result.unwrap(dict.new())
+}
+
+/// One file per Copilot API endpoint, named by a hash of its url.
+fn endpoints_file(api: String) -> String {
+  "github-copilot-endpoints-"
+  <> digest.hex(digest.sha256(<<string.trim(api):utf8>>))
+  <> ".json"
 }
 
 /// The usable ids, sorted and deduplicated. Invalid JSON and a body without a
