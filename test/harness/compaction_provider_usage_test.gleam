@@ -6,6 +6,7 @@ import albedo/harness/extensions
 import albedo/harness/extensions/snapcompact/extension as snapcompact
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
+import albedo/harness/size
 import albedo/openai_api/types
 import gleam/list
 import gleam/option.{None, Some}
@@ -51,6 +52,7 @@ pub fn visual_trigger_prefers_provider_count_test() -> Nil {
       fn() { False },
       None,
       extension.unscoped(runtime.ledger(host)),
+      compaction.estimated_sizing(size.Route("", "model"), "", []),
     )
   let large =
     list.map([1, 2, 3], fn(_) { types.User(string.repeat("x", 40_000)) })

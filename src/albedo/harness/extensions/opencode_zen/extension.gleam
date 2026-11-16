@@ -88,6 +88,7 @@ fn upstream(client: wire.Client) -> extension.Upstream {
     types.any_images,
     extension.NoCeiling,
     None,
+    None,
   )
 }
 

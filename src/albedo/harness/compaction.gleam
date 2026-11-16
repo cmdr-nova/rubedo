@@ -4,6 +4,7 @@ import albedo/harness/sdk/image_codec
 import albedo/harness/sdk/note
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo/harness/size
 import albedo/openai_api/reasoning
 import albedo/openai_api/types
 import albedo/text_scalars
@@ -185,6 +186,37 @@ pub type Context {
     /// The store scoped to the extension whose strategy or notes layer runs.
     /// `extension.compaction` and `extension.notes` set it before each call.
     storage: storage.Storage,
+    /// How big the requests and rows this strategy weighs are.
+    sizing: Sizing,
+  )
+}
+
+/// How big a session's requests and history rows are, in provider tokens.
+pub type Sizing {
+  Sizing(
+    /// The request the session would send with `inputs` as its history,
+    /// instructions and tools included: the provider's count when its route
+    /// has a count endpoint, else what reported usage measured plus an
+    /// estimate of what it does not cover.
+    request: fn(List(types.Input)) -> size.Total,
+    /// Each of `inputs`: measured from the reported usage of the calls that
+    /// wrote and first sent it, else estimated.
+    inputs: fn(List(types.Input)) -> List(size.Size),
+  )
+}
+
+/// Sizing for a caller with no provider numbers: every size estimated for
+/// `route`, the request with `instructions` and `tools` around its inputs.
+pub fn estimated_sizing(
+  route: size.Route,
+  instructions: String,
+  tools: List(types.Tool),
+) -> Sizing {
+  Sizing(
+    fn(inputs) {
+      size.total([size.estimate_request(route, instructions, tools, inputs)])
+    },
+    fn(inputs) { list.map(inputs, fn(input) { size.estimate(route, [input]) }) },
   )
 }
 

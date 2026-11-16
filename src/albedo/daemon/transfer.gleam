@@ -222,6 +222,8 @@ pub fn adapter() -> transfer.Adapter {
 fn shifts() -> List(transfer.Shift) {
   [
     Shift("transcript", "seq", Transcript),
+    Shift("transcript", "produced_by", RowId("provider_requests")),
+    Shift("transcript", "first_sent_by", RowId("provider_requests")),
     Shift("transcript_calls", "seq", Transcript),
     Shift("transcript_quarantine", "seq", Transcript),
     Shift("submission_events", "seq", Transcript),

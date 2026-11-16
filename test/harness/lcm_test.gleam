@@ -452,6 +452,7 @@ pub fn the_trigger_reads_the_tokens_the_provider_reported_test() -> Nil {
       fn(_) { Nil },
       compaction.unprojected,
       fn() { False },
+      None,
     )
   }
   // Under the 90% trigger by albedo's own count, over it by the provider's.
@@ -496,6 +497,7 @@ pub fn a_leaf_summarizes_its_rows_as_the_requests_provider_reads_them_test() -> 
       fn(_) { Nil },
       fn(rows) { Ok(list.map(rows, fn(_) { types.Assistant("converted") })) },
       fn() { False },
+      None,
     )
   runtime.stop(host)
 }
@@ -851,6 +853,7 @@ pub fn the_tail_is_the_uncovered_rows_as_the_provider_reads_them_test() -> Nil {
       fn(_) { Nil },
       project,
       fn() { False },
+      None,
     )
   let assert [_, ..tail] = prepared.inputs
   tail
@@ -922,6 +925,7 @@ fn prepare_reported(
     fn(_) { Nil },
     compaction.unprojected,
     fn() { False },
+    None,
   )
 }
 

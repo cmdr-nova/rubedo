@@ -82,6 +82,7 @@ fn resolve(
       types.any_images,
       extension.NoCeiling,
       None,
+      None,
     ))
   })
 }

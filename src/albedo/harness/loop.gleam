@@ -27,10 +27,12 @@ import albedo/harness/sdk/projection
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
+import albedo/harness/size
 import albedo/openai_api/refusal
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/bool
+import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
@@ -499,6 +501,11 @@ fn converse(
       Some(int.max(0, sent.finished_ms - sent.started_ms)),
       cache_loss,
     )
+  // Each report teaches the route's estimate how the provider counts.
+  let _ =
+    option.map(turn.usage, fn(usage) {
+      size.observe(route(state), usage.input_tokens, request)
+    })
   let replay = list.map(turn.output, types.Replay)
   // The request row learns the seq of the row it produced, and the session
   // its usage, in the response's own commit.
@@ -519,6 +526,7 @@ fn converse(
           types.Complete, _ | types.ToolCalls, _ -> Some("commentary")
           _, _ -> None
         },
+        sent_rows(state, history_entries),
       ),
     )),
   )
@@ -1220,7 +1228,94 @@ fn prepare(
       |> result.map(list.reverse)
     },
     fn() { cached(state) },
+    Some(sizing(state, original_entries)),
   )
+}
+
+/// The route this turn's sizes are learned and estimated for.
+fn route(state: Loop) -> size.Route {
+  size.Route(state.upstream.endpoint, state.model)
+}
+
+/// How big this turn's requests and rows are: the provider's count of a
+/// request when its route has a count endpoint, else the usage it reported
+/// for the last request plus an estimate of what arrived since; each row
+/// from the reported usage of the calls that wrote and first sent it.
+fn sizing(
+  state: Loop,
+  original_entries: List(transcript.Entry),
+) -> compaction.Sizing {
+  let route = route(state)
+  let prompt = request_prompt(state)
+  let original = list.map(original_entries, fn(entry) { entry.input })
+  let counted = fn(inputs) {
+    use count <- option.then(state.upstream.count)
+    request(state, prompt, match_entries(original_entries, inputs))
+    |> count
+    |> option.from_result
+  }
+  compaction.Sizing(
+    request: fn(inputs) {
+      let continues = case state.reported {
+        Some(usage) ->
+          usage.history_items <= list.length(inputs)
+          && list.take(inputs, usage.history_items)
+          == list.take(original, usage.history_items)
+        None -> False
+      }
+      case counted(inputs), state.reported {
+        Some(tokens), _ ->
+          size.total([size.Measured(tokens, size.CountEndpoint)])
+        None, Some(usage) if continues ->
+          size.total([
+            size.Measured(usage.tokens, size.ReportedUsage),
+            size.estimate(route, list.drop(inputs, usage.history_items)),
+          ])
+        None, _ -> {
+          let empty = request(state, prompt, [])
+          size.total([
+            size.estimate_request(
+              route,
+              option.unwrap(empty.instructions, ""),
+              empty.tools,
+              inputs,
+            ),
+          ])
+        }
+      }
+    },
+    inputs: fn(inputs) { row_sizes(state, route, original_entries, inputs) },
+  )
+}
+
+/// Each of `inputs` as reported usage priced the row it came from, else
+/// estimated.
+fn row_sizes(
+  state: Loop,
+  route: size.Route,
+  entries: List(transcript.Entry),
+  inputs: List(types.Input),
+) -> List(size.Size) {
+  let seqs =
+    entries
+    |> list.filter_map(fn(entry) {
+      case entry.source {
+        Some(transcript.SourceRef(session, seq)) if session == state.session ->
+          Ok(#(entry.input, seq))
+        _ -> Error(Nil)
+      }
+    })
+    |> dict.from_list
+  let asked = list.filter_map(inputs, fn(input) { dict.get(seqs, input) })
+  let costs =
+    requests.row_costs(runtime.ledger(state.host), state.session, asked)
+    |> result.unwrap(dict.new())
+  list.map(inputs, fn(input) {
+    case dict.get(seqs, input) |> result.try(dict.get(costs, _)) {
+      Ok(tokens) -> size.Measured(tokens, size.ReportedUsage)
+      Error(Nil) -> size.estimate(route, [input])
+    }
+  })
 }
 
 /// Estimate only inputs appended after the measured response. Its replay,
@@ -1519,6 +1614,17 @@ fn overflowed(
     }
     _, _ -> otherwise()
   }
+}
+
+/// The seqs of this session's transcript rows a request carried.
+fn sent_rows(state: Loop, entries: List(transcript.Entry)) -> List(Int) {
+  list.filter_map(entries, fn(entry) {
+    case entry.source {
+      Some(transcript.SourceRef(session, seq)) if session == state.session ->
+        Ok(seq)
+      _ -> Error(Nil)
+    }
+  })
 }
 
 /// Goes on with an answered call; a resumed one starts the step again from

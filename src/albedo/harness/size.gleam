@@ -1,0 +1,260 @@
+//// How many tokens something takes, as a typed fact: a number the provider
+//// gave, from its count endpoint or the usage it reported, or an estimate
+//// this module made, labelled with the correction it used.
+////
+//// This is the one place albedo estimates tokens, and only for what no
+//// provider number covers yet: rows a route without a count endpoint has not
+//// sent, rows written before calls were linked, and stored summaries no call
+//// is linked to. The estimate is a crude length measure multiplied by a
+//// correction learned from the provider's own reported usage on the same
+//// route and model (see `observe`), so it drifts toward the provider's
+//// numbers and never stands in for one that exists. Nothing else turns
+//// lengths into tokens.
+
+import albedo/harness/sdk/memo
+import albedo/openai_api/types
+import gleam/dynamic/decode
+import gleam/int
+import gleam/json
+import gleam/list
+import gleam/option.{type Option}
+import gleam/string
+
+/// Where a measured number came from.
+pub type Source {
+  /// The provider's count endpoint, asked about this very request.
+  CountEndpoint
+  /// The usage the provider reported for calls that carried it.
+  ReportedUsage
+}
+
+pub type Size {
+  Measured(tokens: Int, source: Source)
+  /// A crude length estimate times `correction`, for what no provider
+  /// number covers.
+  Estimated(tokens: Int, correction: Correction)
+}
+
+/// Provider tokens per thousand crude ones on one route and model.
+pub type Correction {
+  /// Fewer than `settled` reports: the largest ratio seen, or the prior
+  /// before any, so an early estimate errs high.
+  Provisional(per_mille: Int, reports: Int)
+  /// A moving average of the ratio over the route's reports.
+  Calibrated(per_mille: Int)
+}
+
+/// How a mix of sizes adds up: what providers measured and what was
+/// estimated, kept apart so whoever shows it can say which is which.
+pub type Total {
+  Total(measured: Int, estimated: Int, correction: Option(Correction))
+}
+
+pub fn tokens(size: Size) -> Int {
+  case size {
+    Measured(tokens, _) | Estimated(tokens, _) -> tokens
+  }
+}
+
+pub fn total(sizes: List(Size)) -> Total {
+  list.fold(sizes, Total(0, 0, option.None), fn(sum, size) {
+    case size {
+      Measured(tokens, _) -> Total(..sum, measured: sum.measured + tokens)
+      Estimated(tokens, correction) ->
+        Total(
+          ..sum,
+          estimated: sum.estimated + tokens,
+          correction: option.Some(correction),
+        )
+    }
+  })
+}
+
+pub fn total_tokens(total: Total) -> Int {
+  total.measured + total.estimated
+}
+
+/// How `size` was taken, in the words the inspector and logs show.
+pub fn describe(size: Size) -> String {
+  case size {
+    Measured(_, CountEndpoint) -> "counted by the provider"
+    Measured(_, ReportedUsage) -> "from the provider's reported usage"
+    Estimated(_, correction) -> "estimated, " <> describe_correction(correction)
+  }
+}
+
+pub fn describe_total(total: Total) -> String {
+  case total.estimated, total.correction {
+    0, _ -> "from provider numbers"
+    _, option.Some(correction) ->
+      int.to_string(total.estimated)
+      <> " of it estimated, "
+      <> describe_correction(correction)
+    _, option.None -> int.to_string(total.estimated) <> " of it estimated"
+  }
+}
+
+fn describe_correction(correction: Correction) -> String {
+  case correction {
+    Provisional(per_mille, reports) ->
+      "provisional correction x"
+      <> per_mille_text(per_mille)
+      <> " after "
+      <> int.to_string(reports)
+      <> " report(s)"
+    Calibrated(per_mille) ->
+      "corrected x" <> per_mille_text(per_mille) <> " from reported usage"
+  }
+}
+
+fn per_mille_text(per_mille: Int) -> String {
+  int.to_string(per_mille / 1000)
+  <> "."
+  <> string.pad_start(int.to_string(per_mille % 1000 / 10), 2, "0")
+}
+
+/// Reports needed before the moving average replaces the ceiling.
+const settled = 3
+
+/// The correction before a route has reported anything: half again the
+/// crude measure, so an unknown route is priced high rather than low.
+const prior = 1500
+
+/// The route a correction is learned for: where the requests go, and the
+/// model that reads them.
+pub type Route {
+  Route(endpoint: String, model: String)
+}
+
+/// A route's moving average ratio, the largest ratio seen, and how many
+/// reports taught them.
+type Learned =
+  #(Int, Int, Int)
+
+fn learned() -> memo.Memo(Learned) {
+  memo.new("size_corrections", {
+    use average <- decode.field(0, decode.int)
+    use ceiling <- decode.field(1, decode.int)
+    use reports <- decode.field(2, decode.int)
+    decode.success(#(average, ceiling, reports))
+  })
+}
+
+const remembered = 604_800_000
+
+fn key(route: Route) -> String {
+  route.endpoint <> "\n" <> route.model
+}
+
+/// The correction `route` has learned so far.
+pub fn correction(route: Route) -> Correction {
+  case memo.get(learned(), key(route)) {
+    Error(Nil) -> Provisional(prior, 0)
+    Ok(#(_, ceiling, reports)) if reports < settled ->
+      Provisional(int.max(ceiling, prior), reports)
+    Ok(#(average, _, _)) -> Calibrated(average)
+  }
+}
+
+/// Learns from one call on `route`: the provider reported `input` tokens for
+/// a request whose instructions, tools and inputs were `request`.
+pub fn observe(route: Route, input: Int, request: types.Request) -> Nil {
+  let crude = crude_request(request)
+  case crude > 0 && input > 0 {
+    False -> Nil
+    True -> {
+      let ratio = input * 1000 / crude
+      let next = case memo.get(learned(), key(route)) {
+        Error(Nil) -> #(ratio, ratio, 1)
+        Ok(#(average, ceiling, reports)) -> #(
+          { average * 7 + ratio * 3 } / 10,
+          int.max(ceiling, ratio),
+          reports + 1,
+        )
+      }
+      memo.put_for(learned(), key(route), next, remembered)
+    }
+  }
+}
+
+/// The estimate for `inputs` on `route`, for inputs no provider number covers.
+pub fn estimate(route: Route, inputs: List(types.Input)) -> Size {
+  let correction = correction(route)
+  Estimated(
+    list.fold(inputs, 0, fn(sum, input) { sum + crude_input(input) })
+      * per_mille(correction)
+      / 1000,
+    correction,
+  )
+}
+
+/// The estimate for a request of `instructions`, `tools` and `inputs` on
+/// `route`, for a request no provider number covers.
+pub fn estimate_request(
+  route: Route,
+  instructions: String,
+  tools: List(types.Tool),
+  inputs: List(types.Input),
+) -> Size {
+  let correction = correction(route)
+  Estimated(
+    crude_request(types.Request(
+      route.model,
+      option.Some(instructions),
+      inputs,
+      tools,
+      option.None,
+      types.defaults,
+    ))
+      * per_mille(correction)
+      / 1000,
+    correction,
+  )
+}
+
+fn per_mille(correction: Correction) -> Int {
+  case correction {
+    Provisional(per_mille, _) | Calibrated(per_mille) -> per_mille
+  }
+}
+
+// The crude measure: four bytes a token, a little framing per item, and
+// images by 512-pixel tiles. Only `estimate` and `observe` read it, the one
+// through the correction the other learns.
+
+fn crude_request(request: types.Request) -> Int {
+  crude_text(option.unwrap(request.instructions, ""))
+  + list.fold(request.tools, 0, fn(sum, tool) {
+    sum
+    + crude_text(tool.name)
+    + crude_text(tool.description)
+    + crude_text(json.to_string(tool.parameters))
+  })
+  + list.fold(request.input, 0, fn(sum, input) { sum + crude_input(input) })
+}
+
+fn crude_text(text: String) -> Int {
+  { string.byte_size(text) + 3 } / 4
+}
+
+fn crude_input(input: types.Input) -> Int {
+  case input {
+    types.User(text) | types.Assistant(text) -> crude_text(text) + 12
+    types.UserImage(text, images) ->
+      crude_text(text) + crude_images(images) + 12
+    types.ToolOutput(id, output, images) ->
+      crude_text(id <> output) + crude_images(images) + 12
+    types.Replay(item) -> { types.replay_bytes(item) + 3 } / 4 + 12
+  }
+}
+
+fn crude_images(images: List(types.Image)) -> Int {
+  list.fold(images, 0, fn(sum, image) {
+    let #(_, width, height, _) = types.image_meta(image)
+    sum + 105 + 170 * tiles(width) * tiles(height)
+  })
+}
+
+fn tiles(pixels: Int) -> Int {
+  { pixels + 511 } / 512
+}

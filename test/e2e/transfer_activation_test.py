@@ -342,6 +342,30 @@ class ActivationTests(unittest.TestCase):
         self.assertEqual(calls_on(self.target), target_calls + 1)
         self.assertEqual(calls_on(self.app.daemon), source_calls)
 
+    def test_moved_rows_still_link_to_the_calls_that_produced_and_sent_them(self):
+        session = self.app.session(name="links transfer")
+        self.app.prompt(session, "a call made on the source").close()
+        self.app.idle(session)
+        transfer, _, _ = self.moved(session)
+        self.activate(transfer)
+        self.assertIsNone(self.until(transfer, {"active"})["error"])
+        path = self.target.home / "albedo.sqlite"
+        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
+            calls = {
+                row[0]
+                for row in db.execute(
+                    "SELECT id FROM provider_requests WHERE session=?", (session,)
+                )
+            }
+            links = db.execute(
+                "SELECT produced_by, first_sent_by FROM transcript WHERE session=? "
+                "ORDER BY seq",
+                (session,),
+            ).fetchall()
+        linked = [call for row in links for call in row if call is not None]
+        self.assertTrue(linked, links)
+        self.assertLessEqual(set(linked), calls, links)
+
     def test_a_folded_session_goes_live_numbered_after_the_targets_rows(self):
         session = self.folded_session()
         before = self.history(self.app.daemon, session)

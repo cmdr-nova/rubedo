@@ -480,6 +480,10 @@ pub type Upstream {
     output: OutputCeiling,
     /// Actual session effort, filled by runtime binding after resolving intent.
     resolved_effort: Option(types.Effort),
+    /// The provider's own count of the input tokens a request would take,
+    /// asked of its count endpoint. None when the route has none; nothing
+    /// estimates one in its place.
+    count: Option(fn(types.Request) -> Result(Int, types.Error)),
   )
 }
 

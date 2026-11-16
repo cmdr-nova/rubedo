@@ -10,11 +10,13 @@ import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/profiles
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings_store
+import albedo/harness/sdk/token_count
 import albedo/openai_api/types
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -87,6 +89,23 @@ pub fn upstream(
     fn(connection) { label(connection.account) },
     types.any_images,
   )
+}
+
+/// The provider's count of a request, asked through the pool's current
+/// connection: `endpoint` says where that connection's provider answers it
+/// and `body` encodes the request as the endpoint takes it.
+pub fn count(
+  pool: rotation.Pool(Connection),
+  endpoint: fn(types.Client) -> token_count.Endpoint,
+  body: fn(types.Request) -> Result(json.Json, types.Error),
+) -> fn(types.Request) -> Result(Int, types.Error) {
+  fn(request) {
+    use connection <- result.try(
+      pool.current() |> result.map_error(types.InvalidRequest),
+    )
+    use body <- result.try(body(request))
+    token_count.ask(endpoint(connection.client), body)
+  }
 }
 
 /// Selects the current connection before checking provider-owned Fast mode policy.

@@ -518,8 +518,16 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
             #("progress_call_id", "TEXT"),
             #("tool_title", "TEXT"),
             #("tool_failed", "INTEGER"),
+            #("produced_by", "INTEGER"),
+            #("first_sent_by", "INTEGER"),
           ]),
         )
+        // Rows written before calls were linked stay unlinked: `since` is
+        // the last of them, and no call claims to have first sent them.
+        use _ <- result.try(store.exec(
+          db,
+          "CREATE TABLE IF NOT EXISTS transcript_links(since INTEGER NOT NULL); INSERT INTO transcript_links(since) SELECT COALESCE(MAX(seq),0) FROM transcript WHERE NOT EXISTS (SELECT 1 FROM transcript_links); CREATE INDEX IF NOT EXISTS transcript_unsent ON transcript(session,seq) WHERE first_sent_by IS NULL",
+        ))
         use _ <- result.try(store.exec(
           db,
           "UPDATE sessions SET transcript_count=(SELECT COUNT(*) FROM transcript WHERE session=sessions.id) WHERE transcript_count IS NULL; CREATE TRIGGER IF NOT EXISTS transcript_summary_insert AFTER INSERT ON transcript BEGIN UPDATE sessions SET transcript_count=COALESCE(transcript_count,0)+1 WHERE id=NEW.session; END; CREATE TRIGGER IF NOT EXISTS transcript_summary_delete AFTER DELETE ON transcript BEGIN UPDATE sessions SET transcript_count=transcript_count-1 WHERE id=OLD.session; END",
@@ -2708,15 +2716,19 @@ pub type ToolIdentity {
 /// What a model response's commit also saves in its transaction: the seq of
 /// its first assistant row on the provider request row that produced it, and
 /// the session's latest usage. One commit, so one sync, per model response.
+/// Its rows link to `request` as the call that produced them, and the rows
+/// at `sent` that no call had sent before link to it as their first sender:
+/// what a row costs is read from those calls' reported usage.
 pub type Follow {
   Follow(
     request: Option(Int),
     usage: Option(usage.Metadata),
     phase: Option(String),
+    sent: List(Int),
   )
 }
 
-pub const no_follow = Follow(None, None, None)
+pub const no_follow = Follow(None, None, None, [])
 
 /// Appends a model response's inputs; `thought_ms`, how long the model
 /// thought before it, is kept on the first that shows the thinking. Answers
@@ -2846,7 +2858,7 @@ fn commit_with_letters(
           use _ <- result.try(
             store.run(
               db,
-              "INSERT INTO transcript(session,payload,timestamp,provider,thought_ms,row_class,turn_id,progress_call_id,tool_title,tool_failed,phase,stamped) VALUES(?,?,?,?,?,?,?,?,?,?,?,1)",
+              "INSERT INTO transcript(session,payload,timestamp,provider,thought_ms,row_class,turn_id,progress_call_id,tool_title,tool_failed,phase,produced_by,stamped) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,1)",
               [
                 sqlight.text(id),
                 sqlight.blob(codec.pack(input)),
@@ -2881,6 +2893,7 @@ fn commit_with_letters(
                   },
                 ),
                 sqlight.nullable(sqlight.text, entry.phase),
+                sqlight.nullable(sqlight.int, follow.request),
               ],
             ),
           )
@@ -2941,6 +2954,10 @@ fn commit_with_letters(
         Some(row), Some(seq) -> requests.attach_in(db, id, row, seq)
         _, _ -> Ok(Nil)
       })
+      use _ <- result.try(case follow.request {
+        Some(row) -> first_sent_in(db, id, row, follow.sent, turn_id)
+        None -> Ok(Nil)
+      })
       use _ <- result.try(case follow.usage {
         Some(metadata) -> record_usage_in(db, id, metadata)
         None -> Ok(Nil)
@@ -2949,6 +2966,28 @@ fn commit_with_letters(
     })
     |> result.map(fn(linked) { #(timestamp, linked) })
   })
+}
+
+/// Links to `request` the rows it carried that no earlier call sent: the
+/// stored rows at `seqs`, and the rows its own turn committed before it,
+/// which the turn's loop holds without their seqs.
+fn first_sent_in(
+  db: sqlight.Connection,
+  session: String,
+  request: Int,
+  seqs: List(Int),
+  turn_id: Option(String),
+) -> Result(Nil, String) {
+  store.run(
+    db,
+    "UPDATE transcript SET first_sent_by=?1 WHERE session=?2 AND seq>(SELECT since FROM transcript_links) AND first_sent_by IS NULL AND produced_by IS NOT ?1 AND (seq IN (SELECT value FROM json_each(?3)) OR turn_id=?4)",
+    [
+      sqlight.int(request),
+      sqlight.text(session),
+      sqlight.text(json.to_string(json.array(seqs, json.int))),
+      sqlight.nullable(sqlight.text, turn_id),
+    ],
+  )
 }
 
 fn usage_decoder() -> decode.Decoder(Option(usage.Metadata)) {

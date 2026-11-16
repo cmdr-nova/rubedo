@@ -109,6 +109,31 @@ pub fn fields(
   ttl: Option(Int),
   detail_tag: Option(String),
 ) -> Result(List(#(String, Json)), Error) {
+  use max_tokens <- result.try(types.required_output_limit(
+    request,
+    "Anthropic Messages",
+  ))
+  prompt_fields(request, ttl, detail_tag, [
+    #("max_tokens", json.int(max_tokens)),
+    #("stream", json.bool(True)),
+  ])
+}
+
+/// The fields `/messages/count_tokens` takes: what the model reads, without
+/// the output limit or streaming.
+pub fn count_fields(
+  request: Request,
+  detail_tag: Option(String),
+) -> Result(List(#(String, Json)), Error) {
+  prompt_fields(request, None, detail_tag, [])
+}
+
+fn prompt_fields(
+  request: Request,
+  ttl: Option(Int),
+  detail_tag: Option(String),
+  generation: List(#(String, Json)),
+) -> Result(List(#(String, Json)), Error) {
   let ttl = case request.options.cache {
     True -> ttl
     False -> None
@@ -117,10 +142,6 @@ pub fn fields(
     request.model == "",
     Error(InvalidRequest("invalid Anthropic Messages model")),
   )
-  use max_tokens <- result.try(types.required_output_limit(
-    request,
-    "Anthropic Messages",
-  ))
   use messages <- result.try(
     list.try_fold(
       mark_last(request.input, fn(input, last) { #(input, last) }),
@@ -151,8 +172,7 @@ pub fn fields(
   let fields = [
     #("model", json.string(request.model)),
     #("messages", json.preprocessed_array(messages)),
-    #("max_tokens", json.int(max_tokens)),
-    #("stream", json.bool(True)),
+    ..generation
   ]
   let fields = case system_field(request, ttl) {
     Some(system) -> [#("system", system), ..fields]

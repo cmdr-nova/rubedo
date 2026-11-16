@@ -122,6 +122,7 @@ fn resolve(
     ),
     output: extension.NoCeiling,
     cache_marks: messages.cache_marks(_, wire.cache_ttl_seconds),
+    count: Some(key_accounts.count(pool, wire.count_endpoint, wire.count_body)),
   )
 }
 

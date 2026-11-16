@@ -21,6 +21,7 @@ import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/bit_array
 import gleam/crypto
+import gleam/dict
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json.{type Json}
@@ -865,4 +866,159 @@ fn marks_decoder(stored: String) -> decode.Decoder(List(types.CacheMark)) {
 pub fn now() -> Int {
   clock.system_ms()
 }
+
 /// Rows a page asks for when it does not say.
+/// What reported usage says the transcript rows at `seqs` cost, for each row
+/// it can price: a reply costs its call's output tokens, on the last row
+/// that call wrote; the rows a call first sent cost the growth of its input
+/// over the call whose reply it replayed (`input(n) - input(p) - output(p)`),
+/// on the last of them, when both calls had the same model, head, projection
+/// and strategy. The other rows of a priced batch cost 0. Rows reported usage
+/// cannot price are absent.
+pub fn row_costs(
+  database: store.Store,
+  session: String,
+  seqs: List(Int),
+) -> Result(dict.Dict(Int, Int), String) {
+  store.snapshot(database, fn(db) {
+    use rows <- result.try(
+      store.rows(
+        db,
+        "WITH asked AS (SELECT produced_by, first_sent_by FROM transcript WHERE session=?1 AND seq IN (SELECT value FROM json_each(?2))) SELECT seq, produced_by, first_sent_by FROM transcript WHERE session=?1 AND (produced_by IN (SELECT produced_by FROM asked) OR first_sent_by IN (SELECT first_sent_by FROM asked) OR first_sent_by IN (SELECT produced_by FROM asked)) ORDER BY seq",
+        [
+          sqlight.text(session),
+          sqlight.text(json.to_string(json.array(seqs, json.int))),
+        ],
+        {
+          use seq <- decode.field(0, decode.int)
+          use produced <- decode.field(1, decode.optional(decode.int))
+          use sent <- decode.field(2, decode.optional(decode.int))
+          decode.success(Linked(seq, produced, sent))
+        },
+      ),
+    )
+    let ids =
+      list.flat_map(rows, fn(row) { option.values([row.produced, row.sent]) })
+      |> list.unique
+    use calls <- result.map(store.rows(
+      db,
+      "SELECT "
+        <> columns
+        <> " FROM provider_requests WHERE session=? AND id IN (SELECT value FROM json_each(?))",
+      [
+        sqlight.text(session),
+        sqlight.text(json.to_string(json.array(ids, json.int))),
+      ],
+      row_decoder(),
+    ))
+    let calls = list.map(calls, fn(call) { #(call.id, call) }) |> dict.from_list
+    dict.merge(reply_costs(rows, calls), sent_costs(rows, calls))
+  })
+}
+
+type Linked {
+  Linked(seq: Int, produced: Option(Int), sent: Option(Int))
+}
+
+/// Each call's output on the last row it wrote, 0 on its other rows.
+fn reply_costs(
+  rows: List(Linked),
+  calls: dict.Dict(Int, Row),
+) -> dict.Dict(Int, Int) {
+  rows
+  |> list.filter_map(fn(row) {
+    option.to_result(row.produced, Nil) |> result.map(fn(call) { #(call, row) })
+  })
+  |> batches
+  |> list.flat_map(fn(batch) {
+    let #(call, seqs) = batch
+    case dict.get(calls, call) {
+      Ok(Row(output_tokens: Some(output), ..)) -> priced(seqs, output)
+      _ -> []
+    }
+  })
+  |> dict.from_list
+}
+
+/// Each call's input growth over the call it continued, on the last row it
+/// first sent that no call wrote, 0 on the others.
+fn sent_costs(
+  rows: List(Linked),
+  calls: dict.Dict(Int, Row),
+) -> dict.Dict(Int, Int) {
+  rows
+  |> list.filter_map(fn(row) {
+    option.to_result(row.sent, Nil) |> result.map(fn(call) { #(call, row) })
+  })
+  |> batches_of
+  |> list.flat_map(fn(batch) {
+    let #(call, members) = batch
+    let fresh =
+      list.filter_map(members, fn(row) {
+        case row.produced {
+          None -> Ok(row.seq)
+          Some(_) -> Error(Nil)
+        }
+      })
+    let previous =
+      list.filter_map(members, fn(row) { option.to_result(row.produced, Nil) })
+      |> list.unique
+    case dict.get(calls, call), previous {
+      Ok(current), [earlier] ->
+        case dict.get(calls, earlier) {
+          Ok(earlier) ->
+            case growth(earlier, current) {
+              Some(tokens) -> priced(fresh, tokens)
+              None -> []
+            }
+          Error(Nil) -> []
+        }
+      _, _ -> []
+    }
+  })
+  |> dict.from_list
+}
+
+/// The input `current` added over `previous` beyond its replayed output,
+/// when both carried the same prefix shape.
+fn growth(previous: Row, current: Row) -> Option(Int) {
+  let same =
+    previous.model == current.model
+    && previous.head_hash == current.head_hash
+    && previous.replaced == current.replaced
+    && previous.projection_hash == current.projection_hash
+    && previous.strategy == current.strategy
+  case
+    same,
+    previous.input_tokens,
+    previous.output_tokens,
+    current.input_tokens
+  {
+    True, Some(before), Some(output), Some(after) if after >= before + output ->
+      Some(after - before - output)
+    _, _, _, _ -> None
+  }
+}
+
+fn batches(pairs: List(#(Int, Linked))) -> List(#(Int, List(Int))) {
+  batches_of(pairs)
+  |> list.map(fn(batch) {
+    #(batch.0, list.map(batch.1, fn(row: Linked) { row.seq }))
+  })
+}
+
+fn batches_of(pairs: List(#(Int, Linked))) -> List(#(Int, List(Linked))) {
+  list.group(pairs, fn(pair) { pair.0 })
+  |> dict.to_list
+  |> list.map(fn(group) {
+    #(group.0, list.map(list.reverse(group.1), fn(pair) { pair.1 }))
+  })
+}
+
+/// `tokens` on the last of `seqs`, 0 on the rest.
+fn priced(seqs: List(Int), tokens: Int) -> List(#(Int, Int)) {
+  case list.reverse(seqs) {
+    [] -> []
+    [last, ..rest] -> [#(last, tokens), ..list.map(rest, fn(seq) { #(seq, 0) })]
+  }
+}

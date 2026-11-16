@@ -181,6 +181,7 @@ pub fn upstream(
     images,
     extension.NoCeiling,
     None,
+    None,
   )
 }
 

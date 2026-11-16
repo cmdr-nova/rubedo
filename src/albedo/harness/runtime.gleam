@@ -35,6 +35,7 @@ import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo/harness/size
 import albedo/openai_api/types
 import albedo/shared
 import albedo/startup
@@ -1938,6 +1939,7 @@ pub fn prepare_history_with(
     fn(_) { Nil },
     compaction.unprojected,
     fn() { False },
+    None,
   )
   |> result.map(fn(prepared) { prepared.inputs })
 }
@@ -2541,6 +2543,7 @@ pub fn compact_history_scoped(
     fn(_) { Nil },
     compaction.unprojected,
     fn() { False },
+    None,
   )
   |> result.map(fn(prepared) { prepared.inputs })
 }
@@ -2562,6 +2565,7 @@ pub fn prepare_view_scoped(
   compacting: fn(compaction.ProgressUpdate) -> Nil,
   project: compaction.Project,
   replayable: fn() -> Bool,
+  sizing: Option(compaction.Sizing),
 ) -> Result(compaction.Prepared, String) {
   view_scoped(
     runtime,
@@ -2578,6 +2582,7 @@ pub fn prepare_view_scoped(
     compacting,
     project,
     replayable,
+    sizing,
     compaction.prepare,
   )
 }
@@ -2610,6 +2615,7 @@ pub fn project_view_scoped(
     fn(_) { Nil },
     compaction.unprojected,
     fn() { False },
+    None,
     compaction.project,
   )
 }
@@ -2630,6 +2636,7 @@ fn view_scoped(
   compacting: fn(compaction.ProgressUpdate) -> Nil,
   project: compaction.Project,
   replayable: fn() -> Bool,
+  sizing: Option(compaction.Sizing),
   view: fn(
     compaction.Strategy,
     List(compaction.Notes),
@@ -2675,6 +2682,13 @@ fn view_scoped(
           replayable,
           None,
           extension.unscoped(runtime.ledger),
+          option.lazy_unwrap(sizing, fn() {
+            compaction.estimated_sizing(
+              size.Route(option.unwrap(endpoint, ""), model),
+              instructions,
+              tools(prepared),
+            )
+          }),
         )
       let layers = case strategy.notes {
         True -> extension.notes(enabled)

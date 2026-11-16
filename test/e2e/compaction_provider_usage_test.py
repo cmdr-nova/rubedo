@@ -1,6 +1,7 @@
 """Compaction decisions use the last request's usage without corrupting replay."""
 
 import json
+import sqlite3
 import unittest
 
 from harness import Albedo, Provider, Reply, error, exclusive, text
@@ -279,3 +280,47 @@ class CompactionProviderUsageTest(unittest.TestCase):
             app.prompt(session, "after model change").close()
             app.idle(session)
             self.assertIn("local byte-based", observations[-1]["estimate_method"])
+
+
+class RowLinksTest(unittest.TestCase):
+    def test_rows_link_to_the_calls_that_produced_and_first_sent_them(self):
+        def reply(request):
+            if request["input"][-1].get("type") == "function_call_output":
+                return text("done", usage={"input_tokens": 120, "output_tokens": 3})
+            return Reply(
+                "python", "print(1)", usage={"input_tokens": 100, "output_tokens": 7}
+            )
+
+        provider = Provider(reply)
+        self.addCleanup(provider.close)
+        with Albedo(provider, protocol="responses") as app:
+            session = app.session()
+            app.prompt(session, "run a tool").close()
+            app.idle(session)
+            database = f"file:{app.home / 'albedo.sqlite'}?mode=ro"
+            with sqlite3.connect(database, uri=True) as db:
+                calls = [
+                    row[0]
+                    for row in db.execute(
+                        "SELECT id FROM provider_requests WHERE session=? "
+                        "AND kind='turn' ORDER BY id",
+                        (session,),
+                    )
+                ]
+                rows = db.execute(
+                    "SELECT row_class, produced_by, first_sent_by FROM transcript "
+                    "WHERE session=? ORDER BY seq",
+                    (session,),
+                ).fetchall()
+        self.assertEqual(len(calls), 2, rows)
+        first, second = calls
+        # The prompt went out with the first call; the tool call it answered
+        # and the tool's result went out with the second; the answer is unsent.
+        self.assertEqual(rows[0], ("user", None, first))
+        self.assertEqual(rows[-1][1:], (second, None))
+        middle = rows[1:-1]
+        self.assertTrue(middle)
+        for _, produced, sent in middle:
+            self.assertIn(produced, (first, None), rows)
+            self.assertEqual(sent, second, rows)
+        self.assertIn(None, [produced for _, produced, _ in middle])

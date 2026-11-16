@@ -5,6 +5,7 @@ import albedo/anthropic_api/request as messages
 import albedo/anthropic_api/stream as messages_stream
 import albedo/harness/extensions/anthropic_api/thinking
 import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/token_count
 import albedo/openai_api
 import albedo/openai_api/catalog
 import albedo/openai_api/cost
@@ -86,4 +87,20 @@ pub fn encode(
     True,
     refusal: refusal.http,
   ))
+}
+
+/// Messages counts a request at `/messages/count_tokens`.
+pub fn count_endpoint(client: types.Client) -> token_count.Endpoint {
+  token_count.Endpoint(
+    catalog.root(client.base_url) <> "/messages/count_tokens",
+    openai_api.headers(client, [#("anthropic-version", "2023-06-01")]),
+    ["input_tokens"],
+    refusal.http,
+  )
+}
+
+/// The request as `/messages/count_tokens` takes it.
+pub fn count_body(request: types.Request) -> Result(json.Json, types.Error) {
+  messages.count_fields(request, Some(blocks_detail))
+  |> result.map(json.object)
 }
