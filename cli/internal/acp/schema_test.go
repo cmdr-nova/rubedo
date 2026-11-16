@@ -1,6 +1,3 @@
-// These tests check production message, tool, initialization, load, and error
-// payloads against the pinned schema. One E2E conversation does not emit every
-// variant.
 package acp
 
 import (
@@ -27,7 +24,14 @@ func TestPinnedSchema(t *testing.T) {
 	}
 
 	s, backend := testSession(t)
-	s.models = app.ACPModels{Current: "fixture/model", Available: []string{"fixture/model", "other/model"}}
+	s.settings = app.ACPSettings{
+		Models:     []string{"fixture/model", "other/model"},
+		Model:      "fixture/model",
+		Efforts:    map[string][]string{"fixture/model": {"high"}},
+		Effort:     "high",
+		Windows:    map[string][]int{"fixture/model": {100000}},
+		Strategies: []string{"rolling"},
+	}
 	s.compactionEnabled = true
 	s.usage.window.phase = windowKnown
 	s.usage.window.tokens = 200000

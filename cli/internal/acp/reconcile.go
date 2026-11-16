@@ -10,8 +10,6 @@ import (
 	"albedo/cli/internal/daemon"
 )
 
-// reconciler owns the bounded identity metadata that lets a live stream and
-// durable history replay produce one ordered ACP transcript.
 type reconciler struct {
 	live       map[string]*streamedPrefix
 	boundaries map[string]int64
@@ -30,7 +28,6 @@ func newReconciler() reconciler {
 	}
 }
 
-// Reconciliation keeps bounded identity metadata and output digests, not text.
 const maxReconciliationEntries = 4096
 const maxReconciliationIDBytes = 1024
 
@@ -56,18 +53,22 @@ const (
 	toolCompleted
 )
 
-func (s *session) chunk(kind, id, text string) {
+func settled(status string) bool {
+	return toolStatus(status) == toolDone || toolStatus(status) == toolRefused
+}
+
+func (s *session) chunk(kind updateKind, id, text string) {
 	if text == "" {
 		return
 	}
-	if err := s.adapter.writer.enqueueText(textChunk{SessionID: s.id, Kind: kind, MessageID: id, Text: text}); err != nil {
+	if err := s.adapter.writer.enqueueText(textChunk{SessionID: s.id, Chunk: chunkOf(kind, id, text)}); err != nil {
 		s.adapter.cancel()
 	}
 }
 
 func (s *session) announceTool(id, name, title string) {
 	if id == "" || len(id) > maxReconciliationIDBytes {
-		s.fail("observation_uncertain", "Missing tool progress identity")
+		s.fail("Missing tool progress identity")
 		return
 	}
 	if s.tools[id] != toolUnseen {
@@ -77,27 +78,22 @@ func (s *session) announceTool(id, name, title string) {
 		title = name
 	}
 	s.tools[id] = toolAnnounced
-	update := map[string]any{"sessionUpdate": "tool_call", "toolCallId": id, "title": title, "kind": "other", "status": "in_progress"}
-	if name != "" {
-		update["name"] = name
-	}
-	s.update(update)
+	s.update(announcedTool(id, title, name))
 }
 
-// The result may belong to both load replay and the following live cursor.
 func (s *session) finishTool(event daemon.StreamEvent) {
 	if s.tools[event.ProgressCallID] == toolCompleted {
 		return
 	}
 	s.announceTool(event.ProgressCallID, event.ToolName, "")
-	if s.observation == uncertain {
+	if s.observation == lost {
 		return
 	}
 	s.tools[event.ProgressCallID] = toolCompleted
 	s.update(toolDisplay(event))
 }
 
-func (s *session) update(update map[string]any) {
+func (s *session) update(update any) {
 	if _, err := s.adapter.writer.enqueue(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": s.id, "update": update}}, false); err != nil {
 		s.adapter.cancel()
 	}
@@ -109,7 +105,7 @@ func (s *session) durableMessage(event daemon.StreamEvent) {
 		id = event.EntryID
 	}
 	if id == "" {
-		s.fail("observation_uncertain", "Missing durable message identity")
+		s.fail("Missing durable message identity")
 		return
 	}
 	if s.durable[id] {
@@ -122,26 +118,26 @@ func (s *session) durableMessage(event daemon.StreamEvent) {
 		boundary, hasBoundary := s.boundaries[liveID]
 		prefix, hasLive := s.live[liveID]
 		if !hasBoundary && !hasLive {
-			s.fail("observation_uncertain", "Durable replacement names unknown live output")
+			s.fail("Durable replacement names unknown live output")
 			return
 		}
 		if boundary < 0 || boundary > int64(len(event.Text)-offset) {
-			s.fail("observation_uncertain", "Invalid output boundary")
+			s.fail("Invalid output boundary")
 			return
 		}
 		offset += int(boundary)
 		if !utf8.ValidString(event.Text[offset:]) {
-			s.fail("observation_uncertain", "Invalid output boundary")
+			s.fail("Invalid output boundary")
 			return
 		}
 		if hasLive {
 			if prefix.bytes > len(event.Text)-offset {
-				s.fail("observation_uncertain", "Durable text does not extend streamed output")
+				s.fail("Durable text does not extend streamed output")
 				return
 			}
 			sum := sha256.Sum256([]byte(event.Text[offset : offset+prefix.bytes]))
 			if !bytes.Equal(sum[:], prefix.digest.Sum(nil)) {
-				s.fail("observation_uncertain", "Durable text does not extend streamed output")
+				s.fail("Durable text does not extend streamed output")
 				return
 			}
 			offset += prefix.bytes
@@ -152,9 +148,9 @@ func (s *session) durableMessage(event daemon.StreamEvent) {
 		}
 	}
 	s.durable[id] = true
-	kind := "agent_message_chunk"
+	kind := updateAgentChunk
 	if event.Type == daemon.EventThinking {
-		kind = "agent_thought_chunk"
+		kind = updateThoughtChunk
 	}
 	unsent.WriteString(event.Text[offset:])
 	s.chunk(kind, id, unsent.String())
@@ -165,8 +161,6 @@ func (s *session) durableMessage(event daemon.StreamEvent) {
 	}
 }
 
-// A reset at the exact observed cursor can be checked without replaying any
-// snapshot content. A gap or generation change cannot prove duplicate-free output.
 func (s *session) reconcileReset(snapshot *daemon.Session) bool {
 	if snapshot == nil || snapshot.Cursor == nil || *snapshot.Cursor != s.cursor {
 		return false
@@ -205,7 +199,7 @@ func (s *session) clearReconciliation() {
 }
 
 func (s *session) limitReconciliation() {
-	if s.observation != uncertain && len(s.live)+len(s.boundaries)+len(s.withheld)+len(s.tools)+len(s.durable) > maxReconciliationEntries {
-		s.fail("observation_uncertain", "Output reconciliation exceeds its identity limit; resume required")
+	if s.observation != lost && len(s.live)+len(s.boundaries)+len(s.withheld)+len(s.tools)+len(s.durable) > maxReconciliationEntries {
+		s.fail("Output reconciliation exceeds its identity limit; resume required")
 	}
 }

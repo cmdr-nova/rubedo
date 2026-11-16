@@ -1,6 +1,3 @@
-// Package acp unit tests cover usage-window and capability decisions that a
-// real daemon cannot force deterministically. End-to-end scenarios own the
-// visible compaction, command, and response behaviour.
 package acp
 
 import (

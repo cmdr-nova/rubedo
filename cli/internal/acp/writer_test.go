@@ -1,5 +1,3 @@
-// These tests control blocked and partial writes and exercise queue limits
-// without relying on pipe buffer sizes in subprocess E2E.
 package acp
 
 import (
@@ -13,7 +11,7 @@ import (
 )
 
 func chunk(text string) textChunk {
-	return textChunk{SessionID: "s", Kind: "agent_message_chunk", MessageID: "m", Text: text}
+	return textChunk{SessionID: "s", Chunk: chunkOf(updateAgentChunk, "m", text)}
 }
 func TestWriterCoalescingAndBarrier(t *testing.T) {
 	var output bytes.Buffer

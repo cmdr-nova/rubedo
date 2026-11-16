@@ -74,8 +74,9 @@ func PatchSessionEffort(ctx context.Context, conn *Connection, id, effort, token
 	return GetSessionConfiguration(ctx, conn, id)
 }
 
-// PatchSessionContextWindow changes only the session's compaction window.
-func PatchSessionContextWindow(ctx context.Context, conn *Connection, id string, tokens int, token string) (SessionConfiguration, error) {
+// PatchSessionContextWindow changes only the session's compaction window; a nil
+// tokens restores the model's own window.
+func PatchSessionContextWindow(ctx context.Context, conn *Connection, id string, tokens *int, token string) (SessionConfiguration, error) {
 	configuration, err := GetSessionConfiguration(ctx, conn, id)
 	if err != nil {
 		return SessionConfiguration{}, err
@@ -84,6 +85,8 @@ func PatchSessionContextWindow(ctx context.Context, conn *Connection, id string,
 	if token != "" {
 		params.AlbedoAttachmentToken = &token
 	}
+	// The pointer marshals to null when nil, and a null window is what restores
+	// the model's own.
 	body := map[string]any{"context_window": tokens}
 	err = executeMutation(ctx, conn, operation{Name: "set session context window", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewPatchSessionRequestWithBody(base, protocol.ID(id), params, "application/merge-patch+json", body)

@@ -58,20 +58,21 @@ func ListExtensions(ctx context.Context, conn *Connection, session string) ([]Ex
 	return result, nil
 }
 
-// ACPCompactionState is the session-scoped compaction strategy and its choices.
-type ACPCompactionState struct {
+// ACPCompaction is the compaction choices this session has and the one it uses,
+// empty when it follows the compiled default.
+type ACPCompaction struct {
 	Strategies []string
 	Current    string
 }
 
 // CompactionStrategies lists the compaction extensions available to this session
-// and names the one it currently uses, or "" when it follows the default.
-func CompactionStrategies(ctx context.Context, conn *Connection, session string) (ACPCompactionState, error) {
+// and names the one it currently uses.
+func CompactionStrategies(ctx context.Context, conn *Connection, session string) (ACPCompaction, error) {
 	installed, err := ListExtensions(ctx, conn, session)
 	if err != nil {
-		return ACPCompactionState{}, err
+		return ACPCompaction{}, err
 	}
-	state := ACPCompactionState{Strategies: []string{}}
+	state := ACPCompaction{Strategies: []string{}}
 	for _, item := range installed {
 		if item.Quarantined != "" || !slices.Contains(item.Plugins, "compaction") {
 			continue
@@ -86,25 +87,25 @@ func CompactionStrategies(ctx context.Context, conn *Connection, session string)
 }
 
 // PatchSessionCompactionStrategy changes only this session's compaction
-// extension selection. "auto" clears the local override.
-func PatchSessionCompactionStrategy(ctx context.Context, conn *Connection, session, strategy, token string) (ACPCompactionState, error) {
+// extension selection; nil clears that selection.
+func PatchSessionCompactionStrategy(ctx context.Context, conn *Connection, session string, strategy *string, token string) (ACPCompaction, error) {
 	state, err := CompactionStrategies(ctx, conn, session)
 	if err != nil {
-		return ACPCompactionState{}, err
+		return ACPCompaction{}, err
 	}
-	if strategy != "auto" && !slices.Contains(state.Strategies, strategy) {
-		return ACPCompactionState{}, fieldError("compaction strategy")
+	if strategy != nil && !slices.Contains(state.Strategies, *strategy) {
+		return ACPCompaction{}, fieldError("compaction strategy")
 	}
 	configuration, err := GetSessionConfiguration(ctx, conn, session)
 	if err != nil {
-		return ACPCompactionState{}, err
+		return ACPCompaction{}, err
 	}
 	changes := map[string]*bool{}
 	for _, name := range state.Strategies {
 		switch {
-		case strategy == "auto":
+		case strategy == nil:
 			changes[name] = nil
-		case name == strategy:
+		case name == *strategy:
 			enabled := true
 			changes[name] = &enabled
 		default:
@@ -129,7 +130,7 @@ func PatchSessionCompactionStrategy(ctx context.Context, conn *Connection, sessi
 		Policy:  noRecovery,
 	}, []int{200}, func([]byte, int) error { return nil })
 	if err != nil {
-		return ACPCompactionState{}, err
+		return ACPCompaction{}, err
 	}
 	return CompactionStrategies(ctx, conn, session)
 }

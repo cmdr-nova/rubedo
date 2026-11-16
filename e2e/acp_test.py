@@ -643,6 +643,47 @@ class AcpModelTests(AcpSessionCase):
                     switched["configOptions"][0]["currentValue"], selection["value"]
                 )
 
+    def test_the_effort_selector_offers_the_models_default_not_inherit(self):
+        client = self.connect()
+        self.initialize(client)
+        created = self.result(
+            client.request(
+                "session/new", {"cwd": str(self.workspace), "mcpServers": []}
+            )
+        )
+        effort = next(
+            option for option in created["configOptions"] if option["id"] == "effort"
+        )
+        # The fixture model reports no levels, so the model's own default is the
+        # whole list; `inherit` is not a choice the picker can express.
+        self.assertEqual(effort["currentValue"], "default")
+        self.assertEqual([choice["value"] for choice in effort["options"]], ["default"])
+        self.assertError(
+            client.request(
+                "session/set_config_option",
+                {
+                    "sessionId": created["sessionId"],
+                    "configId": "effort",
+                    "value": "inherit",
+                },
+            ),
+            -32602,
+        )
+        kept = self.result(
+            client.request(
+                "session/set_config_option",
+                {
+                    "sessionId": created["sessionId"],
+                    "configId": "effort",
+                    "value": "default",
+                },
+            )
+        )
+        current = next(
+            option for option in kept["configOptions"] if option["id"] == "effort"
+        )
+        self.assertEqual(current["currentValue"], "default")
+
     def test_model_switch_is_refused_while_a_turn_runs(self):
         client = self.connect()
         self.initialize(client)

@@ -1,7 +1,5 @@
 package acp
 
-// These tests force buffer overflow and control the replay, response, and live
-// event ordering that network timing cannot reproduce reliably.
 import (
 	"bytes"
 	"context"

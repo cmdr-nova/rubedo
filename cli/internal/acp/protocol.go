@@ -1,4 +1,3 @@
-// Package acp adapts newline JSON-RPC to daemon-owned execution.
 package acp
 
 import (
@@ -8,6 +7,22 @@ import (
 	"unicode/utf8"
 )
 
+type method string
+
+const (
+	methodInitialize   method = "initialize"
+	methodAuthenticate method = "authenticate"
+	methodPrompt       method = "session/prompt"
+	methodCancel       method = "session/cancel"
+	methodList         method = "session/list"
+	methodNew          method = "session/new"
+	methodResume       method = "session/resume"
+	methodLoad         method = "session/load"
+	methodClose        method = "session/close"
+	methodDelete       method = "session/delete"
+	methodConfig       method = "session/set_config_option"
+)
+
 type rpcError struct {
 	Data    map[string]any `json:"data,omitempty"`
 	Message string         `json:"message"`
@@ -15,6 +30,7 @@ type rpcError struct {
 }
 
 func (e *rpcError) Error() string { return e.Message }
+
 func problem(code int, reason, message string) *rpcError {
 	return &rpcError{Code: code, Message: message, Data: map[string]any{"reason": reason}}
 }
@@ -24,7 +40,7 @@ type request struct {
 	Error   json.RawMessage `json:"error"`
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id"`
-	Method  string          `json:"method"`
+	Method  method          `json:"method"`
 	Params  json.RawMessage `json:"params"`
 }
 
@@ -60,12 +76,68 @@ func parse(line []byte) (request, *rpcError) {
 	}
 	return message, nil
 }
-func initialize(version string) any {
-	return map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true, "promptCapabilities": map[string]bool{"image": false, "audio": false, "embeddedContext": false}, "mcpCapabilities": map[string]bool{"http": false, "sse": false}, "sessionCapabilities": map[string]any{"resume": map[string]any{}, "list": map[string]any{}, "close": map[string]any{}, "delete": map[string]any{}}}, "authMethods": []any{}, "agentInfo": map[string]string{"name": "albedo", "title": "albedo", "version": version}}
+
+type capability struct{}
+
+type promptCapabilities struct {
+	Image           bool `json:"image"`
+	Audio           bool `json:"audio"`
+	EmbeddedContext bool `json:"embeddedContext"`
 }
 
-// clientCapabilities is the connection-wide set of editor features ACP uses
-// to gate optional updates. Unknown fields are ignored.
+type mcpCapabilities struct {
+	HTTP bool `json:"http"`
+	SSE  bool `json:"sse"`
+}
+
+type sessionCapabilities struct {
+	Resume capability `json:"resume"`
+	List   capability `json:"list"`
+	Close  capability `json:"close"`
+	Delete capability `json:"delete"`
+}
+
+type agentCapabilities struct {
+	LoadSession         bool                `json:"loadSession"`
+	PromptCapabilities  promptCapabilities  `json:"promptCapabilities"`
+	MCPCapabilities     mcpCapabilities     `json:"mcpCapabilities"`
+	SessionCapabilities sessionCapabilities `json:"sessionCapabilities"`
+}
+
+type agentInfo struct {
+	Name    string `json:"name"`
+	Title   string `json:"title"`
+	Version string `json:"version"`
+}
+
+type initializeResult struct {
+	ProtocolVersion   int               `json:"protocolVersion"`
+	AgentCapabilities agentCapabilities `json:"agentCapabilities"`
+	AuthMethods       []any             `json:"authMethods"`
+	AgentInfo         agentInfo         `json:"agentInfo"`
+}
+
+const protocolVersion = 1
+
+func initialize(version string) initializeResult {
+	return initializeResult{
+		ProtocolVersion: protocolVersion,
+		AgentCapabilities: agentCapabilities{
+			LoadSession:        true,
+			PromptCapabilities: promptCapabilities{},
+			MCPCapabilities:    mcpCapabilities{},
+			SessionCapabilities: sessionCapabilities{
+				Resume: capability{},
+				List:   capability{},
+				Close:  capability{},
+				Delete: capability{},
+			},
+		},
+		AuthMethods: []any{},
+		AgentInfo:   agentInfo{Name: "albedo", Title: "albedo", Version: version},
+	}
+}
+
 type clientCapabilities struct {
 	compaction bool
 }
@@ -81,8 +153,8 @@ func decodeClientCapabilities(params json.RawMessage) clientCapabilities {
 	if json.Unmarshal(params, &payload) != nil {
 		return clientCapabilities{}
 	}
-	raw := payload.ClientCapabilities.Session.Compaction
-	return clientCapabilities{compaction: len(raw) > 0 && raw[0] == '{'}
+	advertised := payload.ClientCapabilities.Session.Compaction
+	return clientCapabilities{compaction: len(advertised) > 0 && advertised[0] == '{'}
 }
 
 func decodeParams(raw json.RawMessage, target any) error {

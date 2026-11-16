@@ -11,22 +11,27 @@ import (
 const toolDisplayLimit = 256 * 1024
 const toolTruncationMarker = "[albedo: tool output truncated to fit 256 KiB]"
 
-// toolDisplay is shared by durable live events and hydrated history rows.
-func toolDisplay(event daemon.StreamEvent) map[string]any {
+func toolDisplay(event daemon.StreamEvent) toolCall {
 	title := event.ToolTitle
 	if title == "" {
 		title = event.ToolName
 	}
-	update := map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": event.ProgressCallID, "status": event.ToolStatus, "title": title, "kind": "other", "rawInput": event.ToolArgs, "rawOutput": map[string]string{"result": event.ToolResult}}
-	if event.ToolName != "" {
-		update["name"] = event.ToolName
+	update := toolCall{
+		Kind:      updateToolStatus,
+		ID:        event.ProgressCallID,
+		Title:     title,
+		Name:      event.ToolName,
+		ToolKind:  toolOther,
+		Status:    toolStatus(event.ToolStatus),
+		RawInput:  event.ToolArgs,
+		RawOutput: map[string]string{"result": event.ToolResult},
+		Content:   []any{wrappedText(event.ToolResult)},
+		Locations: []location{},
 	}
-	content := []any{textContent(event.ToolResult)}
-	locations := []map[string]string{}
 	seen := map[string]bool{}
 	addLocation := func(path string) {
 		if path != "" && !seen[path] {
-			locations = append(locations, map[string]string{"path": path})
+			update.Locations = append(update.Locations, location{Path: path})
 			seen[path] = true
 		}
 	}
@@ -42,58 +47,53 @@ func toolDisplay(event daemon.StreamEvent) map[string]any {
 			evidence["edit"] = true
 			addLocation(change.Path)
 			if change.Kind == "diff" && change.NewText != nil {
-				content = append(content, map[string]any{"type": "diff", "path": change.Path, "oldText": change.OldText, "newText": *change.NewText})
-			} else {
-				reason := change.Reason
-				if reason == "" {
-					reason = "file snapshots unavailable"
-				}
-				text := change.Path + ": " + reason
-				if change.Diff != "" {
-					text += "\nUnified diff:\n" + change.Diff
-				}
-				content = append(content, textContent(text))
+				update.Content = append(update.Content, diffBlock{Type: "diff", Path: change.Path, OldText: change.OldText, NewText: *change.NewText})
+				continue
 			}
+			reason := change.Reason
+			if reason == "" {
+				reason = "file snapshots unavailable"
+			}
+			text := change.Path + ": " + reason
+			if change.Diff != "" {
+				text += "\nUnified diff:\n" + change.Diff
+			}
+			update.Content = append(update.Content, wrappedText(text))
 		}
 	}
 	if len(evidence) == 1 {
 		for kind := range evidence {
-			if mapped, ok := map[string]string{"edit": "edit", "read": "read", "search": "search", "run": "execute", "web": "fetch"}[kind]; ok {
-				update["kind"] = mapped
+			if mapped, ok := evidenceKinds[kind]; ok {
+				update.ToolKind = mapped
 			}
 		}
 	}
-	update["content"] = content
-	update["locations"] = locations
-	encoded, _ := json.Marshal(update)
-	if len(encoded) <= toolDisplayLimit {
+	if encoded, err := json.Marshal(update); err == nil && len(encoded) <= toolDisplayLimit {
 		return update
 	}
-	// Drop indivisible snapshots and oversized input before shortening result text.
-	// The marker makes every loss visible, including JSON escaping expansion.
-	input, _ := json.Marshal(event.ToolArgs)
-	if len(input) > toolDisplayLimit/4 {
-		delete(update, "rawInput")
+	return shortened(update)
+}
+
+func shortened(update toolCall) toolCall {
+	if input, err := json.Marshal(update.RawInput); err != nil || len(input) > toolDisplayLimit/4 {
+		update.RawInput = nil
 	}
-	encodedLocations, _ := json.Marshal(locations)
-	if len(encodedLocations) > toolDisplayLimit/4 {
-		delete(update, "locations")
+	if encoded, err := json.Marshal(update.Locations); err != nil || len(encoded) > toolDisplayLimit/4 {
+		update.Locations = nil
 	}
-	update["title"] = boundedText(title, 4096)
-	text := event.ToolResult
-	for {
-		update["content"] = []any{textContent(text + "\n" + toolTruncationMarker)}
-		update["rawOutput"] = map[string]string{"result": text}
-		encoded, _ = json.Marshal(update)
-		if len(encoded) <= toolDisplayLimit {
+	update.Title = boundedText(update.Title, 4096)
+	for text := lastResult(update); ; text = boundedText(text, len(text)/2) {
+		update.Content = []any{wrappedText(text + "\n" + toolTruncationMarker)}
+		update.RawOutput = map[string]string{"result": text}
+		if encoded, err := json.Marshal(update); err == nil && len(encoded) <= toolDisplayLimit {
 			return update
 		}
-		text = boundedText(text, len(text)/2)
 	}
 }
 
-func textContent(text string) map[string]any {
-	return map[string]any{"type": "content", "content": map[string]string{"type": "text", "text": text}}
+func lastResult(update toolCall) string {
+	result, _ := update.RawOutput.(map[string]string)
+	return result["result"]
 }
 
 func boundedText(text string, limit int) string {

@@ -10,15 +10,11 @@ import (
 
 const maxUnsent = 4 * 1024 * 1024
 
-// Limit concatenation and JSON encoding work while the queue lock is held.
 const maxCoalescedBytes = 32 * 1024
 
-// The writer owns each textChunk and coalesces only assistant output.
 type textChunk struct {
 	SessionID string
-	Kind      string
-	MessageID string
-	Text      string
+	Chunk     contentChunk
 }
 
 func (chunk textChunk) message() map[string]any {
@@ -26,17 +22,13 @@ func (chunk textChunk) message() map[string]any {
 		"jsonrpc": "2.0", "method": "session/update",
 		"params": map[string]any{
 			"sessionId": chunk.SessionID,
-			"update": map[string]any{
-				"sessionUpdate": chunk.Kind,
-				"messageId":     chunk.MessageID,
-				"content":       map[string]string{"type": "text", "text": chunk.Text},
-			},
+			"update":    chunk.Chunk,
 		},
 	}
 }
 
 func (chunk textChunk) sameMessage(other textChunk) bool {
-	return chunk.SessionID == other.SessionID && chunk.Kind == other.Kind && chunk.MessageID == other.MessageID
+	return chunk.SessionID == other.SessionID && chunk.Chunk.Kind == other.Chunk.Kind && chunk.Chunk.MessageID == other.Chunk.MessageID
 }
 
 type queuedMessage struct {
@@ -45,7 +37,6 @@ type queuedMessage struct {
 	data    []byte
 }
 
-// writer accounts for the in-flight message until each byte has been written.
 type writer struct {
 	wake   chan struct{}
 	done   chan struct{}
@@ -64,7 +55,7 @@ func (w *writer) enqueue(value any, barrier bool) (<-chan struct{}, error) {
 }
 
 func (w *writer) enqueueText(chunk textChunk) error {
-	if chunk.Kind != "agent_message_chunk" && chunk.Kind != "agent_thought_chunk" {
+	if !chunk.Chunk.Kind.coalesces() {
 		_, err := w.enqueue(chunk.message(), false)
 		return err
 	}
@@ -90,8 +81,7 @@ func (w *writer) enqueueMessage(value any, barrier bool, chunk *textChunk) (<-ch
 		last := &w.queue[index-1]
 		if last.chunk != nil && last.chunk.sameMessage(*chunk) && last.barrier == nil && len(last.data)+len(data) <= maxCoalescedBytes {
 			combined := *last.chunk
-			combined.Text += chunk.Text
-			// A text envelope contains only strings and cannot fail encoding.
+			combined.Chunk.Content.Text += chunk.Chunk.Content.Text
 			data, _ = json.Marshal(combined.message())
 			data = append(data, '\n')
 			chunk = &combined

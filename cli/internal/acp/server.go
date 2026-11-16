@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"sync"
@@ -18,16 +19,13 @@ import (
 )
 
 type Backend interface {
-	Models(context.Context) (app.ACPModels, error)
-	SessionModel(context.Context, string, string) (app.ACPModel, error)
-	CurrentModel(context.Context, string) (string, error)
-	SetModel(context.Context, string, string) (app.ACPModels, error)
-	CurrentEffort(context.Context, string) (string, error)
-	SetEffort(context.Context, string, string) (app.ACPModels, error)
-	CurrentContextWindow(context.Context, string) (*int, error)
-	SetContextWindow(context.Context, string, int) (app.ACPModels, error)
-	CompactionOptions(context.Context, string) (app.ACPModels, error)
-	SetCompactionStrategy(context.Context, string, string) (app.ACPModels, error)
+	Catalog(context.Context) (app.ACPSettings, error)
+	Refresh(context.Context, string, app.ACPSettings) (app.ACPSettings, error)
+	Settings(context.Context, string) (app.ACPSettings, error)
+	SetModel(context.Context, string, string) error
+	SetEffort(context.Context, string, string) error
+	SetContextWindow(context.Context, string, *int) error
+	SetCompactionStrategy(context.Context, string, *string) error
 	Compact(context.Context, string) (daemon.CompactionResult, error)
 	Delete(context.Context, string) error
 	List(context.Context, *string, *string) (protocol.SessionPage, error)
@@ -41,6 +39,7 @@ type Backend interface {
 	Release(context.Context, string) error
 	Observer(string, protocol.Cursor) *daemon.ChatClient
 }
+
 type Connector func(context.Context, string) (Backend, error)
 
 func AppConnector(service *app.Service) Connector {
@@ -57,6 +56,7 @@ type adapter struct {
 	sessions        map[string]*session
 	attachmentTails map[string]chan struct{}
 	token           string
+	watch           streamFunc
 	workers         sync.WaitGroup
 	setupMu         sync.Mutex
 	mu              sync.Mutex
@@ -101,7 +101,6 @@ func Run(ctx context.Context, input io.Reader, output, diagnostics io.Writer, ve
 			}
 			return ctx.Err()
 		case err := <-readDone:
-			// A barrier drains all already queued responses before normal EOF.
 			if err != nil {
 				return err
 			}
@@ -113,7 +112,6 @@ func Run(ctx context.Context, input io.Reader, output, diagnostics io.Writer, ve
 			case <-ctx.Done():
 				return ctx.Err()
 			}
-			// EOF is a disconnect: accepted work remains daemon-owned.
 			return nil
 		case line := <-lines:
 			message, failure := parse(line)
@@ -124,55 +122,69 @@ func Run(ctx context.Context, input io.Reader, output, diagnostics io.Writer, ve
 				adapter.respond(message.ID, nil, failure)
 				continue
 			}
-			if message.Method == "" {
-				continue
-			}
-			if message.Method == "initialize" {
-				adapter.initialize(message, version)
-				continue
-			}
-			if message.Method == "session/cancel" && message.ID == nil {
-				var params struct {
-					SessionID string `json:"sessionId"`
-				}
-				if decodeParams(message.Params, &params) == nil {
-					adapter.mu.Lock()
-					current := adapter.sessions[params.SessionID]
-					adapter.mu.Unlock()
-					if current != nil {
-						current.cancelPrompt()
-					}
-				}
-				continue
-			}
-			if message.ID == nil {
-				continue
-			}
-			switch message.Method {
-			case "authenticate":
-				adapter.respond(message.ID, nil, problem(-32602, "invalid_params", "No authentication methods are available"))
-			case "session/list":
-				adapter.workers.Go(func() { adapter.list(message) })
-			case "session/close", "session/delete":
-				adapter.workers.Go(func() { adapter.lifecycle(message) })
-			case "session/new", "session/resume", "session/load", "session/set_config_option":
-				adapter.workers.Go(adapter.setupRequest(message))
-			case "session/prompt":
-				adapter.prompt(message)
-			default:
-				adapter.respond(message.ID, nil, problem(-32601, "method_not_found", "Unknown method"))
-			}
+			adapter.handle(message, version)
 		}
 	}
 }
 
-// initialize records the connection-wide client capabilities before answering.
+type requestRoute struct {
+	run     func(*adapter, request)
+	worker  bool
+	ordered bool
+}
+
+var requestRoutes = map[method]requestRoute{
+	methodAuthenticate: {run: refuseAuthentication},
+	methodList:         {run: (*adapter).list, worker: true},
+	methodNew:          {run: (*adapter).setup, worker: true},
+	methodResume:       {run: (*adapter).setup, worker: true, ordered: true},
+	methodLoad:         {run: (*adapter).setup, worker: true, ordered: true},
+	methodConfig:       {run: (*adapter).setConfigOption, worker: true, ordered: true},
+	methodClose:        {run: (*adapter).closeSession, worker: true, ordered: true},
+	methodDelete:       {run: (*adapter).deleteSession, worker: true, ordered: true},
+	methodPrompt:       {run: (*adapter).prompt},
+}
+
+func refuseAuthentication(a *adapter, message request) {
+	a.respond(message.ID, nil, invalidParams("No authentication methods are available"))
+}
+
+func (a *adapter) handle(message request, version string) {
+	switch {
+	case message.Method == "":
+		return
+	case message.Method == methodInitialize:
+		a.initialize(message, version)
+	case message.Method == methodCancel && message.ID == nil:
+		a.cancelNotification(message)
+	case message.ID == nil:
+		return
+	default:
+		route, known := requestRoutes[message.Method]
+		if !known {
+			a.respond(message.ID, nil, unknownMethod())
+			return
+		}
+		switch {
+		case route.worker && route.ordered:
+			// Reserve the session's place here, on the reader, so two ordered
+			// requests keep arrival order instead of racing their workers.
+			run := a.reserve(message, route.run)
+			a.workers.Go(run)
+		case route.worker:
+			a.workers.Go(func() { route.run(a, message) })
+		default:
+			route.run(a, message)
+		}
+	}
+}
+
 func (a *adapter) initialize(message request, version string) {
 	var params struct {
 		ProtocolVersion *int `json:"protocolVersion"`
 	}
 	if json.Unmarshal(message.Params, &params) != nil || params.ProtocolVersion == nil || *params.ProtocolVersion < 1 {
-		a.respond(message.ID, nil, problem(-32602, "invalid_params", "protocolVersion must be a positive integer"))
+		a.respond(message.ID, nil, invalidParams("protocolVersion must be a positive integer"))
 		return
 	}
 	a.mu.Lock()
@@ -194,7 +206,7 @@ func (a *adapter) response(id json.RawMessage, result any, failure error) map[st
 	}
 	var rpc *rpcError
 	if !errors.As(failure, &rpc) {
-		rpc = problem(-32603, "internal_error", failure.Error())
+		rpc = internalError(failure.Error())
 		if api, ok := errors.AsType[*daemon.APIError](failure); ok {
 			rpc = daemonProblem(api)
 		}
@@ -206,8 +218,6 @@ func (a *adapter) response(id json.RawMessage, result any, failure error) map[st
 	return message
 }
 
-// daemonProblem maps a daemon refusal to its ACP error. A missing or unusable
-// provider is auth_required; the fix happens in a terminal.
 func daemonProblem(api *daemon.APIError) *rpcError {
 	switch api.Code {
 	case "provider_missing", "provider_unconfigured":
@@ -224,11 +234,18 @@ func daemonProblem(api *daemon.APIError) *rpcError {
 	}
 	return problem(-32602, api.Code, api.Message)
 }
+
 func (a *adapter) respond(id json.RawMessage, result any, failure error) {
 	if _, err := a.writer.enqueue(a.response(id, result, failure), false); err != nil {
 		a.cancel()
 	}
 }
+
+type newSessionResult struct {
+	SessionID string   `json:"sessionId,omitempty"`
+	Options   []option `json:"configOptions"`
+}
+
 func (a *adapter) setup(message request) {
 	params, refusal := parseSetup(message)
 	if refusal != nil {
@@ -244,165 +261,164 @@ func (a *adapter) setup(message request) {
 		a.respond(message.ID, nil, err)
 		return
 	}
-	// Provider discovery can be slow; do it before acquiring or pausing a lease.
-	models, err := a.backend.Models(a.ctx)
+	catalog, err := a.backend.Catalog(a.ctx)
 	if err != nil {
 		a.respond(message.ID, nil, err)
 		return
 	}
 	var attachment protocol.ACPAttachment
 	var prior *session
-	if message.Method == "session/new" {
+	if message.Method == methodNew {
 		attachment, err = a.backend.New(a.ctx, params.cwd, servers)
 	} else {
 		prior = a.pausePrior(params.sessionID)
 		attachment, err = a.backend.Resume(a.ctx, params.sessionID, params.cwd, servers)
-		if err != nil {
-			if prior != nil {
-				prior.resumeObservation()
-			}
-		}
-	}
-	if err != nil {
-		a.respond(message.ID, nil, err)
-		return
-	}
-	currentModel, err := a.backend.CurrentModel(a.ctx, attachment.SessionID)
-	if err != nil {
-		if prior != nil {
+		if err != nil && prior != nil {
 			prior.resumeObservation()
-		} else {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			_ = a.backend.Release(ctx, attachment.SessionID)
 		}
+	}
+	if err != nil {
 		a.respond(message.ID, nil, err)
 		return
 	}
-	models = models.WithCurrent(currentModel)
-	scoped, scopedErr := a.backend.SessionModel(a.ctx, attachment.SessionID, currentModel)
-	applySessionModel(&models, scoped, scopedErr)
-	if effort, effortErr := a.backend.CurrentEffort(a.ctx, attachment.SessionID); effortErr == nil {
-		models.CurrentEffort = effort
-	}
-	if window, windowErr := a.backend.CurrentContextWindow(a.ctx, attachment.SessionID); windowErr == nil {
-		models.CurrentContextWindow = window
-	}
-	if compaction, compactionErr := a.backend.CompactionOptions(a.ctx, attachment.SessionID); compactionErr == nil {
-		models.Strategies = compaction.Strategies
-		models.CurrentStrategy = compaction.CurrentStrategy
+	settings, err := a.backend.Refresh(a.ctx, attachment.SessionID, catalog)
+	if err != nil {
+		setupFailed(a.backend, prior, attachment.SessionID)
+		a.respond(message.ID, nil, err)
+		return
 	}
 	a.stopPrior(attachment.SessionID)
 	current := newSession(a, attachment)
-	current.models = models
-	if message.Method == "session/load" {
+	current.settings = settings
+	a.reportSettings(attachment.SessionID, settings)
+	if message.Method == methodLoad {
 		current.pauseObservation()
 		for id := range current.boundaries {
 			current.withheld[id] = true
 		}
 	}
-	// start publishes the readiness channel before the session is reachable by
-	// a prompt, and the observer must never run under adapter.mu.
 	current.start()
 	a.mu.Lock()
 	current.compactionEnabled = a.capabilities.compaction
 	a.sessions[attachment.SessionID] = current
 	a.mu.Unlock()
-	if message.Method == "session/load" {
+	if message.Method == methodLoad {
 		current.advertiseCommands()
 		if err := current.load(message); err != nil {
-			current.stop()
-			a.mu.Lock()
-			if a.sessions[current.id] == current {
-				delete(a.sessions, current.id)
-			}
-			a.mu.Unlock()
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			_ = a.backend.Release(ctx, current.id)
+			a.discard(current)
 			a.respond(message.ID, nil, err)
 		}
 		return
 	}
-	result := map[string]any{"configOptions": modelOptions(models)}
-	if message.Method == "session/new" {
-		result["sessionId"] = attachment.SessionID
+	result := newSessionResult{Options: configOptions(current.settings)}
+	if message.Method == methodNew {
+		result.SessionID = attachment.SessionID
 	}
 	a.respond(message.ID, result, nil)
 	current.advertiseCommands()
 }
-func fullID(id string) bool {
-	if len(id) != 36 {
-		return false
+
+func setupFailed(backend Backend, prior *session, id string) {
+	if prior != nil {
+		prior.resumeObservation()
+		return
 	}
-	for i, c := range id {
-		if i == 8 || i == 13 || i == 18 || i == 23 {
-			if c != '-' {
-				return false
-			}
-		} else if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = backend.Release(ctx, id)
 }
+
+func (a *adapter) discard(current *session) {
+	current.stop()
+	a.mu.Lock()
+	if a.sessions[current.id] == current {
+		delete(a.sessions, current.id)
+	}
+	a.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = a.backend.Release(ctx, current.id)
+}
+
 func (a *adapter) prompt(message request) {
 	var params struct {
 		SessionID string            `json:"sessionId"`
 		Prompt    []json.RawMessage `json:"prompt"`
 	}
 	if err := decodeParams(message.Params, &params); err != nil {
-		a.respond(message.ID, nil, problem(-32602, "invalid_params", err.Error()))
+		a.respond(message.ID, nil, invalidParams(err.Error()))
 		return
 	}
 	blocks, err := translatePrompt(params.Prompt)
 	if err != nil {
-		a.respond(message.ID, nil, problem(-32602, "invalid_params", err.Error()))
+		a.respond(message.ID, nil, invalidParams(err.Error()))
 		return
 	}
-	a.mu.Lock()
-	current := a.sessions[params.SessionID]
-	a.mu.Unlock()
+	current := a.attached(params.SessionID)
 	if current == nil {
-		a.respond(message.ID, nil, problem(-32002, "session_not_found", "Session is not attached"))
+		a.respond(message.ID, nil, noSession())
 		return
 	}
 	current.prompt(message, blocks)
 }
 
-// lifecycle handles session/close and session/delete. Both are connection
-// operations: close releases this editor's attachment, delete removes the
-// durable session through the daemon.
-func (a *adapter) lifecycle(message request) {
+func (a *adapter) cancelNotification(message request) {
 	var params struct {
 		SessionID string `json:"sessionId"`
 	}
-	if decodeParams(message.Params, &params) != nil || !fullID(params.SessionID) {
-		a.respond(message.ID, nil, problem(-32602, "invalid_params", "A full session ID is required"))
+	if decodeParams(message.Params, &params) != nil {
 		return
 	}
-	if err := a.connectBackend(); err != nil {
+	if current := a.attached(params.SessionID); current != nil {
+		current.cancelPrompt()
+	}
+}
+
+func (a *adapter) closeSession(message request) {
+	id, failure := a.sessionParam(message)
+	if failure != nil {
+		a.respond(message.ID, nil, failure)
+		return
+	}
+	a.detach(id)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := a.backend.Release(ctx, id); err != nil {
 		a.respond(message.ID, nil, err)
 		return
 	}
-	a.detach(params.SessionID)
-	if message.Method == "session/delete" {
-		if err := a.backend.Delete(a.ctx, params.SessionID); err != nil {
-			a.respond(message.ID, nil, err)
-			return
-		}
-	} else {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		if err := a.backend.Release(ctx, params.SessionID); err != nil {
-			a.respond(message.ID, nil, err)
-			return
-		}
-	}
-	a.respond(message.ID, map[string]any{}, nil)
+	a.respond(message.ID, struct{}{}, nil)
 }
 
-// detach removes a session from this connection and stops its observation.
+func (a *adapter) deleteSession(message request) {
+	id, failure := a.sessionParam(message)
+	if failure != nil {
+		a.respond(message.ID, nil, failure)
+		return
+	}
+	// Delete first: a refused or partial delete must leave the editor's session
+	// usable, so detaching is the last thing a successful delete does.
+	if err := a.backend.Delete(a.ctx, id); err != nil {
+		a.respond(message.ID, nil, err)
+		return
+	}
+	a.detach(id)
+	a.respond(message.ID, struct{}{}, nil)
+}
+
+func (a *adapter) sessionParam(message request) (string, error) {
+	var params struct {
+		SessionID string `json:"sessionId"`
+	}
+	if decodeParams(message.Params, &params) != nil || !fullSessionID(params.SessionID) {
+		return "", invalidParams("A full session ID is required")
+	}
+	if err := a.connectBackend(); err != nil {
+		return "", err
+	}
+	return params.SessionID, nil
+}
+
 func (a *adapter) detach(id string) {
 	a.mu.Lock()
 	current := a.sessions[id]
@@ -412,7 +428,7 @@ func (a *adapter) detach(id string) {
 		return
 	}
 	current.mu.Lock()
-	current.fail("attachment_lost", "The editor closed this session")
+	current.fail("The editor closed this session")
 	current.stop()
 	current.mu.Unlock()
 }
@@ -430,12 +446,7 @@ func (a *adapter) release() {
 	}
 }
 
-// Reserve before launching a worker so attachment replacements retain request
-// order even when goroutines start out of order. Other sessions remain free.
-func (a *adapter) setupRequest(message request) func() {
-	if message.Method == "session/new" {
-		return func() { a.setup(message) }
-	}
+func (a *adapter) reserve(message request, run func(*adapter, request)) func() {
 	var params struct {
 		SessionID string `json:"sessionId"`
 	}
@@ -460,11 +471,7 @@ func (a *adapter) setupRequest(message request) func() {
 			close(done)
 			a.mu.Unlock()
 		}()
-		if message.Method == "session/set_config_option" {
-			a.setConfigOption(message)
-		} else {
-			a.setup(message)
-		}
+		run(a, message)
 	}
 }
 
@@ -482,28 +489,45 @@ func (a *adapter) connectBackend() error {
 	return nil
 }
 
-// Replace local observation only after the daemon accepts the same-token attachment.
+// reportSettings says why a selector may be shorter than expected: a provider
+// catalogue that could not be read, or a model with no reasoning levels.
+func (a *adapter) reportSettings(id string, settings app.ACPSettings) {
+	for _, note := range settings.Notes {
+		a.note("session %s: %s", id, note)
+	}
+	if settings.Model != "" && len(settings.EffortLevels()) == 0 {
+		a.note("session %s: model %s reports no reasoning levels", id, settings.Model)
+	}
+}
+
+func (a *adapter) note(format string, args ...any) {
+	if a.diagnostics == nil {
+		return
+	}
+	fmt.Fprintf(a.diagnostics, "acp: "+format+"\n", args...)
+}
+
+func (a *adapter) attached(id string) *session {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.sessions[id]
+}
+
 func (a *adapter) stopPrior(id string) {
 	a.mu.Lock()
 	prior := a.sessions[id]
 	delete(a.sessions, id)
 	a.mu.Unlock()
-	// Never take the session lock while holding adapter.mu: the observer takes
-	// these locks in the opposite order when it reports a compaction.
 	if prior != nil {
 		prior.mu.Lock()
-		prior.fail("observation_uncertain", "Attachment resumed by this connection")
+		prior.fail("Attachment resumed by this connection")
 		prior.stop()
 		prior.mu.Unlock()
 	}
 }
 
-// Reuse the bounded replay buffer during validation. Events already captured by
-// a successful replacement must not also be forwarded by the old observer.
 func (a *adapter) pausePrior(id string) *session {
-	a.mu.Lock()
-	prior := a.sessions[id]
-	a.mu.Unlock()
+	prior := a.attached(id)
 	if prior != nil {
 		prior.pauseObservation()
 	}

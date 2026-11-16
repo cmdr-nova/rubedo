@@ -1599,8 +1599,8 @@ fn changes_execution(change: http_configuration.Change) -> Bool {
   }
 }
 
-/// ACP's attachment token may select a compaction strategy for this session,
-/// but never another extension, skill, instruction, or MCP server.
+/// An attachment token covers only extensions that are installed compaction
+/// strategies.
 fn only_compaction_changes(
   changes: dict.Dict(String, option.Option(Bool)),
   host: runtime.Runtime,
@@ -1634,75 +1634,14 @@ pub fn patch(
     use host <- result.try(
       registry.host(registry) |> result.map_error(refusal.failure),
     )
-    // The editor's token permits model selection and compaction strategy, not
-    // workspace, tools, or other extension changes.
-    let attachment = case change {
-      http_configuration.Edit(session_configuration.Patch(
-        name: None,
-        provider_profile: _,
-        model: Some(_),
-        effort: None,
-        fast: None,
-        cyber_access: None,
-        context_window: None,
-        pinned: None,
-        archived: None,
-        pin_before: None,
-        selection: session_configuration.SelectionPatch(None, None, None, None),
-        catalog_revision: None,
-      )) -> token
-      http_configuration.Edit(session_configuration.Patch(
-        name: None,
-        provider_profile: None,
-        model: None,
-        effort: Some(_),
-        fast: None,
-        cyber_access: None,
-        context_window: None,
-        pinned: None,
-        archived: None,
-        pin_before: None,
-        selection: session_configuration.SelectionPatch(None, None, None, None),
-        catalog_revision: None,
-      )) -> token
-      http_configuration.Edit(session_configuration.Patch(
-        name: None,
-        provider_profile: None,
-        model: None,
-        effort: None,
-        fast: None,
-        cyber_access: None,
-        context_window: Some(_),
-        pinned: None,
-        archived: None,
-        pin_before: None,
-        selection: session_configuration.SelectionPatch(None, None, None, None),
-        catalog_revision: None,
-      )) -> token
-      http_configuration.Edit(session_configuration.Patch(
-        name: None,
-        provider_profile: None,
-        model: None,
-        effort: None,
-        fast: None,
-        cyber_access: None,
-        context_window: None,
-        pinned: None,
-        archived: None,
-        pin_before: None,
-        selection: session_configuration.SelectionPatch(
-          Some(Some(changes)),
-          None,
-          None,
-          None,
-        ),
-        catalog_revision: None,
-      )) ->
+    let attachment = case http_configuration.attachment_scope(change) {
+      http_configuration.Execution -> token
+      http_configuration.Extensions(changes) ->
         case only_compaction_changes(changes, host) {
           True -> token
           False -> None
         }
-      _ -> None
+      http_configuration.Forbidden -> None
     }
     use _ <- result.try(case changes_execution(change) && attachment == None {
       True -> http_acp.guard(registry, id)

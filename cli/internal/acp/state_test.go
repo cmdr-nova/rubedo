@@ -1,6 +1,3 @@
-// Package acp state tests cover the pure lifecycle transitions. A real daemon
-// cannot force the interleavings (write barrier, inherited turn, window retry)
-// that these values decide, so E2E would reach them only flakily.
 package acp
 
 import (
@@ -13,6 +10,54 @@ import (
 
 func requestID(value string) request {
 	return request{ID: json.RawMessage(value)}
+}
+
+func kinds(effects []effect) []string {
+	names := make([]string, 0, len(effects))
+	for _, item := range effects {
+		names = append(names, effectName(item))
+	}
+	return names
+}
+
+func effectName(item effect) string {
+	switch item.(type) {
+	case clearReconciliationEffect:
+		return "clear"
+	case admitEffect:
+		return "admit"
+	case submitEffect:
+		return "submit"
+	case compactEffect:
+		return "compact"
+	case respondEffect:
+		return "respond"
+	case finishEffect:
+		return "finish"
+	case cancelEffect:
+		return "cancel"
+	case diagnosticEffect:
+		return "diagnostic"
+	case fetchWindowEffect:
+		return "window"
+	case updateEffect:
+		return "update"
+	}
+	return "unknown"
+}
+
+func response(effects []effect) (promptResult, bool) {
+	for _, item := range effects {
+		switch current := item.(type) {
+		case respondEffect:
+			result, ok := current.result.(promptResult)
+			return result, ok
+		case finishEffect:
+			result, ok := current.result.(promptResult)
+			return result, ok
+		}
+	}
+	return promptResult{}, false
 }
 
 func TestAcceptPromptQueuesBehindAnInheritedTurn(t *testing.T) {
@@ -28,22 +73,23 @@ func TestAcceptPromptQueuesBehindAnInheritedTurn(t *testing.T) {
 	}
 	queued := st.queued
 	effects = st.turnCompleted("old", []string{"old"}, daemon.OutcomeCompleted)
-	if len(effects) != 2 || st.active != queued || st.queued != nil {
-		t.Fatalf("queued prompt not admitted after turn: %+v", st)
+	if got := kinds(effects); len(got) != 2 || got[0] != "clear" || got[1] != "admit" {
+		t.Fatalf("unexpected effects: %v", got)
 	}
-	if effects[0].kind != clearReconciliationEffect || effects[1].kind != admitEffect {
-		t.Fatalf("unexpected effects: %+v", effects)
+	if st.active != queued || st.queued != nil {
+		t.Fatalf("queued prompt not admitted after turn: %+v", st)
 	}
 }
 
 func TestCancelAnswersCompactWithoutWaitingForTheDaemon(t *testing.T) {
 	var st sessionState
 	effects, refusal := st.acceptCompact(requestID("2"))
-	if refusal != nil || len(effects) != 1 || effects[0].kind != compactEffect {
-		t.Fatalf("compact not accepted: %+v %v", effects, refusal)
+	if refusal != nil || len(effects) != 1 || kinds(effects)[0] != "compact" {
+		t.Fatalf("compact not accepted: %v %v", kinds(effects), refusal)
 	}
 	effects = st.cancel()
-	if len(effects) != 1 || effects[0].kind != respondEffect || st.active != nil {
+	result, ok := response(effects)
+	if !ok || result.StopReason != stopCancelled || st.active != nil {
 		t.Fatalf("compact cancel did not clear the activity: %+v", st)
 	}
 }
@@ -57,8 +103,8 @@ func TestFinishingActivityDefersTheNextPrompt(t *testing.T) {
 	}
 	queued := st.queued
 	effects = st.responseWritten(st.active)
-	if len(effects) != 2 || effects[1].kind != admitEffect || st.active != queued {
-		t.Fatalf("barrier did not release the queued prompt: %+v", effects)
+	if got := kinds(effects); len(got) != 2 || got[1] != "admit" || st.active != queued {
+		t.Fatalf("barrier did not release the queued prompt: %v", got)
 	}
 }
 
@@ -70,8 +116,8 @@ func TestInheritedCancellationAdmitsQueuedPrompt(t *testing.T) {
 	}
 	queued := st.queued
 	effects := st.cancelled("old", nil, nil, protocol.InputCancellation{Result: "cancelled"})
-	if len(effects) != 1 || effects[0].kind != admitEffect || st.active != queued || st.queued != nil {
-		t.Fatalf("queued prompt was not admitted: %+v", effects)
+	if got := kinds(effects); len(got) != 1 || got[0] != "admit" || st.active != queued || st.queued != nil {
+		t.Fatalf("queued prompt was not admitted: %v", got)
 	}
 }
 
@@ -94,18 +140,39 @@ func TestCompactQueuesBehindAnActivePrompt(t *testing.T) {
 	st.active = &activity{kind: promptActivity, request: requestID("1"), phase: activityRunning}
 	effects, refusal := st.acceptCompact(requestID("2"))
 	if refusal != nil || len(effects) != 0 || st.queued == nil || st.queued.kind != compactActivity {
-		t.Fatalf("compact did not queue: %+v %v", st, refusal)
+		t.Fatalf("compact did not queue: %v %v", kinds(effects), refusal)
 	}
 	queued := st.queued
 	effects = st.responseWritten(st.active)
 	found := false
-	for _, effect := range effects {
-		if effect.kind == compactEffect {
+	for _, name := range kinds(effects) {
+		if name == "compact" {
 			found = true
 		}
 	}
 	if !found || st.active != queued || st.queued != nil {
-		t.Fatalf("queued compact did not start: %+v", effects)
+		t.Fatalf("queued compact did not start: %v", kinds(effects))
+	}
+}
+
+func TestConfigChangeIsRefusedWhileTheSessionIsBusy(t *testing.T) {
+	var st sessionState
+	if refusal := st.configRefusal(); refusal != nil {
+		t.Fatalf("an idle session refused a config change: %v", refusal)
+	}
+	st.beginConfig()
+	if refusal := st.configRefusal(); refusal == nil {
+		t.Fatal("a config change in flight accepted another")
+	}
+	st.endConfig(false)
+	st.active = &activity{kind: promptActivity, request: requestID("1"), phase: activityRunning}
+	st.turn = "turn"
+	if refusal := st.configRefusal(); refusal == nil || refusal.Data["reason"] != "busy" {
+		t.Fatalf("a running turn accepted a config change: %v", refusal)
+	}
+	st.endConfig(true)
+	if st.observation != lost {
+		t.Fatalf("a closed session kept observing: %v", st.observation)
 	}
 }
 

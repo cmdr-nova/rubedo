@@ -1,5 +1,3 @@
-// These tests hold a history request open and control worker order to reproduce
-// attachment races that a subprocess E2E cannot schedule reliably.
 package acp
 
 import (
@@ -24,32 +22,14 @@ type setupBackend struct {
 	calls   chan string
 }
 
-func (b *setupBackend) Models(context.Context) (app.ACPModels, error) {
-	return app.ACPModels{Current: "fixture/model", Available: []string{"fixture/model"}}, nil
+func (b *setupBackend) Catalog(context.Context) (app.ACPSettings, error) {
+	return app.ACPSettings{Models: []string{"fixture/model"}, Efforts: map[string][]string{}, Windows: map[string][]int{}}, nil
 }
 
-func (b *setupBackend) CurrentContextWindow(context.Context, string) (*int, error) {
-	return nil, nil
-}
-
-func (b *setupBackend) CurrentEffort(context.Context, string) (string, error) {
-	return "inherit", nil
-}
-
-func (b *setupBackend) CurrentModel(context.Context, string) (string, error) {
-	return "fixture/model", nil
-}
-
-func (b *setupBackend) SessionModel(_ context.Context, _ string, id string) (app.ACPModel, error) {
-	return app.ACPModel{ID: id}, nil
-}
-
-func (b *setupBackend) CompactionOptions(context.Context, string) (app.ACPModels, error) {
-	return app.ACPModels{Strategies: []string{}, CurrentStrategy: "auto"}, nil
-}
-
-func (b *setupBackend) SetCompactionStrategy(_ context.Context, _ string, strategy string) (app.ACPModels, error) {
-	return app.ACPModels{Strategies: []string{}, CurrentStrategy: strategy}, nil
+func (b *setupBackend) Refresh(_ context.Context, _ string, settings app.ACPSettings) (app.ACPSettings, error) {
+	settings.Model = "fixture/model"
+	settings.Effort = app.EffortInherit
+	return settings, nil
 }
 
 func (b *setupBackend) Observer(id string, cursor protocol.Cursor) *daemon.ChatClient {
@@ -104,31 +84,29 @@ func TestBlockedLoadAllowsOtherSessionsAndOrdersReplacement(t *testing.T) {
 		}
 		a.mu.Unlock()
 	})
-	// Cancel streams before waiting for the HTTP server cleanup.
 	t.Cleanup(a.cancel)
-	requestFor := func(method, id, cwd string) request {
+	requestFor := func(name method, id, cwd string) request {
 		params, _ := json.Marshal(map[string]any{"sessionId": id, "cwd": cwd, "mcpServers": []any{}})
-		return request{Method: method, ID: json.RawMessage("1"), Params: params}
+		return request{Method: name, ID: json.RawMessage("1"), Params: params}
 	}
 	id := "00000000-0000-0000-0000-000000000001"
 	loadDone := make(chan struct{})
-	go func() { a.setupRequest(requestFor("session/load", id, "/blocked"))(); close(loadDone) }()
+	go func() { a.reserve(requestFor(methodLoad, id, "/blocked"), (*adapter).setup)(); close(loadDone) }()
 	select {
 	case <-b.entered:
 	case <-time.After(3 * time.Second):
 		t.Fatal("history not reached")
 	}
-	// Reserve replacements in request order, but start the later worker first.
-	first := a.setupRequest(requestFor("session/resume", id, "/first"))
-	second := a.setupRequest(requestFor("session/resume", id, "/second"))
+	first := a.reserve(requestFor(methodResume, id, "/first"), (*adapter).setup)
+	second := a.reserve(requestFor(methodResume, id, "/second"), (*adapter).setup)
 	done := make(chan struct{})
 	go func() { second(); close(done) }()
 	go first()
 	otherDone := make(chan struct{})
 	go func() {
 		a.list(request{ID: json.RawMessage("2"), Params: json.RawMessage("{}")})
-		a.setupRequest(requestFor("session/new", "", "/new"))()
-		a.setupRequest(requestFor("session/resume", "00000000-0000-0000-0000-000000000003", "/other"))()
+		a.reserve(requestFor(methodNew, "", "/new"), (*adapter).setup)()
+		a.reserve(requestFor(methodResume, "00000000-0000-0000-0000-000000000003", "/other"), (*adapter).setup)()
 		close(otherDone)
 	}()
 	select {
@@ -160,8 +138,6 @@ func TestBlockedLoadAllowsOtherSessionsAndOrdersReplacement(t *testing.T) {
 	if current == nil || current.ctx.Err() != nil {
 		t.Fatal("stale replacement installed")
 	}
-	// Each request must produce a response, including the independent list.
-	// Sessions also advertise their commands; those notifications are not responses.
 	<-a.writer.flush()
 	responses, commands := 0, 0
 	for len(wire.written) > 0 {
@@ -184,15 +160,13 @@ func TestBlockedLoadAllowsOtherSessionsAndOrdersReplacement(t *testing.T) {
 	}
 }
 
-// The controlled rejection occurs after a live event crosses the old observer.
-// A subprocess cannot force that capture/replacement ordering reliably.
 type refusedResumeBackend struct {
 	Backend
 	prior *session
 }
 
-func (b refusedResumeBackend) Models(context.Context) (app.ACPModels, error) {
-	return app.ACPModels{}, nil
+func (b refusedResumeBackend) Catalog(context.Context) (app.ACPSettings, error) {
+	return app.ACPSettings{}, nil
 }
 
 func (b refusedResumeBackend) Resume(context.Context, string, string, []protocol.ACPMCPServer) (protocol.ACPAttachment, error) {
@@ -209,29 +183,29 @@ func (b refusedResumeBackend) Release(context.Context, string) error {
 func TestPauseAndResumeKeepUncertainObservation(t *testing.T) {
 	s, _ := testSession(t)
 	s.mu.Lock()
-	s.observation = uncertain
+	s.observation = lost
 	s.buffered = []daemon.StreamEvent{{Type: daemon.EventText, Text: "old"}}
 	s.mu.Unlock()
 	s.pauseObservation()
 	s.mu.Lock()
 	paused := s.observation
 	s.mu.Unlock()
-	if paused != uncertain {
+	if paused != lost {
 		t.Fatalf("pause erased uncertain observation: %v", paused)
 	}
 	s.resumeObservation()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.observation != uncertain || len(s.buffered) != 1 {
+	if s.observation != lost || len(s.buffered) != 1 {
 		t.Fatalf("resume drained an uncertain observer: %+v", s)
 	}
 }
 
 func TestParseSetupAcceptsNullMCPServers(t *testing.T) {
-	for _, method := range []string{"session/new", "session/load", "session/resume"} {
+	for _, name := range []method{methodNew, methodLoad, methodResume} {
 		params := json.RawMessage(`{"cwd":"/tmp","sessionId":"00000000-0000-0000-0000-000000000001","mcpServers":null}`)
-		if _, refusal := parseSetup(request{Method: method, Params: params}); refusal != nil {
-			t.Fatalf("%s rejected null mcpServers: %v", method, refusal)
+		if _, refusal := parseSetup(request{Method: name, Params: params}); refusal != nil {
+			t.Fatalf("%s rejected null mcpServers: %v", name, refusal)
 		}
 	}
 }
@@ -242,9 +216,9 @@ func TestRejectedReplacementKeepsObserverAndBufferedOutput(t *testing.T) {
 	s.turn = "turn"
 	s.adapter.sessions = map[string]*session{s.id: s}
 	s.adapter.backend = refusedResumeBackend{prior: s}
-	s.adapter.setup(request{Method: "session/resume", ID: json.RawMessage("1"), Params: json.RawMessage(`{"sessionId":"00000000-0000-0000-0000-000000000001","cwd":"/wrong","mcpServers":[]}`)})
+	s.adapter.setup(request{Method: methodResume, ID: json.RawMessage("1"), Params: json.RawMessage(`{"sessionId":"00000000-0000-0000-0000-000000000001","cwd":"/wrong","mcpServers":[]}`)})
 	<-s.adapter.writer.flush()
-	if s.adapter.sessions[s.id] != s || s.ctx.Err() != nil || s.observation == uncertain || s.observation == buffering || s.live["live"] == nil || s.live["live"].bytes != len("during validation") {
+	if s.adapter.sessions[s.id] != s || s.ctx.Err() != nil || s.observation == lost || s.observation == buffering || s.live["live"] == nil || s.live["live"].bytes != len("during validation") {
 		t.Fatal("rejected replacement changed the existing observer")
 	}
 	if len(wire.written) != 2 {
