@@ -179,6 +179,34 @@ class ChecklistTests(unittest.TestCase):
             self.stored(self.app.home, session), [("update the changelog", 0)]
         )
 
+    def test_full_checklist_refuses_an_add_without_losing_items(self):
+        self.cells = {
+            "fill the checklist": (
+                "for n in range(50):\n"
+                "    await checklist.add(f'item {n}')\n"
+                "try:\n"
+                "    await checklist.add('one too many')\n"
+                "except Exception as error:\n"
+                "    print(type(error).__name__, error)"
+            ),
+            "make room": (
+                "items = await checklist.items()\n"
+                "await checklist.check(items[0]['id'])\n"
+                "await checklist.add('replacement')"
+            ),
+        }
+        session = self.session()
+        refusal = self.said(session, "fill the checklist")
+        self.assertIn("50 open items; check some off first", refusal)
+        self.assertEqual(
+            self.stored(self.app.home, session),
+            [(f"item {n}", 0) for n in range(50)],
+        )
+        self.say(session, "make room")
+        rows = self.stored(self.app.home, session)
+        self.assertEqual(sum(done == 0 for _, done in rows), 50)
+        self.assertEqual(rows[-1], ("replacement", 0))
+
     def test_a_session_keeps_only_its_newest_checked_items(self):
         # 55 add-and-check rounds, then one open item: the open item stays,
         # and only the 50 newest checked items do.
