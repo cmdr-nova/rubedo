@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -24,6 +25,7 @@ func TestStartupHelperProcess(t *testing.T) {
 	if mode == "" {
 		return
 	}
+	go exitWithOwner()
 	if scale, err := strconv.Atoi(os.Getenv("ALBEDO_STARTUP_TEST_SCALE")); err == nil {
 		startupScale = time.Duration(scale)
 	}
@@ -65,6 +67,24 @@ func TestStartupHelperProcess(t *testing.T) {
 	for {
 		time.Sleep(time.Second)
 	}
+}
+
+// exitWithOwner ends the helper once the test process that started it is
+// gone. The helper runs detached, and a test that returns before the helper
+// records its pid (a cancelled launch) cannot kill it from its cleanup.
+func exitWithOwner() {
+	owner, err := strconv.Atoi(os.Getenv("ALBEDO_STARTUP_TEST_OWNER"))
+	if err != nil {
+		panic("the startup helper has no owner: " + err.Error())
+	}
+	process, err := os.FindProcess(owner)
+	if err != nil {
+		os.Exit(0)
+	}
+	for process.Signal(syscall.Signal(0)) == nil {
+		time.Sleep(200 * time.Millisecond)
+	}
+	os.Exit(0)
 }
 
 // serveOnRecordedPort is a daemon that binds the port a dead daemon's
@@ -155,6 +175,7 @@ func startupHelper(t *testing.T, mode string) string {
 	}
 	t.Setenv("ALBEDO_DAEMON", wrapper)
 	t.Setenv("ALBEDO_STARTUP_TEST_HELPER", mode)
+	t.Setenv("ALBEDO_STARTUP_TEST_OWNER", strconv.Itoa(os.Getpid()))
 	t.Cleanup(func() {
 		data, err := os.ReadFile(filepath.Join(home, "helper.pid"))
 		if err == nil {
