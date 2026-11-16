@@ -1,8 +1,9 @@
 //// Extension imports stay within the documented SDK boundary.
 
 import albedo_lint/index.{type Index}
+import albedo_lint/layout
 import gleam/list
-import gleam/string
+import gleam/result
 import glinter/rule
 
 // Supported feature APIs. These expose deliberate dependencies, not arbitrary
@@ -26,11 +27,11 @@ pub fn rule(index: Index) -> rule.Rule {
           rule.new(name: "albedo_extension_cross_import")
           |> rule.with_simple_import_visitor(visitor: fn(definition) {
             let imported = definition.definition.module
+            let owner = layout.extension_of_module(imported)
             case
-              string.starts_with(imported, "albedo/harness/extensions/")
+              result.is_ok(owner)
               && !list.contains(public_modules, imported)
-              && index.extension_of("src/" <> imported <> ".gleam")
-              != Ok(extension)
+              && owner != Ok(extension)
             {
               False -> []
               True -> [

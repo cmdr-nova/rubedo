@@ -19,6 +19,7 @@
 //// instantiates, such as `command.Command(command.Invocation)`, has its
 //// type parameters bound, so its constructor's fields are callbacks too.
 
+import albedo_lint/layout
 import glance
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -28,11 +29,13 @@ import gleam/result
 import gleam/set
 import gleam/string
 
-/// Where `sdk/capability` lives under the project.
-pub const source = "src/albedo/harness/sdk/capability.gleam"
+/// The module that declares the capabilities. The table is found by module
+/// path, in albedo's `src/` or a workspace package's, so it is still found
+/// when the SDK moves into a package with its module names kept.
+pub const capability_module = "albedo/harness/sdk/capability"
 
-/// The directory whose modules make up the SDK.
-const sdk = "src/albedo/harness/sdk/"
+/// The module path prefix of the modules that make up the SDK.
+const sdk = "albedo/harness/sdk/"
 
 /// The module and type of the storage handle the host passes extensions.
 const handle = #("albedo/harness/sdk/storage", "Storage")
@@ -140,11 +143,16 @@ pub fn lookup(
   }
 }
 
-/// The module path of a source path, `src/a/b.gleam` to `a/b`.
+/// The module path of a source path, `src/a/b.gleam` or
+/// `packages/p/src/a/b.gleam` to `a/b`.
 fn module_path(path: String) -> String {
-  path
-  |> string.drop_start(4)
-  |> string.drop_end(6)
+  layout.module_of(path) |> result.unwrap(path)
+}
+
+/// The table of a project with no SDK, such as a lint fixture that defines
+/// no extension.
+pub fn empty() -> Table {
+  Table([], [], [], [], [], [], [], [], [], [], [], [], [])
 }
 
 /// A parsed SDK module: its source path, module path, imports, and syntax.
@@ -152,73 +160,86 @@ type Sdk {
   Sdk(source: String, path: String, names: Names, module: glance.Module)
 }
 
-/// The table the SDK sources among `files` (source path and text) declare,
-/// or an empty one when `sdk/capability` is missing.
-pub fn load(files: List(#(String, String))) -> Table {
-  let parse = fn(path) {
-    list.key_find(files, path)
-    |> result.try(fn(text) { glance.module(text) |> result.replace_error(Nil) })
-    |> result.map(fn(module) {
-      Sdk(path, module_path(path), names(module), module)
+/// The table the SDK sources among `files` (source path and text) declare.
+/// It is an error when no source defines `capability_module`, or it
+/// declares no capabilities: the caller decides whether a project without
+/// them may have an empty table.
+pub fn load(files: List(#(String, String))) -> Result(Table, String) {
+  let sources =
+    list.filter_map(files, fn(file) {
+      case string.ends_with(file.0, ".gleam"), layout.module_of(file.0) {
+        True, Ok(module) -> Ok(#(module, file))
+        _, _ -> Error(Nil)
+      }
+    })
+    |> dict.from_list
+  let parse = fn(module) {
+    dict.get(sources, module)
+    |> result.try(fn(file: #(String, String)) {
+      glance.module(file.1)
+      |> result.replace_error(Nil)
+      |> result.map(fn(syntax) { Sdk(file.0, module, names(syntax), syntax) })
     })
   }
-  case parse(source) {
-    Error(Nil) -> Table([], [], [], [], [], [], [], [], [], [], [], [], [])
+  case parse(capability_module) {
+    Error(Nil) ->
+      Error(
+        "no source in src/ or a workspace package's src/ defines "
+        <> capability_module,
+      )
     Ok(capability) -> {
       let fields = triples(capability.module, "fields")
       let modules =
-        list.filter_map(files, fn(file) {
-          case
-            string.starts_with(file.0, sdk)
-            && string.ends_with(file.0, ".gleam")
-          {
-            True -> parse(file.0)
-            False -> Error(Nil)
-          }
-        })
+        dict.keys(sources)
+        |> list.filter(layout.within(_, sdk))
+        |> list.filter_map(parse)
         |> list.sort(fn(a, b) { string.compare(a.source, b.source) })
       // The project modules whose types the SDK's public arguments name,
       // such as `harness/compaction`, hand extension code contexts too.
       let modules =
-        list.append(
-          modules,
-          list.filter_map(referenced(modules), fn(path) {
-            parse("src/" <> path <> ".gleam")
-          }),
-        )
+        list.append(modules, list.filter_map(referenced(modules), parse))
       let #(contexts, modules) = contexts_of(fields, modules, parse)
       let contexts = list.append(contexts, handle_holders(modules, contexts))
       let found = Found(modules:, contexts:)
       let routes = route_aliases(found)
       let session_functions = triples(capability.module, "session_functions")
       let #(holders, held) = holders_of(modules, session_functions)
-      Table(
-        names: list.flat_map(capability.module.custom_types, fn(definition) {
-          case definition.definition.name {
-            "Capability" ->
-              list.map(definition.definition.variants, fn(variant) {
-                variant.name
-              })
-            _ -> []
-          }
-        }),
-        fields:,
-        functions: triples(capability.module, "functions"),
-        session_functions:,
-        sessionless: sessionless(found),
-        holders:,
-        held:,
-        context_holders: context_holders(found, holders),
-        contexts:,
-        callbacks: list.append(
-          arguments(found, callback),
-          instantiated(found, bound_callback),
+      let table =
+        Table(
+          names: list.flat_map(capability.module.custom_types, fn(definition) {
+            case definition.definition.name {
+              "Capability" ->
+                list.map(definition.definition.variants, fn(variant) {
+                  variant.name
+                })
+              _ -> []
+            }
+          }),
+          fields:,
+          functions: triples(capability.module, "functions"),
+          session_functions:,
+          sessionless: sessionless(found),
+          holders:,
+          held:,
+          context_holders: context_holders(found, holders),
+          contexts:,
+          callbacks: list.append(
+            arguments(found, callback),
+            instantiated(found, bound_callback),
+          )
+            |> list.unique,
+          route_lists: arguments(found, route_list),
+          routes:,
+          sources: list.map(modules, fn(module) { module.source }),
         )
-          |> list.unique,
-        route_lists: arguments(found, route_list),
-        routes:,
-        sources: list.map(modules, fn(module) { module.source }),
-      )
+      case table.names, table.fields {
+        [], _ | _, [] ->
+          Error(
+            capability_module
+            <> " declares no Capability constructors or no fields",
+          )
+        _, _ -> Ok(table)
+      }
     }
   }
 }
@@ -287,7 +308,7 @@ fn contexts_of(
           list.find_map(candidates, fn(path) {
             let module = case list.find(modules, fn(m) { m.path == path }) {
               Ok(module) -> Ok(module)
-              Error(Nil) -> parse("src/" <> path <> ".gleam")
+              Error(Nil) -> parse(path)
             }
             use module <- result.try(module)
             case defines(module.module, name) {

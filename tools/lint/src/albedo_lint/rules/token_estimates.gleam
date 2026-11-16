@@ -5,12 +5,14 @@
 //// still carry their own are listed in `temporary` with whose they are.
 
 import albedo_lint/index.{type Index}
+import albedo_lint/layout
 import glance
 import gleam/list
 import gleam/string
 import glinter/rule
 
-const owner = "src/albedo/harness/size.gleam"
+/// The module that owns the estimate, wherever its source lives.
+const owner = "albedo/harness/size"
 
 const length_functions = ["byte_size", "length"]
 
@@ -23,17 +25,13 @@ pub fn rule(index: Index) -> rule.Rule {
     name: "albedo_token_estimates",
     default_severity: rule.Warning,
     run: fn(module, source) {
-      let path = index.path_of(index, source)
-      case !string.starts_with(path, "src/") || exempt(path) {
-        True -> []
-        False -> rule.visit_module(module:, schema: checked, source:).0
+      case layout.module_of(index.path_of(index, source)) {
+        Ok(path) if path != owner ->
+          rule.visit_module(module:, schema: checked, source:).0
+        _ -> []
       }
     },
   )
-}
-
-fn exempt(path: String) -> Bool {
-  path == owner
 }
 
 fn on_function(

@@ -1,13 +1,12 @@
 //// Core reaches extensions through plugin contracts, not extension modules.
 
 import albedo_lint/index.{type Index}
+import albedo_lint/layout
 import glance
 import gleam/list
+import gleam/result
 import gleam/string
 import glinter/rule
-
-/// The registry installs every extension, so it imports their declarations.
-const registry = "src/albedo/harness/extensions.gleam"
 
 pub fn rule(index: Index) -> rule.Rule {
   rule.module_rule_from_fn(
@@ -44,7 +43,7 @@ pub fn rule(index: Index) -> rule.Rule {
           })
           |> rule.with_simple_import_visitor(visitor: fn(definition) {
             let imported = definition.definition.module
-            case string.starts_with(imported, "albedo/harness/extensions/") {
+            case result.is_ok(layout.extension_of_module(imported)) {
               False -> []
               True -> [
                 rule.error(
@@ -63,9 +62,15 @@ pub fn rule(index: Index) -> rule.Rule {
   )
 }
 
-/// Daemon, harness, and SDK modules outside extension directories.
+/// Daemon, harness, and SDK modules outside extensions, wherever their
+/// source lives. The registry installs every extension, so it imports their
+/// declarations.
 fn is_core(path: String) -> Bool {
-  string.starts_with(path, "src/albedo/")
-  && !string.starts_with(path, "src/albedo/harness/extensions/")
-  && path != registry
+  case layout.module_of(path) {
+    Ok(module) ->
+      string.starts_with(module, "albedo/")
+      && layout.extension_of(path) == Error(Nil)
+      && !layout.is_registry(path)
+    Error(Nil) -> False
+  }
 }

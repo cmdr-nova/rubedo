@@ -8,6 +8,7 @@
 //// changes those through typed core and SDK operations.
 
 import albedo_lint/index.{type Index}
+import albedo_lint/layout
 import albedo_lint/sql
 import glance
 import gleam/dict
@@ -33,7 +34,7 @@ pub fn rule(index: Index) -> rule.Rule {
     run: fn(module, source) {
       // Identical files share one source, so check it as each of them.
       index.paths_of(index, source)
-      |> list.filter(string.starts_with(_, "src/"))
+      |> list.filter(layout.is_source)
       |> list.flat_map(fn(path) {
         let checked =
           rule.new(name: "albedo_table_ownership")
@@ -64,7 +65,7 @@ fn on_expression(
     glance.String(_, text) -> {
       let named = sql.fragment_tables(unescape(text))
       dict.to_list(index.table_owners(index))
-      |> list.filter(fn(table) { index.extension_of(path) != Ok(table.1) })
+      |> list.filter(fn(table) { layout.extension_of(path) != Ok(table.1) })
       |> list.filter(fn(table) { list.contains(named, table.0) })
       |> list.map(fn(table) {
         rule.error(
@@ -106,7 +107,7 @@ fn declared(
   module: glance.Module,
   source: String,
 ) -> List(rule.RuleError) {
-  case index.extension_of(path) {
+  case layout.extension_of(path) {
     Error(_) -> []
     Ok(extension) ->
       undeclared(index, extension, module, source)
@@ -160,7 +161,7 @@ fn owned(
   path: String,
   module: glance.Module,
 ) -> List(rule.RuleError) {
-  case index.extension_of(path) {
+  case layout.extension_of(path) {
     Error(_) -> []
     Ok(extension) ->
       index.declared_list(module, "tables")

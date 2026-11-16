@@ -81,18 +81,6 @@ pub type Owner {
   Outside
 }
 
-/// The module path of a source path, `src/a/b.gleam` to `a/b`.
-pub fn module_path(path: String) -> String {
-  let path = case string.starts_with(path, "src/") {
-    True -> string.drop_start(path, 4)
-    False -> path
-  }
-  case string.ends_with(path, ".gleam") {
-    True -> string.drop_end(path, 6)
-    False -> path
-  }
-}
-
 /// Every `extension.Extension(...)` call in `module`, which lives at module
 /// path `path`.
 pub fn constructors(module: glance.Module, path: String) -> List(Constructor) {

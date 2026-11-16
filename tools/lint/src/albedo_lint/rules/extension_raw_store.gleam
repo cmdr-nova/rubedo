@@ -15,6 +15,7 @@
 //// too.
 
 import albedo_lint/index.{type Index}
+import albedo_lint/layout
 import albedo_lint/rules/extension_cross_import
 import glance
 import gleam/list
@@ -50,7 +51,7 @@ pub fn rule(index: Index) -> rule.Rule {
     run: fn(module, source) {
       let paths =
         index.paths_of(index, source)
-        |> list.filter(fn(path) { index.extension_of(path) |> is_ok })
+        |> list.filter(fn(path) { layout.extension_of(path) |> is_ok })
       case paths {
         [] -> []
         _ -> {

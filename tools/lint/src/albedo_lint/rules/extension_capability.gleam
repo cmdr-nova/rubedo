@@ -22,6 +22,7 @@ import albedo_lint/extension_uses.{
   type Constructor, Constant, Only, Outside, Shared,
 }
 import albedo_lint/index.{type Index}
+import albedo_lint/layout
 import glance
 import gleam/list
 import gleam/result
@@ -36,11 +37,16 @@ pub fn rule(index: Index) -> rule.Rule {
     default_severity: rule.Warning,
     run: fn(module, source) {
       index.paths_of(index, source)
-      |> list.filter(string.starts_with(_, "src/"))
+      |> list.filter(layout.is_source)
       |> list.flat_map(fn(path) {
-        case index.extension_of(path), path == index.registry {
+        case layout.extension_of(path), layout.is_registry(path) {
           Ok(directory), _ ->
-            check(index, directory, extension_uses.module_path(path), module)
+            check(
+              index,
+              directory,
+              layout.module_of(path) |> result.unwrap(path),
+              module,
+            )
           Error(Nil), True ->
             list.map(extension_uses.plugin_moves(module), fn(location) {
               rule.error(

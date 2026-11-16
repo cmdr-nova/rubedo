@@ -13,6 +13,7 @@
 import albedo_lint/capabilities
 import albedo_lint/capability_table
 import albedo_lint/extension_uses.{type Constructor, type Owner}
+import albedo_lint/layout
 import glance
 import gleam/dict.{type Dict}
 import gleam/list
@@ -57,10 +58,29 @@ type Facts {
     moved: List(String),
     /// The capability table the SDK's source declares.
     capabilities: capability_table.Table,
+    /// Each workspace package's directory, such as `packages/albedo_http`,
+    /// to what `albedo_package_external` needs to know about it.
+    packages: Dict(String, Package),
+    /// The modules of every OTP application the lint's VM has.
+    otp: Set(String),
     /// The capabilities each extension directory's modules read from the
     /// contexts the host passes (`albedo_lint/capabilities`), with the
     /// extensions each read runs under (`albedo_lint/extension_uses`).
     used: Dict(String, List(#(Owner, String))),
+  )
+}
+
+/// What a workspace package may bind with `@external`, besides OTP.
+pub type Package {
+  Package(
+    /// The Erlang modules its `src/` defines.
+    natives: List(String),
+    /// The Erlang modules its `test/` defines, which its tests may bind too.
+    test_natives: List(String),
+    /// The packages its `gleam.toml` names under `[dependencies]`, and under
+    /// `[dev-dependencies]`, which its tests may use too.
+    dependencies: List(String),
+    dev_dependencies: List(String),
   )
 }
 
@@ -93,8 +113,8 @@ fn build(root: String) -> Index {
         Error(_) -> Error(Nil)
       }
     })
-  let table = capability_table.load(files)
   let parsed = extension_modules(files)
+  let table = capability_table_of(files, parsed)
   let references =
     list.map(parsed, fn(file) {
       #(file.path, extension_uses.definition_references(file.module))
@@ -129,6 +149,8 @@ fn build(root: String) -> Index {
       outside:,
       moved:,
       capabilities: table,
+      packages: packages(prefix),
+      otp: otp_modules(),
       used: capability_reads(parsed, external, outside, moved, table),
     ),
   )
@@ -137,6 +159,34 @@ fn build(root: String) -> Index {
 
 fn facts(index: Index) -> Facts {
   persistent_term_get(index.key)
+}
+
+/// The capability table, which must come from the SDK's source whenever an
+/// extension declares what it uses: without it the capability rule would
+/// check every extension against an empty table and pass. A project with no
+/// extension constructor, such as a fixture for another rule, gets an empty
+/// table.
+fn capability_table_of(
+  files: List(#(String, String)),
+  parsed: List(Parsed),
+) -> capability_table.Table {
+  case capability_table.load(files) {
+    Ok(table) -> table
+    Error(reason) ->
+      case
+        list.any(parsed, fn(file) {
+          extension_uses.constructors(file.module, file.path) != []
+        })
+      {
+        True ->
+          panic as {
+            "albedo-lint: extensions declare capabilities, but "
+            <> reason
+            <> ". Point capability_table at the SDK's capability module where it now lives."
+          }
+        False -> capability_table.empty()
+      }
+  }
 }
 
 @external(erlang, "erlang", "unique_integer")
@@ -184,9 +234,10 @@ type Parsed {
 
 fn extension_modules(files: List(#(String, String))) -> List(Parsed) {
   list.filter_map(files, fn(file) {
-    use directory <- result.try(extension_of(file.0))
-    use module <- result.map(glance.module(file.1) |> result.replace_error(Nil))
-    Parsed(directory, extension_uses.module_path(file.0), module)
+    use directory <- result.try(layout.extension_of(file.0))
+    use module <- result.try(glance.module(file.1) |> result.replace_error(Nil))
+    use path <- result.map(layout.module_of(file.0))
+    Parsed(directory, path, module)
   })
 }
 
@@ -210,12 +261,6 @@ pub fn external_of(index: Index, path: String) -> List(String) {
 pub fn used_in(index: Index, directory: String) -> List(#(Owner, String)) {
   dict.get(facts(index).used, directory) |> result.unwrap([])
 }
-
-/// The module that registers every extension. It is the only core module
-/// that may import an extension's modules, and it calls their constructors,
-/// so its references are not code another extension runs. The capability
-/// rule forbids it to move plugins between `Extension` values.
-pub const registry = "src/albedo/harness/extensions.gleam"
 
 /// The definitions of the module at module path `path` that code outside
 /// its extension directory reaches.
@@ -283,11 +328,16 @@ fn outside_reached(
     })
   let from_core =
     list.flat_map(files, fn(file) {
+      // The registry only calls constructors, so its references are not
+      // code another extension runs.
       case
-        string.starts_with(file.0, "src/")
-        && file.0 != registry
-        && extension_of(file.0) == Error(Nil)
-        && string.contains(file.1, "albedo/harness/extensions/")
+        layout.is_source(file.0)
+        && !layout.is_registry(file.0)
+        && layout.extension_of(file.0) == Error(Nil)
+        && {
+          string.contains(file.1, "albedo/harness/extensions/")
+          || string.contains(file.1, layout.extension_package)
+        }
       {
         True ->
           case glance.module(file.1) {
@@ -371,7 +421,7 @@ fn constructors(
         let capabilities = case constructor.uses {
           extension_uses.NoUses -> Ok([])
           extension_uses.Constant(module:, name:) ->
-            case extension_of("src/" <> module <> ".gleam") {
+            case layout.extension_of_module(module) {
               Ok(directory) if directory == file.directory ->
                 dict.get(constants, #(module, name))
               _ -> Error(Nil)
@@ -434,7 +484,10 @@ fn declarations(
   constant: String,
 ) -> Dict(String, List(String)) {
   list.fold(files, dict.new(), fn(declared, file) {
-    case extension_of(file.0), string.contains(file.1, "const " <> constant) {
+    case
+      layout.extension_of(file.0),
+      string.contains(file.1, "const " <> constant)
+    {
       Ok(extension), True -> {
         let tables = case glance.module(file.1) {
           Ok(module) ->
@@ -500,18 +553,6 @@ pub fn paths_of(index: Index, source: String) -> List(String) {
   dict.get(facts(index).paths, source) |> result.unwrap([])
 }
 
-/// The extension a path belongs to, when it is inside one.
-pub fn extension_of(path: String) -> Result(String, Nil) {
-  case string.split(path, "src/albedo/harness/extensions/") {
-    ["", rest] ->
-      case string.split(rest, "/") {
-        [name, _, ..] -> Ok(name)
-        _ -> Error(Nil)
-      }
-    _ -> Error(Nil)
-  }
-}
-
 fn gleam_files(directory: String) -> List(String) {
   case simplifile.get_files(directory) {
     Ok(files) -> list.filter(files, string.ends_with(_, ".gleam"))
@@ -534,32 +575,23 @@ fn package_files(prefix: String) -> List(String) {
 /// Each workspace package directory under the project, such as
 /// `packages/albedo_clock`.
 pub fn workspace_packages(prefix: String) -> List(String) {
-  case simplifile.read_directory(prefix <> "packages") {
-    Ok(names) ->
-      names
-      |> list.sort(string.compare)
-      |> list.map(fn(name) { "packages/" <> name })
-      |> list.filter(fn(package) {
-        simplifile.is_file(prefix <> package <> "/gleam.toml") == Ok(True)
-      })
-    Error(_) -> []
-  }
-}
-
-/// Whether `path` is first-party source rather than a test: a module under
-/// `src/`, or under a workspace package's `src/`. The clock and text scalar
-/// rules check both, since their owners are workspace packages.
-pub fn is_source(path: String) -> Bool {
-  case string.split(path, "/") {
-    ["src", _, ..] -> True
-    ["packages", _, "src", _, ..] -> True
-    _ -> False
-  }
+  list.flat_map(layout.workspaces, fn(workspace) {
+    case simplifile.read_directory(prefix <> workspace) {
+      Ok(names) ->
+        names
+        |> list.sort(string.compare)
+        |> list.map(fn(name) { workspace <> "/" <> name })
+        |> list.filter(fn(package) {
+          simplifile.is_file(prefix <> package <> "/gleam.toml") == Ok(True)
+        })
+      Error(_) -> []
+    }
+  })
 }
 
 fn owned_tables(files: List(#(String, String))) -> Dict(String, String) {
   list.flat_map(files, fn(file) {
-    case extension_of(file.0) {
+    case layout.extension_of(file.0) {
       Ok(extension) ->
         created_tables(file.1)
         |> list.map(fn(table) { #(table, extension) })
@@ -596,41 +628,144 @@ pub fn identifier(text: String) -> String {
   |> string.concat
 }
 
-fn owned_natives(prefix: String) -> Dict(String, String) {
-  case simplifile.get_files(prefix <> "src/albedo/harness/extensions") {
-    Error(_) -> dict.new()
-    Ok(files) ->
-      files
-      |> list.filter(string.ends_with(_, ".erl"))
-      |> list.filter_map(fn(file) {
-        use extension <- result.try(
-          extension_of(string.drop_start(file, string.length(prefix))),
-        )
-        let name = string.split(file, "/") |> list.last |> result.unwrap("")
-        Ok(#(string.drop_end(name, 4), extension))
-      })
-      |> dict.from_list
-  }
+/// Every Erlang source under albedo's `src/` and each workspace package's
+/// `src/`, by its path under the project.
+fn erlang_sources(prefix: String) -> List(String) {
+  ["src", ..list.map(workspace_packages(prefix), fn(p) { p <> "/src" })]
+  |> list.flat_map(fn(directory) {
+    case simplifile.get_files(prefix <> directory) {
+      Ok(files) -> list.filter(files, string.ends_with(_, ".erl"))
+      Error(_) -> []
+    }
+  })
+  |> list.map(string.drop_start(_, string.length(prefix)))
 }
 
+/// Each Erlang module an extension owns, wherever the extension lives.
+fn owned_natives(prefix: String) -> Dict(String, String) {
+  erlang_sources(prefix)
+  |> list.filter_map(fn(path) {
+    use extension <- result.try(layout.extension_of(path))
+    Ok(#(erlang_name(path), extension))
+  })
+  |> dict.from_list
+}
+
+/// The Erlang modules whose source is under `albedo/daemon/`.
 fn daemon_natives(prefix: String) -> List(String) {
-  case simplifile.get_files(prefix <> "src/albedo/daemon") {
-    Error(_) -> []
-    Ok(files) ->
-      files
-      |> list.filter(string.ends_with(_, ".erl"))
-      |> list.map(fn(file) {
-        string.split(file, "/")
-        |> list.last
-        |> result.unwrap("")
-        |> string.drop_end(4)
+  erlang_sources(prefix)
+  |> list.filter(fn(path) {
+    case layout.module_of(path) {
+      Ok(module) -> layout.within(module, "albedo/daemon/")
+      Error(Nil) -> False
+    }
+  })
+  |> list.map(erlang_name)
+}
+
+fn erlang_name(path: String) -> String {
+  string.split(path, "/")
+  |> list.last
+  |> result.unwrap("")
+  |> string.drop_end(4)
+}
+
+/// What each workspace package may bind.
+fn packages(prefix: String) -> Dict(String, Package) {
+  workspace_packages(prefix)
+  |> list.map(fn(package) {
+    let natives = fn(directory) {
+      case simplifile.get_files(prefix <> package <> "/" <> directory) {
+        Ok(files) ->
+          list.filter(files, string.ends_with(_, ".erl"))
+          |> list.map(erlang_name)
+        Error(_) -> []
+      }
+    }
+    let config =
+      simplifile.read(prefix <> package <> "/gleam.toml") |> result.unwrap("")
+    #(
+      package,
+      Package(
+        natives: natives("src"),
+        test_natives: natives("test"),
+        dependencies: table_keys(config, ["dependencies"]),
+        dev_dependencies: table_keys(config, [
+          "dev-dependencies", "dev_dependencies",
+        ]),
+      ),
+    )
+  })
+  |> dict.from_list
+}
+
+/// The keys of a `gleam.toml`'s `[<table>]` sections, read line by line:
+/// the lint has no TOML parser, and these tables hold one `name = ...` per
+/// line.
+fn table_keys(config: String, tables: List(String)) -> List(String) {
+  string.split(config, "\n")
+  |> list.fold(#(False, []), fn(state, line) {
+    let #(inside, keys) = state
+    let line = string.trim(line)
+    case string.starts_with(line, "[") {
+      True -> #(
+        list.contains(tables, string.slice(line, 1, string.length(line) - 2)),
+        keys,
+      )
+      False ->
+        case inside, string.split_once(line, "=") {
+          True, Ok(#(key, _)) if key != "" ->
+            case string.starts_with(line, "#") {
+              True -> #(inside, keys)
+              False -> #(inside, [string.trim(key), ..keys])
+            }
+          _, _ -> #(inside, keys)
+        }
+    }
+  })
+  |> fn(state) { list.reverse(state.1) }
+}
+
+/// The modules of every application in OTP's library directory.
+fn otp_modules() -> Set(String) {
+  let root = characters_to_binary(code_lib_dir())
+  case simplifile.read_directory(root) {
+    Ok(applications) ->
+      list.flat_map(applications, fn(application) {
+        case simplifile.read_directory(root <> "/" <> application <> "/ebin") {
+          Ok(files) ->
+            list.filter(files, string.ends_with(_, ".beam"))
+            |> list.map(string.drop_end(_, 5))
+          Error(_) -> []
+        }
       })
+    Error(_) -> []
   }
+  |> set.from_list
+}
+
+type Charlist
+
+@external(erlang, "code", "lib_dir")
+fn code_lib_dir() -> Charlist
+
+@external(erlang, "unicode", "characters_to_binary")
+fn characters_to_binary(characters: Charlist) -> String
+
+/// What the workspace package at `directory`, such as
+/// `packages/albedo_http`, may bind.
+pub fn package(index: Index, directory: String) -> Result(Package, Nil) {
+  dict.get(facts(index).packages, directory)
+}
+
+/// Whether `module` is a module of an OTP application.
+pub fn is_otp(index: Index, module: String) -> Bool {
+  set.contains(facts(index).otp, module)
 }
 
 /// Every extension owner of this source, including identical files.
 pub fn extensions_of(index: Index, source: String) -> List(String) {
   paths_of(index, source)
-  |> list.filter_map(extension_of)
+  |> list.filter_map(layout.extension_of)
   |> list.unique
 }

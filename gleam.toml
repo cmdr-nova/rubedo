@@ -49,7 +49,8 @@ gleeunit = ">= 1.0.0 and < 2.0.0"
 
 # Commit lint profile. See robot-docs/gleam-lint.md for review and audit modes.
 [tools.glinter]
-# Workspace packages get glinter's own rules. albedo's rules read only src/.
+# Workspace packages get glinter's rules, and albedo's rules find code by module path
+# in src/ and each package's src/ (robot-docs/gleam-lint.md).
 include = ["src/", "test/", "packages/"]
 exclude = ["packages/*/build/"]
 stats = true
@@ -63,6 +64,7 @@ albedo_extension_cross_import = "error"
 albedo_core_extension_import = "error"
 albedo_sdk_daemon_import = "error"
 albedo_process_registration = "error"
+albedo_package_external = "error"
 albedo_extension_raw_store = "error"
 
 missing_type_annotation = "error"

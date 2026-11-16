@@ -14,6 +14,7 @@ import albedo_lint/rules/extension_daemon_import
 import albedo_lint/rules/extension_external
 import albedo_lint/rules/extension_harness_import
 import albedo_lint/rules/extension_raw_store
+import albedo_lint/rules/package_external
 import albedo_lint/rules/process_registration
 import albedo_lint/rules/sdk_daemon_import
 import albedo_lint/rules/table_ownership
@@ -44,6 +45,7 @@ pub fn main() -> Nil {
         core_extension_import.rule(index),
         sdk_daemon_import.rule(index),
         process_registration.rule(index),
+        package_external.rule(index),
         extension_raw_store.rule(index),
         table_ownership.rule(index),
         extension_capability.rule(index),

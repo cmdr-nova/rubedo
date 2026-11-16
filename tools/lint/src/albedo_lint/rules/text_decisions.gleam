@@ -6,10 +6,10 @@
 //// are listed in `edges` with why.
 
 import albedo_lint/index.{type Index}
+import albedo_lint/layout
 import glance
 import gleam/list
 import gleam/option.{type Option, None, Some}
-import gleam/string
 import glinter/rule
 
 /// What a value is called when it holds rendered words rather than a fact.
@@ -20,34 +20,32 @@ const fact_names = [
 
 const matchers = ["contains", "starts_with", "ends_with"]
 
-/// Modules that read text from outside albedo, once, into types. Every entry
-/// says what it decodes.
+/// Modules that read text from outside albedo, once, into types, by module
+/// path: a prefix ending in `/` covers the modules under it. Every entry says
+/// what it decodes.
 pub const edges = [
   // Provider wires: each decodes its own error bodies and stream events.
-  #("src/albedo/openai_api/", "OpenAI-compatible wire decoding"),
-  #("src/albedo/anthropic_api/", "Anthropic Messages wire decoding"),
-  #("src/albedo/gemini_api/", "Google generateContent wire decoding"),
+  #("albedo/openai_api/", "OpenAI-compatible wire decoding"),
+  #("albedo/anthropic_api/", "Anthropic Messages wire decoding"),
+  #("albedo/gemini_api/", "Google generateContent wire decoding"),
   // Provider extensions that read their own refusal bodies and finish reasons.
   #(
-    "src/albedo/harness/extensions/bedrock/converse_stream.gleam",
+    "albedo/harness/extensions/bedrock/converse_stream",
     "Bedrock Converse stop reasons",
   ),
   #(
-    "src/albedo/harness/extensions/claude/files.gleam",
+    "albedo/harness/extensions/claude/files",
     "Anthropic Files API refusal bodies",
   ),
   #(
-    "src/albedo/harness/extensions/opencode_zen/wire.gleam",
+    "albedo/harness/extensions/opencode_zen/wire",
     "OpenCode Zen refusal bodies",
   ),
-  #(
-    "src/albedo/harness/extensions/perplexity/wire.gleam",
-    "Perplexity refusal bodies",
-  ),
+  #("albedo/harness/extensions/perplexity/wire", "Perplexity refusal bodies"),
   // SQLite error text: sqlight gives a missing table no code of its own.
-  #("src/albedo/harness/sdk/store.gleam", "SQLite error messages"),
+  #("albedo/harness/sdk/store", "SQLite error messages"),
   // gleam_erlang reports a failed process.call only as panic text.
-  #("src/albedo/daemon/request_guard.gleam", "gleam_erlang call panics"),
+  #("albedo/daemon/request_guard", "gleam_erlang call panics"),
 ]
 
 pub fn rule(index: Index) -> rule.Rule {
@@ -59,17 +57,20 @@ pub fn rule(index: Index) -> rule.Rule {
     name: "albedo_text_decisions",
     default_severity: rule.Warning,
     run: fn(module, source) {
-      let path = index.path_of(index, source)
-      case !string.starts_with(path, "src/") || at_edge(path) {
-        True -> []
-        False -> rule.visit_module(module:, schema: checked, source:).0
+      case layout.module_of(index.path_of(index, source)) {
+        Ok(path) ->
+          case at_edge(path) {
+            True -> []
+            False -> rule.visit_module(module:, schema: checked, source:).0
+          }
+        Error(Nil) -> []
       }
     },
   )
 }
 
 fn at_edge(path: String) -> Bool {
-  list.any(edges, fn(edge) { string.starts_with(path, edge.0) })
+  list.any(edges, fn(edge) { layout.within(path, edge.0) })
 }
 
 fn on_import(

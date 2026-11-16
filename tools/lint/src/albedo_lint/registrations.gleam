@@ -13,8 +13,9 @@
 //// entry only after review shows the use hands out no behavior. Fix anything
 //// else by passing a capability.
 
+import albedo_lint/layout
 import gleam/list
-import gleam/string
+import gleam/result
 
 /// Why a reviewed use may stay process-wide.
 pub type Reason {
@@ -250,14 +251,16 @@ pub fn entries() -> List(Allowed) {
   reviewed
 }
 
-/// Whether the checks cover a file at this project path: the SDK, the
-/// extensions, and each workspace package's `src/`.
+/// Whether the checks cover a file at this project path: the SDK and the
+/// extensions, by module path wherever their source lives, and each
+/// workspace package's `src/`.
 pub fn in_scope(path: String) -> Bool {
-  string.starts_with(path, sdk)
-  || string.starts_with(path, extensions)
-  || case string.split(path, "/") {
-    ["packages", _, "src", _, ..] -> True
-    _ -> False
+  case layout.module_of(path) {
+    Ok(module) ->
+      layout.within(module, "albedo/harness/sdk/")
+      || result.is_ok(layout.extension_of(path))
+      || result.is_ok(layout.package_of(path))
+    Error(Nil) -> False
   }
 }
 

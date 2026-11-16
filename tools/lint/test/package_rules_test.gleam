@@ -1,0 +1,357 @@
+//// The lint follows code into workspace packages. Each check writes a fixture
+//// where code will live after it moves (plan steps D1 and E2-E9): the SDK in a
+//// package with its module names kept, an extension package that keeps its
+//// `albedo/harness/extensions/<dir>/` names, and one renamed to
+//// `albedo_ext_<dir>/`. The forbidden operation must still be refused there,
+//// and `albedo_package_external` must bind a package to its own Erlang and
+//// OTP. A rule keyed to a fixed path would pass these silently.
+
+import albedo_lint/capability_table
+import albedo_lint/index
+import albedo_lint/layout
+import albedo_lint/rules/core_extension_import
+import albedo_lint/rules/extension_cross_import
+import albedo_lint/rules/extension_daemon_import
+import albedo_lint/rules/extension_external
+import albedo_lint/rules/extension_raw_store
+import albedo_lint/rules/package_external
+import albedo_lint/rules/process_registration
+import albedo_lint/rules/sdk_daemon_import
+import albedo_lint/rules/text_decisions
+import albedo_lint/rules/token_estimates
+import argv
+import glance
+import gleam/int
+import gleam/io
+import gleam/list
+import gleam/string
+import glinter/rule
+import simplifile
+
+/// An extension package whose modules kept their names.
+const kept = "packages/albedo_ext_demo/src/albedo/harness/extensions/demo/"
+
+/// An extension package whose modules took the package's name.
+const renamed = "packages/albedo_ext_demo/src/albedo_ext_demo/"
+
+/// The SDK moved into a package with its module names kept.
+const sdk = "packages/albedo_sdk/src/albedo/harness/sdk/"
+
+/// A general workspace package.
+const helper = "packages/albedo_demo/"
+
+const helper_config =
+  "name = \"albedo_demo\"
+version = \"0.1.0\"
+target = \"erlang\"
+
+[dependencies]
+gleam_stdlib = \">= 1.0.0 and < 2.0.0\"
+# A comment is not a dependency = \"x\"
+albedo_other = { path = \"../albedo_other\" }
+
+[dev_dependencies]
+gleeunit = \">= 1.0.0 and < 2.0.0\"
+"
+
+pub fn main() -> Nil {
+  let assert [root] = argv.load().arguments
+  layout_names_modules()
+  write(root, helper <> "gleam.toml", helper_config)
+  write(root, helper <> "src/albedo_demo_ffi.erl", "-module(albedo_demo_ffi).")
+  write(
+    root,
+    helper <> "test/albedo_demo_fixture.erl",
+    "-module(albedo_demo_fixture).",
+  )
+  write(root, "packages/albedo_other/gleam.toml", "name = \"albedo_other\"\n")
+  write(
+    root,
+    "packages/albedo_other/src/albedo_other_ffi.erl",
+    "-module(albedo_other_ffi).",
+  )
+  write(
+    root,
+    "packages/albedo_ext_demo/gleam.toml",
+    "name = \"albedo_ext_demo\"\n",
+  )
+  write(
+    root,
+    "packages/albedo_ext_demo/src/albedo_ext_demo_ffi.erl",
+    "-module(albedo_ext_demo_ffi).",
+  )
+  write(root, "packages/albedo_sdk/gleam.toml", "name = \"albedo_sdk\"\n")
+  index_reads_packages(root)
+  package_bindings(root)
+  moved_extensions(root)
+  moved_sdk(root)
+  text_and_tokens(root)
+  capability_table_moves()
+}
+
+fn layout_names_modules() -> Nil {
+  let assert Ok("a/b") = layout.module_of("src/a/b.gleam")
+  let assert Ok("a/b") = layout.module_of("packages/p/src/a/b.gleam")
+  let assert Ok("p_ffi") = layout.module_of("packages/p/src/p_ffi.erl")
+  let assert Error(Nil) = layout.module_of("packages/p/test/a_test.gleam")
+  let assert Error(Nil) = layout.module_of("test/a_test.gleam")
+  let assert Error(Nil) = layout.module_of("elsewhere/p/src/a.gleam")
+  let assert Ok("demo") = layout.extension_of(kept <> "feature.gleam")
+  let assert Ok("demo") = layout.extension_of(renamed <> "feature.gleam")
+  let assert Ok("demo") =
+    layout.extension_of("packages/albedo_ext_demo/src/albedo_ext_demo.gleam")
+  let assert Ok("demo") =
+    layout.extension_of("packages/albedo_ext_demo/src/albedo_ext_demo_ffi.erl")
+  let assert Error(Nil) =
+    layout.extension_of("packages/albedo_ext_demo/test/feature_test.gleam")
+  let assert Ok("opencode_go") =
+    layout.extension_of_module("albedo_ext_opencode_go/wire")
+  let assert Error(Nil) = layout.extension_of(sdk <> "store.gleam")
+  let assert True =
+    layout.is_registry("packages/albedo/src/albedo/harness/extensions.gleam")
+  Nil
+}
+
+fn index_reads_packages(root: String) -> Nil {
+  use indexed <- index.scoped(root)
+  // An extension package owns its Erlang, under either module naming.
+  let assert Ok("demo") = index.native_owner(indexed, "albedo_ext_demo_ffi")
+  let assert Error(Nil) = index.native_owner(indexed, "albedo_demo_ffi")
+  let assert Ok(package) = index.package(indexed, "packages/albedo_demo")
+  let assert ["albedo_demo_ffi"] = package.natives
+  let assert ["albedo_demo_fixture"] = package.test_natives
+  let assert ["gleam_stdlib", "albedo_other"] = package.dependencies
+  let assert ["gleeunit"] = package.dev_dependencies
+  let assert True = index.is_otp(indexed, "ets")
+  let assert False = index.is_otp(indexed, "albedo_demo_ffi")
+  Nil
+}
+
+fn package_bindings(root: String) -> Nil {
+  let source = helper <> "src/albedo_demo/binding.gleam"
+  let test_ = helper <> "test/albedo_demo/binding_test.gleam"
+  let bind = fn(module) {
+    "@external(erlang, \"" <> module <> "\", \"f\")\npub fn f() -> Nil\n"
+  }
+  // Its own Erlang and OTP, such as the ets:new albedo_process/registry
+  // makes for its callers (a reviewed `Facility` registration).
+  check(root, package_external.rule, source, bind("albedo_demo_ffi"), 0)
+  check(root, package_external.rule, source, bind("ets"), 0)
+  check(root, package_external.rule, source, bind("erlang"), 0)
+  // A compiled Gleam name, another package's Erlang, and an unknown module.
+  check(root, package_external.rule, source, bind("albedo_process@registry"), 1)
+  check(root, package_external.rule, source, bind("albedo_other_ffi"), 1)
+  check(root, package_external.rule, source, bind("not_a_module"), 1)
+  // A test's Erlang is the package's tests' to bind, not its source's.
+  check(root, package_external.rule, source, bind("albedo_demo_fixture"), 1)
+  check(root, package_external.rule, test_, bind("albedo_demo_fixture"), 0)
+  // A Hex dependency's Erlang, only when the package names that dependency.
+  check(root, package_external.rule, source, bind("gleam_stdlib"), 0)
+  check(root, package_external.rule, source, bind("esqlite3"), 1)
+  // albedo's own src/ is not a workspace package.
+  check(
+    root,
+    package_external.rule,
+    "src/albedo/daemon/binding.gleam",
+    bind("albedo_other_ffi"),
+    0,
+  )
+  // An extension package gets the strict extension rule on top: OTP passes
+  // the package rule and is still refused for an extension.
+  check(root, package_external.rule, renamed <> "native.gleam", bind("os"), 0)
+  check(root, extension_external.rule, renamed <> "native.gleam", bind("os"), 1)
+  check(
+    root,
+    extension_external.rule,
+    renamed <> "native.gleam",
+    bind("albedo_ext_demo_ffi"),
+    0,
+  )
+}
+
+fn moved_extensions(root: String) -> Nil {
+  list.each([kept, renamed], fn(directory) {
+    check(
+      root,
+      extension_daemon_import.rule,
+      directory <> "imports.gleam",
+      "import albedo/daemon/mail",
+      1,
+    )
+    check(
+      root,
+      extension_raw_store.rule,
+      directory <> "store_use.gleam",
+      "import albedo/harness/sdk/store",
+      1,
+    )
+    check(
+      root,
+      extension_cross_import.rule,
+      directory <> "cross.gleam",
+      "import albedo_ext_other/private\nimport albedo/harness/extensions/other/private",
+      2,
+    )
+    check(
+      root,
+      extension_cross_import.rule,
+      directory <> "own.gleam",
+      "import albedo_ext_demo/feature\nimport albedo/harness/extensions/demo/feature",
+      0,
+    )
+  })
+  // Core may not import an extension under either naming; the registry may.
+  check(
+    root,
+    core_extension_import.rule,
+    "src/albedo/daemon/reach.gleam",
+    "import albedo_ext_demo\nimport albedo_ext_demo/feature\nimport albedo/harness/extensions/demo/feature",
+    3,
+  )
+  check(
+    root,
+    core_extension_import.rule,
+    "src/albedo/harness/extensions.gleam",
+    "import albedo_ext_demo",
+    0,
+  )
+  check(
+    root,
+    core_extension_import.rule,
+    "src/albedo/daemon/reach.gleam",
+    "@external(erlang, \"albedo_ext_demo_ffi\", \"f\")\npub fn f() -> Nil\n",
+    1,
+  )
+}
+
+fn moved_sdk(root: String) -> Nil {
+  check(
+    root,
+    sdk_daemon_import.rule,
+    sdk <> "reach.gleam",
+    "import albedo/daemon/mail",
+    1,
+  )
+  check(
+    root,
+    core_extension_import.rule,
+    sdk <> "reach.gleam",
+    "import albedo_ext_demo/feature",
+    1,
+  )
+  check(
+    root,
+    process_registration.rule,
+    sdk <> "names.gleam",
+    "@external(erlang, \"erlang\", \"register\")\npub fn register(name: a, pid: b) -> Bool\n",
+    1,
+  )
+}
+
+fn text_and_tokens(root: String) -> Nil {
+  let strings = "import gleam/string\n"
+  check(
+    root,
+    text_decisions.rule,
+    helper <> "src/albedo_demo/words.gleam",
+    strings <> "pub fn a(error: String) { string.contains(error, \"x\") }",
+    1,
+  )
+  // An edge is a module path, so a provider wire keeps its exemption when it
+  // moves into a package.
+  check(
+    root,
+    text_decisions.rule,
+    "packages/albedo_openai/src/albedo/openai_api/wire.gleam",
+    strings <> "pub fn a(error: String) { string.contains(error, \"x\") }",
+    0,
+  )
+  check(
+    root,
+    token_estimates.rule,
+    helper <> "src/albedo_demo/count.gleam",
+    strings <> "pub fn a(text: String) { string.byte_size(text) / 4 }",
+    1,
+  )
+  // The owner keeps its figure wherever its source lives.
+  check(
+    root,
+    token_estimates.rule,
+    "packages/albedo_model/src/albedo/harness/size.gleam",
+    strings <> "pub fn a(text: String) { string.byte_size(text) / 4 }",
+    0,
+  )
+}
+
+/// The capability table comes from the SDK's source wherever it lives, and
+/// missing metadata is an error rather than an empty table.
+fn capability_table_moves() -> Nil {
+  let assert Ok(paths) = simplifile.get_files("../../src")
+  let real =
+    list.filter_map(paths, fn(path) {
+      case string.ends_with(path, ".gleam"), simplifile.read(path) {
+        True, Ok(text) -> Ok(#(string.drop_start(path, 6), text))
+        _, _ -> Error(Nil)
+      }
+    })
+  let moved =
+    list.map(real, fn(file) {
+      case string.starts_with(file.0, "src/albedo/harness/sdk/") {
+        True -> #("packages/albedo_sdk/" <> file.0, file.1)
+        False -> file
+      }
+    })
+  let assert Ok(table) = capability_table.load(real)
+  let assert Ok(relocated) = capability_table.load(moved)
+  let assert True =
+    capability_table.Table(..relocated, sources: table.sources) == table
+  let assert Error(_) =
+    capability_table.load(
+      list.filter(real, fn(file) {
+        file.0 != "src/albedo/harness/sdk/capability.gleam"
+      }),
+    )
+  let assert Error(_) =
+    capability_table.load([
+      #("src/albedo/harness/sdk/capability.gleam", "pub const fields = []\n"),
+    ])
+  Nil
+}
+
+/// Check a source written at a path relative to the fixture root, then
+/// remove it.
+fn check(
+  root: String,
+  make_rule: fn(index.Index) -> rule.Rule,
+  path: String,
+  source: String,
+  count: Int,
+) -> Nil {
+  write(root, path, source)
+  use indexed <- index.scoped(root)
+  let assert Ok(module) = glance.module(source)
+  let errors = rule.run_on_module(make_rule(indexed), module, source)
+  let assert Ok(_) = simplifile.delete(root <> "/" <> path)
+  case list.length(errors) == count {
+    True -> Nil
+    False -> {
+      io.println_error(
+        path
+        <> ": expected "
+        <> int.to_string(count)
+        <> ", found "
+        <> string.inspect(list.map(errors, rule.error_message)),
+      )
+      panic as "unexpected finding count"
+    }
+  }
+}
+
+fn write(root: String, path: String, source: String) -> Nil {
+  let file = root <> "/" <> path
+  let assert [_, ..parents] = list.reverse(string.split(file, "/"))
+  let assert Ok(_) =
+    simplifile.create_directory_all(list.reverse(parents) |> string.join("/"))
+  let assert Ok(_) = simplifile.write(file, source)
+  Nil
+}

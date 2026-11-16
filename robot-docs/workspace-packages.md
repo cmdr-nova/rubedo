@@ -253,8 +253,13 @@ helper inside the package. `aws_event_stream` keeps its own small `compact` and
 UTF-8 check rather than depending on `albedo_bytes`, so an AWS client takes no
 albedo helpers with it. Prefer Gleam. A direct `@external` to an OTP function
 such as `erlang:crc32` or `binary:copy` is acceptable. Add an `.erl` file only
-when Gleam cannot express the binding. Use only Hex packages that albedo already
-depends on, and add none without the maintainers' agreement.
+when Gleam cannot express the binding. A package binds only OTP and its own
+Erlang. It never binds another package's Erlang or a compiled Gleam name such as
+`albedo_process@registry`; it imports the Gleam module instead. A Hex
+dependency's Erlang module, such as `esqlite3` under sqlight, needs an
+[allow-list entry](gleam-lint.md#package-bindings) and a direct dependency on
+that Hex package. Use only Hex packages that albedo already depends on, and add
+none without the maintainers' agreement.
 
 Keep the public API shaped for an outside caller. Return typed errors rather
 than strings, and keep albedo policy, such as Bedrock's signed content type, in
@@ -402,16 +407,23 @@ hard links, since gleam rewrites what it compiles in place. Entries unused for
 two weeks, and every entry from another toolchain, are deleted.
 
 The default [lint profile](gleam-lint.md) includes `packages/` and excludes each
-package's `build/`. glinter's rules apply to packages. Most of albedo's own
-rules read only `src/`, because they enforce albedo's layering. The clock and
-text scalar rules also read each package's `src/`, so a package reads clocks
-through `albedo_clock` and cuts text through `albedo_bytes/scalars`. The
+package's `build/`. glinter's rules apply to packages. Albedo's own rules find
+code by module path in albedo's `src/` and each package's `src/`, so a module
+that moves into a package with its name kept is checked as before; see
+[code in workspace packages](gleam-lint.md#code-in-workspace-packages). The
+layering rules for albedo's core and extensions apply to the modules they name
+wherever those live. The clock, text scalar, text decision, and token estimate
+rules read every package, so a package reads clocks through `albedo_clock`, cuts
+text through `albedo_bytes/scalars`, decides on typed values, and takes token
+estimates from their owner. The
 [process-wide registration checks](gleam-lint.md#process-wide-registration-checks)
 read each package's `src/` too, so a package's registered names and persistent
-terms are reviewed like the SDK's. The extension boundary rules treat a
-workspace package as a declared dependency: an extension may import its Gleam
-API, and `albedo_extension_external` still refuses an extension's `@external`
-binding to its Erlang modules.
+terms are reviewed like the SDK's. `albedo_package_external` holds each
+package's `@external` bindings to OTP, its own Erlang, and the Hex natives its
+[allow-list](gleam-lint.md#package-bindings) names. The extension boundary rules
+treat a workspace package as a declared dependency: an extension may import its
+Gleam API, and `albedo_extension_external` still refuses an extension's
+`@external` binding to its Erlang modules.
 
 ## Add a package
 

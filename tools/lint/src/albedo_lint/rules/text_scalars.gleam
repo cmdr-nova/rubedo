@@ -3,12 +3,13 @@
 //// (robot-docs/runtime.md, "Unicode scalar limits").
 
 import albedo_lint/index.{type Index}
+import albedo_lint/layout
 import glance
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import glinter/rule
 
-const owner = "packages/albedo_bytes/src/albedo_bytes/scalars.gleam"
+const owner = "albedo_bytes/scalars"
 
 const grapheme_functions = ["length", "slice", "drop_start", "drop_end"]
 
@@ -21,10 +22,10 @@ pub fn rule(index: Index) -> rule.Rule {
     name: "albedo_text_scalars",
     default_severity: rule.Warning,
     run: fn(module, source) {
-      let path = index.path_of(index, source)
-      case path == owner || !index.is_source(path) {
-        True -> []
-        False -> rule.visit_module(module:, schema: checked, source:).0
+      case layout.module_of(index.path_of(index, source)) {
+        Ok(path) if path != owner ->
+          rule.visit_module(module:, schema: checked, source:).0
+        _ -> []
       }
     },
   )

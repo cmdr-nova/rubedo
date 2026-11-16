@@ -4,9 +4,9 @@
 glinter wrapper. The default profile in [gleam.toml](../gleam.toml) includes
 `src/`, `test/`, and the [workspace packages](workspace-packages.md) under
 `packages/`, excluding each package's `build/`, and promotes warnings to errors.
-glinter's rules apply to packages. The project rules below read `src/`. The
-clock, text scalar and process-wide registration rules also read each package's
-`src/`, since the modules they protect live in packages.
+glinter's rules apply to packages. The project rules below find code by module
+path, in albedo's `src/` and in each package's `src/`, as
+[code in workspace packages](#code-in-workspace-packages) describes.
 [test/quick.sh](../test/quick.sh) runs it as part of the commit gate.
 
 ## Profiles
@@ -28,10 +28,43 @@ outside
 [text decisions and token estimates](#text-and-token-rules),
 [core imports of extension modules](../tools/lint/src/albedo_lint/rules/core_extension_import.gleam),
 [process-wide registrations](#process-wide-registration-checks),
+[package bindings](#package-bindings),
 [extension storage](#extension-storage-rules), and
 [extension capabilities](#extension-capability-rule). Their configured
 severities and built-in rules are in `gleam.toml`. See
 [test execution](testing.md) for the full gate.
+
+## Code in workspace packages
+
+[`layout`](../tools/lint/src/albedo_lint/layout.gleam) is the one place that
+knows where albedo's code lives. A source file under albedo's `src/` or under a
+workspace package's `src/` defines the module its path names below that `src/`,
+so `src/albedo/harness/size.gleam` and
+`packages/albedo_model/src/albedo/harness/size.gleam` both define
+`albedo/harness/size`. Tests define no module and are not source. An extension
+is the one a module path names under `albedo/harness/extensions/<dir>/`, or
+`albedo_ext_<dir>` and the modules under it, and every source of the package
+`albedo_ext_<dir>`, its Erlang included, belongs to `<dir>`. The extension
+registry is the module `albedo/harness/extensions`.
+
+Rules, the [lint index](../tools/lint/src/albedo_lint/index.gleam), and the
+[capability table](#extension-capability-rule) decide through these functions.
+Owners, edges, and scopes are module paths, never file paths, so a module that
+moves into a package with its name kept stays covered and keeps its exemptions.
+A rename changes a module path, and the step that renames a module updates the
+lint's module paths with it. The rule tests in
+[package_rules_test.gleam](../tools/lint/test/package_rules_test.gleam) write
+fixtures where the SDK and extensions are planned to live: an extension package
+under both module namings, and the SDK in a package. They check that each
+forbidden import, binding, raw store use, text decision, and token estimate is
+still refused there.
+
+The capability table is found by the module path
+`albedo/harness/sdk/capability`. When no source defines it, or it declares no
+capability or no field, and the project has an extension constructor, the lint
+stops with an error rather than check every extension against an empty table. A
+project with no extension constructor, such as a fixture for another rule, gets
+an empty table.
 
 ## Memory
 
@@ -66,6 +99,10 @@ flags a length (`byte_size` or `length`) divided by 3 or 4, and any function
 named `estimate_*`, outside
 [`albedo/harness/size`](../src/albedo/harness/size.gleam), which owns the
 bytes-per-token figure.
+
+Both rules read albedo's `src/` and each workspace package's `src/`. The owner
+and each edge are module paths, and an edge ending in `/` covers the modules
+under it.
 
 ## Extension boundary review
 
@@ -107,6 +144,27 @@ the real visitors without a daemon. Run them with
 The boundary index retains every path with identical source text. A copied test
 file cannot hide an extension violation. When multiple extensions share the same
 source, the rules check each owner and deduplicate equivalent diagnostics.
+
+## Package bindings
+
+[`albedo_package_external`](../tools/lint/src/albedo_lint/rules/package_external.gleam)
+enforces the [package binding rule](workspace-packages.md#dependency-direction).
+It is an error in the default profile. It reads every Gleam module in a
+workspace package, its tests included. A package's `@external(erlang, ...)` may
+name a module of an OTP application, read from the lint's own OTP library
+directory, or an `.erl` file in the package's own `src/`; its tests may also
+bind its `test/` ones. A Hex dependency's Erlang module is allowed only when the
+rule's `hex_natives` list names it with its reason, and the package names that
+Hex package in its own `gleam.toml`, under `[dev-dependencies]` for a test. The
+list holds `gleam_stdlib`'s FFI module and `esqlite3`, the driver under sqlight.
+A compiled Gleam module name such as `albedo_process@registry` is always
+refused, since an import does the same through the compiler's dependency check.
+The rule reads only `@external` attributes, so it does not see the `ets:new`
+that `albedo_process/registry` keeps as a reviewed `Facility` registration; that
+is OTP and passes.
+
+The rule is separate from `albedo_extension_external`, which also applies to an
+extension package and refuses OTP too.
 
 ## Extension storage rules
 
@@ -247,10 +305,12 @@ reads what the rule knows about the SDK from the SDK's source, so the rule and
 the host gate read one table. It parses
 [`sdk/capability`](../src/albedo/harness/sdk/capability.gleam) for the
 `Capability` constructors and the `fields`, `functions`, and `session_functions`
-constants. It parses every module under `src/albedo/harness/sdk`, each project
+constants. It parses every module under `albedo/harness/sdk/`, each project
 module that defines a type a public SDK argument names, such as
-`harness/compaction`, and each context's module. The context types are the types
-`fields` names, such as `host.Context`, `extension.Daemon`, and
+`harness/compaction`, and each context's module. It finds each by module path,
+wherever its source lives, and [stops the lint](#code-in-workspace-packages)
+when the capabilities are missing. The context types are the types `fields`
+names, such as `host.Context`, `extension.Daemon`, and
 `transfer.BindingsContext`, resolved to the module that defines each, together
 with `storage.Storage` and every public record among those modules with a field
 that holds one, such as `hook.Context`, `command.Invocation`, and
@@ -341,9 +401,10 @@ parse fixtures for each case.
 
 Two checks enforce the
 [process-wide registration rule](extensions.md#sdk-imports-and-native-bindings)
-for files under `src/albedo/harness/sdk`, `src/albedo/harness/extensions`, and
+for the SDK's and the extensions' modules wherever their source lives, and for
 each workspace package's `src/`. A package's tests and its `build/` are out of
-scope. Both read one
+scope. Allow-list entries name files by path, so a step that moves a file with
+an entry updates the entry. Both read one
 [allow-list](../tools/lint/src/albedo_lint/registrations.gleam), which also
 defines the facilities they match.
 

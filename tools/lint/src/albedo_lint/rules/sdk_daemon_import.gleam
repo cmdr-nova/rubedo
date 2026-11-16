@@ -3,6 +3,7 @@
 //// module that lives there. The daemon reaches the SDK, not the reverse.
 
 import albedo_lint/index.{type Index}
+import albedo_lint/layout
 import glance
 import gleam/list
 import gleam/string
@@ -14,7 +15,12 @@ pub fn rule(index: Index) -> rule.Rule {
     default_severity: rule.Warning,
     run: fn(module, source) {
       index.paths_of(index, source)
-      |> list.filter(string.starts_with(_, "src/albedo/harness/sdk/"))
+      |> list.filter(fn(path) {
+        case layout.module_of(path) {
+          Ok(module) -> layout.within(module, "albedo/harness/sdk/")
+          Error(Nil) -> False
+        }
+      })
       |> list.flat_map(fn(_) {
         let checked =
           rule.new(name: "albedo_sdk_daemon_import")
