@@ -840,6 +840,7 @@
 "test/e2e/antigravity*" = ["antigravity_test.py"]
 "test/e2e/albedo_antigravity_offline.erl" = ["antigravity_test.py"]
 "test/e2e/fake_provider.py" = [
+  "fake_provider_usage_test.py",
   "antigravity_test.py",
   "provider_protocols_test.py",
   "integration_test.py",

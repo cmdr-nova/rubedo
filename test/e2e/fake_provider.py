@@ -24,7 +24,7 @@ thinking chunks are unsupported.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import argparse
 import http.server
 import importlib.util
@@ -54,6 +54,14 @@ EVENTS = {
     "messages": messages_events,
     "gemini": gemini_events,
 }
+# What a reply reports when a script says nothing of usage: not a measurement
+# of anything. `Provider(usage="proportional")` reports measured sizes instead.
+FLAT_USAGE = {"input_tokens": 10, "output_tokens": 20}
+
+# A provider's tokenizer reads English and code at about this many bytes a
+# token; the proportional usage uses it for both the request and the reply.
+BYTES_PER_TOKEN = 3.5
+
 # Chat Completions ends on this sentinel. Scripted Responses streams have
 # always carried it too. Messages and Gemini streams have no sentinel, and
 # Gemini's reducer reads every payload as a chunk.
@@ -93,9 +101,7 @@ class Reply:
     value: str = ""
     status: int = 200
     reasoning: str | None = None
-    usage: dict | None = field(
-        default_factory=lambda: {"input_tokens": 10, "output_tokens": 20}
-    )
+    usage: dict | None = field(default_factory=lambda: dict(FLAT_USAGE))
     delay: float = 0
     # hang sends the response headers and then nothing; silent sends nothing.
     hang: bool = False
@@ -120,7 +126,7 @@ def text(
         "text",
         value,
         reasoning=reasoning,
-        usage=usage or {"input_tokens": 10, "output_tokens": 20},
+        usage=usage or dict(FLAT_USAGE),
         delay=delay,
         hang=hang,
     )
@@ -144,6 +150,19 @@ def python(
 
 def error(status: int, body: str = "fixture error") -> Reply:
     return Reply("error", body, status=status)
+
+
+def proportional_usage(request_bytes: int, reply: Reply) -> dict:
+    """The usage a provider would report for a request of `request_bytes` and
+    the text, reasoning and tool arguments `reply` writes. A reply that sends
+    its own events reports whatever they carry, so it is left as it is."""
+    written = len(reply.value.encode()) + len((reply.reasoning or "").encode())
+    if reply.tool_arguments is not None:
+        written += len(json.dumps(reply.tool_arguments).encode())
+    return {
+        "input_tokens": max(1, round(request_bytes / BYTES_PER_TOKEN)),
+        "output_tokens": max(1, round(written / BYTES_PER_TOKEN)),
+    }
 
 
 def quota_error() -> Reply:
@@ -245,10 +264,22 @@ class Provider:
     """Threaded fake provider that records requests and emits protocol SSE."""
 
     def __init__(
-        self, script, *, chunk_size: int = 20, catalog=None, port: int = 0, count=None
+        self,
+        script,
+        *,
+        chunk_size: int = 20,
+        catalog=None,
+        port: int = 0,
+        count=None,
+        usage: Literal["flat", "proportional"] = "flat",
     ):
         self.catalog = catalog
         self.script = script
+        # "flat" leaves a reply that names no usage at 10 in / 20 out, whatever
+        # it answers. "proportional" reports the sizes a provider would: input
+        # from the request's bytes and output from the reply's. A reply that
+        # names its own usage, or sends its own events, keeps what it says.
+        self.usage = usage
         # Answers a count endpoint with the input tokens of the request it is
         # given; None leaves the count paths at 404, as a gateway answers.
         self.count = count
@@ -289,7 +320,8 @@ class Provider:
         self.wfile.write(payload)
 
     def _post(owner, self):
-        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        raw = self.rfile.read(int(self.headers["Content-Length"]))
+        request = json.loads(raw)
         if count_path(self.path):
             owner._count(self, request)
             return
@@ -313,6 +345,8 @@ class Provider:
         )
         if isinstance(reply, (list, tuple)):
             reply = reply[min(index, len(reply) - 1)]
+        if owner.usage == "proportional" and reply.usage == FLAT_USAGE:
+            reply = replace(reply, usage=proportional_usage(len(raw), reply))
         if reply.silent:
             owner._closed.wait(60)
             return

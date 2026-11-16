@@ -28,6 +28,8 @@ class CompactionProviderUsageTest(unittest.TestCase):
         expect_compaction,
         missing_after_low=False,
         between_turns=lambda _app: None,
+        proportional=False,
+        history_words=4000,
     ):
         opaque = "opaque:" + "x" * payload_size
         summaries = []
@@ -83,12 +85,19 @@ class CompactionProviderUsageTest(unittest.TestCase):
                     observations.append(json.load(response)["compaction"])
             return text("done")
 
-        provider = Provider(reply, chunk_size=64000)
+        # The plain replies report measured sizes when asked. The scenarios whose
+        # replay carries a large encrypted blob stay flat: a provider counts
+        # that few tokens, not by its bytes.
+        provider = Provider(
+            reply,
+            chunk_size=64000,
+            usage="proportional" if proportional else "flat",
+        )
         self.addCleanup(provider.close)
         with Albedo(provider, protocol="responses") as app:
             session = self.session_with_window(app)
             for prompt in ("older one", "older two", "older three"):
-                prompt += " history" * 4000
+                prompt += " history" * history_words
                 app.prompt(session, prompt).close()
                 app.idle(session)
             summaries.clear()
@@ -144,7 +153,15 @@ class CompactionProviderUsageTest(unittest.TestCase):
         )
 
     def test_high_usage_compacts_small_projection(self):
-        self.exercise({"input_tokens": 50000, "output_tokens": 2}, 10, True)
+        # Provider-shaped usage reaches the trigger on its own with the full
+        # history; half of it stays under, so the high report is what folds.
+        self.exercise(
+            {"input_tokens": 50000, "output_tokens": 2},
+            10,
+            True,
+            proportional=True,
+            history_words=2000,
+        )
 
     def test_missing_usage_falls_back_to_estimate(self):
         self.exercise(
@@ -152,6 +169,7 @@ class CompactionProviderUsageTest(unittest.TestCase):
             60000,
             True,
             missing_after_low=True,
+            proportional=True,
         )
 
     def test_high_usage_without_evictable_history_keeps_the_turn_running(self):
@@ -223,7 +241,7 @@ class CompactionProviderUsageTest(unittest.TestCase):
                 ],
             )
 
-        provider = Provider(reply, chunk_size=64000)
+        provider = Provider(reply, chunk_size=64000, usage="proportional")
         self.addCleanup(provider.close)
         with Albedo(provider, protocol="responses") as app:
             session = self.session_with_window(app)

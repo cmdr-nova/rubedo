@@ -140,8 +140,16 @@ pub type Loop {
   )
 }
 
+/// The provider's reported total for the last request, the transcript rows it
+/// covered, and how many history inputs it carried (as the strategy projected
+/// them, its reply included) with their chain: a later request whose first
+/// `sent` inputs have the same chain continues it.
 pub type ReportedUsage {
-  ReportedUsage(tokens: Int, history_items: Int)
+  ReportedUsage(tokens: Int, history_items: Int, sent: Int, chain: String)
+}
+
+fn carried(inputs: List(types.Input)) -> #(Int, String) {
+  #(list.length(inputs), requests.input_chain("", [], inputs))
 }
 
 /// Dependencies shared by turn, summarizer, and background provider calls.
@@ -372,11 +380,33 @@ fn restored_usage(
     // The completed response is already priced by its output usage. Without
     // its replay here, this is no longer a continuation of that request.
     use <- bool.guard(appended == after_response, Error(Nil))
+    // What arrived after the response is not in the provider's numbers. The
+    // strategy's projection of the history is what a later request is
+    // measured against, so the carried inputs are counted in it.
+    let original = list.map(list.reverse(inputs), fn(entry) { entry.input })
+    use projected <- result.try(
+      runtime.project_view_scoped(
+        state.host,
+        state.prepared,
+        state.model,
+        request_source(state.upstream, state.model),
+        extension.clean_endpoint(state.upstream.endpoint),
+        prompt_text(request_prompt(state)),
+        original,
+        state.upstream.images,
+      )
+      |> result.replace_error(Nil),
+    )
+    let #(sent, chain) =
+      carried(list.take(
+        projected.inputs,
+        list.length(projected.inputs) - list.length(after_response),
+      ))
     Ok(ReportedUsage(
-      usage.input_tokens
-        + usage.output_tokens
-        + compaction.estimate_inputs(after_response),
-      list.length(inputs),
+      usage.input_tokens + usage.output_tokens,
+      list.length(inputs) - list.length(after_response),
+      sent,
+      chain,
     ))
   }
   option.from_result(restored)
@@ -540,10 +570,15 @@ fn converse(
       ..state,
       spent: 0,
       reported: option.map(turn.usage, fn(usage) {
-        ReportedUsage(
-          tokens: usage.input_tokens + usage.output_tokens,
-          history_items: list.length(inputs) + list.length(replay),
-        )
+        {
+          let #(sent, chain) = carried(list.append(history, replay))
+          ReportedUsage(
+            tokens: usage.input_tokens + usage.output_tokens,
+            history_items: list.length(inputs) + list.length(replay),
+            sent:,
+            chain:,
+          )
+        }
       }),
     )
   case turn.tool_calls {
@@ -1273,7 +1308,6 @@ fn sizing(
 ) -> compaction.Sizing {
   let route = route(state)
   let prompt = request_prompt(state)
-  let original = list.map(original_entries, fn(entry) { entry.input })
   // A count that fails, or a provider extension's encoder that raises, only
   // leaves the request to the reported and estimated sizes.
   let counted = fn(inputs) {
@@ -1287,11 +1321,11 @@ fn sizing(
   }
   compaction.Sizing(
     request: fn(inputs) {
+      // The reported total covers `inputs` only while they start with what
+      // that request carried, as its strategy projected it.
       let continues = case state.reported {
         Some(usage) ->
-          usage.history_items <= list.length(inputs)
-          && list.take(inputs, usage.history_items)
-          == list.take(original, usage.history_items)
+          carried(list.take(inputs, usage.sent)) == #(usage.sent, usage.chain)
         None -> False
       }
       case counted(inputs), state.reported {
@@ -1300,7 +1334,7 @@ fn sizing(
         None, Some(usage) if continues ->
           size.total([
             size.Measured(usage.tokens, size.ReportedUsage),
-            size.estimate(route, list.drop(inputs, usage.history_items)),
+            size.estimate(route, list.drop(inputs, usage.sent)),
           ])
         None, _ -> {
           let empty = request(state, prompt, [])

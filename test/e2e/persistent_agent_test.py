@@ -674,28 +674,17 @@ class FoldInsideATurnTests(Scenario):
 # exclusive: the fixture writes persistent-agent's settings into extensions.json
 @exclusive
 class ProviderCountTests(Scenario):
-    def test_a_request_without_a_provider_count_does_not_fold(self):
-        # The history is far past foldTokens, but no reply reports usage, so
-        # no request has the provider's count and none folds. The first reply
-        # that reports one lets the next request fold.
-        usage = {}
-
+    def test_a_request_without_provider_numbers_folds_on_a_labelled_estimate(self):
+        # The history is far past foldTokens and no reply reports usage, so the
+        # request is sized by the calibrated estimate alone, and it folds.
         def answer(_request):
-            return Reply("text", "answer", usage=usage.get("reported"))
+            return Reply("text", "answer", usage=None)
 
         self.start(SETTINGS, answer=answer)
         self.select("persistent-agent")
         for n in range(4):
             self.turn(f"prompt {n} " + LONG * 3)
         nodes = "SELECT COUNT(*) FROM lcm_compaction_node WHERE session=?"
-        self.assertEqual(self.rows(nodes, self.session), [(0,)])
-        with self.app.api(f"/sessions/{self.session}/context") as response:
-            compaction = json.load(response)["compaction"]
-        self.assertIsNone(compaction["estimated_input_tokens"])
-        self.assertIn("no provider count", compaction["source"])
-        usage["reported"] = {"input_tokens": 12000, "output_tokens": 10}
-        self.turn("reported")
-        self.turn("folds now")
         self.assertGreater(self.rows(nodes, self.session)[0][0], 0)
 
 
