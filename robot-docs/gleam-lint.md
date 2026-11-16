@@ -220,8 +220,25 @@ A `session_functions` read may read the session its handle is bound to, so it is
 optional: it uses a declaration, but its absence is a finding only when the
 call's first argument is the `storage` field of a variable holding a context
 whose type has no `session` field. The table lists those contexts as
-`sessionless`, read from the context types. A lint has no types, so a variable
-holds a context when:
+`sessionless`, read from the context types.
+
+Some `session_functions` entries name a field of an SDK record the host builds,
+not a function, such as the `input.Inbox` field `waiting` or the `mail.Letters`
+field `open_json`. The table finds them as `held` fields of `holders`, the
+public SDK types that declare a field of that name in a module with no public
+function of that name. It also lists, as `context_holders`, the context fields
+that hold one, such as `extension.Daemon.inbox`. A read of such a field counts
+like a `session_functions` call. It is a field access on a variable annotated
+with the holder type, on a variable bound to the context's field, or through the
+context itself, as in `daemon.inbox.waiting`, called or passed as a value. A
+`command.StateOp` constructor that `session_functions` lists, passed to the
+`state` of a `session_state` context that a sessionless context hands out, as in
+`daemon.session_state(id).state(command.QueueDrop(ids))`, is a required read:
+that context serves a session the service's handle is not bound to. A call made
+inside an SDK helper, such as `notice.withdraw`, is not visible to the rule. The
+host still refuses it at run time.
+
+A lint has no types, so a variable holds a context when:
 
 - a function parameter, anonymous function parameter, `let`, or `use` binding
   annotates it with a context type, under any module alias or imported

@@ -18,6 +18,14 @@
 //// uses a declaration, but its absence is a finding only when the handle
 //// passed is the `storage` of a context that carries no session.
 ////
+//// `session_functions` also names fields of SDK records the host builds,
+//// such as `input.Inbox`'s `waiting`. A variable annotated with such a
+//// record, bound to a context field that holds one, or the field read
+//// through a context, as `daemon.inbox.waiting`, reads that field the same
+//// way. A `command.StateOp` constructor `session_functions` lists, run
+//// through `Daemon.session_state`, needs its capability outright: that
+//// context serves a session the service's handle is not bound to.
+////
 //// The capability names, the field mapping, the function mapping, the
 //// context types, and the SDK's callback and route positions are read from
 //// the SDK's source (`albedo_lint/capability_table`), so the lint and the
@@ -152,9 +160,57 @@ fn context_named(
 fn annotated(scope: Scope, annotation: Option(glance.Type)) -> Option(String) {
   case annotation {
     Some(glance.NamedType(name:, module:, ..)) ->
-      context_named(scope, module, name)
+      option.lazy_or(context_named(scope, module, name), fn() {
+        holder_named(scope, module, name)
+      })
     _ -> None
   }
+}
+
+/// The holder a type names: an SDK record with a field `session_functions`
+/// lists.
+fn holder_named(
+  scope: Scope,
+  qualifier: Option(String),
+  name: String,
+) -> Option(String) {
+  case resolve(scope, qualifier, name) {
+    Ok(#(path, name)) ->
+      list.find_map(scope.table.holders, fn(entry) {
+        case entry.0 == path && entry.1 == name {
+          True -> Ok(entry.2)
+          False -> Error(Nil)
+        }
+      })
+      |> option.from_result
+    Error(Nil) -> None
+  }
+}
+
+/// The holder a context's field holds.
+fn held_by(scope: Scope, context: String, field: String) -> Option(String) {
+  list.find_map(scope.table.context_holders, fn(entry) {
+    case entry.0 == context && entry.1 == field {
+      True -> Ok(entry.2)
+      False -> Error(Nil)
+    }
+  })
+  |> option.from_result
+}
+
+/// The optional read of a holder's field that `session_functions` lists.
+fn holder_reads(
+  scope: Scope,
+  holder: String,
+  field: String,
+  location: glance.Span,
+) -> List(Read) {
+  list.filter_map(scope.table.held, fn(entry) {
+    case entry.0 == holder && entry.1 == field {
+      True -> Ok(Read(entry.2, field, holder, location, True))
+      False -> Error(Nil)
+    }
+  })
 }
 
 /// `env` with `name` bound to `context`, or shadowed when it holds none.
@@ -211,6 +267,10 @@ fn statement_reads(
           case value {
             glance.Variable(_, name) ->
               dict.get(env, name) |> option.from_result
+            glance.FieldAccess(_, glance.Variable(_, name), field) ->
+              dict.get(env, name)
+              |> option.from_result
+              |> option.then(held_by(scope, _, field))
             _ -> None
           }
       }
@@ -356,10 +416,25 @@ fn expression_reads(
             Ok(capability) -> [
               Read(capability, label, context, location, False),
             ]
-            Error(Nil) -> []
+            Error(Nil) -> holder_reads(scope, context, label, location)
           }
         Error(Nil) -> granting(scope, Some(name), label, location)
       }
+    glance.FieldAccess(
+      location,
+      glance.FieldAccess(_, glance.Variable(_, name), field) as container,
+      label,
+    ) -> {
+      let held = case dict.get(env, name) {
+        Ok(context) ->
+          case held_by(scope, context, field) {
+            Some(holder) -> holder_reads(scope, holder, label, location)
+            None -> []
+          }
+        Error(Nil) -> []
+      }
+      list.append(walk(container), held)
+    }
     glance.Variable(location, name) ->
       case dict.has_key(env, name) {
         True -> []
@@ -418,8 +493,9 @@ fn expression_reads(
           Some(#(Some(qualifier), name))
         _ -> None
       }
+      let served = served_by_daemon(scope, env, function)
       list.append(
-        walk(function) |> unbound(scope, env, target, arguments),
+        walk(function) |> unbound(scope, env, function, arguments),
         list.index_map(arguments, fn(argument, position) {
           let #(label, item) = case argument {
             glance.LabelledField(label:, item:, ..) -> #(
@@ -436,7 +512,8 @@ fn expression_reads(
             None, _ -> []
           }
         })
-          |> list.flatten,
+          |> list.flatten
+          |> required_when(served, fn(read) { read.context == "sdk/command" }),
       )
     }
     glance.TupleIndex(_, tuple, _) -> walk(tuple)
@@ -501,15 +578,17 @@ fn granting(
   }
 }
 
-/// `reads` of a call to `target` with `arguments`, where a history read is
-/// no longer optional when its handle, the first argument, is the
-/// `storage` of a context that carries no session: such a handle is bound
-/// to none, so every history read through it needs the capability.
+/// `reads` of a call of `function` with `arguments`, where a session read
+/// of the function itself, an SDK function or a holder's field that
+/// `session_functions` lists, is no longer optional when its handle, the
+/// first argument, is the `storage` of a context that carries no session:
+/// such a handle is bound to none, so every such read through it needs the
+/// capability.
 fn unbound(
   reads: List(Read),
   scope: Scope,
   env: Env,
-  target: Option(#(Option(String), String)),
+  function: glance.Expression,
   arguments: List(glance.Field(glance.Expression)),
 ) -> List(Read) {
   let sessionless = case arguments {
@@ -527,20 +606,54 @@ fn unbound(
       }
     _ -> False
   }
-  let session_function = case target {
-    Some(#(qualifier, name)) ->
-      case resolve(scope, qualifier, name) {
-        Ok(#(path, name)) ->
-          list.any(scope.table.session_functions, fn(entry) {
-            entry.0 == path && entry.1 == name
-          })
+  let named = case function {
+    glance.Variable(..) | glance.FieldAccess(..) -> True
+    _ -> False
+  }
+  required_when(reads, sessionless && named, fn(_) { True })
+}
+
+/// `reads` with the optional ones `which` picks made required when `when`.
+fn required_when(
+  reads: List(Read),
+  when: Bool,
+  which: fn(Read) -> Bool,
+) -> List(Read) {
+  case when {
+    True ->
+      list.map(reads, fn(read) {
+        case read.optional && which(read) {
+          True -> Read(..read, optional: False)
+          False -> read
+        }
+      })
+    False -> reads
+  }
+}
+
+/// Whether `function` is the `state` of a `session_state` context that a
+/// context with no session hands out, as `daemon.session_state(id).state`:
+/// it serves a session the caller's handle is not bound to.
+fn served_by_daemon(
+  scope: Scope,
+  env: Env,
+  function: glance.Expression,
+) -> Bool {
+  case function {
+    glance.FieldAccess(
+      _,
+      glance.Call(
+        _,
+        glance.FieldAccess(_, glance.Variable(_, variable), "session_state"),
+        _,
+      ),
+      "state",
+    ) ->
+      case dict.get(env, variable) {
+        Ok(context) -> list.contains(scope.table.sessionless, context)
         Error(Nil) -> False
       }
-    None -> False
-  }
-  case sessionless && session_function {
-    True -> list.map(reads, fn(read) { Read(..read, optional: False) })
-    False -> reads
+    _ -> False
   }
 }
 

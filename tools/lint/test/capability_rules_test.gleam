@@ -70,6 +70,28 @@ pub fn main() {
   let assert True = list.contains(table.sessionless, "extension.Daemon")
   let assert False = list.contains(table.sessionless, "host.Context")
 
+  // The fields `session_functions` names on records the host builds, and
+  // the context fields that hold those records.
+  let assert True =
+    list.contains(table.held, #("input.Inbox", "waiting", "Correspondence"))
+  let assert True =
+    list.contains(table.held, #("mail.Letters", "open_json", "Correspondence"))
+  let assert True =
+    list.contains(table.context_holders, #(
+      "extension.Daemon",
+      "inbox",
+      "input.Inbox",
+    ))
+  let assert True =
+    list.contains(table.context_holders, #(
+      "host.Context",
+      "letters",
+      "mail.Letters",
+    ))
+  // A listed SDK function is not a field.
+  let assert False =
+    list.any(table.held, fn(entry) { entry.1 == "statuses_in" })
+
   // Every context `fields` names resolves to the type that defines it.
   let assert True =
     list.sort(list.map(table.contexts, fn(entry) { entry.2 }), string.compare)
@@ -208,6 +230,107 @@ pub fn main() {
       <> "import albedo/harness/sdk/search\npub const uses = [capability.Sessions]\npub fn go(db) { search.fold(db, search.Beyond(\"\", \"\"), \"x\", 0, fn(_, _) { True }, fn(a, _) { a }) }\n"
       <> build("alpha", "alpha", "", "uses:"),
     1,
+  )
+
+  // A field of a record the host builds that `session_functions` lists,
+  // such as the inbox's `waiting`, reads like a session function: through
+  // the handle of a context with no session it needs Correspondence, read
+  // through the context, through a variable bound to the context's field,
+  // or through an annotated parameter.
+  let inbox_uses = fn(uses, body) {
+    sdk
+    <> declare
+    <> "import albedo/harness/sdk/input\nimport albedo/harness/sdk/mail\nimport albedo/harness/sdk/command\n"
+    <> host
+    <> "pub const uses = ["
+    <> uses
+    <> "]\n"
+    <> body
+    <> "\n"
+    <> build("alpha", "alpha", "", "uses:")
+  }
+  let unbound_wait =
+    "pub fn go(daemon: extension.Daemon, id) { daemon.inbox.waiting(daemon.storage, id, []) }"
+  check(
+    root,
+    "alpha/letters.gleam",
+    inbox_uses("capability.Inbox", unbound_wait),
+    1,
+  )
+  check(
+    root,
+    "alpha/letters.gleam",
+    inbox_uses("capability.Correspondence, capability.Inbox", unbound_wait),
+    0,
+  )
+  check(
+    root,
+    "alpha/letters.gleam",
+    inbox_uses(
+      "capability.Inbox",
+      "pub fn go(daemon: extension.Daemon, id) { let inbox = daemon.inbox\n inbox.withdraw(daemon.storage, id, \"k\") }",
+    ),
+    1,
+  )
+  check(
+    root,
+    "alpha/letters.gleam",
+    inbox_uses(
+      "",
+      "pub fn go(inbox: input.Inbox, daemon: extension.Daemon, id) { inbox.withdraw(daemon.storage, id, \"k\") }",
+    ),
+    1,
+  )
+  // Through a handle bound to the calling session it needs nothing more.
+  check(
+    root,
+    "alpha/letters.gleam",
+    inbox_uses(
+      "capability.Inbox",
+      "pub fn go(context: host.Context) { context.inbox.waiting(context.storage, context.session, []) }",
+    ),
+    0,
+  )
+  // A field passed as a value uses a Correspondence declaration, which is
+  // otherwise unread.
+  let passed = "pub fn go(letters: mail.Letters) { letters.open_json }"
+  check(
+    root,
+    "alpha/letters.gleam",
+    inbox_uses("capability.Correspondence", passed),
+    0,
+  )
+  check(
+    root,
+    "alpha/letters.gleam",
+    inbox_uses("capability.Correspondence", "pub fn go() { Nil }"),
+    1,
+  )
+  // A queue operation run through `Daemon.session_state` serves a session
+  // the service's handle is not bound to; through the calling session's
+  // context it does not.
+  let drop =
+    "pub fn go(daemon: extension.Daemon, id) { daemon.session_state(id).state(command.QueueDrop([])) }"
+  check(
+    root,
+    "alpha/letters.gleam",
+    inbox_uses("capability.SessionState", drop),
+    1,
+  )
+  check(
+    root,
+    "alpha/letters.gleam",
+    inbox_uses("capability.Correspondence, capability.SessionState", drop),
+    0,
+  )
+  check(
+    root,
+    "alpha/letters.gleam",
+    inbox_uses(
+      "capability.SessionState",
+      "pub fn go(context: host.Context) { context.session_state.state(command.QueueDrop([])) }",
+    ),
+    0,
   )
 
   // A local tuple of a name and a three-argument function is not a host

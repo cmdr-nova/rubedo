@@ -44,6 +44,16 @@ pub type Table {
     /// The context types, by the name `fields` uses, that carry no
     /// `session` field. The host binds no session to their storage handle.
     sessionless: List(String),
+    /// SDK record types with a field that `session_functions` names, such
+    /// as `input.Inbox`'s `waiting`: the module, the type's name, and its
+    /// name in messages, `alias.Type` as for contexts.
+    holders: List(#(String, String, String)),
+    /// Each such field: the holder's message name, the field, and the
+    /// capability `session_functions` lists for it.
+    held: List(#(String, String, String)),
+    /// Context fields that hold one of `holders`: the context's message
+    /// name, the field, and the holder's message name.
+    context_holders: List(#(String, String, String)),
     /// The context types: the module that defines each, the type's name
     /// (also its constructor's), and the name `fields` uses.
     contexts: List(#(String, String, String)),
@@ -140,7 +150,7 @@ pub fn load(files: List(#(String, String))) -> Table {
     })
   }
   case parse(source) {
-    Error(Nil) -> Table([], [], [], [], [], [], [], [], [], [])
+    Error(Nil) -> Table([], [], [], [], [], [], [], [], [], [], [], [], [])
     Ok(capability) -> {
       let fields = triples(capability.module, "fields")
       let modules =
@@ -157,6 +167,8 @@ pub fn load(files: List(#(String, String))) -> Table {
       let #(contexts, modules) = contexts_of(fields, modules, parse)
       let found = Found(modules:, contexts:)
       let routes = route_aliases(found)
+      let session_functions = triples(capability.module, "session_functions")
+      let #(holders, held) = holders_of(modules, session_functions)
       Table(
         names: list.flat_map(capability.module.custom_types, fn(definition) {
           case definition.definition.name {
@@ -169,8 +181,11 @@ pub fn load(files: List(#(String, String))) -> Table {
         }),
         fields:,
         functions: triples(capability.module, "functions"),
-        session_functions: triples(capability.module, "session_functions"),
+        session_functions:,
         sessionless: sessionless(found),
+        holders:,
+        held:,
+        context_holders: context_holders(found, holders),
         contexts:,
         callbacks: arguments(found, callback),
         route_lists: arguments(found, route_list),
@@ -268,6 +283,102 @@ fn contexts_of(
     }
   })
   |> fn(state) { #(list.reverse(state.0), state.1) }
+}
+
+/// The SDK record types that hold a field `session_functions` names, in a
+/// module that defines no public function of that name, and each such
+/// field with its capability.
+fn holders_of(
+  modules: List(Sdk),
+  session_functions: List(#(String, String, String)),
+) -> #(List(#(String, String, String)), List(#(String, String, String))) {
+  let found =
+    list.flat_map(modules, fn(module) {
+      let alias = list.last(string.split(module.path, "/")) |> result.unwrap("")
+      let entries =
+        list.filter(session_functions, fn(entry) {
+          entry.0 == module.path
+          && !list.any(module.module.functions, fn(definition) {
+            definition.definition.name == entry.1
+            && definition.definition.publicity == glance.Public
+          })
+        })
+      list.flat_map(module.module.custom_types, fn(definition) {
+        let custom = definition.definition
+        let labels =
+          list.flat_map(custom.variants, fn(variant) {
+            list.filter_map(variant.fields, fn(field) {
+              case field {
+                glance.LabelledVariantField(label:, ..) -> Ok(label)
+                glance.UnlabelledVariantField(..) -> Error(Nil)
+              }
+            })
+          })
+        let message = alias <> "." <> custom.name
+        list.filter_map(entries, fn(entry) {
+          case
+            custom.publicity == glance.Public && list.contains(labels, entry.1)
+          {
+            True ->
+              Ok(#(
+                #(module.path, custom.name, message),
+                #(message, entry.1, entry.2),
+              ))
+            False -> Error(Nil)
+          }
+        })
+      })
+    })
+  #(
+    list.map(found, fn(pair) { pair.0 }) |> list.unique,
+    list.map(found, fn(pair) { pair.1 }),
+  )
+}
+
+/// The context fields whose type is one of `holders`.
+fn context_holders(
+  found: Found,
+  holders: List(#(String, String, String)),
+) -> List(#(String, String, String)) {
+  list.flat_map(found.contexts, fn(entry) {
+    let #(path, name, message) = entry
+    list.flat_map(found.modules, fn(module) {
+      case module.path == path {
+        False -> []
+        True ->
+          list.flat_map(module.module.custom_types, fn(definition) {
+            case definition.definition.name == name {
+              False -> []
+              True ->
+                list.flat_map(definition.definition.variants, fn(variant) {
+                  list.filter_map(variant.fields, fn(field) {
+                    case field {
+                      glance.LabelledVariantField(
+                        label:,
+                        item: glance.NamedType(
+                          name: held,
+                          module: qualifier,
+                          ..,
+                        ),
+                      ) -> {
+                        let #(held_path, held) =
+                          resolve_type(module, qualifier, held)
+                        list.find_map(holders, fn(holder) {
+                          case holder.0 == held_path && holder.1 == held {
+                            True -> Ok(#(message, label, holder.2))
+                            False -> Error(Nil)
+                          }
+                        })
+                      }
+                      _ -> Error(Nil)
+                    }
+                  })
+                })
+            }
+          })
+      }
+    })
+  })
 }
 
 /// The context types whose record has no `session` field.
