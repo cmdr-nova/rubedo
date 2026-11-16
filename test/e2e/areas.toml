@@ -673,6 +673,13 @@
   "kernel_state_test.py",
   "compaction_test.py",
 ]
+# Image headers and canonical base64, behind every image albedo admits.
+"packages/albedo_image/**" = [
+  "imagegen_test.py",
+  "image_limits_test.py",
+  "kernel_state_test.py",
+  "compaction_test.py",
+]
 "src/albedo/harness/sdk/images.gleam" = [
   "imagegen_test.py",
   "image_limits_test.py",

@@ -12,10 +12,10 @@
 //// are the ones earlier daemons wrote. Golden rows in
 //// `test/fixtures/transcript-codec-golden.txt` pin them.
 
-import albedo/harness/sdk/image as image_payload
 import albedo/openai_api/types
 import albedo_bytes/digest
 import albedo_bytes/term_codec
+import albedo_image
 import albedo_protect
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
@@ -106,7 +106,13 @@ pub fn load(
     _ ->
       case binary_text(data) {
         Ok(data) ->
-          case image_payload.valid_payload(mime, data, width, height, bytes) {
+          case
+            albedo_image.matches(
+              data,
+              albedo_image.Image(mime, width, height, bytes),
+              types.max_image_bytes,
+            )
+          {
             True ->
               Ok(
                 coerce(Image(
@@ -183,7 +189,7 @@ fn store(
     types.InlineData(data) -> {
       let size = string.byte_size(data)
       case
-        size == 4 * { { bytes + 2 } / 3 } && image_payload.safe_payload(data)
+        size == 4 * { { bytes + 2 } / 3 } && albedo_image.base64_alphabet(data)
       {
         True -> {
           let hash = payload_hash(data)

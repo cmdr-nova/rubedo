@@ -1,0 +1,14 @@
+name = "albedo_image"
+version = "0.1.0"
+description = "What a base64 PNG, JPEG or WebP says about itself: canonical encoding, MIME type, dimensions and size, read from its header without decoding the image"
+# The albedo repository's licence; see robot-docs/workspace-packages.md.
+licences = ["AGPL-3.0-only"]
+gleam = ">= 1.19.0"
+target = "erlang"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+gleam_erlang = ">= 1.3.0 and < 2.0.0"
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

@@ -31,6 +31,7 @@ albedo_clock = { path = "packages/albedo_clock" }
 albedo_env = { path = "packages/albedo_env" }
 albedo_file = { path = "packages/albedo_file" }
 albedo_http = { path = "packages/albedo_http" }
+albedo_image = { path = "packages/albedo_image" }
 albedo_json = { path = "packages/albedo_json" }
 albedo_jwt = { path = "packages/albedo_jwt" }
 albedo_oauth = { path = "packages/albedo_oauth" }
