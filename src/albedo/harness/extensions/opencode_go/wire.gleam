@@ -197,7 +197,11 @@ pub fn stream_chat(
     gateway.encode_openai,
   ))
   openai_api.exchange(
-    openai_api.Exchange(..prepared, headers: headers(client)),
+    openai_api.Exchange(
+      ..prepared,
+      headers: headers(client),
+      refusal: types.HttpError,
+    ),
     reducer.reducer_with(client.connection.protocol, gateway.cost),
     on_event,
   )

@@ -23,6 +23,7 @@
 //// Requests stay as iodata.
 
 import albedo/openai_api/cost
+import albedo/openai_api/refusal
 import albedo/openai_api/request
 import albedo/openai_api/sse
 import albedo/openai_api/stream as reducer
@@ -115,7 +116,7 @@ pub fn encode_request(
     None,
     client.max_event_bytes,
     require_event_stream: True,
-    refusal: types.HttpError,
+    refusal: refusal.openai,
   ))
 }
 

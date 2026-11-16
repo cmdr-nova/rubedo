@@ -119,20 +119,17 @@ pub fn pool(
 
 fn explain(error: types.Error) -> Option(String) {
   case error {
-    types.HttpError(401, _) | types.HttpError(403, _) ->
+    types.Refused(types.CredentialRejected, ..) ->
       Some(
         "Mistral rejected the credential; run /login to sign in again or save a Mistral API key",
       )
-    types.HttpError(429, body) ->
-      Some("Mistral rate limited this request: " <> detail(body))
-    types.HttpError(404, _) -> unsupported_model()
-    types.HttpError(400, body) ->
-      case string.contains(string.lowercase(body), "invalid model") {
-        True -> unsupported_model()
-        False -> Some("Mistral refused this request: " <> detail(body))
-      }
-    types.HttpError(status, body) ->
-      Some("Mistral error (" <> int.to_string(status) <> "): " <> detail(body))
+    types.Refused(types.RateLimited(_), _, detail) ->
+      Some("Mistral rate limited this request: " <> detail)
+    types.Refused(types.ModelUnavailable, ..) -> unsupported_model()
+    types.Refused(_, Some(400), detail) ->
+      Some("Mistral refused this request: " <> detail)
+    types.Refused(_, Some(status), detail) ->
+      Some("Mistral error (" <> int.to_string(status) <> "): " <> detail)
     _ -> None
   }
 }
@@ -141,20 +138,6 @@ fn unsupported_model() -> Option(String) {
   Some(
     "Mistral does not serve this model to this key; choose another in /model",
   )
-}
-
-/// Mistral's errors carry `message` at the top level: a string, or for a
-/// refused field the validation detail, which is passed on as JSON.
-fn detail(body: String) -> String {
-  let message =
-    decode.one_of(decode.at(["message"], decode.string), [
-      decode.at(["message"], decode.dynamic)
-        |> decode.map(fn(value) { json.to_string(types.encode_value(value)) }),
-      decode.at(["error", "message"], decode.string),
-    ])
-  json.parse(body, message)
-  |> result.unwrap(body)
-  |> string.trim
 }
 
 /// Facts for a model at Mistral's endpoint, or at the endpoint a Mistral

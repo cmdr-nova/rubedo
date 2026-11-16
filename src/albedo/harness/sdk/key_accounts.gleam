@@ -57,12 +57,15 @@ pub fn pool(
       Connection(account, client)
     },
     mark: fn(connection, error) {
-      use body <- option.then(rotation.raw_body(error))
-      let limit = case rotation.key_lasting(body) {
-        True -> rotation.Lasting
-        False -> rotation.Brief
+      case error {
+        types.Refused(types.RateLimited(limit), ..) ->
+          mark_limited(connection.account, case limit.limit {
+            Some(types.Lasting) -> rotation.Lasting
+            _ -> rotation.Brief
+          })
+          |> rotation.mark_limit
+        _ -> None
       }
-      mark_limited(connection.account, limit) |> rotation.mark_limit
     },
     same: fn(a, b) {
       a.client.base_url == b.client.base_url

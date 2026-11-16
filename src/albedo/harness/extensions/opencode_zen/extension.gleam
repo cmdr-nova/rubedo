@@ -93,31 +93,20 @@ fn upstream(client: wire.Client) -> extension.Upstream {
 
 fn explain(error: types.Error) -> Option(String) {
   case error {
-    types.HttpError(401, _) ->
+    types.Refused(types.CredentialRejected, ..) ->
       Some(
         "OpenCode Zen rejected the credential; save an API key for this profile or set OPENCODE_ZEN_API_KEY",
       )
-    types.HttpError(403, body) ->
+    types.Refused(types.AccountBlocked(types.NotEntitled), Some(403), _) ->
       Some(
-        "OpenCode Zen refused this request"
-        <> case string.contains(body, "FreeTierError") {
-          True ->
-            ": its free tier answers only a request shaped like OpenCode's own client — its identity headers, a `ses_` session id, streaming, and its tool names. Something in this request's shape was not accepted"
-          False -> ": " <> rotation.error_message(body)
-        },
+        "OpenCode Zen refused this request: its free tier answers only a request shaped like OpenCode's own client — its identity headers, a `ses_` session id, streaming, and its tool names. Something in this request's shape was not accepted",
       )
-    types.HttpError(429, body) ->
-      Some(
-        "OpenCode Zen rate limited this request: "
-        <> rotation.error_message(body),
-      )
-    types.HttpError(status, body) ->
-      Some(
-        "OpenCode Zen error ("
-        <> int.to_string(status)
-        <> "): "
-        <> rotation.error_message(body),
-      )
+    types.Refused(_, Some(403), detail) ->
+      Some("OpenCode Zen refused this request: " <> detail)
+    types.Refused(types.RateLimited(_), _, detail) ->
+      Some("OpenCode Zen rate limited this request: " <> detail)
+    types.Refused(_, Some(status), detail) ->
+      Some("OpenCode Zen error (" <> int.to_string(status) <> "): " <> detail)
     _ -> None
   }
 }

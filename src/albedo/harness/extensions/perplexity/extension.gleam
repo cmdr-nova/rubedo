@@ -159,45 +159,27 @@ fn pool_mode(
 
 fn explain(error: types.Error) -> Option(String) {
   case error {
-    types.HttpError(401, _) | types.HttpError(403, _) ->
+    types.Refused(types.CredentialRejected, ..) ->
       Some(
         "Perplexity rejected the credential; run /login and save a Perplexity API key",
       )
-    types.HttpError(402, _) ->
+    types.Refused(types.AccountBlocked(types.OutOfCredit), ..) ->
       Some("Perplexity says this account has no credit left; check its billing")
-    types.HttpError(429, body) ->
+    types.Refused(types.RateLimited(_), _, detail) ->
+      Some("Perplexity rate limited this request: " <> detail)
+    types.Refused(types.ModelUnavailable, ..) ->
+      Some("Perplexity does not serve this model; choose another in /model")
+    types.Refused(_, Some(400), detail) ->
+      Some("Perplexity refused this request: " <> string.trim(detail))
+    types.Refused(_, Some(status), detail) ->
       Some(
-        "Perplexity rate limited this request: " <> rotation.error_message(body),
-      )
-    types.HttpError(404, _) -> unsupported_model()
-    types.HttpError(400, body) ->
-      case names_an_unsupported_model(body) {
-        True -> unsupported_model()
-        False -> Some("Perplexity refused this request: " <> detail(body))
-      }
-    types.HttpError(status, body) ->
-      Some(
-        "Perplexity error (" <> int.to_string(status) <> "): " <> detail(body),
+        "Perplexity error ("
+        <> int.to_string(status)
+        <> "): "
+        <> string.trim(detail),
       )
     _ -> None
   }
-}
-
-fn detail(body: String) -> String {
-  rotation.error_message(body) |> string.trim
-}
-
-fn unsupported_model() -> Option(String) {
-  Some("Perplexity does not serve this model; choose another in /model")
-}
-
-/// The Agent API answers `400 validation failed: model "…" is not supported`
-/// for a model its catalog drops, where the model route answers `404`; both
-/// mean the same thing to the person, so both name `/model`. Every other
-/// `400` is passed on as the provider worded it.
-fn names_an_unsupported_model(body: String) -> Bool {
-  let message = rotation.error_message(body) |> string.lowercase
-  string.contains(message, "model") && string.contains(message, "not supported")
 }
 
 /// The ids the Agent API lists at the profile's endpoint, for `/login` and the

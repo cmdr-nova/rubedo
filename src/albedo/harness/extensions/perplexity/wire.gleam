@@ -11,6 +11,7 @@
 
 import albedo/harness/extensions/perplexity/fast
 import albedo/openai_api
+import albedo/openai_api/refusal as openai_refusal
 import albedo/openai_api/request as request_encoding
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/types.{
@@ -72,8 +73,34 @@ pub fn encode_for_mode(
     None,
     client.max_event_bytes,
     True,
-    refusal: types.HttpError,
+    refusal: refusal,
   ))
+}
+
+/// Perplexity's failures: 401 and 403 both mean the key, 402 an empty balance,
+/// and a model it drops answers 404 on the model route or a 400 naming it on
+/// the Agent API, where only the prose says so.
+pub fn refusal(status: Int, body: String) -> types.Error {
+  let refused = openai_refusal.openai(status, body)
+  case refused, status {
+    types.Refused(_, at, detail), 401 | types.Refused(_, at, detail), 403 ->
+      types.Refused(types.CredentialRejected, at, detail)
+    types.Refused(_, at, detail), 402 ->
+      types.Refused(types.AccountBlocked(types.OutOfCredit), at, detail)
+    types.Refused(_, at, detail), 404 ->
+      types.Refused(types.ModelUnavailable, at, detail)
+    types.Refused(_, at, detail), 400 ->
+      case names_an_unsupported_model(detail) {
+        True -> types.Refused(types.ModelUnavailable, at, detail)
+        False -> refused
+      }
+    _, _ -> refused
+  }
+}
+
+fn names_an_unsupported_model(message: String) -> Bool {
+  let message = string.lowercase(message)
+  string.contains(message, "model") && string.contains(message, "not supported")
 }
 
 fn body(

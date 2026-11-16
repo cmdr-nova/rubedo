@@ -3,6 +3,7 @@
 import albedo/harness/extensions/opencode_zen/client
 import albedo/harness/sdk/opencode_gateway as gateway
 import albedo/openai_api
+import albedo/openai_api/refusal as openai_refusal
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/types
 import gleam/json
@@ -80,7 +81,11 @@ pub fn stream(
         headers(client),
         request,
       ))
-      openai_api.exchange(exchange, gateway.responses_reducer(), on_event)
+      openai_api.exchange(
+        openai_api.Exchange(..exchange, refusal: refusal),
+        gateway.responses_reducer(),
+        on_event,
+      )
     }
     False -> {
       let request = case free {
@@ -93,11 +98,25 @@ pub fn stream(
         gateway.encode_openai,
       ))
       openai_api.exchange(
-        openai_api.Exchange(..prepared, headers: headers(client)),
+        openai_api.Exchange(..prepared, headers: headers(client), refusal:),
         reducer.reducer_with(client.connection.protocol, gateway.cost),
         on_event,
       )
     }
+  }
+}
+
+/// Zen's failures read as OpenAI's, except that its free tier refuses a
+/// request not shaped like OpenCode's own client with a 403 FreeTierError.
+pub fn refusal(status: Int, body: String) -> types.Error {
+  case openai_refusal.openai(status, body), status {
+    types.Refused(_, at, detail), 403 ->
+      case string.contains(body, "FreeTierError") {
+        True ->
+          types.Refused(types.AccountBlocked(types.NotEntitled), at, detail)
+        False -> types.Refused(types.Rejected, at, detail)
+      }
+    refused, _ -> refused
   }
 }
 

@@ -18,6 +18,7 @@ import albedo/harness/sdk/key_environment
 import albedo/harness/sdk/opencode_gateway as gateway
 import albedo/harness/sdk/rotation
 import albedo/openai_api
+import albedo/openai_api/refusal
 import albedo/openai_api/types
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -58,14 +59,14 @@ fn request() -> types.Request {
 /// other, recording each account tried.
 fn limited_stream(
   limited: List(String),
-  body: String,
+  refused: types.Error,
   tried: process.Subject(String),
   key: fn(account) -> String,
 ) -> fn(account, a, b) -> Result(c, types.Error) {
   fn(account, _request, _on_event) {
     process.send(tried, key(account))
     case list.contains(limited, key(account)) {
-      True -> Error(types.HttpError(429, body))
+      True -> Error(refused)
       False -> Error(types.HttpError(500, "sibling answered"))
     }
   }
@@ -95,9 +96,12 @@ pub fn an_impatient_request_neither_hops_nor_waits_test() -> Nil {
       current: fn() { Ok("a2") },
       mark: fn(_, _) { Some(rotation.Marked(rotation.Brief, True)) },
       same: fn(a, b) { a == b },
-      stream: limited_stream(["a1", "a2"], capacity, tried, fn(account) {
-        account
-      }),
+      stream: limited_stream(
+        ["a1", "a2"],
+        types.HttpError(429, capacity),
+        tried,
+        fn(account) { account },
+      ),
       reject: fn(_) { Nil },
     )
   let upstream =
@@ -144,7 +148,7 @@ pub fn antigravity_quota_moves_the_request_to_a_sibling_test() -> Nil {
     antigravity.pool(
       home,
       "quota-session",
-      limited_stream(["a1", "a2"], quota, tried, token),
+      limited_stream(["a1", "a2"], types.HttpError(429, quota), tried, token),
     )
   let assert Ok(first) = pool.current()
   rotation.stream(
@@ -223,7 +227,7 @@ pub fn antigravity_claude_quota_leaves_gemini_served_test() -> Nil {
       home,
       "claude-session",
       "claude-sonnet-4-6",
-      limited_stream(["a1"], claude_quota, tried, token),
+      limited_stream(["a1"], types.HttpError(429, claude_quota), tried, token),
     )
   let assert Ok(first) = claude_pool.current()
   first.access.token |> should.equal("a1")
@@ -266,7 +270,12 @@ pub fn antigravity_claude_quota_leaves_gemini_served_test() -> Nil {
       home,
       "both-claude-session",
       "claude-sonnet-4-6",
-      limited_stream(["a1", "a2"], claude_quota, both_tried, token),
+      limited_stream(
+        ["a1", "a2"],
+        types.HttpError(429, claude_quota),
+        both_tried,
+        token,
+      ),
     )
   let assert Ok(c1) = both_claude_pool.current()
   rotation.stream(
@@ -332,7 +341,7 @@ pub fn antigravity_hands_off_when_one_account_is_spent_test() -> Nil {
     antigravity.pool(
       home,
       "handoff-session",
-      limited_stream(["a1", "a2"], quota, tried, token),
+      limited_stream(["a1", "a2"], types.HttpError(429, quota), tried, token),
     )
   let assert Ok(first) = pool.current()
   let pool =
@@ -340,7 +349,7 @@ pub fn antigravity_hands_off_when_one_account_is_spent_test() -> Nil {
       ..pool,
       stream: limited_stream(
         [first.access.token],
-        quota,
+        types.HttpError(429, quota),
         tried,
         fn(connection: antigravity.Connection) { connection.access.token },
       ),
@@ -372,7 +381,7 @@ pub fn antigravity_capacity_waits_without_moving_test() -> Nil {
     antigravity.pool(
       home,
       "capacity-session",
-      limited_stream(["a1", "a2"], capacity, tried, token),
+      limited_stream(["a1", "a2"], types.HttpError(429, capacity), tried, token),
     )
   let assert Ok(first) = pool.current()
   rotation.stream(
@@ -540,7 +549,12 @@ pub fn openai_rotates_only_between_explicit_key_accounts_test() -> Nil {
   rotation.stream(
     rotation.Pool(
       ..pool,
-      stream: limited_stream([first_key], body, tried, api_key),
+      stream: limited_stream(
+        [first_key],
+        refusal.openai(429, body),
+        tried,
+        api_key,
+      ),
     ),
     first,
     openai_api.request("qwen3.8-max", [types.User("hi")]),
@@ -584,7 +598,7 @@ pub fn opencode_go_rotates_and_sends_session_header_test() -> Nil {
       ..pool,
       stream: limited_stream(
         [first_key],
-        body,
+        types.HttpError(429, body),
         tried,
         fn(client: opencode_go.Connection) { client.client.connection.api_key },
       ),
@@ -642,7 +656,7 @@ pub fn opencode_go_plain_and_pinned_profiles_do_not_hop_test() -> Nil {
         ..pool,
         stream: limited_stream(
           [first_key],
-          body,
+          types.HttpError(429, body),
           tried,
           fn(client: opencode_go.Connection) {
             client.client.connection.api_key

@@ -1,5 +1,6 @@
 //// Portable Anthropic Messages for custom bearer-authenticated gateways.
 
+import albedo/anthropic_api/refusal
 import albedo/anthropic_api/request as messages
 import albedo/anthropic_api/stream as messages_stream
 import albedo/harness/extensions/anthropic_api/thinking
@@ -83,6 +84,6 @@ pub fn encode(
     None,
     client.max_event_bytes,
     True,
-    refusal: types.HttpError,
+    refusal: refusal.http,
   ))
 }

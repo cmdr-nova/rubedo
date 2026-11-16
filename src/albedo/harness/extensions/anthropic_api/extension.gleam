@@ -156,10 +156,10 @@ pub fn pool(
 
 fn explain(error: types.Error) -> Option(String) {
   case error {
-    types.HttpError(401, _) ->
+    types.Refused(types.CredentialRejected, ..) ->
       Some("The provider rejected this API key. Update it in /login")
-    types.HttpError(429, body) ->
-      Some("Provider limit reached: " <> rotation.error_message(body))
+    types.Refused(types.RateLimited(_), _, detail) ->
+      Some("Provider limit reached: " <> detail)
     _ -> None
   }
 }

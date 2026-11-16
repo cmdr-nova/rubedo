@@ -163,7 +163,11 @@ pub fn stream(
         encode_openai,
       ))
       openai_api.exchange(
-        openai_api.Exchange(..prepared, headers: headers(client, request)),
+        openai_api.Exchange(
+          ..prepared,
+          headers: headers(client, request),
+          refusal: types.HttpError,
+        ),
         reducer.reducer_with(client.connection.protocol, cost),
         on_event,
       )

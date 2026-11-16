@@ -4,6 +4,7 @@
 //// fields and the tool call ids Mistral accepts.
 
 import albedo/openai_api
+import albedo/openai_api/refusal as openai_refusal
 import albedo/openai_api/request as shared
 import albedo/openai_api/sse
 import albedo/openai_api/stream
@@ -48,13 +49,51 @@ pub fn stream(
     },
   )
   use request <- result.try(prepare(request))
-  openai_api.stream_encoded(
-    client.connection,
-    request,
-    fn(protocol, request) { encode(client.session_id, protocol, request) },
+  use prepared <- result.try(
+    openai_api.encode_request(client.connection, request, fn(protocol, request) {
+      encode(client.session_id, protocol, request)
+    }),
+  )
+  openai_api.exchange(
+    openai_api.Exchange(..prepared, refusal: refusal),
     reducer(),
     on_event,
   )
+}
+
+/// Mistral's failures: 401 and 403 both mean the key, and a model it does not
+/// serve answers 404, or a 400 that says so only in its message.
+pub fn refusal(status: Int, body: String) -> types.Error {
+  let detail = detail(body)
+  let reason = case status {
+    401 | 403 -> types.CredentialRejected
+    404 -> types.ModelUnavailable
+    400 ->
+      case string.contains(string.lowercase(body), "invalid model") {
+        True -> types.ModelUnavailable
+        False -> types.Rejected
+      }
+    _ ->
+      case openai_refusal.openai(status, body) {
+        types.Refused(reason, ..) -> reason
+        _ -> openai_refusal.by_status(status)
+      }
+  }
+  types.Refused(reason, Some(status), detail)
+}
+
+/// Mistral's errors carry `message` at the top level: a string, or for a
+/// refused field the validation detail, which is passed on as JSON.
+fn detail(body: String) -> String {
+  let message =
+    decode.one_of(decode.at(["message"], decode.string), [
+      decode.at(["message"], decode.dynamic)
+        |> decode.map(fn(value) { json.to_string(types.encode_value(value)) }),
+      decode.at(["error", "message"], decode.string),
+    ])
+  json.parse(body, message)
+  |> result.unwrap(body)
+  |> string.trim
 }
 
 /// Mistral takes no user message straight after tool results, so one of these
