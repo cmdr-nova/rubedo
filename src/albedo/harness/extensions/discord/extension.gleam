@@ -85,5 +85,7 @@ fn start_manager(
 }
 
 /// The host capabilities this extension uses: it posts Discord messages to bot
-/// sessions and announces bot changes.
-pub const uses = [capability.Inbox, capability.Invalidate]
+/// sessions, reads whether those letters were posted or delivered from its
+/// gateway manager, whose handle is bound to no session because it acts for
+/// every bot's, and announces bot changes.
+pub const uses = [capability.History, capability.Inbox, capability.Invalidate]

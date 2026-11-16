@@ -86,8 +86,11 @@ filing adds no column a transfer would carry; partial indexes on the key hold
 the delivered and the undelivered ones apart. Choose a grouping no `Latest` key
 of the recipient can equal, such as a prefixed id. `file_in` files letters a
 producer posted before it filed them, and leaves a letter that has a key alone.
-All run on the caller's connection and need the `Inbox` capability. Webhooks
-reads its deliveries' letters this way
+All run on the caller's connection and need the `Inbox` capability. They keep
+the session rule of the history reads: a handle reaches the letters to the
+session it is bound to, and another session's only when its extension declares
+`History` ([extension capabilities](extensions.md#extension-capabilities)).
+Webhooks reads its deliveries' letters this way
 ([extension storage](extensions.md#extension-storage)).
 
 Letters between agents go through `host.Context.send_mail`, which

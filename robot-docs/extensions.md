@@ -650,7 +650,7 @@ listed under `Mail` and `Sessions`, because it reads a session's letters and
 answers their recipients. `mail.statuses_in`, `queued_in`, `undelivered_in`,
 `delivered_in`, and `file_in` read or file letters in the inbox, so they need
 `Inbox`, which posts them. A function listed more than once needs every
-capability listed for it.
+capability listed for it. These mail functions also keep the session rule below.
 
 Holding another session's ID, from a letter, a webhook, or a tool argument the
 model supplied, does not let an extension read that session's history.
@@ -670,6 +670,17 @@ with the session it reads. The rule is:
 - a handle bound to a session reads that session without a capability;
 - a handle reads any other session only when its extension declares `History`.
 
+A session's letters are input to its history, so the
+[`sdk/mail`](../src/albedo/harness/sdk/mail.gleam) reads of letters in the inbox
+are listed under `History` too: `statuses_in`, `queued_in`, `undelivered_in`,
+`delivered_in`, `file_in`, which files letters, and `requested`. Each checks the
+rule for every session whose letters it reaches. `queued_in` checks the
+recipients it names and `requested` its sender before reading. `statuses_in` and
+the filed pages check the recipients of the letters they find, and `file_in`
+those of the letters it would file, before it writes. One letter to a session
+the handle may not reach refuses the whole call. These functions need the
+capability `capability.functions` lists for them as well.
+
 `sessions.describe` follows the same rule under `Sessions` instead of `History`.
 It answers a session's workspace, not its history, and every `Sessions` listing
 shows that workspace already.
@@ -682,10 +693,13 @@ one, where it scopes `storage`: the tool `Context` and `host.Context` in
 `extension.searches`, `hook.Context` in `composition.hooks`, `FoldPlugin` folds,
 and the `GlancePlugin` read. `extension.session_storage_of` builds such a
 handle. `Setup`, `Startup`, `Daemon`, `transfer.BindingsContext`,
-`transfer.Activation`, `SchedulePlugin`, and `DataMigration` handles are bound
-to no session, so a service or a startup worker reads no session's history
-without `History`. `storage.as_owner` keeps the caller's bound session and
-checks the session a feature call names. Only the host calls `storage.bind`.
+`transfer.Activation`, `SchedulePlugin`, and `DataMigration` handles are bound to no session, so a
+service or a startup worker reads no session's history or letters without
+`History`. The host cannot bind a handle to a session that only an extension's
+own tables name, such as the session that owns a webhook or a Discord bot. A
+service that acts for such sessions declares `History`. `storage.as_owner` keeps
+the caller's bound session and checks the session a feature call names. Only the
+host calls `storage.bind`.
 
 Family facts, such as `family.role`, `family.closed`, `family.owns`, and
 `family.name_of`, stay plain: they address a session but do not read its
@@ -711,7 +725,10 @@ kernel's transfer adapter.
 `links` and `worktrees` list sessions and their metadata but read no transcript.
 `schedule` checks that the session a new schedule names exists, which needs
 `History` but not discovery. `agents` reads and searches other sessions'
-messages and declares both.
+messages and declares both. `webhooks` and `discord` read and file the letters
+they posted to the sessions that own their hooks and bots, from an upgrade, an
+import, a service, or a gateway manager bound to no session, so they declare
+`History`.
 
 `extension.storage_of` records the extension's `uses` in its handle, and each
 listed function calls `storage.permit` before it acts. A handle whose extension

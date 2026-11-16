@@ -22,6 +22,8 @@ import albedo/harness/sdk/family
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/history
 import albedo/harness/sdk/host
+import albedo/harness/sdk/input
+import albedo/harness/sdk/letter
 import albedo/harness/sdk/mail as sdk_mail
 import albedo/harness/sdk/request_history as requests
 import albedo/harness/sdk/search
@@ -806,6 +808,150 @@ pub fn history_reads_of_another_session_need_history_test() -> Nil {
   history_reads(declaring, "other") |> should.equal(other)
   history_reads(bound, "other") |> should.equal(refused_reads(other, "fixture"))
   history_reads(unbound, "own") |> should.equal(refused_reads(own, "fixture"))
+  store.close(ledger)
+}
+
+/// `history_ledger` with letters in each session's inbox, from the other
+/// session: a request it delivered, filed under `group-<session>`, a letter
+/// still waiting filed there, and a waiting letter filed under nothing.
+fn mail_ledger() -> store.Store {
+  let ledger = history_ledger()
+  let assert Ok(_) = mail.initialise(ledger)
+  list.each([#("own", "other"), #("other", "own")], fn(pair) {
+    let #(id, peer) = pair
+    let post = fn(kind, key) {
+      let assert Ok(True) =
+        mail.post_input(
+          ledger,
+          input.Input(
+            ..input.note(id, peer, "for " <> id, "for " <> id),
+            from: input.Agent(peer, peer),
+            kind:,
+            key:,
+          ),
+        )
+      Nil
+    }
+    post(letter.RequestLetter, input.Filed(id <> "-asked", "group-" <> id))
+    post(letter.Message, input.Filed(id <> "-waiting", "group-" <> id))
+    post(letter.Message, input.Once(id <> "-loose"))
+    let assert Ok(_) =
+      store.write(ledger, "UPDATE mail SET delivered_at=1 WHERE id=?", [
+        sqlight.text(id <> "-asked"),
+      ])
+    Nil
+  })
+  ledger
+}
+
+/// Each `sdk/mail` read of `session`'s letters through `handle`, by name,
+/// with what it answered.
+fn mail_reads(
+  handle: storage.Storage,
+  session: String,
+) -> List(#(String, Result(String, String))) {
+  let read = fn(outcome: Result(a, String)) {
+    result.map(outcome, string.inspect)
+  }
+  let sorted = fn(outcome) {
+    result.map(
+      outcome,
+      list.sort(_, fn(a: sdk_mail.Status, b) { string.compare(a.id, b.id) }),
+    )
+  }
+  let group = "group-" <> session
+  storage.query(handle, fn(connection) {
+    [
+      #(
+        "mail.statuses_in",
+        read(sdk_mail.statuses_in(handle, connection, [session <> "-asked"])),
+      ),
+      #(
+        "mail.queued_in",
+        read(sorted(sdk_mail.queued_in(handle, connection, [session]))),
+      ),
+      #(
+        "mail.undelivered_in",
+        read(sdk_mail.undelivered_in(handle, connection, group, "", 10)),
+      ),
+      #(
+        "mail.delivered_in",
+        read(sdk_mail.delivered_in(handle, connection, group, "", 10)),
+      ),
+      #("mail.requested", read(sdk_mail.requested(handle, session))),
+    ]
+  })
+}
+
+/// Files `session`'s loose letter under its group through `handle`, and
+/// answers how many letters the group holds undelivered afterwards, as the
+/// host reads them.
+fn file_loose(
+  ledger: store.Store,
+  handle: storage.Storage,
+  session: String,
+) -> #(Result(Nil, String), Int) {
+  let group = "group-" <> session
+  let filed =
+    storage.query(handle, fn(connection) {
+      sdk_mail.file_in(handle, connection, group, [session <> "-loose"])
+    })
+  let host = storage.host(ledger)
+  let assert Ok(page) =
+    storage.query(host, fn(connection) {
+      sdk_mail.undelivered_in(host, connection, group, "", 10)
+    })
+  #(filed, list.length(page))
+}
+
+/// A session's letters are input to its history, so the `sdk/mail` reads of
+/// them keep the session rule: a handle bound to a session reads and files
+/// that session's letters with the capabilities the reads need, and
+/// answers what a host handle does, but another session's only when its
+/// extension declares `History`. An unbound handle, such as a service's,
+/// reaches none without it. A host handle reaches every session's.
+pub fn mail_reads_of_another_session_need_history_test() -> Nil {
+  let ledger = mail_ledger()
+  let needs = [capability.Inbox, capability.Mail, capability.Sessions]
+  let host = storage.host(ledger)
+  let bound = extension.session_storage_of(fixture(needs), ledger, "own")
+  let declaring =
+    extension.session_storage_of(
+      fixture([capability.History, ..needs]),
+      ledger,
+      "own",
+    )
+  let unbound = extension.storage_of(fixture(needs), ledger)
+  let own = mail_reads(host, "own")
+  let other = mail_reads(host, "other")
+  let refused = fn(reads: List(#(String, Result(String, String)))) {
+    list.map(reads, fn(read) { #(read.0, denied("history")) })
+  }
+
+  // The seeded letters answer every read, and each session's differ, so
+  // the comparisons below say whose letters a read reached.
+  list.filter(list.append(own, other), fn(read) { result.is_error(read.1) })
+  |> should.equal([])
+  list.filter(list.zip(own, other), fn(pair) { pair.0 == pair.1 })
+  |> should.equal([])
+  list.filter(own, fn(read) { read.1 == Ok("[]") }) |> should.equal([])
+  mail_reads(bound, "own") |> should.equal(own)
+  mail_reads(declaring, "own") |> should.equal(own)
+  mail_reads(declaring, "other") |> should.equal(other)
+  mail_reads(bound, "other") |> should.equal(refused(other))
+  mail_reads(unbound, "own") |> should.equal(refused(own))
+
+  // Letter IDs that name another session's letter are refused with it.
+  storage.query(bound, fn(connection) {
+    sdk_mail.statuses_in(bound, connection, ["own-asked", "other-asked"])
+  })
+  |> should.equal(denied("history"))
+
+  // Filing: a refused call files nothing.
+  file_loose(ledger, bound, "other") |> should.equal(#(denied("history"), 1))
+  file_loose(ledger, unbound, "own") |> should.equal(#(denied("history"), 1))
+  file_loose(ledger, bound, "own") |> should.equal(#(Ok(Nil), 2))
+  file_loose(ledger, declaring, "other") |> should.equal(#(Ok(Nil), 2))
   store.close(ledger)
 }
 

@@ -9,12 +9,18 @@
 //// An extension that posts through the inbox reads where its letters stand
 //// with `statuses_in` and `queued_in`, which need `Inbox`. `requested`
 //// lists whom a session asked for work, which needs `Mail` and `Sessions`.
+////
+//// Each of these reads, and `file_in`, keeps the session rule of the
+//// history reads (`storage.permit_session`): a handle reads or files the
+//// letters to the session it is bound to, and another session's only when
+//// its extension declares `History`. A host handle reaches every session's.
 
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/json
+import gleam/list
 import gleam/option.{type Option}
 import gleam/result
 import sqlight
@@ -90,11 +96,39 @@ fn id_list(ids: List(String)) -> sqlight.Value {
   sqlight.text(json.to_string(json.array(ids, json.string)))
 }
 
+/// Ok when `db` may reach the letters of each of `sessions` through
+/// `function`, under the session rule `capability.session_functions` lists
+/// it with.
+fn permit_sessions(
+  db: storage.Storage,
+  function: String,
+  sessions: List(String),
+) -> Result(Nil, String) {
+  list.unique(sessions)
+  |> list.try_each(storage.permit_session(db, module, function, _))
+}
+
+/// `letters`, once `db` may read the recipient of each one through
+/// `function`.
+fn permitted(
+  db: storage.Storage,
+  function: String,
+  letters: List(Status),
+) -> Result(List(Status), String) {
+  permit_sessions(
+    db,
+    function,
+    list.map(letters, fn(letter) { letter.recipient }),
+  )
+  |> result.replace(letters)
+}
+
 /// The status of each letter `ids` names that the inbox holds, in no
 /// particular order, read on the caller's connection inside its
 /// transaction. An input posted with `input.Once(key)` is stored under the
 /// ID `key`. It reads letters an extension posted through the inbox, so it
-/// needs `Inbox`.
+/// needs `Inbox`, and a letter to a session other than the one `db` is bound
+/// to needs `History`.
 pub fn statuses_in(
   db: storage.Storage,
   connection: sqlight.Connection,
@@ -112,18 +146,21 @@ pub fn statuses_in(
         [id_list(ids)],
         status_decoder(),
       )
+      |> result.try(permitted(db, "statuses_in", _))
   }
 }
 
 /// The letters still waiting for each of `recipients`, neither delivered
 /// nor dropped, in no particular order, read on the caller's connection. A
-/// recipient holds at most `pending_limit` of them. It needs `Inbox`.
+/// recipient holds at most `pending_limit` of them. It needs `Inbox`, and a
+/// recipient other than the session `db` is bound to needs `History`.
 pub fn queued_in(
   db: storage.Storage,
   connection: sqlight.Connection,
   recipients: List(String),
 ) -> Result(List(Status), String) {
   use _ <- result.try(storage.permit(db, module, "queued_in"))
+  use _ <- result.try(permit_sessions(db, "queued_in", recipients))
   case recipients {
     [] -> Ok([])
     _ ->
@@ -142,7 +179,8 @@ pub fn queued_in(
 /// were never delivered, waiting or dropped, with IDs after `after`, in ID
 /// order, read on the caller's connection. An index on the grouping keeps
 /// each page to the rows it returns, however many letters the grouping or
-/// its recipient took before. It needs `Inbox`.
+/// its recipient took before. It needs `Inbox`, and a page that holds a
+/// letter to a session other than the one `db` is bound to needs `History`.
 pub fn undelivered_in(
   db: storage.Storage,
   connection: sqlight.Connection,
@@ -152,10 +190,11 @@ pub fn undelivered_in(
 ) -> Result(List(Status), String) {
   use _ <- result.try(storage.permit(db, module, "undelivered_in"))
   filed_page(connection, under, "delivered_at IS NULL", after, limit)
+  |> result.try(permitted(db, "undelivered_in", _))
 }
 
 /// `undelivered_in` for the letters filed under `under` that were
-/// delivered. It needs `Inbox`.
+/// delivered. It needs what `undelivered_in` needs.
 pub fn delivered_in(
   db: storage.Storage,
   connection: sqlight.Connection,
@@ -165,6 +204,7 @@ pub fn delivered_in(
 ) -> Result(List(Status), String) {
   use _ <- result.try(storage.permit(db, module, "delivered_in"))
   filed_page(connection, under, "delivered_at IS NOT NULL", after, limit)
+  |> result.try(permitted(db, "delivered_in", _))
 }
 
 fn filed_page(
@@ -189,7 +229,8 @@ fn filed_page(
 /// Files the letters `ids` names under `under`, as `input.Filed` would have
 /// posted them, on the caller's connection. A letter already filed keeps
 /// its grouping. For a producer that posted letters before it filed them.
-/// It needs `Inbox`.
+/// It needs `Inbox`, and filing a letter to a session other than the one
+/// `db` is bound to needs `History`; a refused call files none.
 pub fn file_in(
   db: storage.Storage,
   connection: sqlight.Connection,
@@ -199,23 +240,33 @@ pub fn file_in(
   use _ <- result.try(storage.permit(db, module, "file_in"))
   case ids {
     [] -> Ok(Nil)
-    _ ->
+    _ -> {
+      use recipients <- result.try(store.rows(
+        connection,
+        "SELECT DISTINCT recipient FROM mail WHERE key IS NULL AND id IN (SELECT value FROM json_each(?))",
+        [id_list(ids)],
+        decode.field(0, decode.string, decode.success),
+      ))
+      use _ <- result.try(permit_sessions(db, "file_in", recipients))
       store.run(
         connection,
         "UPDATE mail SET key=? WHERE key IS NULL AND id IN (SELECT value FROM json_each(?))",
         [sqlight.text(under), id_list(ids)],
       )
+    }
   }
 }
 
 /// The sessions `sender` sent a task or request that was delivered, each
 /// once. It reads a session's letters and answers other sessions' IDs, so
-/// it needs `Mail` and `Sessions`.
+/// it needs `Mail` and `Sessions`, and a `sender` other than the session
+/// `db` is bound to needs `History`.
 pub fn requested(
   db: storage.Storage,
   sender: String,
 ) -> Result(List(String), String) {
   use _ <- result.try(storage.permit(db, module, "requested"))
+  use _ <- result.try(storage.permit_session(db, module, "requested", sender))
   storage.read(
     db,
     "SELECT DISTINCT recipient FROM mail WHERE sender=? AND kind IN ('task','request') AND delivered_at IS NOT NULL",

@@ -51,9 +51,12 @@ pub fn extension() -> extension.Extension {
   )
 }
 
-/// The host capabilities this extension uses: it posts deliveries, shows intake
-/// addresses, announces hook changes, and answers for sessions that moved.
+/// The host capabilities this extension uses: it posts deliveries, reads and
+/// files their letters from its unbound service, upgrade, and import, which
+/// act for every hook's session, shows intake addresses, announces hook
+/// changes, and answers for sessions that moved.
 pub const uses = [
+  capability.History,
   capability.Inbox,
   capability.Intake,
   capability.Invalidate,

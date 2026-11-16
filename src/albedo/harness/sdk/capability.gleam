@@ -34,8 +34,8 @@ pub type Capability {
   /// `Daemon.sessions`: list every session's metadata.
   Sessions
   /// No context field: the `session_functions`, which read a session's
-  /// stored history by its ID, read a session other than the one their
-  /// handle is bound to.
+  /// stored history by its ID, or reach the letters in its inbox, reach a
+  /// session other than the one their handle is bound to.
   History
   /// `host.Context.correspondents`, `host.Context.ask_moved`, and
   /// `Daemon.tell_refused` and `Daemon.hook_gone`: find and reach sessions on
@@ -159,6 +159,11 @@ pub const functions = [
 /// name, and image payloads read by content hash are not listed. One entry
 /// reads no history: `sessions.describe` answers a session's workspace,
 /// which every `Sessions` listing shows, so it is listed under `Sessions`.
+/// The `sdk/mail` reads of letters in the inbox, and `file_in`, which files
+/// them, check the rule for each session whose letters they reach: the
+/// recipients they name, or of the letters they find. A session's letters
+/// are input to its history, so another session's need `History`, besides
+/// the capability `functions` lists for them.
 pub const session_functions = [
   #("albedo/harness/sdk/history", "get", History),
   #("albedo/harness/sdk/history", "acp_marker", History),
@@ -186,6 +191,12 @@ pub const session_functions = [
   #("albedo/harness/kernel/journal", "recent", History),
   #("albedo/harness/kernel/journal", "trace", History),
   #("albedo/harness/kernel/journal", "saved_trace", History),
+  #("albedo/harness/sdk/mail", "statuses_in", History),
+  #("albedo/harness/sdk/mail", "queued_in", History),
+  #("albedo/harness/sdk/mail", "undelivered_in", History),
+  #("albedo/harness/sdk/mail", "delivered_in", History),
+  #("albedo/harness/sdk/mail", "file_in", History),
+  #("albedo/harness/sdk/mail", "requested", History),
   // A session's workspace: every `Sessions` listing shows it already.
   #("albedo/harness/sdk/sessions", "describe", Sessions),
 ]
