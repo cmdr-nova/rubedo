@@ -53,6 +53,14 @@ whose namespace changed, and if a later turn crashes mid-cell before settling, a
 restarted kernel restores from that previous rest's checkpoint rather than the
 unsettled cells.
 
+Because nearly every kernel now saves, its first checkpoint is part of its
+steady-state memory. A kernel forked from the zygote holds about 200 KB more
+anonymous memory once it has checkpointed.
+[`albedo_state.py`](../priv/python/albedo_state.py) imports `pickle` at module
+load, so the zygote loads it and forks share its pages. Do not move that import
+back into the save path. Imported at the first save, it cost each forked kernel
+another 200 KB of private memory.
+
 ## State expiry
 
 [`state_expiry.expired`](../src/albedo/daemon/state_expiry.gleam) selects

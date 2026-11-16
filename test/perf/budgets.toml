@@ -125,7 +125,10 @@ ceiling = 18_000_000
 floor = 500_000
 
 # A kernel forked from the zygote, adopted by pool's second session.
-# 8.66 to 8.68 MB.
+# 8.66 to 8.68 MB. Since 4de2d000 the adopted kernel checkpoints its resting
+# namespace before it is measured: 9,190,400 -> 9,607,168 B in CI. Preloading
+# pickle in the zygote (albedo_state.py) takes about 205 KB of that back
+# (9,625,600 -> 9,420,800 B in a local replay); the rest is the save itself.
 [metrics.kernel_forked_anon]
 kind = "memory"
 ceiling = 9_600_000
