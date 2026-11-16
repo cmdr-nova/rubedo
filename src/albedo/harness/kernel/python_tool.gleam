@@ -10,7 +10,7 @@ import albedo/harness/kernel/tool as cell_tool
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/history as conversation
 import albedo/harness/sdk/host
-import albedo/openai_api/replay
+import albedo/harness/sdk/python_repair
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/int
@@ -282,7 +282,7 @@ fn repair_note(cell: journal.Cell) -> Option(String) {
         <> ", allow_partial=True), which reruns the lines before the failure too",
       )
     True, False ->
-      case replay.degenerate_python_source(cell.source) {
+      case python_repair.python_source(cell.source) {
         True -> None
         False ->
           Some(

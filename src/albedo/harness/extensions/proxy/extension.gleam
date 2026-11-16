@@ -10,6 +10,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/projection
+import albedo/harness/sdk/python_repair
 import albedo/openai_api/refusal
 import albedo/openai_api/types
 import albedo_bytes/digest
@@ -267,7 +268,11 @@ fn complete(
     use input <- result.map(
       completion.history
       |> list.reverse
-      |> projection.for_model(profile.name, upstream.protocol)
+      |> projection.for_model(
+        profile.name,
+        upstream.protocol,
+        python_repair.replay_item,
+      )
       |> result.map(list.reverse),
     )
     #(

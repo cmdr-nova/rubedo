@@ -8,6 +8,7 @@ import albedo/harness/loop
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/message_content as events
 import albedo/harness/sdk/projection
+import albedo/harness/sdk/python_repair
 import albedo/harness/sdk/transcript
 import albedo/openai_api
 import albedo/openai_api/cost
@@ -591,7 +592,12 @@ pub fn claude_stream_shows_thinking_and_replays_it_signed_test() -> Nil {
       False,
     )
   let assert Ok([types.Assistant("done"), types.Assistant(summary)]) =
-    projection.for_model([entry], "codex", types.Responses)
+    projection.for_model(
+      [entry],
+      "codex",
+      types.Responses,
+      python_repair.replay_item,
+    )
   assert summary == "weighing options"
   let assert Ok(codex_body) =
     request.encode(
@@ -639,10 +645,20 @@ pub fn codex_reasoning_summary_survives_transfer_to_claude_test() -> Nil {
       False,
     )
   let assert Ok([types.Assistant(summary)]) =
-    projection.for_model([entry], "other-codex", types.Responses)
+    projection.for_model(
+      [entry],
+      "other-codex",
+      types.Responses,
+      python_repair.replay_item,
+    )
   assert summary == "first\n\nsecond"
   let assert Ok([types.Replay(projected)]) =
-    projection.for_model([entry], "claude", types.ChatCompletions)
+    projection.for_model(
+      [entry],
+      "claude",
+      types.ChatCompletions,
+      python_repair.replay_item,
+    )
   let request =
     types.Request(
       "claude-opus-5-5",

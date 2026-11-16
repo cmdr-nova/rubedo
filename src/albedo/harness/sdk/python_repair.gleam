@@ -1,26 +1,53 @@
-//// Python cell source that shows token-stream corruption, and replay items
-//// with that source elided, so corrupted tool-call output does not poison
-//// later requests. `python` is the kernel's cell tool,
-//// `albedo/harness/kernel/tool.name`.
+//// The python tool's replay repair. A model whose token stream corrupts can
+//// write cell source full of null bytes, collapsed repeated lines, or
+//// newline-escape prefixes; sent back in later requests, that source keeps
+//// the corruption going. The host applies `replay_item` to replay items it
+//// projects and to the calls a turn sends back, and the kernel's python
+//// tool skips the repair note for an unstarted degenerate cell. The repair
+//// replaces the cell's `code` with a short note, keeping its first comment
+//// line, and leaves every other call and item as it was
+//// (`replay.rewrite_tool_input`).
 ////
 //// Lines split and trim by bytes and Unicode characters exactly as OTP's
 //// `binary` and `string` modules do, so the verdict matches across releases.
 
 import albedo/openai_api/fields
-import albedo/openai_api/types.{type ReplayItem}
-import albedo_json
-import albedo_protect
+import albedo/openai_api/replay
+import albedo/openai_api/types.{type Input, type ReplayItem}
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
-import gleam/dynamic/decode
 import gleam/int
-import gleam/json
 import gleam/list
 import gleam/result
 import gleam/string
 
+/// The kernel's cell tool, `albedo/harness/kernel/tool.name`, whose calls
+/// the repair reads.
+pub const tool = "python"
+
 const elided_note =
   "# [cell source elided: contained degenerate token/newline corruption; rely on the tool result]"
+
+/// `item` with the source of each degenerate python call elided.
+pub fn replay_item(item: ReplayItem) -> ReplayItem {
+  replay.rewrite_tool_input(item, tool, repair)
+}
+
+/// `input` with `replay_item` applied when it is a replay item.
+pub fn input(input: Input) -> Input {
+  case input {
+    types.Replay(item) -> types.Replay(replay_item(item))
+    other -> other
+  }
+}
+
+/// A python call's decoded input with degenerate `code` elided, or
+/// `Error(Nil)` when its code is fine or missing.
+pub fn repair(input: Dynamic) -> Result(Dynamic, Nil) {
+  use code <- result.try(fields.string(input, "code"))
+  use <- fields.require(python_source(code))
+  Ok(put(input, "code", dynamic.string(elided_code(code))))
+}
 
 /// Whether a python cell's source shows token-stream corruption: null bytes,
 /// repeated-line collapse, or newline-escape prefixes (`\nn`, `u32`, `gpui`).
@@ -105,158 +132,6 @@ fn has_repeated_pairs(lines: List(String)) -> Bool {
 fn normalize_counters(line: String) -> String {
   re_replace(line, "\\b([A-Za-z_]+)[0-9A-F]\\b", "\\1", [Global])
   |> iolist_to_string
-}
-
-/// `item` with any degenerate python tool call source replaced by a short
-/// marker. Other items are returned as they are.
-pub fn elide_item(item: ReplayItem) -> ReplayItem {
-  let protocol = types.replay_protocol(item)
-  case elide_value(protocol, types.replay_value(item)) {
-    Ok(updated) -> types.replay_item(protocol, updated)
-    Error(Nil) -> item
-  }
-}
-
-fn elide_value(
-  protocol: types.Protocol,
-  value: Dynamic,
-) -> Result(Dynamic, Nil) {
-  case protocol {
-    types.Responses -> {
-      use <- fields.require(
-        fields.string(value, "type") == Ok("function_call")
-        && fields.string(value, "name") == Ok("python"),
-      )
-      case fields.string(value, "arguments") {
-        Ok(arguments) ->
-          elide_arguments(arguments)
-          |> result.map(fn(arguments) {
-            put(value, "arguments", dynamic.string(arguments))
-          })
-        Error(Nil) -> Error(Nil)
-      }
-    }
-    types.ChatCompletions ->
-      case fields.list(value, "tool_calls") {
-        Ok(calls) ->
-          case elide_calls(calls, False, []) {
-            Ok(calls) ->
-              Ok(
-                elide_converse_details(put(
-                  value,
-                  "tool_calls",
-                  dynamic.list(calls),
-                )),
-              )
-            Error(Nil) -> Error(Nil)
-          }
-        Error(Nil) -> Error(Nil)
-      }
-  }
-}
-
-fn elide_calls(
-  calls: List(Dynamic),
-  changed: Bool,
-  kept: List(Dynamic),
-) -> Result(List(Dynamic), Nil) {
-  case calls {
-    [] if changed -> Ok(list.reverse(kept))
-    [] -> Error(Nil)
-    [call, ..rest] ->
-      case elide_call(call) {
-        Ok(call) -> elide_calls(rest, True, [call, ..kept])
-        Error(Nil) -> elide_calls(rest, changed, [call, ..kept])
-      }
-  }
-}
-
-fn elide_call(call: Dynamic) -> Result(Dynamic, Nil) {
-  case fields.object(call, "function") {
-    Ok(function) -> {
-      use <- fields.require(fields.string(function, "name") == Ok("python"))
-      case fields.string(function, "arguments") {
-        Ok(arguments) ->
-          elide_arguments(arguments)
-          |> result.map(fn(arguments) {
-            put(
-              call,
-              "function",
-              put(function, "arguments", dynamic.string(arguments)),
-            )
-          })
-        Error(Nil) -> Error(Nil)
-      }
-    }
-    Error(Nil) -> Error(Nil)
-  }
-}
-
-fn elide_converse_details(value: Dynamic) -> Dynamic {
-  case fields.list(value, "reasoning_details") {
-    Ok(details) ->
-      put(
-        value,
-        "reasoning_details",
-        dynamic.list(list.map(details, elide_converse_detail)),
-      )
-    Error(Nil) -> value
-  }
-}
-
-fn elide_converse_detail(detail: Dynamic) -> Dynamic {
-  case
-    fields.string(detail, "type") == Ok("bedrock_converse"),
-    fields.list(detail, "blocks")
-  {
-    True, Ok(blocks) ->
-      put(
-        detail,
-        "blocks",
-        dynamic.list(list.map(blocks, elide_converse_block)),
-      )
-    _, _ -> detail
-  }
-}
-
-fn elide_converse_block(block: Dynamic) -> Dynamic {
-  let elided = {
-    use tool_use <- result.try(fields.object(block, "toolUse"))
-    use <- fields.require(fields.string(tool_use, "name") == Ok("python"))
-    use input <- result.try(fields.object(tool_use, "input"))
-    use code <- result.try(fields.string(input, "code"))
-    use <- fields.require(python_source(code))
-    let input = put(input, "code", dynamic.string(elided_code(code)))
-    Ok(put(block, "toolUse", put(tool_use, "input", input)))
-  }
-  case elided {
-    Ok(block) -> block
-    Error(Nil) -> block
-  }
-}
-
-// Arguments that are a JSON object with degenerate string `code`, re-encoded
-// with that code elided. Arguments that cannot be re-encoded stay as they
-// are: a first comment cut at 200 bytes can split a multibyte character, and
-// OTP's `json:encode` raises on the invalid UTF-8.
-fn elide_arguments(arguments: String) -> Result(String, Nil) {
-  case albedo_protect.attempt(fn() { elide_parsed_arguments(arguments) }) {
-    Ok(elided) -> elided
-    Error(_) -> Error(Nil)
-  }
-}
-
-fn elide_parsed_arguments(arguments: String) -> Result(String, Nil) {
-  case json.parse(arguments, decode.dynamic) {
-    Ok(object) -> {
-      use code <- result.try(fields.string(object, "code"))
-      use <- fields.require(python_source(code))
-      put(object, "code", dynamic.string(elided_code(code)))
-      |> albedo_json.encode
-      |> Ok
-    }
-    Error(_) -> Error(Nil)
-  }
 }
 
 fn elided_code(code: String) -> String {

@@ -16,13 +16,16 @@ import gleam/string
 
 /// Project newest-first transcript entries for a provider and protocol.
 /// The result is also newest-first. Matching native replay is retained;
-/// nonportable cross-provider semantics return an error.
+/// nonportable cross-provider semantics return an error. `repair` rewrites
+/// each replay item first; the host chooses it, such as
+/// `python_repair.replay_item`.
 pub fn for_model(
   newest_first: List(transcript.Entry),
   provider: String,
   protocol: types.Protocol,
+  repair: fn(types.ReplayItem) -> types.ReplayItem,
 ) -> Result(List(types.Input), String) {
-  entries_for_model(newest_first, provider, protocol)
+  entries_for_model(newest_first, provider, protocol, repair)
   |> result.map(list.map(_, fn(entry) { entry.input }))
 }
 
@@ -32,10 +35,11 @@ pub fn entries_for_model(
   newest_first: List(transcript.Entry),
   provider: String,
   protocol: types.Protocol,
+  repair: fn(types.ReplayItem) -> types.ReplayItem,
 ) -> Result(List(transcript.Entry), String) {
   newest_first
   |> list.reverse
-  |> entries_for_model_chronological(provider, protocol)
+  |> entries_for_model_chronological(provider, protocol, repair)
 }
 
 /// Project chronological transcript entries, returning newest-first inputs.
@@ -45,8 +49,9 @@ pub fn for_model_chronological(
   entries: List(transcript.Entry),
   provider: String,
   protocol: types.Protocol,
+  repair: fn(types.ReplayItem) -> types.ReplayItem,
 ) -> Result(List(types.Input), String) {
-  entries_for_model_chronological(entries, provider, protocol)
+  entries_for_model_chronological(entries, provider, protocol, repair)
   |> result.map(list.map(_, fn(entry) { entry.input }))
 }
 
@@ -55,22 +60,16 @@ pub fn entries_for_model_chronological(
   entries: List(transcript.Entry),
   provider: String,
   protocol: types.Protocol,
+  repair: fn(types.ReplayItem) -> types.ReplayItem,
 ) -> Result(List(transcript.Entry), String) {
-  project(entries, provider, protocol, [], empty_chat())
-}
-
-/// `input` with any degenerate python cell source elided from its replay item.
-pub fn elide_degenerate(input: types.Input) -> types.Input {
-  case input {
-    types.Replay(item) -> types.Replay(replay.elide_degenerate_item(item))
-    other -> other
-  }
+  project(entries, provider, protocol, repair, [], empty_chat())
 }
 
 fn project(
   entries: List(transcript.Entry),
   provider: String,
   protocol: types.Protocol,
+  repair: fn(types.ReplayItem) -> types.ReplayItem,
   projected: List(transcript.Entry),
   pending_chat: ChatSemantic,
 ) -> Result(List(transcript.Entry), String) {
@@ -87,16 +86,17 @@ fn project(
           rest,
           provider,
           protocol,
+          repair,
           list.append(list.reverse(stamped), projected),
           empty_chat(),
         )
       }
       let carry = fn(chat: ChatSemantic) {
-        project(rest, provider, protocol, projected, chat)
+        project(rest, provider, protocol, repair, projected, chat)
       }
       case entry.input {
         types.Replay(item) -> {
-          let item = replay.elide_degenerate_item(item)
+          let item = repair(item)
           case
             unfinished(item),
             types.replay_protocol(item) == protocol

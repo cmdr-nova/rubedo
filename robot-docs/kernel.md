@@ -49,7 +49,14 @@ The modules in that directory divide the work as follows:
   stays `python` for client command ids and saved selections.
 - [`kernel/python_tool`](../src/albedo/harness/kernel/python_tool.gleam) is the
   `python` tool: its schema, its instructions, a call's journaled execution, and
-  the recovery of an interrupted call.
+  the recovery of an interrupted call. Cell source that shows token-stream
+  corruption is elided from replay before a model sees it again:
+  [`sdk/python_repair`](../src/albedo/harness/sdk/python_repair.gleam) owns the
+  verdict and the note, the loop applies it (`loop.replay_repair`) to the
+  history it projects and the calls it sends back, and
+  [`replay.rewrite_tool_input`](../src/albedo/openai_api/replay.gleam) rewrites
+  the calls of every protocol, Bedrock Converse blocks included, leaving every
+  other item the same term.
 - [`kernel/cells`](../src/albedo/harness/kernel/cells.gleam) serves the `cells`
   and `session` host routes.
 - [`kernel/kernel_command`](../src/albedo/harness/kernel/kernel_command.gleam)

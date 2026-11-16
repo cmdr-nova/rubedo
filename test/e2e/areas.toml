@@ -579,7 +579,19 @@
   "extension_service_test.py",
   "events_test.py",
 ]
-"src/albedo/openai_api/degenerate.gleam" = ["python_test.py"]
+# The python repair, and the replay rewrite it runs through on every
+# protocol's calls.
+"src/albedo/harness/sdk/python_repair.gleam" = [
+  "python_test.py",
+  "proxy_test.py",
+  "stream_replay_test.py",
+]
+"src/albedo/openai_api/replay.gleam" = [
+  "python_test.py",
+  "stream_replay_test.py",
+  "summary_replay_test.py",
+  "bedrock_effort_catalog_test.py",
+]
 "src/albedo/harness/extensions/imagegen/**" = ["imagegen_test.py"]
 "src/albedo/harness/extensions/codex/imagegen*.gleam" = ["imagegen_test.py"]
 "src/albedo/harness/extensions/codex/images.gleam" = ["imagegen_test.py"]

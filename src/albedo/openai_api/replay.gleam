@@ -1,11 +1,17 @@
 //// Assistant replay messages, tool calls, and provider detail blocks.
 
-import albedo/openai_api/degenerate
+import albedo/openai_api/fields
 import albedo/openai_api/reasoning
 import albedo/openai_api/types
+import albedo_json
+import albedo_protect
+import gleam/dict.{type Dict}
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json.{type Json}
+import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/result
 
 /// Fields allowed in portable assistant replay and Chat Completions deltas.
 pub const portable_fields = [
@@ -118,13 +124,160 @@ pub fn message_decoder(
   decode.success(Message(option.unwrap(text, ""), calls, option.values(details)))
 }
 
-/// Whether a python cell's source shows token-stream corruption: null bytes,
-/// repeated-line collapse, or newline-escape prefixes.
-pub fn degenerate_python_source(code: String) -> Bool {
-  degenerate.python_source(code)
+/// `item` with the input of every call to the tool `tool` replaced by what
+/// `rewrite` answers for it: a Responses `function_call`, the `tool_calls`
+/// of a Chat Completions message, and the Bedrock Converse `toolUse` blocks
+/// in the `reasoning_details` of a message whose calls changed, which mirror
+/// those calls. `rewrite` takes the call's input decoded as a JSON object,
+/// and answers its replacement or `Error(Nil)` to keep it. A call whose
+/// arguments are not a JSON object, or whose replacement cannot be encoded,
+/// such as text cut inside a multibyte character, keeps its arguments. An
+/// item with no call rewritten is answered as it is, the same term, so its
+/// stored and sent bytes stay the same.
+pub fn rewrite_tool_input(
+  item: types.ReplayItem,
+  tool: String,
+  rewrite: fn(Dynamic) -> Result(Dynamic, Nil),
+) -> types.ReplayItem {
+  let protocol = types.replay_protocol(item)
+  case rewrite_value(protocol, types.replay_value(item), tool, rewrite) {
+    Ok(updated) -> types.replay_item(protocol, updated)
+    Error(Nil) -> item
+  }
 }
 
-/// `item` with any degenerate python tool call source replaced by a short marker.
-pub fn elide_degenerate_item(item: types.ReplayItem) -> types.ReplayItem {
-  degenerate.elide_item(item)
+fn rewrite_value(
+  protocol: types.Protocol,
+  value: Dynamic,
+  tool: String,
+  rewrite: fn(Dynamic) -> Result(Dynamic, Nil),
+) -> Result(Dynamic, Nil) {
+  case protocol {
+    types.Responses -> {
+      use <- fields.require(
+        fields.string(value, "type") == Ok("function_call")
+        && fields.string(value, "name") == Ok(tool),
+      )
+      use arguments <- result.try(fields.string(value, "arguments"))
+      use arguments <- result.map(rewrite_arguments(arguments, rewrite))
+      put(value, "arguments", dynamic.string(arguments))
+    }
+    types.ChatCompletions -> {
+      use calls <- result.try(fields.list(value, "tool_calls"))
+      use calls <- result.map(rewrite_calls(calls, tool, rewrite, False, []))
+      put(value, "tool_calls", dynamic.list(calls))
+      |> rewrite_converse_details(tool, rewrite)
+    }
+  }
 }
+
+fn rewrite_calls(
+  calls: List(Dynamic),
+  tool: String,
+  rewrite: fn(Dynamic) -> Result(Dynamic, Nil),
+  changed: Bool,
+  kept: List(Dynamic),
+) -> Result(List(Dynamic), Nil) {
+  case calls {
+    [] if changed -> Ok(list.reverse(kept))
+    [] -> Error(Nil)
+    [call, ..rest] ->
+      case rewrite_call(call, tool, rewrite) {
+        Ok(call) -> rewrite_calls(rest, tool, rewrite, True, [call, ..kept])
+        Error(Nil) ->
+          rewrite_calls(rest, tool, rewrite, changed, [call, ..kept])
+      }
+  }
+}
+
+fn rewrite_call(
+  call: Dynamic,
+  tool: String,
+  rewrite: fn(Dynamic) -> Result(Dynamic, Nil),
+) -> Result(Dynamic, Nil) {
+  use function <- result.try(fields.object(call, "function"))
+  use <- fields.require(fields.string(function, "name") == Ok(tool))
+  use arguments <- result.try(fields.string(function, "arguments"))
+  use arguments <- result.map(rewrite_arguments(arguments, rewrite))
+  put(call, "function", put(function, "arguments", dynamic.string(arguments)))
+}
+
+fn rewrite_converse_details(
+  value: Dynamic,
+  tool: String,
+  rewrite: fn(Dynamic) -> Result(Dynamic, Nil),
+) -> Dynamic {
+  case fields.list(value, "reasoning_details") {
+    Ok(details) ->
+      put(
+        value,
+        "reasoning_details",
+        dynamic.list(
+          list.map(details, rewrite_converse_detail(_, tool, rewrite)),
+        ),
+      )
+    Error(Nil) -> value
+  }
+}
+
+fn rewrite_converse_detail(
+  detail: Dynamic,
+  tool: String,
+  rewrite: fn(Dynamic) -> Result(Dynamic, Nil),
+) -> Dynamic {
+  case
+    fields.string(detail, "type") == Ok("bedrock_converse"),
+    fields.list(detail, "blocks")
+  {
+    True, Ok(blocks) ->
+      put(
+        detail,
+        "blocks",
+        dynamic.list(list.map(blocks, rewrite_converse_block(_, tool, rewrite))),
+      )
+    _, _ -> detail
+  }
+}
+
+fn rewrite_converse_block(
+  block: Dynamic,
+  tool: String,
+  rewrite: fn(Dynamic) -> Result(Dynamic, Nil),
+) -> Dynamic {
+  let rewritten = {
+    use tool_use <- result.try(fields.object(block, "toolUse"))
+    use <- fields.require(fields.string(tool_use, "name") == Ok(tool))
+    use input <- result.try(fields.object(tool_use, "input"))
+    use input <- result.map(rewrite(input))
+    put(block, "toolUse", put(tool_use, "input", input))
+  }
+  result.unwrap(rewritten, block)
+}
+
+// Arguments that are a JSON object `rewrite` replaces, re-encoded. OTP's
+// `json:encode` raises on invalid UTF-8, which keeps the arguments.
+fn rewrite_arguments(
+  arguments: String,
+  rewrite: fn(Dynamic) -> Result(Dynamic, Nil),
+) -> Result(String, Nil) {
+  case
+    albedo_protect.attempt(fn() {
+      use object <- result.try(
+        json.parse(arguments, decode.dynamic) |> result.replace_error(Nil),
+      )
+      use replaced <- result.map(rewrite(object))
+      albedo_json.encode(replaced)
+    })
+  {
+    Ok(rewritten) -> rewritten
+    Error(_) -> Error(Nil)
+  }
+}
+
+fn put(object: Dynamic, key: String, value: Dynamic) -> Dynamic {
+  let map: Dict(String, Dynamic) = coerce(object)
+  coerce(dict.insert(map, key, value))
+}
+
+@external(erlang, "gleam_stdlib", "identity")
+fn coerce(value: a) -> b

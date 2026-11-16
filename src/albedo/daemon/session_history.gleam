@@ -10,6 +10,7 @@ import albedo/daemon/http_history
 import albedo/daemon/image_fit
 import albedo/daemon/session_state
 import albedo/daemon/tool_results
+import albedo/harness/loop
 import albedo/harness/runtime
 import albedo/harness/sdk/history
 import albedo/harness/sdk/message_content
@@ -42,7 +43,13 @@ pub fn projected_entries(
 ) -> Result(List(transcript.Entry), String) {
   case history {
     None -> Error("transcript is not loaded")
-    Some(history) -> projection.entries_for_model(history, provider, protocol)
+    Some(history) ->
+      projection.entries_for_model(
+        history,
+        provider,
+        protocol,
+        loop.replay_repair,
+      )
   }
 }
 
@@ -182,6 +189,7 @@ pub fn opening_entries(
     _,
     provider,
     protocol,
+    loop.replay_repair,
   ))
   |> result.map_error(fn(error) { "cannot prepare model history: " <> error })
 }
@@ -585,5 +593,6 @@ pub fn entries_through(
     _,
     provider,
     protocol,
+    loop.replay_repair,
   ))
 }

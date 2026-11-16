@@ -139,6 +139,10 @@ The existing SDK modules are:
   the `Jobs` and `Resources` records of the `kernel_jobs` and `kernel_resources`
   capabilities. The kernel runtime behind the handle stays in core, which builds
   those records (`kernel/jobs.capability` and `kernel/resources.capability`).
+- [`sdk/python_repair`](../src/albedo/harness/sdk/python_repair.gleam): The
+  python tool's replay repair: whether cell source shows token-stream
+  corruption, and `replay_item`, which elides that source from python calls
+  through `replay.rewrite_tool_input` and leaves every other item unchanged.
 - [`sdk/rpc`](../src/albedo/harness/sdk/rpc.gleam): Host-call dispatch and
   argument decoding.
 - [`sdk/selection`](../src/albedo/harness/sdk/selection.gleam): The `Selection`
@@ -984,7 +988,11 @@ modules: `history.info_columns`, `history.info_decoder`, and the
 Read history through the typed `sdk/history` functions. Do not write the core
 transcript, session, or image tables from an extension. Replay projection, note
 encoding, and image validation use
-[`sdk/projection`](../src/albedo/harness/sdk/projection.gleam),
+[`sdk/projection`](../src/albedo/harness/sdk/projection.gleam), whose caller
+passes the repair applied to each replay item: the host passes
+`loop.replay_repair`, the python tool's
+[`sdk/python_repair`](../src/albedo/harness/sdk/python_repair.gleam), and an
+extension that projects history, such as the proxy, passes that repair itself,
 [`sdk/message_content`](../src/albedo/harness/sdk/message_content.gleam),
 [`sdk/note`](../src/albedo/harness/sdk/note.gleam), and
 [`sdk/image`](../src/albedo/harness/sdk/image.gleam), which reads headers

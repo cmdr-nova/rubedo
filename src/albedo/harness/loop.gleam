@@ -26,6 +26,7 @@ import albedo/harness/sdk/hook
 import albedo/harness/sdk/message_content
 import albedo/harness/sdk/note
 import albedo/harness/sdk/projection
+import albedo/harness/sdk/python_repair
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
@@ -659,7 +660,12 @@ fn converse(
         )),
       )
       let call_replay =
-        list.map(replay, projection.elide_degenerate)
+        list.map(replay, fn(input) {
+          case input {
+            types.Replay(item) -> types.Replay(replay_repair(item))
+            other -> other
+          }
+        })
         |> stamped_entries(Some(replay_ts))
       case state.quieted() {
         False ->
@@ -1248,6 +1254,14 @@ fn stopping(
 
 const max_held = 8
 
+/// The repair the host applies to each replay item before a model sees it:
+/// the items it projects from a transcript and the calls a turn sends back.
+/// Every session runs the python tool, so it is the python tool's
+/// (`sdk/python_repair`).
+pub fn replay_repair(item: types.ReplayItem) -> types.ReplayItem {
+  python_repair.replay_item(item)
+}
+
 /// A checkpoint event a client may refuse; a refusal ends the turn cancelled.
 fn checkpoint(state: Loop) -> Result(Nil, String) {
   compaction.require(state.publish(view.Checkpoint), "cancelled")
@@ -1296,7 +1310,11 @@ fn prepare(
       |> list.map(fn(row) {
         transcript.Entry(row.1, None, row.0, None, None, None, False)
       })
-      |> projection.for_model(state.profile, state.upstream.protocol)
+      |> projection.for_model(
+        state.profile,
+        state.upstream.protocol,
+        replay_repair,
+      )
       // The projection answers newest first, as the session keeps history.
       |> result.map(list.reverse)
     },
@@ -1714,7 +1732,11 @@ fn go_on(
         kept
         |> list.reverse
         |> stamped_entries(Some(timestamp))
-        |> projection.entries_for_model(state.profile, state.upstream.protocol)
+        |> projection.entries_for_model(
+          state.profile,
+          state.upstream.protocol,
+          replay_repair,
+        )
         |> plain,
       )
       run(
