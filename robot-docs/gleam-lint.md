@@ -232,15 +232,17 @@ like a `session_functions` call. It is a field access on a variable annotated
 with the holder type, on a variable bound to the context's field, or through the
 context itself, as in `daemon.inbox.waiting`, called or passed as a value. A
 `command.StateOp` constructor that `session_functions` lists is a required read
-in a module that uses the `state` of a `session_state` context that a
-sessionless context hands out, as in
-`daemon.session_state(id).state(command.QueueDrop(ids))`. That context serves a
-session the service's handle is not bound to. The rule cannot follow a value to
-that call, so it counts every listed constructor the module names, whether it
-reaches the call directly, bound with `let`, piped, or through a helper in the
-module. An operation built in another module and passed in is not visible to the
-rule, and neither is a call made inside an SDK helper, such as
-`notice.withdraw`. The host still refuses both at run time.
+in a module that reaches the `session_state` of a sessionless context in any
+way: a field access, a call, a `let` binding, a record pattern, or passing it
+on. That context serves a session the service's handle is not bound to. The rule
+does not follow values to the `state` call. It counts every listed constructor
+the module names, in a function or a constant, as in
+`daemon.session_state(id).state(command.QueueDrop(ids))`, or a state bound with
+`let` that runs an operation kept in a module constant. A constant's reads
+belong to the extensions that reach it, as a function's do. An operation built
+in another module and passed in is not visible to the rule, and neither is a
+call made inside an SDK helper, such as `notice.withdraw`. The host still
+refuses both at run time.
 
 A lint has no types, so a variable holds a context when:
 

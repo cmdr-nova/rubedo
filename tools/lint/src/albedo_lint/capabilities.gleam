@@ -23,11 +23,11 @@
 //// record, bound to a context field that holds one, or the field read
 //// through a context, as `daemon.inbox.waiting`, reads that field the same
 //// way. A `command.StateOp` constructor `session_functions` lists needs its
-//// capability outright in a module that runs operations through
-//// `Daemon.session_state`, whose context serves a session the service's
-//// handle is not bound to. The lint cannot follow a value to the call, so
-//// every listed constructor the module names counts, whether it reaches
-//// the call directly, bound with `let`, piped, or through a helper.
+//// capability outright in a module that reaches `Daemon.session_state`, or
+//// the `session_state` of any context with no session, in any way: that
+//// context serves a session the service's handle is not bound to. The lint
+//// does not follow values to the call, so every listed constructor the
+//// module names, in a function or a constant, counts.
 ////
 //// The capability names, the field mapping, the function mapping, the
 //// context types, and the SDK's callback and route positions are read from
@@ -69,7 +69,8 @@ pub fn reads(module: glance.Module, table: Table) -> List(Read) {
   function_reads_in(module, table) |> list.flat_map(fn(entry) { entry.1 })
 }
 
-/// The capability reads in each of `module`'s functions, by function name.
+/// The capability reads in each of `module`'s functions and constants, by
+/// name.
 pub fn function_reads_in(
   module: glance.Module,
   table: Table,
@@ -88,26 +89,32 @@ pub fn function_reads_in(
       }
       #(function.name, statements(scope, env, function.body))
     })
-  // A module that runs operations through the `state` of a sessionless
-  // context's `session_state` may hand it any operation it names: one bound
-  // with `let`, piped, or passed through a helper. Each listed
-  // `command.StateOp` it names is then required, not optional.
+    |> list.append(
+      list.map(module.constants, fn(definition) {
+        let constant = definition.definition
+        #(constant.name, expression_reads(scope, dict.new(), constant.value))
+      }),
+    )
+  // A module that reaches the `session_state` of a context with no session,
+  // in any way, may run any operation it names on a session its handle is
+  // not bound to: built in place, bound with `let`, piped, kept in a
+  // constant, or passed through a helper, to a `state` called in place or
+  // bound first. Each listed `command.StateOp` the module names, in a
+  // function or a constant, is then required, not optional.
   let serves =
     list.any(found, fn(entry) {
-      list.any(entry.1, fn(read) { read.capability == served })
+      list.any(entry.1, fn(read) {
+        read.field == "session_state"
+        && list.contains(table.sessionless, read.context)
+      })
     })
   list.map(found, fn(entry) {
     #(
       entry.0,
-      list.filter(entry.1, fn(read) { read.capability != served })
-        |> required_when(serves, fn(read) { read.context == "sdk/command" }),
+      required_when(entry.1, serves, fn(read) { read.context == "sdk/command" }),
     )
   })
 }
-
-/// The capability of a marker read, never a capability's name: the `state`
-/// of a `session_state` context that a context with no session hands out.
-const served = "$served"
 
 /// An `Env` key, never a variable name, bound to the context a route's
 /// handler receives while the walk is in a position that holds host
@@ -463,11 +470,7 @@ fn expression_reads(
         True -> []
         False -> granting(scope, None, name, location)
       }
-    glance.FieldAccess(location, container, _) ->
-      case served_by_daemon(scope, env, expression) {
-        True -> [Read(served, "state", "", location, False), ..walk(container)]
-        False -> walk(container)
-      }
+    glance.FieldAccess(_, container, _) -> walk(container)
     glance.NegateInt(_, value) -> walk(value)
     glance.NegateBool(_, value) -> walk(value)
     glance.Block(_, body) -> statements(scope, env, body)
@@ -653,33 +656,6 @@ fn required_when(
         }
       })
     False -> reads
-  }
-}
-
-/// Whether `function` is the `state` of a `session_state` context that a
-/// context with no session hands out, as `daemon.session_state(id).state`,
-/// called, piped into, or passed as a value: it serves a session the
-/// caller's handle is not bound to.
-fn served_by_daemon(
-  scope: Scope,
-  env: Env,
-  function: glance.Expression,
-) -> Bool {
-  case function {
-    glance.FieldAccess(
-      _,
-      glance.Call(
-        _,
-        glance.FieldAccess(_, glance.Variable(_, variable), "session_state"),
-        _,
-      ),
-      "state",
-    ) ->
-      case dict.get(env, variable) {
-        Ok(context) -> list.contains(scope.table.sessionless, context)
-        Error(Nil) -> False
-      }
-    _ -> False
   }
 }
 

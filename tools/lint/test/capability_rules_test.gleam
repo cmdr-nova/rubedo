@@ -352,6 +352,21 @@ pub fn main() {
       "capability.History",
       "pub fn go(daemon: extension.Daemon, id) { let op = command.KernelRead(fn(_) { Ok(Nil) })\n daemon.session_state(id).state(op) }",
     ),
+    // The session's state bound with `let` first.
+    #(
+      "capability.History",
+      "pub fn go(daemon: extension.Daemon, id) { let state = daemon.session_state(id)\n state.state(command.KernelRead(fn(_) { Ok(Nil) })) }",
+    ),
+    // An operation kept in a module constant.
+    #(
+      "capability.History",
+      "const op = command.ContextSummary\npub fn go(daemon: extension.Daemon, id) { daemon.session_state(id).state(op) }",
+    ),
+    // A constant run through a state bound with `let`.
+    #(
+      "capability.Correspondence",
+      "const op = command.QueueDrop([])\npub fn go(daemon: extension.Daemon, id) { let state = daemon.session_state(id)\n state.state(op) }",
+    ),
   ]
   list.each(indirect, fn(entry) {
     let #(needed, body) = entry
