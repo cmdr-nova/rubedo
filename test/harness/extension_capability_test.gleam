@@ -8,6 +8,7 @@
 import albedo/daemon/conversation
 import albedo/daemon/mail
 import albedo/daemon/moves
+import albedo/daemon/transcript_text
 import albedo/harness/extension/composition
 import albedo/harness/extensions/agents/sessions as agent_sessions
 import albedo/harness/extensions/lcm/graph
@@ -1277,6 +1278,7 @@ pub fn every_state_operation_is_classified_test() -> Nil {
 pub fn searching_every_session_needs_sessions_and_history_test() -> Nil {
   let ledger = history_ledger()
   let assert Ok(_) = family.initialise(storage.host(ledger))
+  let assert Ok(_) = transcript_text.install(ledger)
   let find = fn(handle) {
     agent_sessions.find(handle, "own", "needle", "", 0, 100)
     |> result.map(

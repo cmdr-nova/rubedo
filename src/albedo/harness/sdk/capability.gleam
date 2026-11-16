@@ -122,6 +122,8 @@ pub const fields = [
 /// plain, so finding another session's ID takes one of these.
 pub const functions = [
   #("albedo/harness/sdk/history", "sessions", Sessions),
+  #("albedo/harness/sdk/search", "candidates", Sessions),
+  #("albedo/harness/sdk/search", "candidates", History),
   #("albedo/harness/sdk/family", "children", Sessions),
   #("albedo/harness/sdk/family", "get", Sessions),
   #("albedo/harness/sdk/family", "started_by", Sessions),

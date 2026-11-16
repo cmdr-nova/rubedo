@@ -59,6 +59,19 @@ through 100. See the [Python binding](../priv/python/albedo_plugins/agents.py)
 and
 [`agents/sessions.gleam`](../src/albedo/harness/extensions/agents/sessions.gleam).
 
+A query reads the messages only of sessions that may hold it. The
+[text index](../src/albedo/daemon/transcript_text.gleam) keeps the trigrams of
+each row's text, lowercased, in an FTS5 table that stores no text and no
+positions. `search.candidates` asks it for the rows holding every trigram of the
+query and adds the rows it has not read yet, which wait in
+`transcript_text_pending`. Waiting rows are indexed newest first, in store turns
+bounded by rows and payload bytes: all of them by a drain the registry starts
+when it opens, then those written since by each maintenance sweep, for up to two
+seconds. Triggers on `transcript` send a rewritten row back to wait and drop a
+deleted one, under any build, so the index only narrows a search and its results
+are those of reading every message. A query shorter than three code points has
+no trigram and reads every session.
+
 `resources.query` reports process and session resource observations through the
 [Python binding](../priv/python/albedo_plugins/agents.py). Its host
 implementation is

@@ -10,6 +10,7 @@ import albedo/daemon/migrations/session_titles
 import albedo/daemon/migrations/transcript_classes
 import albedo/daemon/migrations/transcript_kinds
 import albedo/daemon/migrations/usage_hours
+import albedo/daemon/transcript_text
 import albedo/harness/sdk/migration.{type Compatibility, Additive, Breaking}
 import albedo/harness/sdk/store
 import gleam/list
@@ -35,8 +36,8 @@ pub const retired: List(String) = []
 /// Upgrade image storage, classify transcript rows and record their kinds,
 /// note which profiles wrote each session's rows, move session prompts to
 /// their own table and store their context as blocks, move waiting inputs
-/// into the inbox, then rename saved `extra-low` efforts to `minimal`.
-/// Each step's compatibility says why.
+/// into the inbox, rename saved `extra-low` efforts to `minimal`, then index
+/// transcript text. Each step's compatibility says why.
 fn steps() -> List(Step) {
   [
     // Rows keep references to images moved out of them.
@@ -63,6 +64,8 @@ fn steps() -> List(Step) {
     Step("pending_inputs_inbox", Breaking, rowless(pending_inputs_inbox.run)),
     // Saved efforts are rewritten to a name older builds do not know.
     Step("effort_names", Breaking, rowless(effort_names.run)),
+    // A new index, kept by triggers on the rows every build writes.
+    Step("transcript_text", Additive, rowless(transcript_text.install)),
   ]
 }
 

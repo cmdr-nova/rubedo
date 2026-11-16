@@ -6,7 +6,9 @@ import albedo/harness/sdk/search
 import albedo/harness/sdk/storage
 import gleam/bool
 import gleam/list
+import gleam/option
 import gleam/result
+import gleam/set
 import gleam/string
 
 /// One message row that contains the query, with the text around it.
@@ -27,8 +29,9 @@ const hits_per_session = 3
 /// opened in `cwd` ("" for all), most recently active first. A nonblank
 /// `query` keeps those whose title, given name, or family name contains it
 /// case-insensitively, and those whose messages do; sessions are searched in
-/// order until the page is full. The caller's own messages are not searched:
-/// they would always hold the query.
+/// order until the page is full, skipping those the text index rules out.
+/// The caller's own messages are not searched: they would always hold the
+/// query.
 pub fn find(
   db: storage.Storage,
   caller: String,
@@ -47,16 +50,23 @@ pub fn find(
       |> Ok
     _ -> {
       use needle <- result.try(search.needle(query))
-      matching(db, caller, needle, listed, offset + limit, [])
+      use candidates <- result.try(search.candidates(db, needle))
+      let searched = fn(session) {
+        session != caller
+        && option.map(candidates, set.contains(_, session))
+        |> option.unwrap(True)
+      }
+      matching(db, searched, needle, listed, offset + limit, [])
       |> result.map(list.drop(_, offset))
     }
   }
 }
 
-/// The first `count` of `listed` whose names or messages hold `needle`.
+/// The first `count` of `listed` whose names or messages hold `needle`,
+/// reading the messages only of sessions `searched` keeps.
 fn matching(
   db: storage.Storage,
-  caller: String,
+  searched: fn(String) -> Bool,
   needle: String,
   listed: List(#(conversation.Info, String)),
   count: Int,
@@ -64,13 +74,13 @@ fn matching(
 ) -> Result(List(Found), String) {
   case listed {
     [#(info, name), ..rest] if count > 0 -> {
-      use hits <- result.try(hits(db, caller, info.id, needle))
+      use hits <- result.try(hits(db, searched, info.id, needle))
       let named =
         string.contains(string.lowercase(info.title <> "\n" <> name), needle)
       case hits, named {
-        [], False -> matching(db, caller, needle, rest, count, found)
+        [], False -> matching(db, searched, needle, rest, count, found)
         _, _ ->
-          matching(db, caller, needle, rest, count - 1, [
+          matching(db, searched, needle, rest, count - 1, [
             Found(info, hits),
             ..found
           ])
@@ -82,11 +92,11 @@ fn matching(
 
 fn hits(
   db: storage.Storage,
-  caller: String,
+  searched: fn(String) -> Bool,
   session: String,
   needle: String,
 ) -> Result(List(Hit), String) {
-  use <- bool.guard(session == caller, Ok([]))
+  use <- bool.guard(!searched(session), Ok([]))
   use matches <- result.map(search.newest(db, session, needle, hits_per_session))
   list.map(matches, fn(match) {
     Hit(match.seq, search.preview(match.text, needle))

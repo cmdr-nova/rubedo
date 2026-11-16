@@ -3315,7 +3315,7 @@ fn record_usage_in(
 
 /// For rows read only for their text, inside the store (which a real reader
 /// would call back into).
-fn unread(_hash: String) -> Result(String, Nil) {
+pub fn unread(_hash: String) -> Result(String, Nil) {
   Error(Nil)
 }
 

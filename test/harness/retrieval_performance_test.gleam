@@ -4,6 +4,7 @@
 import albedo/harness/sdk/session_info
 
 import albedo/daemon/conversation
+import albedo/daemon/transcript_text
 import albedo/harness/extensions/agents/sessions
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/runtime
@@ -42,6 +43,7 @@ fn fixture() -> #(runtime.Runtime, store.Store) {
   let assert Ok(_) = conversation.initialise(ledger)
   let assert Ok(_) = graph.initialise(lcm_storage(ledger))
   let assert Ok(_) = family.initialise(storage.host(ledger))
+  let assert Ok(_) = transcript_text.install(ledger)
   let _ =
     list.each(["wanted", "other"], fn(session) {
       let assert Ok(_) =
@@ -215,6 +217,34 @@ pub fn session_search_stops_once_the_page_is_full_test() -> Nil {
   list.map(hits, fn(hit) { hit.seq }) |> should.equal([2200, 2199, 2198])
   counts.pages |> should.equal(2)
   counts.decoded |> should.equal(6)
+  runtime.stop(host)
+}
+
+pub fn an_indexed_search_reads_only_sessions_that_may_match_test() -> Nil {
+  let #(host, ledger) = fixture()
+  let _ =
+    list.each(
+      list.index_map(list.repeat(Nil, 2200), fn(_, index) { index + 1 }),
+      fn(seq) { insert(ledger, "wanted", seq, "chatter") },
+    )
+  insert(ledger, "other", 2201, "pushed to git.klbr.net")
+  let found = fn() {
+    measure(store.owner(ledger), fn() {
+      sessions.find(storage.host(ledger), "caller", "git.klbr.net", "", 0, 5)
+    })
+  }
+  // Unindexed rows are read as before: both sessions, the busy one in two
+  // pages.
+  let #(result, counts) = found()
+  let assert Ok([sessions.Found(info, [hit])]) = result
+  #(info.id, hit.seq) |> should.equal(#("other", 2201))
+  counts.pages |> should.equal(3)
+  transcript_text.drain(ledger, fn() { True })
+  let #(result, counts) = found()
+  let assert Ok([sessions.Found(info, [hit])]) = result
+  #(info.id, hit.seq) |> should.equal(#("other", 2201))
+  counts.pages |> should.equal(1)
+  counts.decoded |> should.equal(1)
   runtime.stop(host)
 }
 

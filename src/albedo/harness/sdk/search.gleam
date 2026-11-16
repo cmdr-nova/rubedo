@@ -18,6 +18,7 @@ import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/set.{type Set}
 import gleam/string
 import sqlight
 
@@ -59,6 +60,75 @@ pub fn newest(
     )
   pages(scan, high + 1, [])
   |> result.map(list.reverse)
+}
+
+/// The sessions that may hold a row whose text contains `needle`: those
+/// with a row whose indexed text holds each of its trigrams, or a row the
+/// index has not read yet. None when `needle` is shorter than a trigram,
+/// which the index cannot look up, or when more than `candidate_rows` rows
+/// may hold it, since walking the sessions fills a page sooner than
+/// gathering that many.
+pub fn candidates(
+  ledger: storage.Storage,
+  needle: String,
+) -> Result(Option(Set(String)), String) {
+  use _ <- result.try(storage.permit(
+    ledger,
+    "albedo/harness/sdk/search",
+    "candidates",
+  ))
+  case list.unique(trigrams(string.to_utf_codepoints(needle))) {
+    [] -> Ok(None)
+    trigrams -> {
+      let query =
+        list.map(trigrams, fn(trigram) {
+          "\"" <> string.replace(trigram, "\"", "\"\"") <> "\""
+        })
+        |> string.join(" AND ")
+      use count <- result.try(storage.read(
+        ledger,
+        "SELECT COUNT(*) FROM (" <> candidate_rows_sql <> " LIMIT ?)",
+        [sqlight.text(query), sqlight.int(candidate_rows + 1)],
+        decode.field(0, decode.int, decode.success),
+      ))
+      case count {
+        [count] if count <= candidate_rows ->
+          storage.read(
+            ledger,
+            // The session index is smaller than the rows it would otherwise
+            // look up one by one.
+            "SELECT DISTINCT session FROM transcript INDEXED BY transcript_session WHERE seq IN ("
+              <> candidate_rows_sql
+              <> ")",
+            [sqlight.text(query)],
+            decode.field(0, decode.string, decode.success),
+          )
+          |> result.map(fn(sessions) { Some(set.from_list(sessions)) })
+        _ -> Ok(None)
+      }
+    }
+  }
+}
+
+const candidate_rows = 50_000
+
+const candidate_rows_sql =
+  "SELECT rowid FROM transcript_text WHERE transcript_text MATCH ? UNION ALL SELECT seq FROM transcript_text_pending"
+
+/// Each run of three code points in `points`, as the trigram tokenizer
+/// splits text.
+fn trigrams(points: List(UtfCodepoint)) -> List(String) {
+  case points {
+    [first, ..rest] ->
+      case rest {
+        [second, third, ..] -> [
+          string.from_utf_codepoints([first, second, third]),
+          ..trigrams(rest)
+        ]
+        _ -> []
+      }
+    [] -> []
+  }
 }
 
 type Scan(a) {

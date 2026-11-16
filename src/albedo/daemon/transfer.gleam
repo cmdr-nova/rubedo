@@ -173,6 +173,10 @@ pub fn adapter() -> transfer.Adapter {
           "the transcript row from which this daemon records first_sent_by; the target keeps its own",
         ),
         transfer.Excluded(
+          "transcript_text_pending",
+          "rows waiting for this home's text index; the target's triggers queue the rows it receives",
+        ),
+        transfer.Excluded(
           "session_preferences_import",
           "a one-time marker of this home's preference import",
         ),

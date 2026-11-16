@@ -39,6 +39,7 @@ import albedo/daemon/session_preferences
 import albedo/daemon/session_provider
 import albedo/daemon/state_expiry
 import albedo/daemon/terminals
+import albedo/daemon/transcript_text
 import albedo/daemon/transfer as core_transfer
 import albedo/daemon/transfers
 import albedo/daemon/turn
@@ -802,6 +803,10 @@ pub fn start(
       Open -> {
         let _ = clock.send_after(self, sweep_interval(config), Sweep)
         let _ = clock.send_after(self, config.tick_ms, ScheduleTick)
+        // The backlog of a home from before the text index.
+        process.spawn_unlinked(fn() {
+          transcript_text.drain(ledger, fn() { True })
+        })
         // Letters left from before a restart go out now, not a tick later.
         process.send(self, MailWaiting)
         // A parent idle on children the restart resumes waits on them.

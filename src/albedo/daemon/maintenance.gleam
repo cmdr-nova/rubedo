@@ -15,6 +15,7 @@ import albedo/daemon/session
 import albedo/daemon/session_deletion
 import albedo/daemon/session_namespace
 import albedo/daemon/state_expiry
+import albedo/daemon/transcript_text
 import albedo/harness/kernel as python
 import albedo/harness/runtime
 import albedo/harness/sdk/store
@@ -80,8 +81,14 @@ pub fn run(sweep: Sweep) -> Nil {
     }
     False -> Nil
   }
+  let deadline = clock.monotonic_ms() + text_index_ms
+  transcript_text.drain(sweep.ledger, fn() { clock.monotonic_ms() < deadline })
   host_memory.collect_idle()
 }
+
+/// How long a sweep spends indexing the transcript rows written since the
+/// last one. The backlog of a home from before the index drains at startup.
+const text_index_ms = 2000
 
 /// Tool-output images older than the retention go the way compaction sends
 /// evicted ones; a session loaded right now keeps them until a later sweep.
