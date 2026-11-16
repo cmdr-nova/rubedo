@@ -334,7 +334,9 @@ If the contribution steers turns, add a hook to its managed value. Use
 [`hook.Event` and `hook.Verdict`](../src/albedo/harness/sdk/hook.gleam) and the
 [hook reference](../robot-docs/hooks.md) for events, merge rules, refusal
 behavior, and output visibility. A hook that only observes work must send the
-event to its owner and return `hook.proceed` promptly.
+event to its owner and return `hook.proceed` promptly. The hook receives a
+`hook.Context` with the session and the extension's storage handle bound to it;
+read them there rather than capturing them when the hook is prepared.
 
 For calls inside Python cells, use
 [`albedo_plugins.hook`](../priv/python/albedo_plugins/hook.py). Use

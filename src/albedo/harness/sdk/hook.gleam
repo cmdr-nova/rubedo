@@ -4,10 +4,20 @@
 import albedo/harness/sdk/host
 import albedo/harness/sdk/note
 import albedo/harness/sdk/protect
+import albedo/harness/sdk/storage
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
+
+/// What a hook is asked with: the session whose turn it is, and the hook's
+/// own extension's storage handle bound to that session. The host builds it
+/// when it asks (`composition.hooks`), so read the handle here instead of
+/// capturing one when the hook is prepared: a captured handle is copied with
+/// every copy of the composition.
+pub type Context {
+  Context(session: String, storage: storage.Storage)
+}
 
 pub type Event {
   /// A user message is about to start a turn.
@@ -45,7 +55,8 @@ pub type Verdict {
 
 pub const proceed = Verdict(None, None, [], [], None)
 
-/// A contributed hook and the extension it belongs to.
+/// A contributed hook, already given its `Context`, and the extension it
+/// belongs to.
 pub type Hook =
   #(String, fn(Event) -> Verdict)
 

@@ -308,11 +308,28 @@ pub fn observers(
   })
 }
 
-/// Every contributed hook, in registry order.
-pub fn hooks(composition: Composition) -> List(hook.Hook) {
+/// Every contributed hook, in registry order, asked for `session`: each with
+/// its own extension's handle bound to the session, built when read, as
+/// `scoped` builds the tools' and commands', so the stored composition holds
+/// no handle per hook.
+pub fn hooks(composition: Composition, session: String) -> List(hook.Hook) {
   list.filter_map(contributions(composition), fn(item) {
-    option.to_result(item.value.hook, Nil)
-    |> result.map(fn(ask) { #(item.extension, ask) })
+    use ask <- result.try(option.to_result(item.value.hook, Nil))
+    // Only an active extension contributes a hook.
+    use owner <- result.map(
+      list.find(composition.extensions, fn(candidate) {
+        candidate.name == item.extension
+      }),
+    )
+    let context = extension.hook_context(owner, composition.ledger, session)
+    #(item.extension, fn(event) { ask(context, event) })
+  })
+}
+
+/// Whether any contribution hooks the session.
+fn hooked(composition: Composition) -> Bool {
+  list.any(contributions(composition), fn(item) {
+    option.is_some(item.value.hook)
   })
 }
 
@@ -417,9 +434,9 @@ pub fn python_modules(composition: Composition) -> List(String) {
       item.value.python_modules
     })
     |> list.unique
-  case hooks(composition) {
-    [] -> modules
-    _ -> list.append(modules, ["hook"])
+  case hooked(composition) {
+    False -> modules
+    True -> list.append(modules, ["hook"])
   }
 }
 

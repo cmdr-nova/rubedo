@@ -416,7 +416,7 @@ the shared store, the extension's name, its declared tables, and its declared
 capabilities. `extension.storage_of` builds it. The contexts an extension
 receives carry the handle in a `storage` field, and none carries the raw store:
 `Setup`, `Startup`, `Daemon`, `Preparation`, `ModelContext`, the tool `Context`,
-`host.Context`, `compaction.Context`, `web_search.Query`, and
+`host.Context`, `hook.Context`, `compaction.Context`, `web_search.Query`, and
 `transfer.BindingsContext`. Callbacks that touch the store receive the handle
 too: `ManagedPlugin` and `StartedManaged`, `GlancePlugin`, `SchedulePlugin`,
 `DataMigration`, `FoldPlugin`, and `extension.storage_initialise`. No plugin
@@ -443,6 +443,11 @@ tables. The host replaces it before an extension's callback runs:
   `host.Context.session_state`, carries `None`. Read the handle there instead of
   capturing one in a command: a captured handle is copied with every copy of the
   composition (skills' load recorder cost about 16 KB per idle session).
+- `composition.hooks` gives each hook a `hook.Context` that carries its
+  extension's handle bound to the session it asks for, built by
+  `extension.hook_context` when the hooks are read. Read it there instead of
+  capturing one in the hook (agents' hook cost about 0.3 KB per idle session).
+  See [hook context](hooks.md#hook-context).
 - `extension.service` scopes the `Daemon` its handler receives.
 - `extension.upstream`, `fast_mode`, `cyber_catalog`, and `cyber_access` scope
   the `ModelContext` for the provider they ask.
@@ -581,7 +586,8 @@ Every other field is plain data that the host always passes: session IDs, the
 workspace, the daemon home, the storage handle, the preparation owner, the tool
 context's kernel and image limits, and `host.Context.progress`, which is bound
 to the calling session. `ModelContext`, `compaction.Context`,
-`web_search.Query`, and a command's own `command.Context` carry no capability.
+`web_search.Query`, `hook.Context`, and a command's own `command.Context` carry
+no capability.
 
 The host gates capabilities where it scopes `storage`. `composition.compose`
 gates each extension's routes, `extension.service` its `Daemon`,
@@ -656,13 +662,13 @@ one, where it scopes `storage`: the tool `Context` and `host.Context` in
 `extension.scoped`, `Preparation` and the `ManagedPlugin` handle in
 `composition.prepare`, `compaction.Context` in `extension.compaction` and
 `notes`, `ModelContext` for each provider, `web_search.Query` in
-`extension.searches`, `FoldPlugin` folds, and the `GlancePlugin` read.
-`extension.session_storage_of` builds such a handle. `Setup`, `Startup`,
-`Daemon`, `transfer.BindingsContext`, `SchedulePlugin`, and `DataMigration`
-handles are bound to no session, so a service or a startup worker reads no
-session's history without `History`. `storage.as_owner` keeps the caller's bound
-session and checks the session a feature call names. Only the host calls
-`storage.bind`.
+`extension.searches`, `hook.Context` in `composition.hooks`, `FoldPlugin` folds,
+and the `GlancePlugin` read. `extension.session_storage_of` builds such a
+handle. `Setup`, `Startup`, `Daemon`, `transfer.BindingsContext`,
+`SchedulePlugin`, and `DataMigration` handles are bound to no session, so a
+service or a startup worker reads no session's history without `History`.
+`storage.as_owner` keeps the caller's bound session and checks the session a
+feature call names. Only the host calls `storage.bind`.
 
 Family facts, such as `family.role`, `family.closed`, `family.owns`, and
 `family.name_of`, stay plain: they address a session but do not read its

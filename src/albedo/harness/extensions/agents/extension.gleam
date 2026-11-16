@@ -95,7 +95,9 @@ fn prepare(
     extension.Managed(
       ..extension.empty(),
       context: context,
-      hook: Some(answered(db, letters, session, _)),
+      // The hook reads its handle and session from the context it is asked
+      // with: a captured handle would be copied with every composition.
+      hook: Some(fn(context, event) { answered(letters, context, event) }),
     )
   Ok(Some(extension.owned(managed, managed.adopt, managed.close)))
 }
@@ -168,11 +170,11 @@ fn peer_doctrine(
 /// Keeps a child's turn going when it owes a reply or its parent's verifier
 /// gate fails, and refuses `mail.submit` to the parent until the gate passes.
 fn answered(
-  db: storage.Storage,
   letters: mail.Letters,
-  session: String,
+  context: hook.Context,
   event: hook.Event,
 ) -> hook.Verdict {
+  let hook.Context(session:, storage: db) = context
   case event {
     hook.Calling(call) if call.name == "mail.submit" -> {
       let decoder = {

@@ -16,6 +16,19 @@ open. See [`hook.Event` and `hook.Call`](../src/albedo/harness/sdk/hook.gleam),
 [the model loop](../src/albedo/harness/loop.gleam), and
 [Python reporting](../priv/python/albedo_plugins/hook.py).
 
+## Hook context
+
+A hook is a `fn(hook.Context, hook.Event) -> hook.Verdict`. Its
+[`hook.Context`](../src/albedo/harness/sdk/hook.gleam) carries the session whose
+turn asks and the hook's own extension's storage handle, bound to that session
+and limited to the extension's declared capabilities.
+[`composition.hooks`](../src/albedo/harness/extension/composition.gleam) builds
+the context with `extension.hook_context` each time it reads the hooks, for the
+turn's session or for the session of a kernel's report. Read the handle and the
+session from the context. Do not capture a handle when the hook is prepared: the
+composition is copied between processes, and a captured handle is copied with
+it. See [extension storage](extensions.md#extension-storage).
+
 ## Combining verdicts
 
 A `Verdict` can block, replace call arguments, add context or notes, or halt the

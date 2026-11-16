@@ -24,6 +24,7 @@ import albedo/harness/runtime
 import albedo/harness/sdk/capability
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/hook
 import albedo/harness/sdk/host
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
@@ -301,18 +302,21 @@ type Saw {
 fn saw(context: command.Context) -> Saw {
   case context.storage {
     None -> NoHandle
-    Some(handle) ->
-      Saw(
-        storage.extension(handle),
-        storage.tables(handle),
-        storage.permit(handle, "albedo/harness/sdk/history", "sessions")
-          |> result.is_ok,
-        storage.permit_session(handle, "albedo/harness/sdk/history", "get", "s")
-          |> result.is_ok,
-        storage.permit_session(handle, "albedo/harness/sdk/history", "get", "t")
-          |> result.is_ok,
-      )
+    Some(handle) -> saw_handle(handle)
   }
+}
+
+fn saw_handle(handle: storage.Storage) -> Saw {
+  Saw(
+    storage.extension(handle),
+    storage.tables(handle),
+    storage.permit(handle, "albedo/harness/sdk/history", "sessions")
+      |> result.is_ok,
+    storage.permit_session(handle, "albedo/harness/sdk/history", "get", "s")
+      |> result.is_ok,
+    storage.permit_session(handle, "albedo/harness/sdk/history", "get", "t")
+      |> result.is_ok,
+  )
 }
 
 /// An extension whose one command reports, from `run` and from its skill
@@ -426,6 +430,78 @@ pub fn commands_see_their_own_extensions_handle_bound_to_the_caller_test() -> Ni
       let assert Ok(_) = item.run(context, command.ModelCall, dict.new())
       heard_command(seen) |> should.equal(#(owner <> " run", wanted(session)))
     })
+  })
+  composition.close(composed)
+  store.close(ledger)
+}
+
+/// An extension whose hook reports the session and handle its context
+/// carried.
+fn hooking(
+  name: String,
+  uses: List(capability.Capability),
+  seen: process.Subject(#(String, String, Saw)),
+) -> extension.Extension {
+  let ask = fn(context: hook.Context, _event) {
+    process.send(seen, #(name, context.session, saw_handle(context.storage)))
+    hook.proceed
+  }
+  extension.Extension(
+    name,
+    name,
+    [],
+    [
+      extension.ManagedPlugin(fn(_, _, _) {
+        Ok(extension.Managed(..extension.empty(), hook: Some(ask)))
+      }),
+    ],
+    fn(_) { Ok(Nil) },
+    tables: [name <> "_items"],
+    uses:,
+  )
+}
+
+/// Hooks capture no handle (robot-docs/hooks.md): each is asked with its
+/// own extension's handle and capabilities, bound to the session whose turn
+/// asks, though the composition was prepared once. A hook asked with
+/// another extension's handle, or one bound to the preparing session, would
+/// read the wrong extension's tables or the wrong session's history.
+pub fn hooks_see_their_own_extensions_handle_bound_to_the_caller_test() -> Nil {
+  let assert Ok(ledger) = store.start(":memory:", "")
+  let seen = process.new_subject()
+  let assert Ok(#(installed, [])) =
+    extension.install(
+      [hooking("alpha", [capability.Sessions], seen), hooking("beta", [], seen)],
+      [],
+      [],
+      extension.Startup(
+        mail.inbox(),
+        fn(_, _, _) { Nil },
+        extension.unscoped(ledger),
+      ),
+    )
+  let composed =
+    composition.compose(
+      installed,
+      extension.preparation_owner(process.self()),
+      ledger,
+      "s",
+      "/tmp",
+    )
+  list.each(["s", "t"], fn(session) {
+    hook.ask(composition.hooks(composed, session), hook.Prompted("")).verdict
+    |> should.equal(hook.proceed)
+    let wanted = fn(name, tables, sessions) {
+      #(
+        name,
+        session,
+        Saw(name, tables, sessions, session == "s", session == "t"),
+      )
+    }
+    let assert Ok(alpha) = process.receive(seen, 1000)
+    alpha |> should.equal(wanted("alpha", ["alpha_items"], True))
+    let assert Ok(beta) = process.receive(seen, 1000)
+    beta |> should.equal(wanted("beta", ["beta_items"], False))
   })
   composition.close(composed)
   store.close(ledger)

@@ -23,12 +23,14 @@ pub fn extension() -> extension.Extension {
     "Claude Code compatible command hooks from $ALBEDO_HOME/hooks.json",
     [],
     [
-      extension.ManagedPlugin(fn(_, session, workspace) {
+      extension.ManagedPlugin(fn(_, _, workspace) {
         let config = settings.home() <> "/hooks.json"
         Ok(
           extension.Managed(
             ..extension.empty(),
-            hook: Some(fire(config, session, workspace, _)),
+            hook: Some(fn(context, event) {
+              fire(config, workspace, context, event)
+            }),
           ),
         )
       }),
@@ -41,8 +43,8 @@ pub fn extension() -> extension.Extension {
 
 fn fire(
   config: String,
-  session: String,
   workspace: String,
+  context: hook.Context,
   event: hook.Event,
 ) -> hook.Verdict {
   let #(name, subject, fields) = case event {
@@ -59,7 +61,7 @@ fn fire(
   }
   let input =
     object([
-      #("session_id", quote(session)),
+      #("session_id", quote(context.session)),
       #("cwd", quote(workspace)),
       #("hook_event_name", quote(name)),
       #("transcript_path", quote("")),

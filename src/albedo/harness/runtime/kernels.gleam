@@ -66,7 +66,7 @@ pub fn kernel_routes(
     ..,
   ) = cached
   let routes = [
-    hook.route(composition.hooks(composed)),
+    hook.route(composition.hooks(composed, id)),
     ..composition.routes(composed)
   ]
   let context =

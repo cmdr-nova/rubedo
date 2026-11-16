@@ -138,8 +138,10 @@ pub type Managed {
     warnings: List(String),
     /// Hears the session's events; see `SessionEvent`.
     observe: fn(Session, SessionEvent) -> Nil,
-    /// Asked as each turn goes, and may steer it; see `hook.Event`.
-    hook: Option(fn(hook.Event) -> hook.Verdict),
+    /// Asked as each turn goes, and may steer it; see `hook.Event`. Its
+    /// `hook.Context` carries the session and this extension's handle bound
+    /// to it.
+    hook: Option(fn(hook.Context, hook.Event) -> hook.Verdict),
     close: fn() -> Nil,
     /// Hands the contribution's resources from its preparation to the
     /// runtime; called only by the runtime, before the composition is
@@ -1006,6 +1008,18 @@ pub fn scoped(
       )
     }),
   )
+}
+
+/// The context a hook of `extension` is asked with in `session`: the
+/// session, and the extension's handle bound to it, as `scoped` gives its
+/// tools, routes, and commands. The host builds it when it asks, so no
+/// prepared hook holds a handle.
+pub fn hook_context(
+  extension: Extension,
+  ledger: store.Store,
+  session: String,
+) -> hook.Context {
+  hook.Context(session, storage.bind(storage_of(extension, ledger), session))
 }
 
 /// Whether `extension` declares `wanted` in its `uses`.
