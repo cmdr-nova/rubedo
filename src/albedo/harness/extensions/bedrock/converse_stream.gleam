@@ -2,10 +2,10 @@
 //// messageStop precedes usage metadata. Only a clean EOF after both settles a
 //// turn; late exceptions therefore cannot be mistaken for completed output.
 
-import albedo/openai_api/stream as reducer
 import albedo_model as types
 import albedo_model/refusal
 import albedo_model/replay
+import albedo_model_stream.{type Reducer}
 import gleam/bit_array
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -48,13 +48,17 @@ type State {
   )
 }
 
-pub fn reducer() -> reducer.Reducer {
+pub fn reducer() -> Reducer {
   reducer_for_model("")
 }
 
 /// Production entrypoint binds opaque replay to the exact requested model id.
-pub fn reducer_for_model(model: String) -> reducer.Reducer {
-  reducer.wrap(State(model, False, dict.new(), None, None), feed, finish)
+pub fn reducer_for_model(model: String) -> Reducer {
+  albedo_model_stream.wrap(
+    State(model, False, dict.new(), None, None),
+    feed,
+    finish,
+  )
 }
 
 /// A native non-streaming Converse response, with the same durable replay

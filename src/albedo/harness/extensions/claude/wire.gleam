@@ -12,13 +12,13 @@ import albedo/harness/sdk/network_context
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/token_count
 import albedo/openai_api
-import albedo/openai_api/stream
 import albedo_bytes/scalars
 import albedo_http/body as request_body
 import albedo_json/decoding
 import albedo_model as types
 import albedo_model/cost
 import albedo_model/replay
+import albedo_model_stream.{type Reducer}
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto.{Sha256}
@@ -40,7 +40,7 @@ type History {
 }
 
 /// Claude alone sends Claude Code tool aliases on the Messages wire.
-pub fn reducer(model: String, tools: List(types.Tool)) -> stream.Reducer {
+pub fn reducer(model: String, tools: List(types.Tool)) -> Reducer {
   messages_stream.reducer_with_names(model, tools, cost.none, claude_name)
 }
 

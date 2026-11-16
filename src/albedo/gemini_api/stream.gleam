@@ -2,11 +2,11 @@
 //// chat-shaped replay message: text, thinking text, and tool calls only.
 
 import albedo/gemini_api/refusal
-import albedo/openai_api/stream as reducer
 import albedo_json/decoding
 import albedo_json/fields
 import albedo_model as types
 import albedo_model/replay
+import albedo_model_stream.{type Reducer}
 import gleam/bit_array
 import gleam/crypto
 import gleam/dynamic
@@ -40,8 +40,8 @@ type Part {
   Part(text: String, thought: Bool, call: Option(#(String, String, String)))
 }
 
-pub fn reducer() -> reducer.Reducer {
-  reducer.wrap(State([], None, None), step, finish)
+pub fn reducer() -> Reducer {
+  albedo_model_stream.wrap(State([], None, None), step, finish)
 }
 
 fn step(

@@ -12,9 +12,9 @@ import albedo/harness/sdk/extension as harness_extension
 import albedo/harness/sdk/key_environment
 import albedo/harness/sdk/store
 import albedo/openai_api
-import albedo/openai_api/stream as reducer
 import albedo_model as types
 import albedo_model/cost
+import albedo_model_stream.{type Reducer}
 import aws_sigv4
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -233,7 +233,7 @@ pub fn tool_schemas_flatten_anthropic_combinators_test() -> Nil {
 }
 
 fn feed_all(
-  state: reducer.Reducer,
+  state: Reducer,
   chunks: List(String),
 ) -> Result(types.Turn, types.Error) {
   case chunks {

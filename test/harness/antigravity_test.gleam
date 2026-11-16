@@ -7,8 +7,8 @@ import albedo/harness/extensions/antigravity/stream
 import albedo/harness/extensions/antigravity/wire
 import albedo/harness/sdk/auth_accounts
 import albedo/openai_api
-import albedo/openai_api/stream as provider_stream
 import albedo_model as types
+import albedo_model_stream.{type Reducer}
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/int
@@ -785,7 +785,7 @@ pub fn empty_body_is_a_retryable_failure_test() -> Nil {
 }
 
 pub fn stream_errors_surface_the_provider_message_test() -> Result(
-  #(provider_stream.Reducer, List(types.Event), option.Option(types.Turn)),
+  #(Reducer, List(types.Event), option.Option(types.Turn)),
   types.Error,
 ) {
   let reducer = stream.reducer(model(gemini))

@@ -2,6 +2,7 @@ import albedo/openai_api/chat
 import albedo/openai_api/responses
 import albedo_model as types
 import albedo_model/cost
+import albedo_model_stream.{type Reducer}
 import albedo_sse as sse
 import gleam/option.{type Option}
 import gleam/result
@@ -9,16 +10,6 @@ import gleam/result
 pub opaque type State {
   Responses(responses.State)
   ChatCompletions(chat.State)
-}
-
-/// One stream's reduction. `feed` takes each SSE data payload; `finish`
-/// settles the turn when the body ends before a terminal event.
-pub type Reducer {
-  Reducer(
-    feed: fn(String) ->
-      Result(#(Reducer, List(types.Event), Option(types.Turn)), types.Error),
-    finish: fn() -> Result(types.Turn, types.Error),
-  )
 }
 
 /// The OpenAI protocols end only on an explicit terminal event.
@@ -29,25 +20,9 @@ pub fn reducer(protocol: types.Protocol) -> Reducer {
 /// `reducer` for a route whose frames name a price. `reader` finds the price
 /// that the route keeps.
 pub fn reducer_with(protocol: types.Protocol, reader: cost.Reader) -> Reducer {
-  wrap(new_with(protocol, reader), step, fn(_) { Error(types.UnexpectedEnd) })
-}
-
-/// Build a reducer from one state value and its two transitions: `feed`
-/// returns the state the next payload reduces, and `finish` settles the turn
-/// when the body ends first. A provider with its own wire format starts here.
-pub fn wrap(
-  state: s,
-  feed: fn(s, String) ->
-    Result(#(s, List(types.Event), Option(types.Turn)), types.Error),
-  finish: fn(s) -> Result(types.Turn, types.Error),
-) -> Reducer {
-  Reducer(
-    feed: fn(data) {
-      use #(state, events, turn) <- result.map(feed(state, data))
-      #(wrap(state, feed, finish), events, turn)
-    },
-    finish: fn() { finish(state) },
-  )
+  albedo_model_stream.wrap(new_with(protocol, reader), step, fn(_) {
+    Error(types.UnexpectedEnd)
+  })
 }
 
 fn step(

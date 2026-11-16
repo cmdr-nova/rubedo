@@ -6,9 +6,9 @@ import albedo/harness/sdk/network_context
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/openai_api
-import albedo/openai_api/stream
 import albedo_bytes/scalars
 import albedo_model as types
+import albedo_model_stream
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
@@ -123,7 +123,7 @@ pub fn listen(
     Ok(types.Turn(None, [], [], None, types.Complete, None, []))
   }
   let reducer =
-    stream.wrap(
+    albedo_model_stream.wrap(
       initial,
       fn(state, data) {
         use #(state, complete) <- result.try(hear(state, data))

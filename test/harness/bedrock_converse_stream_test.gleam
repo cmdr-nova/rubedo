@@ -4,8 +4,8 @@
 
 import albedo/harness/extensions/bedrock/converse_stream
 import albedo/harness/extensions/bedrock/converse_wire
-import albedo/openai_api/stream as reducer
 import albedo_model as types
+import albedo_model_stream.{type Reducer}
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -13,7 +13,7 @@ import gleam/option.{None, Some}
 import gleam/result
 import gleam/string_tree
 
-fn feed(events: List(String)) -> reducer.Reducer {
+fn feed(events: List(String)) -> Reducer {
   list.fold(events, converse_stream.reducer(), fn(state, event) {
     let assert Ok(#(next, _, None)) = state.feed(event)
     next

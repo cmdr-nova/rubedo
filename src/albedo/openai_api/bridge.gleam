@@ -13,6 +13,7 @@ import albedo_model.{
 } as types
 import albedo_model/cost
 import albedo_model/replay
+import albedo_model_stream.{type Reducer}
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -80,14 +81,14 @@ fn call_item(call: types.ToolCall) -> Result(types.Input, types.Error) {
 }
 
 type TurnState {
-  TurnState(inner: reducer.Reducer, thinking: List(String))
+  TurnState(inner: Reducer, thinking: List(String))
 }
 
 /// Reduces an OpenAI `/responses` SSE stream into a Turn whose replay item is a
 /// single portable `ChatCompletions` assistant message. `reader` reads the
 /// price of this route. A route that names no price gives `cost.none`.
-pub fn responses_reducer(reader: cost.Reader) -> reducer.Reducer {
-  reducer.wrap(
+pub fn responses_reducer(reader: cost.Reader) -> Reducer {
+  albedo_model_stream.wrap(
     TurnState(reducer.reducer_with(Responses, reader), []),
     step,
     fn(_) { Error(types.UnexpectedEnd) },

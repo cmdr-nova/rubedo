@@ -117,7 +117,6 @@ albedo@openai_api@count
 albedo@openai_api@request
 albedo@openai_api@responses
 albedo@openai_api@stream
-albedo@openai_api@stream_http
 albedo_bytes
 albedo_bytes@ids
 albedo_bytes@scalars
@@ -139,6 +138,8 @@ albedo_model@reasoning
 albedo_model@refusal
 albedo_model@replay
 albedo_model@size
+albedo_model_stream
+albedo_model_stream@http
 albedo_openai_json
 albedo_process@memo
 albedo_sse

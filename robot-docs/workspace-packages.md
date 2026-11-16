@@ -198,7 +198,7 @@ validators and paging tokens.
 home's lock and passes `albedo_file/journal` its publishable documents, limits
 and JSON-object check, and words each failure.
 
-One package holds the model contract every provider protocol shares.
+Two packages hold the model contract every provider protocol shares.
 
 - [`albedo_model`](../packages/albedo_model/src/albedo_model.gleam): the
   provider-neutral request, its inputs, tools and options, the stream events and
@@ -222,6 +222,18 @@ One package holds the model contract every provider protocol shares.
   token estimator: a provider's count, or a length measure corrected by the
   usage each route reports, learned in the `albedo_process/memo` table
   `size_corrections`.
+- [`albedo_model_stream`](../packages/albedo_model_stream/src/albedo_model_stream.gleam):
+  a provider stream's `Reducer`, which turns each payload of a response body
+  into `albedo_model` events and settles the turn on a terminal payload or when
+  the body ends. A wire builds one with `wrap` from a state value and its two
+  transitions.
+  [`albedo_model_stream/http`](../packages/albedo_model_stream/src/albedo_model_stream/http.gleam)
+  is the streaming HTTP pump every provider wire shares. `exchange` opens the
+  request over the `Transport` its caller passes, the connection options and a
+  cap on every budget, reads the headers, feeds the body's frames to the
+  reducer, and settles a turn only once the response is complete. A `Wire`
+  supplies the framing, the payload each frame carries, and its rules for a
+  response; `with_body` runs a request whose answer is a whole body.
 
 Two packages implement AWS protocols for the Bedrock extension.
 
@@ -262,9 +274,9 @@ lowest first:
    [extension registry](../src/albedo/harness/extensions.gleam), which installs
    every extension. It may depend on every package.
 
-Today `albedo_model` is in the second layer and every other package in the
-first. The rest of the second layer, the SDK, and the extensions still live in
-albedo's `src/`, where the
+Today `albedo_model` and `albedo_model_stream` are in the second layer and every
+other package in the first. The rest of the second layer, the SDK, and the
+extensions still live in albedo's `src/`, where the
 [extension boundary rules](gleam-lint.md#extension-boundary-review) keep the
 same layering between modules. When they move into packages, the compiler and
 the checks below hold the layers for them, and the lint follows them by module
@@ -312,6 +324,7 @@ albedo_jwt       -> albedo_protect
 aws_sigv4           (none)
 aws_event_stream    (none)
 albedo_model     -> albedo_http, albedo_json, albedo_process, albedo_protect
+albedo_model_stream -> albedo_clock, albedo_http, albedo_model
 ```
 
 A package cannot call the SDK or any other albedo module. Take what the package
@@ -336,8 +349,8 @@ environment variables either: albedo reads `ALBEDO_TEST_TIME_SCALE` and passes
 the scale to `albedo_clock.set_scale`, and
 [`network_context.transport`](../src/albedo/harness/sdk/network_context.gleam)
 reads `ALBEDO_PROVIDER_TIMEOUT_MS` into the budget cap it passes
-[`stream_http`](../src/albedo/openai_api/stream_http.gleam), which shortens the
-budgets it passes to `albedo_http`.
+[`albedo_model_stream/http`](../packages/albedo_model_stream/src/albedo_model_stream/http.gleam),
+which shortens the budgets it passes to `albedo_http`.
 
 ## How albedo consumes a package
 
@@ -379,7 +392,8 @@ changing only a package until the digest covers every workspace application.
 Since the clock, protect, byte, environment, process, port, file and JSON
 helpers, the HTTP clients, the SSE parser, the OAuth and JWT pieces, the SQLite
 pool and checkpointer, image headers, negotiation, the settings journal, and the
-model types moved into packages, a change to any of them falls in this gap too.
+model types and the stream reducer and pump moved into packages, a change to any
+of them falls in this gap too.
 
 ## Nix
 

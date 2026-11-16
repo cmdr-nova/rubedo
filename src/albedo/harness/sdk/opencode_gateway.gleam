@@ -4,10 +4,10 @@
 import albedo/openai_api
 import albedo/openai_api/bridge
 import albedo/openai_api/request as openai_request
-import albedo/openai_api/stream as reducer
 import albedo_model.{type Error, type Request, Responses} as types
 import albedo_model/cost
 import albedo_model/refusal
+import albedo_model_stream.{type Reducer}
 import gleam/dynamic.{type Dynamic}
 import gleam/json
 import gleam/list
@@ -51,7 +51,7 @@ pub fn encode_responses(
 
 /// Reduces an OpenAI `/responses` SSE stream into a Turn whose replay item is a
 /// single portable `ChatCompletions` assistant message.
-pub fn responses_reducer() -> reducer.Reducer {
+pub fn responses_reducer() -> Reducer {
   bridge.responses_reducer(cost)
 }
 

@@ -74,7 +74,8 @@ takes in `map_carrying`. `connection_options()` turns the current route, with
 albedo's trusted roots, into the options a connection opens with;
 [`sdk/http`](../src/albedo/harness/sdk/http.gleam), MCP's HTTP transport, and
 Codex image generation pass it. `transport()` adds the provider budget cap to
-those options for [`stream_http`](../src/albedo/openai_api/stream_http.gleam),
+those options for the stream pump
+[`albedo_model_stream/http`](../packages/albedo_model_stream/src/albedo_model_stream/http.gleam),
 which takes them as an argument and reads no route itself. Build either in the
 process that sends, since a route belongs to the calling process. `sdk/http`
 passes it to

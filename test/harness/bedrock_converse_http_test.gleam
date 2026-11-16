@@ -5,9 +5,9 @@ import albedo/anthropic_api/refusal
 import albedo/harness/extensions/bedrock/converse_http
 import albedo/harness/extensions/bedrock/converse_stream
 import albedo/openai_api
-import albedo/openai_api/stream
 import albedo_clock
 import albedo_model as types
+import albedo_model_stream.{type Reducer}
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/json
@@ -100,8 +100,8 @@ fn usage() -> types.Usage {
 /// A small reducer isolates the pump contract from the Converse state machine.
 /// It recognizes only outer-key envelopes and refuses finalization without
 /// the stop and usage metadata events, like the actual Converse reducer.
-fn reducer() -> stream.Reducer {
-  stream.wrap(#(False, False), reduce, fn(state) {
+fn reducer() -> Reducer {
+  albedo_model_stream.wrap(#(False, False), reduce, fn(state) {
     case state {
       #(True, True) -> Ok(turn())
       _ -> Error(types.UnexpectedEnd)
@@ -429,9 +429,10 @@ pub fn configured_frame_budget_is_applied_before_payload_buffering_test() -> Nil
 
 pub fn reducer_must_not_complete_before_http_eof_test() -> Nil {
   let early =
-    stream.Reducer(fn(_) { Ok(#(reducer(), [], Some(turn()))) }, fn() {
-      Ok(turn())
-    })
+    albedo_model_stream.Reducer(
+      fn(_) { Ok(#(reducer(), [], Some(turn()))) },
+      fn() { Ok(turn()) },
+    )
   let fixture = start(200, content_type, [Headers, Send(event("text", "{}"))])
   let assert Error(types.InvalidEvent(reason)) =
     converse_http.exchange(request(fixture), early, fn(_) { types.Continue })

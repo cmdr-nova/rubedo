@@ -5,9 +5,9 @@
 import albedo/harness/extensions/bedrock/converse_stream
 import albedo/harness/sdk/network_context
 import albedo/openai_api
-import albedo/openai_api/stream
-import albedo/openai_api/stream_http
 import albedo_model as types
+import albedo_model_stream.{type Reducer}
+import albedo_model_stream/http
 import aws_event_stream as eventstream
 import gleam/dynamic/decode
 import gleam/int
@@ -21,11 +21,11 @@ const max_frame_bytes = 8_388_608
 
 pub fn exchange(
   exchange: openai_api.Exchange,
-  reducer: stream.Reducer,
+  reducer: Reducer,
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
   use _ <- result.try(validate(exchange))
-  stream_http.exchange(
+  http.exchange(
     openai_api.to_pump(exchange),
     network_context.transport(),
     wire(),
@@ -34,8 +34,8 @@ pub fn exchange(
   )
 }
 
-fn wire() -> stream_http.Wire(eventstream.Decoder, eventstream.Message) {
-  stream_http.Wire(
+fn wire() -> http.Wire(eventstream.Decoder, eventstream.Message) {
+  http.Wire(
     start: fn(max_bytes) {
       eventstream.new_with_limit(int.min(max_bytes, max_frame_bytes))
     },
@@ -50,17 +50,15 @@ fn wire() -> stream_http.Wire(eventstream.Decoder, eventstream.Message) {
     payload: event_payload,
     body: fn(headers) {
       case binary_stream(headers) {
-        True -> stream_http.Pump
+        True -> http.Pump
         False ->
-          stream_http.Refuse(
-            "expected application/vnd.amazon.eventstream response",
-          )
+          http.Refuse("expected application/vnd.amazon.eventstream response")
       }
     },
     // Converse defers tool validation and publication to finish, so a reducer
     // that completed early would pool a response with unread metadata, errors,
     // or broken frames.
-    settle: stream_http.OnlyAtEnd("Converse reducer completed before HTTP EOF"),
+    settle: http.OnlyAtEnd("Converse reducer completed before HTTP EOF"),
     discard_on_error: True,
   )
 }
@@ -101,7 +99,7 @@ pub fn exchange_sync(
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
   use _ <- result.try(validate(exchange))
-  stream_http.with_body(
+  http.with_body(
     openai_api.to_pump(exchange),
     network_context.transport(),
     int.min(exchange.max_event_bytes, max_frame_bytes),
@@ -124,7 +122,7 @@ fn meter(
 ) -> Result(Nil, types.Error) {
   case turn.usage {
     Some(usage) ->
-      stream_http.notify(
+      http.notify(
         [types.Metered(usage, Some(usage.input_tokens + usage.output_tokens))],
         on_event,
       )

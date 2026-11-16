@@ -7,10 +7,10 @@
 import albedo/harness/sdk/network_context
 import albedo/openai_api
 import albedo/openai_api/catalog
-import albedo/openai_api/stream_http
 import albedo_env/log
 import albedo_model as types
 import albedo_model/refusal
+import albedo_model_stream/http
 import albedo_process/memo
 import gleam/dynamic/decode
 import gleam/json.{type Json}
@@ -94,8 +94,8 @@ pub fn ask(endpoint: Endpoint, body: Json) -> Result(Int, types.Error) {
         }
         endpoint.refusal(status, text)
       }
-      stream_http.with_body(
-        stream_http.Exchange(
+      http.with_body(
+        http.Exchange(
           endpoint.url,
           endpoint.headers,
           json.to_string_tree(body),

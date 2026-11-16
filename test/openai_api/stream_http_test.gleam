@@ -5,10 +5,10 @@
 import albedo/harness/extensions/mcp/http as mcp_http
 import albedo/openai_api
 import albedo/openai_api/stream as reducer
-import albedo/openai_api/stream_http
 import albedo_http
 import albedo_model as types
 import albedo_model/refusal
+import albedo_model_stream/http
 import gleam/option.{None, Some}
 import gleam/string_tree
 import gleeunit/should
@@ -25,8 +25,8 @@ fn url(fixture: Fixture) -> String
 fn stop(fixture: Fixture) -> Nil
 
 /// A direct route that trusts OTP's store, with no budget cap.
-fn direct() -> stream_http.Transport {
-  stream_http.Transport(albedo_http.options(), None)
+fn direct() -> http.Transport {
+  http.Transport(albedo_http.options(), None)
 }
 
 /// Nothing listens on port 1, so reaching it would fail as a connection
@@ -52,8 +52,8 @@ pub fn invalid_headers_are_nonretryable_for_streams_and_bodies_test() -> Nil {
     fn(_) { types.Continue },
   )
   |> should.equal(expected)
-  stream_http.with_body(
-    stream_http.Exchange(
+  http.with_body(
+    http.Exchange(
       closed,
       headers,
       string_tree.new(),

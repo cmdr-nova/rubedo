@@ -6,10 +6,10 @@
 //// what payload a frame carries, when a body is its stream, and whether its
 //// reducer may settle a turn before the body ends.
 
-import albedo/openai_api/stream
 import albedo_clock
 import albedo_http
 import albedo_model as types
+import albedo_model_stream.{type Reducer}
 import gleam/bit_array
 import gleam/int
 import gleam/list
@@ -80,7 +80,7 @@ pub fn exchange(
   exchange: Exchange,
   transport: Transport,
   wire: Wire(parser, frame),
-  reducer: stream.Reducer,
+  reducer: Reducer,
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
   let exchange = capped(exchange, transport.budget_cap)
@@ -148,7 +148,7 @@ fn pump(
   phase: types.TimeoutPhase,
   parser: parser,
   wire: Wire(parser, frame),
-  reducer: stream.Reducer,
+  reducer: Reducer,
   thinking: Thinking,
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
@@ -206,12 +206,12 @@ fn pump(
 
 fn deliver(
   wire: Wire(parser, frame),
-  reducer: stream.Reducer,
+  reducer: Reducer,
   thinking: Thinking,
   now: Int,
   frames: List(frame),
   on_event: fn(types.Event) -> types.Control,
-) -> Result(#(stream.Reducer, Thinking, Option(types.Turn)), types.Error) {
+) -> Result(#(Reducer, Thinking, Option(types.Turn)), types.Error) {
   case frames {
     [] -> Ok(#(reducer, thinking, None))
     [frame, ..rest] -> {

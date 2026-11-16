@@ -3,7 +3,7 @@
 //// ```gleam
 //// let client = openai.client(types.Responses, "https://api.openai.com/v1", key)
 //// let request = openai.request(model, [types.User("hello")])
-//// let transport = stream_http.Transport(albedo_http.options(), None)
+//// let transport = http.Transport(albedo_http.options(), None)
 //// let result = openai.stream(client, request, transport, fn(event) {
 ////   case event {
 ////     types.TextDelta(_, _, text) -> io.print(text)
@@ -25,13 +25,14 @@
 
 import albedo/openai_api/request
 import albedo/openai_api/stream as reducer
-import albedo/openai_api/stream_http
 import albedo_model.{
   type Control, type Error, type Event, type Input, type Protocol, type Request,
   type Turn, ChatCompletions, Responses,
 } as types
 import albedo_model/cost
 import albedo_model/refusal
+import albedo_model_stream.{type Reducer}
+import albedo_model_stream/http
 import albedo_sse as sse
 import gleam/list
 import gleam/option.{type Option, None}
@@ -75,7 +76,7 @@ pub fn request(model: String, input: List(Input)) -> Request {
 pub fn stream(
   client: Client,
   request: Request,
-  transport: stream_http.Transport,
+  transport: http.Transport,
   on_event: fn(Event) -> Control,
   cost: cost.Reader,
 ) -> Result(Turn, Error) {
@@ -93,8 +94,8 @@ pub fn stream(
 pub fn stream_with(
   client: Client,
   request: Request,
-  transport: stream_http.Transport,
-  reducer: reducer.Reducer,
+  transport: http.Transport,
+  reducer: Reducer,
   on_event: fn(Event) -> Control,
 ) -> Result(Turn, Error) {
   stream_encoded(client, request, transport, request.encode, reducer, on_event)
@@ -104,9 +105,9 @@ pub fn stream_with(
 pub fn stream_encoded(
   client: Client,
   request: Request,
-  transport: stream_http.Transport,
+  transport: http.Transport,
   encode: fn(Protocol, Request) -> Result(StringTree, Error),
-  reducer: reducer.Reducer,
+  reducer: Reducer,
   on_event: fn(Event) -> Control,
 ) -> Result(Turn, Error) {
   use prepared <- result.try(encode_request(client, request, encode))
@@ -197,22 +198,16 @@ pub fn unsafe_header(value: String) -> Bool {
 /// Stream one turn, settling it only once the response is complete.
 pub fn exchange(
   exchange: Exchange,
-  transport: stream_http.Transport,
-  reducer: reducer.Reducer,
+  transport: http.Transport,
+  reducer: Reducer,
   on_event: fn(Event) -> Control,
 ) -> Result(Turn, Error) {
-  stream_http.exchange(
-    to_pump(exchange),
-    transport,
-    wire(exchange),
-    reducer,
-    on_event,
-  )
+  http.exchange(to_pump(exchange), transport, wire(exchange), reducer, on_event)
 }
 
 /// The pump's view of `exchange`: where the request goes and its budgets.
-pub fn to_pump(exchange: Exchange) -> stream_http.Exchange {
-  stream_http.Exchange(
+pub fn to_pump(exchange: Exchange) -> http.Exchange {
+  http.Exchange(
     exchange.url,
     exchange.headers,
     exchange.body,
@@ -225,8 +220,8 @@ pub fn to_pump(exchange: Exchange) -> stream_http.Exchange {
 
 /// SSE framing: the body carries `data` payloads, and a response without the
 /// event-stream content type is only an error body when nothing requires one.
-fn wire(exchange: Exchange) -> stream_http.Wire(sse.Parser, sse.Event) {
-  stream_http.Wire(
+fn wire(exchange: Exchange) -> http.Wire(sse.Parser, sse.Event) {
+  http.Wire(
     start: sse.new,
     feed: fn(parser, chunk) {
       sse.feed(parser, chunk) |> result.map_error(sse_error)
@@ -235,11 +230,11 @@ fn wire(exchange: Exchange) -> stream_http.Wire(sse.Parser, sse.Event) {
     payload: fn(event: sse.Event) { Ok(event.data) },
     body: fn(headers) {
       case event_stream(headers) || !exchange.require_event_stream {
-        True -> stream_http.Pump
-        False -> stream_http.FailureBody
+        True -> http.Pump
+        False -> http.FailureBody
       }
     },
-    settle: stream_http.BeforeEnd,
+    settle: http.BeforeEnd,
     discard_on_error: False,
   )
 }

@@ -12,10 +12,10 @@ import albedo/harness/sdk/python_repair
 import albedo/harness/sdk/transcript
 import albedo/openai_api
 import albedo/openai_api/request
-import albedo/openai_api/stream as reducer
 import albedo_http/body as request_body
 import albedo_model as types
 import albedo_model/cost
+import albedo_model_stream.{type Reducer}
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -679,7 +679,7 @@ pub fn codex_reasoning_summary_survives_transfer_to_claude_test() -> Nil {
 
 /// Feeds every chunk and keeps the thinking deltas the stream emitted.
 fn feed_thinking(
-  reducer: reducer.Reducer,
+  reducer: Reducer,
   chunks: List(String),
   deltas: List(String),
 ) -> #(List(String), types.Turn) {
@@ -1093,7 +1093,7 @@ fn stored_image(
 ) -> types.Image
 
 fn feed_all(
-  reducer: reducer.Reducer,
+  reducer: Reducer,
   chunks: List(String),
 ) -> Result(types.Turn, types.Error) {
   case chunks {

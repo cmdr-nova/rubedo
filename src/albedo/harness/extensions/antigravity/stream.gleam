@@ -5,12 +5,12 @@ import albedo/gemini_api/refusal
 import albedo/harness/extensions/antigravity/catalog.{type Model}
 import albedo/harness/extensions/antigravity/family
 import albedo/harness/extensions/antigravity/wire
-import albedo/openai_api/stream as reducer
 import albedo_bytes/ids
 import albedo_json/decoding
 import albedo_json/fields
 import albedo_model as types
 import albedo_model/replay
+import albedo_model_stream.{type Reducer}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json.{type Json}
@@ -62,8 +62,12 @@ type Part {
   )
 }
 
-pub fn reducer(model: Model) -> reducer.Reducer {
-  reducer.wrap(State(model, None, [], None, None, False), step, finish)
+pub fn reducer(model: Model) -> Reducer {
+  albedo_model_stream.wrap(
+    State(model, None, [], None, None, False),
+    step,
+    finish,
+  )
 }
 
 fn step(

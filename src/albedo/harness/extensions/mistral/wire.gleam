@@ -14,6 +14,7 @@ import albedo_model.{
   UserImage,
 } as types
 import albedo_model/refusal as openai_refusal
+import albedo_model_stream.{type Reducer}
 import albedo_sse as sse
 import gleam/bit_array
 import gleam/crypto
@@ -204,8 +205,8 @@ fn replay(
 
 /// The shared Chat Completions reducer, fed each chunk once its content
 /// chunks are read as text and reasoning.
-fn reducer() -> stream.Reducer {
-  stream.wrap(
+fn reducer() -> Reducer {
+  albedo_model_stream.wrap(
     stream.new(ChatCompletions),
     fn(state, data) { stream.feed(state, sse.Event("", chunk(data))) },
     fn(_) { Error(types.UnexpectedEnd) },

@@ -10,11 +10,20 @@
   "provider_protocols_test.py",
 ]
 "src/albedo/harness/sdk/network*.gleam" = ["network_test.py", "discord_test.py"]
-"src/albedo/openai_api/stream_http.gleam" = [
+"packages/albedo_model_stream/src/albedo_model_stream/http.gleam" = [
   "provider_timeout_test.py",
   "provider_protocols_test.py",
   "network_test.py",
   "stream_pressure_test.py",
+]
+# The reducer every provider stream is built from.
+"packages/albedo_model_stream/**" = [
+  "provider_protocols_test.py",
+  "anthropic_api_test.py",
+  "antigravity_test.py",
+  "integration_test.py",
+  "bedrock_effort_catalog_test.py",
+  "web_search_test.py",
 ]
 # OpenAI-compatible /models lists and the host cache of them.
 "src/albedo/harness/sdk/model_lists.gleam" = [

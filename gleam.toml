@@ -35,6 +35,7 @@ albedo_image = { path = "packages/albedo_image" }
 albedo_json = { path = "packages/albedo_json" }
 albedo_jwt = { path = "packages/albedo_jwt" }
 albedo_model = { path = "packages/albedo_model" }
+albedo_model_stream = { path = "packages/albedo_model_stream" }
 albedo_oauth = { path = "packages/albedo_oauth" }
 albedo_ports = { path = "packages/albedo_ports" }
 albedo_process = { path = "packages/albedo_process" }

@@ -1,0 +1,16 @@
+name = "albedo_model_stream"
+version = "0.1.0"
+description = "Reduces a provider's streamed response into model events and a finished turn, over one shared HTTP pump"
+# The albedo repository's licence; see robot-docs/workspace-packages.md.
+licences = ["AGPL-3.0-only"]
+gleam = ">= 1.19.0"
+target = "erlang"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+albedo_clock = { path = "../albedo_clock" }
+albedo_http = { path = "../albedo_http" }
+albedo_model = { path = "../albedo_model" }
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"
