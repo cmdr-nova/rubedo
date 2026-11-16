@@ -190,9 +190,15 @@ floor = 1_000_000
 # leaves the same ~24 KB of headroom the previous raise left, plus room for the
 # opt-in checklist extension's table and index (00a16763), which install
 # creates even when it is not enabled.
+# c12043d4 added the downgrade guard: a fresh home creates the
+# breaking_migrations table and its primary-key index and records each
+# breaking migration it runs (five today) before running it, each record its
+# own commit: 2,027,520 -> 2,125,824 B in CI (+98,304, MAD 0). No backup is
+# copied on a fresh home (it has no record yet), so this is the whole cost.
+# The ceiling keeps about 34 KB of headroom, as before.
 [metrics.disk_written_boot]
 kind = "disk"
-ceiling = 2_060_000
+ceiling = 2_160_000
 floor = 200_000
 
 # Median turn of long after warm-up, the home flushed between turns.
