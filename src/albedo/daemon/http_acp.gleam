@@ -9,8 +9,10 @@ import albedo/daemon/acp_session
 import albedo/daemon/http_api
 import albedo/daemon/http_wire
 import albedo/daemon/operations
+import albedo/daemon/refusal
 import albedo/daemon/registry.{type Config, type Message}
 import albedo/daemon/session
+import albedo/daemon/session_lookup
 import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/sdk/editor_mcp
@@ -59,7 +61,7 @@ fn ledger(
 ) -> Result(store.Store, sdk_http_api.Failure) {
   registry.host(registry)
   |> result.map(runtime.ledger)
-  |> result.map_error(http_api.failure)
+  |> result.map_error(refusal.failure)
 }
 
 /// Refuse a change to how an ACP session executes.
@@ -71,7 +73,7 @@ pub fn guard(
   case history.acp_marker(storage.host(ledger), id) {
     Ok(Some(_)) -> Error(owned())
     Ok(None) -> Ok(Nil)
-    Error(reason) -> Error(http_api.failure(reason))
+    Error(reason) -> Error(refusal.unavailable(reason))
   }
 }
 
@@ -149,11 +151,11 @@ fn marked(
   case history.acp_marker(storage.host(ledger), id) {
     Ok(Some(identities)) -> Ok(identities)
     Ok(None) ->
-      case history.get(storage.host(ledger), id) {
+      case session_lookup.info(storage.host(ledger), id) {
         Ok(_) -> Error(not_acp())
-        Error(_) -> Error(http_api.failure("session not found"))
+        Error(reason) -> Error(refusal.failure(reason))
       }
-    Error(reason) -> Error(http_api.failure(reason))
+    Error(reason) -> Error(refusal.unavailable(reason))
   }
 }
 
@@ -190,7 +192,7 @@ fn take_attachment(
     Ok(Ok(attached)) -> Ok(attached)
     Ok(Error(acp_attachments.AttachmentHeld)) -> Error(held())
     Ok(Error(acp_attachments.SessionUnavailable(reason))) ->
-      Error(http_api.failure(reason))
+      Error(refusal.failure(reason))
     Error(reason) ->
       Error(sdk_http_api.Failure(503, "daemon_unavailable", reason))
   }
@@ -255,14 +257,14 @@ pub fn attach(
     use _ <- result.try(http_api.json_parameters(req, []))
     use digest <- result.try(http_api.require_attachment_token(req))
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     let ledger = runtime.ledger(host)
     use identities <- result.try(marked(ledger, id))
     use attach <- result.try(http_api.acp_attach(req))
     use info <- result.try(
-      history.get(storage.host(ledger), id)
-      |> result.map_error(http_api.failure),
+      session_lookup.info(storage.host(ledger), id)
+      |> result.map_error(refusal.failure),
     )
     use _ <- result.try(
       case
@@ -279,10 +281,10 @@ pub fn attach(
       },
     )
     use worker <- result.try(
-      registry.lookup(registry, id) |> result.map_error(http_api.failure),
+      registry.lookup(registry, id) |> result.map_error(refusal.failure),
     )
     use capture <- result.try(
-      session.capture(worker) |> result.map_error(http_api.failure),
+      session.capture(worker) |> result.map_error(refusal.failure),
     )
     let #(view, installed) = acp_attachments.read(id)
     use _ <- result.try(
@@ -320,7 +322,7 @@ pub fn attach(
       True ->
         acp_session.candidate(config.home, attach.servers, catalogues)
         |> result.map(Some)
-        |> result.map_error(http_api.failure)
+        |> result.map_error(refusal.unavailable)
     })
     let created = !acp_attachments.holds(id, digest)
     use #(lease, generation) <- result.try(take_attachment(ledger, id, digest))
@@ -389,7 +391,7 @@ fn publish_overlay_and_reload(
         )
       acp_session.AttachmentChanged ->
         overlay_failed("the attachment changed while the overlay was prepared")
-      acp_session.Storage(reason) -> http_api.failure(reason)
+      acp_session.Storage(reason) -> refusal.unavailable(reason)
       acp_session.Uncertain ->
         sdk_http_api.Failure(
           503,
@@ -412,7 +414,7 @@ fn active_turn(
     Some(run_id) -> {
       use members <- result.try(
         operations.turn_inputs(ledger, run_id)
-        |> result.map_error(http_api.failure),
+        |> result.map_error(refusal.unavailable),
       )
       let acp_input =
         list.find_map(members, fn(member) {

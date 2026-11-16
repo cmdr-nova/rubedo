@@ -2,6 +2,7 @@
 
 import albedo/daemon/http_acp
 import albedo/daemon/http_api
+import albedo/daemon/refusal
 import albedo/daemon/registry
 import albedo/daemon/session
 import albedo/daemon/shell_commands
@@ -14,44 +15,6 @@ import gleam/http/response
 import gleam/json
 import gleam/result
 import mist
-
-fn failure(reason: String) -> sdk_http_api.Failure {
-  case reason {
-    "shell_command_conflict" ->
-      sdk_http_api.Failure(
-        409,
-        reason,
-        "command identity already has different intent",
-      )
-    "shell_command_busy" ->
-      sdk_http_api.Failure(
-        409,
-        reason,
-        "one command is already running or 32 outcomes await commitment",
-      )
-    "shell_command_not_found" ->
-      sdk_http_api.Failure(404, reason, "shell command not found")
-    "shell_command_remote_unsupported" ->
-      sdk_http_api.Failure(
-        409,
-        reason,
-        "human shell commands do not support remote workspaces",
-      )
-    "invalid_shell_command" ->
-      sdk_http_api.Failure(
-        400,
-        reason,
-        "command must contain 1 to 16384 UTF-8 bytes and no NUL",
-      )
-    "invalid_shell_output_range" ->
-      sdk_http_api.Failure(
-        400,
-        reason,
-        "offset must be a retained UTF-8 boundary and limit must be 4 to 65536 bytes",
-      )
-    _ -> http_api.failure(reason)
-  }
-}
 
 fn envelope(c: shell_commands.Command) -> response.Response(mist.ResponseData) {
   sdk_http_api.reply(
@@ -74,22 +37,22 @@ pub fn put(
       decode.field("command", decode.string, decode.success),
     ))
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     // Retry reads remain valid before mutable session/workspace checks.
     case shell_commands.read(runtime.ledger(host), id, command_id) {
       Ok(prior) if prior.command == command -> Ok(envelope(prior))
-      Ok(_) -> Error(failure("shell_command_conflict"))
-      Error("shell_command_not_found") -> {
+      Ok(_) -> Error(refusal.failure(refusal.ShellCommandConflict))
+      Error(refusal.ShellCommandNotFound) -> {
         use _ <- result.try(http_acp.guard(registry, id))
         use worker <- result.try(
-          registry.lookup(registry, id) |> result.map_error(http_api.failure),
+          registry.lookup(registry, id) |> result.map_error(refusal.failure),
         )
         session.start_shell_command(worker, command_id, command)
         |> result.map(envelope)
-        |> result.map_error(failure)
+        |> result.map_error(refusal.failure)
       }
-      Error(error) -> Error(failure(error))
+      Error(error) -> Error(refusal.failure(error))
     }
   }
   http_api.answer(outcome)
@@ -104,11 +67,11 @@ pub fn read(
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     shell_commands.read(runtime.ledger(host), id, command_id)
     |> result.map(envelope)
-    |> result.map_error(failure)
+    |> result.map_error(refusal.failure)
   }
   http_api.answer(outcome)
 }
@@ -123,20 +86,20 @@ pub fn stop(
     use _ <- result.try(http_api.json_parameters(req, []))
     use _ <- result.try(sdk_http_api.empty_body(req))
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     use prior <- result.try(
       shell_commands.read(runtime.ledger(host), id, command_id)
-      |> result.map_error(failure),
+      |> result.map_error(refusal.failure),
     )
     case prior.status {
       "running" -> {
         use worker <- result.try(
-          registry.lookup(registry, id) |> result.map_error(http_api.failure),
+          registry.lookup(registry, id) |> result.map_error(refusal.failure),
         )
         session.stop_shell_command(worker, command_id)
         |> result.map(envelope)
-        |> result.map_error(failure)
+        |> result.map_error(refusal.failure)
       }
       _ -> Ok(envelope(prior))
     }
@@ -167,11 +130,11 @@ pub fn output(
       shell_commands.preview_limit,
     ))
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     use page <- result.try(
       shell_commands.output(runtime.ledger(host), id, command_id, offset, limit)
-      |> result.map_error(failure),
+      |> result.map_error(refusal.failure),
     )
     Ok(sdk_http_api.reply(
       200,

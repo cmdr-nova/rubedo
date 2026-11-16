@@ -3,6 +3,7 @@
 
 import albedo/daemon/operations
 import albedo/daemon/pastes
+import albedo/daemon/refusal.{type Refusal}
 import albedo/harness/location
 import albedo/harness/sdk/note
 import gleam/bit_array
@@ -29,20 +30,25 @@ pub opaque type Checked {
 pub fn check(
   files: List(Upload),
   workspace: location.Location,
-) -> Result(List(Checked), String) {
+) -> Result(List(Checked), Refusal) {
   use _ <- result.try(case workspace {
     location.Local(_) -> Ok(Nil)
-    location.Remote(..) -> Error("file attachments require a local workspace")
+    location.Remote(..) -> Error(refusal.AttachmentWorkspaceUnsupported)
   })
   use checked <- result.try(
     list.try_map(files, fn(file) {
       use bytes <- result.try(
         bit_array.base64_decode(file.data)
-        |> result.replace_error("attached file is not valid base64"),
+        |> result.replace_error(refusal.AttachmentInvalid(
+          "attached file is not valid base64",
+        )),
       )
       case valid_name(file.name) {
         True -> Ok(Checked(file.name, bytes))
-        False -> Error("attached file must have a plain filename")
+        False ->
+          Error(refusal.AttachmentInvalid(
+            "attached file must have a plain filename",
+          ))
       }
     }),
   )
@@ -52,7 +58,7 @@ pub fn check(
     })
   case total <= max_bytes {
     True -> Ok(checked)
-    False -> Error("attached files exceed 20 MiB")
+    False -> Error(refusal.AttachmentsTooLarge)
   }
 }
 

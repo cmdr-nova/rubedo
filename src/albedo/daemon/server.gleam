@@ -31,6 +31,7 @@ import albedo/daemon/listener
 import albedo/daemon/mail
 import albedo/daemon/moves
 import albedo/daemon/quota
+import albedo/daemon/refusal
 import albedo/daemon/registry.{type Config, type Message, Config, Shutdown}
 import albedo/daemon/session_control
 import albedo/daemon/session_provider
@@ -699,7 +700,10 @@ fn daemon(
     config.home,
     mail.inbox(),
     fn(profile, model, session) {
-      use provider <- result.try(configuration.named(config.home, profile))
+      use provider <- result.try(
+        configuration.named(config.home, profile)
+        |> result.map_error(configuration.explain),
+      )
       runtime.upstream(
         host,
         session,
@@ -1174,7 +1178,7 @@ fn protocol_server(
           quota.latest(runtime.ledger(host))
         })
       {
-        Ok(found) -> result.map_error(found, http_api.failure)
+        Ok(found) -> result.map_error(found, refusal.unavailable)
         Error(Nil) -> Ok([])
       },
     )
@@ -1189,7 +1193,7 @@ fn protocol_server(
       },
     )
     use enabled <- result.try(
-      runtime.global(host) |> result.map_error(http_api.failure),
+      runtime.global(host) |> result.map_error(refusal.unavailable),
     )
     let service_names =
       list.filter_map(enabled, fn(item) {
@@ -1322,7 +1326,7 @@ fn protocol_server(
         )
         use samples <- result.try(
           quota.history(runtime.ledger(host), filter, before, limit + 1)
-          |> result.map_error(http_api.failure),
+          |> result.map_error(refusal.unavailable),
         )
         let shown = list.take(samples, limit)
         let next = case list.length(samples) > limit, list.last(shown) {

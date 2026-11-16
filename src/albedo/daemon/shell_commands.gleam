@@ -3,6 +3,7 @@
 //// persists bounded sanitized output on the core writer, never whole job results.
 
 import albedo/daemon/operations
+import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/shell_capture
 import albedo/daemon/usage
 import albedo/harness/sdk/input
@@ -182,6 +183,20 @@ fn decoder() -> decode.Decoder(Command) {
 const columns =
   "id,command,status,exit_code,output,output_bytes,truncated,error,history_seq,delivery"
 
+fn find_in(
+  db: sqlight.Connection,
+  session: String,
+  id: String,
+) -> Result(Option(Command), String) {
+  store.rows(
+    db,
+    "SELECT " <> columns <> " FROM shell_commands WHERE session=? AND id=?",
+    [sqlight.text(session), sqlight.text(id)],
+    decoder(),
+  )
+  |> result.map(fn(found) { list.first(found) |> option.from_result })
+}
+
 pub fn read_in(
   db: sqlight.Connection,
   session: String,
@@ -192,16 +207,31 @@ pub fn read_in(
     "SELECT " <> columns <> " FROM shell_commands WHERE session=? AND id=?",
     [sqlight.text(session), sqlight.text(id)],
     decoder(),
-    "shell_command_not_found",
+    "shell command not found",
   )
 }
 
+/// The command, or `ShellCommandNotFound` when the session has none by that id.
 pub fn read(
   ledger: store.Store,
   session: String,
   id: String,
-) -> Result(Command, String) {
-  store.snapshot(ledger, read_in(_, session, id))
+) -> Result(Command, Refusal) {
+  use found <- result.try(
+    store.snapshot(ledger, fn(db) {
+      store.rows(
+        db,
+        "SELECT " <> columns <> " FROM shell_commands WHERE session=? AND id=?",
+        [sqlight.text(session), sqlight.text(id)],
+        decoder(),
+      )
+    })
+    |> refusal.storage,
+  )
+  case found {
+    [command, ..] -> Ok(command)
+    [] -> Error(refusal.ShellCommandNotFound)
+  }
 }
 
 pub fn pending_in(
@@ -282,19 +312,24 @@ pub fn admit(
   session: String,
   id: String,
   command: String,
-  available: fn(sqlight.Connection) -> Result(Nil, String),
-) -> Result(#(Command, Bool), String) {
+  available: fn(sqlight.Connection) -> Result(Nil, Refusal),
+) -> Result(#(Command, Bool), Refusal) {
   store.query(ledger, fn(db) {
-    store.transaction(db, fn() {
-      use prior <- result.try(store.rows(
-        db,
-        "SELECT " <> columns <> " FROM shell_commands WHERE session=? AND id=?",
-        [sqlight.text(session), sqlight.text(id)],
-        decoder(),
-      ))
+    store.transaction_with(db, refusal.Unavailable, fn() {
+      use prior <- result.try(
+        store.rows(
+          db,
+          "SELECT "
+            <> columns
+            <> " FROM shell_commands WHERE session=? AND id=?",
+          [sqlight.text(session), sqlight.text(id)],
+          decoder(),
+        )
+        |> refusal.storage,
+      )
       case prior {
         [prior, ..] if prior.command == command -> Ok(#(prior, False))
-        [_, ..] -> Error("shell_command_conflict")
+        [_, ..] -> Error(refusal.ShellCommandConflict)
         [] -> {
           use _ <- result.try(operations.validate_id(id, usage.now()))
           use _ <- result.try(
@@ -304,11 +339,11 @@ pub fn admit(
               && !string.contains(command, "\u{0000}")
             {
               True -> Ok(Nil)
-              False -> Error("invalid_shell_command")
+              False -> Error(refusal.InvalidShellCommand)
             },
           )
           use _ <- result.try(available(db))
-          use pending <- result.try(pending_in(db, session))
+          use pending <- result.try(refusal.storage(pending_in(db, session)))
           // Reserve JSON-escaped command bytes and worst-case 4 KiB preview
           // plus metadata for every future outcome, not only today's preview.
           let reserved =
@@ -327,7 +362,7 @@ pub fn admit(
               || list.length(pending) >= 32
               || reserved > 524_288
             {
-              True -> Error("shell_command_busy")
+              True -> Error(refusal.ShellCommandBusy)
               False -> Ok(Nil)
             },
           )
@@ -336,9 +371,12 @@ pub fn admit(
               db,
               "INSERT INTO shell_commands(session,id,command,status,delivery) VALUES(?,?,?,'running','pending')",
               [sqlight.text(session), sqlight.text(id), sqlight.text(command)],
-            ),
+            )
+            |> refusal.storage,
           )
-          read_in(db, session, id) |> result.map(fn(c) { #(c, True) })
+          read_in(db, session, id)
+          |> result.map(fn(c) { #(c, True) })
+          |> refusal.storage
         }
       }
     })
@@ -582,21 +620,21 @@ fn utf8_prefix(bytes: BitArray) -> String {
 
 /// The output page from byte `offset`, at most `limit` bytes. An offset past
 /// the end or inside a UTF-8 sequence is not a page boundary.
-fn slice(text: BitArray, offset: Int, limit: Int) -> Result(String, String) {
+fn slice(text: BitArray, offset: Int, limit: Int) -> Result(String, Refusal) {
   let size = bit_array.byte_size(text)
   use <- bool.guard(
     offset < 0 || offset > size,
-    Error("invalid_shell_output_range"),
+    Error(refusal.InvalidShellOutputRange),
   )
   let assert Ok(rest) = bit_array.slice(text, offset, size - offset)
   case rest {
     <<byte, _:bytes>> if byte >= 0x80 && byte < 0xC0 ->
-      Error("invalid_shell_output_range")
+      Error(refusal.InvalidShellOutputRange)
     _ ->
       case bit_array.byte_size(rest) <= limit, limit <= 0 {
         True, _ ->
           bit_array.to_string(rest)
-          |> result.replace_error("invalid_shell_output_range")
+          |> result.replace_error(refusal.InvalidShellOutputRange)
         _, True -> Ok("")
         False, False -> {
           let assert Ok(cut) = bit_array.slice(rest, 0, limit)
@@ -615,9 +653,10 @@ pub fn output(
   id: String,
   offset: Int,
   limit: Int,
-) -> Result(#(String, Option(Int)), String) {
+) -> Result(#(String, Option(Int)), Refusal) {
   store.snapshot(ledger, fn(db) {
-    use c <- result.try(read_in(db, session, id))
+    use found <- result.try(refusal.storage(find_in(db, session, id)))
+    use c <- result.try(option.to_result(found, refusal.ShellCommandNotFound))
     use _ <- result.try(
       case
         offset >= 0
@@ -626,7 +665,7 @@ pub fn output(
         && limit <= preview_limit
       {
         True -> Ok(Nil)
-        False -> Error("invalid_shell_output_range")
+        False -> Error(refusal.InvalidShellOutputRange)
       },
     )
     use #(bytes, start) <- result.try(case capture_root(db) {
@@ -639,15 +678,18 @@ pub fn output(
           )
         {
           Ok(bytes) -> Ok(#(bytes, offset))
-          Error("missing") -> stored_chunks(db, session, id, offset, limit)
-          Error(error) -> Error("shell output unreadable: " <> error)
+          Error("missing") ->
+            stored_chunks(db, session, id, offset, limit)
+            |> refusal.storage
+          Error(error) ->
+            Error(refusal.Unavailable("shell output unreadable: " <> error))
         }
-      None -> stored_chunks(db, session, id, offset, limit)
+      None -> stored_chunks(db, session, id, offset, limit) |> refusal.storage
     })
     use text <- result.try(slice(bytes, offset - start, limit))
     let next = offset + string.byte_size(text)
     use _ <- result.try(case next == offset && offset < c.output_bytes {
-      True -> Error("shell_output_lost")
+      True -> Error(refusal.Unavailable("shell_output_lost"))
       False -> Ok(Nil)
     })
     Ok(

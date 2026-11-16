@@ -4,7 +4,8 @@
 
 import albedo/daemon/conversation
 import albedo/daemon/family
-import albedo/harness/sdk/history
+import albedo/daemon/refusal.{type Refusal}
+import albedo/daemon/session_lookup
 import albedo/harness/sdk/session_info
 import albedo/harness/sdk/store
 import gleam/dynamic/decode
@@ -59,7 +60,7 @@ pub fn page(
   filter: Filter,
   after: Option(Key),
   limit: Int,
-) -> Result(Page, String) {
+) -> Result(Page, Refusal) {
   store.snapshot(ledger, fn(db) {
     use selected <- result.try(select_in(db, filter, after, limit))
     let #(rows, group) = selected
@@ -84,7 +85,7 @@ pub fn page(
 pub fn ids(
   ledger: store.Store,
   filter: Filter,
-) -> Result(List(String), String) {
+) -> Result(List(String), Refusal) {
   store.snapshot(ledger, fn(db) {
     use selection <- result.try(filter_in(db, filter))
     let #(where, arguments, _) = selection
@@ -96,23 +97,24 @@ pub fn ids(
       arguments,
       decode.field(0, decode.string, decode.success),
     )
+    |> refusal.storage
   })
 }
 
 fn filter_in(
   db: sqlight.Connection,
   filter: Filter,
-) -> Result(#(String, List(sqlight.Value), Option(family.Facts)), String) {
+) -> Result(#(String, List(sqlight.Value), Option(family.Facts)), Refusal) {
   use group <- result.try(case filter.family {
     None -> Ok(None)
     Some(id) -> {
-      use _ <- result.try(history.read_info(db, id))
-      family.capture_in(db, id) |> result.map(Some)
+      use _ <- result.try(session_lookup.info_in(db, id))
+      family.capture_in(db, id) |> result.map(Some) |> refusal.storage
     }
   })
   use _ <- result.try(case filter.parent {
     None -> Ok(Nil)
-    Some(id) -> history.read_info(db, id) |> result.replace(Nil)
+    Some(id) -> session_lookup.info_in(db, id) |> result.replace(Nil)
   })
   let group_clause = case group {
     None -> #("", [])
@@ -178,7 +180,7 @@ fn select_in(
   filter: Filter,
   after: Option(Key),
   limit: Int,
-) -> Result(#(List(Key), Option(family.Facts)), String) {
+) -> Result(#(List(Key), Option(family.Facts)), Refusal) {
   use selection <- result.try(filter_in(db, filter))
   let #(where, arguments, group) = selection
   let activity = "COALESCE(s.activity_at,0)"
@@ -238,7 +240,8 @@ fn select_in(
         use activity <- decode.field(2, decode.int)
         decode.success(Key(opens, activity, id))
       },
-    ),
+    )
+    |> refusal.storage,
   )
   Ok(#(rows, group))
 }

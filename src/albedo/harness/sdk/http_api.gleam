@@ -188,13 +188,22 @@ pub fn etag(encoded: String) -> String {
   "\"" <> hash <> "\""
 }
 
+/// Why a client-chosen resource id is refused.
+pub type IdentityFailure {
+  /// Not a lowercase UUIDv7.
+  IdentityInvalid
+  /// Created more than five minutes ahead of the daemon's clock.
+  IdentityFuture
+  /// Created more than seven days before the daemon's clock.
+  IdentityExpired
+}
+
 /// Accept a client-chosen UUIDv7 resource identity within the clock window.
-/// Errors are `operation_invalid`, `operation_future`, or `operation_expired`.
-pub fn validate_id(id: String, now: Int) -> Result(Nil, String) {
+pub fn validate_id(id: String, now: Int) -> Result(Nil, IdentityFailure) {
   case uuid_v7_timestamp(bit_array.from_string(id)) {
-    Error(Nil) -> Error("operation_invalid")
-    Ok(timestamp) if timestamp > now + 300_000 -> Error("operation_future")
-    Ok(timestamp) if timestamp < now - 604_800_000 -> Error("operation_expired")
+    Error(Nil) -> Error(IdentityInvalid)
+    Ok(timestamp) if timestamp > now + 300_000 -> Error(IdentityFuture)
+    Ok(timestamp) if timestamp < now - 604_800_000 -> Error(IdentityExpired)
     Ok(_) -> Ok(Nil)
   }
 }

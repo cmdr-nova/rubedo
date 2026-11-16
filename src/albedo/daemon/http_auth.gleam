@@ -4,6 +4,7 @@ import albedo/daemon/bus
 import albedo/daemon/conversation
 import albedo/daemon/core_settings
 import albedo/daemon/http_api
+import albedo/daemon/refusal
 import albedo/daemon/registry.{type Config, type Message}
 import albedo/daemon/settings
 import albedo/harness/capability_catalog
@@ -50,7 +51,7 @@ pub fn settings(
     case req.method {
       Get -> {
         use host <- result.try(
-          registry.host(registry) |> result.map_error(http_api.failure),
+          registry.host(registry) |> result.map_error(refusal.failure),
         )
         use observed <- result.try(
           settings.observe_group(
@@ -88,7 +89,7 @@ pub fn settings(
         }
         use patch <- result.try(sdk_http_api.body(req, allowed, decode.dynamic))
         use host <- result.try(
-          registry.host(registry) |> result.map_error(http_api.failure),
+          registry.host(registry) |> result.map_error(refusal.failure),
         )
         let logins = runtime.logins(host)
         let providers =
@@ -110,7 +111,7 @@ pub fn settings(
           True ->
             composition.composition_revision(config.home)
             |> result.map(Some)
-            |> result.map_error(http_api.failure)
+            |> result.map_error(refusal.unavailable)
           False -> Ok(None)
         })
         use changed <- result.try(
@@ -157,10 +158,10 @@ pub fn settings(
         }
         use revision <- result.try(
           composition.composition_revision(config.home)
-          |> result.map_error(http_api.failure),
+          |> result.map_error(refusal.unavailable),
         )
         use enabled <- result.try(
-          runtime.global(host) |> result.map_error(http_api.failure),
+          runtime.global(host) |> result.map_error(refusal.unavailable),
         )
         let service_names =
           list.filter_map(enabled, fn(item) {
@@ -287,7 +288,7 @@ pub fn auth(
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     use value <- result.try(
       auth_accounts.auth_snapshot(
@@ -311,7 +312,7 @@ pub fn login(
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
     use logins <- result.try(
-      registry.logins(registry) |> result.map_error(http_api.failure),
+      registry.logins(registry) |> result.map_error(refusal.unavailable),
     )
     case req.method {
       Put -> {
@@ -448,7 +449,7 @@ fn resolved_login(
   provider: String,
 ) -> Result(#(Option(oauth.Login), Option(oauth.Keep)), sdk_http_api.Failure) {
   use host <- result.try(
-    registry.host(registry) |> result.map_error(http_api.failure),
+    registry.host(registry) |> result.map_error(refusal.failure),
   )
   case extension.resolve_login(runtime.installed(host), config.home, provider) {
     None -> Ok(#(None, None))
@@ -473,7 +474,7 @@ pub fn account(
       ))
       use _ <- result.try(http_api.json_parameters(req, []))
       use host <- result.try(
-        registry.host(registry) |> result.map_error(http_api.failure),
+        registry.host(registry) |> result.map_error(refusal.failure),
       )
       use value <- result.try(
         auth_accounts.rename_account(
@@ -491,7 +492,7 @@ pub fn account(
       use _ <- result.try(http_api.json_parameters(req, []))
       use _ <- result.try(sdk_http_api.empty_body(req))
       use host <- result.try(
-        registry.host(registry) |> result.map_error(http_api.failure),
+        registry.host(registry) |> result.map_error(refusal.failure),
       )
       use _ <- result.try(
         auth_accounts.remove_account(
@@ -531,11 +532,10 @@ fn resolve_global_capabilities(
     decode.run(submitted, decoder)
     |> result.replace_error("invalid capability choices"),
   )
-  use catalog <- result.try(session_catalog.inspect(
-    home,
-    runtime.inventory(host),
-    id,
-  ))
+  use catalog <- result.try(
+    session_catalog.inspect(home, runtime.inventory(host), id)
+    |> result.map_error(session_catalog.failure_text),
+  )
   use _ <- result.try(case catalog.revision == revision {
     True -> Ok(Nil)
     False -> Error("catalog changed; refresh before changing a capability")

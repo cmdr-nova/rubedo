@@ -7,7 +7,9 @@ import albedo/daemon/folders
 import albedo/daemon/hosts
 import albedo/daemon/http_api
 import albedo/daemon/http_wire
+import albedo/daemon/refusal
 import albedo/daemon/registry.{type Config, type Message}
+import albedo/daemon/session_lookup
 import albedo/daemon/session_provider
 import albedo/daemon/storage_report
 import albedo/daemon/usage
@@ -17,7 +19,6 @@ import albedo/harness/extension/selection
 import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
-import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/storage
@@ -51,7 +52,7 @@ pub fn hosts(
     )
     use limit <- result.try(http_api.limit_parameter(parameters, 50))
     use sessions <- result.try(
-      registry.list(registry) |> result.map_error(http_api.failure),
+      registry.list(registry) |> result.map_error(refusal.unavailable),
     )
     let targets = case list.key_find(parameters, "target") {
       Ok(target) -> [target]
@@ -131,7 +132,7 @@ pub fn usage_summary(
     use offset <- result.try(utc_offset(parameters))
     use filter <- result.try(usage_filter(parameters))
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     let now = clock.system_ms()
     use summary <- result.try(
@@ -142,7 +143,7 @@ pub fn usage_summary(
         offset * 60_000,
         filter,
       )
-      |> result.map_error(http_api.failure),
+      |> result.map_error(refusal.unavailable),
     )
     Ok(sdk_http_api.reply(
       200,
@@ -272,7 +273,7 @@ pub fn workspaces(
           _ -> Error(sdk_http_api.invalid("include requires location"))
         })
         use sessions <- result.try(
-          registry.list(registry) |> result.map_error(http_api.failure),
+          registry.list(registry) |> result.map_error(refusal.unavailable),
         )
         let workspaces =
           list.fold(sessions, dict.new(), fn(workspaces, info) {
@@ -471,11 +472,11 @@ pub fn changes(
         Error(sdk_http_api.invalid("base must be uncommitted or upstream"))
     })
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     use info <- result.try(
-      history.get(storage.host(runtime.ledger(host)), id)
-      |> result.map_error(http_api.failure),
+      session_lookup.info(storage.host(runtime.ledger(host)), id)
+      |> result.map_error(refusal.failure),
     )
     use workspace <- result.try(
       location.parse(info.cwd)
@@ -605,11 +606,11 @@ pub fn file(
       |> result.replace_error(sdk_http_api.invalid("path is required")),
     )
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     use info <- result.try(
-      history.get(storage.host(runtime.ledger(host)), id)
-      |> result.map_error(http_api.failure),
+      session_lookup.info(storage.host(runtime.ledger(host)), id)
+      |> result.map_error(refusal.failure),
     )
     use workspace <- result.try(
       location.parse(info.cwd)
@@ -779,7 +780,7 @@ pub fn models(
           },
         )
         use host <- result.try(
-          registry.host(registry) |> result.map_error(http_api.failure),
+          registry.host(registry) |> result.map_error(refusal.failure),
         )
         use provider <- result.try(
           case
@@ -795,7 +796,9 @@ pub fn models(
                   session_provider.profile_endpoint(config.home, profile.name),
                 )
               })
-              |> result.map_error(http_api.failure)
+              |> result.map_error(fn(why) {
+                refusal.failure(refusal.ProviderUnconfigured(why))
+              })
             Error(_), Ok(provider), endpoint ->
               Ok(#(provider, option.from_result(endpoint)))
             _, _, _ ->
@@ -846,17 +849,17 @@ pub fn models(
         use _ <- result.try(case initial, session {
           "", "" -> Ok(Nil)
           "", id ->
-            history.get(storage.host(runtime.ledger(host)), id)
+            session_lookup.info(storage.host(runtime.ledger(host)), id)
             |> result.map(fn(_) { Nil })
-            |> result.map_error(http_api.failure)
+            |> result.map_error(refusal.failure)
           "true", id if id != "" && profile != None ->
-            case history.get(storage.host(runtime.ledger(host)), id) {
+            case session_lookup.info(storage.host(runtime.ledger(host)), id) {
               Ok(_) ->
                 Error(sdk_http_api.invalid(
                   "initial preview requires a new session ID",
                 ))
-              Error("session not found") -> Ok(Nil)
-              Error(reason) -> Error(http_api.failure(reason))
+              Error(refusal.SessionNotFound) -> Ok(Nil)
+              Error(reason) -> Error(refusal.failure(reason))
             }
           _, _ ->
             Error(sdk_http_api.invalid(
@@ -1086,11 +1089,11 @@ pub fn storage(
     )
     use limit <- result.try(http_api.limit_parameter(parameters, 50))
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     use observed <- result.try(
       storage_report.observe(runtime.ledger(host), config.home)
-      |> result.map_error(http_api.failure),
+      |> result.map_error(refusal.unavailable),
     )
     let base = list.filter(parameters, fn(pair) { pair.0 == "limit" })
     let session_parameters = case list.key_find(parameters, "sessions_next") {

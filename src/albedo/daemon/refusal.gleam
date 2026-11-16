@@ -1,0 +1,461 @@
+//// Why the daemon refuses a request, as a closed set. A producer builds the
+//// variant where it decides; `failure` is the one place that gives each its
+//// HTTP status, problem code and sentence. Dependency and storage failures
+//// that no caller treats specially travel as `Unavailable`.
+
+import albedo/harness/location
+import albedo/harness/sdk/http_api as sdk_http_api
+import albedo/harness/sdk/profiles
+import albedo/text_scalars
+import gleam/int
+import gleam/result
+
+pub type Refusal {
+  /// A resource id already names another intent.
+  IdConflict
+  /// An input id already names another intent.
+  InputConflict
+  IdExpired
+  IdInvalid
+  IdFuture
+  /// An ACP session creation resent with another intent.
+  CreationConflict
+  SessionNotFound
+  SessionExists
+  SessionDeleted
+  DeletionInProgress
+  /// A child address that is not 1 to 32 characters of a-z, 0-9, '-' or '_'.
+  ChildAddressInvalid(detail: String)
+  ChildAddressTaken(name: String)
+  /// The family nests no deeper than the saved limit.
+  DepthLimit(deepest: Int)
+  /// The parent has as many open children as the saved limit allows.
+  ChildrenLimit(most: Int)
+  /// The model choice is empty, over-long or has a control character.
+  ModelMissing
+  EffortUnsupported
+  SavedEffortUnsupported
+  ProviderUnconfigured(profiles.Failure)
+  ProviderProfileUnknown
+  ModelAmbiguous
+  ModelUnavailable(provider: String)
+  SideQuestionNotFound
+  CheckpointNotFound
+  BranchInvalid
+  CheckpointIncomplete(detail: String)
+  TitleGenerationInProgress
+  ActiveOutputUnavailable
+  /// An ACP session lost its editor overlay in a restart.
+  OverlayReattachRequired
+  /// The installed editor overlay needs a reload the editor must request.
+  OverlayReloadFailed
+  AttachmentLost
+  ImageInvalid
+  AttachmentInvalid(detail: String)
+  AttachmentsTooLarge
+  AttachmentWorkspaceUnsupported
+  MessageEmpty
+  InputNotWaiting
+  InputNotEditable
+  ConfigurationChanged
+  FamilyChanged
+  DaemonShuttingDown
+  AdmissionInterrupted
+  SessionHasChildren
+  ContextChanged
+  CatalogChanged
+  HistoryChanged
+  SettingsChanged
+  /// The session is mid-turn or mid-change; `detail` says which.
+  Busy(detail: String)
+  PinMoveUnpinned
+  PinTargetInvalid
+  CandidateUnavailable
+  DuplicateCandidatePreference
+  SelectionConflict
+  SelectionInvalid
+  EffortInvalid
+  FastUnsupported(reason: String)
+  FastUnknown(reason: String)
+  QueueFull
+  ShellCommandConflict
+  ShellCommandBusy
+  ShellCommandNotFound
+  ShellCommandRemoteUnsupported
+  InvalidShellCommand
+  InvalidShellOutputRange
+  /// A workspace path the client sent is not usable.
+  WorkspaceInvalid(detail: String)
+  /// A workspace could not be checked right now.
+  WorkspaceUnavailable(detail: String)
+  Unavailable(detail: String)
+}
+
+/// The problem for a storage or dependency failure that carries only text.
+pub fn unavailable(detail: String) -> sdk_http_api.Failure {
+  failure(Unavailable(detail))
+}
+
+/// The sentence a refusal carries, for the places that show a person or a
+/// model only text.
+pub fn explain(refusal: Refusal) -> String {
+  failure(refusal).detail
+}
+
+/// A workspace the daemon could not accept.
+pub fn workspace(failure: location.Failure) -> Refusal {
+  case failure {
+    location.Invalid(detail) -> WorkspaceInvalid(detail)
+    location.Unavailable(detail) -> WorkspaceUnavailable(detail)
+  }
+}
+
+/// A storage or dependency failure no caller treats specially.
+pub fn storage(result: Result(a, String)) -> Result(a, Refusal) {
+  result.map_error(result, Unavailable)
+}
+
+/// The problem a refusal becomes on the wire.
+pub fn failure(refusal: Refusal) -> sdk_http_api.Failure {
+  case refusal {
+    IdConflict ->
+      sdk_http_api.Failure(
+        409,
+        "id_conflict",
+        "resource identity belongs to another intent",
+      )
+    InputConflict ->
+      sdk_http_api.Failure(
+        409,
+        "input_conflict",
+        "input identity belongs to another intent",
+      )
+    IdExpired ->
+      sdk_http_api.Failure(
+        410,
+        "identity_expired",
+        "resource identity is outside its admission window",
+      )
+    IdInvalid ->
+      sdk_http_api.Failure(
+        400,
+        "identity_invalid",
+        "resource identity must be a current UUIDv7",
+      )
+    IdFuture ->
+      sdk_http_api.Failure(
+        400,
+        "identity_future",
+        "resource identity is beyond the allowed future clock window",
+      )
+    CreationConflict ->
+      sdk_http_api.Failure(
+        409,
+        "creation_conflict",
+        "an ACP session with this identity has another intent",
+      )
+    SessionNotFound ->
+      sdk_http_api.Failure(404, "session_not_found", "session was not found")
+    SessionExists ->
+      sdk_http_api.Failure(
+        412,
+        "session_exists",
+        "session resource already exists",
+      )
+    SessionDeleted ->
+      sdk_http_api.Failure(
+        410,
+        "session_deleted",
+        "session resource was deleted",
+      )
+    DeletionInProgress ->
+      sdk_http_api.Failure(
+        409,
+        "deletion_in_progress",
+        "session deletion is in progress",
+      )
+    ChildAddressInvalid(detail) ->
+      sdk_http_api.Failure(400, "child_address_invalid", detail)
+    ChildAddressTaken(name) ->
+      sdk_http_api.Failure(
+        409,
+        "child_address_conflict",
+        text_scalars.take("a child named '" <> name <> "' already exists", 4096),
+      )
+    DepthLimit(deepest) ->
+      sdk_http_api.Failure(
+        503,
+        "request_unavailable",
+        "agents nest at most "
+          <> int.to_string(deepest)
+          <> " deep; mail a session by id instead of nesting to reach it",
+      )
+    ChildrenLimit(most) ->
+      sdk_http_api.Failure(
+        503,
+        "request_unavailable",
+        "at most "
+          <> int.to_string(most)
+          <> " open children; close one you are done with first",
+      )
+    ModelMissing ->
+      sdk_http_api.Failure(400, "model_selection_invalid", "expected a model")
+    EffortUnsupported ->
+      sdk_http_api.Failure(400, "model_selection_invalid", "unsupported effort")
+    SavedEffortUnsupported ->
+      sdk_http_api.Failure(
+        400,
+        "model_selection_invalid",
+        "saved profile effort is unsupported by this model",
+      )
+    ProviderUnconfigured(why) ->
+      sdk_http_api.Failure(409, "provider_unconfigured", profiles.explain(why))
+    ProviderProfileUnknown ->
+      sdk_http_api.Failure(
+        400,
+        "provider_profile_unknown",
+        "provider profile was not found",
+      )
+    ModelAmbiguous ->
+      sdk_http_api.Failure(
+        409,
+        "model_ambiguous",
+        "model is available from multiple providers; use provider/model",
+      )
+    ModelUnavailable(provider) ->
+      sdk_http_api.Failure(
+        409,
+        "model_unavailable",
+        "model is not available from provider " <> provider,
+      )
+    SideQuestionNotFound ->
+      sdk_http_api.Failure(
+        404,
+        "side_question_not_found",
+        "side question not found",
+      )
+    CheckpointNotFound ->
+      sdk_http_api.Failure(404, "checkpoint_not_found", "checkpoint not found")
+    BranchInvalid ->
+      sdk_http_api.Failure(
+        400,
+        "checkpoint_invalid",
+        "invalid branch checkpoint or session id",
+      )
+    CheckpointIncomplete(detail) ->
+      sdk_http_api.Failure(409, "checkpoint_invalid", detail)
+    TitleGenerationInProgress ->
+      sdk_http_api.Failure(
+        409,
+        "title_generation_in_progress",
+        "title generation is already running",
+      )
+    ActiveOutputUnavailable ->
+      sdk_http_api.Failure(
+        503,
+        "active_output_unavailable",
+        "unfinished output is unavailable",
+      )
+    OverlayReattachRequired ->
+      sdk_http_api.Failure(
+        409,
+        "overlay_reattach_required",
+        "the editor MCP overlay was lost after a restart; resume from the editor to resupply it",
+      )
+    OverlayReloadFailed ->
+      sdk_http_api.Failure(
+        409,
+        "overlay_installed_reload_failed",
+        "the installed editor MCP overlay requires a reload; resume from the editor to retry",
+      )
+    AttachmentLost ->
+      sdk_http_api.Failure(
+        409,
+        "attachment_lost",
+        "this connection no longer holds the session's attachment",
+      )
+    ImageInvalid ->
+      sdk_http_api.Failure(400, "image_invalid", "image payload is invalid")
+    AttachmentInvalid(detail) ->
+      sdk_http_api.Failure(400, "attachment_invalid", detail)
+    AttachmentsTooLarge ->
+      sdk_http_api.Failure(
+        413,
+        "attachments_too_large",
+        "attached files exceed 20 MiB",
+      )
+    AttachmentWorkspaceUnsupported ->
+      sdk_http_api.Failure(
+        400,
+        "attachment_workspace_unsupported",
+        "file attachments require a local workspace",
+      )
+    MessageEmpty ->
+      sdk_http_api.Failure(400, "message_empty", "message is empty")
+    InputNotWaiting ->
+      sdk_http_api.Failure(
+        409,
+        "input_not_waiting",
+        "the session already read this input, or it was cancelled",
+      )
+    InputNotEditable ->
+      sdk_http_api.Failure(
+        409,
+        "input_not_editable",
+        "only a person's typed message can be held or edited",
+      )
+    ConfigurationChanged ->
+      sdk_http_api.Failure(
+        412,
+        "configuration_changed",
+        "observed configuration or family changed",
+      )
+    FamilyChanged ->
+      sdk_http_api.Failure(
+        412,
+        "family_changed",
+        "observed configuration or family changed",
+      )
+    DaemonShuttingDown ->
+      sdk_http_api.Failure(503, "daemon_unavailable", "daemon is unavailable")
+    AdmissionInterrupted ->
+      sdk_http_api.Failure(
+        503,
+        "daemon_unavailable",
+        "the session stopped before its input was admitted; retry the same input id",
+      )
+    SessionHasChildren ->
+      sdk_http_api.Failure(
+        409,
+        "session_has_children",
+        "leaf deletion requires a session without children",
+      )
+    ContextChanged ->
+      sdk_http_api.Failure(
+        410,
+        "context_changed",
+        "prepared context changed; read a new snapshot",
+      )
+    CatalogChanged ->
+      sdk_http_api.Failure(
+        409,
+        "catalog_changed",
+        "discovery changed; refresh the catalog",
+      )
+    HistoryChanged ->
+      sdk_http_api.Failure(
+        409,
+        "history_changed",
+        "history changed while the summary was written",
+      )
+    SettingsChanged ->
+      sdk_http_api.Failure(
+        412,
+        "settings_changed",
+        "provider settings changed during the edit",
+      )
+    Busy(detail) -> sdk_http_api.Failure(409, "session_busy", detail)
+    PinMoveUnpinned ->
+      sdk_http_api.Failure(
+        400,
+        "pin_move_unpinned",
+        "only a pinned session can be moved among the pins",
+      )
+    PinTargetInvalid ->
+      sdk_http_api.Failure(
+        409,
+        "pin_target_invalid",
+        "the session to move before is not pinned",
+      )
+    CandidateUnavailable ->
+      sdk_http_api.Failure(
+        409,
+        "candidate_unavailable",
+        "selected capability is unavailable",
+      )
+    DuplicateCandidatePreference ->
+      sdk_http_api.Failure(
+        400,
+        "candidate_conflict",
+        "duplicate candidate preference",
+      )
+    SelectionConflict ->
+      sdk_http_api.Failure(
+        400,
+        "selection_conflict",
+        "choose one compaction strategy in a selection patch",
+      )
+    SelectionInvalid ->
+      sdk_http_api.Failure(
+        400,
+        "selection_invalid",
+        "selected extensions have incompatible capabilities or unmet dependencies",
+      )
+    EffortInvalid ->
+      sdk_http_api.Failure(
+        400,
+        "effort_invalid",
+        "unsupported reasoning effort",
+      )
+    FastUnsupported(reason) ->
+      sdk_http_api.Failure(
+        400,
+        "fast_unsupported",
+        "fast mode unavailable: " <> reason,
+      )
+    FastUnknown(reason) ->
+      sdk_http_api.Failure(
+        400,
+        "fast_unknown",
+        "cannot verify fast mode: " <> reason,
+      )
+    QueueFull ->
+      sdk_http_api.Failure(429, "queue_full", "the session's inbox is full")
+    ShellCommandConflict ->
+      sdk_http_api.Failure(
+        409,
+        "shell_command_conflict",
+        "command identity already has different intent",
+      )
+    ShellCommandBusy ->
+      sdk_http_api.Failure(
+        409,
+        "shell_command_busy",
+        "one command is already running or 32 outcomes await commitment",
+      )
+    ShellCommandNotFound ->
+      sdk_http_api.Failure(
+        404,
+        "shell_command_not_found",
+        "shell command not found",
+      )
+    ShellCommandRemoteUnsupported ->
+      sdk_http_api.Failure(
+        409,
+        "shell_command_remote_unsupported",
+        "human shell commands do not support remote workspaces",
+      )
+    InvalidShellCommand ->
+      sdk_http_api.Failure(
+        400,
+        "invalid_shell_command",
+        "command must contain 1 to 16384 UTF-8 bytes and no NUL",
+      )
+    InvalidShellOutputRange ->
+      sdk_http_api.Failure(
+        400,
+        "invalid_shell_output_range",
+        "offset must be a retained UTF-8 boundary and limit must be 4 to 65536 bytes",
+      )
+    WorkspaceInvalid(detail) ->
+      sdk_http_api.Failure(400, "workspace_invalid", detail)
+    WorkspaceUnavailable(detail) ->
+      sdk_http_api.Failure(503, "workspace_unavailable", detail)
+    Unavailable(detail) ->
+      sdk_http_api.Failure(
+        503,
+        "request_unavailable",
+        text_scalars.take(detail, 4096),
+      )
+  }
+}

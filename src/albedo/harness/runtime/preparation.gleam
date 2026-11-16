@@ -101,11 +101,10 @@ pub fn build_cached(
     use _ <- result.try(case basis {
       None -> Ok(Nil)
       Some(observed) -> {
-        use after <- result.try(session_catalog.inputs(
-          settings.home(),
-          inventory,
-          id,
-        ))
+        use after <- result.try(
+          session_catalog.inputs(settings.home(), inventory, id)
+          |> result.map_error(session_catalog.failure_text),
+        )
         case after.key == observed.inputs {
           True -> Ok(Nil)
           False -> Error("composition inputs changed during preparation")

@@ -138,12 +138,14 @@ pub fn observe_composition(
   runtime: Runtime,
   home: String,
   id: String,
-) -> Result(CompositionObservation, String) {
-  ask(
+) -> Result(CompositionObservation, session_catalog.Failure) {
+  call(
     runtime,
-    runtime_state.observe_call_ms,
+    admission.Observation,
+    "",
     runtime_state.ObserveComposition(home, id, _),
-    "composition observation",
+    runtime_state.observe_call_ms,
+    fn(reason) { Error(session_catalog.Failed(reason)) },
   )
 }
 
@@ -185,12 +187,14 @@ pub fn observe_catalog(
   runtime: Runtime,
   home: String,
   id: String,
-) -> Result(CatalogObservation, String) {
-  ask(
+) -> Result(CatalogObservation, session_catalog.Failure) {
+  call(
     runtime,
-    runtime_state.observe_call_ms,
+    admission.Observation,
+    "",
     runtime_state.ObserveCatalog(home, id, _),
-    "catalog observation",
+    runtime_state.observe_call_ms,
+    fn(reason) { Error(session_catalog.Failed(reason)) },
   )
 }
 
@@ -1126,11 +1130,11 @@ fn refuse(
       True
     }
     runtime_state.ObserveComposition(_, _, reply) -> {
-      process.send(reply, Error(reason))
+      process.send(reply, Error(session_catalog.Failed(reason)))
       True
     }
     runtime_state.ObserveCatalog(_, _, reply) -> {
-      process.send(reply, Error(reason))
+      process.send(reply, Error(session_catalog.Failed(reason)))
       True
     }
     runtime_state.ObserveLoaded(_, reply) -> {
@@ -1436,7 +1440,7 @@ fn serve(
             dict.get(state.compositions, id) |> option.from_result
           {
             current if current != captured ->
-              Some("loaded composition changed during observation")
+              Some(session_catalog.Superseded(session_catalog.LoadedComposition))
             _ ->
               case discovered {
                 Error(reason) -> Some(reason)
@@ -1448,9 +1452,7 @@ fn serve(
           // An ordinary reload may settle between capture and completion. Retry
           // fresh work through admission; never publish the superseded result.
           let stale = case failure {
-            Some("loaded composition changed during observation")
-            | Some("composition inputs changed during discovery")
-            | Some("composition inputs changed during observation") -> True
+            Some(session_catalog.Superseded(_)) -> True
             _ -> False
           }
           case stale && retries > 0 {
@@ -1491,9 +1493,14 @@ fn serve(
                   runtime_state.CatalogResult(value)
                 ->
                   process.send(reply, case failure {
-                    Some("loaded composition changed during observation") ->
-                      Error("loaded composition changed during observation")
-                    Some("session not found") -> Error("session not found")
+                    Some(session_catalog.Superseded(
+                      session_catalog.LoadedComposition,
+                    ))
+                    | Some(session_catalog.SessionMissing) ->
+                      Error(option.unwrap(
+                        failure,
+                        session_catalog.SessionMissing,
+                      ))
                     // A desired-read failure must retain available loaded commands.
                     Some(reason) ->
                       case value {
@@ -2205,7 +2212,8 @@ pub fn fast_mode(
     resolve_effort(runtime, home, profile, provider, model, effort),
     enabled_for(runtime, session)
   {
-    Error(error), _ | _, Error(error) -> extension.FastUnknown(error)
+    Error(error), _ -> extension.FastUnknown(effort_error_text(error))
+    _, Error(error) -> extension.FastUnknown(error)
     Ok(effort), Ok(selected) ->
       extension.fast_mode(
         selected,
@@ -2334,6 +2342,24 @@ pub fn profile_effort_override(
   |> option.then(fn(rules) { rules.efforts(home, provider, model) })
 }
 
+/// Why saved reasoning intent cannot be resolved.
+pub type EffortError {
+  /// The profile's saved effort is not one this model takes.
+  SavedEffortUnsupported
+  /// The choice names no reasoning effort.
+  EffortUnknown(String)
+  EffortProfile(configuration.Failure)
+}
+
+pub fn effort_error_text(error: EffortError) -> String {
+  case error {
+    SavedEffortUnsupported ->
+      "saved profile effort is unsupported by this model"
+    EffortUnknown(level) -> "unsupported reasoning effort: " <> level
+    EffortProfile(failure) -> configuration.explain(failure)
+  }
+}
+
 /// Resolve saved reasoning intent at the provider boundary: a saved level
 /// becomes the effort requests ask for. Null retains legacy omission; reserved
 /// choices never reach a provider encoder.
@@ -2344,17 +2370,20 @@ pub fn resolve_effort(
   provider: String,
   model: String,
   choice: Option(String),
-) -> Result(Option(types.Effort), String) {
+) -> Result(Option(types.Effort), EffortError) {
   use configured <- result.try(case profile {
     "" -> Ok(None)
-    _ -> configuration.named(home, profile) |> result.map(fn(p) { p.effort })
+    _ ->
+      configuration.named(home, profile)
+      |> result.map(fn(p) { p.effort })
+      |> result.map_error(EffortProfile)
   })
   use _ <- result.try(case choice, configured {
     Some("inherit"), Some(level) if level != "default" && level != "inherit" -> {
       let efforts = profile_efforts(runtime, home, profile, provider, model)
       case types.parse_effort(level) |> result.map(list.contains(efforts, _)) {
         Ok(True) -> Ok(Nil)
-        _ -> Error("saved profile effort is unsupported by this model")
+        _ -> Error(SavedEffortUnsupported)
       }
     }
     _, _ -> Ok(Nil)
@@ -2403,11 +2432,12 @@ pub fn resolve_effort(
     Some(level) ->
       types.parse_effort(level)
       |> result.map(Some)
-      |> result.replace_error("unsupported reasoning effort: " <> level)
+      |> result.replace_error(EffortUnknown(level))
   }
 }
 
 pub type UpstreamError {
+  Profile(configuration.Failure)
   FastUnavailable(String)
   FastUnknown(String)
   Other(String)
@@ -2415,6 +2445,7 @@ pub type UpstreamError {
 
 pub fn upstream_error_text(error: UpstreamError) -> String {
   case error {
+    Profile(failure) -> configuration.explain(failure)
     FastUnavailable(reason) -> "fast mode unavailable: " <> reason
     FastUnknown(reason) -> "cannot verify fast mode: " <> reason
     Other(reason) -> reason
@@ -2438,11 +2469,17 @@ pub fn upstream(
     _ ->
       configuration.named(home, profile)
       |> result.map(fn(profile) { profile.image_edge })
-      |> result.map_error(Other)
+      |> result.map_error(Profile)
   })
   use effort <- result.try(
     resolve_effort(runtime, home, profile, provider, model, effort)
-    |> result.map_error(Other),
+    |> result.map_error(fn(error) {
+      case error {
+        SavedEffortUnsupported | EffortUnknown(_) ->
+          Other(effort_error_text(error))
+        EffortProfile(failure) -> Profile(failure)
+      }
+    }),
   )
   use selected <- result.try(
     enabled_for(runtime, session) |> result.map_error(Other),
@@ -2761,12 +2798,12 @@ fn observe_window(
           runtime_state.ObserveComposition(home, id, _),
           runtime_state.observe_call_ms,
           answer,
-          fn(reason) { answer(Error(reason)) },
+          fn(reason) { answer(Error(session_catalog.Failed(reason))) },
         )
       case reserved {
         Ok(_) -> reserved
         Error(refusal) -> {
-          answer(Error(refusal_reason(refusal)))
+          answer(Error(session_catalog.Failed(refusal_reason(refusal))))
           reserved
         }
       }
@@ -2775,8 +2812,8 @@ fn observe_window(
     list.try_fold(window, [], fn(ids, _) {
       case process.receive(answers, runtime_state.observe_timeout_ms) {
         Error(Nil) -> Error("runtime composition observation is unavailable")
-        Ok(#(_, Error("session not found"))) -> Ok(ids)
-        Ok(#(_, Error(reason))) -> Error(reason)
+        Ok(#(_, Error(session_catalog.SessionMissing))) -> Ok(ids)
+        Ok(#(_, Error(failure))) -> Error(session_catalog.failure_text(failure))
         Ok(#(id, Ok(observed))) ->
           Ok(case observed.needs_reload {
             True -> [id, ..ids]

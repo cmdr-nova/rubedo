@@ -1105,8 +1105,8 @@ fn fresh_identity(
       use <- ensure(created >= now - retain_ms, identity_expired)
       next()
     }
-    Error("operation_expired") -> Error(identity_expired)
-    Error(_) ->
+    Error(http_api.IdentityExpired) -> Error(identity_expired)
+    Error(http_api.IdentityInvalid) | Error(http_api.IdentityFuture) ->
       Error(#(
         400,
         "identity_invalid",

@@ -30,9 +30,11 @@ import albedo/daemon/migrations/backup as snapshot
 import albedo/daemon/moves
 import albedo/daemon/operations
 import albedo/daemon/quota
+import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/session
 import albedo/daemon/session/creation as session_creation
 import albedo/daemon/session_control
+import albedo/daemon/session_lookup
 import albedo/daemon/session_preferences
 import albedo/daemon/session_provider
 import albedo/daemon/state_expiry
@@ -106,10 +108,10 @@ pub type Message {
     String,
     session_creation.Intent,
     Option(child_models.Choice),
-    Subject(Result(Creating, String)),
+    Subject(Result(Creating, Refusal)),
   )
   /// The caller committed this creation; hold the session it made.
-  Created(String, session_creation.Intent, Subject(Result(Nil, String)))
+  Created(String, session_creation.Intent, Subject(Result(Nil, Refusal)))
 
   /// A session in a workspace, on a named provider or the active one, with a
   /// model or "" for the provider's.
@@ -119,13 +121,13 @@ pub type Message {
     String,
     Subject(Result(conversation.Info, String)),
   )
-  Lookup(String, Subject(Result(session.Session, String)))
+  Lookup(String, Subject(Result(session.Session, Refusal)))
   /// A session created in the store by some other path, such as the archive a
   /// rewind keeps: hold it like any other, so a lookup finds it.
   Adopt(String)
   /// Start an idle session that waits on work, so it can warm again.
   Rewarm(String)
-  Existing(String, Subject(Result(Option(session.Session), String)))
+  Existing(String, Subject(Result(Option(session.Session), Refusal)))
   /// Saved profiles were renamed, old name first; sessions on them follow.
   RenameProfiles(List(#(String, String)))
   SessionDeleted(String)
@@ -140,9 +142,9 @@ pub type Message {
   HoldAgent(
     conversation.Info,
     Option(identity.Member),
-    Subject(Result(Nil, String)),
+    Subject(Result(Nil, Refusal)),
   )
-  Host(Subject(Result(runtime.Runtime, String)))
+  Host(Subject(Result(runtime.Runtime, Refusal)))
   WorkerDown(process.Down)
   Sweep
   ScheduleTick
@@ -223,20 +225,21 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
           location.workspace(cwd)
           |> result.map_error(fn(failure) { failure.detail }),
         )
-        use provider <- result.try(case provider {
-          Some(name) -> configuration.named(state.config.home, name)
-          None -> configuration.active(state.config.home)
-        })
+        use provider <- result.try(
+          case provider {
+            Some(name) -> configuration.named(state.config.home, name)
+            None -> configuration.active(state.config.home)
+          }
+          |> result.map_error(configuration.explain),
+        )
         let model = case model {
           "" -> provider.model
           _ -> model
         }
-        use effort <- result.try(selected_effort(
-          state,
-          provider.name,
-          model,
-          None,
-        ))
+        use effort <- result.try(
+          selected_effort(state, provider.name, model, None)
+          |> result.map_error(refusal.explain),
+        )
         let info =
           session_info.Info(
             ids.random_hex(16),
@@ -350,13 +353,13 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
           // It cannot announce that it stopped; remove its own mark.
           bus.forget_running(previous.id, pid)
           case
-            stored_history.get(
+            session_lookup.info(
               storage.host(runtime.ledger(state.host)),
               previous.id,
             )
           {
             Ok(info) -> actor.continue(holding(state, info.id, #(info, None)))
-            Error("session not found") ->
+            Error(refusal.SessionNotFound) ->
               actor.continue(
                 State(
                   ..state,
@@ -365,7 +368,8 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
               )
             Error(reason) -> {
               io.println_error(
-                "session observation after owner stop: " <> reason,
+                "session observation after owner stop: "
+                <> refusal.explain(reason),
               )
               actor.continue(holding(state, previous.id, #(previous, None)))
             }
@@ -483,8 +487,10 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
 /// A registry that is not open answers without the store, which may be gone.
 fn refuse(state: State, message: Message) -> Nil {
   case message {
-    CreateIdentified(_, _, _, reply) -> process.send(reply, Error(closed))
-    Created(_, _, reply) -> process.send(reply, Error(closed))
+    CreateIdentified(_, _, _, reply) ->
+      process.send(reply, Error(refusal.DaemonShuttingDown))
+    Created(_, _, reply) ->
+      process.send(reply, Error(refusal.DaemonShuttingDown))
     ReadHealth(reply) ->
       process.send(
         reply,
@@ -494,12 +500,13 @@ fn refuse(state: State, message: Message) -> Nil {
         }),
       )
     Create(_, _, _, reply) -> process.send(reply, Error(closed))
-    Lookup(_, reply) -> process.send(reply, Error(closed))
+    Lookup(_, reply) -> process.send(reply, Error(refusal.DaemonShuttingDown))
     Adopt(_) | Rewarm(_) | RenameProfiles(_) -> Nil
-    Existing(_, reply) -> process.send(reply, Error(closed))
+    Existing(_, reply) -> process.send(reply, Error(refusal.DaemonShuttingDown))
     AgentOp(_, _, reply) -> process.send(reply, Error(closed))
-    HoldAgent(_, _, reply) -> process.send(reply, Error(closed))
-    Host(reply) -> process.send(reply, Error(closed))
+    HoldAgent(_, _, reply) ->
+      process.send(reply, Error(refusal.DaemonShuttingDown))
+    Host(reply) -> process.send(reply, Error(refusal.DaemonShuttingDown))
     WorkerDown(_)
     | SessionDeleted(_)
     | Sweep
@@ -806,8 +813,7 @@ pub fn start(
         // provider's models can wait on its endpoint.
         session_control.register(fn(op) {
           let resolve = fn(id, model) {
-            stored_history.get(storage.host(ledger), id)
-            |> result.replace_error("session not found")
+            session_lookup.info(storage.host(ledger), id)
             |> result.try(child_models.resolve(host, config.home, _, model))
           }
           case op {
@@ -821,12 +827,10 @@ pub fn start(
                 None -> Ok(agents.AvailableModels(choices))
                 Some("daybreak_blue") ->
                   list.try_fold(choices, [], fn(found, choice) {
-                    use #(provider, model) <- result.try(child_models.resolve(
-                      host,
-                      config.home,
-                      info,
-                      choice,
-                    ))
+                    use #(provider, model) <- result.try(
+                      child_models.resolve(host, config.home, info, choice)
+                      |> result.map_error(refusal.explain),
+                    )
                     case provider.extension {
                       "codex" ->
                         case
@@ -864,20 +868,22 @@ pub fn start(
                 storage.host(ledger),
                 id,
               ))
-              use #(provider, model) <- result.try(child_models.resolve_switch(
-                host,
-                config.home,
-                info,
-                model,
-              ))
-              use worker <- result.try(lookup(self, id))
+              use #(provider, model) <- result.try(
+                child_models.resolve_switch(host, config.home, info, model)
+                |> result.map_error(refusal.explain),
+              )
+              use worker <- result.try(
+                lookup(self, id) |> result.map_error(refusal.explain),
+              )
               session.switch_model(worker, caller, provider.name, model)
               |> result.map(fn(pending) {
                 agents.Switched(provider.name <> "/" <> model, pending)
               })
             }
             agents.RestartKernel(id, by) -> {
-              use worker <- result.try(lookup(self, id))
+              use worker <- result.try(
+                lookup(self, id) |> result.map_error(refusal.explain),
+              )
               session.restart_kernel(worker, by)
               |> result.map(fn(report) {
                 agents.RestartedKernel(session.kernel_restart_json(report))
@@ -900,14 +906,17 @@ pub fn start(
                   {
                     Ok(True) -> choice
                     Ok(False) ->
-                      Error(
+                      Error(refusal.Unavailable(
                         "Daybreak Blue unavailable for selected account/model",
-                      )
+                      ))
                     Error(reason) ->
-                      Error("cannot verify Daybreak Blue: " <> reason)
+                      Error(refusal.Unavailable(
+                        "cannot verify Daybreak Blue: " <> reason,
+                      ))
                   }
                 _, None -> choice
-                _, Some(_) -> Error("unsupported cyber_access")
+                _, Some(_) ->
+                  Error(refusal.Unavailable("unsupported cyber_access"))
               }
               actor.call(self, 60_000, AgentOp(op, Some(checked), _))
               |> result.try(run_agent_plan(self, _))
@@ -1009,18 +1018,21 @@ fn dispatch_to(
 ) -> Nil {
   let db = runtime.ledger(host)
   let outcome = case moves.moved(db, recipient) {
-    Error(error) -> Error(error)
+    Error(error) -> Error(refusal.Unavailable(error))
     Ok(Some(record)) ->
       settle_moved(host, recipient, moves.refusal(record).detail)
+      |> refusal.storage
     Ok(None) ->
       lookup(registry, recipient) |> result.map(fn(_) { mail.tell(recipient) })
   }
   case outcome {
     Ok(_) -> Nil
     // Refused by a closing registry: it goes out after the restart.
-    Error(reason) if reason == closed -> Nil
+    Error(refusal.DaemonShuttingDown) -> Nil
     Error(reason) ->
-      io.println_error("inbox of " <> recipient <> " not read: " <> reason)
+      io.println_error(
+        "inbox of " <> recipient <> " not read: " <> refusal.explain(reason),
+      )
   }
 }
 
@@ -1180,9 +1192,9 @@ fn report_start_error(id: String, error: actor.StartError) -> Nil {
 fn activate(
   state: State,
   id: String,
-) -> #(State, Result(session.Session, String)) {
+) -> #(State, Result(session.Session, Refusal)) {
   case dict.get(state.sessions, id) {
-    Error(_) -> #(state, Error("session not found"))
+    Error(_) -> #(state, Error(refusal.SessionNotFound))
     // An unloaded actor stops before its exit reaches this registry.
     Ok(#(info, worker)) ->
       case option.map(worker, fn(worker) { #(worker, session.alive(worker)) }) {
@@ -1199,7 +1211,10 @@ fn activate(
               })
             })
           {
-            Error(_) -> #(state, Error("session could not start"))
+            Error(_) -> #(
+              state,
+              Error(refusal.Unavailable("session could not start")),
+            )
             Ok(worker) -> {
               watch(worker)
               #(
@@ -1242,7 +1257,9 @@ fn create_peer(
     location.workspace(requested_cwd)
     |> result.map_error(fn(failure) { failure.detail }),
   )
-  use #(provider, selected_model) <- result.try(choice)
+  use #(provider, selected_model) <- result.try(
+    choice |> result.map_error(refusal.explain),
+  )
   let efforts =
     session_provider.model_efforts(
       state.host,
@@ -1251,13 +1268,16 @@ fn create_peer(
       selected_model,
     )
   use effort <- result.try(agent_effort(efforts, requested_effort))
-  use _ <- result.try(session_provider.validate_effort(
-    state.host,
-    state.config.home,
-    provider.name,
-    selected_model,
-    effort,
-  ))
+  use _ <- result.try(
+    session_provider.validate_effort(
+      state.host,
+      state.config.home,
+      provider.name,
+      selected_model,
+      effort,
+    )
+    |> result.map_error(refusal.explain),
+  )
   let info =
     session_info.Info(
       id: ids.random_hex(16),
@@ -1275,13 +1295,14 @@ fn create_peer(
   let role = string.trim(role)
   Ok(CreateAgent(
     commit: fn() {
-      use _ <- result.try(conversation.create(db, info))
+      use _ <- result.try(conversation.create(db, info) |> refusal.storage)
       use _ <- result.try(
         store.write(db, "UPDATE sessions SET role=?,started_by=? WHERE id=?", [
           sqlight.text(role),
           sqlight.text(caller),
           sqlight.text(info.id),
-        ]),
+        ])
+        |> refusal.storage,
       )
       Ok(#(info, None))
     },
@@ -1318,8 +1339,12 @@ fn create_child(
       |> result.map(location.to_string)
       |> result.map_error(fn(failure) { failure.detail })
   })
-  use _ <- result.try(families.valid_name(name))
-  use #(provider, selected_model) <- result.try(choice)
+  use _ <- result.try(
+    families.valid_name(name) |> result.map_error(families.name_text),
+  )
+  use #(provider, selected_model) <- result.try(
+    choice |> result.map_error(refusal.explain),
+  )
   let efforts =
     session_provider.model_efforts(
       state.host,
@@ -1328,13 +1353,16 @@ fn create_child(
       selected_model,
     )
   use effort <- result.try(agent_effort(efforts, requested_effort))
-  use _ <- result.try(session_provider.validate_effort(
-    state.host,
-    state.config.home,
-    provider.name,
-    selected_model,
-    effort,
-  ))
+  use _ <- result.try(
+    session_provider.validate_effort(
+      state.host,
+      state.config.home,
+      provider.name,
+      selected_model,
+      effort,
+    )
+    |> result.map_error(refusal.explain),
+  )
   let info =
     session_info.Info(
       id: ids.random_hex(16),
@@ -1372,7 +1400,7 @@ pub opaque type AgentPlan {
   CloseAgent(runtime.Runtime, String, String, Option(session.Session))
   CreateAgent(
     commit: fn() ->
-      Result(#(conversation.Info, Option(identity.Member)), String),
+      Result(#(conversation.Info, Option(identity.Member)), Refusal),
     letter: fn(conversation.Info) -> Result(Nil, String),
     reply: fn(Option(identity.Member)) -> agents.Reply,
   )
@@ -1420,8 +1448,13 @@ fn run_agent_plan(
       Ok(agents.Closed)
     }
     CreateAgent(commit, letter, reply) -> {
-      use #(info, member) <- result.try(commit())
-      use _ <- result.try(call(registry, HoldAgent(info, member, _)))
+      use #(info, member) <- result.try(
+        commit() |> result.map_error(refusal.explain),
+      )
+      use _ <- result.try(
+        call(registry, HoldAgent(info, member, _))
+        |> result.map_error(refusal.explain),
+      )
       use _ <- result.try(letter(info))
       Ok(reply(member))
     }
@@ -1466,7 +1499,11 @@ fn agent_op(
   op: agents.Op,
   choice: Option(child_models.Choice),
 ) -> #(State, Result(AgentPlan, String)) {
-  let choice = option.unwrap(choice, Error("the model choice was not resolved"))
+  let choice =
+    option.unwrap(
+      choice,
+      Error(refusal.Unavailable("the model choice was not resolved")),
+    )
   let worker = fn(id) {
     case dict.get(state.sessions, id) {
       Ok(#(_, Some(active))) -> Some(active)
@@ -1660,7 +1697,7 @@ fn create_identified(
   }
   case recovered {
     Ok(Some(receipt)) -> Decided(Ok(receipt))
-    Error("operation_conflict") -> Decided(Error("creation_conflict"))
+    Error(refusal.IdConflict) -> Decided(Error(refusal.CreationConflict))
     _ -> create_checked(state, db, id, intent, choice, submitted, operation)
   }
 }
@@ -1679,14 +1716,17 @@ fn create_checked(
   // request with that request's 201.
   let checked =
     store.snapshot(db, fn(snapshot) {
-      use prior <- result.try(conversation.creation_in(snapshot, id))
+      use prior <- result.try(
+        conversation.creation_in(snapshot, id) |> refusal.storage,
+      )
       use _ <- result.try(case prior {
-        Some(record) if record.deleted_at != None -> Error("session_deleted")
+        Some(record) if record.deleted_at != None ->
+          Error(refusal.SessionDeleted)
         _ ->
-          case stored_history.read_info(snapshot, id) {
-            Ok(_) -> Error("session_exists")
-            Error("session not found") -> Ok(Nil)
-            Error(reason) -> Error(reason)
+          case stored_history.find_in(snapshot, id) |> refusal.storage {
+            Ok(Some(_)) -> Error(refusal.SessionExists)
+            Ok(None) -> Ok(Nil)
+            Error(error) -> Error(error)
           }
       })
       operations.check_in(snapshot, operation)
@@ -1707,14 +1747,15 @@ fn create_checked(
         ) -> {
           use workspace <- result.try(
             location.workspace(workspace)
-            |> result.map_error(session_creation.workspace_failure),
+            |> result.map_error(refusal.workspace),
           )
           use provider <- result.try({
             case provider_name {
               Some(name) -> {
-                use profiles <- result.try(configuration.profiles(
-                  state.config.home,
-                ))
+                use profiles <- result.try(
+                  configuration.profiles(state.config.home)
+                  |> result.map_error(refusal.ProviderUnconfigured),
+                )
                 case
                   list.find(profiles, fn(profile) {
                     case profile {
@@ -1724,19 +1765,23 @@ fn create_checked(
                   })
                 {
                   Ok(Ok(provider)) -> Ok(provider)
-                  Ok(Error(#(_, reason))) -> Error(reason)
-                  Error(_) -> Error("provider_profile_unknown")
+                  Ok(Error(#(_, reason))) ->
+                    Error(refusal.ProviderUnconfigured(reason))
+                  Error(_) -> Error(refusal.ProviderProfileUnknown)
                 }
               }
-              None -> configuration.active(state.config.home)
+              None ->
+                configuration.active(state.config.home)
+                |> result.map_error(refusal.ProviderUnconfigured)
             }
-            |> result.map_error(session_creation.failure)
           })
           let model = option.unwrap(model, provider.model)
-          use effort <- result.try(
-            selected_effort(state, provider.name, model, effort)
-            |> result.map_error(session_creation.failure),
-          )
+          use effort <- result.try(selected_effort(
+            state,
+            provider.name,
+            model,
+            effort,
+          ))
           Ok(session_info.Info(
             id,
             "new session",
@@ -1754,16 +1799,18 @@ fn create_checked(
         session_creation.AcpSession(workspace, _, _) -> {
           use workspace <- result.try(
             location.workspace(workspace)
-            |> result.map_error(session_creation.workspace_failure),
+            |> result.map_error(refusal.workspace),
           )
           use provider <- result.try(
             configuration.active(state.config.home)
-            |> result.map_error(session_creation.failure),
+            |> result.map_error(refusal.ProviderUnconfigured),
           )
-          use effort <- result.try(
-            selected_effort(state, provider.name, provider.model, None)
-            |> result.map_error(session_creation.failure),
-          )
+          use effort <- result.try(selected_effort(
+            state,
+            provider.name,
+            provider.model,
+            None,
+          ))
           Ok(session_info.Info(
             id,
             "new session",
@@ -1780,10 +1827,7 @@ fn create_checked(
         }
         session_creation.ForkSession(source, _, _name)
         | session_creation.SideQuestionSession(source, _, _name, _) -> {
-          use above <- result.try(
-            stored_history.get(storage.host(db), source)
-            |> result.map_error(session_creation.failure),
-          )
+          use above <- result.try(session_lookup.info(storage.host(db), source))
           Ok(
             session_info.Info(
               ..above,
@@ -1794,22 +1838,23 @@ fn create_checked(
           )
         }
         session_creation.ChildSession(parent, address, _name, _, _, _, effort) -> {
-          use above <- result.try(
-            stored_history.get(storage.host(db), parent)
-            |> result.map_error(session_creation.failure),
-          )
+          use above <- result.try(session_lookup.info(storage.host(db), parent))
           use _ <- result.try(
             families.valid_name(address)
-            |> result.map_error(session_creation.failure),
+            |> result.map_error(fn(failure) {
+              refusal.ChildAddressInvalid(families.name_text(failure))
+            }),
           )
-          use #(provider, model) <- result.try(
-            option.unwrap(choice, Error("the model choice was not resolved"))
-            |> result.map_error(session_creation.failure),
-          )
-          use effort <- result.try(
-            selected_effort(state, provider.name, model, effort)
-            |> result.map_error(session_creation.failure),
-          )
+          use #(provider, model) <- result.try(option.unwrap(
+            choice,
+            Error(refusal.Unavailable("the model choice was not resolved")),
+          ))
+          use effort <- result.try(selected_effort(
+            state,
+            provider.name,
+            model,
+            effort,
+          ))
           Ok(
             session_info.Info(
               ..above,
@@ -1830,7 +1875,11 @@ fn create_checked(
       case prepared {
         Error(reason) ->
           Commit(fn() {
-            session_creation.reject(db, operation, reason)
+            session_creation.reject(
+              db,
+              operation,
+              session_creation.rejection(reason),
+            )
             |> result.map(fn(receipt) { #(receipt, False) })
           })
         Ok(info) -> {
@@ -1871,7 +1920,7 @@ fn commit_creation(
   info: conversation.Info,
   creation: conversation.Creation,
   operation: operations.Request,
-) -> Result(#(operations.Receipt, Bool), String) {
+) -> Result(#(operations.Receipt, Bool), Refusal) {
   let result = case intent {
     session_creation.NewSession(context_window:, ..) ->
       conversation.create_identified(db, info, creation, context_window)
@@ -1885,7 +1934,7 @@ fn commit_creation(
     session_creation.SideQuestionSession(source, _, _, exchange) -> {
       use promotion <- result.try(option.to_result(
         exchange,
-        "side_question_not_found",
+        refusal.SideQuestionNotFound,
       ))
       history.fork_identified(
         db,
@@ -1899,7 +1948,7 @@ fn commit_creation(
     session_creation.ForkSession(source, checkpoint, _) -> {
       use checkpoint <- result.try(
         int.parse(checkpoint)
-        |> result.replace_error("invalid checkpoint"),
+        |> result.replace_error(refusal.Unavailable("invalid checkpoint")),
       )
       history.fork_identified(
         db,
@@ -1947,10 +1996,10 @@ fn commit_creation(
     }
   }
   case result {
-    Error("session_exists") -> Error("session_exists")
-    Error("session_deleted") -> Error("session_deleted")
+    Error(refusal.SessionExists) -> Error(refusal.SessionExists)
+    Error(refusal.SessionDeleted) -> Error(refusal.SessionDeleted)
     Error(reason) ->
-      session_creation.reject(db, operation, session_creation.failure(reason))
+      session_creation.reject(db, operation, session_creation.rejection(reason))
       |> result.map(fn(receipt) { #(receipt, False) })
     Ok(receipt) -> Ok(#(receipt, True))
   }
@@ -1994,7 +2043,7 @@ fn selected_effort(
   provider: String,
   model: String,
   supplied: Option(String),
-) -> Result(Option(String), String) {
+) -> Result(Option(String), Refusal) {
   use _ <- result.try(
     case
       string.trim(model) != ""
@@ -2003,7 +2052,7 @@ fn selected_effort(
       && !string.contains(model, "\n")
     {
       True -> Ok(Nil)
-      False -> Error("expected a model")
+      False -> Error(refusal.ModelMissing)
     },
   )
   let efforts =
@@ -2037,7 +2086,7 @@ fn selected_effort(
     Some(value) ->
       case session_provider.lists_effort(efforts, value) {
         True -> Ok(Some(value))
-        False -> Error("unsupported effort")
+        False -> Error(refusal.EffortUnsupported)
       }
   }
 }
@@ -2060,16 +2109,16 @@ const call_timeout_ms = 15_000
 
 fn call(
   registry: Subject(Message),
-  make: fn(Subject(Result(a, String))) -> Message,
-) -> Result(a, String) {
+  make: fn(Subject(Result(a, Refusal))) -> Message,
+) -> Result(a, Refusal) {
   actor_call.try_call(registry, call_timeout_ms, make)
-  |> result.replace_error("session registry is unavailable")
+  |> result.replace_error(refusal.Unavailable("session registry is unavailable"))
   |> result.flatten
 }
 
 /// The host is read from a table the open registry publishes; a closing or
 /// absent registry has withdrawn it, and the actor then answers with its error.
-pub fn host(registry: Subject(Message)) -> Result(runtime.Runtime, String) {
+pub fn host(registry: Subject(Message)) -> Result(runtime.Runtime, Refusal) {
   case published_host(registry) {
     Ok(host) -> Ok(host)
     Error(_) -> call(registry, Host)
@@ -2081,7 +2130,7 @@ pub fn host(registry: Subject(Message)) -> Result(runtime.Runtime, String) {
 pub fn lookup(
   registry: Subject(Message),
   id: String,
-) -> Result(session.Session, String) {
+) -> Result(session.Session, Refusal) {
   case published_host(registry), session.live(id) {
     Ok(_), Some(worker) -> Ok(worker)
     _, _ -> call(registry, Lookup(id, _))
@@ -2118,16 +2167,16 @@ fn find_host(registry: process.Pid) -> Result(runtime.Runtime, Nil) {
 pub fn existing(
   registry: Subject(Message),
   id: String,
-) -> Result(Option(session.Session), String) {
+) -> Result(Option(session.Session), Refusal) {
   call(registry, Existing(id, _))
 }
 
 /// What the registry decided about a creation before any write.
 pub opaque type Creating {
-  Decided(Result(operations.Receipt, String))
+  Decided(Result(operations.Receipt, Refusal))
   /// The caller commits the creation itself, so the registry never waits on
   /// the disk; the flag says whether a session now exists to hold.
-  Commit(fn() -> Result(#(operations.Receipt, Bool), String))
+  Commit(fn() -> Result(#(operations.Receipt, Bool), Refusal))
 }
 
 /// Creation commits in the caller's process, waiting for the store as long
@@ -2137,7 +2186,7 @@ pub fn create_session_identified(
   id: String,
   creation: session_creation.Intent,
   choice: Option(child_models.Choice),
-) -> Result(operations.Receipt, String) {
+) -> Result(operations.Receipt, Refusal) {
   use creating <- result.try(
     call(registry, CreateIdentified(id, creation, choice, _)),
   )
@@ -2157,11 +2206,11 @@ pub fn create_session_identified(
 pub fn list(
   registry: Subject(Message),
 ) -> Result(List(conversation.Info), String) {
-  use host <- result.try(host(registry))
+  use host <- result.try(host(registry) |> result.map_error(refusal.explain))
   conversation.list(runtime.ledger(host))
 }
 
 pub fn logins(registry: Subject(Message)) -> Result(List(oauth.Login), String) {
-  use host <- result.try(host(registry))
+  use host <- result.try(host(registry) |> result.map_error(refusal.explain))
   Ok(runtime.logins(host))
 }

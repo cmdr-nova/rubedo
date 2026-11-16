@@ -8,11 +8,11 @@ import albedo/harness/sdk/family as families
 import albedo/harness/sdk/session_identity.{type Stub, Member} as identity
 
 import albedo/daemon/operations
+import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/usage
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/store
 import gleam/dynamic/decode
-import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -185,45 +185,46 @@ pub fn link_in(
   parent: String,
   name: String,
   limits: Limits,
-) -> Result(Member, String) {
-  use _ <- result.try(available_in(connection, parent))
-  use _ <- result.try(families.valid_name(name))
-  use above <- result.try(families.member_in(connection, parent))
+) -> Result(Member, Refusal) {
+  use _ <- result.try(open_in(connection, parent))
+  use _ <- result.try(
+    families.valid_name(name)
+    |> result.map_error(fn(failure) {
+      refusal.ChildAddressInvalid(families.name_text(failure))
+    }),
+  )
+  use above <- result.try(
+    refusal.storage(families.member_in(connection, parent)),
+  )
   let depth = case above {
     Some(member) -> member.depth + 1
     None -> 1
   }
-  use #(open, taken) <- result.try(store.one(
-    connection,
-    "SELECT COALESCE(SUM(closed_at IS NULL),0),COALESCE(SUM(name=?2),0) FROM session_family WHERE parent=?1",
-    [sqlight.text(parent), sqlight.text(name)],
-    {
-      use open <- decode.field(0, decode.int)
-      use taken <- decode.field(1, decode.int)
-      decode.success(#(open, taken > 0))
-    },
-    "no sibling count",
-  ))
+  use #(open, taken) <- result.try(
+    store.one(
+      connection,
+      "SELECT COALESCE(SUM(closed_at IS NULL),0),COALESCE(SUM(name=?2),0) FROM session_family WHERE parent=?1",
+      [sqlight.text(parent), sqlight.text(name)],
+      {
+        use open <- decode.field(0, decode.int)
+        use taken <- decode.field(1, decode.int)
+        decode.success(#(open, taken > 0))
+      },
+      "no sibling count",
+    )
+    |> refusal.storage,
+  )
   use _ <- result.try(case limits.depth {
     settings.Limited(deepest) if depth > deepest ->
-      Error(
-        "agents nest at most "
-        <> int.to_string(deepest)
-        <> " deep; mail a session by id instead of nesting to reach it",
-      )
+      Error(refusal.DepthLimit(deepest))
     _ -> Ok(Nil)
   })
   use _ <- result.try(case limits.children {
-    settings.Limited(most) if open >= most ->
-      Error(
-        "at most "
-        <> int.to_string(most)
-        <> " open children; close one you are done with first",
-      )
+    settings.Limited(most) if open >= most -> Error(refusal.ChildrenLimit(most))
     _ -> Ok(Nil)
   })
   use _ <- result.try(case taken {
-    True -> Error("a child named '" <> name <> "' already exists")
+    True -> Error(refusal.ChildAddressTaken(name))
     False -> Ok(Nil)
   })
   use _ <- result.try(
@@ -237,10 +238,12 @@ pub fn link_in(
         sqlight.int(depth),
         sqlight.int(usage.now()),
       ],
-    ),
+    )
+    |> refusal.storage,
   )
   changed_in(connection, parent)
   |> result.replace(Member(child, parent, name, depth, False))
+  |> refusal.storage
 }
 
 pub fn close(db: store.Store, session: String) -> Result(Nil, String) {
@@ -320,20 +323,42 @@ pub type DeletionMember {
   DeletionMember(id: String, depth: Int)
 }
 
-pub fn available_in(
+/// Whether a session can take a change right now.
+pub type Availability {
+  Open
+  Missing
+  /// A deletion has claimed it.
+  Claimed
+}
+
+pub fn availability(
   db: sqlight.Connection,
   session: String,
-) -> Result(Nil, String) {
-  use available <- result.try(store.one(
+) -> Result(Availability, String) {
+  use rows <- result.map(store.rows(
     db,
     "SELECT deletion_id IS NULL FROM sessions WHERE id=?",
     [sqlight.text(session)],
     decode.field(0, decode.int, decode.success),
-    "session not found",
   ))
-  case available {
-    1 -> Ok(Nil)
-    _ -> Error("deletion_in_progress")
+  case rows {
+    [] -> Missing
+    [1, ..] -> Open
+    [_, ..] -> Claimed
+  }
+}
+
+/// `availability` as the refusal a change to the session gets when it is not
+/// open.
+pub fn open_in(
+  db: sqlight.Connection,
+  session: String,
+) -> Result(Nil, Refusal) {
+  case refusal.storage(availability(db, session)) {
+    Ok(Open) -> Ok(Nil)
+    Ok(Missing) -> Error(refusal.SessionNotFound)
+    Ok(Claimed) -> Error(refusal.DeletionInProgress)
+    Error(error) -> Error(error)
   }
 }
 
@@ -345,71 +370,87 @@ pub fn claim_deletion(
   request: DeletionRequest,
   token: String,
   deadline: Int,
-) -> Result(DeletionClaim, String) {
+) -> Result(DeletionClaim, Refusal) {
   store.query(ledger, fn(db) {
-    store.transaction(db, fn() {
+    store.transaction_with(db, refusal.Unavailable, fn() {
       use _ <- result.try(case clock.monotonic_ms() >= deadline {
-        True -> Error("deletion admission deadline reached")
+        True ->
+          Error(refusal.Unavailable("deletion admission deadline reached"))
         False -> Ok(Nil)
       })
-      use revision <- result.try(store.one(
-        db,
-        "SELECT config_revision FROM sessions WHERE id=?",
-        [sqlight.text(request.session)],
-        decode.field(0, decode.int, decode.success),
-        "session not found",
-      ))
-      use facts <- result.try(capture_in(db, request.session))
+      use revisions <- result.try(
+        store.rows(
+          db,
+          "SELECT config_revision FROM sessions WHERE id=?",
+          [sqlight.text(request.session)],
+          decode.field(0, decode.int, decode.success),
+        )
+        |> refusal.storage,
+      )
+      use revision <- result.try(case revisions {
+        [revision, ..] -> Ok(revision)
+        [] -> Error(refusal.SessionNotFound)
+      })
+      use facts <- result.try(refusal.storage(capture_in(db, request.session)))
       use _ <- result.try(
         case
           revision == request.configuration_revision
           && facts.revision == request.family_revision
         {
           True -> Ok(Nil)
-          False -> Error("configuration_changed")
+          False -> Error(refusal.ConfigurationChanged)
         },
       )
       let scope = case request.subtree {
         True -> 1
         False -> 0
       }
-      use leaf_children <- result.try(store.one(
-        db,
-        "SELECT COUNT(*) FROM session_family WHERE parent=?",
-        [sqlight.text(request.session)],
-        decode.field(0, decode.int, decode.success),
-        "family unavailable",
-      ))
+      use leaf_children <- result.try(
+        store.one(
+          db,
+          "SELECT COUNT(*) FROM session_family WHERE parent=?",
+          [sqlight.text(request.session)],
+          decode.field(0, decode.int, decode.success),
+          "family unavailable",
+        )
+        |> refusal.storage,
+      )
       use _ <- result.try(case !request.subtree && leaf_children > 0 {
-        True -> Error("session_has_children")
+        True -> Error(refusal.SessionHasChildren)
         False -> Ok(Nil)
       })
-      use active <- result.try(store.one(
-        db,
-        "SELECT EXISTS(SELECT 1 FROM input_turns WHERE session=? AND state='running')",
-        [sqlight.text(request.session)],
-        decode.field(0, decode.int, decode.success),
-        "session activity unavailable",
-      ))
+      use active <- result.try(
+        store.one(
+          db,
+          "SELECT EXISTS(SELECT 1 FROM input_turns WHERE session=? AND state='running')",
+          [sqlight.text(request.session)],
+          decode.field(0, decode.int, decode.success),
+          "session activity unavailable",
+        )
+        |> refusal.storage,
+      )
       use _ <- result.try(case !request.subtree && active == 1 {
-        True -> Error("session must be idle to delete")
+        True -> Error(refusal.Busy("session must be idle to delete"))
         False -> Ok(Nil)
       })
-      use counts <- result.try(store.one(
-        db,
-        deletion_membership
-          <> "SELECT COUNT(*),COALESCE(SUM(deletion_id IS NOT NULL),0) FROM sessions WHERE id IN (SELECT id FROM captured)",
-        [sqlight.text(request.session), sqlight.int(scope)],
-        {
-          use count <- decode.field(0, decode.int)
-          use locked <- decode.field(1, decode.int)
-          decode.success(#(count, locked))
-        },
-        "family unavailable",
-      ))
+      use counts <- result.try(
+        store.one(
+          db,
+          deletion_membership
+            <> "SELECT COUNT(*),COALESCE(SUM(deletion_id IS NOT NULL),0) FROM sessions WHERE id IN (SELECT id FROM captured)",
+          [sqlight.text(request.session), sqlight.int(scope)],
+          {
+            use count <- decode.field(0, decode.int)
+            use locked <- decode.field(1, decode.int)
+            decode.success(#(count, locked))
+          },
+          "family unavailable",
+        )
+        |> refusal.storage,
+      )
       use _ <- result.try(case counts.1 {
         0 -> Ok(Nil)
-        _ -> Error("deletion_in_progress")
+        _ -> Error(refusal.DeletionInProgress)
       })
       use _ <- result.try(
         store.run(
@@ -421,9 +462,12 @@ pub fn claim_deletion(
             sqlight.int(scope),
             sqlight.text(token),
           ],
-        ),
+        )
+        |> refusal.storage,
       )
-      use _ <- result.try(operations.cancel_deletion_in(db, token))
+      use _ <- result.try(
+        operations.cancel_deletion_in(db, token) |> refusal.storage,
+      )
       Ok(DeletionClaim(token, request.session, counts.0))
     })
   })

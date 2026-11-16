@@ -171,6 +171,7 @@ pub const functions = [
 /// field: `daemon/mail` checks them.
 pub const session_functions = [
   #("albedo/harness/sdk/history", "get", History),
+  #("albedo/harness/sdk/history", "find", History),
   #("albedo/harness/sdk/history", "acp_marker", History),
   #("albedo/harness/sdk/history", "snapshot", History),
   #("albedo/harness/sdk/history", "source_stats", History),

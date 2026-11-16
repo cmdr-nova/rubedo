@@ -7,6 +7,7 @@ import albedo/daemon/host_memory
 import albedo/harness/extension/composition
 import albedo/harness/kernel as python
 import albedo/harness/runtime/admission
+import albedo/harness/runtime/catalog
 import albedo/harness/runtime/kernels
 import albedo/harness/runtime/measurement
 import albedo/harness/runtime/observation
@@ -316,7 +317,8 @@ fn start(
     runtime_state.Observe(id, home, reply, retries, _) -> {
       let retained = observation.bases_for(state, id)
       let cached = dict.get(state.compositions, id) |> option.from_result
-      let reason = "composition observation worker exited before reporting"
+      let reason =
+        catalog.Failed("composition observation worker exited before reporting")
       work(
         state,
         Some(request),
@@ -326,7 +328,7 @@ fn start(
         Report(
           fn(
             read: #(
-              Result(runtime_state.Desired, String),
+              Result(runtime_state.Desired, catalog.Failure),
               runtime_state.ObservationResult,
             ),
           ) {

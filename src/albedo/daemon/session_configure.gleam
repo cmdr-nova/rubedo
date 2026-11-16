@@ -4,6 +4,7 @@ import albedo/harness/sdk/session_info
 
 import albedo/daemon/bus
 import albedo/daemon/conversation
+import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/session_configuration as config
 import albedo/daemon/session_history
 import albedo/daemon/session_provider
@@ -43,11 +44,12 @@ pub type Request {
 pub fn change(
   state: session_state.State(message),
   request: Request,
-) -> #(session_state.State(message), Result(config.Configuration, String)) {
+) -> #(session_state.State(message), Result(config.Configuration, Refusal)) {
   let ledger = runtime.ledger(state.host)
   let prepared = {
     use current <- result.try(
-      store.snapshot(ledger, config.read_in(_, state.info.id)),
+      store.snapshot(ledger, config.read_in(_, state.info.id))
+      |> refusal.storage,
     )
     use #(expected, patch) <- result.try(request_patch(state, current, request))
     use _ <- result.try(
@@ -56,7 +58,7 @@ pub fn change(
         && current.family.revision == expected.family_revision
       {
         True -> Ok(Nil)
-        False -> Error("configuration_changed")
+        False -> Error(refusal.ConfigurationChanged)
       },
     )
     use candidate <- result.try(normalize_strategies(
@@ -102,7 +104,7 @@ pub fn change(
         }
         && { turn.running(state.activity) != None || state.booting != None }
       {
-        True -> Error("session_busy")
+        True -> Error(refusal.Busy("session_busy"))
         False -> Ok(Nil)
       },
     )
@@ -124,10 +126,10 @@ pub fn change(
       {
         False -> Ok(observed_provider)
         True -> {
-          use provider <- result.try(configuration.named(
-            state.home,
-            candidate.provider_profile,
-          ))
+          use provider <- result.try(
+            configuration.named(state.home, candidate.provider_profile)
+            |> result.map_error(refusal.ProviderUnconfigured),
+          )
           use _ <- result.try(
             case
               session_provider.fast_mode(
@@ -140,9 +142,9 @@ pub fn change(
             {
               extension.FastAvailable(_, _) -> Ok(Nil)
               extension.FastUnavailable(reason) ->
-                Error("fast mode unavailable: " <> reason)
+                Error(refusal.FastUnsupported(reason))
               extension.FastUnknown(reason) ->
-                Error("cannot verify fast mode: " <> reason)
+                Error(refusal.FastUnknown(reason))
             },
           )
           Ok(Some(provider))
@@ -158,10 +160,10 @@ pub fn change(
         && candidate.provider_profile == current.provider_profile
       -> Ok(observed_provider)
       Some("daybreak_blue") -> {
-        use provider <- result.try(configuration.named(
-          state.home,
-          candidate.provider_profile,
-        ))
+        use provider <- result.try(
+          configuration.named(state.home, candidate.provider_profile)
+          |> result.map_error(refusal.ProviderUnconfigured),
+        )
         use _ <- result.try(
           case
             runtime.cyber_access(
@@ -176,13 +178,18 @@ pub fn change(
           {
             Ok(True) -> Ok(Nil)
             Ok(False) ->
-              Error("Daybreak Blue unavailable for selected account/model")
-            Error(reason) -> Error("cannot verify Daybreak Blue: " <> reason)
+              Error(refusal.Unavailable(
+                "Daybreak Blue unavailable for selected account/model",
+              ))
+            Error(reason) ->
+              Error(refusal.Unavailable(
+                "cannot verify Daybreak Blue: " <> reason,
+              ))
           },
         )
         Ok(Some(provider))
       }
-      Some(_) -> Error("unsupported cyber_access")
+      Some(_) -> Error(refusal.Unavailable("unsupported cyber_access"))
     })
     let protocol = case observed_provider {
       Some(provider) -> provider.protocol
@@ -200,13 +207,13 @@ pub fn change(
           use _ <- result.try(case observed_provider {
             None -> Ok(Nil)
             Some(observed) -> {
-              use current_provider <- result.try(configuration.named(
-                state.home,
-                observed.name,
-              ))
+              use current_provider <- result.try(
+                configuration.named(state.home, observed.name)
+                |> result.map_error(refusal.ProviderUnconfigured),
+              )
               case current_provider == observed {
                 True -> Ok(Nil)
-                False -> Error("settings_changed")
+                False -> Error(refusal.SettingsChanged)
               }
             }
           })
@@ -237,7 +244,12 @@ pub fn change(
           ))
         },
         fn(failure) {
-          Error(settings_store.reason(failure, busy: "settings_unavailable"))
+          Error(
+            refusal.Unavailable(settings_store.reason(
+              failure,
+              busy: "settings_unavailable",
+            )),
+          )
         },
       ),
     )
@@ -324,10 +336,11 @@ pub fn validate_switch(
   provider: String,
 ) -> Result(
   #(session_state.State(message), configuration.Provider, config.Configuration),
-  String,
+  Refusal,
 ) {
   use current <- result.try(
-    store.snapshot(runtime.ledger(state.host), config.read_in(_, state.info.id)),
+    store.snapshot(runtime.ledger(state.host), config.read_in(_, state.info.id))
+    |> refusal.storage,
   )
   validate_model(
     state,
@@ -345,7 +358,7 @@ fn request_patch(
   state: session_state.State(message),
   current: config.Configuration,
   request: Request,
-) -> Result(#(config.Version, config.Patch), String) {
+) -> Result(#(config.Version, config.Patch), Refusal) {
   let empty =
     config.Patch(
       name: None,
@@ -384,7 +397,8 @@ fn request_patch(
           || string.contains(model, "\r")
           || string.contains(model, "\n")
         {
-          True -> Error("model must be nonempty and session idle")
+          True ->
+            Error(refusal.Unavailable("model must be nonempty and session idle"))
           False -> Ok(Nil)
         },
       )
@@ -402,7 +416,8 @@ fn request_patch(
     }
     SelectEffort(level) -> {
       use _ <- result.try(case busy {
-        True -> Error("switching effort requires an idle session")
+        True ->
+          Error(refusal.Unavailable("switching effort requires an idle session"))
         False -> Ok(Nil)
       })
       Ok(#(
@@ -416,11 +431,17 @@ fn request_patch(
     SelectName(name) -> Ok(#(expected, config.Patch(..empty, name: Some(name))))
     SelectContextWindow(tokens) -> {
       use _ <- result.try(case busy {
-        True -> Error("changing the context window requires an idle session")
+        True ->
+          Error(refusal.Unavailable(
+            "changing the context window requires an idle session",
+          ))
         False -> Ok(Nil)
       })
       use _ <- result.try(case option.map(tokens, context_limits.is_window) {
-        Some(False) -> Error("context window must be a positive token count")
+        Some(False) ->
+          Error(refusal.Unavailable(
+            "context window must be a positive token count",
+          ))
         _ -> Ok(Nil)
       })
       Ok(#(expected, config.Patch(..empty, context_window: Some(tokens))))
@@ -434,7 +455,7 @@ fn normalize_strategies(
   candidate: config.Configuration,
   patch: option.Option(option.Option(dict.Dict(String, option.Option(Bool)))),
   installed: List(extension.Extension),
-) -> Result(config.Configuration, String) {
+) -> Result(config.Configuration, Refusal) {
   let strategy = fn(name) {
     installed
     |> list.filter(fn(item) { item.name == name })
@@ -477,7 +498,7 @@ fn normalize_strategies(
             ),
           )
         }
-        _ -> Error("selection_conflict")
+        _ -> Error(refusal.SelectionConflict)
       }
     }
     _ -> Ok(candidate)
@@ -490,12 +511,12 @@ fn validate_model(
   request: Request,
 ) -> Result(
   #(session_state.State(message), configuration.Provider, config.Configuration),
-  String,
+  Refusal,
 ) {
-  use provider <- result.try(configuration.named(
-    state.home,
-    candidate.provider_profile,
-  ))
+  use provider <- result.try(
+    configuration.named(state.home, candidate.provider_profile)
+    |> result.map_error(refusal.ProviderUnconfigured),
+  )
   let efforts =
     session_provider.model_efforts(
       state.host,
@@ -511,9 +532,9 @@ fn validate_model(
         True -> Ok(Nil)
         False ->
           Error(case request {
-            Conditional(..) -> "unsupported reasoning effort"
+            Conditional(..) -> refusal.EffortInvalid
             _ ->
-              case efforts {
+              refusal.Unavailable(case efforts {
                 [] ->
                   "model "
                   <> candidate.model
@@ -523,7 +544,7 @@ fn validate_model(
                   <> level
                   <> "; available: "
                   <> string.join(list.map(efforts, types.effort_name), ", ")
-              }
+              })
           })
       }
   })
@@ -538,7 +559,9 @@ fn validate_model(
       )
     _ -> Ok(Nil)
   })
-  use state <- result.try(session_history.ensure_history(state))
+  use state <- result.try(
+    session_history.ensure_history(state) |> refusal.storage,
+  )
   use inputs <- result.try(
     session_history.projected_for(
       state.history,
@@ -547,8 +570,9 @@ fn validate_model(
     )
     |> result.map_error(fn(error) {
       case request {
-        SelectModel(..) -> "cannot switch provider: " <> error
-        _ -> error
+        SelectModel(..) ->
+          refusal.Unavailable("cannot switch provider: " <> error)
+        _ -> refusal.Unavailable(error)
       }
     }),
   )
@@ -561,7 +585,8 @@ fn validate_model(
     {
       Some(rules) -> rules.replay(provider, candidate.model, inputs)
       None -> Ok(Nil)
-    },
+    }
+    |> refusal.storage,
   )
   Ok(#(state, provider, candidate))
 }
@@ -570,12 +595,13 @@ fn resolve_choices(
   state: session_state.State(message),
   candidate: config.Configuration,
   patch: config.Patch,
-) -> Result(List(config.Choice), String) {
+) -> Result(List(config.Choice), Refusal) {
   use saved <- result.try(
     store.snapshot(runtime.ledger(state.host), config.choices_in(
       _,
       state.info.id,
-    )),
+    ))
+    |> refusal.storage,
   )
   let selection = patch.selection
   case
@@ -586,24 +612,27 @@ fn resolve_choices(
   {
     True -> Ok(saved)
     False -> {
-      use catalog <- result.try(session_catalog.inspect(
-        state.home,
-        session_catalog.Inventory(
-          runtime.ledger(state.host),
-          runtime.base(state.host),
-          runtime.installed(state.host),
-          runtime.quarantined(state.host),
-          runtime.base_defaults(state.host),
-          runtime.followers(state.host),
-        ),
-        state.info.id,
-      ))
+      use catalog <- result.try(
+        session_catalog.inspect(
+          state.home,
+          session_catalog.Inventory(
+            runtime.ledger(state.host),
+            runtime.base(state.host),
+            runtime.installed(state.host),
+            runtime.quarantined(state.host),
+            runtime.base_defaults(state.host),
+            runtime.followers(state.host),
+          ),
+          state.info.id,
+        )
+        |> result.map_error(session_catalog.refuse),
+      )
       use _ <- result.try(
         case selection.skills != None || selection.instructions != None {
           True ->
             case patch.catalog_revision == Some(catalog.revision) {
               True -> Ok(Nil)
-              False -> Error("catalog_changed")
+              False -> Error(refusal.CatalogChanged)
             }
           False -> Ok(Nil)
         },
@@ -639,7 +668,7 @@ fn resolve_choices(
                       case
                         choice.1 && { !row.valid || row.shadowed_by != None }
                       {
-                        True -> Error("candidate_unavailable")
+                        True -> Error(refusal.CandidateUnavailable)
                         False -> Ok(Nil)
                       },
                     )
@@ -652,8 +681,8 @@ fn resolve_choices(
                           && previous.candidate == choice.0
                         })
                         |> result.map(fn(previous) { previous.preference_key })
-                        |> result.replace_error("candidate_unavailable")
-                      None, True -> Error("candidate_unavailable")
+                        |> result.replace_error(refusal.CandidateUnavailable)
+                      None, True -> Error(refusal.CandidateUnavailable)
                     })
                     Ok(config.Choice(group.0, choice.0, key, choice.1))
                   }
@@ -667,7 +696,7 @@ fn resolve_choices(
                     |> result.map(fn(row) {
                       config.Choice(..row, enabled: choice.1)
                     })
-                    |> result.replace_error("candidate_unavailable")
+                    |> result.replace_error(refusal.CandidateUnavailable)
                 }
               }),
             )
@@ -693,7 +722,7 @@ fn resolve_choices(
           dict.to_list(candidate.selection.extensions),
         )
         |> selection.validate_selection
-        |> result.replace_error("selection_invalid"),
+        |> result.replace_error(refusal.SelectionInvalid),
       )
       Ok(choices)
     }
@@ -704,7 +733,7 @@ fn resolve_choices(
 fn resolve_aliases(
   choices: List(config.Choice),
   candidates: List(session_catalog.Candidate),
-) -> Result(List(config.Choice), String) {
+) -> Result(List(config.Choice), Refusal) {
   let discovered = fn(choice: config.Choice) {
     list.any(candidates, fn(candidate) {
       candidate.id == choice.candidate
@@ -721,7 +750,7 @@ fn resolve_aliases(
             False, True ->
               Ok(dict.insert(resolved, choice.preference_key, choice))
             True, False -> Ok(resolved)
-            _, _ -> Error("duplicate candidate preference")
+            _, _ -> Error(refusal.DuplicateCandidatePreference)
           }
       }
     }),

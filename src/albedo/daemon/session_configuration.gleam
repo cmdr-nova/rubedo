@@ -6,6 +6,7 @@ import gleam/bit_array
 
 import albedo/daemon/family
 import albedo/daemon/operations
+import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/usage
 import albedo/harness/sdk/store
 import albedo/openai_api/types
@@ -207,18 +208,18 @@ pub fn choices_in(
 pub fn commit_in(
   db: sqlight.Connection,
   edit: Edit,
-) -> Result(#(Configuration, List(String)), String) {
-  store.transaction(db, fn() {
+) -> Result(#(Configuration, List(String)), Refusal) {
+  store.transaction_with(db, refusal.Unavailable, fn() {
     let candidate = edit.candidate
-    use _ <- result.try(family.available_in(db, candidate.id))
-    use current <- result.try(read_in(db, candidate.id))
+    use _ <- result.try(family.open_in(db, candidate.id))
+    use current <- result.try({ read_in(db, candidate.id) |> refusal.storage })
     case
       current.revision == edit.expected.revision
       && current.family.revision == edit.expected.family_revision
     {
-      False -> Error("configuration_changed")
+      False -> Error(refusal.ConfigurationChanged)
       True -> {
-        use _ <- result.try(
+        use _ <- result.try({
           store.run(
             db,
             "UPDATE transcript SET provider=? WHERE session=? AND provider IS NULL AND ?<>''",
@@ -227,23 +228,27 @@ pub fn commit_in(
               sqlight.text(candidate.id),
               sqlight.text(current.provider_profile),
             ],
-          ),
-        )
+          )
+          |> refusal.storage
+        })
         let pinned = candidate.preferences.pinned
         use pin_order <- result.try(case pinned, current.preferences.pinned {
           False, _ -> Ok(None)
           True, True -> Ok(current.preferences.pin_order)
           True, False ->
-            store.one(
-              db,
-              "SELECT COALESCE(MAX(pin_order),-1)+1 FROM sessions",
-              [],
-              decode.field(0, decode.int, decode.success),
-              "pin order unavailable",
-            )
+            {
+              store.one(
+                db,
+                "SELECT COALESCE(MAX(pin_order),-1)+1 FROM sessions",
+                [],
+                decode.field(0, decode.int, decode.success),
+                "pin order unavailable",
+              )
+              |> refusal.storage
+            }
             |> result.map(Some)
         })
-        use _ <- result.try(
+        use _ <- result.try({
           store.run(
             db,
             "UPDATE sessions SET name=?,provider=?,model=?,protocol=?,effort=?,fast=?,cyber_access=?,context_window=?,pinned=?,pin_order=?,archived=?,config_revision=config_revision+1 WHERE id=?",
@@ -273,25 +278,28 @@ pub fn commit_in(
               }),
               sqlight.text(candidate.id),
             ],
-          ),
-        )
-        use _ <- result.try(edit.append(db))
+          )
+          |> refusal.storage
+        })
+        use _ <- result.try({ edit.append(db) |> refusal.storage })
         use renumbered <- result.try(move_pin(
           db,
           candidate.id,
           pinned,
           edit.pin_before,
         ))
-        use _ <- result.try(
+        use _ <- result.try({
           store.run(db, "DELETE FROM session_selection WHERE session=?", [
             sqlight.text(candidate.id),
-          ]),
-        )
-        use _ <- result.try(
+          ])
+          |> refusal.storage
+        })
+        use _ <- result.try({
           store.run(db, "DELETE FROM session_extensions WHERE session=?", [
             sqlight.text(candidate.id),
-          ]),
-        )
+          ])
+          |> refusal.storage
+        })
         use _ <- result.try(
           list.try_each(edit.choices, fn(choice) {
             let enabled =
@@ -300,7 +308,7 @@ pub fn commit_in(
                 False -> 0
               })
             case choice.kind {
-              "extensions" ->
+              "extensions" -> {
                 store.run(
                   db,
                   "INSERT INTO session_extensions(session,name,enabled) VALUES(?,?,?)",
@@ -310,7 +318,9 @@ pub fn commit_in(
                     enabled,
                   ],
                 )
-              _ ->
+                |> refusal.storage
+              }
+              _ -> {
                 store.run(
                   db,
                   "INSERT INTO session_selection(session,kind,candidate,preference_key,enabled) VALUES(?,?,?,?,?)",
@@ -322,10 +332,12 @@ pub fn commit_in(
                     enabled,
                   ],
                 )
+                |> refusal.storage
+              }
             }
           }),
         )
-        read_in(db, candidate.id)
+        { read_in(db, candidate.id) |> refusal.storage }
         |> result.map(fn(saved) { #(saved, renumbered) })
       }
     }
@@ -343,12 +355,12 @@ fn move_pin(
   id: String,
   pinned: Bool,
   before: Option(Option(String)),
-) -> Result(List(String), String) {
+) -> Result(List(String), Refusal) {
   case before, pinned {
     None, _ -> Ok([])
-    Some(_), False -> Error("pin_move_unpinned")
+    Some(_), False -> Error(refusal.PinMoveUnpinned)
     Some(target), True -> {
-      use pins <- result.try(
+      use pins <- result.try({
         store.rows(
           db,
           "SELECT id,COALESCE(pin_order,-1) FROM sessions WHERE pinned=1 ORDER BY pin_order,id",
@@ -358,8 +370,9 @@ fn move_pin(
             use order <- decode.field(1, decode.int)
             decode.success(#(pin, order))
           },
-        ),
-      )
+        )
+        |> refusal.storage
+      })
       let #(moved, others) = list.partition(pins, fn(pin) { pin.0 == id })
       let current = case moved {
         [#(_, order), ..] -> order
@@ -369,17 +382,20 @@ fn move_pin(
         None -> Ok(#(others, []))
         Some(target) ->
           case list.split_while(others, fn(pin) { pin.0 != target }) {
-            #(_, []) -> Error("pin_target_invalid")
+            #(_, []) -> Error(refusal.PinTargetInvalid)
             split -> Ok(split)
           }
       })
       let changed = place(id, current, list.reverse(earlier), later)
       use _ <- result.try(
         list.try_each(changed, fn(entry) {
-          store.run(db, "UPDATE sessions SET pin_order=? WHERE id=?", [
-            sqlight.int(entry.1),
-            sqlight.text(entry.0),
-          ])
+          {
+            store.run(db, "UPDATE sessions SET pin_order=? WHERE id=?", [
+              sqlight.int(entry.1),
+              sqlight.text(entry.0),
+            ])
+            |> refusal.storage
+          }
         }),
       )
       Ok(
@@ -598,10 +614,10 @@ pub fn visit(
   ledger: store.Store,
   session_id: String,
   visit_id: String,
-) -> Result(#(Visit, Bool), String) {
+) -> Result(#(Visit, Bool), Refusal) {
   store.query(ledger, fn(db) {
-    store.transaction(db, fn() {
-      use known <- result.try(
+    store.transaction_with(db, refusal.Unavailable, fn() {
+      use known <- result.try({
         store.rows(
           db,
           "SELECT session_id,opens FROM session_visits WHERE id=?",
@@ -611,25 +627,29 @@ pub fn visit(
             use opens <- decode.field(1, decode.int)
             decode.success(Visit(visit_id, session, opens))
           },
-        ),
-      )
+        )
+        |> refusal.storage
+      })
       case known {
         [visit, ..] ->
           case visit.session_id == session_id {
             True -> Ok(#(visit, False))
-            False -> Error("operation_conflict")
+            False -> Error(refusal.IdConflict)
           }
         [] -> {
           let now = usage.now()
           use _ <- result.try(operations.validate_id(visit_id, now))
-          use count <- result.try(store.one(
-            db,
-            "UPDATE sessions SET opens=opens+1 WHERE id=? RETURNING opens",
-            [sqlight.text(session_id)],
-            decode.field(0, decode.int, decode.success),
-            "session not found",
-          ))
-          use _ <- result.try(
+          use count <- result.try({
+            store.one(
+              db,
+              "UPDATE sessions SET opens=opens+1 WHERE id=? RETURNING opens",
+              [sqlight.text(session_id)],
+              decode.field(0, decode.int, decode.success),
+              "session not found",
+            )
+            |> refusal.storage
+          })
+          use _ <- result.try({
             store.run(
               db,
               "INSERT INTO session_visits(id,session_id,opens,created_at) VALUES(?,?,?,?)",
@@ -639,15 +659,17 @@ pub fn visit(
                 sqlight.int(count),
                 sqlight.int(now),
               ],
-            ),
-          )
-          use _ <- result.try(
+            )
+            |> refusal.storage
+          })
+          use _ <- result.try({
             store.run(
               db,
               "DELETE FROM session_visits WHERE id IN (SELECT id FROM session_visits WHERE created_at<? ORDER BY created_at LIMIT 128)",
               [sqlight.int(now - operations.retention_ms)],
-            ),
-          )
+            )
+            |> refusal.storage
+          })
           Ok(#(Visit(visit_id, session_id, count), True))
         }
       }

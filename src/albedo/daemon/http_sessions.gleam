@@ -20,12 +20,14 @@ import albedo/daemon/mail
 import albedo/daemon/moves
 import albedo/daemon/operations
 import albedo/daemon/pastes
+import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/registry.{type Config, type Message, SessionDeleted}
 import albedo/daemon/requests
 import albedo/daemon/session
 import albedo/daemon/session/creation as session_creation
 import albedo/daemon/session_configuration
 import albedo/daemon/session_deletion
+import albedo/daemon/session_lookup
 import albedo/daemon/session_workspace
 import albedo/daemon/side_question
 import albedo/daemon/turn
@@ -69,7 +71,7 @@ fn creation_failure(
   receipt: Option(operations.Receipt),
 ) -> Result(response.Response(mist.ResponseData), sdk_http_api.Failure) {
   use record <- result.try(
-    conversation.creation(ledger, id) |> result.map_error(http_api.failure),
+    conversation.creation(ledger, id) |> result.map_error(refusal.unavailable),
   )
   use creation <- result.try(case record {
     None -> Ok(json.null())
@@ -135,20 +137,23 @@ fn blue_creation_preflight(
       ..,
     ) -> {
       use prior <- result.try(
-        conversation.creation(ledger, id) |> result.map_error(http_api.failure),
+        conversation.creation(ledger, id)
+        |> result.map_error(refusal.unavailable),
       )
       case prior {
         Some(_) -> Ok(Nil)
         None ->
-          case history.get(storage.host(ledger), id) {
+          case session_lookup.info(storage.host(ledger), id) {
             Ok(_) -> Ok(Nil)
-            Error("session not found") -> {
+            Error(refusal.SessionNotFound) -> {
               use provider <- result.try(
                 case profile {
                   Some(name) -> configuration.named(config.home, name)
                   None -> configuration.active(config.home)
                 }
-                |> result.map_error(http_api.failure),
+                |> result.map_error(fn(why) {
+                  refusal.failure(refusal.ProviderUnconfigured(why))
+                }),
               )
               case
                 runtime.cyber_access(
@@ -163,16 +168,16 @@ fn blue_creation_preflight(
               {
                 Ok(True) -> Ok(Nil)
                 Ok(False) ->
-                  Error(http_api.failure(
+                  Error(refusal.unavailable(
                     "Daybreak Blue unavailable for selected account/model",
                   ))
                 Error(reason) ->
-                  Error(http_api.failure(
+                  Error(refusal.unavailable(
                     "cannot verify Daybreak Blue: " <> reason,
                   ))
               }
             }
-            Error(reason) -> Error(http_api.failure(reason))
+            Error(reason) -> Error(refusal.failure(reason))
           }
       }
     }
@@ -191,7 +196,7 @@ pub fn create(
     use _ <- result.try(sdk_http_api.require_creation(req))
     use submitted <- result.try(http_api.creation(req))
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     let ledger = runtime.ledger(host)
     use #(submitted, attachment) <- result.try(acp_creation(
@@ -206,7 +211,7 @@ pub fn create(
     // endpoint. A missing parent is left for the registry to report.
     let choice = case submitted {
       session_creation.ChildSession(parent, _, _, _, _, model, _) ->
-        history.get(storage.host(ledger), parent)
+        session_lookup.info(storage.host(ledger), parent)
         |> result.map(child_models.resolve(
           host,
           config.home,
@@ -241,11 +246,21 @@ pub fn create(
       _, _ -> Nil
     }
     case created {
-      Error("session_exists") ->
-        creation_failure(ledger, id, http_api.failure("session_exists"), None)
-      Error("session_deleted") ->
-        creation_failure(ledger, id, http_api.failure("session_deleted"), None)
-      Error(reason) -> Error(http_api.failure(reason))
+      Error(refusal.SessionExists) ->
+        creation_failure(
+          ledger,
+          id,
+          refusal.failure(refusal.SessionExists),
+          None,
+        )
+      Error(refusal.SessionDeleted) ->
+        creation_failure(
+          ledger,
+          id,
+          refusal.failure(refusal.SessionDeleted),
+          None,
+        )
+      Error(reason) -> Error(refusal.failure(reason))
       Ok(receipt) if receipt.status != "accepted" ->
         creation_failure(ledger, id, rejection_failure(receipt), Some(receipt))
       Ok(_) -> {
@@ -257,10 +272,10 @@ pub fn create(
         })
         use worker <- result.try(
           registry.lookup(registry, id)
-          |> result.map_error(http_api.failure),
+          |> result.map_error(refusal.failure),
         )
         use captured <- result.try(
-          session.capture(worker) |> result.map_error(http_api.failure),
+          session.capture(worker) |> result.map_error(refusal.failure),
         )
         use value <- result.try(http_session_resource.encode(
           config.token,
@@ -285,7 +300,7 @@ fn read_side_creation_outcome(
   ledger: store.Store,
   id: String,
   submitted: session_creation.Intent,
-  outcome: Result(operations.Receipt, String),
+  outcome: Result(operations.Receipt, Refusal),
 ) -> Option(Bool) {
   case outcome {
     Ok(receipt) -> Some(receipt.status == "accepted")
@@ -357,14 +372,19 @@ fn missing_session_decision(
   id: String,
 ) -> Result(response.Response(mist.ResponseData), sdk_http_api.Failure) {
   use creation <- result.try(
-    conversation.creation(ledger, id) |> result.map_error(http_api.failure),
+    conversation.creation(ledger, id) |> result.map_error(refusal.unavailable),
   )
   case creation {
     Some(record) if record.deleted_at != None ->
-      creation_failure(ledger, id, http_api.failure("session_deleted"), None)
+      creation_failure(
+        ledger,
+        id,
+        refusal.failure(refusal.SessionDeleted),
+        None,
+      )
     _ -> {
       use receipt <- result.try(
-        operations.lookup(ledger, id) |> result.map_error(http_api.failure),
+        operations.lookup(ledger, id) |> result.map_error(refusal.unavailable),
       )
       case receipt {
         Some(receipt)
@@ -378,7 +398,7 @@ fn missing_session_decision(
             rejection_failure(receipt),
             Some(receipt),
           )
-        _ -> Error(http_api.failure("session not found"))
+        _ -> Error(refusal.failure(refusal.SessionNotFound))
       }
     }
   }
@@ -402,7 +422,7 @@ pub fn read(
     )
     use watching <- result.try(sdk_http_api.wants_events(req))
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     case list.key_find(parameters, "view") {
       Ok("configuration") -> {
@@ -414,9 +434,9 @@ pub fn read(
           False -> Ok(Nil)
         })
         case conversation.capture(runtime.ledger(host), id) {
-          Error("session not found") ->
+          Error(refusal.SessionNotFound) ->
             missing_session_decision(runtime.ledger(host), id)
-          Error(reason) -> Error(http_api.failure(reason))
+          Error(reason) -> Error(refusal.failure(reason))
           Ok(captured) ->
             Ok(
               sdk_http_api.reply(
@@ -439,12 +459,13 @@ pub fn read(
           False -> Ok(Nil)
         })
         case registry.lookup(registry, id) {
-          Error("session not found") ->
+          Error(refusal.SessionNotFound) ->
             missing_session_decision(runtime.ledger(host), id)
-          Error(reason) -> Error(http_api.failure(reason))
+          Error(reason) -> Error(refusal.failure(reason))
           Ok(worker) -> {
             use read <- result.try(
-              session.status_read(worker) |> result.map_error(http_api.failure),
+              session.status_read(worker)
+              |> result.map_error(refusal.unavailable),
             )
             use glances <- result.try(case read.glances {
               // The stream has published them already: no composition read.
@@ -452,7 +473,9 @@ pub fn read(
               None ->
                 runtime.observe_composition(host, config.home, id)
                 |> result.map(fn(observed) { observed.glances })
-                |> result.map_error(http_api.failure)
+                |> result.map_error(fn(failure) {
+                  refusal.failure(session_catalog.refuse(failure))
+                })
             })
             Ok(sdk_http_api.reply(
               200,
@@ -471,9 +494,9 @@ pub fn read(
         ))
         use after <- result.try(http_session_stream.cursor(parameters, watching))
         case registry.lookup(registry, id) {
-          Error("session not found") ->
+          Error(refusal.SessionNotFound) ->
             missing_session_decision(runtime.ledger(host), id)
-          Error(reason) -> Error(http_api.failure(reason))
+          Error(reason) -> Error(refusal.failure(reason))
           Ok(worker) ->
             case watching {
               True ->
@@ -487,7 +510,7 @@ pub fn read(
                 )
               False -> {
                 use captured <- result.try(
-                  session.capture(worker) |> result.map_error(http_api.failure),
+                  session.capture(worker) |> result.map_error(refusal.failure),
                 )
                 use value <- result.try(http_session_resource.encode(
                   config.token,
@@ -529,11 +552,13 @@ pub fn catalog(
       },
     )
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     use observed <- result.try(
       runtime.observe_catalog(host, config.home, id)
-      |> result.map_error(http_api.failure),
+      |> result.map_error(fn(failure) {
+        refusal.failure(session_catalog.refuse(failure))
+      }),
     )
     let candidates =
       result.map(observed.discovery, fn(discovery) { discovery.candidates })
@@ -681,7 +706,10 @@ pub fn catalog(
             #("discovery_failure", case observed.discovery {
               Ok(_) -> json.null()
               Error(reason) ->
-                sdk_http_api.reason("discovery_unavailable", reason)
+                sdk_http_api.reason(
+                  "discovery_unavailable",
+                  session_catalog.failure_text(reason),
+                )
             }),
             #(
               "loaded",
@@ -781,16 +809,16 @@ pub fn input(
         client,
       )
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     let ledger = runtime.ledger(host)
     use prior <- result.try(
       operations.check(ledger, request)
       |> result.map_error(fn(reason) {
-        case reason {
-          "operation_conflict" -> http_api.failure("input_conflict")
-          _ -> http_api.failure(reason)
-        }
+        refusal.failure(case reason {
+          refusal.IdConflict -> refusal.InputConflict
+          _ -> reason
+        })
       }),
     )
     use token <- result.try(http_api.attachment_token(req))
@@ -799,15 +827,15 @@ pub fn input(
       None -> {
         use _ <- result.try(case moves.moved(ledger, id) {
           Ok(Some(record)) -> {
-            let refusal = moves.refusal(record)
-            Error(sdk_http_api.Failure(409, refusal.code, refusal.detail))
+            let moved = moves.refusal(record)
+            Error(sdk_http_api.Failure(409, moved.code, moved.detail))
           }
           Ok(None) -> Ok(Nil)
           Error(reason) -> Error(sdk_http_api.Failure(500, "storage", reason))
         })
         use marker <- result.try(
           history.acp_marker(storage.host(ledger), id)
-          |> result.map_error(http_api.failure),
+          |> result.map_error(refusal.unavailable),
         )
         use _ <- result.try(case marker, input {
           None, http_api.AcpPromptInput(..) | Some(_), _ ->
@@ -836,7 +864,7 @@ pub fn input(
         case prepared {
           Ok(_) -> Ok(Nil)
           Error(reason) -> {
-            let failure = http_api.failure(reason)
+            let failure = refusal.failure(reason)
             case failure.status >= 500 {
               True -> Error(failure)
               False ->
@@ -850,7 +878,7 @@ pub fn input(
                   ),
                 )
                 |> result.replace(Nil)
-                |> result.map_error(http_api.failure)
+                |> result.map_error(refusal.failure)
             }
           }
         }
@@ -873,7 +901,7 @@ fn prepare_input(
   session_id: String,
   input_id: String,
   files_key: String,
-) -> Result(turn.Submission, String) {
+) -> Result(turn.Submission, Refusal) {
   let client = case input {
     http_api.MessageInput(client_id: client, ..)
     | http_api.ContinueInput(client)
@@ -887,18 +915,18 @@ fn prepare_input(
         list.try_map(uploaded, fn(uploaded) {
           use inspected <- result.try(
             image.from_base64(uploaded.data)
-            |> result.replace_error("image_invalid"),
+            |> result.replace_error(refusal.ImageInvalid),
           )
           case types.image_meta(inspected).0 == uploaded.mime_type {
             True -> Ok(inspected)
-            False -> Error("image_invalid")
+            False -> Error(refusal.ImageInvalid)
           }
         }),
       )
       use _ <- result.try(
         case string.trim(text) != "" || images != [] || files != [] {
           True -> Ok(Nil)
-          False -> Error("message is empty")
+          False -> Error(refusal.MessageEmpty)
         },
       )
       // Refuse files before saving any paste. The session checks the
@@ -907,29 +935,24 @@ fn prepare_input(
         [] -> Ok([])
         _ -> {
           use capture <- result.try(session.capture(worker))
-          use workspace <- result.try(location.parse(capture.info.cwd))
+          use workspace <- result.try(
+            location.parse(capture.info.cwd) |> refusal.storage,
+          )
           uploads.check(files, workspace)
         }
       })
-      use expanded <- result.try(pastes.expand(
-        text,
-        pasted,
-        config.home,
-        session_id,
-        files_key,
-      ))
-      use expanded <- result.try(expand_skill_mentions(
-        worker,
-        mentions.names(text),
-        expanded,
-      ))
-      use #(expanded, attached) <- result.try(uploads.expand(
-        expanded,
-        checked,
-        config.home,
-        session_id,
-        files_key,
-      ))
+      use expanded <- result.try(
+        pastes.expand(text, pasted, config.home, session_id, files_key)
+        |> refusal.storage,
+      )
+      use expanded <- result.try(
+        expand_skill_mentions(worker, mentions.names(text), expanded)
+        |> refusal.storage,
+      )
+      use #(expanded, attached) <- result.try(
+        uploads.expand(expanded, checked, config.home, session_id, files_key)
+        |> refusal.storage,
+      )
       Ok(turn.Submission(
         text,
         expanded,
@@ -969,14 +992,17 @@ fn prepare_input(
     }
     http_api.SkillInput(candidate_id, revision, arguments, _) -> {
       use capture <- result.try(session.capture(worker))
-      use snapshot <- result.try(session_catalog.inspect(
-        config.home,
-        runtime.inventory(host),
-        capture.info.id,
-      ))
+      use snapshot <- result.try(
+        session_catalog.inspect(
+          config.home,
+          runtime.inventory(host),
+          capture.info.id,
+        )
+        |> result.map_error(session_catalog.refuse),
+      )
       use _ <- result.try(case snapshot.revision == revision {
         True -> Ok(Nil)
-        False -> Error("catalog_changed")
+        False -> Error(refusal.CatalogChanged)
       })
       use selected <- result.try(
         list.find(snapshot.candidates, fn(candidate) {
@@ -986,22 +1012,26 @@ fn prepare_input(
           && candidate.eligible
           && candidate.shadowed_by == None
         })
-        |> result.replace_error("skill is not eligible"),
+        |> result.replace_error(refusal.Unavailable("skill is not eligible")),
       )
       use name <- result.try(option.to_result(
         selected.preference_key,
-        "skill has no identity",
+        refusal.Unavailable("skill has no identity"),
       ))
-      use #(commands, context) <- result.try(session.commands(worker))
+      use #(commands, context) <- result.try(
+        session.commands(worker) |> refusal.storage,
+      )
       use command <- result.try(
         list.find(commands, fn(command) { command.name == "/" <> name })
-        |> result.replace_error("skill is not loaded"),
+        |> result.replace_error(refusal.Unavailable("skill is not loaded")),
       )
       use activate <- result.try(option.to_result(
         command.skill_activation,
-        "skill is not a turn input",
+        refusal.Unavailable("skill is not a turn input"),
       ))
-      use activation <- result.try(activate(context, arguments))
+      use activation <- result.try(
+        activate(context, arguments) |> refusal.storage,
+      )
       Ok(
         turn.Submission(
           skills.activation_display(activation),
@@ -1017,20 +1047,22 @@ fn prepare_input(
       )
     }
     http_api.CommandInput(command_id, supplied, _) -> {
-      use #(commands, context) <- result.try(session.commands(worker))
+      use #(commands, context) <- result.try(
+        session.commands(worker) |> refusal.storage,
+      )
       use selected <- result.try(
         list.find(commands, fn(command) { command.name == command_id })
-        |> result.replace_error("unknown input command"),
+        |> result.replace_error(refusal.Unavailable("unknown input command")),
       )
       use arguments <- result.try(
         decode.run(supplied, decode.dict(decode.string, decode.string))
-        |> result.replace_error("command arguments must be declared strings"),
+        |> result.replace_error(refusal.Unavailable(
+          "command arguments must be declared strings",
+        )),
       )
-      use #(display, text) <- result.try(command.prepare_input(
-        selected,
-        context,
-        arguments,
-      ))
+      use #(display, text) <- result.try(
+        command.prepare_input(selected, context, arguments) |> refusal.storage,
+      )
       Ok(
         turn.Submission(
           display,
@@ -1054,7 +1086,8 @@ fn input_outcome(
   id: String,
 ) -> Result(operations.InputOutcome, sdk_http_api.Failure) {
   use known <- result.try(
-    operations.input_outcome(ledger, id) |> result.map_error(http_api.failure),
+    operations.input_outcome(ledger, id)
+    |> result.map_error(refusal.unavailable),
   )
   case known {
     Some(outcome)
@@ -1070,7 +1103,7 @@ fn input_outcome(
     None -> {
       use _ <- result.try(
         operations.validate_id(id, usage.now())
-        |> result.map_error(http_api.failure),
+        |> result.map_error(refusal.failure),
       )
       Error(sdk_http_api.Failure(
         404,
@@ -1130,7 +1163,7 @@ pub fn input_read(
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     use input <- result.try(input_outcome(runtime.ledger(host), id, input_id))
     Ok(sdk_http_api.reply(200, http_wire.input(input)))
@@ -1149,11 +1182,11 @@ pub fn visit(
     use _ <- result.try(http_api.json_parameters(req, []))
     use _ <- result.try(sdk_http_api.empty_body(req))
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     use visit <- result.try(
       session_configuration.visit(runtime.ledger(host), id, visit_id)
-      |> result.map_error(http_api.failure),
+      |> result.map_error(refusal.failure),
     )
     case visit.1 {
       True -> bus.invalidate(["/sessions", "/sessions/" <> id], [id], True)
@@ -1181,7 +1214,7 @@ pub fn cancel(
     use _ <- result.try(http_api.json_parameters(req, []))
     use _ <- result.try(sdk_http_api.empty_body(req))
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     use token <- result.try(http_api.attachment_token(req))
     use known <- result.try(input_outcome(runtime.ledger(host), id, input_id))
@@ -1196,17 +1229,17 @@ pub fn cancel(
       True -> {
         use _ <- result.try(
           acp_session.authorize_cancellation(runtime.ledger(host), id, token)
-          |> result.map_error(http_api.failure),
+          |> result.map_error(refusal.failure),
         )
         Ok(session.NotPending)
       }
       False -> {
         use worker <- result.try(
           registry.lookup(registry, id)
-          |> result.map_error(http_api.failure),
+          |> result.map_error(refusal.failure),
         )
         session.cancel_input(worker, input_id, token)
-        |> result.map_error(http_api.failure)
+        |> result.map_error(refusal.failure)
       }
     })
     let result = case cancelled {
@@ -1240,7 +1273,7 @@ pub fn hold(
     use _ <- result.try(sdk_http_api.empty_body(req))
     use worker <- result.try(waiting_input(registry, id, input_id, req))
     use _ <- result.try(
-      session.hold_input(worker, input_id) |> result.map_error(http_api.failure),
+      session.hold_input(worker, input_id) |> result.map_error(refusal.failure),
     )
     Ok(sdk_http_api.reply(
       200,
@@ -1262,7 +1295,7 @@ pub fn release(
     use worker <- result.try(waiting_input(registry, id, input_id, req))
     use _ <- result.try(
       session.release_input(worker, input_id)
-      |> result.map_error(http_api.failure),
+      |> result.map_error(refusal.unavailable),
     )
     Ok(response.new(204) |> response.set_body(mist.Bytes(bytes_tree.new())))
   }
@@ -1283,11 +1316,11 @@ pub fn edit(
     use input <- result.try(http_api.input(req))
     use _ <- result.try(case input {
       http_api.MessageInput(..) -> Ok(Nil)
-      _ -> Error(http_api.failure("input_not_editable"))
+      _ -> Error(refusal.failure(refusal.InputNotEditable))
     })
     use worker <- result.try(waiting_input(registry, id, input_id, req))
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     use submission <- result.try(
       prepare_input(
@@ -1299,11 +1332,11 @@ pub fn edit(
         input_id,
         input_id <> "-" <> mail.new_id(),
       )
-      |> result.map_error(http_api.failure),
+      |> result.map_error(refusal.failure),
     )
     use _ <- result.try(
       session.edit_input(worker, submission)
-      |> result.map_error(http_api.failure),
+      |> result.map_error(refusal.failure),
     )
     use edited <- result.try(input_outcome(runtime.ledger(host), id, input_id))
     Ok(sdk_http_api.reply(
@@ -1324,10 +1357,10 @@ fn waiting_input(
 ) -> Result(session.Session, sdk_http_api.Failure) {
   use _ <- result.try(http_api.json_parameters(req, []))
   use host <- result.try(
-    registry.host(registry) |> result.map_error(http_api.failure),
+    registry.host(registry) |> result.map_error(refusal.failure),
   )
   use _ <- result.try(input_outcome(runtime.ledger(host), id, input_id))
-  registry.lookup(registry, id) |> result.map_error(http_api.failure)
+  registry.lookup(registry, id) |> result.map_error(refusal.failure)
 }
 
 pub fn interrupt(
@@ -1340,7 +1373,7 @@ pub fn interrupt(
     use captured <- result.try(http_api.interrupt(req))
     use worker <- result.try(
       registry.lookup(registry, id)
-      |> result.map_error(http_api.failure),
+      |> result.map_error(refusal.failure),
     )
     use result <- result.try(
       session.interrupt_captured(
@@ -1348,7 +1381,7 @@ pub fn interrupt(
         captured.run_id,
         captured.through_input_order,
       )
-      |> result.map_error(http_api.failure),
+      |> result.map_error(refusal.unavailable),
     )
     Ok(sdk_http_api.reply(
       200,
@@ -1418,11 +1451,11 @@ pub fn context(
           },
         )
         use host <- result.try(
-          registry.host(registry) |> result.map_error(http_api.failure),
+          registry.host(registry) |> result.map_error(refusal.failure),
         )
         use _ <- result.try(
-          history.get(storage.host(runtime.ledger(host)), id)
-          |> result.map_error(http_api.failure),
+          session_lookup.info(storage.host(runtime.ledger(host)), id)
+          |> result.map_error(refusal.failure),
         )
         use limit <- result.try(http_api.limit_parameter(parameters, 50))
         use after <- result.try(sdk_http_api.integer_parameter(
@@ -1446,7 +1479,7 @@ pub fn context(
         ))
         use page <- result.try(
           requests.page(runtime.ledger(host), id, after, since_ms, limit + 1)
-          |> result.map_error(http_api.failure),
+          |> result.map_error(refusal.unavailable),
         )
         let shown = list.take(page.0, limit)
         let next = case list.length(page.0) > limit, list.last(shown) {
@@ -1478,7 +1511,7 @@ pub fn context(
         )
         use worker <- result.try(
           registry.lookup(registry, id)
-          |> result.map_error(http_api.failure),
+          |> result.map_error(refusal.failure),
         )
         let expected =
           list.key_find(parameters, "snapshot_id") |> option.from_result
@@ -1505,13 +1538,13 @@ pub fn context(
           session.prepared_context(worker, expected)
           |> result.map_error(fn(reason) {
             case reason {
-              "context_changed" ->
+              refusal.ContextChanged ->
                 sdk_http_api.Failure(
                   410,
                   "context_changed",
                   "prepared context changed; refresh the summary",
                 )
-              _ -> http_api.failure(reason)
+              _ -> refusal.failure(reason)
             }
           }),
         )
@@ -1602,11 +1635,11 @@ pub fn patch(
       False -> Ok(Nil)
     })
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     use observed <- result.try(
       conversation.capture(runtime.ledger(host), id)
-      |> result.map_error(http_api.failure),
+      |> result.map_error(refusal.failure),
     )
     use _ <- result.try(sdk_http_api.require_match(
       req,
@@ -1619,13 +1652,13 @@ pub fn patch(
       )
     use worker <- result.try(
       registry.lookup(registry, id)
-      |> result.map_error(http_api.failure),
+      |> result.map_error(refusal.failure),
     )
     use changed <- result.try(case change {
       http_configuration.Edit(patch) ->
         session.change_configuration(worker, version, patch, attachment)
         |> result.map(fn(capture) { #(capture, json.null()) })
-        |> result.map_error(http_api.failure)
+        |> result.map_error(refusal.failure)
       http_configuration.Move(workspace, revision) -> {
         use _ <- result.try(
           case
@@ -1633,7 +1666,7 @@ pub fn patch(
             == http_configuration.family_revision(observed.configuration)
           {
             True -> Ok(Nil)
-            False -> Error(http_api.failure("family_changed"))
+            False -> Error(refusal.failure(refusal.FamilyChanged))
           },
         )
         use recorded <- result.try(
@@ -1645,7 +1678,7 @@ pub fn patch(
             case failure {
               session_workspace.Destination(failure) ->
                 http_api.workspace_failure(failure)
-              session_workspace.Native(reason) -> http_api.failure(reason)
+              session_workspace.Native(reason) -> refusal.failure(reason)
             }
           }),
         )
@@ -1660,7 +1693,7 @@ pub fn patch(
         )
         use report <- result.try(
           session_workspace.report(runtime.ledger(host), recorded)
-          |> result.map_error(http_api.failure),
+          |> result.map_error(refusal.unavailable),
         )
         let warnings = case report.superseded_count {
           0 -> warnings
@@ -1674,7 +1707,7 @@ pub fn patch(
           ]
         }
         use capture <- result.try(
-          session.capture(worker) |> result.map_error(http_api.failure),
+          session.capture(worker) |> result.map_error(refusal.failure),
         )
         Ok(#(
           capture,
@@ -1723,7 +1756,7 @@ pub fn fast_mode(
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
     use worker <- result.try(
-      registry.lookup(registry, id) |> result.map_error(http_api.failure),
+      registry.lookup(registry, id) |> result.map_error(refusal.failure),
     )
     case req.method {
       Get -> {
@@ -1734,7 +1767,7 @@ pub fn fast_mode(
         })
         use #(body, configuration) <- result.try(
           session.read_fast_resource(worker)
-          |> result.map_error(http_api.failure),
+          |> result.map_error(refusal.unavailable),
         )
         Ok(
           sdk_http_api.reply(200, body)
@@ -1756,11 +1789,11 @@ pub fn fast_mode(
           _ -> Error(sdk_http_api.invalid("state must be on, off, or toggle"))
         })
         use host <- result.try(
-          registry.host(registry) |> result.map_error(http_api.failure),
+          registry.host(registry) |> result.map_error(refusal.failure),
         )
         use observed <- result.try(
           conversation.capture(runtime.ledger(host), id)
-          |> result.map_error(http_api.failure),
+          |> result.map_error(refusal.failure),
         )
         use _ <- result.try(sdk_http_api.require_match(
           req,
@@ -1803,11 +1836,11 @@ pub fn fast_mode(
             ),
             None,
           )
-          |> result.map_error(http_api.failure),
+          |> result.map_error(refusal.failure),
         )
         use #(body, configuration) <- result.try(
           session.read_fast_resource(worker)
-          |> result.map_error(http_api.failure),
+          |> result.map_error(refusal.unavailable),
         )
         Ok(
           sdk_http_api.reply(200, body)
@@ -1840,11 +1873,11 @@ pub fn delete(
       _ -> Error(sdk_http_api.invalid("scope must be leaf or subtree"))
     })
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     use observed <- result.try(
       conversation.capture(runtime.ledger(host), id)
-      |> result.map_error(http_api.failure),
+      |> result.map_error(refusal.failure),
     )
     use _ <- result.try(sdk_http_api.require_match(
       req,
@@ -1862,7 +1895,7 @@ pub fn delete(
             == http_configuration.family_revision(observed.configuration)
           {
             True -> Ok(Nil)
-            False -> Error(http_api.failure("family_changed"))
+            False -> Error(refusal.failure(refusal.FamilyChanged))
           }
         _, _ -> Ok(Nil)
       },
@@ -1879,7 +1912,7 @@ pub fn delete(
         ),
         fn(deleted) { process.send(registry, SessionDeleted(deleted)) },
       )
-      |> result.map_error(http_api.failure),
+      |> result.map_error(refusal.failure),
     )
     list.each(deleted.deleted_ids, acp_attachments.forget)
     Ok(sdk_http_api.reply(
@@ -1920,18 +1953,18 @@ pub fn context_window(
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     use _ <- result.try(
-      history.get(storage.host(runtime.ledger(host)), id)
-      |> result.map_error(http_api.failure),
+      session_lookup.info(storage.host(runtime.ledger(host)), id)
+      |> result.map_error(refusal.failure),
     )
     use worker <- result.try(
       registry.lookup(registry, id)
-      |> result.map_error(http_api.failure),
+      |> result.map_error(refusal.failure),
     )
     use window <- result.try(
-      session.read_compact_at(worker) |> result.map_error(http_api.failure),
+      session.read_compact_at(worker) |> result.map_error(refusal.unavailable),
     )
     Ok(sdk_http_api.reply(200, window))
   }
@@ -1973,18 +2006,18 @@ pub fn rewind(
     )
     use checkpoint <- result.try(
       int.parse(checkpoint)
-      |> result.replace_error(http_api.failure("checkpoint not found")),
+      |> result.replace_error(refusal.failure(refusal.CheckpointNotFound)),
     )
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     use _ <- result.try(
-      history.get(storage.host(runtime.ledger(host)), id)
-      |> result.map_error(http_api.failure),
+      session_lookup.info(storage.host(runtime.ledger(host)), id)
+      |> result.map_error(refusal.failure),
     )
     use worker <- result.try(
       registry.lookup(registry, id)
-      |> result.map_error(http_api.failure),
+      |> result.map_error(refusal.failure),
     )
     use summary <- result.try(case wanted {
       None -> Ok(None)
@@ -1995,7 +2028,7 @@ pub fn rewind(
     })
     use rewound <- result.try(
       session.rewind(worker, mail.new_id(), checkpoint, summary)
-      |> result.map_error(http_api.failure),
+      |> result.map_error(refusal.failure),
     )
     registry.adopt(registry, rewound.archive_id)
     Ok(sdk_http_api.reply(
@@ -2012,15 +2045,14 @@ pub fn rewind(
 
 /// A summary that could not be written leaves the session as it was; what the
 /// model said is the reason.
-fn summary_failure(error: String) -> sdk_http_api.Failure {
+fn summary_failure(error: Refusal) -> sdk_http_api.Failure {
   case error {
-    "session must be idle to rewind" | "checkpoint not found" ->
-      http_api.failure(error)
+    refusal.Busy(_) | refusal.CheckpointNotFound -> refusal.failure(error)
     _ ->
       sdk_http_api.Failure(
         502,
         "rewind_summary_failed",
-        sdk_http_api.scalar_prefix(error, 512),
+        sdk_http_api.scalar_prefix(refusal.explain(error), 512),
       )
   }
 }
@@ -2035,18 +2067,18 @@ pub fn upgrade(
     use _ <- result.try(http_acp.guard(registry, id))
     use _ <- result.try(sdk_http_api.body(req, [], decode.success(Nil)))
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     use _ <- result.try(
-      history.get(storage.host(runtime.ledger(host)), id)
-      |> result.map_error(http_api.failure),
+      session_lookup.info(storage.host(runtime.ledger(host)), id)
+      |> result.map_error(refusal.failure),
     )
     use worker <- result.try(
       registry.lookup(registry, id)
-      |> result.map_error(http_api.failure),
+      |> result.map_error(refusal.failure),
     )
     use report <- result.try(
-      session.upgrade_kernel(worker) |> result.map_error(http_api.failure),
+      session.upgrade_kernel(worker) |> result.map_error(refusal.failure),
     )
     Ok(sdk_http_api.reply(
       200,
@@ -2127,15 +2159,15 @@ pub fn restart(
     use _ <- result.try(http_acp.guard(registry, id))
     use _ <- result.try(sdk_http_api.body(req, [], decode.success(Nil)))
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     use _ <- result.try(
-      history.get(storage.host(runtime.ledger(host)), id)
-      |> result.map_error(http_api.failure),
+      session_lookup.info(storage.host(runtime.ledger(host)), id)
+      |> result.map_error(refusal.failure),
     )
     use worker <- result.try(
       registry.lookup(registry, id)
-      |> result.map_error(http_api.failure),
+      |> result.map_error(refusal.failure),
     )
     use report <- result.try(
       session.restart_kernel(worker, None)
@@ -2171,19 +2203,19 @@ pub fn compaction(
       }),
     )
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     use _ <- result.try(
-      history.get(storage.host(runtime.ledger(host)), id)
-      |> result.map_error(http_api.failure),
+      session_lookup.info(storage.host(runtime.ledger(host)), id)
+      |> result.map_error(refusal.failure),
     )
     use worker <- result.try(
       registry.lookup(registry, id)
-      |> result.map_error(http_api.failure),
+      |> result.map_error(refusal.failure),
     )
     use compacted <- result.try(
       session.compact_session(worker, strategy)
-      |> result.map_error(http_api.failure),
+      |> result.map_error(refusal.failure),
     )
     Ok(sdk_http_api.reply(
       200,
@@ -2251,18 +2283,18 @@ pub fn reload(
       },
     )
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     use _ <- result.try(
-      history.get(storage.host(runtime.ledger(host)), id)
-      |> result.map_error(http_api.failure),
+      session_lookup.info(storage.host(runtime.ledger(host)), id)
+      |> result.map_error(refusal.failure),
     )
     use session_result <- result.try(case target {
       "models" -> Ok(json.null())
       _ -> {
         use worker <- result.try(
           registry.lookup(registry, id)
-          |> result.map_error(http_api.failure),
+          |> result.map_error(refusal.failure),
         )
         let changed = session.reload(worker)
         let observed = runtime.observe_loaded(host, id, waiting: 5000)
@@ -2323,7 +2355,8 @@ pub fn reload(
     use models <- result.try(case target {
       "session" -> Ok([])
       _ ->
-        runtime.reload_catalogs(host, id) |> result.map_error(http_api.failure)
+        runtime.reload_catalogs(host, id)
+        |> result.map_error(refusal.unavailable)
     })
     let cache_policy = case target {
       "session" -> json.null()
@@ -2389,12 +2422,14 @@ fn apply_move_members(
 ) -> Result(List(json.Json), sdk_http_api.Failure) {
   use members <- result.try(
     session_workspace.pending_members(ledger, move_id, after, 200)
-    |> result.map_error(http_api.failure),
+    |> result.map_error(refusal.unavailable),
   )
   let warnings =
     list.fold(members, warnings, fn(warnings, id) {
       let applied = {
-        use existing <- result.try(registry.existing(registry, id))
+        use existing <- result.try(
+          registry.existing(registry, id) |> result.map_error(refusal.explain),
+        )
         case existing {
           None -> Ok(False)
           Some(existing) -> session.apply_workspace(existing)
@@ -2431,10 +2466,10 @@ pub fn retitle(
     use _ <- result.try(http_api.json_parameters(req, []))
     use _ <- result.try(sdk_http_api.body(req, [], decode.success(Nil)))
     use worker <- result.try(
-      registry.lookup(registry, id) |> result.map_error(http_api.failure),
+      registry.lookup(registry, id) |> result.map_error(refusal.failure),
     )
     use _ <- result.try(
-      session.generate_title(worker) |> result.map_error(http_api.failure),
+      session.generate_title(worker) |> result.map_error(refusal.failure),
     )
     Ok(sdk_http_api.reply(
       200,
@@ -2459,21 +2494,22 @@ fn resolve_side_creation(
         Ok(_) -> Ok(Nil)
         Error(reason) -> {
           use receipt <- result.try(
-            operations.lookup(ledger, id) |> result.map_error(http_api.failure),
+            operations.lookup(ledger, id)
+            |> result.map_error(refusal.unavailable),
           )
           use record <- result.try(
             conversation.creation(ledger, id)
-            |> result.map_error(http_api.failure),
+            |> result.map_error(refusal.unavailable),
           )
           case receipt, record {
             Some(_), _ | _, Some(_) -> Ok(Nil)
-            _, _ -> Error(http_api.failure(reason))
+            _, _ -> Error(refusal.failure(reason))
           }
         }
       })
       use owner <- result.try(
         registry.existing(registry, source)
-        |> result.map_error(http_api.failure),
+        |> result.map_error(refusal.failure),
       )
       let claim = case owner {
         Some(worker) -> session.claim_side_continuation(worker, question, id)
@@ -2493,11 +2529,12 @@ fn resolve_side_creation(
         Error(reason) -> {
           // Retained identity decisions must remain readable after the exchange is gone.
           use receipt <- result.try(
-            operations.lookup(ledger, id) |> result.map_error(http_api.failure),
+            operations.lookup(ledger, id)
+            |> result.map_error(refusal.unavailable),
           )
           use record <- result.try(
             conversation.creation(ledger, id)
-            |> result.map_error(http_api.failure),
+            |> result.map_error(refusal.unavailable),
           )
           case record, receipt {
             Some(_), _ | _, Some(_) -> Ok(#(intent, None))

@@ -31,7 +31,9 @@ import albedo/daemon/keyed
 import albedo/daemon/mail
 import albedo/daemon/moves
 import albedo/daemon/operations
+import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/requests
+import albedo/daemon/session/creation as session_creation
 import albedo/daemon/session_activity
 import albedo/daemon/session_configuration
 import albedo/daemon/session_configure
@@ -63,6 +65,7 @@ import albedo/harness/kernel/link
 import albedo/harness/location
 import albedo/harness/loop
 import albedo/harness/runtime
+import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/sdk/auth_accounts
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
@@ -242,8 +245,8 @@ pub fn submission_error(error: SubmissionError) -> String {
 }
 
 pub type Message {
-  StartShell(String, String, Subject(Result(shell_commands.Command, String)))
-  StopShell(String, Subject(Result(shell_commands.Command, String)))
+  StartShell(String, String, Subject(Result(shell_commands.Command, Refusal)))
+  StopShell(String, Subject(Result(shell_commands.Command, Refusal)))
   ShellChanged(shell_commands.Command, Subject(Nil))
   ShellEnded(
     String,
@@ -259,8 +262,8 @@ pub type Message {
   Rewarm
   /// Saved profiles were renamed, old name first.
   RenameProfiles(List(#(String, String)))
-  ReadCapture(Subject(Result(Unobserved, String)))
-  CaptureIn(Option(sqlight.Connection), Subject(Result(Unobserved, String)))
+  ReadCapture(Subject(Result(Unobserved, Refusal)))
+  CaptureIn(Option(sqlight.Connection), Subject(Result(Unobserved, Refusal)))
   ReadSummary(Subject(Summary))
   /// The live facts alone, for a client that keeps its history over the stream.
   ReadStatus(Subject(fn() -> Result(StatusRead, String)))
@@ -285,25 +288,25 @@ pub type Message {
     session_configuration.Version,
     session_configuration.Patch,
     Option(acp.Digest),
-    Subject(Result(Unobserved, String)),
+    Subject(Result(Unobserved, Refusal)),
   )
   InterruptCaptured(Option(String), Int, Subject(Result(Interruption, String)))
   Abort(String)
   DropQueued(List(String), Subject(Result(List(String), String)))
   ArrangeQueue(List(String), Subject(Result(Nil, String)))
   /// Hold a person's waiting message while they edit it, or renew the hold.
-  HoldInput(String, Subject(Result(Nil, String)))
+  HoldInput(String, Subject(Result(Nil, Refusal)))
   /// The hold on this input reached this deadline without a renewal.
   HoldLapsed(String, Int)
   ReleaseInput(String, Subject(Nil))
   /// Let the running turn end without a reply (`turn.quiet`).
   QuietTurn(Subject(Result(Nil, String)))
   /// Put an edited message in place of the waiting one under its id.
-  EditInput(Submission, Subject(Result(Nil, String)))
+  EditInput(Submission, Subject(Result(Nil, Refusal)))
   CancelInput(
     String,
     Option(acp.Digest),
-    Subject(Result(InputCancellation, String)),
+    Subject(Result(InputCancellation, Refusal)),
   )
   ReadCommands(
     Subject(
@@ -356,7 +359,7 @@ pub type Message {
     Subject(Result(side_question.Promotion, side_question.Refusal)),
   )
   SettleSideContinuation(String, String, Bool)
-  GenerateTitle(Subject(Result(Nil, String)))
+  GenerateTitle(Subject(Result(Nil, Refusal)))
   TitleFinished(Int, Result(String, String))
   /// The person's name for the session, or None to clear it.
   ChangeName(Option(String), Subject(Result(json.Json, String)))
@@ -364,10 +367,10 @@ pub type Message {
   SuggestName(String, Subject(Result(json.Json, String)))
   StopJob(String, Subject(Result(Nil, String)))
   /// Report on the kernel's staleness, or (True) force its swap now.
-  UpgradeKernel(Subject(Result(runtime.KernelUpgrade, String)))
+  UpgradeKernel(Subject(Result(runtime.KernelUpgrade, Refusal)))
   UpgradeCompletion(
     Result(runtime.KernelUpgrade, String),
-    Subject(Result(runtime.KernelUpgrade, String)),
+    Subject(Result(runtime.KernelUpgrade, Refusal)),
   )
   /// `/kernel restart`, by the user (None) or by the named agent that
   /// started this session.
@@ -380,7 +383,7 @@ pub type Message {
   )
   Read(
     Option(Cursor),
-    Subject(Result(#(Cursor, List(json.Json), Option(Unobserved)), String)),
+    Subject(Result(#(Cursor, List(json.Json), Option(Unobserved)), Refusal)),
   )
   Watch(process.Pid, String, fn() -> Nil)
   Unwatch(process.Pid, String)
@@ -446,7 +449,7 @@ pub type Message {
   )
   /// A background call's worker finished.
   BackgroundFinished(String, Int, Result(compaction.Answer, String))
-  Compact(Option(String), Subject(Result(turn.CompactionReport, String)))
+  Compact(Option(String), Subject(Result(turn.CompactionReport, Refusal)))
   ReloadData(Subject(Result(session_extensions.Reloaded, String)))
   /// An extension asks for a refresh and gives its reason; see
   /// `extension.Session`.
@@ -492,7 +495,7 @@ pub type Message {
     Int,
     Option(String),
     Option(Int),
-    Subject(Result(history.Rewound, String)),
+    Subject(Result(history.Rewound, Refusal)),
   )
   /// Summarize the rows from a user message on, for a rewind that keeps a
   /// summary. The worker answers the first subject with the text and the last
@@ -501,14 +504,14 @@ pub type Message {
     Int,
     Option(String),
     Subject(Result(#(String, Int), String)),
-    Subject(Result(Nil, String)),
+    Subject(Result(Nil, Refusal)),
   )
   CloseForDeletion(Subject(Result(Nil, String)))
   ClaimDeletion(
     family.DeletionRequest,
     String,
     Int,
-    Subject(Result(family.DeletionClaim, String)),
+    Subject(Result(family.DeletionClaim, Refusal)),
   )
   /// The runtime answered this session's kernel request.
   KernelOpened(Int, Result(runtime.Session, python.Error))
@@ -530,7 +533,7 @@ pub type Message {
   AdmitOperation(
     operations.Request,
     Submission,
-    Subject(Result(operations.Receipt, String)),
+    Subject(Result(operations.Receipt, Refusal)),
     Subject(Admission),
   )
   /// Recheck the ACP lease at admission, inside its ordering authority.
@@ -538,14 +541,14 @@ pub type Message {
     operations.Request,
     Submission,
     acp.Digest,
-    Subject(Result(operations.Receipt, String)),
+    Subject(Result(operations.Receipt, Refusal)),
     Subject(Admission),
   )
   /// The store committed an admission; its receipt goes to the subject.
   AdmissionCommitted(
     Submission,
-    Result(operations.Receipt, String),
-    Subject(Result(operations.Receipt, String)),
+    Result(operations.Receipt, Refusal),
+    Subject(Result(operations.Receipt, Refusal)),
   )
   PublishACPOverlay(
     acp.Digest,
@@ -575,7 +578,9 @@ pub fn start(
     // claims on the writer. Orphaned shell commands end in the same turn.
     use _ <- result.try(
       store.query(runtime.ledger(host), fn(db) {
-        use _ <- result.try(family.available_in(db, info.id))
+        use _ <- result.try(
+          family.open_in(db, info.id) |> result.map_error(refusal.explain),
+        )
         live_register(info.id, self)
         shell_commands.interrupt_orphans_in(db, info.id)
       }),
@@ -596,10 +601,10 @@ pub fn start(
       runtime.ledger(host),
       info.id,
     ))
-    use captured <- result.try(conversation.capture(
-      runtime.ledger(host),
-      info.id,
-    ))
+    use captured <- result.try(
+      conversation.capture(runtime.ledger(host), info.id)
+      |> result.map_error(refusal.explain),
+    )
     let recovered = case info.stage {
       session_info.Idle | session_info.Importing -> {
         active_output.finish_recovery(home, info.id, [])
@@ -614,7 +619,9 @@ pub fn start(
         )
     }
     use captured <- result.try(case recovered {
-      True -> conversation.capture(runtime.ledger(host), info.id)
+      True ->
+        conversation.capture(runtime.ledger(host), info.id)
+        |> result.map_error(refusal.explain)
       False -> Ok(captured)
     })
     let saved_switch = case
@@ -858,9 +865,9 @@ pub fn arrange_queue(
 /// Hold `input_id`, a person's message still waiting, while they edit it:
 /// neither it nor what waits behind it is read until the edit is saved, the
 /// hold is released, or `hold_ms` pass without asking again.
-pub fn hold_input(session: Session, input_id: String) -> Result(Nil, String) {
+pub fn hold_input(session: Session, input_id: String) -> Result(Nil, Refusal) {
   actor_call.try_call(session, 15_000, HoldInput(input_id, _))
-  |> result.replace_error("the session did not answer")
+  |> result.replace_error(refusal.Unavailable("the session did not answer"))
   |> result.flatten
 }
 
@@ -879,9 +886,9 @@ pub fn release_input(
 pub fn edit_input(
   session: Session,
   submission: Submission,
-) -> Result(Nil, String) {
+) -> Result(Nil, Refusal) {
   actor_call.try_call(session, 15_000, EditInput(submission, _))
-  |> result.replace_error("the session did not answer")
+  |> result.replace_error(refusal.Unavailable("the session did not answer"))
   |> result.flatten
 }
 
@@ -889,7 +896,7 @@ pub fn cancel_input(
   session: Session,
   input_id: String,
   digest: Option(acp.Digest),
-) -> Result(InputCancellation, String) {
+) -> Result(InputCancellation, Refusal) {
   actor.call(session, 5000, CancelInput(input_id, digest, _))
 }
 
@@ -935,9 +942,9 @@ pub fn interrupt_captured(
   actor.call(session, 5000, InterruptCaptured(run_id, through_input_order, _))
 }
 
-pub fn capture(session: Session) -> Result(Capture, String) {
+pub fn capture(session: Session) -> Result(Capture, Refusal) {
   actor_call.try_call(session, 5000, ReadCapture)
-  |> result.replace_error("session capture unavailable")
+  |> result.replace_error(refusal.Unavailable("session capture unavailable"))
   |> result.flatten
   |> result.try(fn(observe) { observe() })
 }
@@ -979,7 +986,7 @@ pub fn change_configuration(
   expected: session_configuration.Version,
   patch: session_configuration.Patch,
   attachment: Option(acp.Digest),
-) -> Result(Capture, String) {
+) -> Result(Capture, Refusal) {
   actor.call(session, 30_000, ChangeConfiguration(
     expected,
     patch,
@@ -1019,7 +1026,7 @@ pub fn consumed(
 
 /// Events after the fully consumed actor cursor. A reset returns a captured
 /// session state; the HTTP owner reads history through its durable boundary.
-pub fn read(session: Session, after: Option(Cursor)) -> Result(Page, String) {
+pub fn read(session: Session, after: Option(Cursor)) -> Result(Page, Refusal) {
   use #(cursor, events, unobserved) <- result.try(
     actor.call(session, 5000, Read(after, _)),
   )
@@ -1036,10 +1043,10 @@ pub fn read(session: Session, after: Option(Cursor)) -> Result(Page, String) {
 pub fn prepared_context(
   session: Session,
   expected: Option(String),
-) -> Result(context_snapshot.Snapshot, String) {
+) -> Result(context_snapshot.Snapshot, Refusal) {
   let snapshot = actor.call(session, 5000, ReadContext)
   case expected, context_snapshot.identity(snapshot) {
-    Some(id), actual if actual != Some(id) -> Error("context_changed")
+    Some(id), actual if actual != Some(id) -> Error(refusal.ContextChanged)
     _, _ -> Ok(snapshot)
   }
 }
@@ -1079,7 +1086,7 @@ pub fn claim_deletion(
   session: Session,
   request: family.DeletionRequest,
   token: String,
-) -> Result(family.DeletionClaim, String) {
+) -> Result(family.DeletionClaim, Refusal) {
   actor_call.try_call(session, 5000, ClaimDeletion(
     request,
     token,
@@ -1088,8 +1095,10 @@ pub fn claim_deletion(
   ))
   |> result.map_error(fn(error) {
     case error {
-      actor_call.CalleeDown -> "session owner stopped before deletion admission"
-      actor_call.TimedOut -> "deletion admission deadline reached"
+      actor_call.CalleeDown ->
+        refusal.Unavailable("session owner stopped before deletion admission")
+      actor_call.TimedOut ->
+        refusal.Unavailable("deletion admission deadline reached")
     }
   })
   |> result.flatten
@@ -1264,7 +1273,7 @@ pub fn rewind(
   archive_id: String,
   checkpoint: Int,
   summary: Option(#(String, Int)),
-) -> Result(history.Rewound, String) {
+) -> Result(history.Rewound, Refusal) {
   actor_call.try_call(session, 30_000, RewindHistory(
     archive_id,
     checkpoint,
@@ -1272,7 +1281,9 @@ pub fn rewind(
     option.map(summary, fn(done) { done.1 }),
     _,
   ))
-  |> result.replace_error("rewind response unavailable; inspect the session")
+  |> result.replace_error(refusal.Unavailable(
+    "rewind response unavailable; inspect the session",
+  ))
   |> result.flatten
 }
 
@@ -1283,7 +1294,7 @@ pub fn summarize_tail(
   session: Session,
   checkpoint: Int,
   instructions: Option(String),
-) -> Result(#(String, Int), String) {
+) -> Result(#(String, Int), Refusal) {
   let out = process.new_subject()
   use _ <- result.try(
     actor_call.try_call(session, 60_000, StartSummary(
@@ -1292,12 +1303,15 @@ pub fn summarize_tail(
       out,
       _,
     ))
-    |> result.replace_error("summary response unavailable; inspect the session")
+    |> result.replace_error(refusal.Unavailable(
+      "summary response unavailable; inspect the session",
+    ))
     |> result.flatten,
   )
   case process.receive(out, 600_000) {
-    Ok(outcome) -> outcome
-    Error(Nil) -> Error("the summary went unanswered for ten minutes")
+    Ok(outcome) -> outcome |> refusal.storage
+    Error(Nil) ->
+      Error(refusal.Unavailable("the summary went unanswered for ten minutes"))
   }
 }
 
@@ -1532,21 +1546,25 @@ fn interrupt_kernel(state: State) -> Nil {
 
 pub fn upgrade_kernel(
   session: Session,
-) -> Result(runtime.KernelUpgrade, String) {
+) -> Result(runtime.KernelUpgrade, Refusal) {
   actor_call.try_call(session, 185_000, UpgradeKernel)
-  |> result.replace_error(
+  |> result.replace_error(refusal.Unavailable(
     "kernel upgrade response unavailable; inspect the session kernel",
-  )
+  ))
   |> result.flatten
 }
 
 fn begin_upgrade(
   state: State,
-  reply: Subject(Result(runtime.KernelUpgrade, String)),
+  reply: Subject(Result(runtime.KernelUpgrade, Refusal)),
 ) -> actor.Next(State, Message) {
   case busy(state) || uses_kernel_transition(state), state.booting {
     True, _ ->
-      answer(state, reply, Error("session must be idle to upgrade the kernel"))
+      answer(
+        state,
+        reply,
+        Error(refusal.Busy("session must be idle to upgrade the kernel")),
+      )
     // A kernel or composition still on its way (a restart reattaching it, say)
     // is waited out: the upgrade runs once it arrives.
     False, Some(_) -> actor.continue(park_kernel(state, UpgradeKernel(reply)))
@@ -1566,7 +1584,7 @@ fn begin_upgrade(
 fn upgraded_kernel(
   state: State,
   outcome: Result(runtime.KernelUpgrade, String),
-  reply: Subject(Result(runtime.KernelUpgrade, String)),
+  reply: Subject(Result(runtime.KernelUpgrade, Refusal)),
 ) -> actor.Next(State, Message) {
   let parked =
     option.map(state.booting, fn(value) { value.1 }) |> option.unwrap([])
@@ -1580,7 +1598,7 @@ fn upgraded_kernel(
     |> session_state.invalidate("session", "/sessions/" <> state.info.id)
   list.each(parked, process.send(state.self, _))
   process.send(state.self, StartQueued)
-  answer(state, reply, outcome)
+  answer(state, reply, refusal.storage(outcome))
 }
 
 /// Replace the session's kernel with an empty one, stopping what runs first.
@@ -1721,7 +1739,10 @@ fn glances_due(state: State) -> State {
     process.spawn_unlinked(fn() {
       process.send(
         self,
-        GlancesObserved(runtime.observe_composition(host, home, id)),
+        GlancesObserved(
+          runtime.observe_composition(host, home, id)
+          |> result.map_error(session_catalog.failure_text),
+        ),
       )
     })
   session_state.watch_glances(state)
@@ -1732,10 +1753,10 @@ fn glances_due(state: State) -> State {
 /// composition on worker slots that kernel boots share, and stops kernels
 /// inline, so it can take seconds; the caller waits for it, never the actor.
 type Unobserved =
-  fn() -> Result(Capture, String)
+  fn() -> Result(Capture, Refusal)
 
 /// Queue reader admission in the caller, without retaining the actor's state.
-fn capture_state(state: State) -> Result(Unobserved, String) {
+fn capture_state(state: State) -> Result(Unobserved, Refusal) {
   let #(ledger, self) = #(runtime.ledger(state.host), state.self)
   Ok(fn() {
     use observe <- result.try(
@@ -1743,7 +1764,7 @@ fn capture_state(state: State) -> Result(Unobserved, String) {
         // A queued request can still use db after a timeout. Keep the exclusive
         // loan until the actor replies or dies, never recycle a live connection.
         case process.subject_owner(self) {
-          Error(_) -> Error("session capture unavailable")
+          Error(_) -> Error(refusal.Unavailable("session capture unavailable"))
           Ok(owner) -> {
             let monitor = process.monitor(owner)
             let reply = process.new_subject()
@@ -1752,7 +1773,7 @@ fn capture_state(state: State) -> Result(Unobserved, String) {
               process.new_selector()
               |> process.select(reply)
               |> process.select_specific_monitor(monitor, fn(_) {
-                Error("session capture unavailable")
+                Error(refusal.Unavailable("session capture unavailable"))
               })
               |> process.selector_receive_forever
             process.demonitor_process(monitor)
@@ -1769,7 +1790,7 @@ fn capture_state(state: State) -> Result(Unobserved, String) {
 fn capture_in(
   state: State,
   db: Option(sqlight.Connection),
-) -> Result(Unobserved, String) {
+) -> Result(Unobserved, Refusal) {
   use durable <- result.try(case db {
     Some(db) -> conversation.capture_in(db, state.info.id)
     None -> conversation.capture(runtime.ledger(state.host), state.info.id)
@@ -1784,8 +1805,11 @@ fn capture_in(
   let kernel = session_namespace.kernel_observer(state)
   let #(host, home, id) = #(state.host, state.home, state.info.id)
   Ok(fn() {
-    use kernel <- result.try(kernel())
-    use composition <- result.try(runtime.observe_composition(host, home, id))
+    use kernel <- result.try(kernel() |> refusal.storage)
+    use composition <- result.try(
+      runtime.observe_composition(host, home, id)
+      |> result.map_error(session_catalog.refuse),
+    )
     Ok(Capture(
       durable.info,
       summary.cursor,
@@ -1993,7 +2017,7 @@ fn handle(
     ChangeConfiguration(expected, patch, attachment, reply) -> {
       // Recheck ownership in the actor: the lease can expire after HTTP validation.
       case option.map(attachment, acp_attachments.holds(state.info.id, _)) {
-        Some(False) -> answer(state, reply, Error("attachment_lost"))
+        Some(False) -> answer(state, reply, Error(refusal.AttachmentLost))
         _ -> {
           let #(state, changed) =
             session_configure.change(
@@ -2086,7 +2110,7 @@ fn handle(
       admit_operation(state, operation, submission, committed, reply)
     AdmitACP(operation, submission, digest, committed, reply) ->
       case acp_attachments.holds(state.info.id, digest), editor_ready(state) {
-        False, _ -> answer(state, reply, Decided(Error("attachment_lost")))
+        False, _ -> answer(state, reply, Decided(Error(refusal.AttachmentLost)))
         True, Error(reason) -> answer(state, reply, Decided(Error(reason)))
         True, Ok(_) ->
           admit_operation(state, operation, submission, committed, reply)
@@ -2251,9 +2275,11 @@ fn handle(
         busy(state) || uses_kernel_transition(state) || state.booting != None
       {
         True ->
-          Error(session_workspace.Native(
-            "session must be idle to change workspace",
-          ))
+          Error(
+            session_workspace.Native(refusal.Busy(
+              "session must be idle to change workspace",
+            )),
+          )
         False -> {
           use destination <- result.try(
             location.workspace(request.destination)
@@ -2300,7 +2326,8 @@ fn handle(
       answer(
         state,
         reply,
-        result.map(outcome, fn(_) { model_selection(state.info) }),
+        result.map(outcome, fn(_) { model_selection(state.info) })
+          |> result.map_error(refusal.explain),
       )
     }
 
@@ -2339,7 +2366,8 @@ fn handle(
             #("effort", json.string(effort)),
             #("message", json.string("reasoning effort set to " <> effort)),
           ])
-        }),
+        })
+          |> result.map_error(refusal.explain),
       )
     }
     ReadCompactAt(reply) ->
@@ -2366,7 +2394,8 @@ fn handle(
             #("context_window", json.nullable(saved.context_window, json.int)),
             #("message", json.string(message)),
           ])
-        }),
+        })
+          |> result.map_error(refusal.explain),
       )
     }
 
@@ -2463,7 +2492,12 @@ fn handle(
       }
     Compact(strategy, reply) ->
       case busy(state) {
-        True -> answer(state, reply, Error("session must be idle to compact"))
+        True ->
+          answer(
+            state,
+            reply,
+            Error(refusal.Busy("session must be idle to compact")),
+          )
         False ->
           // Compaction needs the composition, not a kernel.
           case turn_or_park(state, Compact(strategy, reply)) {
@@ -3222,7 +3256,7 @@ fn handle(
       let claimed = case
         !request.subtree && { busy(state) || state.booting != None }
       {
-        True -> Error("session must be idle to delete")
+        True -> Error(refusal.Busy("session must be idle to delete"))
         False ->
           family.claim_deletion(
             runtime.ledger(state.host),
@@ -3355,18 +3389,18 @@ pub fn start_shell_command(
   worker: Session,
   id: String,
   command: String,
-) -> Result(shell_commands.Command, String) {
+) -> Result(shell_commands.Command, Refusal) {
   actor_call.try_call(worker, 5000, StartShell(id, command, _))
-  |> result.replace_error("shell_command_unavailable")
+  |> result.replace_error(refusal.Unavailable("shell_command_unavailable"))
   |> result.flatten
 }
 
 pub fn stop_shell_command(
   worker: Session,
   id: String,
-) -> Result(shell_commands.Command, String) {
+) -> Result(shell_commands.Command, Refusal) {
   actor_call.try_call(worker, 5000, StopShell(id, _))
-  |> result.replace_error("shell_command_unavailable")
+  |> result.replace_error(refusal.Unavailable("shell_command_unavailable"))
   |> result.flatten
 }
 
@@ -3381,7 +3415,7 @@ fn start_shell(
   state: State,
   id: String,
   command: String,
-  reply: Subject(Result(shell_commands.Command, String)),
+  reply: Subject(Result(shell_commands.Command, Refusal)),
 ) -> actor.Next(State, Message) {
   let #(closing, resetting, cwd, session_id) = #(
     state.closing,
@@ -3396,13 +3430,13 @@ fn start_shell(
       id,
       command,
       fn(db) {
-        use _ <- result.try(family.available_in(db, session_id))
+        use _ <- result.try(family.open_in(db, session_id))
         case closing || resetting || cwd == "" {
-          True -> Error("shell_command_unavailable")
+          True -> Error(refusal.Unavailable("shell_command_unavailable"))
           False ->
             case location.parse(cwd) {
               Ok(location.Local(_)) -> Ok(Nil)
-              _ -> Error("shell_command_remote_unsupported")
+              _ -> Error(refusal.ShellCommandRemoteUnsupported)
             }
         }
       },
@@ -3524,7 +3558,8 @@ fn publish_steered_shells(
     )
   list.fold(ids, state, fn(state, id) {
     case shell_commands.read(runtime.ledger(state.host), state.info.id, id) {
-      Error(error) -> session_state.emit(state, view.error(error))
+      Error(error) ->
+        session_state.emit(state, view.error(refusal.explain(error)))
       Ok(command) ->
         state
         |> session_state.emit(
@@ -3653,7 +3688,12 @@ fn finish_idle_work(
       }
     StartSummary(checkpoint, instructions, out, ack) ->
       case children_busy || occupied(state) {
-        True -> answer(state, ack, Error("session must be idle to rewind"))
+        True ->
+          answer(
+            state,
+            ack,
+            Error(refusal.Busy("session must be idle to rewind")),
+          )
         False ->
           // A summary needs the composition, not a kernel.
           case
@@ -3669,7 +3709,12 @@ fn finish_idle_work(
       }
     RewindHistory(archive_id, checkpoint, summary, expected_last, reply) ->
       case children_busy || occupied(state) {
-        True -> answer(state, reply, Error("session must be idle to rewind"))
+        True ->
+          answer(
+            state,
+            reply,
+            Error(refusal.Busy("session must be idle to rewind")),
+          )
         False ->
           case
             history.rewind(
@@ -3805,6 +3850,7 @@ fn command_op(
     // Switching strategy reloads the session's extensions first.
     command.Compact(strategy) ->
       compact_session(session, strategy)
+      |> result.map_error(refusal.explain)
       |> result.map(fn(report) {
         json.object([
           #("state", json.string(report.state)),
@@ -3872,6 +3918,7 @@ fn command_op(
       |> result.replace(json.object([#("quiet", json.bool(True))]))
     command.KernelReport ->
       capture(session)
+      |> result.map_error(refusal.explain)
       |> result.map(fn(captured) {
         json.object([
           #("state", json.string(captured.kernel.state)),
@@ -3888,6 +3935,7 @@ fn command_op(
       })
     command.KernelUpgrade ->
       upgrade_kernel(session)
+      |> result.map_error(refusal.explain)
       |> result.map(fn(report) {
         json.object([
           #("state", json.string(report.state)),
@@ -3901,6 +3949,7 @@ fn command_op(
       restart_another(runtime.ledger(host), id, to, caller)
     command.KernelJobs(project) ->
       capture(session)
+      |> result.map_error(refusal.explain)
       |> result.try(fn(captured) {
         case captured.kernel.running_jobs {
           Some(jobs) -> Ok(project(jobs, captured.kernel.live_job_count))
@@ -4114,7 +4163,13 @@ fn prepare_submission(
 ) -> Result(#(State, runtime.Prepared, extension.Upstream), SubmissionError) {
   use _ <- result.try(
     editor_ready(state)
-    |> result.map_error(Rejected),
+    |> result.map_error(fn(error) {
+      Rejected(case error {
+        refusal.OverlayReattachRequired | refusal.OverlayReloadFailed ->
+          refusal.failure(error).code
+        _ -> refusal.explain(error)
+      })
+    }),
   )
   use #(state, client) <- result.try(
     session_provider.configured_client(state) |> result.map_error(Rejected),
@@ -4533,7 +4588,7 @@ fn kernel_opened(
               session_state.State(..state, activity: turn.Resting)
               |> session_state.emit(view.error(why))
             Compact(_, reply) -> {
-              process.send(reply, Error(why))
+              process.send(reply, Error(refusal.Unavailable(why)))
               state
             }
             AcquireKernel(_, reply) -> {
@@ -4541,7 +4596,7 @@ fn kernel_opened(
               state
             }
             UpgradeKernel(reply) -> {
-              process.send(reply, Error(why))
+              process.send(reply, Error(refusal.Unavailable(why)))
               state
             }
             // Nothing booted, so the restart has only saved variables to drop.
@@ -4550,7 +4605,7 @@ fn kernel_opened(
               state
             }
             StartSummary(_, _, _, ack) -> {
-              process.send(ack, Error(why))
+              process.send(ack, Error(refusal.Unavailable(why)))
               state
             }
             AskSideQuestion(_, _, reply) -> {
@@ -4756,18 +4811,18 @@ fn elide_compacted_images(state: State) -> State {
 pub fn compact_session(
   session: Session,
   strategy: Option(String),
-) -> Result(turn.CompactionReport, String) {
+) -> Result(turn.CompactionReport, Refusal) {
   actor_call.try_call(session, 185_000, Compact(strategy, _))
-  |> result.replace_error(
+  |> result.replace_error(refusal.Unavailable(
     "compaction response unavailable; inspect session context",
-  )
+  ))
   |> result.flatten
 }
 
 fn compact(
   state: State,
   strategy: Option(String),
-  reply: Subject(Result(turn.CompactionReport, String)),
+  reply: Subject(Result(turn.CompactionReport, Refusal)),
 ) -> actor.Next(State, Message) {
   // The switch keeps its state even when compaction then fails: the runtime
   // already runs the new extension set.
@@ -5066,22 +5121,25 @@ fn opened(
   }
 }
 
-fn editor_ready(state: State) -> Result(Nil, String) {
+fn editor_ready(state: State) -> Result(Nil, Refusal) {
   use <- bool.guard(!state.acp, Ok(Nil))
   let ledger = runtime.ledger(state.host)
-  use selected <- result.try(selection.enabled(
-    ledger,
-    runtime.installed(state.host),
-    runtime.base_defaults(state.host),
-    state.info.id,
-  ))
+  use selected <- result.try(
+    selection.enabled(
+      ledger,
+      runtime.installed(state.host),
+      runtime.base_defaults(state.host),
+      state.info.id,
+    )
+    |> refusal.storage,
+  )
   let enabled = list.any(selected, fn(item) { item.name == "editor-mcp" })
   use <- bool.guard(!enabled, Ok(Nil))
   use _ <- result.try(acp_session.ready(ledger, state.info.id, enabled))
-  use marker <- result.try(stored_history.acp_marker(
-    storage.host(ledger),
-    state.info.id,
-  ))
+  use marker <- result.try(
+    stored_history.acp_marker(storage.host(ledger), state.info.id)
+    |> refusal.storage,
+  )
   acp_session.resolve_overlay(marker, state.info.id, enabled)
   |> result.replace(Nil)
 }
@@ -5439,25 +5497,28 @@ fn start_summary(
   checkpoint: Int,
   instructions: Option(String),
   out: Subject(Result(#(String, Int), String)),
-  ack: Subject(Result(Nil, String)),
+  ack: Subject(Result(Nil, Refusal)),
 ) -> actor.Next(State, Message) {
   let prepared = {
     use #(state, kernel, client) <- result.try(
-      prepare_submission(state) |> result.map_error(submission_error),
+      prepare_submission(state)
+      |> result.map_error(fn(error) {
+        refusal.Unavailable(submission_error(error))
+      }),
     )
-    use sources <- result.try(conversation.load_sources(
-      runtime.ledger(state.host),
-      state.info.id,
-    ))
+    use sources <- result.try(
+      conversation.load_sources(runtime.ledger(state.host), state.info.id)
+      |> refusal.storage,
+    )
     let tail = list.filter(sources, fn(row) { row.source.seq >= checkpoint })
     use last <- result.try(case tail {
       [first, ..] if first.source.seq == checkpoint ->
         case transcript.row_class(first.entry.input) {
           "user" ->
             Ok(list.fold(tail, checkpoint, fn(_, row) { row.source.seq }))
-          _ -> Error("checkpoint not found")
+          _ -> Error(refusal.CheckpointNotFound)
         }
-      _ -> Error("checkpoint not found")
+      _ -> Error(refusal.CheckpointNotFound)
     })
     use inputs <- result.try(
       list.map(tail, fn(row) { row.entry })
@@ -5469,7 +5530,7 @@ fn start_summary(
         state.info.protocol,
       )
       |> result.map_error(fn(error) {
-        "cannot prepare model history: " <> error
+        refusal.Unavailable("cannot prepare model history: " <> error)
       }),
     )
     Ok(#(state, kernel, client, inputs, last))
@@ -5994,7 +6055,7 @@ fn workspace_reset(
           }
           StartQueued -> failed_queued(state, error)
           Compact(_, reply) -> {
-            process.send(reply, Error(error))
+            process.send(reply, Error(refusal.Unavailable(error)))
             state
           }
           _ -> {
@@ -6110,7 +6171,7 @@ pub fn admit_durable(
   worker: Session,
   operation: operations.Request,
   submission: Submission,
-) -> Result(operations.Receipt, String) {
+) -> Result(operations.Receipt, Refusal) {
   let committed = process.new_subject()
   actor.call(worker, 15_000, AdmitOperation(operation, submission, committed, _))
   |> admitted(worker, committed)
@@ -6121,7 +6182,7 @@ pub fn admit_acp(
   operation: operations.Request,
   submission: Submission,
   digest: acp.Digest,
-) -> Result(operations.Receipt, String) {
+) -> Result(operations.Receipt, Refusal) {
   let committed = process.new_subject()
   actor.call(worker, 15_000, AdmitACP(
     operation,
@@ -6135,7 +6196,7 @@ pub fn admit_acp(
 
 /// What the session decided about an input before any write.
 pub opaque type Admission {
-  Decided(Result(operations.Receipt, String))
+  Decided(Result(operations.Receipt, Refusal))
   /// The receipt arrives on the caller's subject once this store commits it.
   Committing(store.Store)
 }
@@ -6143,14 +6204,14 @@ pub opaque type Admission {
 fn admitted(
   admission: Admission,
   worker: Session,
-  committed: Subject(Result(operations.Receipt, String)),
-) -> Result(operations.Receipt, String) {
+  committed: Subject(Result(operations.Receipt, Refusal)),
+) -> Result(operations.Receipt, Refusal) {
   case admission {
     Decided(result) -> result
     Committing(ledger) -> {
       let assert Ok(owner) = process.subject_owner(worker)
       store.await_delivery(ledger, committed, owner)
-      |> result.replace_error("admission_interrupted")
+      |> result.replace_error(refusal.AdmissionInterrupted)
       |> result.flatten
     }
   }
@@ -6190,7 +6251,7 @@ fn admit_operation(
   state: State,
   operation: operations.Request,
   submission: Submission,
-  committed: Subject(Result(operations.Receipt, String)),
+  committed: Subject(Result(operations.Receipt, Refusal)),
   reply: Subject(Admission),
 ) -> actor.Next(State, Message) {
   let db = runtime.ledger(state.host)
@@ -6213,10 +6274,8 @@ fn admit_operation(
         turn.admit(state.activity, submission)
       {
         True, _, _ ->
-          Some(operations.Rejection(
-            400,
-            "attachment_workspace_unsupported",
-            "file attachments require a local workspace",
+          Some(session_creation.rejection(
+            refusal.AttachmentWorkspaceUnsupported,
           ))
         _, Some(reason), _ ->
           Some(operations.Rejection(409, "image_rejected", reason))
@@ -6245,8 +6304,8 @@ fn admit_operation(
             fn(db) {
               case inbox.insert(db, session, "you", submission) {
                 Ok(True) -> Ok(Nil)
-                Ok(False) -> Error("queue_full")
-                Error(error) -> Error(error)
+                Ok(False) -> Error(refusal.QueueFull)
+                Error(error) -> Error(refusal.Unavailable(error))
               }
             },
             202,
@@ -6274,8 +6333,8 @@ fn admit_operation(
 fn admission_committed(
   state: State,
   submission: Submission,
-  result: Result(operations.Receipt, String),
-  committed: Subject(Result(operations.Receipt, String)),
+  result: Result(operations.Receipt, Refusal),
+  committed: Subject(Result(operations.Receipt, Refusal)),
 ) -> actor.Next(State, Message) {
   let state = session_state.State(..state, admitting: state.admitting - 1)
   let state = case result {
@@ -6669,7 +6728,7 @@ fn drop_queued_in(
 /// How long a hold on a person's waiting message lasts unless they ask again.
 pub const hold_ms = 30_000
 
-fn hold_input_in(state: State, id: String) -> #(State, Result(Nil, String)) {
+fn hold_input_in(state: State, id: String) -> #(State, Result(Nil, Refusal)) {
   case waiting_message(state, id) {
     Error(reason) -> #(state, Error(reason))
     Ok(Nil) -> {
@@ -6703,42 +6762,45 @@ fn release_input_in(state: State, id: String) -> State {
 fn edit_input_in(
   state: State,
   submission: Submission,
-) -> #(State, Result(Nil, String)) {
+) -> #(State, Result(Nil, Refusal)) {
   let id = option.unwrap(submission.submission_id, "")
   let edited = {
     use _ <- result.try(waiting_message(state, id))
-    use replaced <- result.try(inbox.replace(
-      runtime.ledger(state.host),
-      state.info.id,
-      submission,
-    ))
+    use replaced <- result.try(
+      inbox.replace(runtime.ledger(state.host), state.info.id, submission)
+      |> refusal.storage,
+    )
     case replaced {
       True -> Ok(Nil)
-      False -> Error("input_not_waiting")
+      False -> Error(refusal.InputNotWaiting)
     }
   }
   case edited {
     // A hold the edit could not use stays until it is released or lapses.
-    Error(reason)
-      if reason != "input_not_waiting" && reason != "input_not_editable"
-    -> #(state, edited)
-    _ -> #(release_input_in(state, id), edited)
+    Error(refusal.InputNotWaiting) | Error(refusal.InputNotEditable) | Ok(_) -> #(
+      release_input_in(state, id),
+      edited,
+    )
+    Error(_) -> #(state, edited)
   }
 }
 
 /// Whether `id` is a person's typed message still waiting in this session's
 /// inbox, one its running turn has not taken.
-fn waiting_message(state: State, id: String) -> Result(Nil, String) {
-  use rows <- result.try(inbox.waiting(
-    runtime.ledger(state.host),
-    state.info.id,
-    turn.letters(state.active_submissions),
-    False,
-  ))
+fn waiting_message(state: State, id: String) -> Result(Nil, Refusal) {
+  use rows <- result.try(
+    inbox.waiting(
+      runtime.ledger(state.host),
+      state.info.id,
+      turn.letters(state.active_submissions),
+      False,
+    )
+    |> refusal.storage,
+  )
   case list.find(rows, fn(row) { row.id == id }) {
     Ok(turn.Queued(kind: mail_value.Input(mail_value.Typed), ..)) -> Ok(Nil)
-    Ok(_) -> Error("input_not_editable")
-    Error(_) -> Error("input_not_waiting")
+    Ok(_) -> Error(refusal.InputNotEditable)
+    Error(_) -> Error(refusal.InputNotWaiting)
   }
 }
 
@@ -6757,7 +6819,7 @@ fn arrange_queue_in(
 fn cancel_input_in(
   state: State,
   id: String,
-  reply: Subject(Result(InputCancellation, String)),
+  reply: Subject(Result(InputCancellation, Refusal)),
 ) -> State {
   let ledger = runtime.ledger(state.host)
   let taken = turn.letters(state.active_submissions)
@@ -6767,13 +6829,13 @@ fn cancel_input_in(
   }
   case waiting {
     Error(error) -> {
-      process.send(reply, Error(error))
+      process.send(reply, Error(refusal.Unavailable(error)))
       state
     }
     Ok([_, ..]) ->
       case operations.cancel_inputs(ledger, state.info.id, [id]) {
         Error(error) -> {
-          process.send(reply, Error(error))
+          process.send(reply, Error(refusal.Unavailable(error)))
           state
         }
         Ok(_) -> {
@@ -6825,9 +6887,9 @@ fn cancel_input_in(
   }
 }
 
-pub fn generate_title(session: Session) -> Result(Nil, String) {
+pub fn generate_title(session: Session) -> Result(Nil, Refusal) {
   actor_call.try_call(session, 5000, GenerateTitle)
-  |> result.replace_error("session unavailable")
+  |> result.replace_error(refusal.Unavailable("session unavailable"))
   |> result.flatten
 }
 

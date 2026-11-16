@@ -58,7 +58,10 @@ pub fn observe(
   home: String,
   id: String,
   reply: runtime_state.ObservationReply,
-) -> #(Result(runtime_state.Desired, String), runtime_state.ObservationResult) {
+) -> #(
+  Result(runtime_state.Desired, session_catalog.Failure),
+  runtime_state.ObservationResult,
+) {
   let discovered =
     protect.attempt(fn() {
       case reply {
@@ -67,6 +70,7 @@ pub fn observe(
         runtime_state.CatalogReply(_) -> desired(inventory, retained, home, id)
       }
     })
+    |> result.map_error(session_catalog.Failed)
     |> result.flatten
   let observed = case reply {
     runtime_state.CompositionReply(_) ->
@@ -76,11 +80,13 @@ pub fn observe(
           observe_composition_value(inventory, cached, value.snapshot, id)
         })
         |> result.flatten
+        |> result.map_error(session_catalog.Failed)
       })
     runtime_state.CatalogReply(_) ->
       runtime_state.CatalogResult({
         use _ <- result.try(case discovered {
-          Error("session not found") -> Error("session not found")
+          Error(session_catalog.SessionMissing) ->
+            Error(session_catalog.SessionMissing)
           _ -> Ok(Nil)
         })
         Ok(runtime_state.CatalogObservation(
@@ -110,9 +116,10 @@ pub fn observe(
       })
       case unchanged {
         True -> Ok(value)
-        False -> Error("composition inputs changed during observation")
+        False -> Error(session_catalog.Superseded(session_catalog.Observation))
       }
     })
+    |> result.map_error(session_catalog.Failed)
     |> result.flatten
   #(discovered, observed)
 }
@@ -131,13 +138,14 @@ pub fn composition_basis(
       case list.find(retained, fn(value) { value.inputs == inputs.key }) {
         Ok(observation) -> Ok(Some(observation))
         Error(_) -> {
-          use snapshot <- result.try(session_catalog.inspect_with(
-            home,
-            inventory,
-            id,
-            inputs,
-          ))
-          use after <- result.try(session_catalog.inputs(home, inventory, id))
+          use snapshot <- result.try(
+            session_catalog.inspect_with(home, inventory, id, inputs)
+            |> result.map_error(session_catalog.failure_text),
+          )
+          use after <- result.try(
+            session_catalog.inputs(home, inventory, id)
+            |> result.map_error(session_catalog.failure_text),
+          )
           case after.key == inputs.key {
             True ->
               Ok(
@@ -148,8 +156,8 @@ pub fn composition_basis(
         }
       }
     }
-    Error("session not found") -> Ok(None)
-    Error(reason) -> Error(reason)
+    Error(session_catalog.SessionMissing) -> Ok(None)
+    Error(failure) -> Error(session_catalog.failure_text(failure))
   }
 }
 
@@ -161,7 +169,7 @@ pub fn desired(
   retained: List(runtime_state.Desired),
   home: String,
   id: String,
-) -> Result(runtime_state.Desired, String) {
+) -> Result(runtime_state.Desired, session_catalog.Failure) {
   use inputs <- result.try(session_catalog.inputs(home, inventory, id))
   case list.find(retained, fn(value) { value.inputs == inputs.key }) {
     Ok(value) -> Ok(value)
@@ -175,7 +183,7 @@ pub fn desired(
       use after <- result.try(session_catalog.inputs(home, inventory, id))
       case after.key == inputs.key {
         True -> Ok(runtime_state.Desired(inputs.key, inputs.saved, snapshot))
-        False -> Error("composition inputs changed during discovery")
+        False -> Error(session_catalog.Superseded(session_catalog.Discovery))
       }
     }
   }
@@ -189,7 +197,7 @@ pub fn retained_desired(
   retained: List(runtime_state.Desired),
   home: String,
   id: String,
-) -> Result(runtime_state.Desired, String) {
+) -> Result(runtime_state.Desired, session_catalog.Failure) {
   use saved <- result.try(session_catalog.saved_key(home, inventory, id))
   case list.find(retained, fn(value) { value.saved == saved }) {
     Ok(value) -> Ok(value)

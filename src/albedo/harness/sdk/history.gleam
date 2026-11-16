@@ -74,8 +74,36 @@ pub fn info_decoder() -> decode.Decoder(Info) {
 
 /// Session metadata without allocating or waking a runtime.
 pub fn get(ledger: storage.Storage, session: String) -> Result(Info, String) {
+  use found <- result.try(find(ledger, session))
+  option.to_result(found, "session not found")
+}
+
+/// Session metadata, or None when absent or still importing.
+pub fn find(
+  ledger: storage.Storage,
+  session: String,
+) -> Result(Option(Info), String) {
   use _ <- result.try(permitted(ledger, "get", session))
-  storage.snapshot(ledger, read_info(_, session))
+  storage.snapshot(ledger, find_in(_, session))
+}
+
+/// `find` inside a query the caller already holds. Only core calls this: it
+/// reads through a raw connection, which no capability check covers, so the
+/// `albedo_extension_raw_store` lint refuses it in extension code.
+pub fn find_in(
+  db: sqlight.Connection,
+  id: String,
+) -> Result(Option(Info), String) {
+  use rows <- result.map(store.rows(
+    db,
+    "SELECT "
+      <> info_columns
+      <> " FROM sessions WHERE id=? AND stage!="
+      <> session_info.stage_sql(session_info.Importing),
+    [sqlight.text(id)],
+    info_decoder(),
+  ))
+  list.first(rows) |> option.from_result
 }
 
 /// `get` inside a query the caller already holds. A session a transfer is
@@ -84,16 +112,8 @@ pub fn get(ledger: storage.Storage, session: String) -> Result(Info, String) {
 /// capability check covers, so the `albedo_extension_raw_store` lint
 /// refuses it in extension code.
 pub fn read_info(db: sqlight.Connection, id: String) -> Result(Info, String) {
-  store.one(
-    db,
-    "SELECT "
-      <> info_columns
-      <> " FROM sessions WHERE id=? AND stage!="
-      <> session_info.stage_sql(session_info.Importing),
-    [sqlight.text(id)],
-    info_decoder(),
-    "session not found",
-  )
+  use found <- result.try(find_in(db, id))
+  option.to_result(found, "session not found")
 }
 
 /// Sessions in workspace activity order, with the family display name ("" for

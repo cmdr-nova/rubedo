@@ -127,7 +127,10 @@ fn dispatch(
 /// nonstandard `efforts` field. Profiles that cannot be used are named under a nonstandard
 /// `errors` field, which clients ignore, instead of failing the list.
 fn models(daemon: extension.Daemon) -> Result(Json, String) {
-  use available <- result.try(configuration.profiles(daemon.home))
+  use available <- result.try(
+    configuration.profiles(daemon.home)
+    |> result.map_error(configuration.explain),
+  )
   let #(usable, broken) = result.partition(available)
   let #(profiles, errors) = #(
     list.reverse(usable),
@@ -159,7 +162,13 @@ fn models(daemon: extension.Daemon) -> Result(Json, String) {
             json.array(errors, fn(pair) {
               json.object([
                 #("profile", json.string(pair.0)),
-                #("message", json.string(http_api.scalar_prefix(pair.1, 4096))),
+                #(
+                  "message",
+                  json.string(http_api.scalar_prefix(
+                    configuration.explain(pair.1),
+                    4096,
+                  )),
+                ),
               ])
             }),
           ),
@@ -221,13 +230,18 @@ fn complete(
   completion: chat.Completion,
 ) -> response.Response(mist.ResponseData) {
   let resolved = {
-    use profiles <- result.try(configuration.profiles(daemon.home))
+    use profiles <- result.try(
+      configuration.profiles(daemon.home)
+      |> result.map_error(configuration.explain),
+    )
     use profile <- result.try(
       list.find_map(profiles, fn(profile) {
         case profile {
           Ok(profile) if profile.name == completion.profile -> Ok(Ok(profile))
           Error(#(name, reason)) if name == completion.profile ->
-            Ok(Error(completion.profile <> ": " <> reason))
+            Ok(Error(
+              completion.profile <> ": " <> configuration.explain(reason),
+            ))
           _ -> Error(Nil)
         }
       })

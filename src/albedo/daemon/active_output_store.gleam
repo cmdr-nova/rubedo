@@ -247,7 +247,9 @@ fn release_unlocked(home: String, id: String) -> Nil {
   }
 }
 
-type ReadFailure {
+/// Why a stored output cannot be read back.
+pub type ReadFailure {
+  /// Its lease ended, or it belongs to another session.
   Expired
   Unreadable
 }
@@ -262,7 +264,7 @@ pub fn read(
   offset: Int,
   limit: Int,
   cutoff: Int,
-) -> Result(#(String, Int, Bool), String) {
+) -> Result(#(String, Int, Bool), ReadFailure) {
   let outcome =
     protect.attempt(fn() {
       let assert True = valid_id(id)
@@ -305,9 +307,8 @@ pub fn read(
     })
   case outcome {
     Ok(Ok(slice)) -> Ok(slice)
-    Ok(Error(Expired)) -> Error("active_output_expired")
-    Ok(Error(Unreadable)) | Error(_) ->
-      Error("active output content is unavailable")
+    Ok(Error(failure)) -> Error(failure)
+    Error(_) -> Error(Unreadable)
   }
 }
 

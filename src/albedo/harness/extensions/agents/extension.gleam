@@ -534,7 +534,9 @@ fn dispatch(
         },
       )
       use cyber_access <- result.try(cyber_arg(args))
-      use _ <- result.try(family.valid_name(name))
+      use _ <- result.try(
+        family.valid_name(name) |> result.map_error(family.name_text),
+      )
       use member <- result.try(
         with_worktree(db, worktrees, followers, args, name, session, fn(dir) {
           agents.spawn(

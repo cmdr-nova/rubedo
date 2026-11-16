@@ -3,6 +3,7 @@
 import albedo/daemon/acp
 import albedo/daemon/acp_attachments
 import albedo/daemon/conversation
+import albedo/daemon/refusal.{type Refusal}
 import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/history
 import albedo/harness/sdk/storage
@@ -89,18 +90,19 @@ pub fn ready(
   ledger: store.Store,
   id: String,
   enabled: Bool,
-) -> Result(Nil, String) {
-  use marker <- result.try(history.acp_marker(storage.host(ledger), id))
+) -> Result(Nil, Refusal) {
+  use marker <- result.try(
+    history.acp_marker(storage.host(ledger), id) |> refusal.storage,
+  )
   case marker, enabled {
     None, _ | _, False -> Ok(Nil)
     Some(identities), True -> {
       let #(view, overlay) = acp_attachments.read(id)
       case view.readiness, overlay {
         acp_attachments.ReattachRequired, _ ->
-          Error("overlay_reattach_required")
-        _, None if identities != "[]" -> Error("overlay_reattach_required")
-        acp_attachments.ReloadPending, _ ->
-          Error("overlay_installed_reload_failed")
+          Error(refusal.OverlayReattachRequired)
+        _, None if identities != "[]" -> Error(refusal.OverlayReattachRequired)
+        acp_attachments.ReloadPending, _ -> Error(refusal.OverlayReloadFailed)
         acp_attachments.Ready, _ -> Ok(Nil)
       }
     }
@@ -112,7 +114,7 @@ pub fn resolve_overlay(
   marker: Option(String),
   id: String,
   enabled: Bool,
-) -> Result(Option(acp_attachments.Overlay), String) {
+) -> Result(Option(acp_attachments.Overlay), Refusal) {
   case enabled {
     False -> Ok(None)
     True -> {
@@ -120,7 +122,7 @@ pub fn resolve_overlay(
         None -> Ok(None)
         Some(identities) ->
           case acp_attachments.read(id).1 {
-            None if identities != "[]" -> Error("overlay_reattach_required")
+            None if identities != "[]" -> Error(refusal.OverlayReattachRequired)
             overlay -> Ok(overlay)
           }
       }
@@ -134,15 +136,17 @@ pub fn authorize_cancellation(
   ledger: store.Store,
   id: String,
   token: Option(acp.Digest),
-) -> Result(Nil, String) {
-  use marker <- result.try(history.acp_marker(storage.host(ledger), id))
+) -> Result(Nil, Refusal) {
+  use marker <- result.try(
+    history.acp_marker(storage.host(ledger), id) |> refusal.storage,
+  )
   case marker, token {
     None, _ -> Ok(Nil)
     Some(_), Some(digest) ->
       case acp_attachments.holds(id, digest) {
         True -> Ok(Nil)
-        False -> Error("attachment_lost")
+        False -> Error(refusal.AttachmentLost)
       }
-    _, _ -> Error("attachment_lost")
+    _, _ -> Error(refusal.AttachmentLost)
   }
 }

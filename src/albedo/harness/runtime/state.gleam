@@ -205,7 +205,7 @@ pub type LoadedObservation {
 
 pub type CatalogObservation {
   CatalogObservation(
-    discovery: Result(session_catalog.Snapshot, String),
+    discovery: Result(session_catalog.Snapshot, session_catalog.Failure),
     loaded_revision: Option(String),
     commands: List(#(String, command.Command(command.Context))),
     client_commands: List(
@@ -215,13 +215,15 @@ pub type CatalogObservation {
 }
 
 pub type ObservationReply {
-  CompositionReply(Subject(Result(CompositionObservation, String)))
-  CatalogReply(Subject(Result(CatalogObservation, String)))
+  CompositionReply(
+    Subject(Result(CompositionObservation, session_catalog.Failure)),
+  )
+  CatalogReply(Subject(Result(CatalogObservation, session_catalog.Failure)))
 }
 
 pub type ObservationResult {
-  CompositionResult(Result(CompositionObservation, String))
-  CatalogResult(Result(CatalogObservation, String))
+  CompositionResult(Result(CompositionObservation, session_catalog.Failure))
+  CatalogResult(Result(CatalogObservation, session_catalog.Failure))
 }
 
 pub type BootRequest {
@@ -462,19 +464,23 @@ pub type Message {
   ObserveComposition(
     String,
     String,
-    Subject(Result(CompositionObservation, String)),
+    Subject(Result(CompositionObservation, session_catalog.Failure)),
   )
   Observed(
     String,
     String,
     Int,
     Option(Cached),
-    Result(Desired, String),
+    Result(Desired, session_catalog.Failure),
     ObservationReply,
     ObservationResult,
   )
   ObserveLoaded(String, Subject(Result(LoadedObservation, String)))
-  ObserveCatalog(String, String, Subject(Result(CatalogObservation, String)))
+  ObserveCatalog(
+    String,
+    String,
+    Subject(Result(CatalogObservation, session_catalog.Failure)),
+  )
   PeekPrompt(String, Subject(Option(#(String, List(types.Input)))))
   LoadedIDs(Subject(List(String)))
   HeldKernels(Subject(List(#(String, Session))))

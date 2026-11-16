@@ -231,10 +231,13 @@ fn generate(
     info.protocol,
     boundary.upper,
   ))
-  use profile <- result.try(case info.provider {
-    "" -> configuration.legacy(home)
-    name -> configuration.named(home, name)
-  })
+  use profile <- result.try(
+    case info.provider {
+      "" -> configuration.legacy(home)
+      name -> configuration.named(home, name)
+    }
+    |> result.map_error(configuration.explain),
+  )
   use upstream <- result.try(
     runtime.upstream(
       host,

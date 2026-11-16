@@ -7,6 +7,7 @@ import albedo/daemon/http_session_resource
 import albedo/daemon/http_stream
 import albedo/daemon/http_wire
 import albedo/daemon/moves
+import albedo/daemon/refusal
 import albedo/daemon/registry.{type Config, type Message}
 import albedo/daemon/session
 import albedo/daemon/session_collection
@@ -78,7 +79,7 @@ fn collection_filter(
     None -> Ok([])
     Some(_) ->
       runtime.needs_reload(host, config.home)
-      |> result.map_error(http_api.failure)
+      |> result.map_error(refusal.unavailable)
   })
   Ok(
     session_collection.Filter(
@@ -147,14 +148,14 @@ pub fn read(
       },
     )
     use host <- result.try(
-      registry.host(registry) |> result.map_error(http_api.failure),
+      registry.host(registry) |> result.map_error(refusal.failure),
     )
     use filter <- result.try(collection_filter(config, host, parameters))
     case watching {
       True -> {
         use _ <- result.try(
           session_collection.page(runtime.ledger(host), filter, None, 1)
-          |> result.map_error(http_api.failure),
+          |> result.map_error(refusal.failure),
         )
         use _ <- result.try(http_stream.configure(live.body))
         let coded = http_stream.coded(live)
@@ -202,13 +203,13 @@ pub fn read(
         })
         use page <- result.try(
           session_collection.page(runtime.ledger(host), filter, cursor, limit)
-          |> result.map_error(http_api.failure),
+          |> result.map_error(refusal.failure),
         )
         use items <- result.try(
           list.try_map(page.items, fn(durable) {
             use live <- result.try(
               registry.existing(registry, durable.info.id)
-              |> result.map_error(http_api.failure),
+              |> result.map_error(refusal.failure),
             )
             use live <- result.try(case live {
               None -> Ok(None)
@@ -218,7 +219,7 @@ pub fn read(
                   Error(reason) ->
                     // An unloading session can stop after the lookup.
                     case session.alive(worker) {
-                      True -> Error(http_api.failure(reason))
+                      True -> Error(refusal.unavailable(reason))
                       False -> Ok(None)
                     }
                 }
@@ -362,7 +363,7 @@ fn refresh(follow: Follow) -> Result(Nil, sdk_http_api.Failure) {
   ))
   use ids <- result.try(
     session_collection.ids(runtime.ledger(follow.host), filter)
-    |> result.map_error(http_api.failure),
+    |> result.map_error(refusal.failure),
   )
   bus.set_filter(follow.subscription, revision, ids)
   Ok(Nil)
@@ -398,7 +399,7 @@ pub fn next(
       ))
     False ->
       case bus.drain(follow.subscription) {
-        bus.Overflow -> Error(http_api.failure("collection_overflow"))
+        bus.Overflow -> Error(refusal.unavailable("collection_overflow"))
         bus.Batch(encoded, invalidated) -> {
           use _ <- result.try(case invalidated {
             True -> refresh(follow)
@@ -418,7 +419,7 @@ pub fn next(
     <= sdk_http_api.response_limit - 1024
   {
     True -> Ok(batch)
-    False -> Error(http_api.failure("collection_overflow"))
+    False -> Error(refusal.unavailable("collection_overflow"))
   }
 }
 

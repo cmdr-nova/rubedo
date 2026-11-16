@@ -9,6 +9,7 @@ import albedo/actor_call
 import albedo/clock
 import albedo/daemon/acp
 import albedo/daemon/family
+import albedo/daemon/refusal.{type Refusal}
 import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/store
 import gleam/dict.{type Dict}
@@ -30,7 +31,7 @@ pub type Lease {
 
 pub type AttachError {
   AttachmentHeld
-  SessionUnavailable(String)
+  SessionUnavailable(Refusal)
 }
 
 pub type Readiness {
@@ -276,7 +277,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   let now = clock.monotonic_ms()
   case message {
     Attach(ledger, session, digest, reply) -> {
-      case store.query(ledger, family.available_in(_, session)) {
+      case store.query(ledger, family.open_in(_, session)) {
         Error(reason) ->
           reply_with(state, reply, Error(SessionUnavailable(reason)))
         Ok(_) -> {

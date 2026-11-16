@@ -6,6 +6,7 @@
 import albedo/clock
 import albedo/daemon/acp
 import albedo/daemon/operations
+import albedo/daemon/refusal
 import albedo/daemon/session/creation
 import albedo/daemon/uploads
 import albedo/harness/context_limits
@@ -939,148 +940,6 @@ pub fn input_intent(input: Input) -> json.Json {
   }
 }
 
-pub fn failure(code: String) -> sdk_http_api.Failure {
-  case code {
-    "title_generation_in_progress" ->
-      sdk_http_api.Failure(409, code, "title generation is already running")
-    "active_output_unavailable" ->
-      sdk_http_api.Failure(503, code, "unfinished output is unavailable")
-    "overlay_reattach_required" ->
-      sdk_http_api.Failure(
-        409,
-        code,
-        "the editor MCP overlay was lost after a restart; resume from the editor to resupply it",
-      )
-    "overlay_installed_reload_failed" ->
-      sdk_http_api.Failure(
-        409,
-        code,
-        "the installed editor MCP overlay requires a reload; resume from the editor to retry",
-      )
-    "attachment_lost" ->
-      sdk_http_api.Failure(
-        409,
-        code,
-        "this connection no longer holds the session's attachment",
-      )
-    "creation_conflict" ->
-      sdk_http_api.Failure(
-        409,
-        code,
-        "an ACP session with this identity has another intent",
-      )
-    "image_invalid" ->
-      sdk_http_api.Failure(400, code, "image payload is invalid")
-    "attached file is not valid base64"
-    | "attached file must have a plain filename" ->
-      sdk_http_api.Failure(400, "attachment_invalid", code)
-    "attached files exceed 20 MiB" ->
-      sdk_http_api.Failure(413, "attachments_too_large", code)
-    "file attachments require a local workspace" ->
-      sdk_http_api.Failure(400, "attachment_workspace_unsupported", code)
-    "message is empty" -> sdk_http_api.Failure(400, "message_empty", code)
-    "input_not_waiting" ->
-      sdk_http_api.Failure(
-        409,
-        code,
-        "the session already read this input, or it was cancelled",
-      )
-    "input_not_editable" ->
-      sdk_http_api.Failure(
-        409,
-        code,
-        "only a person's typed message can be held or edited",
-      )
-    "configuration_changed" | "family_changed" ->
-      sdk_http_api.Failure(
-        412,
-        code,
-        "observed configuration or family changed",
-      )
-    "daemon is shutting down" ->
-      sdk_http_api.Failure(503, "daemon_unavailable", "daemon is unavailable")
-    "admission_interrupted" ->
-      sdk_http_api.Failure(
-        503,
-        "daemon_unavailable",
-        "the session stopped before its input was admitted; retry the same input id",
-      )
-    "session_has_children" ->
-      sdk_http_api.Failure(
-        409,
-        code,
-        "leaf deletion requires a session without children",
-      )
-    "context_changed" ->
-      sdk_http_api.Failure(
-        410,
-        code,
-        "prepared context changed; read a new snapshot",
-      )
-    "catalog_changed" ->
-      sdk_http_api.Failure(409, code, "discovery changed; refresh the catalog")
-    "history changed while the summary was written" ->
-      sdk_http_api.Failure(409, "history_changed", code)
-    "settings_changed" ->
-      sdk_http_api.Failure(
-        412,
-        code,
-        "provider settings changed during the edit",
-      )
-    "session_busy"
-    | "session must be idle to upgrade the kernel"
-    | "session must be idle to change workspace"
-    | "session must be idle to compact"
-    | "session must be idle to delete"
-    | "session must be idle to rewind"
-    | "kernel preparation is already in progress" ->
-      sdk_http_api.Failure(409, "session_busy", code)
-    "pin_move_unpinned" ->
-      sdk_http_api.Failure(
-        400,
-        code,
-        "only a pinned session can be moved among the pins",
-      )
-    "pin_target_invalid" ->
-      sdk_http_api.Failure(
-        409,
-        code,
-        "the session to move before is not pinned",
-      )
-    "candidate_unavailable" ->
-      sdk_http_api.Failure(409, code, "selected capability is unavailable")
-    "duplicate candidate preference" ->
-      sdk_http_api.Failure(400, "candidate_conflict", code)
-    "selection_conflict" ->
-      sdk_http_api.Failure(
-        400,
-        code,
-        "choose one compaction strategy in a selection patch",
-      )
-    "selection_invalid" ->
-      sdk_http_api.Failure(
-        400,
-        code,
-        "selected extensions have incompatible capabilities or unmet dependencies",
-      )
-    "unsupported reasoning effort" ->
-      sdk_http_api.Failure(400, "effort_invalid", code)
-    "fast mode unavailable: " <> _ ->
-      sdk_http_api.Failure(400, "fast_unsupported", code)
-    "cannot verify fast mode: " <> _ ->
-      sdk_http_api.Failure(400, "fast_unknown", code)
-    "no compaction strategy is enabled"
-    | "no conversation history to compact" ->
-      sdk_http_api.Failure(409, "compaction_unavailable", code)
-    "queue_full" ->
-      sdk_http_api.Failure(429, code, "the session's inbox is full")
-    _ -> {
-      let rejection = creation.failure(code)
-      sdk_http_api.Failure(rejection.status, rejection.code, rejection.detail)
-    }
-  }
-}
-
 pub fn answer(
   outcome: Result(response.Response(mist.ResponseData), sdk_http_api.Failure),
 ) -> response.Response(mist.ResponseData) {
@@ -1115,8 +974,7 @@ pub fn limit_parameter(
 }
 
 pub fn workspace_failure(failure: location.Failure) -> sdk_http_api.Failure {
-  let rejection = creation.workspace_failure(failure)
-  sdk_http_api.Failure(rejection.status, rejection.code, rejection.detail)
+  refusal.failure(refusal.workspace(failure))
 }
 
 pub fn page_binding(

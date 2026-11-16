@@ -8,6 +8,7 @@ import albedo/daemon/bus
 import albedo/daemon/conversation
 import albedo/daemon/family
 import albedo/daemon/mail
+import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/session
 import albedo/daemon/shell_commands
 import albedo/harness/runtime
@@ -48,7 +49,7 @@ pub fn execute(
   home: String,
   request: family.DeletionRequest,
   on_deleted: fn(String) -> Nil,
-) -> Result(Report, String) {
+) -> Result(Report, Refusal) {
   let ledger = runtime.ledger(host)
   let token = mail.new_id()
   let admission = case session.live(request.session) {
@@ -59,14 +60,17 @@ pub fn execute(
   use claim <- result.try(case admission {
     Ok(claim) -> Ok(claim)
     Error(error) -> {
-      use _ <- result.try(family.release_deletion(
-        ledger,
-        family.DeletionClaim(token, request.session, 0),
-      ))
+      use _ <- result.try(
+        family.release_deletion(
+          ledger,
+          family.DeletionClaim(token, request.session, 0),
+        )
+        |> refusal.storage,
+      )
       Error(error)
     }
   })
-  finish(host, home, claim, on_deleted)
+  finish(host, home, claim, on_deleted) |> refusal.storage
 }
 
 fn finish(

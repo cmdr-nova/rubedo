@@ -14,9 +14,27 @@ import gleam/result
 import gleam/string
 import gleam/uri
 
-const not_configured = "provider is not configured; run /login"
+/// Why a provider profile could not be read.
+pub type Failure {
+  /// No provider configuration is saved.
+  NotConfigured
+  /// The saved configuration or profile cannot be used.
+  InvalidConfig
+  /// The active profile is missing.
+  ActiveMissing
+  /// The profile a session names is missing or unusable.
+  SessionMissing
+}
 
-const invalid_config = "provider configuration is invalid; run /login"
+/// The sentence shown to the person, which tells them to sign in.
+pub fn explain(failure: Failure) -> String {
+  case failure {
+    NotConfigured -> "provider is not configured; run /login"
+    InvalidConfig -> "provider configuration is invalid; run /login"
+    ActiveMissing -> "active provider is not configured; run /login"
+    SessionMissing -> "session provider is not configured; run /login"
+  }
+}
 
 pub type Provider {
   Provider(
@@ -41,28 +59,28 @@ type Configuration {
 /// Read the active provider profile. Missing configuration, a missing active
 /// profile, or malformed required fields return an error directing the user
 /// to sign in. This does not resolve or renew credentials.
-pub fn active(home: String) -> Result(Provider, String) {
+pub fn active(home: String) -> Result(Provider, Failure) {
   use config <- result.try(load(home))
   configured(config, config.active)
 }
 
 /// Read one named profile. Missing or unusable entries return a session
 /// provider error. Configuration read failures retain their own diagnostic.
-pub fn named(home: String, name: String) -> Result(Provider, String) {
+pub fn named(home: String, name: String) -> Result(Provider, Failure) {
   use config <- result.try(load(home))
   configured(config, name)
-  |> result.replace_error("session provider is not configured; run /login")
+  |> result.replace_error(SessionMissing)
 }
 
 /// Every valid saved profile, by name.
-pub fn providers(home: String) -> Result(List(Provider), String) {
+pub fn providers(home: String) -> Result(List(Provider), Failure) {
   profiles(home) |> result.map(result.values)
 }
 
 /// Every saved profile by name: usable, or the profile name and why not.
 pub fn profiles(
   home: String,
-) -> Result(List(Result(Provider, #(String, String))), String) {
+) -> Result(List(Result(Provider, #(String, Failure))), Failure) {
   use config <- result.map(load(home))
   config.providers
   |> dict.keys
@@ -75,7 +93,7 @@ pub fn profiles(
 // A migrated flat config remains "default" even if login selected a new provider.
 /// Read the default profile when present, otherwise the active profile.
 /// This preserves the meaning of sessions created with a legacy flat config.
-pub fn legacy(home: String) -> Result(Provider, String) {
+pub fn legacy(home: String) -> Result(Provider, Failure) {
   use config <- result.try(load(home))
   case dict.has_key(config.providers, "default") {
     True -> configured(config, "default")
@@ -83,37 +101,40 @@ pub fn legacy(home: String) -> Result(Provider, String) {
   }
 }
 
-fn configured(config: Configuration, name: String) -> Result(Provider, String) {
+fn configured(
+  config: Configuration,
+  name: String,
+) -> Result(Provider, Failure) {
   use provider <- result.try(
     dict.get(config.providers, name)
-    |> result.replace_error("active provider is not configured; run /login"),
+    |> result.replace_error(ActiveMissing),
   )
   use provider <- result.try(
     provider
-    |> result.replace_error(invalid_config),
+    |> result.replace_error(InvalidConfig),
   )
   case
     string.trim(name) == ""
     || string.trim(provider.extension) == ""
     || string.trim(provider.model) == ""
   {
-    True -> Error(invalid_config)
+    True -> Error(InvalidConfig)
     False -> Ok(Provider(..provider, name: name))
   }
 }
 
-fn load(home: String) -> Result(Configuration, String) {
+fn load(home: String) -> Result(Configuration, Failure) {
   use raw <- result.try(
     read_config(home)
     |> result.map_error(fn(error) {
       case error {
-        Missing -> not_configured
-        Invalid -> invalid_config
+        Missing -> NotConfigured
+        Invalid -> InvalidConfig
       }
     }),
   )
   decode.run(raw, configuration_decoder())
-  |> result.replace_error(invalid_config)
+  |> result.replace_error(InvalidConfig)
 }
 
 fn configuration_decoder() -> decode.Decoder(Configuration) {
@@ -202,10 +223,10 @@ pub fn settings(
 ) -> Result(a, String) {
   use providers <- result.try(raw_providers(home))
   use value <- result.try(
-    dict.get(providers, name) |> result.replace_error(not_configured),
+    dict.get(providers, name) |> result.replace_error(explain(NotConfigured)),
   )
   decode.run(value, decoder)
-  |> result.replace_error(invalid_config)
+  |> result.replace_error(explain(InvalidConfig))
 }
 
 /// `settings` for every saved profile from one read of the file, by name;
@@ -226,20 +247,20 @@ fn raw_providers(home: String) -> Result(Dict(String, Dynamic), String) {
   use raw <- result.try(
     read_config(home)
     |> result.map_error(fn(error) {
-      case error {
-        Missing -> not_configured
-        Invalid -> invalid_config
-      }
+      explain(case error {
+        Missing -> NotConfigured
+        Invalid -> InvalidConfig
+      })
     }),
   )
   use root <- result.try(
     decode.run(raw, decode.dict(decode.string, decode.dynamic))
-    |> result.replace_error(invalid_config),
+    |> result.replace_error(explain(InvalidConfig)),
   )
   case dict.get(root, "providers") {
     Ok(providers) ->
       decode.run(providers, decode.dict(decode.string, decode.dynamic))
-      |> result.replace_error(invalid_config)
+      |> result.replace_error(explain(InvalidConfig))
     Error(_) -> Ok(dict.from_list([#("default", raw)]))
   }
 }

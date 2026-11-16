@@ -18,11 +18,13 @@ import gleam/result
 import gleam/uri
 import mist
 
-fn failure(error: String) -> api.Failure {
+fn failure(error: ledger.Error) -> api.Failure {
+  let message = ledger.error_text(error)
   case error {
-    "schedule not found" -> api.Failure(404, "not_found", error)
-    "schedule changed" -> api.Failure(412, "precondition_failed", error)
-    _ -> api.Failure(503, "storage_failed", error)
+    ledger.NotFound -> api.Failure(404, "not_found", message)
+    ledger.Changed -> api.Failure(412, "precondition_failed", message)
+    ledger.Invalid(_) | ledger.Storage(_) ->
+      api.Failure(503, "storage_failed", message)
   }
 }
 
@@ -65,7 +67,7 @@ pub fn dispatch(
       })
       use items <- result.try(
         ledger.page(daemon.storage, session, after, limit)
-        |> result.map_error(failure),
+        |> result.map_error(fn(message) { failure(ledger.Storage(message)) }),
       )
       let supplied = list.length(items)
       let encoded = api.bounded_items(items, 350_000, 0, resource)
@@ -114,13 +116,12 @@ pub fn dispatch(
         |> result.replace_error(api.invalid("invalid schedule candidate")),
       )
       use _ <- result.try(
-        conversation.get(daemon.storage, fields.0)
-        |> result.map_error(fn(error) {
-          case error {
-            "session not found" -> api.Failure(404, "not_found", error)
-            _ -> failure(error)
-          }
-        }),
+        conversation.find(daemon.storage, fields.0)
+        |> result.map_error(fn(message) { failure(ledger.Storage(message)) })
+        |> result.try(option.to_result(
+          _,
+          api.Failure(404, "not_found", "session not found"),
+        )),
       )
       use item <- result.try(
         ledger.save(

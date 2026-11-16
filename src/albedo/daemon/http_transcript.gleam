@@ -6,6 +6,8 @@ import albedo/harness/sdk/transcript
 import albedo/daemon/conversation
 import albedo/daemon/http_api
 import albedo/daemon/http_history
+import albedo/daemon/refusal.{type Refusal}
+import albedo/daemon/session_lookup
 import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/images
@@ -106,7 +108,7 @@ pub fn project(
         cursor.continuation_after,
       ),
     )
-    |> result.map_error(http_api.failure),
+    |> result.map_error(refusal.unavailable),
   )
   let entries = http_history.project(source)
   let entries = case cursor.only_continuations {
@@ -266,7 +268,7 @@ fn newest(
 
 pub fn history(
   secret: String,
-  storage: Result(store.Store, String),
+  storage: Result(store.Store, Refusal),
   id: String,
   req: request.Request(BitArray),
 ) -> response.Response(mist.ResponseData) {
@@ -293,10 +295,10 @@ pub fn history(
           ))
       },
     )
-    use ledger <- result.try(storage |> result.map_error(http_api.failure))
+    use ledger <- result.try(storage |> result.map_error(refusal.failure))
     use _ <- result.try(
-      history.get(storage.host(ledger), id)
-      |> result.map_error(http_api.failure),
+      session_lookup.info(storage.host(ledger), id)
+      |> result.map_error(refusal.failure),
     )
     use cursor <- result.try(case list.key_find(parameters, "next") {
       Ok(token) -> {
@@ -325,7 +327,7 @@ pub fn history(
       Error(_) -> {
         use snapshot <- result.try(
           history.snapshot(storage.host(ledger), id)
-          |> result.map_error(http_api.failure),
+          |> result.map_error(refusal.unavailable),
         )
         use position <- result.try(sdk_http_api.integer_parameter(
           parameters,
@@ -359,14 +361,14 @@ pub fn history(
 
 pub fn content(
   secret: String,
-  storage: Result(store.Store, String),
+  storage: Result(store.Store, Refusal),
   id: String,
   entry_id: String,
   req: request.Request(BitArray),
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     use parameters <- result.try(http_api.json_parameters(req, ["next"]))
-    use ledger <- result.try(storage |> result.map_error(http_api.failure))
+    use ledger <- result.try(storage |> result.map_error(refusal.failure))
     use entry <- result.try(history_entry(ledger, id, entry_id))
     let revision = sdk_http_api.etag(string.inspect(entry_id))
     use cursor <- result.try(case list.key_find(parameters, "next") {
@@ -486,7 +488,7 @@ fn content_cursor_decoder() -> decode.Decoder(ContentCursor) {
 /// the page names them; image fields stay out, as in the single-entry route.
 pub fn contents(
   secret: String,
-  storage: Result(store.Store, String),
+  storage: Result(store.Store, Refusal),
   id: String,
   req: request.Request(BitArray),
 ) -> response.Response(mist.ResponseData) {
@@ -494,10 +496,10 @@ pub fn contents(
     use parameters <- result.try(
       http_api.json_parameters(req, ["entries", "next"]),
     )
-    use ledger <- result.try(storage |> result.map_error(http_api.failure))
+    use ledger <- result.try(storage |> result.map_error(refusal.failure))
     use _ <- result.try(
-      history.get(storage.host(ledger), id)
-      |> result.map_error(http_api.failure),
+      session_lookup.info(storage.host(ledger), id)
+      |> result.map_error(refusal.failure),
     )
     use ids <- result.try(content_entry_ids(parameters))
     // One continuation belongs to one set of entries.
@@ -696,7 +698,7 @@ fn part_text(part: http_history.Part) -> Result(String, String) {
 
 /// One image field's decoded bytes with its own MIME type.
 pub fn image(
-  storage: Result(store.Store, String),
+  storage: Result(store.Store, Refusal),
   id: String,
   entry_id: String,
   field: String,
@@ -704,7 +706,7 @@ pub fn image(
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     use _ <- result.try(sdk_http_api.parameters(req, []))
-    use ledger <- result.try(storage |> result.map_error(http_api.failure))
+    use ledger <- result.try(storage |> result.map_error(refusal.failure))
     use entry <- result.try(history_entry(ledger, id, entry_id))
     use image <- result.try(
       list.find_map(entry.parts, fn(part) {
@@ -744,16 +746,17 @@ fn history_entry(
 ) -> Result(http_history.Entry, sdk_http_api.Failure) {
   use snapshot <- result.try(
     history.snapshot(storage.host(ledger), id)
-    |> result.map_error(http_api.failure),
+    |> result.map_error(refusal.unavailable),
   )
   use _ <- result.try(
-    history.get(storage.host(ledger), id) |> result.map_error(http_api.failure),
+    session_lookup.info(storage.host(ledger), id)
+    |> result.map_error(refusal.failure),
   )
   case entry_id {
     "continue-" <> input_id -> {
       use marker <- result.try(
         conversation.continuation(ledger, id, input_id)
-        |> result.map_error(http_api.failure),
+        |> result.map_error(refusal.unavailable),
       )
       use marker <- result.try(option.to_result(
         marker,
@@ -803,7 +806,7 @@ fn history_entry(
           ledger,
           conversation.Range(snapshot, conversation.After(position - 1), 1, 0),
         )
-        |> result.map_error(http_api.failure),
+        |> result.map_error(refusal.unavailable),
       )
       http_history.project(source)
       |> list.find(fn(entry) { entry.id == entry_id })

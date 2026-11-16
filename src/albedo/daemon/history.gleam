@@ -6,6 +6,7 @@ import albedo/harness/sdk/session_info
 import albedo/daemon/conversation
 import albedo/daemon/images
 import albedo/daemon/operations
+import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/session_configuration
 import albedo/daemon/shell_commands
 import albedo/daemon/usage
@@ -48,9 +49,9 @@ pub fn fork_identified(
   ledger: store.Store,
   followers: List(follow.Follower),
   request: ForkCreation,
-) -> Result(operations.Receipt, String) {
+) -> Result(operations.Receipt, Refusal) {
   store.query(ledger, fn(db) {
-    store.transaction(db, fn() {
+    store.transaction_with(db, refusal.Unavailable, fn() {
       use _ <- result.try(conversation.creation_available_in(
         db,
         request.branch_id,
@@ -72,21 +73,25 @@ pub fn fork_identified(
           use _ <- result.try(
             list.try_each(request.tail, fn(input) {
               append_input(db, request.branch_id, info.provider, input)
-            }),
+            })
+            |> refusal.storage,
           )
-          use info <- result.try(case conversation.latest_user(request.tail) {
-            None -> Ok(info)
-            Some(text) -> {
-              let title = conversation.title(text)
-              use _ <- result.map(
-                store.run(db, "UPDATE sessions SET title=? WHERE id=?", [
-                  sqlight.text(title),
-                  sqlight.text(request.branch_id),
-                ]),
-              )
-              session_info.Info(..info, title: title)
+          use info <- result.try(
+            case conversation.latest_user(request.tail) {
+              None -> Ok(info)
+              Some(text) -> {
+                let title = conversation.title(text)
+                use _ <- result.map(
+                  store.run(db, "UPDATE sessions SET title=? WHERE id=?", [
+                    sqlight.text(title),
+                    sqlight.text(request.branch_id),
+                  ]),
+                )
+                session_info.Info(..info, title: title)
+              }
             }
-          })
+            |> refusal.storage,
+          )
           conversation.record_creation_in(
             db,
             request.branch_id,
@@ -95,6 +100,7 @@ pub fn fork_identified(
               resolved: conversation.resolved_creation(info),
             ),
           )
+          |> refusal.storage
         },
       )
     })
@@ -109,10 +115,11 @@ pub fn fork(
   checkpoint: Int,
 ) -> Result(conversation.Info, String) {
   store.query(ledger, fn(db) {
-    store.transaction(db, fn() {
+    store.transaction_with(db, refusal.Unavailable, fn() {
       fork_in(db, followers, source_id, branch_id, checkpoint)
     })
   })
+  |> result.map_error(refusal.explain)
 }
 
 /// Every declared extension's `follow.Forked` runs right after the prefix is
@@ -123,7 +130,7 @@ fn fork_in(
   source_id: String,
   branch_id: String,
   checkpoint: Int,
-) -> Result(conversation.Info, String) {
+) -> Result(conversation.Info, Refusal) {
   use _ <- result.try(
     case
       source_id != branch_id
@@ -132,45 +139,53 @@ fn fork_in(
       && string.byte_size(branch_id) <= 200
     {
       True -> Ok(Nil)
-      False -> Error("invalid branch checkpoint or session id")
+      False -> Error(refusal.BranchInvalid)
     },
   )
-  use source <- result.try(stored_history.read_info(db, source_id))
-  use desired <- result.try(session_configuration.read_in(db, source_id))
+  use source <- result.try(
+    stored_history.read_info(db, source_id) |> refusal.storage,
+  )
+  use desired <- result.try(
+    session_configuration.read_in(db, source_id) |> refusal.storage,
+  )
   let source = session_info.Info(..source, cwd: desired.workspace)
-  use rows <- result.try(read_prefix(db, source_id, checkpoint))
+  use rows <- result.try(
+    read_prefix(db, source_id, checkpoint) |> refusal.storage,
+  )
   use _ <- result.try(case list.last(rows) {
     Ok(row) if row.seq == checkpoint -> Ok(Nil)
-    _ -> Error("checkpoint not found")
+    _ -> Error(refusal.CheckpointNotFound)
   })
   use pending <- result.try(unmatched_calls(rows))
   let title = prefix_title(rows)
-  use _ <- result.try(insert_session(db, source, branch_id, title))
-  use copies <- result.try(copy_prefix(
-    db,
-    source_id,
-    branch_id,
-    checkpoint,
-    rows,
-  ))
-  use _ <- result.try(follow.apply(
-    followers,
-    db,
-    follow.Forked(
-      source_id,
-      branch_id,
-      checkpoint,
-      list.map(rows, fn(row) { row.seq }),
-      copies,
-    ),
-  ))
-  use _ <- result.try(copy_selection(db, source_id, branch_id))
-  use _ <- result.try(append_incomplete_results(
-    db,
-    branch_id,
-    source.provider,
-    pending,
-  ))
+  use _ <- result.try(
+    insert_session(db, source, branch_id, title) |> refusal.storage,
+  )
+  use copies <- result.try(
+    copy_prefix(db, source_id, branch_id, checkpoint, rows)
+    |> refusal.storage,
+  )
+  use _ <- result.try(
+    follow.apply(
+      followers,
+      db,
+      follow.Forked(
+        source_id,
+        branch_id,
+        checkpoint,
+        list.map(rows, fn(row) { row.seq }),
+        copies,
+      ),
+    )
+    |> refusal.storage,
+  )
+  use _ <- result.try(
+    copy_selection(db, source_id, branch_id) |> refusal.storage,
+  )
+  use _ <- result.try(
+    append_incomplete_results(db, branch_id, source.provider, pending)
+    |> refusal.storage,
+  )
   Ok(session_info.Info(
     branch_id,
     title,
@@ -206,9 +221,9 @@ pub fn rewind(
   checkpoint: Int,
   summary: Option(String),
   expected_last: Option(Int),
-) -> Result(Rewound, String) {
+) -> Result(Rewound, Refusal) {
   store.query(ledger, fn(db) {
-    store.transaction(db, fn() {
+    store.transaction_with(db, refusal.Unavailable, fn() {
       rewind_in(
         db,
         followers,
@@ -230,55 +245,64 @@ fn rewind_in(
   checkpoint: Int,
   summary: Option(String),
   expected_last: Option(Int),
-) -> Result(Rewound, String) {
+) -> Result(Rewound, Refusal) {
   use cut <- result.try(read_cut(db, id, checkpoint))
-  use last <- result.try(store.one(
-    db,
-    "SELECT MAX(seq) FROM transcript WHERE session=?",
-    [sqlight.text(id)],
-    decode.field(0, decode.int, decode.success),
-    "session has no history",
-  ))
+  use last <- result.try(
+    store.one(
+      db,
+      "SELECT MAX(seq) FROM transcript WHERE session=?",
+      [sqlight.text(id)],
+      decode.field(0, decode.int, decode.success),
+      "session has no history",
+    )
+    |> refusal.storage,
+  )
   use _ <- result.try(case expected_last {
-    Some(seen) if seen != last ->
-      Error("history changed while the summary was written")
+    Some(seen) if seen != last -> Error(refusal.HistoryChanged)
     _ -> Ok(Nil)
   })
-  use source <- result.try(stored_history.read_info(db, id))
+  use source <- result.try(stored_history.read_info(db, id) |> refusal.storage)
   use _ <- result.try(fork_in(db, followers, id, archive_id, last))
   use _ <- result.try(
     store.run(db, "UPDATE sessions SET archived=1,title=? WHERE id=?", [
       sqlight.text(conversation.title("rewound: " <> source.title)),
       sqlight.text(archive_id),
-    ]),
+    ])
+    |> refusal.storage,
   )
-  use kept <- result.try(read_prefix(db, id, checkpoint - 1))
+  use kept <- result.try(read_prefix(db, id, checkpoint - 1) |> refusal.storage)
   use pending <- result.try(unmatched_calls(kept))
-  use tail <- result.try(read_tail(db, id, checkpoint))
-  use hashes <- result.try(images.session_hashes(db, id))
+  use tail <- result.try(read_tail(db, id, checkpoint) |> refusal.storage)
+  use hashes <- result.try(images.session_hashes(db, id) |> refusal.storage)
   let through = case list.last(kept) {
     Ok(row) -> row.seq
     Error(_) -> 0
   }
-  use _ <- result.try(remove_tail(db, followers, id, checkpoint, through, tail))
-  use _ <- result.try(conversation.reset_preview_in(
-    db,
-    id,
-    conversation.latest_user(list.map(kept, fn(row) { row.input })),
-    through,
-  ))
-  use _ <- result.try(append_incomplete_results(
-    db,
-    id,
-    source.provider,
-    pending,
-  ))
-  use _ <- result.try(case summary {
-    Some(text) ->
-      append_note(db, id, source.provider, "rewind", rewind_note(text))
-    None -> Ok(Nil)
-  })
-  use _ <- result.try(images.release(db, hashes))
+  use _ <- result.try(
+    remove_tail(db, followers, id, checkpoint, through, tail) |> refusal.storage,
+  )
+  use _ <- result.try(
+    conversation.reset_preview_in(
+      db,
+      id,
+      conversation.latest_user(list.map(kept, fn(row) { row.input })),
+      through,
+    )
+    |> refusal.storage,
+  )
+  use _ <- result.try(
+    append_incomplete_results(db, id, source.provider, pending)
+    |> refusal.storage,
+  )
+  use _ <- result.try(
+    case summary {
+      Some(text) ->
+        append_note(db, id, source.provider, "rewind", rewind_note(text))
+      None -> Ok(Nil)
+    }
+    |> refusal.storage,
+  )
+  use _ <- result.try(images.release(db, hashes) |> refusal.storage)
   Ok(Rewound(archive_id, conversation.latest_user([cut.input])))
 }
 
@@ -293,16 +317,19 @@ fn read_cut(
   db: sqlight.Connection,
   id: String,
   checkpoint: Int,
-) -> Result(Row, String) {
-  use rows <- result.try(store.rows(
-    db,
-    "SELECT seq,payload,timestamp FROM transcript WHERE session=? AND seq=? AND row_class='user'",
-    [sqlight.text(id), sqlight.int(checkpoint)],
-    row_decoder(),
-  ))
+) -> Result(Row, Refusal) {
+  use rows <- result.try(
+    store.rows(
+      db,
+      "SELECT seq,payload,timestamp FROM transcript WHERE session=? AND seq=? AND row_class='user'",
+      [sqlight.text(id), sqlight.int(checkpoint)],
+      row_decoder(),
+    )
+    |> refusal.storage,
+  )
   case rows {
-    [row] -> decode_row(row)
-    _ -> Error("checkpoint not found")
+    [row] -> decode_row(row) |> refusal.storage
+    _ -> Error(refusal.CheckpointNotFound)
   }
 }
 
@@ -407,20 +434,26 @@ fn prefix_title(rows: List(Row)) -> String {
   |> conversation.title_or_default
 }
 
-fn unmatched_calls(rows: List(Row)) -> Result(List(String), String) {
+fn unmatched_calls(rows: List(Row)) -> Result(List(String), Refusal) {
   list.try_fold(rows, [], fn(pending, row) {
     case row.input {
       types.Replay(_) ->
         list.try_fold(events.calls(row.input), pending, fn(pending, call) {
           case list.contains(pending, call.id) {
-            True -> Error("duplicate tool call id before checkpoint")
+            True ->
+              Error(refusal.CheckpointIncomplete(
+                "duplicate tool call id before checkpoint",
+              ))
             False -> Ok(list.append(pending, [call.id]))
           }
         })
       types.ToolOutput(id, _, _) ->
         case list.contains(pending, id) {
           True -> Ok(list.filter(pending, fn(value) { value != id }))
-          False -> Error("checkpoint contains a tool result without its call")
+          False ->
+            Error(refusal.CheckpointIncomplete(
+              "checkpoint contains a tool result without its call",
+            ))
         }
       _ -> Ok(pending)
     }

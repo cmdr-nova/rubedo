@@ -3,8 +3,10 @@
 import albedo/daemon/http_acp
 import albedo/daemon/http_api
 import albedo/daemon/operations
+import albedo/daemon/refusal
 import albedo/daemon/registry
 import albedo/daemon/session
+import albedo/daemon/session_lookup
 import albedo/daemon/session_side_question
 import albedo/daemon/side_question
 import albedo/daemon/usage
@@ -86,11 +88,12 @@ fn loaded(
   id: String,
 ) -> Result(session.Session, sdk_http_api.Failure) {
   use host <- result.try(
-    registry.host(registry) |> result.map_error(http_api.failure),
+    registry.host(registry) |> result.map_error(refusal.failure),
   )
   let ledger = runtime.ledger(host)
   use _ <- result.try(
-    history.get(storage.host(ledger), id) |> result.map_error(http_api.failure),
+    session_lookup.info(storage.host(ledger), id)
+    |> result.map_error(refusal.failure),
   )
   use worker <- result.try(loaded_actor(registry, id))
   case worker {
@@ -98,11 +101,11 @@ fn loaded(
     None -> {
       use boundary <- result.try(
         history.snapshot(storage.host(ledger), id)
-        |> result.map_error(http_api.failure),
+        |> result.map_error(refusal.unavailable),
       )
       case boundary.upper > 0 {
         True ->
-          registry.lookup(registry, id) |> result.map_error(http_api.failure)
+          registry.lookup(registry, id) |> result.map_error(refusal.failure)
         False ->
           Error(
             failure(side_question.NoContext(
@@ -119,7 +122,7 @@ fn loaded_actor(
   id: String,
 ) -> Result(option.Option(session.Session), sdk_http_api.Failure) {
   use _ <- result.try(http_acp.guard(registry, id))
-  registry.existing(registry, id) |> result.map_error(http_api.failure)
+  registry.existing(registry, id) |> result.map_error(refusal.failure)
 }
 
 pub fn put(
@@ -137,7 +140,7 @@ pub fn put(
     ))
     use _ <- result.try(
       operations.validate_id(question_id, usage.now())
-      |> result.map_error(http_api.failure),
+      |> result.map_error(refusal.failure),
     )
     use worker <- result.try(loaded(registry, id))
     session.ask_side_question(worker, question_id, question)
@@ -155,15 +158,15 @@ fn existing_worker(
     Some(worker) -> Ok(worker)
     None -> {
       use host <- result.try(
-        registry.host(registry) |> result.map_error(http_api.failure),
+        registry.host(registry) |> result.map_error(refusal.failure),
       )
       use exists <- result.try(
         session_side_question.has(runtime.ledger(host), id)
-        |> result.map_error(http_api.failure),
+        |> result.map_error(refusal.unavailable),
       )
       case exists {
         True ->
-          registry.lookup(registry, id) |> result.map_error(http_api.failure)
+          registry.lookup(registry, id) |> result.map_error(refusal.failure)
         False -> Error(failure(side_question.NotFound))
       }
     }

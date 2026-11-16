@@ -1,9 +1,9 @@
 //// Multiplexed, bounded session and collection follows owned by one socket.
 
 import albedo/clock
-import albedo/daemon/http_api
 import albedo/daemon/http_session_collection as collection
 import albedo/daemon/http_session_stream as stream
+import albedo/daemon/refusal
 import albedo/daemon/registry.{type Config, type Message}
 import albedo/daemon/session
 import albedo/harness/runtime
@@ -160,7 +160,7 @@ pub fn attach(
   req: request.Request(mist.Connection),
 ) -> response.Response(mist.ResponseData) {
   case registry.host(registry) {
-    Error(reason) -> sdk_http_api.fail(http_api.failure(reason))
+    Error(reason) -> sdk_http_api.fail(refusal.failure(reason))
     Ok(host) ->
       mist.websocket(
         req,
@@ -319,7 +319,7 @@ fn open(
       use after <- result.try(stream.cursor(parameters, True))
       use worker <- result.try(
         registry.lookup(state.registry, id)
-        |> result.map_error(http_api.failure),
+        |> result.map_error(refusal.failure),
       )
       let watch_key = int.to_string(state.next)
       stream.watch(worker, watch_key, notify)
@@ -339,7 +339,7 @@ fn open(
         }
         Ok(None) -> {
           stream.close(worker, watch_key)
-          Error(http_api.failure("session stopped"))
+          Error(refusal.unavailable("session stopped"))
         }
         Ok(Some(#(page, initial))) ->
           Ok(#(Session(worker, watch_key, page.cursor, tail), initial))
@@ -360,7 +360,7 @@ fn open(
         Ok(Some(initial)) -> Ok(#(Collection(follow), initial))
         Ok(None) -> {
           collection.close(follow)
-          Error(http_api.failure("follow stopped"))
+          Error(refusal.unavailable("follow stopped"))
         }
         Error(error) -> {
           collection.close(follow)

@@ -10,6 +10,7 @@ import albedo/harness/sdk/session_info
 
 import albedo/daemon/conversation
 import albedo/daemon/operations
+import albedo/daemon/refusal.{type Refusal}
 import albedo/harness/compaction
 import albedo/openai_api/types
 import gleam/dynamic.{type Dynamic}
@@ -158,7 +159,7 @@ pub type CompactionReport {
 
 pub type Work {
   Compaction(
-    reply: process.Subject(Result(CompactionReport, String)),
+    reply: process.Subject(Result(CompactionReport, Refusal)),
     report: CompactionReport,
   )
   /// An extension's background call: commits nothing and publishes

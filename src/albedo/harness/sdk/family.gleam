@@ -93,19 +93,35 @@ pub fn member_in(
   |> result.map(fn(found) { list.first(found) |> option.from_result })
 }
 
+/// Why a family address is refused.
+pub type NameFailure {
+  /// Not 1 to 32 lowercase ASCII letters, digits, hyphens or underscores.
+  BadShape
+  /// One of the addresses the family already uses: parent, self, all.
+  Reserved(name: String)
+}
+
+/// The sentence shown to the person.
+pub fn name_text(failure: NameFailure) -> String {
+  case failure {
+    BadShape -> "name must be 1-32 characters of a-z, 0-9, '-' or '_'"
+    Reserved(name) -> "'" <> name <> "' is reserved"
+  }
+}
+
 /// Validate a family address of 1 to 32 lowercase ASCII letters, digits,
 /// hyphens, or underscores. Reject the reserved names parent, self, and all.
-pub fn valid_name(name: String) -> Result(Nil, String) {
+pub fn valid_name(name: String) -> Result(Nil, NameFailure) {
   let allowed = string.to_graphemes("abcdefghijklmnopqrstuvwxyz0123456789-_")
   case
     name != ""
     && text_scalars.length(name) <= 32
     && list.all(string.to_graphemes(name), list.contains(allowed, _))
   {
-    False -> Error("name must be 1-32 characters of a-z, 0-9, '-' or '_'")
+    False -> Error(BadShape)
     True ->
       case name {
-        "parent" | "self" | "all" -> Error("'" <> name <> "' is reserved")
+        "parent" | "self" | "all" -> Error(Reserved(name))
         _ -> Ok(Nil)
       }
   }

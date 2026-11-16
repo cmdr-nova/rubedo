@@ -9,6 +9,7 @@ import albedo/daemon/active_output
 import albedo/daemon/conversation
 import albedo/daemon/event_buffer
 import albedo/daemon/mail
+import albedo/daemon/refusal
 import albedo/daemon/session_activity
 import albedo/daemon/session_configuration as config
 import albedo/daemon/session_configure
@@ -310,7 +311,7 @@ pub fn manual_and_direct_apply_refuse_before_configuration_or_note_commit_test()
     ],
     fn(request) {
       let #(kept, outcome) = session_configure.change(state, request)
-      outcome |> should.equal(Error(refused))
+      outcome |> should.equal(Error(refusal.Unavailable(refused)))
       kept |> should.equal(state)
       saved(kept) |> should.equal(before)
       history(kept) |> should.equal(rows)

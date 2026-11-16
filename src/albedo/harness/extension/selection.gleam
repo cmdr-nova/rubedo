@@ -4,6 +4,7 @@
 //// the summaries the UI shows.
 
 import albedo/daemon/family
+import albedo/daemon/refusal
 import albedo/harness/context_limits
 import albedo/harness/extension/composition
 import albedo/harness/kernel/base
@@ -437,7 +438,9 @@ fn write_changes(
 ) -> Result(Nil, String) {
   store.query(ledger, fn(db) {
     store.transaction(db, fn() {
-      use _ <- result.try(family.available_in(db, session))
+      use _ <- result.try(
+        family.open_in(db, session) |> result.map_error(refusal.explain),
+      )
       use _ <- result.try(
         list.try_each(changes, fn(change) {
           store.run(

@@ -37,6 +37,14 @@ and encode JSON at the wire boundary. Do not encode an observation to JSON and
 parse it again to add fields. See
 [`command.StateOp`](../src/albedo/harness/sdk/command.gleam).
 
+Carry a refusal as a typed value from the place that decides it. Daemon
+operations return a [`Refusal`](../src/albedo/daemon/refusal.gleam) variant, and
+`refusal.failure` is the only place that chooses its HTTP status, problem code
+and sentence. A storage or dependency failure that no caller treats specially
+travels as `Unavailable`. Do not branch on the text of an error, and do not
+build a `Failure` from a code string. Add a variant when a caller needs to tell
+the failure apart.
+
 Keep unfinished-output projection policy in
 [`active_output.gleam`](../src/albedo/daemon/active_output.gleam). Its spill
 [store](../src/albedo/daemon/active_output_store.gleam) owns file operations. Do

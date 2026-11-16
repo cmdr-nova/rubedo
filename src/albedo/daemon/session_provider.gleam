@@ -3,6 +3,7 @@
 import albedo/harness/sdk/session_info
 
 import albedo/daemon/conversation
+import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/session_configuration
 import albedo/daemon/session_history
 import albedo/daemon/session_state
@@ -25,7 +26,10 @@ pub fn configured_client(
 ) -> Result(#(session_state.State(message), extension.Upstream), String) {
   use provider <- result.try(case state.info.provider {
     "" -> {
-      use provider <- result.try(configuration.legacy(state.home))
+      use provider <- result.try(
+        configuration.legacy(state.home)
+        |> result.map_error(configuration.explain),
+      )
       use _ <- result.try(conversation.assign_session_provider(
         runtime.ledger(state.host),
         state.info.id,
@@ -33,7 +37,9 @@ pub fn configured_client(
       ))
       Ok(provider)
     }
-    name -> configuration.named(state.home, name)
+    name ->
+      configuration.named(state.home, name)
+      |> result.map_error(configuration.explain)
   })
   let state = case state.info.provider {
     "" ->
@@ -131,7 +137,7 @@ pub fn fast_mode(
   effort: option.Option(String),
 ) -> extension.FastMode {
   case configuration.named(state.home, provider) {
-    Error(reason) -> extension.FastUnknown(reason)
+    Error(failure) -> extension.FastUnknown(configuration.explain(failure))
     Ok(profile) ->
       runtime.fast_mode(
         state.host,
@@ -209,22 +215,28 @@ pub fn read_effort(
   let efforts =
     model_efforts(state.host, state.home, state.info.provider, state.info.model)
   let current = state.info.effort
-  use effective <- result.try(runtime.resolve_effort(
-    state.host,
-    state.home,
-    state.info.provider,
-    profile_extension(state.home, state.info.provider),
-    state.info.model,
-    current,
-  ))
-  use default <- result.try(runtime.resolve_effort(
-    state.host,
-    state.home,
-    state.info.provider,
-    profile_extension(state.home, state.info.provider),
-    state.info.model,
-    option.Some("default"),
-  ))
+  use effective <- result.try(
+    runtime.resolve_effort(
+      state.host,
+      state.home,
+      state.info.provider,
+      profile_extension(state.home, state.info.provider),
+      state.info.model,
+      current,
+    )
+    |> result.map_error(runtime.effort_error_text),
+  )
+  use default <- result.try(
+    runtime.resolve_effort(
+      state.host,
+      state.home,
+      state.info.provider,
+      profile_extension(state.home, state.info.provider),
+      state.info.model,
+      option.Some("default"),
+    )
+    |> result.map_error(runtime.effort_error_text),
+  )
   let configured =
     configuration.named(state.home, state.info.provider)
     |> result.map(fn(p) { p.effort })
@@ -365,15 +377,25 @@ pub fn validate_effort(
   provider: String,
   model: String,
   choice: option.Option(String),
-) -> Result(Nil, String) {
-  use resolved <- result.try(runtime.resolve_effort(
-    host,
-    home,
-    provider,
-    profile_extension(home, provider),
-    model,
-    choice,
-  ))
+) -> Result(Nil, Refusal) {
+  use resolved <- result.try(
+    runtime.resolve_effort(
+      host,
+      home,
+      provider,
+      profile_extension(home, provider),
+      model,
+      choice,
+    )
+    |> result.map_error(fn(error) {
+      case error {
+        runtime.SavedEffortUnsupported -> refusal.SavedEffortUnsupported
+        runtime.EffortUnknown(_) ->
+          refusal.Unavailable(runtime.effort_error_text(error))
+        runtime.EffortProfile(failure) -> refusal.ProviderUnconfigured(failure)
+      }
+    }),
+  )
   case choice, resolved {
     option.Some("inherit"), _ | option.Some("default"), _ -> Ok(Nil)
     _, option.None -> Ok(Nil)
@@ -381,9 +403,9 @@ pub fn validate_effort(
       case list.contains(model_efforts(host, home, provider, model), level) {
         True -> Ok(Nil)
         False ->
-          Error(
+          Error(refusal.Unavailable(
             "unsupported reasoning effort: " <> albedo_types.effort_name(level),
-          )
+          ))
       }
   }
 }

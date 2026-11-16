@@ -3,8 +3,9 @@
 import albedo/daemon/active_output
 import albedo/daemon/active_output_store
 import albedo/daemon/http_api
+import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/registry
-import albedo/harness/sdk/history
+import albedo/daemon/session_lookup
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
@@ -75,6 +76,14 @@ fn boundary_json(boundary: Boundary) -> json.Json {
   ])
 }
 
+fn expired() -> sdk_http_api.Failure {
+  sdk_http_api.Failure(
+    410,
+    "active_output_expired",
+    "refresh the session snapshot",
+  )
+}
+
 fn captured_boundary(
   secret: String,
   path: String,
@@ -84,12 +93,7 @@ fn captured_boundary(
     sdk_http_api.page_state(secret, path, token)
     |> result.map_error(fn(error) {
       case error {
-        "continuation_expired" ->
-          sdk_http_api.Failure(
-            410,
-            "active_output_expired",
-            "refresh the session snapshot",
-          )
+        "continuation_expired" -> expired()
         _ ->
           sdk_http_api.invalid(
             "active output snapshot does not belong to this resource",
@@ -122,7 +126,7 @@ fn captured_boundary(
 
 pub fn content(
   config: registry.Config,
-  storage: Result(store.Store, String),
+  storage: Result(store.Store, Refusal),
   session_id: String,
   content_id: String,
   req: request.Request(BitArray),
@@ -138,18 +142,13 @@ pub fn content(
       )),
     )
     use boundary <- result.try(captured_boundary(config.token, req.path, token))
-    use ledger <- result.try(storage |> result.map_error(http_api.failure))
+    use ledger <- result.try(storage |> result.map_error(refusal.failure))
     use _ <- result.try(
-      history.get(storage.host(ledger), session_id)
+      session_lookup.info(storage.host(ledger), session_id)
       |> result.map_error(fn(error) {
         case error {
-          "session not found" ->
-            sdk_http_api.Failure(
-              410,
-              "active_output_expired",
-              "refresh the session snapshot",
-            )
-          _ -> http_api.failure(error)
+          refusal.SessionNotFound -> expired()
+          _ -> refusal.failure(error)
         }
       }),
     )
@@ -187,18 +186,9 @@ pub fn content(
       )
       |> result.map_error(fn(error) {
         case error {
-          "active_output_expired" ->
-            sdk_http_api.Failure(
-              410,
-              "active_output_expired",
-              "refresh the session snapshot",
-            )
-          _ ->
-            sdk_http_api.Failure(
-              503,
-              "active_output_unavailable",
-              "unfinished output is unavailable",
-            )
+          active_output_store.Expired -> expired()
+          active_output_store.Unreadable ->
+            refusal.failure(refusal.ActiveOutputUnavailable)
         }
       }),
     )
@@ -262,11 +252,7 @@ fn encoded_page(
       // escape-heavy pages without shrinking ordinary UTF-8 reads.
       use slice <- result.try(
         sdk_http_api.content_slice(read.0, 0, 43_000)
-        |> result.replace_error(sdk_http_api.Failure(
-          503,
-          "active_output_unavailable",
-          "unfinished output is unavailable",
-        )),
+        |> result.replace_error(refusal.failure(refusal.ActiveOutputUnavailable)),
       )
       Ok(#(json.string(slice.0), offset + slice.1, read.2 && slice.2))
     }

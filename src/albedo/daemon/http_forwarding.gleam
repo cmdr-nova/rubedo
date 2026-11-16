@@ -5,6 +5,7 @@
 import albedo/daemon/family
 import albedo/daemon/forwarding
 import albedo/daemon/http_api
+import albedo/daemon/refusal
 import albedo/daemon/registry
 import albedo/harness/runtime
 import albedo/harness/sdk/http_api as sdk_http_api
@@ -25,7 +26,7 @@ fn ledger(
 ) -> Result(store.Store, sdk_http_api.Failure) {
   registry.host(registry)
   |> result.map(runtime.ledger)
-  |> result.map_error(http_api.failure)
+  |> result.map_error(refusal.failure)
 }
 
 /// `POST /mail/forwarded`: letters from a daemon this one's sessions moved

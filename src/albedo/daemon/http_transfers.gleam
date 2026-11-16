@@ -2,7 +2,7 @@
 //// activates. All answer under the daemon token.
 
 import albedo/daemon/child_models
-import albedo/daemon/http_api
+import albedo/daemon/refusal
 import albedo/daemon/registry
 import albedo/daemon/transfer as core_transfer
 import albedo/daemon/transfers
@@ -70,7 +70,7 @@ fn answer(
 fn host(
   registry: Subject(registry.Message),
 ) -> Result(runtime.Runtime, sdk_http_api.Failure) {
-  registry.host(registry) |> result.map_error(http_api.failure)
+  registry.host(registry) |> result.map_error(refusal.failure)
 }
 
 /// `POST /transfers/{id}/export` with `{"session_id": ...}`.

@@ -98,7 +98,7 @@ pub fn interrupted_cleanup_releases_its_committed_claim_test() -> Nil {
     |> process.select_specific_monitor(monitor, fn(down) { down })
     |> process.selector_receive(5000)
   attachments.claim_unused("session", ledger, 1, "cleanup") |> should.be_error
-  store.query(ledger, family.available_in(_, "session"))
+  store.query(ledger, family.open_in(_, "session"))
   |> should.equal(Ok(Nil))
   store.close(ledger)
 }

@@ -1,9 +1,9 @@
 //// Session SSE ownership: replay cursors, durable resets, and delivery acknowledgement.
 
 import albedo/clock
-import albedo/daemon/http_api
 import albedo/daemon/http_session_resource
 import albedo/daemon/http_stream
+import albedo/daemon/refusal
 import albedo/daemon/session
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/protect
@@ -106,7 +106,7 @@ pub fn read_batch(
   case protect.attempt(fn() { session.read(worker, after) }) {
     Error(_) -> Ok(None)
     Ok(read) -> {
-      use page <- result.try(result.map_error(read, http_api.failure))
+      use page <- result.try(result.map_error(read, refusal.failure))
       use batch <- result.try(session_batch(secret, ledger, page, after, tail))
       Ok(Some(#(page, batch)))
     }
@@ -142,7 +142,7 @@ pub fn attach(
   use first <- result.try(read_batch(secret, ledger, worker, after, tail))
   use #(page, initial) <- result.try(option.to_result(
     first,
-    http_api.failure("session stopped"),
+    refusal.unavailable("session stopped"),
   ))
   let coded = http_stream.coded(req)
   Ok(mist.chunked(

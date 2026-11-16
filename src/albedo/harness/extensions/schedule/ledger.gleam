@@ -12,6 +12,21 @@ import gleam/set
 import gleam/string
 import sqlight
 
+pub type Error {
+  NotFound
+  Changed
+  Invalid(String)
+  Storage(String)
+}
+
+pub fn error_text(error: Error) -> String {
+  case error {
+    NotFound -> "schedule not found"
+    Changed -> "schedule changed"
+    Invalid(message) | Storage(message) -> message
+  }
+}
+
 pub type Job {
   Job(
     id: Int,
@@ -93,19 +108,31 @@ fn one(
   db: storage.Storage,
   sql: String,
   args: List(sqlight.Value),
-) -> Result(Job, String) {
-  storage.query(db, storage.one(_, sql, args, decoder(), "schedule not found"))
+  missing: Error,
+) -> Result(Job, Error) {
+  storage.query(db, fn(connection) {
+    use rows <- result.try(
+      storage.rows(connection, sql, args, decoder())
+      |> result.map_error(Storage),
+    )
+    list.first(rows) |> result.replace_error(missing)
+  })
 }
 
 pub fn get(
   db: storage.Storage,
   session: String,
   id: Int,
-) -> Result(Job, String) {
-  one(db, "SELECT " <> columns <> " FROM schedules WHERE id=? AND session=?", [
-    sqlight.int(id),
-    sqlight.text(session),
-  ])
+) -> Result(Job, Error) {
+  one(
+    db,
+    "SELECT " <> columns <> " FROM schedules WHERE id=? AND session=?",
+    [
+      sqlight.int(id),
+      sqlight.text(session),
+    ],
+    NotFound,
+  )
 }
 
 /// Every job of `sessions`, oldest first.
@@ -162,14 +189,14 @@ pub fn validate(
   prompt: String,
   delay: Option(Int),
   every: Option(Int),
-) -> Result(Nil, String) {
+) -> Result(Nil, Error) {
   let valid_delay = case delay {
     None -> True
     Some(seconds) -> seconds >= 0 && seconds <= 31_536_000
   }
   use <- bool.guard(
     string.trim(prompt) == "" || string.byte_size(prompt) > 4096 || !valid_delay,
-    Error("prompt must be 1–4096 bytes and delay 0–31536000 seconds"),
+    Error(Invalid("prompt must be 1–4096 bytes and delay 0–31536000 seconds")),
   )
   case kind, every {
     "once", None -> Ok(Nil)
@@ -177,7 +204,7 @@ pub fn validate(
     | "heartbeat", Some(seconds)
       if seconds >= 60 && seconds <= 31_536_000
     -> Ok(Nil)
-    _, _ -> Error("invalid schedule repetition")
+    _, _ -> Error(Invalid("invalid schedule repetition"))
   }
 }
 
@@ -189,7 +216,7 @@ pub fn save(
   prompt: String,
   delay: Int,
   every: Option(Int),
-) -> Result(Job, String) {
+) -> Result(Job, Error) {
   use _ <- result.try(validate(kind, prompt, Some(delay), every))
   let next = clock.system_seconds() + delay
   let args = [
@@ -210,7 +237,7 @@ pub fn save(
       list.append(args, [sqlight.int(id), sqlight.text(session)]),
     )
   }
-  one(db, sql, values)
+  one(db, sql, values, NotFound)
 }
 
 pub fn delete(
@@ -283,10 +310,15 @@ pub fn to_json(job: Job) -> json.Json {
   ])
 }
 
-pub fn find(db: storage.Storage, id: Int) -> Result(Job, String) {
-  one(db, "SELECT " <> columns <> " FROM schedules WHERE id=?", [
-    sqlight.int(id),
-  ])
+pub fn find(db: storage.Storage, id: Int) -> Result(Job, Error) {
+  one(
+    db,
+    "SELECT " <> columns <> " FROM schedules WHERE id=?",
+    [
+      sqlight.int(id),
+    ],
+    NotFound,
+  )
 }
 
 pub fn page(
@@ -308,7 +340,7 @@ pub fn page(
 pub fn update_observed(
   db: storage.Storage,
   candidate: Job,
-) -> Result(Job, String) {
+) -> Result(Job, Error) {
   use _ <- result.try(validate(
     candidate.kind,
     candidate.prompt,
@@ -327,29 +359,19 @@ pub fn update_observed(
       sqlight.int(candidate.id),
       sqlight.int(candidate.revision),
     ],
+    Changed,
   )
-  |> result.map_error(fn(error) {
-    case error {
-      "schedule not found" -> "schedule changed"
-      other -> other
-    }
-  })
 }
 
 pub fn delete_observed(
   db: storage.Storage,
   id: Int,
   revision: Int,
-) -> Result(Job, String) {
+) -> Result(Job, Error) {
   one(
     db,
     "DELETE FROM schedules WHERE id=? AND revision=? RETURNING " <> columns,
     [sqlight.int(id), sqlight.int(revision)],
+    Changed,
   )
-  |> result.map_error(fn(error) {
-    case error {
-      "schedule not found" -> "schedule changed"
-      other -> other
-    }
-  })
 }

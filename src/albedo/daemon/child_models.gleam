@@ -8,6 +8,7 @@
 
 import albedo/clock
 import albedo/daemon/conversation
+import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/session_provider
 import albedo/harness/runtime
 import albedo/harness/sdk/model_lists
@@ -23,7 +24,7 @@ import gleam/string
 
 /// A profile and the model to run on it, or why there is none.
 pub type Choice =
-  Result(#(configuration.Provider, String), String)
+  Result(#(configuration.Provider, String), Refusal)
 
 /// One lookup's view: every profile's endpoint, read once, and the time by
 /// which every list it asks for must have answered.
@@ -64,7 +65,10 @@ fn resolve_with(
   parent: conversation.Info,
   requested: String,
 ) -> Choice {
-  use profiles <- result.try(configuration.providers(home))
+  use profiles <- result.try(
+    configuration.providers(home)
+    |> result.map_error(refusal.ProviderUnconfigured),
+  )
   let qualified =
     list.find_map(profiles, fn(profile) {
       let prefix = profile.name <> "/"
@@ -85,10 +89,12 @@ fn resolve_with(
         || offers(lookup, profile, model)
       {
         True -> Ok(#(profile, model))
-        False -> Error("model is not available from provider " <> profile.name)
+        False -> Error(refusal.ModelUnavailable(profile.name))
       }
     Error(_) -> {
-      use current <- result.try(current(home, parent))
+      use current <- result.try(
+        current(home, parent) |> result.map_error(refusal.ProviderUnconfigured),
+      )
       let model = case requested {
         "" -> parent.model
         _ -> requested
@@ -98,10 +104,7 @@ fn resolve_with(
       case moved(lookup, current, others, model) {
         Ok([profile]) -> Ok(#(profile, model))
         Error(Nil) | Ok([]) -> Ok(#(current, model))
-        Ok(_) ->
-          Error(
-            "model is available from multiple providers; use provider/model",
-          )
+        Ok(_) -> Error(refusal.ModelAmbiguous)
       }
     }
   }
@@ -112,7 +115,7 @@ fn resolve_with(
 fn current(
   home: String,
   parent: conversation.Info,
-) -> Result(configuration.Provider, String) {
+) -> Result(configuration.Provider, configuration.Failure) {
   case parent.provider {
     "" -> configuration.legacy(home)
     name -> configuration.named(home, name)
@@ -142,7 +145,8 @@ pub fn resolve_switch(
   ))
   case offers(lookup, provider, model) {
     True -> Ok(#(provider, model))
-    False -> Error("model is not available from any provider")
+    False ->
+      Error(refusal.Unavailable("model is not available from any provider"))
   }
 }
 

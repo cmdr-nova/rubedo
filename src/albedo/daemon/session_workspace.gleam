@@ -2,6 +2,7 @@
 //// kernel cleanup; each session acknowledges only the revision it applied.
 
 import albedo/daemon/family
+import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/session_configuration
 import albedo/harness/location
 import albedo/harness/sdk/store
@@ -26,7 +27,7 @@ pub type Request {
 
 pub type ChangeFailure {
   Destination(location.Failure)
-  Native(String)
+  Native(Refusal)
 }
 
 pub type Recorded {
@@ -85,21 +86,21 @@ const descendants =
 pub fn record(
   ledger: store.Store,
   request: Request,
-) -> Result(Recorded, String) {
+) -> Result(Recorded, Refusal) {
   store.query(ledger, fn(db) {
-    store.transaction(db, fn() {
-      use _ <- result.try(family.available_in(db, request.session))
-      use current <- result.try(session_configuration.read_in(
-        db,
-        request.session,
-      ))
+    store.transaction_with(db, refusal.Unavailable, fn() {
+      use _ <- result.try(family.open_in(db, request.session))
+      use current <- result.try({
+        session_configuration.read_in(db, request.session)
+        |> refusal.storage
+      })
       use _ <- result.try(
         case
           current.revision == request.expected.revision
           && current.family.revision == request.expected.family_revision
         {
           True -> Ok(Nil)
-          False -> Error("configuration_changed")
+          False -> Error(refusal.ConfigurationChanged)
         },
       )
       let arguments = [
@@ -115,20 +116,26 @@ pub fn record(
         <> int.to_string(current.family.revision)
       let matching =
         "FROM sessions WHERE id IN (SELECT id FROM descendants) AND (COALESCE(desired_workspace,cwd)=? OR id=?)"
-      use count <- result.try(store.one(
-        db,
-        descendants <> "SELECT COUNT(*) " <> matching,
-        arguments,
-        decode.field(0, decode.int, decode.success),
-        "workspace family not found",
-      ))
-      use ids <- result.try(store.rows(
-        db,
-        descendants <> "SELECT id " <> matching <> " ORDER BY id LIMIT 200",
-        arguments,
-        decode.field(0, decode.string, decode.success),
-      ))
-      use _ <- result.try(
+      use count <- result.try({
+        store.one(
+          db,
+          descendants <> "SELECT COUNT(*) " <> matching,
+          arguments,
+          decode.field(0, decode.int, decode.success),
+          "workspace family not found",
+        )
+        |> refusal.storage
+      })
+      use ids <- result.try({
+        store.rows(
+          db,
+          descendants <> "SELECT id " <> matching <> " ORDER BY id LIMIT 200",
+          arguments,
+          decode.field(0, decode.string, decode.success),
+        )
+        |> refusal.storage
+      })
+      use _ <- result.try({
         store.run(
           db,
           descendants
@@ -140,9 +147,12 @@ pub fn record(
             sqlight.text(current.workspace),
             sqlight.text(request.session),
           ],
-        ),
-      )
-      use _ <- result.try(family.changed_in(db, request.session))
+        )
+        |> refusal.storage
+      })
+      use _ <- result.try({
+        family.changed_in(db, request.session) |> refusal.storage
+      })
       Ok(Recorded(
         move_id,
         current.workspace,

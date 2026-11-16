@@ -4,8 +4,10 @@ import albedo/daemon/mail
 import albedo/daemon/migrations/conversation_columns
 import albedo/daemon/notice
 import albedo/daemon/operations
+import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/requests
 import albedo/daemon/session_configuration
+import albedo/daemon/session_lookup
 import albedo/daemon/session_workspace
 import albedo/daemon/shell_commands
 import albedo/daemon/tool_results
@@ -78,7 +80,7 @@ pub type CapturedInfo {
 pub fn capture(
   ledger: store.Store,
   id: String,
-) -> Result(CapturedInfo, String) {
+) -> Result(CapturedInfo, Refusal) {
   store.snapshot(ledger, fn(db) { capture_in(db, id) })
 }
 
@@ -86,38 +88,47 @@ pub fn capture(
 pub fn capture_in(
   db: sqlight.Connection,
   id: String,
-) -> Result(CapturedInfo, String) {
-  use info <- result.try(history.read_info(db, id))
-  use metadata <- result.try(store.one(
-    db,
-    "SELECT input_order,COALESCE((SELECT MAX(seq) FROM transcript WHERE session=sessions.id),0),created_at,activity_at,config_revision,COALESCE((SELECT MAX(rowid) FROM continuation_markers WHERE session=sessions.id),0),preview_text,COALESCE(transcript_count,0),preview_truncated FROM sessions WHERE id=?",
-    [sqlight.text(id)],
-    {
-      use order <- decode.field(0, decode.int)
-      use high_water <- decode.field(1, decode.int)
-      use created <- decode.field(2, decode.optional(decode.int))
-      use activity <- decode.field(3, decode.optional(decode.int))
-      use revision <- decode.field(4, decode.int)
-      use continuation_high_water <- decode.field(5, decode.int)
-      use preview_text <- decode.field(6, decode.string)
-      use transcript_count <- decode.field(7, decode.int)
-      use preview_truncated <- decode.field(8, sqlight.decode_bool())
-      decode.success(#(
-        order,
-        high_water,
-        created,
-        activity,
-        revision,
-        continuation_high_water,
-        Preview(preview_text, transcript_count, preview_truncated),
-      ))
-    },
-    "session not found",
-  ))
-  use pending <- result.try(operations.pending_in(db, id))
-  use configuration <- result.try(session_configuration.read_in(db, id))
-  use workspace_change <- result.try(session_workspace.pending_in(db, id))
-  use current_request <- result.try(mail.parent_request_in(db, id))
+) -> Result(CapturedInfo, Refusal) {
+  use info <- result.try(session_lookup.info_in(db, id))
+  use metadata <- result.try(
+    store.one(
+      db,
+      "SELECT input_order,COALESCE((SELECT MAX(seq) FROM transcript WHERE session=sessions.id),0),created_at,activity_at,config_revision,COALESCE((SELECT MAX(rowid) FROM continuation_markers WHERE session=sessions.id),0),preview_text,COALESCE(transcript_count,0),preview_truncated FROM sessions WHERE id=?",
+      [sqlight.text(id)],
+      {
+        use order <- decode.field(0, decode.int)
+        use high_water <- decode.field(1, decode.int)
+        use created <- decode.field(2, decode.optional(decode.int))
+        use activity <- decode.field(3, decode.optional(decode.int))
+        use revision <- decode.field(4, decode.int)
+        use continuation_high_water <- decode.field(5, decode.int)
+        use preview_text <- decode.field(6, decode.string)
+        use transcript_count <- decode.field(7, decode.int)
+        use preview_truncated <- decode.field(8, sqlight.decode_bool())
+        decode.success(#(
+          order,
+          high_water,
+          created,
+          activity,
+          revision,
+          continuation_high_water,
+          Preview(preview_text, transcript_count, preview_truncated),
+        ))
+      },
+      "session not found",
+    )
+    |> refusal.storage,
+  )
+  use pending <- result.try(operations.pending_in(db, id) |> refusal.storage)
+  use configuration <- result.try(
+    session_configuration.read_in(db, id) |> refusal.storage,
+  )
+  use workspace_change <- result.try(
+    session_workspace.pending_in(db, id) |> refusal.storage,
+  )
+  use current_request <- result.try(
+    mail.parent_request_in(db, id) |> refusal.storage,
+  )
   Ok(CapturedInfo(
     info,
     pending,
@@ -251,9 +262,9 @@ pub fn create_identified(
   info: Info,
   creation: Creation,
   context_window: Option(Int),
-) -> Result(operations.Receipt, String) {
+) -> Result(operations.Receipt, Refusal) {
   store.query(ledger, fn(db) {
-    store.transaction(db, fn() {
+    store.transaction_with(db, refusal.Unavailable, fn() {
       use _ <- result.try(creation_available_in(db, info.id))
       operations.admit_in(
         db,
@@ -262,13 +273,15 @@ pub fn create_identified(
         creation.submitted,
         None,
         fn(db) {
-          use _ <- result.try(create_in(db, info))
-          use _ <- result.try(session_configuration.save_context_window_in(
-            db,
-            info.id,
-            context_window,
-          ))
-          record_creation_in(db, info.id, creation)
+          use _ <- result.try(refusal.storage(create_in(db, info)))
+          use _ <- result.try(
+            refusal.storage(session_configuration.save_context_window_in(
+              db,
+              info.id,
+              context_window,
+            )),
+          )
+          refusal.storage(record_creation_in(db, info.id, creation))
         },
       )
     })
@@ -282,9 +295,9 @@ pub fn create_acp_identified(
   info: Info,
   creation: Creation,
   identities: String,
-) -> Result(operations.Receipt, String) {
+) -> Result(operations.Receipt, Refusal) {
   store.query(ledger, fn(db) {
-    store.transaction(db, fn() {
+    store.transaction_with(db, refusal.Unavailable, fn() {
       use _ <- result.try(creation_available_in(db, info.id))
       operations.admit_in(
         db,
@@ -293,15 +306,17 @@ pub fn create_acp_identified(
         creation.submitted,
         None,
         fn(db) {
-          use _ <- result.try(create_in(db, info))
+          use _ <- result.try(refusal.storage(create_in(db, info)))
           use _ <- result.try(
-            store.run(
-              db,
-              "UPDATE sessions SET acp=1, acp_overlay_identities=? WHERE id=?",
-              [sqlight.text(identities), sqlight.text(info.id)],
+            refusal.storage(
+              store.run(
+                db,
+                "UPDATE sessions SET acp=1, acp_overlay_identities=? WHERE id=?",
+                [sqlight.text(identities), sqlight.text(info.id)],
+              ),
             ),
           )
-          record_creation_in(db, info.id, creation)
+          refusal.storage(record_creation_in(db, info.id, creation))
         },
       )
     })
@@ -326,10 +341,10 @@ pub fn set_acp_identities(
 pub fn create_child_identified(
   ledger: store.Store,
   child: ChildCreation,
-) -> Result(operations.Receipt, String) {
-  use limits <- result.try(family.limits())
+) -> Result(operations.Receipt, Refusal) {
+  use limits <- result.try(refusal.storage(family.limits()))
   store.query(ledger, fn(db) {
-    store.transaction(db, fn() {
+    store.transaction_with(db, refusal.Unavailable, fn() {
       use _ <- result.try(creation_available_in(db, child.info.id))
       operations.admit_in(
         db,
@@ -338,10 +353,9 @@ pub fn create_child_identified(
         child.creation.submitted,
         None,
         fn(db) {
-          use above <- result.try(session_configuration.read_in(
-            db,
-            child.parent_id,
-          ))
+          use above <- result.try(
+            refusal.storage(session_configuration.read_in(db, child.parent_id)),
+          )
           let info = Info(..child.info, cwd: above.workspace)
           let creation =
             Creation(..child.creation, resolved: resolved_creation(info))
@@ -355,15 +369,15 @@ pub fn create_child_identified(
               && child.task.kind == mail_value.Task
             {
               True -> Ok(Nil)
-              False -> Error("invalid child task identity")
+              False -> Error(refusal.Unavailable("invalid child task identity"))
             },
           )
           use _ <- result.try(case operations.check_in(db, child.input) {
             Ok(None) -> Ok(Nil)
-            Ok(Some(_)) -> Error("input_conflict")
+            Ok(Some(_)) -> Error(refusal.InputConflict)
             Error(error) -> Error(error)
           })
-          use _ <- result.try(create_in(db, info))
+          use _ <- result.try(refusal.storage(create_in(db, info)))
           use _ <- result.try(family.link_in(
             db,
             child.info.id,
@@ -371,7 +385,9 @@ pub fn create_child_identified(
             child.name,
             limits,
           ))
-          use _ <- result.try(record_creation_in(db, child.info.id, creation))
+          use _ <- result.try(
+            refusal.storage(record_creation_in(db, child.info.id, creation)),
+          )
           operations.admit_pending_in(
             db,
             child.input,
@@ -388,8 +404,9 @@ pub fn create_child_identified(
                 )
               {
                 Ok(True) -> Ok(Nil)
-                Ok(False) -> Error("child task inbox is full")
-                Error(error) -> Error(error)
+                Ok(False) ->
+                  Error(refusal.Unavailable("child task inbox is full"))
+                Error(error) -> Error(refusal.Unavailable(error))
               }
             },
             202,
@@ -407,17 +424,25 @@ pub fn create_child_identified(
 pub fn creation_available_in(
   db: sqlight.Connection,
   id: String,
-) -> Result(Nil, String) {
-  use reason <- result.try(store.one(
-    db,
-    "SELECT CASE WHEN EXISTS(SELECT 1 FROM sessions WHERE id=?) THEN 'session_exists' WHEN EXISTS(SELECT 1 FROM session_creation WHERE session_id=? AND deleted_at IS NOT NULL) THEN 'session_deleted' ELSE '' END",
-    [sqlight.text(id), sqlight.text(id)],
-    decode.field(0, decode.string, decode.success),
-    "creation lookup failed",
-  ))
-  case reason {
-    "" -> Ok(Nil)
-    _ -> Error(reason)
+) -> Result(Nil, Refusal) {
+  use #(exists, deleted) <- result.try(
+    store.one(
+      db,
+      "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?),EXISTS(SELECT 1 FROM session_creation WHERE session_id=? AND deleted_at IS NOT NULL)",
+      [sqlight.text(id), sqlight.text(id)],
+      {
+        use exists <- decode.field(0, decode.int)
+        use deleted <- decode.field(1, decode.int)
+        decode.success(#(exists == 1, deleted == 1))
+      },
+      "creation lookup failed",
+    )
+    |> refusal.storage,
+  )
+  case exists, deleted {
+    True, _ -> Error(refusal.SessionExists)
+    False, True -> Error(refusal.SessionDeleted)
+    False, False -> Ok(Nil)
   }
 }
 
@@ -1243,27 +1268,33 @@ pub fn create_child(
   parent: String,
   name: String,
   verifier: String,
-) -> Result(#(Info, identity.Member), String) {
-  use limits <- result.try(family.limits())
+) -> Result(#(Info, identity.Member), Refusal) {
+  use limits <- result.try(family.limits() |> refusal.storage)
   store.query(ledger, fn(db) {
-    store.transaction(db, fn() {
-      use above <- result.try(session_configuration.read_in(db, parent))
-      use _ <- result.try(family.available_in(db, parent))
+    store.transaction_with(db, refusal.Unavailable, fn() {
+      use above <- result.try(
+        session_configuration.read_in(db, parent) |> refusal.storage,
+      )
+      use _ <- result.try(family.open_in(db, parent))
       let child_cwd = case string.trim(info.cwd) {
         "" -> above.workspace
         given -> given
       }
       let info = Info(..info, cwd: child_cwd)
-      use _ <- result.try(create_in(db, info))
+      use _ <- result.try(create_in(db, info) |> refusal.storage)
       use member <- result.try(family.link_in(db, info.id, parent, name, limits))
-      use _ <- result.try(case string.trim(verifier) {
-        "" -> Ok(Nil)
-        command ->
-          store.run(db, "UPDATE session_family SET verifier=? WHERE session=?", [
-            sqlight.text(command),
-            sqlight.text(info.id),
-          ])
-      })
+      use _ <- result.try(
+        case string.trim(verifier) {
+          "" -> Ok(Nil)
+          command ->
+            store.run(
+              db,
+              "UPDATE session_family SET verifier=? WHERE session=?",
+              [sqlight.text(command), sqlight.text(info.id)],
+            )
+        }
+        |> refusal.storage,
+      )
       Ok(#(info, member))
     })
   })

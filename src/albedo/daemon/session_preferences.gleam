@@ -157,11 +157,10 @@ pub fn migrate(
             case exists {
               [] -> Ok(choices)
               _ -> {
-                use catalog <- result.try(session_catalog.inspect(
-                  home,
-                  inventory,
-                  session,
-                ))
+                use catalog <- result.try(
+                  session_catalog.inspect(home, inventory, session)
+                  |> result.map_error(session_catalog.failure_text),
+                )
                 let resolved =
                   list.map(entries, fn(entry) {
                     let #(kind, key, enabled) = entry

@@ -2,6 +2,7 @@
 
 import albedo/daemon/conversation
 import albedo/daemon/mail
+import albedo/daemon/refusal
 import albedo/daemon/session_configure
 import albedo/daemon/session_history
 import albedo/daemon/session_state
@@ -23,7 +24,7 @@ pub fn queue(
   model: String,
 ) -> #(session_state.State(message), Result(Bool, String)) {
   case session_configure.validate_switch(state, model, provider) {
-    Error(error) -> #(state, Error(error))
+    Error(error) -> #(state, Error(refusal.explain(error)))
     Ok(_) -> {
       let pending = session_state.PendingSwitch(caller, provider, model)
       let state = session_state.State(..state, pending_switch: Some(pending))
@@ -103,7 +104,8 @@ fn apply(
 ) -> #(session_state.State(message), Result(loop.Selection, String)) {
   let prepared = {
     use #(loaded, provider, candidate) <- result.try(
-      session_configure.validate_switch(state, pending.model, pending.provider),
+      session_configure.validate_switch(state, pending.model, pending.provider)
+      |> result.map_error(refusal.explain),
     )
     use upstream <- result.try(
       runtime.upstream(
@@ -155,7 +157,7 @@ fn apply(
           ),
         )
       case outcome {
-        Error(error) -> #(state, Error(error))
+        Error(error) -> #(state, Error(refusal.explain(error)))
         Ok(saved) -> {
           let changed =
             session_history.remember(changed, [types.User(text)], timestamp)

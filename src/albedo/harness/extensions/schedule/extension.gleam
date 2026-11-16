@@ -118,17 +118,21 @@ fn command() -> command.Command(command.Invocation) {
             action == "heartbeat",
           ))
           ledger.save(db, session, None, kind, prompt, delay, every)
+          |> result.map_error(ledger.error_text)
           |> result.map(ledger.to_json)
         }
         "edit" -> {
           let #(id_text, rest) = page.split(details)
           use id <- result.try(parse_id(id_text))
-          use current <- result.try(ledger.get(db, session, id))
+          use current <- result.try(
+            ledger.get(db, session, id) |> result.map_error(ledger.error_text),
+          )
           use #(kind, delay, every, prompt) <- result.try(parse(
             rest,
             current.kind == "heartbeat",
           ))
           ledger.save(db, session, Some(id), kind, prompt, delay, every)
+          |> result.map_error(ledger.error_text)
           |> result.map(ledger.to_json)
         }
         _ -> Error("use list, add, heartbeat, edit, or delete")

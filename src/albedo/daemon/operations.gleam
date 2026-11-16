@@ -2,6 +2,7 @@
 //// also its receipt's; the two share a transaction. Receipts deliberately
 //// have no session foreign key and survive deletion.
 
+import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/usage
 import albedo/harness/sdk/http_api
 import albedo/harness/sdk/store
@@ -414,15 +415,15 @@ pub fn lookup_in(
 pub fn check(
   ledger: store.Store,
   request: Request,
-) -> Result(Option(Receipt), String) {
+) -> Result(Option(Receipt), Refusal) {
   store.snapshot(ledger, check_in(_, request))
 }
 
 pub fn check_in(
   db: sqlight.Connection,
   request: Request,
-) -> Result(Option(Receipt), String) {
-  use receipt <- result.try(lookup_in(db, request.id))
+) -> Result(Option(Receipt), Refusal) {
+  use receipt <- result.try(refusal.storage(lookup_in(db, request.id)))
   case receipt {
     Some(receipt) -> {
       let original = receipt.operation
@@ -433,7 +434,7 @@ pub fn check_in(
         && original.target == request.target
       case matches {
         True -> Ok(Some(receipt))
-        False -> Error("operation_conflict")
+        False -> Error(refusal.IdConflict)
       }
     }
     None -> validate_id(request.id, usage.now()) |> result.replace(None)
@@ -448,22 +449,17 @@ pub fn admit_in(
   http_status: Int,
   response: String,
   delivery: Option(String),
-  mutate: fn(sqlight.Connection) -> Result(Nil, String),
-) -> Result(Receipt, String) {
+  mutate: fn(sqlight.Connection) -> Result(Nil, Refusal),
+) -> Result(Receipt, Refusal) {
   use previous <- result.try(check_in(db, request))
   case previous {
     Some(receipt) -> Ok(receipt)
     None -> {
       let now = usage.now()
-      use _ <- result.try(insert(
-        db,
-        request,
-        "accepted",
-        http_status,
-        response,
-        now,
-        delivery,
-      ))
+      use _ <- result.try(
+        insert(db, request, "accepted", http_status, response, now, delivery)
+        |> refusal.storage,
+      )
       use _ <- result.try(mutate(db))
       Ok(Receipt(
         request,
@@ -485,15 +481,15 @@ pub fn admit_in(
 pub fn admit_pending_then(
   ledger: store.Store,
   request: Request,
-  queue: fn(sqlight.Connection) -> Result(Nil, String),
+  queue: fn(sqlight.Connection) -> Result(Nil, Refusal),
   http_status: Int,
   response: String,
-  delivered: fn(Result(Receipt, String)) -> Nil,
+  delivered: fn(Result(Receipt, Refusal)) -> Nil,
 ) -> Nil {
   store.query_then(
     ledger,
     fn(db) {
-      store.transaction(db, fn() {
+      store.transaction_with(db, refusal.Unavailable, fn() {
         admit_pending_in(db, request, queue, http_status, response)
       })
     },
@@ -506,33 +502,38 @@ pub fn admit_pending_then(
 pub fn admit_pending_in(
   db: sqlight.Connection,
   request: Request,
-  queue: fn(sqlight.Connection) -> Result(Nil, String),
+  queue: fn(sqlight.Connection) -> Result(Nil, Refusal),
   http_status: Int,
   response: String,
-) -> Result(Receipt, String) {
+) -> Result(Receipt, Refusal) {
   admit_in(db, request, http_status, response, Some("pending"), fn(db) {
-    use available <- result.try(store.one(
-      db,
-      "SELECT deletion_id IS NULL FROM sessions WHERE id=?",
-      [sqlight.text(request.target)],
-      decode.field(0, decode.int, decode.success),
-      "session not found",
-    ))
+    use available <- result.try(
+      store.one(
+        db,
+        "SELECT deletion_id IS NULL FROM sessions WHERE id=?",
+        [sqlight.text(request.target)],
+        decode.field(0, decode.int, decode.success),
+        "session not found",
+      )
+      |> refusal.storage,
+    )
     use _ <- result.try(case available {
       1 -> Ok(Nil)
-      _ -> Error("deletion_in_progress")
+      _ -> Error(refusal.DeletionInProgress)
     })
     use _ <- result.try(
       store.run(db, "UPDATE sessions SET input_order=input_order+1 WHERE id=?", [
         sqlight.text(request.target),
-      ]),
+      ])
+      |> refusal.storage,
     )
     use _ <- result.try(
       store.run(
         db,
         "UPDATE operations SET acceptance_order=(SELECT input_order FROM sessions WHERE id=?) WHERE id=?",
         [sqlight.text(request.target), sqlight.text(request.id)],
-      ),
+      )
+      |> refusal.storage,
     )
     queue(db)
   })
@@ -542,7 +543,7 @@ pub fn reject(
   ledger: store.Store,
   request: Request,
   rejection: Rejection,
-) -> Result(Receipt, String) {
+) -> Result(Receipt, Refusal) {
   store.query(ledger, reject_in(_, request, rejection))
 }
 
@@ -552,7 +553,7 @@ pub fn reject_then(
   ledger: store.Store,
   request: Request,
   rejection: Rejection,
-  delivered: fn(Result(Receipt, String)) -> Nil,
+  delivered: fn(Result(Receipt, Refusal)) -> Nil,
 ) -> Nil {
   store.query_then(ledger, reject_in(_, request, rejection), delivered)
 }
@@ -561,22 +562,17 @@ fn reject_in(
   db: sqlight.Connection,
   request: Request,
   rejection: Rejection,
-) -> Result(Receipt, String) {
-  store.transaction(db, fn() {
+) -> Result(Receipt, Refusal) {
+  store.transaction_with(db, refusal.Unavailable, fn() {
     use previous <- result.try(check_in(db, request))
     case previous {
       Some(receipt) -> Ok(receipt)
       None -> {
         let now = usage.now()
-        use _ <- result.try(insert(
-          db,
-          request,
-          "rejected",
-          rejection.status,
-          "",
-          now,
-          None,
-        ))
+        use _ <- result.try(
+          insert(db, request, "rejected", rejection.status, "", now, None)
+          |> refusal.storage,
+        )
         use _ <- result.try(
           store.run(
             db,
@@ -586,7 +582,8 @@ fn reject_in(
               sqlight.text(rejection.detail),
               sqlight.text(request.id),
             ],
-          ),
+          )
+          |> refusal.storage,
         )
         Ok(Receipt(
           request,
@@ -1037,6 +1034,13 @@ pub fn prune(ledger: store.Store) -> Result(Nil, String) {
   })
 }
 
-pub fn validate_id(id: String, now: Int) -> Result(Nil, String) {
+pub fn validate_id(id: String, now: Int) -> Result(Nil, Refusal) {
   http_api.validate_id(id, now)
+  |> result.map_error(fn(failure) {
+    case failure {
+      http_api.IdentityInvalid -> refusal.IdInvalid
+      http_api.IdentityFuture -> refusal.IdFuture
+      http_api.IdentityExpired -> refusal.IdExpired
+    }
+  })
 }

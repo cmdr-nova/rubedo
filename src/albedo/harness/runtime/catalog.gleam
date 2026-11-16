@@ -1,6 +1,7 @@
 //// Fresh native discovery. Reading it does not prepare a kernel or invoke a command.
 
 import albedo/daemon/conversation
+import albedo/daemon/refusal
 import albedo/harness/capabilities
 import albedo/harness/capability_catalog
 import albedo/harness/extension/selection
@@ -72,6 +73,47 @@ pub type Inventory {
   )
 }
 
+/// Why a read of a session's discovery or inputs gave no result.
+pub type Failure {
+  /// The session has no row.
+  SessionMissing
+  /// The inputs or loaded composition moved while the read ran, so its result
+  /// is stale and the read repeats.
+  Superseded(Stage)
+  Failed(String)
+}
+
+/// What a superseded read was doing when its inputs moved.
+pub type Stage {
+  LoadedComposition
+  Discovery
+  Observation
+}
+
+/// The sentence for a failure, for callers that only show or log it.
+pub fn failure_text(failure: Failure) -> String {
+  case failure {
+    SessionMissing -> "session not found"
+    Superseded(LoadedComposition) ->
+      "loaded composition changed during observation"
+    Superseded(Discovery) -> "composition inputs changed during discovery"
+    Superseded(Observation) -> "composition inputs changed during observation"
+    Failed(reason) -> reason
+  }
+}
+
+/// The refusal a request gets for a failure: a vanished session is not found.
+pub fn refuse(failure: Failure) -> refusal.Refusal {
+  case failure {
+    SessionMissing -> refusal.SessionNotFound
+    _ -> refusal.Unavailable(failure_text(failure))
+  }
+}
+
+fn failed(result: Result(a, String)) -> Result(a, Failure) {
+  result.map_error(result, Failed)
+}
+
 pub type Inputs {
   /// `saved` keys the stored choices and settings alone; `key` adds the
   /// contents of every discovered source file.
@@ -84,15 +126,18 @@ pub fn inputs(
   home: String,
   inventory: Inventory,
   id: String,
-) -> Result(Inputs, String) {
+) -> Result(Inputs, Failure) {
   use choices <- result.try(saved_choices(inventory, id))
-  use saved <- result.try(native_saved(home))
-  use sources <- result.try(walk_sources(
-    home,
-    project_files.observed(choices.0) |> option.unwrap(""),
-    instruction_files.home(),
-    skills.native_builtin(),
-  ))
+  use saved <- result.try(native_saved(home) |> failed)
+  use sources <- result.try(
+    walk_sources(
+      home,
+      project_files.observed(choices.0) |> option.unwrap(""),
+      instruction_files.home(),
+      skills.native_builtin(),
+    )
+    |> failed,
+  )
   Ok(Inputs(
     fingerprint(string.inspect(#(choices, sources.0))),
     sources.1,
@@ -106,28 +151,34 @@ pub fn saved_key(
   home: String,
   inventory: Inventory,
   id: String,
-) -> Result(String, String) {
+) -> Result(String, Failure) {
   use choices <- result.try(saved_choices(inventory, id))
-  use saved <- result.try(native_saved(home))
+  use saved <- result.try(native_saved(home) |> failed)
   Ok(fingerprint(string.inspect(#(choices, saved))))
 }
 
 fn saved_choices(
   inventory: Inventory,
   id: String,
-) -> Result(#(String, Int, List(#(String, String, String, Bool))), String) {
+) -> Result(#(String, Int, List(#(String, String, String, Bool))), Failure) {
   store.snapshot(inventory.ledger, fn(db) {
-    use #(workspace, revision) <- result.try(store.one(
-      db,
-      "SELECT cwd,config_revision FROM sessions WHERE id=?",
-      [sqlight.text(id)],
-      {
-        use workspace <- decode.field(0, decode.string)
-        use revision <- decode.field(1, decode.int)
-        decode.success(#(workspace, revision))
-      },
-      "session not found",
-    ))
+    use found <- result.try(
+      store.rows(
+        db,
+        "SELECT cwd,config_revision FROM sessions WHERE id=?",
+        [sqlight.text(id)],
+        {
+          use workspace <- decode.field(0, decode.string)
+          use revision <- decode.field(1, decode.int)
+          decode.success(#(workspace, revision))
+        },
+      )
+      |> failed,
+    )
+    use #(workspace, revision) <- result.try(case found {
+      [row, ..] -> Ok(row)
+      [] -> Error(SessionMissing)
+    })
     use choices <- result.try(
       store.rows(
         db,
@@ -140,7 +191,8 @@ fn saved_choices(
           use enabled <- decode.field(3, sqlight.decode_bool())
           decode.success(#(kind, candidate, key, enabled))
         },
-      ),
+      )
+      |> failed,
     )
     Ok(#(workspace, revision, choices))
   })
@@ -222,7 +274,7 @@ pub fn inspect(
   home: String,
   inventory: Inventory,
   id: String,
-) -> Result(Snapshot, String) {
+) -> Result(Snapshot, Failure) {
   use observed_inputs <- result.try(inputs(home, inventory, id))
   inspect_with(home, inventory, id, observed_inputs)
 }
@@ -234,8 +286,33 @@ pub fn inspect_with(
   inventory: Inventory,
   id: String,
   observed_inputs: Inputs,
+) -> Result(Snapshot, Failure) {
+  use captured <- result.try(
+    conversation.capture(inventory.ledger, id)
+    |> result.map_error(fn(error) {
+      case error {
+        refusal.SessionNotFound -> SessionMissing
+        _ -> Failed(refusal.explain(error))
+      }
+    }),
+  )
+  use snapshot <- result.try(
+    read_snapshot(home, inventory, id, observed_inputs, captured) |> failed,
+  )
+  use after <- result.try(inputs(home, inventory, id))
+  case after.key == observed_inputs.key {
+    True -> Ok(snapshot)
+    False -> Error(Superseded(Discovery))
+  }
+}
+
+fn read_snapshot(
+  home: String,
+  inventory: Inventory,
+  id: String,
+  observed_inputs: Inputs,
+  captured: conversation.CapturedInfo,
 ) -> Result(Snapshot, String) {
-  use captured <- result.try(conversation.capture(inventory.ledger, id))
   use summaries <- result.try(selection.summaries(
     inventory.ledger,
     inventory.installed,
@@ -364,12 +441,7 @@ pub fn inspect_with(
           }),
       )),
     )
-  use after <- result.try(inputs(home, inventory, id))
-  case after.key == observed_inputs.key {
-    True ->
-      Ok(Snapshot(captured.info.cwd, revision, candidates, diagnostics, basis))
-    False -> Error("composition inputs changed during discovery")
-  }
+  Ok(Snapshot(captured.info.cwd, revision, candidates, diagnostics, basis))
 }
 
 /// A composition revision describes captured inputs and actual selected

@@ -3,6 +3,7 @@
 import albedo/daemon/active_output_store.{
   type OutputKind, Draft, DraftSegment, SegmentOrigin, Text,
 }
+import albedo/daemon/refusal.{type Refusal}
 import gleam/dict
 import gleam/int
 import gleam/json
@@ -357,9 +358,9 @@ fn flush(projection: Projection) -> Result(Projection, String) {
 }
 
 /// Absolute append offsets make flushing an immutable capture idempotent.
-pub fn capture(projection: Projection) -> Result(List(Snapshot), String) {
+pub fn capture(projection: Projection) -> Result(List(Snapshot), Refusal) {
   capture_segments(projection)
-  |> result.replace_error("active_output_unavailable")
+  |> result.replace_error(refusal.ActiveOutputUnavailable)
 }
 
 fn capture_segments(projection: Projection) -> Result(List(Snapshot), String) {
@@ -398,7 +399,9 @@ fn capture_segments(projection: Projection) -> Result(List(Snapshot), String) {
 pub fn contents(
   projection: Projection,
 ) -> Result(List(#(OutputKind, String, Option(Int))), String) {
-  use snapshots <- result.try(capture(projection))
+  use snapshots <- result.try(
+    capture(projection) |> result.map_error(refusal.explain),
+  )
   list.try_map(snapshots, fn(snapshot) {
     case snapshot.text, snapshot.content_id {
       Some(text), _ -> Ok(text)
@@ -420,14 +423,23 @@ fn read_whole(
   case offset < cutoff {
     False -> Ok(string_tree.to_string(read_so_far))
     True -> {
-      use #(text, next, done) <- result.try(active_output_store.read(
-        projection.home,
-        projection.session,
-        content_id,
-        offset,
-        262_144,
-        cutoff,
-      ))
+      use #(text, next, done) <- result.try(
+        active_output_store.read(
+          projection.home,
+          projection.session,
+          content_id,
+          offset,
+          262_144,
+          cutoff,
+        )
+        |> result.map_error(fn(failure) {
+          case failure {
+            active_output_store.Expired -> "active_output_expired"
+            active_output_store.Unreadable ->
+              "active output content is unavailable"
+          }
+        }),
+      )
       let read_so_far = string_tree.append(read_so_far, text)
       case done || next <= offset {
         True -> Ok(string_tree.to_string(read_so_far))

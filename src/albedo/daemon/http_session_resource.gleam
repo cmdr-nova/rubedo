@@ -4,12 +4,12 @@ import albedo/daemon/conversation
 import albedo/daemon/events
 import albedo/daemon/http_acp
 import albedo/daemon/http_active_output
-import albedo/daemon/http_api
 import albedo/daemon/http_configuration
 import albedo/daemon/http_transcript
 import albedo/daemon/http_wire
 import albedo/daemon/moves
 import albedo/daemon/operations
+import albedo/daemon/refusal
 import albedo/daemon/session
 import albedo/daemon/shell_commands
 import albedo/daemon/side_question
@@ -158,7 +158,7 @@ pub fn encode(
 ) -> Result(json.Json, sdk_http_api.Failure) {
   use provenance <- result.try(
     conversation.creation(ledger, capture.info.id)
-    |> result.map_error(http_api.failure),
+    |> result.map_error(refusal.unavailable),
   )
   use creation <- result.try(case provenance {
     None -> Ok(json.null())

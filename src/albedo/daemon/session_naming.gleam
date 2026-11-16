@@ -8,6 +8,7 @@ import albedo/daemon/bus
 import albedo/daemon/conversation
 import albedo/daemon/events as view
 import albedo/daemon/operations
+import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/requests
 import albedo/daemon/session_configuration as config
 import albedo/daemon/session_configure
@@ -96,7 +97,8 @@ pub fn select(
         None -> #("automatic", "the session's own name is cleared")
       }
       reply(config.display_name(saved), source, msg)
-    }),
+    })
+      |> result.map_error(refusal.explain),
   )
 }
 
@@ -252,22 +254,24 @@ pub fn resume_initial(
 pub fn regenerate(
   state: State(m),
   on_done: fn(Int, Result(String, String)) -> m,
-) -> #(State(m), Result(Nil, String)) {
+) -> #(State(m), Result(Nil, Refusal)) {
   let checked = {
     use current <- result.try(
       store.snapshot(runtime.ledger(state.host), config.read_in(
         _,
         state.info.id,
-      )),
+      ))
+      |> refusal.storage,
     )
     case
       is_agent(current),
       state.closing || state.moved != None,
       state.title_job
     {
-      True, _, _ -> Error("an agent is named by its parent")
-      _, True, _ -> Error("session is closing or moved")
-      _, _, Some(_) -> Error("title_generation_in_progress")
+      True, _, _ ->
+        Error(refusal.Unavailable("an agent is named by its parent"))
+      _, True, _ -> Error(refusal.Unavailable("session is closing or moved"))
+      _, _, Some(_) -> Error(refusal.TitleGenerationInProgress)
       _, _, None -> Ok(Nil)
     }
   }
@@ -307,7 +311,10 @@ pub fn finish(
               state,
               session_configure.SelectName(Some(name)),
             )
-          #(state, result.replace(res, Nil))
+          #(
+            state,
+            result.replace(res, Nil) |> result.map_error(refusal.explain),
+          )
         }
       }
       let state = case job.initial_order, saved {
@@ -401,10 +408,13 @@ fn generate(
     Some(text) -> Ok(text)
     None -> context(ledger, info.id)
   })
-  use profile <- result.try(case info.provider {
-    "" -> configuration.legacy(home)
-    name -> configuration.named(home, name)
-  })
+  use profile <- result.try(
+    case info.provider {
+      "" -> configuration.legacy(home)
+      name -> configuration.named(home, name)
+    }
+    |> result.map_error(configuration.explain),
+  )
   use upstream <- result.try(
     runtime.upstream(
       host,
