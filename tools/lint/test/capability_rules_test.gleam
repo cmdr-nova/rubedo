@@ -183,7 +183,10 @@ pub fn main() {
     let assert Ok(text) = list.key_find(real, path)
     write(root, path, text)
   })
-  let assert True = index.capabilities(index.build(root)) == table
+  let assert True = {
+    use indexed <- index.scoped(root)
+    index.capabilities(indexed) == table
+  }
 
   // An SDK function that grants a capability to a caller holding only a
   // store, under any alias, called, captured, or passed as a value.
@@ -956,7 +959,7 @@ fn check(root: String, relative: String, source: String, count: Int) {
 /// remove it.
 fn check_at(root: String, path: String, source: String, count: Int) {
   write(root, path, source)
-  let indexed = index.build(root)
+  use indexed <- index.scoped(root)
   let assert Ok(module) = glance.module(source)
   let errors =
     rule.run_on_module(extension_capability.rule(indexed), module, source)

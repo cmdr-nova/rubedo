@@ -29,7 +29,7 @@ pub fn main() {
   let assert Ok(_) = simplifile.create_directory_all(sdk)
   let assert Ok(_) =
     simplifile.write(sdk <> "/sdk_native.erl", "-module(sdk_native).")
-  let indexed = index.build(root)
+  use indexed <- index.scoped(root)
   let assert Ok("alpha") = index.native_owner(indexed, "alpha_native")
   let assert Ok("beta") = index.native_owner(indexed, "beta_native")
   let assert Error(_) = index.native_owner(indexed, "sdk_native")
@@ -331,7 +331,7 @@ fn check_at(
   let assert Ok(_) =
     simplifile.create_directory_all(list.reverse(parents) |> string.join("/"))
   let assert Ok(_) = simplifile.write(file, source)
-  let indexed = index.build(root)
+  use indexed <- index.scoped(root)
   let assert Ok(module) = glance.module(source)
   let errors = rule.run_on_module(make_rule(indexed), module, source)
   let assert True = list.length(errors) == count

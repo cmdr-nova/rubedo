@@ -169,7 +169,7 @@ pub fn main() {
       alpha <> "/extension.gleam",
       "pub const tables: List(String) = [\"alpha_items\", \"alpha_notes\"]",
     )
-  let indexed = index.build(root)
+  use indexed <- index.scoped(root)
   let assert ["alpha_items", "alpha_notes"] =
     index.declared_by(indexed, "alpha")
   let assert [] = index.declared_by(indexed, "beta")
@@ -585,7 +585,7 @@ fn check_at(
   count: Int,
 ) {
   write(root, path, source)
-  let indexed = index.build(root)
+  use indexed <- index.scoped(root)
   let assert Ok(module) = glance.module(source)
   let errors = rule.run_on_module(make_rule(indexed), module, source)
   case list.length(errors) == count {

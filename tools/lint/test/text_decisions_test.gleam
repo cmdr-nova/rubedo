@@ -118,7 +118,7 @@ fn check_at(root: String, path: String, source: String, count: Int) {
   let assert Ok(_) =
     simplifile.create_directory_all(list.reverse(parents) |> string.join("/"))
   let assert Ok(_) = simplifile.write(file, source)
-  let indexed = index.build(root)
+  use indexed <- index.scoped(root)
   let assert Ok(module) = glance.module(source)
   let errors = rule.run_on_module(text_decisions.rule(indexed), module, source)
   let assert Ok(_) = simplifile.delete(file)

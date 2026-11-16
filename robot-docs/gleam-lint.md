@@ -35,8 +35,10 @@ shares no terms. Do not hold the
 [lint index](../tools/lint/src/albedo_lint/index.gleam) or another large value
 in a rule's closure, since every module's process copies it once for each rule.
 The index keeps its facts in `persistent_term`, and a rule holds an `Index`
-handle that reads them in place. glinter's own syntax-tree copies remain, so the
-lint's peak memory grows with the source tree. Measure a change with
+handle that reads them in place. Build it with `index.scoped`, which releases
+the facts when its body returns, and do not keep the handle past that body.
+glinter's own syntax-tree copies remain, so the lint's peak memory grows with
+the source tree. Measure a change with
 `/usr/bin/time -v albedo-lint --project .` before and after it.
 
 ## Text and token rules

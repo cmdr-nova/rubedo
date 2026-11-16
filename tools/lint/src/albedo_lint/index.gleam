@@ -63,7 +63,18 @@ type Facts {
   )
 }
 
-pub fn build(root: String) -> Index {
+/// Builds the index of the project at `root`, runs `body` with it, and
+/// releases the index's shared data once `body` returns, so repeated builds
+/// in one VM (fixture tests) do not accumulate. The handle must not outlive
+/// `body`.
+pub fn scoped(root: String, body: fn(Index) -> a) -> a {
+  let index = build(root)
+  let result = body(index)
+  persistent_term_erase(index.key)
+  result
+}
+
+fn build(root: String) -> Index {
   let prefix = case string.ends_with(root, "/") {
     True -> root
     False -> root <> "/"
@@ -131,6 +142,11 @@ fn unique_integer() -> Int
 fn persistent_term_put(key: #(String, Int), facts: Facts) -> Stored
 
 type Stored
+
+/// `persistent_term:erase/1` returns whether the key existed, which no caller
+/// reads.
+@external(erlang, "persistent_term", "erase")
+fn persistent_term_erase(key: #(String, Int)) -> Bool
 
 @external(erlang, "persistent_term", "get")
 fn persistent_term_get(key: #(String, Int)) -> Facts

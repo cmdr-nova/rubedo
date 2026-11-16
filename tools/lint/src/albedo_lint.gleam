@@ -31,7 +31,7 @@ pub fn main() -> Nil {
   case list.contains(arguments, "--erlang-registrations") {
     True -> erlang_registrations_main(root)
     False -> {
-      let index = index.build(root)
+      use index <- index.scoped(root)
       glinter.run(extra_rules: [
         text_scalars.rule(index),
         text_decisions.rule(index),

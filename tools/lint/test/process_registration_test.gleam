@@ -128,9 +128,10 @@ fn gleam(
 ) {
   write(root, path, source)
   let assert Ok(module) = glance.module(source)
+  use indexed <- index.scoped(root)
   let errors =
     rule.run_on_module(
-      process_registration.rule_with(index.build(root), allowed),
+      process_registration.rule_with(indexed, allowed),
       module,
       source,
     )
