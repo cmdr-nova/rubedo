@@ -119,14 +119,6 @@ class Fallback(ModelCells, unittest.TestCase):
         self.assertIn(held, fallen["value"])
         self.assertNotRegex(fallen["value"], r", 0\)$", fallen)
         fallen_session = self.session
-        print(
-            "DEBUG runs",
-            [
-                (d.name, sorted(x.name for x in d.iterdir()))
-                for d in (self.app.home / "run").iterdir()
-            ],
-            held,
-        )
 
         # More trees boot than pruning keeps besides the newest.
         newest = held
