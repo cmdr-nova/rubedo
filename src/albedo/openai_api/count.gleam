@@ -2,11 +2,20 @@
 //// takes: the fields of a Responses request that shape its input, without
 //// the ones that only steer generation or transport.
 
+import albedo/openai_api/bridge
 import albedo/openai_api/request as encode
 import albedo/openai_api/types.{type Error, type Request, Responses}
 import gleam/json.{type Json}
 import gleam/option.{None, Some}
 import gleam/result
+
+/// `responses_body` of a request whose history is portable Chat Completions,
+/// as a provider that streams Chat Completions but counts on Responses holds
+/// it: assistant turns become the Responses items they correspond to.
+pub fn portable_responses_body(request: Request) -> Result(Json, Error) {
+  use input <- result.try(bridge.responses_inputs(request.input))
+  responses_body(types.Request(..request, input:))
+}
 
 pub fn responses_body(request: Request) -> Result(Json, Error) {
   use _ <- result.try(encode.validate(request))

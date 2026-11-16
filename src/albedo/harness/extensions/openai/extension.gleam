@@ -153,22 +153,15 @@ fn resolve(
       output: output_ceiling(connection.client.base_url),
       count: case connection.client.protocol {
         types.Responses ->
-          Some(key_accounts.count(pool, responses_count, count.responses_body))
+          Some(key_accounts.count(
+            pool,
+            token_count.responses_endpoint(_, refusal.openai),
+            count.responses_body,
+          ))
         types.ChatCompletions -> None
       },
     )
   })
-}
-
-/// The Responses API counts a request at `/responses/input_tokens`; a
-/// compatible gateway without it answers 404 and is not asked again.
-fn responses_count(client: types.Client) -> token_count.Endpoint {
-  token_count.Endpoint(
-    model_catalog.root(client.base_url) <> "/responses/input_tokens",
-    openai_api.headers(client, []),
-    ["input_tokens"],
-    refusal.openai,
-  )
 }
 
 /// OpenRouter skips every upstream whose own cap is below a request's output

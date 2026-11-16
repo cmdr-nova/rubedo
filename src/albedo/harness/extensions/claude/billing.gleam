@@ -38,18 +38,7 @@ pub opaque type State {
 /// The billing header block for a Claude Code request: JSON text with the
 /// body attestation marker in place of its `cch` digits.
 pub fn billing_block(version: String, first_user: String) -> Json {
-  let units = utf16_units(first_user)
-  let sample = string.concat([at(units, 4), at(units, 7), at(units, 20)])
-  let suffix =
-    digest.sha256(<<version_salt:utf8, sample:utf8, version:utf8>>)
-    |> digest.hex
-    |> text_scalars.take(3)
-  let pre =
-    "x-anthropic-billing-header: cc_version="
-    <> version
-    <> "."
-    <> suffix
-    <> "; cc_entrypoint=cli; cch="
+  let pre = header_prefix(version, first_user)
   attestation.spliced(
     before: "{\"type\":\"text\",\"text\":\"" <> escaped(pre),
     init: init,
@@ -58,6 +47,35 @@ pub fn billing_block(version: String, first_user: String) -> Json {
     placeholder: <<digits_placeholder:utf8>>,
     after: ";\"}",
   )
+}
+
+/// The same block as plain JSON with the placeholder digits, for a request
+/// no transport attests, such as a token count. It reads as many tokens as
+/// the attested one, whose digits are five too.
+pub fn plain_block(version: String, first_user: String) -> Json {
+  json.object([
+    #("type", json.string("text")),
+    #(
+      "text",
+      json.string(
+        header_prefix(version, first_user) <> digits_placeholder <> ";",
+      ),
+    ),
+  ])
+}
+
+fn header_prefix(version: String, first_user: String) -> String {
+  let units = utf16_units(first_user)
+  let sample = string.concat([at(units, 4), at(units, 7), at(units, 20)])
+  let suffix =
+    digest.sha256(<<version_salt:utf8, sample:utf8, version:utf8>>)
+    |> digest.hex
+    |> text_scalars.take(3)
+  "x-anthropic-billing-header: cc_version="
+  <> version
+  <> "."
+  <> suffix
+  <> "; cc_entrypoint=cli; cch="
 }
 
 /// The `cch` digits of a whole body.

@@ -36,3 +36,25 @@ pub fn messages_count_body_has_no_output_limit_or_stream_test() -> Nil {
   assert !string.contains(body, "max_tokens")
   assert !string.contains(body, "\"stream\"")
 }
+
+pub fn a_chat_history_counts_as_responses_input_test() -> Nil {
+  let assert Ok(item) =
+    json.parse(
+      "{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"bash\",\"arguments\":\"{}\"}}]}",
+      types.replay_decoder(types.ChatCompletions),
+    )
+  let request =
+    openai_api.request("model-a", [
+      types.User("hello"),
+      types.Replay(item),
+      types.ToolOutput("c1", "done", []),
+    ])
+  // The Responses encoder refuses a Chat Completions turn as it is.
+  let assert Error(_) = count.responses_body(request)
+  let assert Ok(body) = count.portable_responses_body(request)
+  let body = json.to_string(body)
+  assert string.contains(body, "\"type\":\"function_call\"")
+  assert string.contains(body, "\"call_id\":\"c1\"")
+  assert string.contains(body, "function_call_output")
+  assert !string.contains(body, "tool_calls")
+}

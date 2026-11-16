@@ -3,6 +3,7 @@
 
 import albedo/harness/extensions/claude/fast
 import albedo/harness/extensions/claude/wire
+import albedo/harness/sdk/token_count
 import albedo/openai_api
 import albedo/openai_api/types
 import gleam/dict
@@ -17,6 +18,9 @@ import gleam/string_tree
 const api_key = wire.ApiKey("fixture-key")
 
 const home = "/nonexistent"
+
+const subscription =
+  wire.Subscription("access-token", "account-uuid", "device-id", "session-id")
 
 fn request(model: String) -> types.Request {
   types.Request(
@@ -70,6 +74,60 @@ pub fn fast_compatibility_is_exact_and_fails_closed_test() -> Nil {
   assert fast.for_model("claude-opus-4-6") == None
   assert fast.for_model("claude-opus-5-5-20260101") == None
   assert fast.for_model("claude-opus-5-alias") == None
+}
+
+pub fn count_body_is_the_prompt_in_claudes_encoding_without_generation_test() -> Nil {
+  let request =
+    types.Request(
+      ..request("claude-opus-5-5"),
+      instructions: Some("be brief"),
+      tools: [
+        types.Tool(
+          "read",
+          "reads",
+          json.object([#("type", json.string("object"))]),
+          False,
+        ),
+      ],
+    )
+  let assert Ok(body) = wire.count_body(home, subscription, request)
+  let text = json.to_string(body)
+  assert string.contains(text, "\"model\":\"claude-opus-5-5\"")
+  assert string.contains(text, "hello")
+  assert string.contains(text, "be brief")
+  // The identity and Claude Code's tool names are part of what is counted.
+  assert string.contains(text, "You are Claude Code")
+  // The billing block rides as plain JSON: no transport attests a count.
+  assert string.contains(text, "cch=00000;")
+  assert string.contains(text, "\"name\":\"Read\"")
+  assert !string.contains(text, "max_tokens")
+  assert !string.contains(text, "\"stream\"")
+  assert !string.contains(text, "metadata")
+  assert !string.contains(text, "context_management")
+  assert !string.contains(text, "\"speed\"")
+}
+
+pub fn count_endpoint_carries_the_credential_and_identity_test() -> Nil {
+  let model = request("claude-opus-5-5")
+  let token_count.Endpoint(url, headers, field, _, absence) =
+    wire.count_endpoint(subscription, model)
+  assert url == "https://api.anthropic.com/v1/messages/count_tokens"
+  assert field == ["input_tokens"]
+  assert absence == token_count.AnyRefusal
+  let sent = dict.from_list(headers)
+  assert dict.get(sent, "authorization") == Ok("Bearer access-token")
+  assert dict.get(sent, "x-app") == Ok("cli")
+  let assert Ok(betas) = dict.get(sent, "anthropic-beta")
+  assert string.contains(betas, "oauth-2025-04-20")
+  assert !string.contains(betas, "fast-mode")
+  assert !string.contains(betas, "effort")
+
+  let token_count.Endpoint(headers: key_headers, absence: key_absence, ..) =
+    wire.count_endpoint(api_key, model)
+  assert key_absence == token_count.NotFound
+  let key_sent = dict.from_list(key_headers)
+  assert dict.get(key_sent, "x-api-key") == Ok("fixture-key")
+  assert dict.get(key_sent, "x-app") == Error(Nil)
 }
 
 fn dict_header(headers: List(#(String, String))) -> Result(String, Nil) {

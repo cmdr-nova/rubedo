@@ -96,6 +96,7 @@ pub fn count_endpoint(client: types.Client) -> token_count.Endpoint {
     openai_api.headers(client, [#("anthropic-version", "2023-06-01")]),
     ["input_tokens"],
     refusal.http,
+    token_count.NotFound,
   )
 }
 

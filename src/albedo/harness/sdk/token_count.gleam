@@ -6,6 +6,8 @@
 
 import albedo/harness/sdk/http
 import albedo/harness/sdk/memo
+import albedo/openai_api
+import albedo/openai_api/catalog
 import albedo/openai_api/types
 import gleam/bit_array
 import gleam/dynamic/decode
@@ -20,20 +22,55 @@ pub type Endpoint {
     field: List(String),
     /// The provider's failure decoder, as its streaming exchange uses.
     refusal: fn(Int, String) -> types.Error,
+    absence: Absence,
   )
 }
 
-/// Routes that answered a count request with 404 or 405 are not asked again
-/// for a day: an OpenAI-compatible gateway rarely serves the endpoint.
+/// The Responses API's count endpoint, `/responses/input_tokens` under the
+/// client's base url, with its credential. OpenAI and Mistral both serve it.
+pub fn responses_endpoint(
+  client: types.Client,
+  refusal: fn(Int, String) -> types.Error,
+) -> Endpoint {
+  Endpoint(
+    catalog.root(client.base_url) <> "/responses/input_tokens",
+    openai_api.headers(client, []),
+    ["input_tokens"],
+    refusal,
+    NotFound,
+  )
+}
+
+/// What a refusal of the count request says about the endpoint.
+pub type Absence {
+  /// Only a 404 or 405 does: a route that serves the endpoint refuses a
+  /// request for its own reasons, and is asked again.
+  NotFound
+  /// Any refusal does, for a credential the endpoint is not documented to
+  /// take: it may refuse every request it gets and is not asked again.
+  AnyRefusal
+}
+
+/// Routes that refused a count request as an absent endpoint are not asked
+/// again for a day: an OpenAI-compatible gateway rarely serves the endpoint.
 const absent = 86_400_000
 
 fn missing() -> memo.Memo(Bool) {
   memo.new("token_count_absent", decode.bool)
 }
 
+/// What the memo keeps an absent endpoint under: the two kinds of absence do
+/// not share a route's verdict.
+fn memo_key(endpoint: Endpoint) -> String {
+  case endpoint.absence {
+    NotFound -> endpoint.url
+    AnyRefusal -> endpoint.url <> "#any-refusal"
+  }
+}
+
 /// The provider's count of `body`, the request as the endpoint takes it.
 pub fn ask(endpoint: Endpoint, body: Json) -> Result(Int, types.Error) {
-  case memo.get(missing(), endpoint.url) {
+  case memo.get(missing(), memo_key(endpoint)) {
     Ok(True) -> Error(types.Unsupported("this route has no count endpoint"))
     _ -> {
       case
@@ -52,9 +89,10 @@ pub fn ask(endpoint: Endpoint, body: Json) -> Result(Int, types.Error) {
               Error(types.InvalidEvent("the count endpoint answered no count"))
           }
         Ok(#(status, answer)) -> {
-          case status {
-            404 | 405 -> memo.put_for(missing(), endpoint.url, True, absent)
-            _ -> Nil
+          case endpoint.absence, status {
+            NotFound, 404 | NotFound, 405 | AnyRefusal, _ ->
+              memo.put_for(missing(), memo_key(endpoint), True, absent)
+            NotFound, _ -> Nil
           }
           let body = case bit_array.to_string(answer) {
             Ok(text) -> text

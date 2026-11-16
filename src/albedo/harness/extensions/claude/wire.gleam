@@ -9,6 +9,7 @@ import albedo/harness/extensions/claude/billing
 import albedo/harness/extensions/claude/fast as fast_mode
 import albedo/harness/extensions/claude/files
 import albedo/harness/sdk/rotation
+import albedo/harness/sdk/token_count
 import albedo/openai_api
 import albedo/openai_api/cost
 import albedo/openai_api/decoding
@@ -144,34 +145,7 @@ pub fn encode_for_mode(
     request,
     "Anthropic Messages",
   ))
-  let files = files.snapshot(home, owner(auth))
-  use history <- result.try(
-    list.try_fold(
-      mark_last(request.input, fn(input, last) {
-        #(input, last && request.options.cache)
-      }),
-      History([], dict.new()),
-      fn(history, pair) { add(history, pair.0, request.model, files, pair.1) },
-    ),
-  )
-  let messages =
-    history.messages
-    |> list.reverse
-    |> list.map(fn(message) {
-      json.object([
-        #("role", json.string(message.role)),
-        #("content", json.preprocessed_array(message.blocks)),
-      ])
-    })
-  let first_user =
-    request.input
-    |> list.find_map(fn(input) {
-      case input {
-        types.User(text) | types.UserImage(text, _) -> Ok(text)
-        _ -> Error(Nil)
-      }
-    })
-    |> result.unwrap("")
+  use messages <- result.try(messages_json(home, auth, request))
   let metadata = case auth {
     Subscription(account:, device:, session:, ..) -> [
       #(
@@ -220,47 +194,14 @@ pub fn encode_for_mode(
       ],
       metadata,
       [#("context_management", context_management)],
-      case system_blocks(auth, request, first_user) {
-        [] -> []
-        blocks -> [#("system", json.preprocessed_array(blocks))]
-      },
+      system_field(auth, request, True),
     ])
-  let fields = case request.tools, hosted {
-    [], [] -> fields
-    tools, _ -> [
-      #(
-        "tools",
-        json.preprocessed_array(list.append(
-          mark_last(tools, fn(tool, last) {
-            tool_block(tool, last && request.options.cache)
-          }),
-          hosted,
-        )),
-      ),
-      ..fields
-    ]
-  }
-  let fields = case request.options.tool_choice {
-    Some(types.NoTool) -> [
-      #("tool_choice", json.object([#("type", json.string("none"))])),
-      ..fields
-    ]
-    Some(types.AnyTool) -> [
-      #("tool_choice", json.object([#("type", json.string("any"))])),
-      ..fields
-    ]
-    Some(types.NamedTool(name)) -> [
-      #(
-        "tool_choice",
-        json.object([
-          #("type", json.string("tool")),
-          #("name", json.string(claude_name(name))),
-        ]),
-      ),
-      ..fields
-    ]
-    _ -> fields
-  }
+  let fields =
+    list.flatten([
+      tool_choice_field(request),
+      tools_field(request, hosted),
+      fields,
+    ])
   // Haiku 4.5 rejects effort under its alias and its dated id alike.
   let effort = case string.starts_with(request.model, "claude-haiku-4-5") {
     True -> None
@@ -271,6 +212,31 @@ pub fn encode_for_mode(
       list.append(messages_request.adaptive_thinking_fields(effort), fields)
     None -> fields
   }
+  use <- bool.guard(
+    request.model == "",
+    Error(types.InvalidRequest("invalid Claude model")),
+  )
+  Ok(openai_api.Exchange(
+    "https://api.anthropic.com/v1/messages",
+    request_headers(auth, request, effort, fast),
+    json.to_string_tree(json.object(fields)),
+    120_000,
+    None,
+    8 * 1024 * 1024,
+    True,
+    refusal: refusal.http,
+  ))
+}
+
+/// The headers of a Messages request, or of the count request for one:
+/// the credential, Claude Code's identity for a subscription, and the beta
+/// flags the model and the request's effort and speed call for.
+fn request_headers(
+  auth: Auth,
+  request: types.Request,
+  effort: Option(types.Effort),
+  fast: Bool,
+) -> List(#(String, String)) {
   let #(identity_betas, identity_headers) = case auth {
     Subscription(session:, ..) -> #(
       ["claude-code-20250219", "oauth-2025-04-20"],
@@ -324,28 +290,156 @@ pub fn encode_for_mode(
       },
       ["extended-cache-ttl-2025-04-11"],
     ])
+  list.flatten([
+    [
+      auth_header(auth),
+      #("anthropic-version", "2023-06-01"),
+      #("anthropic-beta", string.join(betas, ",")),
+    ],
+    identity_headers,
+    [#("content-type", "application/json"), #("accept", "application/json")],
+  ])
+}
+
+/// The `messages` Claude's Messages wire carries for a request: its history
+/// as Claude's identity encoder writes it, with uploaded files by reference.
+fn messages_json(
+  home: String,
+  auth: Auth,
+  request: types.Request,
+) -> Result(List(Json), types.Error) {
+  let files = files.snapshot(home, owner(auth))
+  use history <- result.map(
+    list.try_fold(
+      mark_last(request.input, fn(input, last) {
+        #(input, last && request.options.cache)
+      }),
+      History([], dict.new()),
+      fn(history, pair) { add(history, pair.0, request.model, files, pair.1) },
+    ),
+  )
+  history.messages
+  |> list.reverse
+  |> list.map(fn(message) {
+    json.object([
+      #("role", json.string(message.role)),
+      #("content", json.preprocessed_array(message.blocks)),
+    ])
+  })
+}
+
+/// The `system` field: Claude Code's identity, and for a subscription its
+/// billing block, with the request's own instructions. Empty when none. The
+/// billing block of a stream request carries the marker its transport fills
+/// with the body's digits; a count, which none attests, carries placeholders.
+fn system_field(
+  auth: Auth,
+  request: types.Request,
+  attested: Bool,
+) -> List(#(String, Json)) {
+  let first_user =
+    request.input
+    |> list.find_map(fn(input) {
+      case input {
+        types.User(text) | types.UserImage(text, _) -> Ok(text)
+        _ -> Error(Nil)
+      }
+    })
+    |> result.unwrap("")
+  case system_blocks(auth, request, first_user, attested) {
+    [] -> []
+    blocks -> [#("system", json.preprocessed_array(blocks))]
+  }
+}
+
+/// The `tools` field: the request's tools in Claude Code's names, then the
+/// hosted ones. Empty with neither.
+fn tools_field(
+  request: types.Request,
+  hosted: List(Json),
+) -> List(#(String, Json)) {
+  case request.tools, hosted {
+    [], [] -> []
+    tools, _ -> [
+      #(
+        "tools",
+        json.preprocessed_array(list.append(
+          mark_last(tools, fn(tool, last) {
+            tool_block(tool, last && request.options.cache)
+          }),
+          hosted,
+        )),
+      ),
+    ]
+  }
+}
+
+fn tool_choice_field(request: types.Request) -> List(#(String, Json)) {
+  case request.options.tool_choice {
+    Some(types.NoTool) -> [
+      #("tool_choice", json.object([#("type", json.string("none"))])),
+    ]
+    Some(types.AnyTool) -> [
+      #("tool_choice", json.object([#("type", json.string("any"))])),
+    ]
+    Some(types.NamedTool(name)) -> [
+      #(
+        "tool_choice",
+        json.object([
+          #("type", json.string("tool")),
+          #("name", json.string(claude_name(name))),
+        ]),
+      ),
+    ]
+    _ -> []
+  }
+}
+
+/// Claude counts a request at `/v1/messages/count_tokens`, with the headers
+/// of a Messages request: what Claude Code sends to count a prompt. The
+/// endpoint is documented for API keys; a subscription token may be refused
+/// it, so any refusal of a subscription's count marks it absent.
+pub fn count_endpoint(
+  auth: Auth,
+  request: types.Request,
+) -> token_count.Endpoint {
+  token_count.Endpoint(
+    "https://api.anthropic.com/v1/messages/count_tokens",
+    request_headers(auth, request, None, False),
+    ["input_tokens"],
+    refusal.http,
+    case auth {
+      Subscription(..) -> token_count.AnyRefusal
+      ApiKey(_) -> token_count.NotFound
+    },
+  )
+}
+
+/// The request as the count endpoint takes it: the model, the messages in
+/// Claude's identity encoding, and the system, tools and tool choice. It has
+/// no output limit, streaming, speed, metadata or context management, which
+/// that endpoint refuses.
+pub fn count_body(
+  home: String,
+  auth: Auth,
+  request: types.Request,
+) -> Result(Json, types.Error) {
   use <- bool.guard(
     request.model == "",
     Error(types.InvalidRequest("invalid Claude model")),
   )
-  Ok(openai_api.Exchange(
-    "https://api.anthropic.com/v1/messages",
+  use messages <- result.map(messages_json(home, auth, request))
+  json.object(
     list.flatten([
       [
-        auth_header(auth),
-        #("anthropic-version", "2023-06-01"),
-        #("anthropic-beta", string.join(betas, ",")),
+        #("model", json.string(request.model)),
+        #("messages", json.preprocessed_array(messages)),
       ],
-      identity_headers,
-      [#("content-type", "application/json"), #("accept", "application/json")],
+      system_field(auth, request, False),
+      tools_field(request, []),
+      tool_choice_field(request),
     ]),
-    json.to_string_tree(json.object(fields)),
-    120_000,
-    None,
-    8 * 1024 * 1024,
-    True,
-    refusal: refusal.http,
-  ))
+  )
 }
 
 fn is_api_key(auth: Auth) -> Bool {
@@ -503,11 +597,17 @@ fn system_blocks(
   auth: Auth,
   request: types.Request,
   first_user: String,
+  attested: Bool,
 ) -> List(Json) {
   let identity = "You are Claude Code, Anthropic's official CLI for Claude."
-  let billing = case auth {
-    Subscription(..) -> [billing.billing_block(claude_code_version, first_user)]
-    ApiKey(_) -> []
+  let billing = case auth, attested {
+    Subscription(..), True -> [
+      billing.billing_block(claude_code_version, first_user),
+    ]
+    Subscription(..), False -> [
+      billing.plain_block(claude_code_version, first_user),
+    ]
+    ApiKey(_), _ -> []
   }
   let head = case request.options.cache {
     True -> cached_text_block
