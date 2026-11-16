@@ -6,10 +6,19 @@
 
 import albedo/actor_call
 import albedo/clock
+import albedo/harness/kernel/environment
+import albedo/harness/kernel/python_tree
+import albedo/harness/process_name
+import albedo/harness/sdk/port_program
+import gleam/bit_array
 import gleam/dict.{type Dict}
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
+import gleam/erlang/charlist
+import gleam/erlang/port.{type Port}
 import gleam/erlang/process.{type Subject}
+import gleam/int
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -228,14 +237,58 @@ pub fn gather(
   })
 }
 
-@external(erlang, "albedo_ssh", "exec")
+/// One remote command over ssh, `input` written to its stdin: its stdout
+/// once it exits 0 within `timeout_ms`, else why not.
 fn exec(
   argv: List(String),
   command: String,
   auth_sock: Option(String),
   input: String,
   timeout_ms: Int,
-) -> Result(String, String)
+) -> Result(String, String) {
+  use port <- result.try(
+    open_remote(argv, command, auth_sock, [
+      port_program.Binary,
+      port_program.ExitStatus,
+      port_program.UseStdio,
+      port_program.Hide,
+    ]),
+  )
+  port_program.command(port, bit_array.from_string(input))
+  collect(port, [], clock.monotonic_ms() + timeout_ms, None, <<>>)
+}
+
+/// Opens `command` on a remote host: `argv` is the ssh program and its
+/// options, ending with the target. The child gets the daemon's cleaned
+/// environment, with `auth_sock` as its `SSH_AUTH_SOCK` when given.
+pub fn open_remote(
+  argv: List(String),
+  command: String,
+  auth_sock: Option(String),
+  settings: List(port_program.Setting),
+) -> Result(Port, String) {
+  let assert [ssh, ..options] = argv
+  let environment = case auth_sock {
+    Some(sock) -> [
+      #(charlist.from_string("SSH_AUTH_SOCK"), dynamic_charlist(sock)),
+      ..environment.clean()
+    ]
+    None -> environment.clean()
+  }
+  case port_program.find_executable(ssh) {
+    Error(Nil) -> Error("ssh not found on PATH")
+    Ok(executable) ->
+      port_program.start(executable, [
+        port_program.Args(list.append(options, [command])),
+        port_program.Env(environment),
+        ..settings
+      ])
+  }
+}
+
+fn dynamic_charlist(text: String) -> Dynamic {
+  dynamic_from(charlist.from_string(text))
+}
 
 // ---------------------------------------------------------------------------
 // The probe cache: what each host looked like when albedo last probed it,
@@ -482,12 +535,98 @@ fn failed(why: String) -> String {
   |> json.to_string
 }
 
-@external(erlang, "albedo_ssh", "helper")
+/// One run of `albedo_ssh.py` with `args`: its stdout, or why there is
+/// none. Given `Some(on_line)`, each line goes to it as soon as it is
+/// complete.
 fn helper(
   args: List(String),
   wait_ms: Int,
   on_line: Option(fn(String) -> Nil),
-) -> Result(String, String)
+) -> Result(String, String) {
+  case python_tree.local_paths() {
+    Error(python_tree.Unavailable(why)) -> Error(why)
+    Ok(#(python, kernel)) -> {
+      let script = filename_join(filename_dirname(kernel), "albedo_ssh.py")
+      let executable = process_name.python(python, "ssh")
+      let opened =
+        port_program.start(executable, [
+          port_program.Binary,
+          port_program.ExitStatus,
+          port_program.UseStdio,
+          port_program.Hide,
+          port_program.Args(["-u", script, ..args]),
+          port_program.Env(environment.clean()),
+        ])
+      use port <- result.try(opened)
+      collect(port, [], clock.monotonic_ms() + wait_ms, on_line, <<>>)
+    }
+  }
+}
+
+/// Reads the port until it exits or `deadline` passes. Without `on_line`
+/// nothing is split, so a large one-line answer (a gather) is never copied
+/// again per chunk.
+fn collect(
+  port: Port,
+  output: List(BitArray),
+  deadline: Int,
+  on_line: Option(fn(String) -> Nil),
+  partial: BitArray,
+) -> Result(String, String) {
+  case port_program.next(port, port_program.remaining(deadline)) {
+    Ok(port_program.Data(data)) ->
+      case on_line {
+        None -> collect(port, [data, ..output], deadline, None, partial)
+        Some(each) -> {
+          let rest = lines(<<partial:bits, data:bits>>, each)
+          collect(port, [data, ..output], deadline, on_line, rest)
+        }
+      }
+    Ok(port_program.Exited(0)) ->
+      Ok(unchecked_text(bit_array.concat(list.reverse(output))))
+    Ok(port_program.Exited(status)) ->
+      Error("albedo_ssh.py exited " <> int.to_string(status))
+    Ok(_) -> collect(port, output, deadline, on_line, partial)
+    Error(Nil) -> {
+      port_program.close(port)
+      Error("albedo_ssh.py timed out")
+    }
+  }
+}
+
+/// Hands every complete line in `bytes` to `each` and answers the
+/// unfinished rest.
+fn lines(bytes: BitArray, each: fn(String) -> Nil) -> BitArray {
+  let assert [rest, ..complete] =
+    list.reverse(binary_split(bytes, <<"\n">>, [Global]))
+  list.each(list.reverse(complete), fn(line) { each(unchecked_text(line)) })
+  rest
+}
+
+type SplitOption {
+  Global
+}
+
+@external(erlang, "binary", "split")
+fn binary_split(
+  bytes: BitArray,
+  pattern: BitArray,
+  options: List(SplitOption),
+) -> List(BitArray)
+
+/// What the helper or remote command wrote, as text. It is not checked:
+/// callers have always read the bytes the program wrote.
+@external(erlang, "gleam_stdlib", "identity")
+fn unchecked_text(bytes: BitArray) -> String
+
+@external(erlang, "gleam_stdlib", "identity")
+fn dynamic_from(value: a) -> Dynamic
+
+@external(erlang, "filename", "join")
+fn filename_join(directory: String, name: String) -> String
+
+@external(erlang, "filename", "dirname")
+fn filename_dirname(path: String) -> String
 
 /// The cache's registered name, `albedo_ssh`, which every caller shares.
 @external(erlang, "gleam_stdlib", "identity")

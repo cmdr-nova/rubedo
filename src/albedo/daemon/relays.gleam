@@ -5,12 +5,16 @@
 //// the same host costs no new sign-in. Moves (`daemon/moves.gleam`) and
 //// forwarded mail (`daemon/forwarding.gleam`) both talk through it.
 
+import albedo/clock
 import albedo/daemon/transfers.{type Refusal, Refusal}
 import albedo/harness/location
+import albedo/harness/sdk/port_program
 import albedo/harness/ssh
 import albedo/transfer
 import gleam/bit_array
+import gleam/bytes_tree
 import gleam/dynamic/decode
+import gleam/erlang/port.{type Port}
 import gleam/int
 import gleam/json
 import gleam/option.{type Option, None, Some}
@@ -42,8 +46,6 @@ pub fn host_name(target: location.Location) -> String {
     location.Local(path) -> path
   }
 }
-
-pub type Port
 
 pub type Relay {
   Relay(port: Port, home: String)
@@ -345,21 +347,88 @@ pub fn backoff(attempt: Int) -> Int {
   )
 }
 
-@external(erlang, "albedo_moves", "open")
+// The ssh port a move's driver talks to the target daemon through. It runs
+// albedo_transfer_relay.py on the target. Every frame on it is 4-byte
+// length-prefixed: the relay's hello first, then two frames per call each
+// way (a JSON header, then the raw body).
+
+/// Starts the relay (`argv` ends with the target) and waits for its hello.
 fn open(
   argv: List(String),
   command: String,
   auth_sock: Option(String),
   timeout_ms: Int,
-) -> Result(#(Port, BitArray), String)
+) -> Result(#(Port, BitArray), String) {
+  use port <- result.try(
+    ssh.open_remote(argv, command, auth_sock, [
+      port_program.Binary,
+      port_program.Packet(4),
+      port_program.ExitStatus,
+      port_program.UseStdio,
+      port_program.Hide,
+    ]),
+  )
+  case frame(port, clock.monotonic_ms() + timeout_ms) {
+    Ok(hello) -> Ok(#(port, hello))
+    Error(why) -> {
+      close(port)
+      Error(why)
+    }
+  }
+}
 
-@external(erlang, "albedo_moves", "call")
+/// One call: the header and body out, the answer's header and body back.
 fn relay_call(
   port: Port,
   header: BitArray,
   body: BitArray,
   timeout_ms: Int,
-) -> Result(#(BitArray, BitArray), String)
+) -> Result(#(BitArray, BitArray), String) {
+  let sent =
+    port_program.send(port, bytes_tree.from_bit_array(header))
+    |> result.try(fn(_) {
+      port_program.send(port, bytes_tree.from_bit_array(body))
+    })
+  case sent {
+    Error(_) -> Error("the connection to the target is closed")
+    Ok(Nil) -> {
+      let deadline = clock.monotonic_ms() + timeout_ms
+      let answer = {
+        use answer <- result.try(frame(port, deadline))
+        use bytes <- result.map(frame(port, deadline))
+        #(answer, bytes)
+      }
+      case answer {
+        Ok(_) -> answer
+        Error(_) -> {
+          close(port)
+          answer
+        }
+      }
+    }
+  }
+}
 
-@external(erlang, "albedo_moves", "close")
-pub fn close(port: Port) -> Nil
+/// Closes the relay's port and drops what it already sent, its exit status
+/// included, so none of it stays in the caller's mailbox.
+pub fn close(port: Port) -> Nil {
+  port_program.close(port)
+  flush(port)
+}
+
+fn flush(port: Port) -> Nil {
+  case port_program.next(port, 0) {
+    Ok(_) -> flush(port)
+    Error(Nil) -> Nil
+  }
+}
+
+fn frame(port: Port, deadline: Int) -> Result(BitArray, String) {
+  case port_program.next(port, port_program.remaining(deadline)) {
+    Ok(port_program.Data(data)) -> Ok(data)
+    Ok(port_program.Exited(status)) ->
+      Error("ssh exited with status " <> int.to_string(status))
+    Ok(_) -> frame(port, deadline)
+    Error(Nil) -> Error("the target stopped answering")
+  }
+}
