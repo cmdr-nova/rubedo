@@ -28,6 +28,38 @@ less than 1 GiB available. `ALBEDO_TEST_*_JOBS` variables can override the
 calculated limits. These limits control concurrency, not process memory
 allocations.
 
+## Expected reports in `gleam test`
+
+Some tests provoke failure paths on purpose, and the daemon code they drive logs
+those failures. A passing run prints these lines, each from the named test:
+
+- `listener was killed`, `listener did not start: port taken`, and
+  `giving the listener up` come from
+  `a_bounded_listener_stops_after_its_failed_restarts_test` in
+  [listener_test](../test/daemon/listener_test.gleam).
+- `kernel_cleanup_failed` with `plugin cleanup did not finish within 1.5 s`
+  comes from `hard_timeout_requires_explicit_reset_test` in
+  [runtime_test](../test/harness/runtime_test.gleam). Its cell holds the
+  kernel's event loop, so plugin cleanup cannot start.
+- `owner_lost` with `kernel ownership cleanup was not confirmed` comes from
+  tests that end a kernel's owner: `owner_loss_*` in
+  [owner_supervision_test](../test/harness/owner_supervision_test.gleam) and
+  `runtime_killed_with_a_queued_reload_result_retires_the_kernel_test` in
+  [runtime_ownership_test](../test/harness/runtime_ownership_test.gleam). Only
+  the owner can forget the kernel's record. The last test also prints
+  `reload for a stopped runtime:` with either that reason or
+  `kernel lost before its processes could be supervised`, depending on whether
+  the driver handles the stop or the owner's death first.
+- `spare warmup outcome is unknown` comes from
+  `an_unknown_spare_allocation_retains_budget_without_blocking_stop_test`, and
+  `kernel cleanup late-cleanup: unconfirmed` from
+  `late_cleanup_success_keeps_another_generations_failure_and_retry_test`, both
+  in `runtime_ownership_test`.
+
+This list covers the listener and kernel lifecycle reports. When one of them
+comes from a different test, or a new one appears, find the test that printed it
+before treating it as expected.
+
 ## Fixture teardown
 
 [test/e2e/harness.py](../test/e2e/harness.py) owns test daemons and fixtures.

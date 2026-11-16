@@ -60,6 +60,8 @@ pub fn a_bounded_listener_stops_after_its_failed_restarts_test() -> Nil {
   )
   |> should.equal(Ok(Nil))
   let killed = clock.monotonic_ms()
+  // The keeper prints each restart and the give-up to stderr, the three
+  // `listener ...` lines every gate log shows; "port taken" is this start's.
   process.kill(tree.pid)
   // The keeper pauses 750 ms in all; a miss says when each start ran.
   let gave_up = process.receive(stopped, 3000)
