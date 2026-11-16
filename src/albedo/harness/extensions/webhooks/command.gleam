@@ -16,7 +16,7 @@ pub fn command(
   db: storage.Storage,
   session: String,
   intake_port: fn() -> Result(Int, Nil),
-) -> Command {
+) -> Command(command.Invocation) {
   Command(
     "/webhooks",
     "Manage signed webhooks targeting this session. Agent management requires the human opt-in on the Webhooks screen. Generated secrets are returned only on create or rotate.",

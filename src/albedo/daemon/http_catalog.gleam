@@ -172,7 +172,7 @@ fn input_command(
   ])
 }
 
-fn skill_name(selected: command.Command) -> Option(String) {
+fn skill_name(selected: command.Command(context)) -> Option(String) {
   case selected.skill_activation {
     None -> None
     Some(_) ->

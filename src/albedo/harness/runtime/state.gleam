@@ -207,8 +207,10 @@ pub type CatalogObservation {
   CatalogObservation(
     discovery: Result(session_catalog.Snapshot, String),
     loaded_revision: Option(String),
-    commands: List(#(String, command.Command)),
-    client_commands: List(#(String, client_api.Command, command.Command)),
+    commands: List(#(String, command.Command(command.Context))),
+    client_commands: List(
+      #(String, client_api.Command, command.Command(command.Context)),
+    ),
   )
 }
 
@@ -440,7 +442,9 @@ pub type Message {
   Peek(
     String,
     String,
-    Subject(Result(#(List(command.Command), command.Context), String)),
+    Subject(
+      Result(#(List(command.Command(command.Context)), command.Context), String),
+    ),
   )
   Reload(String, String, selection.Change, Subject(Application))
   ReloadDesired(String, String, Subject(Application))

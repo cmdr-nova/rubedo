@@ -77,7 +77,7 @@ const kernel_action_description =
 /// `/kernel restart` replaces it with an empty one, or another session's when
 /// given one. The model may read the status and restart its own children's and
 /// peers' kernels, but not upgrade or restart its own.
-pub fn kernel() -> command.Command {
+pub fn kernel() -> command.Command(command.Invocation) {
   command.Command(
     "/kernel",
     "Show whether this session's python kernel is older than the daemon's bundle or modules, upgrade it now (the namespace carries over, live jobs stop), or restart it (the running turn stops, variables and jobs end). restart <session> restarts another session's kernel; the model may show the status, and restart only its own children's and peers' kernels, e.g. a child whose kernel stopped answering.",
@@ -99,7 +99,7 @@ pub fn kernel() -> command.Command {
     False,
     False,
     None,
-    fn(ctx: command.Context, caller, args) {
+    fn(ctx: command.Invocation, caller, args) {
       let action = dict.get(args, "action") |> result.unwrap("")
       let session = dict.get(args, "session") |> result.unwrap("")
       case action, session, caller {

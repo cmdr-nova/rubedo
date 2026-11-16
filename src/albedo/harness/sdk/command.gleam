@@ -3,9 +3,14 @@
 ////
 //// A command runs outside the session actor — on the kernel's host-call process
 //// or an HTTP request process — and reaches session state only through
-//// `Context.state`, which serializes on the session actor. A handler running
-//// inside that actor must never run a command: its state calls would deadlock
-//// against the actor it is running in.
+//// `Invocation.state`, which serializes on the session actor. A handler
+//// running inside that actor must never run a command: its state calls would
+//// deadlock against the actor it is running in.
+////
+//// An extension declares a `Command(Invocation)`: its `run` receives its own
+//// extension's storage handle. The host binds each one (`bind`) to a
+//// `Command(Context)`, which the dispatchers here run with the handle-free
+//// `Context` the host builds for a session.
 
 import albedo/harness/kernel
 import albedo/harness/sdk/capability.{type Capability}
@@ -191,23 +196,35 @@ pub fn operation_name(op: StateOp) -> String {
 /// The dispatch context, bound to one session: `state` serializes through
 /// that session's actor. The host supplies it (`host.Context.session_state`,
 /// `extension.Daemon.session_state`). The SDK cannot discover a session's
-/// state callback, so use the context the host supplies.
+/// state callback, so use the context the host supplies. It carries no
+/// storage handle: the host builds it before it knows which extension's
+/// command runs.
 pub type Context {
   Context(
     state: fn(StateOp) -> Result(json.Json, String),
     /// The session `state` serves.
     session: String,
-    /// The storage handle of the extension whose command runs, bound to
-    /// `session`. The host sets it when it runs a command or skill
-    /// activation (`extension.scoped`); every other context carries `None`.
-    /// A command reads its handle here rather than capturing one: the
-    /// command is copied into each process that holds the composition, and
-    /// each copy of a closure copies what it captures.
-    storage: Option(storage.Storage),
   )
 }
 
-pub type Command {
+/// What a command's own `run` and `skill_activation` receive: the host's
+/// `Context` and the storage handle of the command's extension, bound to
+/// `session`. The host builds it for each call (`bind`), so a command reads
+/// its handle here rather than capturing one: the command is copied into
+/// each process that holds the composition, and each copy of a closure
+/// copies what it captures.
+pub type Invocation {
+  Invocation(
+    state: fn(StateOp) -> Result(json.Json, String),
+    /// The session `state` serves.
+    session: String,
+    storage: storage.Storage,
+  )
+}
+
+/// A session command. An extension declares a `Command(Invocation)`; the
+/// host runs the `Command(Context)` that `bind` makes of it.
+pub type Command(context) {
   Command(
     /// The slash spelling, e.g. "/model".
     name: String,
@@ -224,9 +241,44 @@ pub type Command {
     /// Activates a selected skill for the user with trimmed arguments and
     /// records its load, without running a command or submitting a turn.
     skill_activation: Option(
-      fn(Context, String) -> Result(skills_catalog.Activation, String),
+      fn(context, String) -> Result(skills_catalog.Activation, String),
     ),
-    run: fn(Context, Caller, Dict(String, String)) -> Result(Outcome, String),
+    run: fn(context, Caller, Dict(String, String)) -> Result(Outcome, String),
+  )
+}
+
+/// `declared` as the host runs it: each call's `Context` becomes an
+/// `Invocation` with the handle `storage` answers for its session.
+pub fn bind(
+  declared: Command(Invocation),
+  storage: fn(String) -> storage.Storage,
+) -> Command(Context) {
+  let invocation = fn(context: Context) {
+    Invocation(context.state, context.session, storage(context.session))
+  }
+  let Command(
+    name:,
+    description:,
+    arguments:,
+    model_callable:,
+    user_turn:,
+    page:,
+    skill_activation:,
+    run:,
+  ) = declared
+  Command(
+    name:,
+    description:,
+    arguments:,
+    model_callable:,
+    user_turn:,
+    page:,
+    skill_activation: option.map(skill_activation, fn(activate) {
+      fn(context, arguments) { activate(invocation(context), arguments) }
+    }),
+    run: fn(context, caller, arguments) {
+      run(invocation(context), caller, arguments)
+    },
   )
 }
 
@@ -236,7 +288,7 @@ pub fn resource(
   name: String,
   description: String,
   arguments: List(Argument),
-) -> Command {
+) -> Command(context) {
   Command(name, description, arguments, False, False, True, None, fn(_, _, _) {
     Error("command is an HTTP resource operation")
   })
@@ -276,7 +328,7 @@ pub fn method_name(name: String) -> String {
 /// Every command's minted binding name, computed for the whole catalog:
 /// reserved names gain a suffix and collisions gain a numeric suffix, so the
 /// name advertised in the catalog and prompt is always the name Python mints.
-pub fn method_names(commands: List(Command)) -> Dict(String, String) {
+pub fn method_names(commands: List(Command(context))) -> Dict(String, String) {
   let #(_taken, pairs) =
     list.fold(commands, #(dict.new(), []), fn(state, command) {
       let #(taken, pairs) = state
@@ -306,7 +358,7 @@ fn find_free(candidate: String, taken: Dict(String, Bool), n: Int) -> String {
 /// whitespace trimmed and inner spacing exact, so `/fix-lint one  two` reaches
 /// the command as "one  two". Missing required arguments answer a usage error.
 fn parse_arguments(
-  command: Command,
+  command: Command(context),
   raw: String,
 ) -> Result(Dict(String, String), String) {
   use values <- result.try(
@@ -353,7 +405,7 @@ fn take(
 }
 
 /// One command's invocation shape: `/model [model] [provider]`.
-fn usage(command: Command) -> String {
+fn usage(command: Command(context)) -> String {
   let arguments =
     command.arguments
     |> list.map(fn(argument) {
@@ -368,7 +420,7 @@ fn usage(command: Command) -> String {
 /// Validate supplied arguments against the declaration: unknown names fail,
 /// and every required argument must be present and nonempty.
 fn check_arguments(
-  command: Command,
+  command: Command(context),
   args: Dict(String, String),
 ) -> Result(Dict(String, String), String) {
   use _ <- result.try(
@@ -397,7 +449,10 @@ fn check_arguments(
   Ok(args)
 }
 
-fn find(commands: List(Command), name: String) -> Result(Command, String) {
+fn find(
+  commands: List(Command(context)),
+  name: String,
+) -> Result(Command(context), String) {
   list.find(commands, fn(command) { command.name == name })
   |> result.replace_error("unknown command " <> name)
 }
@@ -405,7 +460,7 @@ fn find(commands: List(Command), name: String) -> Result(Command, String) {
 /// Resolve one wire call: declared arguments or raw invocation text, never
 /// both. This is the single precedence rule behind both entry paths.
 pub fn call(
-  commands: List(Command),
+  commands: List(Command(Context)),
   context: Context,
   caller: Caller,
   client: String,
@@ -426,7 +481,7 @@ pub fn call(
 /// available, while a turn command cannot submit or mutate session state as a
 /// side effect of preparation.
 pub fn prepare_input(
-  selected: Command,
+  selected: Command(Context),
   context: Context,
   supplied: Dict(String, String),
 ) -> Result(#(String, String), String) {
@@ -461,7 +516,7 @@ pub fn prepare_input(
 /// `user_turn` command submits its turn through state and otherwise returns
 /// data; a model invocation may never submit a turn.
 fn run(
-  command: Command,
+  command: Command(Context),
   context: Context,
   caller: Caller,
   client: String,
@@ -495,7 +550,7 @@ fn run(
   }
 }
 
-fn command_json(command: Command, method: String) -> json.Json {
+fn command_json(command: Command(context), method: String) -> json.Json {
   json.object([
     #("name", json.string(command.name)),
     #("description", json.string(command.description)),
@@ -529,14 +584,17 @@ fn command_json(command: Command, method: String) -> json.Json {
   ])
 }
 
-fn method_for(methods: Dict(String, String), command: Command) -> String {
+fn method_for(
+  methods: Dict(String, String),
+  command: Command(context),
+) -> String {
   dict.get(methods, command.name)
   |> result.unwrap(method_name(command.name))
 }
 
 /// Encode command metadata for clients and the kernel binding.
 /// This does not invoke command handlers.
-pub fn catalog_json(commands: List(Command)) -> json.Json {
+pub fn catalog_json(commands: List(Command(context))) -> json.Json {
   let methods = method_names(commands)
   json.array(commands, fn(command) {
     command_json(command, method_for(methods, command))
@@ -546,7 +604,7 @@ pub fn catalog_json(commands: List(Command)) -> json.Json {
 /// Metadata-only startup context so the model knows the catalog before it can
 /// call it, minted from the same list as the typed bindings. An empty catalog
 /// adds nothing to the request.
-pub fn context_block(commands: List(Command)) -> String {
+pub fn context_block(commands: List(Command(context))) -> String {
   case commands {
     [] -> ""
     _ -> {
@@ -601,7 +659,7 @@ pub fn context_block(commands: List(Command)) -> String {
 /// from the captured list alone, so it can serve kernel boot. `commands.run`
 /// executes outside any session actor.
 pub fn respond(
-  commands: List(Command),
+  commands: List(Command(Context)),
   context: Context,
   method: String,
   args: decode.Dynamic,
@@ -614,7 +672,7 @@ pub fn respond(
 }
 
 fn run_request(
-  commands: List(Command),
+  commands: List(Command(Context)),
   context: Context,
   args: decode.Dynamic,
 ) -> Result(json.Json, #(String, String)) {

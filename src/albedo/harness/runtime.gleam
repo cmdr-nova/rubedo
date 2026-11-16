@@ -739,7 +739,7 @@ pub fn peek_commands(
   runtime: Runtime,
   id: String,
   cwd: String,
-) -> Result(#(List(command.Command), command.Context), String) {
+) -> Result(#(List(command.Command(command.Context)), command.Context), String) {
   call(
     runtime,
     admission.Preparation,
@@ -755,7 +755,9 @@ pub fn peek_commands_async(
   runtime: Runtime,
   id: String,
   cwd: String,
-  answer: fn(Result(#(List(command.Command), command.Context), String)) -> Nil,
+  answer: fn(
+    Result(#(List(command.Command(command.Context)), command.Context), String),
+  ) -> Nil,
 ) -> Nil {
   case
     admission.submit_subject(

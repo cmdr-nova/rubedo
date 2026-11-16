@@ -306,7 +306,9 @@ pub type Message {
     Subject(Result(InputCancellation, String)),
   )
   ReadCommands(
-    Subject(Result(#(List(command.Command), command.Context), String)),
+    Subject(
+      Result(#(List(command.Command(command.Context)), command.Context), String),
+    ),
   )
   ReadSelection(Subject(ModelSelection))
   ChangeWorkspace(
@@ -895,7 +897,7 @@ pub fn cancel_input(
 /// Answered through the kernel's session, so the list matches its bindings.
 pub fn commands(
   session: Session,
-) -> Result(#(List(command.Command), command.Context), String) {
+) -> Result(#(List(command.Command(command.Context)), command.Context), String) {
   actor.call(session, 15_000, ReadCommands)
 }
 

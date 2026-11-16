@@ -123,7 +123,7 @@ fn describe(error: ledger.Error) -> #(String, String) {
 /// `/checklist <item>`: the person asks the model to add an item. It submits
 /// a turn rather than writing the row itself, because a user-turn command
 /// runs before the input is admitted and must not change anything then.
-fn add_command() -> command.Command {
+fn add_command() -> command.Command(command.Invocation) {
   command.Command(
     name: "/checklist",
     description: "Ask the model to add an item to this session's checklist, or to review it.",

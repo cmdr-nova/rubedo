@@ -9,13 +9,12 @@
 import albedo/daemon/keyed
 import albedo/harness/sdk/command
 import gleam/json
-import gleam/option.{None}
 
 /// The command context for `session`. Its state calls serialize through the
 /// session's actor, and answer "session unavailable" when that session has no
 /// actor here.
 pub fn context(session: String) -> command.Context {
-  command.Context(fn(op) { call(session, op) }, session, None)
+  command.Context(fn(op) { call(session, op) }, session)
 }
 
 /// The table from session id to the state closure its actor registered.

@@ -79,7 +79,7 @@ fn due(db: storage.Storage, time: Int) -> Result(List(extension.Due), String) {
 
 /// The command reads its handle and session from the context the host runs
 /// it with, so the composition's copies of it carry no handle.
-fn command() -> command.Command {
+fn command() -> command.Command(command.Invocation) {
   Command(
     "/schedule",
     "List or manage scheduled prompts in this session: add <in:seconds|every:seconds> <prompt>, heartbeat <every:seconds> <prompt>, edit <id> <in:seconds|every:seconds> <prompt>, delete <id>. Intervals are 60–31536000 seconds. Heartbeats skip busy sessions; recurring prompts queue behind a running turn.",
@@ -91,11 +91,8 @@ fn command() -> command.Command {
     False,
     False,
     None,
-    fn(context: command.Context, _, args) {
-      use db <- result.try(option.to_result(
-        context.storage,
-        "schedule storage is unavailable",
-      ))
+    fn(context: command.Invocation, _, args) {
+      let db = context.storage
       let session = context.session
       let #(action, details) = page.args(args, "list")
       use value <- result.try(case action {

@@ -451,13 +451,16 @@ tables. The host replaces it before an extension's callback runs:
   between processes, and a stored wrapper copied its handle once per closure,
   about 18 KB per idle session. `composition.definitions` reads tool definitions
   without wrapping, and `composition.tool` wraps only the tool a call names.
-- `composition.commands` and `composition.command_entries` wrap each command's
-  `run` and `skill_activation` the same way. The command's `command.Context`
-  carries its extension's handle, bound to `command.Context.session`, as
-  `storage`. Every other `command.Context`, such as
-  `host.Context.session_state`, carries `None`. Read the handle there instead of
-  capturing one in a command: a captured handle is copied with every copy of the
-  composition (skills' load recorder cost about 16 KB per idle session).
+- `composition.commands` and `composition.command_entries` bind each declared
+  `command.Command(command.Invocation)` with `extension.scoped_commands` into
+  the `command.Command(command.Context)` the dispatchers run. Each call turns
+  the handle-free `command.Context` the host built into a `command.Invocation`
+  that carries the command's extension's handle, bound to the context's session,
+  as `storage`. A `command.Context`, such as `host.Context.session_state`,
+  carries no handle, and the types keep a command from running without one. Read
+  the handle from the invocation instead of capturing one in a command: a
+  captured handle is copied with every copy of the composition (skills' load
+  recorder cost about 16 KB per idle session).
 - `composition.hooks` gives each hook, from a `HookPlugin` or a managed
   contribution, a `hook.Context` that carries its extension's handle bound to
   the session it asks for, built by `extension.hook_context` when the hooks are
@@ -603,7 +606,7 @@ Every other field is plain data that the host always passes: session IDs, the
 workspace, the daemon home, the storage handle, the preparation owner, the tool
 context's kernel and image limits, and `host.Context.progress`, which is bound
 to the calling session. `ModelContext`, `compaction.Context`,
-`web_search.Query`, `hook.Context`, and a command's own `command.Context` carry
+`web_search.Query`, `hook.Context`, and a command's `command.Invocation` carry
 no capability.
 
 The host gates capabilities where it scopes `storage`. `composition.compose`

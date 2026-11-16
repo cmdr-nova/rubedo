@@ -210,12 +210,15 @@ the row itself. It submits a turn that asks the model to call `checklist.add`,
 and without an item it asks the model to review the list. Its `model_callable`
 is `False`, because the model has the Python binding.
 
-A command's `command.Context` carries the session ID, a `state` callback that
-reaches session state through the session's actor, and its extension's handle in
-`storage`. The host always sets `storage` for a command's own `run`, but its
-type is an `Option`, so unwrap it. A command receives no inbox. A command that
-must post builds its closure in a `StartupPlugin`, from the `extension.Startup`
-inbox, and returns it as `extension.StartedCommand`.
+An extension declares a `command.Command(command.Invocation)`. Its `run` and
+`skill_activation` receive a
+[`command.Invocation`](../src/albedo/harness/sdk/command.gleam): the session ID,
+a `state` callback that reaches session state through the session's actor, and
+the extension's handle in `storage`, bound to that session. The host builds it
+for each call, so read the handle there rather than capturing one. A command
+receives no inbox. A command that must post builds its closure in a
+`StartupPlugin`, from the `extension.Startup` inbox, and returns it as
+`extension.StartedCommand`.
 
 ## Add a hook
 

@@ -123,16 +123,9 @@ fn record(handle: storage.Storage, session: String, load: catalog.Load) -> Nil {
   }
 }
 
-/// `record` through the handle the host put in a command's context. A
-/// context without one is not a command run the host scoped, and its load
-/// goes unnoted like any other that cannot be.
-fn noted(context: command.Context) -> fn(catalog.Load) -> Nil {
-  fn(load) {
-    case context.storage {
-      Some(handle) -> record(handle, context.session, load)
-      None -> Nil
-    }
-  }
+/// `record` through the handle the host put in a command's invocation.
+fn noted(invocation: command.Invocation) -> fn(catalog.Load) -> Nil {
+  fn(load) { record(invocation.storage, invocation.session, load) }
 }
 
 const instructions =
@@ -143,7 +136,7 @@ const instructions =
 fn skill_command(
   snapshot: catalog.Catalog,
   entry: catalog.Command,
-) -> command.Command {
+) -> command.Command(command.Invocation) {
   // Only this skill, captured once per closure: the command is copied into
   // every process that holds the composition, and a copy does not keep what
   // its closures share, so a closure holding another closure pays twice.

@@ -285,9 +285,9 @@ pub fn a_dependent_without_the_grant_is_refused_test() -> Nil {
   store.close(ledger)
 }
 
-/// What a command saw as its context's `storage`: the handle's extension
-/// and tables, whether it may call a `Sessions` function, and which of two
-/// sessions it may read without `History`; or no handle at all.
+/// What a callback saw as its `storage`: the handle's extension and
+/// tables, whether it may call a `Sessions` function, and which of two
+/// sessions it may read without `History`.
 type Saw {
   Saw(
     name: String,
@@ -296,14 +296,6 @@ type Saw {
     reads_s: Bool,
     reads_t: Bool,
   )
-  NoHandle
-}
-
-fn saw(context: command.Context) -> Saw {
-  case context.storage {
-    None -> NoHandle
-    Some(handle) -> saw_handle(handle)
-  }
 }
 
 fn saw_handle(handle: storage.Storage) -> Saw {
@@ -334,12 +326,15 @@ fn commanding(
       True,
       True,
       False,
-      Some(fn(context, _) {
-        process.send(seen, #(name <> " activation", saw(context)))
+      Some(fn(invocation: command.Invocation, _) {
+        process.send(seen, #(
+          name <> " activation",
+          saw_handle(invocation.storage),
+        ))
         Error("reported")
       }),
-      fn(context, _, _) {
-        process.send(seen, #(name <> " run", saw(context)))
+      fn(invocation: command.Invocation, _, _) {
+        process.send(seen, #(name <> " run", saw_handle(invocation.storage)))
         Ok(command.Data(json.null()))
       },
     )
@@ -365,9 +360,9 @@ fn heard_command(seen: process.Subject(#(String, Saw))) -> #(String, Saw) {
 
 /// A command and its skill activation run with their own extension's handle
 /// and capabilities, bound to the session that calls them, though the host
-/// passes every command the same context and that context carries no
-/// handle. Commands capture no handle (robot-docs/extensions.md), so one
-/// that reached its caller unscoped would see none, or another extension's.
+/// passes every command the same handle-free context. Commands capture no
+/// handle (robot-docs/extensions.md), so one bound to the wrong extension or
+/// session would read another extension's tables or session's history.
 pub fn commands_see_their_own_extensions_handle_bound_to_the_caller_test() -> Nil {
   let assert Ok(ledger) = store.start(":memory:", "")
   let seen = process.new_subject()
@@ -406,7 +401,6 @@ pub fn commands_see_their_own_extensions_handle_bound_to_the_caller_test() -> Ni
   // the composition was prepared for.
   list.each(["s", "t"], fn(session) {
     let context = command_state.context(session)
-    saw(context) |> should.equal(NoHandle)
     let commands = composition.commands(composed)
     list.each(expected, fn(entry) {
       let #(name, wanted) = entry

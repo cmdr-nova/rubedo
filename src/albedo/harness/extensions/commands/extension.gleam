@@ -5,10 +5,10 @@ import albedo/harness/context_limits
 import albedo/harness/extension/selection
 import albedo/harness/extensions/commands/client
 import albedo/harness/sdk/command.{
-  type Command, type Context, Accounts, Argument, Command, Compact, CompactAtGet,
-  CompactAtSet, ContextPage, ContextSummary, Data, EffortGet, EffortSelect,
-  ModelCall, ModelGet, ModelSelect, NameGet, NameSelect, NameSuggest, Refresh,
-  ReloadCatalogs, UserCall,
+  type Command, type Invocation, Accounts, Argument, Command, Compact,
+  CompactAtGet, CompactAtSet, ContextPage, ContextSummary, Data, EffortGet,
+  EffortSelect, ModelCall, ModelGet, ModelSelect, NameGet, NameSelect,
+  NameSuggest, Refresh, ReloadCatalogs, UserCall,
 }
 import albedo/harness/sdk/extension
 import gleam/dict
@@ -61,7 +61,7 @@ fn user_action(what: String, command: String) -> String {
   what <> " is a user action between turns; ask the user to run " <> command
 }
 
-fn rename() -> Command {
+fn rename() -> Command(Invocation) {
   Command(
     "/rename",
     "Show what this session is called and who named it, or name it. The model names a session the user has not named, once it is clear what the session is for, and again when that changes; the user's own name always wins.",
@@ -77,7 +77,7 @@ fn rename() -> Command {
     False,
     False,
     None,
-    fn(ctx: Context, caller, args) {
+    fn(ctx: Invocation, caller, args) {
       use value <- result.try(case caller, dict.get(args, "name") {
         _, Error(_) -> ctx.state(NameGet)
         ModelCall, Ok(name) -> ctx.state(NameSuggest(name))
@@ -88,7 +88,7 @@ fn rename() -> Command {
   )
 }
 
-fn accounts() -> Command {
+fn accounts() -> Command(Invocation) {
   Command(
     "/accounts",
     "List provider accounts with their labels, projects, limits, and the profiles that use them; secret values are never returned.",
@@ -97,11 +97,13 @@ fn accounts() -> Command {
     False,
     False,
     None,
-    fn(ctx: Context, _caller, _args) { ctx.state(Accounts) |> result.map(Data) },
+    fn(ctx: Invocation, _caller, _args) {
+      ctx.state(Accounts) |> result.map(Data)
+    },
   )
 }
 
-fn effort() -> Command {
+fn effort() -> Command(Invocation) {
   Command(
     "/effort",
     "Show reasoning effort and its source, or choose inherit, default, or an available level (user only).",
@@ -117,7 +119,7 @@ fn effort() -> Command {
     False,
     False,
     None,
-    fn(ctx: Context, caller, args) {
+    fn(ctx: Invocation, caller, args) {
       use value <- result.try(case caller, dict.get(args, "level") {
         ModelCall, Ok(_) -> Error(user_action("switching effort", "/effort"))
         _, Error(_) -> ctx.state(EffortGet)
@@ -128,7 +130,7 @@ fn effort() -> Command {
   )
 }
 
-fn fast() -> Command {
+fn fast() -> Command(Invocation) {
   command.resource(
     "/fast",
     "Toggle fast mode for this session (user only; may affect provider billing).",
@@ -136,7 +138,7 @@ fn fast() -> Command {
   )
 }
 
-fn model() -> Command {
+fn model() -> Command(Invocation) {
   Command(
     "/model",
     "Show this session's provider and model, or switch only this session. Profile defaults are saved separately. Switching is a user action and needs an idle session.",
@@ -164,7 +166,7 @@ fn model() -> Command {
     False,
     False,
     None,
-    fn(ctx: Context, caller, args) {
+    fn(ctx: Invocation, caller, args) {
       // A model call is always mid-turn, so it may only read the selection.
       let given = fn(name) {
         case dict.get(args, name) {
@@ -190,7 +192,7 @@ fn model() -> Command {
   )
 }
 
-fn reload() -> Command {
+fn reload() -> Command(Invocation) {
   Command(
     "/reload",
     "Reload cached runtime data: the model catalogs (models.dev and each enabled provider's own list, such as Antigravity, Alibaba, or Codex), the session's skills catalog and extension context, or both. A catalog that cannot be fetched keeps its previous list and is named in the result. A session reload rescans in place — the kernel, its Python namespace, and the prompt cache keep running. The cache TTL table's remote copy is re-fetched with the models catalog.",
@@ -206,7 +208,7 @@ fn reload() -> Command {
     False,
     False,
     None,
-    fn(ctx: Context, _caller, args) {
+    fn(ctx: Invocation, _caller, args) {
       case dict.get(args, "target") {
         Ok("models") -> {
           use #(notice, catalogs) <- result.try(catalogs_reload(ctx))
@@ -255,7 +257,7 @@ fn reloaded(
 
 /// Reloads every enabled model catalog. One that fails keeps its previous
 /// list, and the notice names it rather than claiming it was refreshed.
-fn catalogs_reload(ctx: Context) -> Result(#(String, json.Json), String) {
+fn catalogs_reload(ctx: Invocation) -> Result(#(String, json.Json), String) {
   use value <- result.try(ctx.state(ReloadCatalogs))
   use #(done, failed) <- result.map(
     json.parse(json.to_string(value), {
@@ -287,7 +289,7 @@ fn catalogs_reload(ctx: Context) -> Result(#(String, json.Json), String) {
   #(notice, value)
 }
 
-fn compact_at() -> Command {
+fn compact_at() -> Command(Invocation) {
   Command(
     "/compact-at",
     "Show this session's effective context window, or set the token window this session compacts against (user only; e.g. 100k, 250000, or default).",
@@ -303,7 +305,7 @@ fn compact_at() -> Command {
     False,
     False,
     None,
-    fn(ctx: Context, caller, args) {
+    fn(ctx: Invocation, caller, args) {
       use value <- result.try(case caller, dict.get(args, "window") {
         ModelCall, Ok(_) ->
           Error(user_action("changing the context window", "/compact-at"))
@@ -321,7 +323,7 @@ fn compact_at() -> Command {
   )
 }
 
-fn compact() -> Command {
+fn compact() -> Command(Invocation) {
   Command(
     "/compact",
     "Compact this idle session now using its active compaction strategy, or switch the session to the named strategy first (rolling for a text summary before changing to a model without image input). The transcript is preserved.",
@@ -337,7 +339,7 @@ fn compact() -> Command {
     False,
     False,
     None,
-    fn(ctx: Context, caller, args) {
+    fn(ctx: Invocation, caller, args) {
       case caller {
         ModelCall -> Error(user_action("compaction", "/compact"))
         UserCall ->
@@ -351,7 +353,7 @@ fn compact() -> Command {
 /// Raises a model's context cap to the provider's maximum window, or restores
 /// its default window. The choice is global: every session on the model uses
 /// it from its next request.
-fn raise_cap() -> Command {
+fn raise_cap() -> Command(Invocation) {
   Command(
     "/raise-cap",
     "Raise the model's context window to the provider's maximum, or restore its default. Models degrade over long contexts, so the default window stays unless you raise it. Applies to every session on the model from its next request.",
@@ -368,7 +370,7 @@ fn raise_cap() -> Command {
     False,
     False,
     None,
-    fn(ctx: Context, caller, args) {
+    fn(ctx: Invocation, caller, args) {
       case caller {
         ModelCall ->
           Error(
@@ -416,7 +418,7 @@ fn raise_cap() -> Command {
   )
 }
 
-fn context_inspect() -> Command {
+fn context_inspect() -> Command(Invocation) {
   Command(
     "/context",
     "Read the prepared model request: one summary, or a bounded page of one section.",
@@ -428,7 +430,7 @@ fn context_inspect() -> Command {
     False,
     False,
     None,
-    fn(ctx: Context, _caller, args) {
+    fn(ctx: Invocation, _caller, args) {
       use value <- result.try(case dict.get(args, "section") {
         Error(_) -> ctx.state(ContextSummary)
         Ok(section) -> {

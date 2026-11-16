@@ -134,7 +134,7 @@ pub type Managed {
     tools: List(Tool),
     python_modules: List(String),
     routes: List(Route),
-    commands: List(command.Command),
+    commands: List(command.Command(command.Invocation)),
     warnings: List(String),
     /// Hears the session's events; see `SessionEvent`.
     observe: fn(Session, SessionEvent) -> Nil,
@@ -251,7 +251,7 @@ pub type Started {
     python_modules: List(String),
     routes: List(Route),
   )
-  StartedCommand(commands: List(command.Command))
+  StartedCommand(commands: List(command.Command(command.Invocation)))
   StartedOwnedManaged(prepare: fn(Preparation) -> Result(Option(Owned), String))
   StartedManaged(
     prepare: fn(storage.Storage, String, String) -> Result(Managed, String),
@@ -563,7 +563,7 @@ pub type Plugin {
     prepare: fn(storage.Storage, String, String) -> Result(Managed, String),
   )
   /// Session commands shared by the CLI menu and the kernel's `commands` object.
-  CommandPlugin(commands: List(command.Command))
+  CommandPlugin(commands: List(command.Command(command.Invocation)))
   /// A static hook, asked as each turn goes; see `hook.Event`. The host
   /// asks it with a `hook.Context` that carries the session, its workspace,
   /// and this extension's handle bound to the session, exactly as it asks a
@@ -961,10 +961,10 @@ pub fn unscoped(ledger: store.Store) -> storage.Storage {
   storage.host(ledger)
 }
 
-/// A contribution of `extension` whose tools, routes, commands, and skill
-/// activations see its storage handle, bound to their context's session, as
-/// their context's `storage`, and whose routes see the
-/// capabilities it does not declare denied (`gate_host`). The composition
+/// A contribution of `extension` whose tools and routes see its storage
+/// handle, bound to their context's session, as their context's `storage`,
+/// and whose routes see the capabilities it does not declare denied
+/// (`gate_host`). `scoped_commands` binds its commands. The composition
 /// applies it to each extension's contributions, so one shared host context
 /// reaches each route with its own extension's handle and capabilities.
 pub fn scoped(
@@ -996,24 +996,20 @@ pub fn scoped(
         handle(context, method, arguments)
       })
     }),
-    commands: list.map(value.commands, fn(item) {
-      let own = fn(context: command.Context) {
-        command.Context(
-          ..context,
-          storage: Some(storage.bind(scope, context.session)),
-        )
-      }
-      command.Command(
-        ..item,
-        run: fn(context, caller, arguments) {
-          item.run(own(context), caller, arguments)
-        },
-        skill_activation: option.map(item.skill_activation, fn(activate) {
-          fn(context, arguments) { activate(own(context), arguments) }
-        }),
-      )
-    }),
   )
+}
+
+/// `value`'s commands as the host runs them for `extension`: each call's
+/// `command.Invocation` carries the extension's handle, bound to the
+/// session of the `command.Context` the host runs it with, as `scoped`
+/// gives its tools and routes theirs.
+pub fn scoped_commands(
+  value: Managed,
+  extension: Extension,
+  ledger: store.Store,
+) -> List(command.Command(command.Context)) {
+  let scope = storage_of(extension, ledger)
+  list.map(value.commands, command.bind(_, storage.bind(scope, _)))
 }
 
 /// The context a hook of `extension` is asked with in `session`: the
@@ -1165,11 +1161,7 @@ pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
         },
       )
       fn(session) {
-        command.Context(
-          state: fn(_) { Error(refusal()) },
-          session:,
-          storage: None,
-        )
+        command.Context(state: fn(_) { Error(refusal()) }, session:)
       }
     },
     control: gated_control(extension, daemon.control),
@@ -1795,16 +1787,18 @@ pub fn declared(extension: Extension) -> List(Managed) {
 
 /// The aggregate command routes are included so capability validation sees
 /// them: a plugin route cannot squat the "commands" namespace.
-pub fn contribution_routes(values: List(Managed)) -> List(Route) {
-  list.append(
-    list.flat_map(values, fn(value) { value.routes }),
-    command_routes(list.flat_map(values, fn(value) { value.commands })),
-  )
+pub fn contribution_routes(
+  routes: List(Route),
+  commands: List(command.Command(command.Context)),
+) -> List(Route) {
+  list.append(routes, command_routes(commands))
 }
 
 /// Aggregate `commands.*` kernel routes over one materialized command list.
 /// Commands reach state through the calling session's own context.
-fn command_routes(commands: List(command.Command)) -> List(Route) {
+fn command_routes(
+  commands: List(command.Command(command.Context)),
+) -> List(Route) {
   [
     #("commands", fn(context: host.Context, method, args) {
       command.respond(commands, context.session_state, method, args)
@@ -1822,10 +1816,15 @@ pub fn duplicate_capabilities(values: List(Managed)) -> Bool {
     values
     |> list.flat_map(fn(value) { value.commands })
     |> list.map(fn(command) { command.name })
+  // The aggregate command routes take the "commands" namespace.
+  let namespaces = [
+    "commands",
+    ..list.flat_map(values, fn(value) {
+      list.map(value.routes, fn(route) { route.0 })
+    })
+  ]
   tools != list.unique(tools)
-  || overlapping_routes(
-    list.map(contribution_routes(values), fn(route) { route.0 }),
-  )
+  || overlapping_routes(namespaces)
   || commands != list.unique(commands)
 }
 

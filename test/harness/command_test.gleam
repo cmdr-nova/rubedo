@@ -10,7 +10,7 @@ import gleam/option.{None}
 import gleam/result
 import gleeunit/should
 
-fn demo() -> command.Command {
+fn demo() -> command.Command(command.Context) {
   Command(
     "/demo",
     "Demo",

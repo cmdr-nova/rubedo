@@ -53,7 +53,7 @@ pub fn extension() -> extension.Extension {
 }
 
 /// `/queue`: what waits in the session's inbox, in the order it will be read.
-fn queue_command() -> command.Command {
+fn queue_command() -> command.Command(command.Invocation) {
   command.Command(
     "/queue",
     "Show what waits in this session's inbox: drop, reorder or clear it.",
@@ -62,7 +62,7 @@ fn queue_command() -> command.Command {
     False,
     True,
     None,
-    fn(ctx, _caller, _args) {
+    fn(ctx: command.Invocation, _caller, _args) {
       ctx.state(
         command.QueueRead(queue.shown, fn(items, _) {
           json.array(items, sdk_queue.item_json)

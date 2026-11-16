@@ -207,7 +207,7 @@ fn command_value(
   id: String,
   cwd: String,
   cached: runtime_state.Cached,
-) -> Result(#(List(command.Command), command.Context), String) {
+) -> Result(#(List(command.Command(command.Context)), command.Context), String) {
   case cached.cwd == cwd {
     True ->
       Ok(#(composition.commands(cached.composition), command_state.context(id)))
@@ -253,7 +253,9 @@ pub fn peek(
   state: runtime_state.State,
   id: String,
   cwd: String,
-  reply: Subject(Result(#(List(command.Command), command.Context), String)),
+  reply: Subject(
+    Result(#(List(command.Command(command.Context)), command.Context), String),
+  ),
 ) -> runtime_state.State {
   await_composition(state, id, cwd, fn(outcome) {
     process.send(reply, outcome |> result.try(command_value(id, cwd, _)))

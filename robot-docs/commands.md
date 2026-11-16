@@ -16,9 +16,13 @@ an endpoint for arbitrary slash-command execution.
 ## Contributing commands
 
 Extensions can declare commands through `CommandPlugin`, while managed
-extensions can supply dynamic commands. A command handler receives a `Context`
-and uses its typed `StateOp` interface to reach session state. See
-[`Command`, `Context`, and `StateOp`](../src/albedo/harness/sdk/command.gleam)
+extensions can supply dynamic commands. An extension declares a
+`Command(Invocation)`. Its handler receives an `Invocation`, which carries the
+session, the extension's storage handle bound to it, and the typed `StateOp`
+interface to session state. The host binds each declared command with
+`command.bind` into a `Command(Context)`, which the dispatchers run with a
+handle-free `Context`. See
+[`Command`, `Invocation`, `Context`, and `StateOp`](../src/albedo/harness/sdk/command.gleam)
 and the [extension types](../src/albedo/harness/sdk/extension.gleam).
 
 The daemon builds every `Context`.

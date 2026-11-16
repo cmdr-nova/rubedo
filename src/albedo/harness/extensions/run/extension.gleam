@@ -44,7 +44,7 @@ pub fn extension() -> harness_extension.Extension {
 }
 
 /// `/jobs`: inspect and manage background jobs running in the session.
-fn command() -> command.Command {
+fn command() -> command.Command(command.Invocation) {
   command.Command(
     "/jobs",
     "Show background jobs running in this session.",
@@ -53,7 +53,7 @@ fn command() -> command.Command {
     False,
     True,
     None,
-    fn(ctx, _caller, _args) {
+    fn(ctx: command.Invocation, _caller, _args) {
       ctx.state(
         command.KernelJobs(fn(jobs, live_job_count) {
           json.object(kernel.jobs_fields(jobs, live_job_count))

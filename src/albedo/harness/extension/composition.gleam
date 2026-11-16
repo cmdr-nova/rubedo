@@ -461,27 +461,46 @@ pub fn declared_python_modules(
   |> list.append(["hook"])
 }
 
-/// Every session command, in registry order. One list feeds the CLI menu,
-/// the kernel bindings, and the aggregate command routes.
-/// Every session command, scoped like `tools`: each runs with its own
-/// extension's handle as its context's `storage`.
-pub fn commands(composition: Composition) -> List(command.Command) {
-  list.flat_map(scoped(composition), fn(value) { value.commands })
+/// Every session command, in registry order, bound like `tools` are
+/// scoped: each runs with its own extension's handle in its
+/// `command.Invocation`. One list feeds the CLI menu, the kernel bindings,
+/// and the aggregate command routes.
+pub fn commands(
+  composition: Composition,
+) -> List(command.Command(command.Context)) {
+  list.flat_map(command_entries(composition), fn(entry) { [entry.1] })
 }
 
 pub fn command_entries(
   composition: Composition,
-) -> List(#(String, command.Command)) {
+) -> List(#(String, command.Command(command.Context))) {
   list.flat_map(contributions(composition), fn(item) {
-    list.map(scope(composition, item).commands, fn(command) {
+    list.map(bound_commands(composition, item), fn(command) {
       #(item.extension, command)
     })
   })
 }
 
+/// `item`'s commands bound to its extension. A broken extension
+/// contributes none.
+fn bound_commands(
+  composition: Composition,
+  item: extension.Prepared,
+) -> List(command.Command(command.Context)) {
+  case
+    list.find(composition.extensions, fn(candidate) {
+      candidate.name == item.extension
+    })
+  {
+    Ok(candidate) ->
+      extension.scoped_commands(item.value, candidate, composition.ledger)
+    Error(Nil) -> []
+  }
+}
+
 pub fn client_commands(
   composition: Composition,
-) -> List(#(String, client_api.Command, command.Command)) {
+) -> List(#(String, client_api.Command, command.Command(command.Context))) {
   let commands = command_entries(composition)
   composition.extensions
   |> list.flat_map(fn(item) {
@@ -505,7 +524,10 @@ pub fn client_commands(
 }
 
 pub fn routes(composition: Composition) -> List(extension.Route) {
-  extension.contribution_routes(scoped(composition))
+  extension.contribution_routes(
+    list.flat_map(scoped(composition), fn(value) { value.routes }),
+    commands(composition),
+  )
 }
 
 /// Prepare every session-owned plugin in registry order. A plugin that fails
