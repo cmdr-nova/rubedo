@@ -578,9 +578,10 @@ fn write(
     decode.field(0, decode.string, decode.success),
   )
   |> result.map_error(fn(e) {
-    case string.contains(e.message, "FOREIGN KEY") {
-      True -> "no such session: " <> recipient
-      False -> e.message
+    case e {
+      sqlight.SqlightError(sqlight.ConstraintForeignkey, _, _) ->
+        "no such session: " <> recipient
+      sqlight.SqlightError(_, message, _) -> message
     }
   })
   |> result.try(fn(rows) {
