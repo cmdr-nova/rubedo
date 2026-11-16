@@ -100,7 +100,7 @@ albedo_daemon
 albedo@daemon@build_identity
 albedo@daemon@host_memory
 albedo@daemon@lifecycle
-albedo@daemon@port_program
+albedo@harness@sdk@port_program
 albedo@harness@extension_cache
 albedo_http_api
 albedo_inspect

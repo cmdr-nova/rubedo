@@ -7,8 +7,8 @@
 
 import albedo/clock
 import albedo/daemon/build_identity
-import albedo/daemon/port_program
 import albedo/harness/sdk/getenv
+import albedo/harness/sdk/port_program
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

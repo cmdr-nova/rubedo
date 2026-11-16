@@ -1,11 +1,13 @@
 //// Short local commands such as git, jj and `ssh -G`, run with the usage
 //// feed's environment allowlist, a deadline, and a stdout cap, in the
-//// directory they are about. The port itself lives in
-//// `albedo_local_command.erl`; callers decide what each outcome means.
+//// directory they are about. Callers decide what each outcome means.
 
-import gleam/dynamic.{type Dynamic}
-import gleam/erlang/atom
-import gleam/erlang/charlist.{type Charlist}
+import albedo/clock
+import albedo/harness/sdk/port_program
+import albedo/harness/sdk/subprocess
+import gleam/bit_array
+import gleam/erlang/port.{type Port}
+import gleam/list
 
 /// How a command that was found on `PATH` ended.
 pub type Outcome {
@@ -19,7 +21,7 @@ pub type Outcome {
 
 /// Run `program` from `PATH` in `cwd`. `Error(Nil)` when it is not on
 /// `PATH`. With `merge_stderr` its stderr joins the output. Output past
-/// `cap` bytes is discarded.
+/// `cap` bytes is discarded; the chunk that crosses it is kept.
 pub fn run(
   program: String,
   args: List(String),
@@ -28,23 +30,60 @@ pub fn run(
   merge_stderr merge_stderr: Bool,
   cap cap: Int,
 ) -> Result(Outcome, Nil) {
-  let executable = find_executable(charlist.from_string(program))
-  case executable == atom.to_dynamic(atom.create("false")) {
-    True -> Error(Nil)
-    False ->
-      Ok(native_run(executable, args, cwd, timeout_ms, merge_stderr, cap))
+  case port_program.find_executable(program) {
+    Error(Nil) -> Error(Nil)
+    Ok(executable) -> {
+      let merge = case merge_stderr {
+        True -> [port_program.StderrToStdout]
+        False -> []
+      }
+      let settings = [
+        port_program.Args(args),
+        port_program.Cd(cwd),
+        port_program.ExitStatus,
+        port_program.Binary,
+        port_program.Hide,
+        port_program.Env(subprocess.command_environment()),
+        ..merge
+      ]
+      case port_program.start(executable, settings) {
+        Error(reason) -> Ok(Failed(reason))
+        Ok(port) ->
+          Ok(drain(port, [], 0, cap, clock.monotonic_ms() + timeout_ms))
+      }
+    }
   }
 }
 
-@external(erlang, "os", "find_executable")
-fn find_executable(name: Charlist) -> Dynamic
-
-@external(erlang, "albedo_local_command", "run")
-fn native_run(
-  executable: Dynamic,
-  args: List(String),
-  cwd: String,
-  timeout_ms: Int,
-  merge_stderr: Bool,
+fn drain(
+  port: Port,
+  kept: List(BitArray),
+  size: Int,
   cap: Int,
-) -> Outcome
+  deadline: Int,
+) -> Outcome {
+  case port_program.next(port, port_program.remaining(deadline)) {
+    Ok(port_program.Data(_)) if size >= cap ->
+      drain(port, kept, size, cap, deadline)
+    Ok(port_program.Data(data)) ->
+      drain(
+        port,
+        [data, ..kept],
+        size + bit_array.byte_size(data),
+        cap,
+        deadline,
+      )
+    Ok(port_program.Exited(status)) ->
+      Exited(status, unchecked_text(bit_array.concat(list.reverse(kept))))
+    Ok(_) -> drain(port, kept, size, cap, deadline)
+    Error(Nil) -> {
+      port_program.kill(port)
+      TimedOut
+    }
+  }
+}
+
+/// The command's output as the caller's text. It is not checked: callers
+/// have always read the bytes the command wrote.
+@external(erlang, "gleam_stdlib", "identity")
+fn unchecked_text(bytes: BitArray) -> String

@@ -151,7 +151,7 @@ fn advance(envelope: String) -> Result(String, String) {
           usage,
           ["advance", "-"],
           Some(envelope <> "\n"),
-          dynamic.list([]),
+          [],
           advance_timeout_ms,
           None,
         )

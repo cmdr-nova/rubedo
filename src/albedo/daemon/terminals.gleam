@@ -11,10 +11,10 @@
 
 import albedo/actor_call
 import albedo/clock
-import albedo/daemon/port_program
 import albedo/harness/kernel/environment
 import albedo/harness/kernel/python_tree
 import albedo/harness/process_name as python_name
+import albedo/harness/sdk/port_program
 import albedo/harness/sdk/protect
 import gleam/bit_array
 import gleam/dict.{type Dict}

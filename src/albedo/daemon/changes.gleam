@@ -17,6 +17,8 @@ import albedo/clock
 import albedo/daemon/disk
 import albedo/daemon/folders
 import albedo/harness/location
+import albedo/harness/sdk/port_program
+import albedo/harness/sdk/subprocess
 import albedo/harness/ssh
 import albedo/harness/vcs
 import albedo/text_scalars
@@ -26,6 +28,7 @@ import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
+import gleam/erlang/port.{type Port}
 import gleam/erlang/process
 import gleam/int
 import gleam/json
@@ -1128,15 +1131,69 @@ fn run_all(
 }
 
 /// One command, through its port: `Late` when it outlives `timeout_ms`, and
-/// its stdout kept up to `cap` bytes.
-@external(erlang, "albedo_changes", "run")
+/// its stdout kept up to `cap` bytes. Stderr is dropped: a missing upstream
+/// candidate fails on every poll, and the daemon log is no place for that.
 fn run(
   program: String,
   arguments: List(String),
   cwd: String,
   timeout_ms: Int,
   cap: Int,
-) -> Result(Ran, RunError)
+) -> Result(Ran, RunError) {
+  case
+    port_program.find_executable(program),
+    port_program.find_executable("sh")
+  {
+    Ok(executable), Ok(sh) -> {
+      let quiet = ["-c", "exec \"$0\" \"$@\" 2>/dev/null", executable]
+      case
+        port_program.start(sh, [
+          port_program.Args(list.append(quiet, arguments)),
+          port_program.Cd(cwd),
+          port_program.ExitStatus,
+          port_program.Binary,
+          port_program.Hide,
+          port_program.Env(subprocess.command_environment()),
+        ])
+      {
+        Ok(port) -> drain(port, [], 0, cap, clock.monotonic_ms() + timeout_ms)
+        Error(_) -> Error(Missing)
+      }
+    }
+    _, _ -> Error(Missing)
+  }
+}
+
+/// Reads stdout until the program exits, keeping chunks while under `cap`
+/// and counting every byte, so `truncated` is exact.
+fn drain(
+  port: Port,
+  kept: List(BitArray),
+  size: Int,
+  cap: Int,
+  deadline: Int,
+) -> Result(Ran, RunError) {
+  case port_program.next(port, port_program.remaining(deadline)) {
+    Ok(port_program.Data(data)) -> {
+      let kept = case size >= cap {
+        True -> kept
+        False -> [data, ..kept]
+      }
+      drain(port, kept, size + bit_array.byte_size(data), cap, deadline)
+    }
+    Ok(port_program.Exited(status)) -> {
+      let bytes = bit_array.concat(list.reverse(kept))
+      let length = int.min(cap, bit_array.byte_size(bytes))
+      let assert Ok(stdout) = bit_array.slice(bytes, 0, length)
+      Ok(Ran(status, stdout, size > cap))
+    }
+    Ok(_) -> drain(port, kept, size, cap, deadline)
+    Error(Nil) -> {
+      port_program.kill(port)
+      Error(Late)
+    }
+  }
+}
 
 /// Lines are counted only in files up to this many bytes.
 const counted_bytes = 67_108_864

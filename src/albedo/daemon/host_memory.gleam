@@ -2,7 +2,7 @@
 //// memory, kernel resident sizes, the kernel pressure flag, and idle heap
 //// collection.
 
-import albedo/daemon/port_program
+import albedo/harness/sdk/port_program
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

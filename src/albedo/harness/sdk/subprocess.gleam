@@ -4,12 +4,16 @@
 //// that cannot run or times out answers 126: the feed routes around either
 //// the same way.
 
+import albedo/clock
+import albedo/harness/sdk/port_program
+import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
 import gleam/erlang/charlist.{type Charlist}
+import gleam/erlang/port.{type Port}
 import gleam/int
 import gleam/list
-import gleam/option.{type Option, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/string
 
 const default_timeout_ms = 15_000
@@ -46,7 +50,11 @@ pub fn run_with_environment(
   timeout_ms: Option(Int),
   environment: List(#(String, String)),
 ) -> #(Int, String) {
-  run_bounded(program, args, stdin, timeout_ms, to_dynamic(environment))
+  let environment =
+    list.map(environment, fn(entry) {
+      #(binary_to_list(entry.0), to_dynamic(binary_to_list(entry.1)))
+    })
+  run_bounded(program, args, stdin, timeout_ms, environment)
 }
 
 fn run_bounded(
@@ -54,7 +62,7 @@ fn run_bounded(
   args: List(String),
   stdin: Option(String),
   timeout_ms: Option(Int),
-  environment: Dynamic,
+  environment: List(#(Charlist, Dynamic)),
 ) -> #(Int, String) {
   let timeout = case timeout_ms {
     Some(ms) if ms > 0 -> int.min(ms, timeout_cap_ms)
@@ -93,7 +101,7 @@ pub fn on_path(name: String) -> Result(String, Nil) {
 /// The port environment for a command: every daemon variable outside the
 /// allowlist is removed by name, because a port's environment adds to the
 /// inherited one rather than replacing it.
-pub fn command_environment() -> Dynamic {
+pub fn command_environment() -> List(#(Charlist, Dynamic)) {
   os_env()
   |> list.map(fn(entry) {
     case list.contains(allowed_environment, charlist.to_string(entry.0)) {
@@ -101,7 +109,6 @@ pub fn command_environment() -> Dynamic {
       False -> #(entry.0, to_dynamic(False))
     }
   })
-  |> to_dynamic
 }
 
 /// A native port environment: names to values, or to `false` to unset.
@@ -141,16 +148,81 @@ pub type Exit {
 
 /// Runs `executable` until it exits or `timeout_ms` passes, writing `stdin`
 /// first without a newline. `environment` is a native port environment.
-/// `cap` bounds the stdout kept. Stderr is not collected.
-@external(erlang, "albedo_usage_core", "run")
+/// `cap` bounds the stdout kept; the rest is read and discarded. Stderr is
+/// not collected. Nothing the input or the output carries is logged: both
+/// can hold credentials.
 pub fn run(
   executable: String,
   args: List(String),
   stdin: Option(String),
-  environment: Dynamic,
+  environment: List(#(Charlist, Dynamic)),
   timeout_ms: Int,
   cap: Option(Int),
-) -> Exit
+) -> Exit {
+  let port =
+    port_program.open(executable, [
+      port_program.Args(args),
+      port_program.ExitStatus,
+      port_program.Binary,
+      port_program.Hide,
+      port_program.Env(environment),
+    ])
+  case stdin {
+    Some(data) -> port_program.command(port, bit_array.from_string(data))
+    None -> Nil
+  }
+  // The deadline is computed once and counts down across every chunk, so a
+  // child that trickles a byte now and then still times out.
+  drain(port, [], 0, cap, clock.monotonic_ms() + timeout_ms)
+}
+
+fn drain(
+  port: Port,
+  kept: List(BitArray),
+  size: Int,
+  cap: Option(Int),
+  deadline: Int,
+) -> Exit {
+  case port_program.next(port, port_program.remaining(deadline)) {
+    Ok(port_program.Data(data)) -> {
+      let #(data, size) = capped(size, cap, data)
+      let kept = case data {
+        <<>> -> kept
+        _ -> [data, ..kept]
+      }
+      drain(port, kept, size, cap, deadline)
+    }
+    Ok(port_program.Exited(status)) -> {
+      port_program.close(port)
+      Exited(status, unchecked_text(bit_array.concat(list.reverse(kept))))
+    }
+    Ok(_) -> drain(port, kept, size, cap, deadline)
+    Error(Nil) -> {
+      port_program.kill(port)
+      TimedOut
+    }
+  }
+}
+
+/// The part of `data` that fits under `cap` after `size` bytes, and the new
+/// size.
+fn capped(size: Int, cap: Option(Int), data: BitArray) -> #(BitArray, Int) {
+  let length = bit_array.byte_size(data)
+  case cap {
+    None -> #(data, size + length)
+    Some(limit) if size >= limit -> #(<<>>, size)
+    Some(limit) if length <= limit - size -> #(data, size + length)
+    Some(limit) -> {
+      let assert Ok(head) = bit_array.slice(data, 0, limit - size)
+      #(head, limit)
+    }
+  }
+}
+
+/// The child's stdout as the caller's text. It is not checked: callers have
+/// always read the bytes the child wrote.
+@external(erlang, "gleam_stdlib", "identity")
+fn unchecked_text(bytes: BitArray) -> String
 
 @external(erlang, "os", "env")
 fn os_env() -> List(#(Charlist, Charlist))

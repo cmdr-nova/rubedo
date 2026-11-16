@@ -4,6 +4,7 @@
 //// cannot collide. Snapcompact renders frames through it, and requests fit
 //// oversized images with `fit`.
 
+import albedo/harness/sdk/port_program
 import albedo/harness/sdk/priv
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/subprocess
@@ -185,14 +186,33 @@ fn ok() -> Dynamic {
   atom.to_dynamic(atom.create("ok"))
 }
 
-/// The port that runs the binary, which stays Erlang: Gleam has no port
-/// library.
-@external(erlang, "albedo_render", "run")
+/// The binary's stdout, with stderr merged in so failures explain
+/// themselves. `timeout_ms` bounds each wait for output.
 fn run_port(
   executable: String,
   args: List(String),
   timeout_ms: Int,
-) -> Result(BitArray, String)
+) -> Result(BitArray, String) {
+  let port =
+    port_program.open(executable, [
+      port_program.Args(args),
+      port_program.ExitStatus,
+      port_program.Binary,
+      port_program.Hide,
+      port_program.StderrToStdout,
+    ])
+  case port_program.collect(port, timeout_ms) {
+    Ok(#(0, output)) -> Ok(output)
+    Ok(#(_, output)) ->
+      Error(unchecked_text(<<"renderer failed: ":utf8, output:bits>>))
+    Error(Nil) -> Error("the renderer timed out")
+  }
+}
+
+/// The renderer's report as text. It is not checked: callers have always
+/// read the bytes it wrote.
+@external(erlang, "gleam_stdlib", "identity")
+fn unchecked_text(bytes: BitArray) -> String
 
 @external(erlang, "filename", "join")
 fn join(directory: String, name: String) -> String

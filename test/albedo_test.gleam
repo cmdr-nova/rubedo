@@ -1,6 +1,5 @@
 import albedo/harness/sdk/priv
 import albedo/harness/sdk/subprocess
-import gleam/dynamic
 import gleam/int
 import gleam/io
 import gleam/option.{None}
@@ -32,7 +31,7 @@ fn ensure_renderer() -> Nil {
           "native/render/install.sh",
           [],
           None,
-          dynamic.list([]),
+          [],
           build_timeout_ms,
           None,
         )

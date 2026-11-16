@@ -3,9 +3,9 @@
 
 import albedo/daemon/boot_code
 import albedo/daemon/build_identity
-import albedo/daemon/port_program
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/getenv
+import albedo/harness/sdk/port_program
 import albedo/harness/sdk/protect
 import gleam/bit_array
 import gleam/crypto

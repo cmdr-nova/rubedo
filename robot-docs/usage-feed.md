@@ -4,10 +4,10 @@ The usage feed drives the `usage-core` executable to obtain provider account and
 limit reports. [`usage_feed.gleam`](../src/albedo/harness/sdk/usage_feed.gleam)
 owns the round loop, report types, executable resolution, and request answers.
 [`subprocess.gleam`](../src/albedo/harness/sdk/subprocess.gleam) owns the
-command policy. The port binding
-[`albedo_usage_core.erl`](../src/albedo/harness/sdk/albedo_usage_core.erl) owns
-the port I/O, the timeout kill, and the stdout cap it is given. The daemon quota
-component consumes the report in
+command policy, the port I/O and the stdout cap it is given, over the shared
+port binding in
+[`port_program.gleam`](../src/albedo/harness/sdk/port_program.gleam), which owns
+the timeout kill. The daemon quota component consumes the report in
 [`quota.gleam`](../src/albedo/daemon/quota.gleam).
 
 ## Rounds and errors
@@ -35,9 +35,8 @@ PATH, HOME, locale, timezone, and proxy variables. Their timeout defaults to 15
 seconds and is capped at 60 seconds. Stdout is capped at 64 KiB. An unavailable
 command or timeout returns status 126. See `execute` and `command_environment`
 in [`subprocess.gleam`](../src/albedo/harness/sdk/subprocess.gleam). The timeout
-cleanup in `kill` uses a `kill` executable on PATH. Core Erlang callers reach
-`command_env` and `kill` in
-[`albedo_usage_core.erl`](../src/albedo/harness/sdk/albedo_usage_core.erl).
+cleanup in `port_program.kill` uses a `kill` executable on PATH. Local commands
+and change listings use the same `command_environment` and `kill`.
 
 The executable resolves through `ALBEDO_USAGE_CORE` when set, otherwise
 `priv/bin/usage` and then PATH. The priv directory comes from

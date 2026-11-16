@@ -4,8 +4,8 @@
 ////
 //// Code paths stay character lists, as the code server keeps them.
 
-import albedo/daemon/port_program
 import albedo/harness/sdk/getenv
+import albedo/harness/sdk/port_program
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/term
 import gleam/dict

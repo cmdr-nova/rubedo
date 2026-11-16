@@ -85,10 +85,9 @@ joiners, independently. Nonpositive advance, width, or row count, or a frame
 with no cells, returns no pages. `render_frames` writes every missing chunk to
 one scratch directory and renders them in one
 [`sdk/renderer`](../src/albedo/harness/sdk/renderer.gleam) run. Input names sort
-in chunk order. `sdk/renderer` finds the binary and sets the 30-second timeout.
-The port that runs it is
-[`albedo_render`](../src/albedo/harness/albedo_render.erl), which stays Erlang
-because Gleam has no port library.
+in chunk order. `sdk/renderer` finds the binary, sets the 30-second timeout and
+runs it through
+[`sdk/port_program`](../src/albedo/harness/sdk/port_program.gleam).
 
 The other strategies have their own state and configuration in
 [`rolling`](../src/albedo/harness/extensions/rolling/strategy.gleam),
