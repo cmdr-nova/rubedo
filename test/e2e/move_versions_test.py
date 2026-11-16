@@ -17,7 +17,6 @@ session (see robot-docs/workspaces.md, "Moves between versions"). move_test
 covers the check against a target of this build.
 """
 
-import functools
 import hashlib
 import hmac
 import json
@@ -25,7 +24,6 @@ import os
 import shlex
 import shutil
 import sqlite3
-import subprocess
 import tempfile
 import unittest
 import urllib.error
@@ -47,7 +45,6 @@ from _transfer_support import (
 )
 from harness import (
     OFFLINE,
-    ROOT,
     Provider,
     fresh_prompt,
     operation_id,
@@ -55,6 +52,7 @@ from harness import (
     python,
     text,
 )
+from reference_support import run_reference
 
 FAKE_SSH = """#!/bin/sh
 query=
@@ -82,17 +80,6 @@ HOOK = "deploys"
 DELIVERY = b'{"status":"deployed"}'
 
 
-@functools.cache
-def reference():
-    """The reference build's directory, built on first use."""
-    built = subprocess.run(
-        [str(ROOT / "test/reference-daemon.sh")], text=True, capture_output=True
-    )
-    if built.returncode:
-        raise RuntimeError("building the reference daemon failed:\n" + built.stderr)
-    return Path(built.stdout.strip().splitlines()[-1])
-
-
 def body(daemon, path, payload=None, *, method=None, headers=None):
     with daemon.api(path, payload, method=method, headers=headers) as response:
         return json.load(response)
@@ -115,7 +102,6 @@ class MixedVersionMoves(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, True)
         self.hosts = self.root / "hosts"
         self.hosts.mkdir()
-        build = reference()
 
         def prepare(daemon):
             config = {
@@ -138,9 +124,7 @@ class MixedVersionMoves(unittest.TestCase):
 
         def prepare_reference(daemon):
             prepare(daemon)
-            daemon.env["ALBEDO_DAEMON"] = str(build / "daemon" / "albedo-daemon")
-            daemon.env["ALBEDO_TEST_CLI"] = str(build / "albedo")
-            daemon.env["ALBEDO_ROOT"] = str(build / "src")
+            run_reference(daemon)
 
         self.current = peer_daemon("versions-current", prepare)
         self.reference = peer_daemon("versions-reference", prepare_reference)

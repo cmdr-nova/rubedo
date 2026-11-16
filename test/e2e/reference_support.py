@@ -1,0 +1,31 @@
+"""The reference build that mixed-version scenarios run beside this checkout.
+
+test/reference-daemon.sh pins, builds, and caches it; robot-docs/testing.md
+("Mixed-version moves") says when to bump the pin.
+"""
+
+import functools
+import subprocess
+from pathlib import Path
+
+from harness import ROOT
+
+
+@functools.cache
+def reference():
+    """The reference build's directory, built on first use."""
+    built = subprocess.run(
+        [str(ROOT / "test/reference-daemon.sh")], text=True, capture_output=True
+    )
+    if built.returncode:
+        raise RuntimeError("building the reference daemon failed:\n" + built.stderr)
+    return Path(built.stdout.strip().splitlines()[-1])
+
+
+def run_reference(daemon):
+    """Point `daemon`'s environment at the reference daemon and its CLI, so
+    its next boot runs the older build on the same home."""
+    build = reference()
+    daemon.env["ALBEDO_DAEMON"] = str(build / "daemon" / "albedo-daemon")
+    daemon.env["ALBEDO_TEST_CLI"] = str(build / "albedo")
+    daemon.env["ALBEDO_ROOT"] = str(build / "src")
