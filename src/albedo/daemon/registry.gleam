@@ -1978,6 +1978,7 @@ fn commit_creation(
           Some(input_id),
           None,
           [],
+          None,
         )
       let input = session_creation.task_input(input_id, id, task)
       use _ <- result.try(operations.validate_id(input_id, usage.now()))

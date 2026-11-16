@@ -55,8 +55,9 @@ pub type Caller {
 
 pub type Outcome {
   Data(json.Json)
-  /// One user turn: the label shown in the transcript and the model-visible text.
-  Turn(display: String, text: String)
+  /// One user turn: the label shown in the transcript, the model-visible text,
+  /// and the skill it loads when it is a skill activation.
+  Turn(display: String, text: String, skill: Option(skills_catalog.Load))
 }
 
 /// Failures a state caller may distinguish without inspecting display text.
@@ -502,7 +503,7 @@ pub fn prepare_input(
   selected: Command(Context),
   context: Context,
   supplied: Dict(String, String),
-) -> Result(#(String, String), String) {
+) -> Result(#(String, String, Option(skills_catalog.Load)), String) {
   use _ <- result.try(case selected.user_turn {
     True -> Ok(Nil)
     False -> Error("command is an HTTP resource operation")
@@ -525,7 +526,7 @@ pub fn prepare_input(
     protect.guarded(fn() { selected.run(read_only, UserCall, arguments) }),
   )
   case outcome {
-    Turn(display, text) -> Ok(#(display, text))
+    Turn(display, text, skill) -> Ok(#(display, text, skill))
     Data(_) -> Error("input command did not produce a turn")
   }
 }
@@ -549,20 +550,20 @@ fn run(
     protect.guarded(fn() { command.run(context, caller, args) }),
   )
   case caller, outcome {
-    ModelCall, Turn(_, _) ->
+    ModelCall, Turn(..) ->
       Error(
         command.name
         <> " submits a user turn and cannot run from the model; ask the user to run it",
       )
-    UserCall, Turn(display, text) if command.user_turn -> {
+    UserCall, Turn(display, text, skill) if command.user_turn -> {
       use _ <- result.try(
         context.state(Submit(display, text, client))
         |> result.map_error(state_error_text)
         |> result.replace(Nil),
       )
-      Ok(Turn(display, text))
+      Ok(Turn(display, text, skill))
     }
-    UserCall, Turn(_, _) ->
+    UserCall, Turn(..) ->
       Error(command.name <> " returned a turn but is not a user-turn command")
     UserCall, Data(_) if command.user_turn ->
       Error(command.name <> " is a user-turn command but returned data")
@@ -701,7 +702,7 @@ fn run_request(
     Ok(#(name, supplied, raw)) ->
       case call(commands, context, ModelCall, "kernel", name, supplied, raw) {
         Ok(Data(value)) -> Ok(value)
-        Ok(Turn(_, _)) ->
+        Ok(Turn(..)) ->
           Error(#("commands", "command submitted a turn from the model"))
         Error(message) -> Error(#("commands", message))
       }

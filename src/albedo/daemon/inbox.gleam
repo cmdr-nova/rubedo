@@ -31,6 +31,7 @@ fn letter_submission(letter: Letter) -> Submission {
     None,
     None,
     [],
+    None,
   )
 }
 
@@ -50,6 +51,7 @@ fn submission(row: mail.Waiting) -> Submission {
       None,
       None,
       [],
+      None,
     )
   }
   case row.payload, letter.kind {

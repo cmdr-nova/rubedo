@@ -966,32 +966,32 @@ fn prepare_input(
         Some(input_id),
         None,
         attached,
+        None,
       ))
     }
     http_api.ContinueInput(_) -> Ok(session.continuation(client, input_id))
     http_api.AcpPromptInput(blocks) -> {
       let text = acp.render(blocks)
-      Ok(
-        turn.Submission(
-          text,
-          text,
-          client,
-          turn.Acp,
-          [],
-          Some(input_id),
-          Some(input_id),
-          Some(string.join(
-            list.filter_map(blocks, fn(block) {
-              case block {
-                acp.TextBlock(text:, ..) -> Ok(text)
-                _ -> Error(Nil)
-              }
-            }),
-            "\n",
-          )),
-          [],
-        ),
-      )
+      Ok(turn.Submission(
+        text,
+        text,
+        client,
+        turn.Acp,
+        [],
+        Some(input_id),
+        Some(input_id),
+        Some(string.join(
+          list.filter_map(blocks, fn(block) {
+            case block {
+              acp.TextBlock(text:, ..) -> Ok(text)
+              _ -> Error(Nil)
+            }
+          }),
+          "\n",
+        )),
+        [],
+        None,
+      ))
     }
     http_api.SkillInput(candidate_id, revision, arguments, _) -> {
       use capture <- result.try(session.capture(worker))
@@ -1035,19 +1035,18 @@ fn prepare_input(
       use activation <- result.try(
         activate(context, arguments) |> refusal.storage,
       )
-      Ok(
-        turn.Submission(
-          skills.activation_display(activation),
-          skills.activation_prompt(activation),
-          client,
-          turn.Chat,
-          [],
-          Some(input_id),
-          Some(input_id),
-          None,
-          [],
-        ),
-      )
+      Ok(turn.Submission(
+        skills.activation_display(activation),
+        skills.activation_prompt(activation),
+        client,
+        turn.Chat,
+        [],
+        Some(input_id),
+        Some(input_id),
+        None,
+        [],
+        Some(skills.activation_loaded(activation)),
+      ))
     }
     http_api.CommandInput(command_id, supplied, _) -> {
       use #(commands, context) <- result.try(
@@ -1063,22 +1062,21 @@ fn prepare_input(
           "command arguments must be declared strings",
         )),
       )
-      use #(display, text) <- result.try(
+      use #(display, text, skill) <- result.try(
         command.prepare_input(selected, context, arguments) |> refusal.storage,
       )
-      Ok(
-        turn.Submission(
-          display,
-          text,
-          client,
-          turn.Chat,
-          [],
-          Some(input_id),
-          Some(input_id),
-          None,
-          [],
-        ),
-      )
+      Ok(turn.Submission(
+        display,
+        text,
+        client,
+        turn.Chat,
+        [],
+        Some(input_id),
+        Some(input_id),
+        None,
+        [],
+        skill,
+      ))
     }
   }
 }

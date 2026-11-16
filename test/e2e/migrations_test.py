@@ -384,7 +384,15 @@ class MigrationsTest(unittest.TestCase):
                     {"kind": "letter"},
                     {"kind": "letter"},
                     {"kind": "said", "shown": "read this\n"},
-                    {"kind": "said", "shown": "/review the diff"},
+                    {
+                        "kind": "activation",
+                        "line": "/review the diff",
+                        "skill": {
+                            "name": "review",
+                            "scope": "user",
+                            "source": "/skills/review/SKILL.md",
+                        },
+                    },
                 ],
             )
 

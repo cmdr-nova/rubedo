@@ -206,8 +206,8 @@ fn project_row(
               }
               // a user's slash activation reads as its command; the prompt
               // it submitted names the skill it loaded
-              let metadata = case kind, skills.activation_load(text) {
-                "user", Some(load) -> [
+              let metadata = case kind, ownership.kind {
+                "user", Some(transcript.Activation(_, load)) -> [
                   Value("skill", skills.load_json(load)),
                   ..metadata
                 ]
@@ -396,6 +396,7 @@ fn user_view(
         transcript.Said(shown) ->
           Some(#("user", option.unwrap(shown, text), None))
         transcript.Letter -> Some(#("user", text, None))
+        transcript.Activation(line, _) -> Some(#("user", line, None))
       }
   }
 }

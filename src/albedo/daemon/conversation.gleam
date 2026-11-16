@@ -1425,6 +1425,7 @@ pub fn latest_user(
       types.User(text) | types.UserImage(text, _) ->
         case option.unwrap(row.1, transcript.Said(None)) {
           transcript.Said(shown) -> Some(option.unwrap(shown, text))
+          transcript.Activation(line, _) -> Some(line)
           _ -> latest
         }
       _ -> latest

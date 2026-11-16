@@ -160,6 +160,7 @@ fn skill_command(
           Ok(command.Turn(
             catalog.activation_display(activation),
             catalog.activation_prompt(activation),
+            Some(catalog.activation_loaded(activation)),
           ))
         }
         command.ModelCall -> {

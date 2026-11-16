@@ -33,7 +33,18 @@ pub fn displays_saved_before_file_metadata_read_without_files_test() -> Nil {
 pub fn submissions_saved_before_file_metadata_read_without_files_test() -> Nil {
   let tag = atom.create("submission")
   let expected =
-    turn.Submission("shown", "sent", "c", turn.Chat, [], None, None, None, [])
+    turn.Submission(
+      "shown",
+      "sent",
+      "c",
+      turn.Chat,
+      [],
+      None,
+      None,
+      None,
+      [],
+      None,
+    )
   turn.decode(encode(#(tag, "shown", "sent", "c", turn.Chat, [], None, None)))
   |> should.equal(expected)
   turn.decode(

@@ -7,6 +7,7 @@
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/session_info
+import albedo/harness/skills/catalog as skills_catalog
 
 import albedo/daemon/conversation
 import albedo/daemon/operations
@@ -57,6 +58,8 @@ pub type Submission {
     title_text: Option(String),
     /// Names and sizes of attached files; `text` alone carries their paths.
     files: List(operations.FileMetadata),
+    /// The skill a slash activation loads.
+    skill: Option(skills_catalog.Load),
   )
 }
 
@@ -64,8 +67,8 @@ pub type Submission {
 @external(erlang, "erlang", "term_to_binary")
 pub fn encode(submission: Submission) -> BitArray
 
-/// Decode a saved submission. Submissions saved before title text or attached
-/// files lack those fields, which read as absent.
+/// Decode a saved submission. Submissions saved before title text, attached
+/// files or a loaded skill lack those fields, which read as absent.
 pub fn decode(payload: BitArray) -> Submission {
   let saved = safe_term(payload)
   let current = case saved_fields(saved) {
@@ -73,7 +76,12 @@ pub fn decode(payload: BitArray) -> Submission {
       saved
       |> append_element(atom.to_dynamic(atom.create("none")))
       |> append_element(dynamic.list([]))
-    9 -> append_element(saved, dynamic.list([]))
+      |> append_element(atom.to_dynamic(atom.create("none")))
+    9 ->
+      saved
+      |> append_element(dynamic.list([]))
+      |> append_element(atom.to_dynamic(atom.create("none")))
+    10 -> append_element(saved, atom.to_dynamic(atom.create("none")))
     _ -> saved
   }
   unsafe_coerce(current)
@@ -104,7 +112,7 @@ fn safe_term(payload: BitArray) -> Dynamic {
       list.each(
         [
           "albedo@openai_api@types", "albedo@harness@sdk@letter",
-          "albedo@daemon@operations",
+          "albedo@daemon@operations", "albedo@harness@skills@catalog",
         ],
         fn(module) { ensure_loaded(atom.create(module)) },
       )

@@ -140,12 +140,14 @@ fn add_command() -> command.Command(command.Invocation) {
           Ok(command.Turn(
             "/checklist",
             "Review this session's checklist with await checklist.items(): check off what is done and tell me what is still open.",
+            None,
           ))
         Ok(item) ->
           Ok(command.Turn(
             "/checklist " <> item,
             "Add this to the session checklist with await checklist.add(...), then carry on: "
               <> item,
+            None,
           ))
       }
     },

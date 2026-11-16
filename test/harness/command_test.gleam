@@ -22,7 +22,7 @@ fn demo() -> command.Command(command.Context) {
     fn(_context, caller, args) {
       let arguments = dict.get(args, "arguments") |> result.unwrap("")
       case caller {
-        UserCall -> Ok(Turn("/demo " <> arguments, "turn " <> arguments))
+        UserCall -> Ok(Turn("/demo " <> arguments, "turn " <> arguments, None))
         ModelCall -> Ok(Data(json.string("data " <> arguments)))
       }
     },

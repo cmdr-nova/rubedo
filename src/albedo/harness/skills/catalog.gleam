@@ -6,10 +6,8 @@ import albedo/harness/project_files
 import albedo/harness/shipped
 import albedo/harness/skills/files
 import gleam/bit_array
-import gleam/dynamic/decode
 import gleam/json
 import gleam/list
-import gleam/option.{type Option, None}
 import gleam/result
 import gleam/string
 
@@ -334,13 +332,6 @@ pub fn activation_loaded(activation: Activation) -> Load {
   Load(activation.name, activation.scope, activation.source)
 }
 
-/// The skill a user's slash activation loaded, read back from the prompt
-/// `activation_prompt` wrote; None for any other user input. Activations
-/// from before scope was recorded read as an empty scope.
-pub fn activation_load(prompt: String) -> Option(Load) {
-  activation_fields(prompt) |> option.map(fn(fields) { fields.0 })
-}
-
 /// What a user's slash activation shows in the transcript: `/<command> <arguments>`.
 pub fn activation_display(activation: Activation) -> String {
   slash_line(activation.name, activation.arguments)
@@ -350,27 +341,6 @@ fn slash_line(name: String, arguments: String) -> String {
   case arguments {
     "" -> command_name(name)
     _ -> command_name(name) <> " " <> arguments
-  }
-}
-
-fn activation_fields(prompt: String) -> Option(#(Load, String)) {
-  case string.split_once(prompt, "\n") {
-    Ok(#(head, body)) if head <> "\n" == activation_preamble ->
-      json.parse(body, {
-        use kind <- decode.field("type", decode.string)
-        use name <- decode.field("name", decode.string)
-        use source <- decode.field("source", decode.string)
-        use scope_name <- decode.optional_field("scope", "user", decode.string)
-        let scope = parse_scope(scope_name) |> result.unwrap(User)
-        use arguments <- decode.optional_field("arguments", "", decode.string)
-        let fields = #(Load(name, scope, source), arguments)
-        case kind {
-          "skill_activation" -> decode.success(fields)
-          _ -> decode.failure(fields, "skill activation")
-        }
-      })
-      |> option.from_result
-    _ -> None
   }
 }
 

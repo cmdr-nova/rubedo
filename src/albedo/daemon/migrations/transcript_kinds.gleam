@@ -84,13 +84,18 @@ fn classify(text: String) -> Kind {
     True, _, _ -> transcript.Notice
     _, Some(#(origin, body)), _ -> transcript.Note(origin, body)
     _, _, True -> transcript.Letter
-    _, _, _ -> {
-      let shown = activation_line(said) |> option.unwrap(said)
-      transcript.Said(case shown == text {
-        True -> None
-        False -> Some(shown)
-      })
-    }
+    _, _, _ ->
+      case activation(said) {
+        Some(#(skill, arguments)) ->
+          transcript.Activation(slash(skill.name, arguments), skill)
+        None -> {
+          let shown = mention_message(said) |> option.unwrap(said)
+          transcript.Said(case shown == text {
+            True -> None
+            False -> Some(shown)
+          })
+        }
+      }
   }
 }
 
@@ -162,9 +167,8 @@ const mention_preamble =
 const activation_preamble =
   "An explicitly requested Agent Skill activation follows as JSON. Apply its instructions to the supplied arguments. Resolve relative paths from the installed skill directory containing source, even when source is a symlink to instructions elsewhere. Do not execute bundled scripts merely because they exist.\n"
 
-/// What the person typed for a skill activation or a message mentioning
-/// skills.
-fn activation_line(prompt: String) -> Option(String) {
+/// The message a prompt that mentions skills carries.
+fn mention_message(prompt: String) -> Option(String) {
   case string.split_once(prompt, "\n") {
     Ok(#(head, body)) if head <> "\n" == mention_preamble ->
       json.parse(body, {
@@ -172,15 +176,26 @@ fn activation_line(prompt: String) -> Option(String) {
         decode.success(message)
       })
       |> option.from_result
+    _ -> None
+  }
+}
+
+/// The skill a slash activation prompt loads, and the arguments it was
+/// typed with.
+fn activation(prompt: String) -> Option(#(skills.Load, String)) {
+  case string.split_once(prompt, "\n") {
     Ok(#(head, body)) if head <> "\n" == activation_preamble ->
       json.parse(body, {
         use kind <- decode.field("type", decode.string)
         use name <- decode.field("name", decode.string)
-        use _source <- decode.field("source", decode.string)
+        use source <- decode.field("source", decode.string)
+        use scope_name <- decode.optional_field("scope", "user", decode.string)
+        let scope = skills.parse_scope(scope_name) |> result.unwrap(skills.User)
         use arguments <- decode.optional_field("arguments", "", decode.string)
+        let fields = #(skills.Load(name, scope, source), arguments)
         case kind {
-          "skill_activation" -> decode.success(slash(name, arguments))
-          _ -> decode.failure("", "skill activation")
+          "skill_activation" -> decode.success(fields)
+          _ -> decode.failure(fields, "skill activation")
         }
       })
       |> option.from_result

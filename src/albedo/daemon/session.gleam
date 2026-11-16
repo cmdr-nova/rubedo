@@ -109,6 +109,7 @@ fn restart_note() -> Submission {
     None,
     None,
     [],
+    None,
   )
 }
 
@@ -3950,6 +3951,7 @@ fn command_op(
           None,
           None,
           [],
+          None,
         ),
       )
       |> result.replace(json.object([#("submitted", json.bool(True))]))
@@ -6320,6 +6322,7 @@ pub fn continuation(client: String, operation_id: String) -> Submission {
     Some(operation_id),
     None,
     [],
+    None,
   )
 }
 

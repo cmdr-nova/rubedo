@@ -1,5 +1,6 @@
 import albedo/clock
 import albedo/harness/sdk/note
+import albedo/harness/skills/catalog.{type Load, Load} as skills
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/json
@@ -62,6 +63,9 @@ pub type Kind {
   Note(origin: String, body: String)
   /// A letter, event or webhook delivery from another agent or outside.
   Letter
+  /// A person's slash activation of a skill: `line` is what they typed, and
+  /// the model reads the activation's instructions instead.
+  Activation(line: String, skill: Load)
 }
 
 /// A note from `origin`: the input the model reads, wrapped in its tag, and
@@ -86,6 +90,12 @@ pub fn kind_json(kind: Kind) -> String {
         #("body", json.string(body)),
       ])
     Letter -> json.object([#("kind", json.string("letter"))])
+    Activation(line, skill) ->
+      json.object([
+        #("kind", json.string("activation")),
+        #("line", json.string(line)),
+        #("skill", skills.load_json(skill)),
+      ])
   }
   |> json.to_string
 }
@@ -114,6 +124,20 @@ fn kind_decoder() -> decode.Decoder(Kind) {
       decode.success(Note(origin, body))
     }
     "letter" -> decode.success(Letter)
+    "activation" -> {
+      use line <- decode.field("line", decode.string)
+      use skill <- decode.field("skill", {
+        use name <- decode.field("name", decode.string)
+        use scope <- decode.field("scope", decode.string)
+        use source <- decode.field("source", decode.string)
+        decode.success(Load(
+          name,
+          skills.parse_scope(scope) |> result.unwrap(skills.User),
+          source,
+        ))
+      })
+      decode.success(Activation(line, skill))
+    }
     _ -> decode.failure(Said(None), "Kind")
   }
 }
@@ -125,6 +149,7 @@ pub fn shown(kind: Kind, text: String) -> Option(String) {
     Said(shown) -> Some(option.unwrap(shown, text))
     Note(_, body) -> Some(body)
     Letter -> Some(text)
+    Activation(line, _) -> Some(line)
     Notice -> None
   }
 }

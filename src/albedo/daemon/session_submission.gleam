@@ -195,6 +195,11 @@ fn row_kind(row: List(Submission)) -> transcript.Kind {
         turn.Note(origin) if origin == session_namespace.notice_origin ->
           transcript.Notice
         turn.Note(origin) -> transcript.Note(origin, first.display)
+        turn.Chat if first.skill != None ->
+          case first.skill {
+            Some(skill) -> transcript.Activation(first.display, skill)
+            None -> transcript.Said(None)
+          }
         turn.Chat | turn.Acp | turn.Shell(_) ->
           transcript.Said(case row_input(row) {
             types.User(text) | types.UserImage(text, _) ->
