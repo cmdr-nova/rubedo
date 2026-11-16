@@ -181,9 +181,18 @@ floor = 1_000_000
 # records lands in one): +16,480 B of WAL and +8,192 B of
 # database writes in a local replay, 1,921,024 -> 1,945,600 B in CI (+24,576,
 # MAD 0).
+# 671de6cd moved extension reads of core tables onto typed operations: a fresh
+# home now creates the mail indexes those reads page through (the undelivered
+# index and the two partial key indexes webhooks files letters under), the
+# webhook delivery indexes (received, per-hook, per-session) and the
+# webhook_upgrades bookkeeping table, each a new root page written to the WAL
+# and backfilled: 1,945,600 -> 2,011,136 B in CI (+65,536, MAD 0). The ceiling
+# leaves the same ~24 KB of headroom the previous raise left, plus room for the
+# opt-in checklist extension's table and index (00a16763), which install
+# creates even when it is not enabled.
 [metrics.disk_written_boot]
 kind = "disk"
-ceiling = 1_970_000
+ceiling = 2_060_000
 floor = 200_000
 
 # Median turn of long after warm-up, the home flushed between turns.
