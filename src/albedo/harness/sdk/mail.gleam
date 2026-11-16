@@ -138,27 +138,74 @@ pub fn queued_in(
   }
 }
 
-/// Up to `limit` of the letters to `recipient` that were never delivered,
-/// waiting or dropped, with IDs after `after`, in ID order, read on the
-/// caller's connection. A producer pages the letters it posted that are
-/// still undelivered here: an index keeps each page to the rows it returns,
-/// however many letters the recipient took before. It needs `Inbox`.
+/// Up to `limit` of the letters filed under `under` (`input.Filed`) that
+/// were never delivered, waiting or dropped, with IDs after `after`, in ID
+/// order, read on the caller's connection. An index on the grouping keeps
+/// each page to the rows it returns, however many letters the grouping or
+/// its recipient took before. It needs `Inbox`.
 pub fn undelivered_in(
   db: storage.Storage,
   connection: sqlight.Connection,
-  recipient: String,
+  under: String,
   after: String,
   limit: Int,
 ) -> Result(List(Status), String) {
   use _ <- result.try(storage.permit(db, module, "undelivered_in"))
+  filed_page(connection, under, "delivered_at IS NULL", after, limit)
+}
+
+/// `undelivered_in` for the letters filed under `under` that were
+/// delivered. It needs `Inbox`.
+pub fn delivered_in(
+  db: storage.Storage,
+  connection: sqlight.Connection,
+  under: String,
+  after: String,
+  limit: Int,
+) -> Result(List(Status), String) {
+  use _ <- result.try(storage.permit(db, module, "delivered_in"))
+  filed_page(connection, under, "delivered_at IS NOT NULL", after, limit)
+}
+
+fn filed_page(
+  connection: sqlight.Connection,
+  under: String,
+  state: String,
+  after: String,
+  limit: Int,
+) -> Result(List(Status), String) {
   store.rows(
     connection,
     "SELECT "
       <> status_columns
-      <> " FROM mail WHERE recipient=? AND delivered_at IS NULL AND id>? ORDER BY id LIMIT ?",
-    [sqlight.text(recipient), sqlight.text(after), sqlight.int(limit)],
+      <> " FROM mail WHERE filed=? AND filed IS NOT NULL AND "
+      <> state
+      <> " AND id>? ORDER BY id LIMIT ?",
+    [sqlight.text(under), sqlight.text(after), sqlight.int(limit)],
     status_decoder(),
   )
+}
+
+/// Files the letters `ids` names under `under`, as `input.Filed` would have
+/// posted them, on the caller's connection. A letter already filed keeps
+/// its grouping. For a producer that posted letters before it filed them.
+/// It needs `Inbox`.
+pub fn file_in(
+  db: storage.Storage,
+  connection: sqlight.Connection,
+  under: String,
+  ids: List(String),
+) -> Result(Nil, String) {
+  use _ <- result.try(storage.permit(db, module, "file_in"))
+  case ids {
+    [] -> Ok(Nil)
+    _ ->
+      store.run(
+        connection,
+        "UPDATE mail SET filed=? WHERE filed IS NULL AND id IN (SELECT value FROM json_each(?))",
+        [sqlight.text(under), id_list(ids)],
+      )
+  }
 }
 
 /// The sessions `sender` sent a task or request that was delivered, each

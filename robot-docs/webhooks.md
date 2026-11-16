@@ -39,14 +39,24 @@ delivery ID for an accepted request and reports invalid signatures as an error.
 Delivery can fail, including when the inbox is full.
 
 A delivery's letter holds its state: whether it was delivered, how often the
-inbox tried, and why it waits. The ledger reads it through
-[`sdk/mail`](../src/albedo/harness/sdk/mail.gleam) for the rows a page shows. A
-page of pending receipts reads the session's undelivered letters
-(`mail.undelivered_in`) and keeps this hook's, so it does not read the hook's
-delivered history. Deliveries stored before the inbox existed get their letter
-at startup. Each delivery carries `lettered` once the inbox holds its letter or
-it was delivered before: `accept` sets it with the letter, and startup checks
-older rows a page at a time, once.
+inbox tried, and why it waits. `accept` posts it as `input.Filed` under the
+delivery's id, filed under the hook. The ledger reads letters through
+[`sdk/mail`](../src/albedo/harness/sdk/mail.gleam). A delivery is pending until
+its letter is delivered. A dropped letter was never delivered, so its delivery
+stays pending, as receipts have always shown it. A delivery from before the
+inbox, which has no letter, is delivered when its own `delivered_at` says so.
+
+A page of pending receipts reads the hook's undelivered letters
+(`mail.undelivered_in`). A page of delivered ones reads its delivered letters
+(`mail.delivered_in`) and its deliveries from before the inbox. Each read uses
+an index that holds only rows in that state, so a page reads about the rows it
+returns, whatever the hook's or its session's history holds.
+
+Deliveries stored before the inbox existed get their letter at startup, and
+letters posted before letters were filed are filed under their hook. Each
+delivery carries `filed` once its letter is filed or it was delivered before the
+inbox: `accept` sets it with the letter, and startup checks older rows a page at
+a time, once, before the service takes requests.
 
 A delivery to a hook whose session moved to another daemon is refused with
 status 410. The service tells the session once through

@@ -155,6 +155,7 @@ fn insert_at(
       delivery: turn.delivery(submission.source),
       latest: None,
       first: first,
+      filed: None,
     ),
   )
 }

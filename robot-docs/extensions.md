@@ -393,8 +393,9 @@ The typed core reads that extensions use are:
   tokens of its latest request.
 - [`sdk/mail`](../src/albedo/harness/sdk/mail.gleam): `statuses_in` for the
   letters an extension posted, by ID, `queued_in` for the letters still waiting
-  for some sessions, `undelivered_in` for a page of a session's letters that
-  were never delivered, and `requested` for whom a session asked for work.
+  for some sessions, `undelivered_in` and `delivered_in` for a page of the
+  letters a producer filed under one grouping (`input.Filed`), `file_in` to file
+  letters posted before, and `requested` for whom a session asked for work.
 - [`albedo/transfer`](../src/albedo/transfer.gleam): `occurred_in`, for an
   occurrence the daemon a session moved from ran after its export.
 - [`follow.Forked`](../src/albedo/harness/sdk/follow.gleam) carries the branch's
@@ -409,10 +410,11 @@ or letters they name. Keep such a split bounded: ask about the rows of one page,
 or the letters waiting for some sessions, which `mail.pending_limit` bounds, not
 about every row an extension ever kept. Do not filter a page by a core fact by
 walking the extension's history in Gleam. Page from the side whose index the
-filter selects, as webhooks' pending receipts page the session's undelivered
-letters, or keep the fact in the extension's own table, as webhooks' `lettered`
-does for its startup check. `schedule` reads its first 25 due jobs and reads
-again without any importing session's, so those jobs never crowd out others.
+filter selects, as webhooks' receipts page the letters filed under their hook in
+the state the page asks for, or keep the fact in the extension's own table, as
+webhooks' `filed` does for its startup check. `schedule` reads its first 25 due
+jobs and reads again without any importing session's, so those jobs never crowd
+out others.
 
 The host gives each extension a
 [`storage.Storage`](../src/albedo/harness/sdk/storage.gleam) handle that carries
@@ -635,9 +637,10 @@ workspace, so it needs `Sessions` too. `family.set_role` and
 `SessionControl`. `search.fold` is listed under both `Sessions` and `History`,
 because it finds other sessions and reads their messages. `mail.requested` is
 listed under `Mail` and `Sessions`, because it reads a session's letters and
-answers their recipients. `mail.statuses_in`, `queued_in`, and `undelivered_in`
-read where letters in the inbox stand, so they need `Inbox`, which posts them. A
-function listed more than once needs every capability listed for it.
+answers their recipients. `mail.statuses_in`, `queued_in`, `undelivered_in`,
+`delivered_in`, and `file_in` read or file letters in the inbox, so they need
+`Inbox`, which posts them. A function listed more than once needs every
+capability listed for it.
 
 Holding another session's ID, from a letter, a webhook, or a tool argument the
 model supplied, does not let an extension read that session's history.

@@ -41,11 +41,12 @@ note.
 | `Outside(name)`        | someone outside the daemon: a webhook's sender, a Discord user |
 | `Daemon(origin)`       | the daemon or an extension; `origin` labels it                 |
 
-| Key         | Meaning                                                                       |
-| ----------- | ----------------------------------------------------------------------------- |
-| `Unkeyed`   | every post stores a row                                                       |
-| `Once(k)`   | the row's id is `k`; posting `k` again stores nothing, even after it was read |
-| `Latest(k)` | a newer post under `k` replaces the row still waiting under it                |
+| Key           | Meaning                                                                       |
+| ------------- | ----------------------------------------------------------------------------- |
+| `Unkeyed`     | every post stores a row                                                       |
+| `Once(k)`     | the row's id is `k`; posting `k` again stores nothing, even after it was read |
+| `Filed(k, g)` | as `Once(k)`, and the row is filed under `g`, the producer's grouping         |
+| `Latest(k)`   | a newer post under `k` replaces the row still waiting under it                |
 
 The record's `withdraw` takes the row posted under a key out of the queue while
 it still waits. Withdrawing one already read changes nothing. Its `waiting` says
@@ -78,9 +79,11 @@ extension.
 A producer that shows where its posts stand reads them through
 [`sdk/mail`](../src/albedo/harness/sdk/mail.gleam), not through SQL on `mail`:
 `statuses_in` reads letters by ID, which is a `Once` key, `queued_in` reads the
-letters still waiting for some sessions, and `undelivered_in` pages a session's
-letters that were never delivered. All run on the caller's connection and need
-the `Inbox` capability. Webhooks reads its deliveries' letters this way
+letters still waiting for some sessions, and `undelivered_in` and `delivered_in`
+page the letters filed under one grouping by whether they were delivered,
+through indexes on the `filed` column. `file_in` files letters a producer posted
+before it filed them. All run on the caller's connection and need the `Inbox`
+capability. Webhooks reads its deliveries' letters this way
 ([extension storage](extensions.md#extension-storage)).
 
 Letters between agents go through `host.Context.send_mail`, which

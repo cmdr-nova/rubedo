@@ -74,7 +74,8 @@ CREATE TABLE IF NOT EXISTS mail (
  payload BLOB,
  dropped_at INTEGER,
  deliver TEXT NOT NULL DEFAULT 'steer' CHECK(deliver IN ('steer','wait','alone','next_turn','attach')),
- key TEXT
+ key TEXT,
+ filed TEXT
 );
 CREATE TABLE IF NOT EXISTS mail_remote (
  letter TEXT PRIMARY KEY REFERENCES mail(id) ON DELETE CASCADE,
@@ -116,7 +117,8 @@ CREATE INDEX IF NOT EXISTS mail_waiting ON mail(recipient,position) WHERE delive
 CREATE INDEX IF NOT EXISTS mail_conversation ON mail(recipient,sender,created_at);
 CREATE INDEX IF NOT EXISTS mail_outgoing ON mail(sender,recipient,created_at);
 CREATE INDEX IF NOT EXISTS mail_key ON mail(recipient,key) WHERE key IS NOT NULL;
-CREATE INDEX IF NOT EXISTS mail_undelivered ON mail(recipient,id) WHERE delivered_at IS NULL;
+CREATE INDEX IF NOT EXISTS mail_filed_undelivered ON mail(filed,id) WHERE filed IS NOT NULL AND delivered_at IS NULL;
+CREATE INDEX IF NOT EXISTS mail_filed_delivered ON mail(filed,id) WHERE filed IS NOT NULL AND delivered_at IS NOT NULL;
 "
 
 pub fn initialise(db: store.Store) -> Result(Nil, String) {
@@ -136,6 +138,7 @@ pub fn initialise(db: store.Store) -> Result(Nil, String) {
           #("deliver", "TEXT NOT NULL DEFAULT 'steer'"),
           #("key", "TEXT"),
           #("held_until", "INTEGER"),
+          #("filed", "TEXT"),
         ]),
       )
       use _ <- result.try(mail_kinds.apply(connection, schema))
@@ -347,12 +350,12 @@ pub fn post_input_in(
     check(posted.text, None, posted.to) |> result.map_error(input.Failed),
   )
   let id = case posted.key {
-    input.Once(key) -> key
+    input.Once(key) | input.Filed(key, _) -> key
     _ -> new_id()
   }
   use already <- result.try(
     case posted.key {
-      input.Once(key) -> exists(connection, key)
+      input.Once(key) | input.Filed(key, _) -> exists(connection, key)
       _ -> Ok(False)
     }
     |> result.map_error(input.Failed),
@@ -366,6 +369,10 @@ pub fn post_input_in(
   }
   let latest = case posted.key {
     input.Latest(key) -> Some(key)
+    _ -> None
+  }
+  let filed = case posted.key {
+    input.Filed(_, under) -> Some(under)
     _ -> None
   }
   let display = case posted.display == posted.text {
@@ -384,7 +391,7 @@ pub fn post_input_in(
         posted.text,
         usage.now(),
       ),
-      Stored(display, None, posted.delivery, latest, False),
+      Stored(display, None, posted.delivery, latest, False, filed),
     )
     |> result.map_error(input.Failed),
   )
@@ -432,12 +439,14 @@ pub type Stored {
     delivery: Delivery,
     latest: Option(String),
     first: Bool,
+    /// The producer's grouping an `input.Filed` letter is filed under.
+    filed: Option(String),
   )
 }
 
 /// A row of `kind` with nothing beside its letter, read when that kind is.
 pub fn stored(kind: Kind) -> Stored {
-  Stored(None, None, mail_value.default_delivery(kind), None, False)
+  Stored(None, None, mail_value.default_delivery(kind), None, False, None)
 }
 
 /// Store a row inside the caller's transaction: False when the recipient's
@@ -499,9 +508,9 @@ fn write(
       "COALESCE((SELECT MAX(position) FROM mail WHERE recipient=?2 AND delivered_at IS NULL AND dropped_at IS NULL),0)+1"
   }
   sqlight.query(
-    "INSERT INTO mail(id,recipient,sender,sender_name,kind,body,created_at,position,display,payload,deliver,key) SELECT ?1,?2,?3,?4,?5,?6,?7,"
+    "INSERT INTO mail(id,recipient,sender,sender_name,kind,body,created_at,position,display,payload,deliver,key,filed) SELECT ?1,?2,?3,?4,?5,?6,?7,"
       <> position
-      <> ",?8,?9,?11,?12 WHERE (SELECT count(*) FROM mail WHERE recipient=?2 AND delivered_at IS NULL AND dropped_at IS NULL)<?10 RETURNING id",
+      <> ",?8,?9,?11,?12,?13 WHERE (SELECT count(*) FROM mail WHERE recipient=?2 AND delivered_at IS NULL AND dropped_at IS NULL)<?10 RETURNING id",
     connection,
     [
       sqlight.text(id),
@@ -516,6 +525,7 @@ fn write(
       sqlight.int(sdk_mail.pending_limit),
       sqlight.text(mail_value.delivery_name(how.delivery)),
       sqlight.nullable(sqlight.text, how.latest),
+      sqlight.nullable(sqlight.text, how.filed),
     ],
     decode.field(0, decode.string, decode.success),
   )

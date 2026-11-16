@@ -29,6 +29,10 @@ pub type Key {
   /// after it was read or dropped, stores nothing. Keys are global, so make
   /// one from an id that already is (a delivery id, a command id).
   Once(String)
+  /// Posted once under `key`, as `Once`, and filed under `under`: a
+  /// producer's own grouping, such as a webhook's hook. `mail.undelivered_in`
+  /// and `mail.delivered_in` page the letters filed under one grouping.
+  Filed(key: String, under: String)
   /// A newer input under the same key replaces the one still waiting.
   Latest(String)
 }

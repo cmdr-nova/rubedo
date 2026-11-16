@@ -49,7 +49,8 @@ pub fn post(
     inbox.post(db, notice) |> result.map_error(input.refused_text),
   )
   case notice.key {
-    input.Once(key) | input.Latest(key) -> json.string(key)
+    input.Once(key) | input.Filed(key, _) | input.Latest(key) ->
+      json.string(key)
     input.Unkeyed -> json.null()
   }
 }

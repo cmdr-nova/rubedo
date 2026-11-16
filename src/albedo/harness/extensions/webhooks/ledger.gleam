@@ -160,12 +160,12 @@ pub fn initialise(
         #("moved_noted", "INTEGER NOT NULL DEFAULT 0"),
       ]),
     )
-    // `lettered` is set once the inbox holds the delivery's letter, or the
-    // delivery was delivered before the inbox existed: `accept` sets it
-    // with the letter, and `move_inbox` for older rows.
+    // `filed` is set once the delivery's letter is in the inbox filed under
+    // its hook, or the delivery was delivered before the inbox existed:
+    // `accept` sets it with the letter, and `move_inbox` for older rows.
     use _ <- result.try(
       storage.add_columns(connection, "webhook_deliveries", [
-        #("lettered", "INTEGER NOT NULL DEFAULT 0"),
+        #("filed", "INTEGER NOT NULL DEFAULT 0"),
       ]),
     )
     use _ <- result.try(storage.exec(connection, indexes))
@@ -174,21 +174,26 @@ pub fn initialise(
 }
 
 /// After the columns they name exist: an upgraded table gains them first.
+/// Receipts page a hook's deliveries by id, and its deliveries from before
+/// the inbox, the only ones its own `delivered_at` marks, apart.
 const indexes =
   "
 CREATE INDEX IF NOT EXISTS webhook_deliveries_hook ON webhook_deliveries(hook,id);
-CREATE INDEX IF NOT EXISTS webhook_unlettered ON webhook_deliveries(received_at,id) WHERE lettered=0;
+CREATE INDEX IF NOT EXISTS webhook_delivered_before ON webhook_deliveries(hook,id) WHERE delivered_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS webhook_unfiled ON webhook_deliveries(received_at,id) WHERE filed=0;
 "
 
 /// How many deliveries `move_inbox` reads at a time.
 const migration_page = 500
 
 /// Deliveries accepted before the daemon's mail inbox existed waited in this
-/// table; each becomes the letter it would have been. Later deliveries write
-/// their letter in `accept`, so they are never missing one. A delivery is
-/// marked `lettered` once checked, so this reads only rows no startup has
+/// table; each becomes the letter it would have been, filed under its hook.
+/// A letter posted before letters were filed is filed under its hook now.
+/// Later deliveries write their filed letter in `accept`. A delivery is
+/// marked `filed` once checked, so this reads only rows no startup has
 /// checked: every row once after an upgrade, a page at a time, and none on
-/// later startups.
+/// later startups. It runs before the service takes requests, so every
+/// waiting delivery a receipt page reads has its letter.
 fn move_inbox(
   db: storage.Storage,
   connection: sqlight.Connection,
@@ -197,12 +202,13 @@ fn move_inbox(
   use page <- result.try(
     storage.rows(
       connection,
-      "SELECT id,delivered_at IS NULL FROM webhook_deliveries WHERE lettered=0 ORDER BY received_at,id LIMIT ?",
+      "SELECT id,hook,delivered_at IS NULL FROM webhook_deliveries WHERE filed=0 ORDER BY received_at,id LIMIT ?",
       [sqlight.int(migration_page)],
       {
         use id <- decode.field(0, decode.string)
-        use waiting <- decode.field(1, sqlight.decode_bool())
-        decode.success(#(id, waiting))
+        use hook <- decode.field(1, decode.string)
+        use waiting <- decode.field(2, sqlight.decode_bool())
+        decode.success(#(id, hook, waiting))
       },
     ),
   )
@@ -210,10 +216,24 @@ fn move_inbox(
   let ids = list.map(page, fn(row) { row.0 })
   use letters <- result.try(mail.statuses_in(db, connection, ids))
   let letters = set.from_list(list.map(letters, fn(letter) { letter.id }))
+  let #(lettered, missing) =
+    list.partition(page, fn(row) { set.contains(letters, row.0) })
   use _ <- result.try(
-    list.try_each(page, fn(row) {
-      let #(id, waiting) = row
-      use <- bool.guard(!waiting || set.contains(letters, id), Ok(Nil))
+    list.group(lettered, fn(row) { row.1 })
+    |> dict.to_list
+    |> list.try_each(fn(group) {
+      mail.file_in(
+        db,
+        connection,
+        group.0,
+        list.map(group.1, fn(row) { row.0 }),
+      )
+    }),
+  )
+  use _ <- result.try(
+    list.try_each(missing, fn(row) {
+      let #(id, _, waiting) = row
+      use <- bool.guard(!waiting, Ok(Nil))
       use delivery <- result.try(storage.one(
         connection,
         "SELECT id,hook,name,session,body FROM webhook_deliveries WHERE id=?",
@@ -229,7 +249,7 @@ fn move_inbox(
   use _ <- result.try(
     storage.run(
       connection,
-      "UPDATE webhook_deliveries SET lettered=1 WHERE id IN (SELECT value FROM json_each(?))",
+      "UPDATE webhook_deliveries SET filed=1 WHERE id IN (SELECT value FROM json_each(?))",
       [json_list(ids)],
     ),
   )
@@ -252,7 +272,7 @@ fn posted(delivery: Delivery) -> input.Input {
     preview,
     preview,
     mail_value.AfterTurn,
-    input.Once(delivery.id),
+    input.Filed(delivery.id, delivery.hook),
   )
 }
 
@@ -824,10 +844,13 @@ fn iso_ms(ms: Int) -> String {
 }
 
 /// Historical rows do not depend on the hook still existing. A delivery is
-/// pending until its letter is delivered, so pending receipts are read from
-/// the letters the inbox never delivered to the hook's session, and the
-/// others from the hook's deliveries: either way a page reads about the rows
-/// it returns, not the hook's history.
+/// pending until it is delivered: until its letter is, or, for one from
+/// before the inbox, until its own row says so. A dropped letter was never
+/// delivered, so its delivery stays pending, as it always has. Each page
+/// reads only its own rows: pending ones from the letters filed under the
+/// hook that were never delivered, delivered ones from those that were and
+/// from the hook's deliveries from before the inbox, through indexes that
+/// hold only rows in that state.
 pub fn receipts(
   db: storage.Storage,
   hook: String,
@@ -838,109 +861,64 @@ pub fn receipts(
   storage.snapshot(db, fn(connection) {
     case state {
       "all" -> {
-        use page <- result.try(deliveries_after(connection, hook, after, limit))
+        use page <- result.try(query(
+          connection,
+          "SELECT "
+            <> receipt_columns
+            <> " FROM webhook_deliveries WHERE hook=? AND id>? ORDER BY id LIMIT ?",
+          [sqlight.text(hook), sqlight.text(after), sqlight.int(limit)],
+          receipt_decoder(),
+        ))
         with_letters(db, connection, page)
       }
-      "delivered" -> delivered_from(db, connection, hook, after, limit, [])
       "pending" -> {
-        use sessions <- result.try(query(
+        use letters <- result.try(
+          mail.undelivered_in(db, connection, hook, after, limit)
+          |> result.map_error(Storage),
+        )
+        use page <- result.map(lettered(connection, letters))
+        told(page, letters)
+      }
+      "delivered" -> {
+        use letters <- result.try(
+          mail.delivered_in(db, connection, hook, after, limit)
+          |> result.map_error(Storage),
+        )
+        use before <- result.try(query(
           connection,
-          "SELECT session FROM webhook_deliveries WHERE hook=? LIMIT 1",
-          [sqlight.text(hook)],
-          decode.field(0, decode.string, decode.success),
+          "SELECT "
+            <> receipt_columns
+            <> " FROM webhook_deliveries WHERE hook=? AND delivered_at IS NOT NULL AND id>? ORDER BY id LIMIT ?",
+          [sqlight.text(hook), sqlight.text(after), sqlight.int(limit)],
+          receipt_decoder(),
         ))
-        case sessions {
-          [] -> Ok([])
-          [session, ..] ->
-            pending_from(db, connection, hook, session, after, limit, [])
-        }
+        use page <- result.map(lettered(connection, letters))
+        list.append(told(page, letters), before)
+        |> list.sort(fn(a, b) { string.compare(a.id, b.id) })
+        |> list.take(limit)
       }
       _ -> Ok([])
     }
   })
 }
 
-fn deliveries_after(
+/// The deliveries `letters` belong to, in id order: a delivery's letter has
+/// the delivery's id.
+fn lettered(
   connection: sqlight.Connection,
-  hook: String,
-  after: String,
-  limit: Int,
+  letters: List(mail.Status),
 ) -> Result(List(Receipt), Error) {
-  query(
-    connection,
-    "SELECT "
-      <> receipt_columns
-      <> " FROM webhook_deliveries WHERE hook=? AND id>? ORDER BY id LIMIT ?",
-    [sqlight.text(hook), sqlight.text(after), sqlight.int(limit)],
-    receipt_decoder(),
-  )
-}
-
-/// Delivered receipts: the hook's deliveries in order, a page at a time,
-/// leaving out the pending ones, which the session's inbox bounds.
-fn delivered_from(
-  db: storage.Storage,
-  connection: sqlight.Connection,
-  hook: String,
-  after: String,
-  limit: Int,
-  found: List(Receipt),
-) -> Result(List(Receipt), Error) {
-  use page <- result.try(deliveries_after(connection, hook, after, limit))
-  use page_told <- result.try(with_letters(db, connection, page))
-  let found =
-    list.filter(page_told, fn(receipt) { receipt.delivered_at != None })
-    |> list.reverse
-    |> list.append(found)
-  let more = list.length(page) == limit && list.length(found) < limit
-  case more, list.last(page) {
-    True, Ok(last) ->
-      delivered_from(db, connection, hook, last.id, limit, found)
-    _, _ -> Ok(list.reverse(found) |> list.take(limit))
-  }
-}
-
-/// Pending receipts: the session's undelivered letters in ID order, a page
-/// at a time, kept when they are this hook's deliveries. A delivery's letter
-/// has the delivery's ID.
-fn pending_from(
-  db: storage.Storage,
-  connection: sqlight.Connection,
-  hook: String,
-  session: String,
-  after: String,
-  limit: Int,
-  found: List(Receipt),
-) -> Result(List(Receipt), Error) {
-  use letters <- result.try(
-    mail.undelivered_in(db, connection, session, after, limit)
-    |> result.map_error(Storage),
-  )
-  use page <- result.try(case letters {
+  case letters {
     [] -> Ok([])
     _ ->
       query(
         connection,
         "SELECT "
           <> receipt_columns
-          <> " FROM webhook_deliveries WHERE hook=? AND id IN (SELECT value FROM json_each(?)) ORDER BY id",
-        [
-          sqlight.text(hook),
-          json_list(list.map(letters, fn(letter) { letter.id })),
-        ],
+          <> " FROM webhook_deliveries WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",
+        [json_list(list.map(letters, fn(letter) { letter.id }))],
         receipt_decoder(),
       )
-  })
-  let found =
-    told(page, letters)
-    |> list.filter(fn(receipt) { receipt.delivered_at == None })
-    |> list.reverse
-    |> list.append(found)
-  let more = list.length(letters) == limit && list.length(found) < limit
-  case more, list.last(letters) {
-    True, Ok(last) ->
-      pending_from(db, connection, hook, session, last.id, limit, found)
-    _, _ -> Ok(list.reverse(found) |> list.take(limit))
   }
 }
 
@@ -1358,7 +1336,7 @@ fn enqueue(
   let written = {
     use inserted <- result.try(query(
       connection,
-      "INSERT INTO webhook_deliveries(id,hook,name,session,body,body_sha256,event_key,lettered) VALUES(?,?,?,?,?,?,?,1) ON CONFLICT DO NOTHING RETURNING id",
+      "INSERT INTO webhook_deliveries(id,hook,name,session,body,body_sha256,event_key,filed) VALUES(?,?,?,?,?,?,?,1) ON CONFLICT DO NOTHING RETURNING id",
       [
         sqlight.text(delivery.id),
         sqlight.text(delivery.hook),
