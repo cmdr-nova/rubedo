@@ -209,7 +209,35 @@ Two packages implement AWS protocols for the Bedrock extension.
 
 Albedo depends on packages. A package never imports albedo. The compiler
 enforces this: a path dependency compiles with only its own declared
-dependencies, so an `albedo/...` import fails to build.
+dependencies, so an `albedo/...` import fails to build. Gleam warns when a
+package imports a package it reaches only through another one, and the package
+check builds with warnings as errors, so each package declares every package it
+imports.
+
+### Layers
+
+Albedo's Gleam code is layered. A layer may depend only on the layers below it,
+lowest first:
+
+1. General packages, such as `albedo_bytes`, `albedo_http`, and `aws_sigv4`.
+   They know nothing of albedo's contracts.
+2. Packages that hold albedo's contracts for extensions: the SDK, and the model
+   and provider protocol packages it builds on.
+3. Extension packages, each named `albedo_ext_<dir>` for its directory, and the
+   libraries several extensions share. An extension may depend on a shared
+   library, never on another extension.
+4. Albedo itself, the root package: the daemon, the kernel, the runtime, and the
+   [extension registry](../src/albedo/harness/extensions.gleam), which installs
+   every extension. It may depend on every package.
+
+Today every package is in the first layer. The SDK and the extensions still live
+in albedo's `src/`, where the
+[extension boundary rules](gleam-lint.md#extension-boundary-review) keep the
+same layering between modules. When they move into packages, the compiler and
+the checks below hold the layers for them, and the lint follows them by module
+path ([code in workspace packages](gleam-lint.md#code-in-workspace-packages)).
+
+### Enforcement
 
 `test/packages.sh check` refuses the declarations that would break the
 direction:
@@ -222,6 +250,12 @@ direction:
 - an extension package that albedo's `gleam.toml` does not name as a path
   dependency, or that the
   [extension registry](../src/albedo/harness/extensions.gleam) does not import.
+
+The other direction rules are lint rules.
+[`albedo_package_external`](gleam-lint.md#package-bindings) keeps a package's
+Erlang bindings to OTP and its own `.erl`, and the extension boundary rules
+refuse core imports of extension modules and an extension's imports of the
+daemon, host internals, or another extension.
 
 A package may depend on another workspace package with a path dependency such as
 `albedo_protect = { path = "../albedo_protect" }`. The graph has no cycles:
@@ -432,10 +466,13 @@ Gleam API, and `albedo_extension_external` still refuses an extension's
    workspace package it needs as `<other> = { path = "../<other>" }`. Add
    `src/<name>.gleam`, `test/<name>_test.gleam` with a `gleeunit` `main`, and a
    `.gitignore` holding `/build`.
-2. In `nix develop`, run `gleam deps download` in the package directory to write
-   its `manifest.toml`. Do not edit a manifest by hand.
-3. Add `<name> = { path = "packages/<name>" }` to the root `gleam.toml` and run
-   `gleam deps download` at the root.
+2. Add `<name> = { path = "packages/<name>" }` to the root `gleam.toml` and run
+   `gleam deps download` at the root, so albedo locks whatever the package
+   needs.
+3. In `nix develop`, run `test/packages.sh sync <name>` to write the package's
+   `manifest.toml` from albedo's lock. A plain `gleam deps download` in the
+   package directory locks the newest versions, which the check refuses where
+   albedo ships others. Do not edit a manifest by hand.
 4. Move the albedo modules and their unit tests. Update callers to the package's
    API and delete the old modules.
 5. Search `priv/*.txt`, tests, and lint fixtures for the old module atoms and
