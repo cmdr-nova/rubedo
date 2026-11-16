@@ -2,6 +2,7 @@ import albedo/harness/sdk/term
 import albedo/openai_api/cost
 import albedo/openai_api/fields
 import albedo/openai_api/reasoning
+import albedo/openai_api/refusal
 import albedo/openai_api/replay
 import albedo/openai_api/types
 import gleam/dict.{type Dict}
@@ -106,7 +107,7 @@ fn decode_chunk(value: dynamic.Dynamic) -> Result(Chunk, types.Error) {
       decode.map(decode.string, Some),
     )
   case decode.run(value, error_decoder) {
-    Ok(Some(message)) -> Error(types.ProviderError(message))
+    Ok(Some(message)) -> Error(refusal.openai_event(value, message))
     _ ->
       decode.run(value, chunk_decoder())
       |> result.map_error(fn(error) {

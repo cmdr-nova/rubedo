@@ -218,6 +218,7 @@ pub fn encode_responses(
     None,
     client.connection.max_event_bytes,
     True,
+    refusal: types.HttpError,
   )
 }
 
@@ -259,6 +260,7 @@ pub fn encode_messages(
     None,
     client.connection.max_event_bytes,
     True,
+    refusal: types.HttpError,
   )
 }
 

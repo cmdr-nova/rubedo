@@ -191,6 +191,7 @@ fn exchange(url: String) -> openai.Exchange {
     None,
     8 * 1024 * 1024,
     require_event_stream: True,
+    refusal: types.HttpError,
   )
 }
 

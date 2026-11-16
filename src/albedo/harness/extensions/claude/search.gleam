@@ -2,6 +2,7 @@
 //// server-side `web_search` tool, and the pages it cites and searched become
 //// the sources.
 
+import albedo/anthropic_api/refusal
 import albedo/harness/extensions/claude/wire
 import albedo/harness/sdk/web_search
 import albedo/openai_api
@@ -72,10 +73,10 @@ fn hear(heard: Heard, data: String) -> Result(#(Heard, Bool), types.Error) {
     json.parse(data, decode.at(["type"], decode.string)) |> result.unwrap("")
   case kind {
     "error" ->
-      Error(types.ProviderError(
-        json.parse(data, decode.at(["error", "message"], decode.string))
-        |> result.unwrap("Anthropic stream error"),
-      ))
+      Error(case json.parse(data, decode.dynamic) {
+        Ok(value) -> refusal.event(value)
+        Error(_) -> types.Refused(types.Failed, None, "Anthropic stream error")
+      })
     "content_block_start" ->
       case json.parse(data, decode.at(["content_block"], block_decoder())) {
         Ok(Searching) -> Ok(#(Heard(..heard, searched: True), False))

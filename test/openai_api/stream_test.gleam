@@ -25,17 +25,17 @@ pub fn responses_provider_failures_and_malformed_fields_are_typed_test() -> Nil 
   let failed =
     "{\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"capacity\"}}}"
   assert send(stream.new(types.Responses), "response.failed", failed)
-    == Error(types.ProviderError("capacity"))
+    == Error(types.Refused(types.Failed, None, "capacity"))
   // An error event names its cause at the top or nested under `error`; one
   // of neither shape is shown as it came rather than as a decode failure.
   let top = "{\"type\":\"error\",\"message\":\"rate limited\"}"
   assert send(stream.new(types.Responses), "error", top)
-    == Error(types.ProviderError("rate limited"))
+    == Error(types.Refused(types.Failed, None, "rate limited"))
   let nested =
     "{\"type\":\"error\",\"error\":{\"type\":\"server_error\",\"message\":\"overloaded\"}}"
   assert send(stream.new(types.Responses), "error", nested)
-    == Error(types.ProviderError("overloaded"))
-  let assert Error(types.ProviderError(unknown)) =
+    == Error(types.Refused(types.Failed, None, "overloaded"))
+  let assert Error(types.Refused(types.ContextTooLong, None, unknown)) =
     send(
       stream.new(types.Responses),
       "error",
@@ -260,7 +260,7 @@ pub fn chat_provider_errors_take_precedence_only_with_string_messages_test() -> 
       ])
       |> json.to_string
     assert send(stream.new(types.ChatCompletions), "", data)
-      == Error(types.ProviderError(message))
+      == Error(types.Refused(types.Failed, None, message))
   })
   list.each(
     [

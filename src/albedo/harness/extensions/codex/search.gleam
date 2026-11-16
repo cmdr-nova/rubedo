@@ -45,6 +45,7 @@ pub fn run(
       first_event_timeout_ms: None,
       max_event_bytes: client.connection.max_event_bytes,
       require_event_stream: False,
+      refusal: types.HttpError,
     )
   use turn <- result.try(
     openai_api.exchange(exchange, stream.reducer(types.Responses), fn(_) {

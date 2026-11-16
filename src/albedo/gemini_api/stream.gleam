@@ -1,6 +1,7 @@
 //// Gemini `streamGenerateContent` SSE chunks reduced to albedo events and a plain
 //// chat-shaped replay message: text, thinking text, and tool calls only.
 
+import albedo/gemini_api/refusal
 import albedo/openai_api/decoding
 import albedo/openai_api/fields
 import albedo/openai_api/replay
@@ -80,13 +81,9 @@ fn decode_chunk(
           None,
           present(
             object({
-              use message <- decode.optional_field("message", "", decode.string)
-              use status <- decode.optional_field("status", "", decode.string)
-              decode.success(case message, status {
-                "", "" -> "unknown Vertex stream error"
-                "", status -> status
-                message, _ -> message
-              })
+              use _ <- decode.optional_field("message", "", decode.string)
+              use _ <- decode.optional_field("status", "", decode.string)
+              decode.success(Nil)
             }),
           ),
         )
@@ -98,7 +95,7 @@ fn decode_chunk(
     }),
   )
   case error {
-    Some(message) -> Error(types.ProviderError(message))
+    Some(_) -> Error(refusal.event(value, "unknown Vertex stream error"))
     None -> {
       use chunk <- result.try(
         decode.run(value, chunk_decoder())
@@ -116,8 +113,7 @@ fn apply(
   chunk: Chunk,
 ) -> Result(#(State, List(types.Event)), types.Error) {
   case chunk.blocked {
-    Some(reason) ->
-      Error(types.ProviderError("request blocked by Google (" <> reason <> ")"))
+    Some(reason) -> Error(refusal.blocked(reason))
     None -> {
       let #(blocks, events) =
         list.fold(chunk.parts, #(state.blocks, []), fn(acc, part) {

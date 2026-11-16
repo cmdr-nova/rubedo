@@ -83,5 +83,6 @@ pub fn encode(
     None,
     client.max_event_bytes,
     True,
+    refusal: types.HttpError,
   ))
 }

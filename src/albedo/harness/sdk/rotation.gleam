@@ -58,6 +58,14 @@ pub fn mark_limit(result: Result(Limited, a)) -> Option(Marked) {
   |> option.from_result
 }
 
+/// The raw body of a 429 that no wire decoded yet.
+pub fn raw_body(error: types.Error) -> Option(String) {
+  case error {
+    types.HttpError(_, body) -> Some(body)
+    _ -> None
+  }
+}
+
 /// Formats a user-facing rate-limit or quota-exhausted explanation.
 pub fn limit_message(head: String, next: String, none_left: String) -> String {
   case next {
@@ -139,10 +147,10 @@ pub type Pool(account) {
     /// The account the session should use now. Limited accounts come last,
     /// so after a `mark` this names a sibling when one has room.
     current: fn() -> Result(account, String),
-    /// Records the limit a 429 `body` reports against `account`. None when the
-    /// body is not a limit this provider recognises; it is then treated as
-    /// brief and never moves the session.
-    mark: fn(account, String) -> Option(Marked),
+    /// Records the limit `error` reports against `account`. None when it is
+    /// not a limit this provider recognises; it is then treated as brief and
+    /// never moves the session.
+    mark: fn(account, types.Error) -> Option(Marked),
     same: fn(account, account) -> Bool,
     stream: fn(account, types.Request, fn(types.Event) -> types.Control) ->
       Result(types.Turn, types.Error),
@@ -225,7 +233,10 @@ pub fn stream(
   on_account: fn(account) -> Nil,
 ) -> Result(types.Turn, types.Error) {
   case pool.stream(account, request, on_event) {
-    Error(types.HttpError(401, _)) as failed if !budget.renewed -> {
+    Error(types.HttpError(401, _)) as failed
+      | Error(types.Refused(types.CredentialRejected, ..)) as failed
+      if !budget.renewed
+    -> {
       pool.reject(account)
       case pool.current() {
         Ok(next) ->
@@ -246,8 +257,9 @@ pub fn stream(
         Error(_) -> failed
       }
     }
-    Error(types.HttpError(429, body)) as failed -> {
-      let marked = pool.mark(account, body)
+    Error(types.HttpError(429, _) as error) as failed
+    | Error(types.Refused(types.RateLimited(_), ..) as error) as failed -> {
+      let marked = pool.mark(account, error)
       let next = case budget.hops > 0, marked {
         True, Some(Marked(_, True)) ->
           case pool.current() {

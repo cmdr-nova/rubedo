@@ -277,6 +277,7 @@ fn exchange(fixture: Fixture) -> openai_api.Exchange {
     None,
     65_536,
     True,
+    refusal: types.HttpError,
   )
 }
 

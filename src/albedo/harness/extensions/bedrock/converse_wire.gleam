@@ -123,6 +123,7 @@ fn encode_exchange(
     None,
     8 * 1024 * 1024,
     False,
+    refusal: types.HttpError,
   ))
 }
 

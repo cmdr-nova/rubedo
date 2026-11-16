@@ -332,7 +332,8 @@ fn profile_pool(
 ) -> rotation.Pool(Connection) {
   rotation.Pool(
     current: fn() { connect(home, session, profile, meter) },
-    mark: fn(access, body) {
+    mark: fn(access, error) {
+      use body <- option.then(rotation.raw_body(error))
       case limited(home, profile, access, body, meter) {
         Ok(limit) ->
           Some(rotation.Marked(

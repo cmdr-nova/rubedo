@@ -221,15 +221,15 @@ pub fn stream_maps_finish_reasons_to_albedo_finish_values_test() -> Nil {
 }
 
 pub fn stream_errors_surface_the_provider_message_test() -> Nil {
-  let assert Error(types.ProviderError(message)) =
+  let assert Error(types.Refused(types.Failed, None, message)) =
     stream.reducer().feed("{\"error\":{\"message\":\"quota\"}}")
   assert message == "quota"
 }
 
 pub fn stream_reports_blocked_prompts_test() -> Nil {
-  let assert Error(types.ProviderError(message)) =
+  let assert Error(types.Refused(types.ContentRefused(Some("SAFETY")), None, _)) =
     stream.reducer().feed("{\"promptFeedback\":{\"blockReason\":\"SAFETY\"}}")
-  assert string.contains(message, "SAFETY")
+  Nil
 }
 
 pub fn from_text_recognizes_a_service_account_key_test() -> Nil {

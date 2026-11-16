@@ -2,6 +2,7 @@
 //// messageStop precedes usage metadata. Only a clean EOF after both settles a
 //// turn; late exceptions therefore cannot be mistaken for completed output.
 
+import albedo/openai_api/refusal
 import albedo/openai_api/replay
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/types
@@ -253,6 +254,44 @@ fn feed(
   #(next, events, None)
 }
 
+/// What an AWS exception name says. A model stream error names the status the
+/// model itself answered with.
+pub fn exception(name: String, original: Option(Int)) -> types.Refusal {
+  case string.lowercase(name), original {
+    "throttlingexception", _
+    | "throttling", _
+    | "toomanyrequestsexception", _
+    -> types.RateLimited(types.RateLimit(None, None, None))
+    "serviceunavailableexception", _
+    | "serviceunavailable", _
+    | "modeltimeoutexception", _
+    -> types.Unavailable
+    "modelnotreadyexception", _ -> types.Unavailable
+    "internalserverexception", _
+    | "internalfailure", _
+    | "internalservererror", _
+    -> types.Failed
+    "modelstreamerrorexception", Some(status) -> refusal.by_status(status)
+    "validationexception", _ -> types.Rejected
+    "accessdeniedexception", _ -> types.AccountBlocked(types.NotEntitled)
+    "resourcenotfoundexception", _ -> types.ModelUnavailable
+    _, _ -> types.Failed
+  }
+}
+
+/// The `originalStatusCode` a model stream error carries, when it is HTTP's.
+pub fn payload_status(payload: Dynamic) -> Option(Int) {
+  case
+    decode.run(
+      payload,
+      decode.field("originalStatusCode", decode.int, decode.success),
+    )
+  {
+    Ok(status) if status >= 400 && status <= 599 -> Some(status)
+    _ -> None
+  }
+}
+
 fn event(
   state: State,
   kind: String,
@@ -271,7 +310,11 @@ fn event(
         payload,
         decode.field("message", decode.string, decode.success),
       ))
-      Error(types.ProviderError(kind <> ": " <> message))
+      Error(types.Refused(
+        exception(kind, payload_status(payload)),
+        None,
+        kind <> ": " <> message,
+      ))
     }
     "messageStart" -> {
       use role <- result.try(read(

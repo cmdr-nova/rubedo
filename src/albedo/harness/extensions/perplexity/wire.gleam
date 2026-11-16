@@ -72,6 +72,7 @@ pub fn encode_for_mode(
     None,
     client.max_event_bytes,
     True,
+    refusal: types.HttpError,
   ))
 }
 

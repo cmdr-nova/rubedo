@@ -1,6 +1,7 @@
 //// Cloud Code Assist stream chunks reduced to albedo events and one
 //// chat-shaped replay message that also carries the exact Gemini parts.
 
+import albedo/gemini_api/refusal
 import albedo/harness/extensions/antigravity/catalog.{type Model}
 import albedo/harness/extensions/antigravity/family
 import albedo/harness/extensions/antigravity/wire
@@ -95,8 +96,14 @@ fn decode_chunk(
   state: State,
   value: Dynamic,
 ) -> Result(#(State, List(types.Event)), types.Error) {
-  case decode.run(value, decode.at(["error"], error_decoder())) {
-    Ok(message) -> Error(types.ProviderError(message))
+  let error = {
+    use _ <- decode.optional_field("message", "", decode.string)
+    use _ <- decode.optional_field("status", "", decode.string)
+    decode.success(Nil)
+  }
+  case decode.run(value, decode.at(["error"], error)) {
+    Ok(_) ->
+      Error(refusal.event(value, "unknown Cloud Code Assist stream error"))
     Error(_) ->
       decode.run(value, chunk_decoder())
       |> result.map_error(fn(e) {
@@ -113,8 +120,7 @@ fn apply(
   chunk: Chunk,
 ) -> Result(#(State, List(types.Event)), types.Error) {
   case chunk.blocked, chunk.parts {
-    Some(reason), [] ->
-      Error(types.ProviderError("request blocked by Google (" <> reason <> ")"))
+    Some(reason), [] -> Error(refusal.blocked(reason))
     _, _ -> {
       let #(response_id, started) = case state.response_id, chunk.response_id {
         None, Some(id) -> #(Some(id), [types.Started(id)])
@@ -428,16 +434,6 @@ fn non_empty(signature: Option(String)) -> Option(String) {
     Some("") -> None
     other -> other
   }
-}
-
-fn error_decoder() -> decode.Decoder(String) {
-  use message <- decode.optional_field("message", "", decode.string)
-  use status <- decode.optional_field("status", "", decode.string)
-  decode.success(case message, status {
-    "", "" -> "unknown Cloud Code Assist stream error"
-    "", status -> status
-    message, _ -> message
-  })
 }
 
 fn chunk_decoder() -> decode.Decoder(Chunk) {

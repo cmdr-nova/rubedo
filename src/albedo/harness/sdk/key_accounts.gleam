@@ -56,7 +56,8 @@ pub fn pool(
       use client <- result.map(connect(account))
       Connection(account, client)
     },
-    mark: fn(connection, body) {
+    mark: fn(connection, error) {
+      use body <- option.then(rotation.raw_body(error))
       let limit = case rotation.key_lasting(body) {
         True -> rotation.Lasting
         False -> rotation.Brief

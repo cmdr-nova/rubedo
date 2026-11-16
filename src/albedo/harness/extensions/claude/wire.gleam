@@ -331,6 +331,7 @@ pub fn encode_for_mode(
     None,
     8 * 1024 * 1024,
     True,
+    refusal: types.HttpError,
   ))
 }
 

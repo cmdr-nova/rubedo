@@ -111,7 +111,8 @@ pub fn pool(
           ))
       }
     },
-    mark: fn(connection, body) {
+    mark: fn(connection, error) {
+      use body <- option.then(rotation.raw_body(error))
       accounts.mark(home, profile, keys, connection.access, body)
       |> rotation.mark_limit
     },

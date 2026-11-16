@@ -71,6 +71,7 @@ fn request(fixture: Fixture) -> openai_api.Exchange {
     None,
     8 * 1024 * 1024,
     True,
+    refusal: types.HttpError,
   )
 }
 

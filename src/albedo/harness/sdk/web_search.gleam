@@ -93,12 +93,13 @@ pub fn failure(error: types.Error) -> String {
       "HTTP "
       <> int.to_string(status)
       <> ": "
-      <> {
+      <> short(
         json.parse(body, decode.at(["error", "message"], decode.string))
-        |> result.unwrap(body)
-        |> string.trim
-        |> text_scalars.take(300)
-      }
+        |> result.unwrap(body),
+      )
+    types.Refused(_, Some(status), detail) ->
+      "HTTP " <> int.to_string(status) <> ": " <> short(detail)
+    types.Refused(_, None, detail) -> short(detail)
     types.InvalidRequest(message)
     | types.ConnectionError(message)
     | types.InvalidEvent(message)
@@ -109,6 +110,10 @@ pub fn failure(error: types.Error) -> String {
     types.EventTooLarge -> "a streamed event was too large"
     types.UnexpectedEnd -> "the stream ended before the answer did"
   }
+}
+
+fn short(detail: String) -> String {
+  detail |> string.trim |> text_scalars.take(300)
 }
 
 /// The state `hear` folds `exchange`'s streamed payloads into, from

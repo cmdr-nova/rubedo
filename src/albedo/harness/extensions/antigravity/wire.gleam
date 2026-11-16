@@ -227,6 +227,7 @@ pub fn encode_with(
     first_event_timeout_ms: Some(300_000),
     max_event_bytes: 8 * 1024 * 1024,
     require_event_stream: True,
+    refusal: types.HttpError,
   ))
 }
 

@@ -485,13 +485,13 @@ pub fn codex_limit_summaries_only_offer_bound_accounts_test() -> Nil {
   list.each(["plain", "pinned"], fn(profile) {
     let pool = codex.profile_pool(home, "limits", profile, plain_stream)
     let assert Ok(first) = pool.current()
-    pool.mark(first, body)
+    pool.mark(first, types.HttpError(429, body))
     |> should.equal(Some(rotation.Marked(rotation.Lasting, False)))
   })
   let rotating = codex.profile_pool(home, "limits", "rotating", plain_stream)
   let assert Ok(second) = rotating.current()
   second.client.connection.api_key |> should.equal("codex-two")
-  rotating.mark(second, body)
+  rotating.mark(second, types.HttpError(429, body))
   |> should.equal(Some(rotation.Marked(rotation.Lasting, False)))
   cleanup(root)
 }
@@ -607,7 +607,7 @@ pub fn opencode_go_rotates_and_sends_session_header_test() -> Nil {
     opencode_go.pool(home, "rotating", "pinned", key_environment.empty())
   let assert Ok(fixed_first) = fixed.current()
   let assert Some(rotation.Marked(rotation.Lasting, False)) =
-    fixed.mark(fixed_first, body)
+    fixed.mark(fixed_first, types.HttpError(429, body))
   cleanup(root)
 }
 

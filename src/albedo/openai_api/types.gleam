@@ -802,4 +802,60 @@ pub type Error {
   UnexpectedEnd
   ProviderError(message: String)
   Unsupported(String)
+  /// The provider answered with a failure, decoded once by the wire that
+  /// spoke to it. `status` is the HTTP status when one carried it; `detail` is
+  /// the provider's own words, for people and logs, never for decisions.
+  Refused(reason: Refusal, status: Option(Int), detail: String)
+}
+
+/// Why a provider refused or failed a request, in the terms generic code
+/// decides on. A provider maps its own error vocabulary into these.
+pub type Refusal {
+  /// The key or token was wrong, expired or revoked.
+  CredentialRejected
+  /// The account may not use this provider until a person acts on it.
+  AccountBlocked(block: Block)
+  /// A rate or usage limit was reached.
+  RateLimited(limit: RateLimit)
+  /// The provider does not serve this model to this account, key or region.
+  ModelUnavailable
+  /// The prompt does not fit the model's context window.
+  ContextTooLong
+  /// Reasoning replayed from earlier turns, such as a thought signature, was
+  /// refused; the request may go again without it.
+  ReplayRejected
+  /// The request was refused for what it says; `category` is the provider's
+  /// name for the policy, when it gives one.
+  ContentRefused(category: Option(String))
+  /// The provider is overloaded or briefly down; worth retrying.
+  Unavailable
+  /// Any other refusal of the request as sent.
+  Rejected
+  /// Any other failure on the provider's side.
+  Failed
+}
+
+pub type Block {
+  /// Suspended by the provider, with its own words and appeal link.
+  Suspended(message: String, appeal: String)
+  /// The provider wants the account verified at `url` first.
+  NeedsVerification(url: String)
+  /// The account has no access to this provider or model.
+  NotEntitled
+  /// The account's balance or credit ran out.
+  OutOfCredit
+}
+
+/// What a limit said about the account that hit it. `limit` is None when the
+/// provider did not say whose limit it was; `until_ms` is when it lifts, in
+/// epoch milliseconds, and `scope` the quota it counts against, when named.
+pub type RateLimit {
+  RateLimit(limit: Option(Limit), until_ms: Option(Int), scope: Option(String))
+}
+
+pub type Limit {
+  /// Seconds to minutes, e.g. a burst or tokens-per-minute cap.
+  Brief
+  /// Hours or more, e.g. a spent quota or an unpaid balance.
+  Lasting
 }

@@ -1,0 +1,145 @@
+//// Provider failure responses read once into `types.Refused`. A wire decodes
+//// its own error body here, or in its format's module on top of `by_status`;
+//// generic code then matches only `types.Refusal`.
+
+import albedo/openai_api/types.{type Error, type Refusal}
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/int
+import gleam/json
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
+import gleam/string
+
+/// How a failure reads when the provider that met it did not explain it.
+pub fn describe(error: Error) -> String {
+  case error {
+    types.Refused(_, Some(status), detail) ->
+      "provider error (" <> int.to_string(status) <> "): " <> detail
+    types.Refused(_, None, detail) -> "provider error: " <> detail
+    _ -> string.inspect(error)
+  }
+}
+
+/// What a status alone says, for a body that names nothing more.
+pub fn by_status(status: Int) -> Refusal {
+  case status {
+    401 -> types.CredentialRejected
+    402 -> types.AccountBlocked(types.OutOfCredit)
+    429 -> types.RateLimited(types.RateLimit(None, None, None))
+    502 | 503 | 504 | 520 | 521 | 522 | 523 | 524 | 529 -> types.Unavailable
+    status if status >= 500 -> types.Failed
+    _ -> types.Rejected
+  }
+}
+
+/// A limit the provider attributed to the account, lifting at no stated time.
+pub fn limited(limit: types.Limit) -> Refusal {
+  types.RateLimited(types.RateLimit(Some(limit), None, None))
+}
+
+/// An HTTP failure from an OpenAI-compatible API:
+/// `{"error": {"message", "type", "code"}}`.
+pub fn openai(status: Int, body: String) -> Error {
+  let said = parse_said(body)
+  types.Refused(
+    named(status, openai_reason(said.names)),
+    Some(status),
+    option.unwrap(said.message, body),
+  )
+}
+
+/// The refusal a body names, else its status says. A 401 is the credential
+/// whatever the body calls it.
+pub fn named(status: Int, reason: Option(Refusal)) -> Refusal {
+  case status, reason {
+    401, _ | _, None -> by_status(status)
+    _, Some(reason) -> reason
+  }
+}
+
+/// An `error` event inside an OpenAI-compatible stream, carrying its fields
+/// at the top or nested under `error`.
+pub fn openai_event(value: Dynamic, fallback: String) -> Error {
+  let said = event_said(value)
+  types.Refused(
+    option.unwrap(openai_reason(said.names), types.Failed),
+    None,
+    option.unwrap(said.message, fallback),
+  )
+}
+
+/// The `type` and `code` names and the message of an error body.
+pub type Said {
+  Said(names: List(String), message: Option(String))
+}
+
+/// The error object of `body`, nested under `error` or at the top.
+pub fn parse_said(body: String) -> Said {
+  json.parse(body, decode.dynamic)
+  |> result.map(event_said)
+  |> result.unwrap(Said([], None))
+}
+
+/// The error object of a decoded event or body.
+pub fn event_said(value: Dynamic) -> Said {
+  case decode.run(value, decode.at(["error"], said_decoder())) {
+    Ok(said) -> said
+    Error(_) ->
+      decode.run(value, said_decoder()) |> result.unwrap(Said([], None))
+  }
+}
+
+fn said_decoder() -> decode.Decoder(Said) {
+  let name =
+    decode.one_of(decode.map(decode.string, Some), [
+      decode.map(decode.int, fn(code) { Some(int.to_string(code)) }),
+      decode.success(None),
+    ])
+  use kind <- decode.optional_field("type", None, name)
+  use code <- decode.optional_field("code", None, name)
+  use status <- decode.optional_field("status", None, name)
+  use message <- decode.optional_field(
+    "message",
+    None,
+    decode.optional(decode.string),
+  )
+  let names =
+    [kind, code, status]
+    |> option.values
+    |> list.filter(fn(name) { name != "" })
+  decode.success(Said(names, option.then(message, non_empty)))
+}
+
+fn non_empty(text: String) -> Option(String) {
+  case string.trim(text) {
+    "" -> None
+    _ -> Some(text)
+  }
+}
+
+/// The error names OpenAI-compatible APIs use, including the compatible
+/// gateways whose spent balance reads as a quota.
+fn openai_reason(names: List(String)) -> Option(Refusal) {
+  list.find_map(names, fn(name) {
+    case string.lowercase(name) {
+      "insufficient_quota"
+      | "billing_hard_limit_reached"
+      | "exceeded_current_quota_error"
+      | "arrearage"
+      | "throttling.allocationquota" -> Ok(limited(types.Lasting))
+      "rate_limit_exceeded" | "rate_limit_error" | "requests" | "tokens" ->
+        Ok(limited(types.Brief))
+      "context_length_exceeded" -> Ok(types.ContextTooLong)
+      "invalid_api_key" | "authentication_error" -> Ok(types.CredentialRejected)
+      "model_not_found" -> Ok(types.ModelUnavailable)
+      "server_is_overloaded" | "overloaded_error" | "slow_down" ->
+        Ok(types.Unavailable)
+      "content_filter" | "content_policy_violation" ->
+        Ok(types.ContentRefused(Some(name)))
+      _ -> Error(Nil)
+    }
+  })
+  |> option.from_result
+}

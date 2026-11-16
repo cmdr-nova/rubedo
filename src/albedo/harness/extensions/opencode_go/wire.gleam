@@ -156,6 +156,7 @@ pub fn encode_messages(
     None,
     client.max_event_bytes,
     True,
+    refusal: types.HttpError,
   )
 }
 
@@ -180,6 +181,7 @@ pub fn encode_gemini(
     None,
     client.max_event_bytes,
     True,
+    refusal: types.HttpError,
   )
 }
 

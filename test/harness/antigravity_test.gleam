@@ -451,7 +451,7 @@ pub fn a_stream_reports_usage_before_it_fails_test() -> Nil {
     reducer.feed(chunk(
       "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"b\"}]}}],\"usageMetadata\":{\"promptTokenCount\":100,\"candidatesTokenCount\":1,\"cachedContentTokenCount\":90,\"totalTokenCount\":140}}",
     ))
-  let assert Error(types.ProviderError("overloaded")) =
+  let assert Error(types.Refused(types.Failed, None, "overloaded")) =
     reducer.feed("{\"error\":{\"message\":\"overloaded\"}}")
   Nil
 }
@@ -789,7 +789,7 @@ pub fn stream_errors_surface_the_provider_message_test() -> Result(
   types.Error,
 ) {
   let reducer = stream.reducer(model(gemini))
-  let assert Error(types.ProviderError("quota")) =
+  let assert Error(types.Refused(types.Failed, None, "quota")) =
     reducer.feed("{\"error\":{\"code\":429,\"message\":\"quota\"}}")
 }
 

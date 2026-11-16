@@ -121,7 +121,8 @@ pub fn pool(
 ) -> rotation.Pool(Connection) {
   rotation.Pool(
     current: fn() { connect(home, profile, session, keys) },
-    mark: fn(connection, body) {
+    mark: fn(connection, error) {
+      use body <- option.then(rotation.raw_body(error))
       limited(home, profile, keys, connection, body) |> rotation.mark_limit
     },
     same: fn(a, b) {

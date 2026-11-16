@@ -1,5 +1,6 @@
 //// Anthropic Messages SSE into albedo events and chat-shaped portable replay.
 
+import albedo/anthropic_api/refusal
 import albedo/anthropic_api/request
 import albedo/openai_api/cost
 import albedo/openai_api/decoding
@@ -142,11 +143,7 @@ fn apply(
   value: Dynamic,
 ) -> Result(#(State, List(types.Event), Option(types.Turn)), types.Error) {
   case kind {
-    "error" ->
-      Error(types.ProviderError(
-        decode.run(value, decode.at(["error", "message"], decode.string))
-        |> result.unwrap("Anthropic stream error"),
-      ))
+    "error" -> Error(refusal.event(value))
     "message_start" -> {
       use id <- result.try(
         decode.run(value, decode.at(["message", "id"], decode.string))

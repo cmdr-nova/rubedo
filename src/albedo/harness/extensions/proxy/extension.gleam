@@ -13,6 +13,7 @@ import albedo/harness/sdk/http_api
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/projection
+import albedo/openai_api/refusal
 import albedo/openai_api/types
 import gleam/bytes_tree
 import gleam/dynamic/decode
@@ -357,7 +358,8 @@ fn stream(
 }
 
 fn describe(upstream: extension.Upstream, error: types.Error) -> String {
-  upstream.explain(error) |> option.lazy_unwrap(fn() { string.inspect(error) })
+  upstream.explain(error)
+  |> option.lazy_unwrap(fn() { refusal.describe(error) })
 }
 
 fn respond(status: Int, value: Json) -> response.Response(mist.ResponseData) {

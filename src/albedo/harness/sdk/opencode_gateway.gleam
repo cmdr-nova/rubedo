@@ -44,6 +44,7 @@ pub fn encode_responses(
     None,
     client.max_event_bytes,
     True,
+    refusal: types.HttpError,
   )
 }
 

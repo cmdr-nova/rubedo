@@ -29,6 +29,8 @@ pub type Exchange {
     timeout_ms: Int,
     first_event_timeout_ms: Option(Int),
     max_event_bytes: Int,
+    /// How this provider's failure response reads: its status and body, once.
+    refusal: fn(Int, String) -> types.Error,
   )
 }
 
@@ -99,11 +101,14 @@ pub fn exchange(
   case first {
     transport.Headers(status, headers, final) -> {
       use _ <- result.try(notify([types.Responded(status)], on_event))
+      let failed = fn() {
+        http_error(connection, wait, exchange.refusal, status, final, [], 0)
+      }
       case status >= 200 && status < 300 {
-        False -> http_error(connection, wait, status, final, [], 0)
+        False -> failed()
         True ->
           case wire.body(headers) {
-            HttpError -> http_error(connection, wait, status, final, [], 0)
+            HttpError -> failed()
             Refuse(message) -> Error(types.InvalidEvent(message))
             Pump ->
               case final {
@@ -333,6 +338,7 @@ fn transport_error(
 fn http_error(
   connection: transport.Connection,
   wait: Wait,
+  refusal: fn(Int, String) -> types.Error,
   status: Int,
   final: Bool,
   chunks: List(BitArray),
@@ -346,7 +352,7 @@ fn http_error(
         |> bit_array.concat
         |> bit_array.to_string
         |> result.unwrap("<non-UTF-8 response body>")
-      Error(types.HttpError(status, body))
+      Error(refusal(status, body))
     }
     False -> {
       use message <- result.try(receive(
@@ -364,13 +370,14 @@ fn http_error(
           http_error(
             connection,
             wait,
+            refusal,
             status,
             final,
             [bytes, ..chunks],
             size + bit_array.byte_size(bytes),
           )
         }
-        _ -> Error(types.HttpError(status, "unexpected response framing"))
+        _ -> Error(refusal(status, "unexpected response framing"))
       }
     }
   }
@@ -413,7 +420,8 @@ pub fn with_body(
     transport.Headers(status, _, final) -> {
       use _ <- result.try(notify([types.Responded(status)], on_event))
       case status >= 200 && status < 300 {
-        False -> http_error(connection, wait, status, final, [], 0)
+        False ->
+          http_error(connection, wait, exchange.refusal, status, final, [], 0)
         True -> {
           use bytes <- result.try(collect(
             connection,

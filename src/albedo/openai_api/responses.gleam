@@ -1,5 +1,6 @@
 import albedo/openai_api/cost
 import albedo/openai_api/fields
+import albedo/openai_api/refusal
 import albedo/openai_api/replay
 import albedo/openai_api/types
 import gleam/dict.{type Dict}
@@ -413,41 +414,32 @@ fn incomplete(
 }
 
 fn failed(value: dynamic.Dynamic) -> Result(a, types.Error) {
-  provider_failure(
-    value,
-    decode.at(["response", "error", "message"], decode.string),
-    "response.failed",
-  )
+  let response =
+    decode.run(value, decode.at(["response"], decode.dynamic))
+    |> result.unwrap(value)
+  provider_failure(value, response, "response.failed")
 }
 
-/// An `error` event carries its message at the top, as the Responses stream
+/// An `error` event carries its fields at the top, as the Responses stream
 /// documents, or nested under `error` the way an error body nests it.
 fn provider_error(value: dynamic.Dynamic) -> Result(a, types.Error) {
-  provider_failure(
-    value,
-    decode.one_of(decode.at(["message"], decode.string), [
-      decode.at(["error", "message"], decode.string),
-    ]),
-    "error",
-  )
+  provider_failure(value, value, "error")
 }
 
+/// An event of an unknown shape is shown as it came, so its cause is not lost
+/// behind a decode error.
 fn provider_failure(
   value: dynamic.Dynamic,
-  decoder: decode.Decoder(String),
+  error: dynamic.Dynamic,
   context: String,
 ) -> Result(a, types.Error) {
-  // An event of an unknown shape is shown as it came, so its cause is not
-  // lost behind a decode error.
-  let message = case decode.run(value, decoder) {
-    Ok(message) -> message
-    Error(_) ->
-      "provider sent an unrecognised "
+  Error(refusal.openai_event(
+    error,
+    "provider sent an unrecognised "
       <> context
       <> " event: "
-      <> json.to_string(types.encode_value(value))
-  }
-  Error(types.ProviderError(message))
+      <> json.to_string(types.encode_value(value)),
+  ))
 }
 
 fn response_decoder(incomplete: Bool) -> decode.Decoder(Response) {

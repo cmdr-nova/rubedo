@@ -71,6 +71,7 @@ pub fn encode(
     None,
     8 * 1024 * 1024,
     True,
+    refusal: types.HttpError,
   ))
 }
 

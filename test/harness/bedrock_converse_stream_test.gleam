@@ -142,8 +142,11 @@ pub fn partial_eof_and_late_provider_errors_never_return_turn_test() -> Nil {
       "{\"contentBlockDelta\":{\"contentBlockIndex\":0,\"delta\":{\"text\":\"partial\"}}}",
     ])
   assert state.finish() == Error(types.UnexpectedEnd)
-  let assert Error(types.ProviderError("modelStreamErrorException: failed")) =
-    state.feed("{\"modelStreamErrorException\":{\"message\":\"failed\"}}")
+  let assert Error(types.Refused(
+    types.Failed,
+    None,
+    "modelStreamErrorException: failed",
+  )) = state.feed("{\"modelStreamErrorException\":{\"message\":\"failed\"}}")
   let complete =
     feed([
       "{\"messageStart\":{\"role\":\"assistant\"}}",
@@ -152,8 +155,11 @@ pub fn partial_eof_and_late_provider_errors_never_return_turn_test() -> Nil {
       "{\"messageStop\":{\"stopReason\":\"end_turn\"}}",
       "{\"metadata\":{\"usage\":{\"inputTokens\":10,\"outputTokens\":5,\"totalTokens\":15,\"cacheReadInputTokens\":2,\"cacheWriteInputTokens\":3}}}",
     ])
-  let assert Error(types.ProviderError("internalServerException: failed")) =
-    complete.feed("{\"internalServerException\":{\"message\":\"failed\"}}")
+  let assert Error(types.Refused(
+    types.Failed,
+    None,
+    "internalServerException: failed",
+  )) = complete.feed("{\"internalServerException\":{\"message\":\"failed\"}}")
   Nil
 }
 

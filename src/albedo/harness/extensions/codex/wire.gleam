@@ -84,6 +84,7 @@ pub fn stream(
       connection.max_event_bytes,
       // This endpoint can send SSE under a generic content type.
       False,
+      refusal: types.HttpError,
     ),
     stream.reducer_with(connection.protocol, cost.none),
     on_event,

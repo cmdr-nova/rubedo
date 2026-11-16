@@ -115,6 +115,7 @@ pub fn encode_request(
     None,
     client.max_event_bytes,
     require_event_stream: True,
+    refusal: types.HttpError,
   ))
 }
 
@@ -151,6 +152,8 @@ pub type Exchange {
     first_event_timeout_ms: Option(Int),
     max_event_bytes: Int,
     require_event_stream: Bool,
+    /// How this provider's failure response reads, decoded once here.
+    refusal: fn(Int, String) -> Error,
   )
 }
 
@@ -191,6 +194,7 @@ pub fn to_pump(exchange: Exchange) -> stream_http.Exchange {
     exchange.timeout_ms,
     exchange.first_event_timeout_ms,
     exchange.max_event_bytes,
+    exchange.refusal,
   )
 }
 

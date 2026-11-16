@@ -337,7 +337,8 @@ fn profile_pool_with_fast(
 ) -> rotation.Pool(Connection) {
   rotation.Pool(
     current: fn() { connect(home, session, profile) },
-    mark: fn(client, body) {
+    mark: fn(client, error) {
+      use body <- option.then(rotation.raw_body(error))
       limited(home, profile, client, body) |> rotation.mark_limit
     },
     same: fn(a, b) {

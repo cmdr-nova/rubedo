@@ -27,6 +27,7 @@ import albedo/harness/sdk/projection
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
+import albedo/openai_api/refusal
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/bool
@@ -1890,7 +1891,7 @@ fn describe(
     types.Timeout(phase, waited_ms) -> timeout_message(model, phase, waited_ms)
     _ ->
       upstream.explain(error)
-      |> option.lazy_unwrap(fn() { string.inspect(error) })
+      |> option.lazy_unwrap(fn() { refusal.describe(error) })
   }
 }
 
@@ -1927,6 +1928,7 @@ fn retryable(error: types.Error) -> Bool {
     types.HttpError(status, _) ->
       list.contains([502, 503, 504, 520, 521, 522, 523, 524, 529], status)
     types.ProviderError("Overloaded") -> True
+    types.Refused(types.Unavailable, ..) -> True
     _ -> False
   }
 }
