@@ -4,14 +4,15 @@
 //// encodes its request and names where the answer is; this module sends it
 //// and reads the number. Nothing here estimates a count.
 
-import albedo/harness/sdk/http
 import albedo/harness/sdk/memo
 import albedo/openai_api
 import albedo/openai_api/catalog
+import albedo/openai_api/stream_http
 import albedo/openai_api/types
-import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/json.{type Json}
+import gleam/option.{None}
+import gleam/result
 
 /// Where a count is asked and how its answer reads.
 pub type Endpoint {
@@ -69,38 +70,43 @@ fn memo_key(endpoint: Endpoint) -> String {
 }
 
 /// The provider's count of `body`, the request as the endpoint takes it.
+/// It goes out through the streaming transport, which alone may write the
+/// stored image payloads a request body refers to.
 pub fn ask(endpoint: Endpoint, body: Json) -> Result(Int, types.Error) {
   case memo.get(missing(), memo_key(endpoint)) {
     Ok(True) -> Error(types.Unsupported("this route has no count endpoint"))
     _ -> {
-      case
-        http.post_json(
+      let refusal = fn(status, text) {
+        case endpoint.absence, status {
+          NotFound, 404 | NotFound, 405 | AnyRefusal, _ ->
+            memo.put_for(missing(), memo_key(endpoint), True, absent)
+          NotFound, _ -> Nil
+        }
+        endpoint.refusal(status, text)
+      }
+      stream_http.with_body(
+        stream_http.Exchange(
           endpoint.url,
           endpoint.headers,
-          body,
-          http.Timeouts(30_000, 10_000),
-        )
-      {
-        Error(reason) -> Error(types.ConnectionError(reason))
-        Ok(#(status, answer)) if status >= 200 && status < 300 ->
-          case json.parse_bits(answer, decode.at(endpoint.field, decode.int)) {
-            Ok(tokens) -> Ok(tokens)
-            Error(_) ->
-              Error(types.InvalidEvent("the count endpoint answered no count"))
-          }
-        Ok(#(status, answer)) -> {
-          case endpoint.absence, status {
-            NotFound, 404 | NotFound, 405 | AnyRefusal, _ ->
-              memo.put_for(missing(), memo_key(endpoint), True, absent)
-            NotFound, _ -> Nil
-          }
-          let body = case bit_array.to_string(answer) {
-            Ok(text) -> text
-            Error(Nil) -> ""
-          }
-          Error(endpoint.refusal(status, body))
-        }
-      }
+          json.to_string_tree(body),
+          30_000,
+          None,
+          answer_limit,
+          refusal,
+        ),
+        answer_limit,
+        True,
+        fn(_) { types.Continue },
+        fn(answer) {
+          json.parse(answer, decode.at(endpoint.field, decode.int))
+          |> result.replace_error(types.InvalidEvent(
+            "the count endpoint answered no count",
+          ))
+        },
+      )
     }
   }
 }
+
+/// A count answer is a small object.
+const answer_limit = 65_536
