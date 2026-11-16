@@ -128,6 +128,9 @@ fn decode_record(
   journal: Journal(refusal),
   bytes: BitArray,
 ) -> Result(Dict(String, BitArray), RecoveryError(refusal)) {
+  // A safe decode refuses atoms this VM has not made, and a fresh VM
+  // recovering an earlier one's record has not made the tag yet.
+  let expected = atom.create(journal.tag)
   use term <- result.try(
     albedo_protect.attempt(fn() { binary_to_term(bytes, [Safe]) })
     |> result.replace_error(InvalidRecord),
@@ -136,7 +139,7 @@ fn decode_record(
     use tag <- decode.field(0, atom.decoder())
     use version <- decode.field(1, decode.int)
     use files <- decode.field(2, decode.dict(decode.string, decode.bit_array))
-    case tag == atom.create(journal.tag) && version == 1 {
+    case tag == expected && version == 1 {
       True -> decode.success(files)
       False -> decode.failure(files, "journal record")
     }

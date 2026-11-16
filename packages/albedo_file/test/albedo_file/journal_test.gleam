@@ -116,6 +116,32 @@ pub fn records_that_are_not_ours_or_not_private_are_refused_test() -> Nil {
   assert journal.recover(journal(directory)) == Error(journal.UnsafeRecord)
 }
 
+/// A record outlives the VM that wrote it, so a fresh VM may recover one
+/// whose tag it has never made into an atom. The bytes are written by hand
+/// so the tag is not an atom here until `recover` runs.
+pub fn a_fresh_vm_recovers_a_record_whose_tag_is_not_yet_an_atom_test() -> Nil {
+  use directory <- scratch
+  let tag =
+    "fresh_group_" <> int.to_string(unique_integer([atom.create("positive")]))
+  let name = bit_array.from_string(tag)
+  let record =
+    bit_array.concat([
+      // Version 131, a three-element tuple, then the tag as a UTF-8 atom.
+      <<131, 104, 3, 119, { bit_array.byte_size(name) }>>,
+      name,
+      // The version 1, then a map of one file "a" holding "one".
+      <<97, 1, 116, 1:size(32)>>,
+      <<109, 1:size(32), "a">>,
+      <<109, 3:size(32), "one">>,
+    ])
+  let path = albedo_file.join(directory, ".recovery")
+  let assert Ok(Nil) = albedo_file.write_private(path, record)
+  let fresh = journal.Journal(..journal(directory), tag:)
+  assert journal.recover(fresh) == Ok(Nil)
+  assert read(directory, "a") == Ok(<<"one">>)
+  assert read(directory, ".recovery") == Error(Nil)
+}
+
 fn read(directory: String, name: String) -> Result(BitArray, Nil) {
   albedo_file.read(albedo_file.join(directory, name))
 }
