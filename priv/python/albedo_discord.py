@@ -267,7 +267,6 @@ class Bot:
         self.fatal = False
         self.dm_channels: set[str] = set()
         self.people: dict[str, dict[str, Any]] = {}
-        self.ws: SimpleWebSocketClient | None = None
 
     # -- status ---------------------------------------------------------
 
@@ -314,7 +313,6 @@ class Bot:
                 ws = await SimpleWebSocketClient.connect(
                     f"{base.rstrip('/')}/?v=10&encoding=json", proxy=self.proxy
                 )
-                self.ws = ws
                 if await self.session(ws):
                     backoff = BACKOFF_MIN
             except ConnectionClosed as closed:
@@ -332,8 +330,6 @@ class Bot:
                     return
             except (OSError, TimeoutError, ValueError, KeyError) as error:
                 detail = f"{type(error).__name__}: {error}"
-            finally:
-                self.ws = None
             if self.fatal:
                 return
             if detail:

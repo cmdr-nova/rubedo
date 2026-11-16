@@ -45,12 +45,10 @@ class Quiescence:
         loop: asyncio.AbstractEventLoop,
         owns: list[Callable[[], bool]],
         internal: Callable[[], tuple[set[threading.Thread], set[int]]],
-        monitor: Callable[[], None],
     ) -> None:
         self.loop = loop
         self.owns = owns
         self.internal = internal
-        self.monitor = monitor  # the periodic sampler's own callback
         self.environment = environment_hash()
         self.threads = set(threading.enumerate())
         initial = descriptors()

@@ -269,18 +269,6 @@ class FakeDiscord:
 
         self._call(add)
 
-    def add_channel(self, guild_id: str, channel: dict[str, Any]) -> None:
-        """Add a channel or thread after connect (CHANNEL_CREATE / THREAD_CREATE)."""
-
-        def add() -> None:
-            stored = self._store_channel(guild_id, channel, 0)
-            name = (
-                "THREAD_CREATE" if stored["type"] in (10, 11, 12) else "CHANNEL_CREATE"
-            )
-            self._dispatch(name, stored)
-
-        self._call(add)
-
     def _store_channel(
         self, guild_id: str, channel: dict[str, Any], position: int
     ) -> dict[str, Any]:
@@ -510,9 +498,6 @@ class FakeDiscord:
     def wait_for_gateway(self, timeout: float = 10) -> None:
         """Until a socket has identified or resumed and is receiving events."""
         self.wait_for(self._live, timeout, "a live gateway socket")
-
-    def wait_for_identifies(self, count: int, timeout: float = 10) -> None:
-        self.wait_for(lambda: len(self.identifies) >= count, timeout, "IDENTIFY")
 
     def wait_for_resumes(self, count: int, timeout: float = 10) -> None:
         self.wait_for(lambda: len(self.resumes) >= count, timeout, "RESUME")
