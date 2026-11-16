@@ -2,7 +2,7 @@
 //// memory, kernel resident sizes, the kernel pressure flag, and idle heap
 //// collection.
 
-import albedo/harness/sdk/port_program
+import albedo_ports
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -180,20 +180,20 @@ fn idle_heap() -> decode.Decoder(Int) {
 /// Resident memory of live kernels, in kibibytes. One `ps` per sweep, never
 /// per session. A pid `ps` does not report is absent from the result.
 pub fn rss(pids: List(Int)) -> List(#(Int, Int)) {
-  case pids, port_program.find_executable("ps") {
+  case pids, albedo_ports.find_executable("ps") {
     [], _ -> []
     _, Error(Nil) -> []
     _, Ok(ps) -> {
       let listed = pids |> list.map(int.to_string) |> string.join(",")
       let port =
-        port_program.open(ps, [
-          port_program.Args(["-o", "pid=,rss=", "-p", listed]),
-          port_program.Binary,
-          port_program.ExitStatus,
-          port_program.StderrToStdout,
-          port_program.Hide,
+        albedo_ports.open(ps, [
+          albedo_ports.Args(["-o", "pid=,rss=", "-p", listed]),
+          albedo_ports.Binary,
+          albedo_ports.ExitStatus,
+          albedo_ports.StderrToStdout,
+          albedo_ports.Hide,
         ])
-      case port_program.collect(port, 5000) {
+      case albedo_ports.collect(port, 5000) {
         Ok(#(_, output)) -> parse_rss(output)
         Error(Nil) -> []
       }

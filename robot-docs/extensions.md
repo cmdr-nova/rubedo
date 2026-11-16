@@ -262,13 +262,13 @@ The SDK also provides these helpers.
 - [`sdk/priv`](../src/albedo/harness/sdk/priv.gleam): Paths and reads of files
   shipped in albedo's priv directory, as `pin` pinned it at boot. A failed read
   names the path and the file error.
-- [`sdk/subprocess`](../src/albedo/harness/sdk/subprocess.gleam): Credential
-  helpers with bounded stdout and timeouts, the command environment allowlist,
-  and PATH lookup.
+- [`albedo_ports/subprocess`](../packages/albedo_ports/src/albedo_ports/subprocess.gleam):
+  Credential helpers with bounded stdout and timeouts, the command environment
+  allowlist, and PATH lookup.
 - [`sdk/helper`](../src/albedo/harness/sdk/helper.gleam): Python helper
   subprocess execution with explicit outcomes, and `open_python` for a
   long-running helper port an extension reads itself.
-- [`sdk/port_program`](../src/albedo/harness/sdk/port_program.gleam): Typed
+- [`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam): Typed
   `open_port` settings and events, port reads that select only the port's own
   messages, writes and closes that tolerate a closed port, and the deadline
   kill.

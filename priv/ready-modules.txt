@@ -98,7 +98,7 @@ albedo@harness@sdk@credential_store
 albedo@daemon@build_identity
 albedo@daemon@host_memory
 albedo@daemon@lifecycle
-albedo@harness@sdk@port_program
+albedo_ports
 albedo@harness@extension_cache
 albedo_http_api
 albedo_inspect

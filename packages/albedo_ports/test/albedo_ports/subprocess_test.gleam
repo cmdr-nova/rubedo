@@ -1,0 +1,52 @@
+//// A subprocess run keeps only what its cap allows, is killed at its
+//// deadline, and does not pass a variable outside the allowlist to the
+//// command.
+
+import albedo_ports/subprocess
+import gleam/erlang/charlist.{type Charlist}
+import gleam/option.{None, Some}
+
+pub fn output_past_the_cap_is_dropped_test() -> Nil {
+  let assert subprocess.Exited(0, "abc") =
+    subprocess.run("/bin/sh", ["-c", "printf abcdef"], None, [], 5000, Some(3))
+  let assert subprocess.Exited(3, "in") =
+    subprocess.run(
+      "/bin/sh",
+      ["-c", "head -c 2; exit 3"],
+      Some("in"),
+      [],
+      5000,
+      None,
+    )
+  Nil
+}
+
+pub fn a_command_past_its_deadline_is_killed_test() -> Nil {
+  let assert subprocess.TimedOut =
+    subprocess.run("/bin/sh", ["-c", "sleep 30"], None, [], 50, None)
+  let assert #(126, "the command timed out") =
+    subprocess.execute("sh", ["-c", "sleep 30"], None, Some(50))
+  Nil
+}
+
+pub fn a_variable_outside_the_allowlist_is_removed_test() -> Nil {
+  let name = "ALBEDO_PORTS_TEST_SECRET"
+  let _ = putenv(charlist.from_string(name), charlist.from_string("hidden"))
+  let assert #(0, "") =
+    subprocess.execute(
+      "sh",
+      ["-c", "printf %s \"$" <> name <> "\""],
+      None,
+      None,
+    )
+  let assert #(126, _) =
+    subprocess.execute("albedo-ports-no-such-program", [], None, None)
+  let _ = unsetenv(charlist.from_string(name))
+  Nil
+}
+
+@external(erlang, "os", "putenv")
+fn putenv(name: Charlist, value: Charlist) -> Bool
+
+@external(erlang, "os", "unsetenv")
+fn unsetenv(name: Charlist) -> Bool

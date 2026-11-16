@@ -57,7 +57,7 @@ profile_fixtures() ->
         {ok, {credentials, <<"work">>, ConfigBin, {some, <<"custom-value:team account">>}}} = resolve(),
         ConfigBin = unicode:characters_to_binary(Config),
         %% Existing usage-feed API still strips AWS/custom vars.
-        {0, <<"filtered\n">>} = 'albedo@harness@sdk@subprocess':execute(
+        {0, <<"filtered\n">>} = albedo_ports@subprocess:execute(
             unicode:characters_to_binary(Python),
             [
                 <<"-c">>,

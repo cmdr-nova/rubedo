@@ -3,10 +3,10 @@
 ////
 //// Errors name the path and the posix reason, as in `"/path: enoent"`.
 
-import albedo/harness/sdk/port_program
 import albedo_bytes/digest
 import albedo_bytes/term
 import albedo_env/file_status
+import albedo_ports
 import gleam/bit_array
 import gleam/crypto
 import gleam/dynamic.{type Dynamic}
@@ -252,17 +252,17 @@ pub fn file_size(path: String) -> Int {
 
 /// Free bytes on the filesystem holding `path`, from df's POSIX output.
 pub fn free_bytes(path: String) -> Result(Int, String) {
-  case port_program.find_executable("df") {
+  case albedo_ports.find_executable("df") {
     Error(Nil) -> Error("df is not on PATH")
     Ok(df) -> {
       let port =
-        port_program.open(df, [
-          port_program.Args(["-Pk", path]),
-          port_program.ExitStatus,
-          port_program.Binary,
-          port_program.StderrToStdout,
+        albedo_ports.open(df, [
+          albedo_ports.Args(["-Pk", path]),
+          albedo_ports.ExitStatus,
+          albedo_ports.Binary,
+          albedo_ports.StderrToStdout,
         ])
-      case port_program.collect(port, 10_000) {
+      case albedo_ports.collect(port, 10_000) {
         Ok(#(0, output)) -> free_line(output)
         Ok(#(_, output)) -> Error(string.trim(bytes_text(output)))
         Error(Nil) -> Error("df did not answer")

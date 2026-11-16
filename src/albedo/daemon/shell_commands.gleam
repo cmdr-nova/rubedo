@@ -10,8 +10,8 @@ import albedo/harness/kernel/environment
 import albedo/harness/kernel/python_tree
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter
-import albedo/harness/sdk/port_program
 import albedo/harness/sdk/store
+import albedo_ports
 import albedo_protect
 import gleam/bit_array
 import gleam/bool
@@ -926,14 +926,14 @@ pub fn start(
             let script =
               filename_join(filename_dirname(kernel), "albedo_user_shell.py")
             let port =
-              port_program.open(python, [
-                port_program.Binary,
-                port_program.Packet(4),
-                port_program.UseStdio,
-                port_program.ExitStatus,
-                port_program.Hide,
-                port_program.Args(["-u", script]),
-                port_program.Env(environment.clean()),
+              albedo_ports.open(python, [
+                albedo_ports.Binary,
+                albedo_ports.Packet(4),
+                albedo_ports.UseStdio,
+                albedo_ports.ExitStatus,
+                albedo_ports.Hide,
+                albedo_ports.Args(["-u", script]),
+                albedo_ports.Env(environment.clean()),
               ])
             json.object([
               #("cwd", json.string(cwd)),
@@ -941,10 +941,10 @@ pub fn start(
             ])
             |> json.to_string
             |> bit_array.from_string
-            |> port_program.command(port, _)
+            |> albedo_ports.command(port, _)
             let worker = Worker(port:, monitor:, receive:, failed:)
             albedo_protect.finally(fn() { serve(worker, False) }, fn() {
-              port_program.close(port)
+              albedo_ports.close(port)
             })
           }
         }
@@ -997,10 +997,10 @@ fn worker_events(worker: Worker) -> process.Selector(WorkerEvent) {
   let port = worker.port
   let port_term = dynamic_from(port)
   process.new_selector()
-  |> port_program.select(port, fn(event) {
+  |> albedo_ports.select(port, fn(event) {
     case event {
-      port_program.Data(data) -> Frame(data)
-      port_program.Exited(status) -> HelperExited(status)
+      albedo_ports.Data(data) -> Frame(data)
+      albedo_ports.Exited(status) -> HelperExited(status)
       _ -> Ignored
     }
   })
@@ -1039,26 +1039,26 @@ fn serve(worker: Worker, ended: Bool) -> Nil {
             Ok(Ended(..)) -> True
             _ -> ended
           }
-          port_program.command(worker.port, <<"ack">>)
+          albedo_ports.command(worker.port, <<"ack">>)
           serve(worker, ended)
         }
         Error(reason) -> {
           // Preserve the worker handle until group cleanup finishes. Do not
           // persist more frames after any capture failure.
-          port_program.command(worker.port, <<"stop">>)
-          port_program.command(worker.port, <<"ack">>)
+          albedo_ports.command(worker.port, <<"stop">>)
+          albedo_ports.command(worker.port, <<"ack">>)
           drain(worker, reason)
         }
       }
     }
     StopAsked -> {
-      port_program.command(worker.port, <<"stop">>)
+      albedo_ports.command(worker.port, <<"stop">>)
       serve(worker, ended)
     }
     OwnerDown -> {
       // Closing stdin makes the helper terminate its owned group. It is
       // intentionally not killed: its checked TERM/KILL ladder must finish.
-      port_program.close(worker.port)
+      albedo_ports.close(worker.port)
       worker.failed("session owner stopped")
     }
     HelperExited(_) if ended -> Nil
@@ -1077,16 +1077,16 @@ fn serve(worker: Worker, ended: Bool) -> Nil {
 fn drain(worker: Worker, reason: String) -> Nil {
   case process.selector_receive_forever(worker_events(worker)) {
     Frame(_) -> {
-      port_program.command(worker.port, <<"ack">>)
+      albedo_ports.command(worker.port, <<"ack">>)
       drain(worker, reason)
     }
     HelperExited(_) | PortExited(_) -> worker.failed(reason)
     OwnerDown -> {
-      port_program.close(worker.port)
+      albedo_ports.close(worker.port)
       worker.failed("session owner stopped")
     }
     StopAsked -> {
-      port_program.command(worker.port, <<"stop">>)
+      albedo_ports.command(worker.port, <<"stop">>)
       drain(worker, reason)
     }
     Ignored -> drain(worker, reason)

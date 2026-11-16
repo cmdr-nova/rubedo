@@ -87,7 +87,7 @@ one scratch directory and renders them in one
 [`sdk/renderer`](../src/albedo/harness/sdk/renderer.gleam) run. Input names sort
 in chunk order. `sdk/renderer` finds the binary, sets the 30-second timeout and
 runs it through
-[`sdk/port_program`](../src/albedo/harness/sdk/port_program.gleam).
+[`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam).
 
 The other strategies have their own state and configuration in
 [`rolling`](../src/albedo/harness/extensions/rolling/strategy.gleam),

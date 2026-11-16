@@ -14,9 +14,9 @@ import albedo/harness/extensions/mcp/jsonrpc.{type Incoming, type Rejection}
 import albedo/harness/sdk/http as service_http
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
-import albedo/harness/sdk/port_program
-import albedo/harness/sdk/subprocess
 import albedo_clock
+import albedo_ports
+import albedo_ports/subprocess
 import albedo_process/actor_call
 import gleam/bit_array
 import gleam/bytes_tree.{type BytesTree}
@@ -516,7 +516,7 @@ fn loop(state: State) -> Nil {
   let selector = case state.link {
     Pipe(port, ..) ->
       selector
-      |> port_program.select(port, fn(event) { FromPort(classify(event)) })
+      |> albedo_ports.select(port, fn(event) { FromPort(classify(event)) })
       |> process.select_other(fn(_) { FromPort(Other) })
     Web(..) -> selector
   }
@@ -1479,31 +1479,31 @@ fn open(
   arguments: List(String),
   environment: Environment,
 ) -> Result(Port, String) {
-  port_program.start(executable, [
-    port_program.Args(arguments),
-    port_program.Env(environment),
-    port_program.Line(line_bytes),
-    port_program.Binary,
-    port_program.UseStdio,
-    port_program.ExitStatus,
-    port_program.Hide,
+  albedo_ports.start(executable, [
+    albedo_ports.Args(arguments),
+    albedo_ports.Env(environment),
+    albedo_ports.Line(line_bytes),
+    albedo_ports.Binary,
+    albedo_ports.UseStdio,
+    albedo_ports.ExitStatus,
+    albedo_ports.Hide,
   ])
 }
 
 fn send_line(port: Port, frame: StringTree) -> Result(Nil, Nil) {
   let line = bytes_tree.from_string_tree(string_tree.append(frame, "\n"))
-  port_program.send(port, line) |> result.replace_error(Nil)
+  albedo_ports.send(port, line) |> result.replace_error(Nil)
 }
 
 /// Closing the port closes the server's stdin, which ends it.
 fn close_port(port: Port) -> Nil {
-  port_program.close(port)
+  albedo_ports.close(port)
 }
 
-fn classify(event: port_program.Event) -> PortMessage {
+fn classify(event: albedo_ports.Event) -> PortMessage {
   case event {
-    port_program.LineData(bytes, complete) -> Line(bytes, complete)
-    port_program.Exited(status) -> Exited(status)
+    albedo_ports.LineData(bytes, complete) -> Line(bytes, complete)
+    albedo_ports.Exited(status) -> Exited(status)
     _ -> Other
   }
 }

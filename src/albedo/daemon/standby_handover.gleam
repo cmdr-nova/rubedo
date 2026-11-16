@@ -11,8 +11,8 @@
 //// process they are connected to, and the halts.
 
 import albedo/daemon/standby
-import albedo/harness/sdk/port_program
 import albedo_env
+import albedo_ports
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -323,16 +323,16 @@ fn watch(paths: Paths, pid: Int, stop: Subject(Subject(Nil))) -> Nil {
     <> int.to_string(pid)
     <> " 2>/dev/null && kill -0 $PPID 2>/dev/null; do sleep 1; done"
   let port =
-    port_program.open("/bin/sh", [
-      port_program.Args(["-c", script]),
-      port_program.ExitStatus,
-      port_program.Hide,
+    albedo_ports.open("/bin/sh", [
+      albedo_ports.Args(["-c", script]),
+      albedo_ports.ExitStatus,
+      albedo_ports.Hide,
     ])
   let events =
     process.new_selector()
-    |> port_program.select(port, fn(event) {
+    |> albedo_ports.select(port, fn(event) {
       case event {
-        port_program.Exited(_) -> Some(ParentGone)
+        albedo_ports.Exited(_) -> Some(ParentGone)
         _ -> None
       }
     })
@@ -348,12 +348,12 @@ fn watch_loop(
   case process.selector_receive_forever(events) {
     Some(ParentGone) -> leave(paths)
     Some(StopWatching(reply)) -> {
-      case port_program.os_pid(port) {
+      case albedo_ports.os_pid(port) {
         Ok(shell) -> {
           let _ =
-            port_program.open("/bin/sh", [
-              port_program.Args(["-c", "kill " <> int.to_string(shell)]),
-              port_program.Hide,
+            albedo_ports.open("/bin/sh", [
+              albedo_ports.Args(["-c", "kill " <> int.to_string(shell)]),
+              albedo_ports.Hide,
             ])
           Nil
         }

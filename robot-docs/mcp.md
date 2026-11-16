@@ -102,13 +102,13 @@ cache's atoms first; add any new key to `cache_atoms`. `servers.fingerprint`
 keys each saved catalogue, so keep its term encoding stable as well.
 [`client.gleam`](../src/albedo/harness/extensions/mcp/client.gleam) owns each
 connection's process and its stdio port, which it opens, writes and reads
-through [`sdk/port_program`](../src/albedo/harness/sdk/port_program.gleam). The
+through [`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam). The
 extension keeps no Erlang.
 [`servers.gleam`](../src/albedo/harness/extensions/mcp/servers.gleam) resolves
 daemon variables, executables, and the launcher path. A stdio server's port
 unsets every daemon variable except a short safe list, then sets the server's
 own. See `exact_environment` in
-[`sdk/subprocess`](../src/albedo/harness/sdk/subprocess.gleam).
+[`albedo_ports/subprocess`](../packages/albedo_ports/src/albedo_ports/subprocess.gleam).
 
 ## Preparation and connection ownership
 

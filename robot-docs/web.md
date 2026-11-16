@@ -195,7 +195,7 @@ PTY output. A watcher that falls behind gets its output held, at most 64 KiB,
 with a marker for skipped bytes. An unwatched terminal is stopped after 30
 minutes, or 5 minutes once its shell exits. Keep terminal policy in the Gleam
 module and open the port through
-[`port_program`](../src/albedo/harness/sdk/port_program.gleam).
+[`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam).
 
 ## Moving a session
 

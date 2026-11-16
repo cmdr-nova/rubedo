@@ -6,10 +6,10 @@
 //// the halts.
 
 import albedo/daemon/build_identity
-import albedo/harness/sdk/port_program
 import albedo/harness/sdk/priv
 import albedo_clock
 import albedo_env
+import albedo_ports
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -76,20 +76,20 @@ pub fn record_pid(record: String) -> Result(Int, Nil) {
 
 fn alive(pid: Int) -> Bool {
   let port =
-    port_program.open("/bin/sh", [
-      port_program.Args(["-c", "kill -0 " <> int.to_string(pid)]),
-      port_program.ExitStatus,
-      port_program.Hide,
-      port_program.StderrToStdout,
+    albedo_ports.open("/bin/sh", [
+      albedo_ports.Args(["-c", "kill -0 " <> int.to_string(pid)]),
+      albedo_ports.ExitStatus,
+      albedo_ports.Hide,
+      albedo_ports.StderrToStdout,
     ])
   await_status(port, albedo_clock.monotonic_ms() + 5000)
 }
 
 fn await_status(port: Port, deadline: Int) -> Bool {
   case
-    port_program.next(port, int.max(0, deadline - albedo_clock.monotonic_ms()))
+    albedo_ports.next(port, int.max(0, deadline - albedo_clock.monotonic_ms()))
   {
-    Ok(port_program.Exited(status)) -> status == 0
+    Ok(albedo_ports.Exited(status)) -> status == 0
     Ok(_) -> await_status(port, deadline)
     Error(Nil) -> False
   }

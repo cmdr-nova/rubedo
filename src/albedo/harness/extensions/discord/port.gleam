@@ -4,7 +4,7 @@
 //// The reader closes its port when the process that opened it exits.
 
 import albedo/harness/sdk/helper
-import albedo/harness/sdk/port_program
+import albedo_ports
 import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dict.{type Dict}
@@ -307,16 +307,16 @@ fn open_port(env: List(#(String, String))) -> Result(Port, String) {
     script: "albedo_discord.py",
     label: "discord",
     env:,
-    settings: [port_program.Line(max_line)],
+    settings: [albedo_ports.Line(max_line)],
   )
 }
 
 /// Writes `data` to the port; an error when the port has closed.
 fn command(port: Port, data: String) -> Result(Nil, Nil) {
-  port_program.send(port, bytes_tree.from_string(data))
+  albedo_ports.send(port, bytes_tree.from_string(data))
   |> result.replace_error(Nil)
 }
 
 fn close_port(port: Port) -> Nil {
-  port_program.close(port)
+  albedo_ports.close(port)
 }

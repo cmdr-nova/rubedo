@@ -16,12 +16,12 @@
 import albedo/daemon/disk
 import albedo/daemon/folders
 import albedo/harness/location
-import albedo/harness/sdk/port_program
-import albedo/harness/sdk/subprocess
 import albedo/harness/ssh
 import albedo/harness/vcs
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_ports
+import albedo_ports/subprocess
 import gleam/bit_array
 import gleam/bool
 import gleam/dict
@@ -1141,19 +1141,19 @@ fn run(
   cap: Int,
 ) -> Result(Ran, RunError) {
   case
-    port_program.find_executable(program),
-    port_program.find_executable("sh")
+    albedo_ports.find_executable(program),
+    albedo_ports.find_executable("sh")
   {
     Ok(executable), Ok(sh) -> {
       let quiet = ["-c", "exec \"$0\" \"$@\" 2>/dev/null", executable]
       case
-        port_program.start(sh, [
-          port_program.Args(list.append(quiet, arguments)),
-          port_program.Cd(cwd),
-          port_program.ExitStatus,
-          port_program.Binary,
-          port_program.Hide,
-          port_program.Env(subprocess.command_environment()),
+        albedo_ports.start(sh, [
+          albedo_ports.Args(list.append(quiet, arguments)),
+          albedo_ports.Cd(cwd),
+          albedo_ports.ExitStatus,
+          albedo_ports.Binary,
+          albedo_ports.Hide,
+          albedo_ports.Env(subprocess.command_environment()),
         ])
       {
         Ok(port) ->
@@ -1174,15 +1174,15 @@ fn drain(
   cap: Int,
   deadline: Int,
 ) -> Result(Ran, RunError) {
-  case port_program.next(port, port_program.remaining(deadline)) {
-    Ok(port_program.Data(data)) -> {
+  case albedo_ports.next(port, albedo_ports.remaining(deadline)) {
+    Ok(albedo_ports.Data(data)) -> {
       let kept = case size >= cap {
         True -> kept
         False -> [data, ..kept]
       }
       drain(port, kept, size + bit_array.byte_size(data), cap, deadline)
     }
-    Ok(port_program.Exited(status)) -> {
+    Ok(albedo_ports.Exited(status)) -> {
       let bytes = bit_array.concat(list.reverse(kept))
       let length = int.min(cap, bit_array.byte_size(bytes))
       let assert Ok(stdout) = bit_array.slice(bytes, 0, length)
@@ -1190,7 +1190,7 @@ fn drain(
     }
     Ok(_) -> drain(port, kept, size, cap, deadline)
     Error(Nil) -> {
-      port_program.kill(port)
+      albedo_ports.kill(port)
       Error(Late)
     }
   }

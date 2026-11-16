@@ -1,5 +1,5 @@
 import albedo/harness/sdk/priv
-import albedo/harness/sdk/subprocess
+import albedo_ports/subprocess
 import gleam/int
 import gleam/io
 import gleam/option.{None}

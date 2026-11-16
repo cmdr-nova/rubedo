@@ -12,8 +12,8 @@
 import albedo/harness/kernel/environment
 import albedo/harness/kernel/python_tree
 import albedo/harness/process_name as python_name
-import albedo/harness/sdk/port_program
 import albedo_clock
+import albedo_ports
 import albedo_process/actor_call
 import albedo_protect
 import gleam/bit_array
@@ -544,14 +544,14 @@ fn open_pty_port(
       let executable = process_name(python, charlist.from_string("pty"))
       let opened =
         albedo_protect.attempt(fn() {
-          port_program.open(executable, [
-            port_program.Binary,
-            port_program.Packet(4),
-            port_program.UseStdio,
-            port_program.ExitStatus,
-            port_program.Hide,
-            port_program.Args(["-u", script]),
-            port_program.Env(environment.clean()),
+          albedo_ports.open(executable, [
+            albedo_ports.Binary,
+            albedo_ports.Packet(4),
+            albedo_ports.UseStdio,
+            albedo_ports.ExitStatus,
+            albedo_ports.Hide,
+            albedo_ports.Args(["-u", script]),
+            albedo_ports.Env(environment.clean()),
           ])
         })
       case opened {
@@ -568,7 +568,7 @@ fn open_pty_port(
               "" -> []
               _ -> [#("shell", json.string(shell))]
             })
-          port_program.command(
+          albedo_ports.command(
             port,
             bit_array.from_string(json.to_string(json.object(spec))),
           )
@@ -589,9 +589,9 @@ fn await_ready(
   deadline: Int,
 ) -> Result(#(Port, String, String), String) {
   case
-    port_program.next(port, int.max(0, deadline - albedo_clock.monotonic_ms()))
+    albedo_ports.next(port, int.max(0, deadline - albedo_clock.monotonic_ms()))
   {
-    Ok(port_program.Data(<<tag, ready:bytes>>)) if tag == frame_ready -> {
+    Ok(albedo_ports.Data(<<tag, ready:bytes>>)) if tag == frame_ready -> {
       let decoder = {
         use cwd <- decode.optional_field("cwd", fallback_cwd, decode.string)
         use shell <- decode.optional_field("shell", "sh", decode.string)
@@ -602,10 +602,10 @@ fn await_ready(
         |> result.unwrap(#(fallback_cwd, "sh"))
       Ok(#(port, cwd, shell))
     }
-    Ok(port_program.Exited(_)) -> Error("shell exited during startup")
+    Ok(albedo_ports.Exited(_)) -> Error("shell exited during startup")
     Ok(_) -> await_ready(port, fallback_cwd, deadline)
     Error(Nil) -> {
-      port_program.close(port)
+      albedo_ports.close(port)
       Error("timed out waiting for pty")
     }
   }
@@ -960,7 +960,7 @@ fn shutdown_port(port: Option(Port)) -> Nil {
   case port {
     None -> Nil
     Some(port) -> {
-      port_program.command(port, <<frame_stop>>)
+      albedo_ports.command(port, <<frame_stop>>)
       await_exit(port, albedo_clock.monotonic_ms() + 300)
     }
   }
@@ -968,24 +968,24 @@ fn shutdown_port(port: Option(Port)) -> Nil {
 
 fn await_exit(port: Port, deadline: Int) -> Nil {
   case
-    port_program.next(port, int.max(0, deadline - albedo_clock.monotonic_ms()))
+    albedo_ports.next(port, int.max(0, deadline - albedo_clock.monotonic_ms()))
   {
-    Ok(port_program.Exited(_)) -> Nil
+    Ok(albedo_ports.Exited(_)) -> Nil
     Ok(_) -> await_exit(port, deadline)
-    Error(Nil) -> port_program.close(port)
+    Error(Nil) -> albedo_ports.close(port)
   }
 }
 
 fn send_port(port: Option(Port), data: BitArray) -> Nil {
   case port {
-    Some(port) -> port_program.command(port, data)
+    Some(port) -> albedo_ports.command(port, data)
     None -> Nil
   }
 }
 
 fn close_port(port: Option(Port)) -> Nil {
   case port {
-    Some(port) -> port_program.close(port)
+    Some(port) -> albedo_ports.close(port)
     None -> Nil
   }
 }

@@ -5,8 +5,8 @@ import albedo/harness/sdk/env
 import albedo/harness/sdk/file
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
-import albedo/harness/sdk/subprocess
 import albedo_bytes/scalars
+import albedo_ports/subprocess
 import aws_sigv4
 import gleam/bit_array
 import gleam/dict.{type Dict}

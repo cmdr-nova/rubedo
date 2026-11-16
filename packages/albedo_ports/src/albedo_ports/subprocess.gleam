@@ -1,11 +1,11 @@
-//// Bounded local subprocess execution for credential helpers and the usage
-//// feed's `command` requests. A command runs with a timeout and a stdout
-//// cap. 127 is reserved for "this host will not run commands", so a command
-//// that cannot run or times out answers 126: the feed routes around either
+//// Bounded local subprocess runs, such as credential helpers and commands a
+//// caller asks for. A command runs with a timeout and a stdout cap. 127 is
+//// left for a caller's "this host will not run commands", so a command that
+//// cannot run or times out answers 126, and a caller can route around either
 //// the same way.
 
-import albedo/harness/sdk/port_program
 import albedo_clock
+import albedo_ports
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
@@ -23,15 +23,15 @@ const timeout_cap_ms = 60_000
 const stdout_cap_bytes = 65_536
 
 /// PATH, HOME, locale, timezone and proxies: what a CLI needs to find and
-/// speak to its own backend, and nothing that could leak this session.
+/// speak to its own backend, and nothing that could leak the caller's state.
 const allowed_environment = [
   "PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "HTTP_PROXY",
   "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy",
   "all_proxy", "no_proxy",
 ]
 
-/// Run a local command with the usage driver's environment allowlist, stdout
-/// cap and timeout cap. Status 126 includes unavailable commands and timeouts.
+/// Run a local command with the environment allowlist, stdout cap and timeout
+/// cap. Status 126 includes unavailable commands and timeouts.
 pub fn execute(
   program: String,
   args: List(String),
@@ -98,7 +98,7 @@ pub fn on_path(name: String) -> Result(String, Nil) {
   }
 }
 
-/// The port environment for a command: every daemon variable outside the
+/// The port environment for a command: every inherited variable outside the
 /// allowlist is removed by name, because a port's environment adds to the
 /// inherited one rather than replacing it.
 pub fn command_environment() -> List(#(Charlist, Dynamic)) {
@@ -116,7 +116,7 @@ pub type PortEnvironment =
   List(#(Charlist, Dynamic))
 
 /// The port environment for a child given exactly `given`, keeping only the
-/// daemon variables named in `keep`. A port applies its list in order, and a
+/// inherited variables named in `keep`. A port applies its list in order, and a
 /// later unset undoes an earlier set, so the removals come first and never
 /// name a given variable. Names and values pass through as their bytes.
 pub fn exact_environment(
@@ -161,15 +161,15 @@ pub fn run(
   cap: Option(Int),
 ) -> Exit {
   let port =
-    port_program.open(executable, [
-      port_program.Args(args),
-      port_program.ExitStatus,
-      port_program.Binary,
-      port_program.Hide,
-      port_program.Env(environment),
+    albedo_ports.open(executable, [
+      albedo_ports.Args(args),
+      albedo_ports.ExitStatus,
+      albedo_ports.Binary,
+      albedo_ports.Hide,
+      albedo_ports.Env(environment),
     ])
   case stdin {
-    Some(data) -> port_program.command(port, bit_array.from_string(data))
+    Some(data) -> albedo_ports.command(port, bit_array.from_string(data))
     None -> Nil
   }
   // The deadline is computed once and counts down across every chunk, so a
@@ -184,8 +184,8 @@ fn drain(
   cap: Option(Int),
   deadline: Int,
 ) -> Exit {
-  case port_program.next(port, port_program.remaining(deadline)) {
-    Ok(port_program.Data(data)) -> {
+  case albedo_ports.next(port, albedo_ports.remaining(deadline)) {
+    Ok(albedo_ports.Data(data)) -> {
       let #(data, size) = capped(size, cap, data)
       let kept = case data {
         <<>> -> kept
@@ -193,13 +193,13 @@ fn drain(
       }
       drain(port, kept, size, cap, deadline)
     }
-    Ok(port_program.Exited(status)) -> {
-      port_program.close(port)
+    Ok(albedo_ports.Exited(status)) -> {
+      albedo_ports.close(port)
       Exited(status, unchecked_text(bit_array.concat(list.reverse(kept))))
     }
     Ok(_) -> drain(port, kept, size, cap, deadline)
     Error(Nil) -> {
-      port_program.kill(port)
+      albedo_ports.kill(port)
       TimedOut
     }
   }

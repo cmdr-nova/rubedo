@@ -2,9 +2,9 @@
 //// feed's environment allowlist, a deadline, and a stdout cap, in the
 //// directory they are about. Callers decide what each outcome means.
 
-import albedo/harness/sdk/port_program
-import albedo/harness/sdk/subprocess
 import albedo_clock
+import albedo_ports
+import albedo_ports/subprocess
 import gleam/bit_array
 import gleam/erlang/port.{type Port}
 import gleam/list
@@ -30,23 +30,23 @@ pub fn run(
   merge_stderr merge_stderr: Bool,
   cap cap: Int,
 ) -> Result(Outcome, Nil) {
-  case port_program.find_executable(program) {
+  case albedo_ports.find_executable(program) {
     Error(Nil) -> Error(Nil)
     Ok(executable) -> {
       let merge = case merge_stderr {
-        True -> [port_program.StderrToStdout]
+        True -> [albedo_ports.StderrToStdout]
         False -> []
       }
       let settings = [
-        port_program.Args(args),
-        port_program.Cd(cwd),
-        port_program.ExitStatus,
-        port_program.Binary,
-        port_program.Hide,
-        port_program.Env(subprocess.command_environment()),
+        albedo_ports.Args(args),
+        albedo_ports.Cd(cwd),
+        albedo_ports.ExitStatus,
+        albedo_ports.Binary,
+        albedo_ports.Hide,
+        albedo_ports.Env(subprocess.command_environment()),
         ..merge
       ]
-      case port_program.start(executable, settings) {
+      case albedo_ports.start(executable, settings) {
         Error(reason) -> Ok(Failed(reason))
         Ok(port) ->
           Ok(drain(port, [], 0, cap, albedo_clock.monotonic_ms() + timeout_ms))
@@ -62,10 +62,10 @@ fn drain(
   cap: Int,
   deadline: Int,
 ) -> Outcome {
-  case port_program.next(port, port_program.remaining(deadline)) {
-    Ok(port_program.Data(_)) if size >= cap ->
+  case albedo_ports.next(port, albedo_ports.remaining(deadline)) {
+    Ok(albedo_ports.Data(_)) if size >= cap ->
       drain(port, kept, size, cap, deadline)
-    Ok(port_program.Data(data)) ->
+    Ok(albedo_ports.Data(data)) ->
       drain(
         port,
         [data, ..kept],
@@ -73,11 +73,11 @@ fn drain(
         cap,
         deadline,
       )
-    Ok(port_program.Exited(status)) ->
+    Ok(albedo_ports.Exited(status)) ->
       Exited(status, unchecked_text(bit_array.concat(list.reverse(kept))))
     Ok(_) -> drain(port, kept, size, cap, deadline)
     Error(Nil) -> {
-      port_program.kill(port)
+      albedo_ports.kill(port)
       TimedOut
     }
   }

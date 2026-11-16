@@ -541,7 +541,7 @@
   "model_catalogs_test.py",
   "provider_protocols_test.py",
 ]
-"src/albedo/harness/sdk/subprocess.gleam" = [
+"packages/albedo_ports/src/albedo_ports/subprocess.gleam" = [
   "bedrock_effort_catalog_test.py",
   "shell_commands_test.py",
 ]

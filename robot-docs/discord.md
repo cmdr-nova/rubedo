@@ -56,7 +56,7 @@ runs one reader process per bot that owns the helper's port, its line framing,
 and its request IDs. It opens the helper through `helper.open_python` in
 [`sdk/helper`](../src/albedo/harness/sdk/helper.gleam), with the daemon's
 trusted environment, and writes and closes it through
-[`sdk/port_program`](../src/albedo/harness/sdk/port_program.gleam). Ordinary
+[`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam). Ordinary
 requests have a 15-second timeout. Catch-up uses 60 seconds.
 
 The [startup callback](../src/albedo/harness/extensions/discord/extension.gleam)

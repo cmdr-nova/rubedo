@@ -7,10 +7,10 @@
 
 import albedo/daemon/transfers.{type Refusal, Refusal}
 import albedo/harness/location
-import albedo/harness/sdk/port_program
 import albedo/harness/ssh
 import albedo/transfer
 import albedo_clock
+import albedo_ports
 import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dynamic/decode
@@ -361,11 +361,11 @@ fn open(
 ) -> Result(#(Port, BitArray), String) {
   use port <- result.try(
     ssh.open_remote(argv, command, auth_sock, [
-      port_program.Binary,
-      port_program.Packet(4),
-      port_program.ExitStatus,
-      port_program.UseStdio,
-      port_program.Hide,
+      albedo_ports.Binary,
+      albedo_ports.Packet(4),
+      albedo_ports.ExitStatus,
+      albedo_ports.UseStdio,
+      albedo_ports.Hide,
     ]),
   )
   case frame(port, albedo_clock.monotonic_ms() + timeout_ms) {
@@ -385,9 +385,9 @@ fn relay_call(
   timeout_ms: Int,
 ) -> Result(#(BitArray, BitArray), String) {
   let sent =
-    port_program.send(port, bytes_tree.from_bit_array(header))
+    albedo_ports.send(port, bytes_tree.from_bit_array(header))
     |> result.try(fn(_) {
-      port_program.send(port, bytes_tree.from_bit_array(body))
+      albedo_ports.send(port, bytes_tree.from_bit_array(body))
     })
   case sent {
     Error(_) -> Error("the connection to the target is closed")
@@ -412,21 +412,21 @@ fn relay_call(
 /// Closes the relay's port and drops what it already sent, its exit status
 /// included, so none of it stays in the caller's mailbox.
 pub fn close(port: Port) -> Nil {
-  port_program.close(port)
+  albedo_ports.close(port)
   flush(port)
 }
 
 fn flush(port: Port) -> Nil {
-  case port_program.next(port, 0) {
+  case albedo_ports.next(port, 0) {
     Ok(_) -> flush(port)
     Error(Nil) -> Nil
   }
 }
 
 fn frame(port: Port, deadline: Int) -> Result(BitArray, String) {
-  case port_program.next(port, port_program.remaining(deadline)) {
-    Ok(port_program.Data(data)) -> Ok(data)
-    Ok(port_program.Exited(status)) ->
+  case albedo_ports.next(port, albedo_ports.remaining(deadline)) {
+    Ok(albedo_ports.Data(data)) -> Ok(data)
+    Ok(albedo_ports.Exited(status)) ->
       Error("ssh exited with status " <> int.to_string(status))
     Ok(_) -> frame(port, deadline)
     Error(Nil) -> Error("the target stopped answering")

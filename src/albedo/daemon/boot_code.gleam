@@ -4,10 +4,10 @@
 ////
 //// Code paths stay character lists, as the code server keeps them.
 
-import albedo/harness/sdk/port_program
 import albedo/harness/sdk/priv
 import albedo_bytes/term
 import albedo_env
+import albedo_ports
 import albedo_protect
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -310,7 +310,7 @@ fn clone_paths(
   let python = case os_type() {
     #(_, family) ->
       case atom.to_string(family) {
-        "darwin" -> port_program.find_executable("python3")
+        "darwin" -> albedo_ports.find_executable("python3")
         _ -> Error(Nil)
       }
   }
@@ -344,15 +344,15 @@ fn clone_paths(
           [charlist.to_string(root), charlist.to_string(target)]
         })
       let port =
-        port_program.open(python, [
-          port_program.Binary,
-          port_program.ExitStatus,
-          port_program.Hide,
-          port_program.Args(["-I", "-S", "-c", clone_script, ..arguments]),
-          port_program.UseStdio,
-          port_program.StderrToStdout,
+        albedo_ports.open(python, [
+          albedo_ports.Binary,
+          albedo_ports.ExitStatus,
+          albedo_ports.Hide,
+          albedo_ports.Args(["-I", "-S", "-c", clone_script, ..arguments]),
+          albedo_ports.UseStdio,
+          albedo_ports.StderrToStdout,
         ])
-      case port_program.collect(port, 60_000) {
+      case albedo_ports.collect(port, 60_000) {
         Ok(#(0, _)) ->
           Ok(
             list.map(paths, fn(path) {

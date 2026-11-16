@@ -2,9 +2,9 @@
 //// decides which requests to send and nothing else: each round is one fresh
 //// `usage advance -` process fed the whole history on stdin, so a credential
 //// never reaches argv, and every byte of I/O is albedo's - `http` requests
-//// through `sdk/http`, `command` requests through `sdk/subprocess` with a
-//// PATH, HOME, locale, timezone and proxy environment, a timeout and a
-//// stdout cap. Nothing the envelope or a response carries is ever logged:
+//// through `sdk/http`, `command` requests through `albedo_ports/subprocess`
+//// with a PATH, HOME, locale, timezone and proxy environment, a timeout and
+//// a stdout cap. Nothing the envelope or a response carries is ever logged:
 //// both can hold credentials.
 ////
 //// `Error` from `fetch` means the driver itself failed: the binary is
@@ -17,8 +17,8 @@ import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/priv
-import albedo/harness/sdk/subprocess
 import albedo_env
+import albedo_ports/subprocess
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/int

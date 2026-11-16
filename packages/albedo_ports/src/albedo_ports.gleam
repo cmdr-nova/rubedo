@@ -3,7 +3,6 @@
 //// other mail stays in its mailbox: a port's messages are `{Port, Event}`,
 //// and a selector keyed on the port itself matches no other sender.
 ////
-//// The daemon, the harness, the SDK and extensions all run programs here.
 //// Callers own the program, its arguments and environment, and what each
 //// outcome means.
 

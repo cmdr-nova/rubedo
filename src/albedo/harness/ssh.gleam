@@ -7,8 +7,8 @@
 import albedo/harness/kernel/environment
 import albedo/harness/kernel/python_tree
 import albedo/harness/process_name
-import albedo/harness/sdk/port_program
 import albedo_clock
+import albedo_ports
 import albedo_process/actor_call
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -248,13 +248,13 @@ fn exec(
 ) -> Result(String, String) {
   use port <- result.try(
     open_remote(argv, command, auth_sock, [
-      port_program.Binary,
-      port_program.ExitStatus,
-      port_program.UseStdio,
-      port_program.Hide,
+      albedo_ports.Binary,
+      albedo_ports.ExitStatus,
+      albedo_ports.UseStdio,
+      albedo_ports.Hide,
     ]),
   )
-  port_program.command(port, bit_array.from_string(input))
+  albedo_ports.command(port, bit_array.from_string(input))
   collect(port, [], albedo_clock.monotonic_ms() + timeout_ms, None, <<>>)
 }
 
@@ -265,7 +265,7 @@ pub fn open_remote(
   argv: List(String),
   command: String,
   auth_sock: Option(String),
-  settings: List(port_program.Setting),
+  settings: List(albedo_ports.Setting),
 ) -> Result(Port, String) {
   let assert [ssh, ..options] = argv
   let environment = case auth_sock {
@@ -275,12 +275,12 @@ pub fn open_remote(
     ]
     None -> environment.clean()
   }
-  case port_program.find_executable(ssh) {
+  case albedo_ports.find_executable(ssh) {
     Error(Nil) -> Error("ssh not found on PATH")
     Ok(executable) ->
-      port_program.start(executable, [
-        port_program.Args(list.append(options, [command])),
-        port_program.Env(environment),
+      albedo_ports.start(executable, [
+        albedo_ports.Args(list.append(options, [command])),
+        albedo_ports.Env(environment),
         ..settings
       ])
   }
@@ -549,13 +549,13 @@ fn helper(
       let script = filename_join(filename_dirname(kernel), "albedo_ssh.py")
       let executable = process_name.python(python, "ssh")
       let opened =
-        port_program.start(executable, [
-          port_program.Binary,
-          port_program.ExitStatus,
-          port_program.UseStdio,
-          port_program.Hide,
-          port_program.Args(["-u", script, ..args]),
-          port_program.Env(environment.clean()),
+        albedo_ports.start(executable, [
+          albedo_ports.Binary,
+          albedo_ports.ExitStatus,
+          albedo_ports.UseStdio,
+          albedo_ports.Hide,
+          albedo_ports.Args(["-u", script, ..args]),
+          albedo_ports.Env(environment.clean()),
         ])
       use port <- result.try(opened)
       collect(port, [], albedo_clock.monotonic_ms() + wait_ms, on_line, <<>>)
@@ -573,8 +573,8 @@ fn collect(
   on_line: Option(fn(String) -> Nil),
   partial: BitArray,
 ) -> Result(String, String) {
-  case port_program.next(port, port_program.remaining(deadline)) {
-    Ok(port_program.Data(data)) ->
+  case albedo_ports.next(port, albedo_ports.remaining(deadline)) {
+    Ok(albedo_ports.Data(data)) ->
       case on_line {
         None -> collect(port, [data, ..output], deadline, None, partial)
         Some(each) -> {
@@ -582,13 +582,13 @@ fn collect(
           collect(port, [data, ..output], deadline, on_line, rest)
         }
       }
-    Ok(port_program.Exited(0)) ->
+    Ok(albedo_ports.Exited(0)) ->
       Ok(unchecked_text(bit_array.concat(list.reverse(output))))
-    Ok(port_program.Exited(status)) ->
+    Ok(albedo_ports.Exited(status)) ->
       Error("albedo_ssh.py exited " <> int.to_string(status))
     Ok(_) -> collect(port, output, deadline, on_line, partial)
     Error(Nil) -> {
-      port_program.close(port)
+      albedo_ports.close(port)
       Error("albedo_ssh.py timed out")
     }
   }

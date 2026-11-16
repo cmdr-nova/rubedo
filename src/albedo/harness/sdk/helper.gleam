@@ -12,10 +12,10 @@
 import albedo/harness/kernel/environment
 import albedo/harness/kernel/python_tree
 import albedo/harness/process_name
-import albedo/harness/sdk/port_program
 import albedo/harness/sdk/priv
 import albedo/harness/trust
 import albedo_clock
+import albedo_ports
 import albedo_protect
 import gleam/bit_array
 import gleam/bytes_tree
@@ -209,9 +209,9 @@ pub fn open_python(
   script script: String,
   label label: String,
   env env: List(#(String, String)),
-  settings settings: List(port_program.Setting),
+  settings settings: List(albedo_ports.Setting),
 ) -> Result(Port, String) {
-  case port_program.find_executable("python3"), priv.directory() {
+  case albedo_ports.find_executable("python3"), priv.directory() {
     Error(Nil), _ -> Error("python3 not found on PATH")
     _, Error(Nil) -> Error("albedo priv directory not found")
     Ok(python), Ok(priv) -> {
@@ -228,14 +228,14 @@ pub fn open_python(
             )
           }),
         )
-      port_program.start(process_name.python(python, label), [
-        port_program.Binary,
-        port_program.ExitStatus,
-        port_program.UseStdio,
-        port_program.Hide,
-        port_program.Args(["-u", path]),
-        port_program.Cd(filename_dirname(path)),
-        port_program.Env(environment),
+      albedo_ports.start(process_name.python(python, label), [
+        albedo_ports.Binary,
+        albedo_ports.ExitStatus,
+        albedo_ports.UseStdio,
+        albedo_ports.Hide,
+        albedo_ports.Args(["-u", path]),
+        albedo_ports.Cd(filename_dirname(path)),
+        albedo_ports.Env(environment),
         ..settings
       ])
     }
@@ -248,27 +248,27 @@ fn open(script: String, label: String) -> Result(Port, String) {
   case python_tree.local_paths() {
     Error(reason) -> Error(describe(to_dynamic(reason)))
     Ok(#(python, kernel)) ->
-      port_program.start(process_name.python(python, label), [
-        port_program.Binary,
-        port_program.ExitStatus,
-        port_program.UseStdio,
-        port_program.Hide,
-        port_program.Args([
+      albedo_ports.start(process_name.python(python, label), [
+        albedo_ports.Binary,
+        albedo_ports.ExitStatus,
+        albedo_ports.UseStdio,
+        albedo_ports.Hide,
+        albedo_ports.Args([
           "-u",
           filename_join(filename_dirname(kernel), script),
         ]),
-        port_program.Env(environment.clean()),
+        albedo_ports.Env(environment.clean()),
       ])
   }
 }
 
 /// Writes `data` to the port. A closed port is an error naming why.
 fn command(port: Port, data: BitArray) -> Result(Nil, String) {
-  port_program.send(port, bytes_tree.from_bit_array(data))
+  albedo_ports.send(port, bytes_tree.from_bit_array(data))
 }
 
 fn close(port: Port) -> Nil {
-  port_program.close(port)
+  albedo_ports.close(port)
 }
 
 @external(erlang, "filename", "join")

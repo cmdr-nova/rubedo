@@ -4,9 +4,9 @@
 import albedo/daemon/boot_code
 import albedo/daemon/build_identity
 import albedo/daemon/standby_handover
-import albedo/harness/sdk/port_program
 import albedo_bytes/digest
 import albedo_env
+import albedo_ports
 import albedo_protect
 import gleam/bit_array
 import gleam/crypto
@@ -226,12 +226,12 @@ pub fn watch_parent(parent: String) -> Nil {
         <> " 2>/dev/null && kill -0 $PPID 2>/dev/null; do sleep 1; done"
       process.spawn_unlinked(fn() {
         let port =
-          port_program.open("/bin/sh", [
-            port_program.Args(["-c", script]),
-            port_program.ExitStatus,
-            port_program.Hide,
+          albedo_ports.open("/bin/sh", [
+            albedo_ports.Args(["-c", script]),
+            albedo_ports.ExitStatus,
+            albedo_ports.Hide,
           ])
-        case port_program.exit_status(port) {
+        case albedo_ports.exit_status(port) {
           0 ->
             io.println_error(
               "stopping: parent process "

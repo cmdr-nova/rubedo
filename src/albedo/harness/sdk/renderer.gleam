@@ -4,9 +4,9 @@
 //// cannot collide. Snapcompact renders frames through it, and requests fit
 //// oversized images with `fit`.
 
-import albedo/harness/sdk/port_program
 import albedo/harness/sdk/priv
-import albedo/harness/sdk/subprocess
+import albedo_ports
+import albedo_ports/subprocess
 import albedo_protect
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
@@ -194,14 +194,14 @@ fn run_port(
   timeout_ms: Int,
 ) -> Result(BitArray, String) {
   let port =
-    port_program.open(executable, [
-      port_program.Args(args),
-      port_program.ExitStatus,
-      port_program.Binary,
-      port_program.Hide,
-      port_program.StderrToStdout,
+    albedo_ports.open(executable, [
+      albedo_ports.Args(args),
+      albedo_ports.ExitStatus,
+      albedo_ports.Binary,
+      albedo_ports.Hide,
+      albedo_ports.StderrToStdout,
     ])
-  case port_program.collect(port, timeout_ms) {
+  case albedo_ports.collect(port, timeout_ms) {
     Ok(#(0, output)) -> Ok(output)
     Ok(#(_, output)) ->
       Error(unchecked_text(<<"renderer failed: ":utf8, output:bits>>))
