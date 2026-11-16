@@ -46,7 +46,7 @@ pub fn encode_body(request: Request) -> Result(StringTree, Error) {
         #("parts", json.preprocessed_array(content.parts)),
       ])
     })
-  use config <- result.try(generation_config(request))
+  let config = generation_config(request)
   let fields = [
     #("contents", json.preprocessed_array(contents)),
     #("generationConfig", config),
@@ -91,12 +91,13 @@ pub fn encode_body(request: Request) -> Result(StringTree, Error) {
   Ok(json.to_string_tree(json.object(fields)))
 }
 
-fn generation_config(request: Request) -> Result(Json, Error) {
-  use thinking <- result.try(thinking_config(
-    request.model,
-    request.options.effort,
-    request.max_output_tokens,
-  ))
+fn generation_config(request: Request) -> Json {
+  let thinking =
+    thinking_config(
+      request.model,
+      request.options.effort,
+      request.max_output_tokens,
+    )
   let fields = case thinking {
     [] -> []
     fields -> [#("thinkingConfig", json.object(fields))]
@@ -128,25 +129,28 @@ fn generation_config(request: Request) -> Result(Json, Error) {
         #("responseJsonSchema", schema),
       ]
     })
-  Ok(json.object(fields))
+  json.object(fields)
 }
 
 type Thinking {
   Budget(low: Int, medium: Int, high: Int, disable: Bool)
-  Levels(efforts: List(String))
+  Levels(efforts: List(types.Effort))
 }
 
 /// Google's documented thinking controls for each Gemini family, kept here
 /// rather than importing a provider's catalog. Only known families and their
-/// version suffixes match.
+/// version suffixes match, and a model none matches gets no thinking control.
+/// A budgeted model takes every effort as a budget, none and minimal turning
+/// thinking off where the model allows it; a model with named levels gets the
+/// nearest one it lists.
 fn thinking_config(
   model: String,
-  effort: Option(String),
+  effort: Option(types.Effort),
   limit: Option(Int),
-) -> Result(List(#(String, Json)), Error) {
+) -> List(#(String, Json)) {
   let model = string.lowercase(model)
-  let levels = Levels(["minimal", "low", "medium", "high"])
-  let pro_levels = Levels(["low", "medium", "high"])
+  let levels = Levels([types.Minimal, types.Low, types.Medium, types.High])
+  let pro_levels = Levels([types.Low, types.Medium, types.High])
   let flash = Budget(1024, 8192, 24_576, True)
   let policy =
     list.find(
@@ -154,7 +158,7 @@ fn thinking_config(
         #("gemini-2.5-pro", Budget(1024, 8192, 32_768, False)),
         #("gemini-2.5-flash-lite", flash),
         #("gemini-2.5-flash", flash),
-        #("gemini-3-pro", Levels(["low", "high"])),
+        #("gemini-3-pro", Levels([types.Low, types.High])),
         #("gemini-3-flash", levels),
         #("gemini-3.1-pro", pro_levels),
         #("gemini-3.1-flash-lite", levels),
@@ -174,40 +178,29 @@ fn thinking_config(
       },
     )
   let thoughts = [#("includeThoughts", json.bool(True))]
-  case effort {
-    None ->
-      Ok(case policy {
-        Ok(_) -> thoughts
-        Error(_) -> []
-      })
-    Some(effort) -> {
-      let unsupported =
-        InvalidRequest(
-          "unsupported Vertex effort " <> effort <> " for " <> model,
-        )
-      use #(_, thinking) <- result.try(result.replace_error(policy, unsupported))
-      let control = case thinking {
-        Budget(low, medium, high, disable) -> {
-          let budget = case effort {
-            "minimal" if disable -> Ok(0)
-            "low" -> Ok(low)
-            "medium" -> Ok(medium)
-            "high" -> Ok(high)
-            _ -> Error(unsupported)
-          }
-          use budget <- result.map(budget)
-          #("thinkingBudget", json.int(answer_room(budget, limit)))
-        }
-        Levels(efforts) ->
-          case list.contains(efforts, effort) {
-            True ->
-              Ok(#("thinkingLevel", json.string(string.uppercase(effort))))
-            False -> Error(unsupported)
-          }
+  case policy, effort {
+    Error(_), _ -> []
+    Ok(_), None -> thoughts
+    Ok(#(_, Budget(low, medium, high, disable))), Some(effort) -> {
+      let budget = case effort {
+        types.NoReasoning | types.Minimal if disable -> 0
+        types.NoReasoning | types.Minimal | types.Low -> low
+        types.Medium -> medium
+        types.High | types.XHigh | types.Max -> high
       }
-      use control <- result.map(control)
-      [control, ..thoughts]
+      [#("thinkingBudget", json.int(answer_room(budget, limit))), ..thoughts]
     }
+    Ok(#(_, Levels(efforts))), Some(effort) ->
+      case types.nearest_effort(effort, efforts) {
+        Some(level) -> [
+          #(
+            "thinkingLevel",
+            json.string(string.uppercase(types.effort_name(level))),
+          ),
+          ..thoughts
+        ]
+        None -> thoughts
+      }
   }
 }
 

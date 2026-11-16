@@ -18,6 +18,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/store
+import albedo/openai_api/types
 import gleam/dict
 import gleam/list
 import gleam/option.{None, Some}
@@ -505,7 +506,7 @@ fn validate_model(
     None -> Ok(Nil)
     Some("inherit") | Some("default") -> Ok(Nil)
     Some(level) ->
-      case list.contains(efforts, level) {
+      case session_provider.lists_effort(efforts, level) {
         True -> Ok(Nil)
         False ->
           Error(case request {
@@ -520,7 +521,7 @@ fn validate_model(
                   "unsupported reasoning effort: "
                   <> level
                   <> "; available: "
-                  <> string.join(efforts, ", ")
+                  <> string.join(list.map(efforts, types.effort_name), ", ")
               }
           })
       }

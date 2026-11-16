@@ -41,7 +41,7 @@ pub fn encode_body_cached(
 }
 
 /// Shared adaptive-thinking fields for Messages providers.
-pub fn adaptive_thinking_fields(effort: String) -> List(#(String, Json)) {
+pub fn adaptive_thinking_fields(effort: types.Effort) -> List(#(String, Json)) {
   [
     #(
       "thinking",
@@ -50,7 +50,10 @@ pub fn adaptive_thinking_fields(effort: String) -> List(#(String, Json)) {
         #("display", json.string("summarized")),
       ]),
     ),
-    #("output_config", json.object([#("effort", json.string(effort))])),
+    #(
+      "output_config",
+      json.object([#("effort", json.string(types.effort_name(effort)))]),
+    ),
   ]
 }
 

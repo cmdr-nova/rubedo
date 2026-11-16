@@ -305,13 +305,17 @@ fn options_decoder() -> decode.Decoder(types.Options) {
   )
   use tool_choice <- decode.then(maybe("tool_choice", choice))
   use parallel <- decode.then(maybe("parallel_tool_calls", decode.bool))
-  use effort <- decode.then(maybe(
-    "reasoning_effort",
-    api.bounded_string(100, False),
-  ))
+  let effort_name = {
+    use name <- decode.then(api.bounded_string(100, False))
+    case types.parse_effort(name) {
+      Ok(effort) -> decode.success(effort)
+      Error(Nil) -> decode.failure(types.Medium, "reasoning effort")
+    }
+  }
+  use effort <- decode.then(maybe("reasoning_effort", effort_name))
   use nested_effort <- decode.optional_field("reasoning", None, {
     use _ <- decode.then(decode.dict(decode.string, decode.dynamic))
-    maybe("effort", api.bounded_string(100, False))
+    maybe("effort", effort_name)
   })
   use format <- decode.optional_field("response_format", None, format)
   decode.success(types.Options(
@@ -783,8 +787,8 @@ pub fn closing(
 /// the message names the efforts it does take.
 pub fn check_effort(
   model: String,
-  effort: Option(String),
-  efforts: List(String),
+  effort: Option(types.Effort),
+  efforts: List(types.Effort),
 ) -> Result(Nil, String) {
   case effort {
     None -> Ok(Nil)
@@ -797,9 +801,9 @@ pub fn check_effort(
             "model "
             <> model
             <> " does not take reasoning effort "
-            <> effort
+            <> types.effort_name(effort)
             <> " (available: "
-            <> string.join(efforts, ", ")
+            <> string.join(list.map(efforts, types.effort_name), ", ")
             <> ")",
           )
       }

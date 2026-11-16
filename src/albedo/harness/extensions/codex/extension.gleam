@@ -248,7 +248,11 @@ fn resolve(
         context.fast,
         context.cyber_access,
         // The ChatGPT backend names no charge.
-        fn(client, request, on_event) { wire.stream(client, request, on_event) },
+        fn(client, request, on_event) {
+          catalog.lookup(context.home, base_url, request.model)
+          |> extension.within_listed_efforts(request, _)
+          |> wire.stream(client, _, on_event)
+        },
       ),
       connection,
       fn(client, error) {

@@ -271,7 +271,7 @@ pub fn tool_choice_and_effort_encode_as_documented_fields_test() -> Nil {
       types.Options(
         ..types.defaults,
         tool_choice: Some(types.NamedTool("bash")),
-        effort: Some("high"),
+        effort: Some(types.High),
       ),
     )
   let assert Ok(openai_api.Exchange(body: raw, ..)) =

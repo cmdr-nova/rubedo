@@ -2,6 +2,9 @@
 //// These fixtures catch forgiving upstream parsing and cache compatibility bugs.
 
 import albedo/harness/extensions/claude/catalog
+import albedo/harness/sdk/extension
+import albedo/openai_api
+import albedo/openai_api/types
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json
@@ -37,12 +40,48 @@ pub fn upstream_normalization_keeps_valid_order_duplicates_and_typed_facts_test(
       Some(200_000),
       Some(64_000),
       True,
-      ["minimal", "low", "medium", "high", "xhigh", "max", "alpha", "zeta"],
+      [
+        types.Minimal,
+        types.Low,
+        types.Medium,
+        types.High,
+        types.XHigh,
+        types.Max,
+      ],
       Some("Claude Fixture"),
     ),
     catalog.Model("claude-fixture", None, None, False, [], None),
     catalog.Model("claude-last", None, None, False, [], None),
   ])
+}
+
+/// A request asks for any level; the one sent is the nearest the models API
+/// lists for the model, never stepping down to none.
+pub fn an_effort_goes_out_as_the_nearest_listed_level_test() -> Nil {
+  let assert Ok([row]) =
+    json.parse(
+      "[{\"id\":\"claude-fixture\",\"capabilities\":{\"effort\":{\"supported\":true,\"low\":{\"supported\":true},\"high\":{\"supported\":true},\"max\":{\"supported\":true}}}}]",
+      decode.list(decode.dynamic),
+    )
+  let assert [model] = catalog.normalize([row])
+  let info =
+    extension.ModelInfo(
+      ..extension.blank_model(model.id, "claude"),
+      efforts: model.efforts,
+    )
+  let sent = fn(effort) {
+    let base = openai_api.request(model.id, [])
+    types.Request(
+      ..base,
+      options: types.Options(..base.options, effort: Some(effort)),
+    )
+    |> extension.within_listed_efforts(Some(info))
+    |> fn(request) { request.options.effort }
+  }
+  assert sent(types.Medium) == Some(types.Low)
+  assert sent(types.XHigh) == Some(types.High)
+  assert sent(types.Max) == Some(types.Max)
+  assert sent(types.NoReasoning) == Some(types.Low)
 }
 
 pub fn normalized_upstream_saves_a_readable_private_cache_test() -> Nil {

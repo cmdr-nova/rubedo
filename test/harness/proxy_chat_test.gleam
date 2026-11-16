@@ -176,13 +176,35 @@ pub fn usage_reports_reasoning_only_when_the_provider_names_it_test() -> Nil {
 }
 
 pub fn an_effort_the_model_does_not_take_names_the_ones_it_does_test() -> Nil {
-  let efforts = ["low", "medium", "high"]
+  let efforts = [types.Low, types.Medium, types.High]
   assert chat.check_effort("m", None, []) == Ok(Nil)
-  assert chat.check_effort("m", Some("low"), efforts) == Ok(Nil)
-  assert chat.check_effort("m", Some("none"), efforts)
+  assert chat.check_effort("m", Some(types.Low), efforts) == Ok(Nil)
+  assert chat.check_effort("m", Some(types.NoReasoning), efforts)
     == Error(
       "model m does not take reasoning effort none (available: low, medium, high)",
     )
-  assert chat.check_effort("m", Some("low"), [])
+  assert chat.check_effort("m", Some(types.Low), [])
     == Error("model m takes no reasoning effort")
+}
+
+/// A client names an effort as albedo spells one, at either field; any other
+/// name is refused when the request is read.
+pub fn a_named_effort_is_read_as_one_or_refused_test() -> Nil {
+  let effort = fn(field) {
+    parse(
+      "{\"model\":\"p/m\",\"messages\":[{\"role\":\"user\",\"content\":\"go\"}],"
+      <> field
+      <> "}",
+    )
+    |> fn(parsed) {
+      case parsed {
+        Ok(completion) -> Ok(completion.request.options.effort)
+        Error(_) -> Error(Nil)
+      }
+    }
+  }
+  assert effort("\"reasoning_effort\":\"xhigh\"") == Ok(Some(types.XHigh))
+  assert effort("\"reasoning\":{\"effort\":\"none\"}")
+    == Ok(Some(types.NoReasoning))
+  assert effort("\"reasoning_effort\":\"turbo\"") == Error(Nil)
 }

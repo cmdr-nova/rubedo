@@ -44,7 +44,7 @@ import gleam/string
 pub type Selection {
   Selection(
     model: String,
-    effort: Option(String),
+    effort: Option(types.Effort),
     profile: String,
     upstream: extension.Upstream,
     inputs: List(transcript.Entry),
@@ -54,7 +54,7 @@ pub type Selection {
 pub type Loop {
   Loop(
     model: String,
-    effort: Option(String),
+    effort: Option(types.Effort),
     host: runtime.Runtime,
     /// The session's composition: instructions, tools, and hooks.
     prepared: runtime.Prepared,
@@ -291,7 +291,7 @@ fn restored_usage(
     use <- bool.guard(
       previous.model != state.model
         || previous.profile != state.profile
-        || previous.effort != state.effort
+        || previous.effort != option.map(state.effort, types.effort_name)
         || previous.provider
         != types.protocol_name(state.upstream.protocol)
         <> ":"
@@ -1350,7 +1350,7 @@ fn call(
               <> state.upstream.endpoint,
             state.upstream.account(),
             request.model,
-            request.options.effort,
+            option.map(request.options.effort, types.effort_name),
             started,
             finished,
             requests.outcome(outcome),
@@ -1734,7 +1734,7 @@ fn request_entries(
 
 fn request_for(
   model: String,
-  effort: Option(String),
+  effort: Option(types.Effort),
   kernel: runtime.Prepared,
   images: types.ImageLimits,
   prompt: Prompt,
@@ -1822,7 +1822,7 @@ pub fn rebuild(
   host: runtime.Runtime,
   kernel: runtime.Prepared,
   model: String,
-  effort: Option(String),
+  effort: Option(types.Effort),
   pin: Pin,
   upstream: extension.Upstream,
   original: List(transcript.Entry),
@@ -1837,7 +1837,7 @@ pub fn rebuild_observed(
   host: runtime.Runtime,
   kernel: runtime.Prepared,
   model: String,
-  effort: Option(String),
+  effort: Option(types.Effort),
   pin: Pin,
   upstream: extension.Upstream,
   original_entries: List(transcript.Entry),

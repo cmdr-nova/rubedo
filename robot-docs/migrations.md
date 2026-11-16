@@ -11,18 +11,23 @@ extension data migrations.
 [breaking-migration record](#downgrades) before anything opens storage. Then
 `server.start` calls `registry.prepare_storage` before serving sessions.
 [Core migrations.run](../src/albedo/daemon/migrations.gleam) runs image storage,
-transcript classification, session profiles, prompts, titles, usage-hour, and
-waiting-input upgrades in that order. Each result is checked, so an error stops
-the sequence. The last moves inputs from the retired `pending_inputs` table into
-the [inbox](inbox.md). Startup prints `migration <name>: <rows> rows` for each
+transcript classification, session profiles, prompts, titles, usage-hour,
+waiting-input, and effort-name upgrades in that order. Each result is checked,
+so an error stops the sequence. The waiting-input upgrade moves inputs from the
+retired `pending_inputs` table into the [inbox](inbox.md).
+[`effort_names`](../src/albedo/daemon/migrations/effort_names.gleam) renames
+sessions' saved `extra-low` effort to `minimal`, the name
+[`types.Effort`](../src/albedo/openai_api/types.gleam) gives Antigravity's
+lowest tier; [account migration](../src/albedo/harness/account_migration.gleam)
+renames a profile's at each startup. Startup prints `migration <name>: <rows> rows` for each
 core, kernel, and extension migration that rewrote rows.
 
 After the core upgrades, `prepare_storage` runs the kernel's
 [`cell_images`](../src/albedo/harness/kernel/migrations/cell_images.gleam)
-upgrade and then the installed extensions' data migrations. `session_titles` and
-`cell_images` record their completion in the `migrations` table so homes that
-already ran them skip them on later startups. Keep that name if the migration
-moves again. The kernel's schema is created by the
+upgrade and then the installed extensions' data migrations. `session_titles`,
+`effort_names` and `cell_images` record their completion in the `migrations`
+table so homes that already ran them skip them on later startups. Keep that name
+if the migration moves again. The kernel's schema is created by the
 [runtime](kernel.md#ownership), not by an extension.
 
 [Paperclips extension](../src/albedo/harness/extensions/paperclips/extension.gleam)

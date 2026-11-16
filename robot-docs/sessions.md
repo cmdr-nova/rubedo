@@ -111,9 +111,10 @@ See [agents](agent-sessions.md).
 [`session_naming.gleam`](../src/albedo/daemon/session_naming.gleam) owns title
 inference and naming intent inside the session actor. The first accepted human
 message of an unnamed root session starts one tool-free request alongside the
-answer. It uses the session's profile and model, the lowest catalogued effort,
-bounded output, and a 30-second deadline. Failed initial requests are not
-retried; the latest-message fallback remains until someone names the session.
+answer. It uses the session's profile and model, asks for effort `none` (the
+provider sends the lowest level the model takes), bounded output, and a
+30-second deadline. Failed initial requests are not retried; the latest-message
+fallback remains until someone names the session.
 
 `/retitle` uses `POST /sessions/{id}/title-generation` with `{}` and no required
 `If-Match`. Admission does not change the configuration revision. A successful

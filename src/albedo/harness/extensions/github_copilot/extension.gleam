@@ -119,7 +119,12 @@ pub fn pool(
       rotation.same_client(a.client.connection, b.client.connection)
     },
     stream: fn(connection, request, on_event) {
-      wire.stream(connection.client, request, on_event)
+      catalog.catalog().lookup(
+        request.model,
+        Some(connection.client.connection.base_url),
+      )
+      |> extension.within_listed_efforts(request, _)
+      |> wire.stream(connection.client, _, on_event)
     },
     reject: fn(connection) { accounts.expire(connection.access) },
   )

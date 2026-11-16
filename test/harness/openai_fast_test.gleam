@@ -17,7 +17,7 @@ pub fn actual_attempt_gate_sets_and_clears_tier_without_changing_effort_test() -
       [types.User("hello")],
       [],
       None,
-      types.Options(..types.defaults, effort: Some("high")),
+      types.Options(..types.defaults, effort: Some(types.High)),
     )
   let assert Ok(enabled) =
     fast.request_for_mode("https://api.openai.com/v1", base, True)

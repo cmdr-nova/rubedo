@@ -111,7 +111,10 @@ fn body(
   let fields = case options.effort {
     None -> fields
     Some(effort) -> [
-      #("reasoning", json.object([#("effort", json.string(effort))])),
+      #(
+        "reasoning",
+        json.object([#("effort", json.string(types.effort_name(effort)))]),
+      ),
       ..fields
     ]
   }

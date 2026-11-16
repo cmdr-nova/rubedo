@@ -1013,16 +1013,14 @@ fn model_json(
       "default_effort",
       json.nullable(
         option.then(model.info, fn(info) { info.default_effort }),
-        json.string,
+        fn(effort) { json.string(types.effort_name(effort)) },
       ),
     ),
     #(
       "efforts",
       json.array(model.efforts, fn(effort) {
-        json.object([
-          #("id", json.string(effort)),
-          #("label", json.string(effort)),
-        ])
+        let name = types.effort_name(effort)
+        json.object([#("id", json.string(name)), #("label", json.string(name))])
       }),
     ),
     #(

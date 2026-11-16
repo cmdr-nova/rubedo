@@ -340,9 +340,11 @@ pub type ModelInfo {
     endpoint: Option(String),
     environment: List(String),
     source: String,
-    efforts: List(String),
+    /// The reasoning efforts the model takes, lowest first, as its catalog
+    /// reads them from the provider's own names.
+    efforts: List(types.Effort),
     /// Known default or adapter fallback, identified by default_effort_source.
-    default_effort: Option(String),
+    default_effort: Option(types.Effort),
     /// Whether the default is advertised or an adapter fallback.
     default_effort_source: String,
     /// Human-facing catalog name; model remains the request identity.
@@ -370,16 +372,31 @@ pub fn blank_model(model: String, provider: String) -> ModelInfo {
   )
 }
 
-/// Picks the default reasoning effort: "medium" when supported, otherwise the
-/// first available tier above medium (e.g. "high", "xhigh", "max"), or the
-/// highest tier available. Models without reasoning return `None`.
-pub fn default_effort(efforts: List(String)) -> Option(String) {
+/// `request` at the effort `info` lists nearest the one it asks for, by
+/// `types.within_efforts`, and at none for a model it lists none for or one
+/// the catalog does not know: the rule of a provider whose catalog lists each
+/// model's efforts.
+pub fn within_listed_efforts(
+  request: types.Request,
+  info: Option(ModelInfo),
+) -> types.Request {
+  option.map(info, fn(info) { info.efforts })
+  |> option.unwrap([])
+  |> types.within_efforts(request, _)
+}
+
+/// Picks the default reasoning effort: medium when supported, otherwise the
+/// first available tier above medium, or the highest tier available. Models
+/// without reasoning return `None`.
+pub fn default_effort(efforts: List(types.Effort)) -> Option(types.Effort) {
   case efforts {
     [] -> None
     _ ->
-      list.find(efforts, fn(e) { e == "medium" })
+      list.find(efforts, fn(e) { e == types.Medium })
       |> result.lazy_or(fn() {
-        list.find(efforts, fn(e) { e == "high" || e == "xhigh" || e == "max" })
+        list.find(efforts, fn(e) {
+          e == types.High || e == types.XHigh || e == types.Max
+        })
       })
       |> result.lazy_or(fn() { list.last(efforts) })
       |> option.from_result
@@ -425,7 +442,7 @@ pub type ModelContext {
     provider: String,
     model: String,
     protocol: types.Protocol,
-    effort: Option(String),
+    effort: Option(types.Effort),
     /// Whether this session explicitly requested provider fast mode.
     fast: Bool,
     cyber_access: Option(String),
@@ -462,7 +479,7 @@ pub type Upstream {
     /// request.
     output: OutputCeiling,
     /// Actual session effort, filled by runtime binding after resolving intent.
-    resolved_effort: Option(String),
+    resolved_effort: Option(types.Effort),
   )
 }
 
@@ -685,7 +702,7 @@ pub type ProfileModel {
     /// The reasoning efforts `model` accepts on saved profile `profile` under
     /// `home`, called as `efforts(home, profile, model)`. `Some` replaces the
     /// catalog's list, and `Some([])` accepts none. `None` keeps the catalog's.
-    efforts: fn(String, String, String) -> Option(List(String)),
+    efforts: fn(String, String, String) -> Option(List(types.Effort)),
     /// Whether history projected for the profile can be replayed to `model`.
     /// The error is the message a model switch is refused with.
     replay: fn(profiles.Provider, String, List(types.Input)) ->
@@ -792,7 +809,7 @@ pub type Daemon {
     models: fn(String, Option(String)) -> List(String),
     /// The reasoning efforts a saved profile accepts for a model, the list
     /// sessions check theirs against.
-    efforts: fn(String, String) -> List(String),
+    efforts: fn(String, String) -> List(types.Effort),
     sessions: fn() -> List(session_info.Info),
     searches: fn() -> Result(List(web_search.Provider), String),
     /// Announce committed changes to clients. This does not write feature state.

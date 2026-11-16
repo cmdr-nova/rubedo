@@ -196,7 +196,7 @@ fn responses_fields(
       "reasoning",
       json.object(case options.effort {
         Some(effort) -> [
-          #("effort", json.string(effort)),
+          #("effort", json.string(types.effort_name(effort))),
           #("summary", json.string("auto")),
         ]
         None -> [#("summary", json.string("auto"))]

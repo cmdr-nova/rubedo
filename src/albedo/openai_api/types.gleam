@@ -5,7 +5,9 @@ import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json.{type Json}
+import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/order
 import gleam/result
 import gleam/string
 
@@ -246,6 +248,94 @@ pub type Purpose {
   SessionTitle
 }
 
+/// A reasoning effort a request asks for, lowest first. A provider sends the
+/// level its model takes: this one when the model offers it, otherwise the
+/// one its own rule picks.
+pub type Effort {
+  /// No reasoning, for a model that can turn it off.
+  NoReasoning
+  Minimal
+  Low
+  Medium
+  High
+  XHigh
+  Max
+}
+
+/// The name sessions, profiles, and the API spell `effort` with.
+pub fn effort_name(effort: Effort) -> String {
+  case effort {
+    NoReasoning -> "none"
+    Minimal -> "minimal"
+    Low -> "low"
+    Medium -> "medium"
+    High -> "high"
+    XHigh -> "xhigh"
+    Max -> "max"
+  }
+}
+
+/// The effort `name` spells, as `effort_name` writes it.
+pub fn parse_effort(name: String) -> Result(Effort, Nil) {
+  case name {
+    "none" -> Ok(NoReasoning)
+    "minimal" -> Ok(Minimal)
+    "low" -> Ok(Low)
+    "medium" -> Ok(Medium)
+    "high" -> Ok(High)
+    "xhigh" -> Ok(XHigh)
+    "max" -> Ok(Max)
+    _ -> Error(Nil)
+  }
+}
+
+/// The efforts `names` spell, lowest first, leaving out a name that is none.
+pub fn parse_efforts(names: List(String)) -> List(Effort) {
+  list.filter_map(names, parse_effort)
+  |> list.unique
+  |> list.sort(compare_effort)
+}
+
+/// Orders efforts lowest first.
+pub fn compare_effort(a: Effort, b: Effort) -> order.Order {
+  int.compare(effort_rank(a), effort_rank(b))
+}
+
+/// `wanted` when `offered` holds it, else the highest offered level below it,
+/// else the lowest above it; `None` when nothing is offered. Stepping down
+/// never turns reasoning off.
+pub fn nearest_effort(wanted: Effort, offered: List(Effort)) -> Option(Effort) {
+  let rank = effort_rank(wanted)
+  let below =
+    list.filter(offered, fn(level) {
+      level == wanted || effort_rank(level) < rank && level != NoReasoning
+    })
+  let above = list.filter(offered, fn(level) { effort_rank(level) > rank })
+  list.max(below, compare_effort)
+  |> result.lazy_or(fn() { list.max(above, fn(a, b) { compare_effort(b, a) }) })
+  |> option.from_result
+}
+
+/// `request` asking for the level in `offered` nearest the one it asks for,
+/// by `nearest_effort`, and for none when `offered` is empty: the rule a
+/// provider applies with the levels its catalog lists for the model.
+pub fn within_efforts(request: Request, offered: List(Effort)) -> Request {
+  let effort = option.then(request.options.effort, nearest_effort(_, offered))
+  Request(..request, options: Options(..request.options, effort: effort))
+}
+
+fn effort_rank(effort: Effort) -> Int {
+  case effort {
+    NoReasoning -> 0
+    Minimal -> 1
+    Low -> 2
+    Medium -> 3
+    High -> 4
+    XHigh -> 5
+    Max -> 6
+  }
+}
+
 /// Request controls; `None` and `[]` keep the provider's default.
 /// A provider applies the ones its wire can express.
 pub type Options {
@@ -255,8 +345,8 @@ pub type Options {
     stop: List(String),
     tool_choice: Option(ToolChoice),
     parallel_tool_calls: Option(Bool),
-    /// Reasoning effort: "minimal", "low", "medium", or "high".
-    effort: Option(String),
+    /// The reasoning effort to ask for; `None` leaves it to the provider.
+    effort: Option(Effort),
     /// Explicit provider processing tier; absent keeps its normal default.
     service_tier: Option(String),
     /// Explicit Codex-only cyber program. Never interpreted as a model ID.

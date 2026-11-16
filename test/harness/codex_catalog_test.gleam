@@ -219,6 +219,21 @@ pub fn refresh_orders_version_freshness_and_conditional_requests_test() -> Nil {
   let assert ["reasoner"] = catalog.listed(home)
   let assert Some(info) = catalog.lookup(home, "endpoint", "reasoner")
   let assert Some(200_000) = info.context_tokens
+  let assert [types.Low, types.High] = info.efforts
+  let assert Some(types.High) = info.default_effort
+  // Medium, which the model does not list, goes out as its nearest level
+  // below; a model the backend does not list takes none.
+  let asked =
+    types.Request(
+      ..openai_api.request("reasoner", []),
+      options: types.Options(..types.defaults, effort: Some(types.Medium)),
+    )
+  let assert Some(types.Low) =
+    extension.within_listed_efforts(asked, Some(info)).options.effort
+  let assert None =
+    catalog.lookup(home, "endpoint", "unlisted")
+    |> extension.within_listed_efforts(asked, _)
+    |> fn(sent) { sent.options.effort }
   let assert 384 = permissions(home)
   let before = read(home)
   script([])

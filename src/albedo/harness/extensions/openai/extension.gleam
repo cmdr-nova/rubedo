@@ -282,6 +282,13 @@ fn pool_mode(
       Ok(openai_api.client(protocol, endpoint, key))
     },
     fn(client, request, on_event) {
+      // The endpoint's own facts, else models.dev's, as the catalog reads them.
+      let request =
+        lookup(request.model, Some(client.base_url))
+        |> option.lazy_or(fn() {
+          models.lookup(request.model, Some(client.base_url))
+        })
+        |> extension.within_listed_efforts(request, _)
       use request <- result.try(fast.request_for_mode(
         client.base_url,
         request,

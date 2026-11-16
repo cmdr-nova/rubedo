@@ -18,6 +18,8 @@ UNKNOWN = "unknown-thinking-model"
 OPAQUE = "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/anthropic.claude-opus-4-6-v1"
 ENDPOINT = "https://bedrock-runtime.us-east-1.amazonaws.com"
 GENERIC = ["minimal", "high", "invented"]
+# The catalog leaves out a level albedo has no effort for.
+LISTED = ["minimal", "high"]
 VERIFIED = ["low", "medium", "high", "max"]
 
 
@@ -129,7 +131,7 @@ class BedrockEffortCatalogTests(unittest.TestCase):
 
     def test_profile_catalog_list_manual_and_legacy_are_consistent(self):
         [generic] = self.models(provider="bedrock", model=KNOWN)
-        self.assertEqual(self.efforts(generic), GENERIC)
+        self.assertEqual(self.efforts(generic), LISTED)
         self.assertEqual(generic["cyber_access"]["status"], "unsupported")
         rows = {row["id"]: row for row in self.models(provider_profile="converse")}
         self.assertEqual(set(rows), {KNOWN, UNKNOWN, OPAQUE})
@@ -151,7 +153,7 @@ class BedrockEffortCatalogTests(unittest.TestCase):
                 self.assertEqual(manual["max_output_tokens"], 4096)
         for profile in ("messages", "legacy", "other"):
             [manual] = self.models(provider_profile=profile, model=KNOWN)
-            self.assertEqual(self.efforts(manual), GENERIC)
+            self.assertEqual(self.efforts(manual), LISTED)
         # Even missing metadata cannot create guessed Converse levels.
         [known] = self.models(
             provider_profile="converse", model="us.amazon.nova-2-lite-v1:0"

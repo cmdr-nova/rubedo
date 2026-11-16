@@ -68,8 +68,11 @@ when the reported nonempty names agree. Older caches without names still work.
 ## Reasoning defaults
 
 [`ModelInfo`](../src/albedo/harness/sdk/extension.gleam) stores supported
-reasoning levels and the optional `default_effort` separately. An ordered list
-of supported levels does not establish a provider default. The
+reasoning levels and the optional `default_effort` separately, both as
+`types.Effort`. Each catalog reads its provider's names into that type at its
+own edge and leaves out a name albedo has no level for; Antigravity's
+`extra-low` tier is `minimal`. An ordered list of supported levels does not
+establish a provider default. The
 [model resource](../src/albedo/daemon/http_resources.gleam) exposes both facts
 to clients. A null default means that Albedo does not know the level.
 
@@ -96,6 +99,40 @@ effort control so the provider decides. The reserved choices do not reach
 provider request encoders. Catalog reads remain local and do not send inference
 requests. Clients must preserve the choice across model switches rather than
 replace it with their own preferred level.
+
+## Request effort
+
+A request carries a typed effort,
+[`types.Effort`](../src/albedo/openai_api/types.gleam): `none`, `minimal`,
+`low`, `medium`, `high`, `xhigh` or `max`, or no effort at all. Saved session
+and profile choices stay strings, `inherit`, `default` or a level name. Session
+configuration, child and peer creation, profile settings and the proxy parse a
+level name with `types.parse_effort` when it arrives and refuse one it does not
+name; `runtime.resolve_effort` turns the saved choice into the turn's effort.
+
+A provider sends the effort a request asks for when the model takes it, and
+otherwise applies its own rule with what its catalog knows about the model.
+Nothing outside the provider reads a model's effort list to choose a request's
+effort.
+
+- Claude, Codex, the OpenAI-compatible provider, GitHub Copilot, OpenCode Go and
+  Zen, Mistral, Perplexity and Bedrock Messages use
+  `extension.within_listed_efforts` with their catalog's entry for the model:
+  the highest listed level below the one asked for, else the lowest above it,
+  never stepping down to `none`, and no effort for a model listed without
+  efforts or not listed at all (`types.nearest_effort`).
+- Bedrock Converse applies the same rule to its verified levels, and sends no
+  reasoning fields for a model without a verified mapping.
+- The Anthropic gateway applies it to `thinking.supported_efforts`.
+- Vertex Gemini maps every level onto a budgeted model's budgets, none and
+  minimal turning thinking off where the model allows it, and to the nearest
+  named level for a model that takes levels. A model its table does not know
+  gets no thinking control.
+- Antigravity picks the nearest of the variant tiers the model lists, and takes
+  the level as asked for a model listing none.
+
+A generated title asks for `none`, which a provider sends as the lowest level
+the model takes. The request ledger records the effort a request asked for.
 
 New sessions save `inherit` when effort is omitted or null. Existing saved
 levels remain explicit overrides. Existing null choices retain their legacy

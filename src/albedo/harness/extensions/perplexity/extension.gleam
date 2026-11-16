@@ -147,6 +147,11 @@ fn pool_mode(
       )
     },
     fn(client, request, on_event) {
+      let request =
+        extension.within_listed_efforts(
+          request,
+          lookup(request.model, Some(client.base_url)),
+        )
       wire.stream_for_mode(client, request, fast_enabled, on_event)
     },
   )

@@ -1,5 +1,6 @@
 //// Ordered core data upgrades after schema initialisation, before sessions start.
 
+import albedo/daemon/migrations/effort_names
 import albedo/daemon/migrations/image_store
 import albedo/daemon/migrations/pending_inputs_inbox
 import albedo/daemon/migrations/session_profiles
@@ -30,8 +31,9 @@ type Step {
 pub const retired: List(String) = []
 
 /// Upgrade image storage, classify transcript rows, note which profiles wrote
-/// each session's rows, move session prompts to their own table, then move
-/// waiting inputs into the inbox. Each step's compatibility says why.
+/// each session's rows, move session prompts to their own table, move waiting
+/// inputs into the inbox, then rename saved `extra-low` efforts to `minimal`.
+/// Each step's compatibility says why.
 fn steps() -> List(Step) {
   [
     // Rows keep references to images moved out of them.
@@ -48,6 +50,8 @@ fn steps() -> List(Step) {
     Step("usage_hours", Additive, rowless(usage_hours.run)),
     // Waiting inputs leave `pending_inputs`, and later ones never go there.
     Step("pending_inputs_inbox", Breaking, rowless(pending_inputs_inbox.run)),
+    // Saved efforts are rewritten to a name older builds do not know.
+    Step("effort_names", Breaking, rowless(effort_names.run)),
   ]
 }
 

@@ -93,7 +93,7 @@ pub fn model_efforts(
   home: String,
   provider: String,
   model: String,
-) -> List(String) {
+) -> List(albedo_types.Effort) {
   runtime.profile_efforts(
     host,
     home,
@@ -245,7 +245,8 @@ pub fn read_effort(
     option.None, _ -> "legacy"
     _, _ -> "session"
   }
-  let available = string.join(efforts, ", ")
+  let names = list.map(efforts, albedo_types.effort_name)
+  let available = string.join(names, ", ")
   let choice = case current {
     option.Some("inherit") -> "automatic"
     option.Some("default") -> "model default"
@@ -256,7 +257,8 @@ pub fn read_effort(
     "reasoning effort is "
     <> choice
     <> ": "
-    <> option.unwrap(effective, "provider decides")
+    <> option.map(effective, albedo_types.effort_name)
+    |> option.unwrap("provider decides")
     <> " (source: "
     <> source
     <> "; available: "
@@ -265,9 +267,9 @@ pub fn read_effort(
   Ok(
     json.object([
       #("effort", json.nullable(current, json.string)),
-      #("available", json.array(efforts, json.string)),
-      #("default_effort", json.nullable(default, json.string)),
-      #("effective_effort", json.nullable(effective, json.string)),
+      #("available", json.array(names, json.string)),
+      #("default_effort", json.nullable(default, effort_json)),
+      #("effective_effort", json.nullable(effective, effort_json)),
       #("source", json.string(source)),
       #("message", json.string(message)),
     ]),
@@ -342,6 +344,17 @@ pub fn read_compact_at(
   )
 }
 
+/// Whether `level`, as a session or profile saves it, names one of `efforts`.
+pub fn lists_effort(efforts: List(albedo_types.Effort), level: String) -> Bool {
+  albedo_types.parse_effort(level)
+  |> result.map(list.contains(efforts, _))
+  == Ok(True)
+}
+
+fn effort_json(effort: albedo_types.Effort) -> json.Json {
+  json.string(albedo_types.effort_name(effort))
+}
+
 /// Validate intent using the same resolution used at the provider boundary.
 pub fn validate_effort(
   host: runtime.Runtime,
@@ -364,7 +377,10 @@ pub fn validate_effort(
     _, option.Some(level) ->
       case list.contains(model_efforts(host, home, provider, model), level) {
         True -> Ok(Nil)
-        False -> Error("unsupported reasoning effort: " <> level)
+        False ->
+          Error(
+            "unsupported reasoning effort: " <> albedo_types.effort_name(level),
+          )
       }
   }
 }

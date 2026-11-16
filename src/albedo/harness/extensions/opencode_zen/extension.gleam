@@ -77,7 +77,11 @@ fn upstream(client: wire.Client) -> extension.Upstream {
   extension.Upstream(
     client.connection.base_url,
     client.connection.protocol,
-    fn(request, on_event) { wire.stream(client, request, on_event) },
+    fn(request, on_event) {
+      catalog.catalog().lookup(request.model, Some(client.connection.base_url))
+      |> extension.within_listed_efforts(request, _)
+      |> wire.stream(client, _, on_event)
+    },
     explain,
     fn() { None },
     fn(_) { [] },

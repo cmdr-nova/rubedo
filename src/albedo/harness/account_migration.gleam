@@ -1,7 +1,8 @@
 //// Upgrades saved provider profiles and keys to accounts, once per home.
 ////
 //// Each profile's API key becomes an account in creds.json and the profile
-//// names it. Alibaba profiles become OpenAI-compatible ones. Profiles from
+//// names it. A profile's saved `extra-low` effort becomes `minimal`.
+//// Alibaba profiles become OpenAI-compatible ones. Profiles from
 //// before accounts existed, which reached every key, keep only the keys
 //// saved for their own endpoint. config.json's `accountsVersion` marks the
 //// upgrade done, and both documents are committed in one settings journal.
@@ -73,6 +74,8 @@ fn migrate(home: String) -> Result(Nil, String) {
       )
     }
   }
+  let next_profiles =
+    dict.map_values(next_profiles, fn(_, profile) { renamed_effort(profile) })
   let next_config =
     put_profiles(config, next_profiles)
     |> dict.insert("accountsVersion", dyn(2))
@@ -103,6 +106,19 @@ fn migrate(home: String) -> Result(Nil, String) {
     }
   }
   Ok(Nil)
+}
+
+/// A profile saved with Antigravity's `extra-low` effort, at `minimal`, the
+/// name `types.Effort` gives that level.
+fn renamed_effort(profile: Dynamic) -> Dynamic {
+  case is_map(profile) {
+    True ->
+      case dict.get(object(profile), "effort") == Ok(dyn("extra-low")) {
+        True -> dyn(dict.insert(object(profile), "effort", dyn("minimal")))
+        False -> profile
+      }
+    False -> profile
+  }
 }
 
 /// The saved profiles: config.json's `providers`, or the whole document as

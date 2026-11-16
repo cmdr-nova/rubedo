@@ -604,17 +604,34 @@ pub fn an_effort_switch_keeps_the_gemini_variant_test() -> Nil {
       <> "]}",
     )
   let variant = fn(id, effort) { catalog.model(home, id, effort).id }
-  assert variant("gemini-3.8-flash", Some("low")) == "gemini-3.8-flash-medium"
-  assert variant("gemini-3.8-flash", Some("high")) == "gemini-3.8-flash-medium"
-  assert variant("gemini-3.8-flash-low", Some("high")) == "gemini-3.8-flash-low"
-  assert variant("claude-opus-5-5", Some("low")) == "claude-opus-5-5-low"
+  assert variant("gemini-3.8-flash", Some(types.Low))
+    == "gemini-3.8-flash-medium"
+  assert variant("gemini-3.8-flash", Some(types.High))
+    == "gemini-3.8-flash-medium"
+  assert variant("gemini-3.8-flash-low", Some(types.High))
+    == "gemini-3.8-flash-low"
+  assert variant("claude-opus-5-5", Some(types.Low)) == "claude-opus-5-5-low"
+  // A tier the model lacks goes out as the nearest one it lists.
+  assert variant("claude-opus-5-5", Some(types.Max)) == "claude-opus-5-5-high"
+  let tier = fn(id, effort) {
+    types.Request(
+      ..openai_api.request(id, [types.User("hi")]),
+      options: types.Options(..types.defaults, effort: Some(effort)),
+    )
+    |> catalog.within_tiers(home, id, _)
+    |> fn(request) { request.options.effort }
+  }
+  assert tier("claude-opus-5-5", types.Medium) == Some(types.Low)
+  assert tier("gemini-3.8-flash", types.XHigh) == Some(types.High)
+  // A model listing no tiers takes the level as asked.
+  assert tier("gemini-9-unlisted", types.Medium) == Some(types.Medium)
   cleanup(home)
 
   let id = "gemini-3.8-flash-medium"
   let request =
     types.Request(
       ..openai_api.request(id, [types.User("hi")]),
-      options: types.Options(..types.defaults, effort: Some("high")),
+      options: types.Options(..types.defaults, effort: Some(types.High)),
     )
   let sent = body(id, request)
   assert at(sent, ["model"], decode.string) == id
@@ -940,20 +957,20 @@ pub fn xhigh_variants_and_base_display_names_are_normalized_test() -> Nil {
   let assert Some(hydrogen) = catalog.lookup_in(home, "gemini-4-hydrogen")
   assert hydrogen.model == "gemini-4-hydrogen"
   assert hydrogen.display_name == Some("Gemini 4 Hydrogen")
-  assert hydrogen.efforts == ["low", "medium", "high", "xhigh"]
-  assert hydrogen.default_effort == Some("medium")
+  assert hydrogen.efforts == [types.Low, types.Medium, types.High, types.XHigh]
+  assert hydrogen.default_effort == Some(types.Medium)
 
   let assert Some(hydrogen_xhigh) =
     catalog.lookup_in(home, "gemini-4-hydrogen-xhigh")
   assert hydrogen_xhigh.model == "gemini-4-hydrogen"
   assert hydrogen_xhigh.display_name == Some("Gemini 4 Hydrogen")
-  assert hydrogen_xhigh.default_effort == Some("xhigh")
+  assert hydrogen_xhigh.default_effort == Some(types.XHigh)
 
   let assert Some(orchestrator) =
     catalog.lookup_in(home, "gemini-pro-orchestrator")
   assert orchestrator.display_name == Some("Orchestrator (Carbon)")
 
-  assert catalog.model(home, "claude-opus-5-5", Some("xhigh")).id
+  assert catalog.model(home, "claude-opus-5-5", Some(types.XHigh)).id
     == "claude-opus-5-5-xhigh"
   let xhigh_model = catalog.model(home, "gemini-4-hydrogen-xhigh", None)
   assert xhigh_model.id == "gemini-4-hydrogen-xhigh"
@@ -973,7 +990,7 @@ pub fn xhigh_variants_and_base_display_names_are_normalized_test() -> Nil {
       ),
       types.Request(
         ..openai_api.request(xhigh_model.id, [types.User("hi")]),
-        options: types.Options(..types.defaults, effort: Some("xhigh")),
+        options: types.Options(..types.defaults, effort: Some(types.XHigh)),
       ),
     )
   let assert Ok(sent) = json.parse(string_tree.to_string(raw), decode.dynamic)

@@ -23,44 +23,41 @@ type Control {
 }
 
 type Capability {
-  Capability(control: Control, levels: List(String), scopes: List(String))
+  Capability(control: Control, levels: List(types.Effort), scopes: List(String))
 }
 
 /// The exact levels this adapter can send; unknown models have no mapping.
 /// A profile's catalog must not substitute another provider's effort levels.
-pub fn efforts(model: String) -> List(String) {
+pub fn efforts(model: String) -> List(types.Effort) {
   case capability(model) {
     Some(info) -> info.levels
     None -> []
   }
 }
 
-/// Absence is deliberately not a default: leave the original wire unchanged.
+/// The reasoning fields for the level `efforts` lists nearest the one the
+/// request asks for. Absence is deliberately not a default: a request without
+/// an effort, or for a model without a verified mapping, leaves the original
+/// wire unchanged.
 pub fn additional_fields(
   request: types.Request,
 ) -> Result(Option(Json), types.Error) {
-  case request.options.effort {
+  let chosen = {
+    use wanted <- option.then(request.options.effort)
+    use info <- option.then(capability(request.model))
+    use level <- option.map(types.nearest_effort(wanted, info.levels))
+    #(info, level)
+  }
+  case chosen {
     None -> Ok(None)
-    Some(level) -> {
-      use info <- result.try(
-        capability(request.model)
-        |> option.to_result(types.Unsupported(
-          "Converse reasoning effort has no verified mapping for this model id; use a documented foundation model or system inference profile id",
-        )),
-      )
-      use <- bool.guard(
-        !list.contains(info.levels, level),
-        Error(types.Unsupported(
-          "unsupported Converse reasoning effort; this model accepts "
-          <> string.join(info.levels, ", "),
-        )),
-      )
+    Some(#(info, level)) -> {
       use _ <- result.try(validate_controls(
         info.control,
         level,
         request.options,
       ))
-      let effort = json.object([#("effort", json.string(level))])
+      let name = types.effort_name(level)
+      let effort = json.object([#("effort", json.string(name))])
       Ok(
         Some(case info.control {
           Adaptive(_) ->
@@ -82,11 +79,11 @@ pub fn additional_fields(
                 "reasoningConfig",
                 json.object([
                   #("type", json.string("enabled")),
-                  #("maxReasoningEffort", json.string(level)),
+                  #("maxReasoningEffort", json.string(name)),
                 ]),
               ),
             ])
-          OpenAI -> json.object([#("reasoning_effort", json.string(level))])
+          OpenAI -> json.object([#("reasoning_effort", json.string(name))])
         }),
       )
     }
@@ -95,7 +92,7 @@ pub fn additional_fields(
 
 fn validate_controls(
   control: Control,
-  level: String,
+  level: types.Effort,
   options: types.Options,
 ) -> Result(Nil, types.Error) {
   let sampling = options.temperature != None || options.top_p != None
@@ -110,7 +107,7 @@ fn validate_controls(
         _ -> Ok(Nil)
       }
     }
-    Nova if level == "high" && sampling ->
+    Nova if level == types.High && sampling ->
       Error(types.InvalidRequest(
         "Nova high reasoning effort cannot be combined with temperature or top_p",
       ))
@@ -184,9 +181,9 @@ fn capability(model: String) -> Option(Capability) {
 }
 
 fn base_capability(id: String) -> Option(Capability) {
-  let standard = ["low", "medium", "high"]
-  let maximum = list.append(standard, ["max"])
-  let extended = list.append(standard, ["xhigh", "max"])
+  let standard = [types.Low, types.Medium, types.High]
+  let maximum = list.append(standard, [types.Max])
+  let extended = list.append(standard, [types.XHigh, types.Max])
   case id {
     "anthropic.claude-opus-4-5-20251101-v1:0" ->
       Some(Capability(Opus45, standard, ["eu", "global", "us"]))

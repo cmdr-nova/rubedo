@@ -95,7 +95,7 @@ fn attributed(
       endpoint: api,
       environment: provider.2,
       source: matched,
-      efforts: model.4,
+      efforts: types.parse_efforts(model.4),
     ),
   )
 }
@@ -134,7 +134,9 @@ fn unattributed(
           max_output_tokens: agreed(list.map(models, fn(model) { model.2 })),
           input_modalities: shared(list.map(models, fn(model) { model.3 })),
           source: matched,
-          efforts: shared(list.map(models, fn(model) { model.4 })),
+          efforts: types.parse_efforts(
+            shared(list.map(models, fn(model) { model.4 })),
+          ),
         ),
       )
     }

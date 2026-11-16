@@ -68,7 +68,7 @@ fn profile_efforts(
   home: String,
   profile: String,
   model: String,
-) -> Option(List(String)) {
+) -> Option(List(types.Effort)) {
   let api =
     configuration.settings(
       home,
@@ -203,7 +203,11 @@ fn resolve(
               auth,
               base_url,
               clock.system_seconds(),
-              request,
+              // Converse requests take `reasoning`'s verified levels instead.
+              extension.within_listed_efforts(
+                request,
+                lookup(request.model, Some(base_url)),
+              ),
               on_event,
             )
           }

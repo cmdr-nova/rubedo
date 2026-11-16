@@ -428,13 +428,13 @@ fn generation(
   let effort =
     options.effort
     |> option.lazy_or(fn() { catalog.variant_effort(model) })
-    |> option.unwrap("high")
+    |> option.unwrap(types.High)
   let #(output, thinking) = case model.thinking {
     catalog.Budget(low, medium, high) -> {
       let budget = case effort {
-        "minimal" | "extra-low" | "low" -> low
-        "medium" -> medium
-        _ -> high
+        types.NoReasoning | types.Minimal | types.Low -> low
+        types.Medium -> medium
+        types.High | types.XHigh | types.Max -> high
       }
       let output = case requested {
         Some(n) -> int.min(n + budget, limit)
@@ -451,10 +451,10 @@ fn generation(
       #(
         "thinkingLevel",
         json.string(case effort {
-          "minimal" | "extra-low" | "low" -> "LOW"
-          "medium" -> "MEDIUM"
-          "xhigh" -> "XHIGH"
-          _ -> "HIGH"
+          types.NoReasoning | types.Minimal | types.Low -> "LOW"
+          types.Medium -> "MEDIUM"
+          types.High | types.Max -> "HIGH"
+          types.XHigh -> "XHIGH"
         }),
       ),
     )

@@ -199,8 +199,10 @@ pub fn lookup(
           "" -> ""
           version -> " (client " <> version <> ")"
         },
-      efforts: found.efforts,
-      default_effort: default,
+      efforts: types.parse_efforts(found.efforts),
+      default_effort: option.then(default, fn(name) {
+        types.parse_effort(name) |> option.from_result
+      }),
     ),
   )
 }

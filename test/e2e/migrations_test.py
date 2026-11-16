@@ -502,6 +502,68 @@ class MigrationsTest(unittest.TestCase):
             self.assertIn(PNG, serialized)
             self.assertIn("legacy cell readable", serialized)
 
+    def test_saved_extra_low_efforts_become_minimal(self):
+        provider = Provider(lambda _request: text("done"))
+        self.addCleanup(provider.close)
+
+        def catalog(app):
+            listed = {
+                "fixture-cloud": {
+                    "api": provider.url,
+                    "models": {
+                        "fixture": {
+                            "id": "fixture",
+                            "reasoning_options": [
+                                {"type": "effort", "values": ["minimal", "high"]}
+                            ],
+                        }
+                    },
+                }
+            }
+            (app.home / "models.json").write_text(json.dumps(listed))
+            app.write_extensions({"models": {"refreshHours": 0}})
+
+        with Albedo(
+            provider,
+            prepare=catalog,
+            providers={
+                "fixture": {
+                    "extension": "openai",
+                    "baseUrl": provider.url,
+                    "apiKey": "fixture-key",
+                    "model": "fixture",
+                    "protocol": "responses",
+                }
+            },
+        ) as app:
+            database = app.home / "albedo.sqlite"
+            config_path = app.home / "config.json"
+            session = app.session()
+            app.patch_session(session, {"effort": "high"})
+
+            def legacy_layout(_app):
+                # Antigravity named its lowest tier extra-low, and sessions and
+                # profiles saved that name before efforts were typed.
+                with sqlite3.connect(database) as db:
+                    db.execute(
+                        "UPDATE sessions SET effort='extra-low' WHERE id=?", (session,)
+                    )
+                    db.execute("DELETE FROM migrations WHERE name='effort_names'")
+                config = json.loads(config_path.read_text())
+                config["providers"]["fixture"]["effort"] = "extra-low"
+                config_path.write_text(json.dumps(config))
+
+            app.restart(prepare=legacy_layout)
+            with app.api(f"/sessions/{session}?view=configuration") as response:
+                self.assertEqual(json.load(response)["effort"], "minimal")
+            profile = json.loads(config_path.read_text())["providers"]["fixture"]
+            self.assertEqual(profile["effort"], "minimal")
+            app.prompt(session, "after the upgrade").close()
+            app.idle(session)
+            self.assertEqual(
+                provider.requests[-1]["request"]["reasoning"]["effort"], "minimal"
+            )
+
     def test_session_preferences_import_once_without_removing_global_fields(self):
         provider = Provider(lambda _request: text("done"))
         self.addCleanup(provider.close)

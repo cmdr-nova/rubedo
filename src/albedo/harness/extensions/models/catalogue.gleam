@@ -10,6 +10,7 @@ import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings
+import albedo/openai_api/types
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic/decode
@@ -58,7 +59,7 @@ pub fn config_section() -> settings.Section(Config) {
   )
 }
 
-fn infer_reasoning_efforts(model: String) -> List(String) {
+fn infer_reasoning_efforts(model: String) -> List(types.Effort) {
   let id = string.lowercase(model)
   let reasoning =
     string.starts_with(id, "o1")
@@ -69,7 +70,7 @@ fn infer_reasoning_efforts(model: String) -> List(String) {
     || string.contains(id, "reasoning")
     || string.contains(id, "thinking")
   case reasoning {
-    True -> ["low", "medium", "high"]
+    True -> [types.Low, types.Medium, types.High]
     False -> []
   }
 }

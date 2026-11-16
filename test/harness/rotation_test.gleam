@@ -738,7 +738,7 @@ pub fn opencode_go_dispatches_each_model_family_to_its_wire_route_test() -> Nil 
       [types.User("hi")],
       [],
       Some(256),
-      types.Options(..types.defaults, effort: Some("low")),
+      types.Options(..types.defaults, effort: Some(types.Low)),
     )
   let assert Ok(gem_ex) =
     opencode_go_wire.encode_gemini(

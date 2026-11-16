@@ -11,7 +11,6 @@ import albedo/daemon/operations
 import albedo/daemon/requests
 import albedo/daemon/session_configuration as config
 import albedo/daemon/session_configure
-import albedo/daemon/session_provider
 import albedo/daemon/session_run
 import albedo/daemon/session_state.{type State, State, TitleJob}
 import albedo/daemon/turn
@@ -402,10 +401,6 @@ fn generate(
     Some(text) -> Ok(text)
     None -> context(ledger, info.id)
   })
-  let effort =
-    session_provider.model_efforts(host, home, info.provider, info.model)
-    |> list.first
-    |> option.from_result
   use profile <- result.try(case info.provider {
     "" -> configuration.legacy(home)
     name -> configuration.named(home, name)
@@ -418,7 +413,7 @@ fn generate(
     profile.extension,
     info.model,
     info.protocol,
-    effort,
+    None,
     info.fast,
     info.cyber_access,
   ))
@@ -440,7 +435,8 @@ fn generate(
       max_output_tokens: Some(1024),
       options: types.Options(
         ..base.options,
-        effort: effort,
+        // The provider sends the lowest effort the model takes.
+        effort: Some(types.NoReasoning),
         cache: False,
         patient: False,
         purpose: types.SessionTitle,

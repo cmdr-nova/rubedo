@@ -192,7 +192,12 @@ fn entry(
     #("object", json.string("model")),
     #("created", json.int(0)),
     #("owned_by", json.string(profile.extension)),
-    #("efforts", json.array(daemon.efforts(profile.name, model), json.string)),
+    #(
+      "efforts",
+      json.array(daemon.efforts(profile.name, model), fn(effort) {
+        json.string(types.effort_name(effort))
+      }),
+    ),
   ])
 }
 

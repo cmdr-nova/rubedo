@@ -67,7 +67,7 @@ const bridge = "I have processed the tool results."
 /// not take a thinking chunk at all.
 fn prepare(request: Request) -> Result(Request, Error) {
   let thinking = case request.options.effort {
-    None | Some("none") -> False
+    None | Some(types.NoReasoning) -> False
     Some(_) -> True
   }
   use input <- result.map(prepare_inputs(request.input, thinking, [], []))

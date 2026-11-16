@@ -189,7 +189,7 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
       access.access.token,
       access.access.project,
       query.session,
-      catalog.model(home, model, Some("low")),
+      catalog.model(home, model, Some(types.Low)),
       user_agent(home),
       clock.system_ms(),
       reservation.index,
@@ -232,6 +232,7 @@ fn upstream(
       profile,
       Some(meter),
       fn(access, request, on_event) {
+        let request = catalog.within_tiers(home, model.id, request)
         let resolved_model =
           wire.last_variant(model, request)
           |> option.unwrap(model.id)

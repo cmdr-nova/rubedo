@@ -1424,7 +1424,7 @@ fn run_agent_plan(
 }
 
 fn agent_effort(
-  efforts: List(String),
+  efforts: List(types.Effort),
   requested: Option(String),
 ) -> Result(Option(String), String) {
   case requested {
@@ -1433,7 +1433,7 @@ fn agent_effort(
       case
         effort == "inherit"
         || effort == "default"
-        || list.contains(efforts, effort)
+        || session_provider.lists_effort(efforts, effort)
       {
         True -> Ok(Some(effort))
         False ->
@@ -1449,7 +1449,7 @@ fn agent_effort(
                 "unsupported effort "
                 <> effort
                 <> "; available: "
-                <> string.join(efforts, ", "),
+                <> string.join(list.map(efforts, types.effort_name), ", "),
               )
           }
       }
@@ -2030,7 +2030,7 @@ fn selected_effort(
       Ok(supplied)
     }
     Some(value) ->
-      case list.contains(efforts, value) {
+      case session_provider.lists_effort(efforts, value) {
         True -> Ok(Some(value))
         False -> Error("unsupported effort")
       }

@@ -17,29 +17,27 @@ type Mode {
   Budget(output_effort: Bool)
 }
 
+/// The thinking fields for the effort `supported_efforts` lists nearest the
+/// one `request` asks for; none for an alias it lists none for.
 pub fn fields(
   request: types.Request,
 ) -> Result(List(#(String, json.Json)), types.Error) {
-  case request.options.effort {
-    None -> Ok([])
-    Some(effort) -> {
-      let catalogued = case
-        models.lookup_provider("anthropic", claude_id(request.model))
-      {
-        Some(info) -> info.efforts
-        None -> []
-      }
-      use <- bool.guard(
-        !list.contains(supported_efforts(request.model, catalogued), effort),
-        Error(types.InvalidRequest("Unsupported Anthropic thinking effort")),
-      )
-      case mode(request.model) {
-        Some(Adaptive) -> Ok(messages.adaptive_thinking_fields(effort))
-        Some(Budget(output_effort)) ->
-          budget_fields(request, effort, output_effort)
-        None -> unsupported_alias()
-      }
+  let effort = {
+    use wanted <- option.then(request.options.effort)
+    let catalogued = case
+      models.lookup_provider("anthropic", claude_id(request.model))
+    {
+      Some(info) -> info.efforts
+      None -> []
     }
+    types.nearest_effort(wanted, supported_efforts(request.model, catalogued))
+  }
+  case effort, mode(request.model) {
+    Some(effort), Some(Adaptive) ->
+      Ok(messages.adaptive_thinking_fields(effort))
+    Some(effort), Some(Budget(output_effort)) ->
+      budget_fields(request, effort, output_effort)
+    _, _ -> Ok([])
   }
 }
 
@@ -47,16 +45,21 @@ pub fn fields(
 /// metadata uses conservative adaptive defaults or the model's budget levels.
 pub fn supported_efforts(
   model: String,
-  catalogued: List(String),
-) -> List(String) {
+  catalogued: List(types.Effort),
+) -> List(types.Effort) {
   case mode(model) {
     None -> []
-    Some(Adaptive) if catalogued == [] -> ["low", "medium", "high"]
+    Some(Adaptive) if catalogued == [] -> [types.Low, types.Medium, types.High]
     Some(mode) -> {
       let allowed = case mode {
-        Budget(True) -> ["low", "medium", "high"]
+        Budget(True) -> [types.Low, types.Medium, types.High]
         Adaptive | Budget(False) -> [
-          "minimal", "low", "medium", "high", "xhigh", "max",
+          types.Minimal,
+          types.Low,
+          types.Medium,
+          types.High,
+          types.XHigh,
+          types.Max,
         ]
       }
       case catalogued {
@@ -65,12 +68,6 @@ pub fn supported_efforts(
       }
     }
   }
-}
-
-fn unsupported_alias() -> Result(List(#(String, json.Json)), types.Error) {
-  Error(types.InvalidRequest(
-    "Thinking effort is not configured for this Anthropic model alias",
-  ))
 }
 
 /// The Claude model a gateway's alias names, as the catalog spells it:
@@ -127,7 +124,7 @@ fn minor(parts: List(String)) -> Option(Int) {
 
 fn budget_fields(
   request: types.Request,
-  effort: String,
+  effort: types.Effort,
   output_effort: Bool,
 ) -> Result(List(#(String, json.Json)), types.Error) {
   use <- bool.guard(
@@ -139,17 +136,13 @@ fn budget_fields(
       "Budgeted Anthropic thinking does not support forced tool_choice (any or tool); use auto or none",
     )),
   )
-  use desired <- result.try(case effort {
-    "minimal" -> Ok(1024)
-    "low" -> Ok(4096)
-    "medium" -> Ok(8192)
-    "high" -> Ok(16_384)
-    "xhigh" | "max" -> Ok(32_768)
-    _ ->
-      Error(types.InvalidRequest(
-        "Unsupported budgeted Anthropic thinking effort",
-      ))
-  })
+  let desired = case effort {
+    types.NoReasoning | types.Minimal -> 1024
+    types.Low -> 4096
+    types.Medium -> 8192
+    types.High -> 16_384
+    types.XHigh | types.Max -> 32_768
+  }
   use max_tokens <- result.try(types.required_output_limit(
     request,
     "Anthropic Messages",
@@ -173,7 +166,10 @@ fn budget_fields(
   ]
   Ok(case output_effort {
     True -> [
-      #("output_config", json.object([#("effort", json.string(effort))])),
+      #(
+        "output_config",
+        json.object([#("effort", json.string(types.effort_name(effort)))]),
+      ),
       ..fields
     ]
     False -> fields

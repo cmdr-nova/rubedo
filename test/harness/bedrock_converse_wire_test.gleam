@@ -203,13 +203,16 @@ pub fn tool_schema_is_unchanged_and_unknown_forced_family_rejected_test() -> Nil
 }
 
 pub fn unsupported_controls_and_invalid_numbers_fail_instead_of_disappearing_test() -> Nil {
-  let assert Error(types.Unsupported(_)) =
-    wire.encode_body(
+  // An effort is the provider's to map; a model without a verified mapping
+  // takes none.
+  let plain = body(request())
+  assert body(
       types.Request(
         ..request(),
-        options: types.Options(..types.defaults, effort: Some("high")),
+        options: types.Options(..types.defaults, effort: Some(types.High)),
       ),
     )
+    == plain
   let assert Error(types.Unsupported(_)) =
     wire.encode_body(
       types.Request(

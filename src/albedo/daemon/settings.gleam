@@ -24,6 +24,7 @@ import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings_store
 import albedo/harness/settings/declared
 import albedo/harness/settings/projection
+import albedo/openai_api/types
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto
@@ -512,7 +513,17 @@ fn profile_change(
     keys,
     accounts,
   ))
-  use _ <- result.try(nullable_text(get_or(bound, "effort", null()), 100))
+  let effort = get_or(bound, "effort", null())
+  use _ <- result.try(nullable_text(effort, 100))
+  use _ <- result.try(case decode.run(effort, decode.string) {
+    Ok("inherit") | Ok("default") | Error(_) -> Ok(Nil)
+    Ok(level) ->
+      ensure(result.is_ok(types.parse_effort(level)), #(
+        400,
+        "invalid_request",
+        "unsupported reasoning effort: " <> level,
+      ))
+  })
   use _ <- result.try(nullable_text(get_or(bound, "accountId", null()), 512))
   let account_ids = get_or(bound, "accountIds", null())
   use _ <- result.try(case account_ids == null() {

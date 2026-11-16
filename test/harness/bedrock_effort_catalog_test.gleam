@@ -19,7 +19,7 @@ pub fn saved_profile_catalog_and_auth_preflight_test() -> Nil {
 
 pub fn verify(home: String, helper_calls: fn() -> Int) -> Nil {
   let model = "anthropic.claude-opus-4-6-v1"
-  let generic = ["minimal", "low", "high", "invented"]
+  let generic = [types.Minimal, types.Low, types.High]
   let catalog =
     harness.Extension(
       "fixture-catalog",
@@ -60,7 +60,7 @@ pub fn verify(home: String, helper_calls: fn() -> Int) -> Nil {
   assert runtime.profile_effort_override(host, home, "converse", model)
     == Some(reasoning.efforts(model))
   assert session_provider.model_efforts(host, home, "converse", model)
-    == ["low", "medium", "high", "max"]
+    == [types.Low, types.Medium, types.High, types.Max]
   list.each(
     [
       "unknown-model",
@@ -89,39 +89,22 @@ pub fn verify(home: String, helper_calls: fn() -> Int) -> Nil {
 
   let converse = upstream(home, "converse")
   assert helper_calls() == 0
-  list.each(
-    [
-      #("unknown-model", "high"),
-      #("anthropic.claude-opus-4-6-v1", "xhigh"),
-      #("amazon.nova-2-lite-v1:0", "max"),
-      #(
-        "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/opaque",
-        "high",
-      ),
-    ],
-    fn(pair) {
-      let assert Error(types.Unsupported(_)) =
-        converse.stream(request(pair.0, Some(pair.1)), fn(_) { types.Continue })
-      assert helper_calls() == 0
-    },
-  )
   let assert Error(types.InvalidRequest(_)) =
-    converse.stream(request("", Some("high")), fn(_) { types.Continue })
+    converse.stream(request("", Some(types.High)), fn(_) { types.Continue })
   let assert Error(types.InvalidRequest(_)) =
     converse.stream(
       types.Request(
-        ..request(model, Some("high")),
+        ..request(model, Some(types.High)),
         options: types.Options(
           ..types.defaults,
-          effort: Some("high"),
+          effort: Some(types.High),
           temperature: Some(0.7),
         ),
       ),
       fn(_) { types.Continue },
     )
   assert helper_calls() == 0
-  // Invalid documented sampling policies and malformed ARN identities fail
-  // before the native credential boundary, not only in the pure encoder.
+  // Malformed ARN identities have no verified reasoning mapping.
   list.each(
     [
       "arn:aws:bedrock:!::foundation-model/anthropic.claude-opus-4-6-v1",
@@ -131,9 +114,6 @@ pub fn verify(home: String, helper_calls: fn() -> Int) -> Nil {
     ],
     fn(id) {
       assert bedrock.profile_model().efforts(home, "converse", id) == Some([])
-      let assert Error(types.Unsupported(_)) =
-        converse.stream(request(id, Some("low")), fn(_) { types.Continue })
-      assert helper_calls() == 0
     },
   )
   list.each(
@@ -143,7 +123,7 @@ pub fn verify(home: String, helper_calls: fn() -> Int) -> Nil {
       "anthropic.claude-mythos-5-1",
     ],
     fn(id) {
-      let configured = request(id, Some("low"))
+      let configured = request(id, Some(types.Low))
       let assert Error(types.InvalidRequest(_)) =
         converse.stream(
           types.Request(
@@ -155,21 +135,32 @@ pub fn verify(home: String, helper_calls: fn() -> Int) -> Nil {
       assert helper_calls() == 0
     },
   )
-  // Supported or absent effort reaches auth, but our helper fails before HTTP.
-  list.each([Some("medium"), None], fn(effort) {
-    let assert Error(types.InvalidRequest(message)) =
-      converse.stream(request(model, effort), fn(_) { types.Continue })
-    assert string.contains(message, "Bedrock credentials missing")
-  })
-  assert helper_calls() == 2
+  // An effort the model takes, one it maps to the nearest it takes, none, or
+  // one for a model without a mapping, which goes without it: each reaches
+  // auth, and our helper fails before HTTP.
+  list.each(
+    [
+      #(model, Some(types.Medium)),
+      #(model, None),
+      #(model, Some(types.XHigh)),
+      #("amazon.nova-2-lite-v1:0", Some(types.Max)),
+      #("unknown-model", Some(types.High)),
+    ],
+    fn(pair) {
+      let assert Error(types.InvalidRequest(message)) =
+        converse.stream(request(pair.0, pair.1), fn(_) { types.Continue })
+      assert string.contains(message, "Bedrock credentials missing")
+    },
+  )
+  assert helper_calls() == 5
   // Messages keeps the legacy auth-first order for an invalid body/model.
   let assert Error(types.InvalidRequest(message)) =
     upstream(home, "messages").stream(
-      request("not-claude", Some("invalid")),
+      request("not-claude", Some(types.Max)),
       fn(_) { types.Continue },
     )
   assert string.contains(message, "Bedrock credentials missing")
-  assert helper_calls() == 3
+  assert helper_calls() == 6
   Nil
 }
 
@@ -207,7 +198,7 @@ fn upstream(home: String, profile: String) -> harness.Upstream {
   upstream
 }
 
-fn request(model: String, effort: Option(String)) -> types.Request {
+fn request(model: String, effort: Option(types.Effort)) -> types.Request {
   types.Request(
     model,
     None,

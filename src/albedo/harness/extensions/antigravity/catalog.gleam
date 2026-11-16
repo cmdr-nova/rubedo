@@ -10,6 +10,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/file
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/settings
+import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/bool
 import gleam/dynamic/decode
@@ -117,12 +118,13 @@ fn discovered(home: String) -> List(Model) {
   |> result.unwrap([])
 }
 
+/// The tier each variant id suffix names; Antigravity's extra-low is minimal.
 const effort_suffixes = [
-  #("-extra-low", "extra-low"),
-  #("-low", "low"),
-  #("-medium", "medium"),
-  #("-xhigh", "xhigh"),
-  #("-high", "high"),
+  #("-extra-low", types.Minimal),
+  #("-low", types.Low),
+  #("-medium", types.Medium),
+  #("-xhigh", types.XHigh),
+  #("-high", types.High),
 ]
 
 const display_effort_suffixes = [
@@ -168,9 +170,9 @@ fn base_display_name(name: String) -> Option(String) {
 
 /// Splits a model id into its base model id and effort tier.
 /// Maps "gemini-pro-agent" to base "gemini-3.1-pro" and effort "high".
-fn split_id(id: String) -> #(String, Option(String)) {
+fn split_id(id: String) -> #(String, Option(types.Effort)) {
   case id {
-    "gemini-pro-agent" -> #("gemini-3.1-pro", Some("high"))
+    "gemini-pro-agent" -> #("gemini-3.1-pro", Some(types.High))
     _ ->
       list.find_map(effort_suffixes, fn(pair) {
         case string.ends_with(id, pair.0) {
@@ -196,28 +198,26 @@ pub fn base_id(id: String) -> String {
 }
 
 /// The effort tier a variant id names, if it names one.
-pub fn variant_effort(model: Model) -> Option(String) {
+pub fn variant_effort(model: Model) -> Option(types.Effort) {
   split_id(model.id).1
 }
 
-fn effort_rank(effort: String) -> Int {
-  case effort {
-    "extra-low" | "minimal" -> 0
-    "low" -> 1
-    "medium" -> 2
-    "high" -> 3
-    "xhigh" -> 4
-    "max" -> 5
-    _ -> 6
+/// `request` at the tier `id`'s model lists nearest the effort it asks for.
+/// A model listing no tiers takes the effort as asked: every effort has a
+/// thinking setting.
+pub fn within_tiers(
+  home: String,
+  id: String,
+  request: types.Request,
+) -> types.Request {
+  case available_efforts(home, id) {
+    [] -> request
+    tiers -> types.within_efforts(request, tiers)
   }
 }
 
-fn sort_efforts(efforts: List(String)) -> List(String) {
-  list.sort(efforts, fn(a, b) { int.compare(effort_rank(a), effort_rank(b)) })
-}
-
 /// Available reasoning efforts for a base or variant model id.
-fn available_efforts(home: String, id: String) -> List(String) {
+fn available_efforts(home: String, id: String) -> List(types.Effort) {
   let #(base_id, _) = split_id(renamed(home, id))
   models(home)
   |> list.filter_map(fn(m) {
@@ -228,7 +228,7 @@ fn available_efforts(home: String, id: String) -> List(String) {
     }
   })
   |> list.unique
-  |> sort_efforts
+  |> list.sort(types.compare_effort)
 }
 
 /// Base model ids discovered from Antigravity, deduplicated while preserving
@@ -247,7 +247,7 @@ fn base_model_ids(home: String) -> List(String) {
 pub fn resolve_variant(
   home: String,
   id: String,
-  effort: Option(String),
+  effort: Option(types.Effort),
 ) -> Model {
   let all = models(home)
   let ren = renamed(home, id)
@@ -271,16 +271,12 @@ pub fn resolve_variant(
         Error(_) -> hint(ren)
       }
     _ -> {
-      let eff = case target_effort {
-        Some(e) -> e
-        None ->
-          variants
-          |> list.filter_map(fn(p) { option.to_result(p.0, Nil) })
-          |> extension.default_effort
-          |> option.unwrap("medium")
-      }
-      [Some(eff), Some("medium"), Some("high")]
-      |> list.find_map(list.key_find(variants, _))
+      let tiers =
+        list.filter_map(variants, fn(p) { option.to_result(p.0, Nil) })
+      option.lazy_or(target_effort, fn() { extension.default_effort(tiers) })
+      |> option.unwrap(types.Medium)
+      |> types.nearest_effort(tiers)
+      |> list.key_find(variants, _)
       |> result.lazy_or(fn() { list.first(variants) |> result.map(pair.second) })
       |> result.unwrap(hint(ren))
     }
@@ -288,7 +284,7 @@ pub fn resolve_variant(
 }
 
 /// A retired id follows the backend's rename, so saved profiles keep working.
-pub fn model(home: String, id: String, effort: Option(String)) -> Model {
+pub fn model(home: String, id: String, effort: Option(types.Effort)) -> Model {
   let id = renamed(home, id)
   resolve_variant(home, id, effort)
 }
@@ -381,7 +377,7 @@ pub fn lookup_in(home: String, id: String) -> Option(extension.ModelInfo) {
       endpoint: Some(endpoint),
       source: "antigravity model discovery cached in " <> home,
       efforts: efforts,
-      default_effort: Some(option.unwrap(variant_effort(variant), "high")),
+      default_effort: Some(option.unwrap(variant_effort(variant), types.High)),
       default_effort_source: "albedo",
     ),
   )

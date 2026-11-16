@@ -2151,7 +2151,7 @@ pub type ListedModel {
   ListedModel(
     id: String,
     info: Option(extension.ModelInfo),
-    efforts: List(String),
+    efforts: List(types.Effort),
   )
 }
 
@@ -2179,7 +2179,7 @@ pub fn model_efforts(
   provider: String,
   model: String,
   endpoint: Option(String),
-) -> List(String) {
+) -> List(types.Effort) {
   global(runtime)
   |> result.unwrap([])
   |> extension.provider_model_info(provider, model, endpoint)
@@ -2287,7 +2287,7 @@ pub fn profile_efforts(
   profile: String,
   provider: String,
   model: String,
-) -> List(String) {
+) -> List(types.Effort) {
   case profile_effort_override(runtime, home, profile, model) {
     Some(efforts) -> efforts
     None -> {
@@ -2325,14 +2325,15 @@ pub fn profile_effort_override(
   home: String,
   provider: String,
   model: String,
-) -> option.Option(List(String)) {
+) -> option.Option(List(types.Effort)) {
   installed(runtime)
   |> extension.profile_model(profile_extension(home, provider))
   |> option.then(fn(rules) { rules.efforts(home, provider, model) })
 }
 
-/// Resolve saved reasoning intent at the provider boundary. Null retains legacy
-/// omission; reserved choices never reach a provider encoder.
+/// Resolve saved reasoning intent at the provider boundary: a saved level
+/// becomes the effort requests ask for. Null retains legacy omission; reserved
+/// choices never reach a provider encoder.
 pub fn resolve_effort(
   runtime: Runtime,
   home: String,
@@ -2340,22 +2341,19 @@ pub fn resolve_effort(
   provider: String,
   model: String,
   choice: Option(String),
-) -> Result(Option(String), String) {
+) -> Result(Option(types.Effort), String) {
   use configured <- result.try(case profile {
     "" -> Ok(None)
     _ -> configuration.named(home, profile) |> result.map(fn(p) { p.effort })
   })
   use _ <- result.try(case choice, configured {
-    Some("inherit"), Some(level) if level != "default" && level != "inherit" ->
-      case
-        list.contains(
-          profile_efforts(runtime, home, profile, provider, model),
-          level,
-        )
-      {
-        True -> Ok(Nil)
-        False -> Error("saved profile effort is unsupported by this model")
+    Some("inherit"), Some(level) if level != "default" && level != "inherit" -> {
+      let efforts = profile_efforts(runtime, home, profile, provider, model)
+      case types.parse_effort(level) |> result.map(list.contains(efforts, _)) {
+        Ok(True) -> Ok(Nil)
+        _ -> Error("saved profile effort is unsupported by this model")
       }
+    }
     _, _ -> Ok(Nil)
   })
   let choice = case choice {
@@ -2397,8 +2395,12 @@ pub fn resolve_effort(
       Ok(default)
     }
     // Codex historically encoded null as medium. Keep old saved sessions stable.
-    None if provider == "codex" -> Ok(Some("medium"))
-    value -> Ok(value)
+    None if provider == "codex" -> Ok(Some(types.Medium))
+    None -> Ok(None)
+    Some(level) ->
+      types.parse_effort(level)
+      |> result.map(Some)
+      |> result.replace_error("unsupported reasoning effort: " <> level)
   }
 }
 

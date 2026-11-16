@@ -6,6 +6,7 @@ import albedo/harness/extensions/claude/accounts
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/file
 import albedo/harness/sdk/http
+import albedo/openai_api/types
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -14,9 +15,7 @@ import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
-import gleam/order
 import gleam/result
-import gleam/string
 
 pub type Model {
   Model(
@@ -24,7 +23,7 @@ pub type Model {
     context: Option(Int),
     output: Option(Int),
     images: Bool,
-    efforts: List(String),
+    efforts: List(types.Effort),
     display_name: Option(String),
   )
 }
@@ -96,7 +95,12 @@ fn encode_model(model: Model) -> json.Json {
     #("context", json.nullable(model.context, json.int)),
     #("output", json.nullable(model.output, json.int)),
     #("images", json.bool(model.images)),
-    #("efforts", json.array(model.efforts, json.string)),
+    #(
+      "efforts",
+      json.array(model.efforts, fn(effort) {
+        json.string(types.effort_name(effort))
+      }),
+    ),
   ])
 }
 
@@ -111,7 +115,9 @@ fn supported(row: Dynamic, path: List(String)) -> Bool {
   decode.run(row, decode.at(path, decode.bool)) == Ok(True)
 }
 
-fn efforts(row: Dynamic) -> List(String) {
+/// The levels the row marks supported, lowest first; a level albedo has no
+/// effort for is left out.
+fn efforts(row: Dynamic) -> List(types.Effort) {
   case supported(row, ["capabilities", "effort", "supported"]) {
     False -> []
     True ->
@@ -131,24 +137,7 @@ fn efforts(row: Dynamic) -> List(String) {
           False -> Error(Nil)
         }
       })
-      |> list.sort(fn(left, right) {
-        case int.compare(effort_rank(left), effort_rank(right)) {
-          order.Eq -> string.compare(left, right)
-          ordering -> ordering
-        }
-      })
-  }
-}
-
-fn effort_rank(level: String) -> Int {
-  case level {
-    "minimal" -> 0
-    "low" -> 1
-    "medium" -> 2
-    "high" -> 3
-    "xhigh" -> 4
-    "max" -> 5
-    _ -> 6
+      |> types.parse_efforts
   }
 }
 
@@ -168,7 +157,7 @@ fn model_decoder() -> decode.Decoder(Model) {
   use efforts <- decode.optional_field(
     "efforts",
     [],
-    decode.list(decode.string),
+    decode.list(decode.string) |> decode.map(types.parse_efforts),
   )
   use display_name <- decode.optional_field(
     "display_name",

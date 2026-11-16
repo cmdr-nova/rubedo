@@ -156,7 +156,10 @@ fn resolve(
             wire.stream_for_mode(
               context.home,
               auth,
-              request,
+              extension.within_listed_efforts(
+                request,
+                lookup(request.model, None),
+              ),
               context.fast,
               on_event,
             )

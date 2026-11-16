@@ -73,7 +73,7 @@ pub fn fields(
     Responses ->
       fields
       |> optional("reasoning", options.effort, fn(effort) {
-        json.object([#("effort", json.string(effort))])
+        json.object([#("effort", json.string(types.effort_name(effort)))])
       })
       |> optional("text", options.format, fn(format) {
         json.object([#("format", response_format(protocol, format))])
@@ -88,7 +88,9 @@ pub fn fields(
         },
         json.array(_, json.string),
       )
-      |> optional("reasoning_effort", options.effort, json.string)
+      |> optional("reasoning_effort", options.effort, fn(effort) {
+        json.string(types.effort_name(effort))
+      })
       |> optional("response_format", options.format, response_format(
         protocol,
         _,

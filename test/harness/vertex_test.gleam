@@ -351,7 +351,7 @@ pub fn json_object_format_requests_json_mime_type_test() -> Nil {
     == "application/json"
 }
 
-fn with_effort(model: String, effort: String) -> types.Request {
+fn with_effort(model: String, effort: types.Effort) -> types.Request {
   types.Request(
     ..request(model, [types.User("hi")]),
     options: types.Options(..types.defaults, effort: Some(effort)),
@@ -361,11 +361,11 @@ fn with_effort(model: String, effort: String) -> types.Request {
 pub fn effort_uses_budgets_for_25_and_levels_for_3_test() -> Nil {
   list.each(
     [
-      #("gemini-2.5-pro", "low", 1024),
-      #("gemini-2.5-pro", "high", 32_768),
-      #("gemini-2.5-flash", "medium", 8192),
-      #("gemini-2.5-flash", "minimal", 0),
-      #("gemini-2.5-flash-lite", "minimal", 0),
+      #("gemini-2.5-pro", types.Low, 1024),
+      #("gemini-2.5-pro", types.High, 32_768),
+      #("gemini-2.5-flash", types.Medium, 8192),
+      #("gemini-2.5-flash", types.Minimal, 0),
+      #("gemini-2.5-flash-lite", types.Minimal, 0),
     ],
     fn(case_) {
       let value =
@@ -387,13 +387,13 @@ pub fn effort_uses_budgets_for_25_and_levels_for_3_test() -> Nil {
   )
   list.each(
     [
-      #("gemini-3-pro-preview", "low", "LOW"),
-      #("gemini-3-flash-preview", "minimal", "MINIMAL"),
-      #("gemini-3-flash-preview", "medium", "MEDIUM"),
-      #("gemini-3.1-pro-preview", "medium", "MEDIUM"),
-      #("gemini-3.1-flash-lite", "minimal", "MINIMAL"),
-      #("gemini-3.5-flash", "minimal", "MINIMAL"),
-      #("gemini-3.8-flash", "medium", "MEDIUM"),
+      #("gemini-3-pro-preview", types.Low, "LOW"),
+      #("gemini-3-flash-preview", types.Minimal, "MINIMAL"),
+      #("gemini-3-flash-preview", types.Medium, "MEDIUM"),
+      #("gemini-3.1-pro-preview", types.Medium, "MEDIUM"),
+      #("gemini-3.1-flash-lite", types.Minimal, "MINIMAL"),
+      #("gemini-3.5-flash", types.Minimal, "MINIMAL"),
+      #("gemini-3.8-flash", types.Medium, "MEDIUM"),
     ],
     fn(case_) {
       let value = encoded(with_effort(case_.0, case_.1))
@@ -412,9 +412,9 @@ pub fn effort_uses_budgets_for_25_and_levels_for_3_test() -> Nil {
 pub fn a_thinking_budget_leaves_the_limit_room_for_an_answer_test() -> Nil {
   list.each(
     [
-      #("gemini-2.5-pro", "high", 4096, 3072),
-      #("gemini-2.5-pro", "low", 1024, 128),
-      #("gemini-2.5-flash", "minimal", 1024, 0),
+      #("gemini-2.5-pro", types.High, 4096, 3072),
+      #("gemini-2.5-pro", types.Low, 1024, 128),
+      #("gemini-2.5-flash", types.Minimal, 1024, 0),
     ],
     fn(case_) {
       let value =
@@ -434,20 +434,47 @@ pub fn a_thinking_budget_leaves_the_limit_room_for_an_answer_test() -> Nil {
   )
 }
 
-pub fn unsupported_effort_is_not_silently_ignored_test() -> Nil {
+/// A level the model lacks goes out as the nearest named level it takes, a
+/// budgeted model takes every level as a budget, and a model the table does
+/// not know gets no thinking control.
+pub fn an_effort_maps_onto_the_controls_the_model_takes_test() -> Nil {
+  let level = decode.at(["thinkingConfig", "thinkingLevel"], decode.string)
   list.each(
     [
-      #("gemini-2.0-flash", "high"),
-      #("gemini-2.5-pro", "minimal"),
-      #("gemini-3-pro-preview", "medium"),
-      #("gemini-3-flash-preview", "xhigh"),
-      #("gemini-30-pro", "high"),
-      #("gemini-3.1-flash-image", "medium"),
-      #("gemini-3.8-flash", "minimal"),
+      #("gemini-3-pro-preview", types.Medium, "LOW"),
+      #("gemini-3-flash-preview", types.XHigh, "HIGH"),
+      #("gemini-3.8-flash", types.Minimal, "LOW"),
     ],
     fn(case_) {
-      let assert Error(types.InvalidRequest(_)) =
-        wire.encode("t", project, location, with_effort(case_.0, case_.1))
+      let value = encoded(with_effort(case_.0, case_.1))
+      assert at(value, ["generationConfig"], level) == case_.2
+    },
+  )
+  let pro =
+    encoded(
+      types.Request(
+        ..with_effort("gemini-2.5-pro", types.Minimal),
+        max_output_tokens: Some(65_536),
+      ),
+    )
+  assert at(
+      pro,
+      ["generationConfig", "thinkingConfig", "thinkingBudget"],
+      decode.int,
+    )
+    == 1024
+  list.each(
+    [
+      #("gemini-2.0-flash", types.High),
+      #("gemini-30-pro", types.High),
+      #("gemini-3.1-flash-image", types.Medium),
+    ],
+    fn(case_) {
+      let value = encoded(with_effort(case_.0, case_.1))
+      assert result.is_error(decode.run(
+        value,
+        decode.at(["generationConfig", "thinkingConfig"], decode.dynamic),
+      ))
     },
   )
 }

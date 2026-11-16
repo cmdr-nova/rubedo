@@ -105,7 +105,14 @@ pub fn pool(
       )
     },
     fn(client, request, on_event) {
-      wire.stream(wire.Client(client, session), request, on_event)
+      wire.stream(
+        wire.Client(client, session),
+        extension.within_listed_efforts(
+          request,
+          models.lookup_provider(provider_name, request.model),
+        ),
+        on_event,
+      )
     },
   )
 }

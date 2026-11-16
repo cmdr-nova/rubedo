@@ -17,7 +17,7 @@ import gleam/string_tree
 
 const endpoint = "https://bedrock-runtime.us-east-1.amazonaws.com"
 
-fn request(model: String, effort: String) -> types.Request {
+fn request(model: String, effort: types.Effort) -> types.Request {
   types.Request(
     model,
     Some("be precise"),
@@ -57,7 +57,7 @@ fn missing(value: Dynamic, path: List(String)) -> Nil {
 
 pub fn model_specific_low_medium_high_both_operations_test() -> Nil {
   list.each([True, False], fn(streaming) {
-    list.each(["low", "medium", "high"], fn(level) {
+    list.each([types.Low, types.Medium, types.High], fn(level) {
       list.each(
         [
           "anthropic.claude-opus-4-6-v1",
@@ -86,7 +86,7 @@ pub fn model_specific_low_medium_high_both_operations_test() -> Nil {
               ["additionalModelRequestFields", "output_config", "effort"],
               decode.string,
             )
-            == level
+            == types.effort_name(level)
           missing(value, [
             "additionalModelRequestFields",
             "thinking",
@@ -105,7 +105,7 @@ pub fn model_specific_low_medium_high_both_operations_test() -> Nil {
           ["additionalModelRequestFields", "output_config", "effort"],
           decode.string,
         )
-        == level
+        == types.effort_name(level)
       assert at(
           opus45,
           ["additionalModelRequestFields", "anthropic_beta"],
@@ -129,7 +129,7 @@ pub fn model_specific_low_medium_high_both_operations_test() -> Nil {
           ],
           decode.string,
         )
-        == level
+        == types.effort_name(level)
       list.each(
         [
           "openai.gpt-oss-20b-1:0",
@@ -143,7 +143,7 @@ pub fn model_specific_low_medium_high_both_operations_test() -> Nil {
               ["additionalModelRequestFields", "reasoning_effort"],
               decode.string,
             )
-            == level
+            == types.effort_name(level)
         },
       )
     })
@@ -152,66 +152,45 @@ pub fn model_specific_low_medium_high_both_operations_test() -> Nil {
 
 pub fn levels_are_exact_and_max_is_not_a_budget_alias_test() -> Nil {
   list.each([True, False], fn(streaming) {
-    list.each(["max", "xhigh"], fn(level) {
+    list.each([types.Max, types.XHigh], fn(level) {
       let value = body(request("anthropic.claude-opus-4-7", level), streaming)
       assert at(
           value,
           ["additionalModelRequestFields", "output_config", "effort"],
           decode.string,
         )
-        == level
+        == types.effort_name(level)
     })
-    let value = body(request("anthropic.claude-opus-4-6-v1", "max"), streaming)
+    let value =
+      body(request("anthropic.claude-opus-4-6-v1", types.Max), streaming)
     assert at(
         value,
         ["additionalModelRequestFields", "output_config", "effort"],
         decode.string,
       )
       == "max"
-    list.each(
-      [
-        "",
-        "minimal",
-        "auto",
-        "adaptive",
-        "none",
-        "HIGH",
-        " high",
-        "ultra",
-        "garbage",
-      ],
-      fn(level) {
-        let assert Error(types.Unsupported(_)) =
-          converse_wire.encode_for_operation(
-            wire.Bearer("fixture"),
-            endpoint,
-            0,
-            request("anthropic.claude-opus-4-7", level),
-            streaming,
-          )
-        Nil
-      },
-    )
-    list.each(
-      [
-        #("amazon.nova-2-lite-v1:0", "max"),
-        #("openai.gpt-oss-20b-1:0", "xhigh"),
-        #("anthropic.claude-opus-4-5-20251101-v1:0", "max"),
-        #("anthropic.claude-opus-4-6-v1", "xhigh"),
-      ],
-      fn(pair) {
-        let assert Error(types.Unsupported(_)) =
-          converse_wire.encode_for_operation(
-            wire.Bearer("fixture"),
-            endpoint,
-            0,
-            request(pair.0, pair.1),
-            streaming,
-          )
-        Nil
-      },
-    )
   })
+}
+
+/// A level the model does not take goes out as the nearest one it does:
+/// the highest below, else the lowest above.
+pub fn a_level_the_model_lacks_is_sent_as_the_nearest_it_takes_test() -> Nil {
+  list.each(
+    [
+      #("amazon.nova-2-lite-v1:0", types.Max, "high"),
+      #("openai.gpt-oss-20b-1:0", types.XHigh, "high"),
+      #("anthropic.claude-opus-4-5-20251101-v1:0", types.Max, "high"),
+      #("anthropic.claude-opus-4-6-v1", types.XHigh, "high"),
+      #("anthropic.claude-opus-4-7", types.Minimal, "low"),
+      #("anthropic.claude-opus-4-7", types.NoReasoning, "low"),
+    ],
+    fn(case_) {
+      let #(model, asked, sent) = case_
+      let assert Ok(Some(fields)) =
+        reasoning.additional_fields(request(model, asked))
+      assert string.contains(json.to_string(fields), "\"" <> sent <> "\"")
+    },
+  )
 }
 
 pub fn unknown_budget_only_or_opaque_models_do_not_guess_test() -> Nil {
@@ -244,17 +223,9 @@ pub fn unknown_budget_only_or_opaque_models_do_not_guess_test() -> Nil {
     ],
     fn(model) {
       assert reasoning.efforts(model) == []
-      list.each([True, False], fn(streaming) {
-        let assert Error(types.Unsupported(_)) =
-          converse_wire.encode_for_operation(
-            wire.Bearer("fixture"),
-            endpoint,
-            0,
-            request(model, "high"),
-            streaming,
-          )
-        Nil
-      })
+      // Without a verified mapping the request goes without reasoning fields.
+      let assert Ok(None) =
+        reasoning.additional_fields(request(model, types.High))
     },
   )
 }
@@ -276,7 +247,7 @@ pub fn documented_arn_identity_preserves_original_signed_path_test() -> Nil {
             wire.Bearer("fixture"),
             endpoint,
             0,
-            request(model, "medium"),
+            request(model, types.Medium),
             streaming,
           )
         assert exchange.url
@@ -325,8 +296,8 @@ pub fn fable_mythos_documented_sampling_is_preserved_both_operations_test() -> N
               let value =
                 body(
                   types.Request(
-                    ..request(model, "low"),
-                    options: types.Options(..options, effort: Some("low")),
+                    ..request(model, types.Low),
+                    options: types.Options(..options, effort: Some(types.Low)),
                   ),
                   streaming,
                 )
@@ -372,10 +343,10 @@ pub fn fable5_top_p_interval_preserves_exact_value_both_operations_test() -> Nil
       let value =
         body(
           types.Request(
-            ..request(model, "medium"),
+            ..request(model, types.Medium),
             options: types.Options(
               ..types.defaults,
-              effort: Some("medium"),
+              effort: Some(types.Medium),
               top_p: Some(0.995),
             ),
           ),
@@ -393,10 +364,10 @@ pub fn fable5_does_not_inherit_51_sampling_mutual_exclusion_test() -> Nil {
       let value =
         body(
           types.Request(
-            ..request(model, "medium"),
+            ..request(model, types.Medium),
             options: types.Options(
               ..types.defaults,
-              effort: Some("medium"),
+              effort: Some(types.Medium),
               temperature: Some(1.0),
               top_p: Some(0.995),
             ),
@@ -449,7 +420,7 @@ pub fn fable_mythos_invalid_sampling_and_forced_tools_fail_both_operations_test(
                 endpoint,
                 0,
                 types.Request(
-                  ..request(model, "low"),
+                  ..request(model, types.Low),
                   tools: [
                     types.Tool(
                       "lookup",
@@ -458,7 +429,7 @@ pub fn fable_mythos_invalid_sampling_and_forced_tools_fail_both_operations_test(
                       False,
                     ),
                   ],
-                  options: types.Options(..options, effort: Some("low")),
+                  options: types.Options(..options, effort: Some(types.Low)),
                 ),
                 streaming,
               )
@@ -493,17 +464,8 @@ pub fn malformed_arn_regions_have_no_effort_mapping_both_operations_test() -> Ni
         ],
         fn(model) {
           assert reasoning.efforts(model) == []
-          list.each([True, False], fn(streaming) {
-            let assert Error(types.Unsupported(_)) =
-              converse_wire.encode_for_operation(
-                wire.Bearer("fixture"),
-                endpoint,
-                0,
-                request(model, "low"),
-                streaming,
-              )
-            Nil
-          })
+          let assert Ok(None) =
+            reasoning.additional_fields(request(model, types.Low))
         },
       )
     },
@@ -522,14 +484,15 @@ pub fn arn_region_grammar_is_not_an_availability_lookup_test() -> Nil {
           <> ":123456789012:inference-profile/us.anthropic.claude-opus-4-6-v1",
       ],
       fn(model) {
-        assert reasoning.efforts(model) == ["low", "medium", "high", "max"]
+        assert reasoning.efforts(model)
+          == [types.Low, types.Medium, types.High, types.Max]
         list.each([True, False], fn(streaming) {
           let assert Ok(_) =
             converse_wire.encode_for_operation(
               wire.Bearer("fixture"),
               endpoint,
               0,
-              request(model, "low"),
+              request(model, types.Low),
               streaming,
             )
           Nil
@@ -554,8 +517,8 @@ pub fn conflicting_controls_fail_and_compatible_sampling_is_preserved_test() -> 
       let assert Error(types.InvalidRequest(_)) =
         converse_wire.encode_body(
           types.Request(
-            ..request("anthropic.claude-opus-4-6-v1", "low"),
-            options: types.Options(..options, effort: Some("low")),
+            ..request("anthropic.claude-opus-4-6-v1", types.Low),
+            options: types.Options(..options, effort: Some(types.Low)),
           ),
         )
       Nil
@@ -570,14 +533,14 @@ pub fn conflicting_controls_fail_and_compatible_sampling_is_preserved_test() -> 
       let assert Error(types.InvalidRequest(_)) =
         converse_wire.encode_body(
           types.Request(
-            ..request("amazon.nova-2-lite-v1:0", "high"),
-            options: types.Options(..options, effort: Some("high")),
+            ..request("amazon.nova-2-lite-v1:0", types.High),
+            options: types.Options(..options, effort: Some(types.High)),
           ),
         )
       Nil
     },
   )
-  list.each(["low", "medium"], fn(level) {
+  list.each([types.Low, types.Medium], fn(level) {
     let value =
       body(
         types.Request(
@@ -610,7 +573,8 @@ pub fn absent_effort_is_byte_exact_for_every_family_test() -> Nil {
       "unknown-model",
     ],
     fn(model) {
-      let req = types.Request(..request(model, "high"), options: types.defaults)
+      let req =
+        types.Request(..request(model, types.High), options: types.defaults)
       let assert Ok(None) = reasoning.additional_fields(req)
       list.each([True, False], fn(streaming) {
         assert encoded(req, streaming)
@@ -630,7 +594,7 @@ pub fn absent_effort_preserves_sampling_bytes_without_new_validation_test() -> N
     fn(model) {
       let req =
         types.Request(
-          ..request(model, "low"),
+          ..request(model, types.Low),
           options: types.Options(
             ..types.defaults,
             temperature: Some(0.7),
@@ -657,13 +621,13 @@ pub fn effort_changes_preserve_native_replay_and_cross_model_guard_test() -> Nil
   let plain =
     body(
       types.Request(
-        ..request(model, "low"),
+        ..request(model, types.Low),
         input: input,
         options: types.defaults,
       ),
       True,
     )
-  list.each(["low", "high", "max"], fn(level) {
+  list.each([types.Low, types.High, types.Max], fn(level) {
     let value = body(types.Request(..request(model, level), input: input), True)
     assert at(value, ["messages"], decode.dynamic)
       == at(plain, ["messages"], decode.dynamic)
@@ -671,7 +635,7 @@ pub fn effort_changes_preserve_native_replay_and_cross_model_guard_test() -> Nil
   let assert Error(types.InvalidRequest(_)) =
     converse_wire.encode_body(
       types.Request(
-        ..request("anthropic.claude-sonnet-4-6", "high"),
+        ..request("anthropic.claude-sonnet-4-6", types.High),
         input: input,
       ),
     )
@@ -699,9 +663,12 @@ pub fn effort_keeps_original_tool_schema_and_cache_controls_test() -> Nil {
       #("additionalProperties", json.bool(False)),
     ])
   let req =
-    types.Request(..request("anthropic.claude-opus-4-6-v1", "medium"), tools: [
-      types.Tool("lookup", "Find item", schema, True),
-    ])
+    types.Request(
+      ..request("anthropic.claude-opus-4-6-v1", types.Medium),
+      tools: [
+        types.Tool("lookup", "Find item", schema, True),
+      ],
+    )
   let assert Ok(original) = json.parse(json.to_string(schema), decode.dynamic)
   list.each([True, False], fn(streaming) {
     let value = body(req, streaming)
