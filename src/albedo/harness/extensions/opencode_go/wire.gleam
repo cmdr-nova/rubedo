@@ -4,11 +4,11 @@
 //// and reduces back to portable ChatCompletions replay items, reusing the
 //// shared OpenAI, Anthropic Messages, and Gemini encoders and reducers.
 
-import albedo/anthropic_api/request as messages_request
-import albedo/anthropic_api/stream as messages_stream
-import albedo/gemini_api/request as gemini_request
-import albedo/gemini_api/stream as gemini_stream
 import albedo/harness/sdk/network_context
+import albedo_anthropic/request as messages_request
+import albedo_anthropic/stream as messages_stream
+import albedo_gemini/request as gemini_request
+import albedo_gemini/stream as gemini_stream
 import albedo_model.{type Error, type Request} as types
 import albedo_model/refusal as openai_refusal
 import albedo_openai

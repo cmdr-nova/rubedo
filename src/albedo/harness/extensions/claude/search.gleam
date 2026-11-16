@@ -2,9 +2,9 @@
 //// server-side `web_search` tool, and the pages it cites and searched become
 //// the sources.
 
-import albedo/anthropic_api/refusal
 import albedo/harness/extensions/claude/wire
 import albedo/harness/sdk/web_search
+import albedo_anthropic/refusal
 import albedo_model as types
 import albedo_openai
 import gleam/bool

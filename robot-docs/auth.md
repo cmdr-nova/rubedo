@@ -53,7 +53,7 @@ owns mode selection and the efforts advertised by discovery. A catalog effort
 alone does not establish a supported thinking mode.
 
 The primary Claude and gateway adapters share Messages streaming and
-[adaptive-thinking encoding](../src/albedo/anthropic_api/request.gleam).
+[adaptive-thinking encoding](../packages/albedo_anthropic/src/albedo_anthropic/schema.gleam).
 Claude-specific identity, tool aliases, uploads, hosted tools, and cache policy
 stay in the Claude adapter. Both replay a message's signed blocks through
 `request.native_blocks`, each only from details tagged with its own name and

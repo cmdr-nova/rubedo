@@ -203,10 +203,9 @@ Two packages hold the model contract every provider protocol shares.
 - [`albedo_model`](../packages/albedo_model/src/albedo_model.gleam): the
   provider-neutral request, its inputs, tools and options, the stream events and
   finished turn a provider answers with, replay items, images, usage, and typed
-  errors and refusals. The OpenAI-compatible, Anthropic and Google wires in
-  albedo encode and decode their protocols to and from these types. Sessions
-  persist some of its constructors as external terms, so their names, field
-  order and arity stay fixed; see
+  errors and refusals. The provider wire packages below encode and decode their
+  protocols to and from these types. Sessions persist some of its constructors
+  as external terms, so their names, field order and arity stay fixed; see
   [persisted terms](migrations.md#persisted-terms). Albedo imports it as
   `types`. Beside it,
   [`albedo_model/reasoning`](../packages/albedo_model/src/albedo_model/reasoning.gleam)
@@ -256,6 +255,15 @@ each provider's extension.
   [`opencode`](../packages/albedo_openai/src/albedo_openai/opencode.gleam)
   encodes OpenCode gateway requests and reads the cost it reports. Its Erlang
   binding `albedo_openai_ffi` coalesces encoded request JSON.
+- `albedo_anthropic`: the Anthropic Messages wire.
+  [`albedo_anthropic/request`](../packages/albedo_anthropic/src/albedo_anthropic/request.gleam)
+  encodes a request and its cache breakpoints, `schema` reshapes tool schemas
+  Anthropic accepts and holds the adaptive-thinking fields, `stream` reduces a
+  Messages stream, and `refusal` reads an error body into a typed refusal.
+- `albedo_gemini`: the Google generateContent wire.
+  [`albedo_gemini/request`](../packages/albedo_gemini/src/albedo_gemini/request.gleam)
+  encodes a request, `stream` reduces a streamed response, and `refusal` reads
+  an error body into a typed refusal.
 
 Two packages implement AWS protocols for the Bedrock extension.
 
@@ -296,9 +304,10 @@ lowest first:
    [extension registry](../src/albedo/harness/extensions.gleam), which installs
    every extension. It may depend on every package.
 
-Today `albedo_model`, `albedo_model_stream` and `albedo_openai` are in the
-second layer and every other package in the first. The rest of the second layer,
-the SDK, and the extensions still live in albedo's `src/`, where the
+Today `albedo_model`, `albedo_model_stream`, and the provider wire packages
+`albedo_openai`, `albedo_anthropic` and `albedo_gemini` are in the second layer
+and every other package in the first. The rest of the second layer, the SDK, and
+the extensions still live in albedo's `src/`, where the
 [extension boundary rules](gleam-lint.md#extension-boundary-review) keep the
 same layering between modules. When they move into packages, the compiler and
 the checks below hold the layers for them, and the lint follows them by module
@@ -349,6 +358,8 @@ albedo_model     -> albedo_http, albedo_json, albedo_process, albedo_protect
 albedo_model_stream -> albedo_clock, albedo_http, albedo_model
 albedo_openai    -> albedo_bytes, albedo_http, albedo_json, albedo_model,
                     albedo_model_stream, albedo_sse
+albedo_anthropic -> albedo_json, albedo_model, albedo_model_stream
+albedo_gemini    -> albedo_json, albedo_model, albedo_model_stream
 ```
 
 A package cannot call the SDK or any other albedo module. Take what the package
@@ -416,8 +427,9 @@ changing only a package until the digest covers every workspace application.
 Since the clock, protect, byte, environment, process, port, file and JSON
 helpers, the HTTP clients, the SSE parser, the OAuth and JWT pieces, the SQLite
 pool and checkpointer, image headers, negotiation, the settings journal, and the
-model types, the stream reducer and pump, and the OpenAI-compatible wire moved
-into packages, a change to any of them falls in this gap too.
+model types, the stream reducer and pump, and the OpenAI-compatible, Anthropic
+and Google wires moved into packages, a change to any of them falls in this gap
+too.
 
 ## Nix
 

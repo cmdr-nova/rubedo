@@ -2,12 +2,12 @@
 //// precedence over the portable chat projection, so signatures and opaque
 //// reasoning survive tool steps and process restarts.
 
-import albedo/anthropic_api/refusal
 import albedo/harness/extensions/bedrock/converse_http
 import albedo/harness/extensions/bedrock/converse_stream
 import albedo/harness/extensions/bedrock/fast
 import albedo/harness/extensions/bedrock/reasoning
 import albedo/harness/extensions/bedrock/wire
+import albedo_anthropic/refusal
 import albedo_model as types
 import albedo_model/replay
 import albedo_openai

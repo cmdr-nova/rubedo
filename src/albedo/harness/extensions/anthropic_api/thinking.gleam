@@ -1,7 +1,7 @@
 //// Model-specific thinking policy for custom Anthropic gateways.
 
-import albedo/anthropic_api/request as messages
 import albedo/harness/extensions/models/catalogue as models
+import albedo_anthropic/request as messages
 import albedo_model as types
 import gleam/bool
 import gleam/int

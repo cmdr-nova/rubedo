@@ -2,7 +2,7 @@
 //// Portable replay omits thinking. Native replay requires an explicit detail tag.
 //// Routes own their URL, authentication and headers.
 
-import albedo/anthropic_api/schema
+import albedo_anthropic/schema
 import albedo_model.{
   type Error, type Input, type Request, Assistant, InvalidRequest, Replay,
   ToolOutput, User, UserImage,

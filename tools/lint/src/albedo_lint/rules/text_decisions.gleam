@@ -26,8 +26,8 @@ const matchers = ["contains", "starts_with", "ends_with"]
 pub const edges = [
   // Provider wires: each decodes its own error bodies and stream events.
   #("albedo_openai/", "OpenAI-compatible wire decoding"),
-  #("albedo/anthropic_api/", "Anthropic Messages wire decoding"),
-  #("albedo/gemini_api/", "Google generateContent wire decoding"),
+  #("albedo_anthropic/", "Anthropic Messages wire decoding"),
+  #("albedo_gemini/", "Google generateContent wire decoding"),
   // Provider extensions that read their own refusal bodies and finish reasons.
   #(
     "albedo/harness/extensions/bedrock/converse_stream",

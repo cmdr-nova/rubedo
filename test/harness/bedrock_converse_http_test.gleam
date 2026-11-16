@@ -1,9 +1,9 @@
 //// Real loopback HTTP tests for the binary ConverseStream pump. The fixture
 //// owns a random port and records closure; reducers publish tools only at EOF.
 
-import albedo/anthropic_api/refusal
 import albedo/harness/extensions/bedrock/converse_http
 import albedo/harness/extensions/bedrock/converse_stream
+import albedo_anthropic/refusal
 import albedo_clock
 import albedo_model as types
 import albedo_model_stream.{type Reducer}

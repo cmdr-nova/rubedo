@@ -1,6 +1,5 @@
 //// API-key accounts for custom Anthropic Messages gateways.
 
-import albedo/anthropic_api/request as messages
 import albedo/harness/extensions/anthropic_api/accounts
 import albedo/harness/extensions/anthropic_api/thinking
 import albedo/harness/extensions/anthropic_api/wire
@@ -11,6 +10,7 @@ import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
+import albedo_anthropic/request as messages
 import albedo_model as types
 import albedo_openai
 import gleam/bool

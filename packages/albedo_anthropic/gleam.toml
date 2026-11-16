@@ -1,0 +1,17 @@
+name = "albedo_anthropic"
+version = "0.1.0"
+description = "The Anthropic Messages wire, encoded from and reduced to albedo_model types"
+# The albedo repository's licence; see robot-docs/workspace-packages.md.
+licences = ["AGPL-3.0-only"]
+gleam = ">= 1.19.0"
+target = "erlang"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+gleam_json = ">= 3.1.0 and < 4.0.0"
+albedo_json = { path = "../albedo_json" }
+albedo_model = { path = "../albedo_model" }
+albedo_model_stream = { path = "../albedo_model_stream" }
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

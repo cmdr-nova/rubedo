@@ -1,12 +1,12 @@
 //// Portable Anthropic Messages for custom bearer-authenticated gateways.
 
-import albedo/anthropic_api/refusal
-import albedo/anthropic_api/request as messages
-import albedo/anthropic_api/stream as messages_stream
 import albedo/harness/extensions/anthropic_api/thinking
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/token_count
+import albedo_anthropic/refusal
+import albedo_anthropic/request as messages
+import albedo_anthropic/stream as messages_stream
 import albedo_model as types
 import albedo_model/cost
 import albedo_openai

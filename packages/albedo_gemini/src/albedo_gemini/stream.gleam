@@ -1,7 +1,7 @@
 //// Gemini `streamGenerateContent` SSE chunks reduced to albedo events and a plain
 //// chat-shaped replay message: text, thinking text, and tool calls only.
 
-import albedo/gemini_api/refusal
+import albedo_gemini/refusal
 import albedo_json/decoding
 import albedo_json/fields
 import albedo_model as types

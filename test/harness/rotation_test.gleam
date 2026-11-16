@@ -1,7 +1,6 @@
 //// Account quota, capacity routing, and exact pool ordering require provider
 //// limit states and captured clocks the E2E fake provider cannot reproduce.
 
-import albedo/gemini_api/stream as gemini_stream
 import albedo/harness/extensions/antigravity/accounts as antigravity_accounts
 import albedo/harness/extensions/antigravity/extension as antigravity
 import albedo/harness/extensions/codex/extension as codex
@@ -16,6 +15,7 @@ import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment
 import albedo/harness/sdk/rotation
 import albedo_clock
+import albedo_gemini/stream as gemini_stream
 import albedo_model as types
 import albedo_model/refusal
 import albedo_openai

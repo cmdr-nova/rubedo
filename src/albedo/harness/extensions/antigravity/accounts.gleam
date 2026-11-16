@@ -1,7 +1,6 @@
 //// Antigravity account policy. Handles travel with attempts, so an in-flight
 //// limit cannot be attributed to a replacement credential with the same email.
 
-import albedo/gemini_api/refusal as gemini_refusal
 import albedo/harness/extensions/antigravity/errors
 import albedo/harness/extensions/antigravity/family
 import albedo/harness/extensions/antigravity/identity as client
@@ -13,6 +12,7 @@ import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/usage_feed
 import albedo_bytes/text as native_text
 import albedo_clock
+import albedo_gemini/refusal as gemini_refusal
 import albedo_model as types
 import albedo_protect
 import gleam/dict.{type Dict}

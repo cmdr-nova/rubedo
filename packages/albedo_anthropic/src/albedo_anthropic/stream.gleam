@@ -1,7 +1,7 @@
 //// Anthropic Messages SSE into albedo events and chat-shaped portable replay.
 
-import albedo/anthropic_api/refusal
-import albedo/anthropic_api/request
+import albedo_anthropic/refusal
+import albedo_anthropic/request
 import albedo_json/decoding
 import albedo_json/fields
 import albedo_model as types

@@ -548,13 +548,13 @@
   "settings_test.py",
 ]
 "robot-docs/mcp.md" = ["mcp_test.py", "mcp_ownership_test.py", "acp_test.py"]
-"src/albedo/anthropic_api/**" = [
+"packages/albedo_anthropic/**" = [
   "anthropic_api_test.py",
   "github_copilot_test.py",
   "output_ceiling_test.py",
   "provider_protocols_test.py",
 ]
-"src/albedo/gemini_api/**" = [
+"packages/albedo_gemini/**" = [
   "integration_test.py",
   "context_test.py",
   "prompt_test.py",

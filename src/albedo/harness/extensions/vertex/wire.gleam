@@ -2,12 +2,12 @@
 //// The body is the shared Gemini one; the host, path, OAuth token and
 //// Priority PayGo headers are Vertex's own.
 
-import albedo/gemini_api/refusal
-import albedo/gemini_api/request as gemini_request
-import albedo/gemini_api/stream
 import albedo/harness/extensions/vertex/fast as vertex_fast
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/token_count
+import albedo_gemini/refusal
+import albedo_gemini/request as gemini_request
+import albedo_gemini/stream
 import albedo_model.{type Error, type Request, InvalidRequest} as types
 import albedo_openai
 import gleam/bool

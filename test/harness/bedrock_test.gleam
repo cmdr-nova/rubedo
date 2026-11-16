@@ -4,13 +4,13 @@
 // fixed AWS endpoint policy. Native fixtures use temporary files/helpers,
 // never real AWS credentials or network.
 
-import albedo/anthropic_api/stream as messages_stream
 import albedo/harness/extensions/bedrock/aws_profile
 import albedo/harness/extensions/bedrock/extension
 import albedo/harness/extensions/bedrock/wire
 import albedo/harness/sdk/extension as harness_extension
 import albedo/harness/sdk/key_environment
 import albedo/harness/sdk/store
+import albedo_anthropic/stream as messages_stream
 import albedo_model as types
 import albedo_model/cost
 import albedo_model_stream.{type Reducer}

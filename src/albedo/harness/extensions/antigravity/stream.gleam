@@ -1,11 +1,11 @@
 //// Cloud Code Assist stream chunks reduced to albedo events and one
 //// chat-shaped replay message that also carries the exact Gemini parts.
 
-import albedo/gemini_api/refusal
 import albedo/harness/extensions/antigravity/catalog.{type Model}
 import albedo/harness/extensions/antigravity/family
 import albedo/harness/extensions/antigravity/wire
 import albedo_bytes/ids
+import albedo_gemini/refusal
 import albedo_json/decoding
 import albedo_json/fields
 import albedo_model as types

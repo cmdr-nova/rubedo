@@ -7,10 +7,12 @@
 # You should check this file into your source control repository.
 
 packages = [
+  { name = "albedo_anthropic", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_json", "albedo_model", "albedo_model_stream", "gleam_json", "gleam_stdlib"], source = "local", path = "packages/albedo_anthropic" },
   { name = "albedo_bytes", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_protect", "gleam_crypto", "gleam_erlang", "gleam_stdlib"], source = "local", path = "packages/albedo_bytes" },
   { name = "albedo_clock", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_protect", "gleam_erlang", "gleam_stdlib"], source = "local", path = "packages/albedo_clock" },
   { name = "albedo_env", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_erlang", "gleam_stdlib"], source = "local", path = "packages/albedo_env" },
   { name = "albedo_file", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_process", "albedo_protect", "gleam_erlang", "gleam_stdlib"], source = "local", path = "packages/albedo_file" },
+  { name = "albedo_gemini", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_json", "albedo_model", "albedo_model_stream", "gleam_crypto", "gleam_json", "gleam_stdlib"], source = "local", path = "packages/albedo_gemini" },
   { name = "albedo_http", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_clock", "albedo_protect", "gleam_erlang", "gleam_stdlib"], source = "local", path = "packages/albedo_http" },
   { name = "albedo_image", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_erlang", "gleam_stdlib"], source = "local", path = "packages/albedo_image" },
   { name = "albedo_json", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_protect", "gleam_erlang", "gleam_json", "gleam_stdlib"], source = "local", path = "packages/albedo_json" },
@@ -46,10 +48,12 @@ packages = [
 ]
 
 [requirements]
+albedo_anthropic = { path = "packages/albedo_anthropic" }
 albedo_bytes = { path = "packages/albedo_bytes" }
 albedo_clock = { path = "packages/albedo_clock" }
 albedo_env = { path = "packages/albedo_env" }
 albedo_file = { path = "packages/albedo_file" }
+albedo_gemini = { path = "packages/albedo_gemini" }
 albedo_http = { path = "packages/albedo_http" }
 albedo_image = { path = "packages/albedo_image" }
 albedo_json = { path = "packages/albedo_json" }
