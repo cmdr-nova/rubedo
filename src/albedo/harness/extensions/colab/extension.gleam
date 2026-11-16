@@ -35,8 +35,9 @@ pub fn extension() -> extension.Extension {
 
 const instructions =
   "vm = await colab.launch(gpu=\"T4\", mem=\"standard\") (or gpu=\"L4\"/\"A100\", mem=\"high\")"
-  <> " provisions a Google Colab GPU/TPU runtime; await colab.instances() lists active runtimes,"
-  <> " and await colab.status() checks credentials."
+  <> " provisions a Google Colab GPU/TPU runtime; await colab.instances() lists active runtimes"
+  <> " as ColabInstance records, and await colab.status() returns a ColabStatus: whether"
+  <> " credentials work, the account email, and those instances."
   <> " rem = await colab.connect(vm) (or await vm.connect()) returns what remote.connect() does,"
   <> " for the VM in /content over Colab's ssh proxy; it needs an ssh public key in ~/.ssh or"
   <> " ssh_key=. ColabSshSessionError (a ColabError, status=429) means the runtime's single ssh"
