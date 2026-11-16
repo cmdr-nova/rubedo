@@ -1,25 +1,13 @@
 {
   lib,
   stdenv,
-  fetchurl,
+  callPackage,
   gleam,
   beamPackages,
   makeWrapper,
   src,
 }: let
-  manifest = builtins.fromTOML (builtins.readFile "${src}/manifest.toml");
-  packages =
-    map (package: {
-      inherit (package) name version;
-      archive = fetchurl {
-        url = "https://repo.hex.pm/tarballs/${package.name}-${package.version}.tar";
-        sha256 = lib.toLower package.outer_checksum;
-      };
-    })
-    manifest.packages;
-  packageIndex = builtins.toFile "packages.toml" ("[packages]\n"
-    + lib.concatMapStrings (package: "${package.name} = \"${package.version}\"\n") packages
-    + "\n[git]\n");
+  deps = callPackage ./gleam-deps.nix {} "${src}/manifest.toml";
 in
   stdenv.mkDerivation {
     pname = "albedo-lint";
@@ -28,15 +16,7 @@ in
     nativeBuildInputs = [gleam beamPackages.erlang makeWrapper];
     buildPhase = ''
       runHook preBuild
-      mkdir -p build/packages
-      ${lib.concatMapStringsSep "\n" (package: ''
-          mkdir -p build/packages/${package.name} "$TMPDIR/hex-${package.name}"
-          tar -xf ${package.archive} -C "$TMPDIR/hex-${package.name}"
-          tar -xzf "$TMPDIR/hex-${package.name}/contents.tar.gz" -C build/packages/${package.name}
-        '')
-        packages}
-      cp ${packageIndex} build/packages/packages.toml
-      chmod -R u+w build/packages
+      ${deps.stage}
       gleam export erlang-shipment
       runHook postBuild
     '';

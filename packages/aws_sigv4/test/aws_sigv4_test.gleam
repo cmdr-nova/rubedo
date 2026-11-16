@@ -1,0 +1,315 @@
+//// Fixed signing vectors catch canonical request mistakes that a fake HTTP
+//// server cannot validate: encoded colons, ARN slashes, percent, plus, UTF-8
+//// bytes, path normalization and token-bearing credential scopes. Fixtures use
+//// synthetic credentials, a fixed UTC date and no network. The expected
+//// signatures were checked independently against botocore's SigV4Auth.
+
+import aws_sigv4.{Credentials, Request}
+import gleam/bit_array
+import gleam/crypto
+import gleam/int
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/string
+import gleeunit
+
+pub fn main() -> Nil {
+  gleeunit.main()
+}
+
+const host = "bedrock-runtime.us-east-1.amazonaws.com"
+
+// An arbitrary fixed instant, 2023-11-14T22:13:20Z.
+const now = 1_700_000_000
+
+const body = "{\"messages\":[]}"
+
+fn json_post(path: String, body: String) -> aws_sigv4.Request {
+  Request(
+    method: "POST",
+    host:,
+    path:,
+    headers: [#("content-type", "application/json")],
+    body: bit_array.from_string(body),
+  )
+}
+
+fn sign_as(
+  request: aws_sigv4.Request,
+  credentials: aws_sigv4.Credentials,
+) -> List(#(String, String)) {
+  aws_sigv4.sign(
+    request,
+    credentials,
+    region: "us-east-1",
+    service: "bedrock",
+    at: now,
+  )
+}
+
+fn signed(path: String, token: Option(String)) -> List(#(String, String)) {
+  sign_as(json_post(path, body), Credentials("AKIATEST", "topsecret", token))
+}
+
+fn header(headers: List(#(String, String)), name: String) -> String {
+  let assert Ok(#(_, value)) =
+    list.find(headers, fn(header) { header.0 == name })
+  value
+}
+
+fn authorization(headers: List(#(String, String))) -> String {
+  header(headers, "authorization")
+}
+
+fn sha256_hex(text: String) -> String {
+  crypto.hash(crypto.Sha256, bit_array.from_string(text))
+  |> bit_array.base16_encode
+  |> string.lowercase
+}
+
+pub fn dates_the_request_and_lists_signed_headers_in_order_test() -> Nil {
+  let headers =
+    sign_as(
+      json_post("/anthropic/v1/messages", "{}"),
+      Credentials("AKIATEST", "topsecret", None),
+    )
+  assert list.map(headers, fn(header) { header.0 })
+    == [
+      "content-type",
+      "host",
+      "x-amz-content-sha256",
+      "x-amz-date",
+      "authorization",
+    ]
+  assert header(headers, "x-amz-date") == "20231114T221320Z"
+  assert header(headers, "x-amz-content-sha256") == sha256_hex("{}")
+  assert string.starts_with(
+    authorization(headers),
+    "AWS4-HMAC-SHA256 Credential=AKIATEST/20231114/us-east-1/bedrock/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date, Signature=",
+  )
+}
+
+pub fn adds_the_security_token_header_only_when_one_is_given_test() -> Nil {
+  let request = json_post("/anthropic/v1/messages", "")
+  let with_token = sign_as(request, Credentials("ak", "sk", Some("tok")))
+  assert header(with_token, "x-amz-security-token") == "tok"
+  assert string.contains(authorization(with_token), "x-amz-security-token")
+  let without = sign_as(request, Credentials("ak", "sk", None))
+  assert !string.contains(authorization(without), "x-amz-security-token")
+  assert list.find(without, fn(h) { h.0 == "x-amz-security-token" })
+    == Error(Nil)
+}
+
+pub fn signature_is_sensitive_to_the_body_and_the_secret_test() -> Nil {
+  let credentials = Credentials("AKIATEST", "topsecret", None)
+  let base = sign_as(json_post("/anthropic/v1/messages", "one"), credentials)
+  let different_body =
+    sign_as(json_post("/anthropic/v1/messages", "two"), credentials)
+  let different_secret =
+    sign_as(
+      json_post("/anthropic/v1/messages", "one"),
+      Credentials("AKIATEST", "othersecret", None),
+    )
+  assert authorization(base) != authorization(different_body)
+  assert authorization(base) != authorization(different_secret)
+  assert header(base, "x-amz-content-sha256")
+    != header(different_body, "x-amz-content-sha256")
+}
+
+/// Request headers are signed in SigV4's canonical form, and a header the
+/// signer owns cannot be signed twice.
+pub fn request_headers_are_canonicalized_and_cannot_replace_signer_headers_test() -> Nil {
+  let credentials = Credentials("AKIATEST", "topsecret", None)
+  let canonical =
+    sign_as(
+      Request(..json_post("/", body), headers: [
+        #("x-amz-target", "a b"),
+        #("content-type", "application/json"),
+      ]),
+      credentials,
+    )
+  let raw =
+    sign_as(
+      Request(..json_post("/", body), headers: [
+        #("Content-Type", "  application/json "),
+        #("X-Amz-Target", "a   b"),
+        #("Host", "attacker.example"),
+        #("X-Amz-Date", "19700101T000000Z"),
+        #("Authorization", "Bearer key"),
+      ]),
+      credentials,
+    )
+  assert raw == canonical
+  assert list.map(raw, fn(header) { header.0 })
+    == [
+      "content-type",
+      "host",
+      "x-amz-content-sha256",
+      "x-amz-date",
+      "x-amz-target",
+      "authorization",
+    ]
+  assert header(raw, "host") == host
+}
+
+// Known answers independently generated by botocore 1.43.108 SigV4Auth.
+pub fn matches_independent_botocore_vectors_test() -> Nil {
+  list.each(
+    [
+      #(
+        None,
+        "0b40d8c99ea39128fe28e151463083ce5861037d881135c08ec4b8e364c542ac",
+      ),
+      #(
+        Some("tok"),
+        "8e48825d1fe3ee6e3d9beae49a80d460d21bcc1c14a501b2cc2de307e891b53d",
+      ),
+    ],
+    fn(vector) {
+      let headers =
+        sign_as(
+          json_post("/anthropic/v1/messages", "{}"),
+          Credentials("AKIATEST", "secret", vector.0),
+        )
+      assert string.ends_with(authorization(headers), "Signature=" <> vector.1)
+    },
+  )
+}
+
+pub fn messages_path_keeps_its_exact_signature_test() -> Nil {
+  assert string.ends_with(
+    authorization(signed("/anthropic/v1/messages", None)),
+    "Signature=4fa74af7ecd341daabbbcb84b1b6e403634b68fe2e54c1c5d9f7bb020283c966",
+  )
+}
+
+pub fn encoded_paths_match_independent_reference_signatures_test() -> Nil {
+  let fixtures = [
+    #(
+      "/model/meta.llama3-2-90b-instruct-v1%3A0/converse-stream",
+      "d2e3fcfd44d945a58bc4ca9bcecf0c7d851a248f8e96d4487e8a1b7f212f4a1f",
+      "4e57d9f4f195634f690e38aaef5f9404727d5b7a9804a768d6696dea9122a9bf",
+    ),
+    #(
+      "/model/arn%3Aaws%3Abedrock%3Aus-east-1%3A123456789012%3Ainference-profile%2Fus.meta.llama3-2-90b-instruct-v1%3A0/converse-stream",
+      "b244a5326e1a581100718303a0dd26d0a81e3efad6107747e691bf5094214f00",
+      "df70d96750218a56d4f7601f58f3edf6dd556fc9fab076e1f0f83107d8747e86",
+    ),
+    #(
+      "/model/a%2Bb%25c%20%E7%8B%90/converse-stream",
+      "29929e9f46cc0fa2d79dc7cac40b7af97c3e9c8854b074b9e0eb2a3ad71ee720",
+      "1d1dfa4dcbf270b1738f299ca0b6322bca0b3496676c6cf89f9cd1b357607d67",
+    ),
+    #(
+      "/model/a+b%c 狐/converse",
+      "afe57f3c780d4f739fc06aefc522a525db9136b71d5ccb3af05ee6315851f747",
+      "cbc5548bf64ce45a75fd20e39e7724a6608bc6b908314855970410618306ba68",
+    ),
+    #(
+      "/model//x/./y/../z/converse-stream/",
+      "a833102ba5b001fc40cafc397f43c4b5f4c42c10ad25be68bf7cd188b9a1386c",
+      "8b34638175259935cdcbec6cfea6d2a8bbae4461a9f73d9270f7c5b32db2c6fe",
+    ),
+  ]
+  list.each(fixtures, fn(fixture) {
+    assert string.ends_with(
+      authorization(signed(fixture.0, None)),
+      "Signature=" <> fixture.1,
+    )
+    assert string.ends_with(
+      authorization(signed(fixture.0, Some("session-token"))),
+      "Signature=" <> fixture.2,
+    )
+  })
+}
+
+pub fn model_and_operation_changes_change_the_signature_only_test() -> Nil {
+  let first = signed("/model/one%3A0/converse-stream", None)
+  let model = signed("/model/two%3A0/converse-stream", None)
+  let operation = signed("/model/one%3A0/converse", None)
+  assert authorization(first) != authorization(model)
+  assert authorization(first) != authorization(operation)
+  assert list.filter(first, fn(header) { header.0 != "authorization" })
+    == list.filter(model, fn(header) { header.0 != "authorization" })
+}
+
+pub fn canonical_path_double_encodes_percent_and_keeps_encoded_slash_distinct_test() -> Nil {
+  assert authorization(signed("/model/a%2Fb/converse-stream", None))
+    != authorization(signed("/model/a/b/converse-stream", None))
+  assert authorization(signed("/model/a%3Ab/converse-stream", None))
+    != authorization(signed("/model/a:b/converse-stream", None))
+  assert authorization(signed("/model/a%2Bb/converse-stream", None))
+    != authorization(signed("/model/a+b/converse-stream", None))
+}
+
+/// Cross-checked offline against botocore SigV4Auth at `20231114T221320Z`
+/// with synthetic credentials.
+pub fn escaped_paths_match_aws_sdk_authorization_test() -> Nil {
+  let fixtures = [
+    #(
+      "/model/arn%3Aaws%3Abedrock%3Aus-east-1%3A123456789012%3Ainference-profile%2Fus.meta.llama3-2-90b-instruct-v1%3A0/converse-stream",
+      "AWS4-HMAC-SHA256 Credential=AKIATEST/20231114/us-east-1/bedrock/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=d4b0b4375a846e460d0601f6000e15a45a8452ee05d7b1e97a84693f605ce356",
+    ),
+    #(
+      "/model/amazon.nova-pro-v1%3A0/converse-stream",
+      "AWS4-HMAC-SHA256 Credential=AKIATEST/20231114/us-east-1/bedrock/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=99aa8c251e9a4ba2702a2df990dc5930e11afa95d708911505c10f8722915478",
+    ),
+    #(
+      "/model/test%2Bmodel%25name%F0%9F%A6%8A/converse-stream",
+      "AWS4-HMAC-SHA256 Credential=AKIATEST/20231114/us-east-1/bedrock/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=491d93d14ac5ab48978a4f78ce0005135466d7bd6baf0da717d8f1d1a51379d3",
+    ),
+    #(
+      "/anthropic/v1/messages",
+      "AWS4-HMAC-SHA256 Credential=AKIATEST/20231114/us-east-1/bedrock/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=702ce3dd1f87b790c22b9bb7a27b569bc255bd6453679c47d5ec151e70b825bd",
+    ),
+  ]
+  list.each(fixtures, fn(fixture) {
+    assert authorization(signed(fixture.0, Some("token"))) == fixture.1
+  })
+}
+
+type Unit {
+  Second
+}
+
+@external(erlang, "calendar", "system_time_to_universal_time")
+fn calendar_utc(time: Int, unit: Unit) -> #(#(Int, Int, Int), #(Int, Int, Int))
+
+fn calendar_amz_date(seconds: Int) -> String {
+  let #(#(year, month, day), #(hour, minute, second)) =
+    calendar_utc(seconds, Second)
+  [year, month, day]
+  |> list.map(two_digits)
+  |> string.concat
+  <> "T"
+  <> string.concat(list.map([hour, minute, second], two_digits))
+  <> "Z"
+}
+
+fn two_digits(n: Int) -> String {
+  string.pad_start(int.to_string(n), to: 2, with: "0")
+}
+
+/// The signer computes its own UTC date instead of calling OTP's calendar, so
+/// the two must agree across leap days, centuries and the epoch.
+pub fn signing_date_agrees_with_the_otp_calendar_test() -> Nil {
+  let boundaries = [
+    0, 59, 86_399, 86_400, 951_782_399, 951_782_400, 951_868_800, 1_709_164_800,
+    4_107_542_399, 4_107_542_400, 4_102_444_800, 253_402_300_799,
+  ]
+  let sweep =
+    int.range(from: 0, to: 2000, with: [], run: fn(sweep, step) {
+      [step * 7_777_777, ..sweep]
+    })
+  list.each(list.append(boundaries, sweep), fn(seconds) {
+    let headers =
+      aws_sigv4.sign(
+        json_post("/", ""),
+        Credentials("ak", "sk", None),
+        region: "us-east-1",
+        service: "bedrock",
+        at: seconds,
+      )
+    assert header(headers, "x-amz-date") == calendar_amz_date(seconds)
+  })
+}

@@ -1,7 +1,7 @@
 {
   lib,
   stdenv,
-  fetchurl,
+  callPackage,
   gleam,
   beamPackages,
   python311,
@@ -17,7 +17,7 @@
   # esqlite loads the pc plugin during its Rebar3 build, which cannot fetch
   # plugins from Hex inside the Nix sandbox.
   rebar3 = beamPackages.rebar3WithPlugins {plugins = [beamPackages.pc];};
-  manifest = builtins.fromTOML (builtins.readFile ../../manifest.toml);
+  workspace = callPackage ./workspace-packages.nix {};
   daemonSource = lib.fileset.toSource {
     root = ../..;
     fileset = lib.fileset.unions [
@@ -25,24 +25,11 @@
       ../../manifest.toml
       ../../src
       ../../vendor
+      workspace.sources
       (lib.fileset.fileFilter (file: !file.hasExt "pyc") ../../priv)
     ];
   };
-  hexPackages =
-    map (p: {
-      inherit (p) name version;
-      archive = fetchurl {
-        url = "https://repo.hex.pm/tarballs/${p.name}-${p.version}.tar";
-        sha256 = lib.toLower p.outer_checksum;
-      };
-    })
-    (lib.filter (p: p.source == "hex") manifest.packages);
-  # Path dependencies (patched copies under vendor/) build from the source
-  # tree; gleam only needs them named in the package index.
-  localPackages = lib.filter (p: p.source == "local") manifest.packages;
-  packageIndex =
-    builtins.toFile "packages.toml" ("[packages]\n"
-      + lib.concatMapStrings (p: "${p.name} = \"${p.version}\"\n") (hexPackages ++ localPackages));
+  deps = callPackage ./gleam-deps.nix {} ../../manifest.toml;
 in
   stdenv.mkDerivation {
     pname = "albedo-server";
@@ -52,19 +39,8 @@ in
     buildPhase = ''
       runHook preBuild
       export HOME="$TMPDIR/home"
-      mkdir -p "$HOME" build/packages
-      ${lib.concatMapStringsSep "\n" (p: ''
-          mkdir -p build/packages/${p.name} "$TMPDIR/hex-${p.name}"
-          tar -xf ${p.archive} -C "$TMPDIR/hex-${p.name}"
-          tar -xzf "$TMPDIR/hex-${p.name}/contents.tar.gz" -C build/packages/${p.name}
-        '')
-        hexPackages}
-      cp ${packageIndex} build/packages/packages.toml
-      # A path dependency whose gleam.toml is newer than its fingerprint file
-      # makes gleam resolve versions again, which needs the network. Store
-      # sources are dated 1970, so any fingerprint written now is newer.
-      ${lib.concatMapStringsSep "\n" (p: "touch build/packages/${p.name}.config_fingerprint") localPackages}
-      chmod -R u+w build/packages
+      mkdir -p "$HOME"
+      ${deps.stage}
       gleam export erlang-shipment
       runHook postBuild
     '';
