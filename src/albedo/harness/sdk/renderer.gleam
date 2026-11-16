@@ -5,15 +5,16 @@
 //// oversized images with `fit`.
 
 import albedo/harness/sdk/priv
+import albedo_env
 import albedo_ports
 import albedo_ports/subprocess
 import albedo_protect
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
-import gleam/erlang/charlist.{type Charlist}
 import gleam/int
 import gleam/list
+import gleam/option
 import gleam/result
 import gleam/string
 
@@ -154,13 +155,7 @@ pub fn in_scratch(
 
 /// A unique path under `TMPDIR`, or `/tmp` when it is unset.
 fn scratch(prefix: String) -> String {
-  let temporary = case
-    os_getenv(charlist.from_string("TMPDIR"))
-    == atom.to_dynamic(atom.create("false"))
-  {
-    True -> "/tmp"
-    False -> characters_to_binary(os_getenv(charlist.from_string("TMPDIR")))
-  }
+  let temporary = option.unwrap(albedo_env.lookup("TMPDIR"), "/tmp")
   join(
     temporary,
     prefix <> int.to_string(unique_integer([atom.create("positive")])),
@@ -225,12 +220,6 @@ fn is_file(path: String) -> Bool
 
 @external(erlang, "binary", "split")
 fn binary_split(subject: BitArray, pattern: BitArray) -> List(BitArray)
-
-@external(erlang, "os", "getenv")
-fn os_getenv(name: Charlist) -> Dynamic
-
-@external(erlang, "unicode", "characters_to_binary")
-fn characters_to_binary(characters: Dynamic) -> String
 
 @external(erlang, "erlang", "unique_integer")
 fn unique_integer(options: List(Atom)) -> Int

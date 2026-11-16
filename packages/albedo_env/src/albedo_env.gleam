@@ -1,5 +1,6 @@
-//// Environment variable lookups. `lookup` distinguishes an unset variable
-//// from an empty one, and `get` reads both as `""`.
+//// Environment variables. `lookup` distinguishes an unset variable from an
+//// empty one, and `get` reads both as `""`. `set` and `unset` change the
+//// VM's environment, which every process and later child program shares.
 
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -20,6 +21,24 @@ pub fn lookup(name: String) -> Option(String) {
 pub fn get(name: String) -> String {
   option.unwrap(lookup(name), "")
 }
+
+/// Set environment variable `name` to `value`.
+pub fn set(name: String, value: String) -> Nil {
+  let _ = putenv(charlist.from_string(name), charlist.from_string(value))
+  Nil
+}
+
+/// Remove environment variable `name`. An unset variable stays unset.
+pub fn unset(name: String) -> Nil {
+  let _ = unsetenv(charlist.from_string(name))
+  Nil
+}
+
+@external(erlang, "os", "putenv")
+fn putenv(name: Charlist, value: Charlist) -> Bool
+
+@external(erlang, "os", "unsetenv")
+fn unsetenv(name: Charlist) -> Bool
 
 @external(erlang, "os", "getenv")
 fn getenv(name: Charlist) -> Dynamic

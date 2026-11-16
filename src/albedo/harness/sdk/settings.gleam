@@ -7,6 +7,7 @@
 import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/settings_store
 import albedo_env
+import albedo_json
 import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -389,7 +390,10 @@ fn update_section(
   use value <- result.try(validate(settings_store.to_dynamic(candidate)))
   let updated =
     dict.insert(sections, name, settings_store.to_dynamic(candidate))
-  case iolist_size(encode_json(updated)) <= max_bytes {
+  case
+    string.byte_size(albedo_json.encode(settings_store.to_dynamic(updated)))
+    <= max_bytes
+  {
     False -> Error("extensions.json exceeds 1 MiB")
     True -> {
       settings_store.commit_group(
@@ -412,12 +416,6 @@ fn json_object(value: Dynamic) -> Dict(String, Dynamic) {
 
 @external(erlang, "json", "decode")
 fn decode_json(bytes: BitArray) -> Dynamic
-
-@external(erlang, "json", "encode")
-fn encode_json(value: Dict(String, Dynamic)) -> Dynamic
-
-@external(erlang, "erlang", "iolist_size")
-fn iolist_size(iodata: Dynamic) -> Int
 
 fn parse(section: Section(a), value: Dynamic) -> Result(a, String) {
   use values <- result.try(

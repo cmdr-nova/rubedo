@@ -47,6 +47,7 @@ import albedo/harness/kernel/wire
 import albedo_bytes/scalars
 import albedo_bytes/term_codec
 import albedo_clock
+import albedo_json
 import albedo_process
 import albedo_protect
 import gleam/bit_array
@@ -3845,10 +3846,7 @@ fn one_decimal(value: Float) -> String {
 
 /// A decoded frame back to JSON text.
 fn encode_dynamic(value: Dynamic) -> String {
-  case bit_array.to_string(characters_to_binary(json_encode(value))) {
-    Ok(text) -> text
-    Error(Nil) -> ""
-  }
+  albedo_json.encode(value)
 }
 
 fn split_once(data: BitArray, pattern: BitArray) -> List(BitArray) {
@@ -3873,9 +3871,6 @@ fn maps_without(keys: List(Dynamic), map: Dynamic) -> Dynamic
 
 @external(erlang, "maps", "put")
 fn maps_put(key: Dynamic, value: Dynamic, map: Dynamic) -> Dynamic
-
-@external(erlang, "json", "encode")
-fn json_encode(value: Dynamic) -> Dynamic
 
 @external(erlang, "unicode", "characters_to_binary")
 fn characters_to_binary(data: Dynamic) -> BitArray

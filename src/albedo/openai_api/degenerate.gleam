@@ -8,6 +8,7 @@
 
 import albedo/openai_api/fields
 import albedo/openai_api/types.{type ReplayItem}
+import albedo_json
 import albedo_protect
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -251,8 +252,7 @@ fn elide_parsed_arguments(arguments: String) -> Result(String, Nil) {
       use code <- result.try(fields.string(object, "code"))
       use <- fields.require(python_source(code))
       put(object, "code", dynamic.string(elided_code(code)))
-      |> json_encode
-      |> iolist_to_string
+      |> albedo_json.encode
       |> Ok
     }
     Error(_) -> Error(Nil)
@@ -340,9 +340,6 @@ fn re_replace(
   replacement: String,
   options: List(Option),
 ) -> Dynamic
-
-@external(erlang, "json", "encode")
-fn json_encode(value: Dynamic) -> Dynamic
 
 @external(erlang, "erlang", "iolist_to_binary")
 fn iolist_to_string(data: Dynamic) -> String

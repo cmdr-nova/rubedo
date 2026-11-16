@@ -16,6 +16,7 @@
 
 import albedo_file
 import albedo_file/info as file_info
+import albedo_json
 import albedo_process/lock as key_lock
 import albedo_protect
 import gleam/bit_array
@@ -442,7 +443,7 @@ fn as_object(value: Dynamic) -> Result(Dict(String, Dynamic), Nil) {
 
 /// A value as compact JSON, encoded as the native JSON codec does.
 pub fn encode(value: Dynamic) -> BitArray {
-  iolist_to_binary(json_encode(value))
+  bit_array.from_string(albedo_json.encode(value))
 }
 
 // ---- raising API ------------------------------------------------------------
@@ -525,12 +526,6 @@ fn term_to_binary(term: Record) -> BitArray
 
 @external(erlang, "erlang", "binary_to_term")
 fn binary_to_term(bytes: BitArray, options: List(TermOption)) -> Dynamic
-
-@external(erlang, "json", "encode")
-fn json_encode(value: Dynamic) -> Dynamic
-
-@external(erlang, "erlang", "iolist_to_binary")
-fn iolist_to_binary(iodata: Dynamic) -> BitArray
 
 @external(erlang, "unicode", "characters_to_binary")
 fn characters_to_binary(path: String) -> String

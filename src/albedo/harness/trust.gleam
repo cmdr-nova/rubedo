@@ -6,6 +6,7 @@
 import albedo/harness/sdk/settings
 import albedo_bytes/digest
 import albedo_bytes/term_codec
+import albedo_env
 import albedo_protect
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
@@ -231,14 +232,9 @@ fn bundle() -> Result(#(String, BitArray), Nil) {
 fn given_bundle() -> Result(String, Nil) {
   ["SSL_CERT_FILE", "NIX_SSL_CERT_FILE"]
   |> list.find_map(fn(name) {
-    let value = os_getenv(charlist.from_string(name))
-    case value == atom.to_dynamic(atom.create("false")) {
-      True -> Error(Nil)
-      False ->
-        case characters_to_binary(value) {
-          "" -> Error(Nil)
-          file -> Ok(file)
-        }
+    case albedo_env.get(name) {
+      "" -> Error(Nil)
+      file -> Ok(file)
     }
   })
 }
@@ -321,12 +317,6 @@ fn read_file(path: String) -> Result(BitArray, Dynamic)
 
 @external(erlang, "filename", "join")
 fn join(parts: List(String)) -> String
-
-@external(erlang, "os", "getenv")
-fn os_getenv(name: Charlist) -> Dynamic
-
-@external(erlang, "unicode", "characters_to_binary")
-fn characters_to_binary(characters: Dynamic) -> String
 
 @external(erlang, "erlang", "unique_integer")
 fn unique_integer(options: List(UniqueOption)) -> Int

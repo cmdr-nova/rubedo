@@ -1,4 +1,5 @@
 import albedo_http/body as request_body
+import albedo_json
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto
@@ -483,7 +484,7 @@ pub fn replay_decoder(protocol: Protocol) -> decode.Decoder(ReplayItem) {
 /// unescaped strings share those bytes instead of holding a second copy:
 /// OTP's `json:decode` returns unescaped strings as sub-binaries of its input.
 pub fn replay_item(protocol: Protocol, value: Dynamic) -> ReplayItem {
-  let json = iolist_to_string(json_encode(value))
+  let json = albedo_json.encode(value)
   ReplayItem(protocol, json_decode(json), json)
 }
 
@@ -492,14 +493,8 @@ pub fn replay_value(item: ReplayItem) -> Dynamic {
   item.value
 }
 
-@external(erlang, "json", "encode")
-fn json_encode(value: Dynamic) -> Json
-
 @external(erlang, "json", "decode")
 fn json_decode(json: String) -> Dynamic
-
-@external(erlang, "erlang", "iolist_to_binary")
-fn iolist_to_string(json: Json) -> String
 
 pub fn replay_json(item: ReplayItem) -> Json {
   preencoded(item.json)
@@ -547,7 +542,7 @@ pub fn inspect_item(
 /// A decoded JSON value re-encoded, unchanged, for the adapters that decode
 /// with `decode.dynamic` and must emit exactly what they read.
 pub fn encode_value(value: Dynamic) -> Json {
-  json_encode(value)
+  albedo_json.to_json(value)
 }
 
 /// A base64 image payload as a JSON string; a stored payload reads lazily.

@@ -14,6 +14,8 @@
 import albedo/harness/sdk/settings_store
 import albedo_clock
 import albedo_file
+import albedo_json
+import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -95,7 +97,7 @@ pub fn write(path: String, data: Dynamic) -> Result(Nil, Dynamic) {
     Error(_) ->
       case is_list(data) {
         True -> iolist_to_binary(data)
-        False -> iolist_to_binary(json_encode(data))
+        False -> bit_array.from_string(albedo_json.encode(data))
       }
   }
   albedo_file.write_private(text_path(path), bytes)
@@ -692,9 +694,6 @@ fn is_list(value: Dynamic) -> Bool
 
 @external(erlang, "erlang", "iolist_to_binary")
 fn iolist_to_binary(iodata: Dynamic) -> BitArray
-
-@external(erlang, "json", "encode")
-fn json_encode(value: Dynamic) -> Dynamic
 
 @external(erlang, "persistent_term", "put")
 fn persistent_put(key: #(Atom, Atom), value: List(String)) -> Dynamic

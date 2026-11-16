@@ -241,15 +241,11 @@ fn start(
     case dict.has_key(wanted, name) {
       True -> Nil
       False -> {
-        let _ = unsetenv(charlist.from_string(name))
-        Nil
+        albedo_env.unset(name)
       }
     }
   })
-  list.each(environment, fn(entry) {
-    let _ = putenv(charlist.from_string(entry.0), charlist.from_string(entry.1))
-    Nil
-  })
+  list.each(environment, fn(entry) { albedo_env.set(entry.0, entry.1) })
   let _ = set_cwd(cwd)
   let sink = open_descriptor(Fd(fd, fd), [Out, Binary])
   relay_to(sink)
@@ -703,12 +699,6 @@ fn getpid() -> Charlist
 
 @external(erlang, "os", "getenv")
 fn os_environment() -> List(Charlist)
-
-@external(erlang, "os", "unsetenv")
-fn unsetenv(name: Charlist) -> Bool
-
-@external(erlang, "os", "putenv")
-fn putenv(name: Charlist, value: Charlist) -> Bool
 
 @external(erlang, "erlang", "processes")
 fn processes() -> List(Pid)

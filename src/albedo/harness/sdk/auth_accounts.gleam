@@ -15,6 +15,7 @@ import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings_store
 import albedo_bytes/digest
 import albedo_bytes/scalars
+import albedo_json
 import albedo_protect
 import gleam/bit_array
 import gleam/crypto
@@ -399,8 +400,7 @@ pub fn account_overview(
         dyn(overview(account, credential))
       })
       |> dyn
-      |> json_encode
-      |> unsafe_json,
+      |> albedo_json.to_json,
     )
   }
   result.map_error(result, fn(failure) { failure.2 })
@@ -841,21 +841,12 @@ fn token() -> String {
 }
 
 fn encode(value: Dynamic) -> String {
-  iolist_to_binary(json_encode(value))
+  albedo_json.encode(value)
 }
 
 fn dyn(value: a) -> Dynamic {
   credential_store.to_dynamic(value)
 }
-
-@external(erlang, "json", "encode")
-fn json_encode(value: Dynamic) -> Dynamic
-
-@external(erlang, "erlang", "iolist_to_binary")
-fn iolist_to_binary(iodata: Dynamic) -> String
-
-@external(erlang, "gleam_stdlib", "identity")
-fn unsafe_json(iodata: Dynamic) -> json.Json
 
 @external(erlang, "lists", "usort")
 fn usort(values: List(a)) -> List(a)

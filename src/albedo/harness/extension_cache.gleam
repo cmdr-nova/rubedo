@@ -4,12 +4,13 @@
 //// only read beside the exact build seal it was written with.
 
 import albedo_bytes/term_codec
+import albedo_env
 import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
-import gleam/erlang/charlist.{type Charlist}
 import gleam/list
+import gleam/option.{type Option, None, Some}
 import gleam/result
 
 const cache_name = ".extensions.etf"
@@ -69,18 +70,10 @@ pub fn write(
   construct: fn() -> config,
 ) -> Result(Nil, WriteError) {
   let saved =
-    list.map(environment, fn(name) {
-      let name = charlist.from_string(name)
-      #(name, os_getenv(name))
-    })
+    list.map(environment, fn(name) { #(name, albedo_env.lookup(name)) })
   let constructed = fn(tag) {
     list.each(environment, fn(name) {
-      let _ =
-        os_putenv(
-          charlist.from_string(name),
-          charlist.from_string("/albedo-seal-" <> tag <> "/" <> name),
-        )
-      Nil
+      albedo_env.set(name, "/albedo-seal-" <> tag <> "/" <> name)
     })
     construct()
   }
@@ -119,15 +112,12 @@ fn app_dir() -> Result(String, Nil) {
   }
 }
 
-/// Puts back a value `os:getenv/1` answered: a character list, or `false`
-/// for an unset variable.
-fn restore(entry: #(Charlist, Dynamic)) -> Nil {
-  let #(name, value) = entry
-  let _ = case value == atom.to_dynamic(atom.create("false")) {
-    True -> os_unsetenv(name)
-    False -> os_putenv(name, coerce(value))
+/// Puts back a variable as `albedo_env.lookup` read it.
+fn restore(entry: #(String, Option(String))) -> Nil {
+  case entry {
+    #(name, Some(value)) -> albedo_env.set(name, value)
+    #(name, None) -> albedo_env.unset(name)
   }
-  Nil
 }
 
 @external(erlang, "code", "lib_dir")
@@ -153,15 +143,6 @@ fn term_to_binary(value: a) -> BitArray
 
 @external(erlang, "erlang", "binary_to_term")
 fn binary_to_term(bytes: BitArray) -> Dynamic
-
-@external(erlang, "os", "getenv")
-fn os_getenv(name: Charlist) -> Dynamic
-
-@external(erlang, "os", "putenv")
-fn os_putenv(name: Charlist, value: Charlist) -> Dynamic
-
-@external(erlang, "os", "unsetenv")
-fn os_unsetenv(name: Charlist) -> Dynamic
 
 @external(erlang, "gleam_stdlib", "identity")
 fn coerce(value: Dynamic) -> a

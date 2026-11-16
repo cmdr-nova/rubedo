@@ -6,6 +6,7 @@ import albedo/daemon/build_identity
 import albedo/daemon/standby_handover
 import albedo_bytes/digest
 import albedo_env
+import albedo_json
 import albedo_ports
 import albedo_protect
 import gleam/bit_array
@@ -184,7 +185,7 @@ pub fn forget_webhook_port(home: String) -> Nil {
   case read_file(join(home, "daemon.json")) {
     Ok(bytes) -> {
       let record = map_remove("webhook_port", json_decode(bytes))
-      let _ = write_record(home, iolist_to_binary(json_encode(record)))
+      let _ = write_record(home, albedo_json.encode(record))
       Nil
     }
     Error(_) -> Nil
@@ -363,14 +364,8 @@ fn rename(from: String, to: String) -> Dynamic
 @external(erlang, "json", "decode")
 fn json_decode(bytes: BitArray) -> Dynamic
 
-@external(erlang, "json", "encode")
-fn json_encode(value: Dynamic) -> Dynamic
-
 @external(erlang, "maps", "remove")
 fn map_remove(key: String, map: Dynamic) -> Dynamic
-
-@external(erlang, "erlang", "iolist_to_binary")
-fn iolist_to_binary(iodata: Dynamic) -> String
 
 @external(erlang, "erlang", "atom_to_binary")
 fn atom_to_binary(reason: Dynamic) -> String
