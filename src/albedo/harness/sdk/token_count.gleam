@@ -4,9 +4,11 @@
 //// encodes its request and names where the answer is; this module sends it
 //// and reads the number. Nothing here estimates a count.
 
+import albedo/harness/sdk/log
 import albedo/harness/sdk/memo
 import albedo/openai_api
 import albedo/openai_api/catalog
+import albedo/openai_api/refusal
 import albedo/openai_api/stream_http
 import albedo/openai_api/types
 import gleam/dynamic/decode
@@ -48,7 +50,8 @@ pub type Absence {
   /// request for its own reasons, and is asked again.
   NotFound
   /// Any refusal does, for a credential the endpoint is not documented to
-  /// take: it may refuse every request it gets and is not asked again.
+  /// take, until the endpoint has answered a count: one that has refuses a
+  /// request for its own reasons, as under `NotFound`.
   AnyRefusal
 }
 
@@ -73,13 +76,19 @@ fn memo_key(endpoint: Endpoint) -> String {
 /// It goes out through the streaming transport, which alone may write the
 /// stored image payloads a request body refers to.
 pub fn ask(endpoint: Endpoint, body: Json) -> Result(Int, types.Error) {
-  case memo.get(missing(), memo_key(endpoint)) {
+  let key = memo_key(endpoint)
+  case memo.get(missing(), key) {
     Ok(True) -> Error(types.Unsupported("this route has no count endpoint"))
     _ -> {
       let refusal = fn(status, text) {
         case endpoint.absence, status {
-          NotFound, 404 | NotFound, 405 | AnyRefusal, _ ->
-            memo.put_for(missing(), memo_key(endpoint), True, absent)
+          NotFound, 404 | NotFound, 405 ->
+            memo.put_for(missing(), key, True, absent)
+          AnyRefusal, _ ->
+            case memo.get(served(), key) {
+              Ok(True) -> Nil
+              _ -> memo.put_for(missing(), key, True, absent)
+            }
           NotFound, _ -> Nil
         }
         endpoint.refusal(status, text)
@@ -104,8 +113,45 @@ pub fn ask(endpoint: Endpoint, body: Json) -> Result(Int, types.Error) {
           ))
         },
       )
+      |> result.map(fn(count) {
+        memo.put_for(served(), key, True, absent)
+        count
+      })
+      |> result.map_error(fn(error) {
+        report(endpoint, error)
+        error
+      })
     }
   }
+}
+
+/// Logs a failed count once an hour for its endpoint: the request is then
+/// sized without it, so nothing else says why. An endpoint that turned out
+/// absent is the expected answer of a route without one, and is not logged.
+fn report(endpoint: Endpoint, error: types.Error) -> Nil {
+  case
+    memo.get(missing(), memo_key(endpoint)),
+    memo.get(reported(), endpoint.url)
+  {
+    Ok(True), _ | _, Ok(True) -> Nil
+    _, _ -> {
+      memo.put_for(reported(), endpoint.url, True, 3_600_000)
+      log.warning(
+        "token count at "
+        <> endpoint.url
+        <> " failed: "
+        <> refusal.describe(error),
+      )
+    }
+  }
+}
+
+fn served() -> memo.Memo(Bool) {
+  memo.new("token_count_served", decode.bool)
+}
+
+fn reported() -> memo.Memo(Bool) {
+  memo.new("token_count_reported", decode.bool)
 }
 
 /// A count answer is a small object.

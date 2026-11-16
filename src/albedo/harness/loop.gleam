@@ -1,6 +1,7 @@
 //// Model → tools → model. The session owns cancellation and durable commits.
 
 import albedo/harness/kernel/tool as cell_tool
+import albedo/harness/sdk/log
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/session_info
 
@@ -1327,7 +1328,11 @@ fn sizing(
       request(state, prompt, match_entries(original_entries, inputs))
     case protect.attempt(fn() { count(request) }) {
       Ok(Ok(tokens)) -> Some(tokens)
-      _ -> None
+      Ok(Error(_)) -> None
+      Error(crash) -> {
+        log.warning("token count raised: " <> crash)
+        None
+      }
     }
   }
   compaction.Sizing(
