@@ -354,6 +354,7 @@ fn restored_usage(
         state.pin,
         state.upstream,
         list.reverse(inputs),
+        None,
       )
       |> result.replace_error(Nil),
     )
@@ -398,6 +399,7 @@ fn restored_usage(
         prompt_text(request_prompt(state)),
         original,
         state.upstream.images,
+        None,
       )
       |> result.replace_error(Nil),
     )
@@ -2066,12 +2068,14 @@ pub fn rebuild(
   upstream: extension.Upstream,
   original: List(transcript.Entry),
 ) -> Result(#(types.Request, requests.Prefix), String) {
-  rebuild_observed(host, kernel, model, effort, pin, upstream, original)
+  rebuild_observed(host, kernel, model, effort, pin, upstream, original, None)
   |> result.map(fn(rebuilt) { #(rebuilt.0, rebuilt.1) })
 }
 
 /// `rebuild` with what the strategy observed preparing the request, which an
-/// inspector shows beside it.
+/// inspector shows beside it. `reported` is the input the provider reported
+/// for the request being rebuilt, when the caller knows it: the observation
+/// then sizes it by that number instead of an estimate.
 pub fn rebuild_observed(
   host: runtime.Runtime,
   kernel: runtime.Prepared,
@@ -2080,21 +2084,48 @@ pub fn rebuild_observed(
   pin: Pin,
   upstream: extension.Upstream,
   original_entries: List(transcript.Entry),
+  reported: Option(Int),
 ) -> Result(
   #(types.Request, requests.Prefix, Option(compaction.Observation)),
   String,
 ) {
   let original = list.map(original_entries, fn(entry) { entry.input })
-  use prepared <- result.map(runtime.project_view_scoped(
-    host,
-    kernel,
-    model,
-    request_source(upstream, model),
-    extension.clean_endpoint(upstream.endpoint),
-    prompt_text(prompt_for(pin, kernel)),
-    original,
-    upstream.images,
-  ))
+  let project = fn(sizing) {
+    runtime.project_view_scoped(
+      host,
+      kernel,
+      model,
+      request_source(upstream, model),
+      extension.clean_endpoint(upstream.endpoint),
+      prompt_text(prompt_for(pin, kernel)),
+      original,
+      upstream.images,
+      sizing,
+    )
+  }
+  use prepared <- result.try(project(None))
+  // The reported input measured the projection that call sent, and nothing
+  // else a strategy sizes while projecting (the prompt alone, a candidate
+  // fold): those stay estimated, so projecting again sizes them apart.
+  use prepared <- result.map(case reported {
+    None -> Ok(prepared)
+    Some(tokens) -> {
+      let estimated =
+        compaction.estimated_sizing(
+          size.Route(upstream.endpoint, model),
+          prompt_text(prompt_for(pin, kernel)),
+          runtime.tools(kernel),
+        )
+      project(Some(
+        compaction.Sizing(..estimated, request: fn(inputs) {
+          case inputs == prepared.inputs {
+            True -> size.total([size.Measured(tokens, size.ReportedUsage)])
+            False -> estimated.request(inputs)
+          }
+        }),
+      ))
+    }
+  })
   let history = prepared.inputs
   let prompt = prompt_for(settled(pin, original, history), kernel)
   let request =

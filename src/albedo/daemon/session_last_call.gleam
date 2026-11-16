@@ -119,6 +119,7 @@ fn rebuild(
               state.pin,
               upstream,
               list.reverse(inputs),
+              turn.input_tokens,
             ),
           )
           #(

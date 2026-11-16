@@ -2649,7 +2649,8 @@ pub fn prepare_view_scoped(
 
 /// The request the active strategy's saved state makes of `history`, the
 /// way `prepare_view_scoped` would send it, except that it never compacts:
-/// it writes nothing and calls no model.
+/// it writes nothing and calls no model. `sizing` is None for a caller with
+/// no provider numbers, whose sizes are then all estimated.
 pub fn project_view_scoped(
   runtime: Runtime,
   prepared: Prepared,
@@ -2659,6 +2660,7 @@ pub fn project_view_scoped(
   instructions: String,
   history: List(types.Input),
   images: types.ImageLimits,
+  sizing: Option(compaction.Sizing),
 ) -> Result(compaction.Prepared, String) {
   view_scoped(
     runtime,
@@ -2674,7 +2676,7 @@ pub fn project_view_scoped(
     fn(_) { Nil },
     compaction.unprojected,
     fn() { False },
-    None,
+    sizing,
     compaction.project,
   )
 }
