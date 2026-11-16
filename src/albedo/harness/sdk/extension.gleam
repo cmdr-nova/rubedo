@@ -2090,7 +2090,7 @@ fn routed_catalog(name: String, catalog: ModelCatalog) -> ModelCatalog {
   ModelCatalog(
     ..catalog,
     reload: option.map(catalog.reload, fn(reload) {
-      fn() { network_context.routed(name, reload) }
+      fn() { network_context.routed(network.Extension(name), reload) }
     }),
   )
 }
@@ -2278,7 +2278,7 @@ fn remote_listing(
   endpoint: Option(String),
   keys: KeyEnvironment,
 ) -> Result(#(String, String, fn() -> Result(List(String), String)), Nil) {
-  case network.resolve(provider) {
+  case network.resolve(network.Extension(provider)) {
     Error(reason) -> Ok(#(provider, "network-route", fn() { Error(reason) }))
     Ok(route) ->
       network_context.with_route(route, fn() {
@@ -2313,7 +2313,7 @@ pub fn provider_model_names(
   endpoint: Option(String),
   keys: KeyEnvironment,
 ) -> List(String) {
-  network_context.routed(provider, fn() {
+  network_context.routed(network.Extension(provider), fn() {
     catalog_provider(installed, provider)
     |> result.map(model_names(installed, _, endpoint, keys))
     |> result.replace_error("no catalog for this provider")
@@ -2329,7 +2329,10 @@ pub fn provider_model_names_ready(
   endpoint: Option(String),
   keys: KeyEnvironment,
 ) -> Bool {
-  case network.resolve(provider), catalog_provider(installed, provider) {
+  case
+    network.resolve(network.Extension(provider)),
+    catalog_provider(installed, provider)
+  {
     Error(_), _ | _, Error(Nil) -> True
     Ok(route), Ok(catalog_provider) -> {
       use <- network_context.with_route(route)
@@ -2404,7 +2407,7 @@ pub fn searches(installed: List(Extension)) -> List(web_search.Provider) {
                 storage.ledger(query.storage),
                 query.session,
               )
-            use <- network_context.routed(extension.name)
+            use <- network_context.routed(network.Extension(extension.name))
             provider.search(web_search.Query(..query, storage: scope))
           }),
         )
@@ -2638,7 +2641,7 @@ pub fn upstream(
 }
 
 fn model_route(context: ModelContext) -> Result(network.Route, String) {
-  network.resolve_model(context.profile, context.provider)
+  network.resolve_model(context.profile, network.Extension(context.provider))
 }
 
 /// `context` with `storage` scoped to the provider extension it is given

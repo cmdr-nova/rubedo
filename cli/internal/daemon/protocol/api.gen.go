@@ -875,7 +875,7 @@ type DeclaredSetting struct {
 	// Key The key in the section of extensions.json.
 	Key string `json:"key"`
 
-	// Kind integer takes a whole number from minimum to maximum; text takes a non-empty string of at most 4096 bytes; limit takes a whole number from minimum to maximum, or -1 for no limit; map takes an object of at most 64 names to text, each name 1 to 64 bytes without whitespace or =, each value text, and unset reads as empty.
+	// Kind integer takes a whole number from minimum to maximum; text takes a non-empty string of at most 4096 bytes; limit takes a whole number from minimum to maximum, or -1 for no limit; map takes an object of at most 64 names to text, each name 1 to 64 bytes without whitespace or =, each value text, and unset reads as empty; choices takes an object like map whose values are each one of options or a name in the section's options_from map, a row left out being unset.
 	Kind  string `json:"kind"`
 	Label string `json:"label"`
 
@@ -885,8 +885,25 @@ type DeclaredSetting struct {
 	// Minimum The smallest integer accepted; null for text and map.
 	Minimum *int64 `json:"minimum" nullable:"true"`
 
+	// Options The fixed choices of a choices setting.
+	Options []string `json:"options" nullable:"true"`
+
+	// OptionsFrom The map field in this section whose names are options too.
+	OptionsFrom *string `json:"options_from" nullable:"true"`
+
+	// Rows The rows a choices setting offers; null for other kinds.
+	Rows []DeclaredSettingRow `json:"rows" nullable:"true"`
+
 	// Value The saved value, or null when nothing is saved and the default applies. A saved value of the wrong kind reads as null, and the section's problem names it.
 	Value json.RawMessage `json:"value" nullable:"true"`
+}
+
+// DeclaredSettingRow defines model for DeclaredSettingRow.
+type DeclaredSettingRow struct {
+	Name string `json:"name"`
+
+	// Unset What leaving the row unset means.
+	Unset string `json:"unset"`
 }
 
 // DeclaredSettings defines model for DeclaredSettings.

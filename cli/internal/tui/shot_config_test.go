@@ -4,6 +4,7 @@ package tui
 
 import (
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/daemon/protocol"
 	"errors"
 	"slices"
 
@@ -13,7 +14,7 @@ import (
 // gallerySections are the declared settings every config state starts from:
 // one extension with a saved value beside its defaults, one the daemon cannot
 // read, one whose only setting is text, the daemon's own limits, one saved as
-// unlimited, and outbound routes as maps. The unreadable one is web search,
+// unlimited, and outbound routes as a map and choices. The unreadable one is web search,
 // so it heads the screen.
 var gallerySections = []daemon.ExtensionSettingsSection{
 	{
@@ -53,10 +54,9 @@ var gallerySections = []daemon.ExtensionSettingsSection{
 		Category:    daemon.SettingTools,
 		Description: "Where each service connects: directly, or through a proxy.",
 		Fields: []daemon.ExtensionSetting{
-			{Key: "proxies", Label: "Proxies", Description: "Named proxy URLs the routes below can use.", Kind: daemon.SettingMap, Saved: daemon.SettingValue{Map: map[string]string{"work": "socks5h://127.0.0.1:1080", "lab": "http://proxy.lab.example.com:3128"}}},
-			{Key: "proxy", Label: "Proxy", Description: "The route every service takes unless its own says otherwise.", Kind: daemon.SettingText, Saved: daemon.SettingValue{Text: new("work")}},
-			{Key: "services", Label: "Services", Description: "Routes by service id: direct, a proxy name, or a proxy URL.", Kind: daemon.SettingMap, Saved: daemon.SettingValue{Map: map[string]string{"codex": "direct", "discord": "lab", "exa": "socks5://10.0.0.2:9050"}}},
-			{Key: "profiles", Label: "Profiles", Description: "Routes by provider profile, ahead of the service's own.", Kind: daemon.SettingMap},
+			{Key: "proxies", Label: "Proxies", Description: "Named proxies: socks5h://host:port, socks5://host:port or http://host:port.", Kind: daemon.SettingMap, Saved: daemon.SettingValue{Map: map[string]string{"work": "socks5h://127.0.0.1:1080", "lab": "http://proxy.lab.example.com:3128"}}},
+			{Key: "services", Label: "Services", Description: "The route each service takes.", Kind: daemon.SettingChoices, Options: []string{"direct"}, OptionsFrom: "proxies", Rows: serviceRows("discord", "colab", "mcp", "models", "anthropic-api", "antigravity", "bedrock", "claude", "codex", "exa", "github-copilot", "mistral", "openai", "opencode-go", "opencode-zen", "perplexity", "vertex"), Saved: daemon.SettingValue{Map: map[string]string{"default": "work", "discord": "lab", "codex": "direct"}}},
+			{Key: "profiles", Label: "Profiles", Description: "The route each provider profile's model requests take.", Kind: daemon.SettingChoices, Options: []string{"direct"}, OptionsFrom: "proxies", Rows: []protocol.DeclaredSettingRow{{Name: "claude-work", Unset: "claude"}, {Name: "codex", Unset: "codex"}}, Saved: daemon.SettingValue{Map: map[string]string{"old-work": "lab"}}},
 		},
 	},
 }
@@ -64,6 +64,7 @@ var gallerySections = []daemon.ExtensionSettingsSection{
 func init() {
 	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
 	down := tea.KeyPressMsg{Code: tea.KeyDown}
+	up, left, right := tea.KeyPressMsg{Code: tea.KeyUp}, tea.KeyPressMsg{Code: tea.KeyLeft}, tea.KeyPressMsg{Code: tea.KeyRight}
 	typed := func(text string) []tea.Msg {
 		var keys []tea.Msg
 		for _, r := range text {
@@ -110,9 +111,12 @@ func init() {
 		shotState{"form-invalid", configShot(nil, append([]tea.Msg{down, enter}, typed("lots")...)...)},
 		shotState{"form-saving", configShot(nil, down, enter, enter)},
 		shotState{"form-long-value", configShot(nil, append([]tea.Msg{enter}, typed("https://search-proxy.internal.example.com/exa/v1/team-research")...)...)},
-		shotState{"list-map", configShot(nil, typed("services")...)},
-		shotState{"form-map", configShot(nil, append(typed("services"), enter)...)},
-		shotState{"form-map-empty", configShot(nil, append(typed("profiles"), enter)...)},
+		shotState{"list-map", configShot(nil, typed("proxies")...)},
+		shotState{"form-map", configShot(nil, append(typed("proxies"), enter)...)},
+		shotState{"list-choices", configShot(nil, typed("services")...)},
+		shotState{"form-choices", configShot(nil, slices.Concat(typed("services"), []tea.Msg{enter, down, right, right, down, left})...)},
+		shotState{"form-choices-scrolled", configShot(nil, slices.Concat(typed("services"), []tea.Msg{enter, up, up})...)},
+		shotState{"form-choices-stale", configShot(nil, append(typed("profiles"), enter)...)},
 		shotState{"form-map-invalid", configShot(nil, slices.Concat(typed("proxies"), []tea.Msg{enter}, typed(" home"))...)},
 		shotState{"form-changed-elsewhere", func(width, height int) string {
 			m := configModel(width, height, nil)
@@ -132,6 +136,16 @@ func init() {
 			return m.View()
 		}},
 	)
+}
+
+// serviceRows are the services rows: default, which is direct while unset,
+// and one per service, which takes default while unset.
+func serviceRows(services ...string) []protocol.DeclaredSettingRow {
+	rows := []protocol.DeclaredSettingRow{{Name: "default", Unset: "direct"}}
+	for _, service := range services {
+		rows = append(rows, protocol.DeclaredSettingRow{Name: service, Unset: "default"})
+	}
+	return rows
 }
 
 // configModel is the screen loaded with the gallery's declared settings.

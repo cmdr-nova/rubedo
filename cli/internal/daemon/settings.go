@@ -400,7 +400,8 @@ func RecordOpen(ctx context.Context, conn *Connection, session string) (UIPrefer
 
 // SettingKind is how a declared setting's value reads: a whole number, text
 // of at most SettingTextLimit bytes, a limit, which is a whole number or
-// SettingNoLimit, or a map of names to text.
+// SettingNoLimit, a map of names to text, or choices, a map of rows to
+// options.
 type SettingKind string
 
 const (
@@ -408,6 +409,7 @@ const (
 	SettingText    SettingKind = "text"
 	SettingLimit   SettingKind = "limit"
 	SettingMap     SettingKind = "map"
+	SettingChoices SettingKind = "choices"
 
 	// SettingTextLimit is the most bytes a text setting holds; the daemon
 	// refuses more.
@@ -462,12 +464,17 @@ func (v SettingValue) String() string {
 }
 
 // ExtensionSetting is one declared setting, with the value it has saved, if
-// any. Minimum and Maximum bound an integer or limit setting.
+// any. Minimum and Maximum bound an integer or limit setting. A choices
+// setting saves one of Options, or a name in the section's OptionsFrom map,
+// for each of Rows it sets.
 type ExtensionSetting struct {
 	Key, Label, Description string
 	Minimum, Maximum        *int64
 	Kind                    SettingKind
 	Default, Saved          SettingValue
+	Rows                    []protocol.DeclaredSettingRow
+	Options                 []string
+	OptionsFrom             string
 }
 
 // ExtensionSettingsSection is one declared section of the extension_settings
@@ -543,7 +550,7 @@ func declaredSettings(wire protocol.DeclaredSettings) ([]ExtensionSettingsSectio
 		fields := make([]ExtensionSetting, 0, len(section.Fields))
 		for _, field := range section.Fields {
 			kind := SettingKind(field.Kind)
-			if kind != SettingInteger && kind != SettingText && kind != SettingLimit && kind != SettingMap {
+			if kind != SettingInteger && kind != SettingText && kind != SettingLimit && kind != SettingMap && kind != SettingChoices {
 				return nil, fmtField(field.Key, fieldError("kind"))
 			}
 			declared, err := declaredValue(kind, field.Default)
@@ -554,7 +561,7 @@ func declaredSettings(wire protocol.DeclaredSettings) ([]ExtensionSettingsSectio
 			if err != nil {
 				return nil, fmtField(field.Key+" value", err)
 			}
-			fields = append(fields, ExtensionSetting{Key: field.Key, Label: field.Label, Description: field.Description, Minimum: field.Minimum, Maximum: field.Maximum, Kind: kind, Default: declared, Saved: saved})
+			fields = append(fields, ExtensionSetting{Key: field.Key, Label: field.Label, Description: field.Description, Minimum: field.Minimum, Maximum: field.Maximum, Kind: kind, Default: declared, Saved: saved, Rows: field.Rows, Options: field.Options, OptionsFrom: value(field.OptionsFrom)})
 		}
 		sections = append(sections, ExtensionSettingsSection{Name: string(section.Name), Label: section.Label, Category: category, Description: section.Description, Problem: value(section.Problem), Fields: fields})
 	}
@@ -567,7 +574,7 @@ func declaredValue(kind SettingKind, raw json.RawMessage) (SettingValue, error) 
 	if len(raw) == 0 || string(raw) == "null" {
 		return SettingValue{}, nil
 	}
-	if kind == SettingMap {
+	if kind == SettingMap || kind == SettingChoices {
 		var pairs map[string]string
 		if err := json.Unmarshal(raw, &pairs); err != nil {
 			return SettingValue{}, err

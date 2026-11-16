@@ -483,8 +483,8 @@ fn create(
       let pid =
         process.spawn_unlinked(fn() {
           let service = case provider {
-            "mcp:" <> _ -> "mcp"
-            name -> name
+            "mcp:" <> _ -> network.Mcp
+            name -> network.Extension(name)
           }
           case network.resolve(service) {
             Ok(route) ->

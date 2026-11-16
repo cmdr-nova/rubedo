@@ -240,7 +240,10 @@ class DiscordTests(unittest.TestCase):
         targets = {"127.0.0.1": ("127.0.0.1", self.fake.port)}
         socks = TunnelProxy(targets=targets)
         self.addCleanup(socks.close)
-        patch_network(self.app, {"services": {"discord": socks.url}})
+        patch_network(
+            self.app,
+            {"proxies": {"tunnel": socks.url}, "services": {"discord": "tunnel"}},
+        )
         self.create_bot()
         socks.wait_for_requests(2)
         self.post(self.fake.dm_channel(OWNER), "proxied gateway event")
@@ -248,7 +251,7 @@ class DiscordTests(unittest.TestCase):
 
         refusing = TunnelProxy()
         self.addCleanup(refusing.close)
-        patch_network(self.app, {"services": {"discord": refusing.url}})
+        patch_network(self.app, {"proxies": {"tunnel": refusing.url}})
         refusing.wait_for_requests(1)
         self.wait_state("reconnecting")
         with self.assertRaises(urllib.error.HTTPError):

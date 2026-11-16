@@ -250,7 +250,7 @@ fn start_with_owners(
 ) -> Result(Client, StartError) {
   use route <- result.try(case transport {
     Stdio(..) -> Ok(network.Direct)
-    Http(..) -> network.resolve("mcp") |> result.map_error(Unreachable)
+    Http(..) -> network.resolve(network.Mcp) |> result.map_error(Unreachable)
   })
   let started = process.new_subject()
   let pid =

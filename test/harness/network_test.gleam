@@ -1,4 +1,4 @@
-import albedo/harness/sdk/network.{Direct, HttpConnect, Proxy, Socks5, Socks5h}
+import albedo/harness/sdk/network.{HttpConnect, Proxy, Socks5, Socks5h}
 import albedo/harness/sdk/settings
 import gleam/dynamic
 import gleam/list
@@ -7,7 +7,6 @@ import gleeunit/should
 
 pub fn parse_test() -> Nil {
   [
-    #("direct", Ok(Direct)),
     #("socks5://127.0.0.1:1080", Ok(Proxy(Socks5, "127.0.0.1", 1080))),
     #("socks5h://proxy.example:1080", Ok(Proxy(Socks5h, "proxy.example", 1080))),
     #("http://[::1]:3128", Ok(Proxy(HttpConnect, "::1", 3128))),
@@ -17,7 +16,7 @@ pub fn parse_test() -> Nil {
     "socks5://proxy.example", "socks5://proxy.example:0", "https://p.example:1",
     "socks5://user:secret@p.example:1", "http://p.example:1/",
     "http://p.example:1?q", "http://p.example:1#f", "socks5://:1080",
-    "proxy.example:1080",
+    "proxy.example:1080", "direct",
   ]
   |> list.filter(fn(url) { network.parse(url) |> result.is_ok })
   |> should.equal([])
@@ -42,7 +41,7 @@ pub fn check_test() -> Nil {
   [
     [#("proxies", [tor]), #("services", [#("codex", "tor")])],
     [#("proxies", [tor]), #("profiles", [#("work", "tor")])],
-    [#("services", [#("claude", "direct"), #("exa", "http://[::1]:3128")])],
+    [#("services", [#("default", "direct"), #("claude", "direct")])],
   ]
   |> list.filter(fn(fields) { accept(section(fields)) |> result.is_error })
   |> should.equal([])
@@ -50,6 +49,7 @@ pub fn check_test() -> Nil {
     [#("proxies", [#("tor", "tor.example:9050")])],
     [#("services", [#("codex", "tor")])],
     [#("services", [#("nowhere", "direct")])],
+    [#("services", [#("exa", "http://[::1]:3128")])],
     [#("profiles", [#("work", "socks5://p.example")])],
   ]
   |> list.filter(fn(fields) { accept(section(fields)) |> result.is_ok })

@@ -2865,10 +2865,10 @@ export interface components {
             label: string;
             description: string;
             /**
-             * @description integer takes a whole number from minimum to maximum; text takes a non-empty string of at most 4096 bytes; limit takes a whole number from minimum to maximum, or -1 for no limit; map takes an object of at most 64 names to text, each name 1 to 64 bytes without whitespace or =, each value text, and unset reads as empty.
+             * @description integer takes a whole number from minimum to maximum; text takes a non-empty string of at most 4096 bytes; limit takes a whole number from minimum to maximum, or -1 for no limit; map takes an object of at most 64 names to text, each name 1 to 64 bytes without whitespace or =, each value text, and unset reads as empty; choices takes an object like map whose values are each one of options or a name in the section's options_from map, a row left out being unset.
              * @enum {string}
              */
-            kind: "integer" | "text" | "limit" | "map";
+            kind: "integer" | "text" | "limit" | "map" | "choices";
             /** @description What the section's owner uses while nothing is saved. Null when leaving the setting unset has a meaning of its own, which the description gives. */
             default: number | string | null;
             /** @description The smallest integer accepted; null for text and map. */
@@ -2879,6 +2879,17 @@ export interface components {
             value: number | string | {
                 [key: string]: string;
             } | null;
+            /** @description The rows a choices setting offers; null for other kinds. */
+            rows: components["schemas"]["DeclaredSettingRow"][] | null;
+            /** @description The fixed choices of a choices setting. */
+            options: string[] | null;
+            /** @description The map field in this section whose names are options too. */
+            options_from: string | null;
+        };
+        DeclaredSettingRow: {
+            name: string;
+            /** @description What leaving the row unset means. */
+            unset: string;
         };
         DeclaredSettingsSection: {
             /** @description The section's key in extensions.json. The daemon's own sections take names no extension may have; every other section is named after the extension that declares it. */

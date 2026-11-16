@@ -48,6 +48,14 @@ pub type Kind {
   /// holds no whitespace or `=`, a value is text, neither holds control
   /// characters.
   Pairs
+  /// Each of `rows()` to one of `fixed` or a name in the section's `from`
+  /// map, keyed like `Pairs`; an unset row is left out.
+  Choices(rows: fn() -> List(Row), fixed: List(String), from: String)
+}
+
+/// A row of a `Choices` setting, and what leaving it unset means.
+pub type Row {
+  Row(name: String, unset: String)
 }
 
 /// A cap on how many of something, or none at all.
@@ -154,6 +162,22 @@ pub fn map(
 ) -> Setting(Dict(String, String)) {
   Setting(
     Field(key, label, description, Pairs),
+    decode.dict(decode.string, decode.string),
+    dict.new(),
+  )
+}
+
+/// Rows to choices that may stay unset, which reads as empty.
+pub fn choices(
+  key: String,
+  label: String,
+  description: String,
+  rows: fn() -> List(Row),
+  fixed: List(String),
+  from: Setting(Dict(String, String)),
+) -> Setting(Dict(String, String)) {
+  Setting(
+    Field(key, label, description, Choices(rows, fixed, from.field.key)),
     decode.dict(decode.string, decode.string),
     dict.new(),
   )
@@ -425,7 +449,7 @@ pub fn check_field(
       case decode.run(saved, decode.optional(decode.dynamic)) {
         Ok(None) -> Ok(Nil)
         _ ->
-          case accepts(field.kind, saved) {
+          case accepts(field.kind, saved, values) {
             True -> Ok(Nil)
             False ->
               Error(
@@ -436,7 +460,7 @@ pub fn check_field(
   }
 }
 
-fn accepts(kind: Kind, saved: Dynamic) -> Bool {
+fn accepts(kind: Kind, saved: Dynamic, values: Dict(String, Dynamic)) -> Bool {
   case kind {
     Whole(_, minimum, maximum) -> within(saved, minimum, maximum)
     Text(_) ->
@@ -449,24 +473,44 @@ fn accepts(kind: Kind, saved: Dynamic) -> Bool {
       within(saved, minimum, maximum)
       || decode.run(saved, decode.int) == Ok(no_limit)
     Pairs ->
-      case decode.run(saved, decode.dict(decode.string, decode.string)) {
-        Ok(pairs) ->
-          dict.size(pairs) <= map_entries
-          && list.all(dict.to_list(pairs), fn(pair) {
-            let #(name, text) = pair
-            name != ""
-            && string.byte_size(name) <= map_key_limit
-            && !string.contains(name, "=")
-            && !list.any(string.to_graphemes(name), fn(grapheme) {
-              string.trim(grapheme) == ""
-            })
-            && !controls(name)
-            && string.trim(text) != ""
-            && string.byte_size(text) <= text_limit
-            && !controls(text)
-          })
-        Error(_) -> False
-      }
+      entries(saved, fn(text) {
+        string.trim(text) != ""
+        && string.byte_size(text) <= text_limit
+        && !controls(text)
+      })
+    Choices(_, fixed, from) -> {
+      let names =
+        dict.get(values, from)
+        |> result.try(fn(raw) {
+          decode.run(raw, decode.dict(decode.string, decode.dynamic))
+          |> result.replace_error(Nil)
+        })
+        |> result.unwrap(dict.new())
+      entries(saved, fn(option) {
+        list.contains(fixed, option) || dict.has_key(names, option)
+      })
+    }
+  }
+}
+
+/// Whether `saved` is at most `map_entries` names to text that `accept`
+/// takes.
+fn entries(saved: Dynamic, accept: fn(String) -> Bool) -> Bool {
+  case decode.run(saved, decode.dict(decode.string, decode.string)) {
+    Ok(pairs) ->
+      dict.size(pairs) <= map_entries
+      && list.all(dict.to_list(pairs), fn(pair) {
+        let #(name, text) = pair
+        name != ""
+        && string.byte_size(name) <= map_key_limit
+        && !string.contains(name, "=")
+        && !list.any(string.to_graphemes(name), fn(grapheme) {
+          string.trim(grapheme) == ""
+        })
+        && !controls(name)
+        && accept(text)
+      })
+    Error(_) -> False
   }
 }
 
@@ -522,6 +566,11 @@ pub fn rule(kind: Kind) -> String {
       <> " bytes, no whitespace or =) to nonblank text of at most "
       <> int.to_string(text_limit)
       <> " bytes, neither holding control characters"
+    Choices(_, fixed, from) ->
+      "a choice per row: "
+      <> string.join(fixed, ", ")
+      <> ", or a name from "
+      <> from
   }
 }
 

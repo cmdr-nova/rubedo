@@ -10,15 +10,18 @@ import socket
 import urllib.parse
 import urllib.request
 from functools import partial
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 
 class ProxyError(OSError):
     pass
 
 
+Scheme = Literal["socks5", "socks5h", "http"]
+
+
 class Route(NamedTuple):
-    scheme: str
+    scheme: Scheme
     host: str
     port: int
 
@@ -29,14 +32,13 @@ class Route(NamedTuple):
             return None
         try:
             url = urllib.parse.urlsplit(value["url"])
-            route = cls(url.scheme, url.hostname or "", url.port or 0)
+            host, port = url.hostname or "", url.port or 0
         except (TypeError, KeyError, ValueError):
             raise ValueError("invalid outbound proxy route") from None
-        if route.scheme not in ("socks5", "socks5h", "http") or not (
-            route.host and route.port
-        ):
-            raise ValueError("invalid outbound proxy route")
-        return route
+        match url.scheme:
+            case "socks5" | "socks5h" | "http" as scheme if host and port:
+                return cls(scheme, host, port)
+        raise ValueError("invalid outbound proxy route")
 
     def json(self) -> str:
         host = f"[{self.host}]" if ":" in self.host else self.host

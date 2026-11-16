@@ -46,7 +46,13 @@ read projections, including secret-presence information.
 declared extension settings. A declared field takes a whole number, text, a
 limit, or a map of names to text (`settings.map`), where unset reads as empty.
 Field rules check only shape; what a map's names and values mean belongs to the
-section's `check`. Provider validation belongs to
+section's `check`.
+
+A choices field (`settings.choices`) saves, for each row it sets, one of its
+fixed options or a name in the map field it names as `from`. Its `rows` run on
+every read of the group, so keep them cheap.
+
+Provider validation belongs to
 [SDK profile decoding](../src/albedo/harness/sdk/profiles.gleam). A saved
 profile without an `extension` field belongs to `profiles.default_extension()`,
 because profiles saved before the field existed were OpenAI-compatible. Read a

@@ -84,7 +84,7 @@ fn load_config() -> Result(Config, String) {
 pub fn refresh() -> Nil {
   case load_config() {
     Ok(Config(url, hours)) if hours > 0 ->
-      case network.resolve("models") {
+      case network.resolve(network.Models) {
         Error(_) -> Nil
         Ok(route) ->
           network_context.with_route(route, fn() {
@@ -100,7 +100,7 @@ pub fn refresh() -> Nil {
 /// an explicit `/reload models` never claims stale data was refreshed.
 pub fn reload() -> Result(Nil, String) {
   use Config(url, _) <- result.try(load_config())
-  use <- network_context.routed("models")
+  use <- network_context.routed(network.Models)
   native_reload(path(), url)
 }
 

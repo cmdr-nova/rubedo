@@ -194,7 +194,7 @@ func (m ConfigPageModel) listKey(msg tea.KeyPressMsg) (ConfigPageModel, tea.Cmd)
 	case "enter", "ctrl+e":
 		if ok {
 			m.Error, m.Notice = "", ""
-			m.Form = newConfigForm(section.Name, setting)
+			m.Form = newConfigForm(section, setting)
 		}
 	case "ctrl+x":
 		if ok && setting.Saved.Set() {
@@ -373,7 +373,11 @@ func (m ConfigPageModel) status() (string, bool) {
 func (m ConfigPageModel) footer(width int) string {
 	status, urgent := m.status()
 	if m.Form != nil {
-		return footerLine(width, []hint{{"enter", "save"}, {"ctrl+s", "save"}, {"esc", "cancel"}}, status, urgent)
+		hints := []hint{{"enter", "save"}, {"ctrl+s", "save"}, {"esc", "cancel"}}
+		if m.Form.Setting.Kind == daemon.SettingChoices {
+			hints = append([]hint{{"↑↓", "row"}, {"←→", "pick"}}, hints...)
+		}
+		return footerLine(width, hints, status, urgent)
 	}
 	_, setting, ok := m.current()
 	return footerLine(width, m.hints(setting, ok), status, urgent)
@@ -391,7 +395,7 @@ func (m ConfigPageModel) summary() string {
 
 // formList is the open form in the list's place, clipped to its rows.
 func (m ConfigPageModel) formList(width, height int) []string {
-	rows := inset(m.Form.view(width - 1))
+	rows := inset(m.Form.view(width-1, height))
 	return rows[:min(len(rows), height)]
 }
 

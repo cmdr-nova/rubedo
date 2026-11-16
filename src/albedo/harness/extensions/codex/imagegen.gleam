@@ -38,7 +38,10 @@ fn generate(
     Ok(provider) if provider.extension == "codex" -> provider.name
     _ -> ""
   }
-  use route <- result.try(network.resolve_model(profile, "codex"))
+  use route <- result.try(network.resolve_model(
+    profile,
+    network.Extension("codex"),
+  ))
   use <- network_context.with_route(route)
   use #(token, account) <- result.try(access(home, request.session, profile))
   let refs =

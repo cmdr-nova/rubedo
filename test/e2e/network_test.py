@@ -45,7 +45,10 @@ class NetworkTests(unittest.TestCase):
     def test_the_default_proxy_carries_provider_calls_and_resolves_their_host(self):
         self.start()
         socks = self.proxy()
-        patch_network(self.app, {"proxy": socks.url})
+        patch_network(
+            self.app,
+            {"proxies": {"tunnel": socks.url}, "services": {"default": "tunnel"}},
+        )
         self.turn()
         self.assertTrue(self.replied())
         self.assertIn("provider.invalid", {host for host, _port in socks.requests})
@@ -55,7 +58,10 @@ class NetworkTests(unittest.TestCase):
         self.start("127.0.0.1")
         connect = self.proxy("http")
         connect.reject = True
-        patch_network(self.app, {"services": {"openai": connect.url}})
+        patch_network(
+            self.app,
+            {"proxies": {"connect": connect.url}, "services": {"openai": "connect"}},
+        )
         self.app.prompt(self.session, "hello").close()
         # Retried attempts all go to the proxy; none reach the origin.
         connect.wait_for_requests(2)
@@ -70,7 +76,11 @@ class NetworkTests(unittest.TestCase):
         refusing = self.proxy()
         refusing.reject = True
         patch_network(
-            self.app, {"proxy": refusing.url, "services": {"openai": "direct"}}
+            self.app,
+            {
+                "proxies": {"refusing": refusing.url},
+                "services": {"default": "refusing", "openai": "direct"},
+            },
         )
         self.turn()
         self.assertTrue(self.replied())
@@ -84,8 +94,8 @@ class NetworkTests(unittest.TestCase):
         patch_network(
             self.app,
             {
-                "proxies": {"tunnel": socks.url},
-                "services": {"openai": refusing.url},
+                "proxies": {"tunnel": socks.url, "refusing": refusing.url},
+                "services": {"openai": "refusing"},
                 "profiles": {"fixture": "tunnel"},
             },
         )

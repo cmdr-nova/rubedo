@@ -1,7 +1,7 @@
 # Outbound proxies
 
 The `network` settings section sends outbound connections directly or through a
-proxy, for everything or per service.
+named proxy, for everything or per service.
 [`sdk/network`](../src/albedo/harness/sdk/network.gleam) declares the section,
 parses its values, and resolves a service's route.
 [`core_settings`](../src/albedo/daemon/core_settings.gleam) registers it beside
@@ -10,18 +10,19 @@ from the inbound [OpenAI-compatible proxy](proxy.md).
 
 ## Configure routes
 
-The section has four optional fields in `extensions.json`:
+The section has three optional fields in `extensions.json`:
 
-- `proxies` names proxy URLs that routes can refer to.
-- `proxy` is the route for every service. Unset connects directly.
-- `services` maps a service id to a route that overrides `proxy`.
-- `profiles` maps a provider profile name to a route for that profile's model
+- `proxies` names proxy URLs.
+- `services` picks a route per service id. `default` is the route for every
+  service without its own, and unset `default` connects directly.
+- `profiles` picks a route per provider profile name for that profile's model
   requests (generation, Fast and Daybreak checks, Codex image generation),
   overriding its extension's service route. Quota polls, sign-in, catalogs, and
   discovery share accounts across profiles and keep the service route.
 
-A route is `direct`, a name from `proxies`, or a proxy URL with a scheme, host,
-and port:
+A route is `direct` or a name from `proxies`. `/config` shows `services` and
+`profiles` as one picker per service or saved profile. A proxy URL has a scheme,
+host, and port:
 
 - `socks5://host:port` resolves the destination locally.
 - `socks5h://host:port` sends the destination hostname to the proxy.
@@ -34,9 +35,11 @@ reachable from the machine that connects.
 ```json
 {
   "network": {
-    "proxies": { "tor": "socks5h://127.0.0.1:9050" },
-    "proxy": "socks5h://127.0.0.1:1080",
-    "services": { "models": "direct" },
+    "proxies": {
+      "tunnel": "socks5h://127.0.0.1:1080",
+      "tor": "socks5h://127.0.0.1:9050"
+    },
+    "services": { "default": "tunnel", "models": "direct" },
     "profiles": { "work": "tor" }
   }
 }
@@ -49,11 +52,11 @@ browser opened for OAuth are not routed.
 
 ## Failures
 
-An invalid saved value or an unknown proxy name fails every routed call rather
-than connecting directly, and so does a proxy that refuses or cannot be reached.
-Destination TLS still verifies the certificate and hostname through the tunnel.
-Command-based quota feeds and AWS `credential_process` cannot honor a proxy, so
-they are refused under one.
+An invalid saved value fails every routed call rather than connecting directly,
+and so does a proxy that refuses or cannot be reached. Destination TLS still
+verifies the certificate and hostname through the tunnel. Command-based quota
+feeds and AWS `credential_process` cannot honor a proxy, so they are refused
+under one.
 
 ## Ownership
 

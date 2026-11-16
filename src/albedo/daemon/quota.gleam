@@ -77,7 +77,7 @@ pub opaque type Watched {
   Watched(
     target: Target,
     heal: fn(String, String, List(Limit)) -> Nil,
-    service: String,
+    service: network.Service,
   )
 }
 
@@ -92,9 +92,11 @@ fn enumerate(
   let accounts =
     list.flat_map(sources, fn(entry) {
       let source = entry.1
-      network_context.routed(entry.0, fn() { Ok(source.accounts(home, keys)) })
+      network_context.routed(network.Extension(entry.0), fn() {
+        Ok(source.accounts(home, keys))
+      })
       |> result.unwrap([])
-      |> list.map(Watched(_, source.heal, entry.0))
+      |> list.map(Watched(_, source.heal, network.Extension(entry.0)))
     })
   let profiles =
     configuration.providers(home)
@@ -102,14 +104,15 @@ fn enumerate(
     |> list.filter_map(fn(profile) {
       use source <- result.try(list.key_find(sources, profile.extension))
       use route <- result.try(
-        network.resolve(profile.extension) |> result.replace_error(Nil),
+        network.resolve(network.Extension(profile.extension))
+        |> result.replace_error(Nil),
       )
       use target <- result.map(
         network_context.with_route(route, fn() {
           source.profile(home, profile.name, keys)
         }),
       )
-      Watched(target, source.heal, profile.extension)
+      Watched(target, source.heal, network.Extension(profile.extension))
     })
   list.append(accounts, profiles)
 }

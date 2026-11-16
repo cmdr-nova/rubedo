@@ -666,6 +666,17 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual((field["kind"], field["default"]), ("map", None))
         self.assertEqual(field["value"], proxies)
 
+        # Choices save one option per row: a fixed one or a name in the map.
+        routes = {"default": "home", "discord": "direct"}
+        self.patch("extension_settings", {"values": {"network": {"services": routes}}})
+        _, field = self.declared("network", "services")
+        self.assertEqual(field["kind"], "choices")
+        self.assertEqual(
+            (field["options"], field["options_from"]), (["direct"], "proxies")
+        )
+        self.assertIn({"name": "default", "unset": "direct"}, field["rows"])
+        self.assertEqual(field["value"], routes)
+
     # exclusive: refuses saves to extensions.json
     @exclusive
     def test_declared_settings_refuse_what_the_extension_cannot_use_and_save_nothing(
@@ -714,6 +725,11 @@ class SettingsTest(unittest.TestCase):
                     [],
                     {f"p{n}": "socks5://127.0.0.1:1080" for n in range(65)},
                 ]
+            ),
+            (
+                {"network": {"services": {"default": "nowhere"}}},
+                "invalid_settings",
+                "services must be a choice per row",
             ),
             (
                 {"rolling": {"triggerPercent": 70}, "exa": {"endpoint": " "}},

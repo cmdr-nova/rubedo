@@ -63,11 +63,11 @@ fn route(
     fn(method, _args) {
       case method {
         "colab.route" ->
-          network.resolve("colab")
+          network.resolve(network.Colab)
           |> result.map(network.encode)
           |> result.map_error(fn(message) { #("colab", message) })
         "colab.account" ->
-          network_context.routed("colab", fn() {
+          network_context.routed(network.Colab, fn() {
             accounts.signed_in(settings.home())
           })
           |> result.map(fn(account) {

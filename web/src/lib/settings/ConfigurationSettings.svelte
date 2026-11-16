@@ -158,7 +158,7 @@
     }[] = [];
     for (const section of base?.value.sections ?? []) {
       for (const field of section.fields) {
-        if (field.kind === 'map') {
+        if (field.kind === 'map' || field.kind === 'choices') {
           const rows = pairDrafts[id(section, field)];
           if (!rows) continue;
           const value = pairProblem(rows) ? undefined : pairObject(rows);
@@ -310,6 +310,15 @@
     });
   }
 
+  function choices(section: DeclaredSettingsSection, field: DeclaredSetting) {
+    const from = section.fields.find(
+      (other) => other.key === field.options_from,
+    );
+    const names =
+      from && pairObject(pairDrafts[id(section, from)] ?? savedPairs(from));
+    return [...(field.options ?? []), ...Object.keys(names ?? {})];
+  }
+
   function range(field: DeclaredSetting): string {
     if (field.kind === 'text') return '';
     const bounds =
@@ -426,6 +435,38 @@
                   <p class="hint">
                     {field.description}{problem ? ` — ${problem.text}` : ''}
                   </p>
+                {:else if field.kind === 'choices'}
+                  {@const picks =
+                    pairObject(pairDrafts[key] ?? savedPairs(field)) ?? {}}
+                  {@const known = choices(section, field)}
+                  <div class="choices" role="group" aria-label={field.label}>
+                    <span class="label">{field.label}</span>
+                    {#each field.rows ?? [] as row (row.name)}
+                      {@const pick = picks[row.name] ?? ''}
+                      {@const lost = !!pick && !known.includes(pick)}
+                      <label>
+                        <span>{row.name}</span>
+                        <select
+                          value={pick}
+                          class:unset={!pick}
+                          aria-invalid={lost}
+                          onchange={(event) => {
+                            const value = event.currentTarget.value;
+                            editPairs(key, field, (rows) => [
+                              ...rows.filter((pair) => pair.name !== row.name),
+                              ...(value ? [{ name: row.name, value }] : []),
+                            ]);
+                          }}
+                        >
+                          <option value="">{row.unset}</option>
+                          {#each lost ? [...known, pick] : known as option}
+                            <option>{option}</option>
+                          {/each}
+                        </select>
+                      </label>
+                    {/each}
+                  </div>
+                  <p class="hint">{field.description}</p>
                 {:else}
                   <div class="row">
                     <label>
@@ -642,12 +683,28 @@
     gap: 6px;
     align-items: center;
   }
+  .choices {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 12em);
+    gap: 4px 12px;
+    align-items: center;
+  }
+  .choices > .label {
+    grid-column: 1 / -1;
+  }
+  .choices > label {
+    display: contents;
+  }
+  select.unset {
+    color: var(--muted);
+  }
   label > span,
   .label {
     color: var(--muted);
     font-size: 0.9em;
   }
-  input {
+  input,
+  select {
     background: var(--field);
     color: var(--text);
     border: 1px solid var(--selected);
@@ -656,10 +713,15 @@
     font: inherit;
     min-width: 0;
   }
-  input[aria-invalid='true'] {
+  select option {
+    color: var(--text);
+  }
+  input[aria-invalid='true'],
+  select[aria-invalid='true'] {
     border-color: var(--danger);
   }
   input:focus-visible,
+  select:focus-visible,
   button:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 1px;
@@ -739,7 +801,8 @@
     color: var(--muted);
   }
   @media (max-width: 760px) {
-    input {
+    input,
+    select {
       font-size: max(16px, calc(13px * var(--ui-scale, 1)));
     }
   }

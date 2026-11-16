@@ -281,7 +281,7 @@ fn reconciled(state: State) -> State {
             }
           }
         })
-      let route = network.resolve("discord")
+      let route = network.resolve(network.Discord)
       list.fold(rows, state, fn(state, row) {
         reconcile_bot(state, global, route, row)
       })

@@ -1,6 +1,6 @@
 //// Outbound routing is local to the calling process, not inherited by children.
 
-import albedo/harness/sdk/network.{type Route, Direct}
+import albedo/harness/sdk/network.{type Route, type Service, Direct}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
 import gleam/result
@@ -28,7 +28,7 @@ pub fn with_route(route: Route, run: fn() -> value) -> value {
 
 /// Run under the route `service` selects, failing when it cannot be read.
 pub fn routed(
-  service: String,
+  service: Service,
   run: fn() -> Result(value, String),
 ) -> Result(value, String) {
   use route <- result.try(network.resolve(service))

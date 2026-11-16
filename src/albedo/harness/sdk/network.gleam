@@ -1,15 +1,15 @@
-//// Outbound routes from the `network` settings section: `proxy` is the
-//// default for every service, `services` overrides it per service, and
-//// `profiles` overrides both for a provider profile's model requests.
+//// Outbound routes from the `network` settings section: `services` picks
+//// `direct` or a name from `proxies` per service, `default` for the rest,
+//// and `profiles` overrides a provider profile's model requests.
 
+import albedo/harness/sdk/profiles
 import albedo/harness/sdk/settings
-import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{type Option, None, Some}
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import gleam/uri
@@ -25,18 +25,47 @@ pub type Route {
   Proxy(scheme: Scheme, host: String, port: Int)
 }
 
-/// The service ids `services` accepts, as `resolve` takes them. Provider
-/// and search extensions use their extension id.
-const service_ids = [
-  "discord", "colab", "mcp", "models", "anthropic-api", "antigravity", "bedrock",
-  "claude", "codex", "exa", "github-copilot", "mistral", "openai", "opencode-go",
-  "opencode-zen", "perplexity", "vertex",
+/// What a route is chosen for: albedo's own outbound services, or a provider
+/// or search extension by its id.
+pub type Service {
+  Discord
+  Colab
+  Mcp
+  Models
+  Extension(id: String)
+}
+
+/// The extensions `services` offers a row for.
+const extension_ids = [
+  "anthropic-api", "antigravity", "bedrock", "claude", "codex", "exa",
+  "github-copilot", "mistral", "openai", "opencode-go", "opencode-zen",
+  "perplexity", "vertex",
 ]
 
-/// `direct`, or `socks5://host:port` (local DNS), `socks5h://host:port`
-/// (the proxy resolves names) or `http://host:port` (CONNECT).
+/// The keys `services` accepts besides `default`.
+fn service_ids() -> List(String) {
+  [
+    service_key(Discord),
+    service_key(Colab),
+    service_key(Mcp),
+    service_key(Models),
+    ..extension_ids
+  ]
+}
+
+fn service_key(service: Service) -> String {
+  case service {
+    Discord -> "discord"
+    Colab -> "colab"
+    Mcp -> "mcp"
+    Models -> "models"
+    Extension(id) -> id
+  }
+}
+
+/// `socks5://host:port` (local DNS), `socks5h://host:port` (the proxy
+/// resolves names) or `http://host:port` (CONNECT).
 pub fn parse(url: String) -> Result(Route, String) {
-  use <- bool.guard(url == "direct", Ok(Direct))
   use parsed <- result.try(
     uri.parse(url) |> result.replace_error("invalid proxy URL"),
   )
@@ -69,55 +98,51 @@ pub fn parse(url: String) -> Result(Route, String) {
 pub opaque type Network {
   Network(
     proxies: Dict(String, String),
-    proxy: Option(String),
     services: Dict(String, String),
     profiles: Dict(String, String),
   )
 }
 
-const route_grammar = "direct, a name from Proxies, or a proxy URL"
-
 fn proxies() -> settings.Setting(Dict(String, String)) {
   settings.map(
     "proxies",
     "Proxies",
-    "Proxies a route can name: socks5://host:port, socks5h://host:port (the proxy resolves names) or http://host:port (CONNECT).",
-  )
-}
-
-fn proxy() -> settings.Setting(Option(String)) {
-  settings.optional_text(
-    "proxy",
-    "Proxy",
-    "The route for every service: "
-      <> route_grammar
-      <> ". Unset connects directly.",
+    "Named proxies: socks5h://host:port (the proxy resolves names), socks5://host:port or http://host:port.",
   )
 }
 
 fn services() -> settings.Setting(Dict(String, String)) {
-  settings.map(
+  settings.choices(
     "services",
     "Services",
-    "A route per service, overriding Proxy: "
-      <> route_grammar
-      <> ". Services: "
-      <> string.join(service_ids, ", ")
-      <> ".",
+    "The route each service takes.",
+    fn() {
+      [
+        settings.Row("default", "direct"),
+        ..list.map(service_ids(), settings.Row(_, "default"))
+      ]
+    },
+    ["direct"],
+    proxies(),
   )
 }
 
 fn profiles() -> settings.Setting(Dict(String, String)) {
-  settings.map(
+  settings.choices(
     "profiles",
     "Profiles",
-    "A route per provider profile for its model requests, overriding its service: "
-      <> route_grammar
-      <> ".",
+    "The route each provider profile's model requests take.",
+    fn() {
+      profiles.providers(settings.home())
+      |> result.unwrap([])
+      |> list.map(fn(profile) { settings.Row(profile.name, profile.extension) })
+    },
+    ["direct"],
+    proxies(),
   )
 }
 
-/// The `network` section, refusing unknown services and proxy names.
+/// The `network` section, refusing unknown services and invalid proxies.
 pub fn section() -> settings.Section(Network) {
   settings.section(
     "network",
@@ -125,16 +150,14 @@ pub fn section() -> settings.Section(Network) {
     settings.Tools,
     [
       settings.field(proxies()),
-      settings.field(proxy()),
       settings.field(services()),
       settings.field(profiles()),
     ],
     {
       use proxies <- settings.value(proxies())
-      use proxy <- settings.value(proxy())
       use services <- settings.value(services())
       use profiles <- settings.value(profiles())
-      decode.success(Network(proxies, proxy, services, profiles))
+      decode.success(Network(proxies, services, profiles))
     },
     check,
   )
@@ -150,65 +173,32 @@ fn check(network: Network) -> Result(Network, String) {
       })
     }),
   )
-  use _ <- result.try(
-    dict.keys(network.services)
-    |> list.try_each(fn(service) {
-      use <- bool.guard(list.contains(service_ids, service), Ok(Nil))
-      Error(
-        "network services: unknown service "
-        <> service
-        <> "; services are "
-        <> string.join(service_ids, ", "),
-      )
-    }),
-  )
-  [
-    option.values([network.proxy]) |> list.map(fn(value) { #("proxy", value) }),
-    labelled("services ", network.services),
-    labelled("profiles ", network.profiles),
-  ]
-  |> list.flatten
-  |> list.try_each(fn(entry) {
-    route(network, entry.1)
-    |> result.map_error(fn(reason) { "network " <> entry.0 <> ": " <> reason })
-  })
-  |> result.replace(network)
+  case
+    list.find(dict.keys(network.services), fn(service) {
+      !list.contains(["default", ..service_ids()], service)
+    })
+  {
+    Ok(service) -> Error("network services: unknown service " <> service)
+    Error(_) -> Ok(network)
+  }
 }
 
-fn labelled(
-  prefix: String,
-  routes: Dict(String, String),
-) -> List(#(String, String)) {
-  dict.to_list(routes)
-  |> list.map(fn(entry) { #(prefix <> entry.0, entry.1) })
-}
-
-fn route(network: Network, value: String) -> Result(Route, String) {
-  use <- bool.guard(
-    value == "direct" || string.contains(value, "://"),
-    parse(value),
-  )
-  dict.get(network.proxies, value)
-  |> result.replace_error("no proxy named " <> value)
-  |> result.try(parse)
-}
-
-/// `services[service]`, else `proxy`, else direct. An invalid saved value is
-/// an error, never a direct connection.
-pub fn resolve(service: String) -> Result(Route, String) {
+/// `services[service]`, else `services["default"]`, else direct. An invalid
+/// saved value or unknown proxy name is an error, never a direct connection.
+pub fn resolve(service: Service) -> Result(Route, String) {
   use network <- result.try(settings.load_section(section()))
-  first(network, [dict.get(network.services, service)])
+  first(network, [dict.get(network.services, service_key(service))])
 }
 
 /// A model request's route: `profiles[profile]`, else `resolve(service)`.
 pub fn resolve_model(
   profile: String,
-  service: String,
+  service: Service,
 ) -> Result(Route, String) {
   use network <- result.try(settings.load_section(section()))
   first(network, [
     dict.get(network.profiles, profile),
-    dict.get(network.services, service),
+    dict.get(network.services, service_key(service)),
   ])
 }
 
@@ -216,9 +206,13 @@ fn first(
   network: Network,
   routes: List(Result(String, Nil)),
 ) -> Result(Route, String) {
-  case list.find_map(routes, fn(found) { found }), network.proxy {
-    Ok(value), _ | Error(_), Some(value) -> route(network, value)
-    Error(_), None -> Ok(Direct)
+  let default = dict.get(network.services, "default")
+  case list.find_map(list.append(routes, [default]), fn(found) { found }) {
+    Error(_) | Ok("direct") -> Ok(Direct)
+    Ok(name) ->
+      dict.get(network.proxies, name)
+      |> result.replace_error("no proxy named " <> name)
+      |> result.try(parse)
   }
 }
 
