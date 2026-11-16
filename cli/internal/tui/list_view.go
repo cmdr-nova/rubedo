@@ -20,6 +20,8 @@ type listEntry struct {
 	name    string                             // what the filter underlines
 	desc    string                             // faint after the name, and searched
 	tag     string                             // styled, at the right edge
+	selTag  string                             // replaces tag while selected, when set
+	parent  string                             // key of the row this one sits under; the section counts them once
 	detail  func(width int) []string           // the pane's lines; nil leaves it blank
 	draw    func(width int, hits []int) string // optional row contents, without selection
 	search  []string
@@ -213,7 +215,7 @@ func (l listView) list(width, height int) []string {
 		r := l.rows[s.row]
 		leadW = max(leadW, ansi.StringWidth(r.lead))
 		nameW = max(nameW, ansi.StringWidth(r.name))
-		tagW = max(tagW, ansi.StringWidth(r.tag))
+		tagW = max(tagW, ansi.StringWidth(r.tag), ansi.StringWidth(r.selTag))
 		described = described || r.desc != ""
 	}
 	if described {
@@ -249,13 +251,24 @@ func (l listView) list(width, height int) []string {
 			}
 		}
 		if r.section != "" && (prev == nil || prev.group != r.group || prev.section != r.section) {
-			run := 1
-			for i+run < len(l.shown) {
-				next := l.rows[l.shown[i+run].row]
+			var keys, parents []string
+			for _, s := range l.shown[i:] {
+				next := l.rows[s.row]
 				if next.group != r.group || next.section != r.section {
 					break
 				}
-				run++
+				if next.parent == "" {
+					keys = append(keys, next.key)
+				} else {
+					parents = append(parents, next.parent)
+				}
+			}
+			run := len(keys)
+			slices.Sort(parents)
+			for _, parent := range slices.Compact(parents) {
+				if !slices.Contains(keys, parent) {
+					run++
+				}
 			}
 			if !newGroup && len(all) > 0 && height >= 10 {
 				all = append(all, line{shown: -1})
@@ -321,10 +334,13 @@ func (l listView) row(s listShown, selected bool, width, leadW, nameW int) strin
 		}
 		return line
 	}
-	bar, nameStyle := " ", lipgloss.NewStyle()
+	bar, nameStyle, tag := " ", lipgloss.NewStyle(), r.tag
 	switch {
 	case selected:
 		bar, nameStyle = selectBar(), DefaultStyles.Bold
+		if r.selTag != "" {
+			tag = r.selTag
+		}
 	case r.faint:
 		nameStyle = DefaultStyles.Faint
 	}
@@ -334,14 +350,14 @@ func (l listView) row(s listShown, selected bool, width, leadW, nameW int) strin
 	}
 	line += markedCell(r.name, s.hits, nameW, nameStyle)
 	room := width - ansi.StringWidth(line) - 3
-	if r.tag != "" {
-		room -= ansi.StringWidth(r.tag) + 2
+	if tag != "" {
+		room -= ansi.StringWidth(tag) + 2
 	}
 	if r.desc != "" && room >= 4 {
 		line += DefaultStyles.Faint.Render("  " + ansi.Truncate(r.desc, room, "…"))
 	}
-	if r.tag != "" {
-		line += strings.Repeat(" ", max(2, width-ansi.StringWidth(line)-ansi.StringWidth(r.tag)-1)) + r.tag
+	if tag != "" {
+		line += strings.Repeat(" ", max(2, width-ansi.StringWidth(line)-ansi.StringWidth(tag)-1)) + tag
 	}
 	if selected {
 		return selectedLine(line, width)

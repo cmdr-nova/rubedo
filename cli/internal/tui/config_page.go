@@ -2,12 +2,15 @@ package tui
 
 import (
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/daemon/protocol"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
+	"fmt"
+	"maps"
 	"slices"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -16,8 +19,10 @@ import (
 // ConfigPageModel is the /config screen: the declared settings under their
 // category's heading, one section for the daemon's own settings and one per
 // installed extension that declares some, one row per declared field, and
-// what each field is saved to or defaults to at the row's edge. enter or
-// ctrl+e edits the highlighted field, ctrl+x drops its saved value so the
+// what each field is saved to or defaults to at the row's edge. A map field
+// lists its entries under it and a choices field its rows. enter or ctrl+e
+// edits the highlighted field or map entry, ctrl+d deletes an entry, left and
+// right pick a choice and save it, ctrl+x drops a field's saved value so the
 // default applies again, and every save carries the group validator last
 // read.
 type ConfigPageModel struct {
@@ -27,10 +32,38 @@ type ConfigPageModel struct {
 	// order; ETag is the validator the next save has to match.
 	Sections []daemon.ExtensionSettingsSection
 	ETag     string
-	// noticeWarns says the notice is a warning rather than a save that went through.
-	noticeWarns bool
+	places   map[string]configPlace
+	confirm
 	pageStatus
 	listView
+	// noticeWarns says the notice is a warning rather than a save that went through.
+	noticeWarns bool
+}
+
+// configPlace is what a row stands for: a declared field, or under a map or
+// choices field one of its entries, or the row that adds a map entry. unset
+// is what a choices row means while nothing is picked.
+type configPlace struct {
+	entry   string
+	unset   string
+	setting daemon.ExtensionSetting
+	section daemon.ExtensionSettingsSection
+	add     bool
+}
+
+// field reports a row that stands for the whole declared field.
+func (p configPlace) field() bool { return p.entry == "" && !p.add }
+
+// inline reports a map or choices field, which lists its entries as rows.
+func (p configPlace) inline() bool {
+	return p.setting.Kind == daemon.SettingMap || p.setting.Kind == daemon.SettingChoices
+}
+
+func (p configPlace) key() string {
+	if p.field() {
+		return configRowKey(p.section.Name, p.setting.Key)
+	}
+	return configEntryKey(p.section.Name, p.setting.Key, p.entry)
 }
 
 type configLoadedMsg struct {
@@ -54,6 +87,7 @@ type ChatOpenConfigPageMsg struct{}
 const (
 	configNoFields = "no declared settings"
 	configTagWidth = 24
+	configAddEntry = "add an entry"
 )
 
 // configCategories are the headings /config groups sections under, in the
@@ -111,7 +145,7 @@ func (m ConfigPageModel) Update(msg tea.Msg) (ConfigPageModel, tea.Cmd) {
 			return m, nil
 		}
 		m.Error = ""
-		m.adopt(msg.Settings)
+		m.adopt(msg.Settings, "")
 		return m, nil
 
 	case configSavedMsg:
@@ -120,7 +154,7 @@ func (m ConfigPageModel) Update(msg tea.Msg) (ConfigPageModel, tea.Cmd) {
 		}
 		m.Saving = false
 		if msg.Err != nil {
-			if apiErr, ok := errors.AsType[*daemon.APIError](msg.Err); ok && apiErr.StatusCode == http.StatusPreconditionFailed {
+			if refusedConfiguration(msg.Err) {
 				m.Error = ""
 				m.Notice, m.noticeWarns = "These settings changed elsewhere. Review them before saving again.", true
 				m.Loading, m.Generation = true, nextPageGeneration()
@@ -130,7 +164,11 @@ func (m ConfigPageModel) Update(msg tea.Msg) (ConfigPageModel, tea.Cmd) {
 			m.Error = msg.Err.Error()
 			return m, nil
 		}
-		m.adopt(msg.Settings)
+		follow := ""
+		if m.Form != nil && m.Form.Setting.Kind == daemon.SettingMap {
+			follow = configEntryKey(m.Form.Section, m.Form.Setting.Key, m.Form.form.value(configFieldName))
+		}
+		m.adopt(msg.Settings, follow)
 		m.Form, m.Error = nil, ""
 		m.Notice, m.noticeWarns = "Saved.", false
 		return m, nil
@@ -150,6 +188,8 @@ func (m ConfigPageModel) Update(msg tea.Msg) (ConfigPageModel, tea.Cmd) {
 		switch {
 		case m.Form != nil:
 			return m.formKey(msg)
+		case m.asking():
+			return m.confirmKey(msg)
 		case msg.String() == "esc" || msg.String() == "ctrl+c":
 			return m, func() tea.Msg { return ConfigPageDoneMsg{} }
 		case m.Loading || m.Saving:
@@ -187,20 +227,28 @@ func (m ConfigPageModel) formKey(msg tea.KeyPressMsg) (ConfigPageModel, tea.Cmd)
 	return m.save(m.Form.Section, m.Form.Setting.Key, value)
 }
 
-// listKey acts on the highlighted field, or hands the key to the filter.
+// listKey acts on the highlighted row, or hands the key to the filter.
 func (m ConfigPageModel) listKey(msg tea.KeyPressMsg) (ConfigPageModel, tea.Cmd) {
-	section, setting, ok := m.current()
-	switch msg.String() {
-	case "enter", "ctrl+e":
-		if ok {
+	place, ok := m.current()
+	kind := place.setting.Kind
+	switch key := msg.String(); {
+	case key == "enter" || key == "ctrl+e":
+		if ok && (!place.inline() || kind == daemon.SettingMap && !place.field()) {
 			m.Error, m.Notice = "", ""
-			m.Form = newConfigForm(section, setting)
+			m.Form = newConfigForm(place)
 		}
-	case "ctrl+x":
-		if ok && setting.Saved.Set() {
-			return m.save(section.Name, setting.Key, nil)
+	case key == "ctrl+x":
+		if ok && place.field() && place.setting.Saved.Set() {
+			return m.save(place.section.Name, place.setting.Key, nil)
 		}
-	case "ctrl+r":
+	case key == "ctrl+d":
+		if ok && kind == daemon.SettingMap && place.entry != "" {
+			m.Error = ""
+			m.ask("delete", place.entry, "delete", fmt.Sprintf("Delete %s from %s?", place.entry, place.setting.Label))
+		}
+	case (key == "left" || key == "right") && ok && kind == daemon.SettingChoices && place.entry != "":
+		return m.pick(place, map[string]int{"left": -1, "right": 1}[key])
+	case key == "ctrl+r":
 		m.Error, m.Notice, m.Loading = "", "", true
 		m.Generation = nextPageGeneration()
 		return m, m.loadCmd(m.Generation)
@@ -208,6 +256,46 @@ func (m ConfigPageModel) listKey(msg tea.KeyPressMsg) (ConfigPageModel, tea.Cmd)
 		return m, m.listView.update(msg)
 	}
 	return m, nil
+}
+
+// confirmKey deletes the map entry the question asked about on enter.
+func (m ConfigPageModel) confirmKey(msg tea.KeyPressMsg) (ConfigPageModel, tea.Cmd) {
+	if !m.key(msg) {
+		return m, nil
+	}
+	entry := m.target
+	m.dismiss()
+	place, ok := m.current()
+	if !ok || place.entry != entry {
+		return m, nil
+	}
+	entries := maps.Clone(place.setting.Saved.Map)
+	delete(entries, entry)
+	return m.save(place.section.Name, place.setting.Key, configObject(entries))
+}
+
+// pick steps a choices row through unset, the fixed options and the names in
+// the map the options come from, wrapping around, and saves the whole field.
+func (m ConfigPageModel) pick(place configPlace, by int) (ConfigPageModel, tea.Cmd) {
+	options := configOptions(place)
+	picks := maps.Clone(place.setting.Saved.Map)
+	if picks == nil {
+		picks = map[string]string{}
+	}
+	next := options[(max(0, slices.Index(options, picks[place.entry]))+by+len(options))%len(options)]
+	if picks[place.entry] = next; next == "" {
+		delete(picks, place.entry)
+	}
+	return m.save(place.section.Name, place.setting.Key, configObject(picks))
+}
+
+// configOptions are what a choices row cycles through, unset first.
+func configOptions(place configPlace) []string {
+	options := append([]string{""}, place.setting.Options...)
+	if i := slices.IndexFunc(place.section.Fields, func(field daemon.ExtensionSetting) bool { return field.Key == place.setting.OptionsFrom }); i >= 0 {
+		options = append(options, slices.Sorted(maps.Keys(place.section.Fields[i].Saved.Map))...)
+	}
+	return options
 }
 
 // save sends one value under the observed group validator; a nil value is
@@ -223,60 +311,113 @@ func (m ConfigPageModel) save(section, key string, value json.RawMessage) (Confi
 }
 
 // adopt replaces the group and rebuilds the rows, which keeps the cursor on
-// the same section and key. Sections keep the daemon's order within their
-// category.
-func (m *ConfigPageModel) adopt(settings daemon.ExtensionSettings) {
+// the same row, on follow when given, or where it was when its row is gone.
+// Sections keep the daemon's order within their category.
+func (m *ConfigPageModel) adopt(settings daemon.ExtensionSettings, follow string) {
 	m.Sections, m.ETag = slices.Clone(settings.Sections), settings.ETag
 	slices.SortStableFunc(m.Sections, func(a, b daemon.ExtensionSettingsSection) int {
 		ai, _ := configCategory(a.Category)
 		bi, _ := configCategory(b.Category)
 		return cmp.Compare(ai, bi)
 	})
+	keep, at := follow, m.Cursor
+	if row, ok := m.highlighted(); ok && keep == "" {
+		keep = row.key
+	}
 	var rows []listEntry
+	m.places = map[string]configPlace{}
 	for _, section := range m.Sections {
 		if len(section.Fields) == 0 {
 			rows = append(rows, m.sectionEntry(section))
 			continue
 		}
 		for _, setting := range section.Fields {
-			rows = append(rows, m.settingEntry(section, setting))
-		}
-	}
-	m.setRows(rows)
-}
-
-// current is the declared field under the cursor. Rows group under their
-// section's label, so they are matched by key, which holds the section name.
-func (m ConfigPageModel) current() (daemon.ExtensionSettingsSection, daemon.ExtensionSetting, bool) {
-	row, ok := m.highlighted()
-	if !ok {
-		return daemon.ExtensionSettingsSection{}, daemon.ExtensionSetting{}, false
-	}
-	for _, section := range m.Sections {
-		for _, setting := range section.Fields {
-			if configRowKey(section.Name, setting.Key) == row.key {
-				return section, setting, true
+			for _, place := range configPlaces(section, setting) {
+				m.places[place.key()] = place
+				rows = append(rows, m.placeEntry(place))
 			}
 		}
 	}
-	return daemon.ExtensionSettingsSection{}, daemon.ExtensionSetting{}, false
+	m.rows = rows
+	m.refilter(keep)
+	if _, kept := m.places[keep]; !kept {
+		m.move(at)
+	}
+}
+
+// current is the row under the cursor.
+func (m ConfigPageModel) current() (configPlace, bool) {
+	row, _ := m.highlighted()
+	place, ok := m.places[row.key]
+	return place, ok
 }
 
 func configRowKey(section, key string) string { return section + "/" + key }
 
-// settingEntry is one declared field: its label, and what it is saved to or
-// defaults to at the edge.
-func (m ConfigPageModel) settingEntry(section daemon.ExtensionSettingsSection, setting daemon.ExtensionSetting) listEntry {
+func configEntryKey(section, key, entry string) string {
+	return configRowKey(section, key) + "\n" + entry
+}
+
+// configPlaces are a declared field's rows: the field, then a map's entries
+// by name and the row that adds one, or a choices field's declared rows and
+// any saved row it no longer declares.
+func configPlaces(section daemon.ExtensionSettingsSection, setting daemon.ExtensionSetting) []configPlace {
+	places := []configPlace{{section: section, setting: setting}}
+	saved := slices.Sorted(maps.Keys(setting.Saved.Map))
+	switch setting.Kind {
+	case daemon.SettingMap:
+		for _, name := range saved {
+			places = append(places, configPlace{section: section, setting: setting, entry: name})
+		}
+		places = append(places, configPlace{section: section, setting: setting, add: true})
+	case daemon.SettingChoices:
+		rows := slices.Clone(setting.Rows)
+		for _, name := range saved {
+			if !slices.ContainsFunc(rows, func(row protocol.DeclaredSettingRow) bool { return row.Name == name }) {
+				rows = append(rows, protocol.DeclaredSettingRow{Name: name, Unset: "unset"})
+			}
+		}
+		for _, row := range rows {
+			places = append(places, configPlace{section: section, setting: setting, entry: row.Name, unset: row.Unset})
+		}
+	}
+	return places
+}
+
+// placeEntry is one row: a field with what it is saved to or defaults to at
+// the edge, a map entry with its value, or a choices row with its pick, or
+// what unset means in muted style, between arrows while highlighted.
+func (m ConfigPageModel) placeEntry(place configPlace) listEntry {
+	section, setting := place.section, place.setting
 	_, category := configCategory(section.Category)
 	entry := m.sectionProblem(listEntry{
-		key:     configRowKey(section.Name, setting.Key),
+		key:     place.key(),
 		group:   category,
 		section: section.Label,
 		name:    setting.Label,
 		search:  []string{setting.Key, section.Name, section.Label, category, setting.Description},
 	}, section)
-	entry.tag = configTag(setting)
 	entry.detail = func(width int) []string { return m.settingDetails(section, setting, width) }
+	if !place.field() {
+		entry.parent = configRowKey(section.Name, setting.Key)
+		entry.detail = func(width int) []string { return m.entryDetails(place, width) }
+	}
+	switch {
+	case place.add:
+		entry.name = "  + " + configAddEntry
+	case setting.Kind == daemon.SettingMap && place.entry != "":
+		entry.name = "  " + place.entry
+		entry.tag = DefaultStyles.Bold.Render(ansi.Truncate(setting.Saved.Map[place.entry], configTagWidth, "…"))
+	case place.entry != "":
+		style, pick := DefaultStyles.Bold, setting.Saved.Map[place.entry]
+		if pick == "" {
+			style, pick = DefaultStyles.Muted, place.unset
+		}
+		entry.name = "  " + place.entry
+		entry.tag, entry.selTag = style.Render(pick), style.Render("‹ "+pick+" ›")
+	case !place.inline():
+		entry.tag = configTag(setting)
+	}
 	return entry
 }
 
@@ -329,6 +470,28 @@ func (m ConfigPageModel) settingDetails(section daemon.ExtensionSettingsSection,
 	return append(lines, factRows("saved", configSaved(setting), width)...)
 }
 
+// entryDetails is the pane for a map entry, the row that adds one, or a
+// choices row: what it belongs to, and what it holds or picks.
+func (m ConfigPageModel) entryDetails(place configPlace, width int) []string {
+	title, value := place.entry, place.setting.Saved.Map[place.entry]
+	if place.add {
+		title = configAddEntry
+	}
+	lines := paneTitle(title, place.setting.Description, width)
+	lines = append(lines, factRows("field", place.setting.Label, width)...)
+	switch {
+	case place.add:
+		return lines
+	case place.setting.Kind == daemon.SettingMap:
+		return append(lines, factRows("value", value, width)...)
+	case value == "":
+		value = "unset"
+	}
+	lines = append(lines, factRows("pick", value, width)...)
+	lines = append(lines, factRows("if unset", place.unset, width)...)
+	return append(lines, factRows("options", strings.Join(configOptions(place)[1:], ", "), width)...)
+}
+
 func (m ConfigPageModel) sectionDetails(section daemon.ExtensionSettingsSection, width int) []string {
 	lines := paneTitle(section.Label, section.Description, width)
 	if section.Problem != "" {
@@ -338,15 +501,22 @@ func (m ConfigPageModel) sectionDetails(section daemon.ExtensionSettingsSection,
 	return append(lines, paneNote("This section declares no settings.", width)...)
 }
 
-// hints are the keys this screen answers now; editing keys are left out when
-// no declared field is highlighted.
-func (m ConfigPageModel) hints(setting daemon.ExtensionSetting, ok bool) []hint {
+// hints are the keys this screen answers now for the highlighted row.
+func (m ConfigPageModel) hints(place configPlace, ok bool) []hint {
 	hints := []hint{{"↑↓", "move"}}
-	if ok {
+	switch kind := place.setting.Kind; {
+	case !ok:
+	case place.add:
+		hints = append(hints, hint{"enter", "add"})
+	case kind == daemon.SettingMap && place.entry != "":
+		hints = append(hints, hint{"enter", "edit"}, hint{"ctrl+d", "delete"})
+	case kind == daemon.SettingChoices && place.entry != "":
+		hints = append(hints, hint{"←→", "pick"})
+	case !place.inline():
 		hints = append(hints, hint{"enter", "edit"})
-		if setting.Saved.Set() {
-			hints = append(hints, hint{"ctrl+x", "reset"})
-		}
+	}
+	if ok && place.field() && place.setting.Saved.Set() {
+		hints = append(hints, hint{"ctrl+x", "reset"})
 	}
 	return append(hints, hint{"ctrl+r", "refresh"}, hint{"esc", "back"})
 }
@@ -372,30 +542,36 @@ func (m ConfigPageModel) status() (string, bool) {
 
 func (m ConfigPageModel) footer(width int) string {
 	status, urgent := m.status()
-	if m.Form != nil {
+	switch {
+	case m.Form != nil:
 		hints := []hint{{"enter", "save"}, {"ctrl+s", "save"}, {"esc", "cancel"}}
-		if m.Form.Setting.Kind == daemon.SettingChoices {
-			hints = append([]hint{{"↑↓", "row"}, {"←→", "pick"}}, hints...)
+		if m.Form.Setting.Kind == daemon.SettingMap {
+			hints = append([]hint{{"tab", "move"}}, hints...)
+		}
+		if m.Form.Setting.Kind == daemon.SettingMap && m.Form.Focus == 0 {
+			hints[1].does = "next"
 		}
 		return footerLine(width, hints, status, urgent)
+	case m.asking():
+		return m.confirm.footer(width, m.Error)
 	}
-	_, setting, ok := m.current()
-	return footerLine(width, m.hints(setting, ok), status, urgent)
+	place, ok := m.current()
+	return footerLine(width, m.hints(place, ok), status, urgent)
 }
 
 // summary is the highlighted row's place and rule, for a width too narrow for
 // the detail pane.
 func (m ConfigPageModel) summary() string {
-	section, setting, ok := m.current()
+	place, ok := m.current()
 	if !ok {
 		return ""
 	}
-	return section.Name + " · " + configRule(setting)
+	return place.section.Name + " · " + configRule(place.setting)
 }
 
 // formList is the open form in the list's place, clipped to its rows.
 func (m ConfigPageModel) formList(width, height int) []string {
-	rows := inset(m.Form.view(width-1, height))
+	rows := inset(m.Form.view(width - 1))
 	return rows[:min(len(rows), height)]
 }
 

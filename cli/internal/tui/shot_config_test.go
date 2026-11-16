@@ -54,8 +54,8 @@ var gallerySections = []daemon.ExtensionSettingsSection{
 		Category:    daemon.SettingTools,
 		Description: "Where each service connects: directly, or through a proxy.",
 		Fields: []daemon.ExtensionSetting{
-			{Key: "proxies", Label: "Proxies", Description: "Named proxies: socks5h://host:port, socks5://host:port or http://host:port.", Kind: daemon.SettingMap, Saved: daemon.SettingValue{Map: map[string]string{"work": "socks5h://127.0.0.1:1080", "lab": "http://proxy.lab.example.com:3128"}}},
-			{Key: "services", Label: "Services", Description: "The route each service takes.", Kind: daemon.SettingChoices, Options: []string{"direct"}, OptionsFrom: "proxies", Rows: serviceRows("discord", "colab", "mcp", "models", "anthropic-api", "antigravity", "bedrock", "claude", "codex", "exa", "github-copilot", "mistral", "openai", "opencode-go", "opencode-zen", "perplexity", "vertex"), Saved: daemon.SettingValue{Map: map[string]string{"default": "work", "discord": "lab", "codex": "direct"}}},
+			{Key: "proxies", Label: "Proxies", Description: "Named proxies: socks5h://host:port, socks5://host:port or http://host:port.", Kind: daemon.SettingMap, Saved: daemon.SettingValue{Map: map[string]string{"trimounts": "socks5h://127.0.0.1:1080", "lab": "http://proxy.lab.example.com:3128"}}},
+			{Key: "services", Label: "Services", Description: "The route each service takes.", Kind: daemon.SettingChoices, Options: []string{"direct"}, OptionsFrom: "proxies", Rows: serviceRows("discord", "colab", "mcp", "models", "anthropic-api", "antigravity", "bedrock", "claude", "codex", "exa", "github-copilot", "mistral", "openai", "opencode-go", "opencode-zen", "perplexity", "vertex"), Saved: daemon.SettingValue{Map: map[string]string{"discord": "trimounts", "codex": "direct"}}},
 			{Key: "profiles", Label: "Profiles", Description: "The route each provider profile's model requests take.", Kind: daemon.SettingChoices, Options: []string{"direct"}, OptionsFrom: "proxies", Rows: []protocol.DeclaredSettingRow{{Name: "claude-work", Unset: "claude"}, {Name: "codex", Unset: "codex"}}, Saved: daemon.SettingValue{Map: map[string]string{"old-work": "lab"}}},
 		},
 	},
@@ -64,7 +64,20 @@ var gallerySections = []daemon.ExtensionSettingsSection{
 func init() {
 	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
 	down := tea.KeyPressMsg{Code: tea.KeyDown}
-	up, left, right := tea.KeyPressMsg{Code: tea.KeyUp}, tea.KeyPressMsg{Code: tea.KeyLeft}, tea.KeyPressMsg{Code: tea.KeyRight}
+	right, ctrlD := tea.KeyPressMsg{Code: tea.KeyRight}, tea.KeyPressMsg{Code: 'd', Mod: tea.ModCtrl}
+	// Six rows come before the network section's: the proxies header, lab,
+	// trimounts, the add row, the services header, default, discord.
+	downs := func(n int, then ...tea.Msg) []tea.Msg { return append(slices.Repeat([]tea.Msg{down}, n), then...) }
+	refused := func(message string, keys ...tea.Msg) func(width, height int) string {
+		return func(width, height int) string {
+			m := configModel(width, height, nil)
+			for _, key := range keys {
+				m, _ = m.Update(key)
+			}
+			m, _ = m.Update(configSavedMsg{Gen: m.Generation, Err: &daemon.APIError{StatusCode: 400, Code: "invalid_settings", Message: message}})
+			return m.View()
+		}
+	}
 	typed := func(text string) []tea.Msg {
 		var keys []tea.Msg
 		for _, r := range text {
@@ -111,13 +124,17 @@ func init() {
 		shotState{"form-invalid", configShot(nil, append([]tea.Msg{down, enter}, typed("lots")...)...)},
 		shotState{"form-saving", configShot(nil, down, enter, enter)},
 		shotState{"form-long-value", configShot(nil, append([]tea.Msg{enter}, typed("https://search-proxy.internal.example.com/exa/v1/team-research")...)...)},
-		shotState{"list-map", configShot(nil, typed("proxies")...)},
-		shotState{"form-map", configShot(nil, append(typed("proxies"), enter)...)},
-		shotState{"list-choices", configShot(nil, typed("services")...)},
-		shotState{"form-choices", configShot(nil, slices.Concat(typed("services"), []tea.Msg{enter, down, right, right, down, left})...)},
-		shotState{"form-choices-scrolled", configShot(nil, slices.Concat(typed("services"), []tea.Msg{enter, up, up})...)},
-		shotState{"form-choices-stale", configShot(nil, append(typed("profiles"), enter)...)},
-		shotState{"form-map-invalid", configShot(nil, slices.Concat(typed("proxies"), []tea.Msg{enter}, typed(" home"))...)},
+		shotState{"network", configShot(nil, downs(6)...)},
+		shotState{"network-choice", configShot(nil, downs(12)...)},
+		shotState{"network-proxy", configShot(nil, downs(7)...)},
+		shotState{"filter-network", configShot(nil, typed("discord")...)},
+		shotState{"pick-saving", configShot(nil, downs(12, right)...)},
+		shotState{"proxy-form", configShot(nil, downs(7, enter)...)},
+		shotState{"proxy-add", configShot(nil, append(downs(9, enter), typed("home")...)...)},
+		shotState{"proxy-add-taken", configShot(nil, append(downs(9, enter), typed("lab")...)...)},
+		shotState{"proxy-delete", configShot(nil, downs(7, ctrlD)...)},
+		shotState{"proxy-delete-refused", refused("services discord: trimounts is not one of direct, lab", downs(8, ctrlD, enter)...)},
+		shotState{"proxy-form-refused", refused("proxy URL requires a host and a port", slices.Concat(downs(7, enter), typed("x"), []tea.Msg{enter})...)},
 		shotState{"form-changed-elsewhere", func(width, height int) string {
 			m := configModel(width, height, nil)
 			for _, key := range []tea.Msg{down, enter, enter} {
@@ -127,14 +144,7 @@ func init() {
 			m, _ = m.Update(configLoadedMsg{Gen: m.Generation, Settings: daemon.ExtensionSettings{Sections: gallerySections, ETag: `"settings-b"`}})
 			return m.View()
 		}},
-		shotState{"form-refused", func(width, height int) string {
-			m := configModel(width, height, nil)
-			m, _ = m.Update(down)
-			m, _ = m.Update(enter)
-			m.Saving = true
-			m, _ = m.Update(configSavedMsg{Gen: m.Generation, Err: &daemon.APIError{StatusCode: 400, Code: "invalid_settings", Message: "rolling percentages must satisfy 0 < tailPercent < triggerPercent < 100"}})
-			return m.View()
-		}},
+		shotState{"form-refused", refused("rolling percentages must satisfy 0 < tailPercent < triggerPercent < 100", down, enter)},
 	)
 }
 
