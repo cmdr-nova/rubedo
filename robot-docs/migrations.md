@@ -71,10 +71,33 @@ upgrades.
 
 `server.main` calls `registry.unknown_migrations` after it takes the home lock
 and before `server.start` opens storage. It compares the record with
-`registry.known_migrations`: every core and kernel migration name, the retired
-core names, and every migration that the build's declared extensions contain,
-including quarantined ones. `migration.unknown` opens an existing
-`albedo.sqlite` with `mode=rw` and only reads it. A missing file is a new home.
+`registry.known_migrations`: every core and kernel migration name, every
+migration that the build's declared extensions contain, including quarantined
+ones, and the `retired` names. A missing `albedo.sqlite` is a new home.
+
+The check writes none of the database's files. A read-write connection would
+checkpoint a crashed daemon's write-ahead log into the database and delete it on
+close, and plain `mode=ro` creates missing sidecars or rebuilds the `-shm`
+index. `migration.unknown` picks its options from the files present:
+
+- No `-wal`, or an empty one: `mode=ro&immutable=1`. Everything committed is in
+  the main file. `immutable=1` ignores a log, so it is used only when none holds
+  commits. The home lock keeps another daemon from writing one.
+- A `-wal` with commits and its `-shm`, as a stopped or crashed daemon leaves
+  them: `mode=ro&readonly_shm=1`. This reads the log's commits and changes
+  neither file.
+- A `-wal` with commits but no `-shm`: SQLite cannot read the log without
+  writing an index. The check fails and startup stops, rather than miss a record
+  that only the log holds.
+
+The read runs in a process of its own, and the check returns once that process
+has exited. `sqlight.close` leaves a connection open until its statements are
+garbage collected. A read-only connection left open makes SQLite refuse the
+daemon's own writes to the same file.
+
+[`migration_test`](../test/harness/migration_test.gleam) checks that the three
+files are byte-identical after the check, for a stopped home and for one whose
+record is only in the log.
 
 When a name is unknown, the daemon prints this line to `daemon.log` and halts
 with status 78 through `lifecycle.refuse_storage`:

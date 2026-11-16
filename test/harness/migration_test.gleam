@@ -8,7 +8,9 @@ import albedo/harness/sdk/file
 import albedo/harness/sdk/migration
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/list
 import gleam/result
 import gleeunit/should
 import sqlight
@@ -187,6 +189,81 @@ pub fn a_new_home_records_nothing_and_stays_unwritten_test() -> Nil {
   migration.unknown(path, []) |> should.equal(Ok([]))
   file.is_regular(path) |> should.be_false
 }
+
+/// A daemon that stopped or crashed may leave commits in the write-ahead log
+/// alone. The check sees a record there, and leaves the database and both
+/// sidecars byte for byte as it found them: a read-write connection would
+/// checkpoint the log into the database and delete it on close.
+pub fn the_check_reads_a_crashed_homes_log_without_writing_test() -> Nil {
+  let live = temporary_database()
+  let assert Ok(writer) = sqlight.open(live)
+  let assert Ok(_) =
+    sqlight.exec(
+      "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE breaking_migrations(name TEXT PRIMARY KEY,recorded_at INTEGER NOT NULL); INSERT INTO breaking_migrations VALUES('from_the_future',0);",
+      writer,
+    )
+  // The files as a daemon killed now leaves them, the record only in the log.
+  let crashed = temporary_database()
+  let unindexed = temporary_database()
+  list.each(["", "-wal", "-shm"], fn(suffix) {
+    let assert Ok(_) = copy(live <> suffix, crashed <> suffix)
+    let assert Ok(_) = copy(live <> suffix, unindexed <> suffix)
+  })
+  let _ = sqlight.close(writer)
+  cleanup(live)
+  let before = files(crashed)
+  migration.unknown(crashed, []) |> should.equal(Ok(["from_the_future"]))
+  files(crashed) |> should.equal(before)
+  // A build that knows the record then opens the home to write, in the same
+  // process: the check's read-only handles must not linger in its way.
+  let assert Ok(ledger) = store.start(crashed, "")
+  let assert Ok(_) =
+    store.query(ledger, store.exec(_, "CREATE TABLE after_check(id INTEGER)"))
+  let assert Ok(_) =
+    store.query(ledger, store.exec(_, "PRAGMA wal_checkpoint(TRUNCATE)"))
+  store.close(ledger)
+  cleanup(crashed)
+
+  // Without its index the log cannot be read unwritten: the check fails
+  // rather than miss the record, and creates nothing.
+  file.delete(unindexed <> "-shm")
+  let before = files(unindexed)
+  let assert Error(_) = migration.unknown(unindexed, [])
+  files(unindexed) |> should.equal(before)
+  cleanup(unindexed)
+}
+
+/// A cleanly stopped home has no log. Reading it creates none, nor an index.
+pub fn the_check_leaves_a_stopped_home_without_sidecars_test() -> Nil {
+  let path = temporary_database()
+  let assert Ok(writer) = sqlight.open(path)
+  let assert Ok(_) =
+    sqlight.exec(
+      "PRAGMA journal_mode=WAL; CREATE TABLE breaking_migrations(name TEXT PRIMARY KEY,recorded_at INTEGER NOT NULL); INSERT INTO breaking_migrations VALUES('from_the_future',0);",
+      writer,
+    )
+  let assert Ok(_) = sqlight.close(writer)
+  let before = files(path)
+  before
+  |> list.map(fn(entry) { entry.1 })
+  |> should.equal([True, False, False])
+  migration.unknown(path, ["from_the_future"]) |> should.equal(Ok([]))
+  files(path) |> should.equal(before)
+  cleanup(path)
+}
+
+/// The database and its sidecars: whether each exists, and its bytes.
+fn files(path: String) -> List(#(String, Bool, BitArray)) {
+  list.map(["", "-wal", "-shm"], fn(suffix) {
+    case file.read(path <> suffix) {
+      Ok(bytes) -> #(suffix, True, bytes)
+      Error(Nil) -> #(suffix, False, <<>>)
+    }
+  })
+}
+
+@external(erlang, "file", "copy")
+fn copy(from: String, to: String) -> Result(Int, Dynamic)
 
 @external(erlang, "albedo_runtime_test_support", "temporary_database")
 fn temporary_database() -> String
