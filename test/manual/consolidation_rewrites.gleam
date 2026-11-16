@@ -52,6 +52,10 @@ fn report(scheme: String, per_fold: Int, life: Life) -> Nil {
     <> int.to_string(per_fold)
     <> " rewrites/memory="
     <> float_text(total * 100 / memories)
+    <> " max_rewrites="
+    <> int.to_string(
+      dict.fold(life.rewrites, 0, fn(top, _, count) { int.max(top, count) }),
+    )
     <> " merges="
     <> int.to_string(life.merges)
     <> " merge_output_tokens="
@@ -112,37 +116,42 @@ fn held(life: Life) -> Int {
 
 /// The new scheme: `consolidation.plan`, pass after pass.
 fn by_level(life: Life) -> Life {
-  case held(life) > budget {
-    True -> level_passes(life, passes)
-    False -> life
-  }
+  level_passes(life, passes, [])
 }
 
-fn level_passes(life: Life, left: Int) -> Life {
-  let need = held(life) - budget * 6 / 10
+/// Passes of one compaction; `written` are the memories its merges wrote.
+fn level_passes(life: Life, left: Int, written: List(Int)) -> Life {
+  let aim = budget * 6 / 10
   let sized =
     list.map(life.frontier, fn(node) {
       consolidation.Memory(node.id, node.level, node.tokens, False)
     })
-  case need <= 0 || left == 0 {
+  case left == 0 {
     True -> life
     False ->
       case
-        consolidation.plan(sized, need, cap, consolidation.Groups, 4, fn(_) {
-          False
-        })
+        consolidation.plan(
+          sized,
+          budget,
+          aim,
+          cap,
+          consolidation.Groups,
+          4,
+          [],
+          written,
+        )
       {
         [] -> life
-        batches ->
-          list.fold(batches, life, fn(life, batch) {
-            let ids = list.map(batch, fn(memory) { memory.id })
-            merge(
-              life,
-              ids,
-              consolidation.target(consolidation.tokens(batch), cap),
-            )
-          })
-          |> level_passes(left - 1)
+        merges -> {
+          let merged =
+            list.fold(merges, life, fn(life, planned) {
+              let ids = list.map(planned.batch, fn(memory) { memory.id })
+              merge(life, ids, planned.target)
+            })
+          let fresh =
+            list.map(upto(merged.next - life.next), fn(n) { life.next + n })
+          level_passes(merged, left - 1, list.append(written, fresh))
+        }
       }
   }
 }

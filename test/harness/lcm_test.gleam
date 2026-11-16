@@ -355,6 +355,44 @@ pub fn a_window_beyond_one_request_is_summarized_in_parts_test() -> Nil {
   runtime.stop(host)
 }
 
+pub fn a_part_cut_at_its_limit_marks_the_combined_summary_cut_off_test() -> Nil {
+  let #(host, session) = host(1_000_000)
+  let ledger = runtime.ledger(host)
+  let history =
+    list.repeat(Nil, 16)
+    |> list.index_map(fn(_, i) { i + 1 })
+    |> list.flat_map(fn(i) {
+      [
+        types.User(int.to_string(i) <> " " <> string.repeat("x", 64_000)),
+        types.Assistant("answer"),
+      ]
+    })
+    |> list.append([types.User("tail")])
+  save(host, history)
+  let assert Ok(_) =
+    runtime.compact_history_scoped(
+      host,
+      runtime.prepared(session),
+      "model",
+      "model",
+      None,
+      "",
+      fn(request) {
+        case
+          string.contains(request.instructions, "This request holds part 1")
+        {
+          True -> Ok(compaction.Summary("the first part, cut", True))
+          False -> Ok(compaction.Summary("finished", False))
+        }
+      },
+      history,
+    )
+  let assert Ok([leaf]) = graph.frontier(lcm_storage(ledger), "lcm-test")
+  leaf.summary |> should.equal("finished")
+  leaf.cut_off |> should.be_true
+  runtime.stop(host)
+}
+
 fn compact(
   host: runtime.Runtime,
   session: runtime.Session,

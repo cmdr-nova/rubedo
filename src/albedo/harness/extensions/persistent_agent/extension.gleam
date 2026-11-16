@@ -648,13 +648,15 @@ fn recent_memories(memories: List(String)) -> Option(String) {
   }
 }
 
-/// Consolidates memories while they take more than `memoryTokens`, down to
-/// six tenths of it: four memories of one level become one a level up, so
-/// older life grows lossier with age and the newest memories keep their
-/// detail (see `consolidation.plan`). Each pass merges its batches side by
-/// side. A merge must cut the text it replaces by a tenth and end before its
-/// output limit, or its sources stay, the round falls back to smaller
-/// batches, and no fold asks for that batch again for a day.
+/// Consolidates memories while they take more than `memoryTokens`, each
+/// round sized to free down to six tenths of it: four memories of one level
+/// become one a level up, so older life grows lossier with age and the
+/// newest memories keep their detail (see `consolidation.plan`). Each pass
+/// merges its batches side by side, and a memory written this compaction is
+/// not merged again until the next one. A merge must cut the text it
+/// replaces by a tenth and end before its output limit, or its sources stay,
+/// the round falls back to smaller batches, and no fold asks for that batch
+/// again for a day.
 fn consolidate(
   config: Config,
   context: compaction.Context,
@@ -679,7 +681,7 @@ fn consolidate(
         consolidation_passes,
         consolidation.Groups,
         failed,
-        False,
+        [],
       )
     }
   }
@@ -693,28 +695,33 @@ fn consolidating(
   passes: Int,
   sizes: consolidation.Sizes,
   failed: List(List(Int)),
-  changed: Bool,
+  written: List(Int),
 ) -> Result(Bool, String) {
-  let held = compaction.scaled(memory_tokens(frontier), scale)
-  let need = compaction.unscaled(held - config.memory_tokens * 6 / 10, scale)
-  use <- bool.guard(need <= 0 || passes == 0, Ok(changed))
-  use memories <- result.try(list.try_map(frontier, memory(context, _)))
-  let batches =
+  let changed = written != []
+  let budget = compaction.unscaled(config.memory_tokens, scale)
+  let aim = compaction.unscaled(config.memory_tokens * 6 / 10, scale)
+  use <- bool.guard(
+    memory_tokens(frontier) <= budget || passes == 0,
+    Ok(changed),
+  )
+  use memories <- result.try(list.try_map(frontier, memory(context, aim, _)))
+  let plan =
     consolidation.plan(
       memories,
-      need,
+      budget,
+      aim,
       merge_cap(),
       sizes,
       lcm.summaries_at_once,
-      fn(batch) { list.contains(failed, ids(batch)) },
+      failed,
+      written,
     )
-  use <- bool.guard(batches == [], Ok(changed))
+  use <- bool.guard(plan == [], Ok(changed))
   let nodes = dict.from_list(list.map(frontier, fn(node) { #(node.id, node) }))
   let batches =
-    list.map(
-      batches,
-      list.filter_map(_, fn(memory) { dict.get(nodes, memory.id) }),
-    )
+    list.map(plan, fn(merge) {
+      list.filter_map(merge.batch, fn(memory) { dict.get(nodes, memory.id) })
+    })
   use spans <- result.try(graph.spans(
     context.storage,
     context.session,
@@ -727,17 +734,19 @@ fn consolidating(
   // Each merge is one unit of this pass, even when it chunks its source.
   let worker = compaction.Context(..context, compacting: fn(_) { Nil })
   let merges =
-    concurrent.map(batches, lcm.summaries_at_once, fn(batch) {
-      merge(worker, batch, spans)
+    list.zip(batches, plan)
+    |> concurrent.map(lcm.summaries_at_once, fn(entry) {
+      let #(batch, planned) = entry
+      merge(worker, batch, planned.target, spans)
       |> result.map(fn(merged) {
         context.compacting(compaction.StepCompleted)
         merged
       })
     })
-  use #(saved, refused, errors) <- result.try(
+  use #(written, refused, errors) <- result.try(
     list.zip(batches, merges)
-    |> list.try_fold(#(False, [], []), fn(outcome, pair) {
-      let #(saved, refused, errors) = outcome
+    |> list.try_fold(#(written, [], []), fn(outcome, pair) {
+      let #(written, refused, errors) = outcome
       case pair {
         #(batch, Ok(merged)) ->
           case kept(merged, batch) {
@@ -750,7 +759,7 @@ fn consolidating(
                 merged.cut_off,
                 graph.memory_voice,
               )
-              |> result.replace(#(True, refused, errors))
+              |> result.map(fn(id) { #([id, ..written], refused, errors) })
             False ->
               failures.record(
                 context.storage,
@@ -758,9 +767,9 @@ fn consolidating(
                 node_ids(batch),
                 clock.system_ms(),
               )
-              |> result.replace(#(saved, [batch, ..refused], errors))
+              |> result.replace(#(written, [batch, ..refused], errors))
           }
-        #(_, Error(reason)) -> Ok(#(saved, refused, [reason, ..errors]))
+        #(_, Error(reason)) -> Ok(#(written, refused, [reason, ..errors]))
       }
     }),
   )
@@ -781,7 +790,7 @@ fn consolidating(
         passes - 1,
         smaller(sizes, refused),
         list.append(failed, list.map(refused, node_ids)),
-        changed || saved,
+        written,
       )
     }
   }
@@ -791,11 +800,12 @@ fn consolidating(
 /// enough to be rewritten alone needs to know whether it already was.
 fn memory(
   context: compaction.Context,
+  aim: Int,
   node: graph.Node,
 ) -> Result(consolidation.Memory, String) {
   let tokens = compaction.estimate_input(types.Assistant(node.summary))
   let sized = consolidation.Memory(node.id, node.depth, tokens, False)
-  case consolidation.oversized(sized, merge_cap()) {
+  case consolidation.oversized(sized, merge_cap(), aim) {
     False -> Ok(sized)
     True -> {
       use children <- result.map(graph.children(context.storage, node.id))
@@ -808,10 +818,6 @@ fn memory(
 /// so a model that thinks first still has room to finish.
 fn merge_cap() -> Int {
   lcm.max_summary_tokens / 2
-}
-
-fn ids(batch: List(consolidation.Memory)) -> List(Int) {
-  list.map(batch, fn(memory) { memory.id })
 }
 
 fn node_ids(batch: List(graph.Node)) -> List(Int) {
@@ -831,10 +837,11 @@ fn smaller(
   }
 }
 
-/// One memory of `batch`, asked to be as long as `consolidation.target`.
+/// One memory of `batch`, asked to be about `target` estimated tokens long.
 fn merge(
   context: compaction.Context,
   batch: List(graph.Node),
+  target: Int,
   spans: Dict(Int, #(Int, Int)),
 ) -> Result(compaction.Summary, String) {
   let inputs =
@@ -845,9 +852,7 @@ fn merge(
         <> node.summary,
       )
     })
-  let tokens = memory_tokens(batch)
-  let instructions =
-    merge_instructions(tokens, consolidation.target(tokens, merge_cap()))
+  let instructions = merge_instructions(memory_tokens(batch), target)
   lcm.summary_with_stage(
     context,
     None,

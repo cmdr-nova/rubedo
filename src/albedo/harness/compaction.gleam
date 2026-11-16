@@ -93,8 +93,9 @@ pub const empty_summary = "summarizer provider returned no text"
 const incomplete_summary = "summarizer reply stopped before it finished"
 
 /// A summarizer's answer. `cut_off` is true when its output limit stopped
-/// the reply and the text was kept anyway; the text then ends with a note
-/// for whoever reads it, which no code matches on.
+/// the reply, or a reply whose text it combines, and the text was kept
+/// anyway; that reply's text ends with a note for whoever reads it, which no
+/// code matches on.
 pub type Summary {
   Summary(text: String, cut_off: Bool)
 }

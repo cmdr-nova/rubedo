@@ -994,9 +994,8 @@ fn summary_parts(inputs: List(types.Input)) -> List(List(types.Input)) {
 }
 
 /// `summary_with`, reporting its progress under `stage`. A summary combined
-/// from parts is `cut_off` only when the reply that combined them was; a part
-/// cut at its limit reaches that reply with its closing note, and its own
-/// flag goes no further.
+/// from parts is `cut_off` when any part or the reply that combined them was;
+/// a part cut at its limit reaches that reply with its closing note.
 pub fn summary_with_stage(
   context: compaction.Context,
   previous: Option(String),
@@ -1043,16 +1042,20 @@ pub fn summary_with_stage(
           )
           |> result.map(fn(summary) {
             context.compacting(compaction.StepCompleted)
-            types.User("[" <> label <> "]\n" <> summary.text)
+            #(
+              types.User("[" <> label <> "]\n" <> summary.text),
+              summary.cut_off,
+            )
           })
         })
         |> result.all,
       )
+      let #(partials, cut) = list.unzip(partials)
       use <- bool.guard(
         summary_cost(partials) >= summary_cost(inputs),
         Error("the summaries of its parts did not reduce the source"),
       )
-      summary_with_stage(
+      use combined <- result.map(summary_with_stage(
         context,
         None,
         partials,
@@ -1060,6 +1063,10 @@ pub fn summary_with_stage(
         combine,
         node_text,
         compaction.Merging,
+      ))
+      compaction.Summary(
+        ..combined,
+        cut_off: combined.cut_off || list.contains(cut, True),
       )
     }
   }
