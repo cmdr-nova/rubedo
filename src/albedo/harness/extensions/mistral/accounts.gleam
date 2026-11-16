@@ -1,10 +1,10 @@
 //// Mistral's bound-profile and plain-profile key selection policies.
 
 import albedo/harness/sdk/credentials
-import albedo/harness/sdk/env
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/openai_api/catalog
+import albedo_env
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{None, Some}
@@ -100,7 +100,7 @@ pub fn endpoint(
 
 fn effective_endpoint(profile: String) -> String {
   case profile {
-    "" -> base_url(env.get("MISTRAL_BASE_URL"))
+    "" -> base_url(albedo_env.get("MISTRAL_BASE_URL"))
     value -> base_url(value)
   }
 }

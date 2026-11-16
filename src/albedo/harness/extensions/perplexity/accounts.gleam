@@ -1,11 +1,11 @@
 //// Perplexity model-account selection and endpoint policy.
 
 import albedo/harness/sdk/credentials
-import albedo/harness/sdk/env
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/profiles as configuration
 import albedo/openai_api/catalog
+import albedo_env
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{None, Some}
@@ -65,7 +65,7 @@ fn profile_endpoint_decoder() -> decode.Decoder(String) {
 }
 
 fn environment_endpoint() -> String {
-  env.get("PERPLEXITY_BASE_URL") |> string.trim
+  albedo_env.get("PERPLEXITY_BASE_URL") |> string.trim
 }
 
 pub fn base_url(endpoint: String) -> String {
@@ -110,7 +110,7 @@ pub fn discovery_key(home: String, endpoint: String) -> Result(String, String) {
   list.flatten([
     inline,
     saved,
-    [env.get("PERPLEXITY_API_KEY") |> string.trim],
+    [albedo_env.get("PERPLEXITY_API_KEY") |> string.trim],
   ])
   |> list.find(fn(key) { key != "" })
   |> result.replace_error(

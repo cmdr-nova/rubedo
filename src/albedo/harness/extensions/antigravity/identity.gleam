@@ -1,8 +1,8 @@
 //// The identity Antigravity requests present: the OAuth client, the client
 //// version in the user agent, and the session number.
 
-import albedo/harness/sdk/env
 import albedo/harness/sdk/file
+import albedo_env
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/int
@@ -58,7 +58,7 @@ pub fn user_agent_for(version: String) -> String {
 }
 
 fn effective_version(fallback: String) -> String {
-  case env.get("ALBEDO_ANTIGRAVITY_VERSION") {
+  case albedo_env.get("ALBEDO_ANTIGRAVITY_VERSION") {
     "" -> fallback
     pinned -> pinned
   }

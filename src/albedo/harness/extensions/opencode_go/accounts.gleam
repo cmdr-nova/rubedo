@@ -1,7 +1,6 @@
 //// OpenCode Go's mixed Console subscription and plain-key policy.
 
 import albedo/harness/sdk/credentials
-import albedo/harness/sdk/env
 import albedo/harness/sdk/http
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth
@@ -9,6 +8,7 @@ import albedo/harness/sdk/rotation
 import albedo/openai_api/catalog as model_catalog
 import albedo/openai_api/types
 import albedo_clock
+import albedo_env
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -60,7 +60,7 @@ const default_console = "https://opencode.ai/console"
 /// The OpenCode Console server, read from the environment each time so a test
 /// can point a running daemon at a local server.
 fn console_server() -> String {
-  case env.get("OPENCODE_CONSOLE_SERVER") {
+  case albedo_env.get("OPENCODE_CONSOLE_SERVER") {
     "" -> default_console
     value -> model_catalog.root(value)
   }
@@ -372,7 +372,7 @@ fn profile(home: String, name: String) -> Result(Profile, String) {
       model_catalog.root(
         first([
           endpoint,
-          env.get("OPENCODE_GO_BASE_URL"),
+          albedo_env.get("OPENCODE_GO_BASE_URL"),
           default_endpoint,
         ]),
       ),
@@ -542,7 +542,7 @@ fn refresh(previous: Subscription) -> Result(Subscription, String) {
     model_catalog.root(
       first([
         previous.server,
-        env.get("OPENCODE_CONSOLE_SERVER"),
+        albedo_env.get("OPENCODE_CONSOLE_SERVER"),
         default_console,
       ]),
     )

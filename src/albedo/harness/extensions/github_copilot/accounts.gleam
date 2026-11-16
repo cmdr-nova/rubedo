@@ -3,7 +3,6 @@
 
 import albedo/harness/extensions/github_copilot/wire
 import albedo/harness/sdk/credentials
-import albedo/harness/sdk/env
 import albedo/harness/sdk/http
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth
@@ -11,6 +10,7 @@ import albedo/harness/sdk/rotation
 import albedo/openai_api/catalog as model_catalog
 import albedo/openai_api/types
 import albedo_clock
+import albedo_env
 import albedo_process/memo
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -315,7 +315,7 @@ fn github_web() -> String {
 }
 
 fn override(name: String, default: String) -> String {
-  case env.get(name) {
+  case albedo_env.get(name) {
     "" -> default
     value -> model_catalog.root(value)
   }

@@ -51,6 +51,7 @@ import albedo/harness/sdk/usage_feed
 import albedo/startup
 import albedo/within
 import albedo_clock
+import albedo_env
 import gleam/bit_array
 import gleam/bool
 import gleam/bytes_tree
@@ -421,7 +422,7 @@ fn route_trusted(
 }
 
 fn configured_list(name: String) -> List(String) {
-  lifecycle.env(name)
+  albedo_env.get(name)
   |> string.split(",")
   |> list.map(string.trim)
   |> list.filter(fn(value) {
@@ -972,7 +973,7 @@ pub fn main() -> Nil {
     })
   // A failed disk snapshot falls back to background preloading.
   boot_code.start()
-  lifecycle.watch_parent(lifecycle.env("ALBEDO_PARENT_PID"))
+  lifecycle.watch_parent(albedo_env.get("ALBEDO_PARENT_PID"))
   process.sleep_forever()
 }
 
@@ -988,7 +989,7 @@ fn default_budget_mb() -> Int {
 
 /// An operator's limit, clamped to a range this daemon can honour.
 fn setting(name: String, fallback: Int, low: Int, high: Int) -> Int {
-  case int.parse(string.trim(lifecycle.env(name))) {
+  case int.parse(string.trim(albedo_env.get(name))) {
     Ok(value) -> int.clamp(value, low, high)
     Error(_) -> fallback
   }
@@ -1246,7 +1247,7 @@ fn protocol_server(
           ),
         ),
       ),
-      #("build", case lifecycle.env("ALBEDO_BUILD") {
+      #("build", case albedo_env.get("ALBEDO_BUILD") {
         "" -> json.null()
         build -> json.string(build)
       }),

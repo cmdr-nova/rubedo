@@ -4,13 +4,13 @@ import albedo/harness/capabilities
 import albedo/harness/file_fingerprint
 import albedo/harness/file_info
 import albedo/harness/project_files
-import albedo/harness/sdk/env
 import albedo/harness/sdk/file
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/shipped
 import albedo_bytes/digest
 import albedo_bytes/term_codec
+import albedo_env
 import albedo_protect
 import gleam/bit_array
 import gleam/crypto
@@ -254,7 +254,7 @@ pub fn named(
 
 /// The user's home directory, whose `.agents` and `.albedo` hold global files.
 pub fn home() -> String {
-  env.get("HOME")
+  albedo_env.get("HOME")
 }
 
 /// The selected files' context and any warnings about skipped files.

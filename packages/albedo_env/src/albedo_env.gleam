@@ -1,5 +1,5 @@
-//// Environment variable lookups that distinguish an unset variable from an
-//// empty one.
+//// Environment variable lookups. `lookup` distinguishes an unset variable
+//// from an empty one, and `get` reads both as `""`.
 
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -14,6 +14,11 @@ pub fn lookup(name: String) -> Option(String) {
     Ok(False) -> None
     _ -> Some(characters_to_binary(value))
   }
+}
+
+/// The value of environment variable `name`, or `""` when it is unset.
+pub fn get(name: String) -> String {
+  option.unwrap(lookup(name), "")
 }
 
 @external(erlang, "os", "getenv")

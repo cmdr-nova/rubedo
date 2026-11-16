@@ -1,6 +1,6 @@
 //// Immutable Agent Skills catalog snapshots and on-demand activation.
 
-import albedo/harness/sdk/env
+import albedo_env
 
 import albedo/harness/project_files
 import albedo/harness/shipped
@@ -375,7 +375,7 @@ fn find(catalog: Catalog, name: String) -> Result(Skill, String) {
 }
 
 pub fn native_home() -> String {
-  env.get("HOME")
+  albedo_env.get("HOME")
 }
 
 /// Skills shipped with albedo live in priv/skills. The empty string, when

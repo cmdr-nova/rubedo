@@ -348,6 +348,15 @@
   "bedrock_effort_catalog_test.py",
   "key_endpoints_test.py",
 ]
+"packages/albedo_env/src/albedo_env.gleam" = [
+  "proxy_test.py",
+  "github_copilot_test.py",
+  "mistral_test.py",
+  "perplexity_test.py",
+  "opencode_go_login_test.py",
+  "bedrock_effort_catalog_test.py",
+  "key_endpoints_test.py",
+]
 "src/albedo/harness/sdk/credentials.gleam" = [
   "credentials_test.py",
   "accounts_test.py",

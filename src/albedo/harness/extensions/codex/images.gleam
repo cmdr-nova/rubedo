@@ -1,9 +1,9 @@
 //// Codex image generation wire albedo_http. Shared imagegen admission owns
 //// the worker that calls it.
 
-import albedo/harness/sdk/env
 import albedo/harness/sdk/network_context
 import albedo_clock
+import albedo_env
 import albedo_http
 import gleam/bit_array
 import gleam/list
@@ -54,7 +54,7 @@ fn destination(
     "https://chatgpt.com/backend-api/codex" <> path
       if path == "/images/generations" || path == "/images/edits"
     ->
-      case env.get("ALBEDO_TEST_CODEX_IMAGE_ENDPOINT") {
+      case albedo_env.get("ALBEDO_TEST_CODEX_IMAGE_ENDPOINT") {
         "" -> Ok(codex_base <> path)
         endpoint
           if token == "image-fixture-access"

@@ -1,6 +1,6 @@
 name = "albedo_env"
 version = "0.1.0"
-description = "What the host environment holds: variables that tell unset from empty, logger messages, and file status and revisions"
+description = "What the host environment holds: variables, unset told from empty when asked, logger messages, and file status and revisions"
 # The albedo repository's licence; see robot-docs/workspace-packages.md.
 licences = ["AGPL-3.0-only"]
 gleam = ">= 1.19.0"

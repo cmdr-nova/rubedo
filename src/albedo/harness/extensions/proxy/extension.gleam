@@ -6,7 +6,6 @@ import albedo_clock
 
 import albedo/harness/extensions/proxy/chat
 import albedo/harness/sdk/capability
-import albedo/harness/sdk/env
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api
 import albedo/harness/sdk/profiles as configuration
@@ -15,6 +14,7 @@ import albedo/openai_api/refusal
 import albedo/openai_api/types
 import albedo_bytes/digest
 import albedo_bytes/ids
+import albedo_env
 import gleam/bytes_tree
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -59,7 +59,7 @@ fn admission(path: List(String), method: Method) -> extension.Admission {
 }
 
 fn allow_anonymous() -> Bool {
-  env.get("ALBEDO_PROXY_ALLOW_ANONYMOUS") == "1"
+  albedo_env.get("ALBEDO_PROXY_ALLOW_ANONYMOUS") == "1"
 }
 
 fn handle(

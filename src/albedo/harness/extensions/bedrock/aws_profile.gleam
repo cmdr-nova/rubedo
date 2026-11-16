@@ -1,10 +1,10 @@
 //// AWS credential_process and static keys in the active shared profile.
 //// Re-read each call; SSO, role chaining and instance metadata are not resolved.
 
-import albedo/harness/sdk/env
 import albedo/harness/sdk/file
 import albedo/harness/sdk/network_context
 import albedo_bytes/scalars
+import albedo_env
 import albedo_http/route
 import albedo_ports/subprocess
 import aws_sigv4
@@ -43,9 +43,9 @@ pub fn resolve() -> Result(aws_sigv4.Credentials, String) {
 /// own `region` key in `~/.aws/config` (every other field there, including
 /// `credential_process`, is read the same way). `""` when none name one.
 pub fn region() -> String {
-  case env.get("AWS_REGION") {
+  case albedo_env.get("AWS_REGION") {
     "" ->
-      case env.get("AWS_DEFAULT_REGION") {
+      case albedo_env.get("AWS_DEFAULT_REGION") {
         "" -> profile_region()
         region -> region
       }
@@ -62,7 +62,7 @@ fn profile_region() -> String {
 }
 
 fn active_profile() -> String {
-  case env.get("AWS_PROFILE") {
+  case albedo_env.get("AWS_PROFILE") {
     "" -> "default"
     name -> name
   }
@@ -205,15 +205,15 @@ pub fn config_header(profile: String) -> String {
 }
 
 fn config_path() -> String {
-  case env.get("AWS_CONFIG_FILE") {
-    "" -> env.get("HOME") <> "/.aws/config"
+  case albedo_env.get("AWS_CONFIG_FILE") {
+    "" -> albedo_env.get("HOME") <> "/.aws/config"
     path -> path
   }
 }
 
 fn credentials_path() -> String {
-  case env.get("AWS_SHARED_CREDENTIALS_FILE") {
-    "" -> env.get("HOME") <> "/.aws/credentials"
+  case albedo_env.get("AWS_SHARED_CREDENTIALS_FILE") {
+    "" -> albedo_env.get("HOME") <> "/.aws/credentials"
     path -> path
   }
 }

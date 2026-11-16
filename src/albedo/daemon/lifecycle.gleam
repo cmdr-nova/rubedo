@@ -22,17 +22,12 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
 
-/// The value of environment variable `name`, or `""` when it is unset.
-pub fn env(name: String) -> String {
-  albedo_env.lookup(name) |> option.unwrap("")
-}
-
 /// The home and bearer token this daemon serves, including on a direct
 /// start. The home is made private to its owner. A token from
 /// `ALBEDO_TOKEN` must be at least 32 bytes.
 pub fn defaults() -> Result(#(String, String), String) {
   let failed = fn(reason) { "daemon defaults failed: error:" <> reason }
-  use home <- result.try(case env("ALBEDO_HOME") {
+  use home <- result.try(case albedo_env.get("ALBEDO_HOME") {
     "" -> home_default() |> result.replace_error(failed("badarg"))
     specified -> Ok(absname(specified))
   })
@@ -46,7 +41,7 @@ pub fn defaults() -> Result(#(String, String), String) {
     |> posix
     |> result.map_error(fn(reason) { failed(badmatch(reason)) }),
   )
-  use token <- result.try(case env("ALBEDO_TOKEN") {
+  use token <- result.try(case albedo_env.get("ALBEDO_TOKEN") {
     "" -> Ok(digest.hex(crypto.strong_random_bytes(32)))
     supplied ->
       case bit_array.byte_size(<<supplied:utf8>>) >= 32 {
