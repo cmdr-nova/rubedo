@@ -10,8 +10,10 @@ import albedo/gemini_api/request as gemini_request
 import albedo/gemini_api/stream as gemini_stream
 import albedo/harness/sdk/opencode_gateway as gateway
 import albedo/openai_api
+import albedo/openai_api/refusal as openai_refusal
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/types.{type Error, type Request}
+import gleam/list
 import gleam/option.{None}
 import gleam/result
 import gleam/string
@@ -93,7 +95,11 @@ pub fn stream(
         headers(client),
         request,
       ))
-      openai_api.exchange(exchange, gateway.responses_reducer(), on_event)
+      openai_api.exchange(
+        openai_api.Exchange(..exchange, refusal:),
+        gateway.responses_reducer(),
+        on_event,
+      )
     }
     MessagesRoute -> {
       use exchange <- result.try(encode_messages(
@@ -115,6 +121,40 @@ pub fn stream(
       ))
       openai_api.exchange(exchange, gemini_stream.reducer(), on_event)
     }
+  }
+}
+
+/// OpenCode Go's failures on any route. A 403 refuses a model the plan does
+/// not include, and a 429 is lasting when it names a usage limit or a plan
+/// window, which its body does only by name or in words.
+pub fn refusal(status: Int, body: String) -> Error {
+  case openai_refusal.openai(status, body), status {
+    types.Refused(_, at, detail), 403 ->
+      types.Refused(types.AccountBlocked(types.NotEntitled), at, detail)
+    types.Refused(_, at, detail), 429 -> {
+      let lasting =
+        openai_refusal.spent_quota(body)
+        || list.any(
+          [
+            "usage_limit",
+            "UsageLimit",
+            "RateLimit",
+            "monthly",
+            "weekly",
+            "rolling",
+          ],
+          string.contains(body, _),
+        )
+      types.Refused(
+        openai_refusal.limited(case lasting {
+          True -> types.Lasting
+          False -> types.Brief
+        }),
+        at,
+        detail,
+      )
+    }
+    refused, _ -> refused
   }
 }
 
@@ -156,7 +196,7 @@ pub fn encode_messages(
     None,
     client.max_event_bytes,
     True,
-    refusal: types.HttpError,
+    refusal:,
   )
 }
 
@@ -181,7 +221,7 @@ pub fn encode_gemini(
     None,
     client.max_event_bytes,
     True,
-    refusal: types.HttpError,
+    refusal:,
   )
 }
 
@@ -197,11 +237,7 @@ pub fn stream_chat(
     gateway.encode_openai,
   ))
   openai_api.exchange(
-    openai_api.Exchange(
-      ..prepared,
-      headers: headers(client),
-      refusal: types.HttpError,
-    ),
+    openai_api.Exchange(..prepared, headers: headers(client), refusal:),
     reducer.reducer_with(client.connection.protocol, gateway.cost),
     on_event,
   )

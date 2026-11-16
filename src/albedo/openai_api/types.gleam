@@ -792,7 +792,6 @@ pub fn phase_name(phase: TimeoutPhase) -> String {
 
 pub type Error {
   InvalidRequest(String)
-  HttpError(status: Int, body: String)
   ConnectionError(String)
   /// No byte came for `waited_ms` while the request was in `phase`.
   Timeout(phase: TimeoutPhase, waited_ms: Int)
@@ -800,7 +799,6 @@ pub type Error {
   InvalidEvent(String)
   EventTooLarge
   UnexpectedEnd
-  ProviderError(message: String)
   Unsupported(String)
   /// The provider answered with a failure, decoded once by the wire that
   /// spoke to it. `status` is the HTTP status when one carried it; `detail` is

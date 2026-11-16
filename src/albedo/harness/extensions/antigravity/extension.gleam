@@ -329,21 +329,17 @@ fn profile_pool(
 ) -> rotation.Pool(Connection) {
   rotation.Pool(
     current: fn() { connect(home, session, profile, meter) },
-    mark: fn(access, error) {
-      case error {
-        types.Refused(types.RateLimited(limit), ..) ->
-          case limited(home, profile, access, limit, meter) {
-            Ok(limit) ->
-              Some(rotation.Marked(
-                case limit.lasting {
-                  True -> rotation.Lasting
-                  False -> rotation.Brief
-                },
-                room: limit.next != "",
-              ))
-            Error(_) -> None
-          }
-        _ -> None
+    mark: fn(access, limit) {
+      case limited(home, profile, access, limit, meter) {
+        Ok(limit) ->
+          Some(rotation.Marked(
+            case limit.lasting {
+              True -> types.Lasting
+              False -> types.Brief
+            },
+            room: limit.next != "",
+          ))
+        Error(_) -> None
       }
     },
     same: fn(a, b) { a.access.token == b.access.token },

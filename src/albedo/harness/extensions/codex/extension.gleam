@@ -337,12 +337,8 @@ fn profile_pool_with_fast(
 ) -> rotation.Pool(Connection) {
   rotation.Pool(
     current: fn() { connect(home, session, profile) },
-    mark: fn(client, error) {
-      case error {
-        types.Refused(types.RateLimited(limit), ..) ->
-          limited(home, profile, client, limit) |> rotation.mark_limit
-        _ -> None
-      }
+    mark: fn(client, limit) {
+      limited(home, profile, client, limit) |> rotation.mark_limit
     },
     same: fn(a, b) {
       rotation.same_client(a.client.connection, b.client.connection)

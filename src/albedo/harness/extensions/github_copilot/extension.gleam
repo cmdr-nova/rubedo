@@ -111,9 +111,8 @@ pub fn pool(
           ))
       }
     },
-    mark: fn(connection, error) {
-      use body <- option.then(rotation.raw_body(error))
-      accounts.mark(home, profile, keys, connection.access, body)
+    mark: fn(connection, limit) {
+      accounts.mark(home, profile, keys, connection.access, limit)
       |> rotation.mark_limit
     },
     same: fn(a, b) {
@@ -141,8 +140,8 @@ pub fn explain_key(
   error: types.Error,
 ) -> Option(String) {
   case error {
-    types.HttpError(429, body) ->
-      case accounts.mark(home, profile, keys, client.access, body) {
+    types.Refused(types.RateLimited(limit), ..) ->
+      case accounts.mark(home, profile, keys, client.access, limit) {
         Ok(limit) if limit.next != "" ->
           Some(rotation.next_turn_message(
             "GitHub Copilot limit reached until " <> limit.until,
@@ -156,30 +155,30 @@ pub fn explain_key(
 
 fn explain(error: types.Error) -> Option(String) {
   case error {
-    types.HttpError(401, _) ->
+    types.Refused(types.CredentialRejected, ..) ->
       Some(
         "GitHub Copilot rejected this credential; run /login to sign in again, or check GITHUB_TOKEN",
       )
-    types.HttpError(403, body) ->
+    types.Refused(types.AccountBlocked(types.NotEntitled), _, detail) ->
       Some(with_detail(
         "GitHub Copilot refused this request (is the account entitled to the model?)",
-        body,
+        detail,
       ))
-    types.HttpError(404, _) ->
+    types.Refused(types.ModelUnavailable, ..) ->
       Some("GitHub Copilot does not serve this model; choose another in /model")
-    types.HttpError(429, body) ->
-      Some(with_detail("GitHub Copilot request limit reached", body))
-    types.HttpError(status, body) ->
+    types.Refused(types.RateLimited(_), _, detail) ->
+      Some(with_detail("GitHub Copilot request limit reached", detail))
+    types.Refused(_, Some(status), detail) ->
       Some(with_detail(
         "GitHub Copilot error (" <> int.to_string(status) <> ")",
-        body,
+        detail,
       ))
     _ -> None
   }
 }
 
-fn with_detail(prefix: String, body: String) -> String {
-  case string.trim(rotation.error_message(body)) {
+fn with_detail(prefix: String, detail: String) -> String {
+  case string.trim(detail) {
     "" -> prefix
     detail -> prefix <> ": " <> detail
   }

@@ -125,7 +125,7 @@ fn resolve(
       rotation.Pool(
         current: fn() { authenticate(context, Some(auth.auth)) },
         // Claude has no account hopping or backoff on 429.
-        mark: fn(_, _) { Some(rotation.Marked(rotation.Lasting, False)) },
+        mark: fn(_, _) { Some(rotation.Marked(types.Lasting, False)) },
         same: fn(a, b) { a.auth == b.auth },
         stream: fn(connection, request, on_event) {
           let auth = connection.auth

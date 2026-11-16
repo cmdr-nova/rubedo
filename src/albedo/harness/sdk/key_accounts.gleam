@@ -56,16 +56,10 @@ pub fn pool(
       use client <- result.map(connect(account))
       Connection(account, client)
     },
-    mark: fn(connection, error) {
-      case error {
-        types.Refused(types.RateLimited(limit), ..) ->
-          mark_limited(connection.account, case limit.limit {
-            Some(types.Lasting) -> rotation.Lasting
-            _ -> rotation.Brief
-          })
-          |> rotation.mark_limit
-        _ -> None
-      }
+    // A key's 429 always counts against it, as brief unless it says lasting.
+    mark: fn(connection, limit) {
+      mark_limited(connection.account, option.unwrap(limit.limit, types.Brief))
+      |> rotation.mark_limit
     },
     same: fn(a, b) {
       a.client.base_url == b.client.base_url
@@ -233,12 +227,9 @@ pub fn label(account: Account) -> String {
 /// update failed. This does not select a replacement account.
 pub fn mark_limited(
   account: Account,
-  limit: rotation.Limit,
+  limit: types.Limit,
 ) -> Result(rotation.Limited, String) {
-  let lasting = case limit {
-    rotation.Brief -> False
-    rotation.Lasting -> True
-  }
+  let lasting = limit == types.Lasting
   mark_selected(
     account.profile.home,
     account.profile.store,

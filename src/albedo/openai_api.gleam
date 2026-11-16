@@ -212,7 +212,7 @@ fn wire(exchange: Exchange) -> stream_http.Wire(sse.Parser, sse.Event) {
     body: fn(headers) {
       case event_stream(headers) || !exchange.require_event_stream {
         True -> stream_http.Pump
-        False -> stream_http.HttpError
+        False -> stream_http.FailureBody
       }
     },
     settle: stream_http.BeforeEnd,

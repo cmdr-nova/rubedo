@@ -21,6 +21,7 @@ import albedo/harness/extensions/antigravity/catalog
 import albedo/harness/extensions/antigravity/stream as antigravity
 import albedo/openai_api as openai
 import albedo/openai_api/cost
+import albedo/openai_api/refusal
 import albedo/openai_api/types
 import gleam/float
 import gleam/int
@@ -191,7 +192,7 @@ fn exchange(url: String) -> openai.Exchange {
     None,
     8 * 1024 * 1024,
     require_event_stream: True,
-    refusal: types.HttpError,
+    refusal: refusal.openai,
   )
 }
 

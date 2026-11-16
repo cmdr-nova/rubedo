@@ -121,9 +121,8 @@ pub fn pool(
 ) -> rotation.Pool(Connection) {
   rotation.Pool(
     current: fn() { connect(home, profile, session, keys) },
-    mark: fn(connection, error) {
-      use body <- option.then(rotation.raw_body(error))
-      limited(home, profile, keys, connection, body) |> rotation.mark_limit
+    mark: fn(connection, limit) {
+      limited(home, profile, keys, connection, limit) |> rotation.mark_limit
     },
     same: fn(a, b) {
       rotation.same_client(a.client.connection, b.client.connection)
@@ -177,9 +176,9 @@ fn limited(
   profile: String,
   keys: KeyEnvironment,
   client: Connection,
-  body: String,
+  limit: types.RateLimit,
 ) -> Result(rotation.Limited, Nil) {
-  accounts.limited(home, profile, keys, client.account, body)
+  accounts.limited(home, profile, keys, client.account, limit)
   |> result.replace_error(Nil)
 }
 
@@ -192,8 +191,8 @@ pub fn explain_key(
   error: types.Error,
 ) -> Option(String) {
   case error {
-    types.HttpError(429, body) ->
-      case limited(home, profile, keys, client, body) {
+    types.Refused(types.RateLimited(limit), ..) ->
+      case limited(home, profile, keys, client, limit) {
         Ok(limit) if limit.next != "" ->
           Some(rotation.next_turn_message(
             "OpenCode Go limit reached until " <> limit.until,
@@ -207,25 +206,25 @@ pub fn explain_key(
 
 fn explain(error: types.Error) -> Option(String) {
   case error {
-    types.HttpError(401, _) ->
+    types.Refused(types.CredentialRejected, ..) ->
       Some(
         "OpenCode Go rejected the credential; run /login to reconnect your OpenCode Go account or check OPENCODE_API_KEY",
       )
-    types.HttpError(403, body) ->
-      Some(with_detail("OpenCode Go access refused", body))
-    types.HttpError(429, body) ->
-      Some(with_detail("OpenCode Go request limit reached", body))
-    types.HttpError(status, body) ->
+    types.Refused(types.AccountBlocked(types.NotEntitled), _, detail) ->
+      Some(with_detail("OpenCode Go access refused", detail))
+    types.Refused(types.RateLimited(_), _, detail) ->
+      Some(with_detail("OpenCode Go request limit reached", detail))
+    types.Refused(_, Some(status), detail) ->
       Some(with_detail(
         "OpenCode Go error (" <> int.to_string(status) <> ")",
-        body,
+        detail,
       ))
     _ -> None
   }
 }
 
-fn with_detail(prefix: String, body: String) -> String {
-  case string.trim(rotation.error_message(body)) {
+fn with_detail(prefix: String, detail: String) -> String {
+  case string.trim(detail) {
     "" -> prefix
     detail -> prefix <> ": " <> detail
   }

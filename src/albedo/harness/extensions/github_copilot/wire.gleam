@@ -12,6 +12,7 @@ import albedo/anthropic_api/stream as messages_stream
 import albedo/openai_api
 import albedo/openai_api/bridge
 import albedo/openai_api/cost
+import albedo/openai_api/refusal as openai_refusal
 import albedo/openai_api/request as openai_request
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/types.{type Error, type Request, Responses}
@@ -166,7 +167,7 @@ pub fn stream(
         openai_api.Exchange(
           ..prepared,
           headers: headers(client, request),
-          refusal: types.HttpError,
+          refusal:,
         ),
         reducer.reducer_with(client.connection.protocol, cost),
         on_event,
@@ -206,6 +207,34 @@ pub fn cost(frame: Dynamic) -> Option(types.Cost) {
 /// credit costs one cent.
 const nanos_per_dollar = 100_000_000_000.0
 
+/// Copilot's failures on any of its routes. A 403 refuses a model the account
+/// is not entitled to, a 404 a model it does not serve, and a 429 is lasting
+/// when its words say quota or rate limit, since Copilot names no code for it.
+pub fn refusal(status: Int, body: String) -> Error {
+  case openai_refusal.openai(status, body), status {
+    types.Refused(_, at, detail), 403 ->
+      types.Refused(types.AccountBlocked(types.NotEntitled), at, detail)
+    types.Refused(_, at, detail), 404 ->
+      types.Refused(types.ModelUnavailable, at, detail)
+    types.Refused(_, at, detail), 429 -> {
+      let lower = string.lowercase(body)
+      let lasting =
+        string.contains(lower, "quota")
+        || string.contains(lower, "rate limit")
+        || openai_refusal.spent_quota(body)
+      types.Refused(
+        openai_refusal.limited(case lasting {
+          True -> types.Lasting
+          False -> types.Brief
+        }),
+        at,
+        detail,
+      )
+    }
+    refused, _ -> refused
+  }
+}
+
 /// A ChatCompletions-projected request as a Copilot `/responses` exchange.
 pub fn encode_responses(
   client: Client,
@@ -222,7 +251,7 @@ pub fn encode_responses(
     None,
     client.connection.max_event_bytes,
     True,
-    refusal: types.HttpError,
+    refusal:,
   )
 }
 
@@ -264,7 +293,7 @@ pub fn encode_messages(
     None,
     client.connection.max_event_bytes,
     True,
-    refusal: types.HttpError,
+    refusal:,
   )
 }
 

@@ -5,6 +5,7 @@
 import albedo/clock
 import albedo/harness/extensions/bedrock/converse_http
 import albedo/openai_api
+import albedo/openai_api/refusal
 import albedo/openai_api/stream
 import albedo/openai_api/transport
 import albedo/openai_api/types
@@ -277,7 +278,7 @@ fn exchange(fixture: Fixture) -> openai_api.Exchange {
     None,
     65_536,
     True,
-    refusal: types.HttpError,
+    refusal: refusal.openai,
   )
 }
 

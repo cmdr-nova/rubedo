@@ -8,6 +8,7 @@ import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/openai_api/catalog as model_catalog
+import albedo/openai_api/types
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -690,14 +691,9 @@ pub fn limited(
   name: String,
   keys: KeyEnvironment,
   account: credentials.Stored(Account),
-  body: String,
+  limit: types.RateLimit,
 ) -> Result(rotation.Limited, String) {
-  let lasting =
-    rotation.key_lasting(body)
-    || list.any(
-      ["usage_limit", "UsageLimit", "RateLimit", "monthly", "weekly", "rolling"],
-      fn(v) { string.contains(body, v) },
-    )
+  let lasting = limit.limit == Some(types.Lasting)
   let until =
     clock.system_ms()
     + case lasting {

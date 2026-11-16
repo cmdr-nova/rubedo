@@ -67,9 +67,15 @@ fn limited_stream(
     process.send(tried, key(account))
     case list.contains(limited, key(account)) {
       True -> Error(refused)
-      False -> Error(types.HttpError(500, "sibling answered"))
+      False -> Error(refusal.openai(500, "sibling answered"))
     }
   }
+}
+
+/// The limit a wire's refusal carries, as the rotation hands it to `mark`.
+fn limit_of(refused: types.Error) -> types.RateLimit {
+  let assert types.Refused(types.RateLimited(limit), ..) = refused
+  limit
 }
 
 /// A rotation that ended on a 429 limit, whatever reset time it carried.
@@ -100,7 +106,7 @@ pub fn an_impatient_request_neither_hops_nor_waits_test() -> Nil {
   let pool =
     rotation.Pool(
       current: fn() { Ok("a2") },
-      mark: fn(_, _) { Some(rotation.Marked(rotation.Brief, True)) },
+      mark: fn(_, _) { Some(rotation.Marked(types.Brief, True)) },
       same: fn(a, b) { a == b },
       stream: limited_stream(
         ["a1", "a2"],
@@ -272,7 +278,7 @@ pub fn antigravity_claude_quota_leaves_gemini_served_test() -> Nil {
     rotation.Budget(8, 0, no_wait, False),
     fn(_) { Nil },
   )
-  |> should.equal(Error(types.HttpError(500, "sibling answered")))
+  |> should.equal(Error(refusal.openai(500, "sibling answered")))
   let attempts = drain(tried, [])
   attempts |> should.equal(["a1", "a2"])
 
@@ -408,7 +414,7 @@ pub fn antigravity_hands_off_when_one_account_is_spent_test() -> Nil {
     rotation.Budget(8, 0, no_wait, False),
     fn(_) { Nil },
   )
-  |> should.equal(Error(types.HttpError(500, "sibling answered")))
+  |> should.equal(Error(refusal.openai(500, "sibling answered")))
   let attempts = drain(tried, [])
   attempts |> list.length |> should.equal(2)
   list.first(attempts) |> should.equal(Ok(first.access.token))
@@ -506,7 +512,7 @@ pub fn codex_revocation_prunes_rotations_without_unbinding_last_members_test() -
       process.send(tried, client.connection.api_key)
       case client.connection.api_key {
         "codex-one" -> Error(codex_wire.refusal(401, "revoked"))
-        _ -> Error(types.HttpError(500, "sibling answered"))
+        _ -> Error(refusal.openai(500, "sibling answered"))
       }
     })
   let assert Ok(first) = pool.current()
@@ -518,7 +524,7 @@ pub fn codex_revocation_prunes_rotations_without_unbinding_last_members_test() -
     rotation.Budget(8, 0, no_wait, False),
     fn(_) { Nil },
   )
-  |> should.equal(Error(types.HttpError(500, "sibling answered")))
+  |> should.equal(Error(refusal.openai(500, "sibling answered")))
   drain(tried, []) |> should.equal(["codex-one", "codex-two"])
   list.each(["pinned", "last"], fn(profile) {
     let unavailable =
@@ -550,14 +556,14 @@ pub fn codex_limit_summaries_only_offer_bound_accounts_test() -> Nil {
   list.each(["plain", "pinned"], fn(profile) {
     let pool = codex.profile_pool(home, "limits", profile, plain_stream)
     let assert Ok(first) = pool.current()
-    pool.mark(first, codex_wire.refusal(429, body))
-    |> should.equal(Some(rotation.Marked(rotation.Lasting, False)))
+    pool.mark(first, limit_of(codex_wire.refusal(429, body)))
+    |> should.equal(Some(rotation.Marked(types.Lasting, False)))
   })
   let rotating = codex.profile_pool(home, "limits", "rotating", plain_stream)
   let assert Ok(second) = rotating.current()
   second.client.connection.api_key |> should.equal("codex-two")
-  rotating.mark(second, codex_wire.refusal(429, body))
-  |> should.equal(Some(rotation.Marked(rotation.Lasting, False)))
+  rotating.mark(second, limit_of(codex_wire.refusal(429, body)))
+  |> should.equal(Some(rotation.Marked(types.Lasting, False)))
   cleanup(root)
 }
 
@@ -618,7 +624,7 @@ pub fn openai_rotates_only_between_explicit_key_accounts_test() -> Nil {
     rotation.Budget(8, 0, no_wait, False),
     fn(_) { Nil },
   )
-  |> should.equal(Error(types.HttpError(500, "sibling answered")))
+  |> should.equal(Error(refusal.openai(500, "sibling answered")))
   drain(tried, []) |> should.equal([first_key, second_key])
   // The limited key waits its turn; the sibling keeps its own base url.
   let assert Ok(next) = pool.current()
@@ -654,7 +660,7 @@ pub fn opencode_go_rotates_and_sends_session_header_test() -> Nil {
       ..pool,
       stream: limited_stream(
         [first_key],
-        types.HttpError(429, body),
+        opencode_go_wire.refusal(429, body),
         tried,
         fn(client: opencode_go.Connection) { client.client.connection.api_key },
       ),
@@ -665,7 +671,7 @@ pub fn opencode_go_rotates_and_sends_session_header_test() -> Nil {
     rotation.Budget(8, 0, no_wait, False),
     fn(_) { Nil },
   )
-  |> should.equal(Error(types.HttpError(500, "sibling answered")))
+  |> should.equal(Error(refusal.openai(500, "sibling answered")))
   drain(tried, []) |> should.equal([first_key, second_key])
   let assert Ok(next) = pool.current()
   next.client.connection.api_key |> should.equal(second_key)
@@ -676,8 +682,8 @@ pub fn opencode_go_rotates_and_sends_session_header_test() -> Nil {
   let fixed =
     opencode_go.pool(home, "rotating", "pinned", key_environment.empty())
   let assert Ok(fixed_first) = fixed.current()
-  let assert Some(rotation.Marked(rotation.Lasting, False)) =
-    fixed.mark(fixed_first, types.HttpError(429, body))
+  let assert Some(rotation.Marked(types.Lasting, False)) =
+    fixed.mark(fixed_first, limit_of(opencode_go_wire.refusal(429, body)))
   cleanup(root)
 }
 
@@ -712,7 +718,7 @@ pub fn opencode_go_plain_and_pinned_profiles_do_not_hop_test() -> Nil {
         ..pool,
         stream: limited_stream(
           [first_key],
-          types.HttpError(429, body),
+          opencode_go_wire.refusal(429, body),
           tried,
           fn(client: opencode_go.Connection) {
             client.client.connection.api_key
@@ -725,7 +731,7 @@ pub fn opencode_go_plain_and_pinned_profiles_do_not_hop_test() -> Nil {
       rotation.Budget(8, 0, no_wait, False),
       fn(_) { Nil },
     )
-    |> should.equal(Error(types.HttpError(429, body)))
+    |> should.equal(Error(opencode_go_wire.refusal(429, body)))
     drain(tried, []) |> should.equal([first_key])
     let assert Ok(again) = pool.current()
     again.client.connection.api_key |> should.equal(first_key)
@@ -1056,28 +1062,28 @@ pub fn a_refused_credential_is_renewed_and_retried_once_test() -> Nil {
   let tried = process.new_subject()
   let answer = fn(account) {
     case account {
-      "stale" -> Error(types.HttpError(401, "expired"))
-      _ -> Error(types.HttpError(500, "fresh answered"))
+      "stale" -> Error(refusal.openai(401, "expired"))
+      _ -> Error(refusal.openai(500, "fresh answered"))
     }
   }
   renewing_pool(tried, answer, True)
   |> renew
-  |> should.equal(Error(types.HttpError(500, "fresh answered")))
+  |> should.equal(Error(refusal.openai(500, "fresh answered")))
   drain(tried, []) |> should.equal(["stale", "fresh"])
 }
 
 pub fn a_credential_that_cannot_be_renewed_fails_at_once_test() -> Nil {
   let tried = process.new_subject()
-  renewing_pool(tried, fn(_) { Error(types.HttpError(401, "bad key")) }, False)
+  renewing_pool(tried, fn(_) { Error(refusal.openai(401, "bad key")) }, False)
   |> renew
-  |> should.equal(Error(types.HttpError(401, "bad key")))
+  |> should.equal(Error(refusal.openai(401, "bad key")))
   drain(tried, []) |> should.equal(["stale"])
 }
 
 pub fn a_renewed_credential_refused_again_is_not_retried_test() -> Nil {
   let tried = process.new_subject()
-  renewing_pool(tried, fn(_) { Error(types.HttpError(401, "revoked")) }, True)
+  renewing_pool(tried, fn(_) { Error(refusal.openai(401, "revoked")) }, True)
   |> renew
-  |> should.equal(Error(types.HttpError(401, "revoked")))
+  |> should.equal(Error(refusal.openai(401, "revoked")))
   drain(tried, []) |> should.equal(["stale", "fresh"])
 }

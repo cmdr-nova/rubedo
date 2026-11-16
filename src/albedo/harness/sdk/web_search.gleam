@@ -11,7 +11,6 @@ import albedo/text_scalars
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
-import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/pair
@@ -89,21 +88,12 @@ pub fn configured_model(
 /// other providers' reasons.
 pub fn failure(error: types.Error) -> String {
   case error {
-    types.HttpError(status, body) ->
-      "HTTP "
-      <> int.to_string(status)
-      <> ": "
-      <> short(
-        json.parse(body, decode.at(["error", "message"], decode.string))
-        |> result.unwrap(body),
-      )
     types.Refused(_, Some(status), detail) ->
       "HTTP " <> int.to_string(status) <> ": " <> short(detail)
     types.Refused(_, None, detail) -> short(detail)
     types.InvalidRequest(message)
     | types.ConnectionError(message)
     | types.InvalidEvent(message)
-    | types.ProviderError(message)
     | types.Unsupported(message) -> message
     types.Timeout(phase, _) -> "timed out " <> types.phase_name(phase)
     types.Cancelled -> "cancelled"

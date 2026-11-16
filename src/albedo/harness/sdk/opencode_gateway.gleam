@@ -4,6 +4,7 @@
 import albedo/openai_api
 import albedo/openai_api/bridge
 import albedo/openai_api/cost
+import albedo/openai_api/refusal
 import albedo/openai_api/request as openai_request
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/types.{type Error, type Request, Responses}
@@ -44,7 +45,7 @@ pub fn encode_responses(
     None,
     client.max_event_bytes,
     True,
-    refusal: types.HttpError,
+    refusal: refusal.openai,
   )
 }
 

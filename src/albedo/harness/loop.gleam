@@ -1924,11 +1924,10 @@ fn timeout_message(
 
 fn retryable(error: types.Error) -> Bool {
   case error {
-    types.ConnectionError(_) | types.Timeout(..) | types.UnexpectedEnd -> True
-    types.HttpError(status, _) ->
-      list.contains([502, 503, 504, 520, 521, 522, 523, 524, 529], status)
-    types.ProviderError("Overloaded") -> True
-    types.Refused(types.Unavailable, ..) -> True
+    types.ConnectionError(_)
+    | types.Timeout(..)
+    | types.UnexpectedEnd
+    | types.Refused(types.Unavailable, ..) -> True
     _ -> False
   }
 }

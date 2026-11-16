@@ -8,6 +8,7 @@ import albedo/harness/extensions/mcp/http as mcp_http
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
 import albedo/openai_api
+import albedo/openai_api/refusal
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/stream_http
 import albedo/openai_api/transport
@@ -198,7 +199,7 @@ pub fn invalid_headers_are_nonretryable_for_streams_and_bodies_test() -> Nil {
       first_event_timeout_ms: None,
       max_event_bytes: 65_536,
       require_event_stream: True,
-      refusal: types.HttpError,
+      refusal: refusal.openai,
     ),
     reducer.reducer(types.Responses),
     fn(_) { types.Continue },
@@ -212,7 +213,7 @@ pub fn invalid_headers_are_nonretryable_for_streams_and_bodies_test() -> Nil {
       1000,
       None,
       65_536,
-      refusal: types.HttpError,
+      refusal: refusal.openai,
     ),
     65_536,
     True,
@@ -361,7 +362,7 @@ pub fn the_first_event_deadline_outlasts_keepalives_test() -> Nil {
       first_event_timeout_ms: Some(300),
       max_event_bytes: 65_536,
       require_event_stream: True,
-      refusal: types.HttpError,
+      refusal: refusal.openai,
     ),
     reducer.reducer(types.Responses),
     fn(_) { types.Continue },

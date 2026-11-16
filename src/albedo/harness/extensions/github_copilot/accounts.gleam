@@ -11,6 +11,7 @@ import albedo/harness/sdk/memo
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/openai_api/catalog as model_catalog
+import albedo/openai_api/types
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -18,7 +19,7 @@ import gleam/float
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import gleam/uri
@@ -238,13 +239,9 @@ pub fn mark(
   name: String,
   keys: KeyEnvironment,
   access: Access,
-  body: String,
+  limit: types.RateLimit,
 ) -> Result(rotation.Limited, String) {
-  let lower = string.lowercase(body)
-  let lasting =
-    rotation.key_lasting(body)
-    || string.contains(lower, "quota")
-    || string.contains(lower, "rate limit")
+  let lasting = limit.limit == Some(types.Lasting)
   let until =
     clock.system_ms()
     + case lasting {

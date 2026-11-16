@@ -38,8 +38,8 @@ pub type Exchange {
 pub type Body {
   /// Feed the body to the reducer as frames.
   Pump
-  /// Read the body and report it as the HTTP error its status carries.
-  HttpError
+  /// Read the body as the provider's failure, as its status says.
+  FailureBody
   /// Refuse with this message instead of reading the body.
   Refuse(String)
 }
@@ -108,7 +108,7 @@ pub fn exchange(
         False -> failed()
         True ->
           case wire.body(headers) {
-            HttpError -> failed()
+            FailureBody -> failed()
             Refuse(message) -> Error(types.InvalidEvent(message))
             Pump ->
               case final {

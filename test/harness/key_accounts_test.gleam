@@ -3,7 +3,7 @@
 
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment
-import albedo/harness/sdk/rotation
+import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -67,7 +67,7 @@ pub fn stale_snapshot_rejects_changed_key_endpoint_and_deletion_test() -> Nil {
     }
     let before = creds(rows)
     let _ = write(home, "creds.json", before)
-    key_accounts.mark_limited(first, rotation.Brief) |> should.be_error
+    key_accounts.mark_limited(first, types.Brief) |> should.be_error
     read(home, "creds.json") |> should.equal(before)
   })
   cleanup(root)
@@ -88,7 +88,7 @@ pub fn rename_keeps_snapshot_label_and_marks_only_selected_identity_test() -> Ni
         <> "]",
       ),
     )
-  let assert Ok(mark) = key_accounts.mark_limited(first, rotation.Brief)
+  let assert Ok(mark) = key_accounts.mark_limited(first, types.Brief)
   mark.account |> should.equal("old")
   mark.next |> should.equal("other")
   let contents = read(home, "creds.json")
@@ -120,7 +120,7 @@ pub fn sibling_label_that_is_not_text_names_it_by_identity_test() -> Nil {
         <> ",{\"type\":\"key\",\"_albedo_account_id\":\"two\",\"apiKey\":\"secret\",\"endpoint\":\"a\",\"label\":42}]",
       ),
     )
-  let assert Ok(mark) = key_accounts.mark_limited(first, rotation.Brief)
+  let assert Ok(mark) = key_accounts.mark_limited(first, types.Brief)
   mark.account |> should.equal("old")
   mark.next |> should.equal("two")
   cleanup(root)
@@ -138,7 +138,7 @@ pub fn singleton_keeps_shape_and_metadata_test() -> Nil {
   let profile =
     key_accounts.Profile(home, "openai", "p", key_environment.empty())
   let assert Ok([account]) = key_accounts.resolve(profile)
-  let assert Ok(_) = key_accounts.mark_limited(account, rotation.Lasting)
+  let assert Ok(_) = key_accounts.mark_limited(account, types.Lasting)
   let contents = read(home, "creds.json")
   let assert Ok(saved) =
     json.parse(contents, decode.at(["accounts", "openai"], saved_row()))
@@ -172,7 +172,7 @@ pub fn inline_limit_survives_resolution_and_changed_inline_refuses_mark_test() -
     )
   let profile = key_accounts.Profile(home, root, "p", key_environment.empty())
   let assert Ok([account]) = key_accounts.resolve(profile)
-  let assert Ok(_) = key_accounts.mark_limited(account, rotation.Brief)
+  let assert Ok(_) = key_accounts.mark_limited(account, types.Brief)
   inline_is_limited(home, root, "p") |> should.be_true
   let _ =
     write(
@@ -180,7 +180,7 @@ pub fn inline_limit_survives_resolution_and_changed_inline_refuses_mark_test() -
       "config.json",
       "{\"providers\":{\"p\":{\"apiKey\":\"replacement\"}}}",
     )
-  key_accounts.mark_limited(account, rotation.Brief) |> should.be_error
+  key_accounts.mark_limited(account, types.Brief) |> should.be_error
   cleanup(root)
 }
 

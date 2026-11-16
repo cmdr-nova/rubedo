@@ -59,6 +59,17 @@ pub fn named(status: Int, reason: Option(Refusal)) -> Refusal {
   }
 }
 
+/// Whether an OpenAI-compatible 429 names a spent quota or balance.
+pub fn spent_quota(body: String) -> Bool {
+  case openai(429, body) {
+    types.Refused(
+      types.RateLimited(types.RateLimit(Some(types.Lasting), ..)),
+      ..,
+    ) -> True
+    _ -> False
+  }
+}
+
 /// An `error` event inside an OpenAI-compatible stream, carrying its fields
 /// at the top or nested under `error`.
 pub fn openai_event(value: Dynamic, fallback: String) -> Error {

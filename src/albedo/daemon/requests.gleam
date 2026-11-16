@@ -64,8 +64,6 @@ pub type Outcome {
 pub fn outcome(result: Result(a, types.Error)) -> Outcome {
   case result {
     Ok(_) -> Completed
-    Error(types.HttpError(status, body)) -> Failed(Some(status), bounded(body))
-    Error(types.ProviderError(message)) -> Failed(None, bounded(message))
     Error(types.Refused(_, status, detail)) -> Failed(status, bounded(detail))
     Error(types.Timeout(phase, waited_ms)) ->
       Failed(

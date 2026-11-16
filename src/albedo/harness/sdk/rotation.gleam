@@ -11,39 +11,28 @@
 import albedo/harness/sdk/accounts
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/extension
-import albedo/openai_api/refusal
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/bit_array
-import gleam/dynamic/decode
 import gleam/erlang/process
-import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
-/// What a 429 said about the account that received it.
-pub type Limit {
-  /// Seconds to minutes, e.g. a burst or tokens-per-minute cap: worth waiting
-  /// for when every account has hit it.
-  Brief
-  /// Hours, e.g. a spent subscription quota: a sibling may have room, but
-  /// waiting is pointless.
-  Lasting
-}
-
-/// A limit once recorded: its kind, and whether another account still has room.
+/// A limit once recorded: whether it lasts, and whether another account still
+/// has room. A brief limit is worth waiting for when every account has hit
+/// it; for a lasting one a sibling may have room, but waiting is pointless.
 pub type Marked {
-  Marked(limit: Limit, room: Bool)
+  Marked(limit: types.Limit, room: Bool)
 }
 
 /// A Marked from a provider's own flags: whether the limit lasts, and whether
 /// a sibling still has room.
 fn marked(lasting: Bool, room: Bool) -> Marked {
   case lasting {
-    True -> Marked(Lasting, room)
-    False -> Marked(Brief, room)
+    True -> Marked(types.Lasting, room)
+    False -> Marked(types.Brief, room)
   }
 }
 
@@ -57,14 +46,6 @@ pub fn mark_limit(result: Result(Limited, a)) -> Option(Marked) {
   result
   |> result.map(fn(limit) { marked(limit.lasting, limit.next != "") })
   |> option.from_result
-}
-
-/// The raw body of a 429 that no wire decoded yet.
-pub fn raw_body(error: types.Error) -> Option(String) {
-  case error {
-    types.HttpError(_, body) -> Some(body)
-    _ -> None
-  }
 }
 
 /// Formats a user-facing rate-limit or quota-exhausted explanation.
@@ -81,12 +62,6 @@ pub fn next_turn_message(head: String, next: String) -> String {
   <> "; the next turn will use "
   <> next
   <> ". Send your message again to continue"
-}
-
-/// Extracts an error message from an API error response body, or falls back to the body.
-pub fn error_message(body: String) -> String {
-  json.parse(body, decode.at(["error", "message"], decode.string))
-  |> result.unwrap(body)
 }
 
 /// Guards upstream resolution against mismatched provider names and protocol requirements.
@@ -107,17 +82,6 @@ pub fn require_provider(
         <> types.protocol_name(protocol)
         <> " protocol",
       ))
-  }
-}
-
-/// Whether a compatible API's 429 names a spent quota or balance.
-pub fn key_lasting(body: String) -> Bool {
-  case refusal.openai(429, body) {
-    types.Refused(
-      types.RateLimited(types.RateLimit(Some(types.Lasting), ..)),
-      ..,
-    ) -> True
-    _ -> False
   }
 }
 
@@ -147,10 +111,10 @@ pub type Pool(account) {
     /// The account the session should use now. Limited accounts come last,
     /// so after a `mark` this names a sibling when one has room.
     current: fn() -> Result(account, String),
-    /// Records the limit `error` reports against `account`. None when it is
-    /// not a limit this provider recognises; it is then treated as brief and
+    /// Records `limit` against `account`. None when it is not a limit this
+    /// provider attributes to the account; it is then treated as brief and
     /// never moves the session.
-    mark: fn(account, types.Error) -> Option(Marked),
+    mark: fn(account, types.RateLimit) -> Option(Marked),
     same: fn(account, account) -> Bool,
     stream: fn(account, types.Request, fn(types.Event) -> types.Control) ->
       Result(types.Turn, types.Error),
@@ -233,8 +197,7 @@ pub fn stream(
   on_account: fn(account) -> Nil,
 ) -> Result(types.Turn, types.Error) {
   case pool.stream(account, request, on_event) {
-    Error(types.HttpError(401, _)) as failed
-      | Error(types.Refused(types.CredentialRejected, ..)) as failed
+    Error(types.Refused(types.CredentialRejected, ..)) as failed
       if !budget.renewed
     -> {
       pool.reject(account)
@@ -257,9 +220,8 @@ pub fn stream(
         Error(_) -> failed
       }
     }
-    Error(types.HttpError(429, _) as error) as failed
-    | Error(types.Refused(types.RateLimited(_), ..) as error) as failed -> {
-      let marked = pool.mark(account, error)
+    Error(types.Refused(types.RateLimited(limit), ..)) as failed -> {
+      let marked = pool.mark(account, limit)
       let next = case budget.hops > 0, marked {
         True, Some(Marked(_, True)) ->
           case pool.current() {
@@ -284,7 +246,7 @@ pub fn stream(
             on_account,
           )
         }
-        None, _, Some(Marked(Lasting, _)) -> failed
+        None, _, Some(Marked(types.Lasting, _)) -> failed
         None, [delay, ..], _ ->
           case pool.current() {
             Ok(retry) -> {
