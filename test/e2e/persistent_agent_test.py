@@ -9,7 +9,16 @@ import sqlite3
 import time
 import unittest
 
-from harness import Albedo, Provider, Reply, exclusive, text
+from harness import (
+    Albedo,
+    Provider,
+    Reply,
+    cell_output,
+    exclusive,
+    python,
+    text,
+    wait_until,
+)
 
 FORM = "It is time to form a new memory"
 FROM_ROWS = "You are remembering a stretch of your own life"
@@ -66,6 +75,7 @@ class Scenario(unittest.TestCase):
         self.memory = memory
         merge = merge or text("CONSOLIDATED: the whole stretch")
         leaf = leaf or text("SPEC: the user asked for things")
+        self.code = None
 
         def reply(request):
             instructions = request.get("instructions", "")
@@ -80,6 +90,11 @@ class Scenario(unittest.TestCase):
                 return leaf(request) if callable(leaf) else leaf
             if NOTES in instructions:
                 return text("NOTES-TEXT")
+            if (
+                self.code is not None
+                and request["input"][-1].get("type") != "function_call_output"
+            ):
+                return python(self.code)
             return text("answer")
 
         self.provider = Provider(reply)
@@ -144,6 +159,17 @@ class Scenario(unittest.TestCase):
             return db.execute(sql, args).fetchall()
         finally:
             db.close()
+
+    def retrieve(self, call, arguments):
+        self.code = f"import json\nprint(json.dumps(await {call}(**{arguments!r})))"
+        self.turn("retrieve fixture")
+        self.code = None
+        output = next(
+            item["output"]
+            for item in reversed(self.requests()[-1]["input"])
+            if item.get("type") == "function_call_output"
+        )
+        return json.loads(cell_output(output))
 
 
 # exclusive: the fixture writes persistent-agent's settings into extensions.json
@@ -325,6 +351,135 @@ class PersistentAgentTests(Scenario):
         self.assertEqual(self.compact()["state"], "compacted")
         self.assertEqual(self.merged()[: len(failed)], failed)
         self.assertNotIn(failed[0], self.merged()[len(failed) :])
+
+    def consolidation_frontier(self, retained=50):
+        self.merge_batches = []
+
+        def merge(request):
+            sent = json.dumps(request["input"])
+            batch = [node for node in self.frontier() if node[1] in sent]
+            self.merge_batches.append(batch)
+            size = sum(len(summary) for _, summary in batch) * retained // 100
+            return text("MERGED:" + "m" * (size - len("MERGED:")))
+
+        self.start(
+            {
+                **SETTINGS,
+                "foldTokens": 1_000_000,
+                "tailTokens": 1001,
+                "memoryTokens": 900_000,
+            },
+            memory="x" * 2000,
+            merge=merge,
+        )
+        self.select("persistent-agent")
+        for n in range(8):
+            self.turn(f"SOURCE-{n} " + LONG)
+            self.await_formations(n + 1)
+            wait_until(
+                lambda: (
+                    len(
+                        self.rows(
+                            "SELECT id FROM lcm_pending_memory WHERE session=?",
+                            self.session,
+                        )
+                    )
+                    == n + 1
+                ),
+                30,
+                "memory was not saved",
+            )
+        self.assertEqual(self.compact()["state"], "compacted")
+        frontier = self.frontier()
+        self.assertEqual(len(frontier), 8)
+        return frontier
+
+    def frontier(self):
+        return self.rows(
+            "SELECT n.id,n.summary FROM lcm_compaction_node n "
+            "LEFT JOIN lcm_compaction_edge e ON e.child=n.id "
+            "WHERE n.session=? AND e.child IS NULL ORDER BY n.first_seq,n.id",
+            self.session,
+        )
+
+    def test_half_size_merge_selects_enough_old_memories_and_keeps_newest_detail(self):
+        before = self.consolidation_frontier()
+        budget = sum(len(summary) for _, summary in before) // 4 - 100
+        self.app.write_extensions(
+            {
+                "persistent-agent": {
+                    **SETTINGS,
+                    "foldTokens": 1_000_000,
+                    "memoryTokens": budget,
+                }
+            }
+        )
+        self.assertEqual(self.compact()["state"], "compacted")
+        self.assertEqual(self.merge_batches, [before[:-1]])
+        after = self.frontier()
+        self.assertEqual(after[-1], before[-1])
+        self.assertEqual(len(after), 2)
+        self.assertLessEqual(
+            sum((len(summary) + 3) // 4 + 12 for _, summary in after),
+            budget * 6 // 10,
+        )
+        parent = self.retrieve("lcm.describe", {"id": after[0][0]})
+        self.assertEqual(parent["children"], [node for node, _ in before[:-1]])
+        self.assertEqual(
+            [child["summary"] for child in parent["child_segments"]],
+            [summary for _, summary in before[:-1]],
+        )
+        source = self.retrieve("lcm.expand", {"id": after[0][0], "limit": 8000})
+        self.assertIn("SOURCE-0", source["content"])
+        self.assertIn("SOURCE-0", json.dumps(self.app.history(self.session)))
+
+    def test_half_size_merge_takes_full_frontier_without_serial_remerges(self):
+        before = self.consolidation_frontier()
+        budget = sum(len(summary) for _, summary in before) // 7
+        self.app.write_extensions(
+            {
+                "persistent-agent": {
+                    **SETTINGS,
+                    "foldTokens": 1_000_000,
+                    "memoryTokens": budget,
+                }
+            }
+        )
+        self.assertEqual(self.compact()["state"], "compacted")
+        self.assertEqual(self.merge_batches, [before])
+        self.assertEqual(len(self.frontier()), 1)
+        self.turn("continue after consolidating")
+        self.assertIn("MERGED:", json.dumps(contents(self.requests()[-1])))
+        self.assertEqual(len(self.merge_batches), 1)
+
+    def test_merge_saving_less_than_ten_percent_keeps_frontier_and_turn_resumes(self):
+        before = self.consolidation_frontier(retained=95)
+        budget = sum(len(summary) for _, summary in before) // 7
+        self.app.write_extensions(
+            {
+                "persistent-agent": {
+                    **SETTINGS,
+                    "foldTokens": 1_000_000,
+                    "memoryTokens": budget,
+                }
+            }
+        )
+        self.assertNotEqual(self.compact()["state"], "failed")
+        self.assertEqual(self.merge_batches, [before])
+        self.assertEqual(self.frontier(), before)
+        self.assertEqual(
+            self.rows(
+                "SELECT e.child FROM lcm_compaction_edge e "
+                "JOIN lcm_compaction_node n ON n.id=e.parent WHERE n.session=?",
+                self.session,
+            ),
+            [],
+        )
+        self.turn("continue after rejected consolidation")
+        self.assertIn("MEMORY-1", json.dumps(contents(self.requests()[-1])))
+        source = self.retrieve("lcm.expand", {"id": before[0][0], "limit": 8000})
+        self.assertIn("SOURCE-0", source["content"])
+        self.assertIn("SOURCE-0", json.dumps(self.app.history(self.session)))
 
     def test_switching_from_coding_lcm_re_forms_recent_leaves_in_its_voice(self):
         self.start(SETTINGS)

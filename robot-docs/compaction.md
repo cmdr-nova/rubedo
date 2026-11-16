@@ -72,6 +72,12 @@ its text fallback, and that strategy keeps its summary in rolling's table under
 rolling's storage handle. See
 [public features own their tables](extensions.md#public-features-own-their-tables).
 
+`persistent-agent` consolidates memories when they exceed `memoryTokens`, aiming
+to leave 60% of that budget. It selects the oldest prefix assuming the
+replacement retains half its text, so only half the selected size counts as
+space freed. It selects at least two nodes and takes the whole frontier when
+needed. Newer memories keep their detail when a shorter prefix is enough.
+
 `coding-lcm` and `persistent-agent` share the LCM summary graph. The
 [`lcm-memory`](../src/albedo/harness/extensions/lcm/memory.gleam) extension
 follows forks and rewinds for that graph through a
@@ -82,6 +88,19 @@ again. See [`graph.follow`](../src/albedo/harness/extensions/lcm/graph.gleam).
 The graph's tables belong to `lcm-memory`. `coding-lcm` and `persistent-agent`
 declare its owner, so the graph's functions run under its storage handle
 whichever strategy calls them.
+
+`persistent-agent` consolidates the oldest memories when they exceed
+`memoryTokens`. Each consolidation prompt asks for a complete replacement at
+most half the selected memory text, capped at 60% of `memoryTokens`. The numeric
+token target uses the selected text's byte estimate and the current provider
+scale, with a one-token minimum for small inputs. The same target reaches both
+whole-batch summaries and multipart combines. This is prompt guidance, not a
+provider-enforced output limit, and the text is not truncated to fit it.
+
+Consolidation keeps the original memories as graph children for retrieval. A
+replacement that saves less than 10% of their bytes is discarded, and
+consolidation stops. At most eight passes run in one compaction. These guards
+remain necessary when the model does not meet the requested target.
 
 ## Summary failures and progress
 
