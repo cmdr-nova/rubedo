@@ -1202,6 +1202,14 @@ pub fn gate_bindings(
   })
 }
 
+/// `context` with its inbox denied unless `extension` declares `Inbox`.
+pub fn gate_activation(
+  context: transfer.Activation,
+  extension: Extension,
+) -> transfer.Activation {
+  transfer.Activation(..context, inbox: gated_inbox(extension, context.inbox))
+}
+
 /// `startup` with its inbox and `invalidate` denied unless `extension`
 /// declares them.
 pub fn gate_startup(startup: Startup, extension: Extension) -> Startup {
@@ -1638,12 +1646,14 @@ pub fn transfers(installed: List(Extension)) -> List(transfer.Adapter) {
             refuse: fn(unscoped, arrival) {
               adapter.refuse(rescope(extension, unscoped), arrival)
             },
-            activate: fn(unscoped, inbox, connection, sessions) {
+            activate: fn(context: transfer.Activation, connection) {
+              let storage = rescope(extension, context.storage)
               adapter.activate(
-                rescope(extension, unscoped),
-                gated_inbox(extension, inbox),
+                gate_activation(
+                  transfer.Activation(..context, storage:),
+                  extension,
+                ),
                 connection,
-                sessions,
               )
             },
           ),

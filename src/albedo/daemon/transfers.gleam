@@ -1395,10 +1395,12 @@ fn install(
       list.try_each(adapters, fn(adapter) {
         protect.guarded(fn() {
           adapter.activate(
-            extension.unscoped(ledger),
-            mail.inbox(),
+            transfer.Activation(
+              found.manifest.sessions,
+              mail.inbox(),
+              extension.unscoped(ledger),
+            ),
             db,
-            found.manifest.sessions,
           )
         })
         |> result.map_error(fn(reason) { adapter.name <> ": " <> reason })

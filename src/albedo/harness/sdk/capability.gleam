@@ -19,8 +19,8 @@ import gleam/list
 /// `functions` the SDK functions that grant its authority to a caller that
 /// holds only a store.
 pub type Capability {
-  /// `inbox` on `Setup`, `Startup`, `Daemon`, and `host.Context`: post input
-  /// to any session.
+  /// `inbox` on `Setup`, `Startup`, `Daemon`, `host.Context`, and the
+  /// transfer `Activation`: post input to any session.
   Inbox
   /// `letters` on `Preparation` and `host.Context`, and
   /// `host.Context.send_mail`: read agents' open requests and send letters.
@@ -100,6 +100,7 @@ pub const fields = [
   #("extension.Startup", "invalidate", Invalidate),
   #("extension.Setup", "inbox", Inbox),
   #("transfer.BindingsContext", "intake_url", Intake),
+  #("transfer.Activation", "inbox", Inbox),
 ]
 
 /// SDK functions that take only a storage handle yet act beyond the

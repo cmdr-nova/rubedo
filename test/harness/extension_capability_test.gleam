@@ -324,6 +324,7 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
   let setup = extension.Setup(mail.inbox(), scope)
   let bindings =
     transfer.BindingsContext(["s"], fn(_) { option.Some("url") }, scope)
+  let activation = transfer.Activation(["s"], mail.inbox(), scope)
   let contexts = [
     #(
       "host.Context",
@@ -373,6 +374,14 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
       ["sessions", "intake_url", "storage"],
       record_values(bindings),
       fn(fixture) { record_values(extension.gate_bindings(bindings, fixture)) },
+    ),
+    #(
+      "transfer.Activation",
+      ["sessions", "inbox", "storage"],
+      record_values(activation),
+      fn(fixture) {
+        record_values(extension.gate_activation(activation, fixture))
+      },
     ),
   ]
   list.each(contexts, fn(entry) {

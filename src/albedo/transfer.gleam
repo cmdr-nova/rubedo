@@ -150,13 +150,25 @@ pub type Adapter {
     /// An occurrence the source reported, with this owner's numbers moved to
     /// the target's by the import's offsets; others' come back unchanged.
     remap: fn(Occurrence, fn(Sequence) -> Int) -> Occurrence,
-    /// Settles this owner's imported rows of `sessions` (the last argument)
-    /// as the import goes live, inside the activation's transaction on the
-    /// connection it receives. Like `disarm`, it receives the store scoped to
-    /// the adapter's extension, and the daemon's inbox gated by that
-    /// extension's capabilities.
-    activate: fn(storage.Storage, input.Inbox, sqlight.Connection, List(String)) ->
-      Result(Nil, String),
+    /// Settles this owner's imported rows of the context's sessions as the
+    /// import goes live, inside the activation's transaction on the
+    /// connection it receives.
+    activate: fn(Activation, sqlight.Connection) -> Result(Nil, String),
+  )
+}
+
+/// What an owner's `activate` reads: the imported sessions, the daemon's
+/// inbox, and the store. `inbox` is a capability: `extension.transfers`
+/// denies it unless the adapter's extension declares `Inbox`.
+pub type Activation {
+  Activation(
+    sessions: List(String),
+    /// The daemon's inbox, for posting to the imported sessions inside the
+    /// activation's transaction with `post_in` (`sdk/input`).
+    inbox: input.Inbox,
+    /// The store scoped to the adapter's extension. `extension.transfers`
+    /// sets it before `activate` runs.
+    storage: storage.Storage,
   )
 }
 
@@ -195,7 +207,7 @@ pub fn declare(
     fn(_, _, _) { Ok([]) },
     fn(_, _) { Ok(None) },
     fn(occurrence, _) { occurrence },
-    fn(_, _, _, _) { Ok(Nil) },
+    fn(_, _) { Ok(Nil) },
   )
 }
 

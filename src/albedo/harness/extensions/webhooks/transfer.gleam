@@ -2,7 +2,6 @@
 //// source's hooks a move retires.
 
 import albedo/harness/extensions/webhooks/ledger as hooks
-import albedo/harness/sdk/input
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/webhook_address as webhook_intake
@@ -44,12 +43,15 @@ pub fn adapter() -> transfer.Adapter {
 /// Gives the imported deliveries the letters this daemon's own have: an
 /// older daemon posted them unfiled, or kept them before its inbox existed.
 fn activate(
-  db: storage.Storage,
-  inbox: input.Inbox,
+  context: transfer.Activation,
   connection: sqlight.Connection,
-  sessions: List(String),
 ) -> Result(Nil, String) {
-  hooks.settle(db, connection, inbox, Some(sessions))
+  hooks.settle(
+    context.storage,
+    connection,
+    context.inbox,
+    Some(context.sessions),
+  )
 }
 
 /// The hooks of `sessions` that still take deliveries here, with their url

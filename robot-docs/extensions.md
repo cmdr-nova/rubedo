@@ -428,14 +428,15 @@ the shared store, the extension's name, its declared tables, and its declared
 capabilities. `extension.storage_of` builds it. The contexts an extension
 receives carry the handle in a `storage` field, and none carries the raw store:
 `Setup`, `Startup`, `Daemon`, `Preparation`, `ModelContext`, the tool `Context`,
-`host.Context`, `hook.Context`, `compaction.Context`, `web_search.Query`, and
-`transfer.BindingsContext`. Callbacks that touch the store receive the handle
-too: `ManagedPlugin` and `StartedManaged`, `GlancePlugin`, `SchedulePlugin`,
-`DataMigration`, `FoldPlugin`, and `extension.storage_initialise`. No plugin
-variant hands an extension the raw store. Callbacks that receive a connection,
-such as `CleanPlugin`, `SchemaMigration`, `FollowPlugin`, and `Due.advance`,
-need no handle. The transfer adapter's `disarm`, `occurrences`, `refuse`, and
-`activate` take the handle.
+`host.Context`, `hook.Context`, `compaction.Context`, `web_search.Query`,
+`transfer.BindingsContext`, and `transfer.Activation`. Callbacks that touch the
+store receive the handle too: `ManagedPlugin` and `StartedManaged`,
+`GlancePlugin`, `SchedulePlugin`, `DataMigration`, `FoldPlugin`, and
+`extension.storage_initialise`. No plugin variant hands an extension the raw
+store. Callbacks that receive a connection, such as `CleanPlugin`,
+`SchemaMigration`, `FollowPlugin`, and `Due.advance`, need no handle. The
+transfer adapter's `disarm`, `occurrences`, and `refuse` take the handle, and
+its `activate` reads it from its `transfer.Activation`.
 
 When the host builds one context before it knows which extension receives it, it
 fills `storage` with `extension.unscoped`, which names no extension and no
@@ -465,9 +466,10 @@ tables. The host replaces it before an extension's callback runs:
   the `ModelContext` for the provider they ask.
 - `extension.compaction` and `extension.notes` scope the `compaction.Context`.
 - `extension.searches` scopes each provider's `web_search.Query`.
-- `extension.transfers` scopes each adapter's `BindingsContext` and the handle
-  its `disarm`, `occurrences`, `refuse`, and `activate` receive, and gates the
-  inbox `activate` receives. The daemon passes them `extension.unscoped`.
+- `extension.transfers` scopes each adapter's `BindingsContext`, its
+  `Activation`, and the handle its `disarm`, `occurrences`, and `refuse`
+  receive, and gates the inbox in the `Activation`. The daemon passes them
+  `extension.unscoped`.
 - `extension.install` builds each extension's `Setup` and `Startup`.
 
 Run the extension's own SQL through `sdk/storage`, not `sdk/store`. Its
@@ -571,7 +573,7 @@ Set `uses` only in the constructor. A record update such as
 
 | Capability       | Context fields                                                                                 |
 | ---------------- | ---------------------------------------------------------------------------------------------- |
-| `Inbox`          | `inbox` on `Setup`, `Startup`, `Daemon`, and `host.Context`                                    |
+| `Inbox`          | `inbox` on `Setup`, `Startup`, `Daemon`, `host.Context`, and `transfer.Activation`             |
 | `Mail`           | `letters` on `Preparation` and `host.Context`, and `host.Context.send_mail`                    |
 | `SessionControl` | `control` on `Daemon` and `host.Context`                                                       |
 | `SessionState`   | `session_state` on `Daemon` and `host.Context`                                                 |
@@ -604,9 +606,9 @@ no capability.
 The host gates capabilities where it scopes `storage`. `composition.compose`
 gates each extension's routes, `extension.service` its `Daemon`,
 `composition.prepare` its `Preparation`, `extension.install` its `Setup` and
-`Startup`, and `extension.transfers` each adapter's `BindingsContext`. It
-replaces every capability the extension does not declare with a stand-in of the
-same type:
+`Startup`, and `extension.transfers` each adapter's `BindingsContext` and
+`Activation`. It replaces every capability the extension does not declare with a
+stand-in of the same type:
 
 - An operation that answers a `Result` answers
   `Error("<extension> does not declare <capability>")`. The inbox's `post` and
@@ -678,10 +680,10 @@ one, where it scopes `storage`: the tool `Context` and `host.Context` in
 `extension.searches`, `hook.Context` in `composition.hooks`, `FoldPlugin` folds,
 and the `GlancePlugin` read. `extension.session_storage_of` builds such a
 handle. `Setup`, `Startup`, `Daemon`, `transfer.BindingsContext`,
-`SchedulePlugin`, and `DataMigration` handles are bound to no session, so a
-service or a startup worker reads no session's history without `History`.
-`storage.as_owner` keeps the caller's bound session and checks the session a
-feature call names. Only the host calls `storage.bind`.
+`transfer.Activation`, `SchedulePlugin`, and `DataMigration` handles are bound
+to no session, so a service or a startup worker reads no session's history
+without `History`. `storage.as_owner` keeps the caller's bound session and
+checks the session a feature call names. Only the host calls `storage.bind`.
 
 Family facts, such as `family.role`, `family.closed`, `family.owns`, and
 `family.name_of`, stay plain: they address a session but do not read its

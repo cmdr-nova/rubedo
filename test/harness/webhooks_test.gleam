@@ -5,6 +5,7 @@ import albedo/harness/extensions/webhooks/ledger as webhooks
 import albedo/harness/extensions/webhooks/transfer as webhooks_transfer
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo/transfer
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -297,7 +298,10 @@ pub fn an_import_settles_its_sessions_deliveries_test() -> Nil {
   let #(statements, settled) =
     counted(db, fn() {
       storage.query(db, fn(connection) {
-        adapter.activate(db, mail.inbox(), connection, ["infra"])
+        adapter.activate(
+          transfer.Activation(["infra"], mail.inbox(), db),
+          connection,
+        )
       })
     })
   settled |> should.equal(Ok(Nil))
