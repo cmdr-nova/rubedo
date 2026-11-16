@@ -27,7 +27,7 @@ pub fn rule(index: Index) -> rule.Rule {
                       Ok(rule.error(
                         message: native
                           <> " is not an Erlang module owned by this extension",
-                        details: "Use a Gleam SDK helper or albedo/clock instead of binding shared or OTP natives; keep extension-specific natives in the owning extension directory.",
+                        details: "Use a Gleam SDK helper or a workspace package such as albedo_clock instead of binding shared or OTP natives; keep extension-specific natives in the owning extension directory.",
                         location: span,
                       ))
                   }

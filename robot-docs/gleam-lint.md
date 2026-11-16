@@ -4,7 +4,9 @@
 glinter wrapper. The default profile in [gleam.toml](../gleam.toml) includes
 `src/`, `test/`, and the [workspace packages](workspace-packages.md) under
 `packages/`, excluding each package's `build/`, and promotes warnings to errors.
-glinter's rules apply to packages. The project rules below read only `src/`.
+glinter's rules apply to packages. The project rules below read `src/`. The
+clock, text scalar and process-wide registration rules also read each package's
+`src/`, since the modules they protect live in packages.
 [test/quick.sh](../test/quick.sh) runs it as part of the commit gate.
 
 ## Profiles
@@ -18,8 +20,11 @@ the default gate.
 
 [albedo-lint](../tools/lint/src/albedo_lint.gleam) registers project rules in
 addition to glinter's rules. The rule implementations cover
-[clock access](../tools/lint/src/albedo_lint/rules/clock.gleam),
+[clock access](../tools/lint/src/albedo_lint/rules/clock.gleam), outside
+[`albedo_clock`](../packages/albedo_clock/src/albedo_clock.gleam),
 [text scalar operations](../tools/lint/src/albedo_lint/rules/text_scalars.gleam),
+outside
+[`albedo_bytes/scalars`](../packages/albedo_bytes/src/albedo_bytes/scalars.gleam),
 [text decisions and token estimates](#text-and-token-rules),
 [core imports of extension modules](../tools/lint/src/albedo_lint/rules/core_extension_import.gleam),
 [process-wide registrations](#process-wide-registration-checks),
@@ -336,9 +341,11 @@ parse fixtures for each case.
 
 Two checks enforce the
 [process-wide registration rule](extensions.md#sdk-imports-and-native-bindings)
-for files under `src/albedo/harness/sdk` and `src/albedo/harness/extensions`.
-Both read one [allow-list](../tools/lint/src/albedo_lint/registrations.gleam),
-which also defines the facilities they match.
+for files under `src/albedo/harness/sdk`, `src/albedo/harness/extensions`, and
+each workspace package's `src/`. A package's tests and its `build/` are out of
+scope. Both read one
+[allow-list](../tools/lint/src/albedo_lint/registrations.gleam), which also
+defines the facilities they match.
 
 The
 [`albedo_process_registration`](../tools/lint/src/albedo_lint/rules/process_registration.gleam)
@@ -377,16 +384,20 @@ covered.
 
 Each allow-list entry names a file, a target, a reason, and a short note. A
 target is `module:function` for Erlang and `gleam/module.function` for Gleam
-APIs. Use the reasons `Cache`, `SingleFlight`, `Subscriptions`, `Lock`, or
-`HandleName`. `HandleName` covers a fresh name from `process.new_name` that an
-opaque handle holds, so a supervised process keeps the same address across
-restarts. The handle is the application interface, not enforced isolation. The
-actor still registers the name, so any Erlang code can find the process in
-`registered()`. Do not allow a registered name, registry key, or persistent term
-that finds a process, handler, or callback carrying behavior. Do not find a
-process by enumerating registered names. Pass a capability or opaque handle in a
-context instead. Test probes under `test/` are outside these checks and may
-enumerate names to inspect a running daemon. The rule tests in
+APIs. Use the reasons `Cache`, `SingleFlight`, `Subscriptions`, `Lock`,
+`Setting`, or `HandleName`. `Setting` covers a plain value set once for the
+whole VM, such as the timer scale
+[`albedo_clock.set_scale`](../packages/albedo_clock/src/albedo_clock.gleam)
+keeps in a persistent term. `HandleName` covers a fresh name from
+`process.new_name` that an opaque handle holds, so a supervised process keeps
+the same address across restarts. The handle is the application interface, not
+enforced isolation. The actor still registers the name, so any Erlang code can
+find the process in `registered()`. Do not allow a registered name, registry
+key, or persistent term that finds a process, handler, or callback carrying
+behavior. Do not find a process by enumerating registered names. Pass a
+capability or opaque handle in a context instead. Test probes under `test/` are
+outside these checks and may enumerate names to inspect a running daemon. The
+rule tests in
 [process_registration_test.gleam](../tools/lint/test/process_registration_test.gleam)
 run both checks on fixtures.
 

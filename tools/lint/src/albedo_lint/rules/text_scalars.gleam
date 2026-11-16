@@ -1,12 +1,14 @@
-//// Previews and names are cut with `text_scalars`, not with the grapheme
-//// functions of `gleam/string` (robot-docs/runtime.md, "Unicode scalar limits").
+//// Previews and names are cut with `albedo_bytes/scalars`, not with the
+//// grapheme functions of `gleam/string`, in albedo and its workspace packages
+//// (robot-docs/runtime.md, "Unicode scalar limits").
 
 import albedo_lint/index.{type Index}
 import glance
 import gleam/list
 import gleam/option.{type Option, None, Some}
-import gleam/string
 import glinter/rule
+
+const owner = "packages/albedo_bytes/src/albedo_bytes/scalars.gleam"
 
 const grapheme_functions = ["length", "slice", "drop_start", "drop_end"]
 
@@ -20,10 +22,7 @@ pub fn rule(index: Index) -> rule.Rule {
     default_severity: rule.Warning,
     run: fn(module, source) {
       let path = index.path_of(index, source)
-      case
-        path == "src/albedo/text_scalars.gleam"
-        || !string.starts_with(path, "src/")
-      {
+      case path == owner || !index.is_source(path) {
         True -> []
         False -> rule.visit_module(module:, schema: checked, source:).0
       }
@@ -64,7 +63,7 @@ fn on_expression(
           [
             rule.error(
               message: "string." <> function <> " counts graphemes",
-              details: "Use text_scalars.length, take, drop or tail for previews and names; they count Unicode scalars and release the source binary.",
+              details: "Use albedo_bytes/scalars length, take, drop or tail for previews and names; they count Unicode scalars and release the source binary.",
               location: span,
             ),
           ],

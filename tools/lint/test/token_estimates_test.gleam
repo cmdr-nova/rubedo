@@ -27,7 +27,7 @@ pub fn main() {
     "pub fn a(t: String) { { string.byte_size(t) + 3 } / 4 }",
     1,
   )
-  check(root, daemon, "pub fn a(t: String) { text_scalars.length(t) / 3 }", 1)
+  check(root, daemon, "pub fn a(t: String) { scalars.length(t) / 3 }", 1)
   check(root, daemon, "pub fn a(t: List(Int)) { list.length(t) / 4 * 3 }", 1)
   check(
     root,

@@ -13,7 +13,7 @@ from pathlib import Path
 
 CONFIG = """
 [tools.glinter]
-include = ["src/", "test/"]
+include = ["src/", "test/", "packages/"]
 
 [tools.glinter.rules]
 albedo_clock = "error"
@@ -89,11 +89,33 @@ class TextScalarsTests(unittest.TestCase):
             ],
         )
 
+    def test_workspace_package_sources_are_checked(self):
+        found = lint(
+            {
+                "packages/albedo_ports/gleam.toml": 'name = "albedo_ports"\n',
+                "packages/albedo_ports/src/albedo_ports.gleam": module(
+                    "pub fn a(t: String) -> Int {\n  string.length(t)\n}"
+                ),
+            }
+        )
+        self.assertEqual(
+            [
+                (file, line)
+                for rule, file, line in found
+                if rule == "albedo_text_scalars"
+            ],
+            [("packages/albedo_ports/src/albedo_ports.gleam", 4)],
+        )
+
     def test_the_owner_tests_and_other_string_functions_are_not_flagged(self):
         found = lint(
             {
-                "src/albedo/text_scalars.gleam": module(
+                "packages/albedo_bytes/gleam.toml": 'name = "albedo_bytes"\n',
+                "packages/albedo_bytes/src/albedo_bytes/scalars.gleam": module(
                     "pub fn length(t: String) -> Int {\n  string.length(t)\n}"
+                ),
+                "packages/albedo_bytes/test/albedo_bytes_test.gleam": module(
+                    "pub fn y(t: String) -> Int {\n  string.length(t) + 1\n}"
                 ),
                 "test/harness/x_test.gleam": module(
                     "pub fn x(t: String) -> Int {\n  string.length(t)\n}"
@@ -110,8 +132,12 @@ class ClockTests(unittest.TestCase):
     def test_clock_externals_and_timestamps_are_flagged_outside_clock(self):
         found = lint(
             {
-                "src/albedo/clock.gleam": '@external(erlang, "erlang", "system_time")\n'
+                "packages/albedo_clock/gleam.toml": 'name = "albedo_clock"\n',
+                "packages/albedo_clock/src/albedo_clock.gleam": '@external(erlang, "erlang", "system_time")\n'
                 "fn system_time(unit: Int) -> Int\n",
+                "packages/albedo_ports/gleam.toml": 'name = "albedo_ports"\n',
+                "packages/albedo_ports/src/albedo_ports.gleam": '@external(erlang, "erlang", "monotonic_time")\n'
+                "fn monotonic(unit: Int) -> Int\n",
                 "src/albedo/daemon/f.gleam": '@external(erlang, "os", "system_time")\n'
                 "fn now(unit: Int) -> Int\n",
                 "src/albedo/daemon/g.gleam": "import gleam/time/timestamp\n\n" + CLEAN,
@@ -123,7 +149,11 @@ class ClockTests(unittest.TestCase):
             sorted(
                 (file, line) for rule, file, line in found if rule == "albedo_clock"
             ),
-            [("src/albedo/daemon/f.gleam", 2), ("src/albedo/daemon/g.gleam", 1)],
+            [
+                ("packages/albedo_ports/src/albedo_ports.gleam", 2),
+                ("src/albedo/daemon/f.gleam", 2),
+                ("src/albedo/daemon/g.gleam", 1),
+            ],
         )
 
 

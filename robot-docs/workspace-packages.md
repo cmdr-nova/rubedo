@@ -103,11 +103,16 @@ package's own tests, beside `gleam test`. `nix fmt` formats packages like the
 rest of the tree.
 
 The default [lint profile](gleam-lint.md) includes `packages/` and excludes each
-package's `build/`. glinter's rules apply to packages. albedo's own rules read
-only `src/`, because they enforce albedo's layering. The extension boundary
-rules treat a workspace package as a declared dependency: an extension may
-import its Gleam API, and `albedo_extension_external` still refuses an
-extension's `@external` binding to its Erlang modules.
+package's `build/`. glinter's rules apply to packages. Most of albedo's own
+rules read only `src/`, because they enforce albedo's layering. The clock and
+text scalar rules also read each package's `src/`, so a package reads clocks
+through `albedo_clock` and cuts text through `albedo_bytes/scalars`. The
+[process-wide registration checks](gleam-lint.md#process-wide-registration-checks)
+read each package's `src/` too, so a package's registered names and persistent
+terms are reviewed like the SDK's. The extension boundary rules treat a
+workspace package as a declared dependency: an extension may import its Gleam
+API, and `albedo_extension_external` still refuses an extension's `@external`
+binding to its Erlang modules.
 
 ## Add a package
 

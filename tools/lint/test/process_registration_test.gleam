@@ -15,6 +15,8 @@ import simplifile
 
 const extension = "src/albedo/harness/extensions/alpha/"
 
+const package = "packages/beta/"
+
 pub fn main() {
   let assert [root] = argv.load().arguments
   gleam_rule(root <> "/gleam")
@@ -115,6 +117,22 @@ fn gleam_rule(root: String) {
     allowed,
     "src/albedo/daemon/names.gleam",
     "import gleam/erlang/process\n@external(erlang, \"global\", \"register_name\")\nfn a() -> Nil\npub fn b(n) { process.named_subject(n) }",
+    0,
+  )
+  // A workspace package's sources are in scope, and its tests are not.
+  write(root, package <> "gleam.toml", "name = \"beta\"\n")
+  gleam(
+    root,
+    allowed,
+    package <> "src/beta.gleam",
+    "import gleam/erlang/process\n@external(erlang, \"persistent_term\", \"put\")\nfn a() -> Nil\npub fn b(n) { process.named_subject(n) }",
+    2,
+  )
+  gleam(
+    root,
+    allowed,
+    package <> "test/beta_test.gleam",
+    "@external(erlang, \"persistent_term\", \"erase\")\nfn forget() -> Nil",
     0,
   )
 }
@@ -226,6 +244,18 @@ start() ->
     "src/albedo/daemon/daemon_native.erl",
     "-module(daemon_native).\nstart() -> register(x, self()).\n",
   )
+  // A workspace package's natives are in scope; what its build/ holds is not.
+  write(root, package <> "gleam.toml", "name = \"beta\"\n")
+  write(
+    root,
+    package <> "src/beta_ffi.erl",
+    "-module(beta_ffi).\nstart() -> register(x, self()).\n",
+  )
+  write(
+    root,
+    package <> "build/dev/erlang/beta/_gleam_artefacts/beta.erl",
+    "-module(beta).\nstart() -> register(x, self()).\n",
+  )
   let allowed = [
     Allowed(sdk <> "reviewed.erl", "persistent_term:get", Cache, "test"),
     Allowed(sdk <> "reviewed.erl", "global:trans", Lock, "test"),
@@ -237,6 +267,7 @@ start() ->
   let assert True =
     findings
     == [
+      Unreviewed(package <> "src/beta_ffi.erl", 2, "erlang:register"),
       Unreviewed(calls, 3, "erlang:register"),
       Unreviewed(calls, 4, "erlang:whereis"),
       Unreviewed(calls, 5, "erlang:unregister"),

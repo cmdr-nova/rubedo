@@ -324,9 +324,10 @@ is the only exception.
 These rules read Gleam source only. Core Erlang modules must not call extension
 natives, and SDK and extension Erlang natives must not call daemon-owned Erlang
 modules. No lint rule checks those Erlang calls, so check them in review.
-Process-wide infrastructure, such as `albedo_registry` and
-[`albedo_process`](../packages/albedo_process/src/albedo_process.gleam), lives
-in `src/albedo/` so every layer can use it.
+Process-wide infrastructure lives where every layer can use it:
+`albedo_registry` in `src/albedo/`, and process helpers such as
+[`albedo_process`](../packages/albedo_process/src/albedo_process.gleam) in
+[workspace packages](workspace-packages.md).
 [`albedo_registry`](../src/albedo/albedo_registry.erl) holds keyed ETS
 registries whose tables outlive their callers.
 [`sdk/priv`](../src/albedo/harness/sdk/priv.gleam) answers albedo's priv
@@ -351,21 +352,21 @@ The first four rules do not restrict SDK implementation imports or JavaScript
 external bindings. The [lint profiles](gleam-lint.md#extension-boundary-review)
 run the same boundary checks.
 
-Two checks enforce the process-wide registration rule above in SDK and extension
-code. The `albedo_process_registration` lint rule reads Gleam bindings and the
-gleam_erlang and gleam_otp naming APIs. The Erlang registration check scans
-`.erl` and `.hrl` files. Both fail on a use that is not in the
-[reviewed allow-list](../tools/lint/src/albedo_lint/registrations.gleam). Add an
-entry only for a cache, single-flight claim, subscription, lock, or handle name,
-with its reason. A handle name is a fresh name from `process.new_name` that an
-opaque handle holds so its supervised process keeps one address across restarts.
-The handle is the interface callers use, not enforced isolation: the name is
-registered, and any Erlang code could find it among the registered names. Do not
-find a process by enumerating registered names, even by a known prefix. Test
-probes under `test/` may do so to inspect a running daemon. Fix any other
-finding by passing a capability or handle in a context.
-[Gleam lint](gleam-lint.md#process-wide-registration-checks) describes what each
-check matches.
+Two checks enforce the process-wide registration rule above in SDK, extension,
+and workspace package code. The `albedo_process_registration` lint rule reads
+Gleam bindings and the gleam_erlang and gleam_otp naming APIs. The Erlang
+registration check scans `.erl` and `.hrl` files. Both fail on a use that is not
+in the [reviewed allow-list](../tools/lint/src/albedo_lint/registrations.gleam).
+Add an entry only for a cache, single-flight claim, subscription, lock, VM-wide
+setting, or handle name, with its reason. A handle name is a fresh name from
+`process.new_name` that an opaque handle holds so its supervised process keeps
+one address across restarts. The handle is the interface callers use, not
+enforced isolation: the name is registered, and any Erlang code could find it
+among the registered names. Do not find a process by enumerating registered
+names, even by a known prefix. Test probes under `test/` may do so to inspect a
+running daemon. Fix any other finding by passing a capability or handle in a
+context. [Gleam lint](gleam-lint.md#process-wide-registration-checks) describes
+what each check matches.
 
 ## Extension storage
 

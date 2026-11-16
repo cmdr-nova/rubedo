@@ -29,8 +29,9 @@ pub opaque type Index {
 type Facts {
   Facts(
     /// A module's source text to its path under the project, such as
-    /// `src/albedo/clock.gleam`. glinter hands a module rule the source and
-    /// not the path.
+    /// `src/albedo/shared.gleam` or
+    /// `packages/albedo_clock/src/albedo_clock.gleam`. glinter hands a module
+    /// rule the source and not the path.
     paths: Dict(String, List(String)),
     /// Each table created inside one extension to that extension's name.
     table_owners: Dict(String, String),
@@ -80,7 +81,11 @@ fn build(root: String) -> Index {
     False -> root <> "/"
   }
   let files =
-    list.append(gleam_files(prefix <> "src"), gleam_files(prefix <> "test"))
+    list.flatten([
+      gleam_files(prefix <> "src"),
+      gleam_files(prefix <> "test"),
+      package_files(prefix),
+    ])
     |> list.filter_map(fn(file) {
       case simplifile.read(file) {
         Ok(source) ->
@@ -511,6 +516,44 @@ fn gleam_files(directory: String) -> List(String) {
   case simplifile.get_files(directory) {
     Ok(files) -> list.filter(files, string.ends_with(_, ".gleam"))
     Error(_) -> []
+  }
+}
+
+/// The Gleam sources and tests of each workspace package under `packages/`,
+/// leaving out the dependencies each package's `build/` holds.
+fn package_files(prefix: String) -> List(String) {
+  workspace_packages(prefix)
+  |> list.flat_map(fn(package) {
+    list.append(
+      gleam_files(prefix <> package <> "/src"),
+      gleam_files(prefix <> package <> "/test"),
+    )
+  })
+}
+
+/// Each workspace package directory under the project, such as
+/// `packages/albedo_clock`.
+pub fn workspace_packages(prefix: String) -> List(String) {
+  case simplifile.read_directory(prefix <> "packages") {
+    Ok(names) ->
+      names
+      |> list.sort(string.compare)
+      |> list.map(fn(name) { "packages/" <> name })
+      |> list.filter(fn(package) {
+        simplifile.is_file(prefix <> package <> "/gleam.toml") == Ok(True)
+      })
+    Error(_) -> []
+  }
+}
+
+/// Whether `path` is first-party source rather than a test: a module under
+/// `src/`, or under a workspace package's `src/`. The clock and text scalar
+/// rules check both, since their owners are workspace packages.
+pub fn is_source(path: String) -> Bool {
+  case string.split(path, "/") {
+    ["src", _, ..] -> True
+    ["packages", _, "src", _, ..] -> True
+    _ -> False
   }
 }
 

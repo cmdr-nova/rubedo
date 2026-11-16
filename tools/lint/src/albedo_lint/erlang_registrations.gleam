@@ -1,6 +1,7 @@
 //// The Erlang half of the process-wide registration check. glinter reads only
-//// Gleam, so this scans the `.erl` and `.hrl` files under the SDK and the
-//// extensions for calls to the facilities in `albedo_lint/registrations`.
+//// Gleam, so this scans the `.erl` and `.hrl` files under the SDK, the
+//// extensions, and each workspace package's `src/` for calls to the
+//// facilities in `albedo_lint/registrations`.
 //// It is a text scan. Comments, strings, and character literals are blanked
 //// first so they cannot match. A quoted atom reads as its name. `ets:new`
 //// counts only when `named_table` appears in its argument list, and an OTP
@@ -13,6 +14,7 @@
 //// on `.erl` and `.hrl` allow-list entries that match nothing, so a removed
 //// use takes its exemption with it.
 
+import albedo_lint/index
 import albedo_lint/registrations.{type Allowed}
 import gleam/int
 import gleam/list
@@ -31,9 +33,16 @@ pub fn check(root: String, entries: List(Allowed)) -> List(Finding) {
     True -> root
     False -> root <> "/"
   }
+  let package_sources =
+    index.workspace_packages(prefix)
+    |> list.map(fn(package) { package <> "/src" })
   let found =
     list.flat_map(
-      ["src/albedo/harness/sdk", "src/albedo/harness/extensions"],
+      [
+        "src/albedo/harness/sdk",
+        "src/albedo/harness/extensions",
+        ..package_sources
+      ],
       fn(directory) {
         case simplifile.get_files(prefix <> directory) {
           Ok(files) -> files

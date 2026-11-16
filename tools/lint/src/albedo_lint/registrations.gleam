@@ -1,11 +1,12 @@
 //// Process-wide registration facilities, and the reviewed uses of them in
-//// SDK and extension code (robot-docs/extensions.md, "SDK imports and native
-//// bindings"). The SDK and extensions must not find a process, handler, or
-//// callback that carries daemon or extension behavior through a registered
-//// name, registry key, persistent term, or named table. They receive a
-//// capability in a context instead. Caches, single-flight claims,
-//// subscriptions, and locks may stay process-wide, and so may the fresh name
-//// an opaque handle uses to reach its supervised process.
+//// SDK, extension, and workspace package code (robot-docs/extensions.md,
+//// "SDK imports and native bindings"). That code must not find a process,
+//// handler, or callback that carries daemon or extension behavior through a
+//// registered name, registry key, persistent term, or named table. It
+//// receives a capability in a context instead. Caches, single-flight claims,
+//// subscriptions, locks, and plain VM-wide settings may stay process-wide,
+//// and so may the fresh name an opaque handle uses to reach its supervised
+//// process.
 ////
 //// Both the `albedo_process_registration` glinter rule and the Erlang source
 //// check (`albedo-lint --erlang-registrations`) read this allow-list. Add an
@@ -25,6 +26,9 @@ pub type Reason {
   Subscriptions
   /// Serializes callers.
   Lock
+  /// A plain value set once for the whole VM, such as a test's timer scale.
+  /// It holds data, never a process, a handler, or a callback.
+  Setting
   /// A fresh name from `process.new_name` that an opaque handle holds, so a
   /// supervised process keeps its address across restarts. The handle is the
   /// application interface. It does not isolate the process: the name is a
@@ -42,6 +46,12 @@ pub type Allowed {
 const sdk = "src/albedo/harness/sdk/"
 
 const extensions = "src/albedo/harness/extensions/"
+
+const clock = "packages/albedo_clock/src/albedo_clock.gleam"
+
+const memo = "packages/albedo_process/src/albedo_process/memo.gleam"
+
+const lock = "packages/albedo_process/src/albedo_process/lock.gleam"
 
 /// Reviewed uses that hand out no daemon or extension behavior.
 pub const reviewed = [
@@ -95,25 +105,52 @@ pub const reviewed = [
     "sdk/once retires a finished worker's claim",
   ),
   Allowed(
-    sdk
-    <> "memo.gleam",
+    memo,
     "gleam/otp/actor.named",
     Cache,
-    "sdk/memo's entry owner, started under the name albedo_sdk_memo on first use",
+    "memo's entry owner, started under the name albedo_process_memo on first use",
   ),
   Allowed(
-    sdk
-    <> "memo.gleam",
+    memo,
     "gleam/erlang/process.named",
     Cache,
-    "sdk/memo checks whether its entry owner has started",
+    "memo checks whether its entry owner has started",
   ),
   Allowed(
-    sdk
-    <> "memo.gleam",
+    memo,
     "gleam/erlang/process.named_subject",
     Cache,
-    "sdk/memo calls its entry owner by name",
+    "memo calls its entry owner by name",
+  ),
+  Allowed(
+    lock,
+    "erlang:register",
+    Lock,
+    "the lock owner registers as albedo_process_lock, so every caller finds the one owner of every key",
+  ),
+  Allowed(
+    lock,
+    "erlang:whereis",
+    Lock,
+    "a caller finds the lock owner, or starts it when there is none",
+  ),
+  Allowed(
+    clock,
+    "persistent_term:get",
+    Setting,
+    "every timer reads the VM's test time scale",
+  ),
+  Allowed(
+    clock,
+    "persistent_term:put",
+    Setting,
+    "set_scale gives the VM its test time scale",
+  ),
+  Allowed(
+    clock,
+    "persistent_term:erase",
+    Setting,
+    "set_scale restores real time",
   ),
   Allowed(
     sdk
@@ -206,9 +243,15 @@ pub fn entries() -> List(Allowed) {
   reviewed
 }
 
-/// Whether the checks cover a file at this project path.
+/// Whether the checks cover a file at this project path: the SDK, the
+/// extensions, and each workspace package's `src/`.
 pub fn in_scope(path: String) -> Bool {
-  string.starts_with(path, sdk) || string.starts_with(path, extensions)
+  string.starts_with(path, sdk)
+  || string.starts_with(path, extensions)
+  || case string.split(path, "/") {
+    ["packages", _, "src", _, ..] -> True
+    _ -> False
+  }
 }
 
 /// Whether this use was reviewed.
