@@ -3,9 +3,10 @@
 //// body is written so at most one image payload is held at a time, and one
 //// streaming attestation marker, whose digest covers every byte around it.
 ////
-//// `albedo_openai_transport.erl` walks the untyped iodata into a typed plan.
-//// This module owns what a plan means: its length on the wire, whether it
-//// may be compressed, how it is written, and the bytes it stands for.
+//// `albedo_openai_transport.erl` tells each untyped iodata term apart. This
+//// module walks the body into a typed plan and owns what a plan means: its
+//// placeholder rules, its length on the wire, whether it may be compressed,
+//// how it is written, and the bytes it stands for.
 ////
 //// Invariants: nothing placeholder-bearing may follow the attestation
 //// marker, and its `emit` returns exactly as many bytes as its placeholder.
@@ -247,8 +248,96 @@ fn read_payload(
 
 const damaged = "a stored image payload is missing or damaged"
 
-@external(erlang, "albedo_openai_transport", "segments")
-fn segments(body: StringTree) -> Result(Plan, String)
+/// One term of a body's iodata, as `albedo_openai_transport:piece/1` tells
+/// it apart.
+type Piece {
+  /// A binary or a byte, kept as the term it was, and its size.
+  Bytes(term: Dynamic, size: Int)
+  /// A list cell; its tail may be a binary, as iodata allows.
+  Cons(head: Dynamic, tail: Dynamic)
+  Empty
+  StoredImage(size: Int, read: fn() -> Result(String, Nil))
+  AttestMarker(
+    init: fn() -> Dynamic,
+    update: fn(Dynamic, Dynamic) -> Dynamic,
+    emit: fn(Dynamic) -> BitArray,
+    placeholder: BitArray,
+  )
+}
+
+/// The walk so far: the current data run (reversed), the finished segments
+/// (reversed), the length on the wire, and the marker.
+type Walk {
+  Walk(current: List(Dynamic), done: List(Segment), length: Int, marker: Marker)
+}
+
+fn segments(body: StringTree) -> Result(Plan, String) {
+  case walk(coerce(body), Walk([], [], 0, NoMarker)) {
+    Error(why) -> Error(why)
+    Ok(Walk(marker: NoMarker, ..)) -> Ok(Plain)
+    Ok(Walk(current, done, length, marker)) ->
+      Ok(Segmented(list.reverse(flush(current, done)), length, marker))
+  }
+}
+
+fn walk(term: Dynamic, state: Walk) -> Result(Walk, String) {
+  case piece(term) {
+    Bytes(term, size) ->
+      Ok(
+        Walk(
+          ..state,
+          current: [term, ..state.current],
+          length: state.length + size,
+        ),
+      )
+    Empty -> Ok(state)
+    Cons(head, tail) ->
+      case walk(head, state) {
+        Ok(state) -> walk(tail, state)
+        Error(why) -> Error(why)
+      }
+    StoredImage(size, read) ->
+      case state.marker {
+        Attestation(..) ->
+          Error("a stored image cannot follow an attestation marker")
+        NoMarker | Images ->
+          Ok(Walk(
+            current: [],
+            done: [Image(size, read), ..flush(state.current, state.done)],
+            length: state.length + size,
+            marker: Images,
+          ))
+      }
+    AttestMarker(init, update, emit, placeholder) ->
+      case state.marker {
+        Attestation(..) ->
+          Error("a body may carry at most one attestation marker")
+        NoMarker | Images ->
+          Ok(Walk(
+            current: [],
+            done: [
+              Attest(emit, placeholder),
+              ..flush(state.current, state.done)
+            ],
+            length: state.length + bit_array_size(placeholder),
+            marker: Attestation(init, update, emit, placeholder),
+          ))
+      }
+  }
+}
+
+fn flush(current: List(Dynamic), done: List(Segment)) -> List(Segment) {
+  case current {
+    [] -> done
+    _ -> [Data(coerce(list.reverse(current))), ..done]
+  }
+}
+
+@external(erlang, "albedo_openai_transport", "piece")
+fn piece(term: Dynamic) -> Piece
+
+@external(erlang, "erlang", "byte_size")
+fn bit_array_size(bytes: BitArray) -> Int
 
 @external(erlang, "erlang", "iolist_size")
 fn iolist_size(body: StringTree) -> Int
