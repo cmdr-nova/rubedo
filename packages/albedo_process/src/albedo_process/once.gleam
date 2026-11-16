@@ -24,7 +24,10 @@
 //// an unlinked owner that creates it and then idles, so the table outlives
 //// every caller. A creator that loses the race acknowledges the winner's table
 //// and exits. A killed owner takes the table and its claims with it, and the
-//// next caller creates both again.
+//// next caller creates both again. That is the one exception to "at most once
+//// at a time": a job still running when its owner was killed keeps running,
+//// and a later `start` of the same key can run beside it. Nothing stops the
+//// owner except killing it by hand.
 
 import albedo_protect
 import gleam/dynamic.{type Dynamic}
