@@ -101,10 +101,9 @@ existing catalogues. `saved` decodes safely, so it creates the cache's atoms
 first; add any new key to `cache_atoms`. `servers.fingerprint` keys each saved
 catalogue, so keep its term encoding stable as well.
 [`client.gleam`](../src/albedo/harness/extensions/mcp/client.gleam) owns each
-connection's process.
-[`albedo_mcp_stdio.erl`](../src/albedo/harness/extensions/mcp/albedo_mcp_stdio.erl)
-owns the stdio port, the only Erlang the extension keeps, because gleam_erlang
-has no port binding.
+connection's process and its stdio port, which it opens, writes and reads
+through [`sdk/port_program`](../src/albedo/harness/sdk/port_program.gleam). The
+extension keeps no Erlang.
 [`servers.gleam`](../src/albedo/harness/extensions/mcp/servers.gleam) resolves
 daemon variables, executables, and the launcher path. A stdio server's port
 unsets every daemon variable except a short safe list, then sets the server's

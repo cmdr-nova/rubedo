@@ -197,7 +197,8 @@ The existing SDK modules are:
 - [`sdk/concurrent`](../src/albedo/harness/sdk/concurrent.gleam): Linked
   concurrent calls with caller lifetime.
 - [`sdk/protect`](../src/albedo/harness/sdk/protect.gleam): Callback crash
-  recovery as a result value.
+  recovery as a result value, a typed `rescue` that can raise the crash again,
+  and `finally` for cleanup that must run however a callback ends.
 - [`sdk/usage_feed`](../src/albedo/harness/sdk/usage_feed.gleam): Usage driver
   execution and bounded I/O.
 
@@ -261,7 +262,12 @@ The SDK also provides these helpers.
   helpers with bounded stdout and timeouts, the command environment allowlist,
   and PATH lookup.
 - [`sdk/helper`](../src/albedo/harness/sdk/helper.gleam): Python helper
-  subprocess execution with explicit outcomes.
+  subprocess execution with explicit outcomes, and `open_python` for a
+  long-running helper port an extension reads itself.
+- [`sdk/port_program`](../src/albedo/harness/sdk/port_program.gleam): Typed
+  `open_port` settings and events, port reads that select only the port's own
+  messages, writes and closes that tolerate a closed port, and the deadline
+  kill.
 - [`sdk/rsa`](../src/albedo/harness/sdk/rsa.gleam): RS256 signing for provider
   authentication.
 - [`sdk/renderer`](../src/albedo/harness/sdk/renderer.gleam): Runs of the

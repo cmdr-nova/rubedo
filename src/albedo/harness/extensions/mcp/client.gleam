@@ -16,12 +16,14 @@ import albedo/harness/extensions/mcp/jsonrpc.{type Incoming, type Rejection}
 import albedo/harness/sdk/http as service_http
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
+import albedo/harness/sdk/port_program
 import albedo/harness/sdk/subprocess
 import gleam/bit_array
 import gleam/bytes_tree.{type BytesTree}
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/port.{type Port}
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int
 import gleam/json
@@ -106,8 +108,6 @@ pub opaque type Client {
   /// `opened` is the `server/discover` or `initialize` result.
   Client(subject: Subject(Message), pid: Pid, opened: Dynamic)
 }
-
-type Port
 
 type PortMessage {
   Line(bytes: BitArray, complete: Bool)
@@ -515,9 +515,9 @@ fn loop(state: State) -> Nil {
     )
   let selector = case state.link {
     Pipe(port, ..) ->
-      process.select_other(selector, fn(message) {
-        FromPort(classify(port, message))
-      })
+      selector
+      |> port_program.select(port, fn(event) { FromPort(classify(event)) })
+      |> process.select_other(fn(_) { FromPort(Other) })
     Web(..) -> selector
   }
   case process.selector_receive_forever(selector) {
@@ -1469,18 +1469,41 @@ fn post_headers(
   ]
 }
 
-@external(erlang, "albedo_mcp_stdio", "open")
+/// Lines longer than this arrive in pieces the client joins.
+const line_bytes = 1_048_576
+
+/// Opens the server's port: newline-delimited frames in, lines out. The
+/// calling process owns it.
 fn open(
   executable: String,
   arguments: List(String),
   environment: Environment,
-) -> Result(Port, String)
+) -> Result(Port, String) {
+  port_program.start(executable, [
+    port_program.Args(arguments),
+    port_program.Env(environment),
+    port_program.Line(line_bytes),
+    port_program.Binary,
+    port_program.UseStdio,
+    port_program.ExitStatus,
+    port_program.Hide,
+  ])
+}
 
-@external(erlang, "albedo_mcp_stdio", "send")
-fn send_line(port: Port, frame: StringTree) -> Result(Nil, Nil)
+fn send_line(port: Port, frame: StringTree) -> Result(Nil, Nil) {
+  let line = bytes_tree.from_string_tree(string_tree.append(frame, "\n"))
+  port_program.send(port, line) |> result.replace_error(Nil)
+}
 
-@external(erlang, "albedo_mcp_stdio", "close")
-fn close_port(port: Port) -> Nil
+/// Closing the port closes the server's stdin, which ends it.
+fn close_port(port: Port) -> Nil {
+  port_program.close(port)
+}
 
-@external(erlang, "albedo_mcp_stdio", "classify")
-fn classify(port: Port, message: Dynamic) -> PortMessage
+fn classify(event: port_program.Event) -> PortMessage {
+  case event {
+    port_program.LineData(bytes, complete) -> Line(bytes, complete)
+    port_program.Exited(status) -> Exited(status)
+    _ -> Other
+  }
+}

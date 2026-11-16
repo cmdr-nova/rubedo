@@ -3,7 +3,10 @@
 //// ids the helper's replies answer. Every other line reaches `on_line` raw.
 //// The reader closes its port when the process that opened it exits.
 
+import albedo/harness/sdk/helper
+import albedo/harness/sdk/port_program
 import gleam/bit_array
+import gleam/bytes_tree
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -13,6 +16,7 @@ import gleam/erlang/process.{type Pid, type Subject}
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/result
 
 /// A running bot helper.
 pub opaque type Bot {
@@ -293,14 +297,26 @@ pub fn close(bot: Bot) -> Nil {
   process.send(bot.commands, Close)
 }
 
+/// Lines past this arrive in pieces the reader joins.
+const max_line = 65_536
+
 /// Opens the helper's port with `env` added to the daemon's trusted
 /// environment. The calling process owns the port.
-@external(erlang, "albedo_discord", "open_port")
-fn open_port(env: List(#(String, String))) -> Result(Port, String)
+fn open_port(env: List(#(String, String))) -> Result(Port, String) {
+  helper.open_python(
+    script: "albedo_discord.py",
+    label: "discord",
+    env:,
+    settings: [port_program.Line(max_line)],
+  )
+}
 
 /// Writes `data` to the port; an error when the port has closed.
-@external(erlang, "albedo_discord", "command")
-fn command(port: Port, data: String) -> Result(Nil, Nil)
+fn command(port: Port, data: String) -> Result(Nil, Nil) {
+  port_program.send(port, bytes_tree.from_string(data))
+  |> result.replace_error(Nil)
+}
 
-@external(erlang, "albedo_discord", "close_port")
-fn close_port(port: Port) -> Nil
+fn close_port(port: Port) -> Nil {
+  port_program.close(port)
+}

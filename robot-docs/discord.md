@@ -53,10 +53,11 @@ bot processes and reconciles their state.
 [`albedo_discord.py`](../priv/python/albedo_discord.py) implements the helper
 process. [`port.gleam`](../src/albedo/harness/extensions/discord/port.gleam)
 runs one reader process per bot that owns the helper's port, its line framing,
-and its request IDs.
-[`albedo_discord.erl`](../src/albedo/harness/extensions/discord/albedo_discord.erl)
-keeps only the port open, write, and close calls, which Gleam has no binding
-for. Ordinary requests have a 15-second timeout. Catch-up uses 60 seconds.
+and its request IDs. It opens the helper through `helper.open_python` in
+[`sdk/helper`](../src/albedo/harness/sdk/helper.gleam), with the daemon's
+trusted environment, and writes and closes it through
+[`sdk/port_program`](../src/albedo/harness/sdk/port_program.gleam). Ordinary
+requests have a 15-second timeout. Catch-up uses 60 seconds.
 
 The [startup callback](../src/albedo/harness/extensions/discord/extension.gleam)
 creates a `manager.Manager` handle and returns the plugins that use it. The

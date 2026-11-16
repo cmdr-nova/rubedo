@@ -112,7 +112,8 @@ pub fn command_environment() -> List(#(Charlist, Dynamic)) {
 }
 
 /// A native port environment: names to values, or to `false` to unset.
-pub type PortEnvironment
+pub type PortEnvironment =
+  List(#(Charlist, Dynamic))
 
 /// The port environment for a child given exactly `given`, keeping only the
 /// daemon variables named in `keep`. A port applies its list in order, and a
@@ -135,7 +136,7 @@ pub fn exact_environment(
     os_env()
     |> list.filter(fn(entry) { !list.contains(names, entry.0) })
     |> list.map(fn(entry) { #(entry.0, to_dynamic(False)) })
-  unsafe_environment(list.append(removed, set))
+  list.append(removed, set)
 }
 
 /// How a port run ended.
@@ -232,9 +233,6 @@ fn find_executable(name: Charlist) -> Dynamic
 
 @external(erlang, "erlang", "binary_to_list")
 fn binary_to_list(text: String) -> Charlist
-
-@external(erlang, "gleam_stdlib", "identity")
-fn unsafe_environment(entries: List(#(Charlist, Dynamic))) -> PortEnvironment
 
 @external(erlang, "filelib", "is_file")
 fn is_file(path: String) -> Bool

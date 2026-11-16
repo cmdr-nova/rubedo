@@ -10,11 +10,20 @@
 //// Cancellation is one NUL byte on the helper's control stream.
 
 import albedo/clock
+import albedo/harness/kernel/environment
+import albedo/harness/kernel/python_tree
+import albedo/harness/process_name
+import albedo/harness/sdk/port_program
+import albedo/harness/sdk/priv
+import albedo/harness/sdk/protect
+import albedo/harness/trust
 import gleam/bit_array
+import gleam/bytes_tree
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/charlist.{type Charlist}
+import gleam/erlang/port.{type Port}
 import gleam/erlang/process.{type Monitor}
 import gleam/int
 import gleam/list
@@ -188,25 +197,91 @@ fn exit_term(reason: process.ExitReason) -> Dynamic {
 }
 
 fn describe(reason: Dynamic) -> String {
-  characters_to_binary(format(charlist.from_string("~p"), [reason]))
+  protect.describe(reason)
 }
 
-type Port
+/// Opens `priv/python/<script>` under `python3` from `PATH` for a
+/// long-running helper an extension reads itself, named `albedo-<label>`, in
+/// the script's directory, with `env` added to the daemon's trusted
+/// environment. `settings` adds port settings, such as line framing. The
+/// calling process owns the port.
+pub fn open_python(
+  script script: String,
+  label label: String,
+  env env: List(#(String, String)),
+  settings settings: List(port_program.Setting),
+) -> Result(Port, String) {
+  case port_program.find_executable("python3"), priv.directory() {
+    Error(Nil), _ -> Error("python3 not found on PATH")
+    _, Error(Nil) -> Error("albedo priv directory not found")
+    Ok(python), Ok(priv) -> {
+      let path = filename_absname(filename_join(priv, "python/" <> script))
+      let environment =
+        list.append(
+          list.map(trust.environment(), fn(entry) {
+            #(entry.0, to_dynamic(entry.1))
+          }),
+          list.map(env, fn(entry) {
+            #(
+              charlist.from_string(entry.0),
+              to_dynamic(binary_to_list(entry.1)),
+            )
+          }),
+        )
+      port_program.start(process_name.python(python, label), [
+        port_program.Binary,
+        port_program.ExitStatus,
+        port_program.UseStdio,
+        port_program.Hide,
+        port_program.Args(["-u", path]),
+        port_program.Cd(filename_dirname(path)),
+        port_program.Env(environment),
+        ..settings
+      ])
+    }
+  }
+}
 
-@external(erlang, "albedo_sdk_helper", "open")
-fn open(script: String, label: String) -> Result(Port, String)
+/// Opens `priv/python/<script>` under the daemon's interpreter, named
+/// `albedo-<label>`, with the cleaned environment. The caller owns the port.
+fn open(script: String, label: String) -> Result(Port, String) {
+  case python_tree.local_paths() {
+    Error(reason) -> Error(describe(to_dynamic(reason)))
+    Ok(#(python, kernel)) ->
+      port_program.start(process_name.python(python, label), [
+        port_program.Binary,
+        port_program.ExitStatus,
+        port_program.UseStdio,
+        port_program.Hide,
+        port_program.Args([
+          "-u",
+          filename_join(filename_dirname(kernel), script),
+        ]),
+        port_program.Env(environment.clean()),
+      ])
+  }
+}
 
-@external(erlang, "albedo_sdk_helper", "command")
-fn command(port: Port, data: BitArray) -> Result(Nil, String)
+/// Writes `data` to the port. A closed port is an error naming why.
+fn command(port: Port, data: BitArray) -> Result(Nil, String) {
+  port_program.send(port, bytes_tree.from_bit_array(data))
+}
 
-@external(erlang, "albedo_sdk_helper", "close")
-fn close(port: Port) -> Nil
+fn close(port: Port) -> Nil {
+  port_program.close(port)
+}
 
-@external(erlang, "io_lib", "format")
-fn format(format: Charlist, arguments: List(Dynamic)) -> Dynamic
+@external(erlang, "filename", "join")
+fn filename_join(directory: String, name: String) -> String
 
-@external(erlang, "unicode", "characters_to_binary")
-fn characters_to_binary(data: Dynamic) -> String
+@external(erlang, "filename", "dirname")
+fn filename_dirname(path: String) -> String
+
+@external(erlang, "filename", "absname")
+fn filename_absname(path: String) -> String
+
+@external(erlang, "erlang", "binary_to_list")
+fn binary_to_list(text: String) -> Charlist
 
 @external(erlang, "gleam_stdlib", "identity")
 fn unchecked_text(bytes: BitArray) -> String
