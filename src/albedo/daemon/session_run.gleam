@@ -20,6 +20,7 @@ import albedo/harness/sdk/ids
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
+import albedo/process_helpers
 import gleam/erlang/process.{type Subject}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -471,9 +472,6 @@ fn abandon(
 @external(erlang, "erlang", "garbage_collect")
 fn collect_garbage() -> Bool
 
-@external(erlang, "albedo_process", "label")
-fn label(kind: String, id: String) -> Nil
-
 /// Observe actual response starts, not preparation or a completed generation.
 /// Each request is checked against the session's pending shell receipts, so
 /// the closure captures only the store and the session's id.
@@ -621,7 +619,7 @@ pub fn start(
     )
   let pid =
     process.spawn_unlinked(fn() {
-      label("albedo_worker", run_id)
+      process_helpers.label("albedo_worker", run_id)
       process.send(
         owner,
         messages.finished(run_id, case work {
@@ -720,7 +718,7 @@ pub fn start_background(
     )
   let pid =
     process.spawn_unlinked(fn() {
-      label("albedo_background", run_id)
+      process_helpers.label("albedo_background", run_id)
       let started = usage.now()
       let outcome = loop.auxiliary(worker, request, prefix, requests.Background)
       process.send(owner, finished(run_id, started, outcome))

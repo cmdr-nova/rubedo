@@ -5,6 +5,7 @@ import albedo/clock
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/store/checkpoint
 import albedo/harness/sdk/store/readers
+import albedo/process_helpers
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
@@ -67,7 +68,7 @@ const closed = "the store stopped"
 
 pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
   actor.new_with_initialiser(60_000, fn(subject) {
-    label("albedo_store", path)
+    process_helpers.label("albedo_store", path)
     use db <- result.try(sqlight.open(path) |> result.map_error(string.inspect))
     hold_connection(db)
     let prepared = {
@@ -253,7 +254,7 @@ fn run_one(db: sqlight.Connection, message: Message) -> fn() -> Nil {
       let delivery = run(db)
       let committed = take_committed()
       log_duration(caller, callback, began)
-      collect_over(131_072)
+      process_helpers.collect_over(131_072)
       fn() {
         delivery()
         list.each(committed, fn(callback) { callback() })
@@ -470,7 +471,7 @@ fn run_message(
   run: fn(sqlight.Connection) -> a,
   delivered: fn(a) -> Nil,
 ) -> Message {
-  Run(process.self(), callback_name(run), alone, fn(db) {
+  Run(process.self(), process_helpers.callback_name(run), alone, fn(db) {
     let value = run(db)
     fn() { delivered(value) }
   })
@@ -733,15 +734,6 @@ pub fn add_columns(
 fn message(error: sqlight.Error) -> String {
   error.message
 }
-
-@external(erlang, "albedo_process", "label")
-fn label(kind: String, id: String) -> Nil
-
-@external(erlang, "albedo_process", "collect_over")
-fn collect_over(words: Int) -> Nil
-
-@external(erlang, "albedo_process", "callback_name")
-fn callback_name(callback: fn(sqlight.Connection) -> a) -> String
 
 /// The owner process's dictionary keys: the writer connection it keeps for
 /// reentrant runs, and the callbacks a run asks for once its write commits.

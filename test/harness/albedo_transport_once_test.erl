@@ -52,7 +52,7 @@ network_budget_ignores_scaled_clock_test() ->
     Fixture = albedo_transport_request_guard_fixture:start(keep_alive),
     persistent_term:put(Key, 10),
     try
-        ?assertEqual(210, albedo_clock:delay(2100)),
+        ?assertEqual(210, 'albedo@clock':delay_ms(2100)),
         URL = albedo_transport_request_guard_fixture:url(Fixture),
         {ok, Connection} = 'albedo@openai_api@transport':open_once(URL, [], <<"payload">>, 2100),
         try

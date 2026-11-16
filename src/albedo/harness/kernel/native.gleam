@@ -372,10 +372,6 @@ pub fn log(event: a) -> Nil {
   Nil
 }
 
-/// Names the calling process for observation, as `{Kind, Id}`.
-@external(erlang, "albedo_process", "label")
-pub fn label(kind: String, id: String) -> Nil
-
 /// The python executable under the alias that names its role.
 pub fn python(python: String, role: String) -> String {
   process_name(python, charlist.from_string(role))

@@ -12,8 +12,10 @@
 //// teardown. Cell 1 records the one terminal outcome (1 delivered, 2 failed).
 //// Cell 2 counts the producer and the cleanup intents anchored to it.
 
+import albedo/actor_call
 import albedo/clock
 import albedo/harness/sdk/protect
+import albedo/process_helpers
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -251,7 +253,7 @@ pub fn start(
     let pool = Pool(wake:, table:)
     process.send(ready, pool)
     let assert Ok(runtime) = process.subject_owner(owner)
-    label("albedo_runtime_admission", runtime)
+    process_helpers.label("albedo_runtime_admission", runtime)
     let monitor = process.monitor(runtime)
     insert(table, RuntimeRow(RuntimeKey, runtime))
     loop(Owner(
@@ -904,7 +906,7 @@ pub fn call(
   timeout: Int,
   failed: fn(String) -> a,
 ) -> a {
-  use reply, monitor <- with_reply(owner(pool))
+  use reply, monitor <- actor_call.with_reply(owner(pool))
   let requester = process.self()
   let send = fn(value) { process.send(reply, Ok(value)) }
   let build = fn(ticket) {
@@ -1200,7 +1202,7 @@ fn subject_message(
     let watch = process.monitor(requester)
     let pool_watch = process.monitor(owner(pool))
     let runtime = lookup_element(pool.table, RuntimeKey, 3)
-    label("albedo_runtime_reply", runtime)
+    process_helpers.label("albedo_runtime_reply", runtime)
     let runtime_watch = process.monitor(runtime)
     let inbox = process.new_subject()
     let cancel = process.new_subject()
@@ -1565,15 +1567,6 @@ fn alive(run: fn() -> a) -> Result(a, Nil)
 
 @external(erlang, "albedo_runtime_admission", "retained_bytes")
 fn retained_bytes(term: a) -> Int
-
-@external(erlang, "albedo_actor_call", "with_reply")
-fn with_reply(
-  callee: Pid,
-  run: fn(Subject(Result(a, String)), Monitor) -> b,
-) -> b
-
-@external(erlang, "albedo_process", "label")
-fn label(kind: String, id: Pid) -> Nil
 
 @external(erlang, "logger", "error")
 fn logger_error(format: String, arguments: List(String)) -> Dynamic

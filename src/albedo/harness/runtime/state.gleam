@@ -642,9 +642,6 @@ pub fn replay(state: State, id: String) -> State {
   State(..state, deferred: dict.delete(state.deferred, id))
 }
 
-@external(erlang, "albedo_process", "label")
-pub fn label(kind: String, id: String) -> Nil
-
 /// How long one composition observation's call waits for the owner.
 pub const observe_call_ms = 15_000
 

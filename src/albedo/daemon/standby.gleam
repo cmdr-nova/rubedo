@@ -9,6 +9,7 @@ import albedo/clock
 import albedo/daemon/build_identity
 import albedo/harness/sdk/getenv
 import albedo/harness/sdk/port_program
+import albedo/harness/sdk/priv
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -144,7 +145,7 @@ fn load_batches(modules: List(Atom)) -> Nil {
 }
 
 fn manifest(name: String) -> List(Atom) {
-  case read_manifest(priv_join(priv_dir(), charlist.from_string(name))) {
+  case read_manifest(priv.path([name])) {
     Ok(bytes) ->
       split_lines(bytes, <<"\n">>, [atom.create("global")])
       |> list.filter(fn(line) { line != <<>> })
@@ -426,19 +427,13 @@ fn read_file_info(path: String) -> Result(Dynamic, Dynamic)
 fn read_file(path: String) -> Result(BitArray, Dynamic)
 
 @external(erlang, "file", "read_file")
-fn read_manifest(path: Charlist) -> Result(BitArray, Dynamic)
+fn read_manifest(path: String) -> Result(BitArray, Dynamic)
 
 @external(erlang, "file", "write_file")
 fn write_file(path: String, text: String) -> Dynamic
 
 @external(erlang, "file", "rename")
 fn rename(from: String, to: String) -> Dynamic
-
-@external(erlang, "albedo_priv", "dir")
-fn priv_dir() -> Charlist
-
-@external(erlang, "filename", "join")
-fn priv_join(directory: Charlist, name: Charlist) -> Charlist
 
 @external(erlang, "binary", "split")
 fn split_lines(

@@ -1,7 +1,10 @@
 //// Wall timestamps and elapsed-time deadlines use distinct clocks.
 
+import albedo/harness/sdk/protect
+import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/process
 import gleam/int
+import gleam/result
 import gleam/string
 
 type Unit {
@@ -42,9 +45,58 @@ pub fn os_system_ms() -> Int {
 }
 
 /// A timer's delay: `milliseconds`, divided by `ALBEDO_TEST_TIME_SCALE` when a
-/// test daemon sets it. Every daemon timer and wait goes through this.
-@external(erlang, "albedo_clock", "delay")
-pub fn delay_ms(milliseconds: Int) -> Int
+/// test daemon sets it (robot-docs/runtime.md). Every daemon timer and wait
+/// goes through this.
+pub fn delay_ms(milliseconds: Int) -> Int {
+  case milliseconds <= 0 {
+    True -> milliseconds
+    False ->
+      case time_scale() {
+        1 -> milliseconds
+        scale -> int.max(1, milliseconds / scale)
+      }
+  }
+}
+
+/// The persistent term that holds the scale, `{albedo_clock, scale}`. Tests
+/// set it directly to speed up a running daemon's timers.
+type ScaleKey {
+  AlbedoClock(ScaleField)
+}
+
+type ScaleField {
+  Scale
+}
+
+/// The test time scale, read from the environment once per VM. 0 marks a
+/// scale not yet read.
+fn time_scale() -> Int {
+  let key = AlbedoClock(Scale)
+  case persistent_term_get(key, 0) {
+    0 -> {
+      let configured =
+        getenv(charlist.from_string("ALBEDO_TEST_TIME_SCALE"), [])
+        |> charlist.to_string
+        |> int.parse
+      let scale = case configured {
+        Ok(value) if value > 1 -> value
+        _ -> 1
+      }
+      persistent_term_put(key, scale)
+      scale
+    }
+    scale -> scale
+  }
+}
+
+@external(erlang, "persistent_term", "get")
+fn persistent_term_get(key: ScaleKey, default: Int) -> Int
+
+@external(erlang, "persistent_term", "put")
+fn persistent_term_put(key: ScaleKey, value: Int) -> Nil
+
+@external(erlang, "os", "getenv")
+fn getenv(name: Charlist, default: List(Int)) -> Charlist
 
 pub fn send_after(
   subject: process.Subject(message),
@@ -98,8 +150,22 @@ fn datetime_to_gregorian_seconds(datetime: DateTime) -> Int
 @external(erlang, "calendar", "day_of_the_week")
 fn day_of_the_week(date: #(Int, Int, Int)) -> Int
 
-@external(erlang, "albedo_clock", "parse_rfc3339")
-pub fn parse_rfc3339(text: String) -> Result(Int, Nil)
+/// Milliseconds since the epoch for an RFC 3339 timestamp, or `Error(Nil)`
+/// for text `calendar` refuses.
+pub fn parse_rfc3339(text: String) -> Result(Int, Nil) {
+  protect.rescue(fn() {
+    rfc3339_to_system_time(charlist.from_string(text), [Unit(Millisecond)])
+  })
+  |> result.replace_error(Nil)
+}
+
+type TimeOption {
+  /// `{unit, Unit}`.
+  Unit(Unit)
+}
+
+@external(erlang, "calendar", "rfc3339_to_system_time")
+fn rfc3339_to_system_time(text: Charlist, options: List(TimeOption)) -> Int
 
 /// System timestamp in milliseconds formatted as UTC ISO-8601
 /// (`YYYY-MM-DDTHH:MM:SSZ`).

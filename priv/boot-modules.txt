@@ -114,7 +114,6 @@ albedo@openai_api@stream_http
 albedo@openai_api@transport
 albedo@openai_api@types
 albedo@text_scalars
-albedo_actor_call
 albedo@daemon@bus_queues
 albedo_connect
 albedo@harness@sdk@transcript_codec

@@ -563,12 +563,6 @@
   "antigravity_test.py",
   "bedrock_effort_catalog_test.py",
 ]
-"src/albedo/albedo_clock.erl" = [
-  "discord_test.py",
-  "lcm_preparation_test.py",
-  "antigravity_test.py",
-  "bedrock_effort_catalog_test.py",
-]
 "src/albedo/harness/sdk/profiles.gleam" = [
   "anthropic_api_test.py",
   "settings_test.py",

@@ -8,6 +8,7 @@
 //// up to a cap, so the port comes back once the pressure passes.
 
 import albedo/clock
+import albedo/process_helpers
 import gleam/bool
 import gleam/erlang/process.{type Pid}
 import gleam/int
@@ -61,7 +62,7 @@ pub fn keep(
   let keeper =
     process.spawn(fn() {
       process.trap_exits(True)
-      label("albedo_listener", int.to_string(port))
+      process_helpers.label("albedo_listener", int.to_string(port))
       case start() {
         Ok(started) -> {
           process.send(outcome, Ok(Nil))
@@ -143,6 +144,3 @@ fn restart(
     }
   }
 }
-
-@external(erlang, "albedo_process", "label")
-fn label(kind: String, id: String) -> Nil

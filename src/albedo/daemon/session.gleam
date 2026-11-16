@@ -78,6 +78,7 @@ import albedo/harness/sdk/transcript
 import albedo/harness/size
 import albedo/harness/ssh
 import albedo/openai_api/types
+import albedo/process_helpers
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto
@@ -576,7 +577,7 @@ pub fn start(
   home: String,
 ) -> Result(Session, actor.StartError) {
   actor.new_with_initialiser(10_000, fn(self) {
-    label("albedo_session", info.id)
+    process_helpers.label("albedo_session", info.id)
     // The one write a start waits for: registration is ordered with deletion
     // claims on the writer. Orphaned shell commands end in the same turn.
     use _ <- result.try(
@@ -4117,9 +4118,6 @@ fn check_workspace_ready_values(
 fn kill(pid: process.Pid) -> Nil {
   process.kill(pid)
 }
-
-@external(erlang, "albedo_process", "label")
-fn label(kind: String, id: String) -> Nil
 
 fn collect() -> Nil {
   let _ = garbage_collect()

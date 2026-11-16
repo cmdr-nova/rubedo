@@ -17,10 +17,9 @@ import albedo/harness/sdk/http
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
+import albedo/harness/sdk/priv
 import albedo/harness/sdk/subprocess
-import albedo/harness/sdk/text
 import gleam/bit_array
-import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -176,8 +175,8 @@ fn resolve() -> Result(String, Nil) {
         False -> subprocess.on_path(override)
       }
     _ -> {
-      let shipped = case text.from_characters(priv_dir()) {
-        Ok(Some(priv)) -> Ok(join(priv, "bin/usage"))
+      let shipped = case priv.directory() {
+        Ok(priv) -> Ok(join(priv, "bin/usage"))
         _ -> Error(Nil)
       }
       case shipped {
@@ -228,9 +227,6 @@ pub fn http_request(
       }
   }
 }
-
-@external(erlang, "albedo_priv", "dir")
-fn priv_dir() -> dynamic.Dynamic
 
 @external(erlang, "filename", "join")
 fn join(directory: String, name: String) -> String

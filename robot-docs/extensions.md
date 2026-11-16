@@ -256,8 +256,8 @@ The SDK also provides these helpers.
   inflation bounded by a caller's byte limit. A damaged stream or checksum
   mismatch is an error.
 - [`sdk/priv`](../src/albedo/harness/sdk/priv.gleam): Paths and reads of files
-  shipped in albedo's priv directory, as `albedo_priv:dir` pinned it at boot. A
-  failed read names the path and the file error.
+  shipped in albedo's priv directory, as `pin` pinned it at boot. A failed read
+  names the path and the file error.
 - [`sdk/subprocess`](../src/albedo/harness/sdk/subprocess.gleam): Credential
   helpers with bounded stdout and timeouts, the command environment allowlist,
   and PATH lookup.
@@ -320,11 +320,12 @@ is the only exception.
 These rules read Gleam source only. Core Erlang modules must not call extension
 natives, and SDK and extension Erlang natives must not call daemon-owned Erlang
 modules. No lint rule checks those Erlang calls, so check them in review.
-Process-wide native infrastructure, such as `albedo_registry`, `albedo_priv`,
-and `albedo_process`, lives in `src/albedo/` so every layer can use it.
+Process-wide infrastructure, such as `albedo_registry` and
+[`process_helpers`](../src/albedo/process_helpers.gleam), lives in `src/albedo/`
+so every layer can use it.
 [`albedo_registry`](../src/albedo/albedo_registry.erl) holds keyed ETS
 registries whose tables outlive their callers.
-[`albedo_priv:dir`](../src/albedo/albedo_priv.erl) answers albedo's priv
+[`sdk/priv`](../src/albedo/harness/sdk/priv.gleam) answers albedo's priv
 directory, with the link the daemon resolved at boot. The daemon keeps its own
 handler registries in `albedo_registry` tables through
 [`keyed`](../src/albedo/daemon/keyed.gleam), such as the coordinator in

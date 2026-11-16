@@ -6,6 +6,7 @@
 
 import albedo/harness/sdk/getenv
 import albedo/harness/sdk/port_program
+import albedo/harness/sdk/priv
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/term
 import gleam/dict
@@ -37,7 +38,7 @@ fn key(name: String) -> Key {
 /// root stay where they are. A failed snapshot restores the original path
 /// and leaves preloading to `start`.
 pub fn prepare(home: String) -> Nil {
-  priv_pin()
+  priv.pin()
   let original = get_path()
   let cache = join(characters_to_list(home), charlist.from_string("code-cache"))
   let _ = del_dir_r(cache)
@@ -128,7 +129,7 @@ pub fn start() -> Nil {
 /// module that will not load, renamed or removed since the manifest was
 /// recorded, is logged and skipped. The rest of the manifest still loads.
 fn warm() -> Nil {
-  let path = join(priv_dir(), charlist.from_string("boot-modules.txt"))
+  let path = charlist.from_string(priv.path(["boot-modules.txt"]))
   case read_file(path) {
     Ok(text) -> {
       let modules =
@@ -647,12 +648,6 @@ type SpawnOption {
 type Level {
   Low
 }
-
-@external(erlang, "albedo_priv", "pin")
-fn priv_pin() -> Dynamic
-
-@external(erlang, "albedo_priv", "dir")
-fn priv_dir() -> Charlist
 
 @external(erlang, "code", "get_path")
 fn get_path() -> List(Charlist)

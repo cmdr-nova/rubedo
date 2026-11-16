@@ -14,6 +14,7 @@ import albedo/harness/kernel/launch.{type Adoption, Missing, Ready, Unconfirmed}
 import albedo/harness/kernel/native
 import albedo/harness/kernel/python_tree
 import albedo/harness/sdk/getenv
+import albedo/process_helpers
 import gleam/bit_array
 import gleam/bytes_tree
 
@@ -223,7 +224,7 @@ fn custody(
   parent: Subject(Result(Spare, String)),
 ) -> Nil {
   let pid = decode.run(fields, decode.at(["pid"], decode.int))
-  native.label("albedo_spare", int.to_string(result.unwrap(pid, 0)))
+  process_helpers.label("albedo_spare", int.to_string(result.unwrap(pid, 0)))
   let settled = atomics_new(1, [])
   let checked = fn(value) {
     case cleanup(value) {
@@ -730,7 +731,7 @@ fn zygote_holder(owner: Pid, modules: List(String)) -> Pid {
 }
 
 fn zygote_start(owner: Pid, modules: List(String)) -> Nil {
-  native.label("albedo_zygote", "")
+  process_helpers.label("albedo_zygote", "")
   let watch = process.monitor(owner)
   let directory =
     native.join(

@@ -40,9 +40,9 @@ and change listings use the same `command_environment` and `kill`.
 
 The executable resolves through `ALBEDO_USAGE_CORE` when set, otherwise
 `priv/bin/usage` and then PATH. The priv directory comes from
-[`albedo_priv:dir`](../src/albedo/albedo_priv.erl), which the daemon pins at
-boot. An invalid override does not fall back to the bundled binary. Envelope and
-response data can contain credentials and must not be logged. Resolution is
+[`priv.directory`](../src/albedo/harness/sdk/priv.gleam), which the daemon pins
+at boot. An invalid override does not fall back to the bundled binary. Envelope
+and response data can contain credentials and must not be logged. Resolution is
 `resolve` in [`usage_feed.gleam`](../src/albedo/harness/sdk/usage_feed.gleam).
 
 ## Report and packaging
