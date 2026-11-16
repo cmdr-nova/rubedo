@@ -46,6 +46,7 @@ import albedo/harness/sdk/oauth_flows
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/usage_feed
 import albedo/startup
+import albedo/within
 import gleam/bit_array
 import gleam/bool
 import gleam/bytes_tree
@@ -1091,6 +1092,31 @@ fn server_notices(instance_id: String) -> List(#(String, String, String)) {
   list.append(removed, migrated)
 }
 
+/// How long `GET /server` waits for each part a slow disk can delay.
+const handshake_extras_ms = 1500
+
+fn dismissed_notices(
+  home: String,
+) -> Result(List(String), sdk_http_api.Failure) {
+  use ui <- result.try(
+    settings.observe_group(home, "ui", [])
+    |> result.map_error(http_api.native_failure),
+  )
+  json.parse(
+    ui.value,
+    decode.field(
+      "dismissed_notices",
+      decode.list(decode.string),
+      decode.success,
+    ),
+  )
+  |> result.replace_error(sdk_http_api.Failure(
+    503,
+    "settings_unavailable",
+    "saved notice preferences are unavailable",
+  ))
+}
+
 fn protocol_server(
   config: Config,
   registry: Subject(Message),
@@ -1122,27 +1148,28 @@ fn protocol_server(
         sdk_http_api.Failure(503, "daemon_unavailable", "daemon is unavailable")
       }),
     )
+    // Clients find a live daemon through this answer, so a reading or notice
+    // list that a slow disk or a held settings lock delays is left out of it
+    // rather than making the daemon look dead.
     use readings <- result.try(
-      quota.latest(runtime.ledger(host)) |> result.map_error(http_api.failure),
-    )
-    use ui <- result.try(
-      settings.observe_group(config.home, "ui", [])
-      |> result.map_error(http_api.native_failure),
+      case
+        within.within(handshake_extras_ms, fn() {
+          quota.latest(runtime.ledger(host))
+        })
+      {
+        Ok(found) -> result.map_error(found, http_api.failure)
+        Error(Nil) -> Ok([])
+      },
     )
     use dismissed <- result.try(
-      json.parse(
-        ui.value,
-        decode.field(
-          "dismissed_notices",
-          decode.list(decode.string),
-          decode.success,
-        ),
-      )
-      |> result.replace_error(sdk_http_api.Failure(
-        503,
-        "settings_unavailable",
-        "saved notice preferences are unavailable",
-      )),
+      case
+        within.within(handshake_extras_ms, fn() {
+          dismissed_notices(config.home)
+        })
+      {
+        Ok(found) -> found
+        Error(Nil) -> Ok([])
+      },
     )
     use enabled <- result.try(
       runtime.global(host) |> result.map_error(http_api.failure),

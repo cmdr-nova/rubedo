@@ -23,6 +23,7 @@ import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/storage
 import albedo/harness/ssh
 import albedo/openai_api/types
+import albedo/within
 import gleam/bytes_tree
 import gleam/dict
 import gleam/dynamic/decode
@@ -223,6 +224,27 @@ pub fn probe(
   http_api.answer(outcome)
 }
 
+/// Longer than the ssh round trip a remote workspace already bounds itself
+/// with, so it only ends a local read stuck in the system call.
+const folder_read_ms = 30_000
+
+/// A folder read that does not finish is a refused request: a hung mount or a
+/// disk under pressure holds the system call, and the request would hold with it.
+fn folder_read(
+  read: fn() -> Result(a, e),
+  refuse: fn(e) -> sdk_http_api.Failure,
+) -> Result(a, sdk_http_api.Failure) {
+  case within.within(folder_read_ms, read) {
+    Ok(found) -> result.map_error(found, refuse)
+    Error(Nil) ->
+      Error(sdk_http_api.Failure(
+        503,
+        "workspace_unavailable",
+        "the folder did not answer in time",
+      ))
+  }
+}
+
 fn folder_failure(failure: folders.Failure) -> sdk_http_api.Failure {
   let detail =
     json.parse(
@@ -316,9 +338,10 @@ pub fn workspaces(
         use #(preview, files) <- result.try(
           workspace_include(list.key_find(parameters, "include")),
         )
-        use directory <- result.try(
-          folders.directory(at, files) |> result.map_error(folder_failure),
-        )
+        use directory <- result.try(folder_read(
+          fn() { folders.directory(at, files) },
+          folder_failure,
+        ))
         let revision = sdk_http_api.etag(string.inspect(directory))
         use offset <- result.try(http_api.page_offset(
           config.token,
@@ -391,8 +414,10 @@ pub fn workspaces(
         use fields <- result.try(case preview {
           False -> Ok(fields)
           True ->
-            folders.observe_preview(directory.location)
-            |> result.map_error(folder_failure)
+            folder_read(
+              fn() { folders.observe_preview(directory.location) },
+              folder_failure,
+            )
             |> result.map(fn(preview) {
               [
                 #(
@@ -592,9 +617,10 @@ pub fn file(
         sdk_http_api.Failure(503, "workspace_unavailable", why)
       }),
     )
-    use file <- result.try(
-      folders.read_file(workspace, path) |> result.map_error(file_failure),
-    )
+    use file <- result.try(folder_read(
+      fn() { folders.read_file(workspace, path) },
+      file_failure,
+    ))
     let body =
       json.object([
         #("path", json.string(file.location)),

@@ -72,6 +72,16 @@ waits. A timeout does not cancel accepted work. Keep inner waits within their
 callers' deadlines so the inner failure can be returned. Use a lifetime protocol
 when the caller must wait for a definite outcome or owner death.
 
+Use [`within.within`](../src/albedo/within.gleam) for work that is not an actor
+call and whose time a slow disk, a hung mount, or a held lock can stretch. It
+runs the work on a helper and kills the helper at the deadline, which frees any
+lock it held; the system call it was blocked in still returns on its own. A
+daemon route that clients use to find a live daemon must not wait unboundedly on
+such work. `GET /server` leaves out the quota readings and the dismissed-notice
+filter when they take longer than a second and a half, and still fails at once
+on a real error. The workspace routes refuse a local folder read after thirty
+seconds.
+
 ## Preserve extension lifecycle boundaries
 
 Do not make core depend on extension internals. Daemon, harness, and SDK modules
