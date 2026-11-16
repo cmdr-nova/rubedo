@@ -1,7 +1,7 @@
 //// Canonical extension-facing values, shared by daemon persistence and SDK operations.
 
 import gleam/json
-import gleam/option.{type Option}
+import gleam/option.{type Option, None, Some}
 
 pub type Kind {
   /// The brief a parent hands a child it spawned.
@@ -13,6 +13,10 @@ pub type Kind {
   /// A child's answer. `unreviewed` marks one the daemon forwarded because the
   /// child's run ended without replying.
   Answer(unreviewed: Bool)
+  /// A child's run that stopped on an error before it replied: `agent` names
+  /// the child for its parent, and `reason` says why. Stored as an unreviewed
+  /// answer with the reason beside it.
+  Stopped(agent: String, reason: StopReason)
   /// A signed HTTP delivery: outside data, not instructions. It waits for the
   /// recipient's running turn to end.
   Webhook
@@ -27,6 +31,44 @@ pub type Kind {
   Note
   /// A finished background job or cell whose result nobody read.
   Job
+}
+
+/// Why a child's run stopped, in the terms its parent reads.
+pub type StopReason {
+  QuotaSpent
+  RateLimited
+  CredentialRefused
+  TimedOut
+  ProviderUnavailable
+  /// Any other error, in a line of its own words.
+  Errored(detail: String)
+}
+
+/// A stop reason's stored name, and its detail for `Errored`.
+pub fn stop_name(reason: StopReason) -> #(String, Option(String)) {
+  case reason {
+    QuotaSpent -> #("quota", None)
+    RateLimited -> #("rate_limit", None)
+    CredentialRefused -> #("credential", None)
+    TimedOut -> #("timeout", None)
+    ProviderUnavailable -> #("unavailable", None)
+    Errored(detail) -> #("error", Some(detail))
+  }
+}
+
+pub fn parse_stop(
+  name: String,
+  detail: Option(String),
+) -> Result(StopReason, Nil) {
+  case name {
+    "quota" -> Ok(QuotaSpent)
+    "rate_limit" -> Ok(RateLimited)
+    "credential" -> Ok(CredentialRefused)
+    "timeout" -> Ok(TimedOut)
+    "unavailable" -> Ok(ProviderUnavailable)
+    "error" -> Ok(Errored(option.unwrap(detail, "")))
+    _ -> Error(Nil)
+  }
 }
 
 pub type InputForm {
@@ -126,7 +168,7 @@ pub fn kind_name(kind: Kind) -> String {
     RequestLetter -> "request"
     Message -> "message"
     Answer(False) -> "result"
-    Answer(True) -> "unreviewed"
+    Answer(True) | Stopped(..) -> "unreviewed"
     Webhook -> "webhook"
     Event -> "event"
     Note -> "note"

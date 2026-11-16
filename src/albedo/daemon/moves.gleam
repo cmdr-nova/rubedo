@@ -1887,6 +1887,7 @@ pub fn refuse_letter(
     | False, mail_value.RequestLetter
     | False, mail_value.Message
     | False, mail_value.Answer(_)
+    | False, mail_value.Stopped(..)
     -> bounce(ledger, letter)
     False, kind ->
       refuse(

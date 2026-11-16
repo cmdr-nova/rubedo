@@ -182,6 +182,10 @@ pub fn adapter() -> transfer.Adapter {
           "this daemon's reachability of the daemons it forwards letters to",
         ),
         transfer.Excluded(
+          "mail_stops",
+          "why a stopped child stopped; its letter says so in words, so a moved letter reads as a plain unreviewed answer",
+        ),
+        transfer.Excluded(
           "mail_remote",
           "where a sender on another daemon lives, for letters admitted here",
         ),

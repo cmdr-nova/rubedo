@@ -457,7 +457,7 @@ pub type Message {
     Subject(Nil),
   )
   ReadContext(Subject(context_snapshot.Snapshot))
-  Finished(String, Result(Nil, String))
+  Finished(String, Result(Nil, loop.Failure))
   Down(process.Down)
   Idle(Subject(Report))
   /// An automatic release keeps a kernel whose save missed names; the sweep
@@ -2150,7 +2150,7 @@ fn handle(
           // Abort past a tool gate, so interrupt whatever runs now too.
           interrupt_kernel(state)
           kill(run.pid)
-          finish_run(state, run, Error("cancelled"))
+          finish_run(state, run, Error(loop.RunFailed("cancelled")))
         }
         _ -> actor.continue(state)
       }
@@ -3118,7 +3118,9 @@ fn handle(
               finish_run(
                 state,
                 run,
-                Error("worker stopped; execution may have had effects"),
+                Error(loop.RunFailed(
+                  "worker stopped; execution may have had effects",
+                )),
               )
           }
         _ -> actor.continue(state)
@@ -4606,7 +4608,7 @@ fn failed_queued(state: State, error: String) -> State {
 fn answer_parent(
   state: State,
   run_id: String,
-  outcome: Result(Nil, String),
+  outcome: Result(Nil, loop.Failure),
 ) -> #(State, Option(fn() -> List(Result(mail_value.Letter, String)))) {
   let db = runtime.ledger(state.host)
   let owed = case queue_starts(state) {
@@ -4617,15 +4619,24 @@ fn answer_parent(
     [] -> #(state, None)
     requesters -> {
       let #(state, words) = last_words(state, run_id)
-      let body = case outcome, words {
-        Ok(_), Some(text) -> text
-        Ok(_), None -> "(finished without writing anything)"
-        Error(error), _ -> child_failure.format(error, words)
-      }
       let #(session, name) = #(
         state.info.id,
         families.name_of(storage.host(db), state.info.id),
       )
+      let #(kind, body) = case outcome, words {
+        Ok(_), Some(text) -> #(mail_value.Answer(unreviewed: True), text)
+        Ok(_), None -> #(
+          mail_value.Answer(unreviewed: True),
+          "(finished without writing anything)",
+        )
+        Error(failure), _ -> {
+          let reason = child_failure.reason(failure)
+          #(
+            mail_value.Stopped(name, reason),
+            child_failure.format(reason, words),
+          )
+        }
+      }
       #(
         state,
         Some(fn() {
@@ -4636,7 +4647,7 @@ fn answer_parent(
               requester,
               Some(session),
               name,
-              mail_value.Answer(unreviewed: True),
+              kind,
               body,
             )
           })
@@ -5078,8 +5089,9 @@ fn editor_ready(state: State) -> Result(Nil, String) {
 fn finish_run(
   state: State,
   run: turn.Run,
-  outcome: Result(Nil, String),
+  failure: Result(Nil, loop.Failure),
 ) -> actor.Next(State, Message) {
+  let outcome = result.map_error(failure, loop.failure_message)
   case run.work {
     // A background call holds the session like a compaction run does, but
     // commits nothing and never reaches the transcript.
@@ -5094,16 +5106,17 @@ fn finish_run(
         ),
       )
     turn.Summary(_, _, reply) -> summary_finish(state, run, reply, outcome)
-    _ -> finish_turn(state, run, outcome)
+    _ -> finish_turn(state, run, failure)
   }
 }
 
 fn finish_turn(
   state: State,
   run: turn.Run,
-  outcome: Result(Nil, String),
+  failure: Result(Nil, loop.Failure),
 ) -> actor.Next(State, Message) {
   use <- bool.guard(state.finishing, actor.continue(state))
+  let outcome = result.map_error(failure, loop.failure_message)
   process.demonitor_process(run.monitor)
   // A session closing for deletion keeps nothing of the turn.
   let state = case run.work, run.cancelled, outcome {
@@ -5135,7 +5148,7 @@ fn finish_turn(
       // Its requesters' answers are posted before the session reads idle, so
       // whoever waits on it sees them once it does.
       let #(state, answers) = case run.work, run.cancelled, persisted {
-        turn.Turn(..), False, Ok(_) -> answer_parent(state, run.id, outcome)
+        turn.Turn(..), False, Ok(_) -> answer_parent(state, run.id, failure)
         _, _, _ -> #(state, None)
       }
       case answers {
@@ -6593,27 +6606,16 @@ fn inbox_changed(state: State) -> State {
 /// How long an idle parent waits for more of its children to report failure.
 const failure_hold_ms = 400
 
-/// Whether a child's failure letter waits in the inbox. Only the unreviewed
-/// answers are read to tell.
+/// Whether a child's failure letter waits in the inbox.
 fn failure_waits(state: State) -> Bool {
-  let answers =
-    queued(state)
-    |> result.unwrap([])
-    |> list.filter_map(fn(row) {
-      case row.kind {
-        mail_value.Answer(unreviewed: True) -> Ok(row.id)
-        _ -> Error(Nil)
-      }
-    })
-  case answers {
-    [] -> False
-    ids ->
-      inbox.take(runtime.ledger(state.host), state.info.id, ids)
-      |> result.unwrap([])
-      |> list.any(fn(submission) {
-        result.is_ok(session_submission.failed_child(submission))
-      })
-  }
+  queued(state)
+  |> result.unwrap([])
+  |> list.any(fn(row) {
+    case row.kind {
+      mail_value.Stopped(..) -> True
+      _ -> False
+    }
+  })
 }
 
 /// Whether a row waiting in the inbox starts a turn.

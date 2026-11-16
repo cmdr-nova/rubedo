@@ -15,7 +15,6 @@
 //// this table owns only delivery.
 
 import albedo/daemon/bus
-import albedo/daemon/child_failure
 import albedo/daemon/keyed
 import albedo/daemon/migrations/mail_kinds
 import albedo/daemon/usage
@@ -24,7 +23,7 @@ import albedo/harness/sdk/http_api
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter.{
-  Answer, Event, Input, Job, Letter, Message, Note, Receipt, Webhook,
+  Answer, Event, Input, Job, Letter, Message, Note, Receipt, Stopped, Webhook,
 } as mail_value
 import albedo/harness/sdk/mail as sdk_mail
 import albedo/harness/sdk/session_identity as identity
@@ -76,6 +75,11 @@ CREATE TABLE IF NOT EXISTS mail (
  deliver TEXT NOT NULL DEFAULT 'steer' CHECK(deliver IN ('steer','wait','alone','next_turn','attach')),
  key TEXT
 );
+CREATE TABLE IF NOT EXISTS mail_stops (
+ letter TEXT PRIMARY KEY REFERENCES mail(id) ON DELETE CASCADE,
+ reason TEXT NOT NULL,
+ detail TEXT
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS mail_remote (
  letter TEXT PRIMARY KEY REFERENCES mail(id) ON DELETE CASCADE,
  sender TEXT NOT NULL,
@@ -156,7 +160,7 @@ pub fn parse_kind(name: String) -> Result(Kind, Nil) {
 /// `columns` as read: a sender on another daemon (`mail_remote`) stands in
 /// for the local one a letter from there has not.
 const selected =
-  "id,recipient,COALESCE(sender,(SELECT r.sender FROM mail_remote r WHERE r.letter=mail.id)),sender_name,kind,body,created_at"
+  "id,recipient,COALESCE(sender,(SELECT r.sender FROM mail_remote r WHERE r.letter=mail.id)),sender_name,kind,body,created_at,(SELECT s.reason FROM mail_stops s WHERE s.letter=mail.id),(SELECT s.detail FROM mail_stops s WHERE s.letter=mail.id)"
 
 pub type Request {
   Request(id: String, text: String)
@@ -220,11 +224,19 @@ fn delivery_decoder() -> decode.Decoder(Delivery) {
   }
 }
 
-fn kind_decoder() -> decode.Decoder(Kind) {
-  use name <- decode.then(decode.string)
-  case parse_kind(name) {
-    Ok(kind) -> decode.success(kind)
-    Error(_) -> decode.failure(Message, "mail kind")
+/// A row's kind: a stopped child's answer is stored as an unreviewed one,
+/// with its reason beside it.
+fn stored_kind(
+  name: String,
+  failure: Option(String),
+  detail: Option(String),
+  sender_name: String,
+) -> Result(Kind, Nil) {
+  case parse_kind(name), failure {
+    Ok(Answer(True)), Some(stop) ->
+      mail_value.parse_stop(stop, detail)
+      |> result.map(Stopped(sender_name, _))
+    parsed, _ -> parsed
   }
 }
 
@@ -236,7 +248,9 @@ fn decoder() -> decode.Decoder(Letter) {
   use kind <- decode.field(4, decode.string)
   use body <- decode.field(5, decode.string)
   use created_at <- decode.field(6, decode.int)
-  case parse_kind(kind) {
+  use failure <- decode.field(7, decode.optional(decode.string))
+  use detail <- decode.field(8, decode.optional(decode.string))
+  case stored_kind(kind, failure, detail, sender_name) {
     Ok(kind) ->
       decode.success(Letter(
         id,
@@ -531,6 +545,10 @@ fn write(
 ) -> Result(Bool, String) {
   let Letter(id, recipient, sender, sender_name, kind, body, created_at) =
     letter
+  let stop = case kind {
+    Stopped(_, reason) -> Some(mail_value.stop_name(reason))
+    _ -> None
+  }
   let position = case how.first {
     True ->
       "COALESCE((SELECT MIN(position) FROM mail WHERE recipient=?2 AND delivered_at IS NULL AND dropped_at IS NULL),1)-1"
@@ -564,7 +582,23 @@ fn write(
       False -> e.message
     }
   })
-  |> result.map(fn(rows) { rows != [] })
+  |> result.try(fn(rows) {
+    case rows, stop {
+      [], _ -> Ok(False)
+      _, None -> Ok(True)
+      _, Some(#(reason, detail)) ->
+        store.run(
+          connection,
+          "INSERT INTO mail_stops(letter,reason,detail) VALUES(?,?,?)",
+          [
+            sqlight.text(id),
+            sqlight.text(reason),
+            sqlight.nullable(sqlight.text, detail),
+          ],
+        )
+        |> result.replace(True)
+    }
+  })
 }
 
 /// Whether row `id` was ever stored, waiting or not.
@@ -693,7 +727,7 @@ pub fn index(
 ) -> Result(List(#(String, Kind, Delivery, Int)), String) {
   store.read(
     db,
-    "SELECT id,kind,deliver,COALESCE(length(payload),length(CAST(body AS BLOB))) FROM mail WHERE recipient=? AND "
+    "SELECT id,kind,deliver,COALESCE(length(payload),length(CAST(body AS BLOB))),(SELECT s.reason FROM mail_stops s WHERE s.letter=mail.id),(SELECT s.detail FROM mail_stops s WHERE s.letter=mail.id),sender_name FROM mail WHERE recipient=? AND "
       <> waits
       <> " AND id NOT IN ("
       <> placeholders(except)
@@ -706,10 +740,17 @@ pub fn index(
     [sqlight.text(recipient), ..list.map(except, sqlight.text)],
     {
       use id <- decode.field(0, decode.string)
-      use kind <- decode.field(1, kind_decoder())
+      use name <- decode.field(1, decode.string)
       use delivery <- decode.field(2, delivery_decoder())
       use bytes <- decode.field(3, decode.int)
-      decode.success(#(id, kind, delivery, bytes))
+      use failure <- decode.field(4, decode.optional(decode.string))
+      use detail <- decode.field(5, decode.optional(decode.string))
+      use sender_name <- decode.field(6, decode.string)
+      case stored_kind(name, failure, detail, sender_name) {
+        Ok(kind) -> decode.success(#(id, kind, delivery, bytes))
+        Error(Nil) ->
+          decode.failure(#(id, Message, delivery, bytes), "mail kind")
+      }
     },
   )
 }
@@ -756,12 +797,12 @@ fn placeholders(values: List(a)) -> String {
 
 fn waiting_decoder() -> decode.Decoder(Waiting) {
   use letter <- decode.then(decoder())
-  use display <- decode.field(7, decode.optional(decode.string))
-  use payload <- decode.field(8, decode.optional(decode.bit_array))
-  use delivery <- decode.field(9, delivery_decoder())
-  use position <- decode.field(10, decode.int)
-  use attempts <- decode.field(11, decode.int)
-  use last_error <- decode.field(12, decode.optional(decode.string))
+  use display <- decode.field(9, decode.optional(decode.string))
+  use payload <- decode.field(10, decode.optional(decode.bit_array))
+  use delivery <- decode.field(11, delivery_decoder())
+  use position <- decode.field(12, decode.int)
+  use attempts <- decode.field(13, decode.int)
+  use last_error <- decode.field(14, decode.optional(decode.string))
   decode.success(Waiting(
     letter,
     display,
@@ -1059,14 +1100,11 @@ pub fn display(letter: Letter) -> String {
   case letter.kind {
     Webhook -> "webhook " <> letter.sender_name <> " #" <> letter.id
     Event | Input(_) | Note | Job -> letter.body
+    Stopped(..) -> letter.sender_name <> ": " <> letter.body
     Answer(True) ->
-      case child_failure.is_failure(letter.body) {
-        True -> letter.sender_name <> ": " <> letter.body
-        False ->
-          letter.sender_name
-          <> " finished without replying; its last message:\n"
-          <> letter.body
-      }
+      letter.sender_name
+      <> " finished without replying; its last message:\n"
+      <> letter.body
     kind ->
       letter.sender_name <> " · " <> kind_name(kind) <> "\n" <> letter.body
   }

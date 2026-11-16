@@ -226,7 +226,7 @@ class OutputCeilingTests(unittest.TestCase):
             [("chat", "openai", "chat_completions", "unknown-model")], script=cut_off
         )
         failure = self.turn(app, "chat")[0]
-        self.assertIn(f"LengthLimit at the {FALLBACK}-token output limit", failure)
+        self.assertIn(f"model stopped at the {FALLBACK}-token output limit", failure)
         self.assertIn(
             f"no output limit in the model list; albedo's fallback of {FALLBACK}",
             failure,
@@ -239,7 +239,7 @@ class OutputCeilingTests(unittest.TestCase):
         # The error's first line; the partial answer follows it.
         failure = self.turn(app, "chat")[0]
         self.assertIn(
-            "LengthLimit at the 11111-token output limit albedo sent", failure
+            "model stopped at the 11111-token output limit albedo sent", failure
         )
         self.assertIn("models.dev catalog", failure)
 

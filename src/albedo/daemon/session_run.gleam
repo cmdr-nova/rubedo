@@ -82,7 +82,7 @@ pub type Messages(message) {
     sent: fn(String, extension.SentCall, Subject(Nil)) -> message,
     shell_delivery: fn(String, List(String), Subject(Nil)) -> message,
     compacting: fn(String, compaction.ProgressUpdate, Subject(Nil)) -> message,
-    finished: fn(String, Result(Nil, String)) -> message,
+    finished: fn(String, Result(Nil, loop.Failure)) -> message,
     collect: message,
     acquire: fn(String, Subject(Result(runtime.Session, String))) -> message,
     boundary: fn(String, Subject(Result(Option(loop.Selection), String))) ->
@@ -629,7 +629,8 @@ pub fn start(
       process.send(
         owner,
         messages.finished(run_id, case work {
-          turn.Compaction(..) -> loop.compact(worker, given)
+          turn.Compaction(..) ->
+            loop.compact(worker, given) |> result.map_error(loop.RunFailed)
           // The session opens the turn once its inputs are committed; the
           // history read then is at least that commit's.
           turn.Turn(..) ->
@@ -643,17 +644,21 @@ pub fn start(
                   protocol,
                   upper,
                 )
+                |> result.map_error(loop.RunFailed)
                 |> result.try(fn(entries) {
                   // The decoded rows are garbage now; the request built next
                   // need not stack on them.
                   let _ = collect_garbage()
                   loop.run(worker, run_id, entries, 0)
                 })
-              None, _ -> Error("cancelled before the turn began")
+              None, _ ->
+                Error(loop.RunFailed("cancelled before the turn began"))
             }
           // A background call never starts here; start_background owns it.
           turn.Background(_) ->
-            Error("background calls run through start_background")
+            Error(loop.RunFailed(
+              "background calls run through start_background",
+            ))
           // The summary or its failure goes straight to its caller, so the
           // run itself always ends cleanly.
           turn.Summary(instructions, last, reply) -> {

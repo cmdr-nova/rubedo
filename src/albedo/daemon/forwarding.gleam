@@ -144,7 +144,8 @@ pub fn forward(db: store.Store, letter: mail_value.Letter) -> Bool {
     mail_value.Task
     | mail_value.RequestLetter
     | mail_value.Message
-    | mail_value.Answer(_) -> True
+    | mail_value.Answer(_)
+    | mail_value.Stopped(..) -> True
     _ -> False
   }
   case agent, letter.sender {

@@ -81,13 +81,13 @@ pub fn emit(
   list.fold(submissions, state, observed)
 }
 
-/// The child a failure letter reports, when `submission` is one.
+/// The child a failure letter reports and why it stopped, when `submission`
+/// is one.
 pub fn failed_child(
   submission: Submission,
-) -> Result(child_failure.Entry, Nil) {
+) -> Result(#(String, mail_value.StopReason), Nil) {
   case submission.source {
-    turn.Mail(_, mail_value.Answer(unreviewed: True)) ->
-      child_failure.parse_letter(submission.text)
+    turn.Mail(_, mail_value.Stopped(agent, reason)) -> Ok(#(agent, reason))
     _ -> Error(Nil)
   }
 }

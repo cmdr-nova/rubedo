@@ -170,6 +170,29 @@ pub type Pin {
   Pinned(prompt: conversation.PinnedPrompt, head: Option(Int))
 }
 
+/// Why a run ended without finishing. `message` is what people read.
+pub type Failure {
+  /// The provider refused or failed the model call.
+  ProviderFailed(error: types.Error, message: String)
+  /// The model stopped for a reason other than finishing its answer.
+  ModelStopped(finish: types.Finish, message: String)
+  /// Anything else: storage, hooks, a tool, a cancelled turn.
+  RunFailed(message: String)
+}
+
+pub fn failure_message(failure: Failure) -> String {
+  case failure {
+    ProviderFailed(_, message)
+    | ModelStopped(_, message)
+    | RunFailed(message) -> message
+  }
+}
+
+/// A step whose failure is ours, not the provider's or the model's.
+fn plain(outcome: Result(a, String)) -> Result(a, Failure) {
+  result.map_error(outcome, RunFailed)
+}
+
 /// Why a turn ended without finishing, with what it said first. A turn
 /// names no output limit of its own, so a `LengthLimit` says which one
 /// `ceiling` gave `request` and where it came from.
@@ -179,7 +202,11 @@ pub fn stopped_message(
   ceiling: extension.OutputCeiling,
   request: types.Request,
 ) -> String {
-  let failure = "model stopped: " <> string.inspect(finish)
+  let failure = case finish {
+    types.ContentFiltered -> "model stopped: its provider filtered the content"
+    types.OtherFinish(reason) -> "model stopped: " <> reason
+    types.LengthLimit | types.Complete | types.ToolCalls -> "model stopped"
+  }
   let failure = case finish, ceiling {
     types.LengthLimit, extension.ModelCeiling(tokens, window, source) ->
       failure
@@ -245,9 +272,9 @@ pub fn run(
   id: String,
   inputs: List(transcript.Entry),
   step: Int,
-) -> Result(Nil, String) {
-  use _ <- result.try(checkpoint(state))
-  use selection <- result.try(state.refresh())
+) -> Result(Nil, Failure) {
+  use _ <- result.try(plain(checkpoint(state)))
+  use selection <- result.try(plain(state.refresh()))
   let #(state, inputs) = case selection {
     None -> #(state, inputs)
     Some(selected) -> #(
@@ -263,7 +290,7 @@ pub fn run(
       selected.inputs,
     )
   }
-  use prompted <- result.try(prompted(state, inputs, step))
+  use prompted <- result.try(plain(prompted(state, inputs, step)))
   case prompted {
     None -> Ok(Nil)
     Some(inputs) -> {
@@ -353,11 +380,11 @@ fn converse(
   id: String,
   inputs: List(transcript.Entry),
   step: Int,
-) -> Result(Nil, String) {
-  use inputs <- result.try(fit_history(state, inputs))
+) -> Result(Nil, Failure) {
+  use inputs <- result.try(plain(fit_history(state, inputs)))
   let original_entries = list.reverse(inputs)
   let original = list.map(original_entries, fn(entry) { entry.input })
-  use prepared <- result.try(prepare(state, original_entries, False))
+  use prepared <- result.try(plain(prepare(state, original_entries, False)))
   let #(state, history) = settle_pin(state, original, prepared.inputs)
   case state.pin {
     Unpinned ->
@@ -417,7 +444,9 @@ fn converse(
       state.salvage,
       state.spent + 1,
     )
-    |> result.map_error(describe(state.upstream, state.model, _))
+    |> result.map_error(fn(error) {
+      ProviderFailed(error, describe(state.upstream, state.model, error))
+    })
   }
   use called <- result.try(answer(request))
   use answered <- go_on(state, id, inputs, step, called)
@@ -430,7 +459,7 @@ fn converse(
       True -> {
         let nudge = types.User(speechless_nudge)
         case state.publish(view.Retry(state.run_id, 2, speechless_retry, 0)) {
-          False -> Error("cancelled")
+          False -> Error(RunFailed("cancelled"))
           True ->
             answer(
               types.Request(
@@ -468,24 +497,26 @@ fn converse(
   let replay = list.map(turn.output, types.Replay)
   // The request row learns the seq of the row it produced, and the session
   // its usage, in the response's own commit.
-  use #(replay_ts, _) <- result.try(state.commit(
-    replay,
-    case turn.tool_calls {
-      [] -> session_info.Idle
-      _ -> session_info.Tool
-    },
-    turn.thought_ms,
-    None,
-    conversation.Follow(
-      row,
-      Some(completed_usage),
-      case turn.finish, turn.tool_calls {
-        types.Complete, [] -> Some("final")
-        types.Complete, _ | types.ToolCalls, _ -> Some("commentary")
-        _, _ -> None
+  use #(replay_ts, _) <- result.try(
+    plain(state.commit(
+      replay,
+      case turn.tool_calls {
+        [] -> session_info.Idle
+        _ -> session_info.Tool
       },
-    ),
-  ))
+      turn.thought_ms,
+      None,
+      conversation.Follow(
+        row,
+        Some(completed_usage),
+        case turn.finish, turn.tool_calls {
+          types.Complete, [] -> Some("final")
+          types.Complete, _ | types.ToolCalls, _ -> Some("commentary")
+          _, _ -> None
+        },
+      ),
+    )),
+  )
   let replay_entries = stamped_entries(replay, Some(replay_ts))
   let speechless_turn = speechless(turn) && !state.allow_empty_reply()
   let state =
@@ -503,9 +534,9 @@ fn converse(
     [] ->
       case turn.finish {
         types.Complete if speechless_turn ->
-          Error(speechless_message(state.model))
+          Error(RunFailed(speechless_message(state.model)))
         types.Complete -> {
-          use #(steer_ts, steering) <- result.try(state.drain_steering())
+          use #(steer_ts, steering) <- result.try(plain(state.drain_steering()))
           let steering = stamped_entries(steering, Some(steer_ts))
           stop_or_continue(
             state,
@@ -517,25 +548,25 @@ fn converse(
             steering,
           )
         }
-        _ ->
-          Error(stopped_message(
-            turn.finish,
-            turn.output,
-            state.upstream.output,
-            request,
+        finish ->
+          Error(ModelStopped(
+            finish,
+            stopped_message(finish, turn.output, state.upstream.output, request),
           ))
       }
     calls -> {
       use ran <- result.try(
-        list.try_map(calls, fn(call) {
-          let output_index =
-            list.find(turn.call_indices, fn(binding) { binding.0 == call.id })
-          case output_index {
-            Ok(binding) -> run_tool(state, id, step, attempt, binding.1, call)
-            Error(_) ->
-              Error("provider completed a tool call without its output index")
-          }
-        }),
+        plain(
+          list.try_map(calls, fn(call) {
+            let output_index =
+              list.find(turn.call_indices, fn(binding) { binding.0 == call.id })
+            case output_index {
+              Ok(binding) -> run_tool(state, id, step, attempt, binding.1, call)
+              Error(_) ->
+                Error("provider completed a tool call without its output index")
+            }
+          }),
+        ),
       )
       let results = list.map(ran, fn(item) { item.0 })
       let #(repeats, repeated) =
@@ -549,16 +580,20 @@ fn converse(
           repeating(repeated),
         )
       let state = Loop(..state, repeats:)
-      use added <- result.try(commit_hooked(state, added, session_info.Tool))
-      use #(steer_ts, steering) <- result.try(state.drain_steering())
+      use added <- result.try(
+        plain(commit_hooked(state, added, session_info.Tool)),
+      )
+      use #(steer_ts, steering) <- result.try(plain(state.drain_steering()))
       let steering = stamped_entries(steering, Some(steer_ts))
-      use _ <- result.try(state.commit(
-        [],
-        session_info.Model,
-        None,
-        None,
-        conversation.no_follow,
-      ))
+      use _ <- result.try(
+        plain(state.commit(
+          [],
+          session_info.Model,
+          None,
+          None,
+          conversation.no_follow,
+        )),
+      )
       let call_replay =
         list.map(replay, projection.elide_degenerate)
         |> stamped_entries(Some(replay_ts))
@@ -595,8 +630,8 @@ fn stop_or_continue(
   output: List(types.ReplayItem),
   batches: List(List(transcript.Entry)),
   steering: List(transcript.Entry),
-) -> Result(Nil, String) {
-  use held <- result.try(stopping(state, output))
+) -> Result(Nil, Failure) {
+  use held <- result.try(plain(stopping(state, output)))
   case held, steering {
     [], [] -> Ok(Nil)
     _, _ -> {
@@ -1454,8 +1489,8 @@ fn go_on(
   inputs: List(transcript.Entry),
   step: Int,
   called: Attempt(a),
-  answered: fn(a) -> Result(Nil, String),
-) -> Result(Nil, String) {
+  answered: fn(a) -> Result(Nil, Failure),
+) -> Result(Nil, Failure) {
   case called {
     Answered(value) -> answered(value)
     Resumed(timestamp, kept, next) -> {
@@ -1463,7 +1498,8 @@ fn go_on(
         kept
         |> list.reverse
         |> stamped_entries(Some(timestamp))
-        |> projection.entries_for_model(state.profile, state.upstream.protocol),
+        |> projection.entries_for_model(state.profile, state.upstream.protocol)
+        |> plain,
       )
       run(
         Loop(..state, spent: next - 1),
