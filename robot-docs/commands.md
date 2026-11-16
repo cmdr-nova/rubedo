@@ -21,7 +21,10 @@ extensions can supply dynamic commands. An extension declares a
 session, the extension's storage handle bound to it, and the typed `StateOp`
 interface to session state. The host binds each declared command with
 `command.bind` into a `Command(Context)`, which the dispatchers run with a
-handle-free `Context`. See
+handle-free `Context`. Neither carries an inbox: a command reaches its own
+session through `StateOp`s and turns, and posting belongs to host routes and
+startup workers, whose contexts carry a gated inbox
+([add a slash command](../docs/extensions.md#add-a-slash-command)). See
 [`Command`, `Invocation`, `Context`, and `StateOp`](../src/albedo/harness/sdk/command.gleam)
 and the [extension types](../src/albedo/harness/sdk/extension.gleam).
 

@@ -226,8 +226,14 @@ An extension declares a `command.Command(command.Invocation)`. Its `run` and
 [`command.Invocation`](../src/albedo/harness/sdk/command.gleam): the session ID,
 a `state` callback that reaches session state through the session's actor, and
 the extension's handle in `storage`, bound to that session. The host builds it
-for each call, so read the handle there rather than capturing one. A command
-receives no inbox. A command that must post builds its closure in a
+for each call, so read the handle there rather than capturing one.
+
+A command receives no inbox, because commands rarely need one. A command acts on
+its own session through `state`, or by answering `command.Turn`. A `user_turn`
+command's `run` must not write at all. A call from the model that posts to a
+session belongs in a host route, whose `host.Context.inbox` the host gates on
+`Inbox`, as the run extension's `jobs` route posts a notice of a job result
+nobody read. A command that must post anyway builds its closure in a
 `StartupPlugin`, from the `extension.Startup` inbox, and returns it as
 `extension.StartedCommand`.
 
