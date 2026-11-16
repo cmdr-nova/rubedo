@@ -10,10 +10,19 @@
 # Byte counts regress at 1% instead of a floor.
 
 # Empty daemon, private memory. C/D/S: 29.96 / 28.62 / 29.81 MB, MAD <= 0.34 MB;
-# batch medians differ by 1.3 MB.
+# batch medians differ by 1.3 MB. The tree is the daemon alone at boot, no
+# kernel or zygote. In CI, the last 40 main pushes (to c515c917) had medians
+# of 30.1 to 33.1 MB and samples of 29.2 to 34.4 MB, 19 of 200 above 33 MB;
+# 7d57ec7f's 33.07 MB median was over the old 33.0 MB ceiling. Local boot
+# replays at d6b969dd, 4c85ea00, eddd8199 and 7d57ec7f (3 rounds of 5 each)
+# had round medians of 31.06 to 33.69 MB within one commit, all-sample
+# medians of 31.67 / 32.24 / 32.49 / 32.07 MB, and the same BEAM total
+# (26.09 to 26.20 MB): USS noise outside the BEAM's own allocations, not
+# code. The ceiling is about 10% above the 32-33 MB upper medians; the 2 MB
+# floor against the baseline still catches real growth.
 [metrics.boot_tree_uss]
 kind = "memory"
-ceiling = 33_000_000
+ceiling = 36_000_000
 floor = 2_000_000
 
 # Per idle session (slope over 20 sessions). 315 / 329 / 333 KB, MAD <= 23 KB.
