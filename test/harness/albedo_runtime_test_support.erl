@@ -35,12 +35,41 @@ cleanup(Path) ->
     _ = file:del_dir_r(<<Path/binary, ".backup">>),
     nil.
 
-%% A barrier followed by GC measures retained ownership, not transient boot garbage.
+%% Retained ownership is what the driver keeps once it settles: after 100ms
+%% without messages it hibernates, which compacts its heap to live data. The
+%% barrier comes first so the settled state includes the open. A forced GC
+%% after the barrier is not enough: the kernel's late frames, the delayed ack
+%% and lazy module loads keep the driver working after its reply, and their
+%% garbage, promoted past that GC, counted as ownership under load.
 kernel_memory({session, _, _, Kernel, _, _, _, _, _}) ->
     _ = 'albedo@harness@kernel@driver':events(Kernel),
-    true = erlang:garbage_collect(Kernel),
-    {memory, Bytes} = erlang:process_info(Kernel, memory),
-    Bytes.
+    settled_memory(Kernel, erlang:monotonic_time(millisecond) + 10000).
+
+%% erlang:hibernate/0 keeps the caller as the current function, and the
+%% driver's loop waits nowhere else: its receive runs in the selector FFI. One
+%% process_info call samples the state, queue, and memory together, so a
+%% message that wakes the driver cannot land between the check and the size.
+settled_memory(Kernel, Deadline) ->
+    Sample = erlang:process_info(
+        Kernel, [status, current_function, message_queue_len, memory]
+    ),
+    case Sample of
+        [
+            {status, waiting},
+            {current_function, {'albedo@harness@kernel@driver', loop, 1}},
+            {message_queue_len, 0},
+            {memory, Bytes}
+        ] ->
+            Bytes;
+        _ ->
+            case erlang:monotonic_time(millisecond) < Deadline of
+                true ->
+                    timer:sleep(10),
+                    settled_memory(Kernel, Deadline);
+                false ->
+                    erlang:error({kernel_driver_never_settled, Sample})
+            end
+    end.
 
 %% A catalog worker waiting on the real ledger must not own the runtime loop.
 catalog_does_not_block(Runtime, Home, Id) ->
