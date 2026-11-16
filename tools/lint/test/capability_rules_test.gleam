@@ -50,7 +50,7 @@ pub fn main() {
       }
     })
   let table = capability_table.load(real)
-  let assert 14 = list.length(table.names)
+  let assert 15 = list.length(table.names)
   let entries =
     list.flatten([table.fields, table.functions, table.session_functions])
   let assert True =

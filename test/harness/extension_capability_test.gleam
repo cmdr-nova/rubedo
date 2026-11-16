@@ -930,19 +930,26 @@ fn file_loose(
   #(filed, list.length(page))
 }
 
-/// A session's letters are input to its history, so the `sdk/mail` reads of
-/// them, and the inbox and letter reads the host hands extensions, keep the
-/// session rule: a handle bound to a session reads, files, and withdraws
-/// that session's letters with the capabilities the reads need, and
-/// answers what a host handle does, but another session's only when its
-/// extension declares `History`. An unbound handle, such as a service's,
-/// reaches none without it. A host handle reaches every session's.
-pub fn mail_reads_of_another_session_need_history_test() -> Nil {
+/// The `sdk/mail` reads of a session's letters, and the inbox and letter
+/// reads the host hands extensions, keep the session rule: a handle bound to
+/// a session reads, files, and withdraws that session's letters with the
+/// capabilities the reads need, and answers what a host handle does, but
+/// another session's only when its extension declares `Correspondence`.
+/// An unbound handle, such as a service's, reaches none without it. A host
+/// handle reaches every session's. `History` grants no letters, and
+/// `Correspondence` no transcript.
+pub fn mail_reads_of_another_session_need_correspondence_test() -> Nil {
   let ledger = mail_ledger()
   let needs = [capability.Inbox, capability.Mail, capability.Sessions]
   let host = storage.host(ledger)
   let bound = extension.session_storage_of(fixture(needs), ledger, "own")
   let declaring =
+    extension.session_storage_of(
+      fixture([capability.Correspondence, ..needs]),
+      ledger,
+      "own",
+    )
+  let historian =
     extension.session_storage_of(
       fixture([capability.History, ..needs]),
       ledger,
@@ -952,7 +959,7 @@ pub fn mail_reads_of_another_session_need_history_test() -> Nil {
   let own = mail_reads(host, "own")
   let other = mail_reads(host, "other")
   let refused = fn(reads: List(#(String, Result(String, String)))) {
-    list.map(reads, fn(read) { #(read.0, denied("history")) })
+    list.map(reads, fn(read) { #(read.0, denied("correspondence")) })
   }
 
   // The seeded letters answer every read, and each session's differ, so
@@ -967,16 +974,21 @@ pub fn mail_reads_of_another_session_need_history_test() -> Nil {
   mail_reads(declaring, "other") |> should.equal(other)
   mail_reads(bound, "other") |> should.equal(refused(other))
   mail_reads(unbound, "own") |> should.equal(refused(own))
+  mail_reads(historian, "other") |> should.equal(refused(other))
+  // Nor does the capability for letters read another session's transcript.
+  history.get(declaring, "other") |> should.equal(denied("history"))
 
   // Letter IDs that name another session's letter are refused with it.
   storage.query(bound, fn(connection) {
     sdk_mail.statuses_in(bound, connection, ["own-asked", "other-asked"])
   })
-  |> should.equal(denied("history"))
+  |> should.equal(denied("correspondence"))
 
   // Filing: a refused call files nothing.
-  file_loose(ledger, bound, "other") |> should.equal(#(denied("history"), 1))
-  file_loose(ledger, unbound, "own") |> should.equal(#(denied("history"), 1))
+  file_loose(ledger, bound, "other")
+  |> should.equal(#(denied("correspondence"), 1))
+  file_loose(ledger, unbound, "own")
+  |> should.equal(#(denied("correspondence"), 1))
   file_loose(ledger, bound, "own") |> should.equal(#(Ok(Nil), 2))
   file_loose(ledger, declaring, "other") |> should.equal(#(Ok(Nil), 2))
 
@@ -984,7 +996,7 @@ pub fn mail_reads_of_another_session_need_history_test() -> Nil {
   let owes = fn(handle) { mail.letters().owes_reply(handle, "own", "other") }
   owes(host) |> should.equal(Ok(True))
   owes(declaring) |> should.equal(Ok(True))
-  owes(bound) |> should.equal(denied("history"))
+  owes(bound) |> should.equal(denied("correspondence"))
 
   // Withdrawing: a refused call leaves the letter waiting.
   let withdraw = fn(handle, session) {
@@ -994,8 +1006,9 @@ pub fn mail_reads_of_another_session_need_history_test() -> Nil {
     #(withdrawn, left)
   }
   withdraw(bound, "other")
-  |> should.equal(#(denied("history"), ["other-loose"]))
-  withdraw(unbound, "own") |> should.equal(#(denied("history"), ["own-loose"]))
+  |> should.equal(#(denied("correspondence"), ["other-loose"]))
+  withdraw(unbound, "own")
+  |> should.equal(#(denied("correspondence"), ["own-loose"]))
   withdraw(bound, "own") |> should.equal(#(Ok(True), []))
   withdraw(declaring, "other") |> should.equal(#(Ok(True), []))
   store.close(ledger)

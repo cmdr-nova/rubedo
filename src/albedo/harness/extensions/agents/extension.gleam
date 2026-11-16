@@ -971,6 +971,7 @@ fn member_status(
 /// that moved to another daemon. It lists every session and a session's
 /// children, and reads and searches other sessions' messages.
 pub const uses = [
+  capability.Correspondence,
   capability.History,
   capability.Inbox,
   capability.Mail,

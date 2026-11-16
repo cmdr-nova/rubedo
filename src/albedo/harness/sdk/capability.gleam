@@ -34,9 +34,14 @@ pub type Capability {
   /// `Daemon.sessions`: list every session's metadata.
   Sessions
   /// No context field: the `session_functions`, which read a session's
-  /// stored history by its ID, or reach the letters in its inbox, reach a
-  /// session other than the one their handle is bound to.
+  /// stored history by its ID, read a session other than the one their
+  /// handle is bound to.
   History
+  /// No context field: the `session_functions` that read or file the
+  /// letters in a session's inbox, or withdraw them, reach a session other
+  /// than the one their handle is bound to. It grants no transcript, as
+  /// `History` grants no letters.
+  Correspondence
   /// `host.Context.correspondents`, `host.Context.ask_moved`, and
   /// `Daemon.tell_refused` and `Daemon.hook_gone`: find and reach sessions on
   /// other daemons, and answer for sessions that moved there.
@@ -161,11 +166,11 @@ pub const functions = [
 /// which every `Sessions` listing shows, so it is listed under `Sessions`.
 /// The `sdk/mail` reads of letters in the inbox, and `file_in`, which files
 /// them, check the rule for each session whose letters they reach: the
-/// recipients they name, or of the letters they find. A session's letters
-/// are input to its history, so another session's need `History`, besides
-/// the capability `functions` lists for them. So do the fields of the
-/// `input.Inbox` and `mail.Letters` the host hands extensions that reach one
-/// session's letters, named by their field: `daemon/mail` checks them.
+/// recipients they name, or of the letters they find. Another session's
+/// letters need `Correspondence`, besides the capability `functions` lists
+/// for them. So do the fields of the `input.Inbox` and `mail.Letters` the
+/// host hands extensions that reach one session's letters, named by their
+/// field: `daemon/mail` checks them.
 pub const session_functions = [
   #("albedo/harness/sdk/history", "get", History),
   #("albedo/harness/sdk/history", "acp_marker", History),
@@ -193,18 +198,18 @@ pub const session_functions = [
   #("albedo/harness/kernel/journal", "recent", History),
   #("albedo/harness/kernel/journal", "trace", History),
   #("albedo/harness/kernel/journal", "saved_trace", History),
-  #("albedo/harness/sdk/mail", "statuses_in", History),
-  #("albedo/harness/sdk/mail", "queued_in", History),
-  #("albedo/harness/sdk/mail", "undelivered_in", History),
-  #("albedo/harness/sdk/mail", "delivered_in", History),
-  #("albedo/harness/sdk/mail", "file_in", History),
-  #("albedo/harness/sdk/mail", "requested", History),
+  #("albedo/harness/sdk/mail", "statuses_in", Correspondence),
+  #("albedo/harness/sdk/mail", "queued_in", Correspondence),
+  #("albedo/harness/sdk/mail", "undelivered_in", Correspondence),
+  #("albedo/harness/sdk/mail", "delivered_in", Correspondence),
+  #("albedo/harness/sdk/mail", "file_in", Correspondence),
+  #("albedo/harness/sdk/mail", "requested", Correspondence),
   // Fields of `input.Inbox` and `mail.Letters`, which the host builds.
-  #("albedo/harness/sdk/input", "withdraw", History),
-  #("albedo/harness/sdk/input", "waiting", History),
-  #("albedo/harness/sdk/mail", "owed_requesters", History),
-  #("albedo/harness/sdk/mail", "owes_reply", History),
-  #("albedo/harness/sdk/mail", "open_json", History),
+  #("albedo/harness/sdk/input", "withdraw", Correspondence),
+  #("albedo/harness/sdk/input", "waiting", Correspondence),
+  #("albedo/harness/sdk/mail", "owed_requesters", Correspondence),
+  #("albedo/harness/sdk/mail", "owes_reply", Correspondence),
+  #("albedo/harness/sdk/mail", "open_json", Correspondence),
   // A session's workspace: every `Sessions` listing shows it already.
   #("albedo/harness/sdk/sessions", "describe", Sessions),
 ]
@@ -252,6 +257,7 @@ pub fn name(capability: Capability) -> String {
     SessionState -> "session_state"
     Sessions -> "sessions"
     History -> "history"
+    Correspondence -> "correspondence"
     Remote -> "remote"
     Intake -> "intake"
     ShellOutput -> "shell_output"

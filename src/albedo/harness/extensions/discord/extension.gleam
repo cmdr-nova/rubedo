@@ -88,4 +88,8 @@ fn start_manager(
 /// sessions, reads whether those letters were posted or delivered from its
 /// gateway manager, whose handle is bound to no session because it acts for
 /// every bot's, and announces bot changes.
-pub const uses = [capability.History, capability.Inbox, capability.Invalidate]
+pub const uses = [
+  capability.Correspondence,
+  capability.Inbox,
+  capability.Invalidate,
+]

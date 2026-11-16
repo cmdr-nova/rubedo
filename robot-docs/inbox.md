@@ -53,9 +53,9 @@ it still waits. Withdrawing one already read changes nothing. Its `waiting` says
 which keys still wait. Both reach one session's letters, so they keep the
 session rule of the history reads: a handle withdraws from or reads the queue of
 the session it is bound to, and another session's only when its extension
-declares `History`. A post reaches any session. A post refused for a full inbox
-answers `Full`, which a producer reports in its own terms. Producers never name
-rows, positions, or sessions' actors.
+declares `Correspondence`. A post reaches any session under `Inbox`. A post
+refused for a full inbox answers `Full`, which a producer reports in its own
+terms. Producers never name rows, positions, or sessions' actors.
 
 The SDK does not import the inbox's daemon module. An `input.Inbox` and a
 `mail.Letters` are records of the daemon's own functions, which
@@ -92,8 +92,9 @@ producer posted before it filed them, and leaves a letter that has a key alone.
 All run on the caller's connection and need the `Inbox` capability. They keep
 the session rule of the history reads: a handle reaches the letters to the
 session it is bound to, and another session's only when its extension declares
-`History` ([extension capabilities](extensions.md#extension-capabilities)).
-Webhooks reads its deliveries' letters this way
+`Correspondence`
+([extension capabilities](extensions.md#extension-capabilities)). Webhooks reads
+its deliveries' letters this way
 ([extension storage](extensions.md#extension-storage)).
 
 Letters between agents go through `host.Context.send_mail`, which

@@ -13,7 +13,8 @@
 //// Each of these reads, and `file_in`, keeps the session rule of the
 //// history reads (`storage.permit_session`): a handle reads or files the
 //// letters to the session it is bound to, and another session's only when
-//// its extension declares `History`. A host handle reaches every session's.
+//// its extension declares `Correspondence`. A host handle reaches every
+//// session's.
 
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/storage
@@ -128,7 +129,7 @@ fn permitted(
 /// transaction. An input posted with `input.Once(key)` is stored under the
 /// ID `key`. It reads letters an extension posted through the inbox, so it
 /// needs `Inbox`, and a letter to a session other than the one `db` is bound
-/// to needs `History`.
+/// to needs `Correspondence`.
 pub fn statuses_in(
   db: storage.Storage,
   connection: sqlight.Connection,
@@ -153,7 +154,7 @@ pub fn statuses_in(
 /// The letters still waiting for each of `recipients`, neither delivered
 /// nor dropped, in no particular order, read on the caller's connection. A
 /// recipient holds at most `pending_limit` of them. It needs `Inbox`, and a
-/// recipient other than the session `db` is bound to needs `History`.
+/// recipient other than the session `db` is bound to needs `Correspondence`.
 pub fn queued_in(
   db: storage.Storage,
   connection: sqlight.Connection,
@@ -180,7 +181,7 @@ pub fn queued_in(
 /// order, read on the caller's connection. An index on the grouping keeps
 /// each page to the rows it returns, however many letters the grouping or
 /// its recipient took before. It needs `Inbox`, and a page that holds a
-/// letter to a session other than the one `db` is bound to needs `History`.
+/// letter to a session other than the one `db` is bound to needs `Correspondence`.
 pub fn undelivered_in(
   db: storage.Storage,
   connection: sqlight.Connection,
@@ -230,7 +231,7 @@ fn filed_page(
 /// posted them, on the caller's connection. A letter already filed keeps
 /// its grouping. For a producer that posted letters before it filed them.
 /// It needs `Inbox`, and filing a letter to a session other than the one
-/// `db` is bound to needs `History`; a refused call files none.
+/// `db` is bound to needs `Correspondence`; a refused call files none.
 pub fn file_in(
   db: storage.Storage,
   connection: sqlight.Connection,
@@ -260,7 +261,7 @@ pub fn file_in(
 /// The sessions `sender` sent a task or request that was delivered, each
 /// once. It reads a session's letters and answers other sessions' IDs, so
 /// it needs `Mail` and `Sessions`, and a `sender` other than the session
-/// `db` is bound to needs `History`.
+/// `db` is bound to needs `Correspondence`.
 pub fn requested(
   db: storage.Storage,
   sender: String,

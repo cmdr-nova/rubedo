@@ -56,7 +56,7 @@ pub fn extension() -> extension.Extension {
 /// act for every hook's session, shows intake addresses, announces hook
 /// changes, and answers for sessions that moved.
 pub const uses = [
-  capability.History,
+  capability.Correspondence,
   capability.Inbox,
   capability.Intake,
   capability.Invalidate,
