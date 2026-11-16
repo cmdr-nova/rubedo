@@ -14,11 +14,15 @@ import json
 import sqlite3
 import tempfile
 import unittest
-import urllib.error
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
+from _transfer_support import (
+    activate,
+    deliver,
+    exported,
+    idle,
+    import_status,
+)
 from harness import (
     Albedo,
     Provider,
@@ -31,18 +35,6 @@ from harness import (
 
 REMINDER = "Before you finish, these checklist items are still open"
 MOVED = "Its open checklist items came with it"
-
-
-def raw(daemon, method, path, data=None, content_type="application/json"):
-    """A request whose body or answer is bytes, such as a transfer segment."""
-    headers = {"Authorization": f"Bearer {daemon.connection['token']}"}
-    if data is not None:
-        headers["Content-Type"] = content_type
-    request = urllib.request.Request(
-        daemon.base + path, data=data, method=method, headers=headers
-    )
-    with urllib.request.urlopen(request, timeout=60) as response:
-        return response.read()
 
 
 def answer(daemon, method, path, body=None, headers=None):
@@ -320,59 +312,21 @@ class ChecklistTests(unittest.TestCase):
             f"/sessions/{session}/inputs/{operation_id()}",
             {"kind": "message", "text": words},
         )
-
-        def idle():
-            try:
-                snapshot = answer(target, "GET", f"/sessions/{session}?tail=0")
-            except urllib.error.HTTPError as refused:
-                if refused.code != 503:
-                    raise
-                return False
-            return (
-                snapshot["status"]["phase"] == "idle" and not snapshot["pending_inputs"]
-            )
-
-        wait_until(idle, 30, f"session {session} did not settle on the target")
+        idle(target, session, 30, f"session {session} did not settle on the target")
 
     def move(self, target, session, destination):
         """Exports `session` here, stages it into `destination` on the
         target, and activates it there, as the /cd move's transport does."""
-        source = self.app.daemon
-        transfer = operation_id()
-        manifest = raw(
-            source,
-            "POST",
-            f"/transfers/{transfer}/export",
-            json.dumps({"session_id": session}).encode(),
+        transfer, manifest, segments = exported(self.app.daemon, session)
+        ready = deliver(
+            target, transfer, json.dumps(manifest).encode(), segments, destination
         )
-        segments = []
-        for index, segment in enumerate(json.loads(manifest)["segments"]):
-            data = b""
-            while len(data) < segment["bytes"]:
-                data += raw(
-                    source,
-                    "GET",
-                    f"/transfers/{transfer}/export/segments/{index}?offset={len(data)}",
-                )
-            segments.append(data)
-        query = urllib.parse.urlencode({"workspace": str(destination)})
-        raw(target, "PUT", f"/transfers/{transfer}/import?{query}", manifest)
-        for index, data in enumerate(segments):
-            for offset in range(0, len(data), 524288):
-                raw(
-                    target,
-                    "PUT",
-                    f"/transfers/{transfer}/import/segments/{index}?offset={offset}",
-                    data[offset : offset + 524288],
-                    "application/octet-stream",
-                )
-        ready = answer(target, "POST", f"/transfers/{transfer}/import/ready")
         self.assertEqual(ready["state"], "ready", ready)
-        answer(target, "POST", f"/transfers/{transfer}/import/activate")
+        activate(target, transfer)
         seen = {}
 
         def settled():
-            seen.update(answer(target, "GET", f"/transfers/{transfer}/import"))
+            seen.update(import_status(target, transfer))
             # A refused activation goes back to ready, with its error.
             return seen["state"] == "active" or seen["error"] is not None
 

@@ -13,11 +13,8 @@ import atexit
 import hashlib
 import hmac
 import json
-import os
-import shlex
 import shutil
 import sqlite3
-import sys
 import tempfile
 import threading
 import time
@@ -27,6 +24,14 @@ import urllib.request
 from contextlib import closing
 from pathlib import Path
 
+from _transfer_support import (
+    finish_move,
+    loopback_ssh,
+    read_move,
+    settled_move,
+    start_move,
+    wait_for,
+)
 from discord_fake_support import FakeDiscord
 from harness import (
     OFFLINE,
@@ -42,48 +47,10 @@ from harness import (
     text,
 )
 
-FAKE_SSH = """#!/bin/sh
-query=
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -o) shift 2 ;;
-    -G) query=1; shift ;;
-    -*) shift ;;
-    *) break ;;
-  esac
-done
-target=$1
-shift
-[ -n "$query" ] && exit 0
-if [ -e {down} ]; then
-  echo "ssh: connect to host $target port 22: Network is unreachable" >&2
-  exit 255
-fi
-exec env -i HOME={home} ALBEDO_HOME="$(cat {hosts}/"$target")" PATH={path} SHELL={login} /bin/sh -c "$*"
-"""
-
-# The host's login shell. It sources no profile: /etc/profile may replace PATH
-# (NixOS's does), dropping the fake host's python3 for the system's or none.
-LOGIN_SHELL = """#!/bin/sh
-[ "$1" = -l ] && shift
-exec /bin/sh "$@"
-"""
-
 OWNER = "100000000000000010"
 GUILD = "200000000000000001"
 CHANNEL = "300000000000000001"
 REFUSED = "arrived after this session moved"
-
-
-def wait_for(predicate, timeout=60, message="condition not met"):
-    """`message` may be a function, read when the wait gives up."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = predicate()
-        if result:
-            return result
-        time.sleep(0.1)
-    raise AssertionError(message() if callable(message) else message)
 
 
 _fakes: dict[Daemon, FakeDiscord] = {}
@@ -130,31 +97,12 @@ class MoveChecklistTests(unittest.TestCase):
         self.target = peer_daemon("checklist-target", target_prepare)
 
         def prepare(app):
-            root = Path(tempfile.mkdtemp(prefix="host-", dir=app.root))
-            self.remote_home = app.root / "remote-home"
-            self.hosts = root / "hosts"
-            self.down = root / "down"
-            self.hosts.mkdir()
-            local, remote = app.root / "local-bin", root / "remote-bin"
-            for directory in (self.remote_home, local, remote):
-                directory.mkdir(exist_ok=True)
-            os.symlink(shutil.which("python3") or sys.executable, remote / "python3")
-            path = app.daemon.env["PATH"]
-            login = local / "loginsh"
-            login.write_text(LOGIN_SHELL)
-            login.chmod(0o755)
-            ssh = local / "ssh"
-            ssh.write_text(
-                FAKE_SSH.format(
-                    down=self.down,
-                    hosts=self.hosts,
-                    home=self.remote_home,
-                    path=shlex.quote(f"{remote}{os.pathsep}{path}"),
-                    login=login,
-                )
+            loopback = loopback_ssh(
+                app, Path(tempfile.mkdtemp(prefix="host-", dir=app.root))
             )
-            ssh.chmod(0o755)
-            app.daemon.env["PATH"] = f"{local}{os.pathsep}{path}"
+            self.remote_home = loopback.remote_home
+            self.hosts = loopback.hosts
+            self.down = loopback.down
             app.env["ALBEDO_DISCORD_API"] = self.fake.api_url
             app.write_extensions({"enabled": {"webhooks": True, "discord": True}})
 
@@ -242,32 +190,17 @@ class MoveChecklistTests(unittest.TestCase):
         return route
 
     def read(self, transfer):
-        with self.app.api(f"/transfers/{transfer}") as response:
-            return json.load(response)
+        return read_move(self.app, transfer)
 
     def to_checklist(self):
         transfer = operation_id()
-        with self.app.api(
-            f"/sessions/{self.session}/move",
-            {"transfer_id": transfer, "target": self.where},
-        ) as response:
-            self.assertEqual(response.status, 202)
-        move = wait_for(
-            lambda: (
-                (move := self.read(transfer))["state"]
-                in ("checklist", "active", "failed")
-                and move
-            ),
-            90,
-            lambda: f"the move never reached its checklist: {self.read(transfer)}",
-        )
+        start_move(self.app, self.session, transfer, self.where)
+        move = settled_move(self.app, transfer, 90)
         self.assertEqual(move["state"], "checklist", move)
         return transfer, move
 
     def finish(self, transfer):
-        with self.app.api(f"/transfers/{transfer}/finish", {}) as response:
-            self.assertEqual(response.status, 200)
-            return json.load(response)
+        return finish_move(self.app, transfer)
 
     def representation(self):
         with self.app.api(f"/sessions/{self.session}?tail=0") as response:

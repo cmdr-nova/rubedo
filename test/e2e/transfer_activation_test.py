@@ -28,6 +28,20 @@ import urllib.request
 from hashlib import sha256
 from pathlib import Path
 
+from _transfer_support import (
+    activate,
+    answer,
+    deliver,
+    exported,
+    find_segment,
+    idle,
+    import_status,
+    ready,
+    refusal,
+    request,
+    send,
+    stage,
+)
 from harness import (
     Albedo,
     Provider,
@@ -41,42 +55,6 @@ from harness import (
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAAElFTkSuQmCC"
 
 NOTE = "a note the target must receive"
-
-
-class Refused(Exception):
-    def __init__(self, code, body):
-        super().__init__(f"{code}: {body}")
-        self.code = code
-        self.body = body
-
-
-def request(
-    daemon, method, path, data=None, content_type="application/json", extra=None
-):
-    headers = {"Authorization": f"Bearer {daemon.connection['token']}", **(extra or {})}
-    if data is not None:
-        headers["Content-Type"] = content_type
-    req = urllib.request.Request(
-        daemon.base + path, data=data, method=method, headers=headers
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=60) as response:
-            return response.read()
-    except urllib.error.HTTPError as failure:
-        raise Refused(failure.code, json.loads(failure.read())) from None
-
-
-def answer(daemon, method, path, body=None, headers=None):
-    data = None if body is None else json.dumps(body).encode()
-    return json.loads(request(daemon, method, path, data, extra=headers))
-
-
-def refusal(call):
-    try:
-        call()
-    except Refused as refused:
-        return refused.code, refused.body
-    raise AssertionError("the request was not refused")
 
 
 def cells(data):
@@ -198,18 +176,7 @@ class ActivationTests(unittest.TestCase):
         return admitted
 
     def settle(self, daemon, session):
-        def idle():
-            try:
-                snapshot = answer(daemon, "GET", f"/sessions/{session}?tail=0")
-            except Refused as refused:
-                if refused.code != 503:
-                    raise
-                return False
-            return (
-                snapshot["status"]["phase"] == "idle" and not snapshot["pending_inputs"]
-            )
-
-        wait_until(idle, 30, f"session {session} did not settle")
+        idle(daemon, session, 30)
 
     def history(self, daemon, session):
         return answer(daemon, "GET", f"/sessions/{session}/history")["items"]
@@ -265,44 +232,12 @@ class ActivationTests(unittest.TestCase):
         self.app.idle(session)
         return session
 
-    def export(self, transfer, session):
-        return request(
-            self.app.daemon,
-            "POST",
-            f"/transfers/{transfer}/export",
-            json.dumps({"session_id": session}).encode(),
-        )
-
-    def fetch(self, transfer, index, size):
-        data = b""
-        while len(data) < size:
-            data += request(
-                self.app.daemon,
-                "GET",
-                f"/transfers/{transfer}/export/segments/{index}?offset={len(data)}",
-            )
-        return data
-
-    def send(self, transfer, index, data):
-        for offset in range(0, len(data), 524288):
-            request(
-                self.target,
-                "PUT",
-                f"/transfers/{transfer}/import/segments/{index}?offset={offset}",
-                data[offset : offset + 524288],
-                "application/octet-stream",
-            )
-
     def stage(self, transfer, manifest_text, segments):
         """Stages the manifest into the destination, sends every segment's
         bytes and readies it."""
-        query = urllib.parse.urlencode({"workspace": str(self.destination)})
-        request(
-            self.target, "PUT", f"/transfers/{transfer}/import?{query}", manifest_text
+        status = deliver(
+            self.target, transfer, manifest_text, segments, self.destination
         )
-        for index, data in enumerate(segments):
-            self.send(transfer, index, data)
-        status = answer(self.target, "POST", f"/transfers/{transfer}/import/ready")
         self.assertEqual(status["state"], "ready")
 
     def moved(self, session):
@@ -312,10 +247,10 @@ class ActivationTests(unittest.TestCase):
         return transfer, manifest, segments
 
     def activate(self, transfer):
-        return answer(self.target, "POST", f"/transfers/{transfer}/import/activate")
+        return activate(self.target, transfer)
 
     def status(self, transfer):
-        return answer(self.target, "GET", f"/transfers/{transfer}/import")
+        return import_status(self.target, transfer)
 
     def until(self, transfer, states, seconds=120):
         seen = {}
@@ -344,19 +279,12 @@ class ActivationTests(unittest.TestCase):
                 f"SELECT count(*) FROM {table} WHERE session=?", (session,)
             ).fetchone()[0]
 
-    def segment(self, manifest, owner, name):
-        return next(
-            (i, s)
-            for i, s in enumerate(manifest["segments"])
-            if s["owner"] == owner and s["name"] == name
-        )
-
     def enlarged(self, session, extra):
         """A real export of `session` whose transcript segment is padded with
         `extra` copies of its first row, numbered after its last: an import
         large enough to take many batches."""
         transfer, manifest, segments = self.exported(session)
-        index, segment = self.segment(manifest, "core", "transcript")
+        index, segment = find_segment(manifest, "core", "transcript")
         columns = segment["columns"]
         found = list(rows(segments[index]))
         seq = columns.index("seq")
@@ -376,13 +304,7 @@ class ActivationTests(unittest.TestCase):
         return transfer, manifest, segments
 
     def exported(self, session):
-        transfer = operation_id()
-        manifest = json.loads(self.export(transfer, session))
-        segments = [
-            self.fetch(transfer, index, segment["bytes"])
-            for index, segment in enumerate(manifest["segments"])
-        ]
-        return transfer, manifest, segments
+        return exported(self.app.daemon, session)
 
     def gone(self, path):
         """The staged directory goes in the step after the state commits, so a
@@ -532,14 +454,12 @@ class ActivationTests(unittest.TestCase):
         ).close()
         self.app.idle(session)
         transfer, manifest, segments = self.exported(session)
-        query = urllib.parse.urlencode({"workspace": str(self.destination)})
-        text = json.dumps(manifest).encode()
-        request(self.target, "PUT", f"/transfers/{transfer}/import?{query}", text)
+        stage(self.target, transfer, json.dumps(manifest).encode(), self.destination)
         code, body = refusal(lambda: self.activate(transfer))
         self.assertEqual((code, body["code"]), (409, "transfer_state"))
         for index, data in enumerate(segments):
-            self.send(transfer, index, data)
-        answer(self.target, "POST", f"/transfers/{transfer}/import/ready")
+            send(self.target, transfer, index, data)
+        ready(self.target, transfer)
 
         # An unrelated target session already used that operation id.
         answer(
@@ -562,7 +482,7 @@ class ActivationTests(unittest.TestCase):
         self.app.prompt(session, "a small session to pad").close()
         self.app.idle(session)
         transfer, manifest, segments = self.enlarged(session, 30000)
-        total = self.segment(manifest, "core", "transcript")[1]["rows"]
+        total = find_segment(manifest, "core", "transcript")[1]["rows"]
         self.stage(transfer, json.dumps(manifest).encode(), segments)
 
         quiet = [self.say(self.target, self.neighbour, f"quiet {n}") for n in range(20)]
@@ -684,11 +604,11 @@ class ActivationTests(unittest.TestCase):
         }
         for (owner, name), expected in columns.items():
             self.assertEqual(
-                self.segment(manifest, owner, name)[1]["columns"], expected
+                find_segment(manifest, owner, name)[1]["columns"], expected
             )
         # What a daemon from before letters were filed exports: the same
         # letter, with no key.
-        index, segment = self.segment(manifest, "core", "mail")
+        index, segment = find_segment(manifest, "core", "mail")
         key = segment["columns"].index("key")
         data = b"".join(
             encode([None if i == key else v for i, v in enumerate(row)])

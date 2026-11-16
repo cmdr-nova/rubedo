@@ -20,6 +20,15 @@
   "move_versions_test.py",
 ]
 "test/reference-daemon.sh" = ["move_versions_test.py"]
+"test/e2e/_transfer_support.py" = [
+  "transfer_test.py",
+  "transfer_activation_test.py",
+  "checklist_test.py",
+  "move_test.py",
+  "move_forward_test.py",
+  "move_checklist_test.py",
+  "move_versions_test.py",
+]
 "src/albedo/harness/sdk/subscriptions.gleam" = ["artifacts_test.py"]
 "src/albedo/harness/extensions/artifacts/**" = ["artifacts_test.py"]
 "src/albedo/harness/extensions/skills/**" = ["skills_test.py"]

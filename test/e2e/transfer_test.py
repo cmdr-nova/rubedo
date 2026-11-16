@@ -12,46 +12,19 @@ import stat
 import json
 import sqlite3
 import unittest
-import urllib.error
-import urllib.parse
-import urllib.request
 
+from _transfer_support import (
+    export,
+    ready,
+    refusal,
+    request,
+    find_segment,
+    stage,
+)
 from harness import Albedo, Provider, operation_id, peer_daemon, python, text
 
 # A valid PNG, so the session's history references a stored image.
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAAElFTkSuQmCC"
-
-
-class Refused(Exception):
-    """A daemon's problem answer: status and decoded body."""
-
-    def __init__(self, code, body):
-        super().__init__(f"{code}: {body}")
-        self.code = code
-        self.body = body
-
-
-def request(daemon, method, path, data=None, content_type="application/json"):
-    """A raw request, for bodies and answers that are not JSON objects."""
-    headers = {"Authorization": f"Bearer {daemon.connection['token']}"}
-    if data is not None:
-        headers["Content-Type"] = content_type
-    req = urllib.request.Request(
-        daemon.base + path, data=data, method=method, headers=headers
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=60) as response:
-            return response.read()
-    except urllib.error.HTTPError as failure:
-        raise Refused(failure.code, json.loads(failure.read())) from None
-
-
-def refusal(call):
-    try:
-        call()
-    except Refused as refused:
-        return refused.code, refused.body
-    raise AssertionError("the request was not refused")
 
 
 class TransferTests(unittest.TestCase):
@@ -108,12 +81,7 @@ class TransferTests(unittest.TestCase):
         return session
 
     def export(self, transfer, session):
-        return request(
-            self.app.daemon,
-            "POST",
-            f"/transfers/{transfer}/export",
-            json.dumps({"session_id": session}).encode(),
-        )
+        return export(self.app.daemon, transfer, session)
 
     def pump(self, transfer, manifest, skip=()):
         """Copies every segment in chunks, as the transport does."""
@@ -137,22 +105,10 @@ class TransferTests(unittest.TestCase):
                 offset += len(chunk)
 
     def stage(self, transfer, text):
-        query = urllib.parse.urlencode({"workspace": str(self.target.root)})
-        return json.loads(
-            request(self.target, "PUT", f"/transfers/{transfer}/import?{query}", text)
-        )
+        return stage(self.target, transfer, text, self.target.root)
 
     def ready(self, transfer):
-        return json.loads(
-            request(self.target, "POST", f"/transfers/{transfer}/import/ready")
-        )
-
-    def segment(self, manifest, owner, name):
-        return next(
-            (i, s)
-            for i, s in enumerate(manifest["segments"])
-            if s["owner"] == owner and s["name"] == name
-        )
+        return ready(self.target, transfer)
 
     def test_staged_import_carries_the_whole_snapshot_and_stays_inactive(self):
         session = self.folded_session()
@@ -162,16 +118,16 @@ class TransferTests(unittest.TestCase):
         self.assertEqual(manifest["sessions"], [session])
         self.assertGreater(manifest["watermark"], 0)
         for table in ("transcript", "provider_requests"):
-            _, segment = self.segment(manifest, "core", table)
+            _, segment = find_segment(manifest, "core", table)
             self.assertEqual(segment["rows"], self.source_rows(table, session), table)
-        self.assertEqual(self.segment(manifest, "core", "images")[1]["rows"], 1)
-        self.assertGreater(self.segment(manifest, "python", "cells")[1]["rows"], 0)
-        nodes = self.segment(manifest, "lcm-memory", "lcm_compaction_node")[1]
+        self.assertEqual(find_segment(manifest, "core", "images")[1]["rows"], 1)
+        self.assertGreater(find_segment(manifest, "python", "cells")[1]["rows"], 0)
+        nodes = find_segment(manifest, "lcm-memory", "lcm_compaction_node")[1]
         self.assertEqual(
             nodes["rows"], self.source_rows("lcm_compaction_node", session)
         )
         self.assertGreater(nodes["rows"], 0)
-        memory_index, memory = self.segment(manifest, "memory", "memory/memory.md")
+        memory_index, memory = find_segment(manifest, "memory", "memory/memory.md")
         # The export is the same transfer when asked again.
         self.assertEqual(self.export(transfer, session), text)
 
@@ -197,7 +153,7 @@ class TransferTests(unittest.TestCase):
         for path in [root, *root.rglob("*")]:
             mode = stat.S_IMODE(os.stat(path).st_mode)
             self.assertEqual(mode, 0o700 if path.is_dir() else 0o600, path)
-        hooks = self.segment(manifest, "webhooks", "webhook_hooks")[0]
+        hooks = find_segment(manifest, "webhooks", "webhook_hooks")[0]
         self.assertIn(
             self.secret.encode(), (root / "import" / f"{hooks}.seg").read_bytes()
         )
@@ -230,7 +186,7 @@ class TransferTests(unittest.TestCase):
         transfer = operation_id()
         text = self.export(transfer, session)
         manifest = json.loads(text)
-        index, segment = self.segment(manifest, "core", "transcript")
+        index, segment = find_segment(manifest, "core", "transcript")
         self.stage(transfer, text)
         self.pump(transfer, manifest, skip={index})
         good = request(
@@ -261,7 +217,7 @@ class TransferTests(unittest.TestCase):
         session = self.app.session()
         transfer = operation_id()
         manifest = json.loads(self.export(transfer, session))
-        _, segment = self.segment(manifest, "python", "cells")
+        _, segment = find_segment(manifest, "python", "cells")
         segment["version"] = 99
         code, body = refusal(
             lambda: self.stage(transfer, json.dumps(manifest).encode())

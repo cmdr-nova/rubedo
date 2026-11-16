@@ -12,18 +12,23 @@ through the long-poll the source keeps open.
 """
 
 import json
-import os
-import shlex
 import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from contextlib import closing
 from pathlib import Path
 
+from _transfer_support import (
+    finish_move,
+    idle,
+    loopback_ssh,
+    settled_move,
+    start_move,
+    wait_for,
+)
 from harness import (
     Albedo,
     Provider,
@@ -35,45 +40,7 @@ from harness import (
     text,
 )
 
-FAKE_SSH = """#!/bin/sh
-query=
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -o) shift 2 ;;
-    -G) query=1; shift ;;
-    -*) shift ;;
-    *) break ;;
-  esac
-done
-target=$1
-shift
-[ -n "$query" ] && exit 0
-if [ -e {down} ]; then
-  echo "ssh: connect to host $target port 22: Network is unreachable" >&2
-  exit 255
-fi
-exec env -i HOME={home} ALBEDO_HOME="$(cat {hosts}/"$target")" PATH={path} SHELL={login} /bin/sh -c "$*"
-"""
-
-# The host's login shell. It sources no profile: /etc/profile may replace PATH
-# (NixOS's does), dropping the fake host's python3 for the system's or none.
-LOGIN_SHELL = """#!/bin/sh
-[ "$1" = -l ] && shift
-exec /bin/sh "$@"
-"""
-
 ELSEWHERE = "which this daemon can't reach; ask from there"
-
-
-def wait_for(predicate, timeout=60, message="condition not met"):
-    """`message` may be a function, read when the wait gives up."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = predicate()
-        if result:
-            return result
-        time.sleep(0.05)
-    raise AssertionError(message() if callable(message) else message)
 
 
 def rows(home, sql, *args):
@@ -93,31 +60,12 @@ class Forwarding(unittest.TestCase):
         self.addCleanup(self.recover)
 
         def prepare(app):
-            root = Path(tempfile.mkdtemp(prefix="host-", dir=app.root))
-            self.remote_home = app.root / "remote-home"
-            self.hosts = root / "hosts"
-            self.down = root / "down"
-            self.hosts.mkdir()
-            local, remote = app.root / "local-bin", root / "remote-bin"
-            for directory in (self.remote_home, local, remote):
-                directory.mkdir(exist_ok=True)
-            os.symlink(shutil.which("python3") or sys.executable, remote / "python3")
-            login = local / "loginsh"
-            login.write_text(LOGIN_SHELL)
-            login.chmod(0o755)
-            path = app.daemon.env["PATH"]
-            ssh = local / "ssh"
-            ssh.write_text(
-                FAKE_SSH.format(
-                    down=self.down,
-                    hosts=self.hosts,
-                    home=self.remote_home,
-                    path=shlex.quote(f"{remote}{os.pathsep}{path}"),
-                    login=login,
-                )
+            loopback = loopback_ssh(
+                app, Path(tempfile.mkdtemp(prefix="host-", dir=app.root))
             )
-            ssh.chmod(0o755)
-            app.daemon.env["PATH"] = f"{local}{os.pathsep}{path}"
+            self.remote_home = loopback.remote_home
+            self.hosts = loopback.hosts
+            self.down = loopback.down
 
         self.provider = Provider(lambda _request: text("done"))
         self.addCleanup(self.provider.close)
@@ -156,29 +104,13 @@ class Forwarding(unittest.TestCase):
         self.app.idle(self.parent, timeout=60)
 
         transfer = operation_id()
-        self.app.api(
-            f"/sessions/{self.child}/move",
-            {"transfer_id": transfer, "target": f"vassago:{destination}"},
-        ).close()
-        move = wait_for(
-            lambda: (
-                (move := self.read(transfer))["state"]
-                in ("checklist", "active", "failed")
-                and move
-            ),
-            90,
-            lambda: f"the move never reached its checklist: {self.read(transfer)}",
-        )
+        start_move(self.app, self.child, transfer, f"vassago:{destination}")
+        move = settled_move(self.app, transfer, 90)
         self.assertEqual(move["state"], "checklist", move)
-        with self.app.api(f"/transfers/{transfer}/finish", {}) as response:
-            self.assertEqual(json.load(response)["state"], "active")
+        self.assertEqual(finish_move(self.app, transfer)["state"], "active")
 
     def recover(self):
         self.down.unlink(missing_ok=True)
-
-    def read(self, transfer):
-        with self.app.api(f"/transfers/{transfer}") as response:
-            return json.load(response)
 
     def execute(self, daemon, session, source):
         """Runs one python cell in `session` on `daemon` (the app or the
@@ -213,17 +145,6 @@ class Forwarding(unittest.TestCase):
             recipient,
             body,
         )
-
-
-def idle(daemon, session, timeout=60):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        with daemon.api(f"/sessions/{session}?tail=0") as response:
-            snapshot = json.load(response)
-        if snapshot["status"]["phase"] == "idle" and not snapshot["pending_inputs"]:
-            return snapshot
-        time.sleep(0.05)
-    raise AssertionError(f"session did not settle: {snapshot}")
 
 
 # exclusive: the daemon's PATH holds the loopback ssh, and a test kills its
