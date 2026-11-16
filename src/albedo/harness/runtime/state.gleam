@@ -9,11 +9,11 @@ import albedo/harness/runtime/admission
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
+import albedo/harness/sdk/context_block.{type ContextBlock}
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/store
-import albedo/openai_api/types
 import albedo/shared.{type Shared}
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Subject}
@@ -61,11 +61,6 @@ pub type Installed {
     /// (`selection.preload_modules`).
     preload: List(String),
   )
-}
-
-/// A context block supplied by an extension, kept typed until request rendering.
-pub type ContextBlock {
-  ContextBlock(name: String, body: String)
 }
 
 /// A session's composition without a kernel: everything a turn needs to build a
@@ -510,7 +505,7 @@ pub type Message {
     String,
     Subject(Result(CatalogObservation, session_catalog.Failure)),
   )
-  PeekPrompt(String, Subject(Option(#(String, List(types.Input)))))
+  PeekPrompt(String, Subject(Option(#(String, List(ContextBlock)))))
   LoadedIDs(Subject(List(String)))
   HeldKernels(Subject(List(#(String, Session))))
   RequiredReset(String)

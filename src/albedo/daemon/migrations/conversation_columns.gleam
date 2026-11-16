@@ -72,5 +72,6 @@ pub fn apply(db: sqlight.Connection) -> Result(Nil, String) {
     ),
     #("row_class", "TEXT CHECK(row_class IN ('user','image_fit','other'))"),
     #("stamped", "INTEGER NOT NULL DEFAULT 0 CHECK(stamped IN (0,1))"),
+    #("row_kind", "TEXT"),
   ])
 }

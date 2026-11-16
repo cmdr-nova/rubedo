@@ -13,7 +13,6 @@ import albedo/daemon/usage
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/history as stored_history
 import albedo/harness/sdk/message_content as events
-import albedo/harness/sdk/note
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/harness/sdk/transcript_codec
@@ -29,7 +28,12 @@ import sqlight
 const incomplete_tool_result = "not executed after branch checkpoint"
 
 type Row {
-  Row(seq: Int, input: types.Input, timestamp: Option(Int))
+  Row(
+    seq: Int,
+    input: types.Input,
+    timestamp: Option(Int),
+    kind: Option(transcript.Kind),
+  )
 }
 
 /// Create a durable, idle session containing exactly the selected prefix plus
@@ -72,12 +76,24 @@ pub fn fork_identified(
           ))
           use _ <- result.try(
             list.try_each(request.tail, fn(input) {
-              append_input(db, request.branch_id, info.provider, input)
+              append_input(
+                db,
+                request.branch_id,
+                info.provider,
+                input,
+                Some(transcript.Said(None)),
+              )
             })
             |> refusal.storage,
           )
           use info <- result.try(
-            case conversation.latest_user(request.tail) {
+            case
+              conversation.latest_user(
+                list.map(request.tail, fn(input) {
+                  #(input, Some(transcript.Said(None)))
+                }),
+              )
+            {
               None -> Ok(info)
               Some(text) -> {
                 let title = conversation.title(text)
@@ -285,7 +301,9 @@ fn rewind_in(
     conversation.reset_preview_in(
       db,
       id,
-      conversation.latest_user(list.map(kept, fn(row) { row.input })),
+      conversation.latest_user(
+        list.map(kept, fn(row) { #(row.input, row.kind) }),
+      ),
       through,
     )
     |> refusal.storage,
@@ -303,7 +321,7 @@ fn rewind_in(
     |> refusal.storage,
   )
   use _ <- result.try(images.release(db, hashes) |> refusal.storage)
-  Ok(Rewound(archive_id, conversation.latest_user([cut.input])))
+  Ok(Rewound(archive_id, conversation.latest_user([#(cut.input, cut.kind)])))
 }
 
 /// What the model is told after a rewind that kept a summary.
@@ -321,7 +339,7 @@ fn read_cut(
   use rows <- result.try(
     store.rows(
       db,
-      "SELECT seq,payload,timestamp FROM transcript WHERE session=? AND seq=? AND row_class='user'",
+      "SELECT seq,payload,timestamp,row_kind FROM transcript WHERE session=? AND seq=? AND row_class='user'",
       [sqlight.text(id), sqlight.int(checkpoint)],
       row_decoder(),
     )
@@ -340,7 +358,7 @@ fn read_tail(
 ) -> Result(List(Row), String) {
   use rows <- result.try(store.rows(
     db,
-    "SELECT seq,payload,timestamp FROM transcript WHERE session=? AND seq>=? ORDER BY seq",
+    "SELECT seq,payload,timestamp,row_kind FROM transcript WHERE session=? AND seq>=? ORDER BY seq",
     [sqlight.text(id), sqlight.int(from)],
     row_decoder(),
   ))
@@ -397,20 +415,25 @@ fn remove_tail(
   follow.apply(followers, db, follow.Truncated(id, through))
 }
 
-fn row_decoder() -> decode.Decoder(#(Int, BitArray, Option(Int))) {
+fn row_decoder() -> decode.Decoder(
+  #(Int, BitArray, Option(Int), Option(transcript.Kind)),
+) {
   use seq <- decode.field(0, decode.int)
   use payload <- decode.field(1, decode.bit_array)
   use timestamp <- decode.field(2, decode.optional(decode.int))
-  decode.success(#(seq, payload, timestamp))
+  use kind <- decode.field(3, conversation.saved_kind())
+  decode.success(#(seq, payload, timestamp, kind))
 }
 
-fn decode_row(row: #(Int, BitArray, Option(Int))) -> Result(Row, String) {
-  let #(seq, payload, timestamp) = row
+fn decode_row(
+  row: #(Int, BitArray, Option(Int), Option(transcript.Kind)),
+) -> Result(Row, String) {
+  let #(seq, payload, timestamp, kind) = row
   use input <- result.try(
     transcript_codec.unpack(payload, unread)
     |> result.replace_error("invalid saved transcript item"),
   )
-  Ok(Row(seq, input, timestamp))
+  Ok(Row(seq, input, timestamp, kind))
 }
 
 fn read_prefix(
@@ -420,7 +443,7 @@ fn read_prefix(
 ) -> Result(List(Row), String) {
   use rows <- result.try(store.rows(
     db,
-    "SELECT seq,payload,timestamp,provider FROM transcript WHERE session=? AND seq<=? ORDER BY seq",
+    "SELECT seq,payload,timestamp,row_kind FROM transcript WHERE session=? AND seq<=? ORDER BY seq",
     [sqlight.text(id), sqlight.int(checkpoint)],
     row_decoder(),
   ))
@@ -429,7 +452,7 @@ fn read_prefix(
 
 fn prefix_title(rows: List(Row)) -> String {
   rows
-  |> list.map(fn(row) { row.input })
+  |> list.map(fn(row) { #(row.input, row.kind) })
   |> conversation.latest_user
   |> conversation.title_or_default
 }
@@ -499,7 +522,7 @@ fn copy_prefix(
     db,
     // A branch starts with no rename notes, so the rows it copies carry the
     // profile they belong to now (conversation.renamed in SQL).
-    "INSERT INTO transcript(session,payload,timestamp,provider,thought_ms,row_class,turn_id,phase,stamped) SELECT ?,payload,timestamp,COALESCE((SELECT r.to_name FROM session_profile_renames r WHERE r.session=t.session AND r.from_name=t.provider AND t.seq<=r.through_seq ORDER BY r.through_seq LIMIT 1),provider),thought_ms,row_class,turn_id,phase,stamped FROM transcript t WHERE session=? AND seq<=? ORDER BY seq",
+    "INSERT INTO transcript(session,payload,timestamp,provider,thought_ms,row_class,turn_id,phase,row_kind,stamped) SELECT ?,payload,timestamp,COALESCE((SELECT r.to_name FROM session_profile_renames r WHERE r.session=t.session AND r.from_name=t.provider AND t.seq<=r.through_seq ORDER BY r.through_seq LIMIT 1),provider),thought_ms,row_class,turn_id,phase,row_kind,stamped FROM transcript t WHERE session=? AND seq<=? ORDER BY seq",
     [
       sqlight.text(branch_id),
       sqlight.text(source_id),
@@ -518,6 +541,7 @@ fn copy_prefix(
       branch_id,
       pair.1,
       pair.0.input,
+      pair.0.kind,
     ))
     use _ <- result.try(shell_commands.copy_in(
       db,
@@ -650,7 +674,8 @@ fn append_note(
   origin: String,
   text: String,
 ) -> Result(Nil, String) {
-  append_input(db, id, provider, types.User(note.wrap(origin, text)))
+  let note = transcript.note_row(origin, text)
+  append_input(db, id, provider, note.0, Some(note.1))
 }
 
 fn append_input(
@@ -658,10 +683,11 @@ fn append_input(
   id: String,
   provider: String,
   input: types.Input,
+  kind: Option(transcript.Kind),
 ) -> Result(Nil, String) {
   use position <- result.try(store.one(
     db,
-    "INSERT INTO transcript(session,payload,timestamp,provider,row_class,phase,stamped) VALUES(?,?,?,?,?,?,1) RETURNING seq",
+    "INSERT INTO transcript(session,payload,timestamp,provider,row_class,phase,row_kind,stamped) VALUES(?,?,?,?,?,?,?,1) RETURNING seq",
     [
       sqlight.text(id),
       sqlight.blob(transcript_codec.pack(input)),
@@ -672,11 +698,12 @@ fn append_input(
         types.Assistant(_) -> sqlight.text("final")
         _ -> sqlight.null()
       },
+      sqlight.nullable(sqlight.text, option.map(kind, transcript.kind_json)),
     ],
     decode.field(0, decode.int, decode.success),
     "history input was not committed",
   ))
-  conversation.index_entry_in(db, id, position, input)
+  conversation.index_entry_in(db, id, position, input, kind)
 }
 
 /// History rows are previews and fork bookkeeping (a fork copies payload bytes,

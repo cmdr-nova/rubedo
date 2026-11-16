@@ -7,12 +7,9 @@ const open = "<system-notice>"
 
 const close = "</system-notice>"
 
-pub fn is_notice(text: String) -> Bool {
-  string.starts_with(text, open)
-}
-
+/// `text` framed as a notice; text that already is one keeps its frame.
 pub fn wrap(text: String) -> String {
-  case is_notice(text) {
+  case string.starts_with(text, open) {
     True -> text
     False -> open <> text <> close
   }

@@ -14,6 +14,7 @@ import albedo/harness/runtime/kernels
 import albedo/harness/runtime/observation
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/sdk/command
+import albedo/harness/sdk/context_block
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/settings
 import gleam/dict
@@ -163,7 +164,7 @@ fn system_instructions(
 fn context_inputs(
   composed: composition.Composition,
   appended: Option(String),
-) -> List(runtime_state.ContextBlock) {
+) -> List(context_block.ContextBlock) {
   let blocks = composition.context(composed)
   let agents = list.filter(blocks, fn(block) { block.0 == "instructions" })
   let others = list.filter(blocks, fn(block) { block.0 != "instructions" })
@@ -175,7 +176,7 @@ fn context_inputs(
     Some(text) ->
       case string.trim(text) {
         "" -> []
-        _ -> [runtime_state.ContextBlock("append-system", text)]
+        _ -> [context_block.ContextBlock(context_block.append_system, text)]
       }
     None -> []
   }
@@ -189,10 +190,10 @@ const context_frame =
 
 fn context_blocks(
   blocks: List(#(String, String)),
-) -> List(runtime_state.ContextBlock) {
+) -> List(context_block.ContextBlock) {
   blocks
   |> list.filter(fn(item) { string.trim(item.1) != "" })
-  |> list.map(fn(item) { runtime_state.ContextBlock(item.0, item.1) })
+  |> list.map(fn(item) { context_block.ContextBlock(item.0, item.1) })
 }
 
 fn command_value(

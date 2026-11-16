@@ -2,14 +2,12 @@
 
 import albedo/daemon/conversation
 import albedo/daemon/mail
-import albedo/daemon/notice
 import albedo/daemon/operations
 import albedo/daemon/shell_commands
 import albedo/daemon/tool_progress as progress
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/message_content as events
-import albedo/harness/sdk/note
 import albedo/harness/sdk/transcript
 import albedo/harness/skills/catalog as skills
 import albedo/openai_api/types
@@ -61,6 +59,7 @@ pub fn project(page: conversation.SourcePage) -> List(Entry) {
         list.find(page.ownership, fn(facts) { facts.position == row.source.seq })
         |> result.unwrap(conversation.TranscriptOwnership(
           row.source.seq,
+          None,
           None,
           None,
           None,
@@ -358,7 +357,8 @@ fn project_row(
 
 /// How a user row reads in the history: its kind, text, and origin. A system
 /// notice steers the model and reads as nothing; a continuation's marker
-/// stands in for its prompt.
+/// stands in for its prompt. The row's stored kind decides; a row that has
+/// none yet reads as what a person said.
 fn user_view(
   text: String,
   ownership: conversation.TranscriptOwnership,
@@ -388,12 +388,14 @@ fn user_view(
           ))
       }
     None ->
-      case notice.is_notice(text), note.parse(text) {
-        True, _ -> None
-        False, Some(#("compaction", body)) ->
+      case option.unwrap(ownership.kind, transcript.Said(None)) {
+        transcript.Notice -> None
+        transcript.Note("compaction", body) ->
           Some(#("compaction", body, Some("compaction")))
-        False, Some(#(origin, body)) -> Some(#("note", body, Some(origin)))
-        False, None -> Some(#("user", note.without_trailing(text), None))
+        transcript.Note(origin, body) -> Some(#("note", body, Some(origin)))
+        transcript.Said(shown) ->
+          Some(#("user", option.unwrap(shown, text), None))
+        transcript.Letter -> Some(#("user", text, None))
       }
   }
 }

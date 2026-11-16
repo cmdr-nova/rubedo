@@ -2767,7 +2767,7 @@ fn handle(
       stage,
       _,
       _,
-      conversation.Follow(None, None, None, _),
+      conversation.Follow(None, None, None, _, []),
       answer,
       ack,
     ) -> {
@@ -2973,6 +2973,7 @@ fn handle(
                 letters,
                 commits,
                 shells,
+                session_submission.kinds(queued, 0),
                 id,
                 cwd,
                 [],
@@ -3623,13 +3624,14 @@ fn flush(state: State, pick: fn(List(turn.Queued)) -> List(String)) -> State {
 
 fn flush_one(state: State, receipt: Submission) -> State {
   case receipt.source, receipt.submission_id {
-    turn.Note(_), Some(id) ->
+    turn.Note(origin), Some(id) ->
       case
         conversation.commit_note(
           runtime.ledger(state.host),
           state.info.id,
           id,
           receipt.text,
+          note_kind(origin, receipt.display),
           state.info.provider,
         )
       {
@@ -3638,6 +3640,15 @@ fn flush_one(state: State, receipt: Submission) -> State {
           session_history.remember(state, [types.User(receipt.text)], timestamp)
       }
     _, _ -> flush_receipt(state, receipt)
+  }
+}
+
+/// The kind of the row a note from `origin` is written as: the kernel's
+/// notices show nothing, every other note shows its `display`.
+fn note_kind(origin: String, display: String) -> transcript.Kind {
+  case origin == session_namespace.notice_origin {
+    True -> transcript.Notice
+    False -> transcript.Note(origin, display)
   }
 }
 
@@ -5090,6 +5101,7 @@ fn prepare_turn_pipeline(
       letters,
       commits,
       shells,
+      session_submission.kinds(submissions, list.length(recovered)),
       run_id,
       cwd,
       outcomes,

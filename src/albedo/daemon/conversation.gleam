@@ -2,7 +2,6 @@ import albedo/daemon/family
 import albedo/daemon/images
 import albedo/daemon/mail
 import albedo/daemon/migrations/conversation_columns
-import albedo/daemon/notice
 import albedo/daemon/operations
 import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/requests
@@ -16,12 +15,12 @@ import albedo/daemon/usage_hours
 import albedo/harness/cache_fade
 import albedo/harness/kernel/cell_storage
 import albedo/harness/kernel/journal
+import albedo/harness/sdk/context_block
 import albedo/harness/sdk/history
 import albedo/harness/sdk/image_fit
 import albedo/harness/sdk/images as image_store
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/message_content as events
-import albedo/harness/sdk/note
 import albedo/harness/sdk/session_identity as identity
 import albedo/harness/sdk/session_info.{
   Importing, Info, Interrupted, Model, Tool,
@@ -30,7 +29,6 @@ import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript.{type FoldStep, Continue, Stop}
 import albedo/harness/sdk/transcript_codec.{type SourceRow} as codec
-import albedo/harness/skills/catalog as skills
 import albedo/openai_api/cost
 import albedo/openai_api/types
 import albedo/text_scalars
@@ -599,6 +597,7 @@ pub fn index_entry_in(
   session: String,
   position: Int,
   input: types.Input,
+  kind: Option(transcript.Kind),
 ) -> Result(Nil, String) {
   use _ <- result.try(
     events.calls(input)
@@ -621,7 +620,7 @@ pub fn index_entry_in(
       )
     }),
   )
-  index_preview_in(db, session, position, input)
+  index_preview_in(db, session, position, input, kind)
 }
 
 fn index_preview_in(
@@ -629,8 +628,9 @@ fn index_preview_in(
   session: String,
   position: Int,
   input: types.Input,
+  kind: Option(transcript.Kind),
 ) -> Result(Nil, String) {
-  use _ <- result.try(case latest_user([input]) {
+  use _ <- result.try(case latest_user([#(input, kind)]) {
     None -> Ok(Nil)
     Some(text) -> {
       let prefix = text_scalars.take(text, 256)
@@ -694,12 +694,12 @@ pub fn heal_in(
   position: Int,
   payload: BitArray,
 ) -> Result(types.Input, String) {
-  let note =
-    types.User(
-      "<system-note>A transcript item here could not be read and was set aside (row "
-      <> int.to_string(position)
-      <> ").</system-note>",
-    )
+  let body =
+    "A transcript item here could not be read and was set aside (row "
+    <> int.to_string(position)
+    <> ")."
+  let note = types.User("<system-note>" <> body <> "</system-note>")
+  let healed_kind = transcript.Note("note", body)
   use _ <- result.try(
     store.run(
       db,
@@ -708,11 +708,16 @@ pub fn heal_in(
     ),
   )
   use _ <- result.try(
-    store.run(db, "UPDATE transcript SET payload=?,row_class=? WHERE seq=?", [
-      sqlight.blob(codec.pack(note)),
-      sqlight.text(transcript.row_class(note)),
-      sqlight.int(position),
-    ]),
+    store.run(
+      db,
+      "UPDATE transcript SET payload=?,row_class=?,row_kind=? WHERE seq=?",
+      [
+        sqlight.blob(codec.pack(note)),
+        sqlight.text(transcript.row_class(note)),
+        sqlight.text(transcript.kind_json(healed_kind)),
+        sqlight.int(position),
+      ],
+    ),
   )
   io.println_error(
     "transcript row "
@@ -737,7 +742,7 @@ fn move_rows_in(
   let keyed = [sqlight.text(session), ..list.map(from, sqlight.int)]
   use rows <- result.try(store.rows(
     db,
-    "SELECT seq,payload,timestamp,provider,thought_ms,row_class,turn_id,calls_indexed,summary_indexed,phase,stamped FROM transcript WHERE session=? AND seq IN ("
+    "SELECT seq,payload,timestamp,provider,thought_ms,row_class,turn_id,calls_indexed,summary_indexed,phase,stamped,row_kind FROM transcript WHERE session=? AND seq IN ("
       <> marks
       <> ")",
     keyed,
@@ -750,7 +755,7 @@ fn move_rows_in(
         Ok(#(_, values)) ->
           store.run(
             db,
-            "UPDATE transcript SET payload=?,timestamp=?,provider=?,thought_ms=?,row_class=?,turn_id=?,calls_indexed=?,summary_indexed=?,phase=?,stamped=? WHERE session=? AND seq=?",
+            "UPDATE transcript SET payload=?,timestamp=?,provider=?,thought_ms=?,row_class=?,turn_id=?,calls_indexed=?,summary_indexed=?,phase=?,stamped=?,row_kind=? WHERE session=? AND seq=?",
             list.append(values, [sqlight.text(session), sqlight.int(move.1)]),
           )
       }
@@ -834,6 +839,7 @@ fn moved_row_decoder() -> decode.Decoder(#(Int, List(sqlight.Value))) {
   use summary_indexed <- decode.field(8, decode.int)
   use phase <- decode.field(9, decode.optional(decode.string))
   use stamped <- decode.field(10, decode.int)
+  use row_kind <- decode.field(11, decode.optional(decode.string))
   decode.success(
     #(seq, [
       sqlight.blob(payload),
@@ -846,6 +852,7 @@ fn moved_row_decoder() -> decode.Decoder(#(Int, List(sqlight.Value))) {
       sqlight.int(summary_indexed),
       sqlight.nullable(sqlight.text, phase),
       sqlight.int(stamped),
+      sqlight.nullable(sqlight.text, row_kind),
     ]),
   )
 }
@@ -941,14 +948,15 @@ fn index_saved_entries(ledger: store.Store) -> Result(Nil, String) {
         use rows <- result.try(
           store.rows(
             db,
-            "SELECT seq,session,payload,calls_indexed FROM transcript WHERE calls_indexed=0 OR summary_indexed=0 ORDER BY seq LIMIT 128",
+            "SELECT seq,session,payload,calls_indexed,row_kind FROM transcript WHERE calls_indexed=0 OR summary_indexed=0 ORDER BY seq LIMIT 128",
             [],
             {
               use position <- decode.field(0, decode.int)
               use session <- decode.field(1, decode.string)
               use payload <- decode.field(2, decode.bit_array)
               use calls_indexed <- decode.field(3, sqlight.decode_bool())
-              decode.success(#(position, session, payload, calls_indexed))
+              use kind <- decode.field(4, saved_kind())
+              decode.success(#(position, session, payload, calls_indexed, kind))
             },
           ),
         )
@@ -959,8 +967,8 @@ fn index_saved_entries(ledger: store.Store) -> Result(Nil, String) {
               Error(Nil) -> heal_in(db, row.1, row.0, row.2)
             })
             case row.3 {
-              True -> index_preview_in(db, row.1, row.0, input)
-              False -> index_entry_in(db, row.1, row.0, input)
+              True -> index_preview_in(db, row.1, row.0, input, row.4)
+              False -> index_entry_in(db, row.1, row.0, input, row.4)
             }
           }),
         )
@@ -1006,13 +1014,20 @@ fn recover_sessions(db: sqlight.Connection) -> Result(Nil, String) {
         True ->
           store.rows(
             db,
-            "SELECT payload FROM transcript WHERE session=? ORDER BY seq",
+            "SELECT payload,row_kind FROM transcript WHERE session=? ORDER BY seq",
             [sqlight.text(id)],
-            decode.field(0, decode.bit_array, decode.success),
+            {
+              use payload <- decode.field(0, decode.bit_array)
+              use kind <- decode.field(1, saved_kind())
+              decode.success(#(payload, kind))
+            },
           )
           |> result.map(fn(rows) {
             rows
-            |> list.filter_map(codec.unpack(_, unread))
+            |> list.filter_map(fn(row) {
+              codec.unpack(row.0, unread)
+              |> result.map(fn(input) { #(input, row.1) })
+            })
             |> latest_user
             |> title_or_default
           })
@@ -1398,23 +1413,33 @@ fn is_assistant_row(input: types.Input) -> Bool {
   }
 }
 
-/// The newest message a person wrote. Notes are the daemon talking and mail
-/// comes from other agents or outside, so neither names a session. A slash
-/// activation of a skill reads as the command the person typed, not the
-/// prompt it submitted.
-pub fn latest_user(inputs: List(types.Input)) -> Option(String) {
-  list.fold(inputs, None, fn(latest, input) {
-    case input {
-      types.User(text) | types.UserImage(text, _) -> {
-        let text = note.without_trailing(text)
-        case notice.is_notice(text), note.parse(text), mail.is_mail(text) {
-          False, None, False ->
-            Some(skills.activation_line(text) |> option.unwrap(text))
-          _, _, _ -> latest
+/// The newest message a person wrote, among rows with their kinds. Notes are
+/// the daemon talking and mail comes from other agents or outside, so neither
+/// names a session. A skill activation reads as the command the person typed,
+/// not the prompt it submitted. A row with no kind is what a person said.
+pub fn latest_user(
+  rows: List(#(types.Input, Option(transcript.Kind))),
+) -> Option(String) {
+  list.fold(rows, None, fn(latest, row) {
+    case row.0 {
+      types.User(text) | types.UserImage(text, _) ->
+        case option.unwrap(row.1, transcript.Said(None)) {
+          transcript.Said(shown) -> Some(option.unwrap(shown, text))
+          _ -> latest
         }
-      }
       _ -> latest
     }
+  })
+}
+
+/// A stored row kind; a row with none, or one this daemon did not write, has
+/// none.
+pub fn saved_kind() -> decode.Decoder(Option(transcript.Kind)) {
+  decode.optional(decode.string)
+  |> decode.map(fn(text) {
+    option.then(text, fn(text) {
+      transcript.parse_kind(text) |> option.from_result
+    })
   })
 }
 
@@ -1861,6 +1886,7 @@ pub type TranscriptOwnership {
     display: Option(operations.Display),
     image_fit: Option(transcript.ImageFit),
     letter: Option(mail_value.Letter),
+    kind: Option(transcript.Kind),
   )
 }
 
@@ -2081,7 +2107,7 @@ pub fn read_range(
     use rows <- result.try(
       store.rows(
         db,
-        "SELECT seq,payload,timestamp,provider,thought_ms,phase,stamped,turn_id,(SELECT operation_id FROM submission_events WHERE session=transcript.session AND seq=transcript.seq LIMIT 1),(SELECT payload FROM submission_events WHERE session=transcript.session AND seq=transcript.seq LIMIT 1) FROM transcript WHERE session=? AND seq<=? AND "
+        "SELECT seq,payload,timestamp,provider,thought_ms,phase,stamped,turn_id,(SELECT operation_id FROM submission_events WHERE session=transcript.session AND seq=transcript.seq LIMIT 1),(SELECT payload FROM submission_events WHERE session=transcript.session AND seq=transcript.seq LIMIT 1),row_kind FROM transcript WHERE session=? AND seq<=? AND "
           <> predicate
           <> " ORDER BY seq "
           <> ordering
@@ -2097,6 +2123,7 @@ pub fn read_range(
           use turn_id <- decode.field(7, decode.optional(decode.string))
           use input_id <- decode.field(8, decode.optional(decode.string))
           use display <- decode.field(9, decode.optional(decode.bit_array))
+          use kind <- decode.field(10, saved_kind())
           decode.success(#(
             row,
             TranscriptOwnership(
@@ -2106,6 +2133,7 @@ pub fn read_range(
               option.map(display, operations.decode_display),
               codec.unpack_fit(row.1, read) |> option.from_result,
               None,
+              kind,
             ),
           ))
         },
@@ -2270,7 +2298,7 @@ pub fn load(
 /// A prompt prefix a live session keeps while it is cached: the system
 /// instructions and extension context blocks included in the system prompt.
 pub type PinnedPrompt {
-  PinnedPrompt(instructions: String, context: List(types.Input))
+  PinnedPrompt(instructions: String, context: List(context_block.ContextBlock))
 }
 
 /// Atomically retain the old prompt prefix and append a short capability
@@ -2280,7 +2308,7 @@ pub fn append_capability_update(
   id: String,
   pinned: PinnedPrompt,
   head: Int,
-  update: String,
+  update: #(types.Input, transcript.Kind),
 ) -> Result(Int, String) {
   let timestamp = usage.now()
   store.query(store, fn(db) {
@@ -2292,23 +2320,24 @@ pub fn append_capability_update(
           [
             sqlight.text(id),
             sqlight.text(pinned.instructions),
-            sqlight.blob(codec.pack_list(pinned.context)),
+            sqlight.blob(context_block.pack(pinned.context)),
             sqlight.int(head),
           ],
         ),
       )
       use position <- result.try(store.one(
         db,
-        "INSERT INTO transcript(session,payload,timestamp,row_class,stamped) VALUES(?,?,?,'user',1) RETURNING seq",
+        "INSERT INTO transcript(session,payload,timestamp,row_class,row_kind,stamped) VALUES(?,?,?,'user',?,1) RETURNING seq",
         [
           sqlight.text(id),
-          sqlight.blob(codec.pack(types.User(update))),
+          sqlight.blob(codec.pack(update.0)),
           sqlight.int(timestamp),
+          sqlight.text(transcript.kind_json(update.1)),
         ],
         decode.field(0, decode.int, decode.success),
         "pinned prompt update was not committed",
       ))
-      index_entry_in(db, id, position, types.User(update))
+      index_entry_in(db, id, position, update.0, Some(update.1))
       |> result.replace(timestamp)
     })
   })
@@ -2321,7 +2350,6 @@ pub fn prompt_pin(
   id: String,
 ) -> Result(Option(#(PinnedPrompt, Int)), String) {
   store.snapshot(store, fn(db) {
-    let read = fn(hash) { image_store.read(db, hash) }
     use rows <- result.try(
       store.rows(
         db,
@@ -2338,7 +2366,7 @@ pub fn prompt_pin(
     case rows {
       [#(Some(instructions), Some(context), head)] ->
         Ok(
-          codec.unpack_list(context, read)
+          context_block.unpack(context)
           |> result.map(fn(context) {
             #(PinnedPrompt(instructions, context), head)
           })
@@ -2381,7 +2409,7 @@ pub fn known_prompt(
   case rows {
     [#(instructions, context, tools)] ->
       Ok(
-        codec.unpack_list(context, image_store.reader(storage.host(store)))
+        context_block.unpack(context)
         |> result.map(fn(context) {
           #(PinnedPrompt(instructions, context), tools)
         })
@@ -2404,7 +2432,7 @@ pub fn remember_prompt(
     [
       sqlight.text(id),
       sqlight.text(prompt.instructions),
-      sqlight.blob(codec.pack_list(prompt.context)),
+      sqlight.blob(context_block.pack(prompt.context)),
       sqlight.text(tools),
     ],
   )
@@ -2559,24 +2587,25 @@ pub fn commit_fits(
   })
 }
 
-/// Append a user note in the caller's configuration transaction.
+/// Append a user row of `kind` in the caller's configuration transaction.
 pub fn append_note_in(
   db: sqlight.Connection,
   id: String,
-  text: String,
+  input: types.Input,
+  kind: transcript.Kind,
   timestamp: Int,
   provider: String,
 ) -> Result(Nil, String) {
-  let input = types.User(text)
   use _ <- result.try(
     store.run(
       db,
-      "INSERT INTO transcript(session,payload,timestamp,provider,row_class,stamped) VALUES(?,?,?,?,'user',1)",
+      "INSERT INTO transcript(session,payload,timestamp,provider,row_class,row_kind,stamped) VALUES(?,?,?,?,'user',?,1)",
       [
         sqlight.text(id),
         sqlight.blob(codec.pack(input)),
         sqlight.int(timestamp),
         sqlight.text(provider),
+        sqlight.text(transcript.kind_json(kind)),
       ],
     ),
   )
@@ -2587,7 +2616,7 @@ pub fn append_note_in(
     decode.field(0, decode.int, decode.success),
     "note sequence",
   ))
-  index_entry_in(db, id, position, input)
+  index_entry_in(db, id, position, input, Some(kind))
 }
 
 /// A response started for this exact request. Only attached pending shell rows
@@ -2680,13 +2709,14 @@ pub fn commit_note(
   session: String,
   id: String,
   text: String,
+  kind: transcript.Kind,
   provider: String,
 ) -> Result(Int, String) {
   let timestamp = usage.now()
   store.query(ledger, fn(db) {
     store.transaction(db, fn() {
       use _ <- result.try(mail.receive(db, session, [id]))
-      append_note_in(db, session, text, timestamp, provider)
+      append_note_in(db, session, types.User(text), kind, timestamp, provider)
       |> result.replace(timestamp)
     })
   })
@@ -2712,7 +2742,8 @@ pub fn commit_shell(
           use _ <- result.try(append_note_in(
             db,
             session,
-            shell_commands.model_text(session, current),
+            types.User(shell_commands.model_text(session, current)),
+            transcript.Said(None),
             usage.now(),
             provider,
           ))
@@ -2779,6 +2810,35 @@ pub fn commit_from(
   |> result.map(fn(committed) { committed.0 })
 }
 
+/// Appends notes (see `transcript.note_row`) as user rows and answers their
+/// shared daemon time.
+pub fn commit_notes(
+  store: store.Store,
+  id: String,
+  notes: List(#(types.Input, transcript.Kind)),
+  stage: Stage,
+) -> Result(Int, String) {
+  commit_with_letters(
+    store,
+    id,
+    list.map(notes, fn(note) { note.0 }),
+    stage,
+    None,
+    None,
+    [],
+    [],
+    [],
+    None,
+    None,
+    [],
+    Follow(
+      ..no_follow,
+      kinds: list.index_map(notes, fn(note, offset) { #(offset, note.1) }),
+    ),
+  )
+  |> result.map(fn(committed) { committed.0 })
+}
+
 pub type ToolIdentity {
   ToolIdentity(progress_id: String, title: Option(String), failed: Bool)
 }
@@ -2795,10 +2855,13 @@ pub type Follow {
     usage: Option(usage.Metadata),
     phase: Option(String),
     sent: List(Int),
+    /// What the user rows among the inputs are, by their offset. A user
+    /// row with no entry here is what a person said.
+    kinds: List(#(Int, transcript.Kind)),
   )
 }
 
-pub const no_follow = Follow(None, None, None, [])
+pub const no_follow = Follow(None, None, None, [], [])
 
 /// Appends a model response's inputs; `thought_ms`, how long the model
 /// thought before it, is kept on the first that shows the thinking. Answers
@@ -2844,6 +2907,7 @@ pub fn commit_operations(
   letters: List(String),
   commits: List(operations.Commit),
   shells: List(#(Int, String)),
+  kinds: List(#(Int, transcript.Kind)),
   turn_id: String,
   workspace: String,
   tool_outcomes: List(#(String, Bool)),
@@ -2861,7 +2925,7 @@ pub fn commit_operations(
     Some(#(turn_id, Some(workspace))),
     None,
     tool_outcomes,
-    no_follow,
+    Follow(..no_follow, kinds:),
   )
   |> result.map(fn(committed) { committed.0 })
 }
@@ -2891,7 +2955,7 @@ fn commit_with_letters(
     |> list.filter_map(fn(indexed) {
       case set.contains(shell_offsets, indexed.1) {
         True -> Error(Nil)
-        False -> Ok(indexed.0)
+        False -> Ok(#(indexed.0, row_kind(indexed.0, follow.kinds, indexed.1)))
       }
     })
   store.query(store, fn(db) {
@@ -2923,12 +2987,15 @@ fn commit_with_letters(
           thought_ms,
           follow.phase,
         )
-        |> list.try_fold(None, fn(linked, entry) {
+        |> list.index_map(fn(entry, offset) { #(entry, offset) })
+        |> list.try_fold(None, fn(linked, indexed) {
+          let #(entry, offset) = indexed
+          let kind = row_kind(entry.input, follow.kinds, offset)
           use input <- result.try(images.externalize(db, entry.input, read))
           use _ <- result.try(
             store.run(
               db,
-              "INSERT INTO transcript(session,payload,timestamp,provider,thought_ms,row_class,turn_id,progress_call_id,tool_title,tool_failed,phase,produced_by,stamped) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,1)",
+              "INSERT INTO transcript(session,payload,timestamp,provider,thought_ms,row_class,turn_id,progress_call_id,tool_title,tool_failed,phase,produced_by,row_kind,stamped) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1)",
               [
                 sqlight.text(id),
                 sqlight.blob(codec.pack(input)),
@@ -2964,6 +3031,10 @@ fn commit_with_letters(
                 ),
                 sqlight.nullable(sqlight.text, entry.phase),
                 sqlight.nullable(sqlight.int, follow.request),
+                sqlight.nullable(
+                  sqlight.text,
+                  option.map(kind, transcript.kind_json),
+                ),
               ],
             ),
           )
@@ -2974,7 +3045,7 @@ fn commit_with_letters(
             decode.field(0, decode.int, decode.success),
             "committed row sequence",
           ))
-          use _ <- result.try(index_entry_in(db, id, position, input))
+          use _ <- result.try(index_entry_in(db, id, position, input, kind))
           case linked, is_assistant_row(input) || tool != None {
             None, True -> Ok(Some(position))
             _, _ -> Ok(linked)
@@ -3058,6 +3129,22 @@ fn first_sent_in(
       sqlight.nullable(sqlight.text, turn_id),
     ],
   )
+}
+
+/// The kind of the user row at `offset`: the one its committer named, else
+/// what a person said. Other rows have none.
+fn row_kind(
+  input: types.Input,
+  kinds: List(#(Int, transcript.Kind)),
+  offset: Int,
+) -> Option(transcript.Kind) {
+  case input {
+    types.User(_) | types.UserImage(_, _) ->
+      list.key_find(kinds, offset)
+      |> result.unwrap(transcript.Said(None))
+      |> Some
+    _ -> None
+  }
 }
 
 fn usage_decoder() -> decode.Decoder(Option(usage.Metadata)) {

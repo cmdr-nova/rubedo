@@ -9,10 +9,10 @@ import albedo/daemon/session_history
 import albedo/daemon/session_state
 import albedo/harness/loop
 import albedo/harness/runtime
+import albedo/harness/sdk/context_block.{type ContextBlock}
 import albedo/harness/sdk/history
-import albedo/harness/sdk/note
 import albedo/harness/sdk/storage
-import albedo/openai_api/types
+import albedo/harness/sdk/transcript
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -70,76 +70,52 @@ pub fn record_capability_change(
   reason: String,
 ) -> Result(session_state.State(message), String) {
   let update =
-    note.wrap(
+    transcript.note_row(
       "capabilities changed",
       "Session capabilities changed. "
         <> reason
         <> ". The session's tool capabilities were reloaded.\n"
         <> "Call commands.catalog() for the current command and skill catalog.",
     )
-  use timestamp <- result.try(conversation.commit(
+  use timestamp <- result.try(conversation.commit_notes(
     runtime.ledger(state.host),
     state.info.id,
-    [types.User(update)],
+    [update],
     session_info.Idle,
   ))
-  Ok(session_history.remember(state, [types.User(update)], timestamp))
-}
-
-fn context_blocks(context: List(types.Input)) -> List(#(String, String)) {
-  list.filter_map(context, fn(input) {
-    case input {
-      types.User(text) -> {
-        use rest <- result.try(string.split_once(
-          text,
-          "<extension-context name=\"",
-        ))
-        use named <- result.try(string.split_once(rest.1, "\""))
-        Ok(#(named.0, text))
-      }
-      _ -> Error(Nil)
-    }
-  })
+  Ok(session_history.remember(state, [update.0], timestamp))
 }
 
 fn context_changes(
-  previous: List(types.Input),
-  current: List(types.Input),
+  previous: List(ContextBlock),
+  current: List(ContextBlock),
 ) -> String {
-  let before = context_blocks(previous)
-  let after = context_blocks(current)
+  let #(before_append, before) =
+    list.partition(previous, fn(block) {
+      block.name == context_block.append_system
+    })
+  let #(after_append, after) =
+    list.partition(current, fn(block) {
+      block.name == context_block.append_system
+    })
   let replaced =
     after
     |> list.filter(fn(block) { !list.contains(before, block) })
     |> list.map(fn(block) {
       "Current context for "
-      <> block.0
+      <> block.name
       <> " (supersedes any earlier version):\n"
-      <> block.1
+      <> context_block.render(block)
     })
-  let names = list.map(after, fn(block) { block.0 })
+  let names = list.map(after, fn(block) { block.name })
   let removed =
     before
-    |> list.filter(fn(block) { !list.contains(names, block.0) })
+    |> list.filter(fn(block) { !list.contains(names, block.name) })
     |> list.map(fn(block) {
       "Context removed: "
-      <> block.0
+      <> block.name
       <> ". Its earlier instructions and catalog no longer apply."
     })
-  let appendix = fn(context) {
-    list.filter_map(context, fn(input) {
-      case input {
-        types.User(text) ->
-          case string.starts_with(text, "<extension-context name=\"") {
-            True -> Error(Nil)
-            False -> Ok(text)
-          }
-        _ -> Error(Nil)
-      }
-    })
-  }
-  let before_append = appendix(previous)
-  let after_append = appendix(current)
   let append_change = case before_append == after_append {
     True -> []
     False ->
@@ -147,7 +123,7 @@ fn context_changes(
         [] -> ["APPEND_SYSTEM.md no longer applies."]
         _ -> [
           "Current APPEND_SYSTEM.md (supersedes earlier contents):\n"
-          <> string.join(after_append, "\n\n"),
+          <> string.join(list.map(after_append, context_block.render), "\n\n"),
         ]
       }
   }
@@ -257,7 +233,7 @@ fn pin_known_prompt(
 /// Pin the old prompt until compaction, while reporting live capability changes.
 pub fn pin_changed_prompt(
   state: session_state.State(message),
-  previous: Option(#(String, List(types.Input))),
+  previous: Option(#(String, List(ContextBlock))),
 ) -> Result(#(session_state.State(message), String), String) {
   let current = runtime.peek_prompt(state.host, state.info.id)
   case previous, current {
@@ -279,7 +255,7 @@ pub fn pin_changed_prompt(
           }
           let baseline = option.unwrap(head, 0)
           let update =
-            note.wrap(
+            transcript.note_row(
               "capabilities changed",
               "\nSession capabilities changed. The cached system prompt remains in use until compaction.\n"
                 <> changes(old_instructions, instructions)
@@ -293,8 +269,7 @@ pub fn pin_changed_prompt(
             baseline,
             update,
           ))
-          let state =
-            session_history.remember(state, [types.User(update)], timestamp)
+          let state = session_history.remember(state, [update.0], timestamp)
           Ok(#(
             session_state.State(
               ..state,

@@ -611,7 +611,9 @@ pub fn set_notice(
   session_state.State(..state, notice: notice)
 }
 
-const notice_origin = "kernel"
+/// The origin of the kernel's notices, which the transcript records as
+/// notices rather than notes.
+pub const notice_origin = "kernel"
 
 const notice_key = "kernel-notice"
 

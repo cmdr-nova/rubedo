@@ -2,25 +2,25 @@
 
 import albedo/daemon/child_failure
 import albedo/daemon/events as view
-import albedo/daemon/notice
 import albedo/daemon/operations
+import albedo/daemon/session_namespace
 import albedo/daemon/session_state
 import albedo/daemon/turn.{type Submission}
 import albedo/harness/runtime
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/note
+import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
 
 pub fn input(submission: Submission) -> types.Input {
+  // The kernel posts its notices already framed as notices.
   let text = case submission.source {
-    turn.Note(origin) ->
-      case notice.is_notice(submission.text) {
-        True -> submission.text
-        False -> note.wrap(origin, submission.text)
-      }
+    turn.Note(origin) if origin == session_namespace.notice_origin ->
+      submission.text
+    turn.Note(origin) -> note.wrap(origin, submission.text)
     _ -> submission.text
   }
   case submission.images {
@@ -170,6 +170,41 @@ fn committed(
         _, _ -> Error(Nil)
       }
     Some(id) -> Ok(operations.Commit(id, position, display(submission)))
+  }
+}
+
+/// What each row `submissions` commit is, by its position: a person's words
+/// as they were typed, a letter, or a note from its origin. The kernel's
+/// notices and the prompt of a continuation show nothing.
+pub fn kinds(
+  submissions: List(Submission),
+  offset: Int,
+) -> List(#(Int, transcript.Kind)) {
+  rows(submissions)
+  |> list.index_map(fn(row, index) { #(offset + index, row_kind(row)) })
+}
+
+fn row_kind(row: List(Submission)) -> transcript.Kind {
+  case row {
+    [] -> transcript.Said(None)
+    [first, ..] ->
+      case first.source {
+        turn.Mail(..) -> transcript.Letter
+        turn.JobWake -> transcript.Note("job", first.display)
+        turn.Continue -> transcript.Notice
+        turn.Note(origin) if origin == session_namespace.notice_origin ->
+          transcript.Notice
+        turn.Note(origin) -> transcript.Note(origin, first.display)
+        turn.Chat | turn.Acp | turn.Shell(_) ->
+          transcript.Said(case row_input(row) {
+            types.User(text) | types.UserImage(text, _) ->
+              case text == first.display {
+                True -> None
+                False -> Some(first.display)
+              }
+            _ -> None
+          })
+      }
   }
 }
 

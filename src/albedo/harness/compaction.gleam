@@ -577,11 +577,7 @@ fn quoted(text: String) -> String {
 /// system prompt, so an evicted one describes a prompt that no longer applies.
 pub fn superseded_note(input: types.Input) -> Bool {
   case input {
-    types.User(text) ->
-      case note.parse(text) {
-        Some(#("capabilities changed", _)) -> True
-        _ -> False
-      }
+    types.User(text) -> note.is_from("capabilities changed", text)
     _ -> False
   }
 }

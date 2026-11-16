@@ -15,6 +15,7 @@ import albedo/daemon/turn
 import albedo/harness/runtime
 import albedo/harness/sdk/projection
 import albedo/harness/sdk/store
+import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/int
@@ -74,7 +75,9 @@ pub fn gather(
     use partial <- result.try(partial(segments))
     let kept = list.append(list.map(calls, answer(_, started)), partial)
     let note = note(ending, cut_off, kept != [])
-    case list.append(kept, option.values([note])) {
+    case
+      list.append(kept, option.values([option.map(note, fn(note) { note.0 })]))
+    {
       [] -> Ok(None)
       inputs -> {
         let thought_ms = thought_ms(segments)
@@ -87,7 +90,12 @@ pub fn gather(
           thought_ms,
           run_id,
           None,
-          conversation.no_follow,
+          conversation.Follow(
+            ..conversation.no_follow,
+            kinds: option.values([
+              option.map(note, fn(note) { #(list.length(kept), note.1) }),
+            ]),
+          ),
         ))
         use boundary <- result.try(conversation.committed_snapshot(
           ledger,
@@ -221,7 +229,7 @@ fn note(
   ending: Ending,
   cut_off: List(String),
   kept: Bool,
-) -> Option(types.Input) {
+) -> Option(#(types.Input, transcript.Kind)) {
   let said = case ending, kept {
     Stopped, _ -> Some("The user stopped this response here.")
     CutOff(reason), True ->
@@ -235,7 +243,11 @@ fn note(
     Failed(_), False | CutOff(_), False -> None
   }
   use said <- option.map(said)
-  types.User("<system-note>" <> said <> unwritten(cut_off) <> "</system-note>")
+  let body = said <> unwritten(cut_off)
+  #(
+    types.User("<system-note>" <> body <> "</system-note>"),
+    transcript.Note("note", body),
+  )
 }
 
 fn unwritten(tools: List(String)) -> String {

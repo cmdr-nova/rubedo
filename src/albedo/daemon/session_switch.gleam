@@ -11,9 +11,7 @@ import albedo/daemon/usage
 import albedo/harness/loop
 import albedo/harness/runtime
 import albedo/harness/sdk/letter as mail_value
-import albedo/harness/sdk/note
 import albedo/harness/sdk/transcript
-import albedo/openai_api/types
 import gleam/option.{type Option, None, Some}
 import gleam/result
 
@@ -132,8 +130,8 @@ fn apply(
   case prepared {
     Error(error) -> #(state, Error(error))
     Ok(#(loaded, upstream, inputs)) -> {
-      let text =
-        note.wrap(
+      let note =
+        transcript.note_row(
           "model switched",
           "Your parent switched this session from "
             <> state.info.provider
@@ -152,15 +150,14 @@ fn apply(
           session_configure.SwitchModel(
             pending.model,
             pending.provider,
-            text,
+            note,
             timestamp,
           ),
         )
       case outcome {
         Error(error) -> #(state, Error(refusal.explain(error)))
         Ok(saved) -> {
-          let changed =
-            session_history.remember(changed, [types.User(text)], timestamp)
+          let changed = session_history.remember(changed, [note.0], timestamp)
           let changed = case turn.running(changed.activity) {
             None -> changed
             Some(_) -> session_state.State(..changed, history: None)
@@ -175,7 +172,7 @@ fn apply(
                 upstream,
                 [
                   transcript.Entry(
-                    types.User(text),
+                    note.0,
                     Some(timestamp),
                     None,
                     None,

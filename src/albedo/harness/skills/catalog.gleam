@@ -341,25 +341,6 @@ pub fn activation_load(prompt: String) -> Option(Load) {
   activation_fields(prompt) |> option.map(fn(fields) { fields.0 })
 }
 
-/// The original user text for slash activations or inline skill mentions,
-/// used to name and preview the session.
-pub fn activation_line(prompt: String) -> Option(String) {
-  case string.split_once(prompt, "\n") {
-    Ok(#(head, body)) if head <> "\n" == mention_preamble ->
-      json.parse(body, {
-        use message <- decode.field("message", decode.string)
-        decode.success(message)
-      })
-      |> option.from_result
-    _ ->
-      activation_fields(prompt)
-      |> option.map(fn(fields) {
-        let #(load, arguments) = fields
-        slash_line(load.name, arguments)
-      })
-  }
-}
-
 /// What a user's slash activation shows in the transcript: `/<command> <arguments>`.
 pub fn activation_display(activation: Activation) -> String {
   slash_line(activation.name, activation.arguments)

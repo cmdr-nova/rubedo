@@ -67,10 +67,6 @@ pub fn stamp_formats_utc_user_and_tool_inputs_without_touching_assistant_test() 
   |> should.equal(types.User("legacy"))
   transcript.stamp(types.ToolOutput("c1", "ok", []), at)
   |> should.equal(types.ToolOutput("c1", "[2026-11-13T17:24:03Z]\nok", []))
-  transcript.unstamp_text("[2026-11-13T17:24:03Z]\nhello")
-  |> should.equal("hello")
-  transcript.unstamp_text("[not-a-timestamp]\nhello")
-  |> should.equal("[not-a-timestamp]\nhello")
   transcript.model_timestamp(transcript.Entry(
     types.User("pre-upgrade"),
     at,

@@ -24,6 +24,7 @@ import albedo/harness/runtime/requests
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/runtime/upgrade
 import albedo/harness/sdk/command
+import albedo/harness/sdk/context_block
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/getenv
@@ -62,7 +63,7 @@ pub type Prepared =
 
 /// A named extension context block, rendered only at request construction.
 pub type ContextBlock =
-  runtime_state.ContextBlock
+  context_block.ContextBlock
 
 /// One session's kernel and prepared composition; see `runtime/state`.
 pub type Session =
@@ -634,7 +635,7 @@ fn application_result(
 pub fn peek_prompt(
   runtime: Runtime,
   id: String,
-) -> Option(#(String, List(types.Input))) {
+) -> Option(#(String, List(ContextBlock))) {
   call(
     runtime,
     admission.Observation,
@@ -643,21 +644,6 @@ pub fn peek_prompt(
     10_000,
     fn(reason) { panic as reason },
   )
-}
-
-fn render_context(
-  blocks: List(runtime_state.ContextBlock),
-) -> List(types.Input) {
-  list.map(blocks, fn(block) {
-    let runtime_state.ContextBlock(name, body) = block
-    types.User(
-      "<extension-context name=\""
-      <> name
-      <> "\">\n"
-      <> body
-      <> "\n</extension-context>",
-    )
-  })
 }
 
 /// Extension context blocks included in this session's system instructions.
@@ -1603,7 +1589,7 @@ fn serve(
         reply,
         dict.get(state.compositions, id)
           |> result.map(fn(cached) {
-            Some(#(cached.instructions, render_context(cached.context)))
+            Some(#(cached.instructions, cached.context))
           })
           |> result.unwrap(None),
       )

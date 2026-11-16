@@ -20,7 +20,7 @@ import albedo/harness/kernel/journal
 import albedo/harness/kernel/result_view as python_view
 import albedo/harness/repetition
 import albedo/harness/runtime
-import albedo/harness/runtime/state as runtime_state
+import albedo/harness/sdk/context_block
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/hook
 import albedo/harness/sdk/message_content
@@ -529,6 +529,7 @@ fn converse(
           _, _ -> None
         },
         sent_rows(state, history_entries),
+        [],
       ),
     )),
   )
@@ -885,7 +886,7 @@ fn run_tool(
   output_index: Int,
   call: types.ToolCall,
 ) -> Result(
-  #(transcript.Entry, List(types.Input), Result(repetition.Cell, Nil)),
+  #(transcript.Entry, List(Told), Result(repetition.Cell, Nil)),
   String,
 ) {
   let progress_id =
@@ -1003,14 +1004,19 @@ fn ran_cell(
 
 /// The note that tells the model, and the user who sees it in the
 /// transcript, that the turn's steps keep repeating.
-fn repeating(repeated: Option(repetition.Repeated)) -> List(types.Input) {
+fn repeating(repeated: Option(repetition.Repeated)) -> List(Told) {
   case repeated {
     None -> []
     Some(repeated) -> [
-      types.User(note.wrap("repetition", repetition.note(repeated))),
+      transcript.note_row("repetition", repetition.note(repeated)),
     ]
   }
 }
+
+/// What the model is told in a note: the input it reads and the kind of row
+/// that records it.
+type Told =
+  #(types.Input, transcript.Kind)
 
 /// A tool call as its hooks left it: the call that ran (or was refused), its
 /// output, what the hooks added for the model, and a hook's request to end
@@ -1020,7 +1026,7 @@ type Invoked {
     call: types.ToolCall,
     output: types.Input,
     failed: Bool,
-    added: List(types.Input),
+    added: List(Told),
     halt: Option(String),
   )
 }
@@ -1068,11 +1074,11 @@ fn invoke(state: Loop, call: types.ToolCall) -> Result(Invoked, String) {
   // A block after the call cannot undo it: its reason is context.
   let added =
     list.flatten([
-      list.map(calling_context, hook.given_input),
-      option.values([option.map(called.block, hook.input(by, _))]),
-      list.map(called_context, hook.given_input),
+      calling_context,
+      option.values([option.map(called.block, hook.Given(by, _))]),
+      called_context,
     ])
-  Ok(Invoked(call, output, failed, list.map(added, types.User), called.halt))
+  Ok(Invoked(call, output, failed, list.map(added, given_told), called.halt))
 }
 
 /// A call that did not run, answered in the JSON shape tools report errors in.
@@ -1101,15 +1107,28 @@ fn note(state: Loop, verdict: hook.Verdict) -> Nil {
 
 fn commit_hooked(
   state: Loop,
-  inputs: List(types.Input),
+  told: List(Told),
   stage: conversation.Stage,
 ) -> Result(List(transcript.Entry), String) {
-  case inputs {
+  case told {
     [] -> Ok([])
-    _ ->
-      state.commit(inputs, stage, None, None, conversation.no_follow)
+    _ -> {
+      let inputs = list.map(told, fn(item) { item.0 })
+      let kinds = list.index_map(told, fn(item, offset) { #(offset, item.1) })
+      state.commit(
+        inputs,
+        stage,
+        None,
+        None,
+        conversation.Follow(..conversation.no_follow, kinds:),
+      )
       |> result.map(fn(committed) { stamped_entries(inputs, Some(committed.0)) })
+    }
   }
+}
+
+fn given_told(given: hook.Given) -> Told {
+  transcript.note_row(given.by, given.text)
 }
 
 /// Asks the hooks about a turn's newest user message before its first model
@@ -1138,8 +1157,7 @@ fn prompted(
           Ok(None)
         }
         None -> {
-          let added =
-            list.map(given, fn(item) { types.User(hook.given_input(item)) })
+          let added = list.map(given, given_told)
           use added <- result.try(commit_hooked(
             state,
             added,
@@ -1172,12 +1190,9 @@ fn stopping(
         state,
         hook.Stopping(reply, state.held),
       ))
-      let block = option.map(verdict.block, hook.input(by, _))
+      let block = option.map(verdict.block, hook.Given(by, _))
       let held =
-        list.map(
-          list.append(option.values([block]), list.map(given, hook.given_input)),
-          types.User,
-        )
+        list.map(list.append(option.values([block]), given), given_told)
       commit_hooked(state, held, session_info.Model)
     }
   }
@@ -1813,8 +1828,7 @@ fn request_prompt(state: Loop) -> Prompt {
 /// kernel's current one.
 fn prompt_for(pin: Pin, kernel: runtime.Prepared) -> Prompt {
   case pin {
-    Pinned(prompt, _) ->
-      prompt_of(prompt.instructions, legacy_context(prompt.context))
+    Pinned(prompt, _) -> prompt_of(prompt.instructions, prompt.context)
     Unpinned -> kernel_prompt(kernel)
   }
 }
@@ -1827,38 +1841,15 @@ fn kernel_prompt(kernel: runtime.Prepared) -> Prompt {
 /// blocks. The memory snapshot opens the conversation instead, as the notes
 /// the model wrote for itself: it reads them in its own voice, and a memory
 /// that changed leaves the system prompt cached.
-fn legacy_context(
-  inputs: List(types.Input),
-) -> List(runtime_state.ContextBlock) {
-  list.filter_map(inputs, fn(input) {
-    case input {
-      types.User(text) ->
-        case string.split_once(text, "<extension-context name=\"") {
-          Ok(#(_, rest)) ->
-            case string.split_once(rest, "\">\n") {
-              Ok(#(name, body)) ->
-                Ok(runtime_state.ContextBlock(
-                  name,
-                  string.replace(body, "\n</extension-context>", ""),
-                ))
-              Error(Nil) -> Error(Nil)
-            }
-          Error(Nil) -> Error(Nil)
-        }
-      _ -> Error(Nil)
-    }
-  })
-}
-
 fn prompt_of(
   instructions: String,
-  context: List(runtime_state.ContextBlock),
+  context: List(context_block.ContextBlock),
 ) -> Prompt {
   let #(notes, blocks) =
     list.partition(context, fn(block) { block.name == "memory" })
   let opening =
     list.map(notes, fn(block) {
-      let runtime_state.ContextBlock(_, body) = block
+      let context_block.ContextBlock(_, body) = block
       [
         types.User(notes_prompt),
         types.Assistant("<memory.md>\n" <> body <> "\n</memory.md>"),
@@ -1978,20 +1969,9 @@ fn request_for(
   )
 }
 
-fn context_text(context: List(runtime_state.ContextBlock)) -> String {
+fn context_text(context: List(context_block.ContextBlock)) -> String {
   context
-  |> list.map(fn(block) {
-    let runtime_state.ContextBlock(name, body) = block
-    case name {
-      "append-system" -> body
-      _ ->
-        "<extension-context name=\""
-        <> name
-        <> "\">\n"
-        <> body
-        <> "\n</extension-context>"
-    }
-  })
+  |> list.map(context_block.render)
   |> string.join("\n\n")
   |> fn(text) {
     case text {

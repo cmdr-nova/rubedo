@@ -4,7 +4,6 @@
 //// ten providers fail in the same instant.
 
 import albedo/daemon/child_failure
-import albedo/daemon/mail
 import albedo/daemon/operations
 import albedo/daemon/session_submission
 import albedo/daemon/turn
@@ -146,7 +145,7 @@ pub fn simultaneous_failures_become_one_input_test() -> Nil {
   )
   |> should.be_true
   string.starts_with(summary, "<mail id=\"r1\"") |> should.be_true
-  mail.is_mail(summary) |> should.be_true
+  string.ends_with(summary, "</mail>") |> should.be_true
 }
 
 pub fn merged_letters_commit_at_the_shared_row_test() -> Nil {

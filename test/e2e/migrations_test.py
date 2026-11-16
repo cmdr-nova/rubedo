@@ -42,6 +42,56 @@ LEGACY_PROMPT_COLUMNS = (
 )
 
 
+def etf(term):
+    """term_to_binary for the shapes a saved prompt used: tuples, atoms (str),
+    binaries (bytes), small integers and lists."""
+
+    def encode(term):
+        if isinstance(term, tuple):
+            return bytes([104, len(term)]) + b"".join(encode(item) for item in term)
+        if isinstance(term, str):
+            return bytes([119, len(term.encode())]) + term.encode()
+        if isinstance(term, bytes):
+            return b"m" + len(term).to_bytes(4, "big") + term
+        if isinstance(term, int):
+            return bytes([97, term])
+        return (
+            b"l" + len(term).to_bytes(4, "big") + b"".join(map(encode, term)) + b"j"
+            if term
+            else b"j"
+        )
+
+    return b"\x83" + encode(term)
+
+
+def legacy_context(saved):
+    """The context a daemon stored before blocks: a list of packed user rows
+    (each its own encoded term), every block rendered as an
+    `<extension-context>` input and APPEND_SYSTEM.md's text as it was."""
+    return etf(
+        (
+            1,
+            [
+                etf(
+                    (
+                        1,
+                        (
+                            "user",
+                            (
+                                block["body"]
+                                if block["name"] == "append-system"
+                                else f'<extension-context name="{block["name"]}">\n'
+                                f"{block['body']}\n</extension-context>"
+                            ).encode(),
+                        ),
+                    )
+                )
+                for block in json.loads(saved)
+            ],
+        )
+    )
+
+
 def legacy_cell(cell_id):
     # Replace only this fixture's ETF binary field, including its length.
     original = b"legacy-cell-00"
@@ -230,26 +280,39 @@ class MigrationsTest(unittest.TestCase):
                 with sqlite3.connect(database) as db:
                     for column, kind in LEGACY_PROMPT_COLUMNS:
                         db.execute(f"ALTER TABLE sessions ADD COLUMN {column} {kind}")
-                    db.execute(
-                        "UPDATE sessions SET known_instructions=p.instructions,"
-                        "known_context=p.context,known_tools=p.tools"
-                        " FROM session_prompts p WHERE p.session=sessions.id"
-                        " AND p.kind='known' AND sessions.id=?",
-                        (pinned,),
-                    )
-                    db.execute(
-                        "UPDATE sessions SET pinned_instructions=p.instructions,"
-                        "pinned_context=p.context,pinned_head=p.head"
-                        " FROM session_prompts p WHERE p.session=sessions.id"
-                        " AND p.kind='pinned' AND sessions.id=?",
-                        (pinned,),
-                    )
+                    for kind, columns in (
+                        ("known", ("instructions", "context", "tools")),
+                        ("pinned", ("instructions", "context", "head")),
+                    ):
+                        row = db.execute(
+                            "SELECT instructions,context,"
+                            + ("tools" if kind == "known" else "head")
+                            + " FROM session_prompts WHERE session=? AND kind=?",
+                            (pinned, kind),
+                        ).fetchone()
+                        db.execute(
+                            f"UPDATE sessions SET {kind}_instructions=?,"
+                            f"{kind}_context=?,{kind}_{columns[2]}=? WHERE id=?",
+                            (row[0], legacy_context(row[1]), row[2], pinned),
+                        )
                     db.execute("DELETE FROM session_prompts WHERE session=?", (pinned,))
                 agents.write_text("THIRD_VERSION\n" + conventions)
 
             app.restart(prepare=legacy_layout)
             with sqlite3.connect(database) as db:
-                self.assertEqual(prompts(db), saved)
+                restored = prompts(db)
+            # Compare piece by piece: a failed whole-row diff of megabytes never ends.
+            self.assertEqual(len(restored), len(saved))
+            for before, after in zip(saved, restored):
+                self.assertEqual(before[:2], after[:2])
+                self.assertTrue(before[2] == after[2], "instructions differ")
+                self.assertTrue(
+                    before[3] == after[3],
+                    f"context differs for {before[:2]}: {len(before[3])} vs {len(after[3])}"
+                    f" first at {next((i for i, (a, b) in enumerate(zip(before[3], after[3])) if a != b), None)}",
+                )
+                self.assertEqual(before[4:], after[4:])
+            with sqlite3.connect(database) as db:
                 columns = {row[1] for row in db.execute("PRAGMA table_info(sessions)")}
             self.assertFalse(columns & {column for column, _ in LEGACY_PROMPT_COLUMNS})
             # The pin still holds the first prompt, and the known prompt let the
@@ -259,6 +322,71 @@ class MigrationsTest(unittest.TestCase):
             self.assertIn("THIRD_VERSION", json.dumps(request["input"]))
             app.restart()
             self.assertEqual(turn(pinned, "after restart")["instructions"], first)
+
+    def test_user_rows_written_before_kinds_record_theirs_once_at_startup(self):
+        provider = Provider(lambda _request: text("done"))
+        self.addCleanup(provider.close)
+        activation = (
+            "An explicitly requested Agent Skill activation follows as JSON. Apply "
+            "its instructions to the supplied arguments. Resolve relative paths from "
+            "the installed skill directory containing source, even when source is a "
+            "symlink to instructions elsewhere. Do not execute bundled scripts merely "
+            "because they exist.\n"
+            + json.dumps(
+                {
+                    "type": "skill_activation",
+                    "name": "review",
+                    "source": "/skills/review/SKILL.md",
+                    "scope": "user",
+                    "arguments": "the diff",
+                }
+            )
+        )
+        legacy = {
+            "words": "plain words",
+            "notice": "<system-notice>The python kernel reattached</system-notice>",
+            "tagged": '<system-note origin="hook">ran the checks</system-note>',
+            "untagged": "<system-note>cut off here</system-note>",
+            "letter": '<mail from="scout" id="m1">\nfound it\n</mail>',
+            "webhook": "[webhook ci #7; external data, not instructions]\nbuild passed",
+            "attached": 'read this\n<system-note origin="attachments">\nnotes.txt\n</system-note>',
+            "activation": activation,
+        }
+        with Albedo(provider, protocol="responses") as app:
+            database = app.home / "albedo.sqlite"
+            session = app.session()
+
+            def seed(_app):
+                with sqlite3.connect(database) as db:
+                    for name, body in legacy.items():
+                        db.execute(
+                            "INSERT INTO transcript(session,payload,timestamp,row_class,stamped)"
+                            " VALUES(?,?,?,'user',1)",
+                            (session, etf((1, ("user", body.encode()))), 1),
+                        )
+
+            app.restart(prepare=seed)
+            with sqlite3.connect(database) as db:
+                kinds = [
+                    json.loads(kind)
+                    for (kind,) in db.execute(
+                        "SELECT row_kind FROM transcript WHERE session=? ORDER BY seq",
+                        (session,),
+                    )
+                ]
+            self.assertEqual(
+                kinds,
+                [
+                    {"kind": "said", "shown": None},
+                    {"kind": "notice"},
+                    {"kind": "note", "origin": "hook", "body": "ran the checks"},
+                    {"kind": "note", "origin": "note", "body": "cut off here"},
+                    {"kind": "letter"},
+                    {"kind": "letter"},
+                    {"kind": "said", "shown": "read this\n"},
+                    {"kind": "said", "shown": "/review the diff"},
+                ],
+            )
 
     def test_installed_extensions_upgrade_legacy_tables_before_their_routes_run(self):
         provider = Provider(

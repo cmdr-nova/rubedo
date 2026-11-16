@@ -3,7 +3,6 @@
 //// managed contribution; see robot-docs/hooks.md.
 
 import albedo/harness/sdk/host
-import albedo/harness/sdk/note
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/storage
 import gleam/dynamic/decode
@@ -73,11 +72,6 @@ pub type Given {
   Given(by: String, text: String)
 }
 
-/// `given` as the input the model reads: a note from the extension.
-pub fn given_input(given: Given) -> String {
-  note.wrap(given.by, given.text)
-}
-
 /// Asks every hook in order. The first block, rewrite or halt wins, a later
 /// hook sees the arguments an earlier one rewrote, and a crashed hook is a
 /// note. Context comes back under the extension that wrote it
@@ -104,11 +98,6 @@ pub fn ask(hooks: List(Hook), event: Event) -> Answer {
       #(event, Answer(merge(verdict, next), by, list.append(context, given)))
     })
   answer
-}
-
-/// `reason`, from the extension `by`, as input the model reads.
-pub fn input(by: String, reason: String) -> String {
-  note.wrap(by, reason)
 }
 
 fn merge(first: Verdict, next: Verdict) -> Verdict {

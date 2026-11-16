@@ -305,7 +305,7 @@ pub fn manual_and_direct_apply_refuse_before_configuration_or_note_commit_test()
       session_configure.SwitchModel(
         target,
         "converse",
-        "must not save this note",
+        #(types.User("must not save this note"), transcript.Said(None)),
         1,
       ),
     ],

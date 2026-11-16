@@ -39,10 +39,18 @@ schema changes belong with their owner. See [extensions](extensions.md) and
 
 [session_prompts.run](../src/albedo/daemon/migrations/session_prompts.gleam)
 moves older session prompt columns into the prompt table.
+[session_context_blocks.run](../src/albedo/daemon/migrations/session_context_blocks.gleam)
+rewrites saved prompt contexts from rendered inputs to JSON name and body
+blocks.
 [transcript_classes.run](../src/albedo/daemon/migrations/transcript_classes.gleam)
-handles older transcript rows. Inspect each migration's transaction and marker
-logic before changing its restart behavior. These upgrades do not all share one
-transaction.
+handles older transcript rows.
+[transcript_kinds.run](../src/albedo/daemon/migrations/transcript_kinds.gleam)
+records what each older user row is, in `transcript.row_kind`. It is the only
+place that reads the frames earlier daemons wrote for notes, notices, letters
+and skill activations. Readers ask the row's kind and never match the text. A
+writer of a user row names its kind. Inspect each migration's transaction and
+marker logic before changing its restart behavior. These upgrades do not all
+share one transaction.
 
 ## Downgrades
 

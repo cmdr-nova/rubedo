@@ -1,10 +1,10 @@
 import albedo/clock
+import albedo/harness/sdk/note
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/json
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import gleam/string
 
 /// A durable transcript item and the daemon time when it was accepted.
 /// Legacy rows have no timestamp; unknown time is never reconstructed.
@@ -47,6 +47,86 @@ pub type SourcedEntry {
 /// only show rows see `note`, a user note that tells the model about it.
 pub type ImageFit {
   ImageFit(note: String, source: String, image: types.Image)
+}
+
+/// What a user-role transcript row is, recorded when the row is written. A
+/// reader decides from it, never from the text the model reads.
+pub type Kind {
+  /// Words a person or an agent said. `shown` is what people read when it
+  /// differs from the model's text: the line a skill activation was typed as,
+  /// or the message without the note appended to it.
+  Said(shown: Option(String))
+  /// The kernel's notice. It steers the model and shows nothing.
+  Notice
+  /// A note from the daemon or an extension; `body` is what people read.
+  Note(origin: String, body: String)
+  /// A letter, event or webhook delivery from another agent or outside.
+  Letter
+}
+
+/// A note from `origin`: the input the model reads, wrapped in its tag, and
+/// the kind of row that records it.
+pub fn note_row(origin: String, body: String) -> #(types.Input, Kind) {
+  #(types.User(note.wrap(origin, body)), Note(origin, body))
+}
+
+/// The kind `kind` is stored as.
+pub fn kind_json(kind: Kind) -> String {
+  case kind {
+    Said(shown) ->
+      json.object([
+        #("kind", json.string("said")),
+        #("shown", json.nullable(shown, json.string)),
+      ])
+    Notice -> json.object([#("kind", json.string("notice"))])
+    Note(origin, body) ->
+      json.object([
+        #("kind", json.string("note")),
+        #("origin", json.string(origin)),
+        #("body", json.string(body)),
+      ])
+    Letter -> json.object([#("kind", json.string("letter"))])
+  }
+  |> json.to_string
+}
+
+/// The kind stored as `text`, or `Error(Nil)` for text this daemon did not
+/// write.
+pub fn parse_kind(text: String) -> Result(Kind, Nil) {
+  json.parse(text, kind_decoder()) |> result.replace_error(Nil)
+}
+
+fn kind_decoder() -> decode.Decoder(Kind) {
+  use kind <- decode.field("kind", decode.string)
+  case kind {
+    "said" -> {
+      use shown <- decode.optional_field(
+        "shown",
+        None,
+        decode.optional(decode.string),
+      )
+      decode.success(Said(shown))
+    }
+    "notice" -> decode.success(Notice)
+    "note" -> {
+      use origin <- decode.field("origin", decode.string)
+      use body <- decode.field("body", decode.string)
+      decode.success(Note(origin, body))
+    }
+    "letter" -> decode.success(Letter)
+    _ -> decode.failure(Said(None), "Kind")
+  }
+}
+
+/// What people read for a row of `kind` whose model text is `text`; a
+/// notice shows nothing.
+pub fn shown(kind: Kind, text: String) -> Option(String) {
+  case kind {
+    Said(shown) -> Some(option.unwrap(shown, text))
+    Note(_, body) -> Some(body)
+    Letter -> Some(text)
+    Notice -> None
+  }
 }
 
 /// Compaction boundaries include daemon notes, mail, and image fit notes.
@@ -112,17 +192,5 @@ pub fn stamp(input: types.Input, at: Option(Int)) -> types.Input {
         types.Assistant(_) | types.Replay(_) -> input
       }
     }
-  }
-}
-
-/// Remove a leading `[YYYY-MM-DDTHH:MM:SSZ]\n` header added by `stamp`.
-pub fn unstamp_text(text: String) -> String {
-  case string.split_once(text, "]\n") {
-    Ok(#("[" <> iso, body)) ->
-      case clock.parse_rfc3339(iso) {
-        Ok(_) -> body
-        Error(Nil) -> text
-      }
-    _ -> text
   }
 }

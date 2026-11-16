@@ -3,10 +3,12 @@
 import albedo/daemon/migrations/effort_names
 import albedo/daemon/migrations/image_store
 import albedo/daemon/migrations/pending_inputs_inbox
+import albedo/daemon/migrations/session_context_blocks
 import albedo/daemon/migrations/session_profiles
 import albedo/daemon/migrations/session_prompts
 import albedo/daemon/migrations/session_titles
 import albedo/daemon/migrations/transcript_classes
+import albedo/daemon/migrations/transcript_kinds
 import albedo/daemon/migrations/usage_hours
 import albedo/harness/sdk/migration.{type Compatibility, Additive, Breaking}
 import albedo/harness/sdk/store
@@ -30,9 +32,10 @@ type Step {
 /// stay known for good. This is the one list for every owner.
 pub const retired: List(String) = []
 
-/// Upgrade image storage, classify transcript rows, note which profiles wrote
-/// each session's rows, move session prompts to their own table, move waiting
-/// inputs into the inbox, then rename saved `extra-low` efforts to `minimal`.
+/// Upgrade image storage, classify transcript rows and record their kinds,
+/// note which profiles wrote each session's rows, move session prompts to
+/// their own table and store their context as blocks, move waiting inputs
+/// into the inbox, then rename saved `extra-low` efforts to `minimal`.
 /// Each step's compatibility says why.
 fn steps() -> List(Step) {
   [
@@ -40,10 +43,18 @@ fn steps() -> List(Step) {
     Step("image_store", Breaking, image_store.run),
     // A new column, filled, and indexes over it.
     Step("transcript_classes", Additive, rowless(transcript_classes.run)),
+    // A new column, filled; rows keep the text older builds read.
+    Step("transcript_kinds", Additive, rowless(transcript_kinds.run)),
     // A new table, filled, kept by triggers on the rows every build writes.
     Step("session_profiles", Additive, rowless(session_profiles.run)),
     // The prompt columns leave `sessions` for a table of their own.
     Step("session_prompts", Breaking, rowless(session_prompts.run)),
+    // Saved prompts' context is rewritten from rendered inputs to blocks.
+    Step(
+      "session_context_blocks",
+      Breaking,
+      rowless(session_context_blocks.run),
+    ),
     // A flag every build that has the column reads the same way.
     Step("session_titles", Additive, rowless(session_titles.run)),
     // A new table, filled, kept by a trigger on the rows every build writes.

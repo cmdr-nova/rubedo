@@ -21,6 +21,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/store
+import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import gleam/dict
 import gleam/list
@@ -35,7 +36,12 @@ pub type Request {
     provider: option.Option(String),
     effort: option.Option(String),
   )
-  SwitchModel(model: String, provider: String, note: String, timestamp: Int)
+  SwitchModel(
+    model: String,
+    provider: String,
+    note: #(types.Input, transcript.Kind),
+    timestamp: Int,
+  )
   SelectEffort(level: String)
   SelectContextWindow(tokens: option.Option(Int))
   /// The person's own name for the session; None clears it.
@@ -230,11 +236,12 @@ pub fn change(
               patch.pin_before,
               fn(db) {
                 case request {
-                  SwitchModel(_, _, text, timestamp) ->
+                  SwitchModel(_, _, note, timestamp) ->
                     conversation.append_note_in(
                       db,
                       candidate.id,
-                      text,
+                      note.0,
+                      note.1,
                       timestamp,
                       candidate.provider_profile,
                     )
@@ -353,7 +360,7 @@ pub fn validate_switch(
       provider_profile: provider,
       cyber_access: None,
     ),
-    SwitchModel(model, provider, "", 0),
+    SwitchModel(model, provider, #(types.User(""), transcript.Said(None)), 0),
   )
 }
 
