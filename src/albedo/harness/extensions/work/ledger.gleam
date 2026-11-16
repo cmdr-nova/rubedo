@@ -70,15 +70,20 @@ pub fn reattribute_workspace(
   from_path: String,
   to_origin: String,
 ) -> Result(Nil, String) {
-  case
-    storage.run(db, "UPDATE work SET cwd=? WHERE cwd=? OR cwd=?", [
-      sqlight.text(to_origin),
-      sqlight.text(from_workspace),
-      sqlight.text(from_path),
-    ])
-  {
-    Error("no such table: work" <> _) -> Ok(Nil)
-    other -> other
+  use tables <- result.try(storage.rows(
+    db,
+    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='work'",
+    [],
+    decode.field(0, decode.int, decode.success),
+  ))
+  case tables {
+    [] -> Ok(Nil)
+    _ ->
+      storage.run(db, "UPDATE work SET cwd=? WHERE cwd=? OR cwd=?", [
+        sqlight.text(to_origin),
+        sqlight.text(from_workspace),
+        sqlight.text(from_path),
+      ])
   }
 }
 
