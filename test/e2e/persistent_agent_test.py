@@ -4,6 +4,7 @@ turns; coding-lcm keeps its notes after its stored summaries; the former
 `lcm` name is migrated to `coding-lcm`."""
 
 import json
+import re
 import sqlite3
 import time
 import unittest
@@ -53,7 +54,7 @@ class Scenario(unittest.TestCase):
                 self.formed += 1
                 return text(f"MEMORY-{self.formed}: what i lived{self.memory}")
             if MERGE in instructions:
-                return merge
+                return merge(request) if callable(merge) else merge
             if FROM_ROWS in instructions:
                 return text("REMEMBERED-NOW: from the rows")
             if LEAF in instructions:
@@ -99,6 +100,14 @@ class Scenario(unittest.TestCase):
 
     def requests(self):
         return [entry["request"] for entry in self.provider.requests]
+
+    def merged(self):
+        """The memory ids each merge request joined, in request order."""
+        return [
+            tuple(re.findall(r"[Mm]emory #(\d+)", json.dumps(r["input"])))
+            for r in self.requests()
+            if MERGE in r.get("instructions", "")
+        ]
 
     def formations(self):
         return [r for r in self.requests() if FORM in last_user(r)]
@@ -227,6 +236,45 @@ class PersistentAgentTests(Scenario):
         self.assertIn("Consolidated memory #", sent)
         self.assertIn("CONSOLIDATED: the whole stretch", sent)
 
+    def test_memories_consolidate_by_level_within_their_budget(self):
+        def merge(request):
+            # Write as many words as the merge is asked for.
+            words = re.findall(r"must fit in about (\d+)", request["instructions"])
+            return text("CONSOLIDATED " + "word " * int(words[0]))
+
+        budget = 2500
+        self.start(
+            {**SETTINGS, "memoryTokens": budget}, memory=" " + "m" * 1500, merge=merge
+        )
+        self.select("persistent-agent")
+        for n in range(24):
+            self.turn(f"prompt {n} " + LONG)
+            self.await_formations(n + 1)
+            if n % 4 == 3:
+                self.assertEqual(self.compact()["state"], "compacted")
+        nodes = self.rows(
+            "SELECT n.id, n.depth, n.summary, e.parent FROM lcm_compaction_node n"
+            " LEFT JOIN lcm_compaction_edge e ON e.child = n.id WHERE n.session=?",
+            self.session,
+        )
+        children = {}
+        for _, depth, _, parent in nodes:
+            children.setdefault(parent, []).append(depth)
+        depths = {node: depth for node, depth, _, _ in nodes}
+        # Four memories of one level make one a level up; a pair, when the
+        # budget needs a merge before four have formed.
+        merged = [below for parent, below in children.items() if parent is not None]
+        self.assertIn([0, 0, 0, 0], merged)
+        for below in merged:
+            self.assertTrue(below == [below[0]] * 4 or len(below) == 2, below)
+        self.assertGreaterEqual(max(depths.values()), 2)
+        frontier = [summary for _, _, summary, parent in nodes if parent is None]
+        held = sum((len(summary.encode()) + 3) // 4 + 12 for summary in frontier)
+        self.assertLessEqual(held, budget)
+        # The newest memory is still the one the agent wrote.
+        newest = max(nodes, key=lambda node: node[0] if node[1] == 0 else -1)
+        self.assertIsNone(newest[3])
+
     def test_a_merge_cut_at_its_output_limit_keeps_the_memories_it_joins(self):
         cut = "CUT-OFF " + "half a memory " * 200
         message = {
@@ -269,6 +317,11 @@ class PersistentAgentTests(Scenario):
             ),
             [(0,)],
         )
+        # The next fold does not ask for the batch that failed again.
+        failed = self.merged()
+        self.assertEqual(self.compact()["state"], "compacted")
+        self.assertEqual(self.merged()[: len(failed)], failed)
+        self.assertNotIn(failed[0], self.merged()[len(failed) :])
 
     def test_switching_from_coding_lcm_re_forms_recent_leaves_in_its_voice(self):
         self.start(SETTINGS)
