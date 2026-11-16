@@ -38,6 +38,7 @@ import albedo/harness/sdk/transcript
 import albedo/harness/worktree
 import albedo/openai_api/types
 import albedo/transfer
+import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dict
 import gleam/dynamic
@@ -274,6 +275,35 @@ fn daemon(ledger: store.Store) -> extension.Daemon {
 fn live() -> request.Request(mist.Connection) {
   request.new() |> request.set_body(coerce(Nil))
 }
+
+/// The constructors `command.StateOp` declares, read from its source: each
+/// line of the type's body that starts with a capital letter.
+fn declared_operations() -> List(String) {
+  let assert Ok(source) = read_file("src/albedo/harness/sdk/command.gleam")
+  let assert Ok(source) = bit_array.to_string(source)
+  let assert Ok(#(_, body)) = string.split_once(source, "pub type StateOp {\n")
+  let assert Ok(#(body, _)) = string.split_once(body, "\n}\n")
+  string.split(body, "\n")
+  |> list.filter_map(fn(line) {
+    let line = string.trim_start(line)
+    case string.first(line) {
+      Ok(first) ->
+        case
+          string.uppercase(first) == first && string.lowercase(first) != first
+        {
+          True ->
+            string.split(line, "(")
+            |> list.first
+            |> result.map(string.trim)
+          False -> Error(Nil)
+        }
+      Error(Nil) -> Error(Nil)
+    }
+  })
+}
+
+@external(erlang, "file", "read_file")
+fn read_file(path: String) -> Result(BitArray, dynamic.Dynamic)
 
 @external(erlang, "gleam_stdlib", "identity")
 fn coerce(value: a) -> b
@@ -1131,7 +1161,10 @@ pub fn session_state_keeps_the_session_rule_test() -> Nil {
 }
 
 /// One of each `command.StateOp`. The `case` in `sample_index` has no
-/// catch-all, so a new operation fails to compile here until it is added.
+/// catch-all, so a new operation fails to compile there until it is
+/// classified, and `every_state_operation_is_classified_test` checks this
+/// list against the constructors `sdk/command` declares, so it cannot fall
+/// behind either.
 fn every_operation() -> List(command.StateOp) {
   [
     command.ModelGet,
@@ -1204,6 +1237,10 @@ pub fn every_state_operation_is_classified_test() -> Nil {
   let operations = every_operation()
   list.map(operations, sample_index)
   |> should.equal(list.index_map(operations, fn(_, index) { index }))
+  // One sample of every constructor `StateOp` declares, each once.
+  list.map(operations, command.operation_name)
+  |> list.sort(string.compare)
+  |> should.equal(list.sort(declared_operations(), string.compare))
   list.each(operations, fn(op) {
     let name = command.operation_name(op)
     #(
