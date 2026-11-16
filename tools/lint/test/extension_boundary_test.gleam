@@ -10,7 +10,6 @@ import albedo_lint/rules/extension_harness_import
 import albedo_lint/rules/sdk_daemon_import
 import argv
 import glance
-import gleam/dict
 import gleam/list
 import gleam/string
 import glinter/rule
@@ -31,9 +30,9 @@ pub fn main() {
   let assert Ok(_) =
     simplifile.write(sdk <> "/sdk_native.erl", "-module(sdk_native).")
   let indexed = index.build(root)
-  let assert Ok("alpha") = dict.get(indexed.native_owners, "alpha_native")
-  let assert Ok("beta") = dict.get(indexed.native_owners, "beta_native")
-  let assert Error(_) = dict.get(indexed.native_owners, "sdk_native")
+  let assert Ok("alpha") = index.native_owner(indexed, "alpha_native")
+  let assert Ok("beta") = index.native_owner(indexed, "beta_native")
+  let assert Error(_) = index.native_owner(indexed, "sdk_native")
 
   check(
     root,

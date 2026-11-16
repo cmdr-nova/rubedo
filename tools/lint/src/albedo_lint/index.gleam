@@ -2,6 +2,13 @@
 //// a module rule: which file a module came from, which extension created
 //// each table and owns each Erlang module, and which tables each extension
 //// declares.
+////
+//// glinter lints each module in a process of its own and copies every
+//// rule's closure into it, one copy per rule, since a copy between
+//// processes shares nothing. An index a closure held would be copied for
+//// each rule and module: 14 rules over 737 modules made about 2.8 GB of
+//// copies. So `Index` is a handle to facts kept in `persistent_term`,
+//// which a process reads in place.
 
 import albedo_lint/capabilities
 import albedo_lint/capability_table
@@ -14,8 +21,13 @@ import gleam/set.{type Set}
 import gleam/string
 import simplifile
 
-pub type Index {
-  Index(
+/// A handle to an index `build` made. Copying it copies no facts.
+pub opaque type Index {
+  Index(key: #(String, Int))
+}
+
+type Facts {
+  Facts(
     /// A module's source text to its path under the project, such as
     /// `src/albedo/clock.gleam`. glinter hands a module rule the source and
     /// not the path.
@@ -82,24 +94,65 @@ pub fn build(root: String) -> Index {
       }
     })
     |> list.unique
-  Index(
-    paths: list.fold(files, dict.new(), fn(paths, file) {
-      dict.insert(paths, file.1, [
-        file.0,
-        ..result.unwrap(dict.get(paths, file.1), [])
-      ])
-    }),
-    table_owners: owned_tables(files),
-    native_owners: owned_natives(prefix),
-    daemon_natives: daemon_natives(prefix),
-    declared: declarations(files, "tables"),
-    extensions: constructors(parsed),
-    external:,
-    outside:,
-    moved:,
-    capabilities: table,
-    used: capability_reads(parsed, external, outside, moved, table),
+  let key = #("albedo_lint/index", unique_integer())
+  persistent_term_put(
+    key,
+    Facts(
+      paths: list.fold(files, dict.new(), fn(paths, file) {
+        dict.insert(paths, file.1, [
+          file.0,
+          ..result.unwrap(dict.get(paths, file.1), [])
+        ])
+      }),
+      table_owners: owned_tables(files),
+      native_owners: owned_natives(prefix),
+      daemon_natives: daemon_natives(prefix),
+      declared: declarations(files, "tables"),
+      extensions: constructors(parsed),
+      external:,
+      outside:,
+      moved:,
+      capabilities: table,
+      used: capability_reads(parsed, external, outside, moved, table),
+    ),
   )
+  Index(key)
+}
+
+fn facts(index: Index) -> Facts {
+  persistent_term_get(index.key)
+}
+
+@external(erlang, "erlang", "unique_integer")
+fn unique_integer() -> Int
+
+/// `persistent_term:put/2` returns `ok`, which no caller reads.
+@external(erlang, "persistent_term", "put")
+fn persistent_term_put(key: #(String, Int), facts: Facts) -> Stored
+
+type Stored
+
+@external(erlang, "persistent_term", "get")
+fn persistent_term_get(key: #(String, Int)) -> Facts
+
+/// The capability table the SDK's source declares.
+pub fn capabilities(index: Index) -> capability_table.Table {
+  facts(index).capabilities
+}
+
+/// The extension that owns the Erlang module `native`.
+pub fn native_owner(index: Index, native: String) -> Result(String, Nil) {
+  dict.get(facts(index).native_owners, native)
+}
+
+/// Whether the Erlang module `native` lives under `src/albedo/daemon`.
+pub fn is_daemon_native(index: Index, native: String) -> Bool {
+  list.contains(facts(index).daemon_natives, native)
+}
+
+/// Each table created inside one extension to that extension's name.
+pub fn table_owners(index: Index) -> Dict(String, String) {
+  facts(index).table_owners
 }
 
 /// A parsed module in an extension directory: its directory, its module
@@ -122,19 +175,19 @@ pub fn extensions_in(
   index: Index,
   directory: String,
 ) -> List(#(Constructor, Result(List(String), Nil))) {
-  dict.get(index.extensions, directory) |> result.unwrap([])
+  dict.get(facts(index).extensions, directory) |> result.unwrap([])
 }
 
 /// The definitions of the module at module path `path` that another module
 /// of its extension directory references.
 pub fn external_of(index: Index, path: String) -> List(String) {
-  dict.get(index.external, path) |> result.unwrap([])
+  dict.get(facts(index).external, path) |> result.unwrap([])
 }
 
 /// The capabilities the modules of the extension directory `directory`
 /// read, with the extensions each read runs under.
 pub fn used_in(index: Index, directory: String) -> List(#(Owner, String)) {
-  dict.get(index.used, directory) |> result.unwrap([])
+  dict.get(facts(index).used, directory) |> result.unwrap([])
 }
 
 /// The module that registers every extension. It is the only core module
@@ -146,13 +199,13 @@ pub const registry = "src/albedo/harness/extensions.gleam"
 /// The definitions of the module at module path `path` that code outside
 /// its extension directory reaches.
 pub fn outside_of(index: Index, path: String) -> List(String) {
-  dict.get(index.outside, path) |> result.unwrap([])
+  dict.get(facts(index).outside, path) |> result.unwrap([])
 }
 
 /// Whether a module of the extension directory `directory` moves plugins
 /// between `Extension` values.
 pub fn moved_in(index: Index, directory: String) -> Bool {
-  list.contains(index.moved, directory)
+  list.contains(facts(index).moved, directory)
 }
 
 fn external_references(
@@ -348,7 +401,7 @@ fn capability_reads(
 
 /// The tables the extension named `extension` declares.
 pub fn declared_by(index: Index, extension: String) -> List(String) {
-  dict.get(index.declared, extension) |> result.unwrap([])
+  dict.get(facts(index).declared, extension) |> result.unwrap([])
 }
 
 /// The string elements of each extension module's `pub const <constant>`
@@ -415,7 +468,7 @@ fn declared_by_dict(
 
 /// The path of the file a module's source was read from, or an empty one.
 pub fn path_of(index: Index, source: String) -> String {
-  case dict.get(index.paths, source) {
+  case dict.get(facts(index).paths, source) {
     Ok(paths) -> list.first(paths) |> result.unwrap("")
     Error(_) -> ""
   }
@@ -423,7 +476,7 @@ pub fn path_of(index: Index, source: String) -> String {
 
 /// Every path whose file has this source text.
 pub fn paths_of(index: Index, source: String) -> List(String) {
-  dict.get(index.paths, source) |> result.unwrap([])
+  dict.get(facts(index).paths, source) |> result.unwrap([])
 }
 
 /// The extension a path belongs to, when it is inside one.

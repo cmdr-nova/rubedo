@@ -90,7 +90,7 @@ fn reads(
 ) -> List(rule.RuleError) {
   extension_uses.attributed(
     module,
-    index.capabilities,
+    index.capabilities(index),
     own,
     index.external_of(index, path),
     index.outside_of(index, path),
@@ -226,7 +226,7 @@ fn constants(
       unpassed,
       list.flat_map(elements, fn(element) {
         let #(capability, location) = element
-        case list.contains(index.capabilities.names, capability) {
+        case list.contains(index.capabilities(index).names, capability) {
           False -> [
             rule.error(
               message: capability <> " is not a host capability",

@@ -183,7 +183,7 @@ pub fn main() {
     let assert Ok(text) = list.key_find(real, path)
     write(root, path, text)
   })
-  let assert True = index.build(root).capabilities == table
+  let assert True = index.capabilities(index.build(root)) == table
 
   // An SDK function that grants a capability to a caller holding only a
   // store, under any alias, called, captured, or passed as a value.

@@ -26,6 +26,19 @@ addition to glinter's rules. The rule implementations cover
 severities and built-in rules are in `gleam.toml`. See
 [test execution](testing.md) for the full gate.
 
+## Memory
+
+glinter lints each module in a process of its own and starts every module's
+process at once. Each process gets a copy of the module's syntax tree and of
+every rule's closure, one copy per rule, because a copy between Erlang processes
+shares no terms. Do not hold the
+[lint index](../tools/lint/src/albedo_lint/index.gleam) or another large value
+in a rule's closure, since every module's process copies it once for each rule.
+The index keeps its facts in `persistent_term`, and a rule holds an `Index`
+handle that reads them in place. glinter's own syntax-tree copies remain, so the
+lint's peak memory grows with the source tree. Measure a change with
+`/usr/bin/time -v albedo-lint --project .` before and after it.
+
 ## Text and token rules
 
 Two rules keep a fact in the type its producer made.

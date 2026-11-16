@@ -63,7 +63,7 @@ fn on_expression(
   case expression {
     glance.String(_, text) -> {
       let named = sql.fragment_tables(unescape(text))
-      dict.to_list(index.table_owners)
+      dict.to_list(index.table_owners(index))
       |> list.filter(fn(table) { index.extension_of(path) != Ok(table.1) })
       |> list.filter(fn(table) { list.contains(named, table.0) })
       |> list.map(fn(table) {
@@ -170,7 +170,7 @@ fn owned(
           list.any(adopted, fn(entry) {
             entry.0 == extension && entry.1 == table
           })
-        case dict.get(index.table_owners, table), allowed {
+        case dict.get(index.table_owners(index), table), allowed {
           Ok(owner), _ if owner == extension -> Error(Nil)
           _, True -> Error(Nil)
           _, False ->

@@ -25,7 +25,7 @@ pub fn rule(index: Index) -> rule.Rule {
                   "external",
                   [glance.Variable(_, "erlang"), glance.String(_, native), _],
                 ) ->
-                  case list.contains(index.daemon_natives, native) {
+                  case index.is_daemon_native(index, native) {
                     True ->
                       Ok(rule.error(
                         message: native

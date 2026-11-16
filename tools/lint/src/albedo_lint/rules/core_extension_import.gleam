@@ -2,7 +2,6 @@
 
 import albedo_lint/index.{type Index}
 import glance
-import gleam/dict
 import gleam/list
 import gleam/string
 import glinter/rule
@@ -27,7 +26,7 @@ pub fn rule(index: Index) -> rule.Rule {
                   "external",
                   [glance.Variable(_, "erlang"), glance.String(_, native), _],
                 ) ->
-                  case dict.get(index.native_owners, native) {
+                  case index.native_owner(index, native) {
                     Ok(owner) ->
                       Ok(rule.error(
                         message: native
