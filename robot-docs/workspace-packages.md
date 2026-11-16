@@ -84,12 +84,16 @@ package's name, so the module `albedo_process/memo` is the atom
   has no Erlang module. Albedo encodes native terms through it rather than
   binding `json:encode`.
 - [`albedo_sqlite`](../packages/albedo_sqlite/src/albedo_sqlite/readers.gleam):
-  SQLite in WAL mode beside one writer. `albedo_sqlite/readers` is a pool of
-  `query_only` connections that runs queued callbacks in arrival order, and
-  `albedo_sqlite/checkpoint` backfills the WAL on a connection of its own with
-  passive checkpoints, never opening the `-shm` file. Both stop with the process
-  that started them, and a failed start is gleam_otp's `actor.StartError`. The
-  pool's process is labelled `albedo_sqlite_readers`.
+  SQLite in WAL mode beside one writer.
+  [`albedo_sqlite.autocommit`](../packages/albedo_sqlite/src/albedo_sqlite.gleam)
+  tells whether a connection is outside every transaction, binding the esqlite
+  driver under sqlight, which the package declares for it.
+  `albedo_sqlite/readers` is a pool of `query_only` connections that runs queued
+  callbacks in arrival order, and `albedo_sqlite/checkpoint` backfills the WAL
+  on a connection of its own with passive checkpoints, never opening the `-shm`
+  file. Both stop with the process that started them, and a failed start is
+  gleam_otp's `actor.StartError`. The pool's process is labelled
+  `albedo_sqlite_readers`.
 - [`albedo_image`](../packages/albedo_image/src/albedo_image.gleam): what a
   canonical base64 PNG, JPEG or WebP says about itself. `inspect` reads its MIME
   type, dimensions and decoded size under a caller's byte limit and checks the

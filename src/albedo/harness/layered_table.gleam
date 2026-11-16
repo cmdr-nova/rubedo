@@ -7,7 +7,7 @@
 //// only when a layer's revision or report changes. Both caches live in
 //// persistent terms, so a lookup costs one stat per layer.
 
-import albedo/harness/sdk/credential_store
+import albedo/harness/sdk/settings_store
 import albedo_file/info as file_info
 import albedo_protect
 import gleam/dict.{type Dict}
@@ -183,7 +183,7 @@ fn parse(
   path: String,
   revision: Revision,
 ) -> Resolved {
-  case credential_store.read_json(path) {
+  case settings_store.read_json(path) {
     Ok(raw) -> save(source, name, path, revision, source.validate(raw))
     Error(reason) ->
       case reason == atom.create("invalid") {

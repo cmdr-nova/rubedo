@@ -16,9 +16,13 @@ into place. Mutations use the settings lock.
 
 `migrate` copies legacy account, MCP, and profile-key data into `creds.json`
 before retiring the old files to backups. An unreadable credential store causes
-migration to fail rather than overwrite it. The module merges saved profile keys
-into configuration on read. A nonempty key still in `config.json` takes
-precedence.
+migration to fail rather than overwrite it. Under the same lock it then runs the
+step its caller passes:
+[`credentials.migrate`](../src/albedo/harness/sdk/credentials.gleam) passes
+[`account_migration.run`](../src/albedo/harness/sdk/account_migration.gleam),
+which turns saved profiles and keys into accounts once per home. The module
+merges saved profile keys into configuration on read. A nonempty key still in
+`config.json` takes precedence.
 
 ## Custom Anthropic gateways
 

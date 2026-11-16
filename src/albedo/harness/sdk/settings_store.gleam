@@ -12,9 +12,10 @@
 ////
 //// `load`, `section`, `commit` and `lock` report failures as values. The
 //// older `read`, `object`, `commit_group` and `check` raise a settings
-//// failure instead. Call those only inside `guarded`, which turns a raised
-//// settings failure into its message and any other crash, including a Gleam
-//// `panic` or failed `let assert`, into `"invalid settings"`.
+//// failure instead, the term `{settings, Message}` thrown with Erlang's
+//// `throw`. Call those only inside `guarded`, which turns a raised settings
+//// failure into its message and any other crash, including a Gleam `panic`
+//// or failed `let assert`, into `"invalid settings"`.
 
 import albedo_file/info as file_info
 import albedo_file/journal
@@ -22,6 +23,7 @@ import albedo_json
 import albedo_process/lock as key_lock
 import albedo_protect
 import gleam/bit_array
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -256,6 +258,46 @@ fn is_object(bytes: BitArray) -> Bool {
 
 // ---- reads ------------------------------------------------------------------
 
+/// Settings files whose reads hold the settings lock of their directory.
+const locked_files = [
+  "config.json",
+  "creds.json",
+  "extensions.json",
+  "capabilities.json",
+  "picker.json",
+]
+
+/// The JSON value in a file. Reads of settings files hold the settings lock
+/// of their directory and report `busy` when it stays held. Other errors are
+/// the native reasons: `enoent` and other POSIX atoms, and `invalid` for
+/// content that is not JSON.
+pub fn read_json(path: String) -> Result(Dynamic, Atom) {
+  let path = characters_to_binary(path)
+  case list.contains(locked_files, basename(path)) {
+    True ->
+      lock(dirname(path), fn() { read_json_unlocked(path) }, fn(_) {
+        Error(atom.create("busy"))
+      })
+    False -> read_json_unlocked(path)
+  }
+}
+
+fn read_json_unlocked(path: String) -> Result(Dynamic, Atom) {
+  case read_file(path) {
+    Ok(bytes) ->
+      json.parse_bits(bytes, decode.dynamic)
+      |> result.replace_error(atom.create("invalid"))
+    Error(reason) -> Error(reason)
+  }
+}
+
+/// The JSON object in a file, read as `read_json` reads it. Another JSON
+/// value is `invalid`.
+pub fn read_object(path: String) -> Result(Dict(String, Dynamic), Atom) {
+  use value <- result.try(read_json(path))
+  as_object(value) |> result.replace_error(atom.create("invalid"))
+}
+
 /// One settings document as a JSON object. A missing file reads as empty.
 /// Reads of `config.json`, `creds.json`, `extensions.json`,
 /// `capabilities.json` and `picker.json` hold the home's lock.
@@ -282,7 +324,7 @@ pub fn load(
           case info.kind == file_info.Regular && info.size <= document_bytes {
             False -> Error(file <> " is not a readable settings file")
             True ->
-              credential_read(path)
+              read_object(path)
               |> result.replace_error(file <> " is not a readable JSON object")
           }
       }
@@ -363,33 +405,82 @@ pub fn encode(value: Dynamic) -> BitArray {
 
 // ---- raising API ------------------------------------------------------------
 
+/// A raised settings failure, the term `{settings, Message}` thrown with
+/// Erlang's `throw`. `guarded` catches it.
+type Raised {
+  Settings(message: String)
+}
+
+/// Why a raising commit refused its documents, the error
+/// `invalid_settings_replacement`. `guarded` answers it as
+/// `"invalid settings"`, like any other crash.
+type Refusal {
+  InvalidSettingsReplacement
+}
+
 /// Run `run`, turning a raised settings failure into its message and any other
 /// crash into `"invalid settings"`.
-@external(erlang, "albedo_settings_store", "guarded")
-pub fn guarded(run: fn() -> Result(a, String)) -> Result(a, String)
+pub fn guarded(run: fn() -> Result(a, String)) -> Result(a, String) {
+  case albedo_protect.rescue(run) {
+    Ok(result) -> result
+    Error(crash) -> Error(raised(crash) |> result.unwrap("invalid settings"))
+  }
+}
+
+/// The message of a raised settings failure.
+fn raised(crash: albedo_protect.Crash) -> Result(String, Nil) {
+  use <- bool.guard(crash.class != atom.create("throw"), Error(Nil))
+  let settings = {
+    use tag <- decode.field(0, atom.decoder())
+    use message <- decode.field(1, decode.string)
+    case tag == atom.create("settings") {
+      True -> decode.success(message)
+      False -> decode.failure("", "settings failure")
+    }
+  }
+  decode.run(crash.reason, settings) |> result.replace_error(Nil)
+}
+
+/// The value of `result`, raising its error as a settings failure.
+fn value(result: Result(a, String)) -> a {
+  case result {
+    Ok(value) -> value
+    Error(message) -> throw(Settings(message))
+  }
+}
 
 /// `load`, raising its failure. Call it only inside `guarded`.
-@external(erlang, "albedo_settings_store", "read")
-pub fn read(home: String, file: String) -> Dict(String, Dynamic)
+pub fn read(home: String, file: String) -> Dict(String, Dynamic) {
+  value(load(home, file))
+}
 
 /// `read` without decoding the document's type.
-@external(erlang, "albedo_settings_store", "read")
-pub fn read_dynamic(home: String, file: String) -> Dynamic
+pub fn read_dynamic(home: String, file: String) -> Dynamic {
+  to_dynamic(read(home, file))
+}
 
 /// `section`, raising its failure. Call it only inside `guarded`.
-@external(erlang, "albedo_settings_store", "object")
 pub fn object(
   key: String,
   document: Dict(String, Dynamic),
-) -> Dict(String, Dynamic)
+) -> Dict(String, Dynamic) {
+  value(section(document, key))
+}
 
 /// `commit`, raising its failure. Call it only inside `guarded`.
-@external(erlang, "albedo_settings_store", "commit_group")
-pub fn commit_group(home: String, documents: Dict(String, Dynamic)) -> Dynamic
+pub fn commit_group(home: String, documents: Dict(String, Dynamic)) -> Nil {
+  case commit(home, documents) {
+    Ok(Nil) -> Nil
+    Error(Unavailable(reason)) -> throw(Settings(reason))
+    Error(Refused) -> erlang_error(InvalidSettingsReplacement)
+  }
+}
 
 /// Raise the error of a failed result as a settings failure.
-@external(erlang, "albedo_settings_store", "check")
-pub fn check(result: Result(a, String)) -> Dynamic
+pub fn check(result: Result(a, String)) -> Nil {
+  let _ = value(result)
+  Nil
+}
 
 /// The JSON `null` value as the native JSON codec reads and writes it.
 pub fn null() -> Dynamic {
@@ -421,10 +512,11 @@ fn erase(key: LockKey) -> Dynamic
 @external(erlang, "erlang", "get")
 fn get(key: LockKey) -> Dynamic
 
-// credential_store takes this module's lock, so its reads are reached by
-// compiled name rather than imported.
-@external(erlang, "albedo@harness@sdk@credential_store", "read")
-fn credential_read(path: String) -> Result(Dict(String, Dynamic), Atom)
+@external(erlang, "erlang", "throw")
+fn throw(raised: Raised) -> a
+
+@external(erlang, "erlang", "error")
+fn erlang_error(refusal: Refusal) -> a
 
 @external(erlang, "gleam_stdlib", "identity")
 fn unsafe_object(value: Dynamic) -> Dict(String, Dynamic)
@@ -443,6 +535,15 @@ fn absname(path: String) -> String
 
 @external(erlang, "filename", "join")
 fn join(directory: String, name: String) -> String
+
+@external(erlang, "filename", "basename")
+fn basename(path: String) -> String
+
+@external(erlang, "filename", "dirname")
+fn dirname(path: String) -> String
+
+@external(erlang, "file", "read_file")
+fn read_file(path: String) -> Result(BitArray, Atom)
 
 type Device
 

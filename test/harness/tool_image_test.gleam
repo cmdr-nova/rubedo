@@ -9,6 +9,7 @@ import albedo/harness/kernel/journal as cells
 import albedo/harness/kernel/migrations/cell_images
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo/harness/sdk/transcript_codec
 import albedo/openai_api/types
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -173,14 +174,8 @@ fn cleanup(path: String) -> Nil
 fn term_to_binary(value: a) -> BitArray
 
 fn unpack_input(bytes: BitArray) -> Result(types.Input, Nil) {
-  unpack_with(bytes, fn(_) { Error(Nil) })
+  transcript_codec.unpack(bytes, fn(_) { Error(Nil) })
 }
-
-@external(erlang, "albedo@harness@sdk@transcript_codec", "unpack")
-fn unpack_with(
-  bytes: BitArray,
-  read: fn(String) -> Result(String, Nil),
-) -> Result(types.Input, Nil)
 
 fn unpack_cell(
   bytes: BitArray,

@@ -4,6 +4,7 @@ import albedo_clock
 import albedo_process
 import albedo_process/actor_call
 import albedo_protect
+import albedo_sqlite
 import albedo_sqlite/checkpoint
 import albedo_sqlite/readers
 import gleam/dynamic
@@ -186,7 +187,7 @@ fn group(
   subject: Subject(Message),
   first: Message,
 ) -> Option(Message) {
-  let queued = case first, autocommit(db) {
+  let queued = case first, albedo_sqlite.autocommit(db) {
     Run(alone: False, ..), True -> gather(subject, [], batch_runs - 1)
     _, _ -> #([], None)
   }
@@ -650,7 +651,7 @@ pub fn transaction_with(
   failed: fn(String) -> e,
   body: fn() -> Result(a, e),
 ) -> Result(a, e) {
-  let #(begin, commit, rollback) = case autocommit(db) {
+  let #(begin, commit, rollback) = case albedo_sqlite.autocommit(db) {
     True -> #("BEGIN IMMEDIATE", "COMMIT", "ROLLBACK")
     False -> #(
       "SAVEPOINT albedo_transaction",
@@ -709,9 +710,6 @@ pub fn initialise(
     }
   }
 }
-
-@external(erlang, "esqlite3", "get_autocommit")
-fn autocommit(db: sqlight.Connection) -> Bool
 
 /// Adds each `#(name, type)` column the table lacks: the only migration
 /// these tables need.

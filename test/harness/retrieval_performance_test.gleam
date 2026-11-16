@@ -14,6 +14,7 @@ import albedo/harness/sdk/search
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/tool
+import albedo/harness/sdk/transcript_codec
 import albedo/openai_api/types
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -28,9 +29,6 @@ pub type Counts {
 
 @external(erlang, "albedo_retrieval_test_support", "measure")
 fn measure(owner: process.Pid, run: fn() -> a) -> #(a, Counts)
-
-@external(erlang, "albedo@harness@sdk@transcript_codec", "pack")
-fn pack(input: types.Input) -> BitArray
 
 fn fixture() -> #(runtime.Runtime, store.Store) {
   // No extensions: this module measures store, search, graph and tool reads
@@ -75,7 +73,7 @@ fn insert(ledger: store.Store, session: String, seq: Int, text: String) -> Nil {
       [
         sqlight.int(seq),
         sqlight.text(session),
-        sqlight.blob(pack(types.User(text))),
+        sqlight.blob(transcript_codec.pack(types.User(text))),
       ],
     )
   Nil

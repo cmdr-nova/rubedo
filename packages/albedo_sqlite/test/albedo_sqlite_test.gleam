@@ -1,8 +1,9 @@
-//// The read pool answers queued reads on read-only connections, and the
-//// checkpointer, which a writer's commits never wait on, leaves every
+//// `autocommit` follows a connection into and out of a transaction, the read
+//// pool answers queued reads on read-only connections, and the checkpointer, which a writer's commits never wait on, leaves every
 //// committed frame in the database file when it closes. Each runs against
 //// a real database in a scratch directory the test removes.
 
+import albedo_sqlite
 import albedo_sqlite/checkpoint
 import albedo_sqlite/readers
 import gleam/dynamic.{type Dynamic}
@@ -15,6 +16,20 @@ import sqlight
 
 pub fn main() -> Nil {
   gleeunit.main()
+}
+
+pub fn autocommit_ends_inside_a_transaction_test() -> Nil {
+  let assert Ok(connection) = sqlight.open(":memory:")
+  let assert True = albedo_sqlite.autocommit(connection)
+  let assert Ok(Nil) = sqlight.exec("BEGIN", connection)
+  let assert False = albedo_sqlite.autocommit(connection)
+  let assert Ok(Nil) =
+    sqlight.exec("SAVEPOINT inner; RELEASE inner", connection)
+  let assert False = albedo_sqlite.autocommit(connection)
+  let assert Ok(Nil) = sqlight.exec("COMMIT", connection)
+  let assert True = albedo_sqlite.autocommit(connection)
+  let assert Ok(Nil) = sqlight.close(connection)
+  Nil
 }
 
 pub fn the_pool_reads_and_refuses_writes_test() -> Nil {

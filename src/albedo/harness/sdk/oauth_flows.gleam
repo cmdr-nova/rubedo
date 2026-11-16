@@ -749,7 +749,7 @@ fn store_credential(
       let value = to_map(credential)
       let raw_id = account(value).id
       use <- ensure(raw_id != "", storage_unavailable)
-      let creds = settings_read(home, "creds.json")
+      let creds = settings_store.read_dynamic(home, "creds.json")
       let #(public_id, next_creds) = case keep {
         Some(keep) -> #(store, keep(creds, value))
         None -> signed_in(creds, store, value, account, raw_id, flow.provider)
@@ -765,7 +765,7 @@ fn store_credential(
             account_ids: [public_id],
           ),
         )
-      commit_group(
+      settings_store.commit_group(
         home,
         dict.from_list([
           #("creds.json", next_creds),
@@ -1293,12 +1293,10 @@ fn records(home: String) -> Result(Dict(String, Dynamic), Failure) {
 }
 
 fn write_records(home: String, records: Dict(String, Dynamic)) -> Nil {
-  let _ =
-    commit_group(
-      home,
-      dict.from_list([#("oauth-logins.json", to_map(records))]),
-    )
-  Nil
+  settings_store.commit_group(
+    home,
+    dict.from_list([#("oauth-logins.json", to_map(records))]),
+  )
 }
 
 /// Write `record` unless the stored one already finished. Recovery can
@@ -1447,12 +1445,6 @@ fn sync_directory(home: String) -> Bool {
 }
 
 // ---- natives ---------------------------------------------------------------
-
-@external(erlang, "albedo_settings_store", "commit_group")
-fn commit_group(home: String, documents: Dict(String, Dynamic)) -> Dynamic
-
-@external(erlang, "albedo_settings_store", "read")
-fn settings_read(home: String, file: String) -> Dynamic
 
 fn signed_in(
   creds: Dynamic,

@@ -20,8 +20,9 @@ sequence. The waiting-input upgrade moves inputs from the retired
 [`effort_names`](../src/albedo/daemon/migrations/effort_names.gleam) renames
 sessions' saved `extra-low` effort to `minimal`, the name
 [`types.Effort`](../src/albedo/openai_api/types.gleam) gives Antigravity's
-lowest tier; [account migration](../src/albedo/harness/account_migration.gleam)
-renames a profile's at each startup. The transcript text upgrade creates the
+lowest tier;
+[account migration](../src/albedo/harness/sdk/account_migration.gleam) renames a
+profile's at each startup. The transcript text upgrade creates the
 [text index](agent-sessions.md#messages-and-resources) with every row waiting
 for it. Startup prints `migration <name>: <rows> rows` for each core, kernel,
 and extension migration that rewrote rows.

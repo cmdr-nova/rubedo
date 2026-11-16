@@ -7,7 +7,7 @@ import albedo/harness/extensions/models/catalog.{
   type Candidate, type IndexedModel, type Provider,
 }
 import albedo/harness/sdk/cached_fetch
-import albedo/harness/sdk/credential_store
+import albedo/harness/sdk/settings_store
 import albedo_bytes/term_codec
 import albedo_file
 import albedo_file/revision.{type Revision, Revision} as file_revision
@@ -145,7 +145,7 @@ fn index_path(catalog: String) -> String {
 }
 
 fn parse(catalog: String, revision: Revision) -> Result(Nil, String) {
-  case credential_store.read_json(catalog) {
+  case settings_store.read_json(catalog) {
     Ok(decoded) -> {
       use prepared <- result.map(catalog.prepare(decoded))
       let parsed = #(prepared.index, prepared.providers)

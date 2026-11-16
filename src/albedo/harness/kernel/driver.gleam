@@ -31,6 +31,7 @@
 
 import albedo/cell_title
 import albedo/harness/kernel/cell_status.{type CellStatus}
+import albedo/harness/kernel/environment as child_environment
 import albedo/harness/kernel/frame as kernel_frame
 import albedo/harness/kernel/launch
 import albedo/harness/kernel/link
@@ -1151,7 +1152,7 @@ fn open_bridge(state: State, mode: Mode) -> Result(State, String) {
           native.python(state.python, "bridge"),
           ["-u", state.bridge, ..args],
           cd,
-          clean_environment(),
+          child_environment.clean(),
           [],
         )
         Some(Remote(commands, _)) -> {
@@ -3878,6 +3879,3 @@ fn ets_insert(table: Table, entry: #(Key, Published)) -> Bool
 
 @external(erlang, "ets", "lookup")
 fn ets_lookup(table: Table, key: Key) -> List(#(Key, Published))
-
-@external(erlang, "albedo@harness@kernel@environment", "clean")
-fn clean_environment() -> List(#(Charlist, Dynamic))

@@ -26,9 +26,11 @@ import albedo/harness/kernel/journal as cells
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/history
+import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/tool
+import albedo/harness/sdk/transcript_codec
 import albedo/openai_api/types
 import albedo/transfer
 import albedo/transfer/codec
@@ -105,7 +107,7 @@ fn row(ledger: store.Store, session: String, seq: Int, text: String) -> Nil {
     [
       sqlight.int(seq),
       sqlight.text(session),
-      sqlight.blob(pack(types.User(text))),
+      sqlight.blob(transcript_codec.pack(types.User(text))),
     ],
   )
 }
@@ -504,7 +506,7 @@ pub fn memory_installs_into_the_destination_once_test() -> Nil {
     extension.transfers([memory.extension()])
     |> list.find(fn(adapter) { adapter.name == "memory" })
   let assert Ok(carried) =
-    adapter.files(transfer.Scope(home(), ["moved"], from))
+    adapter.files(transfer.Scope(settings.home(), ["moved"], from))
   let staged =
     list.map(carried, fn(file) {
       let assert transfer.Contents(name, bytes) = file
@@ -514,7 +516,7 @@ pub fn memory_installs_into_the_destination_once_test() -> Nil {
     })
   let install = fn() {
     adapter.install(
-      transfer.Scope(home(), ["moved"], to),
+      transfer.Scope(settings.home(), ["moved"], to),
       transfer.Origin("origin-daemon", "transfer-" <> n, from),
       staged,
     )
@@ -527,12 +529,9 @@ pub fn memory_installs_into_the_destination_once_test() -> Nil {
   should.be_true(string.contains(text, "a note that moves"))
   list.each(staged, fn(file) { delete(file.path) })
   list.each([from, to], fn(workspace) {
-    delete_tree(home() <> "/memories/" <> workspace)
+    delete_tree(settings.home() <> "/memories/" <> workspace)
   })
 }
-
-@external(erlang, "albedo@harness@sdk@transcript_codec", "pack")
-fn pack(input: types.Input) -> BitArray
 
 @external(erlang, "erlang", "term_to_binary")
 fn term_to_binary(term: a) -> BitArray
@@ -552,9 +551,6 @@ fn write_file(path: String, bytes: BitArray) -> Dynamic
 
 @external(erlang, "file", "del_dir_r")
 fn delete_tree(path: String) -> Dynamic
-
-@external(erlang, "albedo@harness@sdk@settings", "home")
-fn home() -> String
 
 fn save_memory(workspace: String, text: String) -> Result(String, String) {
   memory_files.save(workspace, text)

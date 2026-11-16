@@ -51,7 +51,6 @@ albedo@daemon@transfer
 albedo@daemon@transfers
 albedo@daemon@usage
 albedo@daemon@webhook_intake
-albedo@harness@account_migration
 albedo@harness@compaction
 albedo@harness@extension@composition
 albedo@harness@extension@selection
@@ -124,6 +123,7 @@ albedo@harness@runtime@admission
 albedo@harness@runtime@boot
 albedo@harness@runtime@measurement
 albedo@harness@runtime@state
+albedo@harness@sdk@account_migration
 albedo@harness@sdk@client_api
 albedo@harness@sdk@credential_store
 albedo@harness@sdk@credentials
@@ -171,7 +171,6 @@ albedo_process@within
 albedo_protect
 albedo_protect_ffi
 albedo_runtime_admission
-albedo_settings_store
 albedo_sigterm
 albedo_sqlite@checkpoint
 albedo_sqlite@readers

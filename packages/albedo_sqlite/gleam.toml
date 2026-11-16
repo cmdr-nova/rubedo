@@ -1,6 +1,6 @@
 name = "albedo_sqlite"
 version = "0.1.0"
-description = "SQLite in WAL mode for one writer: a pool of read-only connections that queues callbacks, and a checkpointer that backfills the WAL apart from commits"
+description = "SQLite in WAL mode for one writer: whether a connection is in a transaction, a pool of read-only connections that queues callbacks, and a checkpointer that backfills the WAL apart from commits"
 # The albedo repository's licence; see robot-docs/workspace-packages.md.
 licences = ["AGPL-3.0-only"]
 gleam = ">= 1.19.0"
@@ -11,6 +11,8 @@ gleam_stdlib = ">= 1.0.0 and < 2.0.0"
 gleam_erlang = ">= 1.3.0 and < 2.0.0"
 gleam_otp = ">= 1.3.0 and < 2.0.0"
 sqlight = ">= 1.2.0 and < 2.0.0"
+# albedo_sqlite binds esqlite3, the driver under sqlight, directly.
+esqlite = ">= 0.9.0 and < 1.0.0"
 albedo_clock = { path = "../albedo_clock" }
 albedo_process = { path = "../albedo_process" }
 

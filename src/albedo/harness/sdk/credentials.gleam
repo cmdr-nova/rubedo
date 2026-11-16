@@ -1,5 +1,6 @@
 //// Credential data recovery and its startup notification.
 
+import albedo/harness/sdk/account_migration
 import albedo/harness/sdk/accounts
 import albedo/harness/sdk/credential_store.{type Object}
 import albedo/harness/sdk/key_accounts
@@ -47,9 +48,10 @@ fn read_profile(home: String, name: String) -> Result(Dynamic, String) {
 
 /// Moves secrets still kept in auth.json, mcp-credentials.json or config.json
 /// into creds.json, the old files into backups/ with `stamp` in their names.
+/// Then it upgrades saved profiles and keys to accounts, under the same lock.
 /// Returns the files it moved secrets from.
 pub fn migrate(home: String, stamp: String) -> Result(List(String), String) {
-  credential_store.migrate(home, stamp)
+  credential_store.migrate(home, stamp, account_migration.run)
 }
 
 /// Every client can observe the filenames moved during this daemon's start.
@@ -173,7 +175,7 @@ fn saved_values(home: String, store: String) -> List(Dynamic) {
 }
 
 fn read_store(path: String) -> Result(Dynamic, Nil) {
-  credential_store.read(path)
+  settings_store.read_object(path)
   |> result.map(credential_store.to_dynamic)
   |> result.replace_error(Nil)
 }

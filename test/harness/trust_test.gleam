@@ -1,15 +1,26 @@
 // The roots behind a known CA compromise are left out of the store every
 // TLS client and the kernel's SSL_CERT_FILE trust, matched by public key.
 // E2E cannot reach a server chained to those roots without the network.
+import albedo/harness/trust
 import gleam/bit_array
+import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
+import gleam/list
 import gleeunit/should
 
-@external(erlang, "albedo@harness@trust", "without_blocked")
-fn without_blocked(certs: List(a)) -> List(a)
+/// `trust.without_blocked` over certificates of one type: DER binaries, or
+/// the records `public_key:cacerts_get/0` answers.
+fn without_blocked(certs: List(a)) -> List(a) {
+  list.map(certs, to_dynamic)
+  |> trust.without_blocked
+  |> list.map(unsafe_coerce)
+}
 
-@external(erlang, "albedo@harness@trust", "certificates")
-fn certificates(pem: BitArray) -> List(BitArray)
+@external(erlang, "gleam_stdlib", "identity")
+fn to_dynamic(value: a) -> Dynamic
+
+@external(erlang, "gleam_stdlib", "identity")
+fn unsafe_coerce(value: Dynamic) -> a
 
 // emSign ECC Root CA - G3, which signed the leaked eMudhra intermediates.
 const emsign_g3 =
@@ -127,7 +138,7 @@ pub fn a_bundle_with_a_broken_block_is_still_filtered_test() -> Nil {
     "-----BEGIN CERTIFICATE-----\n" <> base64 <> "\n-----END CERTIFICATE-----\n"
   }
   let pem = block(emsign_c3) <> block("not base64 at all!!") <> block(emsign_g3)
-  certificates(bit_array.from_string(pem))
+  trust.certificates(bit_array.from_string(pem))
   |> without_blocked
   |> should.equal([der(emsign_c3)])
 }

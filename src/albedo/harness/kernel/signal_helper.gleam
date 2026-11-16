@@ -7,6 +7,8 @@
 //// running and sends it requests. The wait for an answer starts when the
 //// helper has the request, so interpreter start has its own, longer budget.
 
+import albedo/harness/kernel/environment
+import albedo/harness/kernel/python_tree
 import albedo/harness/process_name as python_name
 import albedo_bytes/term_codec
 import albedo_protect
@@ -177,7 +179,7 @@ fn init(started: Subject(Started)) -> Nil {
 
 fn open() -> Result(Port, Nil) {
   use #(python, script) <- result.try(
-    local_paths() |> result.replace_error(Nil),
+    python_tree.local_paths() |> result.replace_error(Nil),
   )
   let helper = join(dirname(script), "albedo_signal.py")
   let executable = process_name(python, charlist.from_string("signal"))
@@ -188,7 +190,7 @@ fn open() -> Result(Port, Nil) {
       UseStdio,
       Line(line_bytes),
       Args(["-u", helper, "--serve"]),
-      Env(clean_environment()),
+      Env(environment.clean()),
     ])
   })
   |> result.replace_error(Nil)
@@ -422,12 +424,6 @@ fn join(directory: String, name: String) -> String
 @external(erlang, "filename", "dirname")
 fn dirname(path: String) -> String
 
-@external(erlang, "albedo@harness@kernel@python_tree", "local_paths")
-fn local_paths() -> Result(#(String, String), Dynamic)
-
 fn process_name(python: String, role: Charlist) -> String {
   python_name.python(python, charlist.to_string(role))
 }
-
-@external(erlang, "albedo@harness@kernel@environment", "clean")
-fn clean_environment() -> List(#(Charlist, Dynamic))

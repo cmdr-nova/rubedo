@@ -7,9 +7,9 @@
 //// name. `mcp` holds an MCP server's bearerToken, headers and env by server
 //// name.
 ////
-//// Read errors are the native reasons: `enoent` and other POSIX atoms,
-//// `invalid` for content that is not the expected JSON, and `busy` when the
-//// settings lock stays held.
+//// Reads go through `settings_store.read_object`, whose errors are the native
+//// reasons: `enoent` and other POSIX atoms, `invalid` for content that is not
+//// the expected JSON, and `busy` when the settings lock stays held.
 
 import albedo/harness/sdk/settings_store
 import albedo_clock
@@ -20,7 +20,6 @@ import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
-import gleam/json
 import gleam/list
 import gleam/result
 
@@ -44,48 +43,6 @@ fn config_path(home: String) -> String {
 }
 
 // ---- files ------------------------------------------------------------------
-
-/// Settings files whose reads hold the settings lock of their directory.
-const locked_files = [
-  "config.json",
-  "creds.json",
-  "extensions.json",
-  "capabilities.json",
-  "picker.json",
-]
-
-/// The JSON value in a file. Reads of settings files hold the settings lock
-/// of their directory and report `busy` when it stays held.
-pub fn read_json(path: String) -> Result(Dynamic, Atom) {
-  let path = text_path(path)
-  case list.contains(locked_files, basename(path)) {
-    True ->
-      settings_store.lock(dirname(path), fn() { read_json_locked(path) }, fn(_) {
-        Error(atom.create("busy"))
-      })
-    False -> read_json_locked(path)
-  }
-}
-
-fn read_json_locked(path: String) -> Result(Dynamic, Atom) {
-  case read_file(path) {
-    Ok(bytes) ->
-      json.parse_bits(bytes, decode.dynamic)
-      |> result.replace_error(atom.create("invalid"))
-    Error(reason) -> Error(reason)
-  }
-}
-
-/// The JSON value in a file, or `default` when it cannot be read.
-pub fn read_json_or(path: String, default: Dynamic) -> Dynamic {
-  read_json(path) |> result.unwrap(default)
-}
-
-/// The JSON object in a file. Another JSON value is `invalid`.
-pub fn read(path: String) -> Result(Object, Atom) {
-  use value <- result.try(read_json(path))
-  object(value) |> result.replace_error(atom.create("invalid"))
-}
 
 /// Replace a file with `data`, readable only by its owner, synced before it
 /// is renamed into place. `data` is written as is when it is a binary or an
@@ -144,7 +101,7 @@ pub fn put_accounts(path: String, accounts: Object) -> Result(Nil, Dynamic) {
 }
 
 fn section(path: String, name: String) -> Result(Object, Atom) {
-  use document <- result.try(read(path))
+  use document <- result.try(settings_store.read_object(path))
   case dict.get(document, name) {
     Error(_) -> Ok(dict.new())
     Ok(found) -> object(found) |> result.replace_error(atom.create("invalid"))
@@ -158,7 +115,7 @@ fn put_section(
   name: String,
   section: Object,
 ) -> Result(Nil, Dynamic) {
-  let current = case read(path) {
+  let current = case settings_store.read_object(path) {
     Ok(document) -> Ok(document)
     Error(reason) ->
       case reason == atom.create("enoent") {
@@ -221,7 +178,7 @@ pub fn config(home: String) -> Result(Object, Atom) {
 }
 
 fn config_locked(home: String) -> Result(Object, Atom) {
-  use config <- result.map(read(config_path(home)))
+  use config <- result.map(settings_store.read_object(config_path(home)))
   case dict.get(config, "providers") |> result.try(object) {
     Ok(profiles) -> {
       let saved = provider_keys(home)
@@ -406,14 +363,19 @@ pub fn put_values(
 /// accounts, mcp-credentials.json's servers, and each config.json profile's
 /// apiKey. creds.json is written before anything is removed, and the old
 /// files go to backups/ with `stamp` in their names, so an interrupted run
-/// loses nothing and the next boot finishes it. Then account migration runs.
-/// Returns the files it moved secrets from.
-pub fn migrate(home: String, stamp: String) -> Result(List(String), String) {
+/// loses nothing and the next boot finishes it. Then `then` runs under the
+/// same lock: the caller passes the account migration, which reads what this
+/// moved. Returns the files it moved secrets from.
+pub fn migrate(
+  home: String,
+  stamp: String,
+  then: fn(String) -> Result(Nil, String),
+) -> Result(List(String), String) {
   let creds = path(home)
   settings_store.lock(
     dirname(creds),
     fn() {
-      let moved = case read(creds) {
+      let moved = case settings_store.read_object(creds) {
         Ok(document) -> move_secrets(home, stamp, document)
         Error(reason) ->
           case reason == atom.create("enoent") {
@@ -422,7 +384,7 @@ pub fn migrate(home: String, stamp: String) -> Result(List(String), String) {
           }
       }
       use moved <- result.try(moved)
-      use _ <- result.map(run_account_migration(home))
+      use _ <- result.map(then(home))
       moved
     },
     fn(failure) {
@@ -440,9 +402,11 @@ fn move_secrets(
     [#("auth.json", "accounts"), #("mcp-credentials.json", "mcp")]
     |> list.filter_map(fn(entry) {
       let file = join(home, entry.0)
-      read(file) |> result.map(fn(found) { #(file, entry.1, found) })
+      settings_store.read_object(file)
+      |> result.map(fn(found) { #(file, entry.1, found) })
     })
-  let config = read(config_path(home)) |> result.unwrap(dict.new())
+  let config =
+    settings_store.read_object(config_path(home)) |> result.unwrap(dict.new())
   let saved_keys = config_keys(config)
   case legacy == [] && dict.is_empty(saved_keys) {
     True -> Ok([])
@@ -671,9 +635,6 @@ fn dirname(path: String) -> String
 @external(erlang, "filelib", "ensure_path")
 fn ensure_path(path: String) -> Dynamic
 
-@external(erlang, "file", "read_file")
-fn read_file(path: String) -> Result(BitArray, Atom)
-
 @external(erlang, "file", "read_file_info")
 fn read_file_info(
   path: String,
@@ -700,8 +661,3 @@ fn persistent_put(key: #(Atom, Atom), value: List(String)) -> Dynamic
 
 @external(erlang, "persistent_term", "get")
 fn persistent_get(key: #(Atom, Atom), default: List(String)) -> List(String)
-
-// account_migration imports this module, so it is reached by its compiled
-// name rather than imported.
-@external(erlang, "albedo@harness@account_migration", "run")
-fn run_account_migration(home: String) -> Result(Nil, String)
