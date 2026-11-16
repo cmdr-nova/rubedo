@@ -25,7 +25,7 @@ const command_limit = 65_536
 
 pub type Event {
   Terminal(terminals.Event)
-  Initial(Result(terminals.Ready, String))
+  Open(cols: Int, rows: Int, restart: Bool)
   Tick
 }
 
@@ -128,22 +128,16 @@ pub fn attach(
       mist.websocket(
         live,
         handle,
+        // Mist gives on_init 500 ms. Starting a terminal waits for its PTY
+        // helper, which a loaded host can take seconds to launch, so the
+        // attach runs from the first message instead.
         fn(_) {
           let startup = process.new_subject()
           let subject = process.new_subject()
-          let owner = process.self()
           let _ = clock.send_after(subject, 15_000, Tick)
-          let outcome =
-            terminals.attach(id, cwd, shell, cols, rows, restart, fn(event) {
-              process.send(subject, Terminal(event))
-            })
-          let #(resolved_cwd, resolved_shell) = case outcome {
-            Ok(ready) -> #(ready.cwd, ready.shell)
-            Error(_) -> #(cwd, shell)
-          }
-          process.send(startup, Initial(outcome))
+          process.send(startup, Open(cols, rows, restart))
           #(
-            State(id, resolved_cwd, resolved_shell, subject, owner),
+            State(id, cwd, shell, subject, process.self()),
             Some(process.new_selector() |> process.select(startup)),
           )
         },
@@ -277,25 +271,39 @@ fn handle(
   connection: mist.WebsocketConnection,
 ) -> mist.Next(State, Event) {
   case message {
-    mist.Custom(Initial(Ok(ready))) ->
-      case send_ready(connection, ready) {
-        Ok(_) ->
-          mist.continue(State(..state, cwd: ready.cwd, shell: ready.shell))
-          |> mist.with_selector(
-            process.new_selector() |> process.select(state.subject),
-          )
-        Error(_) -> mist.stop()
-      }
-    mist.Custom(Initial(Error(detail))) -> {
-      let _ =
-        send_json(
-          connection,
-          json.object([
-            #("type", json.string("error")),
-            #("detail", json.string(detail)),
-          ]),
+    mist.Custom(Open(cols, rows, restart)) -> {
+      let outcome =
+        terminals.attach(
+          state.id,
+          state.cwd,
+          state.shell,
+          cols,
+          rows,
+          restart,
+          fn(event) { process.send(state.subject, Terminal(event)) },
         )
-      mist.stop()
+      case outcome {
+        Ok(ready) ->
+          case send_ready(connection, ready) {
+            Ok(_) ->
+              mist.continue(State(..state, cwd: ready.cwd, shell: ready.shell))
+              |> mist.with_selector(
+                process.new_selector() |> process.select(state.subject),
+              )
+            Error(_) -> mist.stop()
+          }
+        Error(detail) -> {
+          let _ =
+            send_json(
+              connection,
+              json.object([
+                #("type", json.string("error")),
+                #("detail", json.string(detail)),
+              ]),
+            )
+          mist.stop()
+        }
+      }
     }
     mist.Custom(Terminal(terminals.TerminalOutput(bytes))) ->
       case mist.send_binary_frame(connection, bytes) {
