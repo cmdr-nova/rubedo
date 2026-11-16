@@ -130,3 +130,4 @@ gleam@set
 gleam_crypto_ffi
 yamerl_constr
 yamerl_parser
+albedo@openai_api@request_body
