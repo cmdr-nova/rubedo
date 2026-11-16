@@ -46,16 +46,6 @@ pub fn protocol_decoder() -> decode.Decoder(Protocol) {
   })
 }
 
-pub type Client {
-  Client(
-    protocol: Protocol,
-    base_url: String,
-    api_key: String,
-    timeout_ms: Int,
-    max_event_bytes: Int,
-  )
-}
-
 pub const max_image_bytes = 5_242_880
 
 pub const max_image_encoded_bytes = 6_990_508

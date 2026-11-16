@@ -30,7 +30,7 @@ pub fn base_url(url: String) -> String {
 /// Encodes a ChatCompletions-projected request into an OpenAI `/responses`
 /// exchange for OpenCode Go models backed by Responses (GPT, Grok, Muse Spark).
 pub fn encode_responses(
-  client: types.Client,
+  client: openai_api.Client,
   headers: List(#(String, String)),
   request: Request,
 ) -> Result(openai_api.Exchange, Error) {

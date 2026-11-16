@@ -10,6 +10,7 @@
 
 import albedo/harness/sdk/accounts
 import albedo/harness/sdk/extension
+import albedo/openai_api
 import albedo/openai_api/types
 import albedo_bytes/digest
 import albedo_bytes/scalars
@@ -86,7 +87,7 @@ pub fn require_provider(
 }
 
 /// Tests whether two OpenAI client configurations share the same API key.
-pub fn same_client(a: types.Client, b: types.Client) -> Bool {
+pub fn same_client(a: openai_api.Client, b: openai_api.Client) -> Bool {
   a.api_key == b.api_key
 }
 

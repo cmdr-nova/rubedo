@@ -29,7 +29,7 @@ import gleam/string_tree
 
 pub type Client {
   Client(
-    connection: types.Client,
+    connection: openai_api.Client,
     session_id: String,
     /// The endpoints each model is served on, by lowercased id, as the
     /// account's /models list gave them; empty before one was fetched.
@@ -44,7 +44,7 @@ pub fn client(
   served: Dict(String, List(String)),
 ) -> Client {
   let connection = openai_api.client(types.ChatCompletions, base_url, token)
-  Client(types.Client(..connection, timeout_ms: 120_000), session, served)
+  Client(openai_api.Client(..connection, timeout_ms: 120_000), session, served)
 }
 
 pub const api_version = "2026-08-01"

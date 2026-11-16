@@ -33,7 +33,7 @@ pub type Endpoint {
 /// The Responses API's count endpoint, `/responses/input_tokens` under the
 /// client's base url, with its credential. OpenAI and Mistral both serve it.
 pub fn responses_endpoint(
-  client: types.Client,
+  client: openai_api.Client,
   refusal: fn(Int, String) -> types.Error,
 ) -> Endpoint {
   Endpoint(

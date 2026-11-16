@@ -47,7 +47,7 @@ pub fn main() -> Nil {
         _ -> types.Responses
       }
       let client =
-        types.Client(
+        openai.Client(
           ..openai.client(protocol, env("ALBEDO_BENCH_URL"), key),
           timeout_ms: 90_000,
         )
@@ -89,7 +89,7 @@ pub fn main() -> Nil {
 }
 
 fn run(
-  client: types.Client,
+  client: openai.Client,
   request: types.Request,
   host: runtime.Runtime,
   session: runtime.Session,

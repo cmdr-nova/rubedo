@@ -138,7 +138,7 @@ fn pool_mode(
       let endpoint = accounts.endpoint(home, profile, account)
       // An agent run searches before answering, so its first event can take longer.
       Ok(
-        types.Client(
+        openai_api.Client(
           ..openai_api.client(
             types.Responses,
             endpoint,

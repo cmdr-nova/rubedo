@@ -11,12 +11,12 @@
 
 import albedo/harness/extensions/perplexity/fast
 import albedo/harness/sdk/network_context
-import albedo/openai_api
+import albedo/openai_api.{type Client}
 import albedo/openai_api/refusal as openai_refusal
 import albedo/openai_api/request as request_encoding
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/types.{
-  type Client, type Input, type Request, type Tool, AnyTool, Assistant, AutoTool,
+  type Input, type Request, type Tool, AnyTool, Assistant, AutoTool,
   InvalidRequest, NamedTool, NoTool, Replay, Responses, ToolOutput, Unsupported,
   User, UserImage,
 }

@@ -53,8 +53,8 @@ pub fn main() -> Nil {
   }
 }
 
-fn run(client: types.Client, model: String, iteration: Int) -> Nil {
-  let client = types.Client(..client, timeout_ms: 90_000)
+fn run(client: openai.Client, model: String, iteration: Int) -> Nil {
+  let client = openai.Client(..client, timeout_ms: 90_000)
   let request =
     openai.request(model, [
       types.User(

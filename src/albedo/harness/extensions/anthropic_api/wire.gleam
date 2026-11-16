@@ -40,7 +40,7 @@ fn list_controls(value: String) -> Bool {
 }
 
 pub fn stream(
-  client: types.Client,
+  client: openai_api.Client,
   request: types.Request,
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
@@ -59,7 +59,7 @@ pub fn stream(
 }
 
 pub fn encode(
-  client: types.Client,
+  client: openai_api.Client,
   request: types.Request,
 ) -> Result(openai_api.Exchange, types.Error) {
   use _ <- result.try(openai_api.validate_client(client))
@@ -92,7 +92,7 @@ pub fn encode(
 }
 
 /// Messages counts a request at `/messages/count_tokens`.
-pub fn count_endpoint(client: types.Client) -> token_count.Endpoint {
+pub fn count_endpoint(client: openai_api.Client) -> token_count.Endpoint {
   token_count.Endpoint(
     catalog.root(client.base_url) <> "/messages/count_tokens",
     openai_api.headers(client, [#("anthropic-version", "2023-06-01")]),

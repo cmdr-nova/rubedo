@@ -20,7 +20,7 @@ const gate_tool_names = ["bash", "glob", "grep", "read"]
 
 pub type Client {
   Client(
-    connection: types.Client,
+    connection: openai_api.Client,
     session_id: String,
     project_id: String,
     user_agent: String,
@@ -40,7 +40,7 @@ pub fn stream(
     True ->
       Client(
         ..client,
-        connection: types.Client(..client.connection, api_key: "public"),
+        connection: openai_api.Client(..client.connection, api_key: "public"),
       )
     False -> client
   }

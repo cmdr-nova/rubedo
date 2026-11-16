@@ -9,6 +9,7 @@ import albedo/harness/sdk/profiles
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/token_count
+import albedo/openai_api
 import albedo/openai_api/types
 import albedo_clock
 import albedo_env
@@ -41,15 +42,15 @@ pub opaque type Account {
 
 /// One request's credential snapshot and effective transport configuration.
 pub type Connection {
-  Connection(account: Account, client: types.Client)
+  Connection(account: Account, client: openai_api.Client)
 }
 
 /// Key-backed rotation. Providers supply selection, client policy and the wire
 /// send; the SDK keeps attribution, cooldowns and transport identity together.
 pub fn pool(
   select: fn() -> Result(Account, String),
-  connect: fn(Account) -> Result(types.Client, String),
-  stream: fn(types.Client, types.Request, fn(types.Event) -> types.Control) ->
+  connect: fn(Account) -> Result(openai_api.Client, String),
+  stream: fn(openai_api.Client, types.Request, fn(types.Event) -> types.Control) ->
     Result(types.Turn, types.Error),
 ) -> rotation.Pool(Connection) {
   rotation.Pool(
@@ -96,7 +97,7 @@ pub fn upstream(
 /// and `body` encodes the request as the endpoint takes it.
 pub fn count(
   pool: rotation.Pool(Connection),
-  endpoint: fn(types.Client) -> token_count.Endpoint,
+  endpoint: fn(openai_api.Client) -> token_count.Endpoint,
   body: fn(types.Request) -> Result(json.Json, types.Error),
 ) -> fn(types.Request) -> Result(Int, types.Error) {
   fn(request) {

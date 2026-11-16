@@ -27,7 +27,7 @@ import gleam/string
 import gleam/string_tree.{type StringTree}
 
 pub type Client {
-  Client(connection: types.Client, session_id: String)
+  Client(connection: openai_api.Client, session_id: String)
 }
 
 pub fn client(base_url: String, key: String, session: String) -> Client {

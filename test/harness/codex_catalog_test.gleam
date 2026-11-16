@@ -433,20 +433,23 @@ pub fn blue_request_gate_rejects_rotation_bearer_change_and_provider_failure_tes
   }
   let first =
     codex_wire.Client(
-      types.Client(types.Responses, "", "bearer-one", 1000, 1_000_000),
+      openai_api.Client(types.Responses, "", "bearer-one", 1000, 1_000_000),
       "account-one",
       "s",
     )
   let rotated =
     codex_wire.Client(
       ..first,
-      connection: types.Client(..first.connection, api_key: "bearer-two"),
+      connection: openai_api.Client(..first.connection, api_key: "bearer-two"),
       account_id: "account-two",
     )
   let replaced =
     codex_wire.Client(
       ..first,
-      connection: types.Client(..first.connection, api_key: "replaced-bearer"),
+      connection: openai_api.Client(
+        ..first.connection,
+        api_key: "replaced-bearer",
+      ),
     )
   script([response(200, "{\"version\":\"1.2.3\"}"), response(200, blue)])
   let assert Ok(allowed) =

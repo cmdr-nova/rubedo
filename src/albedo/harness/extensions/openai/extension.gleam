@@ -342,7 +342,7 @@ fn pool_mode(
 /// The request encoder, sending zstd bodies where OpenAI documents them:
 /// Responses on its own API.
 fn encoder(
-  client: types.Client,
+  client: openai_api.Client,
 ) -> fn(types.Protocol, types.Request) -> Result(StringTree, types.Error) {
   case client.protocol == types.Responses && fast.canonical(client.base_url) {
     True -> fn(protocol, request) {

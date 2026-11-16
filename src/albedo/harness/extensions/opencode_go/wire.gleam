@@ -20,7 +20,7 @@ import gleam/result
 import gleam/string
 
 pub type Client {
-  Client(connection: types.Client, session_id: String, org_id: String)
+  Client(connection: openai_api.Client, session_id: String, org_id: String)
 }
 
 pub fn client(
@@ -183,7 +183,7 @@ pub fn cache_marks(request: Request) -> List(types.CacheMark) {
 /// exchange via `messages_request.encode_body_cached`, marking the prefixes the gateway
 /// can serve from its cache.
 pub fn encode_messages(
-  client: types.Client,
+  client: openai_api.Client,
   headers: List(#(String, String)),
   request: Request,
 ) -> Result(openai_api.Exchange, Error) {
@@ -211,7 +211,7 @@ pub fn encode_messages(
 /// Encodes a ChatCompletions-projected request into a Gemini
 /// `:streamGenerateContent?alt=sse` exchange via `gemini_request.encode_body`.
 pub fn encode_gemini(
-  client: types.Client,
+  client: openai_api.Client,
   headers: List(#(String, String)),
   request: Request,
 ) -> Result(openai_api.Exchange, Error) {

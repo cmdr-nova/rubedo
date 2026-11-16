@@ -29,8 +29,8 @@ import albedo/openai_api/request
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/stream_http
 import albedo/openai_api/types.{
-  type Client, type Control, type Error, type Event, type Input, type Protocol,
-  type Request, type Turn, ChatCompletions, Responses,
+  type Control, type Error, type Event, type Input, type Protocol, type Request,
+  type Turn, ChatCompletions, Responses,
 }
 import albedo_sse as sse
 import gleam/list
@@ -41,8 +41,20 @@ import gleam/string_tree.{type StringTree}
 
 /// base_url is the API root, e.g. https://api.openai.com/v1, not a full route.
 /// An empty api_key omits Authorization for local compatible servers.
+/// Where and how a provider is reached: its protocol, base URL, API key,
+/// request timeout, and the largest stream event it may send.
+pub type Client {
+  Client(
+    protocol: Protocol,
+    base_url: String,
+    api_key: String,
+    timeout_ms: Int,
+    max_event_bytes: Int,
+  )
+}
+
 pub fn client(protocol: Protocol, base_url: String, api_key: String) -> Client {
-  types.Client(
+  Client(
     protocol,
     base_url,
     api_key,
