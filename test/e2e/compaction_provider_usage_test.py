@@ -260,6 +260,24 @@ class CompactionProviderUsageTest(unittest.TestCase):
                 json.dumps(app.history(session)),
             )
 
+    def test_the_inspector_sizes_a_sent_request_by_its_reported_usage(self):
+        # Without a count endpoint the request was estimated when prepared;
+        # once its reply reports usage, that number measures the very request.
+        provider = Provider(
+            lambda _request: text(
+                "done", usage={"input_tokens": 4321, "output_tokens": 5}
+            )
+        )
+        self.addCleanup(provider.close)
+        with Albedo(provider, protocol="responses") as app:
+            session = self.session_with_window(app)
+            app.prompt(session, "hello").close()
+            app.idle(session)
+            with app.api(f"/sessions/{session}/context") as response:
+                size = json.load(response)["compaction"]["size"]
+        self.assertEqual(size["measured"], {"tokens": 4321, "source": "reported_usage"})
+        self.assertIsNone(size["estimated"])
+
     def test_the_trigger_reads_the_providers_count_of_the_request(self):
         counted = {"tokens": 100}
         summaries = []

@@ -114,14 +114,15 @@ class ContextTest(unittest.TestCase):
         compaction = snapshot["compaction"]
         self.assertEqual(compaction["provider_input_tokens"], 20)
         self.assertIsNone(compaction["provider_cached_input_tokens"])
-        # The first request had no provider numbers yet: all of it estimated.
-        size = compaction["size"]
-        self.assertIsNone(size["measured"])
-        self.assertGreater(size["estimated"]["tokens"], 0)
-        self.assertEqual(size["tokens"], size["estimated"]["tokens"])
+        # The request was estimated when prepared; its reply's usage then
+        # measured it.
         self.assertEqual(
-            size["estimated"]["correction"],
-            {"state": "provisional", "per_mille": 1500, "reports": 0},
+            compaction["size"],
+            {
+                "tokens": 20,
+                "measured": {"tokens": 20, "source": "reported_usage"},
+                "estimated": None,
+            },
         )
         self.assertEqual(compaction["status"], "not_needed")
         self.assertEqual(compaction["input_limit_tokens"], 200000)

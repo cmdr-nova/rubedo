@@ -173,6 +173,8 @@ fn compaction(
 /// Attach the completion's measured input usage to the request that produced it.
 /// A newer prepared request starts without a measurement; missing provider usage
 /// clears this request's measurement rather than reusing an older completion.
+/// The reported input measures this very request, so it replaces a size the
+/// strategy had to estimate; a count the provider gave before is kept.
 pub fn with_usage(snapshot: Snapshot, metadata: usage.Metadata) -> Snapshot {
   case snapshot {
     Ready(model: model, compaction: compaction, ..) if model == metadata.model -> {
@@ -188,6 +190,12 @@ pub fn with_usage(snapshot: Snapshot, metadata: usage.Metadata) -> Snapshot {
         ..snapshot,
         compaction: Compaction(
           ..compaction,
+          total: case compaction.total, input {
+            Some(size.Total(counted: True, ..)) as counted, _ -> counted
+            _, Some(tokens) ->
+              Some(size.total([size.Measured(tokens, size.ReportedUsage)]))
+            total, None -> total
+          },
           provider_input_tokens: input,
           provider_cached_input_tokens: cached,
         ),
