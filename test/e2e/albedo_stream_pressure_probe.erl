@@ -5,7 +5,7 @@
     subscriptions_json/0,
     removed_json/0,
     progress_json/1,
-    session_pressure_json/1,
+    session_pressure_json/3,
     session_removed_json/1,
     burst_json/3,
     suspend_session_json/1,
@@ -248,20 +248,45 @@ session_sample(Id) ->
         sequence => 'albedo@daemon@session_diagnostics':sequence(State)
     }.
 
-session_pressure_json(Id) -> json:encode(session_pressure(Id, 1500, #{})).
-session_pressure(Id, Left, Peak) ->
-    Sample = session_sample(Id),
+%% A stalled watcher blocks its stream owner only until the socket's one-second
+%% send timeout closes the stream, so the probe finds that owner before the turn
+%% starts: the ready file acknowledges it before the caller prompts. The owner
+%% is the watcher whose socket's peer is the caller's unread connection, since
+%% an earlier stream that closed stays registered until its next write. Each
+%% sample reads only that owner, at high priority. Sampling through the session
+%% would queue behind its streaming turn, and under load one such sample
+%% outlasted the whole blocked second. The deadline is wall time, under the
+%% caller's 40 s inspection timeout.
+session_pressure_json(Id, ClientPort, ReadyPath) ->
+    process_flag(priority, high),
+    Watchers = 'albedo@daemon@session_diagnostics':watcher_owners(session_state(Id)),
+    [Stalled] = [Watcher || Watcher <- Watchers, lists:member(ClientPort, peer_ports(Watcher))],
+    ok = file:write_file(ReadyPath, <<"sampling">>),
+    Deadline = erlang:monotonic_time(millisecond) + 30000,
+    Peak = session_pressure(Id, Stalled, Deadline, #{wakes => 0, blocked => 0}),
+    json:encode(maps:merge(session_sample(Id), Peak)).
+session_pressure(Id, Stalled, Deadline, Peak) ->
+    Sample =
+        case process_info(Stalled, messages) of
+            undefined -> #{wakes => 0, blocked => 0};
+            {messages, Messages} -> #{wakes => wakes(Messages), blocked => blocked(Stalled)}
+        end,
     Next = maps:merge_with(fun(_, A, B) -> max(A, B) end, Peak, Sample),
     Complete = maps:get(blocked, Next) > 0 andalso not 'albedo@daemon@bus':is_running(Id),
-    case Complete orelse Left =:= 0 of
+    case Complete orelse erlang:monotonic_time(millisecond) >= Deadline of
         true ->
             Next;
         false ->
             receive
-            after 10 -> ok
+            after 1 -> ok
             end,
-            session_pressure(Id, Left - 1, Next)
+            session_pressure(Id, Stalled, Deadline, Next)
     end.
+
+%% A stream owner controls its TCP socket, which is linked to it.
+peer_ports(Owner) ->
+    {links, Links} = process_info(Owner, links),
+    [Port || Socket <- Links, is_port(Socket), {ok, {_, Port}} <- [inet:peername(Socket)]].
 
 session_removed_json(Id) -> json:encode(session_removed(Id, 1000)).
 session_removed(Id, Left) ->

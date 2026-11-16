@@ -1,10 +1,11 @@
 """Unread TCP streams cannot retain unbounded activity or block model completion."""
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import threading
 import unittest
 
-from harness import Albedo, Provider, exclusive_class, text
+from harness import Albedo, Provider, exclusive_class, text, wait_until
 from stream_support import StreamProbe, unread_stream
 
 
@@ -161,10 +162,27 @@ class StreamPressureTest(unittest.TestCase):
         self.addCleanup(connection.close)
         self.provider.chunk_size = 4096
         self.provider.script = lambda _: text("session pressure " * 250000, delay=0.002)
-        self.app.prompt(session, "durable prompt under session pressure").close()
-        measured = self.probe.call(
-            "session_pressure_json", f"[<<{json.dumps(session)}>>]"
-        )
+        # The send timeout closes the stalled stream about a second after it
+        # blocks, so the probe finds its owner and samples before the prompt
+        # rather than after a cold inspection node boots under load.
+        ready = self.app.workspace / "session-pressure-sampling"
+        client_port = connection.getsockname()[1]
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            sampled = pool.submit(
+                self.probe.call,
+                "session_pressure_json",
+                f"[<<{json.dumps(session)}>>,{client_port},<<{json.dumps(str(ready))}>>]",
+            )
+            wait_until(
+                lambda: ready.exists() or sampled.done(),
+                40,
+                "session pressure probe never sampled",
+            )
+            if not ready.exists():
+                sampled.result()
+                self.fail("session pressure probe returned before sampling")
+            self.app.prompt(session, "durable prompt under session pressure").close()
+            measured = sampled.result(timeout=40)
         self.assertEqual(measured["blocked"], 1, measured)
         self.assertLessEqual(measured["wakes"], 1, measured)
         self.app.idle(session)
