@@ -163,7 +163,9 @@ pub const functions = [
 /// them, check the rule for each session whose letters they reach: the
 /// recipients they name, or of the letters they find. A session's letters
 /// are input to its history, so another session's need `History`, besides
-/// the capability `functions` lists for them.
+/// the capability `functions` lists for them. So do the fields of the
+/// `input.Inbox` and `mail.Letters` the host hands extensions that reach one
+/// session's letters, named by their field: `daemon/mail` checks them.
 pub const session_functions = [
   #("albedo/harness/sdk/history", "get", History),
   #("albedo/harness/sdk/history", "acp_marker", History),
@@ -197,6 +199,12 @@ pub const session_functions = [
   #("albedo/harness/sdk/mail", "delivered_in", History),
   #("albedo/harness/sdk/mail", "file_in", History),
   #("albedo/harness/sdk/mail", "requested", History),
+  // Fields of `input.Inbox` and `mail.Letters`, which the host builds.
+  #("albedo/harness/sdk/input", "withdraw", History),
+  #("albedo/harness/sdk/input", "waiting", History),
+  #("albedo/harness/sdk/mail", "owed_requesters", History),
+  #("albedo/harness/sdk/mail", "owes_reply", History),
+  #("albedo/harness/sdk/mail", "open_json", History),
   // A session's workspace: every `Sessions` listing shows it already.
   #("albedo/harness/sdk/sessions", "describe", Sessions),
 ]

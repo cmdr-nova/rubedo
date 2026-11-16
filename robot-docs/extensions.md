@@ -679,7 +679,13 @@ recipients it names and `requested` its sender before reading. `statuses_in` and
 the filed pages check the recipients of the letters they find, and `file_in`
 those of the letters it would file, before it writes. One letter to a session
 the handle may not reach refuses the whole call. These functions need the
-capability `capability.functions` lists for them as well.
+capability `capability.functions` lists for them as well. The list also names,
+by field, the reads of the `input.Inbox` and `mail.Letters` the host hands
+extensions that reach one session's letters: the inbox's `withdraw` and
+`waiting`, and the letters' `owed_requesters`, `owes_reply`, which reads both
+sessions it names, and `open_json`.
+[`mail.inbox` and `mail.letters`](../src/albedo/daemon/mail.gleam) check them.
+The inbox's `post` and `post_in` still reach any session under `Inbox`.
 
 `sessions.describe` follows the same rule under `Sessions` instead of `History`.
 It answers a session's workspace, not its history, and every `Sessions` listing

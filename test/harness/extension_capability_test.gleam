@@ -817,6 +817,7 @@ pub fn history_reads_of_another_session_need_history_test() -> Nil {
 fn mail_ledger() -> store.Store {
   let ledger = history_ledger()
   let assert Ok(_) = mail.initialise(ledger)
+  let assert Ok(_) = family.initialise(storage.host(ledger))
   list.each([#("own", "other"), #("other", "own")], fn(pair) {
     let #(id, peer) = pair
     let post = fn(kind, key) {
@@ -835,8 +836,11 @@ fn mail_ledger() -> store.Store {
     post(letter.RequestLetter, input.Filed(id <> "-asked", "group-" <> id))
     post(letter.Message, input.Filed(id <> "-waiting", "group-" <> id))
     post(letter.Message, input.Once(id <> "-loose"))
+    // Delivered after every letter the session sent back, so it owes a
+    // reply.
     let assert Ok(_) =
-      store.write(ledger, "UPDATE mail SET delivered_at=1 WHERE id=?", [
+      store.write(ledger, "UPDATE mail SET delivered_at=? WHERE id=?", [
+        sqlight.int(9_999_999_999_999),
         sqlight.text(id <> "-asked"),
       ])
     Nil
@@ -844,8 +848,9 @@ fn mail_ledger() -> store.Store {
   ledger
 }
 
-/// Each `sdk/mail` read of `session`'s letters through `handle`, by name,
-/// with what it answered.
+/// Each `sdk/mail` read of `session`'s letters through `handle`, and each
+/// read of the `input.Inbox` and `mail.Letters` the host hands extensions,
+/// by name, with what it answered.
 fn mail_reads(
   handle: storage.Storage,
   session: String,
@@ -879,6 +884,27 @@ fn mail_reads(
         read(sdk_mail.delivered_in(handle, connection, group, "", 10)),
       ),
       #("mail.requested", read(sdk_mail.requested(handle, session))),
+      #(
+        "inbox.waiting",
+        read(
+          mail.inbox().waiting(handle, session, [
+            session <> "-loose",
+            session <> "-waiting",
+          ])
+          |> result.map(list.sort(_, string.compare)),
+        ),
+      ),
+      #(
+        "letters.owed_requesters",
+        read(mail.letters().owed_requesters(handle, session)),
+      ),
+      #(
+        "letters.open_json",
+        read(
+          mail.letters().open_json(handle, session)
+          |> result.map(json.to_string),
+        ),
+      ),
     ]
   })
 }
@@ -905,7 +931,8 @@ fn file_loose(
 }
 
 /// A session's letters are input to its history, so the `sdk/mail` reads of
-/// them keep the session rule: a handle bound to a session reads and files
+/// them, and the inbox and letter reads the host hands extensions, keep the
+/// session rule: a handle bound to a session reads, files, and withdraws
 /// that session's letters with the capabilities the reads need, and
 /// answers what a host handle does, but another session's only when its
 /// extension declares `History`. An unbound handle, such as a service's,
@@ -952,6 +979,25 @@ pub fn mail_reads_of_another_session_need_history_test() -> Nil {
   file_loose(ledger, unbound, "own") |> should.equal(#(denied("history"), 1))
   file_loose(ledger, bound, "own") |> should.equal(#(Ok(Nil), 2))
   file_loose(ledger, declaring, "other") |> should.equal(#(Ok(Nil), 2))
+
+  // Whether a child owes its parent a reply reads both their letters.
+  let owes = fn(handle) { mail.letters().owes_reply(handle, "own", "other") }
+  owes(host) |> should.equal(Ok(True))
+  owes(declaring) |> should.equal(Ok(True))
+  owes(bound) |> should.equal(denied("history"))
+
+  // Withdrawing: a refused call leaves the letter waiting.
+  let withdraw = fn(handle, session) {
+    let withdrawn = mail.inbox().withdraw(handle, session, session <> "-loose")
+    let assert Ok(left) =
+      mail.inbox().waiting(host, session, [session <> "-loose"])
+    #(withdrawn, left)
+  }
+  withdraw(bound, "other")
+  |> should.equal(#(denied("history"), ["other-loose"]))
+  withdraw(unbound, "own") |> should.equal(#(denied("history"), ["own-loose"]))
+  withdraw(bound, "own") |> should.equal(#(Ok(True), []))
+  withdraw(declaring, "other") |> should.equal(#(Ok(True), []))
   store.close(ledger)
 }
 

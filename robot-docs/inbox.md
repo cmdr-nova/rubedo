@@ -50,9 +50,12 @@ note.
 
 The record's `withdraw` takes the row posted under a key out of the queue while
 it still waits. Withdrawing one already read changes nothing. Its `waiting` says
-which keys still wait. A post refused for a full inbox answers `Full`, which a
-producer reports in its own terms. Producers never name rows, positions, or
-sessions' actors.
+which keys still wait. Both reach one session's letters, so they keep the
+session rule of the history reads: a handle withdraws from or reads the queue of
+the session it is bound to, and another session's only when its extension
+declares `History`. A post reaches any session. A post refused for a full inbox
+answers `Full`, which a producer reports in its own terms. Producers never name
+rows, positions, or sessions' actors.
 
 The SDK does not import the inbox's daemon module. An `input.Inbox` and a
 `mail.Letters` are records of the daemon's own functions, which
@@ -98,10 +101,10 @@ Letters between agents go through `host.Context.send_mail`, which
 calling session and [`forwarding.send`](../src/albedo/daemon/forwarding.gleam).
 It resolves the address, forwards to another daemon when needed, and posts the
 letter. The [`mail.Letters`](../src/albedo/harness/sdk/mail.gleam) in a context
-reads which requests a session owes and has open. The session itself stores two
-inputs: a person's input, in the transaction that records its operation receipt
-(`inbox.insert`, see [operations](operations.md)), and the restart notice, at
-the front of the queue (`inbox.post_first`).
+reads which requests a session owes and has open, under the same session rule.
+The session itself stores two inputs: a person's input, in the transaction that
+records its operation receipt (`inbox.insert`, see [operations](operations.md)),
+and the restart notice, at the front of the queue (`inbox.post_first`).
 
 ## Rows
 

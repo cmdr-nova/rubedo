@@ -281,33 +281,63 @@ fn posted(inserted: Bool, letter: Letter) -> Result(Letter, String) {
 }
 
 /// The inbox the host hands extensions in their contexts (`sdk/input`).
+/// `withdraw` and `waiting` reach one session's letters, so they keep the
+/// session rule `capability.session_functions` lists them under.
 pub fn inbox() -> input.Inbox {
   input.Inbox(
     initialise: fn(handle) { initialise(storage.ledger(handle)) },
     post: fn(handle, posted) { post_input(storage.ledger(handle), posted) },
     post_in: post_input_in,
     withdraw: fn(handle, session, key) {
+      use _ <- result.try(permit(handle, input_module, "withdraw", [session]))
       withdraw(storage.ledger(handle), session, key)
     },
     waiting: fn(handle, session, keys) {
+      use _ <- result.try(permit(handle, input_module, "waiting", [session]))
       still_waiting(storage.ledger(handle), session, keys)
     },
   )
 }
 
-/// The letter reads the host hands extensions in their contexts (`sdk/mail`).
+/// The letter reads the host hands extensions in their contexts
+/// (`sdk/mail`). Each reads the letters of the sessions it names, so it
+/// keeps the session rule `capability.session_functions` lists it under.
 pub fn letters() -> sdk_mail.Letters {
   sdk_mail.Letters(
     owed_requesters: fn(handle, session) {
+      use _ <- result.try(
+        permit(handle, mail_module, "owed_requesters", [session]),
+      )
       owed_requesters(storage.ledger(handle), session)
     },
     owes_reply: fn(handle, child, parent) {
+      use _ <- result.try(
+        permit(handle, mail_module, "owes_reply", [child, parent]),
+      )
       owes_reply(storage.ledger(handle), child, parent)
     },
     open_json: fn(handle, session) {
+      use _ <- result.try(permit(handle, mail_module, "open_json", [session]))
       open_json(storage.ledger(handle), session)
     },
   )
+}
+
+/// The SDK modules whose `Inbox` and `Letters` fields
+/// `capability.session_functions` names.
+const input_module = "albedo/harness/sdk/input"
+
+const mail_module = "albedo/harness/sdk/mail"
+
+/// Ok when `handle` may reach the letters of each of `sessions` through the
+/// field `function` of `module`.
+fn permit(
+  handle: storage.Storage,
+  module: String,
+  function: String,
+  sessions: List(String),
+) -> Result(Nil, String) {
+  list.try_each(sessions, storage.permit_session(handle, module, function, _))
 }
 
 /// Store `posted` in a transaction of its own. Ok(False) when a `Once` key
