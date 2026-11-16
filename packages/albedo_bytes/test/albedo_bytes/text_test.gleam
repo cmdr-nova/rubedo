@@ -2,7 +2,7 @@
 //// UTF-8 captures. E2E providers cannot supply arbitrary native patterns or
 //// exercise the conversion API directly.
 
-import albedo/harness/sdk/text
+import albedo_bytes/text
 import gleam/dynamic
 import gleam/option.{None, Some}
 

@@ -148,7 +148,6 @@ albedo@harness@sdk@storage
 albedo@harness@sdk@store
 albedo@harness@sdk@store@checkpoint
 albedo@harness@sdk@store@readers
-albedo@harness@sdk@text
 albedo@harness@sdk@usage_feed
 albedo@harness@sdk@web_search
 albedo@harness@settings@projection
@@ -159,6 +158,7 @@ albedo@transfer
 albedo@within
 albedo_bytes@digest
 albedo_bytes@term_codec
+albedo_bytes@text
 albedo_clock
 albedo_env
 albedo_ports

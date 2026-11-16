@@ -17,10 +17,10 @@ import albedo/harness/sdk/file
 import albedo/harness/sdk/http
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/settings_documents
-import albedo/harness/sdk/text as patterns
 import albedo/openai_api/types
 import albedo_bytes/scalars
 import albedo_bytes/term
+import albedo_bytes/text as patterns
 import albedo_clock
 import albedo_protect
 import gleam/bit_array

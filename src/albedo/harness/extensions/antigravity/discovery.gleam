@@ -8,7 +8,7 @@ import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/http
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
-import albedo/harness/sdk/text
+import albedo_bytes/text
 import albedo_env/file_status
 import albedo_process/once
 import albedo_protect

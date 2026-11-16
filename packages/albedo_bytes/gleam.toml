@@ -1,6 +1,6 @@
 name = "albedo_bytes"
 version = "0.1.0"
-description = "Binary, text and term helpers: Unicode scalar slices, digests and ids, bounded zlib, and safe external term decoding"
+description = "Binary, text and term helpers: Unicode scalar slices, native text conversion and pattern captures, digests and ids, bounded zlib, and safe external term decoding"
 # The albedo repository's licence; see robot-docs/workspace-packages.md.
 licences = ["AGPL-3.0-only"]
 gleam = ">= 1.19.0"

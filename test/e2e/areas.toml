@@ -802,7 +802,10 @@
   "opencode_go_login_test.py",
 ]
 "packages/albedo_bytes/src/albedo_bytes/term.gleam" = ["model_catalogs_test.py"]
-"src/albedo/harness/sdk/text.gleam" = ["antigravity_test.py"]
+"packages/albedo_bytes/src/albedo_bytes/text.gleam" = [
+  "antigravity_test.py",
+  "mcp_oauth_test.py",
+]
 "packages/albedo_bytes/src/albedo_bytes.gleam" = [
   "bedrock_effort_catalog_test.py",
 ]
