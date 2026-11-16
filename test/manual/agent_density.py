@@ -269,16 +269,16 @@ def main():
         # Notes (a restored namespace, hook context) arrive as their own user
         # items; neither is the prompt nor starts a fresh turn.
         users = [
-            item.get("content", "")
+            str(item.get("content", ""))
             for item in request["input"]
-            if item.get("role") == "user"
-            and not str(item.get("content", "")).startswith("<system-note>")
+            if item.get("role") == "user" and not harness.is_note(item)
         ]
-        prompt = (users[-1] if users else "").split("<system-note>")[0]
+        # A prompt starts with the line stamping when it was sent.
+        prompt = harness.before_note(
+            harness.strip_timestamp(users[-1] if users else "")
+        )
         last = request["input"][-1]
-        if last.get("role") == "user" and not str(last.get("content", "")).startswith(
-            "<system-note>"
-        ):
+        if last.get("role") == "user" and not harness.is_note(last):
             if prompt.startswith("define:"):
                 return python(DEFINE)
             if prompt.startswith("recall:"):
