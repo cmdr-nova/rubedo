@@ -8,7 +8,7 @@ import sqlite3
 import time
 import unittest
 
-from harness import Albedo, Provider, exclusive, text
+from harness import Albedo, Provider, Reply, exclusive, text
 
 FORM = "It is time to form a new memory"
 FROM_ROWS = "You are remembering a stretch of your own life"
@@ -42,9 +42,10 @@ def contents(request):
 class Scenario(unittest.TestCase):
     """A session on one daemon, with the fake provider's script and helpers."""
 
-    def start(self, settings=None, memory=""):
+    def start(self, settings=None, memory="", merge=None):
         self.formed = 0
         self.memory = memory
+        merge = merge or text("CONSOLIDATED: the whole stretch")
 
         def reply(request):
             instructions = request.get("instructions", "")
@@ -52,7 +53,7 @@ class Scenario(unittest.TestCase):
                 self.formed += 1
                 return text(f"MEMORY-{self.formed}: what i lived{self.memory}")
             if MERGE in instructions:
-                return text("CONSOLIDATED: the whole stretch")
+                return merge
             if FROM_ROWS in instructions:
                 return text("REMEMBERED-NOW: from the rows")
             if LEAF in instructions:
@@ -225,6 +226,49 @@ class PersistentAgentTests(Scenario):
         sent = json.dumps(contents(self.requests()[-1]))
         self.assertIn("Consolidated memory #", sent)
         self.assertIn("CONSOLIDATED: the whole stretch", sent)
+
+    def test_a_merge_cut_at_its_output_limit_keeps_the_memories_it_joins(self):
+        cut = "CUT-OFF " + "half a memory " * 200
+        message = {
+            "id": "message",
+            "type": "message",
+            "role": "assistant",
+            "status": "incomplete",
+            "content": [{"type": "output_text", "text": cut, "annotations": []}],
+        }
+        response = {
+            "id": "fixture",
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"},
+            "output": [message],
+        }
+        merge = Reply(
+            "raw", events=[{"type": "response.incomplete", "response": response}]
+        )
+        self.start(SETTINGS, memory=" " + LONG, merge=merge)
+        self.select("persistent-agent")
+        for n in range(4):
+            self.turn(f"prompt {n} " + LONG)
+        self.await_formations(3)
+        self.app.write_extensions(
+            {"persistent-agent": {**SETTINGS, "memoryTokens": 2500}}
+        )
+        self.assertEqual(self.compact()["state"], "compacted")
+        self.assertTrue(
+            any(MERGE in r.get("instructions", "") for r in self.requests())
+        )
+        self.turn("after the cut merge")
+        sent = json.dumps(contents(self.requests()[-1]))
+        self.assertNotIn("CUT-OFF", sent)
+        self.assertNotIn("Consolidated memory #", sent)
+        self.assertIn("MEMORY-1", sent)
+        self.assertEqual(
+            self.rows(
+                "SELECT COUNT(*) FROM lcm_compaction_node WHERE session=? AND depth>0",
+                self.session,
+            ),
+            [(0,)],
+        )
 
     def test_switching_from_coding_lcm_re_forms_recent_leaves_in_its_voice(self):
         self.start(SETTINGS)

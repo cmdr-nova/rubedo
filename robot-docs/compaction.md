@@ -86,9 +86,12 @@ whichever strategy calls them.
 ## Summary failures and progress
 
 [`reply_text`](../src/albedo/harness/compaction.gleam) rejects an empty
-summarizer reply and detects replies that stopped before finishing. Compaction
-exposes progress stages and updates through `ProgressUpdate`. Consumers must
-handle failure as well as progress. A compacted request is a projection, not a
+summarizer reply and detects replies that stopped before finishing. A long reply
+cut at its output limit is kept with a closing mark that `cut_off` detects.
+`persistent-agent` discards a consolidation merge that carries it, because the
+merge lost its end and would replace complete memories. Compaction exposes
+progress stages and updates through `ProgressUpdate`. Consumers must handle
+failure as well as progress. A compacted request is a projection, not a
 replacement for the durable transcript.
 
 The [notes layer](../src/albedo/harness/extensions/notes/extension.gleam) can

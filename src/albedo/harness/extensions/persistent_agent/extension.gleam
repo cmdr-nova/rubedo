@@ -632,7 +632,8 @@ fn recent_memories(memories: List(String)) -> Option(String) {
 /// Consolidates the oldest memories into one while they take more than
 /// `memoryTokens`, down to six tenths of it: older life grows coarser first,
 /// and the newest memories keep their detail longest. A merge must cut the
-/// text it replaces by a tenth, or it is discarded and consolidation stops.
+/// text it replaces by a tenth and end before its output limit, or it is
+/// discarded and consolidation stops.
 fn consolidate(
   config: Config,
   context: compaction.Context,
@@ -681,7 +682,8 @@ fn consolidating(
           total + string.byte_size(node.summary)
         })
       use <- bool.guard(
-        string.byte_size(merged) * 10 > replaced * 9,
+        compaction.cut_off(merged)
+          || string.byte_size(merged) * 10 > replaced * 9,
         Ok(changed),
       )
       use _ <- result.try(graph.save_parent_as(

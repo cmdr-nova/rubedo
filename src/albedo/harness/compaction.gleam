@@ -108,7 +108,7 @@ pub fn reply_text(
     _, types.Complete | _, types.ToolCalls -> Ok(text)
     _, types.LengthLimit ->
       case text_scalars.length(text) >= kept_cut_off_chars {
-        True -> Ok(text <> "\n\n[the reply reached its output limit here]")
+        True -> Ok(text <> "\n\n" <> cut_off_mark)
         False -> Error(incomplete_summary <> ": its output limit came first")
       }
     _, types.ContentFiltered ->
@@ -119,6 +119,15 @@ pub fn reply_text(
 
 /// The shortest reply cut at its output limit that is still kept.
 const kept_cut_off_chars = 2000
+
+/// What ends a summary `reply_text` kept from a reply cut at its limit.
+const cut_off_mark = "[the reply reached its output limit here]"
+
+/// Whether `summary` is a reply `reply_text` kept although its output limit
+/// cut it off.
+pub fn cut_off(summary: String) -> Bool {
+  string.ends_with(summary, cut_off_mark)
+}
 
 /// What a background call answered: its usage, and its reply's text as
 /// `reply_text` keeps it, or why it has none.

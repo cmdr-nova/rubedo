@@ -46,8 +46,9 @@ pub fn a_long_reply_cut_at_its_limit_says_where_it_stopped_test() -> Nil {
   let long = string.repeat("remembered ", 400)
   let assert Ok(kept) = compaction.reply_text(long, types.LengthLimit)
   string.starts_with(kept, "remembered") |> should.be_true
-  string.ends_with(kept, "[the reply reached its output limit here]")
-  |> should.be_true
+  compaction.cut_off(kept) |> should.be_true
+  let assert Ok(finished) = compaction.reply_text(long, types.Complete)
+  compaction.cut_off(finished) |> should.be_false
 }
 
 pub fn other_errors_are_not_recoverable_test() -> Nil {
