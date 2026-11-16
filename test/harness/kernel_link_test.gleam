@@ -4,6 +4,7 @@
 //// its acknowledgement, which E2E cannot place; the ledger is driven here.
 
 import albedo/harness/kernel/driver
+import albedo/harness/kernel/frame as kernel_frame
 import albedo/harness/kernel/link
 import albedo/harness/sdk/store
 import gleam/dict
@@ -148,13 +149,13 @@ fn effecting(effects: Subject(Nil)) -> fn(String, Dynamic) -> String {
   }
 }
 
-fn call_frame() -> Dynamic {
-  let assert Ok(frame) =
+fn call_frame() -> kernel_frame.Frame {
+  let assert Ok(body) =
     json.parse(
       "{\"type\":\"call\",\"id\":\"c1\",\"method\":\"mcp.ping\",\"args\":{}}",
       decode.dynamic,
     )
-  frame
+  kernel_frame.read(body)
 }
 
 fn effects_seen(effects: Subject(Nil), count: Int) -> Int {

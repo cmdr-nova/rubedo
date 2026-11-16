@@ -2,6 +2,7 @@
 //// and the session facts plugins ask for at boot. `kernel/base` binds them.
 
 import albedo/harness/kernel as python
+import albedo/harness/kernel/cell_status
 import albedo/harness/kernel/journal
 import albedo/harness/sdk/command
 import albedo/harness/sdk/input
@@ -115,7 +116,7 @@ fn duration(cell: journal.Cell) -> Option(Float) {
 /// (effects unknown); saved when it never started.
 fn status(cell: journal.Cell) -> String {
   case cell.outcome, cell.started {
-    Some(Ok(outcome)), _ -> python.status_name(outcome.status)
+    Some(Ok(outcome)), _ -> cell_status.wire_name(outcome.status)
     Some(Error(python.Lost)), _ -> "lost"
     Some(Error(_)), _ -> "unavailable"
     None, True -> "started"

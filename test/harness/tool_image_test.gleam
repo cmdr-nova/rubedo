@@ -4,6 +4,7 @@
 import albedo/daemon/images
 import albedo/harness/kernel as python
 import albedo/harness/kernel/cell_codec
+import albedo/harness/kernel/cell_status
 import albedo/harness/kernel/journal as cells
 import albedo/harness/kernel/migrations/cell_images
 import albedo/harness/sdk/storage
@@ -73,19 +74,19 @@ type LegacyInput {
 }
 
 type LegacyOutcome {
-  Outcome(String, python.Status, String, String, Bool)
+  Outcome(String, cell_status.CellStatus, String, String, Bool)
 }
 
 pub fn records_saved_before_images_still_load_test() -> Nil {
   let assert Ok(input) =
     unpack_input(term_to_binary(#(1, ToolOutput("call", "text"))))
   input |> should.equal(types.ToolOutput("call", "text", []))
-  let saved = Outcome("cell", python.Succeeded, "out", "'v'", False)
+  let saved = Outcome("cell", cell_status.Succeeded, "out", "'v'", False)
   let assert Ok(Ok(outcome)) = unpack_cell(term_to_binary(#(1, Ok(saved))))
   outcome
   |> should.equal(python.Outcome(
     "cell",
-    python.Succeeded,
+    cell_status.Succeeded,
     "out",
     "'v'",
     False,

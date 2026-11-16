@@ -4,6 +4,7 @@
 //// (`image_codec.pack`).
 
 import albedo/harness/kernel as python
+import albedo/harness/kernel/cell_status
 import albedo/harness/sdk/image_codec
 import albedo/harness/sdk/term_codec
 import albedo/openai_api/types
@@ -239,13 +240,13 @@ fn unpack_error(body: Dynamic) -> Result(python.Error, Nil) {
 }
 
 /// A journaled status. `Backgrounded` is never journaled as a final result.
-fn status_decoder() -> decode.Decoder(python.Status) {
+fn status_decoder() -> decode.Decoder(cell_status.CellStatus) {
   use name <- decode.then(atom.decoder())
   case atom.to_string(name) {
-    "succeeded" -> decode.success(python.Succeeded)
-    "failed" -> decode.success(python.Failed)
-    "interrupted" -> decode.success(python.Interrupted)
-    _ -> decode.failure(python.Failed, "Status")
+    "succeeded" -> decode.success(cell_status.Succeeded)
+    "failed" -> decode.success(cell_status.Failed)
+    "interrupted" -> decode.success(cell_status.Interrupted)
+    _ -> decode.failure(cell_status.Failed, "Status")
   }
 }
 

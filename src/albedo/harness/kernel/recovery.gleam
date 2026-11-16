@@ -2,6 +2,7 @@
 //// identities, timers, protocol state and all effects. Times here are
 //// monotonic milliseconds.
 
+import albedo/harness/kernel/cell_status
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
@@ -127,19 +128,18 @@ pub fn claim_wait(claims_by: Int, now: Int) -> Result(Int, Nil) {
   }
 }
 
-/// The cell id and done frame a claim answered too late carries, when the
-/// cell had ended. A backgrounded cell is journaled by the kernel's own
+/// The cell id and done frame a cell claim's answer carries, when the cell
+/// had ended. A backgrounded cell is journaled by the kernel's own
 /// `cells.finish` later, so it carries nothing here.
-pub fn late_claim(frame: Dynamic) -> Option(#(String, Dynamic)) {
+pub fn late_claim(answer: Dynamic) -> Option(#(String, Dynamic)) {
   let claim = {
-    use kind <- decode.field("type", decode.string)
     use done <- decode.field("done", decode.dynamic)
     use id <- decode.subfield(["done", "id"], decode.string)
-    use status <- decode.subfield(["done", "status"], decode.dynamic)
-    case kind == "cell_claim" && status != dynamic.string("backgrounded") {
+    use status <- decode.subfield(["done", "status"], decode.string)
+    case cell_status.parse_wire(status) != Ok(cell_status.Backgrounded) {
       True -> decode.success(Some(#(id, done)))
       False -> decode.success(None)
     }
   }
-  decode.run(frame, claim) |> result.unwrap(None)
+  decode.run(answer, claim) |> result.unwrap(None)
 }

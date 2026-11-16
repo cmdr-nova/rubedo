@@ -4,6 +4,7 @@
 //// `kernel/base`.
 
 import albedo/harness/kernel as python
+import albedo/harness/kernel/cell_status
 import albedo/harness/kernel/journal
 import albedo/harness/kernel/tool as cell_tool
 import albedo/harness/sdk/extension
@@ -214,7 +215,7 @@ fn outcome_output(
     Error(_) -> []
   }
   let repair = case outcome {
-    Ok(python.Outcome(status: python.Failed, ..)) ->
+    Ok(python.Outcome(status: cell_status.Failed, ..)) ->
       case journal.get(context.storage, failed) {
         Ok(cell) if cell.session == context.session ->
           case repair_note(cell) {
@@ -233,8 +234,8 @@ fn outcome_output(
     json.to_string(outcome_json(id, outcome, repair, busy)),
     images,
     case outcome {
-      Ok(python.Outcome(status: python.Succeeded, ..)) -> False
-      Ok(python.Outcome(status: python.Backgrounded, ..)) -> False
+      Ok(python.Outcome(status: cell_status.Succeeded, ..)) -> False
+      Ok(python.Outcome(status: cell_status.Backgrounded, ..)) -> False
       _ -> True
     },
   )
@@ -250,7 +251,7 @@ fn outcome_json(
     Ok(outcome) ->
       json.object([
         #("cell_id", json.string(id)),
-        #("status", json.string(python.status_name(outcome.status))),
+        #("status", json.string(cell_status.wire_name(outcome.status))),
         #("duration", json.nullable(outcome.duration, json.float)),
         #("output", json.string(outcome.output)),
         #("value", json.string(outcome.value)),

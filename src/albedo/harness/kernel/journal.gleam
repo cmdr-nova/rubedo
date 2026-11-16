@@ -3,6 +3,7 @@
 import albedo/cell_title
 import albedo/harness/kernel as python
 import albedo/harness/kernel/cell_codec
+import albedo/harness/kernel/cell_status
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/images
 import albedo/harness/sdk/storage
@@ -173,7 +174,7 @@ pub fn settle(
 ) -> Result(Nil, String) {
   let finished = case outcome {
     Error(python.Detached) -> False
-    Ok(python.Outcome(status: python.Backgrounded, ..)) -> False
+    Ok(python.Outcome(status: cell_status.Backgrounded, ..)) -> False
     _ -> True
   }
   use <- bool.guard(!finished && traces == [] && unsaved == None, Ok(Nil))

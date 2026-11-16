@@ -31,6 +31,8 @@
 
 import albedo/cell_title
 import albedo/clock
+import albedo/harness/kernel/cell_status.{type CellStatus}
+import albedo/harness/kernel/frame as kernel_frame
 import albedo/harness/kernel/launch
 import albedo/harness/kernel/link
 import albedo/harness/kernel/native
@@ -265,29 +267,6 @@ pub type StopWaiter {
   )
 }
 
-pub type AskKind {
-  JobList
-  JobRead
-  CellClaim
-}
-
-fn ask_name(kind: AskKind) -> String {
-  case kind {
-    JobList -> "job_list"
-    JobRead -> "job_read"
-    CellClaim -> "cell_claim"
-  }
-}
-
-fn parse_ask(name: String) -> Option(AskKind) {
-  case name {
-    "job_list" -> Some(JobList)
-    "job_read" -> Some(JobRead)
-    "cell_claim" -> Some(CellClaim)
-    _ -> None
-  }
-}
-
 pub type Asker {
   Asker(reply: Subject(Result(String, String)), timer: Timer)
 }
@@ -460,7 +439,7 @@ pub type Request {
   OpenClaims(reply: Subject(Nil))
   Ask(
     reply: Subject(Result(String, String)),
-    kind: AskKind,
+    kind: kernel_frame.AskKind,
     fields: List(#(String, Json)),
     within: Within,
   )
@@ -663,7 +642,7 @@ pub fn stop_job(kernel: Kernel, id: String) -> Result(Nil, String) {
 
 /// The kernel's job book as the kernel's own JSON reply.
 pub fn job_list(kernel: Kernel) -> Result(String, String) {
-  ask(kernel, JobList, [], Within(ask_timeout_ms))
+  ask(kernel, kernel_frame.JobList, [], Within(ask_timeout_ms))
 }
 
 /// One page of a job's output. `offset` is None for the page that ends it.
@@ -678,7 +657,7 @@ pub fn job_read(
     None -> fields
     Some(at) -> [#("offset", json.int(at)), ..fields]
   }
-  ask(kernel, JobRead, fields, Within(ask_timeout_ms))
+  ask(kernel, kernel_frame.JobRead, fields, Within(ask_timeout_ms))
 }
 
 /// Starts the deadline every `cell_claim` until the next call shares, so one
@@ -691,12 +670,12 @@ pub fn open_claims(kernel: Kernel) -> Nil {
 /// A cell whose call a restart lost: the kernel's done frame for it, after
 /// backgrounding it if it still runs, as the kernel's own JSON reply.
 pub fn cell_claim(kernel: Kernel, id: String) -> Result(String, String) {
-  ask(kernel, CellClaim, [#("cell", json.string(id))], Claims)
+  ask(kernel, kernel_frame.CellClaim, [#("cell", json.string(id))], Claims)
 }
 
 fn ask(
   kernel: Kernel,
-  kind: AskKind,
+  kind: kernel_frame.AskKind,
   fields: List(#(String, Json)),
   within: Within,
 ) -> Result(String, String) {
@@ -1449,9 +1428,10 @@ fn startup_frame(
 ) -> Nil {
   case read_wire(data, state) {
     WFrame(frame, next) ->
-      case frame_type(frame) {
-        "ready" -> {
-          let next = State(..next, target: Some(supervision.target_of(frame)))
+      case frame.kind {
+        kernel_frame.Ready -> {
+          let next =
+            State(..next, target: Some(supervision.target_of(frame.body)))
           case mode, next.stale {
             // A kernel booted now from the current bundle can only be stale
             // when this daemon and that bundle disagree: swapping it would
@@ -1465,8 +1445,8 @@ fn startup_frame(
             AttachMode, _ -> started(next, reply)
           }
         }
-        "startup_error" ->
-          case decode.run(frame, decode.at(["message"], decode.string)) {
+        kernel_frame.StartupError ->
+          case decode.run(frame.body, decode.at(["message"], decode.string)) {
             Ok(message) -> startup_fail(next, reply, Unavailable(message))
             Error(_) ->
               startup(handle_frame(frame, next), mode, reply, deadline)
@@ -1732,7 +1712,7 @@ fn requested(request: Request, state: State) -> Nil {
       let rid = "ask-" <> int.to_string(native.unique())
       let frame =
         json.object([
-          #("type", json.string(ask_name(kind))),
+          #("type", json.string(kernel_frame.ask_name(kind))),
           #("id", json.string(rid)),
           ..fields
         ])
@@ -1970,11 +1950,7 @@ fn kernel_event(event: native.Event, state: State) -> Nil {
         True ->
           case read_wire(data, state) {
             WFrame(frame, next) ->
-              case
-                frame_type(frame) == "done"
-                && decode.run(frame, decode.at(["restart"], decode.bool))
-                == Ok(True)
-              {
+              case restarts(frame) {
                 True -> restart(frame, next)
                 False -> loop(notice(next, handle_frame(frame, next)))
               }
@@ -2194,7 +2170,7 @@ fn hello_deadline(state: State, mode: Mode, deadline: Int) -> Int {
 // ---- the wire ----
 
 type Wired {
-  WFrame(Dynamic, State)
+  WFrame(kernel_frame.Frame, State)
   WHello(Dynamic, State)
   WPong(Int, State)
   WRefused(Dynamic, State)
@@ -2208,7 +2184,11 @@ fn read_wire(data: BitArray, state: State) -> Wired {
     wire.Framed(seq, ack, frame) -> {
       let next = acknowledged(ack, state)
       case seq > next.in_seq {
-        True -> WFrame(frame, schedule_ack(State(..next, in_seq: seq)))
+        True ->
+          WFrame(
+            kernel_frame.read(frame),
+            schedule_ack(State(..next, in_seq: seq)),
+          )
         False -> WSkip(schedule_ack(next))
       }
     }
@@ -2309,7 +2289,7 @@ fn hello(greeting: Dynamic, state: State) -> State {
         quiescent: field_true(greeting, "quiescent"),
         bloated: field_true(greeting, "bloated"),
       ),
-      fn(acc, job) { track(job, acc) },
+      fn(acc, job) { track(kernel_frame.read(job), acc) },
     )
   let cells = case decode.run(greeting, decode.at(["cells"], decode.int)) {
     Ok(cells) if cells >= 0 -> cells
@@ -2392,32 +2372,27 @@ fn skew(greeting: Dynamic, state: State) -> State {
 
 // ---- kernel frames ----
 
-fn frame_type(frame: Dynamic) -> String {
-  field_string(frame, "type") |> option.unwrap("")
-}
-
 /// One kernel frame. Test supports drive this directly.
-pub fn handle_frame(frame: Dynamic, state: State) -> State {
-  let kind = frame_type(frame)
-  let ask = parse_ask(kind)
-  let id = field_string(frame, "id")
-  case kind, id, state.active {
-    "done", Some(id), Some(active) if active.id == id -> {
+pub fn handle_frame(received: kernel_frame.Frame, state: State) -> State {
+  let frame = received.body
+  case received.kind, received.id, state.active {
+    kernel_frame.Done(status), Some(id), Some(active) if active.id == id -> {
       let _ = process.cancel_timer(active.timer)
       process.demonitor_process(active.caller)
       process.send(active.reply, Ok(encode_dynamic(frame)))
-      ended(id, frame, State(..state, active: None))
+      ended(id, status, State(..state, active: None))
     }
-    "done", Some(id), _ if id != "snapshot" && id != "restore" -> {
+    kernel_frame.Done(status), Some(id), _
+      if id != "snapshot" && id != "restore"
+    -> {
       // A result nobody waits for any more: the caller gave up while the
       // kernel was out of reach, or was answered here while the kernel could
       // not say anything. Journal it, so the retained cell shows what
       // happened. A cell backgrounded here also gets the wake the kernel
       // sends for its own.
-      let status = field_string(frame, "status")
       let wake = case dict.get(state.running, id), status {
         Ok(Running(synthesized: True, summary:, ..)), Some(status)
-          if status != "backgrounded"
+          if status != cell_status.Backgrounded
         -> [
           Ended(
             id,
@@ -2443,9 +2418,9 @@ pub fn handle_frame(frame: Dynamic, state: State) -> State {
           )
         announce(host, wake)
       })
-      ended(id, frame, state)
+      ended(id, status, state)
     }
-    "job_stop", Some(id), _ ->
+    kernel_frame.JobStop, Some(id), _ ->
       case dict.get(state.stopping, id) {
         Error(Nil) -> state
         Ok(waiters) -> {
@@ -2469,16 +2444,14 @@ pub fn handle_frame(frame: Dynamic, state: State) -> State {
           State(..state, stopping: dict.delete(state.stopping, id))
         }
       }
-    _, Some(rid), _
-      if ask == Some(JobList) || ask == Some(JobRead) || ask == Some(CellClaim)
-    ->
+    kernel_frame.Answer(ask), Some(rid), _ ->
       case dict.get(state.asking, rid) {
         // Answered after its deadline. The turn took the stand-in, so a
         // result the claim carries goes to the journal, as an unclaimed
         // done would.
         Error(Nil) -> {
-          case recovery.late_claim(frame) {
-            Some(#(cell, done)) -> {
+          case ask, recovery.late_claim(frame) {
+            kernel_frame.CellClaim, Some(#(cell, done)) -> {
               let host = state.host
               process.spawn_unlinked(fn() {
                 host_call(
@@ -2492,7 +2465,7 @@ pub fn handle_frame(frame: Dynamic, state: State) -> State {
               })
               Nil
             }
-            None -> Nil
+            _, _ -> Nil
           }
           state
         }
@@ -2504,7 +2477,7 @@ pub fn handle_frame(frame: Dynamic, state: State) -> State {
           State(..state, asking: dict.delete(state.asking, rid))
         }
       }
-    "call", Some(id), _ -> {
+    kernel_frame.Call, Some(id), _ -> {
       let state = finished_call(frame, state)
       let replayable = field_string(frame, "method") == Some("cells.started")
       case dict.has_key(state.calls, id), replayable {
@@ -2538,8 +2511,8 @@ pub fn handle_frame(frame: Dynamic, state: State) -> State {
           }
       }
     }
-    "job", _, _ -> journal(frame, track(frame, state))
-    "cells", _, _ ->
+    kernel_frame.Job, _, _ -> journal(frame, track(received, state))
+    kernel_frame.Cells, _, _ ->
       case decode.run(frame, decode.at(["live"], decode.int)) {
         Ok(live) if live >= 0 -> {
           // No live cell means every backgrounded one ended, however it
@@ -2560,9 +2533,9 @@ pub fn handle_frame(frame: Dynamic, state: State) -> State {
             bloated: field_true(frame, "bloated"),
           )
         }
-        _ -> track(frame, state)
+        _ -> track(received, state)
       }
-    "jobs", _, _ ->
+    kernel_frame.Jobs, _, _ ->
       case decode.run(frame, decode.at(["live"], decode.int)) {
         Ok(live) if live >= 0 ->
           case field_dynamic(frame, "awaited") {
@@ -2585,10 +2558,10 @@ pub fn handle_frame(frame: Dynamic, state: State) -> State {
                 _ -> State(..state, external: live)
               }
           }
-        _ -> track(frame, state)
+        _ -> track(received, state)
       }
-    "trace", _, _ -> journal(frame, state)
-    _, _, _ -> track(frame, state)
+    kernel_frame.Trace, _, _ -> journal(frame, state)
+    _, _, _ -> track(received, state)
   }
 }
 
@@ -2675,9 +2648,10 @@ fn host_error(code: String, message: String) -> String {
 /// Job ownership bookkeeping shared by the loop and the startup and shutdown
 /// drains: a started job's group is recorded, and a job proven gone releases
 /// its group.
-fn track(frame: Dynamic, state: State) -> State {
-  case frame_type(frame), field_string(frame, "id") {
-    "job_start", Some(id) ->
+fn track(received: kernel_frame.Frame, state: State) -> State {
+  let frame = received.body
+  case received.kind, received.id {
+    kernel_frame.JobStart, Some(id) ->
       case decode.run(frame, decode.at(["pgid"], decode.int)) {
         Ok(pgid) if pgid > 1 -> {
           let group =
@@ -2691,7 +2665,7 @@ fn track(frame: Dynamic, state: State) -> State {
       }
     // A job keeps its entry while its group survives, so cleanup failures
     // stay owned.
-    "job", Some(id) ->
+    kernel_frame.Job, Some(id) ->
       case field_dynamic(frame, "cleanup") {
         None -> state
         Some(cleanup) ->
@@ -2703,7 +2677,7 @@ fn track(frame: Dynamic, state: State) -> State {
             }
           }
       }
-    "cleanup", _ ->
+    kernel_frame.Cleanup, _ ->
       case field_dynamic(frame, "failures") {
         Some(failures) -> {
           native.log(KernelCleanupFailed(failures))
@@ -2856,9 +2830,9 @@ fn first_line(code: String) -> String {
 
 /// A cell answered as backgrounded runs on, with its deadline kept here.
 /// Any other result ends the driver's interest in it.
-fn ended(id: String, frame: Dynamic, state: State) -> State {
-  case field_string(frame, "status") {
-    Some("backgrounded") ->
+fn ended(id: String, status: Option(CellStatus), state: State) -> State {
+  case status {
+    Some(cell_status.Backgrounded) ->
       case dict.get(state.started, id) {
         Ok(entry) -> backgrounded(id, entry, False, state)
         Error(Nil) -> state
@@ -3110,7 +3084,7 @@ fn synthesize_background(verdict: wedge.Verdict, state: State) -> State {
             active.reply,
             Ok(done_json(
               active.id,
-              "backgrounded",
+              cell_status.Backgrounded,
               seconds(now - entry.at),
               note,
             )),
@@ -3141,14 +3115,23 @@ fn wedged(why: Why, state: State) -> Nil {
   )
 }
 
+/// Whether a done frame asks for a new kernel.
+fn restarts(frame: kernel_frame.Frame) -> Bool {
+  case frame.kind {
+    kernel_frame.Done(_) ->
+      decode.run(frame.body, decode.at(["restart"], decode.bool)) == Ok(True)
+    _ -> False
+  }
+}
+
 /// A cell's threads kept the kernel past its memory cap after the cap
 /// interrupted it (`albedo_cells.stop_threads`), and its done frame asks for
 /// a new kernel. The kernel and its jobs end first and the caller hears the
 /// result after, so the session's next cell finds this driver gone and
 /// boots a fresh kernel.
-fn restart(frame: Dynamic, state: State) -> Nil {
-  let done = maps_without([dynamic.string("restart")], frame)
-  case field_string(done, "id"), state.active {
+fn restart(frame: kernel_frame.Frame, state: State) -> Nil {
+  let done = maps_without([dynamic.string("restart")], frame.body)
+  case frame.id, state.active {
     Some(id), Some(active) if active.id == id -> {
       native.log(KernelRestart(state.kernel, MemoryCap))
       let _ = process.cancel_timer(active.timer)
@@ -3163,7 +3146,11 @@ fn restart(frame: Dynamic, state: State) -> Nil {
       )
       process.send(active.reply, Ok(encode_dynamic(done)))
     }
-    _, _ -> loop(notice(state, handle_frame(done, state)))
+    _, _ ->
+      loop(notice(
+        state,
+        handle_frame(kernel_frame.Frame(..frame, body: done), state),
+      ))
   }
 }
 
@@ -3178,7 +3165,7 @@ fn answer_wedged(note: String, state: State) -> State {
       }
       process.send(
         active.reply,
-        Ok(done_json(active.id, "interrupted", ran, note)),
+        Ok(done_json(active.id, cell_status.Interrupted, ran, note)),
       )
       State(..state, active: None)
     }
@@ -3188,7 +3175,13 @@ fn answer_wedged(note: String, state: State) -> State {
 
 /// A cell ended here, as the wake names it.
 type Ended {
-  Ended(id: String, status: String, ran: Float, summary: String, why: String)
+  Ended(
+    id: String,
+    status: CellStatus,
+    ran: Float,
+    summary: String,
+    why: String,
+  )
 }
 
 /// Backgrounded cells get their result in the journal and then the wake the
@@ -3203,7 +3196,13 @@ fn journal_wedged(note: String, state: State) -> Nil {
         dict.to_list(state.running)
         |> list.map(fn(entry) {
           let #(id, cell) = entry
-          Ended(id, "interrupted", seconds(now - cell.at), cell.summary, note)
+          Ended(
+            id,
+            cell_status.Interrupted,
+            seconds(now - cell.at),
+            cell.summary,
+            note,
+          )
         })
       let host = state.host
       process.spawn_unlinked(fn() {
@@ -3245,7 +3244,7 @@ fn announce_tries(
   let display =
     list.map(cells, fn(cell) {
       "cell finished (status="
-      <> cell.status
+      <> cell_status.wire_name(cell.status)
       <> ", ran "
       <> one_decimal(cell.ran)
       <> "s): "
@@ -3256,7 +3255,7 @@ fn announce_tries(
     list.map(cells, fn(cell) {
       cell.id
       <> ": status="
-      <> cell.status
+      <> cell_status.wire_name(cell.status)
       <> ", ran "
       <> one_decimal(cell.ran)
       <> "s"
@@ -3293,11 +3292,16 @@ fn announce_tries(
   }
 }
 
-fn done_map(id: String, status: String, ran: Float, note: String) -> Dynamic {
+fn done_map(
+  id: String,
+  status: CellStatus,
+  ran: Float,
+  note: String,
+) -> Dynamic {
   dynamic.properties([
     #(dynamic.string("type"), dynamic.string("done")),
     #(dynamic.string("id"), dynamic.string(id)),
-    #(dynamic.string("status"), dynamic.string(status)),
+    #(dynamic.string("status"), dynamic.string(cell_status.wire_name(status))),
     #(dynamic.string("duration"), dynamic.float(ran)),
     #(dynamic.string("output"), dynamic.string(note)),
     #(dynamic.string("value"), dynamic.string("")),
@@ -3307,7 +3311,12 @@ fn done_map(id: String, status: String, ran: Float, note: String) -> Dynamic {
 }
 
 /// The done frame the driver answers for a cell the kernel could not.
-fn done_json(id: String, status: String, ran: Float, note: String) -> String {
+fn done_json(
+  id: String,
+  status: CellStatus,
+  ran: Float,
+  note: String,
+) -> String {
   encode_dynamic(done_map(id, status, ran, note))
 }
 

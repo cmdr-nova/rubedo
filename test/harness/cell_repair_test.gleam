@@ -2,6 +2,7 @@
 //// Direct calls pin compile state and stored call identities independently of turns.
 
 import albedo/harness/kernel as python
+import albedo/harness/kernel/cell_status
 import albedo/harness/kernel/journal as cells
 import albedo/harness/runtime
 import albedo/harness/sdk/storage
@@ -30,7 +31,7 @@ pub fn partial_execution_requires_explicit_replay_permission_test() -> Nil {
     <> "', replacements=[(\"raise ValueError('bad')\", 'counter')]"
   let assert Ok(denied) = runtime.execute(host, session, repair <> ")", 5000)
   let assert Ok(denied) = denied.result
-  denied.status |> should.equal(python.Failed)
+  denied.status |> should.equal(cell_status.Failed)
   denied.output |> string.contains("allow_partial=True") |> should.be_true
   let assert Ok(counter) = runtime.execute(host, session, "counter", 5000)
   let assert Ok(counter) = counter.result
@@ -59,7 +60,7 @@ pub fn ambiguous_repairs_and_compile_errors_do_not_execute_test() -> Nil {
       5000,
     )
   let assert Ok(denied) = denied.result
-  denied.status |> should.equal(python.Failed)
+  denied.status |> should.equal(cell_status.Failed)
   denied.output |> string.contains("exactly once") |> should.be_true
   let assert Ok(spaced) =
     runtime.execute(

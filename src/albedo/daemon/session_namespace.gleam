@@ -8,6 +8,7 @@ import albedo/daemon/session_history
 import albedo/daemon/session_state
 import albedo/daemon/turn
 import albedo/harness/kernel as python
+import albedo/harness/kernel/cell_status
 import albedo/harness/kernel/journal
 import albedo/harness/location
 import albedo/harness/runtime
@@ -801,7 +802,7 @@ fn end_unfinished(
       let outcome =
         python.Outcome(
           id,
-          python.Interrupted,
+          cell_status.Interrupted,
           interrupted_text,
           "",
           False,

@@ -3,7 +3,7 @@
 //// admission, reference resolution and publication without loading Codex.
 
 import albedo/harness/extensions/imagegen/extension as imagegen_extension
-import albedo/harness/kernel as python
+import albedo/harness/kernel/cell_status
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/imagegen
@@ -65,10 +65,10 @@ fn cell(host: runtime.Runtime, session: runtime.Session, code: String) -> Nil {
   let assert Ok(execution) = runtime.execute(host, session, code, 10_000)
   let assert Ok(outcome) = execution.result
   case outcome.status {
-    python.Succeeded -> Nil
+    cell_status.Succeeded -> Nil
     _ -> io.println(outcome.output)
   }
-  outcome.status |> should.equal(python.Succeeded)
+  outcome.status |> should.equal(cell_status.Succeeded)
 }
 
 fn close(host: runtime.Runtime, workspace: String) -> Nil {

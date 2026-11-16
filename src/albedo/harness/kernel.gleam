@@ -1,6 +1,7 @@
 //// One trusted CPython process per session. POSIX, Python 3.11+.
 
 import albedo/clock
+import albedo/harness/kernel/cell_status.{type CellStatus}
 import albedo/harness/kernel/driver
 import albedo/harness/kernel/environment
 import albedo/harness/kernel/link
@@ -106,27 +107,10 @@ pub type Error {
   Detached
 }
 
-pub type Status {
-  Succeeded
-  Failed
-  Interrupted
-  Backgrounded
-}
-
-/// The wire name of a cell result's status.
-pub fn status_name(status: Status) -> String {
-  case status {
-    Succeeded -> "ok"
-    Failed -> "error"
-    Interrupted -> "interrupted"
-    Backgrounded -> "backgrounded"
-  }
-}
-
 pub type Outcome {
   Outcome(
     id: String,
-    status: Status,
+    status: CellStatus,
     output: String,
     value: String,
     truncated: Bool,
@@ -582,12 +566,9 @@ pub fn outcome_decoder() -> decode.Decoder(Outcome) {
     image_errors,
     duration,
   )
-  case status {
-    "ok" -> decode.success(outcome(Succeeded))
-    "error" -> decode.success(outcome(Failed))
-    "interrupted" -> decode.success(outcome(Interrupted))
-    "backgrounded" -> decode.success(outcome(Backgrounded))
-    _ -> decode.failure(outcome(Failed), "cell status")
+  case cell_status.parse_wire(status) {
+    Ok(status) -> decode.success(outcome(status))
+    Error(Nil) -> decode.failure(outcome(cell_status.Failed), "cell status")
   }
 }
 

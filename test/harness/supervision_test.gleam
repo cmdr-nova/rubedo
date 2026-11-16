@@ -2,6 +2,7 @@
 //// Kernel-level supervision: owned process groups, quota accounting, verified stops.
 
 import albedo/harness/kernel as python
+import albedo/harness/kernel/cell_status
 import albedo/harness/sdk/store
 import gleam/int
 import gleeunit/should
@@ -43,7 +44,7 @@ pub fn deadline_ends_the_group_and_reports_it_test() -> Nil {
         <> "'deadline exceeded after 3s' in job.tail(), 'terminated' in job.tail())",
       30_000,
     )
-  outcome.status |> should.equal(python.Succeeded)
+  outcome.status |> should.equal(cell_status.Succeeded)
   outcome.value |> should.equal("(True, True, 'gone', True, True, True)")
   let assert Ok(_) = python.stop(kernel)
   store.close(store)
@@ -64,7 +65,7 @@ pub fn command_exit_ends_a_descendant_that_holds_output_test() -> Nil {
         <> "(job.timed_out, job.termination.gone, state, time.monotonic() - started < 5)",
       10_000,
     )
-  outcome.status |> should.equal(python.Succeeded)
+  outcome.status |> should.equal(cell_status.Succeeded)
   outcome.value |> should.equal("(False, True, 'gone', True)")
   let assert Ok(_) = python.stop(kernel)
   store.close(store)
