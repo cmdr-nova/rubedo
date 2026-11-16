@@ -42,9 +42,10 @@ discovery, and selection identity belong to
 extraction and metadata validation for both discovery and selected-skill
 revalidation. The closing delimiter must fit within 65,536 bytes, including the
 delimiter lines and their counted newlines. CRLF delimiters are accepted. The
-shared [`file.read_prefix`](../src/albedo/harness/sdk/file.gleam) reads at most
-65,537 bytes and closes its descriptor on success or failure. It decodes YAML
-with yamerl's failsafe schema while retaining duplicate keys, and adapts
+shared
+[`albedo_file.read_prefix`](../packages/albedo_file/src/albedo_file.gleam) reads
+at most 65,537 bytes and closes its descriptor on success or failure. It decodes
+YAML with yamerl's failsafe schema while retaining duplicate keys, and adapts
 yamerl's terms in its `yaml_node` function. Keep metadata policy out of that
 adapter.
 
@@ -66,10 +67,10 @@ bounded page with `content`, `next_offset`, and `truncated`. Failures raise
 The resource reader accepts at most 65,536 bytes per page and rejects resources
 larger than 16 MiB. After the existing selected-skill identity, path resolution,
 and regular-file checks, it uses
-[`file.read_range`](../src/albedo/harness/sdk/file.gleam) for bounded byte I/O.
-The shared helper does not replace those checks. A read error returns a resource
-error, and EOF returns empty bytes. The response includes its encoding and total
-size. See `read_resource` in
+[`albedo_file.read_range`](../packages/albedo_file/src/albedo_file.gleam) for
+bounded byte I/O. The shared helper does not replace those checks. A read error
+returns a resource error, and EOF returns empty bytes. The response includes its
+encoding and total size. See `read_resource` in
 [files.gleam](../src/albedo/harness/skills/files.gleam).
 
 Each cataloged skill has a slash command. A reserved command name uses

@@ -124,8 +124,9 @@ The existing SDK modules are:
 - [`sdk/service`](../src/albedo/harness/sdk/service.gleam): Buffered JSON
   extension HTTP services.
 - [`sdk/http_api`](../src/albedo/harness/sdk/http_api.gleam): HTTP failures,
-  problem and JSON replies, strict request decoding, negotiation, validators,
-  and paging tokens shared with the daemon.
+  problem and JSON replies, request decoding through `albedo_json`'s strict
+  decoder with field policy, negotiation, validators, and paging tokens shared
+  with the daemon.
 - [`sdk/worker`](../src/albedo/harness/sdk/worker.gleam): Owned worker startup
   and adoption.
 - [`sdk/host`](../src/albedo/harness/sdk/host.gleam): Context and routes for
@@ -182,14 +183,14 @@ The existing SDK modules are:
   rotation.
 - [`sdk/oauth`](../src/albedo/harness/sdk/oauth.gleam): OAuth sign-in and token
   helpers. Build `DeviceFlow` inside `oauth.device`'s start callback so runtime
-  environment overrides are read after sealed declarations load.
+  environment overrides are read after sealed declarations load. It runs a
+  device flow through
+  [`albedo_oauth/device`](../packages/albedo_oauth/src/albedo_oauth/device.gleam),
+  sending through `sdk/http` and wording each failure.
 - [`sdk/oauth_flows`](../src/albedo/harness/sdk/oauth_flows.gleam): The sign-in
   service that runs `oauth.Login` declarations. The daemon starts it and passes
   the opaque `Service` handle to its HTTP handlers. Extensions do not call it.
   See [sign-in](auth.md#sign-in).
-- [`sdk/oauth_listener`](../src/albedo/harness/sdk/oauth_listener.gleam): The
-  loopback listener that serves a sign-in flow's browser callback. Only
-  `oauth_flows` uses it. See [sign-in](auth.md#sign-in).
 - [`sdk/google_oauth`](../src/albedo/harness/sdk/google_oauth.gleam): Shared
   Google token renewal.
 - [`sdk/model_lists`](../src/albedo/harness/sdk/model_lists.gleam): Provider
@@ -199,53 +200,31 @@ The existing SDK modules are:
 
 The SDK also provides these helpers.
 
-- [`sdk/env`](../src/albedo/harness/sdk/env.gleam): Environment variable lookup,
-  returning an empty string when unset. Read it during resolution or startup
-  callbacks, never while constructing cached declarations.
-- [`sdk/file`](../src/albedo/harness/sdk/file.gleam): File reads and private
-  atomic cache writes. `home_read_optional` distinguishes absence from read
-  failure so a save can preserve an unreadable existing file. Bounded prefix and
-  range reads close descriptors on every outcome. `with_lock` serializes a
-  complete cache update within this daemon; it is separate from credential
-  transactions and does not coordinate other OS processes. `with_path_lock`
-  takes the same lock for a whole path.
 - [`sdk/cached_fetch`](../src/albedo/harness/sdk/cached_fetch.gleam): The
   bounded fetch of a url-backed cache file. It allows https, and plain http only
   on loopback. `refresh` starts at most one background fetch per refresh key
   when the file is stale. `reload` fetches now and reports the failure. A fetch
   commits through `commit`, a rename that a failed fetch never reaches.
   `isolated` runs a large decode in a fresh process.
-- [`sdk/pinned`](../src/albedo/harness/sdk/pinned.gleam): Values shared with
-  every process without copying, under a namespace and key. Each `put` and
-  `erase` costs a global garbage collection pass, so pin only values that change
-  rarely.
 - [`sdk/credential_store`](../src/albedo/harness/sdk/credential_store.gleam):
-  `creds.json` reads, private atomic writes, the saved account sections, and
-  cache file age. Hold the settings lock from
+  `creds.json` reads, private atomic writes of JSON documents through
+  `albedo_file`, the saved account sections, and cache file age. Hold the
+  settings lock from
   [`sdk/settings_store`](../src/albedo/harness/sdk/settings_store.gleam) across
   a read and the write that depends on it.
 - [`sdk/settings_documents`](../src/albedo/harness/sdk/settings_documents.gleam):
   Whole settings documents such as `creds.json`, read and committed as a group
   through the settings store. Hold `with_lock` across a read and the commit that
   depends on it. `mcp_secrets` reads the `mcp` section of `creds.json`.
-- [`sdk/process_flag`](../src/albedo/harness/sdk/process_flag.gleam): Flags in
-  the calling process's dictionary that last as long as that process. Use a key
-  type your module owns.
 - [`sdk/priv`](../src/albedo/harness/sdk/priv.gleam): Paths and reads of files
   shipped in albedo's priv directory, as `pin` pinned it at boot. A failed read
   names the path and the file error.
 - [`sdk/helper`](../src/albedo/harness/sdk/helper.gleam): Python helper
   subprocess execution with explicit outcomes, and `open_python` for a
   long-running helper port an extension reads itself.
-- [`sdk/rsa`](../src/albedo/harness/sdk/rsa.gleam): RS256 signing for provider
-  authentication.
 - [`sdk/renderer`](../src/albedo/harness/sdk/renderer.gleam): Runs of the
   optional `albedo-render` binary, its report lines, and a scratch directory
   deleted after each render.
-- [`sdk/subscriptions`](../src/albedo/harness/sdk/subscriptions.gleam): One-shot
-  keyed wakeups with owner-death and explicit close cleanup. Subscribe before
-  reading state and publish after commit. Handles belong to their creating
-  process; callers must bound concurrent subscriptions.
 
 Six lint rules enforce the layer boundaries in the commit and review profiles:
 
@@ -355,9 +334,14 @@ Erlang modules with `@external` from an extension.
 - [`albedo_bytes/zlib`](../packages/albedo_bytes/src/albedo_bytes/zlib.gleam):
   zlib compression and inflation bounded by a caller's byte limit. A damaged
   stream or checksum mismatch is an error.
+- [`albedo_bytes/text`](../packages/albedo_bytes/src/albedo_bytes/text.gleam):
+  OTP character data as text, keeping an incomplete or invalid conversion apart
+  from a value the converter refuses, and every match's captured groups.
 - [`albedo_env`](../packages/albedo_env/src/albedo_env.gleam): Environment
-  variable lookup that tells an unset variable from an empty one, where
-  [`sdk/env`](../src/albedo/harness/sdk/env.gleam) reads both as `""`.
+  variable lookup. `lookup` tells an unset variable from an empty one, and `get`
+  reads both as `""`. Read a variable during resolution or startup callbacks,
+  never while constructing an extension's declaration: a sealed build caches
+  declarations, so a value read there would be frozen into the build.
 - [`albedo_env/log`](../packages/albedo_env/src/albedo_env/log.gleam): Warning,
   error, and debug messages for the daemon's log. Never include secrets or
   tokens.
@@ -385,6 +369,17 @@ Erlang modules with `@external` from an extension.
   Single-flight work shared by concurrent callers. The returned process runs the
   job; killing it cancels that job. It does not carry the route; a job routes
   itself.
+- [`albedo_process/subscriptions`](../packages/albedo_process/src/albedo_process/subscriptions.gleam):
+  One-shot keyed wakeups with owner-death and explicit close cleanup. Subscribe
+  before reading state and publish after commit. Handles belong to their
+  creating process; callers must bound concurrent subscriptions.
+- [`albedo_process/pinned`](../packages/albedo_process/src/albedo_process/pinned.gleam):
+  Values shared with every process without copying, under a namespace and key.
+  Each `put` and `erase` costs a global garbage collection pass, so pin only
+  values that change rarely.
+- [`albedo_process/flag`](../packages/albedo_process/src/albedo_process/flag.gleam):
+  Flags in the calling process's dictionary that last as long as that process.
+  Use a key type your module owns.
 - [`albedo_process`](../packages/albedo_process/src/albedo_process.gleam):
   Process labels, callback names that leave out a closure's environment, and
   garbage collection once a heap grows.
@@ -406,6 +401,28 @@ Erlang modules with `@external` from an extension.
   [provider requests](provider-requests.md#transport).
 - [`albedo_sse`](../packages/albedo_sse/src/albedo_sse.gleam): An incremental,
   bounded Server-Sent Events parser.
+- [`albedo_file`](../packages/albedo_file/src/albedo_file.gleam): File reads and
+  private atomic writes by path. Join a name to a home with
+  [`file_status.join`](../packages/albedo_env/src/albedo_env/file_status.gleam).
+  `read_optional` distinguishes absence from read failure so a save can preserve
+  an unreadable existing file. Bounded prefix and range reads close descriptors
+  on every outcome. `write_private` replaces a file through a synced temporary
+  file with mode 0600. `with_lock` serializes a complete cache update for one
+  path within the VM, waiting `Forever` or `Within` a limit; it is separate from
+  credential transactions and does not coordinate other OS processes.
+- [`albedo_json`](../packages/albedo_json/src/albedo_json.gleam): Strict JSON
+  decoding into native terms that refuses duplicate keys and trailing content,
+  and JSON encoding of native terms.
+- [`albedo_jwt`](../packages/albedo_jwt/src/albedo_jwt.gleam): RS256-signed JWTs
+  from a PEM private key, for service-account assertions. The caller chooses the
+  claims and their times.
+- [`albedo_oauth/device`](../packages/albedo_oauth/src/albedo_oauth/device.gleam):
+  RFC 8628 device authorization over a send function the caller supplies.
+  Extensions describe a device flow with `oauth.DeviceFlow` rather than calling
+  it.
+- [`albedo_oauth/listener`](../packages/albedo_oauth/src/albedo_oauth/listener.gleam):
+  The loopback listener that serves a sign-in's browser redirect. Only
+  `oauth_flows` uses it. See [sign-in](auth.md#sign-in).
 
 ## Extension storage
 
@@ -1009,7 +1026,7 @@ owner. Obtaining this value does not allocate a client.
 validation and decoding, including generic settings reads. It does not require a
 session context. Native persistence and settings locking retain their existing
 owners. [`albedo_bytes`](../packages/albedo_bytes/src/albedo_bytes.gleam),
-[`sdk/text`](../src/albedo/harness/sdk/text.gleam), and
+[`albedo_bytes/text`](../packages/albedo_bytes/src/albedo_bytes/text.gleam), and
 [`albedo_bytes/term`](../packages/albedo_bytes/src/albedo_bytes/term.gleam)
 provide binary framing, native text conversion, and legacy term-order
 operations. Keep those conversions at foreign-data boundaries.

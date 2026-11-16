@@ -7,7 +7,7 @@ and Nix derivation.
 
 ## Current packages
 
-Six packages hold albedo's general BEAM helpers. Each module lives under its
+Eight packages hold albedo's general BEAM helpers. Each module lives under its
 package's name, so the module `albedo_process/memo` is the atom
 `albedo_process@memo`.
 
@@ -23,14 +23,16 @@ package's name, so the module `albedo_process/memo` is the atom
 - `albedo_bytes`:
   [`albedo_bytes`](../packages/albedo_bytes/src/albedo_bytes.gleam) compacts,
   validates and searches binaries for protocol decoders, and
-  `albedo_bytes/scalars`, `digest`, `ids`, `zlib`, `term`, and `term_codec` hold
-  scalar-bounded text, hashes and encodings, random and seeded ids, bounded
-  inflation, term ordering, and safe external-term decoding.
+  `albedo_bytes/scalars`, `text`, `digest`, `ids`, `zlib`, `term`, and
+  `term_codec` hold scalar-bounded text, native character data and pattern
+  captures, hashes and encodings, random and seeded ids, bounded inflation, term
+  ordering, and safe external-term decoding.
 - `albedo_env`:
   [`albedo_env.lookup`](../packages/albedo_env/src/albedo_env.gleam) tells an
-  unset variable from an empty one, and `albedo_env/log`, `file_status`, and
-  `file_revision` log a message, describe a path without following a final link,
-  and read or set a file's size and modification time.
+  unset variable from an empty one and `get` reads both as `""`, and
+  `albedo_env/log`, `file_status`, and `file_revision` log a message, describe a
+  path without following a final link, and read or set a file's size and
+  modification time.
 - `albedo_process`:
   [`albedo_process`](../packages/albedo_process/src/albedo_process.gleam) labels
   processes and names callbacks, `albedo_process/actor_call` makes monitored
@@ -39,12 +41,29 @@ package's name, so the module `albedo_process/memo` is the atom
   owner `albedo_process_lock`. `parallel` maps over items in bounded linked
   workers, and its `map_carrying` takes a `carry` that captures the caller's
   context for each call. `once` runs one background job at a time per key,
-  claimed in the ETS table `albedo_process_once`.
+  claimed in the ETS table `albedo_process_once`, and `subscriptions` wakes the
+  current subscribers to a key once each, through the ETS table
+  `albedo_process_subscriptions`. Each table is created by the first caller that
+  finds none, in an unlinked owner that idles for the VM's lifetime. `pinned`
+  keeps values for the VM's lifetime in persistent terms, and `flag` sets flags
+  in the calling process's dictionary.
 - `albedo_ports`:
   [`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam) opens
   programs through ports with typed settings and events, selective reads, and
   the deadline kill, and `albedo_ports/subprocess` runs a bounded command with
   an environment allowlist.
+- [`albedo_file`](../packages/albedo_file/src/albedo_file.gleam): whole,
+  optional and byte-bounded reads by path; `replace`, an atomic replacement
+  through an exclusive temporary file whose mode is set before any byte, and
+  `write_private`, the synced 0600 one; and `with_lock`, a lock per absolute
+  path that waits `Forever` or `Within` a limit. A failed write is a typed
+  `WriteError`. Callers join a name to a directory with
+  `albedo_env/file_status.join`.
+- [`albedo_json`](../packages/albedo_json/src/albedo_json.gleam): `decode` reads
+  exactly one JSON value into native terms and answers a typed `DuplicateKey`,
+  `TrailingContent`, or `Invalid`; `encode` and `to_json` write a native term.
+  OTP's `json:decode/3` takes its object callbacks from Gleam, so the package
+  has no Erlang module.
 
 Two packages hold albedo's outbound HTTP client.
 
@@ -76,8 +95,31 @@ Two packages hold albedo's outbound HTTP client.
   Server-Sent Events parser. `feed` takes body bytes split anywhere and returns
   the events they complete, refusing one larger than the parser's limit.
 
-Albedo keeps its network policy and its own parts. `sdk/network` resolves a
-service's route from settings, and
+Two packages hold OAuth client pieces.
+
+- `albedo_oauth`: two modules.
+  - [`albedo_oauth/device`](../packages/albedo_oauth/src/albedo_oauth/device.gleam):
+    RFC 8628 device authorization. `Flow` takes the server, paths, encoded
+    bodies, headers, and `send`, a function from a `gleam/http` request to its
+    response. `authorize` returns the codes, verification URL, interval and
+    expiry, and `await_token` polls, calling the caller's `wait` before each
+    poll, until it returns the token response whole. Failures are a typed
+    `Error`.
+  - [`albedo_oauth/listener`](../packages/albedo_oauth/src/albedo_oauth/listener.gleam):
+    the loopback listener for a browser redirect, owned by the flow that calls
+    `listen`, showing the `Pages` the caller passes.
+- [`albedo_jwt`](../packages/albedo_jwt/src/albedo_jwt.gleam): `rs256` signs a
+  compact JWT for the caller's claims with the one RSA key in a PEM, PKCS1 or
+  PKCS8, and `sign` returns the bare RS256 signature. A bad key is a typed
+  `InvalidKey`. The package binds `public_key` from Gleam.
+
+Albedo keeps its network policy and its own parts. For a device sign-in,
+[`oauth.device_start`](../src/albedo/harness/sdk/oauth.gleam) passes a `send`
+through `sdk/http`, so the route applies, and a `wait` that reports progress and
+wakes on submitted input, and words each failure;
+[`oauth_flows`](../src/albedo/harness/sdk/oauth_flows.gleam) passes the listener
+albedo's pages. For outbound HTTP, `sdk/network` resolves a service's route from
+settings, and
 [`network_context.connection_options`](../src/albedo/harness/sdk/network_context.gleam)
 passes the current route and the roots
 [`harness/trust`](../src/albedo/harness/trust.gleam) filters. A parallel map's
@@ -116,21 +158,25 @@ albedo_clock     -> albedo_protect
 albedo_bytes     -> albedo_protect
 albedo_process   -> albedo_protect, albedo_clock
 albedo_ports     -> albedo_protect, albedo_clock
+albedo_file      -> albedo_protect, albedo_process
+albedo_json      -> albedo_protect
 albedo_http      -> albedo_protect, albedo_clock, albedo_bytes
 albedo_sse       -> albedo_bytes
+albedo_oauth     -> albedo_clock
+albedo_jwt       -> albedo_protect
 aws_sigv4           (none)
 aws_event_stream    (none)
 ```
 
 A package cannot call the SDK or any other albedo module. Take what the package
-needs as a parameter, such as the signing time, depend on another workspace
-package, or write the small helper inside the package. `aws_event_stream` keeps
-its own small `compact` and UTF-8 check rather than depending on `albedo_bytes`,
-so an AWS client takes no albedo helpers with it. Prefer Gleam. A direct
-`@external` to an OTP function such as `erlang:crc32` or `binary:copy` is
-acceptable. Add an `.erl` file only when Gleam cannot express the binding. Use
-only Hex packages that albedo already depends on, and add none without the
-maintainers' agreement.
+needs as a parameter, such as the signing time or the function that sends a
+device flow's requests, depend on another workspace package, or write the small
+helper inside the package. `aws_event_stream` keeps its own small `compact` and
+UTF-8 check rather than depending on `albedo_bytes`, so an AWS client takes no
+albedo helpers with it. Prefer Gleam. A direct `@external` to an OTP function
+such as `erlang:crc32` or `binary:copy` is acceptable. Add an `.erl` file only
+when Gleam cannot express the binding. Use only Hex packages that albedo already
+depends on, and add none without the maintainers' agreement.
 
 Keep the public API shaped for an outside caller. Return typed errors rather
 than strings, and keep albedo policy, such as Bedrock's signed content type, in
@@ -179,9 +225,9 @@ does not help: equal nonempty digests decide sameness. Nix builds are not
 affected in practice, because the digest also covers files that embed the
 daemon's store path, which changes when a package does. Restart the daemon after
 changing only a package until the digest covers every workspace application.
-Since the clock, protect, byte, environment, process, and port helpers, the HTTP
-client, and the SSE parser moved into packages, a change to any of them falls in
-this gap too.
+Since the clock, protect, byte, environment, process, port, file and JSON
+helpers, the HTTP client, the SSE parser, and the OAuth and JWT pieces moved
+into packages, a change to any of them falls in this gap too.
 
 ## Nix
 

@@ -257,23 +257,33 @@ values. At most eight sign-ins are active at once. A flow waits five minutes for
 the browser or a pasted code, and a finished record stays readable for fifteen
 minutes. Each flow process owns the listening socket of its loopback callback
 listener,
-[`oauth_listener.gleam`](../src/albedo/harness/sdk/oauth_listener.gleam), a
-small HTTP/1.1 server over `gen_tcp`. A process linked to the flow accepts
-connections, and each connection is answered by its own process linked to that
-loop. A connection writes its whole page and closes before its query reaches the
-flow, so a callback that ends the flow cannot cut off the browser's page. The
-flow closes the listening socket before the code exchange. That stops accepting
-but lets accepted connections finish. A killed or crashed flow takes the accept
-loop and its connections with it. Do not give the listener process names or
-other per-start atoms; sign-ins can repeat without bound. A busy preferred port
-moves to an ephemeral one unless the `Callback` is `fixed`. Other bind failures
-fail the sign-in. The flow asks the owner to commit the credential and its
-completed record in one settings group. A restart keeps the records. A live
-sign-in from before the restart reads as failed with `daemon_restarted`.
+[`albedo_oauth/listener`](../packages/albedo_oauth/src/albedo_oauth/listener.gleam),
+a small HTTP/1.1 server over `gen_tcp` that shows the pages `oauth_flows` passes
+it. A process linked to the flow accepts connections, and each connection is
+answered by its own process linked to that loop. A connection writes its whole
+page and closes before its query reaches the flow, so a callback that ends the
+flow cannot cut off the browser's page. The flow closes the listening socket
+before the code exchange. That stops accepting but lets accepted connections
+finish. A killed or crashed flow takes the accept loop and its connections with
+it. Do not give the listener process names or other per-start atoms; sign-ins
+can repeat without bound. A busy preferred port moves to an ephemeral one unless
+the `Callback` is `fixed`. Other bind failures fail the sign-in. The flow asks
+the owner to commit the credential and its completed record in one settings
+group. A restart keeps the records. A live sign-in from before the restart reads
+as failed with `daemon_restarted`.
 
 `exchange` receives the `Grant` with `issuer` set to the `iss` that the
 authorization response carried (RFC 9207), from either the browser callback or a
 pasted callback URL. `authorize` sees `None`.
+
+An RFC 8628 `DeviceFlow` runs through
+[`albedo_oauth/device`](../packages/albedo_oauth/src/albedo_oauth/device.gleam).
+`oauth.device_start` encodes the request bodies and supplies the albedo parts:
+requests go through [`sdk/http`](../src/albedo/harness/sdk/http.gleam), so the
+flow's network route applies, and before each poll the flow reports the declared
+progress text and waits its interval, unscaled, or until submitted input wakes
+it. The provider's `credential` builds the account from the whole token
+response, and each typed failure is worded in `oauth.gleam`.
 
 Mistral's
 [sign-in policy](../src/albedo/harness/extensions/mistral/sign_in.gleam) uses

@@ -277,13 +277,14 @@ handles. Expired handles and unreadable caches fall back inline. An unreadable
 cache is left unchanged. Newly uploaded handles become visible only after a
 successful cache write. A failed write leaves those images inline.
 
-The shared [`file.with_lock`](../src/albedo/harness/sdk/file.gleam) protects
-short cache reads and merges. Image readers and HTTP uploads run outside that
-lock. A separate home-wide upload slot admits one batch with four workers;
-`file.with_lock_timeout` waits at most 50 milliseconds for this optional work. A
-busy slot leaves missing images inline. Empty and fully cached requests skip
-upload admission. Locks are daemon-local and independent of credential
-transactions; they do not coordinate separate OS processes.
+The shared
+[`albedo_file.with_lock`](../packages/albedo_file/src/albedo_file.gleam)
+protects short cache reads and merges. Image readers and HTTP uploads run
+outside that lock. A separate home-wide upload slot admits one batch with four
+workers; its lock waits `Within` 50 milliseconds for this optional work. A busy
+slot leaves missing images inline. Empty and fully cached requests skip upload
+admission. Locks are daemon-local and independent of credential transactions;
+they do not coordinate separate OS processes.
 
 A file-related 4xx rejection quarantines the caller and advances the account's
 in-memory generation under the cache lock before attempting a purge. Uploads

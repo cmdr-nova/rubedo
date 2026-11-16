@@ -51,7 +51,8 @@ version, wait up to 25 seconds if it has not advanced, then read storage again.
 Saving and deleting publish only after the ledger operation commits. Keep
 version and storage decisions in the artifact extension.
 
-The typed [`sdk/subscriptions`](../src/albedo/harness/sdk/subscriptions.gleam)
+The typed
+[`albedo_process/subscriptions`](../packages/albedo_process/src/albedo_process/subscriptions.gleam)
 capability supplies one-shot wakeups in the stable `artifacts` namespace, keyed
 by artifact ID. It carries no version or event history. Multiple requests can
 wait on the same key. Each call admits one subscription without a global cap, so

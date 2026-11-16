@@ -23,11 +23,12 @@ model maps together. It parses one file revision once. A revision is the file's
 size and modification time from
 [`albedo_env/file_revision`](../packages/albedo_env/src/albedo_env/file_revision.gleam).
 One caller parses a revision while the others wait on the catalog's
-[`sdk/file`](../src/albedo/harness/sdk/file.gleam) path lock. The maps are
-shared through [`sdk/pinned`](../src/albedo/harness/sdk/pinned.gleam) without
-copying them. The index is saved beside the catalog as `models.json.index` in
-version 4. A version 3 index from an earlier daemon is still read, and the next
-parse writes version 4. The fetch goes through
+[`albedo_file`](../packages/albedo_file/src/albedo_file.gleam) path lock. The
+maps are shared through
+[`albedo_process/pinned`](../packages/albedo_process/src/albedo_process/pinned.gleam)
+without copying them. The index is saved beside the catalog as
+`models.json.index` in version 4. A version 3 index from an earlier daemon is
+still read, and the next parse writes version 4. The fetch goes through
 [`sdk/cached_fetch`](../src/albedo/harness/sdk/cached_fetch.gleam). The
 [catalogue module](../src/albedo/harness/extensions/models/catalogue.gleam)
 bounds fetched catalogs at 32 MiB and answers lookups and listings from those

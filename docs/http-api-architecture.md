@@ -66,7 +66,7 @@ recovery sequence:
    the home directory. This is the commit decision, before any destination
    replacement.
 4. Recovery replaces destination files sequentially through
-   [`credential_store.write`](../src/albedo/harness/sdk/credential_store.gleam).
+   [`albedo_file.write_private`](../packages/albedo_file/src/albedo_file.gleam).
    Each write uses a private temporary file with mode `0600`, syncs the bytes,
    and renames the file. Recovery then syncs the home directory.
 5. The owner removes the recovery record and syncs the directory before

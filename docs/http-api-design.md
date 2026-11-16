@@ -129,7 +129,9 @@ Optional extension intake routes declare their own authentication policy.
 ### Encoding, limits, and pagination
 
 The SDK [`http_api.gleam`](../src/albedo/harness/sdk/http_api.gleam) owns the
-response limit, strict JSON decoding, and paging tokens. The daemon
+response limit, request decoding, and paging tokens. It decodes with
+[`albedo_json`](../packages/albedo_json/src/albedo_json.gleam), which refuses
+duplicate keys and trailing content. The daemon
 [`http_api.gleam`](../src/albedo/daemon/http_api.gleam) owns request body
 limits. [`http_coding.gleam`](../src/albedo/daemon/http_coding.gleam) owns
 content-coding negotiation.
