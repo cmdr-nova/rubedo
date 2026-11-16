@@ -382,3 +382,20 @@ class RowLinksTest(unittest.TestCase):
             self.assertIn(produced, (first, None), rows)
             self.assertEqual(sent, second, rows)
         self.assertIn(None, [produced for _, produced, _ in middle])
+
+    @exclusive
+    def test_a_restart_keeps_the_one_boundary_of_unlinked_rows(self):
+        # Rows written before links existed stay unlinked through a boundary
+        # recorded once; a later boot must not record another.
+        provider = Provider(lambda _request: text("done"))
+        self.addCleanup(provider.close)
+        with Albedo(provider, protocol="responses") as app:
+            session = app.session()
+            app.prompt(session, "before the restart").close()
+            app.idle(session)
+            app.restart()
+            app.restart()
+            database = f"file:{app.home / 'albedo.sqlite'}?mode=ro"
+            with sqlite3.connect(database, uri=True) as db:
+                boundaries = db.execute("SELECT since FROM transcript_links").fetchall()
+        self.assertEqual(boundaries, [(0,)])

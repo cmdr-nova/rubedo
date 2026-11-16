@@ -543,7 +543,7 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
         // the last of them, and no call claims to have first sent them.
         use _ <- result.try(store.exec(
           db,
-          "CREATE TABLE IF NOT EXISTS transcript_links(since INTEGER NOT NULL); INSERT INTO transcript_links(since) SELECT COALESCE(MAX(seq),0) FROM transcript WHERE NOT EXISTS (SELECT 1 FROM transcript_links); CREATE INDEX IF NOT EXISTS transcript_unsent ON transcript(session,seq) WHERE first_sent_by IS NULL",
+          "CREATE TABLE IF NOT EXISTS transcript_links(since INTEGER NOT NULL); INSERT INTO transcript_links(since) SELECT (SELECT COALESCE(MAX(seq),0) FROM transcript) WHERE NOT EXISTS (SELECT 1 FROM transcript_links); CREATE INDEX IF NOT EXISTS transcript_unsent ON transcript(session,seq) WHERE first_sent_by IS NULL",
         ))
         use _ <- result.try(store.exec(
           db,
