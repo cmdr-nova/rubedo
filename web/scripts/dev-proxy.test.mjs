@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'vite';
+import { createServer, loadConfigFromFile } from 'vite';
 
 const web = fileURLToPath(new URL('..', import.meta.url));
 const reached = [];
@@ -30,11 +30,25 @@ before(async () => {
   );
   process.env.ALBEDO_HOME = home;
   const port = await freePort();
+  // Only the config's server options are under test. Its plugins stay out:
+  // with them, Vite pre-bundles the client's dependencies when the server
+  // starts. With no cache, as in every CI run, that grew this process past
+  // 1.5 GB while the gate's other suites started.
+  const { config } = await loadConfigFromFile(
+    { command: 'serve', mode: 'development' },
+    join(web, 'vite.config.ts'),
+  );
   vite = await createServer({
+    configFile: false,
     root: web,
-    configFile: join(web, 'vite.config.ts'),
     logLevel: 'silent',
-    server: { host: '127.0.0.1', port, strictPort: true },
+    server: {
+      ...config.server,
+      host: '127.0.0.1',
+      port,
+      strictPort: true,
+      watch: null,
+    },
   });
   await vite.listen();
   origin = `http://127.0.0.1:${port}`;

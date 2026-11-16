@@ -28,6 +28,15 @@ less than 1 GiB available. `ALBEDO_TEST_*_JOBS` variables can override the
 calculated limits. These limits control concurrency, not process memory
 allocations.
 
+The suites start together, so the gate's peak memory is what they all hold at
+that moment. CI's [workflow](../.tangled/workflows/test.yml) puts `TMPDIR` and
+`ALBEDO_TEST_TMP` under `/dev/shm`, so scratch files use the same memory. Do not
+let a test start background work that it does not check. For example,
+[dev-proxy.test.mjs](../web/scripts/dev-proxy.test.mjs) loads only the server
+options from `vite.config.ts`. With the config's plugins, Vite pre-bundles the
+client's dependencies when its server starts, and CI's fresh `node_modules` has
+no cache for that work.
+
 ## Expected reports in `gleam test`
 
 Some tests provoke failure paths on purpose, and the daemon code they drive logs
