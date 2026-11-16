@@ -59,8 +59,8 @@ of deliveries at a time. It runs once when a daemon upgrades, before the service
 takes requests, and `webhook_upgrades`, a table no transfer carries, remembers
 that it ran. It runs again for the sessions an import brings, in the transfer
 adapter's `activate` as the import goes live, so a move from an older daemon
-shows its receipts at once. Filing adds no column to `mail` or
-`webhook_deliveries`, so a move to an older daemon still works.
+shows its receipts at once. Only moves from an older daemon to a newer one are
+supported; see [moves between versions](workspaces.md#moves-between-versions).
 
 A delivery to a hook whose session moved to another daemon is refused with
 status 410. The service tells the session once through

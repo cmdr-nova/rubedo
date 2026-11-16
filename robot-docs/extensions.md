@@ -411,15 +411,16 @@ or the letters waiting for some sessions, which `mail.pending_limit` bounds, not
 about every row an extension ever kept. Do not filter a page by a core fact by
 walking the extension's history in Gleam. Page from the side whose index the
 filter selects, as webhooks' receipts page the letters filed under their hook in
-the state the page asks for. Do not add a column to a table a transfer carries
-to keep such a fact: a transfer exports every column, and a daemon refuses a
-segment with a column its own table lacks, so moves to older daemons would fail.
-Keep a grouping in a column the table already has, as `input.Filed` keeps it in
-the letter's key, and keep local bookkeeping in a table no transfer carries, as
-webhooks' `webhook_upgrades` does. Settle an owner's imported rows in its
-transfer adapter's `activate`, which runs as the import goes live. `schedule`
-reads its first 25 due jobs and reads again without any importing session's, so
-those jobs never crowd out others.
+the state the page asks for. A grouping can live in a column the table already
+has, as `input.Filed` keeps it in the letter's key. Keep local bookkeeping that
+should not travel in a table no transfer carries, as webhooks'
+`webhook_upgrades` does. Adding a column to a carried table is allowed: moves
+are supported only from an older daemon to a newer one, and a move to an older
+daemon whose tables lack the column is refused at staging. See
+[moves between versions](workspaces.md#moves-between-versions). Settle an
+owner's imported rows in its transfer adapter's `activate`, which runs as the
+import goes live. `schedule` reads its first 25 due jobs and reads again without
+any importing session's, so those jobs never crowd out others.
 
 The host gives each extension a
 [`storage.Storage`](../src/albedo/harness/sdk/storage.gleam) handle that carries
