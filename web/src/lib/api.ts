@@ -98,8 +98,6 @@ export function listSessions(signal?: AbortSignal): Promise<Session[]> {
   );
 }
 
-export type EntryKind = HistoryEntry['kind'];
-
 export type ContentPart = HistoryEntry['content'][number];
 
 export type HistoryEntry = components['schemas']['HistoryEntry'];
@@ -985,7 +983,6 @@ export function finishMove(transferId: string): Promise<Move> {
 export type McpServer = components['schemas']['MCPDefinition'] & {
   name: string;
 };
-export type McpAuth = components['schemas']['MCPAuth'];
 export type Login = components['schemas']['Login'];
 
 // Provider accounts (the TUI's /login): sign-ins, saved API keys, renames and

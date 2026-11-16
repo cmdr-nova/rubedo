@@ -466,7 +466,6 @@
   );
 
   // A lane's jobs, packed into as few tracks as keep them from overlapping.
-  const JOB_ROW = 17;
   // A job is drawn at least JOB_MIN wide, so tracks are packed by where jobs end on screen.
   const JOB_MIN = 18;
   function packed(lane: Lane) {

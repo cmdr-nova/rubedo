@@ -54,10 +54,6 @@ export function credential(s: McpServer): Credential {
 export const oauthCapable = (s: McpServer) =>
   s.transport === 'http' && credential(s).kind === 'oauth';
 
-/** The server really uses OAuth: signed in at least once, or it asked. */
-export const usesOAuth = (s: McpServer) =>
-  oauthCapable(s) && s.auth.state !== 'none';
-
 /** The page's one nagging condition: on, OAuth-capable, and blocked on the user. */
 export const needsSignIn = (s: McpServer) =>
   s.enabled &&
