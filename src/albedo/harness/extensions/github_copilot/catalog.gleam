@@ -13,6 +13,7 @@ import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/settings
 import albedo_bytes/digest
 import albedo_file
+import albedo_http/buffered
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -77,7 +78,7 @@ fn models(
   use #(status, body) <- result.try(http.get(
     access.session.endpoint <> "/models",
     accounts.headers(access.session.token, False),
-    http.Timeouts(10_000, 5000),
+    buffered.Timeouts(10_000, 5000),
   ))
   case status {
     200 -> {

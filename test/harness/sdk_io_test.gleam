@@ -5,6 +5,7 @@
 import albedo/harness/extensions/vertex/auth
 import albedo/harness/sdk/http
 import albedo/harness/sdk/usage_feed
+import albedo_http/buffered
 import albedo_ports/subprocess
 import gleam/option.{None, Some}
 import gleam/string
@@ -12,7 +13,7 @@ import gleam/string
 pub fn request_without_body_preserves_headers_status_and_bytes_test() -> Nil {
   with_endpoint(fn(url) {
     let assert Ok(response) =
-      http.request("gEt", url, [], None, http.Timeouts(1000, 1000))
+      http.request("gEt", url, [], None, buffered.Timeouts(1000, 1000))
     assert response.status == 418
     assert response.body == <<0, 255, 42>>
     assert response.headers |> has_header("x-sdk-fixture", "present")
@@ -26,8 +27,8 @@ pub fn request_with_body_sends_content_type_and_bytes_test() -> Nil {
         "POST",
         url,
         [],
-        Some(http.Body("application/octet-stream", <<0, 255, 42>>)),
-        http.Timeouts(1000, 1000),
+        Some(buffered.Body("application/octet-stream", <<0, 255, 42>>)),
+        buffered.Timeouts(1000, 1000),
       )
     assert response.status == 418
     assert response.body == <<0, 255, 42>>
@@ -52,7 +53,7 @@ fn has_header(
 pub fn connection_failure_retains_native_detail_test() -> Nil {
   with_unreachable(fn(url) {
     let assert Error(detail) =
-      http.request("gEt", url, [], None, http.Timeouts(1000, 1000))
+      http.request("gEt", url, [], None, buffered.Timeouts(1000, 1000))
     assert string.contains(detail, "socket_closed_remotely")
       || string.contains(detail, "econnreset")
   })
@@ -111,7 +112,7 @@ pub fn unsupported_methods_fail_before_transport_test() -> Nil {
       "http://invalid",
       [],
       None,
-      http.Timeouts(1000, 1000),
+      buffered.Timeouts(1000, 1000),
     )
     == Error("unsupported HTTP method")
 }

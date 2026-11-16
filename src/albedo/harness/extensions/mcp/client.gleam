@@ -15,6 +15,7 @@ import albedo/harness/sdk/http as service_http
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
 import albedo_clock
+import albedo_http/buffered
 import albedo_http/route
 import albedo_ports
 import albedo_ports/subprocess
@@ -1439,7 +1440,7 @@ fn shut(state: State, failure: StartError) -> Nil {
           post_headers(headers, Some(session), era, [])
             |> bearer(current_token(auth)),
           None,
-          service_http.Timeouts(delete_ms, delete_ms),
+          buffered.Timeouts(delete_ms, delete_ms),
         )
       Nil
     }

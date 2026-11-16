@@ -8,6 +8,7 @@ import albedo_bytes/digest
 import albedo_bytes/ids
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_http/buffered
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -220,7 +221,7 @@ fn post(
       "https://platform.claude.com/v1/oauth/token",
       [#("accept", "application/json")],
       json.object(fields),
-      http.Timeouts(30_000, 10_000),
+      buffered.Timeouts(30_000, 10_000),
     )
   {
     Ok(#(200, body)) -> token(body)
@@ -318,7 +319,7 @@ pub fn profile(
     http.get(
       "https://api.anthropic.com/api/oauth/profile",
       [#("authorization", "Bearer " <> access), #("accept", "application/json")],
-      http.Timeouts(30_000, 10_000),
+      buffered.Timeouts(30_000, 10_000),
     )
   {
     Ok(#(200, body)) -> {

@@ -7,6 +7,7 @@ import albedo/harness/sdk/credentials
 import albedo/harness/sdk/http
 import albedo/openai_api/types
 import albedo_file
+import albedo_http/buffered
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -206,7 +207,7 @@ fn pages(
       "" -> ""
       _ -> "&after_id=" <> after
     }
-  case http.get(url, headers, http.Timeouts(20_000, 10_000)) {
+  case http.get(url, headers, buffered.Timeouts(20_000, 10_000)) {
     Ok(#(200, body)) ->
       case json.parse_bits(body, page_decoder()) {
         Error(_) -> Error("Anthropic model list is not valid")

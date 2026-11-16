@@ -10,6 +10,7 @@ import albedo/harness/sdk/usage_feed
 import albedo/openai_api/types
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_http/buffered
 import gleam/bit_array
 import gleam/bool
 import gleam/dict
@@ -271,7 +272,7 @@ fn post(fields: List(#(String, String))) -> Result(#(Int, BitArray), String) {
     "https://auth.openai.com/api/accounts/oauth/token",
     [#("accept", "application/json")],
     fields,
-    http.Timeouts(15_000, 10_000),
+    buffered.Timeouts(15_000, 10_000),
   )
 }
 

@@ -5,6 +5,7 @@ import albedo/harness/extensions/antigravity/errors
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/http
 import albedo_clock
+import albedo_http/buffered
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -256,13 +257,13 @@ fn call(
   ]
   let response = case body {
     None ->
-      http.get(context.base <> path, headers, http.Timeouts(30_000, 10_000))
+      http.get(context.base <> path, headers, buffered.Timeouts(30_000, 10_000))
     Some(body) ->
       http.post_json(
         context.base <> path,
         headers,
         body,
-        http.Timeouts(30_000, 10_000),
+        buffered.Timeouts(30_000, 10_000),
       )
   }
   use #(status, body) <- result.try(

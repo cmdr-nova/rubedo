@@ -1,8 +1,9 @@
 """Private, fail-closed transport build for real Antigravity adapter scenarios.
 
-The runner still owns startup and teardown. Only its copied streaming
-transport is redirected; production source, profiles and endpoint policy are
-unchanged.
+The runner still owns startup and teardown. Only the copied HTTP clients'
+seams are replaced: the streaming transport's destination is redirected and
+the buffered client's httpc call refused. Production source, profiles and
+endpoint policy are unchanged.
 """
 
 import json
@@ -22,18 +23,9 @@ GEMINI = "gemini-3-flash"
 CLAUDE = "claude-opus-5-5"
 GUARD = Path(__file__).with_name("albedo_antigravity_offline.erl")
 TRANSPORT = "albedo_http"
-HTTPC = "albedo_httpc"
+BUFFERED = "albedo_http@buffered"
 # The OTP application each replaced module ships in.
-APPLICATIONS = {TRANSPORT: "albedo_http", HTTPC: "albedo"}
-
-# No inets entry point in the private build can contact a provider. Retain
-# the production exports so an added front door fails fixture setup.
-HTTP_STUB = """-module(albedo_httpc).
--export([get/4, request/6, request/7]).
-get(U, H, T, C) -> request(get, U, H, none, T, C).
-request(M, U, H, B, T, C) -> request(M, U, H, B, T, C, true).
-request(_, _, _, _, _, _, _) -> {error, offline_fixture}.
-"""
+APPLICATIONS = {TRANSPORT: "albedo_http", BUFFERED: "albedo_http"}
 
 
 # The streaming client's routing seam, `destination` in albedo_http.gleam,
@@ -41,6 +33,22 @@ request(_, _, _, _, _, _, _) -> {error, offline_fixture}.
 SEAM = (
     "[{function, _, destination, 2, Clauses}] = [F || {function, _, destination, 2, _} = F <- Forms], "
     "[{clause, _, [{var, _, Url}, {var, _, '_'}], [], [{var, _, Url}]}] = Clauses"
+)
+
+# The buffered client's one call into httpc, `exchange` in
+# albedo_http/buffered.gleam. No inets entry point in the private build may
+# contact a provider, so no other function may call httpc or capture one of
+# its functions: one that does is an added front door, and setup fails.
+EXCHANGE = (
+    "Names = fun Names({remote, _, {atom, _, httpc}, _}) -> true; "
+    "Names({function, {atom, _, httpc}, _, _}) -> true; "
+    "Names(T) when is_tuple(T) -> Names(tuple_to_list(T)); "
+    "Names([H | Rest]) -> Names(H) orelse Names(Rest); "
+    "Names(_) -> false end, "
+    "[{function, _, exchange, 3, [{clause, _, [_, _, _], [], Body}]}] = "
+    "[F || {function, _, exchange, 3, _} = F <- Forms], "
+    "true = Names(Body), "
+    "[] = [N || {function, _, N, _, _} = F <- Forms, N =/= exchange, Names(F)]"
 )
 
 
@@ -60,43 +68,36 @@ def compile_offline(ebin: Path, source: Path, home: Path, target: str) -> None:
         "destination(Url, Headers) -> albedo_antigravity_offline:route("
         f"Url, Headers, {literal(target)}, {literal(str(home))})."
     )
-    # Rewrite the build's generated Erlang for the transport, read back from
-    # its debug info, so only `destination` differs from production.
-    built = ROOT / f"build/dev/erlang/{APPLICATIONS[TRANSPORT]}/ebin/{TRANSPORT}.beam"
-    patch = f"""
-        {{ok, {{Module, [{{debug_info, {{debug_info_v1, Backend, Data}}}}]}}}} =
-            beam_lib:chunks({chars(str(built))}, [debug_info]),
-        {{ok, Forms}} = Backend:debug_info(erlang_v1, Module, Data, []),
-        Seam = try {SEAM}, ok catch error:_ -> changed end,
-        Seam =:= ok orelse begin
-            io:format(standard_error, "stream transport interception point changed~n", []),
-            halt(1)
-        end,
-        {{ok, Tokens, _}} = erl_scan:string({chars(routed)}),
-        {{ok, Routed}} = erl_parse:parse_form(Tokens),
-        Patched = [case F of {{function, _, destination, 2, _}} -> Routed; _ -> F end || F <- Forms],
-        {{ok, Module, Beam}} = compile:forms(Patched, [debug_info, binary, return_errors]),
-        ok = file:write_file({chars(str(ebin / (TRANSPORT + ".beam")))}, Beam),
-        halt().
-    """
-    patched = subprocess.run(
-        ["erl", "-noshell", "-eval", patch], capture_output=True, text=True
-    )
-    if patched.returncode != 0:
-        raise AssertionError(patched.stderr or patched.stdout)
-    source.mkdir()
-    original = (ROOT / "src/albedo/harness/sdk/albedo_httpc.erl").read_text()
-
-    def exports(text: str) -> set[str]:
-        return set(
-            re.findall(
-                r"\b[a-z_]+/[0-9]+", text.split("-export([", 1)[1].split("]).", 1)[0]
-            )
+    offline = "exchange(_, _, _) -> {error, offline_fixture}."
+    # Rewrite the build's generated Erlang for each module, read back from
+    # its debug info, so only its seam differs from production.
+    for module, check, name, replacement in [
+        (TRANSPORT, SEAM, "destination", routed),
+        (BUFFERED, EXCHANGE, "exchange", offline),
+    ]:
+        built = ROOT / f"build/dev/erlang/{APPLICATIONS[module]}/ebin/{module}.beam"
+        patch = f"""
+            {{ok, {{Module, [{{debug_info, {{debug_info_v1, Backend, Data}}}}]}}}} =
+                beam_lib:chunks({chars(str(built))}, [debug_info]),
+            {{ok, Forms}} = Backend:debug_info(erlang_v1, Module, Data, []),
+            Seam = try {check}, ok catch error:_ -> changed end,
+            Seam =:= ok orelse begin
+                io:format(standard_error, "{module} interception point changed~n", []),
+                halt(1)
+            end,
+            {{ok, Tokens, _}} = erl_scan:string({chars(replacement)}),
+            {{ok, Replaced}} = erl_parse:parse_form(Tokens),
+            Patched = [case F of {{function, _, {name}, _, _}} -> Replaced; _ -> F end || F <- Forms],
+            {{ok, Module, Beam}} = compile:forms(Patched, [debug_info, binary, return_errors]),
+            ok = file:write_file({chars(str(ebin / (module + ".beam")))}, Beam),
+            halt().
+        """
+        patched = subprocess.run(
+            ["erl", "-noshell", "-eval", patch], capture_output=True, text=True
         )
-
-    if exports(original) != exports(HTTP_STUB):
-        raise AssertionError("non-streaming HTTP exports changed")
-    (source / f"{HTTPC}.erl").write_text(HTTP_STUB)
+        if patched.returncode != 0:
+            raise AssertionError(patched.stderr or patched.stdout)
+    source.mkdir()
     subprocess.run(
         [
             "erlc",

@@ -1,6 +1,7 @@
 //// OpenAI-compatible /models lists. Providers retain their eligibility filters.
 
 import albedo/harness/sdk/http
+import albedo_http/buffered
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -78,7 +79,7 @@ pub fn fetch(
       #("accept", "application/json"),
       #("user-agent", agent),
     ]),
-    http.Timeouts(timeout_ms, 5000),
+    buffered.Timeouts(timeout_ms, 5000),
   )
 }
 

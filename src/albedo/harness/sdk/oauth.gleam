@@ -6,6 +6,7 @@
 import albedo/harness/sdk/accounts
 import albedo/harness/sdk/http
 import albedo_clock
+import albedo_http/buffered
 import albedo_oauth/device
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -193,8 +194,8 @@ fn device_send(
     "post",
     uri.to_string(request.to_uri(sent)),
     headers,
-    Some(http.Body(content_type, sent.body)),
-    http.Timeouts(30_000, 10_000),
+    Some(buffered.Body(content_type, sent.body)),
+    buffered.Timeouts(30_000, 10_000),
   )
   |> result.map(fn(answer) {
     response.new(answer.status) |> response.set_body(answer.body)

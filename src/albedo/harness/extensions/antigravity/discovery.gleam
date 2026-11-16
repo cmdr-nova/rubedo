@@ -10,6 +10,7 @@ import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
 import albedo_bytes/text
 import albedo_file
+import albedo_http/buffered
 import albedo_process/once
 import albedo_protect
 import gleam/bit_array
@@ -75,7 +76,7 @@ fn manifest_version() -> String {
   ]
   let version = {
     use #(status, body) <- result.try(
-      http.get(manifest_url, headers, http.Timeouts(5000, 5000))
+      http.get(manifest_url, headers, buffered.Timeouts(5000, 5000))
       |> result.replace_error(Nil),
     )
     use <- guard(status == 200)
@@ -107,7 +108,7 @@ fn fetch_models(token: String, version: String) -> Result(String, String) {
       endpoint <> "/v1internal:fetchAvailableModels",
       headers,
       json.object([]),
-      http.Timeouts(15_000, 10_000),
+      buffered.Timeouts(15_000, 10_000),
     )
   {
     Ok(#(200, body)) ->

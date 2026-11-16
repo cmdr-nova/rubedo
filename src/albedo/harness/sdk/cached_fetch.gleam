@@ -13,6 +13,7 @@ import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/http
 import albedo/harness/sdk/network_context
 import albedo_file
+import albedo_http/buffered
 import albedo_process/once
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -136,7 +137,7 @@ fn fetch(
     http.get(
       url,
       headers,
-      http.Timeouts(
+      buffered.Timeouts(
         request_ms: fetch_timeout_ms,
         connect_ms: connect_timeout_ms,
       ),

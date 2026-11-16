@@ -4,6 +4,7 @@
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/http
 import albedo_clock
+import albedo_http/buffered
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -126,7 +127,7 @@ fn refresh(app: App, previous: Tokens) -> Result(Tokens, String) {
         #("refresh_token", previous.refresh),
         #("grant_type", "refresh_token"),
       ],
-      http.Timeouts(15_000, 10_000),
+      buffered.Timeouts(15_000, 10_000),
     )
     |> result.replace_error(app.name <> " token refresh failed"),
   )
@@ -178,7 +179,7 @@ pub fn exchange(
       #("grant_type", "authorization_code"),
       #("redirect_uri", redirect),
     ],
-    http.Timeouts(30_000, 10_000),
+    buffered.Timeouts(30_000, 10_000),
   ))
   use _ <- result.try(case status {
     200 -> Ok(Nil)
@@ -212,7 +213,7 @@ pub fn email(url: String, access: String) -> String {
     http.get(
       url,
       [#("authorization", "Bearer " <> access)],
-      http.Timeouts(30_000, 10_000),
+      buffered.Timeouts(30_000, 10_000),
     )
   {
     Ok(#(200, body)) ->

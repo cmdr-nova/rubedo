@@ -11,6 +11,7 @@ import albedo/openai_api/catalog as model_catalog
 import albedo/openai_api/types
 import albedo_clock
 import albedo_env
+import albedo_http/buffered
 import albedo_process/memo
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -414,7 +415,7 @@ fn copilot_user(access: String) -> Result(Dict(String, Dynamic), Nil) {
     http.get(
       github_api() <> "/copilot_internal/user",
       headers(access, True),
-      http.Timeouts(10_000, 5000),
+      buffered.Timeouts(10_000, 5000),
     )
   {
     Ok(#(200, body)) ->
@@ -463,7 +464,7 @@ fn mint(github: String) -> Result(Session, String) {
   use #(status, body) <- result.try(http.get(
     github_api() <> "/copilot_internal/v2/token",
     headers(github, True),
-    http.Timeouts(10_000, 5000),
+    buffered.Timeouts(10_000, 5000),
   ))
   case status {
     200 -> {

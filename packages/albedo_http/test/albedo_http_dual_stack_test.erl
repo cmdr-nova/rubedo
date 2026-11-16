@@ -2,7 +2,7 @@
 %% must still connect. Name resolution is outside the client's control, so
 %% this registers names with only an IPv4 or IPv6 address and checks that the
 %% client reaches the host over whichever family answers, even when the other
-%% refuses.
+%% refuses. The buffered client's httpc route is checked the same way.
 -module(albedo_http_dual_stack_test).
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("public_key/include/public_key.hrl").
@@ -145,6 +145,55 @@ https_checks_dns_and_ip_certificate_identity_test() ->
             {?V4, "wrong.dual-stack.test", wrong_name}
         ]
     ).
+
+%% The buffered client's direct route goes through httpc, which reaches a
+%% name over IPv4 only unless its address family is set to try IPv6 first.
+buffered_direct_requests_reach_either_family_test() ->
+    lists:foreach(
+        fun({Address, Name}) ->
+            with_listener(Address, fun(Port) ->
+                with_hosts([{Address, Name}], fun() ->
+                    URL = iolist_to_binary(io_lib:format("http://~s:~B/", [Name, Port])),
+                    ?assertMatch({ok, {response, 200, _, <<"ok">>}}, buffered(URL))
+                end)
+            end)
+        end,
+        [{?V6, "httpc-v6.dual-stack.test"}, {?V4, "httpc-v4.dual-stack.test"}]
+    ).
+
+%% httpc verifies the server against the options' roots and the URL's name.
+buffered_direct_https_checks_the_certificate_identity_test() ->
+    lists:foreach(
+        fun({Host, Expected}) ->
+            with_tls_servers([?V4], none, fun(Port, Servers, Ref) ->
+                with_hosts([{?V4, Host}], fun() ->
+                    case Expected of
+                        trusted ->
+                            ?assertMatch(
+                                {ok, {response, 200, _, <<"ok">>}}, buffered(tls_url(Host, Port))
+                            );
+                        wrong_name ->
+                            ?assertMatch({error, {httpc, _}}, buffered(tls_url(Host, Port)))
+                    end,
+                    await_servers(Servers, Ref)
+                end)
+            end)
+        end,
+        [{"tls.dual-stack.test", trusted}, {"wrong.dual-stack.test", wrong_name}]
+    ).
+
+%% Without TLS servers running, no roots: a direct request still reads the
+%% options' trust, which OTP's store would answer only where the machine has
+%% one.
+buffered(URL) ->
+    Options =
+        case options() of
+            {options, Route, system_roots, Guard} ->
+                {options, Route, {roots, fun() -> [] end}, Guard};
+            Trusting ->
+                Trusting
+        end,
+    'albedo_http@buffered':send(Options, <<"GET">>, URL, [], none, {timeouts, 3000, 3000}, true).
 
 fetch(Host, Port) ->
     URL = iolist_to_binary(io_lib:format("http://~s:~B/", [Host, Port])),

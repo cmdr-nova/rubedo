@@ -5,6 +5,7 @@
 
 import albedo_clock
 import albedo_file
+import albedo_http/buffered
 import albedo_process/once
 import gleam/bit_array
 import gleam/crypto
@@ -60,7 +61,7 @@ fn fetch(
     http.get_with_headers(
       url,
       [#("user-agent", "albedo"), ..headers],
-      http.Timeouts(20_000, 10_000),
+      buffered.Timeouts(20_000, 10_000),
     )
   {
     Ok(#(status, headers, body)) ->

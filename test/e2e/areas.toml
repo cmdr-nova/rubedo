@@ -491,6 +491,23 @@
   "context_test.py",
   "prompt_test.py",
 ]
+# The buffered client behind sign-ins, catalogs and service calls; the
+# Antigravity fixture refuses its httpc seam.
+"packages/albedo_http/src/albedo_http/buffered.gleam" = [
+  "anthropic_api_test.py",
+  "antigravity_test.py",
+  "integration_test.py",
+  "context_test.py",
+  "prompt_test.py",
+  "mcp_http_test.py",
+  "github_copilot_test.py",
+  "bedrock_effort_catalog_test.py",
+  "fast_mode_test.py",
+  "mistral_test.py",
+  "opencode_go_login_test.py",
+  "model_catalogs_test.py",
+  "provider_protocols_test.py",
+]
 # The streaming client every provider request goes through.
 "packages/albedo_http/**" = [
   "antigravity_test.py",
@@ -518,21 +535,6 @@
   "events_test.py",
 ]
 "src/albedo/openai_api/degenerate.gleam" = ["python_test.py"]
-"src/albedo/harness/sdk/albedo_httpc.erl" = [
-  "anthropic_api_test.py",
-  "antigravity_test.py",
-  "integration_test.py",
-  "context_test.py",
-  "prompt_test.py",
-  "mcp_http_test.py",
-  "github_copilot_test.py",
-  "bedrock_effort_catalog_test.py",
-  "fast_mode_test.py",
-  "mistral_test.py",
-  "opencode_go_login_test.py",
-  "model_catalogs_test.py",
-  "provider_protocols_test.py",
-]
 "src/albedo/harness/extensions/imagegen/**" = ["imagegen_test.py"]
 "src/albedo/harness/extensions/codex/imagegen*.gleam" = ["imagegen_test.py"]
 "src/albedo/harness/extensions/codex/images.gleam" = ["imagegen_test.py"]

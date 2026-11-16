@@ -6,6 +6,7 @@
 import albedo/harness/sdk/http
 import albedo_clock
 import albedo_file
+import albedo_http/buffered
 import albedo_jwt
 import gleam/bit_array
 import gleam/dynamic/decode
@@ -244,9 +245,11 @@ fn http_request(
     })
   let body =
     option.map(body, fn(text) {
-      http.Body(content_type, bit_array.from_string(text))
+      buffered.Body(content_type, bit_array.from_string(text))
     })
-  case http.request(method, url, headers, body, http.Timeouts(30_000, 10_000)) {
+  case
+    http.request(method, url, headers, body, buffered.Timeouts(30_000, 10_000))
+  {
     Ok(response) -> #(
       response.status,
       bit_array.to_string(response.body) |> result.unwrap(""),

@@ -8,6 +8,7 @@ import albedo/harness/sdk/http
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/web_search
 import albedo_bytes/scalars
+import albedo_http/buffered
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/int
@@ -79,7 +80,7 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
       string.remove_suffix(endpoint, "/") <> "/search",
       [#("x-api-key", key), #("accept", "application/json")],
       body,
-      http.Timeouts(60_000, 10_000),
+      buffered.Timeouts(60_000, 10_000),
     )
     |> result.replace_error("Exa could not be reached"),
   )

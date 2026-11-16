@@ -9,6 +9,7 @@ import albedo_bytes/digest
 import albedo_bytes/ids
 import albedo_clock
 import albedo_file
+import albedo_http/buffered
 import albedo_process/flag
 import albedo_process/memo
 import albedo_process/parallel
@@ -294,8 +295,8 @@ fn upload(
       #("anthropic-beta", "files-api-2025-04-14"),
       #("accept", "application/json"),
     ],
-    Some(http.Body("multipart/form-data; boundary=" <> boundary, body)),
-    http.Timeouts(30_000, 10_000),
+    Some(buffered.Body("multipart/form-data; boundary=" <> boundary, body)),
+    buffered.Timeouts(30_000, 10_000),
   ))
   case response.status {
     200 -> metadata(response.body, bit_array.byte_size(bytes))

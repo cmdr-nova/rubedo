@@ -22,6 +22,7 @@ import albedo_bytes/term
 import albedo_bytes/text as patterns
 import albedo_clock
 import albedo_file
+import albedo_http/buffered
 import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -895,7 +896,7 @@ fn register(
       "post",
       endpoint,
       [],
-      Some(http.Body("application/json", bit_array.from_string(body))),
+      Some(buffered.Body("application/json", bit_array.from_string(body))),
     )
   {
     Ok(#(status, Some(answer))) if status == 200 || status == 201 ->
@@ -1137,7 +1138,7 @@ fn token_request(client: Object, form: List(#(String, String))) -> TokenAnswer {
     _, _ -> #(list.append(form, [#("client_id", id)]), [])
   }
   let body =
-    http.Body(
+    buffered.Body(
       "application/x-www-form-urlencoded",
       bit_array.from_string(form_query(form)),
     )
@@ -1248,7 +1249,7 @@ fn fetch_json(
   method: String,
   url: String,
   headers: List(#(String, String)),
-  body: Option(http.Body),
+  body: Option(buffered.Body),
 ) -> Result(#(Int, Option(Dynamic)), String) {
   case
     http.request(
@@ -1256,10 +1257,10 @@ fn fetch_json(
       url,
       [#("accept", "application/json"), ..headers],
       body,
-      http.Timeouts(fetch_ms, fetch_ms),
+      buffered.Timeouts(fetch_ms, fetch_ms),
     )
   {
-    Ok(http.Response(status, _, response)) ->
+    Ok(buffered.Response(status, _, response)) ->
       case bit_array.byte_size(response) <= max_body {
         True ->
           Ok(#(

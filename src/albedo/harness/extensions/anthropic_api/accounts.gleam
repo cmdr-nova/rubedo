@@ -8,6 +8,7 @@ import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/profiles as configuration
 import albedo/openai_api/catalog
+import albedo_http/buffered
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -127,7 +128,7 @@ fn models(url: String, key: String) -> Result(List(String), String) {
       #("accept", "application/json"),
       #("user-agent", "albedo"),
     ]),
-    http.Timeouts(45_000, 5000),
+    buffered.Timeouts(45_000, 5000),
   ))
   case status {
     // Anthropic-style endpoints serve other families too (GLM, Kimi, MiniMax).

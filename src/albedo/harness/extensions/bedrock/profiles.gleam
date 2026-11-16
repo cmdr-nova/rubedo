@@ -10,6 +10,7 @@ import albedo/harness/extensions/bedrock/wire
 import albedo/harness/sdk/http
 import albedo/openai_api/types
 import albedo_file
+import albedo_http/buffered
 import albedo_process/memo
 import gleam/bit_array
 import gleam/bool
@@ -141,7 +142,7 @@ fn ask(
     http.get_with_headers(
       "https://" <> host <> path,
       headers,
-      http.Timeouts(10_000, 5000),
+      buffered.Timeouts(10_000, 5000),
     )
     |> result.replace_error(Nil),
   )

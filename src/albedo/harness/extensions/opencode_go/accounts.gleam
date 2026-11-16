@@ -9,6 +9,7 @@ import albedo/openai_api/catalog as model_catalog
 import albedo/openai_api/types
 import albedo_clock
 import albedo_env
+import albedo_http/buffered
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -240,7 +241,7 @@ fn console_get(
         #("accept", "application/json"),
         #("user-agent", "albedo/1.0"),
       ],
-      http.Timeouts(30_000, 10_000),
+      buffered.Timeouts(30_000, 10_000),
     )
   {
     Ok(#(200, body)) ->
@@ -554,7 +555,7 @@ fn refresh(previous: Subscription) -> Result(Subscription, String) {
       #("refresh_token", json.string(option.unwrap(previous.refresh, ""))),
       #("client_id", json.string("opencode-cli")),
     ]),
-    http.Timeouts(30_000, 10_000),
+    buffered.Timeouts(30_000, 10_000),
   ))
   case status {
     200 -> {

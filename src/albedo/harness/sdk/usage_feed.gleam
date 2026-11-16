@@ -17,6 +17,7 @@ import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/priv
 import albedo_env
+import albedo_http/buffered
 import albedo_http/route
 import albedo_ports/subprocess
 import gleam/bit_array
@@ -207,7 +208,7 @@ pub fn http_request(
   }
   let body =
     option.map(body, fn(payload) {
-      http.Body(
+      buffered.Body(
         list.find(headers, content_type)
           |> result.map(fn(header) { header.1 })
           |> result.unwrap("application/json"),
@@ -215,12 +216,18 @@ pub fn http_request(
       )
     })
   let headers = list.filter(headers, fn(header) { !content_type(header) })
-  case http.supported_method(method) {
+  case buffered.supported_method(method) {
     // httpc's own answer for a method it does not send.
     False -> #(0, "invalid_method")
     True ->
       case
-        http.request(method, url, headers, body, http.Timeouts(30_000, 10_000))
+        http.request(
+          method,
+          url,
+          headers,
+          body,
+          buffered.Timeouts(30_000, 10_000),
+        )
       {
         Ok(response) -> #(response.status, unchecked_text(response.body))
         Error(reason) -> #(0, reason)

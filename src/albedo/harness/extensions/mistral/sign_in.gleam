@@ -12,6 +12,7 @@ import albedo/harness/sdk/rotation
 import albedo/openai_api/catalog as model_catalog
 import albedo_bytes/digest
 import albedo_clock
+import albedo_http/buffered
 import gleam/bit_array
 import gleam/crypto
 import gleam/dict.{type Dict}
@@ -109,7 +110,7 @@ pub fn device_start_at(
   }
 }
 
-const timeouts = http.Timeouts(request_ms: 30_000, connect_ms: 10_000)
+const timeouts = buffered.Timeouts(request_ms: 30_000, connect_ms: 10_000)
 
 const headers = [#("accept", "application/json"), #("user-agent", "albedo")]
 

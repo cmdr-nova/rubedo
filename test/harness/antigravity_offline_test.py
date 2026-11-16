@@ -68,10 +68,16 @@ class AntigravityOfflineTests(unittest.TestCase):
                 true = os:putenv("ALBEDO_HOME", binary_to_list(Home)),
                 ok = file:delete(filename:join(binary_to_list(Home), ".antigravity-offline")),
                 <<>> = albedo_antigravity_offline:route(URL, Good, Target, Home),
-                {{error, offline_fixture}} = albedo_httpc:request(get, URL, [], none, 100, 100),
-                {{error, offline_fixture}} = albedo_httpc:request(head, URL, [], none, 100, 100, false),
-                {{error, offline_fixture}} = albedo_httpc:request(post, URL, [], {{<<"application/json">>, <<"{{}}">>}}, 100, 100, true),
-                {{error, offline_fixture}} = albedo_httpc:get(URL, [], 100, 100),
+                Buffered = fun(Method, Body, Follow) ->
+                    'albedo_http@buffered':send(Options, Method, URL, Good, Body, {{timeouts, 100, 100}}, Follow)
+                end,
+                {{error, {{httpc, offline_fixture}}}} = Buffered(<<"GET">>, none, true),
+                {{error, {{httpc, offline_fixture}}}} = Buffered(<<"HEAD">>, none, false),
+                {{error, {{httpc, offline_fixture}}}} = Buffered(<<"POST">>, {{some, {{body, <<"application/json">>, <<"{{}}">>}}}}, true),
+                {{options, Route, Trust, _}} = Options,
+                Guarded = {{options, Route, Trust, {{some, fun() -> {{ok, nil}} end}}}},
+                {{error, {{stream, invalid_url}}}} =
+                    'albedo_http@buffered':send(Guarded, <<"GET">>, URL, [], none, {{timeouts, 100, 100}}, true),
                 halt().
             """
             result = subprocess.run(
