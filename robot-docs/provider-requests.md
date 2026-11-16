@@ -107,14 +107,15 @@ The [streaming transport](../src/albedo/openai_api/transport.gleam) owns the
 request flow, pooled reuse, the replay rules, and each connection's state.
 [`framing`](../src/albedo/openai_api/framing.gleam) reads response bodies, and
 the [connection pool](../src/albedo/openai_api/pool.gleam) keeps finished
-connections for the next request to the same host. Keep socket calls, the
-receive that waits on one socket, response head decoding, the request body
-codec, and exception handling in the
-[native transport adapter](../src/albedo/openai_api/albedo_openai_transport.erl).
-The adapter's body writer reports a refused send as `send_error`, the
-transport's `WriteFailure`, so the error keeps the socket reason. The
-transport's `destination` function returns the request URL unchanged. The
-offline Antigravity fixture in
+connections for the next request to the same host.
+[`request_body`](../src/albedo/openai_api/request_body.gleam) owns a body's
+plan, its length, whether it may be compressed, and its streaming write with
+stored images and the attestation marker. Its writer reports a refused send as
+`SendError`, so the error keeps the socket reason. The
+[native transport adapter](../src/albedo/openai_api/albedo_openai_transport.erl)
+keeps only the receive that waits on one socket and the walk over untyped body
+iodata. The transport's `destination` function returns the request URL
+unchanged. The offline Antigravity fixture in
 [`antigravity_support`](../test/e2e/antigravity_support.py) replaces it in the
 generated Erlang of a private build to route requests to a local server.
 

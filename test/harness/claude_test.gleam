@@ -1074,7 +1074,7 @@ fn billing_hash_streamed(chunks: List(String)) -> String {
   billing.hash_streamed(list.map(chunks, fn(chunk) { <<chunk:utf8>> }))
 }
 
-@external(erlang, "albedo_openai_transport", "materialize")
+@external(erlang, "albedo@openai_api@request_body", "materialize")
 fn materialize(body: StringTree) -> Result(String, String)
 
 fn sent(body: StringTree) -> String {

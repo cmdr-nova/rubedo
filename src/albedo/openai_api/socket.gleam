@@ -1,10 +1,12 @@
 //// Calls the streaming transport and its connection pool make on a connected
-//// socket, through the native bindings in `albedo_openai_transport.erl`. The
-//// process that owns a socket receives its messages. `active` sockets send
+//// socket, through gen_tcp, inet and ssl, and the per-socket receive in
+//// `albedo_openai_transport.erl`. The process that owns a socket receives its
+//// messages. `active` sockets send
 //// them until the given count, then go passive and say so.
 
 import albedo/openai_api/connect.{type Transport}
 import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom
 import gleam/erlang/process.{type Pid}
 import gleam/option.{type Option}
 import gleam/string_tree.{type StringTree}
@@ -36,12 +38,17 @@ type Mode {
 @external(erlang, "albedo_openai_transport", "await")
 pub fn await(transport: Transport, socket: Socket, wait: Option(Int)) -> Event
 
-@external(erlang, "albedo_openai_transport", "send")
 pub fn send(
   transport: Transport,
   socket: Socket,
   data: StringTree,
-) -> Result(Nil, Dynamic)
+) -> Result(Nil, Dynamic) {
+  case transport {
+    connect.Tcp -> gen_tcp_send(socket, data)
+    connect.Tls -> ssl_send(socket, data)
+  }
+  |> answer
+}
 
 /// Delivers up to `count` messages before the socket goes passive.
 pub fn active(
@@ -66,15 +73,25 @@ pub fn passive(transport: Transport, socket: Socket) -> Result(Nil, Dynamic) {
 }
 
 /// Hands the socket and its future messages to `owner`.
-@external(erlang, "albedo_openai_transport", "controlling_process")
 pub fn give(
   transport: Transport,
   socket: Socket,
   owner: Pid,
-) -> Result(Nil, Dynamic)
+) -> Result(Nil, Dynamic) {
+  case transport {
+    connect.Tcp -> gen_tcp_controlling_process(socket, owner)
+    connect.Tls -> ssl_controlling_process(socket, owner)
+  }
+  |> answer
+}
 
-@external(erlang, "albedo_openai_transport", "close_socket")
-pub fn close(transport: Transport, socket: Socket) -> Nil
+pub fn close(transport: Transport, socket: Socket) -> Nil {
+  let _ = case transport {
+    connect.Tcp -> gen_tcp_close(socket)
+    connect.Tls -> ssl_close(socket)
+  }
+  Nil
+}
 
 /// Closes the socket and drops the messages it already sent.
 pub fn discard(transport: Transport, socket: Socket) -> Nil {
@@ -89,12 +106,52 @@ fn drop_messages(transport: Transport, socket: Socket) -> Nil {
   }
 }
 
-@external(erlang, "albedo_openai_transport", "setopts")
 fn setopts(
   transport: Transport,
   socket: Socket,
   options: List(SocketOption),
-) -> Result(Nil, Dynamic)
+) -> Result(Nil, Dynamic) {
+  case transport {
+    connect.Tcp -> inet_setopts(socket, options)
+    connect.Tls -> ssl_setopts(socket, options)
+  }
+  |> answer
+}
+
+/// `ok` or `{error, Reason}` as a result.
+fn answer(outcome: Dynamic) -> Result(Nil, Dynamic) {
+  case outcome == atom.to_dynamic(atom.create("ok")) {
+    True -> Ok(Nil)
+    False -> {
+      let #(_, reason): #(Dynamic, Dynamic) = coerce(outcome)
+      Error(reason)
+    }
+  }
+}
+
+@external(erlang, "gen_tcp", "send")
+fn gen_tcp_send(socket: Socket, data: StringTree) -> Dynamic
+
+@external(erlang, "ssl", "send")
+fn ssl_send(socket: Socket, data: StringTree) -> Dynamic
+
+@external(erlang, "inet", "setopts")
+fn inet_setopts(socket: Socket, options: List(SocketOption)) -> Dynamic
+
+@external(erlang, "ssl", "setopts")
+fn ssl_setopts(socket: Socket, options: List(SocketOption)) -> Dynamic
+
+@external(erlang, "gen_tcp", "controlling_process")
+fn gen_tcp_controlling_process(socket: Socket, owner: Pid) -> Dynamic
+
+@external(erlang, "ssl", "controlling_process")
+fn ssl_controlling_process(socket: Socket, owner: Pid) -> Dynamic
+
+@external(erlang, "gen_tcp", "close")
+fn gen_tcp_close(socket: Socket) -> Dynamic
+
+@external(erlang, "ssl", "close")
+fn ssl_close(socket: Socket) -> Dynamic
 
 @external(erlang, "gleam_stdlib", "identity")
 fn coerce(value: a) -> b

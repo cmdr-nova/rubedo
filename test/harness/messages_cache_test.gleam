@@ -14,7 +14,7 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string_tree.{type StringTree}
 
-@external(erlang, "albedo_openai_transport", "materialize")
+@external(erlang, "albedo@openai_api@request_body", "materialize")
 fn materialize(body: StringTree) -> Result(String, String)
 
 fn copilot_client() -> copilot.Client {

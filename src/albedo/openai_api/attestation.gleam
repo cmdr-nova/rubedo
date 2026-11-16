@@ -1,5 +1,5 @@
-//// The streaming attestation marker that `albedo_openai_transport` splices
-//// while it writes a body. The transport feeds every byte of the body before
+//// The streaming attestation marker that `request_body` splices while it
+//// writes a body. The transport feeds every byte of the body before
 //// and after the marker, with the placeholder in the marker's place, through
 //// `update`, then writes `emit`'s value where the placeholder stood.
 ////

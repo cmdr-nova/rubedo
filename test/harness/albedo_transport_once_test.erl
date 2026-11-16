@@ -92,7 +92,7 @@ refused_guard_writes_no_bytes_test() ->
         end,
         ?assertEqual(
             {error, {request_refused, <<"cancelled before write">>}},
-            albedo_openai_transport:with_request_guard(Guard, fun() ->
+            'albedo@openai_api@transport':with_request_guard(Guard, fun() ->
                 'albedo@openai_api@transport':open_once(URL, [], <<"image prompt">>, 2000)
             end)
         ),
@@ -139,7 +139,7 @@ post_guard_timeout_and_early_close_test() ->
     end),
     Guard = fun() -> {ok, nil} end,
     try
-        {ok, Connection} = albedo_openai_transport:with_request_guard(Guard, fun() ->
+        {ok, Connection} = 'albedo@openai_api@transport':with_request_guard(Guard, fun() ->
             'albedo@openai_api@transport':open_once(URL, [], <<"payload">>, 2100)
         end),
         try

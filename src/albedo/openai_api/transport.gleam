@@ -5,21 +5,24 @@
 ////
 //// A connection's state lives in its owner's process dictionary, so `close`
 //// sees how far the last receive read and can tell a reusable connection
-//// from a broken one. The socket closes when its owner exits. Socket calls,
-//// the per-socket receive, head decoding, the request body codec, and
-//// exception handling are native, in `albedo_openai_transport.erl`.
+//// from a broken one. The socket closes when its owner exits. The
+//// per-socket receive is native, in `albedo_openai_transport.erl`, and
+//// `request_body` owns the body's plan and streaming write.
 
 import albedo/clock
 import albedo/harness/sdk/getenv
 import albedo/harness/sdk/network.{type Route}
 import albedo/harness/sdk/network_context
+import albedo/harness/sdk/protect
 import albedo/openai_api/connect.{type Transport, Tcp, Tls}
 import albedo/openai_api/framing.{type Framing}
 import albedo/openai_api/pool
+import albedo/openai_api/request_body
 import albedo/openai_api/socket.{type Socket}
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/process.{type Pid}
@@ -27,6 +30,7 @@ import gleam/erlang/reference.{type Reference}
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/result
 import gleam/string_tree.{type StringTree}
 
 /// A streaming HTTP connection owned by the process that opened it.
@@ -111,20 +115,6 @@ type SendFailure {
 }
 
 // How the native writer reports a failed body write.
-type WriteFailure {
-  // The socket refused bytes.
-  SendError(reason: Dynamic)
-  // A stored image could not be read.
-  BodyFailed(why: String)
-}
-
-// How a native call raised: a body that breaks a placeholder rule, or
-// anything else.
-type Raised {
-  AttestedBody(why: String)
-  Crashed
-}
-
 type Head {
   Head(
     version: #(Int, Int),
@@ -137,8 +127,6 @@ type Head {
 }
 
 // The body form the native writer sends.
-type PreparedBody
-
 // The process-dictionary key of a connection's state, which compiles to
 // `{albedo_openai_transport, Ref}`.
 type StateKey {
@@ -194,11 +182,36 @@ type HostnameCheck {
 /// Nested scopes restore the previous check on return or raise. This is a
 /// trusted host callback, not a sandbox. Guarded requests may reuse healthy
 /// pooled sockets, but never implicitly replay the same prepared request.
-@external(erlang, "albedo_openai_transport", "with_request_guard")
 pub fn with_request_guard(
   guard: fn() -> Result(Nil, String),
   run: fn() -> value,
-) -> value
+) -> value {
+  // Only the calling process sees this scope. The request captures its
+  // check before acquiring a socket.
+  let previous = guard_get(guard_key())
+  guard_put(guard_key(), coerce(guard))
+  protect.finally(run, fn() {
+    case previous == coerce(Undefined) {
+      True -> guard_erase(guard_key())
+      False -> guard_put(guard_key(), previous)
+    }
+  })
+}
+
+/// The calling process's current request guard.
+fn request_guard() -> Option(Guard) {
+  let found = guard_get(guard_key())
+  case found == coerce(Undefined) {
+    True -> None
+    False -> Some(coerce(found))
+  }
+}
+
+/// The process-dictionary key of the request guard,
+/// `{albedo_openai_transport, request_guard}`.
+fn guard_key() -> #(Atom, Atom) {
+  #(atom.create("albedo_openai_transport"), atom.create("request_guard"))
+}
 
 /// Open a POST request and begin its streaming response.
 /// Header names must be nonempty HTTP tokens and values must contain no CR/LF.
@@ -357,8 +370,8 @@ fn encode_body(
     False -> #(headers, body)
     True -> {
       let AlbedoCompress(encoding, inner) = coerce(value)
-      let plain = case compressible(inner) {
-        True -> materialize(inner)
+      let plain = case request_body.compressible(inner) {
+        True -> request_body.materialize(inner)
         False -> Error("")
       }
       case plain, encoding {
@@ -569,7 +582,8 @@ fn start(
             reusable: False,
             guard: request.guard,
             retry: case pooled, request.guard {
-              True, None -> Some(Retry(request, headers, compact(body)))
+              True, None ->
+                Some(Retry(request, headers, request_body.compact(body)))
               _, _ -> None
             },
             body_wait: None,
@@ -588,11 +602,7 @@ fn start(
       failed_socket(request, connected)
       Error(TransportError(why))
     }
-    Error(AttestedBody(why)) -> {
-      failed_socket(request, connected)
-      Error(TransportError(why))
-    }
-    Error(Crashed) -> {
+    Error(Nil) -> {
       failed_socket(request, connected)
       Error(TransportError("request failed"))
     }
@@ -612,7 +622,20 @@ fn send_request(
   headers: List(#(String, String)),
   body: StringTree,
 ) -> Result(Nil, SendFailure) {
-  let #(length, prepared) = prepare_body(body)
+  case request_body.prepare(body) {
+    Error(why) -> Error(SendFailed(why))
+    Ok(#(length, prepared)) ->
+      send_prepared(request, connected, headers, length, prepared)
+  }
+}
+
+fn send_prepared(
+  request: Request,
+  connected: Socket,
+  headers: List(#(String, String)),
+  length: Int,
+  prepared: request_body.Prepared,
+) -> Result(Nil, SendFailure) {
   // A caller that signs its host header (Bedrock's SigV4) sends its own.
   let signed = list.any(headers, fn(header) { lowercase(header.0) == "host" })
   let head =
@@ -657,11 +680,11 @@ fn send_request(
       case socket.send(request.transport, connected, head) {
         Error(reason) -> Error(SendFailed(failure("request failed", reason)))
         Ok(Nil) ->
-          case write_body(request.transport, connected, prepared) {
+          case request_body.write(request.transport, connected, prepared) {
             Ok(Nil) -> Ok(Nil)
-            Error(SendError(reason)) ->
+            Error(request_body.SendError(reason)) ->
               Error(SendFailed(failure("request failed", reason)))
-            Error(BodyFailed(why)) -> Error(SendFailed(why))
+            Error(request_body.BodyFailed(why)) -> Error(SendFailed(why))
           }
       }
   }
@@ -1215,36 +1238,130 @@ fn store(ref: Reference, state: State) -> Nil {
   Nil
 }
 
-@external(erlang, "albedo_openai_transport", "request_guard")
-fn request_guard() -> Option(Guard)
+/// `run`'s value, or `Error(Nil)` when it raised. The details of the
+/// exception never reach a provider error.
+fn protect(run: fn() -> a) -> Result(a, Nil) {
+  protect.rescue(run) |> result.replace_error(Nil)
+}
 
-@external(erlang, "albedo_openai_transport", "protect")
-fn protect(run: fn() -> a) -> Result(a, Raised)
+/// Runs `run`. When it raises, runs `cleanup` and raises the same exception.
+fn on_raise(run: fn() -> a, cleanup: fn() -> Nil) -> a {
+  case protect.rescue(run) {
+    Ok(value) -> value
+    Error(crash) -> {
+      cleanup()
+      protect.raise(crash)
+    }
+  }
+}
 
-@external(erlang, "albedo_openai_transport", "on_raise")
-fn on_raise(run: fn() -> a, cleanup: fn() -> Nil) -> a
+/// The response's status line and headers, with lowercase header names and
+/// the bytes after them, `More` when `buffer` ends inside the head, or why
+/// it is not a head.
+fn response_head(buffer: BitArray) -> Head {
+  let decoded = decode_packet(HttpBin, buffer, [])
+  case packet_outcome(decoded) {
+    "ok" -> {
+      let status_line = {
+        use kind <- decode.field(0, atom.decoder())
+        use version <- decode.field(1, {
+          use major <- decode.field(0, decode.int)
+          use minor <- decode.field(1, decode.int)
+          decode.success(#(major, minor))
+        })
+        use status <- decode.field(2, decode.int)
+        case atom.to_string(kind) {
+          "http_response" -> decode.success(#(version, status))
+          _ -> decode.failure(#(#(0, 0), 0), "status line")
+        }
+      }
+      case decode.run(element(2, decoded), status_line) {
+        Ok(#(version, status)) ->
+          response_headers(coerce(element(3, decoded)), version, status, [])
+        Error(_) ->
+          HeadError(atom.to_dynamic(atom.create("malformed_status_line")))
+      }
+    }
+    "more" -> More
+    _ -> HeadError(element(2, decoded))
+  }
+}
 
-@external(erlang, "albedo_openai_transport", "response_head")
-fn response_head(buffer: BitArray) -> Head
+fn response_headers(
+  buffer: BitArray,
+  version: #(Int, Int),
+  status: Int,
+  headers: List(#(String, String)),
+) -> Head {
+  let decoded = decode_packet(HttphBin, buffer, [])
+  case packet_outcome(decoded) {
+    "ok" -> {
+      let packet = element(2, decoded)
+      let rest: BitArray = coerce(element(3, decoded))
+      case packet == atom.to_dynamic(atom.create("http_eoh")) {
+        True -> Head(version, status, list.reverse(headers), rest)
+        False -> {
+          let header = {
+            use kind <- decode.field(0, atom.decoder())
+            use name <- decode.field(2, header_name())
+            use value <- decode.field(4, raw_text())
+            case atom.to_string(kind) {
+              "http_header" -> decode.success(#(name, value))
+              _ -> decode.failure(#("", ""), "header")
+            }
+          }
+          case decode.run(packet, header) {
+            Ok(header) ->
+              response_headers(rest, version, status, [header, ..headers])
+            Error(_) ->
+              HeadError(atom.to_dynamic(atom.create("malformed_header")))
+          }
+        }
+      }
+    }
+    "more" -> More
+    _ -> HeadError(element(2, decoded))
+  }
+}
 
-@external(erlang, "albedo_openai_transport", "compressible")
-fn compressible(body: StringTree) -> Bool
+/// A header name in lowercase: decode_packet names well-known headers with
+/// an atom and the rest with a binary.
+fn header_name() -> decode.Decoder(String) {
+  decode.one_of(decode.map(atom.decoder(), atom.to_string), [raw_text()])
+  |> decode.map(lowercase)
+}
 
-@external(erlang, "albedo_openai_transport", "materialize")
-fn materialize(body: StringTree) -> Result(BitArray, String)
+/// Header bytes as the server sent them. They are not checked as UTF-8 here;
+/// framing and the wires read the headers they need.
+fn raw_text() -> decode.Decoder(String) {
+  decode.map(decode.bit_array, coerce)
+}
 
-@external(erlang, "albedo_openai_transport", "body")
-fn prepare_body(body: StringTree) -> #(Int, PreparedBody)
+/// `ok`, `more` or `error`, the first element of a decode_packet answer.
+fn packet_outcome(decoded: Dynamic) -> String {
+  atom.to_string(coerce(element(1, decoded)))
+}
 
-@external(erlang, "albedo_openai_transport", "write_body")
-fn write_body(
-  transport: Transport,
-  socket: Socket,
-  body: PreparedBody,
-) -> Result(Nil, WriteFailure)
+type PacketType {
+  HttpBin
+  HttphBin
+}
 
-@external(erlang, "albedo_openai_transport", "compact")
-fn compact(body: StringTree) -> StringTree
+@external(erlang, "erlang", "decode_packet")
+fn decode_packet(
+  kind: PacketType,
+  buffer: BitArray,
+  options: List(Nil),
+) -> Dynamic
+
+@external(erlang, "erlang", "put")
+fn guard_put(key: #(Atom, Atom), guard: Dynamic) -> Dynamic
+
+@external(erlang, "erlang", "get")
+fn guard_get(key: #(Atom, Atom)) -> Dynamic
+
+@external(erlang, "erlang", "erase")
+fn guard_erase(key: #(Atom, Atom)) -> Dynamic
 
 @external(erlang, "zstd", "compress")
 fn zstd_compress(plain: BitArray) -> Dynamic
