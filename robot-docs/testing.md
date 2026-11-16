@@ -23,10 +23,26 @@ script needs `cargo` from `nix develop`. Run it again after changing
 already installed.
 
 [test/resources.py](../test/resources.py) calculates concurrency limits from CPU
-and available memory. It reserves one quarter of memory and rejects a plan with
-less than 1 GiB available. `ALBEDO_TEST_*_JOBS` variables can override the
-calculated limits. These limits control concurrency, not process memory
-allocations.
+and available memory. It reserves one quarter of memory and gives half of the
+rest to end-to-end lanes. A lane is one test on the shared daemon, two exclusive
+daemons, and one Go scenario. `E2E_LANE_MEMORY` is what one lane adds to the
+gate's peak, and the plan rejects a host where one lane does not fit.
+`ALBEDO_TEST_*_JOBS` variables can override the calculated limits. These limits
+control concurrency, not process memory allocations.
+
+Measure the gate before changing a cost in the plan:
+
+1. Set every `ALBEDO_TEST_*_JOBS` variable to the plan under test, such as CI's
+   `test plan:` line with a different lane count.
+2. Put `TMPDIR` and `ALBEDO_TEST_TMP` under `/dev/shm`, as CI does.
+3. Run each suite of `./test.sh --full` in its own cgroup, for example through
+   `systemd-run --user --scope`, and sample each cgroup's `memory.current`.
+4. Compare the gate's peak at two or more lane counts.
+
+A cgroup counts the detached daemons and the tmpfs scratch that a sum of the
+suite's process tree misses. Gleam lint runs in
+[test/quick.sh](../test/quick.sh) before the suites start, so its peak does not
+add to theirs. See [Gleam lint memory](gleam-lint.md#memory).
 
 The suites start together, so the gate's peak memory is what they all hold at
 that moment. CI's [workflow](../.tangled/workflows/test.yml) puts `TMPDIR` and

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 import re
@@ -9,6 +10,15 @@ import subprocess
 import sys
 
 MIB = 1024 * 1024
+# What each E2E lane (one shared-daemon test, two exclusive daemons, and one Go
+# scenario) adds to the gate's peak memory. Measured at 31aed0fa with
+# `./test.sh --full` under CI's plan (12 CPUs, scratch in /dev/shm), each suite
+# in its own cgroup, sampling memory.current (robot-docs/testing.md). The gate
+# peaked at 1865, 2177, and 2869 MiB with 1, 2, and 3 lanes, about 500 MiB a
+# lane. The rest of that peak is the unit suites and the E2E suites' own daemons
+# and builds, which the other half of the budget and the reserved quarter
+# cover. CI's runner has about 3.1 GiB available, so it gets 2 lanes.
+E2E_LANE_MEMORY = 512 * MIB
 
 
 def cpu_count(*, include_quota: bool = True) -> int:
@@ -97,12 +107,14 @@ ENVIRONMENT = (
 def plan(cpus: int, memory: int, build_cpus: int) -> dict[str, int]:
     """Return lane limits, leaving a quarter of available memory unused."""
     budget = memory * 3 // 4
-    if budget < 768 * MIB:
-        raise ValueError("test gate needs at least 1 GiB of available memory")
     # Half is for both E2E lanes; the rest is shared by unit suites and builds.
     e2e_budget = budget // 2
+    if e2e_budget < E2E_LANE_MEMORY:
+        # One lane fills half of three quarters of this much.
+        needed = math.ceil(E2E_LANE_MEMORY * 8 / 3 / MIB)
+        raise ValueError(f"test gate needs at least {needed} MiB of available memory")
     unit_budget = (budget - e2e_budget) // 3
-    lanes = max(1, min(4, cpus // 4, e2e_budget // (384 * MIB)))
+    lanes = max(1, min(4, cpus // 4, e2e_budget // E2E_LANE_MEMORY))
     return dict(
         shared=lanes,
         exclusive=2 * lanes,

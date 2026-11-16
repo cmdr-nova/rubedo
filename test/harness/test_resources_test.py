@@ -18,9 +18,9 @@ class ResourceTests(unittest.TestCase):
     def test_big_hosts_are_capped_and_memory_reduces_all_lanes(self):
         ordinary = resources.plan(24, 4096 * resources.MIB, 10)
         large = resources.plan(256, 64 * 1024 * resources.MIB, 256)
-        small = resources.plan(256, 1024 * resources.MIB, 256)
+        small = resources.plan(256, 1400 * resources.MIB, 256)
         self.assertEqual(
-            (ordinary["shared"], ordinary["exclusive"], ordinary["go"]), (4, 8, 4)
+            (ordinary["shared"], ordinary["exclusive"], ordinary["go"]), (3, 6, 3)
         )
         self.assertEqual(large, resources.plan(512, 128 * 1024 * resources.MIB, 512))
         for field in resources.FIELDS:
@@ -31,11 +31,11 @@ class ResourceTests(unittest.TestCase):
         self.assertLess(small["exclusive"], ordinary["exclusive"])
 
     def test_concurrent_reservations_fit_one_shared_budget(self):
-        for memory in (1024, 2048, 4096, 8192, 65536):
+        for memory in (1400, 2048, 4096, 8192, 65536):
             with self.subTest(memory=memory):
                 workers = resources.plan(256, memory * resources.MIB, 256)
                 reserved = (
-                    workers["shared"] * 384
+                    workers["shared"] * resources.E2E_LANE_MEMORY // resources.MIB
                     + workers["gleam"] * 4
                     + workers["harness"] * 32
                     + workers["build"] * 128
