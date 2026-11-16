@@ -243,7 +243,7 @@ fn settle_after(
         None -> "?1 IS NULL"
         Some(_) -> "session=?1"
       }
-        <> " AND (received_at>?2 OR (received_at=?2 AND id>?3)) ORDER BY received_at,id LIMIT ?4",
+        <> " AND (received_at,id)>(?2,?3) ORDER BY received_at,id LIMIT ?4",
       [
         sqlight.nullable(sqlight.text, session),
         sqlight.text(received),
