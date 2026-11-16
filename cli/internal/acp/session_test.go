@@ -27,6 +27,26 @@ type fakeBackend struct {
 	receipt   protocol.InputCancellation
 }
 
+func (f *fakeBackend) CurrentContextWindow(context.Context, string) (*int, error) {
+	return nil, nil
+}
+
+func (f *fakeBackend) CurrentEffort(context.Context, string) (string, error) {
+	return "inherit", nil
+}
+
+func (f *fakeBackend) SessionModel(_ context.Context, _ string, id string) (app.ACPModel, error) {
+	return app.ACPModel{ID: id}, nil
+}
+
+func (f *fakeBackend) CompactionOptions(context.Context, string) (app.ACPModels, error) {
+	return app.ACPModels{Strategies: []string{}, CurrentStrategy: "auto"}, nil
+}
+
+func (f *fakeBackend) SetCompactionStrategy(_ context.Context, _ string, strategy string) (app.ACPModels, error) {
+	return app.ACPModels{Strategies: []string{}, CurrentStrategy: strategy}, nil
+}
+
 func (f *fakeBackend) Prepare(id string, blocks []json.RawMessage) (*daemon.OperationHandle, error) {
 	return daemon.NewACPInput(id, "token", blocks)
 }
@@ -51,7 +71,7 @@ func testSession(t *testing.T) (*session, *fakeBackend) {
 	a := &adapter{ctx: ctx, cancel: cancel, backend: backend, writer: newWriter(capturedWriter{backend.written})}
 	ready := make(chan struct{})
 	close(ready)
-	s := &session{adapter: a, ctx: ctx, stop: cancel, id: "session", ready: ready, live: map[string]*streamedPrefix{}, boundaries: map[string]int64{}, durable: map[string]bool{}, tools: map[string]toolState{}}
+	s := &session{adapter: a, ctx: ctx, stop: cancel, id: "session", ready: ready, reconciler: newReconciler()}
 	go a.writer.run(ctx)
 	return s, backend
 }
@@ -93,11 +113,11 @@ func TestCancelHeldSuccessorAndReset(t *testing.T) {
 	s.prompt(request{ID: json.RawMessage("2")}, []json.RawMessage{})
 	s.cancelPrompt()
 	s.mu.Lock()
-	if s.successor != nil {
+	if s.queued != nil {
 		t.Fatal("held successor survived cancel")
 	}
 	s.observe(daemon.StreamEvent{Type: daemon.EventReset})
-	if !s.uncertain {
+	if s.observation != uncertain {
 		t.Fatal("reset did not block admission")
 	}
 	s.mu.Unlock()
@@ -146,12 +166,12 @@ func TestResetAtExactCursorDoesNotReplaySnapshot(t *testing.T) {
 	s.cursor = protocol.Cursor{Generation: "generation", Sequence: 42}
 	snapshot := &daemon.Session{Cursor: &protocol.Cursor{Generation: "generation", Sequence: 42}}
 	s.observe(daemon.StreamEvent{Type: daemon.EventReset, Snapshot: snapshot, SnapshotOrigin: true})
-	if s.uncertain {
+	if s.observation == uncertain {
 		t.Fatal("exact cursor reset lost observation")
 	}
 	snapshot.Cursor.Sequence++
 	s.observe(daemon.StreamEvent{Type: daemon.EventReset, Snapshot: snapshot, SnapshotOrigin: true})
-	if !s.uncertain {
+	if s.observation != uncertain {
 		t.Fatal("gapped snapshot was silently accepted")
 	}
 }
@@ -192,11 +212,11 @@ func TestLargePrefixAndTurnRetirement(t *testing.T) {
 		s.observe(daemon.StreamEvent{Type: daemon.EventText, TurnID: "turn", MessageID: "live", Text: piece})
 		<-s.adapter.writer.flush()
 	}
-	if s.uncertain || s.live["live"].bytes != 20*len(piece) {
+	if s.observation == uncertain || s.live["live"].bytes != 20*len(piece) {
 		t.Fatal("large prefix lost")
 	}
 	s.observe(daemon.StreamEvent{Type: daemon.EventMessage, TurnID: "turn", EntryID: "durable", Text: strings.Repeat(piece, 20) + "tail", ReplacesLiveIDs: []string{"live"}})
-	if s.uncertain {
+	if s.observation == uncertain {
 		t.Fatal("matching digest rejected")
 	}
 	s.observe(daemon.StreamEvent{Type: daemon.EventTool, TurnID: "turn", ProgressCallID: "tool", ToolStatus: "completed"})
@@ -214,7 +234,7 @@ func TestReconciliationLimitFailsWithoutRetainingState(t *testing.T) {
 	for i := range maxReconciliationEntries + 1 {
 		s.observe(daemon.StreamEvent{Type: daemon.EventToolProgress, TurnID: "turn", Progress: &daemon.ToolProgress{CallID: fmt.Sprintf("call-%d", i), Name: "python"}})
 	}
-	if !s.uncertain || len(s.tools) != 0 {
+	if s.observation != uncertain || len(s.tools) != 0 {
 		t.Fatal("identity limit did not quarantine and release state")
 	}
 }
@@ -238,12 +258,12 @@ func TestModelChangeAfterQueuedResponseIsNotBusy(t *testing.T) {
 	s.adapter.sessions = map[string]*session{s.id: s}
 	s.models = app.ACPModels{Current: "first/a", Available: []string{"first/a", "second/b"}}
 	s.turn = "turn"
-	s.active = &pendingPrompt{request: request{ID: json.RawMessage("1")}, finishing: true}
+	s.active = &activity{request: request{ID: json.RawMessage("1")}, phase: activityFinishing}
 	s.adapter.setConfigOption(request{ID: json.RawMessage("2"), Params: json.RawMessage(`{"sessionId":"session","configId":"model","value":"second/b"}`)})
 	if got := receive(t, models.set); got != "second/b" {
 		t.Fatalf("model change sent %q", got)
 	}
-	s.active.finishing = false
+	s.active.phase = activityRunning
 	s.adapter.setConfigOption(request{ID: json.RawMessage("3"), Params: json.RawMessage(`{"sessionId":"session","configId":"model","value":"first/a"}`)})
 	select {
 	case got := <-models.set:

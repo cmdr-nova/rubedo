@@ -45,7 +45,7 @@ func (a *adapter) list(message request) {
 // consumeLocked routes live events into the bounded observation buffer during
 // history replay or attachment validation. The caller holds the session lock.
 func (s *session) consumeLocked(event daemon.StreamEvent) error {
-	if !s.buffering {
+	if s.observation != buffering {
 		s.observe(event)
 		return nil
 	}
@@ -136,6 +136,10 @@ func (s *session) replay(event daemon.StreamEvent) error {
 		s.chunk("agent_message_chunk", event.EntryID, event.Text)
 	case daemon.EventThinking:
 		s.chunk("agent_thought_chunk", event.EntryID, event.Text)
+	case daemon.EventUsage:
+		s.usageLocked(event.Usage)
+	case daemon.EventCompacted:
+		s.compacted(event)
 	case daemon.EventTool:
 		if event.ProgressCallID == "" || event.ToolStatus != "completed" && event.ToolStatus != "failed" {
 			return errors.New("invalid history tool identity or outcome")
@@ -148,7 +152,7 @@ func (s *session) replay(event daemon.StreamEvent) error {
 		}
 	}
 	s.limitReconciliation()
-	if s.uncertain {
+	if s.observation == uncertain {
 		return s.failure
 	}
 	return s.adapter.writer.failure()
@@ -194,19 +198,26 @@ func (s *session) replayPage(ctx context.Context, events []daemon.StreamEvent) e
 func (s *session) pauseObservation() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.buffering = true
+	if s.observation != uncertain {
+		s.observation = buffering
+	}
 }
 
 func (s *session) resumeObservation() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.drainBufferedLocked(); err != nil {
-		s.lose("observation_uncertain", err.Error())
+		s.fail("observation_uncertain", err.Error())
 	}
 }
 
 func (s *session) drainBufferedLocked() error {
-	s.buffering = false
+	if s.observation == uncertain {
+		// A lost stream cannot be trusted again by replaying a buffer taken
+		// before it was lost.
+		return nil
+	}
+	s.observation = observing
 	defer func() {
 		s.buffered = nil
 		s.bufferedBytes = 0

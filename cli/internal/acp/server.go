@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -20,8 +19,17 @@ import (
 
 type Backend interface {
 	Models(context.Context) (app.ACPModels, error)
+	SessionModel(context.Context, string, string) (app.ACPModel, error)
 	CurrentModel(context.Context, string) (string, error)
 	SetModel(context.Context, string, string) (app.ACPModels, error)
+	CurrentEffort(context.Context, string) (string, error)
+	SetEffort(context.Context, string, string) (app.ACPModels, error)
+	CurrentContextWindow(context.Context, string) (*int, error)
+	SetContextWindow(context.Context, string, int) (app.ACPModels, error)
+	CompactionOptions(context.Context, string) (app.ACPModels, error)
+	SetCompactionStrategy(context.Context, string, string) (app.ACPModels, error)
+	Compact(context.Context, string) (daemon.CompactionResult, error)
+	Delete(context.Context, string) error
 	List(context.Context, *string, *string) (protocol.SessionPage, error)
 	History(context.Context, string, daemon.ACPHistoryCursor, int64) ([]daemon.StreamEvent, daemon.ACPHistoryCursor, error)
 	Cancel(context.Context, string, string) (protocol.InputCancellation, error)
@@ -52,6 +60,7 @@ type adapter struct {
 	workers         sync.WaitGroup
 	setupMu         sync.Mutex
 	mu              sync.Mutex
+	capabilities    clientCapabilities
 }
 
 func Run(ctx context.Context, input io.Reader, output, diagnostics io.Writer, version string, connect Connector) error {
@@ -119,9 +128,7 @@ func Run(ctx context.Context, input io.Reader, output, diagnostics io.Writer, ve
 				continue
 			}
 			if message.Method == "initialize" {
-				if message.ID != nil {
-					adapter.respond(message.ID, initialize(version), nil)
-				}
+				adapter.initialize(message, version)
 				continue
 			}
 			if message.Method == "session/cancel" && message.ID == nil {
@@ -146,6 +153,8 @@ func Run(ctx context.Context, input io.Reader, output, diagnostics io.Writer, ve
 				adapter.respond(message.ID, nil, problem(-32602, "invalid_params", "No authentication methods are available"))
 			case "session/list":
 				adapter.workers.Go(func() { adapter.list(message) })
+			case "session/close", "session/delete":
+				adapter.workers.Go(func() { adapter.lifecycle(message) })
 			case "session/new", "session/resume", "session/load", "session/set_config_option":
 				adapter.workers.Go(adapter.setupRequest(message))
 			case "session/prompt":
@@ -156,6 +165,24 @@ func Run(ctx context.Context, input io.Reader, output, diagnostics io.Writer, ve
 		}
 	}
 }
+
+// initialize records the connection-wide client capabilities before answering.
+func (a *adapter) initialize(message request, version string) {
+	var params struct {
+		ProtocolVersion *int `json:"protocolVersion"`
+	}
+	if json.Unmarshal(message.Params, &params) != nil || params.ProtocolVersion == nil || *params.ProtocolVersion < 1 {
+		a.respond(message.ID, nil, problem(-32602, "invalid_params", "protocolVersion must be a positive integer"))
+		return
+	}
+	a.mu.Lock()
+	a.capabilities = decodeClientCapabilities(message.Params)
+	a.mu.Unlock()
+	if message.ID != nil {
+		a.respond(message.ID, initialize(version), nil)
+	}
+}
+
 func (a *adapter) response(id json.RawMessage, result any, failure error) map[string]any {
 	if id == nil {
 		id = json.RawMessage("null")
@@ -203,33 +230,14 @@ func (a *adapter) respond(id json.RawMessage, result any, failure error) {
 	}
 }
 func (a *adapter) setup(message request) {
-	var params struct {
-		Cwd        string            `json:"cwd"`
-		SessionID  string            `json:"sessionId"`
-		MCPServers []json.RawMessage `json:"mcpServers"`
-	}
-	if decodeParams(message.Params, &params) != nil || !filepath.IsAbs(params.Cwd) || params.MCPServers == nil && message.Method != "session/resume" {
-		a.respond(message.ID, nil, problem(-32602, "invalid_params", "cwd must be absolute and mcpServers must be an array"))
+	params, refusal := parseSetup(message)
+	if refusal != nil {
+		a.respond(message.ID, nil, refusal)
 		return
 	}
-	servers := make([]protocol.ACPMCPServer, 0, len(params.MCPServers))
-	for _, raw := range params.MCPServers {
-		var fields map[string]json.RawMessage
-		var server protocol.ACPMCPServer
-		if json.Unmarshal(raw, &fields) != nil || fields["type"] != nil || json.Unmarshal(raw, &server) != nil || server.Name == "" || !filepath.IsAbs(server.Command) || fields["args"] == nil || fields["env"] == nil {
-			a.respond(message.ID, nil, problem(-32602, "invalid_params", "Only valid stdio MCP servers are supported"))
-			return
-		}
-		if server.Args == nil {
-			server.Args = []string{}
-		}
-		if server.Env == nil {
-			server.Env = []protocol.ACPEnvVariable{}
-		}
-		servers = append(servers, server)
-	}
-	if message.Method != "session/new" && !fullID(params.SessionID) {
-		a.respond(message.ID, nil, problem(-32602, "invalid_params", "A full session ID is required"))
+	servers, refusal := decodeMCPServers(params.mcpServers)
+	if refusal != nil {
+		a.respond(message.ID, nil, refusal)
 		return
 	}
 	if err := a.connectBackend(); err != nil {
@@ -245,10 +253,10 @@ func (a *adapter) setup(message request) {
 	var attachment protocol.ACPAttachment
 	var prior *session
 	if message.Method == "session/new" {
-		attachment, err = a.backend.New(a.ctx, params.Cwd, servers)
+		attachment, err = a.backend.New(a.ctx, params.cwd, servers)
 	} else {
-		prior = a.pausePrior(params.SessionID)
-		attachment, err = a.backend.Resume(a.ctx, params.SessionID, params.Cwd, servers)
+		prior = a.pausePrior(params.sessionID)
+		attachment, err = a.backend.Resume(a.ctx, params.sessionID, params.cwd, servers)
 		if err != nil {
 			if prior != nil {
 				prior.resumeObservation()
@@ -272,8 +280,19 @@ func (a *adapter) setup(message request) {
 		return
 	}
 	models = models.WithCurrent(currentModel)
+	scoped, scopedErr := a.backend.SessionModel(a.ctx, attachment.SessionID, currentModel)
+	applySessionModel(&models, scoped, scopedErr)
+	if effort, effortErr := a.backend.CurrentEffort(a.ctx, attachment.SessionID); effortErr == nil {
+		models.CurrentEffort = effort
+	}
+	if window, windowErr := a.backend.CurrentContextWindow(a.ctx, attachment.SessionID); windowErr == nil {
+		models.CurrentContextWindow = window
+	}
+	if compaction, compactionErr := a.backend.CompactionOptions(a.ctx, attachment.SessionID); compactionErr == nil {
+		models.Strategies = compaction.Strategies
+		models.CurrentStrategy = compaction.CurrentStrategy
+	}
 	a.stopPrior(attachment.SessionID)
-	a.mu.Lock()
 	current := newSession(a, attachment)
 	current.models = models
 	if message.Method == "session/load" {
@@ -281,9 +300,16 @@ func (a *adapter) setup(message request) {
 		for id := range current.boundaries {
 			current.withheld[id] = true
 		}
-		current.start()
-		a.sessions[attachment.SessionID] = current
-		a.mu.Unlock()
+	}
+	// start publishes the readiness channel before the session is reachable by
+	// a prompt, and the observer must never run under adapter.mu.
+	current.start()
+	a.mu.Lock()
+	current.compactionEnabled = a.capabilities.compaction
+	a.sessions[attachment.SessionID] = current
+	a.mu.Unlock()
+	if message.Method == "session/load" {
+		current.advertiseCommands()
 		if err := current.load(message); err != nil {
 			current.stop()
 			a.mu.Lock()
@@ -303,9 +329,7 @@ func (a *adapter) setup(message request) {
 		result["sessionId"] = attachment.SessionID
 	}
 	a.respond(message.ID, result, nil)
-	current.start()
-	a.sessions[attachment.SessionID] = current
-	a.mu.Unlock()
+	current.advertiseCommands()
 }
 func fullID(id string) bool {
 	if len(id) != 36 {
@@ -345,6 +369,54 @@ func (a *adapter) prompt(message request) {
 	}
 	current.prompt(message, blocks)
 }
+
+// lifecycle handles session/close and session/delete. Both are connection
+// operations: close releases this editor's attachment, delete removes the
+// durable session through the daemon.
+func (a *adapter) lifecycle(message request) {
+	var params struct {
+		SessionID string `json:"sessionId"`
+	}
+	if decodeParams(message.Params, &params) != nil || !fullID(params.SessionID) {
+		a.respond(message.ID, nil, problem(-32602, "invalid_params", "A full session ID is required"))
+		return
+	}
+	if err := a.connectBackend(); err != nil {
+		a.respond(message.ID, nil, err)
+		return
+	}
+	a.detach(params.SessionID)
+	if message.Method == "session/delete" {
+		if err := a.backend.Delete(a.ctx, params.SessionID); err != nil {
+			a.respond(message.ID, nil, err)
+			return
+		}
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := a.backend.Release(ctx, params.SessionID); err != nil {
+			a.respond(message.ID, nil, err)
+			return
+		}
+	}
+	a.respond(message.ID, map[string]any{}, nil)
+}
+
+// detach removes a session from this connection and stops its observation.
+func (a *adapter) detach(id string) {
+	a.mu.Lock()
+	current := a.sessions[id]
+	delete(a.sessions, id)
+	a.mu.Unlock()
+	if current == nil {
+		return
+	}
+	current.mu.Lock()
+	current.fail("attachment_lost", "The editor closed this session")
+	current.stop()
+	current.mu.Unlock()
+}
+
 func (a *adapter) release() {
 	a.cancel()
 	a.workers.Wait()
@@ -414,14 +486,16 @@ func (a *adapter) connectBackend() error {
 func (a *adapter) stopPrior(id string) {
 	a.mu.Lock()
 	prior := a.sessions[id]
+	delete(a.sessions, id)
+	a.mu.Unlock()
+	// Never take the session lock while holding adapter.mu: the observer takes
+	// these locks in the opposite order when it reports a compaction.
 	if prior != nil {
 		prior.mu.Lock()
-		prior.lose("observation_uncertain", "Attachment resumed by this connection")
+		prior.fail("observation_uncertain", "Attachment resumed by this connection")
 		prior.stop()
 		prior.mu.Unlock()
-		delete(a.sessions, id)
 	}
-	a.mu.Unlock()
 }
 
 // Reuse the bounded replay buffer during validation. Events already captured by

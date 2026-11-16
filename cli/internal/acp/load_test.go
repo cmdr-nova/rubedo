@@ -36,7 +36,7 @@ func (b replayBackend) History(ctx context.Context, _ string, cursor daemon.ACPH
 func TestLoadOrdersReplayResponseAndLive(t *testing.T) {
 	s, backend := testSession(t)
 	s.turn = "turn"
-	s.buffering = true
+	s.observation = buffering
 	s.historyCutoff = 2
 	s.adapter.backend = replayBackend{history: func(after int64) ([]daemon.StreamEvent, int64, error) {
 		if after == 0 {
@@ -68,7 +68,7 @@ func TestLoadOrdersReplayResponseAndLive(t *testing.T) {
 			t.Fatal(messages)
 		}
 	}
-	if s.buffering || len(s.buffered) > 0 {
+	if s.observation != observing || len(s.buffered) > 0 {
 		t.Fatal("buffer retained")
 	}
 }
@@ -76,7 +76,7 @@ func TestLoadOrdersReplayResponseAndLive(t *testing.T) {
 func TestLoadRejectsOverflowAndCursorReset(t *testing.T) {
 	for _, event := range []daemon.StreamEvent{{Type: daemon.EventText, Text: strings.Repeat("x", maxUnsent)}, {Type: daemon.EventReset}} {
 		s, _ := testSession(t)
-		s.buffering = true
+		s.observation = buffering
 		s.ready = make(chan struct{})
 		if err := s.consumeLocked(event); err == nil {
 			t.Fatal("unsafe load accepted")
@@ -92,7 +92,7 @@ func TestLoadLargeDurableMessageDoesNotOverflowWriter(t *testing.T) {
 	var output bytes.Buffer
 	s.adapter.writer = newWriter(&output)
 	go s.adapter.writer.run(s.ctx)
-	s.buffering = true
+	s.observation = buffering
 	s.historyCutoff = 1
 	text := strings.Repeat("\"", maxUnsent+1)
 	s.adapter.backend = replayBackend{history: func(int64) ([]daemon.StreamEvent, int64, error) {
@@ -109,7 +109,7 @@ func TestLoadLargeDurableMessageDoesNotOverflowWriter(t *testing.T) {
 
 func TestLoadOverflowCancelsOutstandingHistoryRead(t *testing.T) {
 	s, _ := testSession(t)
-	s.buffering = true
+	s.observation = buffering
 	s.historyCutoff = 1
 	s.adapter.backend = replayBackend{historyContext: func(ctx context.Context, _ int64) ([]daemon.StreamEvent, int64, error) {
 		s.mu.Lock()

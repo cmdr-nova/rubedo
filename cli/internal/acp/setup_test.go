@@ -28,8 +28,28 @@ func (b *setupBackend) Models(context.Context) (app.ACPModels, error) {
 	return app.ACPModels{Current: "fixture/model", Available: []string{"fixture/model"}}, nil
 }
 
+func (b *setupBackend) CurrentContextWindow(context.Context, string) (*int, error) {
+	return nil, nil
+}
+
+func (b *setupBackend) CurrentEffort(context.Context, string) (string, error) {
+	return "inherit", nil
+}
+
 func (b *setupBackend) CurrentModel(context.Context, string) (string, error) {
 	return "fixture/model", nil
+}
+
+func (b *setupBackend) SessionModel(_ context.Context, _ string, id string) (app.ACPModel, error) {
+	return app.ACPModel{ID: id}, nil
+}
+
+func (b *setupBackend) CompactionOptions(context.Context, string) (app.ACPModels, error) {
+	return app.ACPModels{Strategies: []string{}, CurrentStrategy: "auto"}, nil
+}
+
+func (b *setupBackend) SetCompactionStrategy(_ context.Context, _ string, strategy string) (app.ACPModels, error) {
+	return app.ACPModels{Strategies: []string{}, CurrentStrategy: strategy}, nil
 }
 
 func (b *setupBackend) Observer(id string, cursor protocol.Cursor) *daemon.ChatClient {
@@ -141,9 +161,26 @@ func TestBlockedLoadAllowsOtherSessionsAndOrdersReplacement(t *testing.T) {
 		t.Fatal("stale replacement installed")
 	}
 	// Each request must produce a response, including the independent list.
+	// Sessions also advertise their commands; those notifications are not responses.
 	<-a.writer.flush()
-	if len(wire.written) != 6 {
-		t.Fatalf("responses: %d", len(wire.written))
+	responses, commands := 0, 0
+	for len(wire.written) > 0 {
+		var message map[string]any
+		if err := json.Unmarshal(<-wire.written, &message); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := message["id"]; ok {
+			responses++
+			continue
+		}
+		params, _ := message["params"].(map[string]any)
+		update, _ := params["update"].(map[string]any)
+		if update["sessionUpdate"] == "available_commands_update" {
+			commands++
+		}
+	}
+	if responses != 6 || commands != 5 {
+		t.Fatalf("responses: %d, command advertisements: %d", responses, commands)
 	}
 }
 
@@ -169,6 +206,36 @@ func (b refusedResumeBackend) Resume(context.Context, string, string, []protocol
 func (b refusedResumeBackend) Release(context.Context, string) error {
 	panic("a rejected replacement released its lease")
 }
+func TestPauseAndResumeKeepUncertainObservation(t *testing.T) {
+	s, _ := testSession(t)
+	s.mu.Lock()
+	s.observation = uncertain
+	s.buffered = []daemon.StreamEvent{{Type: daemon.EventText, Text: "old"}}
+	s.mu.Unlock()
+	s.pauseObservation()
+	s.mu.Lock()
+	paused := s.observation
+	s.mu.Unlock()
+	if paused != uncertain {
+		t.Fatalf("pause erased uncertain observation: %v", paused)
+	}
+	s.resumeObservation()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.observation != uncertain || len(s.buffered) != 1 {
+		t.Fatalf("resume drained an uncertain observer: %+v", s)
+	}
+}
+
+func TestParseSetupAcceptsNullMCPServers(t *testing.T) {
+	for _, method := range []string{"session/new", "session/load", "session/resume"} {
+		params := json.RawMessage(`{"cwd":"/tmp","sessionId":"00000000-0000-0000-0000-000000000001","mcpServers":null}`)
+		if _, refusal := parseSetup(request{Method: method, Params: params}); refusal != nil {
+			t.Fatalf("%s rejected null mcpServers: %v", method, refusal)
+		}
+	}
+}
+
 func TestRejectedReplacementKeepsObserverAndBufferedOutput(t *testing.T) {
 	s, wire := testSession(t)
 	s.id = "00000000-0000-0000-0000-000000000001"
@@ -177,7 +244,7 @@ func TestRejectedReplacementKeepsObserverAndBufferedOutput(t *testing.T) {
 	s.adapter.backend = refusedResumeBackend{prior: s}
 	s.adapter.setup(request{Method: "session/resume", ID: json.RawMessage("1"), Params: json.RawMessage(`{"sessionId":"00000000-0000-0000-0000-000000000001","cwd":"/wrong","mcpServers":[]}`)})
 	<-s.adapter.writer.flush()
-	if s.adapter.sessions[s.id] != s || s.ctx.Err() != nil || s.uncertain || s.buffering || s.live["live"] == nil || s.live["live"].bytes != len("during validation") {
+	if s.adapter.sessions[s.id] != s || s.ctx.Err() != nil || s.observation == uncertain || s.observation == buffering || s.live["live"] == nil || s.live["live"].bytes != len("during validation") {
 		t.Fatal("rejected replacement changed the existing observer")
 	}
 	if len(wire.written) != 2 {

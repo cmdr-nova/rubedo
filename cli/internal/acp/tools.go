@@ -18,6 +18,9 @@ func toolDisplay(event daemon.StreamEvent) map[string]any {
 		title = event.ToolName
 	}
 	update := map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": event.ProgressCallID, "status": event.ToolStatus, "title": title, "kind": "other", "rawInput": event.ToolArgs, "rawOutput": map[string]string{"result": event.ToolResult}}
+	if event.ToolName != "" {
+		update["name"] = event.ToolName
+	}
 	content := []any{textContent(event.ToolResult)}
 	locations := []map[string]string{}
 	seen := map[string]bool{}

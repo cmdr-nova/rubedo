@@ -555,8 +555,10 @@ requires idle and compacts the model-facing projection without deleting
 transcript history. A supplied strategy first becomes the session override. The
 response reports `selection_applied`, the effective strategy, compaction state,
 before and after counts, and safe failure details. A failed compaction can
-retain a successfully selected strategy. The response preserves that fact.
-Neither runtime action automatically retries an uncertain external effect.
+retain a successfully selected strategy. The response preserves that fact. The
+holder of an ACP attachment may compact its own session; a client without a
+token gets `acp_owned`, and a wrong token gets `attachment_lost`. Neither
+runtime action automatically retries an uncertain external effect.
 
 ## Models, workspaces, hosts, and provider login
 

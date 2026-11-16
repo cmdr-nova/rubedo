@@ -2,6 +2,9 @@ package daemon
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"slices"
 
 	"albedo/cli/internal/daemon/protocol"
 )
@@ -54,6 +57,83 @@ func ListExtensions(ctx context.Context, conn *Connection, session string) ([]Ex
 	}
 	return result, nil
 }
+
+// ACPCompactionState is the session-scoped compaction strategy and its choices.
+type ACPCompactionState struct {
+	Strategies []string
+	Current    string
+}
+
+// CompactionStrategies lists the compaction extensions available to this session
+// and names the one it currently uses, or "" when it follows the default.
+func CompactionStrategies(ctx context.Context, conn *Connection, session string) (ACPCompactionState, error) {
+	installed, err := ListExtensions(ctx, conn, session)
+	if err != nil {
+		return ACPCompactionState{}, err
+	}
+	state := ACPCompactionState{Strategies: []string{}}
+	for _, item := range installed {
+		if item.Quarantined != "" || !slices.Contains(item.Plugins, "compaction") {
+			continue
+		}
+		state.Strategies = append(state.Strategies, item.Name)
+		if item.Enabled && state.Current == "" {
+			state.Current = item.Name
+		}
+	}
+	slices.Sort(state.Strategies)
+	return state, nil
+}
+
+// PatchSessionCompactionStrategy changes only this session's compaction
+// extension selection. "auto" clears the local override.
+func PatchSessionCompactionStrategy(ctx context.Context, conn *Connection, session, strategy, token string) (ACPCompactionState, error) {
+	state, err := CompactionStrategies(ctx, conn, session)
+	if err != nil {
+		return ACPCompactionState{}, err
+	}
+	if strategy != "auto" && !slices.Contains(state.Strategies, strategy) {
+		return ACPCompactionState{}, fieldError("compaction strategy")
+	}
+	configuration, err := GetSessionConfiguration(ctx, conn, session)
+	if err != nil {
+		return ACPCompactionState{}, err
+	}
+	changes := map[string]*bool{}
+	for _, name := range state.Strategies {
+		switch {
+		case strategy == "auto":
+			changes[name] = nil
+		case name == strategy:
+			enabled := true
+			changes[name] = &enabled
+		default:
+			disabled := false
+			changes[name] = &disabled
+		}
+	}
+	body := map[string]any{"selection": map[string]any{"extensions": changes}}
+	params := &protocol.PatchSessionParams{View: "configuration", IfMatch: configuration.ETag}
+	headers := http.Header{}
+	if token != "" {
+		params.AlbedoAttachmentToken = &token
+		headers.Set("Albedo-Attachment-Token", token)
+	}
+	err = executeMutation(ctx, conn, operation{
+		Name: "set session compaction strategy",
+		BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
+			return protocol.NewPatchSessionRequestWithBody(base, protocol.ID(session), params, "application/merge-patch+json", body)
+		},
+		Body:    body,
+		Headers: headers,
+		Policy:  noRecovery,
+	}, []int{200}, func([]byte, int) error { return nil })
+	if err != nil {
+		return ACPCompactionState{}, err
+	}
+	return CompactionStrategies(ctx, conn, session)
+}
+
 func SelectExtension(ctx context.Context, conn *Connection, session string, request ExtensionSelectionRequest) ([]ExtensionSummary, error) {
 	if request.Scope == "global" {
 		var change protocol.ExtensionSettingsChange

@@ -8,6 +8,26 @@ import (
 	"strings"
 )
 
+// isCompactPrompt matches a leading /compact command. ACP commands may carry
+// other content blocks; compaction takes no input, so they are not forwarded.
+func isCompactPrompt(blocks []json.RawMessage) bool {
+	if len(blocks) == 0 {
+		return false
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(blocks[0], &fields) != nil {
+		return false
+	}
+	var kind, text string
+	if json.Unmarshal(fields["type"], &kind) != nil || kind != "text" {
+		return false
+	}
+	if json.Unmarshal(fields["text"], &text) != nil {
+		return false
+	}
+	return strings.TrimSpace(text) == "/compact"
+}
+
 // translatePrompt validates the complete ACP prompt and returns daemon content blocks.
 func translatePrompt(raw []json.RawMessage) ([]json.RawMessage, error) {
 	if raw == nil {

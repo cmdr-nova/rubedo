@@ -14,8 +14,10 @@ import (
 	"albedo/cli/internal/daemon"
 )
 
+func intPointer(value int) *int { return &value }
+
 func TestPinnedSchema(t *testing.T) {
-	data, err := os.ReadFile("testdata/acp-schema-v1.27.0.json")
+	data, err := os.ReadFile("testdata/acp-schema-v1.32.0.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,6 +28,9 @@ func TestPinnedSchema(t *testing.T) {
 
 	s, backend := testSession(t)
 	s.models = app.ACPModels{Current: "fixture/model", Available: []string{"fixture/model", "other/model"}}
+	s.compactionEnabled = true
+	s.usage.window.phase = windowKnown
+	s.usage.window.tokens = 200000
 	s.adapter.respond(json.RawMessage("1"), initialize("test"), nil)
 	for _, event := range []daemon.StreamEvent{
 		{Type: daemon.EventUser, Source: "chat", EntryID: "user", Text: "question"},
@@ -33,12 +38,15 @@ func TestPinnedSchema(t *testing.T) {
 		{Type: daemon.EventThinking, EntryID: "thought", Text: "thinking"},
 		{Type: daemon.EventTool, ProgressCallID: "call", ToolName: "run", ToolStatus: "completed", ToolResult: "done"},
 		{Type: daemon.EventTool, ProgressCallID: "failed", ToolName: "run", ToolStatus: "failed", ToolResult: "failed"},
+		{Type: daemon.EventUsage, Usage: &daemon.Usage{PromptTokens: intPointer(1000), Spent: &daemon.Cost{Usd: 0.01, Basis: daemon.BasisCharged}}},
 	} {
 		if err := s.replay(event); err != nil {
 			t.Fatal(err)
 		}
 	}
-	s.buffering = true
+	s.compacted(daemon.StreamEvent{Type: daemon.EventCompacted, Sequence: 4, Summary: "kept context"})
+	s.advertiseCommands()
+	s.observation = buffering
 	if err := s.load(request{ID: json.RawMessage("2")}); err != nil {
 		t.Fatal(err)
 	}

@@ -61,8 +61,30 @@ func parse(line []byte) (request, *rpcError) {
 	return message, nil
 }
 func initialize(version string) any {
-	return map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true, "promptCapabilities": map[string]bool{"image": false, "audio": false, "embeddedContext": false}, "mcpCapabilities": map[string]bool{"http": false, "sse": false}, "sessionCapabilities": map[string]any{"resume": map[string]any{}, "list": map[string]any{}}}, "authMethods": []any{}, "agentInfo": map[string]string{"name": "albedo", "title": "albedo", "version": version}}
+	return map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true, "promptCapabilities": map[string]bool{"image": false, "audio": false, "embeddedContext": false}, "mcpCapabilities": map[string]bool{"http": false, "sse": false}, "sessionCapabilities": map[string]any{"resume": map[string]any{}, "list": map[string]any{}, "close": map[string]any{}, "delete": map[string]any{}}}, "authMethods": []any{}, "agentInfo": map[string]string{"name": "albedo", "title": "albedo", "version": version}}
 }
+
+// clientCapabilities is the connection-wide set of editor features ACP uses
+// to gate optional updates. Unknown fields are ignored.
+type clientCapabilities struct {
+	compaction bool
+}
+
+func decodeClientCapabilities(params json.RawMessage) clientCapabilities {
+	var payload struct {
+		ClientCapabilities struct {
+			Session struct {
+				Compaction json.RawMessage `json:"compaction"`
+			} `json:"session"`
+		} `json:"clientCapabilities"`
+	}
+	if json.Unmarshal(params, &payload) != nil {
+		return clientCapabilities{}
+	}
+	raw := payload.ClientCapabilities.Session.Compaction
+	return clientCapabilities{compaction: len(raw) > 0 && raw[0] == '{'}
+}
+
 func decodeParams(raw json.RawMessage, target any) error {
 	if len(raw) == 0 || string(raw) == "null" {
 		return errors.New("missing parameters")
