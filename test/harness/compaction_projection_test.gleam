@@ -87,7 +87,7 @@ fn projections_write_nothing(
       "model",
       None,
       "",
-      fn(_) { Ok(compaction.Summary("summary of earlier work", False)) },
+      fn(_) { Ok(compaction.Summary("summary of earlier work", False, None)) },
       history,
     )
   let prepare = fn(history) {

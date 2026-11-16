@@ -241,7 +241,7 @@ pub fn a_dependent_reaches_the_owners_tables_through_its_grant_test() -> Nil {
       "model-a",
       None,
       "",
-      fn(_) { Ok(compaction.Summary("folded facts", False)) },
+      fn(_) { Ok(compaction.Summary("folded facts", False, None)) },
       history(),
     )
   let assert Ok(["folded facts"]) =

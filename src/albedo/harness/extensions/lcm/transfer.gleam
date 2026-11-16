@@ -1,8 +1,8 @@
 //// The LCM graph, shared by coding-lcm and persistent-agent, declared once
 //// here so inactive folds move whichever strategy wrote them.
 ////
-//// Node and pending ids, and the transcript rows each covers, are numbers
-//// the target assigns again. Summaries are prose: the `[LCM summary node #N;
+//// Node and pending ids, the transcript rows each covers, and the provider
+//// request that wrote each are numbers the target assigns again. Summaries are prose: the `[LCM summary node #N;
 //// rows a..b]` header the model reads is built from the columns at read time.
 
 import albedo/transfer.{RowId, Shift, Table, Transcript}
@@ -31,11 +31,13 @@ pub fn adapter() -> transfer.Adapter {
       Shift("lcm_compaction_node", "id", nodes),
       Shift("lcm_compaction_node", "first_seq", Transcript),
       Shift("lcm_compaction_node", "last_seq", Transcript),
+      Shift("lcm_compaction_node", "written_by", RowId("provider_requests")),
       Shift("lcm_compaction_edge", "child", nodes),
       Shift("lcm_compaction_edge", "parent", nodes),
       Shift("lcm_pending_memory", "id", RowId("lcm_pending_memory")),
       Shift("lcm_pending_memory", "first_seq", Transcript),
       Shift("lcm_pending_memory", "last_seq", Transcript),
+      Shift("lcm_pending_memory", "written_by", RowId("provider_requests")),
     ],
   )
 }

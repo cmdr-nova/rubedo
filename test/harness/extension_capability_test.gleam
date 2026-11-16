@@ -1396,12 +1396,12 @@ pub fn public_features_keep_the_session_rule_test() -> Nil {
     list.map(["own", "other"], fn(id) {
       let assert Ok(_) =
         graph.save_leaves(host, id, [
-          graph.Leaf(1, 1, "first of " <> id, False),
-          graph.Leaf(2, 2, "second of " <> id, False),
+          graph.Leaf(1, 1, "first of " <> id, False, None),
+          graph.Leaf(2, 2, "second of " <> id, False, None),
         ])
       let assert Ok(leaves) = graph.frontier(host, id)
       let assert Ok(parent) =
-        graph.save_parent(host, id, leaves, "all " <> id, False)
+        graph.save_parent(host, id, leaves, "all " <> id, False, None)
       #(id, parent)
     })
   let reads = fn(handle, id) {
@@ -1414,7 +1414,9 @@ pub fn public_features_keep_the_session_rule_test() -> Nil {
       inspect(graph.child_nodes(handle, parent)),
       inspect(graph.children(handle, parent)),
       inspect(
-        graph.spans(handle, id, [graph.Node(parent, 1, 0, 1_000_000, "", False)]),
+        graph.spans(handle, id, [
+          graph.Node(parent, 1, 0, 1_000_000, "", False, None),
+        ]),
       ),
       inspect(graph.last_seq(handle, id)),
     ]

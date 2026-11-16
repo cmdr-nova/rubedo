@@ -105,35 +105,40 @@ whichever strategy calls them.
 
 `persistent-agent` consolidates memories while they take more than
 `memoryTokens` and stops once they fit it. Six tenths of `memoryTokens` only
-sizes how much one pass tries to free; consolidation does not chase it.
+sizes how much one pass tries to free; consolidation does not chase it. A
+memory's size is a [`size`](../src/albedo/harness/size.gleam) value: the
+provider's count of the request with the memories in it, past the request
+without them, when the route has a count endpoint; else the output tokens,
+thinking included, that the call named by the memory's `written_by` reported;
+else the size module's labelled estimate. A pass sizes the whole frontier, the
+batches it takes, and once the memories it leaves.
 [`consolidation.plan`](../src/albedo/harness/extensions/persistent_agent/consolidation.gleam)
 picks the batches oldest first: four consecutive memories of one level merge
-into one a level up, a memory far past the merge size or the round's aim is
-rewritten alone once, and adjacent pairs merge only when no such group is left.
-It counts each batch as saving what its merge target cuts and stops once that
-covers the excess, so older life grows lossier and the newest memories keep
-their detail. A pass runs its merges side by side, and a compaction runs at most
-eight passes. A memory a merge wrote during this compaction is not merged again,
-alone or in a batch, until the next compaction, so a memory climbs at most one
-level per compaction. The trailing level-0 memories, grouped in fours from the
-oldest of them, end in the newest group of written memories, whole or still
-forming. A batch touching it is merged only when nothing older can merge and the
-compaction has not merged anything yet, so recent memories stay as the agent
-wrote them even when that leaves the memories over `memoryTokens` until a later
-compaction.
+into one a level up, and adjacent pairs merge only when no such group is left.
+It counts each batch as saving half of itself and stops once that covers the
+excess, so older life grows lossier and the newest memories keep their detail. A
+pass runs its merges side by side, and a compaction runs at most eight passes. A
+memory a merge wrote during this compaction is not merged again, alone or in a
+batch, until the next compaction, so a memory climbs at most one level per
+compaction. The trailing level-0 memories, grouped in fours from the oldest of
+them, end in the newest group of written memories, whole or still forming. A
+batch touching it is merged only when nothing older can merge and the compaction
+has not merged anything yet, so recent memories stay as the agent wrote them
+even when that leaves the memories over `memoryTokens` until a later compaction.
 
-Each merge prompt asks for about half the text it joins, at most half the
+Each merge prompt asks for a length relative to the memories it joins, never a
+number: about half as long, or a third when half would pass half the
 summarizer's output limit. When half would still leave the memories over
-`memoryTokens`, even counting half of every memory still free to pair in a later
-pass, the pass's merges share by size what `memoryTokens` leaves beside the
-memories they do not merge, but never ask for less than a quarter of the text
-they join. It also asks for a cue to each detail it leaves out. The joined
-memories stay in the graph as the merge's children, so `lcm.grep`,
-`lcm.describe` and `lcm.expand` still reach them and their rows. The length is
-prompt guidance; nothing truncates the reply. A merge cut off at its output
-limit, or one that saves less than a tenth of the bytes it replaces, is
-discarded. The round then falls back from groups of four to pairs, a refused
-pair ends it, and no fold asks for that batch again for a day.
+`memoryTokens`, even counting half of every older memory still free to merge,
+the pass's merges share by size what `memoryTokens` leaves beside the memories
+they do not merge, asking for a third or a quarter, never less. It also asks for
+a cue to each detail it leaves out. The joined memories stay in the graph as the
+merge's children, so `lcm.grep`, `lcm.describe` and `lcm.expand` still reach
+them and their rows. The length is prompt guidance; nothing truncates the reply.
+A merge cut off at its output limit, or one whose size is not a tenth below the
+memories it replaces, is discarded. The round then falls back from groups of
+four to pairs, a refused pair ends it, and no fold asks for that batch again for
+a day.
 
 Everything an LCM request shows before its verbatim tail follows from the rows
 the graph covers. When the tail continues a turn whose user message a fold took,
@@ -154,10 +159,19 @@ consolidation merge marked `cut_off`, because the merge lost its end and would
 replace complete memories. LCM graph nodes and pending memories store the flag
 in a `cut_off` column, and a forced `persistent-agent` fold re-forms any cut-off
 leaf from its rows. Nodes written before that column were marked once, when it
-was added, by whether their text ends with the note. Compaction exposes progress
-stages and updates through `ProgressUpdate`. Consumers must handle failure as
-well as progress. A compacted request is a projection, not a replacement for the
-durable transcript.
+was added, by whether their text ends with the note.
+
+A `Summary` also names the provider request whose reply is its text, in
+`written_by`: the `provider_requests` row the loop recorded for the call, or the
+call that joined a summary's parts. Text kept verbatim has none. Graph nodes and
+pending memories store it in a `written_by` column, so what a memory cost to
+write is read from that call's reported usage rather than from its text. Nodes
+written before the column stay unlinked, and nothing guesses a link for them. A
+transfer shifts the column with the requests it moves.
+
+Compaction exposes progress stages and updates through `ProgressUpdate`.
+Consumers must handle failure as well as progress. A compacted request is a
+projection, not a replacement for the durable transcript.
 
 The [notes layer](../src/albedo/harness/extensions/notes/extension.gleam) can
 rewrite notes when newly evicted history extends beyond its saved cut. A

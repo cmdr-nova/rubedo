@@ -6,11 +6,13 @@
 //// `gleam run -m manual/consolidation_rewrites`.
 
 import albedo/harness/extensions/persistent_agent/consolidation
+import albedo/harness/size
 import gleam/dict.{type Dict}
 import gleam/int
 import gleam/io
 import gleam/list
 import gleam/option
+import gleam/result
 
 const memories = 200
 
@@ -122,9 +124,23 @@ fn by_level(life: Life) -> Life {
 /// Passes of one compaction; `written` are the memories its merges wrote.
 fn level_passes(life: Life, left: Int, written: List(Int)) -> Life {
   let aim = budget * 6 / 10
+  let sizes =
+    dict.from_list(
+      list.map(life.frontier, fn(node) { #(node.id, node.tokens) }),
+    )
+  let count = fn(batch: List(consolidation.Memory)) -> Int {
+    list.fold(batch, 0, fn(total, memory) {
+      total + { dict.get(sizes, memory.id) |> result.unwrap(0) }
+    })
+  }
+  let measured = fn(tokens) { size.Total(tokens, False, 0, option.None) }
   let sized =
     list.map(life.frontier, fn(node) {
-      consolidation.Memory(node.id, node.level, node.tokens, False)
+      consolidation.Memory(node.id, node.level)
+    })
+  let counted =
+    consolidation.Sized(measured(held(life)), fn(batch) {
+      Ok(measured(count(batch)))
     })
   case left == 0 {
     True -> life
@@ -132,6 +148,7 @@ fn level_passes(life: Life, left: Int, written: List(Int)) -> Life {
       case
         consolidation.plan(
           sized,
+          counted,
           budget,
           aim,
           cap,
@@ -141,18 +158,27 @@ fn level_passes(life: Life, left: Int, written: List(Int)) -> Life {
           written,
         )
       {
-        [] -> life
-        merges -> {
+        Ok([]) | Error(Nil) -> life
+        Ok(merges) -> {
           let merged =
             list.fold(merges, life, fn(life, planned) {
               let ids = list.map(planned.batch, fn(memory) { memory.id })
-              merge(life, ids, planned.target)
+              merge(life, ids, length(count(planned.batch), planned.length))
             })
           let fresh =
             list.map(upto(merged.next - life.next), fn(n) { life.next + n })
           level_passes(merged, left - 1, list.append(written, fresh))
         }
       }
+  }
+}
+
+/// What a merge of `tokens` writes when it writes exactly what it is asked.
+fn length(tokens: Int, asked: consolidation.Length) -> Int {
+  case asked {
+    consolidation.Half -> tokens / 2
+    consolidation.Third -> tokens / 3
+    consolidation.Quarter -> tokens / 4
   }
 }
 

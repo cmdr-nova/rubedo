@@ -96,9 +96,10 @@ const incomplete_summary = "summarizer reply stopped before it finished"
 /// A summarizer's answer. `cut_off` is true when its output limit stopped
 /// the reply, or a reply whose text it combines, and the text was kept
 /// anyway; that reply's text ends with a note for whoever reads it, which no
-/// code matches on.
+/// code matches on. `written_by` is the provider request whose reply is the
+/// text, when one call wrote it and its request was recorded.
 pub type Summary {
-  Summary(text: String, cut_off: Bool)
+  Summary(text: String, cut_off: Bool, written_by: Option(Int))
 }
 
 /// A reply's text as a summary may keep it. A refusal or a filter keeps
@@ -109,14 +110,16 @@ pub type Summary {
 pub fn reply_text(
   text: String,
   finish: types.Finish,
+  written_by: Option(Int),
 ) -> Result(Summary, SummaryError) {
   let text = string.trim(text)
   case text, finish {
     "", _ -> Error(Unfinished(empty_summary))
-    _, types.Complete | _, types.ToolCalls -> Ok(Summary(text, False))
+    _, types.Complete | _, types.ToolCalls ->
+      Ok(Summary(text, False, written_by))
     _, types.LengthLimit ->
       case text_scalars.length(text) >= kept_cut_off_chars {
-        True -> Ok(Summary(text <> "\n\n" <> cut_off_mark, True))
+        True -> Ok(Summary(text <> "\n\n" <> cut_off_mark, True, written_by))
         False ->
           Error(Unfinished(
             incomplete_summary <> ": its output limit came first",

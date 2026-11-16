@@ -16,7 +16,9 @@ import gleam/string
 import sqlight
 
 /// `cut_off` is true when the summarizer's output limit stopped the reply
-/// that wrote `summary` (`compaction.Summary`).
+/// that wrote `summary` (`compaction.Summary`). `written_by` is the provider
+/// request that wrote it, or `None` for a node written before requests were
+/// linked or without a call of its own.
 pub type Node {
   Node(
     id: Int,
@@ -25,11 +27,18 @@ pub type Node {
     last_seq: Int,
     summary: String,
     cut_off: Bool,
+    written_by: Option(Int),
   )
 }
 
 pub type Leaf {
-  Leaf(first_seq: Int, last_seq: Int, summary: String, cut_off: Bool)
+  Leaf(
+    first_seq: Int,
+    last_seq: Int,
+    summary: String,
+    cut_off: Bool,
+    written_by: Option(Int),
+  )
 }
 
 /// A memory `persistent-agent` formed ahead of need: written, but not shown
@@ -41,6 +50,7 @@ pub type Pending {
     last_seq: Int,
     summary: String,
     cut_off: Bool,
+    written_by: Option(Int),
   )
 }
 
@@ -110,7 +120,16 @@ pub fn initialise(caller: storage.Storage) -> Result(Nil, String) {
       "TEXT NOT NULL DEFAULT 'spec'",
     ))
     use _ <- result.try(add_cut_off(db, "lcm_compaction_node"))
-    add_cut_off(db, "lcm_pending_memory")
+    use _ <- result.try(add_cut_off(db, "lcm_pending_memory"))
+    // Nodes written before it stay unlinked.
+    use _ <- result.try(add_column(
+      db,
+      "lcm_compaction_node",
+      "written_by",
+      "INTEGER",
+    ))
+    add_column(db, "lcm_pending_memory", "written_by", "INTEGER")
+    |> result.replace(Nil)
   })
 }
 
@@ -222,7 +241,7 @@ pub fn frontier(
   use ledger <- result.try(owned(caller, Some(session)))
   storage.read(
     ledger,
-    "SELECT n.id,n.depth,n.first_seq,n.last_seq,n.summary,n.cut_off FROM lcm_compaction_node n LEFT JOIN lcm_compaction_edge e ON e.child=n.id WHERE n.session=? AND e.child IS NULL ORDER BY n.first_seq,n.id",
+    "SELECT n.id,n.depth,n.first_seq,n.last_seq,n.summary,n.cut_off,n.written_by FROM lcm_compaction_node n LEFT JOIN lcm_compaction_edge e ON e.child=n.id WHERE n.session=? AND e.child IS NULL ORDER BY n.first_seq,n.id",
     [sqlight.text(session)],
     node_decoder(),
   )
@@ -236,7 +255,7 @@ pub fn node(
   use ledger <- result.try(owned(caller, Some(session)))
   one_row(
     ledger,
-    "SELECT id,depth,first_seq,last_seq,summary,cut_off FROM lcm_compaction_node WHERE session=? AND id=?",
+    "SELECT id,depth,first_seq,last_seq,summary,cut_off,written_by FROM lcm_compaction_node WHERE session=? AND id=?",
     [sqlight.text(session), sqlight.int(id)],
     node_decoder(),
   )
@@ -262,7 +281,7 @@ pub fn child_nodes(
   use ledger <- result.try(owned_below(caller, parent))
   storage.read(
     ledger,
-    "SELECT n.id,n.depth,n.first_seq,n.last_seq,n.summary,n.cut_off FROM lcm_compaction_node n JOIN lcm_compaction_edge e ON e.child=n.id WHERE e.parent=? ORDER BY e.position",
+    "SELECT n.id,n.depth,n.first_seq,n.last_seq,n.summary,n.cut_off,n.written_by FROM lcm_compaction_node n JOIN lcm_compaction_edge e ON e.child=n.id WHERE e.parent=? ORDER BY e.position",
     [sqlight.int(parent)],
     node_decoder(),
   )
@@ -312,7 +331,7 @@ fn inherit_fork_prefix(
     [1] ->
       storage.rows(
         db,
-        "SELECT id,depth,first_seq,last_seq,summary,cut_off FROM lcm_compaction_node WHERE session=? AND last_seq<=? ORDER BY id",
+        "SELECT id,depth,first_seq,last_seq,summary,cut_off,written_by FROM lcm_compaction_node WHERE session=? AND last_seq<=? ORDER BY id",
         [sqlight.text(source), sqlight.int(checkpoint)],
         node_decoder(),
       )
@@ -375,6 +394,7 @@ fn inherit_nodes(
         last,
         node.summary,
         node.cut_off,
+        node.written_by,
         dict.get(voices, node.id) |> result.unwrap(spec_voice),
       ))
       Ok(dict.insert(node_map, node.id, id))
@@ -514,6 +534,7 @@ pub fn save_leaves_as(
                 leaf.last_seq,
                 leaf.summary,
                 leaf.cut_off,
+                leaf.written_by,
                 voice,
               )
               |> result.replace(Nil)
@@ -537,9 +558,18 @@ pub fn save_parent(
   children: List(Node),
   summary: String,
   cut_off: Bool,
+  written_by: Option(Int),
 ) -> Result(Int, String) {
   use ledger <- result.try(owned(caller, Some(session)))
-  save_parent_as(ledger, session, children, summary, cut_off, spec_voice)
+  save_parent_as(
+    ledger,
+    session,
+    children,
+    summary,
+    cut_off,
+    written_by,
+    spec_voice,
+  )
 }
 
 /// `save_parent`, written in `voice`.
@@ -549,6 +579,7 @@ pub fn save_parent_as(
   children: List(Node),
   summary: String,
   cut_off: Bool,
+  written_by: Option(Int),
   voice: String,
 ) -> Result(Int, String) {
   use ledger <- result.try(owned(caller, Some(session)))
@@ -569,6 +600,7 @@ pub fn save_parent_as(
             last.last_seq,
             summary,
             cut_off,
+            written_by,
             voice,
           ))
           use _ <- result.try(
@@ -600,7 +632,8 @@ fn node_decoder() -> decode.Decoder(Node) {
   use last <- decode.field(3, decode.int)
   use summary <- decode.field(4, decode.string)
   use cut_off <- decode.field(5, sqlight.decode_bool())
-  decode.success(Node(id, depth, first, last, summary, cut_off))
+  use written_by <- decode.field(6, decode.optional(decode.int))
+  decode.success(Node(id, depth, first, last, summary, cut_off, written_by))
 }
 
 fn insert_node(
@@ -611,11 +644,12 @@ fn insert_node(
   last: Int,
   summary: String,
   cut_off: Bool,
+  written_by: Option(Int),
   voice: String,
 ) -> Result(Int, String) {
   use rows <- result.try(storage.rows(
     db,
-    "INSERT INTO lcm_compaction_node(session,depth,first_seq,last_seq,summary,cut_off,voice) VALUES(?,?,?,?,?,?,?) RETURNING id",
+    "INSERT INTO lcm_compaction_node(session,depth,first_seq,last_seq,summary,cut_off,written_by,voice) VALUES(?,?,?,?,?,?,?,?) RETURNING id",
     [
       sqlight.text(session),
       sqlight.int(depth),
@@ -623,6 +657,7 @@ fn insert_node(
       sqlight.int(last),
       sqlight.text(summary),
       sqlight.bool(cut_off),
+      sqlight.nullable(sqlight.int, written_by),
       sqlight.text(voice),
     ],
     decode.field(0, decode.int, decode.success),
@@ -657,11 +692,11 @@ pub fn list_page(
     use nodes <- result.try(
       storage.rows(
         db,
-        "SELECT n.id,n.depth,n.first_seq,n.last_seq,n.summary,n.cut_off,NOT EXISTS(SELECT 1 FROM lcm_compaction_edge e WHERE e.child=n.id) FROM lcm_compaction_node n WHERE n.session=? ORDER BY n.id LIMIT ? OFFSET ?",
+        "SELECT n.id,n.depth,n.first_seq,n.last_seq,n.summary,n.cut_off,n.written_by,NOT EXISTS(SELECT 1 FROM lcm_compaction_edge e WHERE e.child=n.id) FROM lcm_compaction_node n WHERE n.session=? ORDER BY n.id LIMIT ? OFFSET ?",
         [sqlight.text(session), sqlight.int(limit), sqlight.int(offset)],
         {
           use node <- decode.then(node_decoder())
-          use frontier <- decode.field(6, decode.int)
+          use frontier <- decode.field(7, decode.int)
           decode.success(#(node, frontier == 1))
         },
       ),
@@ -728,7 +763,7 @@ fn search_node_pages(
 ) -> Result(NodeSearchPage, String) {
   use nodes <- result.try(storage.read(
     ledger,
-    "SELECT id,depth,first_seq,last_seq,summary,cut_off FROM lcm_compaction_node WHERE "
+    "SELECT id,depth,first_seq,last_seq,summary,cut_off,written_by FROM lcm_compaction_node WHERE "
       <> where
       <> " AND id>? AND id<=? ORDER BY id LIMIT 128",
     list.append(arguments, [sqlight.int(after), sqlight.int(upper)]),
@@ -800,7 +835,7 @@ pub fn pending(
   use ledger <- result.try(owned(caller, Some(session)))
   storage.read(
     ledger,
-    "SELECT id,first_seq,last_seq,summary,cut_off FROM lcm_pending_memory WHERE session=? ORDER BY first_seq,id",
+    "SELECT id,first_seq,last_seq,summary,cut_off,written_by FROM lcm_pending_memory WHERE session=? ORDER BY first_seq,id",
     [sqlight.text(session)],
     {
       use id <- decode.field(0, decode.int)
@@ -808,7 +843,8 @@ pub fn pending(
       use last <- decode.field(2, decode.int)
       use summary <- decode.field(3, decode.string)
       use cut_off <- decode.field(4, sqlight.decode_bool())
-      decode.success(Pending(id, first, last, summary, cut_off))
+      use written_by <- decode.field(5, decode.optional(decode.int))
+      decode.success(Pending(id, first, last, summary, cut_off, written_by))
     },
   )
 }
@@ -821,17 +857,19 @@ pub fn save_pending(
   last_seq: Int,
   summary: String,
   cut_off: Bool,
+  written_by: Option(Int),
 ) -> Result(Nil, String) {
   use ledger <- result.try(owned(caller, Some(session)))
   storage.write(
     ledger,
-    "INSERT INTO lcm_pending_memory(session,first_seq,last_seq,summary,cut_off) VALUES(?,?,?,?,?)",
+    "INSERT INTO lcm_pending_memory(session,first_seq,last_seq,summary,cut_off,written_by) VALUES(?,?,?,?,?,?)",
     [
       sqlight.text(session),
       sqlight.int(first_seq),
       sqlight.int(last_seq),
       sqlight.text(summary),
       sqlight.bool(cut_off),
+      sqlight.nullable(sqlight.int, written_by),
     ],
   )
 }
@@ -861,6 +899,7 @@ pub fn publish(
                 memory.last_seq,
                 memory.summary,
                 memory.cut_off,
+                memory.written_by,
                 memory_voice,
               )
               |> result.replace(Nil)
@@ -915,14 +954,16 @@ pub fn reform(
   id: Int,
   summary: String,
   cut_off: Bool,
+  written_by: Option(Int),
 ) -> Result(Nil, String) {
   use ledger <- result.try(owned(caller, Some(session)))
   storage.write(
     ledger,
-    "UPDATE lcm_compaction_node SET summary=?,cut_off=?,voice=? WHERE session=? AND id=?",
+    "UPDATE lcm_compaction_node SET summary=?,cut_off=?,written_by=?,voice=? WHERE session=? AND id=?",
     [
       sqlight.text(summary),
       sqlight.bool(cut_off),
+      sqlight.nullable(sqlight.int, written_by),
       sqlight.text(memory_voice),
       sqlight.text(session),
       sqlight.int(id),

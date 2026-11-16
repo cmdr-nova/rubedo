@@ -60,9 +60,15 @@ def cut_reply(cut):
     return Reply("raw", events=[{"type": "response.incomplete", "response": response}])
 
 
+def written(summary):
+    """The output tokens the fixture reports for writing `summary`."""
+    return max(1, len(summary) // 4)
+
+
 def held(frontier):
-    """What `frontier` takes as the daemon estimates memory tokens."""
-    return sum((len(summary.encode()) + 3) // 4 + 12 for _, summary in frontier)
+    """What `frontier` takes as the daemon sizes memories: the output tokens
+    reported for writing each."""
+    return sum(written(summary) for _, summary in frontier)
 
 
 def contents(request):
@@ -109,7 +115,19 @@ class Scenario(unittest.TestCase):
                 return python(self.code)
             return answer(request)
 
-        self.provider = Provider(reply)
+        def priced(request):
+            # Usage in proportion to what the reply read and wrote, so sizes
+            # learned from it (memories, the estimate's correction) are not
+            # the fixture's flat default.
+            answer = reply(request)
+            if answer.kind in ("text", "python"):
+                answer.usage = {
+                    "input_tokens": max(1, len(json.dumps(request)) // 4),
+                    "output_tokens": written(answer.value),
+                }
+            return answer
+
+        self.provider = Provider(priced)
         self.addCleanup(self.provider.close)
 
         def prepare(app):
@@ -314,9 +332,13 @@ class PersistentAgentTests(Scenario):
 
     def test_memories_consolidate_by_level_within_their_budget(self):
         def merge(request):
-            # Write as many words as the merge is asked for.
-            words = re.findall(r"must fit in about (\d+)", request["instructions"])
-            return text("CONSOLIDATED " + "word " * int(words[0]))
+            # Write as much as the merge is asked for, against what it joins.
+            share = re.findall(
+                r"about (half|a third|a quarter) as long", request["instructions"]
+            )[0]
+            joined = len(json.dumps(request["input"]))
+            parts = {"half": 2, "a third": 3, "a quarter": 4}[share]
+            return text("CONSOLIDATED " + "word " * (joined // parts // 5))
 
         budget = 2500
         self.start(
@@ -345,11 +367,18 @@ class PersistentAgentTests(Scenario):
             self.assertTrue(below == [below[0]] * 4 or len(below) == 2, below)
         self.assertGreaterEqual(max(depths.values()), 2)
         frontier = [summary for _, _, summary, parent in nodes if parent is None]
-        held = sum((len(summary.encode()) + 3) // 4 + 12 for summary in frontier)
+        held = sum(written(summary) for summary in frontier)
         self.assertLessEqual(held, budget)
         # The newest memory is still the one the agent wrote.
         newest = max(nodes, key=lambda node: node[0] if node[1] == 0 else -1)
         self.assertIsNone(newest[3])
+        # Every memory names the provider request whose reply it is.
+        linked = self.rows(
+            "SELECT COUNT(*) FROM lcm_compaction_node n JOIN provider_requests r"
+            " ON r.id = n.written_by AND r.session = n.session WHERE n.session=?",
+            self.session,
+        )
+        self.assertEqual(linked, [(len(nodes),)])
 
     def test_a_merge_cut_at_its_output_limit_keeps_the_memories_it_joins(self):
         merge = cut_reply("CUT-OFF " + "half a memory " * 200)
@@ -460,6 +489,7 @@ class PersistentAgentTests(Scenario):
         self.assertEqual(len(after), 3)
         self.assertEqual(after[-1], before[-1])
         self.assertLessEqual(held(after), budget * 6 // 10)
+        formed = len(self.formations())
         for parent, group in zip(after, groups):
             described = self.retrieve("lcm.describe", {"id": parent[0]})
             self.assertEqual(described["children"], [node for node, _ in group])
@@ -470,6 +500,10 @@ class PersistentAgentTests(Scenario):
         source = self.retrieve("lcm.expand", {"id": after[0][0], "limit": 8000})
         self.assertIn("SOURCE-0", source["content"])
         self.assertIn("SOURCE-0", json.dumps(self.app.history(self.session)))
+        # Each retrieval turn carries a memory's worth of rows, so each forms a
+        # memory in the background after it ends; a compaction while one is
+        # still forming would find the session busy.
+        self.await_formations(formed + 3)
         # A merged memory waits for three more of its level: a fold within
         # the budget merges nothing again.
         self.assertEqual(self.compact()["state"], "compacted")

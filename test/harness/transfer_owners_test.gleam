@@ -208,7 +208,7 @@ pub fn lcm_nodes_expand_their_shifted_rows_test() -> Nil {
   ])
 
   graph.node(lcm_storage(target), "moved", 53)
-  |> should.equal(Ok(Some(graph.Node(53, 1, 101, 104, "parent", True))))
+  |> should.equal(Ok(Some(graph.Node(53, 1, 101, 104, "parent", True, None))))
   graph.children(lcm_storage(target), 53) |> should.equal(Ok([51, 52]))
   graph.children(lcm_storage(target), 3) |> should.equal(Ok([1, 2]))
   // A grep match names the frontier node covering it: the parent.
@@ -216,7 +216,7 @@ pub fn lcm_nodes_expand_their_shifted_rows_test() -> Nil {
   |> should.equal(Ok(dict.from_list([#(101, 53), #(104, 53)])))
   graph.last_seq(lcm_storage(target), "moved") |> should.equal(Ok(104))
   graph.pending(lcm_storage(target), "moved")
-  |> should.equal(Ok([graph.Pending(51, 103, 104, "pending", False)]))
+  |> should.equal(Ok([graph.Pending(51, 103, 104, "pending", False, None)]))
   // lcm.expand reads the node's range from the transcript.
   let assert Ok(snapshot) = history.snapshot(storage.host(target), "moved")
   let assert Ok(#(page, _, _)) =

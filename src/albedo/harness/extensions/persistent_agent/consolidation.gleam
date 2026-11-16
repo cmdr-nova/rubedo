@@ -1,18 +1,27 @@
 //// Which memories a consolidation pass merges, and how long each merge may
 //// be. Older life grows lossier by level: four memories of one level merge
 //// into one a level up, so a memory is rewritten once per level it climbs
-//// rather than at every consolidation. These functions read only sizes and
-//// levels; the extension reads the graph and saves what the merges write.
+//// rather than at every consolidation. These functions read levels and the
+//// memories' sizes; the extension reads the graph, sizes the memories and
+//// saves what the merges write.
 
+import albedo/harness/size
 import gleam/int
 import gleam/list
+import gleam/result
 
-/// A memory on the frontier, oldest first: its node id, its level (its
+/// A memory on the frontier, oldest first: its node id and its level (its
 /// graph depth: a written memory is 0, a merge one above the highest it
-/// joined), its estimated tokens, and whether it is already a rewrite of one
-/// memory alone.
+/// joined).
 pub type Memory {
-  Memory(id: Int, level: Int, tokens: Int, alone: Bool)
+  Memory(id: Int, level: Int)
+}
+
+/// How big the memories are: `held`, all of them, and `of`, a batch of them
+/// (see `size`: provider numbers where they exist, labelled estimates
+/// where none does).
+pub type Sized(e) {
+  Sized(held: size.Total, of: fn(List(Memory)) -> Result(size.Total, e))
 }
 
 /// The merges a round may still try. A failed group of four falls back to
@@ -26,13 +35,20 @@ pub type Sizes {
 /// How many memories of one level merge into one a level up.
 pub const group = 4
 
-/// One batch a pass merges and the estimated tokens its merge should write.
-pub type Merge {
-  Merge(batch: List(Memory), target: Int)
+/// How long a merge is asked to be, against the memories it joins.
+pub type Length {
+  Half
+  Third
+  Quarter
 }
 
-/// The estimated tokens a merge of memories taking `tokens` should write:
-/// half of them, never more than `cap`.
+/// One batch a pass merges and how long its merge should be.
+pub type Merge {
+  Merge(batch: List(Memory), length: Length)
+}
+
+/// The tokens a merge of memories counted at `tokens` should come to: half
+/// of them, never more than `cap`.
 pub fn target(tokens: Int, cap: Int) -> Int {
   int.min(tokens / 2, cap)
 }
@@ -43,37 +59,33 @@ fn fitted(tokens: Int, cap: Int, room: Int) -> Int {
   int.min(target(tokens, cap), int.max(room, tokens / 4))
 }
 
-/// A memory written before merges had a length target, or under a larger
-/// budget, can be far past what a merge may write; past half as much again
-/// as `cap`, or as the `aim` its round brings every memory down to, it is
-/// rewritten alone, once.
-pub fn oversized(memory: Memory, cap: Int, aim: Int) -> Bool {
-  !memory.alone && memory.tokens > int.min(cap, aim) * 3 / 2
+/// The longest `Length` that keeps a merge of `tokens` within `wanted`.
+fn length(tokens: Int, wanted: Int) -> Length {
+  case wanted * 2 >= tokens, wanted * 3 >= tokens {
+    True, _ -> Half
+    False, True -> Third
+    False, False -> Quarter
+  }
 }
 
-/// What `batch` takes, in estimated tokens.
-pub fn tokens(batch: List(Memory)) -> Int {
-  list.fold(batch, 0, fn(total, memory) { total + memory.tokens })
-}
-
-/// The merges one pass makes side by side while `memories` take more than
-/// `budget`, at most `width` of them and oldest first, until what they save
-/// brings `memories` down to `aim`: each oversized memory alone and each run
-/// of `group` consecutive memories of one level; when none of those is left,
-/// adjacent pairs of one level, and then of any levels. A batch that `failed`
-/// already is never taken, nor one holding a memory `written` by this
-/// compaction, so a memory climbs at most one level per compaction. A batch
-/// touching the newest group of written memories is taken only when nothing
-/// older can merge and this compaction has written nothing yet, so recent
-/// memories stay as they were written while older ones remain to
-/// consolidate.
+/// The merges one pass makes side by side while the memories take more than
+/// `budget`, at most `width` of them and oldest first,
+/// until what they save brings the memories down to `aim`: each run of
+/// `group` consecutive memories of one level; when none is left, adjacent
+/// pairs of one level, and then of any levels. A batch that `failed` already
+/// is never taken, nor one holding a memory `written` by this compaction, so
+/// a memory climbs at most one level per compaction. A batch touching the
+/// newest group of written memories is taken only when nothing older can
+/// merge and this compaction has written nothing yet. A pass sizes the
+/// batches it takes and, once, the memories it leaves.
 ///
-/// Each merge asks for half its batch (see `target`). When that would leave
-/// more than `budget` even after every older memory still free to pair
-/// saved half, the merges share what the budget leaves by size instead,
-/// never under a quarter of their batch (see `fitted`).
+/// Each merge asks for half its batch, at most `cap` (see `target`). When
+/// that would leave more than `budget` even after every older memory not
+/// taken saved half, the merges share what the budget leaves by size
+/// instead, never under a quarter of their batch (see `fitted`).
 pub fn plan(
   memories: List(Memory),
+  sized: Sized(e),
   budget: Int,
   aim: Int,
   cap: Int,
@@ -81,50 +93,61 @@ pub fn plan(
   width: Int,
   failed: List(List(Int)),
   written: List(Int),
-) -> List(Merge) {
-  let held = tokens(memories)
-  let skip = fn(batch) {
-    let ids = ids(batch)
-    list.contains(failed, ids) || list.any(ids, list.contains(written, _))
-  }
-  let newest = newest_group(memories)
-  let older = fn(batch) {
-    skip(batch) || list.any(batch, list.contains(newest, _))
-  }
-  let take = fn(refuse) {
-    choose(
-      batches(memories, cap, aim, sizes, refuse),
-      held - aim,
-      cap,
-      width,
-      0,
-      [],
-    )
-  }
-  let chosen = case held > budget {
-    False -> []
-    True ->
-      case take(older), written {
-        [], [] -> take(skip)
-        chosen, _ -> chosen
+) -> Result(List(Merge), e) {
+  let held = size.total_tokens(sized.held)
+  let count = fn(batch) { sized.of(batch) |> result.map(size.total_tokens) }
+  case held > budget {
+    True -> {
+      let skip = fn(batch) {
+        let ids = ids(batch)
+        list.contains(failed, ids) || list.any(ids, list.contains(written, _))
       }
-  }
-  let merged = tokens(list.flatten(chosen))
-  let halves =
-    list.fold(chosen, 0, fn(total, batch) { total + target(tokens(batch), cap) })
-  let taken = list.flat_map(chosen, ids)
-  let later =
-    pairs(memories, fn(batch) {
-      older(batch) || list.any(ids(batch), list.contains(taken, _))
-    })
-  let room = budget - held + merged + tokens(list.flatten(later)) / 2
-  list.map(chosen, fn(batch) {
-    case halves > room {
-      False -> Merge(batch, target(tokens(batch), cap))
-      True ->
-        Merge(batch, fitted(tokens(batch), cap, room * tokens(batch) / merged))
+      let newest = newest_group(memories)
+      let older = fn(batch) {
+        skip(batch) || list.any(batch, list.contains(newest, _))
+      }
+      let take = fn(refuse) {
+        choose(
+          candidates(memories, sizes, refuse),
+          count,
+          held - aim,
+          cap,
+          width,
+          0,
+          [],
+        )
+      }
+      use chosen <- result.try(case take(older), written {
+        Ok([]), [] -> take(skip)
+        chosen, _ -> chosen
+      })
+      let merged = list.fold(chosen, 0, fn(total, entry) { total + entry.1 })
+      let halves =
+        list.fold(chosen, 0, fn(total, entry) { total + target(entry.1, cap) })
+      let taken = list.flat_map(chosen, fn(entry) { ids(entry.0) })
+      use resting <- result.try(
+        list.filter(memories, fn(memory) {
+          older([memory]) || list.contains(taken, memory.id)
+        })
+        |> count,
+      )
+      let room = budget - held + merged + { held - resting } / 2
+      Ok(
+        list.map(chosen, fn(entry) {
+          let #(batch, size) = entry
+          case halves > room {
+            False -> Merge(batch, length(size, target(size, cap)))
+            True ->
+              Merge(
+                batch,
+                length(size, fitted(size, cap, room * size / merged)),
+              )
+          }
+        }),
+      )
     }
-  })
+    False -> Ok([])
+  }
 }
 
 /// The newest group of written memories: the trailing level-0 memories,
@@ -142,55 +165,42 @@ fn ids(batch: List(Memory)) -> List(Int) {
   list.map(batch, fn(memory) { memory.id })
 }
 
-/// The candidate batches of one kind, oldest first: oversized memories
-/// alone and runs of `group`, or failing those, pairs of one level, or
-/// failing those, any pairs.
-fn batches(
+/// The candidate batches, oldest first: runs of `group`, or failing those,
+/// pairs of one level, or failing those, any pairs.
+fn candidates(
   memories: List(Memory),
-  cap: Int,
-  aim: Int,
   sizes: Sizes,
   skip: fn(List(Memory)) -> Bool,
 ) -> List(List(Memory)) {
-  case sizes {
-    Done -> []
-    _ ->
-      case primary(memories, cap, aim, sizes == Groups, skip) {
-        [] ->
-          case level_pairs(memories, skip) {
-            [] -> pairs(memories, skip)
-            found -> found
-          }
+  let groups = case sizes {
+    Groups -> runs(memories, skip)
+    _ -> []
+  }
+  case sizes, groups {
+    Done, _ -> []
+    _, [_, ..] -> groups
+    _, [] ->
+      case level_pairs(memories, skip) {
+        [] -> pairs(memories, skip)
         found -> found
       }
   }
 }
 
-/// Oversized memories alone and, with `groups`, runs of `group` memories of
-/// one level, oldest first and none overlapping.
-fn primary(
+/// Runs of `group` consecutive memories of one level, none overlapping.
+fn runs(
   memories: List(Memory),
-  cap: Int,
-  aim: Int,
-  groups: Bool,
   skip: fn(List(Memory)) -> Bool,
 ) -> List(List(Memory)) {
   case memories {
     [] -> []
-    [memory, ..rest] ->
-      case oversized(memory, cap, aim) && !skip([memory]) {
-        True -> [[memory], ..primary(rest, cap, aim, groups, skip)]
-        False -> {
-          let run = list.take(memories, group)
-          case groups && same_level(run) && !skip(run) {
-            True -> [
-              run,
-              ..primary(list.drop(memories, group), cap, aim, groups, skip)
-            ]
-            False -> primary(rest, cap, aim, groups, skip)
-          }
-        }
+    [_, ..rest] -> {
+      let run = list.take(memories, group)
+      case same_level(run) && !skip(run) {
+        True -> [run, ..runs(list.drop(memories, group), skip)]
+        False -> runs(rest, skip)
       }
+    }
   }
 }
 
@@ -233,21 +243,27 @@ fn pairs(
   }
 }
 
+/// Candidates oldest first, each with its count, until what their merges
+/// save covers `need` or `width` are taken. Only what is taken is counted.
 fn choose(
   candidates: List(List(Memory)),
+  tokens: fn(List(Memory)) -> Result(Int, e),
   need: Int,
   cap: Int,
   width: Int,
   saved: Int,
-  chosen: List(List(Memory)),
-) -> List(List(Memory)) {
+  chosen: List(#(List(Memory), Int)),
+) -> Result(List(#(List(Memory), Int)), e) {
   case candidates {
-    _ if saved >= need || width <= 0 -> list.reverse(chosen)
-    [] -> list.reverse(chosen)
+    _ if saved >= need || width <= 0 -> Ok(list.reverse(chosen))
+    [] -> Ok(list.reverse(chosen))
     [batch, ..rest] -> {
-      let size = tokens(batch)
+      use size <- result.try(tokens(batch))
       let saved = saved + size - target(size, cap)
-      choose(rest, need, cap, width - 1, saved, [batch, ..chosen])
+      choose(rest, tokens, need, cap, width - 1, saved, [
+        #(batch, size),
+        ..chosen
+      ])
     }
   }
 }

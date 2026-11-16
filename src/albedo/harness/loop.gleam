@@ -821,7 +821,9 @@ pub fn side(
   prefix: requests.Prefix,
 ) -> Result(SideReply, String) {
   auxiliary_turn(state, request, prefix, requests.Side)
-  |> result.map(fn(turn) { SideReply(visible_text(turn), turn.finish) })
+  |> result.map(fn(called) {
+    SideReply(visible_text(called.turn), called.turn.finish)
+  })
 }
 
 pub fn auxiliary(
@@ -831,10 +833,14 @@ pub fn auxiliary(
   kind: requests.Kind,
 ) -> Result(compaction.Answer, String) {
   auxiliary_turn(state, request, prefix, kind)
-  |> result.map(fn(turn) {
+  |> result.map(fn(called) {
     compaction.Answer(
-      turn.usage,
-      compaction.reply_text(visible_text(turn), turn.finish)
+      called.turn.usage,
+      compaction.reply_text(
+        visible_text(called.turn),
+        called.turn.finish,
+        called.row,
+      )
         |> result.map_error(fn(error) { error.reason }),
     )
   })
@@ -845,7 +851,7 @@ fn auxiliary_turn(
   request: types.Request,
   prefix: requests.Prefix,
   kind: requests.Kind,
-) -> Result(types.Turn, String) {
+) -> Result(Called, String) {
   call(
     state,
     kind,
@@ -863,7 +869,6 @@ fn auxiliary_turn(
     },
   )
   |> result.try(whole)
-  |> result.map(fn(attempt) { attempt.turn })
   |> result.map_error(describe(state.upstream, request.model, _))
 }
 
@@ -2181,7 +2186,11 @@ fn summarize(
     })
   state.report_compacting(compaction.CallFinished)
   use called <- result.try(outcome)
-  compaction.reply_text(visible_text(called.turn), called.turn.finish)
+  compaction.reply_text(
+    visible_text(called.turn),
+    called.turn.finish,
+    called.row,
+  )
 }
 
 /// The request a turn would send now, under its own prompt, tools, tool

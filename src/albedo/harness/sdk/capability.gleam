@@ -189,6 +189,7 @@ pub const session_functions = [
   #("albedo/harness/sdk/tool", "transcript_read", History),
   #("albedo/harness/sdk/tool", "source_page", History),
   #("albedo/harness/sdk/request_history", "last_turn", History),
+  #("albedo/harness/sdk/request_history", "outputs", History),
   #("albedo/harness/kernel/journal", "get", History),
   #("albedo/harness/kernel/journal", "find_call", History),
   #("albedo/harness/kernel/journal", "draft", History),

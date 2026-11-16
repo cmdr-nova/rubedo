@@ -524,6 +524,7 @@ fn relieve(
         batch,
         merged.text,
         merged.cut_off,
+        merged.written_by,
       ))
       use next <- result.try(graph.frontier(context.storage, context.session))
       case batch {
@@ -609,7 +610,7 @@ pub fn seed(
     None -> Ok(False)
     Some(#(first, last)) ->
       graph.save_leaves(context.storage, context.session, [
-        graph.Leaf(first, last, archived_pointer, False),
+        graph.Leaf(first, last, archived_pointer, False, None),
       ])
       |> result.replace(True)
   }
@@ -846,6 +847,7 @@ fn summarize_leaf(
           last.source.seq,
           summary.text,
           summary.cut_off,
+          summary.written_by,
         ),
       ])
     }
@@ -1125,7 +1127,7 @@ fn whole_summary(
     instructions <> plain_prose_retry,
   ))
   use <- bool.guard(retry.text != "", Ok(retry))
-  Ok(compaction.Summary(kept_verbatim(inputs, render), False))
+  Ok(compaction.Summary(kept_verbatim(inputs, render), False, None))
 }
 
 /// One summarizer call, trimmed. An empty reply is an empty summary.
@@ -1147,7 +1149,7 @@ fn attempt_summary(
   {
     Ok(summary) ->
       Ok(compaction.Summary(..summary, text: string.trim(summary.text)))
-    Error(compaction.Unfinished(_)) -> Ok(compaction.Summary("", False))
+    Error(compaction.Unfinished(_)) -> Ok(compaction.Summary("", False, None))
     Error(compaction.Failed(reason)) -> Error(reason)
   }
 }

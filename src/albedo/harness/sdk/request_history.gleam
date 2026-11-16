@@ -3,7 +3,9 @@
 
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import gleam/dict.{type Dict}
 import gleam/dynamic/decode
+import gleam/json
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import sqlight
@@ -45,6 +47,30 @@ pub fn last_turn(
       decode.success(LastTurn(seq, head_hash, inputs))
     }),
   )
+}
+
+/// The output tokens the provider reported for each of `session`'s calls
+/// `ids`, thinking included; a call that reported none is absent.
+pub fn outputs(
+  ledger: storage.Storage,
+  session: String,
+  ids: List(Int),
+) -> Result(Dict(Int, Int), String) {
+  use _ <- result.try(permitted(ledger, "outputs", session))
+  storage.read(
+    ledger,
+    "SELECT id,output_tokens FROM provider_requests WHERE session=? AND output_tokens IS NOT NULL AND id IN (SELECT value FROM json_each(?))",
+    [
+      sqlight.text(session),
+      sqlight.text(json.to_string(json.array(ids, json.int))),
+    ],
+    {
+      use id <- decode.field(0, decode.int)
+      use tokens <- decode.field(1, decode.int)
+      decode.success(#(id, tokens))
+    },
+  )
+  |> result.map(dict.from_list)
 }
 
 /// The session's latest completed turn call whose response the transcript
