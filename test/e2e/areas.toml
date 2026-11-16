@@ -5,7 +5,21 @@
 "src/albedo/harness/sdk/network*.gleam" = ["network_test.py", "discord_test.py"]
 "src/albedo/openai_api/proxy.gleam" = ["network_test.py"]
 "priv/python/albedo_plugins/proxy.py" = ["discord_test.py", "browser_test.py"]
-"src/albedo/transfer/**" = ["transfer_test.py", "transfer_activation_test.py"]
+"src/albedo/transfer/**" = [
+  "transfer_test.py",
+  "transfer_activation_test.py",
+  "move_versions_test.py",
+]
+# What a transfer carries, and the reference build moves are checked against.
+"src/albedo/harness/extensions/*/transfer.gleam" = [
+  "transfer_test.py",
+  "transfer_activation_test.py",
+  "move_test.py",
+  "move_forward_test.py",
+  "move_checklist_test.py",
+  "move_versions_test.py",
+]
+"test/reference-daemon.sh" = ["move_versions_test.py"]
 "src/albedo/harness/sdk/subscriptions.gleam" = ["artifacts_test.py"]
 "src/albedo/harness/extensions/artifacts/**" = ["artifacts_test.py"]
 "src/albedo/harness/extensions/skills/**" = ["skills_test.py"]
@@ -130,13 +144,17 @@
   "cell_limits_test.py",
   "prompt_test.py",
 ]
-"src/albedo/harness/kernel/migrations/**" = ["migrations_test.py"]
+"src/albedo/harness/kernel/migrations/**" = [
+  "migrations_test.py",
+  "move_versions_test.py",
+]
 "src/albedo/harness/kernel/transfer.gleam" = [
   "transfer_test.py",
   "transfer_activation_test.py",
   "move_test.py",
   "move_forward_test.py",
   "move_checklist_test.py",
+  "move_versions_test.py",
 ]
 "src/albedo/harness/kernel/base.gleam" = [
   "extensions_test.py",
@@ -194,7 +212,11 @@
   "compaction_progress_test.py",
   "lifecycle_test.py",
 ]
-"src/albedo/daemon/mail.gleam" = ["agents_test.py", "queue_test.py"]
+"src/albedo/daemon/mail.gleam" = [
+  "agents_test.py",
+  "queue_test.py",
+  "move_versions_test.py",
+]
 "src/albedo/daemon/active_output*" = ["active_output_test.py"]
 "src/albedo/daemon/session_naming.gleam" = ["session_name_test.py"]
 "src/albedo/daemon/migrations/session_titles.gleam" = [
@@ -222,6 +244,40 @@
 "src/albedo/daemon/usage_hours.gleam" = ["usage_test.py"]
 "src/albedo/daemon/migrations/usage_hours.gleam" = ["usage_test.py"]
 "src/albedo/daemon/*side_question*" = ["side_questions_test.py"]
+# Moves, and the core tables and migrations a transfer carries.
+"src/albedo/daemon/transfer*.gleam" = [
+  "transfer_test.py",
+  "transfer_activation_test.py",
+  "move_test.py",
+  "move_forward_test.py",
+  "move_checklist_test.py",
+  "move_versions_test.py",
+]
+"src/albedo/daemon/*moves*" = [
+  "transfer_test.py",
+  "transfer_activation_test.py",
+  "move_test.py",
+  "move_forward_test.py",
+  "move_checklist_test.py",
+  "move_versions_test.py",
+]
+"src/albedo/daemon/relays.gleam" = [
+  "transfer_test.py",
+  "transfer_activation_test.py",
+  "move_test.py",
+  "move_forward_test.py",
+  "move_checklist_test.py",
+  "move_versions_test.py",
+]
+"src/albedo/daemon/conversation.gleam" = [
+  "daemon_test.py",
+  "integration_test.py",
+  "move_versions_test.py",
+]
+"src/albedo/daemon/migrations*" = [
+  "migrations_test.py",
+  "move_versions_test.py",
+]
 "src/albedo/daemon/**" = [
   "daemon_test.py",
   "integration_test.py",

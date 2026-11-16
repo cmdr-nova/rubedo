@@ -25,6 +25,9 @@ environment:
   GOMODCACHE: '/workspace/.cache/go-mod'
   # A restored GOCACHE would replay passing `go test` results; CI runs them all.
   GOFLAGS: '-count=1'
+  # The older daemon move_versions_test.py moves sessions to and from, built by
+  # test/reference-daemon.sh once per pinned commit.
+  ALBEDO_REFERENCE_CACHE: '/workspace/.cache/albedo-reference'
 
 # Spindle restores these before the clone and saves them after every run, red
 # or timed out too: a failed test leaves the compiled artefacts valid. Go and
@@ -44,6 +47,12 @@ cache:
     fallback: true
     when: always
     paths: [/workspace/.cache/go-build, /workspace/.cache/go-mod]
+  # Keyed by the script that pins the reference commit. Its launcher names
+  # this path, so the cache must come back to the same place.
+  - key: albedo-reference
+    hash: [test/reference-daemon.sh, flake.lock]
+    when: always
+    paths: [/workspace/.cache/albedo-reference]
   - key: cargo
     hash: [native/render/Cargo.lock, flake.lock]
     fallback: true
