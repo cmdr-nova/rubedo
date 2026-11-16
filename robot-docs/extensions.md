@@ -194,8 +194,6 @@ The existing SDK modules are:
   Google token renewal.
 - [`sdk/model_lists`](../src/albedo/harness/sdk/model_lists.gleam): Provider
   model-list helpers.
-- [`sdk/concurrent`](../src/albedo/harness/sdk/concurrent.gleam): Linked
-  concurrent calls with caller lifetime.
 - [`sdk/usage_feed`](../src/albedo/harness/sdk/usage_feed.gleam): Usage driver
   execution and bounded I/O.
 
@@ -244,9 +242,6 @@ The SDK also provides these helpers.
 - [`sdk/renderer`](../src/albedo/harness/sdk/renderer.gleam): Runs of the
   optional `albedo-render` binary, its report lines, and a scratch directory
   deleted after each render.
-- [`sdk/once`](../src/albedo/harness/sdk/once.gleam): Single-flight work shared
-  by concurrent callers. The returned process runs the job; killing it cancels
-  that job.
 - [`sdk/subscriptions`](../src/albedo/harness/sdk/subscriptions.gleam): One-shot
   keyed wakeups with owner-death and explicit close cleanup. Subscribe before
   reading state and publish after commit. Handles belong to their creating
@@ -381,6 +376,15 @@ Erlang modules with `@external` from an extension.
 - [`albedo_process/lock`](../packages/albedo_process/src/albedo_process/lock.gleam):
   A mutex per key within the node. `hold` waits `Within` a limit or `Forever`
   and answers `Error(Nil)` when the key stays busy.
+- [`albedo_process/parallel`](../packages/albedo_process/src/albedo_process/parallel.gleam):
+  Linked concurrent calls with caller lifetime, a bound, and answers in the
+  items' order. A map inside a worker runs serially. Workers start without the
+  caller's route, so a caller that makes requests uses `map_carrying` with
+  [`network_context.carried`](../src/albedo/harness/sdk/network_context.gleam).
+- [`albedo_process/once`](../packages/albedo_process/src/albedo_process/once.gleam):
+  Single-flight work shared by concurrent callers. The returned process runs the
+  job; killing it cancels that job. It does not carry the route; a job routes
+  itself.
 - [`albedo_process`](../packages/albedo_process/src/albedo_process.gleam):
   Process labels, callback names that leave out a closure's environment, and
   garbage collection once a heap grows.

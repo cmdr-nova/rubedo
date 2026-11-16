@@ -36,7 +36,10 @@ package's name, so the module `albedo_process/memo` is the atom
   processes and names callbacks, `albedo_process/actor_call` makes monitored
   calls, `memo` keeps expiring values under the registered owner
   `albedo_process_memo`, and `lock` holds a mutex per key under the registered
-  owner `albedo_process_lock`.
+  owner `albedo_process_lock`. `parallel` maps over items in bounded linked
+  workers, and its `map_carrying` takes a `carry` that captures the caller's
+  context for each call. `once` runs one background job at a time per key,
+  claimed in the ETS table `albedo_process_once`.
 - `albedo_ports`:
   [`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam) opens
   programs through ports with typed settings and events, selective reads, and
@@ -77,8 +80,10 @@ Albedo keeps its network policy and its own parts. `sdk/network` resolves a
 service's route from settings, and
 [`network_context.connection_options`](../src/albedo/harness/sdk/network_context.gleam)
 passes the current route and the roots
-[`harness/trust`](../src/albedo/harness/trust.gleam) filters. A stored image is
-a deferred part, and Claude's billing digest a digest part; see
+[`harness/trust`](../src/albedo/harness/trust.gleam) filters. A parallel map's
+workers keep the caller's route when it passes `network_context.carried` as
+`map_carrying`'s `carry`. A stored image is a deferred part, and Claude's
+billing digest a digest part; see
 [provider requests](provider-requests.md#transport).
 
 Two packages implement AWS protocols for the Bedrock extension.
