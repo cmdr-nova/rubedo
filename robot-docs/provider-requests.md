@@ -74,7 +74,7 @@ keys ask `/messages/count_tokens`. A Claude subscription asks the same on
 placeholder digits and `AnyRefusal`. Vertex asks the model's `:countTokens` with
 the Gemini contents, system instruction and tools. Bedrock asks `CountTokens` on
 bedrock-runtime with a Converse input or Claude's InvokeModel body, signed over
-the exact body.
+the exact body with the [`aws_sigv4`](workspace-packages.md) package.
 
 Antigravity, Codex, GitHub Copilot, OpenCode Go and Zen, and Perplexity count
 nothing, and each says why where its upstream is built.

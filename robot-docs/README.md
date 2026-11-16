@@ -93,6 +93,8 @@ and the [repository agent instructions](../AGENTS.md).
 
 - [Testing](testing.md): concurrency, fixtures, and cleanup.
 - [Gleam checks](gleam-lint.md): lint rules and review profiles.
+- [Workspace packages](workspace-packages.md): reusable Gleam packages under
+  `packages/`, their dependency direction, and how to add one.
 - [Migrations](migrations.md): storage changes, startup order, and the downgrade
   refusal.
 - [Performance](perf.md): measurement commands, metrics, and gates.

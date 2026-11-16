@@ -8,7 +8,9 @@ check. Manual tests under `test/manual` are opt-in.
 ## Gate and resource limits
 
 [test/quick.sh](../test/quick.sh) runs formatting, type, lint, generated-code,
-and Go vet checks before the suites. The gate builds a daemon snapshot and
+and Go vet checks before the suites. It also builds each
+[workspace package](workspace-packages.md) with warnings as errors, and the gate
+runs each package's own tests as a suite. The gate builds a daemon snapshot and
 launches suites concurrently. Its end-to-end selection and web checks depend on
 the changed paths or `--full`. See [test.sh](../test.sh) for that selection and
 [Gleam lint](gleam-lint.md) for lint profiles.
@@ -195,3 +197,4 @@ checks are separate from the automated gate.
 - [Gleam lint](gleam-lint.md)
 - [Storage migrations](migrations.md)
 - [Workspaces and moves](workspaces.md)
+- [Workspace packages](workspace-packages.md)

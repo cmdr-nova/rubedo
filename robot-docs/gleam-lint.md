@@ -2,7 +2,9 @@
 
 [test/gleam-lint.sh](../test/gleam-lint.sh) runs `albedo-lint`, the project's
 glinter wrapper. The default profile in [gleam.toml](../gleam.toml) includes
-`src/` and `test/` and promotes warnings to errors.
+`src/`, `test/`, and the [workspace packages](workspace-packages.md) under
+`packages/`, excluding each package's `build/`, and promotes warnings to errors.
+glinter's rules apply to packages. The project rules below read only `src/`.
 [test/quick.sh](../test/quick.sh) runs it as part of the commit gate.
 
 ## Profiles
@@ -79,6 +81,11 @@ bindings to daemon Erlang modules from SDK modules. The
 allow-lists and replacement guidance. All six are errors in the default and
 review profiles. Cross-extension imports are permitted only through the explicit
 public feature modules listed in that contract.
+
+A [workspace package](workspace-packages.md) is a declared dependency, so no
+import rule flags an extension's import of its Gleam API.
+`albedo_extension_external` still flags an extension's `@external` binding to a
+package's Erlang module. The boundary rule tests cover both.
 
 `albedo_core_extension_import` exempts only the extension registry. It has no
 baseline. Fix a new finding with a plugin contract or a core module instead of
@@ -389,3 +396,4 @@ run both checks on fixtures.
 - [Change guidance](contributing.md)
 - [Test execution](testing.md)
 - [Harness runtime](runtime.md)
+- [Workspace packages](workspace-packages.md)

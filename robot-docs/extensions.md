@@ -84,7 +84,8 @@ daemon exposes them through its settings resources. See
 An extension belongs to one directory under `src/albedo/harness/extensions/`.
 Use `albedo/harness/sdk/*` for shared extension helpers and contracts, and
 import modules within your own extension for feature behavior. Standard library
-and other declared dependency imports remain available.
+and other declared dependency imports, including
+[workspace packages](workspace-packages.md), remain available.
 
 Extensions import nothing from `albedo/daemon/`. Storage is the scoped
 [`sdk/storage`](../src/albedo/harness/sdk/storage.gleam) handle described in
@@ -1036,3 +1037,4 @@ when changing selection, discovery, or resource lifetime.
 - [Compaction](compaction.md)
 - [Plugins](plugins.md)
 - [Persisted settings](settings.md)
+- [Workspace packages](workspace-packages.md)

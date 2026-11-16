@@ -54,6 +54,13 @@ Keep unfinished-output projection policy in
 [store](../src/albedo/daemon/active_output_store.gleam) owns file operations. Do
 not reconstruct output by replaying events when a typed projection is available.
 
+## Keep reusable code in workspace packages
+
+Code with no dependency on albedo that other projects could use, such as a wire
+protocol, can live in a [workspace package](workspace-packages.md) under
+`packages/`. A package never imports albedo. Keep albedo policy in the albedo
+module that calls it.
+
 ## Reuse runtime helpers
 
 For extension imports and native bindings, follow the
@@ -250,3 +257,4 @@ its fixture, revision, environment, command, and result artifact. See
 - [All topics](README.md)
 - [Extensions](extensions.md)
 - [Test execution](testing.md)
+- [Workspace packages](workspace-packages.md)
