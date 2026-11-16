@@ -103,7 +103,7 @@ albedo@harness@extension_cache
 albedo_http_api
 albedo_inspect
 albedo@daemon@inspection
-albedo@harness@lock
+albedo_process@lock
 albedo_protect_ffi
 albedo@harness@kernel@supervision
 albedo@harness@kernel@native
@@ -319,4 +319,4 @@ yamerl_node_str
 yamerl_sup
 zlib
 albedo@daemon@request_guard
-albedo@process_helpers
+albedo_process

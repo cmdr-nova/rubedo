@@ -9,7 +9,6 @@
 //// fresh at startup, so a restarted manager answers the same handle and no
 //// other code can find it.
 
-import albedo/actor_call
 import albedo/harness/extension/selection
 import albedo/harness/extensions/discord/ingest
 import albedo/harness/extensions/discord/ledger
@@ -18,6 +17,7 @@ import albedo/harness/sdk/input
 import albedo/harness/sdk/network
 import albedo/harness/sdk/storage
 import albedo_clock
+import albedo_process/actor_call
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

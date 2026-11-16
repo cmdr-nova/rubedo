@@ -2,6 +2,7 @@
 //// Callers own decoding, file names, and error messages.
 
 import albedo/harness/sdk/credential_store
+import albedo_process/lock
 import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -121,7 +122,7 @@ pub fn with_lock(home: String, name: String, run: fn() -> a) -> Result(a, Nil) {
 
 /// `with_lock` for a file named by its whole path.
 pub fn with_path_lock(path: String, run: fn() -> a) -> Result(a, Nil) {
-  granted(trans_forever(AlbedoSdkFile(absname(path)), run, Infinity))
+  lock.hold(AlbedoSdkFile(absname(path)), lock.Forever, run)
 }
 
 /// Like `with_lock`, but wait at most `wait_ms` milliseconds for admission.
@@ -133,7 +134,7 @@ pub fn with_lock_timeout(
   wait_ms: Int,
   run: fn() -> a,
 ) -> Result(a, Nil) {
-  granted(trans(lock_key(home, name), run, wait_ms))
+  lock.hold(lock_key(home, name), lock.Within(wait_ms), run)
 }
 
 /// `{ok, Bytes}` from `file:pread`.
@@ -155,14 +156,6 @@ fn lock_key(home: String, name: String) -> LockKey {
   AlbedoSdkFile(absname(join(home, name)))
 }
 
-/// `harness/lock.trans` answers `{ok, Value}` or `busy`.
-fn granted(answer: Dynamic) -> Result(a, Nil) {
-  case answer == atom.to_dynamic(atom.create("busy")) {
-    True -> Error(Nil)
-    False -> Ok(element(2, answer))
-  }
-}
-
 type File
 
 /// `file:open` modes, which these constructors spell as Erlang atoms.
@@ -170,10 +163,6 @@ type Mode {
   Read
   Binary
   Raw
-}
-
-type Forever {
-  Infinity
 }
 
 @external(erlang, "file", "read_file")
@@ -199,12 +188,3 @@ fn close_file(file: File) -> Dynamic
 
 @external(erlang, "file", "pread")
 fn pread(file: File, at: Int, size: Int) -> Dynamic
-
-@external(erlang, "albedo@harness@lock", "trans")
-fn trans(key: LockKey, run: fn() -> a, timeout: Int) -> Dynamic
-
-@external(erlang, "albedo@harness@lock", "trans")
-fn trans_forever(key: LockKey, run: fn() -> a, timeout: Forever) -> Dynamic
-
-@external(erlang, "erlang", "element")
-fn element(index: Int, tuple: Dynamic) -> a

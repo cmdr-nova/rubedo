@@ -4,12 +4,12 @@
 //// model's own `remote.connect()` share the same control sockets.
 //// robot-docs/kernel.md has the remote section.
 
-import albedo/actor_call
 import albedo/harness/kernel/environment
 import albedo/harness/kernel/python_tree
 import albedo/harness/process_name
 import albedo/harness/sdk/port_program
 import albedo_clock
+import albedo_process/actor_call
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

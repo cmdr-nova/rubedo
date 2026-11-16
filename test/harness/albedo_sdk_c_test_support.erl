@@ -1,13 +1,11 @@
 -module(albedo_sdk_c_test_support).
 -export([
     failed_write/1,
-    memo_reclaimed/1,
     codex_legacy/1,
     zone/2,
     home/1,
     mode/1,
     unreadable_cache/1,
-    memo_swept/1,
     webhook_headers/0
 ]).
 -include_lib("kernel/include/file.hrl").
@@ -58,16 +56,6 @@ unreadable_cache(Home) ->
     Path = unicode:characters_to_binary(Target),
     nil.
 
-%% sdk/memo's owner is a Gleam actor named albedo_sdk_memo. Its messages
-%% arrive as {Name, Message}, and its state is {state, Namespaces, Writes}.
-memo_swept(Namespace) ->
-    albedo_sdk_memo ! {albedo_sdk_memo, sweep},
-    not maps:is_key(Namespace, memo_namespaces()).
-
-memo_namespaces() ->
-    {state, Namespaces, _} = sys:get_state(albedo_sdk_memo),
-    Namespaces.
-
 webhook_headers() ->
     [
         false = 'albedo@harness@extensions@webhooks@ledger':verify(<<>>, Header, <<>>, <<>>)
@@ -85,23 +73,6 @@ codex_legacy(Home) ->
     [] = 'albedo@harness@extensions@codex@catalog':listed(Canonical),
     {ok, Bytes} = file:read_file(filename:join(Canonical, Name)),
     nil.
-
-memo_reclaimed(Namespace) ->
-    await_reclaimed(Namespace, erlang:monotonic_time(millisecond) + 5000).
-
-await_reclaimed(Namespace, Deadline) ->
-    case maps:is_key(Namespace, memo_namespaces()) of
-        false ->
-            true;
-        true ->
-            case erlang:monotonic_time(millisecond) < Deadline of
-                true ->
-                    timer:sleep(10),
-                    await_reclaimed(Namespace, Deadline);
-                false ->
-                    false
-            end
-    end.
 
 failed_write(Home) ->
     Destination = filename:join(Home, <<"cache">>),

@@ -7,8 +7,8 @@
 //// and, each time the tree exits, starts it again after a pause that doubles
 //// up to a cap, so the port comes back once the pressure passes.
 
-import albedo/process_helpers
 import albedo_clock
+import albedo_process
 import gleam/bool
 import gleam/erlang/process.{type Pid}
 import gleam/int
@@ -62,7 +62,7 @@ pub fn keep(
   let keeper =
     process.spawn(fn() {
       process.trap_exits(True)
-      process_helpers.label("albedo_listener", int.to_string(port))
+      albedo_process.label("albedo_listener", int.to_string(port))
       case start() {
         Ok(started) -> {
           process.send(outcome, Ok(Nil))

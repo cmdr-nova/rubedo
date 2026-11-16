@@ -10,10 +10,10 @@ import albedo/harness/sdk/session_identity as identity
 import albedo/harness/sdk/session_info
 import albedo_bytes/ids
 
-import albedo/actor_call
 import albedo/harness/sdk/storage
 import albedo/startup
 import albedo_clock
+import albedo_process/actor_call
 
 import albedo/daemon/acp
 import albedo/daemon/bus

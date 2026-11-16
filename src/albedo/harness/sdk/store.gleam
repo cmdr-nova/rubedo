@@ -1,10 +1,10 @@
 //// One ordered writer and a fixed pool of read-only snapshot connections.
 
-import albedo/actor_call
 import albedo/harness/sdk/store/checkpoint
 import albedo/harness/sdk/store/readers
-import albedo/process_helpers
 import albedo_clock
+import albedo_process
+import albedo_process/actor_call
 import albedo_protect
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -68,7 +68,7 @@ const closed = "the store stopped"
 
 pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
   actor.new_with_initialiser(60_000, fn(subject) {
-    process_helpers.label("albedo_store", path)
+    albedo_process.label("albedo_store", path)
     use db <- result.try(sqlight.open(path) |> result.map_error(string.inspect))
     hold_connection(db)
     let prepared = {
@@ -254,7 +254,7 @@ fn run_one(db: sqlight.Connection, message: Message) -> fn() -> Nil {
       let delivery = run(db)
       let committed = take_committed()
       log_duration(caller, callback, began)
-      process_helpers.collect_over(131_072)
+      albedo_process.collect_over(131_072)
       fn() {
         delivery()
         list.each(committed, fn(callback) { callback() })
@@ -471,7 +471,7 @@ fn run_message(
   run: fn(sqlight.Connection) -> a,
   delivered: fn(a) -> Nil,
 ) -> Message {
-  Run(process.self(), process_helpers.callback_name(run), alone, fn(db) {
+  Run(process.self(), albedo_process.callback_name(run), alone, fn(db) {
     let value = run(db)
     fn() { delivered(value) }
   })

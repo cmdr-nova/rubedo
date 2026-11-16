@@ -6,12 +6,12 @@ import albedo/harness/sdk/credentials
 import albedo/harness/sdk/env
 import albedo/harness/sdk/http
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
-import albedo/harness/sdk/memo
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/openai_api/catalog as model_catalog
 import albedo/openai_api/types
 import albedo_clock
+import albedo_process/memo
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

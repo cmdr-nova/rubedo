@@ -6,10 +6,10 @@ import albedo/harness/extensions/artifacts/ledger
 import albedo/harness/extensions/artifacts/waiting
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as api
-import albedo/harness/sdk/memo
 import albedo/harness/sdk/priv
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_process/memo
 import gleam/bit_array
 import gleam/bool
 import gleam/bytes_tree

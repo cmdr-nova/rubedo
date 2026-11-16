@@ -1,16 +1,16 @@
 //// A mutex per key within this node. A waiter is granted the lock the moment
 //// its holder releases it or exits. `global:trans` instead retries after
-//// random sleeps of up to 125 ms, then 250 ms, and so on, so a settings read
-//// that met another read waited tens of milliseconds for a lock held well
-//// under one.
+//// random sleeps of up to 125 ms, then 250 ms, and so on, so a short read
+//// that met another waited tens of milliseconds for a lock held well under
+//// one.
 ////
-//// One owner process, registered as `albedo_lock`, holds every key. The
-//// first caller that needs it starts it.
+//// One owner process, registered as `albedo_process_lock`, holds every key.
+//// The first caller that needs it starts it. Keys are compared as terms, so
+//// give each use a key type its module owns.
 
 import albedo_protect
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
-import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/erlang/reference.{type Reference}
@@ -35,16 +35,24 @@ pub type Waiter {
   Waiter(pid: Pid, tag: Reference, granted: Subject(Nil))
 }
 
-/// The registered name, the atom `albedo_lock`.
+/// The registered name, the atom `albedo_process_lock`.
 type Name {
-  AlbedoLock
+  AlbedoProcessLock
 }
 
-/// `{ok, run()}` under `key`, or `busy` when the lock is not granted within
-/// `timeout` milliseconds. A `timeout` that is not an integer, such as
-/// `infinity`, waits until the lock is granted. The lock is released however
-/// `run` ends.
-pub fn trans(key: key, run: fn() -> a, timeout: Dynamic) -> Dynamic {
+/// How long `hold` waits for its key.
+pub type Wait {
+  /// At most this many milliseconds.
+  Within(milliseconds: Int)
+  /// Until the lock is granted.
+  Forever
+}
+
+/// `run()` under `key`, or `Error(Nil)` without running it when the lock is
+/// not granted within `wait`. The lock is released however `run` ends, and
+/// when its holder exits. The wait does not limit a `run` that has started.
+/// Nested holds of one key in one process wait for themselves.
+pub fn hold(key: key, wait: Wait, run: fn() -> a) -> Result(a, Nil) {
   let key = coerce(key)
   let server = server()
   let server_monitor = process.monitor(server)
@@ -58,17 +66,20 @@ pub fn trans(key: key, run: fn() -> a, timeout: Dynamic) -> Dynamic {
     process.new_selector()
     |> process.select_map(granted, fn(_) { True })
     |> process.select_specific_monitor(server_monitor, fn(_) { False })
-  let answer = case decode.run(timeout, decode.int) {
-    Ok(ms) -> process.selector_receive(selector, ms)
-    Error(_) -> Ok(process.selector_receive_forever(selector))
+  let answer = case wait {
+    Within(milliseconds) -> process.selector_receive(selector, milliseconds)
+    Forever -> Ok(process.selector_receive_forever(selector))
   }
   case answer {
     Ok(True) ->
-      albedo_protect.finally(fn() { coerce(#(atom.create("ok"), run())) }, fn() {
-        process.send(requests(server), Release(key, tag))
-        process.demonitor_process(server_monitor)
-      })
-    Ok(False) -> busy()
+      Ok(
+        albedo_protect.finally(run, fn() {
+          process.send(requests(server), Release(key, tag))
+          process.demonitor_process(server_monitor)
+        }),
+      )
+    // The owner exited before it granted the key.
+    Ok(False) -> Error(Nil)
     Error(Nil) -> {
       process.send(requests(server), Cancel(key, tag))
       process.demonitor_process(server_monitor)
@@ -77,23 +88,19 @@ pub fn trans(key: key, run: fn() -> a, timeout: Dynamic) -> Dynamic {
         process.new_selector()
         |> process.select(granted)
         |> process.selector_receive(0)
-      busy()
+      Error(Nil)
     }
   }
 }
 
-fn busy() -> Dynamic {
-  atom.to_dynamic(atom.create("busy"))
-}
-
 /// Requests reach the owner tagged with its registered name.
 fn requests(owner: Pid) -> Subject(Request) {
-  process.unsafely_create_subject(owner, coerce(AlbedoLock))
+  process.unsafely_create_subject(owner, coerce(AlbedoProcessLock))
 }
 
 /// The registered owner, started by whichever caller needs it first.
 fn server() -> Pid {
-  let found = whereis(AlbedoLock)
+  let found = whereis(AlbedoProcessLock)
   case found == atom.to_dynamic(atom.create("undefined")) {
     False -> coerce(found)
     True -> {
@@ -118,7 +125,7 @@ fn server() -> Pid {
 /// A losing creator acknowledges the registered owner and exits.
 fn owner(ready: Subject(Nil)) -> Nil {
   let won =
-    albedo_protect.attempt(fn() { register(AlbedoLock, process.self()) })
+    albedo_protect.attempt(fn() { register(AlbedoProcessLock, process.self()) })
   process.send(ready, Nil)
   case won {
     Ok(True) -> loop(dict.new())

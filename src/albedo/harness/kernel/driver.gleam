@@ -44,10 +44,10 @@ import albedo/harness/kernel/supervision.{
 }
 import albedo/harness/kernel/wedge
 import albedo/harness/kernel/wire
-import albedo/process_helpers
 import albedo_bytes/scalars
 import albedo_bytes/term_codec
 import albedo_clock
+import albedo_process
 import albedo_protect
 import gleam/bit_array
 import gleam/bool
@@ -1108,7 +1108,7 @@ type Mode {
 }
 
 fn boot_driver(boot: Boot, reply: Subject(Result(Kernel, Error))) -> Nil {
-  process_helpers.label("albedo_kernel", boot.kernel)
+  albedo_process.label("albedo_kernel", boot.kernel)
   process.trap_exits(True)
   let _ = process.monitor(boot.owner)
   // What the record says the kernel owned, so a kernel found dead at this
@@ -1234,7 +1234,7 @@ fn open_relay(state: State, mode: Mode) -> State {
   let kernel = state.kernel
   let relay =
     process.spawn_unlinked(fn() {
-      process_helpers.label("albedo_relay", kernel)
+      albedo_process.label("albedo_relay", kernel)
       launch.relay(owner, socket, fn() {
         case cold {
           None -> 0

@@ -1,13 +1,13 @@
-//// Process helpers shared by the daemon, the harness and the SDK: naming a
-//// process for observation, naming a callback without its environment, and
-//// collecting a process's garbage once its heap grows.
+//// Process helpers: naming a process for observation, naming a callback
+//// without its environment, and collecting a process's garbage once its heap
+//// grows.
 
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
 
-/// Names the calling process for observation, as `{Kind, Id}`. Inspection
-/// and the operator's reports find albedo processes by this label.
+/// Names the calling process for observation, as `{Kind, Id}`, the label
+/// `proc_lib` reports and an operator's inspection can find it by.
 pub fn label(kind: String, id: id) -> Nil {
   set_label(#(atom.create(kind), id))
   Nil

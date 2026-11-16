@@ -3,8 +3,8 @@
 //// at its next receive. Synchronous form or ping work has no hard deadline.
 //// Returned startup errors and close confirm termination of the exact worker.
 
-import albedo/actor_call
 import albedo/harness/sdk/extension
+import albedo_process/actor_call
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/result
 

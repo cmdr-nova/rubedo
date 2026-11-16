@@ -1,6 +1,5 @@
 //// The worker executes model/tool work; the session actor owns its protocol.
 
-import albedo/actor_call.{CalleeDown, TimedOut}
 import albedo/daemon/context_snapshot
 import albedo/daemon/conversation
 import albedo/daemon/events
@@ -19,8 +18,9 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
-import albedo/process_helpers
 import albedo_bytes/ids
+import albedo_process
+import albedo_process/actor_call.{CalleeDown, TimedOut}
 import gleam/erlang/process.{type Subject}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -619,7 +619,7 @@ pub fn start(
     )
   let pid =
     process.spawn_unlinked(fn() {
-      process_helpers.label("albedo_worker", run_id)
+      albedo_process.label("albedo_worker", run_id)
       process.send(
         owner,
         messages.finished(run_id, case work {
@@ -718,7 +718,7 @@ pub fn start_background(
     )
   let pid =
     process.spawn_unlinked(fn() {
-      process_helpers.label("albedo_background", run_id)
+      albedo_process.label("albedo_background", run_id)
       let started = usage.now()
       let outcome = loop.auxiliary(worker, request, prefix, requests.Background)
       process.send(owner, finished(run_id, started, outcome))

@@ -9,7 +9,6 @@
 //// `server/discover` probe first, the `initialize` handshake for a server
 //// that does not answer it as a 2026-07-28 server would.
 
-import albedo/actor_call
 import albedo/harness/extensions/mcp/http
 import albedo/harness/extensions/mcp/jsonrpc.{type Incoming, type Rejection}
 import albedo/harness/sdk/http as service_http
@@ -18,6 +17,7 @@ import albedo/harness/sdk/network_context
 import albedo/harness/sdk/port_program
 import albedo/harness/sdk/subprocess
 import albedo_clock
+import albedo_process/actor_call
 import gleam/bit_array
 import gleam/bytes_tree.{type BytesTree}
 import gleam/dict.{type Dict}

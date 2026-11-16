@@ -35,11 +35,11 @@ import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/size
 import albedo/openai_api/types
-import albedo/process_helpers
 import albedo/shared
 import albedo/startup
 import albedo_clock
 import albedo_env
+import albedo_process
 import albedo_protect
 import gleam/dict
 import gleam/dynamic/decode
@@ -247,7 +247,7 @@ pub fn start_with_config(
   // Extension setup includes schema creation and may wait on a busy disk.
   // Keep startup finite, but allow slow machines enough time to finish.
   actor.new_with_initialiser(60_000, fn(subject) {
-    process_helpers.label("albedo_runtime", database)
+    albedo_process.label("albedo_runtime", database)
     use ledger <- result.try(
       startup.measure("open connections", fn() {
         store.start(

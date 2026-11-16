@@ -75,8 +75,8 @@ concurrent(Update) ->
         end,
         Parent ! {self(), Update(fun(Count) -> {ok, Count + 1} end)}
     end),
-    Lock = whereis(albedo_lock),
-    erlang:trace_pattern({'albedo@harness@lock', loop, 1}, true, [local]),
+    Lock = whereis(albedo_process_lock),
+    erlang:trace_pattern({albedo_process@lock, loop, 1}, true, [local]),
     erlang:trace(Lock, true, [call, {tracer, Parent}]),
     try
         Second ! go,
@@ -92,7 +92,7 @@ concurrent(Update) ->
         end
     after
         erlang:trace(Lock, false, [call]),
-        erlang:trace_pattern({'albedo@harness@lock', loop, 1}, false, [local]),
+        erlang:trace_pattern({albedo_process@lock, loop, 1}, false, [local]),
         unlink(First),
         unlink(Second),
         exit(First, kill),
@@ -101,7 +101,7 @@ concurrent(Update) ->
 
 await_queued(Lock, Writer) ->
     receive
-        {trace, Lock, call, {'albedo@harness@lock', loop, [Locks]}} ->
+        {trace, Lock, call, {albedo_process@lock, loop, [Locks]}} ->
             %% Each held key is {held, Holder, Monitor, Waiting}, and each
             %% waiter {waiter, Pid, Tag, Granted}, as lock.gleam's types spell.
             Queued = lists:any(

@@ -1,4 +1,4 @@
-//// Values kept for the daemon's lifetime under a key, each until it expires.
+//// Values kept for the VM's lifetime under a key, each until it expires.
 ////
 //// Contract:
 ////
@@ -13,9 +13,9 @@
 ////   deadline. The owner sweeps expired entries every second and before writes.
 ////   Each namespace holds at most 1024 entries, evicting the oldest write.
 //// - Entries outlive the process that stored them and are lost when the
-////   daemon stops. Nothing is written to disk.
-//// - Times are read unscaled from the VM: a test clock scale does not change
-////   when an entry expires.
+////   VM stops. Nothing is written to disk.
+//// - Times are read unscaled from the VM: `albedo_clock.set_scale` does not
+////   change when an entry expires.
 ////
 //// A put replaces the previous entry for the key. Concurrent puts to one key
 //// leave one of the values; there is no read-modify-write operation.
@@ -113,7 +113,7 @@ fn native_remove(namespace: String, key: String) -> Nil {
 }
 
 // One owner serializes cache mutation, capacity eviction, and expiry
-// sweeping. The first call starts it under the name `albedo_sdk_memo`.
+// sweeping. The first call starts it under the name `albedo_process_memo`.
 
 const capacity = 1024
 
@@ -257,9 +257,9 @@ fn evict_oldest(
   }
 }
 
-/// The fixed name `albedo_sdk_memo`, so every caller finds one owner.
+/// The fixed name `albedo_process_memo`, so every caller finds one owner.
 fn owner_name() -> process.Name(Message) {
-  binary_to_atom("albedo_sdk_memo")
+  binary_to_atom("albedo_process_memo")
 }
 
 @external(erlang, "erlang", "binary_to_atom")

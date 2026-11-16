@@ -109,7 +109,7 @@ inner(_, 0) ->
 inner(Fun, Depth) ->
     {env, Env} = erlang:fun_info(Fun, env),
     lists:append([
-        ['albedo@process_helpers':callback_name(F) | inner(F, Depth - 1)]
+        [albedo_process:callback_name(F) | inner(F, Depth - 1)]
      || F <- Env, is_function(F)
     ]).
 

@@ -7,8 +7,8 @@ import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/session_control as agents
 import albedo/harness/sdk/session_info
 
-import albedo/actor_call
 import albedo_clock
+import albedo_process/actor_call
 
 import albedo/daemon/acp
 import albedo/daemon/acp_attachments
@@ -77,7 +77,7 @@ import albedo/harness/sdk/transcript
 import albedo/harness/size
 import albedo/harness/ssh
 import albedo/openai_api/types
-import albedo/process_helpers
+import albedo_process
 import albedo_protect
 import gleam/bit_array
 import gleam/bool
@@ -577,7 +577,7 @@ pub fn start(
   home: String,
 ) -> Result(Session, actor.StartError) {
   actor.new_with_initialiser(10_000, fn(self) {
-    process_helpers.label("albedo_session", info.id)
+    albedo_process.label("albedo_session", info.id)
     // The one write a start waits for: registration is ordered with deletion
     // claims on the writer. Orphaned shell commands end in the same turn.
     use _ <- result.try(

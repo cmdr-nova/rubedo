@@ -9,12 +9,12 @@
 //// owns its port and answers its watchers. Control messages are served before
 //// PTY output, which the credit window already bounds.
 
-import albedo/actor_call
 import albedo/harness/kernel/environment
 import albedo/harness/kernel/python_tree
 import albedo/harness/process_name as python_name
 import albedo/harness/sdk/port_program
 import albedo_clock
+import albedo_process/actor_call
 import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}

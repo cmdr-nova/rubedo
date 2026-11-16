@@ -29,6 +29,7 @@ gleam_crypto = ">= 1.0.0 and < 2.0.0"
 albedo_bytes = { path = "packages/albedo_bytes" }
 albedo_clock = { path = "packages/albedo_clock" }
 albedo_env = { path = "packages/albedo_env" }
+albedo_process = { path = "packages/albedo_process" }
 albedo_protect = { path = "packages/albedo_protect" }
 aws_event_stream = { path = "packages/aws_event_stream" }
 aws_sigv4 = { path = "packages/aws_sigv4" }

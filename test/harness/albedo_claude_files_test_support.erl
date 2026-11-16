@@ -196,8 +196,8 @@ rejection_fences_late_upload(Mode) ->
                     case Mode of
                         generation_loss ->
                             %% Loss of generation storage cannot recreate an old ticket.
-                            'albedo@harness@sdk@memo':remove(
-                                'albedo@harness@sdk@memo':new(
+                            albedo_process@memo:remove(
+                                albedo_process@memo:new(
                                     <<"albedo/harness/extensions/claude/files.generations">>,
                                     unused
                                 ),

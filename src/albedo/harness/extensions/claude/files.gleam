@@ -5,12 +5,12 @@
 import albedo/harness/sdk/concurrent
 import albedo/harness/sdk/file
 import albedo/harness/sdk/http
-import albedo/harness/sdk/memo
 import albedo/harness/sdk/process_flag
 import albedo/openai_api/types
 import albedo_bytes/digest
 import albedo_bytes/ids
 import albedo_clock
+import albedo_process/memo
 import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}

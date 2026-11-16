@@ -3,7 +3,6 @@
 import albedo/daemon/host_memory
 import albedo/harness/sdk/session_info
 
-import albedo/actor_call
 import albedo/daemon/active_output_store
 import albedo/daemon/conversation
 import albedo/daemon/disk
@@ -19,6 +18,7 @@ import albedo/harness/kernel as python
 import albedo/harness/runtime
 import albedo/harness/sdk/store
 import albedo_clock
+import albedo_process/actor_call
 import gleam/int
 import gleam/io
 import gleam/list

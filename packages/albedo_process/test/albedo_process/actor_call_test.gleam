@@ -1,7 +1,7 @@
 //// Timeout and reply/death ordering require process monitors and controlled
 //// acknowledgments that the external E2E API cannot arrange.
 
-import albedo/actor_call
+import albedo_process/actor_call
 import gleam/erlang/process.{type Subject}
 import gleam/otp/actor
 import gleeunit/should
@@ -107,10 +107,10 @@ pub fn a_late_reply_cannot_accumulate_after_a_timeout_test() -> Nil {
   mailbox_size() |> should.equal(before)
 }
 
-@external(erlang, "albedo_actor_call_test_support", "mailbox_size")
+@external(erlang, "albedo_process_test_ffi", "mailbox_size")
 fn mailbox_size() -> Int
 
-@external(erlang, "albedo_actor_call_test_support", "monitor_state")
+@external(erlang, "albedo_process_test_ffi", "monitor_state")
 fn monitor_state() -> #(Int, Int)
 
 pub fn waiting_for_a_definite_reply_cleans_up_on_reply_and_death_test() -> Nil {

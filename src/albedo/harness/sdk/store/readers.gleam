@@ -1,6 +1,6 @@
 //// Read admission runs separately from the ordered writer.
 
-import albedo/process_helpers
+import albedo_process
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/list
@@ -41,7 +41,7 @@ type State {
 pub fn start(path: String, connection_count: Int) -> Result(Pool, String) {
   let writer = process.self()
   actor.new_with_initialiser(60_000, fn(self) {
-    process_helpers.label(
+    albedo_process.label(
       "albedo_store_readers",
       path <> ":" <> int.to_string(connection_count),
     )
@@ -193,7 +193,7 @@ fn start_reader(path: String) -> Result(Subject(ReaderMessage), String) {
     case message {
       Run(run, completed) -> {
         run(db)
-        process_helpers.collect_over(131_072)
+        albedo_process.collect_over(131_072)
         completed()
         actor.continue(db)
       }

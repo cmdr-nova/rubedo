@@ -9,8 +9,8 @@ import albedo/harness/extensions/bedrock/converse_wire
 import albedo/harness/extensions/bedrock/wire
 import albedo/harness/sdk/file
 import albedo/harness/sdk/http
-import albedo/harness/sdk/memo
 import albedo/openai_api/types
+import albedo_process/memo
 import gleam/bit_array
 import gleam/bool
 import gleam/dict

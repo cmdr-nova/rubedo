@@ -20,8 +20,8 @@ import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/store
 import albedo/harness/sdk/usage_feed.{type Limit, type Report, type Target}
-import albedo/process_helpers
 import albedo_clock
+import albedo_process
 import albedo_protect
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
@@ -173,7 +173,7 @@ pub fn start(
   keys: KeyEnvironment,
 ) -> Result(actor.Started(Subject(Message)), actor.StartError) {
   actor.new_with_initialiser(30_000, fn(self) {
-    process_helpers.label("albedo_quota", home)
+    albedo_process.label("albedo_quota", home)
     let _ = albedo_clock.send_after(self, 0, Tick)
     Ok(
       actor.initialised(State(

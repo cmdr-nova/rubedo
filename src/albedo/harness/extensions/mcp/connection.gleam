@@ -13,7 +13,6 @@
 //// the connector has taken ownership of it and acknowledged the attempt; a
 //// result for an attempt that is no longer current closes its own client.
 
-import albedo/actor_call
 import albedo/harness/extensions/mcp/catalogue
 import albedo/harness/extensions/mcp/client
 import albedo/harness/extensions/mcp/connector
@@ -27,6 +26,7 @@ import albedo/harness/extensions/mcp/watcher.{type Watcher}
 import albedo/harness/sdk/extension
 import albedo_clock
 import albedo_env/log
+import albedo_process/actor_call
 import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}

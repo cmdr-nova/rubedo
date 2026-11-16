@@ -109,10 +109,11 @@ termination, and cell storage. Reach the kernel through Python bindings and host
 routes, not by driving cells. Shared helpers outside the SDK are
 [`albedo_clock`](../packages/albedo_clock/src/albedo_clock.gleam),
 [`albedo_bytes/scalars`](../packages/albedo_bytes/src/albedo_bytes/scalars.gleam),
-and [`albedo/actor_call`](../src/albedo/actor_call.gleam). Transfer adapters
-import [`albedo/transfer`](../src/albedo/transfer.gleam) for the `Adapter`,
-`Table`, `Shift`, and `Activation` types. Use supplied host or session callbacks
-for daemon effects that the SDK does not expose. Follow the
+and
+[`albedo_process/actor_call`](../packages/albedo_process/src/albedo_process/actor_call.gleam).
+Transfer adapters import [`albedo/transfer`](../src/albedo/transfer.gleam) for
+the `Adapter`, `Table`, `Shift`, and `Activation` types. Use supplied host or
+session callbacks for daemon effects that the SDK does not expose. Follow the
 [shared contribution rules](contributing.md).
 
 The existing SDK modules are:
@@ -276,10 +277,10 @@ The SDK also provides these helpers.
 - [`sdk/renderer`](../src/albedo/harness/sdk/renderer.gleam): Runs of the
   optional `albedo-render` binary, its report lines, and a scratch directory
   deleted after each render.
-- [`sdk/memo`](../src/albedo/harness/sdk/memo.gleam): Typed cache handles with
-  explicit expiry clocks and decoded reads. The owner sweeps expired entries
-  every second. Each namespace keeps at most 1024 entries and evicts its oldest
-  write when full.
+- [`albedo_process/memo`](../packages/albedo_process/src/albedo_process/memo.gleam):
+  Typed cache handles with explicit expiry clocks and decoded reads. The owner
+  sweeps expired entries every second. Each namespace keeps at most 1024 entries
+  and evicts its oldest write when full.
 - [`sdk/once`](../src/albedo/harness/sdk/once.gleam): Single-flight work shared
   by concurrent callers. The returned process runs the job; killing it cancels
   that job.
@@ -324,8 +325,8 @@ These rules read Gleam source only. Core Erlang modules must not call extension
 natives, and SDK and extension Erlang natives must not call daemon-owned Erlang
 modules. No lint rule checks those Erlang calls, so check them in review.
 Process-wide infrastructure, such as `albedo_registry` and
-[`process_helpers`](../src/albedo/process_helpers.gleam), lives in `src/albedo/`
-so every layer can use it.
+[`albedo_process`](../packages/albedo_process/src/albedo_process.gleam), lives
+in `src/albedo/` so every layer can use it.
 [`albedo_registry`](../src/albedo/albedo_registry.erl) holds keyed ETS
 registries whose tables outlive their callers.
 [`sdk/priv`](../src/albedo/harness/sdk/priv.gleam) answers albedo's priv

@@ -8,6 +8,7 @@ import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/store
 import gleam/bit_array
 import gleam/dict
+import gleam/dynamic
 import gleam/erlang/process
 import gleam/option.{None, Some}
 import gleeunit/should
@@ -112,8 +113,20 @@ fn session_store() -> store.Store {
   ledger
 }
 
-@external(erlang, "albedo_actor_call_test_support", "suspend")
-fn suspend(pid: process.Pid) -> Nil
+fn suspend(pid: process.Pid) -> Nil {
+  let _ = sys_suspend(pid)
+  Nil
+}
 
-@external(erlang, "albedo_actor_call_test_support", "resume")
-fn resume(pid: process.Pid) -> Nil
+fn resume(pid: process.Pid) -> Nil {
+  let _ = sys_resume(pid)
+  Nil
+}
+
+/// `sys:suspend/1` answers `ok`, which no caller reads.
+@external(erlang, "sys", "suspend")
+fn sys_suspend(pid: process.Pid) -> dynamic.Dynamic
+
+/// `sys:resume/1` answers `ok`, which no caller reads.
+@external(erlang, "sys", "resume")
+fn sys_resume(pid: process.Pid) -> dynamic.Dynamic

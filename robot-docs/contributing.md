@@ -85,16 +85,19 @@ length divided by 3 or 4, and an `estimate_*` function, anywhere else.
 Use [`shared`](../src/albedo/shared.gleam) for long-lived immutable values
 shared across processes. Release a handle at the end of its owner's lifetime. Do
 not turn changing provider caches into repeatedly replaced compound persistent
-terms. Use [`sdk/memo`](../src/albedo/harness/sdk/memo.gleam) for changing
-per-key caches with expiry. Capture compact arguments in stored callbacks rather
-than the whole actor state.
+terms. Use
+[`albedo_process/memo`](../packages/albedo_process/src/albedo_process/memo.gleam)
+for changing per-key caches with expiry. Capture compact arguments in stored
+callbacks rather than the whole actor state.
 [`session_namespace.watch_kernel`](../src/albedo/daemon/session_namespace.gleam)
 demonstrates that pattern.
 
-Use [`actor_call.try_call`](../src/albedo/actor_call.gleam) for finite monitored
-waits. A timeout does not cancel accepted work. Keep inner waits within their
-callers' deadlines so the inner failure can be returned. Use a lifetime protocol
-when the caller must wait for a definite outcome or owner death.
+Use
+[`albedo_process/actor_call.try_call`](../packages/albedo_process/src/albedo_process/actor_call.gleam)
+for finite monitored waits. A timeout does not cancel accepted work. Keep inner
+waits within their callers' deadlines so the inner failure can be returned. Use
+a lifetime protocol when the caller must wait for a definite outcome or owner
+death.
 
 Use [`within.within`](../src/albedo/within.gleam) for work that is not an actor
 call and whose time a slow disk, a hung mount, or a held lock can stretch. It

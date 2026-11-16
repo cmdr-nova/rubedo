@@ -300,7 +300,7 @@
   "integration_test.py",
   "lifecycle_test.py",
 ]
-"src/albedo/harness/sdk/memo.gleam" = [
+"packages/albedo_process/src/albedo_process/memo.gleam" = [
   "github_copilot_test.py",
   "bedrock_effort_catalog_test.py",
 ]

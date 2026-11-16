@@ -15,6 +15,7 @@
 //// `panic` or failed `let assert`, into `"invalid settings"`.
 
 import albedo/harness/file_info
+import albedo_process/lock as key_lock
 import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -100,24 +101,14 @@ pub fn lock(
     True -> run()
     False -> {
       let answer =
-        trans(
-          key,
-          fn() {
-            use <- holding(key)
-            case recover(directory) {
-              Ok(Nil) -> Ok(run())
-              Error(reason) -> Error(reason)
-            }
-          },
-          wait_ms,
-        )
-      case answer == atom.to_dynamic(atom.create("busy")) {
-        True -> unavailable(Busy)
-        False ->
-          case element(2, answer) {
-            Ok(value) -> value
-            Error(reason) -> unavailable(Unrecovered(reason))
-          }
+        key_lock.hold(key, key_lock.Within(wait_ms), fn() {
+          use <- holding(key)
+          recover(directory) |> result.map(fn(_) { run() })
+        })
+      case answer {
+        Ok(Ok(value)) -> value
+        Ok(Error(reason)) -> unavailable(Unrecovered(reason))
+        Error(Nil) -> unavailable(Busy)
       }
     }
   }
@@ -502,10 +493,6 @@ type TermOption {
   Safe
 }
 
-/// `harness/lock.trans` answers `{ok, Value}` or `busy`.
-@external(erlang, "albedo@harness@lock", "trans")
-fn trans(key: LockKey, run: fn() -> a, timeout: Int) -> Dynamic
-
 /// Marks `key` held in this process while `run` runs, clearing it however
 /// `run` ends. A run that crashes inside a process that survives, because a
 /// caller caught the crash, must still clear its mark, or later calls in that
@@ -523,9 +510,6 @@ fn erase(key: LockKey) -> Dynamic
 
 @external(erlang, "erlang", "get")
 fn get(key: LockKey) -> Dynamic
-
-@external(erlang, "erlang", "element")
-fn element(index: Int, tuple: Dynamic) -> a
 
 // credential_store takes this module's lock, so its reads and private
 // writes are reached by compiled name rather than imported.

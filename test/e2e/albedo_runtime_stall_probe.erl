@@ -62,7 +62,7 @@ start(Id, Kind, Path) ->
 
 summary_json(Id) ->
     {some, Session} = 'albedo@daemon@session':live(Id),
-    {ok, _} = 'albedo@actor_call':try_call(
+    {ok, _} = albedo_process@actor_call:try_call(
         Session,
         1000,
         fun(Reply) -> {read_summary, Reply} end

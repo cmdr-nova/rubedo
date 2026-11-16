@@ -12,9 +12,9 @@
 //// teardown. Cell 1 records the one terminal outcome (1 delivered, 2 failed).
 //// Cell 2 counts the producer and the cleanup intents anchored to it.
 
-import albedo/actor_call
-import albedo/process_helpers
 import albedo_clock
+import albedo_process
+import albedo_process/actor_call
 import albedo_protect
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -253,7 +253,7 @@ pub fn start(
     let pool = Pool(wake:, table:)
     process.send(ready, pool)
     let assert Ok(runtime) = process.subject_owner(owner)
-    process_helpers.label("albedo_runtime_admission", runtime)
+    albedo_process.label("albedo_runtime_admission", runtime)
     let monitor = process.monitor(runtime)
     insert(table, RuntimeRow(RuntimeKey, runtime))
     loop(Owner(
@@ -1202,7 +1202,7 @@ fn subject_message(
     let watch = process.monitor(requester)
     let pool_watch = process.monitor(owner(pool))
     let runtime = lookup_element(pool.table, RuntimeKey, 3)
-    process_helpers.label("albedo_runtime_reply", runtime)
+    albedo_process.label("albedo_runtime_reply", runtime)
     let runtime_watch = process.monitor(runtime)
     let inbox = process.new_subject()
     let cancel = process.new_subject()
