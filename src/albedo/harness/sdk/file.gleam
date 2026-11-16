@@ -2,7 +2,7 @@
 //// Callers own decoding, file names, and error messages.
 
 import albedo/harness/sdk/credential_store
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -93,7 +93,7 @@ pub fn read_range(
         Error(_) -> Error(Unavailable)
         Ok(file) -> {
           // `file:pread` raises `badarg` for a range the OS cannot address.
-          let read = protect.attempt(fn() { pread(file, offset, limit) })
+          let read = albedo_protect.attempt(fn() { pread(file, offset, limit) })
           let _ = close_file(file)
           case read {
             Error(_) -> Error(InvalidRange)

@@ -5,7 +5,7 @@
 //// from the other side. Acks, pings, the hello, the bridge's bundle and a
 //// refusal travel unwrapped. The driver owns the sequence state.
 
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
@@ -35,7 +35,7 @@ pub type Incoming {
 pub fn decode(data: BitArray) -> Incoming {
   // `json:decode` raises on malformed input, and a malformed packet must not
   // crash the driver.
-  case protect.attempt(fn() { json.parse_bits(data, decode.dynamic) }) {
+  case albedo_protect.attempt(fn() { json.parse_bits(data, decode.dynamic) }) {
     Ok(Ok(message)) -> classify(message)
     _ -> Invalid
   }

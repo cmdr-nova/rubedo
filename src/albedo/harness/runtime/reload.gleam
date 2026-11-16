@@ -10,8 +10,8 @@ import albedo/harness/runtime/kernels
 import albedo/harness/runtime/preparation
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/sdk/extension
-import albedo/harness/sdk/protect
 import albedo/shared
+import albedo_protect
 import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference.{type Reference}
@@ -220,7 +220,7 @@ pub fn apply(
   application: runtime_state.ReloadApplication,
 ) -> runtime_state.ReloadOutcome {
   let outcome =
-    protect.attempt(fn() {
+    albedo_protect.attempt(fn() {
       rebound(inventory, id, application.previous, application.candidate)
     })
     |> result.map_error(fn(crash) { python.Unavailable(crash) })

@@ -3,7 +3,7 @@
 //// driver never asks about one.
 
 import albedo/harness/kernel/recovery
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -199,7 +199,7 @@ type Listing {
 
 fn ps(args: List(String)) -> Listing {
   case
-    protect.attempt(fn() {
+    albedo_protect.attempt(fn() {
       open_port(SpawnExecutable("/bin/ps"), [
         Binary,
         ExitStatus,
@@ -228,7 +228,7 @@ fn ps_answer(port: Port, output: BitArray) -> Listing {
     Ok(Exited(_)) -> Unlisted
     Ok(Other) -> ps_answer(port, output)
     Error(Nil) -> {
-      let _ = protect.attempt(fn() { port_close(port) })
+      let _ = albedo_protect.attempt(fn() { port_close(port) })
       Unanswered
     }
   }

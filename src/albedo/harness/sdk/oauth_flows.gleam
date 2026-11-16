@@ -19,8 +19,8 @@ import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/oauth.{type Account, type Keep, type Login}
 import albedo/harness/sdk/oauth_listener
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings_store
+import albedo_protect
 import gleam/bit_array
 import gleam/crypto
 import gleam/dict.{type Dict}
@@ -323,7 +323,7 @@ fn guard(
   flows: Dict(String, Active),
   run: fn() -> Result(#(a, Dict(String, Active)), Failure),
 ) -> #(Result(a, Failure), Dict(String, Active)) {
-  case protect.attempt(run) {
+  case albedo_protect.attempt(run) {
     Ok(Ok(#(answer, next))) -> #(Ok(answer), next)
     Ok(Error(failure)) -> #(Error(failure), flows)
     Error(_) -> #(Error(storage_unavailable), flows)
@@ -791,7 +791,7 @@ fn run_flow(
   let settle = fn(status) { report(owner, direct, id, status) }
   case login.callback {
     oauth.Device(start) ->
-      case protect.attempt(start) {
+      case albedo_protect.attempt(start) {
         Ok(Ok(#(url, instructions, complete))) -> {
           process.send(ready, Ready(url, Some(instructions)))
           complete_with(login, save, settle, fn() {
@@ -873,7 +873,7 @@ fn complete_with(
   settle: fn(Status) -> Nil,
   run: fn() -> Result(Dict(String, Dynamic), String),
 ) -> Nil {
-  case protect.attempt(run) {
+  case albedo_protect.attempt(run) {
     Ok(Ok(credential)) ->
       case save(login.store, credential, login.account) {
         Ok(label) -> settle(Done(label))
@@ -1320,7 +1320,7 @@ fn persist(
 
 /// `persist`'s record, or an error when the login file is unavailable.
 fn persisted(home: String, id: String, record: Record) -> Result(Record, Nil) {
-  case protect.attempt(fn() { persist(home, id, record) }) {
+  case albedo_protect.attempt(fn() { persist(home, id, record) }) {
     Ok(Ok(stored)) -> Ok(stored)
     _ -> Error(Nil)
   }

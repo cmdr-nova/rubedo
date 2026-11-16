@@ -3,10 +3,10 @@
 //// attaches lazy image payload readers; it does not fetch stored images.
 
 import albedo/harness/sdk/image_codec
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/term_codec
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
+import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -290,7 +290,7 @@ fn user_note(note: Dynamic) -> Result(String, Nil) {
 
 /// A decode that crashes on foreign data is an invalid row.
 fn guarded(run: fn() -> Result(a, Nil)) -> Result(a, Nil) {
-  protect.attempt(run) |> result.unwrap(Error(Nil))
+  albedo_protect.attempt(run) |> result.unwrap(Error(Nil))
 }
 
 /// A binary, as Erlang's `is_binary/1` accepts it, typed as text.

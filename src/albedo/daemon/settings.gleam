@@ -19,12 +19,12 @@ import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/profiles
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings_store
 import albedo/harness/settings/declared
 import albedo/harness/settings/projection
 import albedo/openai_api/types
+import albedo_protect
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto
@@ -241,7 +241,7 @@ pub fn patch_group(
         list.try_each(checked, fn(server) {
           use servers <- result.try(mcp_servers(mcp))
           case
-            protect.attempt(fn() {
+            albedo_protect.attempt(fn() {
               servers.check(server.0, server.1, dynamic_of(server.2))
             })
           {
@@ -1052,7 +1052,7 @@ fn mcp_candidate(
           ))
           use _ <- result.try(
             case
-              protect.attempt(fn() {
+              albedo_protect.attempt(fn() {
                 servers.validate(
                   name,
                   dynamic_of(definition),
@@ -1240,7 +1240,7 @@ fn oauth_choices(
       Ok(Null) ->
         case dict.get(secrets, "oauth") {
           Ok(record) ->
-            protect.attempt(fn() { signed_out(record) })
+            albedo_protect.attempt(fn() { signed_out(record) })
             |> result.map(dict.insert(secrets, "oauth", _))
             |> result.replace_error(invalid())
           Error(Nil) -> Ok(secrets)

@@ -1,6 +1,6 @@
 //// Wall timestamps and elapsed-time deadlines use distinct clocks.
 
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/process
 import gleam/int
@@ -153,7 +153,7 @@ fn day_of_the_week(date: #(Int, Int, Int)) -> Int
 /// Milliseconds since the epoch for an RFC 3339 timestamp, or `Error(Nil)`
 /// for text `calendar` refuses.
 pub fn parse_rfc3339(text: String) -> Result(Int, Nil) {
-  protect.rescue(fn() {
+  albedo_protect.rescue(fn() {
     rfc3339_to_system_time(charlist.from_string(text), [Unit(Millisecond)])
   })
   |> result.replace_error(Nil)

@@ -5,9 +5,9 @@
 //// the rules are testable without a kernel, a provider, or an actor.
 
 import albedo/harness/sdk/letter as mail_value
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/session_info
 import albedo/harness/skills/catalog as skills_catalog
+import albedo_protect
 
 import albedo/daemon/conversation
 import albedo/daemon/operations
@@ -106,7 +106,7 @@ fn saved_fields(term: Dynamic) -> Int {
 /// constructors exist only once the modules defining them are loaded: early
 /// in startup (a storage migration) they may not be.
 fn safe_term(payload: BitArray) -> Dynamic {
-  case protect.attempt(fn() { binary_to_term(payload, [Safe]) }) {
+  case albedo_protect.attempt(fn() { binary_to_term(payload, [Safe]) }) {
     Ok(term) -> term
     Error(_) -> {
       list.each(

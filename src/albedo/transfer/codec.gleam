@@ -14,8 +14,8 @@
 //// connection, below `sqlight`, which has no streaming API. Every statement is
 //// reset and every file closed whether the work returns or crashes.
 
-import albedo/harness/sdk/protect
 import albedo/transfer.{type Segment, type Table, Segment}
+import albedo_protect
 import gleam/bit_array
 import gleam/crypto.{type Hasher}
 import gleam/dynamic.{type Dynamic}
@@ -611,7 +611,7 @@ fn guard(run: fn() -> Result(a, String)) -> Result(a, String) {
 }
 
 fn attempt(run: fn() -> Result(a, String)) -> Result(a, String) {
-  case protect.attempt(run) {
+  case albedo_protect.attempt(run) {
     Ok(outcome) -> outcome
     Error(_) -> Error("invalid transfer data or operation")
   }

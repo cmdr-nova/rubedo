@@ -5,7 +5,7 @@
 //// more calls in flight than the outer limit.
 
 import albedo/harness/sdk/network_context
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -22,7 +22,8 @@ pub fn map(
   run: fn(a) -> Result(b, String),
 ) -> List(Result(b, String)) {
   case in_worker() {
-    True -> list.map(items, fn(item) { protect.guarded(fn() { run(item) }) })
+    True ->
+      list.map(items, fn(item) { albedo_protect.guarded(fn() { run(item) }) })
     False -> {
       let answers = process.new_subject()
       let #(first, waiting) =
@@ -44,7 +45,7 @@ fn start(
   process.spawn(
     network_context.carried(fn() {
       let _ = put(worker_key(), True)
-      process.send(answers, #(index, protect.guarded(fn() { run(item) })))
+      process.send(answers, #(index, albedo_protect.guarded(fn() { run(item) })))
     }),
   )
   Nil

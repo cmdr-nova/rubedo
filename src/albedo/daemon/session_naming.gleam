@@ -21,12 +21,12 @@ import albedo/harness/sdk/command
 import albedo/harness/sdk/history
 import albedo/harness/sdk/message_content
 import albedo/harness/sdk/profiles as configuration
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/openai_api
 import albedo/openai_api/types
 import albedo/text_scalars
+import albedo_protect
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
@@ -380,7 +380,7 @@ fn start_job(
       owner,
       clock.delay_ms(30_000),
       fn(stop) {
-        protect.guarded(fn() {
+        albedo_protect.guarded(fn() {
           generate(host, home, info, owner, stop, initial_text)
         })
       },

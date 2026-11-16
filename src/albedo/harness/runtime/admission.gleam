@@ -14,8 +14,8 @@
 
 import albedo/actor_call
 import albedo/clock
-import albedo/harness/sdk/protect
 import albedo/process_helpers
+import albedo_protect
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -630,7 +630,7 @@ pub fn complete(ticket: Ticket, deliver: fn() -> Nil) -> Nil {
     Ok(Slot(delivered: False, ..) as row) ->
       case replace(ticket, row, Slot(..row, delivered: True, phase: Terminal)) {
         True ->
-          protect.finally(
+          albedo_protect.finally(
             fn() {
               case claim(ticket, 1) {
                 True -> deliver()
@@ -784,7 +784,7 @@ fn safely(failed: Option(fn(String) -> Nil), reason: String) -> Nil {
   case failed {
     None -> Nil
     Some(failed) ->
-      case protect.attempt(fn() { failed(reason) }) {
+      case albedo_protect.attempt(fn() { failed(reason) }) {
         Ok(Nil) -> Nil
         Error(crash) -> {
           logger_error("admission callback ~ts", [crash])
@@ -1458,7 +1458,7 @@ fn start_background(ticket: Ticket, row: SlotRow, run: fn() -> Nil) -> Nil {
         process.self(),
         tag,
       ))
-      protect.finally(run, fn() { complete(ticket, fn() { Nil }) })
+      albedo_protect.finally(run, fn() { complete(ticket, fn() { Nil }) })
     })
   let monitor = process.monitor(worker)
   let running = case row {

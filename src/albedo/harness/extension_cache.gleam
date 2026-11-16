@@ -3,8 +3,8 @@
 //// refer to the sealed beams by module, index, and checksum, so the cache is
 //// only read beside the exact build seal it was written with.
 
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/term_codec
+import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -42,7 +42,7 @@ pub fn load() -> Result(config, Nil) {
       // The cache holds functions of the sealed beams, which `safe` decoding
       // refuses while their modules are not yet loaded.
       use term <- result.try(
-        protect.attempt(fn() { binary_to_term(cached) })
+        albedo_protect.attempt(fn() { binary_to_term(cached) })
         |> result.replace_error(Nil),
       )
       case term_codec.tuple(term) {
@@ -84,7 +84,8 @@ pub fn write(
     })
     construct()
   }
-  let built = protect.attempt(fn() { #(constructed("a"), constructed("b")) })
+  let built =
+    albedo_protect.attempt(fn() { #(constructed("a"), constructed("b")) })
   list.each(saved, restore)
   let #(first, second) = case built {
     Ok(pair) -> pair

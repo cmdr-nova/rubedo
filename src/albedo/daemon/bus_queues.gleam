@@ -7,7 +7,7 @@
 //// compares and swaps the whole row. `Control` is an atomics array: cell 1
 //// latches overflow and cell 2 gates the wake.
 
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -327,7 +327,7 @@ fn overflow(ref: Reference, notify: fn() -> Nil, control: Control) -> Nil {
 fn wake(notify: fn() -> Nil, control: Control) -> Nil {
   case compare_exchange(control, woken, 0, 1) == ok() {
     True -> {
-      let _ = protect.attempt(notify)
+      let _ = albedo_protect.attempt(notify)
       Nil
     }
     False -> Nil
@@ -421,7 +421,7 @@ pub fn running(session: String) -> Bool {
 /// Delayed cleanup from a former owner must preserve its replacement.
 pub fn forget(session: String, owner: Pid) -> Nil {
   let _ =
-    protect.attempt(fn() {
+    albedo_protect.attempt(fn() {
       delete_object(atom.create("albedo_running"), #(session, owner))
     })
   Nil
@@ -445,7 +445,7 @@ pub fn register_progress(
       |> process.selector_receive_forever
     forget(session, owner)
     let _ =
-      protect.attempt(fn() {
+      albedo_protect.attempt(fn() {
         delete_object(table, #(session, #(owner, publish)))
       })
     Nil

@@ -6,7 +6,7 @@
 //// gleam_erlang reports a failed call by panicking with text, so this module
 //// reads that text once, and is listed in the `albedo_text_decisions` edges.
 
-import albedo/harness/sdk/protect.{type Crash}
+import albedo_protect.{type Crash}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -18,12 +18,12 @@ const own_module = "albedo@daemon@request_guard"
 
 /// `handle()`, or why it could not answer because an actor it called is gone.
 pub fn http_request(handle: fn() -> a) -> Result(a, String) {
-  case protect.rescue(handle) {
+  case albedo_protect.rescue(handle) {
     Ok(value) -> Ok(value)
     Error(crash) ->
       case closed_call(crash) {
         Ok(message) -> Error(with_callers(message, crash.stack))
-        Error(Nil) -> protect.raise(crash)
+        Error(Nil) -> albedo_protect.raise(crash)
       }
   }
 }

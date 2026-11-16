@@ -27,7 +27,7 @@ import albedo/harness/extensions/mcp/servers
 import albedo/harness/extensions/mcp/watcher.{type Watcher}
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/log
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/erlang/reference.{type Reference}
@@ -188,7 +188,7 @@ pub fn request(link: Link) -> Answer {
 /// a transfer that may have happened before its reply was lost leaves the
 /// caller to close the client.
 fn transfer(seams: Seams, server: Endpoint) -> Result(Nil, Nil) {
-  protect.attempt(fn() { seams.transfer(server.client, process.self()) })
+  albedo_protect.attempt(fn() { seams.transfer(server.client, process.self()) })
   |> result.unwrap(Error(Nil))
 }
 
@@ -364,7 +364,9 @@ fn save(
   found: Catalogue,
 ) -> Result(Nil, Nil) {
   case
-    protect.attempt(fn() { save(name, fingerprint, catalogue.encode(found)) })
+    albedo_protect.attempt(fn() {
+      save(name, fingerprint, catalogue.encode(found))
+    })
   {
     Ok(Nil) -> Ok(Nil)
     Error(_) -> {

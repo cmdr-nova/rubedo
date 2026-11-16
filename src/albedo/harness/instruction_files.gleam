@@ -7,11 +7,11 @@ import albedo/harness/project_files
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/env
 import albedo/harness/sdk/file
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/term_codec
 import albedo/harness/shipped
+import albedo_protect
 import gleam/bit_array
 import gleam/crypto
 import gleam/dynamic.{type Dynamic}
@@ -386,7 +386,7 @@ fn discover_instructions(
   workspace: String,
   home: String,
 ) -> Result(List(Candidate), String) {
-  protect.attempt(fn() {
+  albedo_protect.attempt(fn() {
     discover_checked(workspace, home, instruction_name, markdown, "instruction")
     |> result.map(list.append(_, builtin_files()))
   })
@@ -400,7 +400,7 @@ fn discover_named(
   home: String,
   name: String,
 ) -> Result(List(Candidate), String) {
-  protect.attempt(fn() {
+  albedo_protect.attempt(fn() {
     let lower = string.lowercase(name)
     let matches = fn(entry) { string.lowercase(entry) == lower }
     discover_checked(workspace, home, matches, matches, "prompt")
@@ -538,7 +538,7 @@ fn read(
     Instructions -> #(Some(max_file_bytes), "instruction")
     Prompts -> #(None, "prompt")
   }
-  protect.attempt(fn() { read_all(files, max_bytes, [], []) })
+  albedo_protect.attempt(fn() { read_all(files, max_bytes, [], []) })
   |> result.replace_error(kind <> " file discovery failed")
   |> result.flatten
 }

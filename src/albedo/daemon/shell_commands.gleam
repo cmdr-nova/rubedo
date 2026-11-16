@@ -11,8 +11,8 @@ import albedo/harness/kernel/python_tree
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter
 import albedo/harness/sdk/port_program
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/store
+import albedo_protect
 import gleam/bit_array
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
@@ -918,7 +918,7 @@ pub fn start(
     process.trap_exits(True)
     let monitor = process.monitor(owner)
     let ran =
-      protect.rescue(fn() {
+      albedo_protect.rescue(fn() {
         case python_tree.local_paths() {
           Error(python_tree.Unavailable(why)) ->
             failed("shell helper error: " <> why)
@@ -943,7 +943,7 @@ pub fn start(
             |> bit_array.from_string
             |> port_program.command(port, _)
             let worker = Worker(port:, monitor:, receive:, failed:)
-            protect.finally(fn() { serve(worker, False) }, fn() {
+            albedo_protect.finally(fn() { serve(worker, False) }, fn() {
               port_program.close(port)
             })
           }
@@ -956,7 +956,7 @@ pub fn start(
           "shell helper "
           <> atom.to_string(crash.class)
           <> ": "
-          <> protect.describe(crash.reason),
+          <> albedo_protect.describe(crash.reason),
         )
     }
   })
@@ -1023,14 +1023,14 @@ fn serve(worker: Worker, ended: Bool) -> Nil {
   case process.selector_receive_forever(worker_events(worker)) {
     Frame(data) -> {
       let text = unchecked_text(data)
-      let stored = case protect.rescue(fn() { worker.receive(text) }) {
+      let stored = case albedo_protect.rescue(fn() { worker.receive(text) }) {
         Ok(stored) -> stored
         Error(crash) ->
           Error(
             "shell capture "
             <> atom.to_string(crash.class)
             <> ": "
-            <> protect.describe(crash.reason),
+            <> albedo_protect.describe(crash.reason),
           )
       }
       case stored {
@@ -1066,7 +1066,7 @@ fn serve(worker: Worker, ended: Bool) -> Nil {
       worker.failed("shell helper exited: " <> int.to_string(code))
     PortExited(_) if ended -> Nil
     PortExited(reason) ->
-      worker.failed("shell helper port: " <> protect.describe(reason))
+      worker.failed("shell helper port: " <> albedo_protect.describe(reason))
     Ignored -> serve(worker, ended)
   }
 }

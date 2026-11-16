@@ -13,12 +13,12 @@ import albedo/clock
 import albedo/harness/sdk/getenv
 import albedo/harness/sdk/network.{type Route}
 import albedo/harness/sdk/network_context
-import albedo/harness/sdk/protect
 import albedo/openai_api/connect.{type Transport, Tcp, Tls}
 import albedo/openai_api/framing.{type Framing}
 import albedo/openai_api/pool
 import albedo/openai_api/request_body
 import albedo/openai_api/socket.{type Socket}
+import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -190,7 +190,7 @@ pub fn with_request_guard(
   // check before acquiring a socket.
   let previous = guard_get(guard_key())
   guard_put(guard_key(), coerce(guard))
-  protect.finally(run, fn() {
+  albedo_protect.finally(run, fn() {
     case previous == coerce(Undefined) {
       True -> guard_erase(guard_key())
       False -> guard_put(guard_key(), previous)
@@ -1241,16 +1241,16 @@ fn store(ref: Reference, state: State) -> Nil {
 /// `run`'s value, or `Error(Nil)` when it raised. The details of the
 /// exception never reach a provider error.
 fn protect(run: fn() -> a) -> Result(a, Nil) {
-  protect.rescue(run) |> result.replace_error(Nil)
+  albedo_protect.rescue(run) |> result.replace_error(Nil)
 }
 
 /// Runs `run`. When it raises, runs `cleanup` and raises the same exception.
 fn on_raise(run: fn() -> a, cleanup: fn() -> Nil) -> a {
-  case protect.rescue(run) {
+  case albedo_protect.rescue(run) {
     Ok(value) -> value
     Error(crash) -> {
       cleanup()
-      protect.raise(crash)
+      albedo_protect.raise(crash)
     }
   }
 }

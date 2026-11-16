@@ -7,8 +7,8 @@ import albedo/harness/kernel/link
 import albedo/harness/runtime/kernels
 import albedo/harness/runtime/preparation
 import albedo/harness/runtime/state as runtime_state
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/store
+import albedo_protect
 import gleam/dict
 import gleam/erlang/process
 import gleam/erlang/reference.{type Reference}
@@ -70,7 +70,9 @@ pub fn swap_stale(
   session: runtime_state.Session,
 ) -> Result(runtime_state.Session, python.Error) {
   case
-    protect.attempt(fn() { kernels.upgrade(owner, id, cached, session.kernel) })
+    albedo_protect.attempt(fn() {
+      kernels.upgrade(owner, id, cached, session.kernel)
+    })
   {
     Ok(Ok(#(session, _))) -> Ok(session)
     Ok(Error(error)) -> {

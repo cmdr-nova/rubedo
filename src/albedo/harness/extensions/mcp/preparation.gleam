@@ -6,7 +6,7 @@ import albedo/harness/capabilities
 import albedo/harness/extensions/mcp/catalogue
 import albedo/harness/extensions/mcp/endpoint.{type Endpoint, type Owners}
 import albedo/harness/extensions/mcp/servers
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/list
@@ -258,7 +258,7 @@ fn save_cold(
   save: Save,
 ) -> Result(Nil, Failure) {
   case
-    protect.attempt(fn() {
+    albedo_protect.attempt(fn() {
       save(name, fingerprint, catalogue.encode(catalogue))
     })
   {

@@ -26,6 +26,7 @@ gleam_http = ">= 4.4.0 and < 5.0.0"
 yamerl = ">= 0.10.0 and < 1.0.0"
 gleam_crypto = ">= 1.0.0 and < 2.0.0"
 # First-party workspace packages; see robot-docs/workspace-packages.md.
+albedo_protect = { path = "packages/albedo_protect" }
 aws_event_stream = { path = "packages/aws_event_stream" }
 aws_sigv4 = { path = "packages/aws_sigv4" }
 

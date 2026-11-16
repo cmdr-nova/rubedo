@@ -56,10 +56,10 @@ import albedo/harness/sdk/history as stored_history
 import albedo/harness/sdk/migration
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/profiles as configuration
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/store
 import albedo/openai_api/types
 import albedo/transfer
+import albedo_protect
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
@@ -522,7 +522,7 @@ fn close_workers(workers: List(session.Session)) -> Nil {
   list.each(workers, fn(worker) {
     let _ =
       process.spawn_unlinked(fn() {
-        let _ = protect.guarded(fn() { Ok(session.close(worker)) })
+        let _ = albedo_protect.guarded(fn() { Ok(session.close(worker)) })
         process.send(done, Nil)
       })
     Nil

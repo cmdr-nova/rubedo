@@ -14,10 +14,10 @@
 
 import albedo/harness/kernel
 import albedo/harness/sdk/capability.{type Capability}
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/queue
 import albedo/harness/sdk/storage
 import albedo/harness/skills/catalog as skills_catalog
+import albedo_protect
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/int
@@ -523,7 +523,7 @@ pub fn prepare_input(
       }
     })
   use outcome <- result.try(
-    protect.guarded(fn() { selected.run(read_only, UserCall, arguments) }),
+    albedo_protect.guarded(fn() { selected.run(read_only, UserCall, arguments) }),
   )
   case outcome {
     Turn(display, text, skill) -> Ok(#(display, text, skill))
@@ -547,7 +547,7 @@ fn run(
     _, _ -> Ok(Nil)
   })
   use outcome <- result.try(
-    protect.guarded(fn() { command.run(context, caller, args) }),
+    albedo_protect.guarded(fn() { command.run(context, caller, args) }),
   )
   case caller, outcome {
     ModelCall, Turn(..) ->

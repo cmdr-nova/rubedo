@@ -8,7 +8,7 @@
 //// outcome means.
 
 import albedo/clock
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/bytes_tree.{type BytesTree}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -71,8 +71,8 @@ pub fn start(
   executable: String,
   settings: List(Setting),
 ) -> Result(Port, String) {
-  protect.rescue(fn() { open(executable, settings) })
-  |> result.map_error(fn(crash) { protect.describe(crash.reason) })
+  albedo_protect.rescue(fn() { open(executable, settings) })
+  |> result.map_error(fn(crash) { albedo_protect.describe(crash.reason) })
 }
 
 /// The next message from `port`, or `Error(Nil)` when none arrives within
@@ -112,14 +112,14 @@ pub fn command(port: Port, data: BitArray) -> Nil {
 
 /// Write `data` to `port`. A closed port is an error naming why.
 pub fn send(port: Port, data: BytesTree) -> Result(Nil, String) {
-  protect.rescue(fn() { port_command(port, data) })
+  albedo_protect.rescue(fn() { port_command(port, data) })
   |> result.replace(Nil)
-  |> result.map_error(fn(crash) { protect.describe(crash.reason) })
+  |> result.map_error(fn(crash) { albedo_protect.describe(crash.reason) })
 }
 
 /// Close `port`, ignoring one that is already closed.
 pub fn close(port: Port) -> Nil {
-  let _ = protect.rescue(fn() { port_close(port) })
+  let _ = albedo_protect.rescue(fn() { port_close(port) })
   Nil
 }
 

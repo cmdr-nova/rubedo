@@ -11,8 +11,8 @@
 
 import albedo/clock
 import albedo/harness/sdk/file
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings
+import albedo_protect
 import gleam/bit_array
 import gleam/crypto
 import gleam/dynamic.{type Dynamic}
@@ -331,7 +331,8 @@ fn start_fetcher(
         process.self(),
         go,
       ))
-      let recorded = protect.attempt(fn() { record(entry, owner, fetch) })
+      let recorded =
+        albedo_protect.attempt(fn() { record(entry, owner, fetch) })
       let _ = ets_delete(AlbedoModelLists, claim)
       case recorded {
         Ok(Nil) -> Nil

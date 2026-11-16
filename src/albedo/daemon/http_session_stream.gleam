@@ -6,8 +6,8 @@ import albedo/daemon/http_stream
 import albedo/daemon/refusal
 import albedo/daemon/session
 import albedo/harness/sdk/http_api as sdk_http_api
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/store
+import albedo_protect
 import gleam/erlang/process.{type Subject}
 import gleam/http/request
 import gleam/http/response
@@ -103,7 +103,7 @@ pub fn read_batch(
   after: Option(session.Cursor),
   tail: Int,
 ) -> Result(Option(#(session.Page, String)), sdk_http_api.Failure) {
-  case protect.attempt(fn() { session.read(worker, after) }) {
+  case albedo_protect.attempt(fn() { session.read(worker, after) }) {
     Error(_) -> Ok(None)
     Ok(read) -> {
       use page <- result.try(result.map_error(read, refusal.failure))

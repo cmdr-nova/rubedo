@@ -4,9 +4,9 @@
 //// these definitions so both follow the same wire conventions.
 
 import albedo/clock
-import albedo/harness/sdk/protect
 import albedo/harness/ssh
 import albedo/text_scalars
+import albedo_protect
 import gleam/bit_array
 import gleam/bool
 import gleam/bytes_tree
@@ -385,7 +385,7 @@ fn base64_url_decode(text: String) -> Result(BitArray, Nil) {
       #(atom.create("mode"), atom.to_dynamic(atom.create("urlsafe"))),
       #(atom.create("padding"), dynamic.bool(False)),
     ])
-  protect.attempt(fn() { otp_base64_decode(text, options) })
+  albedo_protect.attempt(fn() { otp_base64_decode(text, options) })
   |> result.replace_error(Nil)
 }
 

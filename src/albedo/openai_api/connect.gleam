@@ -11,8 +11,8 @@
 
 import albedo/clock
 import albedo/harness/sdk/network.{type Route, Direct, Proxy}
-import albedo/harness/sdk/protect
 import albedo/openai_api/proxy
+import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
 import gleam/erlang/charlist.{type Charlist}
@@ -355,7 +355,7 @@ fn coordinate(
       reported: [],
       sockets: [],
     )
-  case protect.attempt(fn() { run(coordinator) }) {
+  case albedo_protect.attempt(fn() { run(coordinator) }) {
     Ok(#(result, coordinator)) -> {
       close_retained(cleanup(coordinator))
       let acknowledge = process.new_subject()

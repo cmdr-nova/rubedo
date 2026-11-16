@@ -12,9 +12,9 @@ import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/hook
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/store
 import albedo/openai_api/types
+import albedo_protect
 import gleam/bool
 import gleam/io
 import gleam/list
@@ -211,7 +211,7 @@ pub fn loaded(
     list.try_map(ext.plugins, fn(plugin) {
       case plugin {
         extension.ContextPlugin(load) ->
-          protect.guarded(fn() { load(workspace) })
+          albedo_protect.guarded(fn() { load(workspace) })
           |> result.map(fn(context) {
             [extension.Managed(..extension.empty(), context: context)]
           })
@@ -280,7 +280,7 @@ pub fn close(composition: Composition) -> Nil {
 pub fn adopt(composition: Composition) -> Result(Nil, String) {
   let adopted =
     list.try_each(composition.managed, fn(item) {
-      protect.guarded(item.value.adopt)
+      albedo_protect.guarded(item.value.adopt)
       |> result.map_error(fn(reason) {
         "extension " <> item.extension <> " refused adoption: " <> reason
       })
@@ -301,7 +301,7 @@ pub fn observers(
 ) -> List(fn(extension.Session, extension.SessionEvent) -> Nil) {
   list.map(contributions(composition), fn(item) {
     fn(session, event) {
-      case protect.attempt(fn() { item.value.observe(session, event) }) {
+      case albedo_protect.attempt(fn() { item.value.observe(session, event) }) {
         Ok(_) -> Nil
         Error(crash) -> report(item.extension, "observer", crash)
       }
@@ -582,7 +582,7 @@ pub fn prepare(
   })
   |> list.flat_map(fn(item) {
     let #(name, run) = item
-    case protect.guarded(run) {
+    case albedo_protect.guarded(run) {
       Ok(option.Some(value)) -> [Ok(extension.Prepared(name, value))]
       Ok(option.None) -> []
       Error(error) -> [Error(broken(name, "it failed to prepare: " <> error))]
@@ -596,7 +596,7 @@ fn close_prepared(prepared: List(extension.Prepared)) -> Nil {
   prepared
   |> list.reverse
   |> list.each(fn(item) {
-    case protect.attempt(item.value.close) {
+    case albedo_protect.attempt(item.value.close) {
       Ok(_) -> Nil
       Error(crash) -> report(item.extension, "close", crash)
     }

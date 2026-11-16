@@ -1,7 +1,7 @@
 //// Erlang's external term format, for caches and fingerprints whose bytes
 //// earlier daemons wrote or compare. Use JSON for new persisted data.
 
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -35,7 +35,7 @@ pub fn encode_compressed(value: a, level: Int) -> BitArray {
 /// The term `bytes` encode. Bytes that are not an external term, or that
 /// would create atoms or functions this node does not know, are an error.
 pub fn decode_safe(bytes: BitArray) -> Result(Dynamic, Nil) {
-  protect.attempt(fn() { binary_to_term(bytes, [Safe]) })
+  albedo_protect.attempt(fn() { binary_to_term(bytes, [Safe]) })
   |> result.replace_error(Nil)
 }
 

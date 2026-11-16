@@ -2,10 +2,10 @@
 
 import albedo/actor_call
 import albedo/clock
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/store/checkpoint
 import albedo/harness/sdk/store/readers
 import albedo/process_helpers
+import albedo_protect
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
@@ -162,7 +162,7 @@ fn close_connections(
   reply: Subject(Nil),
 ) -> actor.Next(State, Message) {
   list.each(users, fn(stop) {
-    let _ = protect.guarded(fn() { Ok(stop()) })
+    let _ = albedo_protect.guarded(fn() { Ok(stop()) })
     Nil
   })
   option.map(resources, fn(connections) {
@@ -681,7 +681,7 @@ pub fn initialise(
   body: fn() -> Result(a, String),
 ) -> Result(a, String) {
   use _ <- result.try(query_alone(store, exec(_, "SAVEPOINT albedo_schema")))
-  case protect.guarded(body) {
+  case albedo_protect.guarded(body) {
     Ok(value) ->
       case query_alone(store, exec(_, "RELEASE albedo_schema")) {
         Ok(_) -> Ok(value)

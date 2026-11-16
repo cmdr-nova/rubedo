@@ -3,7 +3,7 @@
 //// survives. A lost release leaves every later settings write busy.
 
 import albedo/harness/lock
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/dynamic
 import gleam/erlang/atom
 import gleam/erlang/process
@@ -40,7 +40,7 @@ pub fn a_dead_holder_releases_and_a_waiter_times_out_test() -> Nil {
 pub fn a_crashed_run_releases_test() -> Nil {
   let key = #("lock_test", "crash")
   let assert Error(_) =
-    protect.attempt(fn() {
+    albedo_protect.attempt(fn() {
       lock.trans(key, fn() { panic as "inside the lock" }, dynamic.int(1000))
     })
   assert lock.trans(key, fn() { 3 }, dynamic.int(50)) == granted(3)

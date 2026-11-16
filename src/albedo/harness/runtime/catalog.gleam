@@ -10,7 +10,6 @@ import albedo/harness/project_files
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/follow
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
@@ -18,6 +17,7 @@ import albedo/harness/sdk/term_codec
 import albedo/harness/settings/composition
 import albedo/harness/skills/catalog as skills
 import albedo/harness/skills/files as skill_files
+import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -212,7 +212,7 @@ const saved_files = [
 fn saved_documents(
   home: String,
 ) -> Result(Result(List(#(String, Dict(String, Dynamic))), String), String) {
-  protect.attempt(fn() {
+  albedo_protect.attempt(fn() {
     settings_store.with_lock(home, fn() {
       Ok(
         list.map(saved_files, fn(name) {
@@ -243,7 +243,7 @@ fn walk_sources(
 ) -> Result(#(String, String), String) {
   use saved <- result.try(saved_documents(home))
   use saved <- result.try(saved |> result.replace_error(unavailable))
-  protect.attempt(fn() {
+  albedo_protect.attempt(fn() {
     let files = #(
       skill_files.inputs(workspace, sources_home, builtin),
       instruction_files.inputs(workspace, sources_home),

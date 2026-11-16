@@ -17,9 +17,9 @@ import albedo/harness/runtime/requests
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/runtime/upgrade
 import albedo/harness/sdk/extension
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/store
 import albedo/shared
+import albedo_protect
 import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference.{type Reference}
@@ -265,7 +265,9 @@ fn start(
         state,
         Some(request),
         fn() {
-          protect.attempt(fn() { python.start_spare(runtime_owner, preload) })
+          albedo_protect.attempt(fn() {
+            python.start_spare(runtime_owner, preload)
+          })
           |> result.replace_error(python.Unavailable("spare worker exited"))
           |> result.flatten
         },
@@ -303,7 +305,7 @@ fn start(
       work(
         state,
         Some(request),
-        fn() { protect.guarded(run) },
+        fn() { albedo_protect.guarded(run) },
         Report(
           runtime_state.Stopped(id, generation, _),
           ignored,

@@ -10,8 +10,8 @@ import albedo/harness/sdk/http
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/once
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/text
+import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -54,7 +54,7 @@ pub fn refresh(home: String) -> Nil {
 /// the cached catalog.
 pub fn reload(home: String) -> Result(Nil, String) {
   use <- network_context.routed(network.Extension("antigravity"))
-  case protect.attempt(fn() { fetch(home) }) {
+  case albedo_protect.attempt(fn() { fetch(home) }) {
     Ok(result) -> result
     Error(_) -> Error("Antigravity model discovery failed")
   }

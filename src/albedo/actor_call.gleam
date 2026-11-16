@@ -1,6 +1,6 @@
 //// Monitored calls shared by actors and their clients.
 
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Subject}
 
@@ -67,10 +67,13 @@ pub fn with_reply(
 ) -> result {
   let alias = monitor(Process, callee, [Alias(Demonitor)])
   let reply = process.unsafely_create_subject(alias_address(alias), alias)
-  protect.finally(run: fn() { run(reply, alias_monitor(alias)) }, after: fn() {
-    demonitor(alias, [Flush])
-    flush(alias)
-  })
+  albedo_protect.finally(
+    run: fn() { run(reply, alias_monitor(alias)) },
+    after: fn() {
+      demonitor(alias, [Flush])
+      flush(alias)
+    },
+  )
 }
 
 fn flush(alias: Dynamic) -> Nil {

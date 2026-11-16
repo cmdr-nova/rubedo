@@ -10,11 +10,11 @@ import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/google_oauth
 import albedo/harness/sdk/oauth
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/text as sdk_text
 import albedo/harness/sdk/usage_feed
 import albedo/openai_api/types
+import albedo_protect
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -770,7 +770,7 @@ fn duration_ms(value: Option(String)) -> Result(Option(Int), Nil) {
   case value {
     None -> Ok(None)
     Some(text) ->
-      protect.attempt(fn() {
+      albedo_protect.attempt(fn() {
         case sdk_text.captures(text, "([0-9]+(?:\\.[0-9]+)?)(ms|h|m|s)") {
           Error(_) -> Error(Nil)
           Ok([]) -> Ok(None)

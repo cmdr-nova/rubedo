@@ -1,7 +1,7 @@
 //// Outbound routing is local to the calling process, not inherited by children.
 
 import albedo/harness/sdk/network.{type Route, type Service, Direct}
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
 import gleam/result
@@ -21,7 +21,7 @@ pub fn current() -> Route {
 /// inherit it; wrap their function with `carried`.
 pub fn with_route(route: Route, run: fn() -> value) -> value {
   let previous = put(key, coerce(route))
-  protect.finally(run, fn() {
+  albedo_protect.finally(run, fn() {
     put(key, previous)
     Nil
   })

@@ -2,8 +2,8 @@
 //// the name and description rules.
 
 import albedo/harness/sdk/file
-import albedo/harness/sdk/protect
 import albedo/text_scalars
+import albedo_protect
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -36,7 +36,7 @@ fn parse_yaml(yaml: BitArray) -> Result(List(Yaml), String) {
     KeepDuplicateKeys(True),
     IgnoreUnrecognizedTags(False),
   ]
-  protect.attempt(fn() { construct(yaml, options) })
+  albedo_protect.attempt(fn() { construct(yaml, options) })
   |> result.map(list.map(_, yaml_node))
   |> result.replace_error("invalid YAML frontmatter")
 }

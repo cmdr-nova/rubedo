@@ -80,7 +80,7 @@ albedo@harness@extensions@webhooks@ledger
 albedo@harness@extensions@work@ledger
 albedo@harness@extensions@work@migrations@cwd
 albedo@harness@links
-albedo@harness@sdk@protect
+albedo_protect
 albedo@harness@runtime
 albedo@harness@runtime@boot
 albedo@harness@runtime@state
@@ -104,7 +104,7 @@ albedo_http_api
 albedo_inspect
 albedo@daemon@inspection
 albedo@harness@lock
-albedo_protect
+albedo_protect_ffi
 albedo@harness@kernel@supervision
 albedo@harness@kernel@native
 albedo_registry

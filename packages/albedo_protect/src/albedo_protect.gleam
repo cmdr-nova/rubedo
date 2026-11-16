@@ -1,9 +1,9 @@
-//// Runs a callback in the calling process and answers its crash as a value.
-//// Extensions run in the daemon's own processes, so a plugin that raises
-//// must cost its own call and nothing around it.
+//// Runs a callback in the calling process and answers its crash as a value,
+//// so code that runs other code, such as a plugin host, loses only the call
+//// that raised and nothing around it.
 ////
-//// The catches live in `albedo_protect.erl`, because Gleam has no try. This
-//// module owns what a caller sees of a crash.
+//// The catches live in `albedo_protect_ffi.erl`, because Gleam has no try.
+//// This module owns what a caller sees of a crash.
 
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
@@ -22,16 +22,16 @@ pub fn guarded(run: fn() -> Result(a, String)) -> Result(a, String) {
 }
 
 /// `run`'s value, or how it crashed.
-@external(erlang, "albedo_protect", "run")
+@external(erlang, "albedo_protect_ffi", "run")
 pub fn attempt(run: fn() -> a) -> Result(a, String)
 
 /// `run`'s value, or the exception it raised.
-@external(erlang, "albedo_protect", "rescue")
+@external(erlang, "albedo_protect_ffi", "rescue")
 pub fn rescue(run: fn() -> a) -> Result(a, Crash)
 
 /// `run()`, then `after()` however `run` ends. An exception from `run` is
 /// raised again with its original stack once `after` returns.
-@external(erlang, "albedo_protect", "finally")
+@external(erlang, "albedo_protect_ffi", "finally")
 pub fn finally(run run: fn() -> a, after after: fn() -> b) -> a
 
 /// Raises `crash` again, unchanged.

@@ -71,7 +71,6 @@ import albedo/harness/sdk/auth_accounts
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/history as stored_history
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
@@ -79,6 +78,7 @@ import albedo/harness/size
 import albedo/harness/ssh
 import albedo/openai_api/types
 import albedo/process_helpers
+import albedo_protect
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto
@@ -1199,7 +1199,7 @@ pub fn close_agent_kernel(
   id: String,
   known: Option(runtime.Session),
 ) -> Result(Nil, String) {
-  protect.guarded(fn() {
+  albedo_protect.guarded(fn() {
     use recorded <- result.try(link.lookup(runtime.ledger(host), id))
     let known =
       option.then(known, fn(kernel) {
@@ -2733,7 +2733,7 @@ fn handle(
           let _ =
             process.spawn_unlinked(fn() {
               let _ =
-                protect.attempt(fn() {
+                albedo_protect.attempt(fn() {
                   session_namespace.save_state_within(
                     home,
                     id,
@@ -6655,7 +6655,7 @@ fn release_kernel(
         self,
         Released(
           kernel,
-          protect.guarded(fn() {
+          albedo_protect.guarded(fn() {
             session_namespace.save_state(home, id, kernel)
           }),
           reply,

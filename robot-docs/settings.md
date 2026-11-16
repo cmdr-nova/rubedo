@@ -135,8 +135,9 @@ callers. They raise through
 [`albedo_settings_store`](../src/albedo/harness/albedo_settings_store.erl), so
 call them only inside `guarded`. Use the result functions in new code. The
 lock's held mark is a process dictionary entry that `settings_store` clears
-through [`protect.finally`](../src/albedo/harness/sdk/protect.gleam) when a run
-crashes.
+through
+[`albedo_protect.finally`](../packages/albedo_protect/src/albedo_protect.gleam)
+when a run crashes.
 
 The [HTTP settings contract](../docs/http-api-design.md#shared-settings) defines
 caller-visible updates.

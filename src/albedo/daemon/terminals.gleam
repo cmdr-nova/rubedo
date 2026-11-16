@@ -15,7 +15,7 @@ import albedo/harness/kernel/environment
 import albedo/harness/kernel/python_tree
 import albedo/harness/process_name as python_name
 import albedo/harness/sdk/port_program
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -543,7 +543,7 @@ fn open_pty_port(
       let script = join(dirname(kernel_script), "albedo_pty.py")
       let executable = process_name(python, charlist.from_string("pty"))
       let opened =
-        protect.attempt(fn() {
+        albedo_protect.attempt(fn() {
           port_program.open(executable, [
             port_program.Binary,
             port_program.Packet(4),
@@ -846,7 +846,7 @@ fn broadcast(watchers: Dict(Pid, Watcher), event: Event) -> Nil {
 }
 
 fn notify_watcher(notify: fn(Event) -> Nil, event: Event) -> Nil {
-  let _ = protect.attempt(fn() { notify(event) })
+  let _ = albedo_protect.attempt(fn() { notify(event) })
   Nil
 }
 

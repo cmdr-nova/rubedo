@@ -15,7 +15,7 @@
 //// `panic` or failed `let assert`, into `"invalid settings"`.
 
 import albedo/harness/file_info
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -209,7 +209,7 @@ fn replay(home: String, journal: String) -> Result(Nil, StoreError) {
 /// refused.
 fn record(bytes: BitArray) -> Result(Dict(String, BitArray), StoreError) {
   use term <- result.try(
-    protect.attempt(fn() { binary_to_term(bytes, [Safe]) })
+    albedo_protect.attempt(fn() { binary_to_term(bytes, [Safe]) })
     |> result.replace_error(Refused),
   )
   let decoder = {
@@ -512,7 +512,7 @@ fn trans(key: LockKey, run: fn() -> a, timeout: Int) -> Dynamic
 /// process would skip the lock.
 fn holding(key: LockKey, run: fn() -> a) -> a {
   put(key, atom.create("held"))
-  protect.finally(run, fn() { erase(key) })
+  albedo_protect.finally(run, fn() { erase(key) })
 }
 
 @external(erlang, "erlang", "put")

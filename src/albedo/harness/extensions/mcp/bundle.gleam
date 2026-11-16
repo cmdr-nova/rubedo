@@ -17,9 +17,9 @@ import albedo/harness/extensions/mcp/servers
 import albedo/harness/extensions/mcp/watcher.{type Watcher}
 import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/extension
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
+import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -180,7 +180,7 @@ pub fn probe_overlay(
     ),
   )
   let catalogues =
-    protect.attempt(fn() {
+    albedo_protect.attempt(fn() {
       list.map(joined, fn(server) {
         let #(name, config, secrets, found, _) = server
         #(name, servers.fingerprint(config, secrets), catalogue.encode(found))
@@ -218,7 +218,7 @@ fn guarded(
   message: String,
   run: fn() -> Result(value, String),
 ) -> Result(value, String) {
-  protect.attempt(run) |> result.unwrap(Error(message))
+  albedo_protect.attempt(run) |> result.unwrap(Error(message))
 }
 
 fn configured_join(
@@ -229,7 +229,7 @@ fn configured_join(
   seams: Seams,
 ) -> Result(Joined, preparation.Failure) {
   let joined =
-    protect.attempt(fn() {
+    albedo_protect.attempt(fn() {
       case servers.valid_name(name) {
         False -> Error(preparation.Invalid("MCP server name is invalid"))
         True ->
@@ -261,7 +261,7 @@ fn join(
       }
     })
   }
-  protect.attempt(fn() {
+  albedo_protect.attempt(fn() {
     preparation.join(name, config, secrets, cache, owners, connect)
   })
   |> result.unwrap(Error(preparation.Invalid(invalid_configuration)))
@@ -290,7 +290,7 @@ fn finish(
     Ok(watcher) -> {
       let link = fn(server: Joined) {
         let #(name, config, secrets, found, start) = server
-        protect.attempt(fn() {
+        albedo_protect.attempt(fn() {
           seams.before_link(name)
           connection.start(
             name,
@@ -383,7 +383,7 @@ pub fn call(
   case found {
     Error(Nil) -> Error("MCP tool is unavailable")
     Ok(#(operation, link)) ->
-      protect.attempt(fn() { call_link(link, operation, arguments) })
+      albedo_protect.attempt(fn() { call_link(link, operation, arguments) })
       |> result.unwrap(Error("MCP request failed before dispatch"))
   }
 }
@@ -438,7 +438,7 @@ fn timed_dispatch(
   let results = process.new_subject()
   let worker =
     process.spawn_unlinked(fn() {
-      protect.attempt(fn() {
+      albedo_protect.attempt(fn() {
         dispatch.dispatch(operation, server.client, arguments)
       })
       |> result.unwrap(Error(lost))

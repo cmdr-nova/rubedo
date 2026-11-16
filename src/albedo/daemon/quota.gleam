@@ -18,11 +18,11 @@ import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/profiles as configuration
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/store
 import albedo/harness/sdk/usage_feed.{type Limit, type Report, type Target}
 import albedo/process_helpers
+import albedo_protect
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -667,7 +667,9 @@ fn erlang_rfc3339_to_system_time(
 
 pub fn parse_rfc3339(stamp: String) -> Result(Int, Nil) {
   let opts = [#(atom.create("unit"), atom.create("millisecond"))]
-  case protect.attempt(fn() { erlang_rfc3339_to_system_time(stamp, opts) }) {
+  case
+    albedo_protect.attempt(fn() { erlang_rfc3339_to_system_time(stamp, opts) })
+  {
     Ok(ms) -> Ok(ms)
     Error(_) -> Error(Nil)
   }

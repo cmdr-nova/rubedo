@@ -10,10 +10,10 @@ import albedo/harness/extension/composition
 import albedo/harness/kernel/base
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/page
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo_protect
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/int
@@ -525,7 +525,7 @@ pub fn glances(
     })
   list.try_map(list.take(reads, 16), fn(item) {
     use value <- result.try(
-      protect.attempt(fn() { item.1(ledger, session, workspace) })
+      albedo_protect.attempt(fn() { item.1(ledger, session, workspace) })
       |> result.replace_error("extension sidebar failed"),
     )
     use value <- result.try(value)

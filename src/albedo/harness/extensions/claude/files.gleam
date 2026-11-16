@@ -10,8 +10,8 @@ import albedo/harness/sdk/http
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/memo
 import albedo/harness/sdk/process_flag
-import albedo/harness/sdk/protect
 import albedo/openai_api/types
+import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -75,7 +75,7 @@ pub fn ensure(
     True -> Nil
     False -> {
       let _ =
-        protect.attempt(fn() {
+        albedo_protect.attempt(fn() {
           let Snapshot(cached) = snapshot(home, account)
           let missing =
             images
@@ -190,7 +190,7 @@ pub fn reject(home: String, account: String, body: String) -> Nil {
     True -> {
       quarantine(home, account)
       let _ =
-        protect.attempt(fn() {
+        albedo_protect.attempt(fn() {
           file.with_lock(home, cache_name, fn() {
             let _ = invalidate(home, account)
             use cache <- result.try(load(home))

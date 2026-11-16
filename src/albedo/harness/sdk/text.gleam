@@ -1,6 +1,6 @@
 //// Native text conversion and pattern captures at foreign-data boundaries.
 
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -11,7 +11,7 @@ import gleam/option.{type Option, None, Some}
 /// encoded text returns Ok(None); a value the converter cannot accept is Error.
 /// This preserves the distinction made by OTP's Unicode conversion API.
 pub fn from_characters(value: Dynamic) -> Result(Option(String), Nil) {
-  case protect.attempt(fn() { characters_to_binary(value) }) {
+  case albedo_protect.attempt(fn() { characters_to_binary(value) }) {
     // A binary result is complete, valid UTF-8. The error and incomplete
     // results are tuples.
     Ok(converted) ->

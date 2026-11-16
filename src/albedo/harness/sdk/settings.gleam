@@ -6,8 +6,8 @@
 
 import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/getenv
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings_store
+import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -664,7 +664,7 @@ pub fn rename_key(
   settings_store.lock(
     home,
     fn() {
-      protect.attempt(fn() { rename_locked(home, scope, old, new) })
+      albedo_protect.attempt(fn() { rename_locked(home, scope, old, new) })
       |> result.replace_error("extensions.json is not a valid settings object")
       |> result.flatten
     },

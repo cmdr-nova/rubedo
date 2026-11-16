@@ -6,8 +6,8 @@
 
 import albedo/harness/sdk/port_program
 import albedo/harness/sdk/priv
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/subprocess
+import albedo_protect
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
@@ -140,7 +140,7 @@ pub fn in_scratch(
 ) -> Result(a, String) {
   let directory = scratch(prefix)
   let outcome =
-    protect.attempt(fn() {
+    albedo_protect.attempt(fn() {
       case make_dir(directory) == ok() {
         True -> render(directory)
         False -> Error(crashed)

@@ -7,7 +7,7 @@ import albedo/daemon/standby_handover
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/getenv
 import albedo/harness/sdk/port_program
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/bit_array
 import gleam/crypto
 import gleam/dynamic.{type Dynamic}
@@ -270,7 +270,7 @@ pub fn shutdown() -> Nil {
   let child = atom.create("cpu_sup")
   let handler_id = std_handler()
   boot_code.cleanup()
-  let _ = protect.attempt(fn() { terminate_child(supervisor, child) })
+  let _ = albedo_protect.attempt(fn() { terminate_child(supervisor, child) })
   list.each(handler_config(), fn(handler) {
     case decode.run(handler, handler_id) {
       Ok(id) -> {

@@ -10,7 +10,7 @@ import albedo/clock
 import albedo/daemon/disk
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/http_api
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/bit_array
 import gleam/crypto
 import gleam/dynamic.{type Dynamic}
@@ -229,7 +229,9 @@ pub fn lease(home: String, session: String, id: String) -> Result(Nil, String) {
 /// Otherwise it goes now.
 pub fn release(home: String, id: String) -> Nil {
   let _ =
-    protect.attempt(fn() { locked(home, fn() { release_unlocked(home, id) }) })
+    albedo_protect.attempt(fn() {
+      locked(home, fn() { release_unlocked(home, id) })
+    })
   Nil
 }
 
@@ -266,7 +268,7 @@ pub fn read(
   cutoff: Int,
 ) -> Result(#(String, Int, Bool), ReadFailure) {
   let outcome =
-    protect.attempt(fn() {
+    albedo_protect.attempt(fn() {
       let assert True = valid_id(id)
       let assert True = offset >= 0 && offset <= cutoff
       let assert True = limit > 0 && limit <= read_limit
@@ -318,7 +320,7 @@ pub fn read(
 pub fn maintenance(home: String) -> Nil {
   let recovered = #(atom("albedo_active_output"), atom("recovered"), home)
   let _ =
-    protect.attempt(fn() {
+    albedo_protect.attempt(fn() {
       case get_recovered(recovered, False) {
         False ->
           locked(home, fn() {
@@ -335,7 +337,7 @@ pub fn maintenance(home: String) -> Nil {
             Ok(names) ->
               list.each(names, fn(name) {
                 let _ =
-                  protect.attempt(fn() {
+                  albedo_protect.attempt(fn() {
                     case removable(home, name) {
                       True -> locked(home, fn() { cleanup_file(home, name) })
                       False -> Nil
@@ -394,7 +396,7 @@ pub fn load_draft(home: String, session: String) -> Option(Draft) {
   case valid_session(session) {
     False -> None
     True ->
-      protect.attempt(fn() {
+      albedo_protect.attempt(fn() {
         draft_locked(home, session, fn() {
           case read_file(draft_path(home, session)) {
             Ok(bytes) -> decode_draft(bytes)
@@ -409,7 +411,7 @@ pub fn load_draft(home: String, session: String) -> Option(Draft) {
 /// Deletes any saved recovery draft for `session`.
 pub fn clear_draft(home: String, session: String) -> Nil {
   let _ =
-    protect.attempt(fn() {
+    albedo_protect.attempt(fn() {
       case valid_session(session) {
         False -> Nil
         True ->
@@ -425,7 +427,7 @@ pub fn clear_draft(home: String, session: String) -> Nil {
 /// Returns every decodable `.meta` belonging to `session`, skipping corrupt or
 /// foreign-node legacy files.
 pub fn list_session_metas(home: String, session: String) -> List(SpillMeta) {
-  protect.attempt(fn() {
+  albedo_protect.attempt(fn() {
     locked(home, fn() {
       case list_dir(directory(home)) {
         Error(_) -> []
@@ -447,7 +449,7 @@ fn read_spill_meta(
   id: String,
   session: String,
 ) -> Result(SpillMeta, Nil) {
-  case protect.attempt(fn() { metadata(home, id) }) {
+  case albedo_protect.attempt(fn() { metadata(home, id) }) {
     Error(_) -> Error(Nil)
     Ok(meta) ->
       case meta_session(meta) == session {
@@ -470,7 +472,7 @@ fn read_spill_meta(
 
 /// Reads the whole `.data` file for `id`, trimming any torn trailing UTF-8 sequence.
 pub fn read_all(home: String, id: String) -> String {
-  protect.attempt(fn() {
+  albedo_protect.attempt(fn() {
     locked(home, fn() {
       case read_file(data_path(home, id)) {
         Error(_) -> ""
@@ -497,11 +499,11 @@ pub fn finish_recovery(
       }
     })
   let _ =
-    protect.attempt(fn() {
+    albedo_protect.attempt(fn() {
       locked(home, fn() {
         list.unique(list.append(ids, extra))
         |> list.each(fn(id) {
-          let _ = protect.attempt(fn() { release_unlocked(home, id) })
+          let _ = albedo_protect.attempt(fn() { release_unlocked(home, id) })
           Nil
         })
       })
@@ -513,7 +515,7 @@ pub fn finish_recovery(
 pub fn revoke(home: String, session: String) -> Nil {
   clear_draft(home, session)
   let _ =
-    protect.attempt(fn() {
+    albedo_protect.attempt(fn() {
       locked(home, fn() {
         case list_dir(directory(home)) {
           Error(_) -> Nil
@@ -524,7 +526,7 @@ pub fn revoke(home: String, session: String) -> Nil {
                 True -> {
                   let id = rootname(name)
                   let _ =
-                    protect.attempt(fn() {
+                    albedo_protect.attempt(fn() {
                       case meta_session(metadata(home, id)) == session {
                         True -> delete_content(home, id)
                         False -> Nil
@@ -546,7 +548,7 @@ fn cleanup(home: String) -> Nil {
   case list_dir(directory(home)) {
     Ok(names) ->
       list.each(names, fn(name) {
-        let _ = protect.attempt(fn() { cleanup_file(home, name) })
+        let _ = albedo_protect.attempt(fn() { cleanup_file(home, name) })
         Nil
       })
     Error(_) -> Nil
@@ -559,7 +561,7 @@ fn removable(home: String, name: String) -> Bool {
   case extension(name) {
     ".meta" -> {
       let id = rootname(name)
-      case protect.attempt(fn() { metadata(home, id) }) {
+      case albedo_protect.attempt(fn() { metadata(home, id) }) {
         Error(_) -> True
         Ok(meta) -> {
           let alive =
@@ -883,7 +885,11 @@ fn pid_string_alive(text: String) -> Bool {
   case text == "" {
     True -> False
     False ->
-      case protect.attempt(fn() { erl_list_to_pid(binary_to_charlist(text)) }) {
+      case
+        albedo_protect.attempt(fn() {
+          erl_list_to_pid(binary_to_charlist(text))
+        })
+      {
         Ok(pid) -> process.is_alive(pid)
         Error(_) -> False
       }
@@ -891,7 +897,7 @@ fn pid_string_alive(text: String) -> Bool {
 }
 
 fn guarded(run: fn() -> Result(a, String)) -> Result(a, String) {
-  case protect.attempt(run) {
+  case albedo_protect.attempt(run) {
     Ok(result) -> result
     Error(_) -> Error(unavailable)
   }

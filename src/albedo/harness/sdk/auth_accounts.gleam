@@ -12,10 +12,10 @@ import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth.{type Account, type Login}
 import albedo/harness/sdk/profiles
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings_store
 import albedo/text_scalars
+import albedo_protect
 import gleam/bit_array
 import gleam/crypto
 import gleam/dict.{type Dict}
@@ -788,7 +788,7 @@ pub fn remove_account(
 /// is the account storage failure.
 fn locked(home: String, run: fn() -> Result(a, Failure)) -> Result(a, Failure) {
   case
-    protect.attempt(fn() {
+    albedo_protect.attempt(fn() {
       settings_store.lock(home, fn() { Ok(run()) }, fn(_) { Error(Nil) })
     })
   {

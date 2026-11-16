@@ -2,8 +2,8 @@
 //// handle must fail loudly rather than answer a stale value; neither shows
 //// through the daemon's behaviour until memory or a wrong catalog does.
 
-import albedo/harness/sdk/protect
 import albedo/shared
+import albedo_protect
 import gleam/int
 import gleam/list
 import gleam/string
@@ -30,6 +30,7 @@ pub fn captured_shared_value_copies_nothing_test() -> Nil {
 pub fn reading_a_released_handle_panics_test() -> Nil {
   let handle = shared.publish("gone")
   shared.release(handle)
-  let assert Error(reason) = protect.attempt(fn() { shared.read(handle) })
+  let assert Error(reason) =
+    albedo_protect.attempt(fn() { shared.read(handle) })
   should.be_true(string.contains(reason, "shared value was released"))
 }

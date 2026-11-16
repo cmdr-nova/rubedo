@@ -9,7 +9,7 @@
 
 import albedo/harness/file_info
 import albedo/harness/sdk/credential_store
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
@@ -80,7 +80,7 @@ type CacheKey {
 
 /// The merged table, rebuilt only when a layer changed.
 pub fn table(source: Source(table)) -> Result(table, String) {
-  protect.attempt(fn() {
+  albedo_protect.attempt(fn() {
     let resolved = list.map(source.layers, resolve(source, _))
     let key = list.map(resolved, key)
     case get(MergedTable(source.owner), None) {

@@ -9,7 +9,7 @@ import albedo/harness/extensions/mcp/secrets
 import albedo/harness/extensions/mcp/servers
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/log
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Pid}
 import gleam/result
@@ -85,7 +85,7 @@ pub fn open(
   secrets: Dynamic,
   owners: Owners,
 ) -> Result(Endpoint, Refusal) {
-  protect.attempt(fn() { start(name, config, secrets, owners) })
+  albedo_protect.attempt(fn() { start(name, config, secrets, owners) })
   |> result.unwrap(Error(Unreachable))
 }
 

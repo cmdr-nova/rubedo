@@ -1,7 +1,7 @@
 //// Byte operations for binary protocol decoders. Protocol framing stays with
 //// the caller; these operations only validate, search, or compact binaries.
 
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -106,7 +106,7 @@ pub fn base64_url_decode(text: String) -> Result(BitArray, Nil) {
       #(atom.create("padding"), dynamic.bool(False)),
     ])
   // `base64:decode/2` reports invalid input by raising.
-  protect.attempt(fn() { base64_decode(text, options) })
+  albedo_protect.attempt(fn() { base64_decode(text, options) })
   |> result.replace_error(Nil)
 }
 

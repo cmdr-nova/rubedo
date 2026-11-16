@@ -16,11 +16,11 @@ import albedo/harness/runtime/boot
 import albedo/harness/runtime/kernels
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/sdk/extension
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/tool
 import albedo/harness/sdk/worker
+import albedo_protect
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Pid, type Subject}
@@ -586,7 +586,7 @@ pub fn runtime_killed_with_a_queued_reload_result_retires_the_kernel_test() -> N
     // The public call may fail on owner death before the orphan sends its
     // reply. The resource assertions below establish the cleanup outcome.
     let _ =
-      protect.attempt(fn() {
+      albedo_protect.attempt(fn() {
         runtime.apply_change(
           host,
           "orphaned-reload",

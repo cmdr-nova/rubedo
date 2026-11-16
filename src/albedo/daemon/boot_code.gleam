@@ -7,8 +7,8 @@
 import albedo/harness/sdk/getenv
 import albedo/harness/sdk/port_program
 import albedo/harness/sdk/priv
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/term
+import albedo_protect
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -108,7 +108,7 @@ pub fn start() -> Nil {
     }
     _, Error(Nil) -> {
       process.spawn_unlinked(fn() {
-        let outcome = case protect.attempt(preload) {
+        let outcome = case albedo_protect.attempt(preload) {
           Ok(outcome) -> outcome
           Error(crash) -> Error("preload failed: " <> crash)
         }
@@ -271,7 +271,7 @@ fn in_worker(work: fn() -> Result(a, String)) -> Result(a, String) {
   let reply = process.new_subject()
   let worker =
     process.spawn_unlinked(fn() {
-      process.send(reply, case protect.attempt(work) {
+      process.send(reply, case albedo_protect.attempt(work) {
         Ok(result) -> result
         Error(crash) -> Error(crash)
       })

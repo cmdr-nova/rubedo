@@ -8,8 +8,8 @@
 //// helper has the request, so interpreter start has its own, longer budget.
 
 import albedo/harness/process_name as python_name
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/term_codec
+import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -162,7 +162,7 @@ fn start() -> Result(Pid, Nil) {
 
 fn init(started: Subject(Started)) -> Nil {
   process.trap_exits(True)
-  case protect.attempt(fn() { register(name(), process.self()) }) {
+  case albedo_protect.attempt(fn() { register(name(), process.self()) }) {
     Error(_) -> process.send(started, Taken)
     Ok(_) ->
       case open() {
@@ -181,7 +181,7 @@ fn open() -> Result(Port, Nil) {
   )
   let helper = join(dirname(script), "albedo_signal.py")
   let executable = process_name(python, charlist.from_string("signal"))
-  protect.attempt(fn() {
+  albedo_protect.attempt(fn() {
     open_port(SpawnExecutable(executable), [
       Binary,
       ExitStatus,
@@ -316,7 +316,7 @@ fn stop(port: Port) -> Nil {
   let os_pid =
     port_info(port, atom.create("os_pid"))
     |> decode.run(decode.at([1], decode.int))
-  let _ = protect.attempt(fn() { port_close(port) })
+  let _ = albedo_protect.attempt(fn() { port_close(port) })
   case os_pid {
     Ok(pid) -> {
       let _ = os_cmd(charlist.from_string("kill -9 " <> int.to_string(pid)))

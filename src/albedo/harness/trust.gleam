@@ -4,9 +4,9 @@
 //// evaluation), so OTP keeps trusting it until it is listed here.
 
 import albedo/harness/sdk/digest
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/term_codec
+import albedo_protect
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -119,7 +119,7 @@ pub fn certificates(pem: BitArray) -> List(BitArray) {
     |> result.unwrap([])
   list.flat_map(blocks, fn(captured) {
     list.flat_map(captured, fn(block) {
-      protect.attempt(fn() { pem_decode(block) })
+      albedo_protect.attempt(fn() { pem_decode(block) })
       |> result.unwrap([])
       |> list.filter_map(fn(entry) {
         case term_codec.tagged(entry) {
@@ -138,7 +138,7 @@ pub fn certificates(pem: BitArray) -> List(BitArray) {
 /// The SHA-256 of a certificate's SubjectPublicKeyInfo, read with the
 /// lenient decoder TLS uses, so malformed certificates are matched too.
 fn spki_hash(der: Dynamic) -> Result(BitArray, Nil) {
-  protect.attempt(fn() {
+  albedo_protect.attempt(fn() {
     use tbs <- result.try(case term_codec.tagged(pkix_decode_cert(der, Otp)) {
       Ok(#("OTPCertificate", [tbs, _, _])) -> Ok(tbs)
       _ -> Error(Nil)
@@ -189,7 +189,7 @@ fn bundle_decoder() -> decode.Decoder(#(String, BitArray)) {
 }
 
 fn bundle() -> Result(#(String, BitArray), Nil) {
-  protect.attempt(fn() {
+  albedo_protect.attempt(fn() {
     let ders = case given_bundle() {
       Error(Nil) ->
         list.filter_map(cacerts(), fn(cert) {

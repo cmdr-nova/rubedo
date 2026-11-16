@@ -14,10 +14,10 @@ import albedo/daemon/migrations/pending_inputs_inbox
 import albedo/daemon/transfer_files
 import albedo/harness/kernel/journal
 import albedo/harness/sdk/extension
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/store
 import albedo/transfer.{type Adapter, type Occurrence, type Segment}
 import albedo/transfer/codec
+import albedo_protect
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto
@@ -579,7 +579,7 @@ fn export_rows(
   |> list.try_map(fn(indexed) {
     let #(index, #(owner, table)) = indexed
     let path = dir <> "/" <> int.to_string(index) <> ".seg"
-    protect.guarded(fn() {
+    albedo_protect.guarded(fn() {
       use segment <- result.try(codec.export(
         table,
         owner,
@@ -1304,7 +1304,7 @@ fn work(
   adopt: fn(String) -> Nil,
 ) -> Nil {
   let step =
-    protect.attempt(fn() { advance(ledger, home, adapters, id, adopt) })
+    albedo_protect.attempt(fn() { advance(ledger, home, adapters, id, adopt) })
     |> result.map_error(fn(crash) { Refusal("import_failed", crash) })
     |> result.flatten
   case step {
@@ -1657,7 +1657,7 @@ fn install(
       case list.key_filter(staged, adapter.name) {
         [] -> Ok(lost)
         files ->
-          protect.guarded(fn() { adapter.install(scope, origin, files) })
+          albedo_protect.guarded(fn() { adapter.install(scope, origin, files) })
           |> result.map(list.append(lost, _))
           |> result.map_error(fn(reason) {
             Refusal("install_failed", adapter.name <> ": " <> reason)
@@ -1694,7 +1694,7 @@ fn install(
     // letters an older daemon posted unfiled.
     use _ <- result.try(
       list.try_each(adapters, fn(adapter) {
-        protect.guarded(fn() {
+        albedo_protect.guarded(fn() {
           adapter.activate(
             transfer.Activation(
               found.manifest.sessions,

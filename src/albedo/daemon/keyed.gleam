@@ -6,7 +6,7 @@
 //// `albedo_registry` stays Erlang because ETS has no Gleam library and the
 //// SDK and other layers share its tables.
 
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
 
@@ -41,7 +41,7 @@ pub fn call(
   case lookup(table, key) {
     Error(Nil) -> missing
     Ok(handler) ->
-      case protect.attempt(fn() { run(handler) }) {
+      case albedo_protect.attempt(fn() { run(handler) }) {
         Ok(answer) -> answer
         Error(_) -> crashed
       }

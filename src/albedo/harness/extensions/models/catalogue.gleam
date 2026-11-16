@@ -8,9 +8,9 @@ import albedo/harness/extensions/models/catalog_cache
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings
 import albedo/openai_api/types
+import albedo_protect
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic/decode
@@ -184,7 +184,7 @@ fn accept(body: BitArray) -> Result(String, String) {
   case bit_array.byte_size(body) <= max_bytes {
     False -> Error("models catalog response is too large")
     True ->
-      case protect.attempt(fn() { catalog.compact(body) }) {
+      case albedo_protect.attempt(fn() { catalog.compact(body) }) {
         Ok(Ok(trimmed)) -> Ok(trimmed)
         _ -> Error("models catalog response is not valid")
       }
@@ -204,7 +204,7 @@ fn native_lookup(
   model: String,
   endpoint: String,
 ) -> Result(extension.ModelInfo, LookupError) {
-  protect.attempt(fn() {
+  albedo_protect.attempt(fn() {
     case catalog_cache.catalog(path) {
       Ok(#(index, providers)) ->
         catalog.select(
@@ -226,7 +226,7 @@ fn native_lookup_provider(
   provider: String,
   model: String,
 ) -> Result(extension.ModelInfo, LookupError) {
-  protect.attempt(fn() {
+  albedo_protect.attempt(fn() {
     case catalog_cache.catalog(path) {
       Ok(#(index, providers)) ->
         catalog.select_provider(
@@ -254,7 +254,7 @@ fn native_list(
   provider: String,
   endpoint: String,
 ) -> Result(List(String), String) {
-  protect.attempt(fn() {
+  albedo_protect.attempt(fn() {
     use #(_, providers) <- result.try(catalog_cache.catalog(path))
     catalog.list_provider(providers, provider, catalog.host_of(endpoint))
   })

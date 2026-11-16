@@ -17,12 +17,12 @@ import albedo/harness/extensions/mcp/client
 import albedo/harness/sdk/file
 import albedo/harness/sdk/http
 import albedo/harness/sdk/oauth
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings_documents
 import albedo/harness/sdk/term
 import albedo/harness/sdk/text as patterns
 import albedo/openai_api/types
 import albedo/text_scalars
+import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -1354,7 +1354,7 @@ fn answer(
   generic: String,
   run: fn() -> Result(a, Failure),
 ) -> Result(a, String) {
-  case protect.attempt(run) {
+  case albedo_protect.attempt(run) {
     Ok(Ok(value)) -> Ok(value)
     Ok(Error(Failed(reason))) -> Error(reason)
     Ok(Error(Broken)) | Error(_) -> Error(generic)

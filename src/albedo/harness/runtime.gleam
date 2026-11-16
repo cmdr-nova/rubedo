@@ -32,7 +32,6 @@ import albedo/harness/sdk/hook
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/profiles as configuration
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
@@ -41,6 +40,7 @@ import albedo/openai_api/types
 import albedo/process_helpers
 import albedo/shared
 import albedo/startup
+import albedo_protect
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
@@ -386,7 +386,7 @@ fn prepare_kernel_storage(ledger: store.Store) -> Result(Nil, String) {
       store.query(ledger, link.apply)
     }),
   )
-  case protect.guarded(fn() { link.reconcile(ledger) }) {
+  case albedo_protect.guarded(fn() { link.reconcile(ledger) }) {
     Ok(Nil) -> Nil
     Error(reason) ->
       io.println_error("kernel identity reconciliation: " <> reason)
@@ -2754,7 +2754,7 @@ fn view_scoped(
       }
       // A strategy that raises fails the turn the way one returning an error
       // does, naming itself, rather than killing the turn's process.
-      protect.guarded(fn() { view(strategy, layers, context, history) })
+      albedo_protect.guarded(fn() { view(strategy, layers, context, history) })
       |> result.map_error(fn(error) {
         "compaction " <> strategy.name <> ": " <> error
       })

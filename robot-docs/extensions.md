@@ -197,9 +197,9 @@ The existing SDK modules are:
   model-list helpers.
 - [`sdk/concurrent`](../src/albedo/harness/sdk/concurrent.gleam): Linked
   concurrent calls with caller lifetime.
-- [`sdk/protect`](../src/albedo/harness/sdk/protect.gleam): Callback crash
-  recovery as a result value, a typed `rescue` that can raise the crash again,
-  and `finally` for cleanup that must run however a callback ends.
+- [`sdk/protect`](../packages/albedo_protect/src/albedo_protect.gleam): Callback
+  crash recovery as a result value, a typed `rescue` that can raise the crash
+  again, and `finally` for cleanup that must run however a callback ends.
 - [`sdk/usage_feed`](../src/albedo/harness/sdk/usage_feed.gleam): Usage driver
   execution and bounded I/O.
 

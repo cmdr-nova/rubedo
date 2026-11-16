@@ -6,9 +6,9 @@ import albedo/harness/extensions/mcp/client
 import albedo/harness/extensions/mcp/param_headers
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/log
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/term_codec
 import albedo/openai_api/types
+import albedo_protect
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -544,7 +544,7 @@ pub fn discover_guarded(
   timeout: Int,
   config: Dynamic,
 ) -> Result(#(List(Operation), Summary), Nil) {
-  protect.attempt(fn() { discover(name, connection, timeout, config) })
+  albedo_protect.attempt(fn() { discover(name, connection, timeout, config) })
   |> result.replace_error(Nil)
   |> result.flatten
 }

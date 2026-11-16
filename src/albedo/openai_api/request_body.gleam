@@ -11,9 +11,9 @@
 //// Invariants: nothing placeholder-bearing may follow the attestation
 //// marker, and its `emit` returns exactly as many bytes as its placeholder.
 
-import albedo/harness/sdk/protect
 import albedo/openai_api/connect.{type Transport}
 import albedo/openai_api/socket.{type Socket}
+import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
 import gleam/list
@@ -150,7 +150,7 @@ fn write_segments(
 /// spliced, or why they cannot be produced.
 pub fn materialize(body: StringTree) -> Result(BitArray, String) {
   let materialized =
-    protect.rescue(fn() {
+    albedo_protect.rescue(fn() {
       case segments(body) {
         Ok(Plain) -> Ok(iolist_to_binary(coerce(body)))
         Ok(Segmented(segments, _, marker)) -> fold(segments, hasher(marker), [])
@@ -187,12 +187,12 @@ fn fold(
 /// A plain body as one binary: a retry keeps it off the heap, not as the
 /// encoder's many small pieces. A segmented body stays as it is.
 pub fn compact(body: StringTree) -> StringTree {
-  case protect.rescue(fn() { iolist_to_binary(coerce(body)) }) {
+  case albedo_protect.rescue(fn() { iolist_to_binary(coerce(body)) }) {
     Ok(bytes) -> coerce(bytes)
     Error(crash) ->
       case crash.reason == atom.to_dynamic(atom.create("badarg")) {
         True -> body
-        False -> protect.raise(crash)
+        False -> albedo_protect.raise(crash)
       }
   }
 }

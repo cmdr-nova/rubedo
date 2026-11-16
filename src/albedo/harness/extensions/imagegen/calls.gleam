@@ -9,8 +9,8 @@
 
 import albedo/actor_call
 import albedo/harness/sdk/extension
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/worker
+import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
@@ -581,7 +581,7 @@ fn execute(
   let work = run.work
   let worker =
     process.spawn(fn() {
-      let reply = case protect.attempt(work) {
+      let reply = case albedo_protect.attempt(work) {
         Ok(reply) -> reply
         Error(_) -> uncertain("request worker failed")
       }

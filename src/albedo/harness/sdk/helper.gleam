@@ -15,8 +15,8 @@ import albedo/harness/kernel/python_tree
 import albedo/harness/process_name
 import albedo/harness/sdk/port_program
 import albedo/harness/sdk/priv
-import albedo/harness/sdk/protect
 import albedo/harness/trust
+import albedo_protect
 import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dynamic.{type Dynamic}
@@ -197,7 +197,7 @@ fn exit_term(reason: process.ExitReason) -> Dynamic {
 }
 
 fn describe(reason: Dynamic) -> String {
-  protect.describe(reason)
+  albedo_protect.describe(reason)
 }
 
 /// Opens `priv/python/<script>` under `python3` from `PATH` for a

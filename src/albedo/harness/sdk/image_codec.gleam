@@ -14,9 +14,9 @@
 
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/image as image_payload
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/term_codec
 import albedo/openai_api/types
+import albedo_protect
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -386,7 +386,8 @@ pub fn encode_base64(data: BitArray) -> String {
 /// A damaged legacy row fails migration without discarding its original
 /// text.
 pub fn decode_legacy_base64(data: String) -> Result(BitArray, Nil) {
-  protect.attempt(fn() { base64_decode(data) }) |> result.replace_error(Nil)
+  albedo_protect.attempt(fn() { base64_decode(data) })
+  |> result.replace_error(Nil)
 }
 
 /// The stable digest of a term: its deterministic external term format,

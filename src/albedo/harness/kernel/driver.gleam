@@ -45,10 +45,10 @@ import albedo/harness/kernel/supervision.{
 }
 import albedo/harness/kernel/wedge
 import albedo/harness/kernel/wire
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/term_codec
 import albedo/process_helpers
 import albedo/text_scalars
+import albedo_protect
 import gleam/bit_array
 import gleam/bool
 import gleam/bytes_tree
@@ -882,7 +882,9 @@ fn published(kernel: Kernel) -> Result(Published, Nil) {
     |> term_codec.tuple
   case entry {
     Ok([_, table]) ->
-      case protect.attempt(fn() { ets_lookup(unsafe_table(table), Facts) }) {
+      case
+        albedo_protect.attempt(fn() { ets_lookup(unsafe_table(table), Facts) })
+      {
         Ok([#(_, facts)]) -> Ok(facts)
         _ -> Error(Nil)
       }
@@ -2638,7 +2640,7 @@ fn host_call(
   method: String,
   args: Dynamic,
 ) -> String {
-  case protect.attempt(fn() { host(method, args) }) {
+  case albedo_protect.attempt(fn() { host(method, args) }) {
     Ok(answer) -> answer
     Error(_) -> host_error("unavailable", "runtime unavailable")
   }
@@ -3402,7 +3404,7 @@ fn guarded(state: State, run: fn() -> a) -> Result(a, Nil) {
   case process.is_alive(state.owner) {
     False -> Error(Nil)
     True ->
-      case protect.attempt(run) {
+      case albedo_protect.attempt(run) {
         Ok(value) -> Ok(value)
         Error(reason) -> {
           native.log(KernelLink(reason))

@@ -22,7 +22,6 @@ import albedo/harness/sdk/network_context
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/page
 import albedo/harness/sdk/profiles
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/request_history
 import albedo/harness/sdk/session_control
 import albedo/harness/sdk/session_info
@@ -37,6 +36,7 @@ import albedo/harness/worktree
 import albedo/openai_api/types
 import albedo/startup
 import albedo/transfer
+import albedo_protect
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -106,7 +106,7 @@ pub fn invoke(
   context: Context,
   arguments: String,
 ) -> Result(Output, Failure) {
-  case protect.attempt(fn() { tool.invoke(context, arguments) }) {
+  case albedo_protect.attempt(fn() { tool.invoke(context, arguments) }) {
     Ok(result) -> result
     Error(crash) ->
       Error(Refused(
@@ -121,7 +121,7 @@ pub fn invoke(
 /// `tool`'s saved result for an interrupted call, or `None` if it saved
 /// nothing or crashed looking.
 pub fn recover(tool: Tool, context: Context) -> Option(Output) {
-  case protect.attempt(fn() { tool.recover(context) }) {
+  case albedo_protect.attempt(fn() { tool.recover(context) }) {
     Ok(saved) -> saved
     Error(_) -> None
   }
@@ -1440,7 +1440,7 @@ pub fn install(
           Startup(..host, storage: storage_of(extension, ledger)),
           extension,
         )
-      case protect.guarded(fn() { run_startups(extension, host) }) {
+      case albedo_protect.guarded(fn() { run_startups(extension, host) }) {
         Ok(plugins) -> #([Extension(..extension, plugins:), ..kept], rejected)
         Error(reason) -> #(kept, [quarantined(extension, reason), ..rejected])
       }
@@ -2133,7 +2133,7 @@ pub fn reload_catalogs(
   list.each(reloads, fn(entry) {
     let #(i, #(_, reload)) = entry
     process.spawn_unlinked(fn() {
-      process.send(answers, #(i, result.flatten(protect.attempt(reload))))
+      process.send(answers, #(i, result.flatten(albedo_protect.attempt(reload))))
     })
   })
   let expired = process.new_subject()

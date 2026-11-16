@@ -4,7 +4,7 @@
 //// Each notifier owns its registry entry and monitors the subscribing
 //// process. The daemon observation bus is independent.
 
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
@@ -100,7 +100,7 @@ pub fn publish(namespace: String, key: String) -> Nil {
     // The registry never deletes a table. The guard keeps a missing table
     // an empty answer, as before.
     False ->
-      protect.attempt(fn() {
+      albedo_protect.attempt(fn() {
         match_object(AlbedoSdkSubscriptions, #(#(namespace, key, any), any))
       })
       |> result.unwrap([])

@@ -3,8 +3,8 @@
 //// managed contribution; see robot-docs/hooks.md.
 
 import albedo/harness/sdk/host
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/storage
+import albedo_protect
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -81,7 +81,7 @@ pub fn ask(hooks: List(Hook), event: Event) -> Answer {
     list.fold(hooks, #(event, Answer(proceed, "", [])), fn(state, hook) {
       let #(event, Answer(verdict, by, context)) = state
       let #(name, ask) = hook
-      let next = case protect.attempt(fn() { ask(event) }) {
+      let next = case albedo_protect.attempt(fn() { ask(event) }) {
         Ok(next) -> next
         Error(crash) ->
           Verdict(..proceed, notes: [name <> " hook crashed: " <> crash])

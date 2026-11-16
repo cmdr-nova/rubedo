@@ -8,9 +8,9 @@ import albedo/harness/extension/selection
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/sdk/extension
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/settings
 import albedo/shared
+import albedo_protect
 import gleam/dict
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -63,7 +63,7 @@ pub fn observe(
   runtime_state.ObservationResult,
 ) {
   let discovered =
-    protect.attempt(fn() {
+    albedo_protect.attempt(fn() {
       case reply {
         runtime_state.CompositionReply(_) ->
           retained_desired(inventory, retained, home, id)
@@ -76,7 +76,7 @@ pub fn observe(
     runtime_state.CompositionReply(_) ->
       runtime_state.CompositionResult({
         use value <- result.try(discovered)
-        protect.attempt(fn() {
+        albedo_protect.attempt(fn() {
           observe_composition_value(inventory, cached, value.snapshot, id)
         })
         |> result.flatten
@@ -104,7 +104,7 @@ pub fn observe(
       })
   }
   let discovered =
-    protect.attempt(fn() {
+    albedo_protect.attempt(fn() {
       use value <- result.try(discovered)
       use unchanged <- result.try(case reply {
         runtime_state.CompositionReply(_) ->

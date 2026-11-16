@@ -6,10 +6,10 @@ import albedo/harness/sdk/digest
 import albedo/harness/sdk/getenv
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings_store
 import albedo/text_scalars
+import albedo_protect
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -161,7 +161,7 @@ fn read_config(home: String) -> Result(Dynamic, Nil) {
 /// The store's saved credentials in file order, or none when creds.json
 /// cannot be read.
 fn saved_values(home: String, store: String) -> List(Dynamic) {
-  protect.attempt(fn() {
+  albedo_protect.attempt(fn() {
     case credential_store.accounts(credential_store.path(home)) {
       Ok(accounts) ->
         credential_store.values(accounts, store)

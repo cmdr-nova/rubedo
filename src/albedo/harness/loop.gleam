@@ -2,8 +2,8 @@
 
 import albedo/harness/kernel/tool as cell_tool
 import albedo/harness/sdk/log
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/session_info
+import albedo_protect
 
 import albedo/clock
 import albedo/daemon/conversation
@@ -1326,7 +1326,7 @@ fn sizing(
     use count <- option.then(state.upstream.count)
     let request =
       request(state, prompt, match_entries(original_entries, inputs))
-    case protect.attempt(fn() { count(request) }) {
+    case albedo_protect.attempt(fn() { count(request) }) {
       Ok(Ok(tokens)) -> Some(tokens)
       Ok(Error(_)) -> None
       Error(crash) -> {

@@ -7,7 +7,7 @@
 //// One owner process, registered as `albedo_lock`, holds every key. The
 //// first caller that needs it starts it.
 
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -64,7 +64,7 @@ pub fn trans(key: key, run: fn() -> a, timeout: Dynamic) -> Dynamic {
   }
   case answer {
     Ok(True) ->
-      protect.finally(fn() { coerce(#(atom.create("ok"), run())) }, fn() {
+      albedo_protect.finally(fn() { coerce(#(atom.create("ok"), run())) }, fn() {
         process.send(requests(server), Release(key, tag))
         process.demonitor_process(server_monitor)
       })
@@ -117,7 +117,8 @@ fn server() -> Pid {
 
 /// A losing creator acknowledges the registered owner and exits.
 fn owner(ready: Subject(Nil)) -> Nil {
-  let won = protect.attempt(fn() { register(AlbedoLock, process.self()) })
+  let won =
+    albedo_protect.attempt(fn() { register(AlbedoLock, process.self()) })
   process.send(ready, Nil)
   case won {
     Ok(True) -> loop(dict.new())

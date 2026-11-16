@@ -10,9 +10,9 @@ import albedo/harness/file_fingerprint
 import albedo/harness/file_info
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/file
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/term_codec
 import albedo/harness/skills/frontmatter
+import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -146,7 +146,7 @@ pub fn select(
 ) -> Result(Selection, String) {
   use <- with_link_memo
   use #(candidates, diagnostics, _) <- result.try(scan(workspace, home, builtin))
-  protect.attempt(fn() {
+  albedo_protect.attempt(fn() {
     let skills =
       list.filter_map(candidates, fn(candidate) {
         case candidate {
@@ -205,7 +205,7 @@ fn scan(
   home: String,
   builtin: String,
 ) -> Result(Scanned, String) {
-  protect.attempt(fn() {
+  albedo_protect.attempt(fn() {
     let user =
       scan_roots(roots(workspace, home), Pass(dict.new(), [], [], 0, False))
     let shipped =
@@ -625,7 +625,7 @@ fn object(info: file_info.Info) -> #(Int, Int, Int) {
 pub fn activate(
   skill: Recorded,
 ) -> Result(#(String, String, String, String), String) {
-  protect.attempt(fn() {
+  albedo_protect.attempt(fn() {
     use #(canonical, _) <- result.try(check_selected(skill))
     case file.read_prefix(canonical, max_skill_bytes + 1) {
       Ok(instructions) ->
@@ -650,7 +650,7 @@ pub fn activate(
 pub fn list_resources(
   skill: Recorded,
 ) -> Result(#(List(String), Bool, List(String)), String) {
-  protect.attempt(fn() {
+  albedo_protect.attempt(fn() {
     use #(_, directory) <- result.try(check_selected(skill))
     let walk =
       walk_resources(directory, "", 0, Walk([], 0, [], 0, False), dict.new())
@@ -674,7 +674,7 @@ pub fn read_resource(
   case offset >= 0 && limit >= 1 && limit <= max_read_bytes {
     False -> Error("offset must be nonnegative and limit must be 1..65536")
     True ->
-      protect.attempt(fn() {
+      albedo_protect.attempt(fn() {
         use #(_, directory) <- result.try(check_selected(skill))
         read_selected_resource(directory, relative, offset, limit)
       })
@@ -963,7 +963,7 @@ fn with_link_memo(run: fn() -> a) -> a {
     False -> run()
     True -> {
       let _ = memo_put(LinkMemo, dict.new())
-      let outcome = protect.attempt(run)
+      let outcome = albedo_protect.attempt(run)
       let _ = memo_erase(LinkMemo)
       case outcome {
         Ok(value) -> value

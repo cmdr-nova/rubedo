@@ -2,7 +2,7 @@
 //// round trip. Inflation is bounded, so a hostile stream cannot make the
 //// daemon allocate more than the caller allows.
 
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -19,10 +19,10 @@ pub fn compress(bytes: BitArray) -> BitArray
 /// stops at the bound instead of allocating past it.
 pub fn inflate(bytes: BitArray, max_bytes: Int) -> Result(BitArray, Nil) {
   // `zlib` reports a damaged stream by raising.
-  protect.attempt(fn() {
+  albedo_protect.attempt(fn() {
     let stream = open()
     let inflated =
-      protect.attempt(fn() {
+      albedo_protect.attempt(fn() {
         let _ = inflate_init(stream)
         let inflated =
           collect(stream, safe_inflate(stream, bytes), [], 0, max_bytes)

@@ -6,8 +6,8 @@
 //// socket returns a value instead, so a dead peer never crashes its owner.
 
 import albedo/harness/process_name as python_name
-import albedo/harness/sdk/protect
 import albedo/harness/sdk/term_codec
+import albedo_protect
 import gleam/bit_array
 import gleam/bytes_tree.{type BytesTree}
 import gleam/dynamic.{type Dynamic}
@@ -44,18 +44,20 @@ pub fn open(
   executable: String,
   settings: List(Setting),
 ) -> Result(Port, String) {
-  protect.attempt(fn() { open_port(SpawnExecutable(executable), settings) })
+  albedo_protect.attempt(fn() {
+    open_port(SpawnExecutable(executable), settings)
+  })
 }
 
 /// Writes to a port. A closed port drops the data.
 pub fn command(port: Port, data: BytesTree) -> Nil {
-  let _ = protect.attempt(fn() { port_command(port, data) })
+  let _ = albedo_protect.attempt(fn() { port_command(port, data) })
   Nil
 }
 
 /// Closes a port. Closing one already closed is not an error.
 pub fn close(port: Port) -> Nil {
-  let _ = protect.attempt(fn() { port_close(port) })
+  let _ = albedo_protect.attempt(fn() { port_close(port) })
   Nil
 }
 
@@ -181,7 +183,7 @@ pub fn connect(
   let address = #(atom.create("local"), path)
   let options = list_options(options)
   let connected =
-    protect.attempt(fn() {
+    albedo_protect.attempt(fn() {
       case timeout {
         Some(ms) -> gen_tcp_connect_within(address, 0, options, ms)
         None -> gen_tcp_connect(address, 0, options)
@@ -210,12 +212,12 @@ fn list_options(options: List(SocketOption)) -> List(Dynamic) {
 
 /// Writes to a socket. A closed socket drops the data.
 pub fn send(socket: Socket, data: BytesTree) -> Nil {
-  let _ = protect.attempt(fn() { gen_tcp_send(socket, data) })
+  let _ = albedo_protect.attempt(fn() { gen_tcp_send(socket, data) })
   Nil
 }
 
 pub fn close_socket(socket: Socket) -> Nil {
-  let _ = protect.attempt(fn() { gen_tcp_close(socket) })
+  let _ = albedo_protect.attempt(fn() { gen_tcp_close(socket) })
   Nil
 }
 
@@ -360,7 +362,7 @@ fn io_lib_format(pattern: Charlist, args: List(Dynamic)) -> Dynamic
 /// group leader, and logger would print the event there instead.
 pub fn log(event: a) -> Nil {
   let _ =
-    protect.attempt(fn() {
+    albedo_protect.attempt(fn() {
       logger_error(
         charlist.from_string("albedo_python: ~0p"),
         [identity(event)],
@@ -392,7 +394,7 @@ pub fn whereis_pid(name: Atom) -> Option(Pid) {
 
 /// Registers `pid` under `name`. An error when the name is taken.
 pub fn register(name: Atom, pid: Pid) -> Result(Nil, Nil) {
-  case protect.attempt(fn() { erlang_register(name, pid) }) {
+  case albedo_protect.attempt(fn() { erlang_register(name, pid) }) {
     Ok(True) -> Ok(Nil)
     _ -> Error(Nil)
   }

@@ -2,7 +2,7 @@
 //// traps the supervisor's exit, so a supervisor that gives up cannot take the
 //// runtime down with it, and it stops the supervisor when the store closes.
 
-import albedo/harness/sdk/protect
+import albedo_protect
 import gleam/erlang/atom
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/string
@@ -69,7 +69,9 @@ fn own(
       let owner = process.self()
       let stop = process.new_subject()
       case
-        protect.guarded(fn() { register(fn() { stop_owner(owner, stop) }) })
+        albedo_protect.guarded(fn() {
+          register(fn() { stop_owner(owner, stop) })
+        })
       {
         Error(reason) ->
           process.send(
