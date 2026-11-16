@@ -45,6 +45,13 @@ pub type Message {
   Message(headers: List(#(String, HeaderValue)), payload: BitArray)
 }
 
+/// Why a chunk could not be framed.
+pub type FrameError {
+  /// A message or its headers exceed the decoder's size limit.
+  TooLarge
+  Malformed(String)
+}
+
 pub fn new() -> Decoder {
   new_with_limit(max_message_bytes)
 }
@@ -70,10 +77,10 @@ fn min(left: Int, right: Int) -> Int {
 pub fn feed(
   decoder: Decoder,
   chunk: BitArray,
-) -> Result(#(Decoder, List(Message)), String) {
+) -> Result(#(Decoder, List(Message)), FrameError) {
   case bit_array.bit_size(chunk) % 8 {
     0 -> scan(decoder.phase, decoder.limit, chunk, [])
-    _ -> Error("event-stream chunk is not byte aligned")
+    _ -> Error(Malformed("event-stream chunk is not byte aligned"))
   }
 }
 
@@ -82,7 +89,7 @@ fn scan(
   limit: Int,
   chunk: BitArray,
   messages: List(Message),
-) -> Result(#(Decoder, List(Message)), String) {
+) -> Result(#(Decoder, List(Message)), FrameError) {
   case phase {
     Prelude(prefix) -> {
       let needed = 12 - bit_array.byte_size(prefix)
@@ -148,22 +155,27 @@ fn scan(
   }
 }
 
-fn check_prelude(bytes: BitArray, limit: Int) -> Result(#(Int, Int), String) {
+fn check_prelude(
+  bytes: BitArray,
+  limit: Int,
+) -> Result(#(Int, Int), FrameError) {
   let assert <<total:size(32), headers:size(32), checksum:size(32)>> = bytes
   case total < 16 {
-    True -> Error("event-stream message length is smaller than its framing")
+    True ->
+      Error(Malformed("event-stream message length is smaller than its framing"))
     False ->
       case total > limit || headers > max_header_bytes {
-        True -> Error("event-stream message or headers exceed the size limit")
+        True -> Error(TooLarge)
         False ->
           case headers > total - 16 {
-            True -> Error("event-stream headers exceed the message length")
+            True ->
+              Error(Malformed("event-stream headers exceed the message length"))
             False ->
               case
                 bytes.crc32(<<total:size(32), headers:size(32)>>) == checksum
               {
                 True -> Ok(#(total, headers))
-                False -> Error("event-stream prelude CRC mismatch")
+                False -> Error(Malformed("event-stream prelude CRC mismatch"))
               }
           }
       }
@@ -174,11 +186,11 @@ fn check_message(
   bytes: BitArray,
   total: Int,
   header_size: Int,
-) -> Result(Message, String) {
+) -> Result(Message, FrameError) {
   let content_size = total - 4
   let assert <<content:bytes-size(content_size), checksum:size(32)>> = bytes
   case bytes.crc32(content) == checksum {
-    False -> Error("event-stream message CRC mismatch")
+    False -> Error(Malformed("event-stream message CRC mismatch"))
     True -> {
       let payload_size = total - header_size - 16
       let assert <<
@@ -197,16 +209,19 @@ fn read_headers(
   bytes: BitArray,
   seen: Dict(String, Nil),
   headers: List(#(String, HeaderValue)),
-) -> Result(List(#(String, HeaderValue)), String) {
+) -> Result(List(#(String, HeaderValue)), FrameError) {
   case bytes {
     <<>> -> Ok(list.reverse(headers))
     <<length, name:bytes-size(length), kind, rest:bytes>> if length > 0 -> {
       use name <- result.try(
         bytes.utf8(name)
-        |> result.replace_error("event-stream header name is not UTF-8"),
+        |> result.replace_error(Malformed(
+          "event-stream header name is not UTF-8",
+        )),
       )
       case dict.has_key(seen, name) {
-        True -> Error("event-stream contains a duplicate header name")
+        True ->
+          Error(Malformed("event-stream contains a duplicate header name"))
         False -> {
           use #(value, rest) <- result.try(read_value(kind, rest))
           read_headers(rest, dict.insert(seen, name, Nil), [
@@ -216,14 +231,15 @@ fn read_headers(
         }
       }
     }
-    _ -> Error("event-stream header name or type is truncated or empty")
+    _ ->
+      Error(Malformed("event-stream header name or type is truncated or empty"))
   }
 }
 
 fn read_value(
   kind: Int,
   bytes: BitArray,
-) -> Result(#(HeaderValue, BitArray), String) {
+) -> Result(#(HeaderValue, BitArray), FrameError) {
   case kind, bytes {
     0, _ -> Ok(#(HeaderBool(True), bytes))
     1, _ -> Ok(#(HeaderBool(False), bytes))
@@ -236,7 +252,9 @@ fn read_value(
     7, <<length:size(16), value:bytes-size(length), rest:bytes>> -> {
       use text <- result.try(
         bytes.utf8(value)
-        |> result.replace_error("event-stream string header is not UTF-8"),
+        |> result.replace_error(Malformed(
+          "event-stream string header is not UTF-8",
+        )),
       )
       Ok(#(HeaderString(text), rest))
     }
@@ -244,8 +262,9 @@ fn read_value(
       Ok(#(HeaderTimestamp(value), rest))
     9, <<value:bytes-size(16), rest:bytes>> ->
       Ok(#(HeaderUuid(bytes.compact(value)), rest))
-    kind, _ if kind > 9 -> Error("event-stream header has an unknown value type")
-    _, _ -> Error("event-stream header value is truncated")
+    kind, _ if kind > 9 ->
+      Error(Malformed("event-stream header has an unknown value type"))
+    _, _ -> Error(Malformed("event-stream header value is truncated"))
   }
 }
 
@@ -265,9 +284,9 @@ pub fn payload_text(message: Message) -> Result(String, String) {
   |> result.replace_error("event-stream payload is not UTF-8")
 }
 
-pub fn finish(decoder: Decoder) -> Result(Nil, String) {
+pub fn finish(decoder: Decoder) -> Result(Nil, FrameError) {
   case decoder.phase {
     Prelude(<<>>) -> Ok(Nil)
-    _ -> Error("event-stream ended inside a frame")
+    _ -> Error(Malformed("event-stream ended inside a frame"))
   }
 }

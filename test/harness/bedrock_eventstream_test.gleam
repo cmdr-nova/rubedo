@@ -53,7 +53,9 @@ fn event() -> BitArray {
   )
 }
 
-fn decode(bytes: BitArray) -> Result(List(eventstream.Message), String) {
+fn decode(
+  bytes: BitArray,
+) -> Result(List(eventstream.Message), eventstream.FrameError) {
   use #(decoder, messages) <- result.try(eventstream.feed(
     eventstream.new(),
     bytes,

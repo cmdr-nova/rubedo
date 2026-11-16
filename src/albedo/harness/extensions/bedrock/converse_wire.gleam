@@ -2,6 +2,7 @@
 //// precedence over the portable chat projection, so signatures and opaque
 //// reasoning survive tool steps and process restarts.
 
+import albedo/anthropic_api/refusal
 import albedo/harness/extensions/bedrock/converse_http
 import albedo/harness/extensions/bedrock/converse_stream
 import albedo/harness/extensions/bedrock/fast
@@ -123,7 +124,7 @@ fn encode_exchange(
     None,
     8 * 1024 * 1024,
     False,
-    refusal: types.HttpError,
+    refusal: refusal.http,
   ))
 }
 

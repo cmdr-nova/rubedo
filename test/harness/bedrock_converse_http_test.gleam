@@ -1,6 +1,7 @@
 //// Real loopback HTTP tests for the binary ConverseStream pump. The fixture
 //// owns a random port and records closure; reducers publish tools only at EOF.
 
+import albedo/anthropic_api/refusal
 import albedo/clock
 import albedo/harness/extensions/bedrock/converse_http
 import albedo/harness/extensions/bedrock/converse_stream
@@ -71,7 +72,7 @@ fn request(fixture: Fixture) -> openai_api.Exchange {
     None,
     8 * 1024 * 1024,
     True,
-    refusal: types.HttpError,
+    refusal: refusal.http,
   )
 }
 
@@ -221,7 +222,7 @@ pub fn non_success_json_errors_are_bounded_and_close_test() -> Nil {
       Headers,
       Send(bit_array.from_string(string.repeat("x", 100_000))),
     ])
-  let assert Error(types.HttpError(429, body)) =
+  let assert Error(types.Refused(_, Some(429), body)) =
     converse_http.exchange(request(fixture), reducer(), fn(_) { types.Continue })
   string.byte_size(body) |> should.equal(65_536)
   await_closed(fixture) |> should.be_true
@@ -229,22 +230,37 @@ pub fn non_success_json_errors_are_bounded_and_close_test() -> Nil {
 }
 
 pub fn aws_exceptions_and_error_messages_reach_existing_retry_types_test() -> Nil {
-  use #(kind, name_header, name, status) <- list.each([
-    #("exception", ":exception-type", "throttlingException", 429),
-    #("exception", ":exception-type", "internalServerException", 500),
-    #("exception", ":exception-type", "modelTimeoutException", 504),
-    #("exception", ":exception-type", "serviceUnavailableException", 503),
-    #("exception", ":exception-type", "validationException", 400),
-    #("error", ":error-code", "InternalFailure", 500),
+  use #(kind, name_header, name, reason) <- list.each([
+    #(
+      "exception",
+      ":exception-type",
+      "throttlingException",
+      types.RateLimited(types.RateLimit(None, None, None)),
+    ),
+    #("exception", ":exception-type", "internalServerException", types.Failed),
+    #(
+      "exception",
+      ":exception-type",
+      "modelTimeoutException",
+      types.Unavailable,
+    ),
+    #(
+      "exception",
+      ":exception-type",
+      "serviceUnavailableException",
+      types.Unavailable,
+    ),
+    #("exception", ":exception-type", "validationException", types.Rejected),
+    #("error", ":error-code", "InternalFailure", types.Failed),
   ])
   let bytes =
     frame([#(":message-type", kind), #(name_header, name)], <<
       "{\"message\":\"failure\"}",
     >>)
   let fixture = start(200, content_type, [Headers, Send(bytes)])
-  let assert Error(types.HttpError(actual, body)) =
+  let assert Error(types.Refused(actual, None, body)) =
     converse_http.exchange(request(fixture), reducer(), fn(_) { types.Continue })
-  actual |> should.equal(status)
+  actual |> should.equal(reason)
   string.contains(body, name) |> should.be_true
   await_closed(fixture) |> should.be_true
   stop(fixture)
@@ -264,7 +280,7 @@ pub fn unknown_exceptions_are_not_ignored_after_completed_messages_test() -> Nil
       Send(failure),
       Finish,
     ])
-  let assert Error(types.ProviderError(body)) =
+  let assert Error(types.Refused(types.Failed, None, body)) =
     converse_http.exchange(request(fixture), reducer(), fn(_) { types.Continue })
   string.contains(body, "newFailure") |> should.be_true
   await_closed(fixture) |> should.be_true
@@ -514,7 +530,7 @@ pub fn native_converse_tool_proposals_are_discarded_on_late_exception_test() -> 
       Send(exception),
       Finish,
     ])
-  let assert Error(types.HttpError(500, _)) =
+  let assert Error(types.Refused(types.Failed, _, _)) =
     converse_http.exchange(request(fixture), converse_stream.reducer(), keep)
   events()
   |> list.any(fn(e) {
@@ -538,7 +554,7 @@ pub fn model_stream_error_preserves_original_http_status_test() -> Nil {
       <<"{\"originalStatusCode\":503}">>,
     )
   let fixture = start(200, content_type, [Headers, Send(bytes)])
-  let assert Error(types.HttpError(503, _)) =
+  let assert Error(types.Refused(types.Unavailable, Some(503), _)) =
     converse_http.exchange(request(fixture), reducer(), fn(_) { types.Continue })
   await_closed(fixture) |> should.be_true
   stop(fixture)
@@ -554,7 +570,7 @@ pub fn model_stream_error_without_http_status_is_a_provider_failure_test() -> Ni
       <<"{}">>,
     )
   let fixture = start(200, content_type, [Headers, Send(bytes)])
-  let assert Error(types.ProviderError(_)) =
+  let assert Error(types.Refused(types.Failed, None, _)) =
     converse_http.exchange(request(fixture), reducer(), fn(_) { types.Continue })
   await_closed(fixture) |> should.be_true
   stop(fixture)

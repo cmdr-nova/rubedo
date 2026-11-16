@@ -174,43 +174,22 @@ fn event_payload(message: eventstream.Message) -> Result(String, types.Error) {
   }
 }
 
-/// Keep AWS failure status semantics; throttling remains 429 for the
-/// existing account-rotation policy. Unknown faults remain provider errors.
+/// An exception frame, named the way AWS names it.
 fn exception_error(name: String, payload: String) -> types.Error {
-  let body = name <> ": " <> payload
-  case string.lowercase(name) {
-    "throttlingexception" | "throttling" | "toomanyrequestsexception" ->
-      types.HttpError(429, body)
-    "serviceunavailableexception" | "serviceunavailable" ->
-      types.HttpError(503, body)
-    "modeltimeoutexception" -> types.HttpError(504, body)
-    "internalserverexception" | "internalfailure" | "internalservererror" ->
-      types.HttpError(500, body)
-    "modelstreamerrorexception" -> {
-      case
-        json.parse(
-          payload,
-          decode.field("originalStatusCode", decode.int, decode.success),
-        )
-      {
-        Ok(status) if status >= 400 && status <= 599 ->
-          types.HttpError(status, body)
-        _ -> types.ProviderError(body)
-      }
-    }
-    "validationexception" -> types.HttpError(400, body)
-    "accessdeniedexception" -> types.HttpError(403, body)
-    "resourcenotfoundexception" -> types.HttpError(404, body)
-    "modelnotreadyexception" -> types.HttpError(429, body)
-    _ -> types.ProviderError(body)
-  }
+  let original =
+    json.parse(payload, decode.dynamic)
+    |> result.map(converse_stream.payload_status)
+    |> result.unwrap(None)
+  types.Refused(
+    converse_stream.exception(name, original),
+    original,
+    name <> ": " <> payload,
+  )
 }
 
-fn frame_error(message: String) -> types.Error {
-  case
-    string.contains(message, "exceed") && string.contains(message, "size limit")
-  {
-    True -> types.EventTooLarge
-    False -> types.InvalidEvent(message)
+fn frame_error(error: eventstream.FrameError) -> types.Error {
+  case error {
+    eventstream.TooLarge -> types.EventTooLarge
+    eventstream.Malformed(message) -> types.InvalidEvent(message)
   }
 }

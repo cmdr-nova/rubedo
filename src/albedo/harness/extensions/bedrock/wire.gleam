@@ -2,6 +2,7 @@
 //// The body and headers are the same on bedrock-runtime and bedrock-mantle;
 //// only the host differs, so one encoder covers both.
 
+import albedo/anthropic_api/refusal
 import albedo/anthropic_api/request as messages
 import albedo/anthropic_api/stream as messages_stream
 import albedo/harness/extensions/bedrock/sigv4.{type Credentials}
@@ -71,7 +72,7 @@ pub fn encode(
     None,
     8 * 1024 * 1024,
     True,
-    refusal: types.HttpError,
+    refusal: refusal.http,
   ))
 }
 

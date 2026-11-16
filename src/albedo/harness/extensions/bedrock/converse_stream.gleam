@@ -266,6 +266,7 @@ pub fn exception(name: String, original: Option(Int)) -> types.Refusal {
     | "serviceunavailable", _
     | "modeltimeoutexception", _
     -> types.Unavailable
+    // AWS SDKs retry a model that is still loading.
     "modelnotreadyexception", _ -> types.Unavailable
     "internalserverexception", _
     | "internalfailure", _
