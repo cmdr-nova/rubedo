@@ -442,16 +442,16 @@ class Agents:
         cwd: str | None = None,
         limit: int = 20,
         offset: int = 0,
-        open_only: bool = False,
+        open_only: bool = True,
         top_level_only: bool = False,
     ) -> list[Agent]:
-        """Every session, most recently active first (at most 100 per call).
+        """Open sessions, most recently active first (at most 100 per call).
         A `query` keeps those whose title or name contains it, or whose
         messages do, case-insensitively; each snapshot's `matches` then holds
         up to 3 of its newest matching rows as {seq, preview}, to read with
         messages(seq=...). Your own messages are not searched. With `cwd`,
         only sessions opened in that directory. `open_only` excludes closed
-        sessions but includes idle ones; `top_level_only` keeps sessions with
+        sessions but includes idle ones; set it false for history. `top_level_only` keeps sessions with
         no parent. Both filters apply before limit and offset."""
         found = await host(
             "agents.sessions",

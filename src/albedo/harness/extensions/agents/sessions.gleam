@@ -31,7 +31,7 @@ const hits_per_session = 3
 /// case-insensitively, and those whose messages do; sessions are searched in
 /// order until the page is full, skipping those the text index rules out.
 /// Open-only and top-level-only predicates narrow storage rows before search
-/// and pagination; neither flag changes the default history view.
+/// and pagination; the discovery interface supplies their defaults.
 /// The caller's own messages are not searched: they would always hold the
 /// query.
 pub fn find(

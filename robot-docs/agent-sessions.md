@@ -55,9 +55,10 @@ publishes a nonempty status of at most 512 Unicode scalars. These checks are in
 An `Agent` handle's `messages` method reads its transcript with sequence and
 pagination arguments. `search_messages` searches that transcript.
 `agents.sessions` searches sessions and clamps its result limit to 1
-through 100. Optional `open_only=True` excludes closed sessions while retaining
-idle ones; `top_level_only=True` keeps sessions with no parent. Both default to
-false, compose with `query` and `cwd`, and apply before `offset` and `limit`
+through 100. The default `open_only=True` excludes closed sessions while
+retaining idle ones; set `open_only=False` to include history.
+`top_level_only=True` keeps sessions with no parent and defaults to false. Both
+filters compose with `query` and `cwd`, and apply before `offset` and `limit`
 without changing activity order. See the
 [Python binding](../priv/python/albedo_plugins/agents.py) and
 [`agents/sessions.gleam`](../src/albedo/harness/extensions/agents/sessions.gleam).

@@ -146,6 +146,7 @@ class AgentsPythonTests(unittest.TestCase):
                         "third",
                         "elsewhere",
                         "closed_child",
+                        "importing_root",
                     )
                 }
                 closed = [str(uuid.uuid4()) for _ in range(205)]
@@ -179,11 +180,16 @@ class AgentsPythonTests(unittest.TestCase):
                         for i, session in enumerate(closed):
                             insert(session, 3000 + i, closed=True)
                         for i, session in enumerate(children):
-                            insert(session, 2000 + i)
+                            insert(session, 2000 + i, closed=True)
                             db.execute(
                                 "INSERT INTO session_family(session,parent,name,depth,created_at) VALUES(?,?,?,?,?)",
                                 (session, seed, "child" + str(i), 1, i),
                             )
+                        insert(ids["importing_root"], 6000)
+                        db.execute(
+                            "UPDATE sessions SET stage='importing' WHERE id=?",
+                            (ids["importing_root"],),
+                        )
                         insert(ids["closed_child"], 4000)
                         db.execute(
                             "INSERT INTO session_family(session,parent,name,depth,created_at,closed_at) VALUES(?,?,?,?,?,?)",
@@ -210,16 +216,18 @@ class AgentsPythonTests(unittest.TestCase):
                     "legacy = await agent_plugin.host('agents.sessions', {'query':'NEEDLE', 'cwd':cwd, 'limit':3, 'offset':0})\n"
                     "assert [s['id'] for s in legacy] == [s.id for s in default]\n"
                     "explicit = await page(limit=3, open_only=False, top_level_only=False)\n"
-                    "assert [s.id for s in default] == [s.id for s in explicit]\n"
-                    f"assert default[0].id == {ids['closed_child']!r}\n"
-                    "assert default[0].closed and default[0].parent is not None\n"
+                    f"assert [s.id for s in default] == {list(reversed(children))[:3]!r}\n"
+                    f"assert explicit[0].id == {ids['closed_child']!r}\n"
+                    "assert explicit[0].closed and explicit[0].parent is not None\n"
+                    "wire_history = await agent_plugin.host('agents.sessions', {'query':'NEEDLE', 'cwd':cwd, 'limit':3, 'offset':0, 'open_only':False})\n"
+                    "assert [s['id'] for s in wire_history] == [s.id for s in explicit]\n"
                     "opened = await page(limit=2, open_only=True)\n"
                     f"assert [s.id for s in opened] == {list(reversed(children))[:2]!r}\n"
                     "assert all(not s.closed and not s.running and s.parent is not None for s in opened)\n"
-                    "roots = await page(limit=2, top_level_only=True)\n"
+                    "roots = await page(limit=2, open_only=False, top_level_only=True)\n"
                     f"assert [s.id for s in roots] == {list(reversed(closed))[:2]!r}\n"
                     "assert all(s.closed and s.parent is None for s in roots)\n"
-                    "both = await page(limit=2, open_only=True, top_level_only=True)\n"
+                    "both = await page(limit=2, top_level_only=True)\n"
                     "assert [s.id for s in both] == expected[:2]\n"
                     "assert all(not s.closed and not s.running and s.parent is None for s in both)\n"
                     "later = await page(limit=2, offset=1, open_only=True, top_level_only=True)\n"
@@ -230,7 +238,7 @@ class AgentsPythonTests(unittest.TestCase):
                     "everywhere = await agents.sessions('NEEDLE', limit=1, open_only=True, top_level_only=True)\n"
                     f"assert everywhere[0].id == {ids['elsewhere']!r}\n"
                     "assert not await agents.sessions('absent-query', cwd=cwd, open_only=True, top_level_only=True)\n"
-                    "print('FILTER_PROOF', json.dumps({'excluded_closed_roots':205, 'excluded_open_children':205, 'eligible_idle_roots':[s.id for s in both], 'offset_one':[s.id for s in later], 'default_closed_child':default[0].id}))\n"
+                    "print('FILTER_PROOF', json.dumps({'excluded_closed_roots':205, 'excluded_open_children':205, 'eligible_idle_roots':[s.id for s in both], 'offset_one':[s.id for s in later], 'default_open_children':[s.id for s in default], 'explicit_history_closed_child':explicit[0].id}))\n"
                 )
                 app.prompt(caller, "check session filters").close()
                 app.idle(caller)
