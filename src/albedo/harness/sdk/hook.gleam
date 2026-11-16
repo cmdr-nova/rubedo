@@ -1,5 +1,6 @@
 //// Hooks: what a turn asks its extensions as it goes, and how their answers
-//// combine. Any managed extension may contribute one; see robot-docs/hooks.md.
+//// combine. An extension contributes one with `HookPlugin`, or from a
+//// managed contribution; see robot-docs/hooks.md.
 
 import albedo/harness/sdk/host
 import albedo/harness/sdk/note
@@ -10,13 +11,14 @@ import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 
-/// What a hook is asked with: the session whose turn it is, and the hook's
-/// own extension's storage handle bound to that session. The host builds it
-/// when it asks (`composition.hooks`), so read the handle here instead of
-/// capturing one when the hook is prepared: a captured handle is copied with
-/// every copy of the composition.
+/// What a hook is asked with: the session whose turn it is, the workspace
+/// the session loaded, and the hook's own extension's storage handle bound
+/// to that session. The host builds it when it asks (`composition.hooks`),
+/// so read the handle here instead of capturing one when the hook is
+/// prepared: a captured handle is copied with every copy of the
+/// composition.
 pub type Context {
-  Context(session: String, storage: storage.Storage)
+  Context(session: String, workspace: String, storage: storage.Storage)
 }
 
 pub type Event {

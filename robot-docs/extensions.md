@@ -458,11 +458,11 @@ tables. The host replaces it before an extension's callback runs:
   `host.Context.session_state`, carries `None`. Read the handle there instead of
   capturing one in a command: a captured handle is copied with every copy of the
   composition (skills' load recorder cost about 16 KB per idle session).
-- `composition.hooks` gives each hook a `hook.Context` that carries its
-  extension's handle bound to the session it asks for, built by
-  `extension.hook_context` when the hooks are read. Read it there instead of
-  capturing one in the hook (agents' hook cost about 0.3 KB per idle session).
-  See [hook context](hooks.md#hook-context).
+- `composition.hooks` gives each hook, from a `HookPlugin` or a managed
+  contribution, a `hook.Context` that carries its extension's handle bound to
+  the session it asks for, built by `extension.hook_context` when the hooks are
+  read. Read it there instead of capturing one in the hook (agents' hook cost
+  about 0.3 KB per idle session). See [hook context](hooks.md#hook-context).
 - `extension.service` scopes the `Daemon` its handler receives.
 - `extension.upstream`, `fast_mode`, `cyber_catalog`, and `cyber_access` scope
   the `ModelContext` for the provider they ask.

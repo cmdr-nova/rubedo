@@ -30,19 +30,21 @@ capability (see [extension capabilities](extensions.md#extension-capabilities)).
 `letters`, `editor_overlay`, and `intake_port` are
 [capabilities](extensions.md#extension-capabilities): the host denies each one
 the preparing extension does not declare in `uses`. `CommandPlugin` contributes
-session commands. See
+session commands. `HookPlugin` contributes a static [hook](hooks.md), asked with
+the same `hook.Context` as a managed contribution's hook, so a hook that needs
+nothing prepared does not need a `ManagedPlugin`. See
 [extension.gleam](../src/albedo/harness/sdk/extension.gleam).
 
 [`composition.gleam`](../src/albedo/harness/extension/composition.gleam)
 collects these contributions in registry order. Managed contributions can
-observe session events, provide a hook, and define adoption and close callbacks.
-Observers run inside the session actor and must only send and return. Resource
-close callbacks must be idempotent. `OwnedManagedPlugin` returns
-`Result(Option(Owned), String)`. `extension.owned(contribution, adopt, close)`
-constructs the opaque value with both callbacks. `None` retains no resource or
-contribution. The opaque result prevents accidentally returning an ordinary
-contribution with default callbacks. Resource monitoring remains the allocator's
-responsibility.
+observe session events, provide a hook that needs what preparation supplies, and
+define adoption and close callbacks. Observers run inside the session actor and
+must only send and return. Resource close callbacks must be idempotent.
+`OwnedManagedPlugin` returns `Result(Option(Owned), String)`.
+`extension.owned(contribution, adopt, close)` constructs the opaque value with
+both callbacks. `None` retains no resource or contribution. The opaque result
+prevents accidentally returning an ordinary contribution with default callbacks.
+Resource monitoring remains the allocator's responsibility.
 
 ## Host route context
 

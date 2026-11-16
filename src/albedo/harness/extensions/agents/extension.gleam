@@ -174,7 +174,7 @@ fn answered(
   context: hook.Context,
   event: hook.Event,
 ) -> hook.Verdict {
-  let hook.Context(session:, storage: db) = context
+  let hook.Context(session:, storage: db, ..) = context
   case event {
     hook.Calling(call) if call.name == "mail.submit" -> {
       let decoder = {

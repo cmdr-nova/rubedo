@@ -586,6 +586,7 @@ pub fn summaries(
             extension.OwnedManagedPlugin(_) | extension.ManagedPlugin(_) ->
               "managed"
             extension.CommandPlugin(_) -> "commands"
+            extension.HookPlugin(_) -> "hook"
             extension.CompactionPlugin(_) -> "compaction"
             extension.NotesPlugin(_) -> "notes"
             extension.FoldPlugin(_) -> "folds"

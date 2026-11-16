@@ -564,6 +564,12 @@ pub type Plugin {
   )
   /// Session commands shared by the CLI menu and the kernel's `commands` object.
   CommandPlugin(commands: List(command.Command))
+  /// A static hook, asked as each turn goes; see `hook.Event`. The host
+  /// asks it with a `hook.Context` that carries the session, its workspace,
+  /// and this extension's handle bound to the session, exactly as it asks a
+  /// managed contribution's hook. Use a managed contribution only when the
+  /// hook needs something prepared, such as `Preparation.letters`.
+  HookPlugin(hook: fn(hook.Context, hook.Event) -> hook.Verdict)
   CompactionPlugin(strategy: compaction.Strategy)
   /// A layer over whichever compaction strategy is active.
   NotesPlugin(notes: compaction.Notes)
@@ -1011,15 +1017,20 @@ pub fn scoped(
 }
 
 /// The context a hook of `extension` is asked with in `session`: the
-/// session, and the extension's handle bound to it, as `scoped` gives its
-/// tools, routes, and commands. The host builds it when it asks, so no
-/// prepared hook holds a handle.
+/// session, the workspace it loaded, and the extension's handle bound to
+/// it, as `scoped` gives its tools, routes, and commands. The host builds
+/// it when it asks, so no hook holds a handle.
 pub fn hook_context(
   extension: Extension,
   ledger: store.Store,
   session: String,
+  workspace: String,
 ) -> hook.Context {
-  hook.Context(session, storage.bind(storage_of(extension, ledger), session))
+  hook.Context(
+    session,
+    workspace,
+    storage.bind(storage_of(extension, ledger), session),
+  )
 }
 
 /// Whether `extension` declares `wanted` in its `uses`.
@@ -1771,6 +1782,7 @@ pub fn declare(plugin: Plugin) -> Option(Managed) {
         ),
       )
     CommandPlugin(commands) -> Some(Managed(..empty(), commands: commands))
+    HookPlugin(ask) -> Some(Managed(..empty(), hook: Some(ask)))
     _ -> None
   }
 }

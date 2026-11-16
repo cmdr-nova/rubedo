@@ -41,11 +41,9 @@ pub fn extension() -> extension.Extension {
         }),
       ]),
       extension.CommandPlugin([add_command()]),
-      // A hook is part of a managed contribution. It needs nothing prepared,
-      // so the contribution is the empty one with the hook set.
-      extension.ManagedPlugin(fn(_storage, _session, _workspace) {
-        Ok(extension.Managed(..extension.empty(), hook: Some(remind)))
-      }),
+      // A static hook: the host asks it with the session and this
+      // extension's handle, so it needs nothing prepared.
+      extension.HookPlugin(remind),
       extension.TransferPlugin(transfer.adapter()),
       extension.CleanPlugin(ledger.forget),
     ],

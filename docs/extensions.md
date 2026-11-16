@@ -75,9 +75,7 @@ pub fn extension() -> extension.Extension {
         }),
       ]),
       extension.CommandPlugin([add_command()]),
-      extension.ManagedPlugin(fn(_storage, _session, _workspace) {
-        Ok(extension.Managed(..extension.empty(), hook: Some(remind)))
-      }),
+      extension.HookPlugin(remind),
       extension.TransferPlugin(transfer.adapter()),
       extension.CleanPlugin(ledger.forget),
     ],
@@ -221,20 +219,18 @@ inbox, and returns it as `extension.StartedCommand`.
 
 ## Add a hook
 
-A hook answers turn events. It belongs to a managed contribution, not to
-`ToolPlugin`, so a hook that needs nothing prepared still uses a `ManagedPlugin`
-that answers the empty contribution with the hook set:
+A hook answers turn events. Declare it with `HookPlugin`:
 
 ```gleam
-extension.ManagedPlugin(fn(_storage, _session, _workspace) {
-  Ok(extension.Managed(..extension.empty(), hook: Some(remind)))
-})
+extension.HookPlugin(remind)
 ```
 
 The hook is a `fn(hook.Context, hook.Event) -> hook.Verdict`. Its context
-carries the session and the extension's handle, bound to that session. Read them
-there. Do not capture a handle when the hook is prepared, because the
-composition is copied between processes.
+carries the session, the workspace the session loaded, and the extension's
+handle, bound to that session. Read them there. Do not capture a handle in the
+hook, because the composition is copied between processes. Set `hook` on a
+managed contribution instead only when the hook needs something preparation
+supplies, as the agents extension's hook needs `Preparation.letters`.
 
 The checklist's `remind` answers `hook.Stopping(held: 0, ..)`, the model ending
 a turn that no hook has held yet. With items open it answers a `block` that
@@ -420,11 +416,12 @@ the daemon boots uses `prepare=lambda app: app.write_extensions(...)` and is
 Choose plugin types from the current `Plugin` definition in
 [`extension.gleam`](../src/albedo/harness/sdk/extension.gleam) instead of
 copying an old inventory. Use `ToolPlugin` for static instructions, tools,
-Python modules, and host routes. Use `ManagedPlugin` when a contribution must be
-prepared before use, or carries a hook. Use `OwnedManagedPlugin` when allocated
-resources must survive preparation handoff safely. If a route needs only the
-values on `host.Context`, keep the route in `ToolPlugin` and do not add a
-managed contribution that only returns routes.
+Python modules, and host routes, `CommandPlugin` for static commands, and
+`HookPlugin` for a static hook. Use `ManagedPlugin` when a contribution must be
+prepared before use. Use `OwnedManagedPlugin` when allocated resources must
+survive preparation handoff safely. If a route needs only the values on
+`host.Context`, keep the route in `ToolPlugin` and do not add a managed
+contribution that only returns routes.
 
 Keep schema, data migrations, deletion cleanup, and transfer behavior with the
 extension that owns the data. See [migrations](../robot-docs/migrations.md) and

@@ -1888,7 +1888,10 @@ pub fn instructions(prepared: Prepared) -> String {
 
 /// Asks every hook this session composed about one step of its turn.
 pub fn hook(prepared: Prepared, event: hook.Event) -> hook.Answer {
-  hook.ask(composition.hooks(prepared.composition, prepared.id), event)
+  hook.ask(
+    composition.hooks(prepared.composition, prepared.id, prepared.cwd),
+    event,
+  )
 }
 
 /// Tells every extension this session composed about one of its events.

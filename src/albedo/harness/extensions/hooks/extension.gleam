@@ -13,7 +13,7 @@ import gleam/dynamic/decode
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{None}
 import gleam/result
 import gleam/string
 
@@ -23,16 +23,8 @@ pub fn extension() -> extension.Extension {
     "Claude Code compatible command hooks from $ALBEDO_HOME/hooks.json",
     [],
     [
-      extension.ManagedPlugin(fn(_, _, workspace) {
-        let config = settings.home() <> "/hooks.json"
-        Ok(
-          extension.Managed(
-            ..extension.empty(),
-            hook: Some(fn(context, event) {
-              fire(config, workspace, context, event)
-            }),
-          ),
-        )
+      extension.HookPlugin(fn(context, event) {
+        fire(settings.home() <> "/hooks.json", context, event)
       }),
     ],
     extension.no_initialise,
@@ -43,7 +35,6 @@ pub fn extension() -> extension.Extension {
 
 fn fire(
   config: String,
-  workspace: String,
   context: hook.Context,
   event: hook.Event,
 ) -> hook.Verdict {
@@ -62,7 +53,7 @@ fn fire(
   let input =
     object([
       #("session_id", quote(context.session)),
-      #("cwd", quote(workspace)),
+      #("cwd", quote(context.workspace)),
       #("hook_event_name", quote(name)),
       #("transcript_path", quote("")),
       #("permission_mode", quote("default")),

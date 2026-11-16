@@ -437,13 +437,21 @@ pub fn commands_see_their_own_extensions_handle_bound_to_the_caller_test() -> Ni
 
 /// An extension whose hook reports the session and handle its context
 /// carried.
+/// An extension whose hook reports what it is asked with: a static
+/// `HookPlugin`, or a managed contribution's hook.
 fn hooking(
   name: String,
   uses: List(capability.Capability),
-  seen: process.Subject(#(String, String, Saw)),
+  managed: Bool,
+  seen: process.Subject(#(String, String, String, Saw)),
 ) -> extension.Extension {
   let ask = fn(context: hook.Context, _event) {
-    process.send(seen, #(name, context.session, saw_handle(context.storage)))
+    process.send(seen, #(
+      name,
+      context.session,
+      context.workspace,
+      saw_handle(context.storage),
+    ))
     hook.proceed
   }
   extension.Extension(
@@ -451,9 +459,13 @@ fn hooking(
     name,
     [],
     [
-      extension.ManagedPlugin(fn(_, _, _) {
-        Ok(extension.Managed(..extension.empty(), hook: Some(ask)))
-      }),
+      case managed {
+        True ->
+          extension.ManagedPlugin(fn(_, _, _) {
+            Ok(extension.Managed(..extension.empty(), hook: Some(ask)))
+          })
+        False -> extension.HookPlugin(ask)
+      },
     ],
     fn(_) { Ok(Nil) },
     tables: [name <> "_items"],
@@ -465,13 +477,17 @@ fn hooking(
 /// own extension's handle and capabilities, bound to the session whose turn
 /// asks, though the composition was prepared once. A hook asked with
 /// another extension's handle, or one bound to the preparing session, would
-/// read the wrong extension's tables or the wrong session's history.
+/// read the wrong extension's tables or the wrong session's history. A
+/// static hook is asked exactly as a managed one is.
 pub fn hooks_see_their_own_extensions_handle_bound_to_the_caller_test() -> Nil {
   let assert Ok(ledger) = store.start(":memory:", "")
   let seen = process.new_subject()
   let assert Ok(#(installed, [])) =
     extension.install(
-      [hooking("alpha", [capability.Sessions], seen), hooking("beta", [], seen)],
+      [
+        hooking("alpha", [capability.Sessions], False, seen),
+        hooking("beta", [], True, seen),
+      ],
       [],
       [],
       extension.Startup(
@@ -490,12 +506,16 @@ pub fn hooks_see_their_own_extensions_handle_bound_to_the_caller_test() -> Nil {
       "/tmp",
     )
   list.each(["s", "t"], fn(session) {
-    hook.ask(composition.hooks(composed, session), hook.Prompted("")).verdict
+    hook.ask(
+      composition.hooks(composed, session, "/w/" <> session),
+      hook.Prompted(""),
+    ).verdict
     |> should.equal(hook.proceed)
     let wanted = fn(name, tables, sessions) {
       #(
         name,
         session,
+        "/w/" <> session,
         Saw(name, tables, sessions, session == "s", session == "t"),
       )
     }

@@ -308,11 +308,15 @@ pub fn observers(
   })
 }
 
-/// Every contributed hook, in registry order, asked for `session`: each with
-/// its own extension's handle bound to the session, built when read, as
-/// `scoped` builds the tools' and commands', so the stored composition holds
-/// no handle per hook.
-pub fn hooks(composition: Composition, session: String) -> List(hook.Hook) {
+/// Every contributed hook, static or managed, in registry order, asked for
+/// `session` in `workspace`: each with its own extension's handle bound to
+/// the session, built when read, as `scoped` builds the tools' and
+/// commands', so the stored composition holds no handle per hook.
+pub fn hooks(
+  composition: Composition,
+  session: String,
+  workspace: String,
+) -> List(hook.Hook) {
   list.filter_map(contributions(composition), fn(item) {
     use ask <- result.try(option.to_result(item.value.hook, Nil))
     // Only an active extension contributes a hook.
@@ -321,7 +325,8 @@ pub fn hooks(composition: Composition, session: String) -> List(hook.Hook) {
         candidate.name == item.extension
       }),
     )
-    let context = extension.hook_context(owner, composition.ledger, session)
+    let context =
+      extension.hook_context(owner, composition.ledger, session, workspace)
     #(item.extension, fn(event) { ask(context, event) })
   })
 }
