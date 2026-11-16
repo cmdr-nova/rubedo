@@ -178,7 +178,10 @@
           {:else if q.canMove}
             <span class="detail">{q.facts}</span>
           {:else}
-            <span class="detail reason">{q.unavailable}</span>
+            <span class="detail reason" class:read={!!q.words}
+              >{q.unavailable}</span
+            >
+            {#if q.words}<span class="detail words">{q.words}</span>{/if}
           {/if}
         </button>
         {#each q.picks as run (run.session_id)}
@@ -324,6 +327,7 @@
       <div class="state" role="alert">
         <p class="error">{q.failure}</p>
         <p class="faint">the session stays here, as it was.</p>
+        {#if q.words}<p class="faint words">{q.words}</p>{/if}
       </div>
     {/if}
 
@@ -467,6 +471,18 @@
   }
   .detail:empty {
     display: none;
+  }
+  /* A reading of the daemon's words, which follow it smaller and fainter. */
+  .detail.read {
+    color: var(--muted);
+  }
+  .words {
+    font-family: var(--mono);
+    font-size: calc(11.5px * var(--ui-scale));
+    overflow-wrap: anywhere;
+  }
+  p.words {
+    margin-top: 8px;
   }
   .pick {
     display: grid;

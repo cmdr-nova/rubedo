@@ -26,6 +26,19 @@ export const NOTE =
 
 const POLL_MS = 500;
 
+/** A target's refusal of what this daemon sends, read for a person as the terminal reads it (robot-docs/workspaces.md, "Moves between versions"); empty for other codes, whose detail says it already. */
+export function refusal(code: string | null | undefined, host: string): string {
+  switch (code) {
+    case 'transfer_target_older':
+      return `The target daemon is older than this one and can't accept this session. Update albedo on ${host}.`;
+    case 'transfer_unsupported':
+      return `The daemon on ${host} can't carry this session's data. It may be older than this one, or one of its extensions failed to load there.`;
+    case 'transfer_extension_unavailable':
+      return `An extension this session uses isn't available on ${host}: it failed to load there.`;
+  }
+  return '';
+}
+
 export type Phase =
   'asking' | 'moving' | 'checklist' | 'finishing' | 'moved' | 'failed';
 
@@ -98,6 +111,8 @@ export class CdQuestion {
   /** Why yes cannot be chosen, once that is known. */
   get unavailable(): string {
     const reason = this.preflight?.reason;
+    const read = refusal(this.preflight?.code, this.host);
+    if (reason && read) return read;
     const blocking = this.preflight?.runs_there.find(
       (r) => !r.ok && !r.alternatives.length,
     );
@@ -106,6 +121,17 @@ export class CdQuestion {
     return (
       reason || this.failure || `no albedo daemon answered on ${this.host}`
     );
+  }
+
+  /** The daemon's own words under `unavailable` or `failure` when those are a reading of them: what the target lacks. */
+  get words(): string {
+    const p = this.preflight;
+    if (this.phase === 'asking' && p && refusal(p.code, this.host))
+      return p.reason ?? '';
+    const error = this.move?.error;
+    if (this.phase === 'failed' && error && refusal(error.code, this.host))
+      return error.detail;
+    return '';
   }
 
   /** What yes moves: the sessions, the bytes, and where it lands. */
@@ -253,7 +279,10 @@ export class CdQuestion {
     this.target = move.target;
     if (move.state === 'failed')
       return this.#failed(
-        move.error?.detail || move.error?.code || 'the move failed',
+        refusal(move.error?.code, this.host) ||
+          move.error?.detail ||
+          move.error?.code ||
+          'the move failed',
       );
     if (move.state === 'active' || move.state === 'checklist') {
       this.phase = move.state === 'active' ? 'moved' : 'checklist';
