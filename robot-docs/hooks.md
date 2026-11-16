@@ -38,10 +38,15 @@ handle is copied with it. See
 
 A `Verdict` can block, replace call arguments, add context or notes, or halt the
 turn. [`hook.ask`](../src/albedo/harness/sdk/hook.gleam) calls every hook in
-order. The first block, argument replacement, and halt each win in the final
-verdict. Each hook's replacement updates the event passed to the next hook, even
-if an earlier replacement already won. Context and notes accumulate. A crashed
-hook adds a note and otherwise proceeds.
+order. [`composition.hooks`](../src/albedo/harness/extension/composition.gleam)
+alone defines that order: extensions in composition order, the harness base
+first and then the selection in registry order. Within one extension its
+`HookPlugin` hooks come in plugin order, before its managed contribution's hook.
+Whether a hook is static or managed never moves it past another extension's
+hook. Do not reorder hooks elsewhere. The first block, argument replacement, and
+halt each win in the final verdict. Each hook's replacement updates the event
+passed to the next hook, even if an earlier replacement already won. Context and
+notes accumulate. A crashed hook adds a note and otherwise proceeds.
 
 `hook.route` handles kernel inner-call reports and returns a halt as a refusal.
 Outer notes are published to the user by

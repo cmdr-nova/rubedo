@@ -15,6 +15,7 @@ import albedo/harness/sdk/hook
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/store
 import albedo/openai_api/types
+import gleam/bool
 import gleam/io
 import gleam/list
 import gleam/option
@@ -308,26 +309,30 @@ pub fn observers(
   })
 }
 
-/// Every contributed hook, static or managed, in registry order, asked for
-/// `session` in `workspace`: each with its own extension's handle bound to
-/// the session, built when read, as `scoped` builds the tools' and
-/// commands', so the stored composition holds no handle per hook.
+/// Every contributed hook, asked for `session` in `workspace`, in the one
+/// order `hook.ask` relies on: extensions in composition order (the harness
+/// base, then the selection in registry order), and within one extension its
+/// `HookPlugin` hooks in plugin order before its managed contribution's hook.
+/// Whether a hook is static or managed never moves it past another
+/// extension's: the first block and argument rewrite win, so the order is
+/// behaviour. Each is asked with its own extension's handle bound to the
+/// session, built when read, as `scoped` builds the tools' and commands', so
+/// the stored composition holds no handle per hook.
 pub fn hooks(
   composition: Composition,
   session: String,
   workspace: String,
 ) -> List(hook.Hook) {
-  list.filter_map(contributions(composition), fn(item) {
-    use ask <- result.try(option.to_result(item.value.hook, Nil))
-    // Only an active extension contributes a hook.
-    use owner <- result.map(
-      list.find(composition.extensions, fn(candidate) {
-        candidate.name == item.extension
-      }),
-    )
-    let context =
-      extension.hook_context(owner, composition.ledger, session, workspace)
-    #(item.extension, fn(event) { ask(context, event) })
+  let contributed = contributions(composition)
+  list.flat_map(composition.extensions, fn(owner) {
+    // `contributions` lists static before managed, each in plugin order.
+    list.filter_map(contributed, fn(item) {
+      use <- bool.guard(item.extension != owner.name, Error(Nil))
+      use ask <- result.map(option.to_result(item.value.hook, Nil))
+      let context =
+        extension.hook_context(owner, composition.ledger, session, workspace)
+      #(item.extension, fn(event) { ask(context, event) })
+    })
   })
 }
 

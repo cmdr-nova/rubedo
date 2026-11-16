@@ -521,3 +521,65 @@ pub fn hooks_see_their_own_extensions_handle_bound_to_the_caller_test() -> Nil {
   composition.close(composed)
   store.close(ledger)
 }
+
+/// An extension whose hook blocks every event with its own name, as a
+/// static `HookPlugin` or from a managed contribution.
+fn blocking(name: String, managed: Bool) -> extension.Extension {
+  let ask = fn(_context, _event) {
+    hook.Verdict(..hook.proceed, block: Some(name))
+  }
+  extension.Extension(
+    name,
+    name,
+    [],
+    [
+      case managed {
+        True ->
+          extension.ManagedPlugin(fn(_, _, _) {
+            Ok(extension.Managed(..extension.empty(), hook: Some(ask)))
+          })
+        False -> extension.HookPlugin(ask)
+      },
+    ],
+    fn(_) { Ok(Nil) },
+    tables: [],
+    uses: [],
+  )
+}
+
+/// Hooks are asked in extension order whether they are static or managed
+/// (robot-docs/hooks.md): the first block wins, so a static hook asked ahead
+/// of an earlier extension's managed one would steer the turn instead of it,
+/// as a checklist reminder would replace the agents verifier's failure.
+pub fn hooks_are_asked_in_extension_order_static_or_managed_test() -> Nil {
+  let assert Ok(ledger) = store.start(":memory:", "")
+  list.each([True, False], fn(first_managed) {
+    let assert Ok(#(installed, [])) =
+      extension.install(
+        [blocking("first", first_managed), blocking("second", !first_managed)],
+        [],
+        [],
+        extension.Startup(
+          mail.inbox(),
+          fn(_, _, _) { Nil },
+          extension.unscoped(ledger),
+        ),
+      )
+    let composed =
+      composition.compose(
+        base.contribution(),
+        installed,
+        extension.preparation_owner(process.self()),
+        ledger,
+        "s",
+        "/tmp",
+      )
+    let hooks = composition.hooks(composed, "s", "/tmp")
+    list.map(hooks, fn(item) { item.0 }) |> should.equal(["first", "second"])
+    let answer = hook.ask(hooks, hook.Prompted(""))
+    answer.verdict.block |> should.equal(Some("first"))
+    answer.by |> should.equal("first")
+    composition.close(composed)
+  })
+  store.close(ledger)
+}
