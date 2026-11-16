@@ -302,16 +302,20 @@ moved into packages, a change to any of them falls in this gap too.
 directory under `packages/` that holds a `gleam.toml`.
 [workspace.nix](../nix/packages/workspace.nix) builds each one on its own
 manifest with warnings as errors, checks its formatting, runs its tests, and
-installs its `ebin` and `package-interface.json`. Its source is rooted at
-`packages/`, and holds the `gleam.toml` and `src` of each workspace package its
-manifest locks beside its own, so a `../<name>` path dependency resolves in the
-sandbox. [default.nix](../nix/packages/default.nix) exposes each as
-`packages.<name>` and `checks.<name>`, so `nix build .#aws_sigv4` builds one and
-`nix flake check` tests all of them.
+installs its `ebin` and `package-interface.json`. Its source is rooted at the
+repository and unpacked at `packages/<name>`. It holds the package's own files
+and the `gleam.toml`, `src` and `priv` of each path dependency its manifest
+locks, at that dependency's manifest path. A workspace package's
+`../albedo_protect` and the patched `../../vendor/mist` both resolve in the
+sandbox as they do in a checkout. [default.nix](../nix/packages/default.nix)
+exposes each as `packages.<name>` and `checks.<name>`, so
+`nix build .#aws_sigv4` builds one and `nix flake check` tests all of them.
 
 The package build has rebar3 with the `pc` plugin, which the NIF build of
 esqlite, under sqlight, loads, so a package may depend on sqlight as
-`albedo_sqlite` does.
+`albedo_sqlite` does. Rebar3 Hex packages such as mist's `hpack_erl` build
+offline the same way. `albedo_mist_probe` depends on the vendored mist only to
+prove that build; it goes once a real package depends on mist.
 
 [daemon.nix](../nix/packages/daemon.nix) compiles the packages from source as
 path dependencies. Its source includes each package's `gleam.toml` and `src`

@@ -1,7 +1,8 @@
 # One derivation per workspace package: it compiles the package on its own
 # manifest, checks its formatting, and runs its tests. The output holds the
-# compiled application and the package's public interface. A package that
-# depends on another workspace package compiles it from source beside it.
+# compiled application and the package's public interface. A package compiles
+# each path dependency its manifest locks, a workspace package or a patched
+# copy under vendor/, from source at the same place in the repository.
 {
   lib,
   stdenv,
@@ -19,8 +20,9 @@
     config = builtins.fromTOML (builtins.readFile (dir + "/gleam.toml"));
     manifestFile = dir + "/manifest.toml";
     deps = gleamDeps manifestFile;
-    # The workspace packages its manifest locks, transitive ones included, by
-    # their paths from this package. Their tests are not part of the source.
+    # The path dependencies its manifest locks, transitive ones included, by
+    # their paths from this package, such as ../albedo_protect or
+    # ../../vendor/mist. Their tests are not part of the source.
     local =
       map (p: dir + "/${p.path}")
       (lib.filter (p: p.source == "local") (builtins.fromTOML (builtins.readFile manifestFile)).packages);
@@ -28,18 +30,18 @@
     stdenv.mkDerivation {
       pname = name;
       inherit (config) version;
-      # Rooted at packages/, so each path dependency's `../<name>` resolves.
+      # Rooted at the repository, so each path dependency's relative path
+      # resolves to the same place it does in a checkout.
       src = lib.fileset.toSource {
-        inherit (workspace) root;
-        fileset = lib.fileset.unions ([
-            (dir + "/gleam.toml")
+        root = workspace.repo;
+        fileset = lib.fileset.unions (workspace.compiled dir
+          ++ [
             manifestFile
-            (dir + "/src")
             (lib.fileset.maybeMissing (dir + "/test"))
           ]
-          ++ lib.concatMap (other: [(other + "/gleam.toml") (other + "/src")]) local);
+          ++ lib.concatMap workspace.compiled local);
       };
-      sourceRoot = "source/${name}";
+      sourceRoot = "source/packages/${name}";
       nativeBuildInputs = [gleam beamPackages.erlang rebar3];
       buildPhase = ''
         runHook preBuild

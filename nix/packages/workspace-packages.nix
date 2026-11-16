@@ -1,18 +1,22 @@
 # The Gleam packages under packages/: every directory there with a gleam.toml.
 # Adding one needs no change here. See robot-docs/workspace-packages.md.
 {lib}: let
-  root = ../../packages;
+  # The repository: a package's path dependencies, such as ../albedo_protect
+  # or ../../vendor/mist, resolve inside it.
+  repo = ../..;
+  root = repo + "/packages";
   names = lib.attrNames (lib.filterAttrs
     (name: type: type == "directory" && builtins.pathExists (root + "/${name}/gleam.toml"))
     (builtins.readDir root));
   dir = name: root + "/${name}";
+  # What a project that depends on a Gleam package compiles: its gleam.toml,
+  # src and priv, so a change to its tests does not rebuild its dependents.
+  compiled = path: [
+    (path + "/gleam.toml")
+    (path + "/src")
+    (lib.fileset.maybeMissing (path + "/priv"))
+  ];
 in {
-  inherit root names dir;
-  # What a project that depends on them compiles: each package's gleam.toml and
-  # src, so a change to a package's tests does not rebuild its dependents.
-  sources = lib.fileset.unions (lib.concatMap (name: [
-      (dir name + "/gleam.toml")
-      (dir name + "/src")
-    ])
-    names);
+  inherit repo root names dir compiled;
+  sources = lib.fileset.unions (lib.concatMap (name: compiled (dir name)) names);
 }
