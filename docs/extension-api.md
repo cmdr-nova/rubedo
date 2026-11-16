@@ -6,10 +6,10 @@ behavior beside its signature. Gleam generates the function reference, type
 definitions, and module search from those sources. The source comments are
 canonical; this page does not maintain a second copy of the signatures.
 
-[Write an extension](extensions.md) provides a complete command and settings
-example. [Extension composition](../robot-docs/extensions.md) describes
-installation and selection, and [plugins](../robot-docs/plugins.md) describes
-contribution lifetimes and host callbacks.
+[Write an extension](extensions.md) walks through a complete extension.
+[Extension composition](../robot-docs/extensions.md) describes installation and
+selection, and [plugins](../robot-docs/plugins.md) describes contribution
+lifetimes and host callbacks.
 
 ## Build the function reference
 

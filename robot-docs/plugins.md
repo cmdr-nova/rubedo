@@ -7,8 +7,8 @@ contracts. See the
 [SDK helper contracts](extensions.md#sdk-imports-and-native-bindings) for HTTP,
 subprocesses, cache expiry, and background jobs. The
 [extension API reference](../docs/extension-api.md) provides function-level
-documentation; [Write an extension](../docs/extensions.md) gives a complete
-command and settings example.
+documentation; [Write an extension](../docs/extensions.md) walks through a
+complete extension that uses the common contributions.
 
 ## Session contributions
 

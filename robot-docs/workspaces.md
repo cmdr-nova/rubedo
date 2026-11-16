@@ -53,11 +53,13 @@ connection. Its module comment defines the cell encoding. Keep segments
 byte-identical across changes. The golden case in
 [`transfer_codec_test.erl`](../test/harness/transfer_codec_test.erl) pins the
 bytes and digest of a known export. Transfer adapters declare which extension
-data travels. A transfer is not ongoing synchronization between the daemons.
-After a move, extensions reach the session's new daemon through
-`host.Context.ask_moved`, and refuse arrivals for it through
-`extension.Daemon.tell_refused` and `hook_gone`. These callbacks keep relay and
-refusal behavior with [`moves`](../src/albedo/daemon/moves.gleam).
+data travels. See
+[carry rows when a session moves](../docs/extensions.md#carry-rows-when-a-session-moves)
+for an adapter's tables, shifts, and activation. A transfer is not ongoing
+synchronization between the daemons. After a move, extensions reach the
+session's new daemon through `host.Context.ask_moved`, and refuse arrivals for
+it through `extension.Daemon.tell_refused` and `hook_gone`. These callbacks keep
+relay and refusal behavior with [`moves`](../src/albedo/daemon/moves.gleam).
 
 ### Moves between versions
 

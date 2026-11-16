@@ -108,8 +108,10 @@ termination, and cell storage. Reach the kernel through Python bindings and host
 routes, not by driving cells. Shared helpers outside the SDK are
 [`albedo/clock`](../src/albedo/clock.gleam),
 [`albedo/text_scalars`](../src/albedo/text_scalars.gleam), and
-[`albedo/actor_call`](../src/albedo/actor_call.gleam). Use supplied host or
-session callbacks for daemon effects that the SDK does not expose. Follow the
+[`albedo/actor_call`](../src/albedo/actor_call.gleam). Transfer adapters import
+[`albedo/transfer`](../src/albedo/transfer.gleam) for the `Adapter`, `Table`,
+`Shift`, and `Activation` types. Use supplied host or session callbacks for
+daemon effects that the SDK does not expose. Follow the
 [shared contribution rules](contributing.md).
 
 The existing SDK modules are:
@@ -916,7 +918,10 @@ the provider's image limits. See
 Extensions can expose Python bindings, such as [MCP](mcp.md),
 [skills](skills.md), and [image generation](imagegen.md). Every session has the
 kernel these bindings load into, so a binding needs no requirement. A binding is
-an interface to its host routes, not a separate permission grant.
+an interface to its host routes, not a separate permission grant. Its module is
+`priv/python/albedo_plugins/<module>.py`, named in a `ToolPlugin`'s
+`python_modules`. See
+[add a Python binding](../docs/extensions.md#add-a-python-binding).
 
 An extension owns the tables it creates. Keep SQL that names those tables inside
 the owning extension and expose operations through its interfaces. Declare them

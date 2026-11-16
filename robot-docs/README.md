@@ -51,8 +51,9 @@ and the [repository agent instructions](../AGENTS.md).
 
 - [Extensions](extensions.md): the harness base, installation, selection, and
   composition.
-- [Write an extension](../docs/extensions.md): a Gleam command and settings
-  example, registration, and an offline daemon scenario.
+- [Write an extension](../docs/extensions.md): the checklist extension as a
+  worked example of tables, a Python binding, a command, a hook, a transfer
+  adapter, cleanup, registration, and daemon scenarios.
 - [Extension API reference](../docs/extension-api.md): function documentation,
   signatures, types, and SDK navigation.
 - [Plugins](plugins.md): extension contribution contracts.
