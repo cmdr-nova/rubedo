@@ -706,8 +706,32 @@ fn argument_reads(
         item,
         argument_context(scope.table.callbacks, resolved, position, label),
       )
+    // An optional callback, `Some(fn(context, ..) { .. })`.
+    glance.Call(_, wrapper, [glance.UnlabelledField(glance.Fn(..) as inner)]), _
+    ->
+      case is_some(scope, wrapper) {
+        True ->
+          function_reads(
+            scope,
+            env,
+            inner,
+            argument_context(scope.table.callbacks, resolved, position, label),
+          )
+        False -> expression_reads(scope, env, item)
+      }
     _, _ -> expression_reads(scope, env, item)
   }
+}
+
+/// Whether `function` names `gleam/option`'s `Some`.
+fn is_some(scope: Scope, function: glance.Expression) -> Bool {
+  let named = case function {
+    glance.Variable(_, name) -> resolve(scope, None, name)
+    glance.FieldAccess(_, glance.Variable(_, qualifier), name) ->
+      resolve(scope, Some(qualifier), name)
+    _ -> Error(Nil)
+  }
+  named == Ok(#("gleam/option", "Some"))
 }
 
 /// Reads in an anonymous function's body. Its annotated parameters bind

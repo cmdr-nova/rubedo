@@ -92,13 +92,23 @@ pub fn main() {
   let assert False =
     list.any(table.held, fn(entry) { entry.1 == "statuses_in" })
 
-  // Every context `fields` names resolves to the type that defines it.
+  // Every context `fields` names resolves to the type that defines it, and
+  // the storage handle and every record that carries one are contexts too,
+  // capability fields or not, inside the SDK or in a module its arguments
+  // name.
+  let contexts = list.map(table.contexts, fn(entry) { entry.2 })
   let assert True =
-    list.sort(list.map(table.contexts, fn(entry) { entry.2 }), string.compare)
-    == list.sort(
-      list.unique(list.map(table.fields, fn(entry) { entry.0 })),
-      string.compare,
+    list.all(table.fields, fn(entry) { list.contains(contexts, entry.0) })
+  let assert True =
+    list.all(
+      [
+        "storage.Storage", "hook.Context", "command.Invocation",
+        "compaction.Context",
+      ],
+      list.contains(contexts, _),
     )
+  // `command.Context` carries no handle, so it is not one.
+  let assert False = list.contains(contexts, "command.Context")
   // The SDK's constructors and functions say where the host calls extension
   // code with a context. Each argument whose type passes a context to a
   // function is a callback or a route list the rule follows, so a new plugin
@@ -122,6 +132,13 @@ pub fn main() {
         #("albedo/harness/sdk/service", "json", "extension.Daemon"),
         #("albedo/harness/sdk/extension", "Extension", "extension.Setup"),
         #("albedo/transfer", "Adapter", "transfer.BindingsContext"),
+        #("albedo/harness/sdk/extension", "HookPlugin", "hook.Context"),
+        // An optional callback: `Managed.hook`.
+        #("albedo/harness/sdk/extension", "Managed", "hook.Context"),
+        #("albedo/harness/sdk/extension", "ManagedPlugin", "storage.Storage"),
+        // A generic constructor, bound where `CommandPlugin` instantiates it.
+        #("albedo/harness/sdk/command", "Command", "command.Invocation"),
+        #("albedo/harness/compaction", "Strategy", "compaction.Context"),
       ],
       fn(expected) {
         list.any(table.callbacks, fn(entry) {
@@ -129,6 +146,24 @@ pub fn main() {
         })
       },
     )
+  // A shape the rule cannot follow is uncovered: a context in a callback's
+  // second parameter, directly or through a generic type an argument
+  // instantiates.
+  let shapes =
+    "import albedo/harness/sdk/command\nimport albedo/harness/sdk/hook\n"
+    <> "pub type Late(c) { Late(run: fn(Int, c) -> Nil) }\n"
+    <> "pub type Shape {\n"
+    <> "  HookSecond(ask: fn(Int, hook.Context) -> Nil)\n"
+    <> "  LateCommand(late: List(Late(command.Invocation)))\n"
+    <> "  Plain(late: Late(Int))\n"
+    <> "}\n"
+  let shaped = [#("src/albedo/harness/sdk/zz_shapes.gleam", shapes), ..real]
+  let assert [
+    #("albedo/harness/sdk/zz_shapes", "HookSecond", 0),
+    #("albedo/harness/sdk/zz_shapes", "Late", 0),
+  ] =
+    capability_table.uncovered(shaped, capability_table.load(shaped))
+    |> list.sort(fn(a, b) { string.compare(a.1, b.1) })
   let assert True =
     list.all(["ToolPlugin", "StartedTool", "Managed"], fn(name) {
       list.any(table.route_lists, fn(entry) {

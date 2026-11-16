@@ -6,14 +6,21 @@
 //// each (`fields`), the SDK functions that grant one (`functions`), and
 //// the SDK functions that read a session's history, which a handle bound
 //// to that session may call without one (`session_functions`).
-//// The context types are the types `fields` names. The SDK's public
-//// constructors and functions then say where the host calls extension
-//// code with a context: an argument whose type is a function taking a
-//// context first is a callback, and an argument whose type is a list of
-//// `#(namespace, handler)` route tuples, whose handler takes a context
-//// first, is a route list. Type aliases such as `host.Route` are expanded.
+//// The context types are the types `fields` names, the storage handle
+//// `storage.Storage` itself, and every public SDK record with a field that
+//// holds one, such as `hook.Context` or `command.Invocation`: the host hands
+//// each of them to extension code, with or without a capability field. The
+//// SDK's public constructors and functions then say where the host calls
+//// extension code with a context: an argument whose type is a function, or
+//// an `Option` of one, taking a context first is a callback, and an
+//// argument whose type is a list of `#(namespace, handler)` route tuples,
+//// whose handler takes a context first, is a route list. Type aliases such
+//// as `host.Route` are expanded, and a generic SDK type an argument
+//// instantiates, such as `command.Command(command.Invocation)`, has its
+//// type parameters bound, so its constructor's fields are callbacks too.
 
 import glance
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -26,6 +33,12 @@ pub const source = "src/albedo/harness/sdk/capability.gleam"
 
 /// The directory whose modules make up the SDK.
 const sdk = "src/albedo/harness/sdk/"
+
+/// The module and type of the storage handle the host passes extensions.
+const handle = #("albedo/harness/sdk/storage", "Storage")
+
+/// `gleam/option`'s `Option`, through which a callback may be optional.
+const option_type = #("gleam/option", "Option")
 
 pub type Table {
   Table(
@@ -164,7 +177,17 @@ pub fn load(files: List(#(String, String))) -> Table {
           }
         })
         |> list.sort(fn(a, b) { string.compare(a.source, b.source) })
+      // The project modules whose types the SDK's public arguments name,
+      // such as `harness/compaction`, hand extension code contexts too.
+      let modules =
+        list.append(
+          modules,
+          list.filter_map(referenced(modules), fn(path) {
+            parse("src/" <> path <> ".gleam")
+          }),
+        )
       let #(contexts, modules) = contexts_of(fields, modules, parse)
+      let contexts = list.append(contexts, handle_holders(modules, contexts))
       let found = Found(modules:, contexts:)
       let routes = route_aliases(found)
       let session_functions = triples(capability.module, "session_functions")
@@ -187,7 +210,11 @@ pub fn load(files: List(#(String, String))) -> Table {
         held:,
         context_holders: context_holders(found, holders),
         contexts:,
-        callbacks: arguments(found, callback),
+        callbacks: list.append(
+          arguments(found, callback),
+          instantiated(found, bound_callback),
+        )
+          |> list.unique,
         route_lists: arguments(found, route_list),
         routes:,
         sources: list.map(modules, fn(module) { module.source }),
@@ -283,6 +310,88 @@ fn contexts_of(
     }
   })
   |> fn(state) { #(list.reverse(state.0), state.1) }
+}
+
+/// The project modules outside the SDK that define a type named in a
+/// public SDK constructor's field or function's parameter.
+fn referenced(modules: List(Sdk)) -> List(String) {
+  list.flat_map(modules, fn(module) {
+    list.append(
+      list.flat_map(module.module.custom_types, fn(definition) {
+        let custom = definition.definition
+        case custom.publicity {
+          glance.Public ->
+            list.flat_map(custom.variants, fn(variant) {
+              list.map(variant.fields, fn(field) { field.item })
+            })
+          glance.Private -> []
+        }
+      }),
+      list.flat_map(module.module.functions, fn(definition) {
+        case definition.definition.publicity {
+          glance.Public ->
+            list.filter_map(definition.definition.parameters, fn(parameter) {
+              option.to_result(parameter.type_, Nil)
+            })
+          glance.Private -> []
+        }
+      }),
+    )
+    |> list.flat_map(named_modules(module, _))
+  })
+  |> list.unique
+  |> list.filter(fn(path) {
+    string.starts_with(path, "albedo/")
+    && !list.any(modules, fn(module) { module.path == path })
+  })
+}
+
+/// The modules of the named types inside a type written in `module`.
+fn named_modules(module: Sdk, type_: glance.Type) -> List(String) {
+  case type_ {
+    glance.NamedType(name:, module: qualifier, parameters:, ..) -> [
+      resolve_type(module, qualifier, name).0,
+      ..list.flat_map(parameters, named_modules(module, _))
+    ]
+    glance.TupleType(elements:, ..) ->
+      list.flat_map(elements, named_modules(module, _))
+    glance.FunctionType(parameters:, return:, ..) ->
+      list.flat_map([return, ..parameters], named_modules(module, _))
+    glance.VariableType(..) | glance.HoleType(..) -> []
+  }
+}
+
+/// The storage handle and the public SDK records with a field that holds
+/// one, besides `contexts`, as contexts named `alias.Type`.
+fn handle_holders(
+  modules: List(Sdk),
+  contexts: List(#(String, String, String)),
+) -> List(#(String, String, String)) {
+  list.flat_map(modules, fn(module) {
+    let alias = list.last(string.split(module.path, "/")) |> result.unwrap("")
+    list.filter_map(module.module.custom_types, fn(definition) {
+      let custom = definition.definition
+      let holds =
+        #(module.path, custom.name) == handle
+        || list.any(custom.variants, fn(variant) {
+          list.any(variant.fields, fn(field) {
+            case field.item {
+              glance.NamedType(name:, module: qualifier, ..) ->
+                resolve_type(module, qualifier, name) == handle
+              _ -> False
+            }
+          })
+        })
+      let known =
+        list.any(contexts, fn(entry) {
+          entry.0 == module.path && entry.1 == custom.name
+        })
+      case custom.publicity == glance.Public && holds && !known {
+        True -> Ok(#(module.path, custom.name, alias <> "." <> custom.name))
+        False -> Error(Nil)
+      }
+    })
+  })
 }
 
 /// The SDK record types that hold a field `session_functions` names, in a
@@ -464,8 +573,33 @@ fn expand(found: Found, written: Written, depth: Int) -> Written {
   }
 }
 
+/// The type parameters an instantiation binds, to the types written for
+/// them where it is instantiated.
+type Bindings =
+  Dict(String, Written)
+
 /// The context a type names, if it is one.
 fn context(found: Found, written: Written) -> Option(String) {
+  bound_context(found, written, dict.new())
+}
+
+/// `context`, with a type variable read through `bindings`.
+fn bound_context(
+  found: Found,
+  written: Written,
+  bindings: Bindings,
+) -> Option(String) {
+  case written.type_ {
+    glance.VariableType(name:, ..) ->
+      case dict.get(bindings, name) {
+        Ok(bound) -> context(found, bound)
+        Error(Nil) -> None
+      }
+    _ -> plain_context(found, written)
+  }
+}
+
+fn plain_context(found: Found, written: Written) -> Option(String) {
   case expand(found, written, 8) {
     Written(module, glance.NamedType(name:, module: qualifier, ..)) -> {
       let #(path, name) = resolve_type(module, qualifier, name)
@@ -481,11 +615,29 @@ fn context(found: Found, written: Written) -> Option(String) {
   }
 }
 
-/// The context a function type's first parameter receives.
+/// The context a function type's first parameter receives, also through
+/// an `Option` of the function.
 fn callback(found: Found, written: Written) -> Option(String) {
+  bound_callback(found, written, dict.new())
+}
+
+/// `callback`, with a type variable read through `bindings`.
+fn bound_callback(
+  found: Found,
+  written: Written,
+  bindings: Bindings,
+) -> Option(String) {
   case expand(found, written, 8) {
     Written(module, glance.FunctionType(parameters: [first, ..], ..)) ->
-      context(found, Written(module, first))
+      bound_context(found, Written(module, first), bindings)
+    Written(
+      module,
+      glance.NamedType(name:, module: qualifier, parameters: [inner], ..),
+    ) ->
+      case resolve_type(module, qualifier, name) == option_type {
+        True -> bound_callback(found, Written(module, inner), bindings)
+        False -> None
+      }
     _ -> None
   }
 }
@@ -583,6 +735,123 @@ fn arguments(
   })
 }
 
+/// A generic SDK custom type an argument type instantiates: the module that
+/// defines it, the type, and its parameters bound to the types written for
+/// them.
+type Instance {
+  Instance(module: Sdk, custom: glance.CustomType, bindings: Bindings)
+}
+
+/// Every instantiation of a generic SDK custom type in the type of a public
+/// SDK constructor or function argument, at any depth.
+fn instances(found: Found) -> List(Instance) {
+  list.flat_map(found.modules, fn(module) {
+    let types =
+      list.append(
+        list.flat_map(module.module.custom_types, fn(definition) {
+          let custom = definition.definition
+          case custom.publicity, custom.opaque_ {
+            glance.Public, False ->
+              list.flat_map(custom.variants, fn(variant) {
+                list.map(variant.fields, fn(field) { field.item })
+              })
+            _, _ -> []
+          }
+        }),
+        list.flat_map(module.module.functions, fn(definition) {
+          let function = definition.definition
+          case function.publicity {
+            glance.Public ->
+              list.filter_map(function.parameters, fn(parameter) {
+                option.to_result(parameter.type_, Nil)
+              })
+            glance.Private -> []
+          }
+        }),
+      )
+    list.flat_map(types, fn(type_) {
+      instances_in(found, Written(module, type_), 8)
+    })
+  })
+}
+
+fn instances_in(found: Found, written: Written, depth: Int) -> List(Instance) {
+  let Written(module, type_) = written
+  let deeper = fn(type_) {
+    case depth > 0 {
+      True -> instances_in(found, Written(module, type_), depth - 1)
+      False -> []
+    }
+  }
+  case type_ {
+    glance.NamedType(name:, module: qualifier, parameters:, ..) -> {
+      let #(path, name) = resolve_type(module, qualifier, name)
+      let own =
+        list.filter_map(found.modules, fn(defining) {
+          use <- bool.guard(defining.path != path, Error(Nil))
+          list.find_map(defining.module.custom_types, fn(definition) {
+            let custom = definition.definition
+            case
+              custom.name == name
+              && custom.parameters != []
+              && list.length(custom.parameters) == list.length(parameters)
+            {
+              True ->
+                Ok(Instance(
+                  defining,
+                  custom,
+                  list.zip(
+                    custom.parameters,
+                    list.map(parameters, Written(module, _)),
+                  )
+                    |> dict.from_list,
+                ))
+              False -> Error(Nil)
+            }
+          })
+        })
+      list.append(own, list.flat_map(parameters, deeper))
+    }
+    glance.TupleType(elements:, ..) -> list.flat_map(elements, deeper)
+    glance.FunctionType(parameters:, return:, ..) ->
+      list.flat_map([return, ..parameters], deeper)
+    glance.VariableType(..) | glance.HoleType(..) -> []
+  }
+}
+
+/// The fields of each instantiated generic SDK type's public constructors
+/// whose bound type `classify` gives a context: module, constructor,
+/// position, label, context, as `arguments` lays them out.
+fn instantiated(
+  found: Found,
+  classify: fn(Found, Written, Bindings) -> Option(String),
+) -> List(#(String, String, Int, String, String)) {
+  list.flat_map(instances(found), fn(instance) {
+    case instance.custom.publicity, instance.custom.opaque_ {
+      glance.Public, False ->
+        list.flat_map(instance.custom.variants, fn(variant) {
+          list.index_map(variant.fields, fn(field, position) {
+            let label = case field {
+              glance.LabelledVariantField(label:, ..) -> label
+              glance.UnlabelledVariantField(..) -> ""
+            }
+            classify(
+              found,
+              Written(instance.module, field.item),
+              instance.bindings,
+            )
+            |> option.map(fn(context) {
+              #(instance.module.path, variant.name, position, label, context)
+            })
+            |> option.to_result(Nil)
+          })
+          |> result.values
+        })
+      _, _ -> []
+    }
+  })
+}
+
 /// The public SDK constructor and function arguments whose type mentions a
 /// context inside a function type, which `callbacks` and `route_lists` do
 /// not cover: module, name, and position. A new argument shape the lint
@@ -603,23 +872,36 @@ pub fn uncovered(
     list.append(table.callbacks, table.route_lists)
     |> list.map(fn(entry) { #(entry.0, entry.1, entry.2) })
     |> set.from_list
-  arguments(found, fn(found, written) {
-    case mentions(found, written, False, 8) {
+  let mentioned = fn(found, written, bindings) {
+    case mentions(found, written, bindings, False, 8) {
       True -> Some("")
       False -> None
     }
-  })
+  }
+  list.append(
+    arguments(found, fn(found, written) {
+      mentioned(found, written, dict.new())
+    }),
+    instantiated(found, mentioned),
+  )
   |> list.map(fn(entry) { #(entry.0, entry.1, entry.2) })
   |> list.unique
   |> list.filter(fn(entry) { !set.contains(covered, entry) })
 }
 
 /// Whether a type names a context in a function type's parameters,
-/// anywhere inside it.
-fn mentions(found: Found, written: Written, inside: Bool, depth: Int) -> Bool {
+/// anywhere inside it, reading a type variable through `bindings`.
+fn mentions(
+  found: Found,
+  written: Written,
+  bindings: Bindings,
+  inside: Bool,
+  depth: Int,
+) -> Bool {
   let Written(module, type_) = expand(found, written, 8)
   let deeper = fn(type_, inside) {
-    depth > 0 && mentions(found, Written(module, type_), inside, depth - 1)
+    depth > 0
+    && mentions(found, Written(module, type_), bindings, inside, depth - 1)
   }
   case type_ {
     glance.NamedType(parameters:, ..) ->
@@ -628,6 +910,12 @@ fn mentions(found: Found, written: Written, inside: Bool, depth: Int) -> Bool {
     glance.TupleType(elements:, ..) -> list.any(elements, deeper(_, inside))
     glance.FunctionType(parameters:, return:, ..) ->
       list.any(parameters, deeper(_, True)) || deeper(return, inside)
-    glance.VariableType(..) | glance.HoleType(..) -> False
+    glance.VariableType(name:, ..) ->
+      case dict.get(bindings, name) {
+        Ok(bound) ->
+          depth > 0 && mentions(found, bound, dict.new(), inside, depth - 1)
+        Error(Nil) -> False
+      }
+    glance.HoleType(..) -> False
   }
 }
