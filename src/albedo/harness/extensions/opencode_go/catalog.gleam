@@ -7,7 +7,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/model_lists
 import albedo/harness/sdk/settings
-import albedo/openai_api/catalog as model_catalog
+import albedo_openai/catalog as model_catalog
 import gleam/bool
 import gleam/int
 import gleam/list

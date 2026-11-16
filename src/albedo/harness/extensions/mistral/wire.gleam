@@ -4,9 +4,6 @@
 //// fields and the tool call ids Mistral accepts.
 
 import albedo/harness/sdk/network_context
-import albedo/openai_api
-import albedo/openai_api/request as shared
-import albedo/openai_api/stream
 import albedo_bytes/scalars
 import albedo_model.{
   type Control, type Error, type Event, type Input, type Request, type Turn,
@@ -15,6 +12,9 @@ import albedo_model.{
 } as types
 import albedo_model/refusal as openai_refusal
 import albedo_model_stream.{type Reducer}
+import albedo_openai
+import albedo_openai/request as shared
+import albedo_openai/stream
 import albedo_sse as sse
 import gleam/bit_array
 import gleam/crypto
@@ -28,11 +28,11 @@ import gleam/string
 import gleam/string_tree.{type StringTree}
 
 pub type Client {
-  Client(connection: openai_api.Client, session_id: String)
+  Client(connection: albedo_openai.Client, session_id: String)
 }
 
 pub fn client(base_url: String, key: String, session: String) -> Client {
-  Client(openai_api.client(ChatCompletions, base_url, key), session)
+  Client(albedo_openai.client(ChatCompletions, base_url, key), session)
 }
 
 pub fn stream(
@@ -40,11 +40,11 @@ pub fn stream(
   request: Request,
   on_event: fn(Event) -> Control,
 ) -> Result(Turn, Error) {
-  use _ <- result.try(openai_api.validate_client(client.connection))
+  use _ <- result.try(albedo_openai.validate_client(client.connection))
   use _ <- result.try(
     case
       string.trim(client.session_id) == ""
-      || openai_api.unsafe_header(client.session_id)
+      || albedo_openai.unsafe_header(client.session_id)
     {
       True -> Error(types.InvalidRequest("invalid Mistral session identity"))
       False -> Ok(Nil)
@@ -52,12 +52,14 @@ pub fn stream(
   )
   use request <- result.try(prepare(request))
   use prepared <- result.try(
-    openai_api.encode_request(client.connection, request, fn(protocol, request) {
-      encode(client.session_id, protocol, request)
-    }),
+    albedo_openai.encode_request(
+      client.connection,
+      request,
+      fn(protocol, request) { encode(client.session_id, protocol, request) },
+    ),
   )
-  openai_api.exchange(
-    openai_api.Exchange(..prepared, refusal: refusal),
+  albedo_openai.exchange(
+    albedo_openai.Exchange(..prepared, refusal: refusal),
     network_context.transport(),
     reducer(),
     on_event,

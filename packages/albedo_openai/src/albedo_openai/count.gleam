@@ -2,9 +2,9 @@
 //// takes: the fields of a Responses request that shape its input, without
 //// the ones that only steer generation or transport.
 
-import albedo/openai_api/bridge
-import albedo/openai_api/request as encode
 import albedo_model.{type Error, type Request, Responses} as types
+import albedo_openai/bridge
+import albedo_openai/request as encode
 import gleam/json.{type Json}
 import gleam/option.{None, Some}
 import gleam/result

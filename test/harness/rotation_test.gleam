@@ -14,12 +14,12 @@ import albedo/harness/sdk/auth_accounts
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment
-import albedo/harness/sdk/opencode_gateway as gateway
 import albedo/harness/sdk/rotation
-import albedo/openai_api
 import albedo_clock
 import albedo_model as types
 import albedo_model/refusal
+import albedo_openai
+import albedo_openai/opencode as gateway
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process
@@ -52,7 +52,7 @@ const capacity =
   "{\"error\":{\"code\":429,\"status\":\"RESOURCE_EXHAUSTED\",\"message\":\"No capacity available for model\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"MODEL_CAPACITY_EXHAUSTED\"}]}}"
 
 fn request() -> types.Request {
-  openai_api.request("gemini-3-flash", [types.User("hi")])
+  albedo_openai.request("gemini-3-flash", [types.User("hi")])
 }
 
 /// Answers 429 with `body` for the listed accounts and fails plainly for any
@@ -273,7 +273,7 @@ pub fn antigravity_claude_quota_leaves_gemini_served_test() -> Nil {
   rotation.stream(
     claude_pool,
     first,
-    openai_api.request("claude-sonnet-4-6", [types.User("hi")]),
+    albedo_openai.request("claude-sonnet-4-6", [types.User("hi")]),
     fn(_) { types.Continue },
     rotation.Budget(8, 0, no_wait, False),
     fn(_) { Nil },
@@ -318,7 +318,7 @@ pub fn antigravity_claude_quota_leaves_gemini_served_test() -> Nil {
   rotation.stream(
     both_claude_pool,
     c1,
-    openai_api.request("claude-sonnet-4-6", [types.User("hi")]),
+    albedo_openai.request("claude-sonnet-4-6", [types.User("hi")]),
     fn(_) { types.Continue },
     rotation.Budget(
       8,
@@ -619,7 +619,7 @@ pub fn openai_rotates_only_between_explicit_key_accounts_test() -> Nil {
       ),
     ),
     first,
-    openai_api.request("qwen3.8-max", [types.User("hi")]),
+    albedo_openai.request("qwen3.8-max", [types.User("hi")]),
     fn(_) { types.Continue },
     rotation.Budget(8, 0, no_wait, False),
     fn(_) { Nil },
@@ -666,7 +666,7 @@ pub fn opencode_go_rotates_and_sends_session_header_test() -> Nil {
       ),
     ),
     first,
-    openai_api.request("glm-5.3-flash", [types.User("hi")]),
+    albedo_openai.request("glm-5.3-flash", [types.User("hi")]),
     fn(_) { types.Continue },
     rotation.Budget(8, 0, no_wait, False),
     fn(_) { Nil },

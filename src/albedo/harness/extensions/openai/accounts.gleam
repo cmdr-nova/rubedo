@@ -3,7 +3,7 @@
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
-import albedo/openai_api/catalog
+import albedo_openai/catalog
 import gleam/list
 import gleam/option.{Some}
 import gleam/result

@@ -2,9 +2,9 @@
 //// what it has not: it starts high, follows the reports, and stays apart
 //// from what was measured.
 
-import albedo/openai_api
 import albedo_model as types
 import albedo_model/size
+import albedo_openai
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
@@ -15,7 +15,7 @@ fn route(name: String) -> size.Route {
 }
 
 fn request(bytes: Int) -> types.Request {
-  openai_api.request("model", [types.User(string.repeat("x", bytes))])
+  albedo_openai.request("model", [types.User(string.repeat("x", bytes))])
 }
 
 pub fn a_route_without_reports_prices_high_test() -> Nil {

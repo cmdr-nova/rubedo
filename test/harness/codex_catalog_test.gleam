@@ -5,9 +5,9 @@ import albedo/harness/extensions/codex/catalog
 import albedo/harness/extensions/codex/extension as codex
 import albedo/harness/extensions/codex/wire as codex_wire
 import albedo/harness/sdk/extension
-import albedo/openai_api
 import albedo_clock
 import albedo_model as types
+import albedo_openai
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/json
@@ -225,7 +225,7 @@ pub fn refresh_orders_version_freshness_and_conditional_requests_test() -> Nil {
   // below; a model the backend does not list takes none.
   let asked =
     types.Request(
-      ..openai_api.request("reasoner", []),
+      ..albedo_openai.request("reasoner", []),
       options: types.Options(..types.defaults, effort: Some(types.Medium)),
     )
   let assert Some(types.Low) =
@@ -427,26 +427,29 @@ pub fn blue_request_gate_rejects_rotation_bearer_change_and_provider_failure_tes
     "{\"models\":[{\"slug\":\"reasoner\",\"available_access_programs\":{\"cyber\":[\"daybreak_blue\"]}}]}"
   let standard =
     "{\"models\":[{\"slug\":\"reasoner\",\"available_access_programs\":{\"cyber\":[]}}]}"
-  let request = openai_api.request("reasoner", [types.User("hello")])
+  let request = albedo_openai.request("reasoner", [types.User("hello")])
   let verify = fn(home, bearer, account, model) {
     catalog.blue_model_at(home, bearer, account, model, 10_000, get)
   }
   let first =
     codex_wire.Client(
-      openai_api.Client(types.Responses, "", "bearer-one", 1000, 1_000_000),
+      albedo_openai.Client(types.Responses, "", "bearer-one", 1000, 1_000_000),
       "account-one",
       "s",
     )
   let rotated =
     codex_wire.Client(
       ..first,
-      connection: openai_api.Client(..first.connection, api_key: "bearer-two"),
+      connection: albedo_openai.Client(
+        ..first.connection,
+        api_key: "bearer-two",
+      ),
       account_id: "account-two",
     )
   let replaced =
     codex_wire.Client(
       ..first,
-      connection: openai_api.Client(
+      connection: albedo_openai.Client(
         ..first.connection,
         api_key: "replaced-bearer",
       ),
@@ -464,7 +467,7 @@ pub fn blue_request_gate_rejects_rotation_bearer_change_and_provider_failure_tes
   // Auto-summary is another session-model request. Its Blue-only input must
   // pass the same account-scoped gate, never a Standard fallback stream.
   let summary =
-    openai_api.request("reasoner", [types.User("Blue-only summary context")])
+    albedo_openai.request("reasoner", [types.User("Blue-only summary context")])
   let assert Ok(summary_blue) =
     codex.request_for_cyber_with(
       home,

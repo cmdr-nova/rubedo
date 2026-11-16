@@ -8,8 +8,8 @@ import albedo/gemini_api/stream
 import albedo/harness/extensions/vertex/fast as vertex_fast
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/token_count
-import albedo/openai_api
 import albedo_model.{type Error, type Request, InvalidRequest} as types
+import albedo_openai
 import gleam/bool
 import gleam/json
 import gleam/option.{None}
@@ -32,7 +32,7 @@ pub fn stream_for_mode(
     request,
     fast,
   ))
-  openai_api.exchange(
+  albedo_openai.exchange(
     exchange,
     network_context.transport(),
     stream.reducer(),
@@ -45,7 +45,7 @@ pub fn encode(
   project: String,
   location: String,
   request: Request,
-) -> Result(openai_api.Exchange, Error) {
+) -> Result(albedo_openai.Exchange, Error) {
   encode_for_mode(token, project, location, request, False)
 }
 
@@ -56,7 +56,7 @@ pub fn encode_for_mode(
   location: String,
   request: Request,
   fast: Bool,
-) -> Result(openai_api.Exchange, Error) {
+) -> Result(albedo_openai.Exchange, Error) {
   use <- bool.guard(
     !string.contains(string.lowercase(request.model), "gemini"),
     Error(InvalidRequest(
@@ -78,7 +78,7 @@ pub fn encode_for_mode(
     <> "/publishers/google/models/"
     <> request.model
     <> ":streamGenerateContent?alt=sse"
-  Ok(openai_api.Exchange(
+  Ok(albedo_openai.Exchange(
     endpoint(location) <> path,
     [
       #("authorization", "Bearer " <> token),

@@ -2,8 +2,8 @@
 //// offline tests exercise the production attempt guard and both wire encodings.
 
 import albedo/harness/extensions/openai/fast
-import albedo/openai_api/request
 import albedo_model as types
+import albedo_openai/request
 import gleam/dynamic/decode
 import gleam/json
 import gleam/option.{None, Some}

@@ -7,9 +7,9 @@ import albedo/harness/extensions/codex/wire as codex_wire
 import albedo/harness/sdk/credentials as credential_sdk
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/rotation
-import albedo/openai_api
 import albedo_clock
 import albedo_model as types
+import albedo_openai
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -206,7 +206,7 @@ pub fn fast_mode_is_resolved_again_for_each_rotated_account_test() -> Nil {
   let tried = process.new_subject()
   let usage_limit =
     "{\"error\":{\"type\":\"usage_limit_reached\",\"resets_in_seconds\":3600}}"
-  let request = openai_api.request("gpt-5.5", [types.User("hi")])
+  let request = albedo_openai.request("gpt-5.5", [types.User("hi")])
   rotation.stream(
     codex.pool(home, session, True, fn(client, request, _) {
       let account = client.account_id
@@ -287,7 +287,7 @@ pub fn a_limited_account_hands_the_same_request_to_the_next_test() -> Nil {
   let tried = process.new_subject()
   let body =
     "{\"error\":{\"type\":\"usage_limit_reached\",\"resets_in_seconds\":3600}}"
-  let request = openai_api.request("gpt-5.5", [types.User("hi")])
+  let request = albedo_openai.request("gpt-5.5", [types.User("hi")])
   rotate(
     home,
     "swarm-session",
@@ -308,7 +308,7 @@ pub fn a_burst_rate_limit_body_rotates_test() -> Nil {
   let _ = write(home, "creds.json", credentials)
   let #(_, first) = codex_client(home, "burst-session")
   let tried = process.new_subject()
-  let request = openai_api.request("gpt-6-luna", [types.User("hi")])
+  let request = albedo_openai.request("gpt-6-luna", [types.User("hi")])
   rotate(
     home,
     "burst-session",
@@ -339,7 +339,7 @@ pub fn a_rate_limit_rotates_too_and_stops_when_all_are_busy_test() -> Nil {
       first.client.connection.api_key,
       second.client.connection.api_key,
     ])
-  let request = openai_api.request("gpt-5.5", [types.User("hi")])
+  let request = albedo_openai.request("gpt-5.5", [types.User("hi")])
   let paused = process.new_subject()
   let assert Error(types.Refused(types.RateLimited(_), Some(429), _)) =
     rotate(
@@ -364,7 +364,7 @@ pub fn a_usage_limit_on_every_account_does_not_wait_test() -> Nil {
   let tried = process.new_subject()
   let body =
     "{\"error\":{\"type\":\"usage_limit_reached\",\"resets_in_seconds\":3600}}"
-  let request = openai_api.request("gpt-6-luna", [types.User("hi")])
+  let request = albedo_openai.request("gpt-6-luna", [types.User("hi")])
   let assert Error(types.Refused(types.RateLimited(_), Some(429), _)) =
     rotate(
       home,

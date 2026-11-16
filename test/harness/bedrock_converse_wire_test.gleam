@@ -6,8 +6,8 @@ import albedo/harness/extensions/bedrock/converse_stream
 import albedo/harness/extensions/bedrock/converse_wire as wire
 import albedo/harness/extensions/bedrock/fast
 import albedo/harness/extensions/bedrock/wire as messages
-import albedo/openai_api
 import albedo_model as types
+import albedo_openai
 import aws_sigv4
 import gleam/bit_array
 import gleam/crypto
@@ -130,7 +130,7 @@ pub fn model_arns_are_one_encoded_segment_and_synchronous_path_differs_test() ->
   let path = wire.model_path(arn)
   assert string.contains(path, "inference-profile%2Fus.meta.llama%3A0")
   assert wire.model_path("a b%+") == "/model/a%20b%25%2B/converse-stream"
-  let assert Ok(openai_api.Exchange(url: url, headers: headers, ..)) =
+  let assert Ok(albedo_openai.Exchange(url: url, headers: headers, ..)) =
     wire.encode_for_operation(
       messages.Bearer("fixture"),
       endpoint,

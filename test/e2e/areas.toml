@@ -31,7 +31,7 @@
   "mistral_test.py",
   "network_test.py",
 ]
-"src/albedo/openai_api/catalog.gleam" = [
+"packages/albedo_openai/src/albedo_openai/catalog.gleam" = [
   "model_catalogs_test.py",
   "mistral_test.py",
 ]
@@ -560,9 +560,24 @@
   "prompt_test.py",
   "provider_protocols_test.py",
 ]
-"src/albedo/openai_api/bridge.gleam" = [
+"packages/albedo_openai/src/albedo_openai/bridge.gleam" = [
   "github_copilot_test.py",
   "provider_protocols_test.py",
+]
+"packages/albedo_openai/src/albedo_openai/opencode.gleam" = [
+  "provider_protocols_test.py",
+  "opencode_go_login_test.py",
+]
+# The OpenAI-compatible wire most providers and the fake provider speak.
+"packages/albedo_openai/**" = [
+  "provider_protocols_test.py",
+  "integration_test.py",
+  "context_test.py",
+  "prompt_test.py",
+  "key_endpoints_test.py",
+  "github_copilot_test.py",
+  "mistral_test.py",
+  "perplexity_test.py",
 ]
 "src/albedo/harness/extensions/antigravity/**" = [
   "antigravity_test.py",
@@ -981,10 +996,6 @@
   "acp_daemon_test.py",
   "mcp_test.py",
   "mcp_ownership_test.py",
-]
-"src/albedo/harness/sdk/opencode_gateway.gleam" = [
-  "provider_protocols_test.py",
-  "opencode_go_login_test.py",
 ]
 "packages/albedo_bytes/src/albedo_bytes/term.gleam" = ["model_catalogs_test.py"]
 "packages/albedo_bytes/src/albedo_bytes/text.gleam" = [

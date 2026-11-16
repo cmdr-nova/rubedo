@@ -3,8 +3,8 @@
 
 import albedo/harness/extensions/claude/catalog
 import albedo/harness/sdk/extension
-import albedo/openai_api
 import albedo_model as types
+import albedo_openai
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json
@@ -70,7 +70,7 @@ pub fn an_effort_goes_out_as_the_nearest_listed_level_test() -> Nil {
       efforts: model.efforts,
     )
   let sent = fn(effort) {
-    let base = openai_api.request(model.id, [])
+    let base = albedo_openai.request(model.id, [])
     types.Request(
       ..base,
       options: types.Options(..base.options, effort: Some(effort)),

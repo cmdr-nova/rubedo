@@ -3,12 +3,12 @@
 //// a server whose timing the fake E2E provider does not control.
 
 import albedo/harness/extensions/mcp/http as mcp_http
-import albedo/openai_api
-import albedo/openai_api/stream as reducer
 import albedo_http
 import albedo_model as types
 import albedo_model/refusal
 import albedo_model_stream/http
+import albedo_openai
+import albedo_openai/stream as reducer
 import gleam/option.{None, Some}
 import gleam/string_tree
 import gleeunit/should
@@ -36,8 +36,8 @@ const closed = "http://127.0.0.1:1/v1/responses"
 pub fn invalid_headers_are_nonretryable_for_streams_and_bodies_test() -> Nil {
   let headers = [#("Authorization", "fixture-secret\r\nx-injected: yes")]
   let expected = Error(types.InvalidRequest("invalid HTTP headers"))
-  openai_api.exchange(
-    openai_api.Exchange(
+  albedo_openai.exchange(
+    albedo_openai.Exchange(
       closed,
       headers,
       string_tree.new(),
@@ -77,8 +77,8 @@ pub fn invalid_headers_are_nonretryable_for_streams_and_bodies_test() -> Nil {
 /// not the first-event deadline.
 pub fn the_first_event_deadline_outlasts_keepalives_test() -> Nil {
   let fixture = start()
-  openai_api.exchange(
-    openai_api.Exchange(
+  albedo_openai.exchange(
+    albedo_openai.Exchange(
       url(fixture),
       [],
       string_tree.new(),

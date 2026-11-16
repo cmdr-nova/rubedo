@@ -23,9 +23,9 @@ import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/web_search
-import albedo/openai_api
 import albedo_clock
 import albedo_model as types
+import albedo_openai
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -269,7 +269,7 @@ fn upstream(
             [],
             replay,
           ))
-          openai_api.exchange(
+          albedo_openai.exchange(
             exchange,
             network_context.transport(),
             stream.reducer(resolved_model),

@@ -1,8 +1,8 @@
--module(albedo_openai_json).
+-module(albedo_openai_ffi).
 
 %% Coalesces encoded request JSON. This stays Erlang because it walks untyped
 %% iodata, telling binaries, byte integers, nested lists, and the transport's
-%% body parts (tuples, see request_body.gleam) apart with guards. A Gleam
+%% body parts (tuples, see albedo_http/body.gleam) apart with guards. A Gleam
 %% version would test every fragment through Dynamic on the request-encoding
 %% hot path.
 -export([flatten/1]).

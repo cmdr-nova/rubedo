@@ -5,10 +5,10 @@
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
-import albedo/openai_api
 import albedo_bytes/scalars
 import albedo_model as types
 import albedo_model_stream
+import albedo_openai
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
@@ -111,7 +111,7 @@ fn short(detail: String) -> String {
 /// `initial`, as the stream left it. `hear` answers True once the answer is
 /// complete; a stream that simply ends is complete too.
 pub fn listen(
-  exchange: openai_api.Exchange,
+  exchange: albedo_openai.Exchange,
   initial: state,
   hear: fn(state, String) -> Result(#(state, Bool), types.Error),
 ) -> Result(state, String) {
@@ -136,9 +136,12 @@ pub fn listen(
       done,
     )
   use _ <- result.try(
-    openai_api.exchange(exchange, network_context.transport(), reducer, fn(_) {
-      types.Continue
-    })
+    albedo_openai.exchange(
+      exchange,
+      network_context.transport(),
+      reducer,
+      fn(_) { types.Continue },
+    )
     |> result.map_error(failure),
   )
   process.receive(heard, 0)

@@ -11,10 +11,10 @@ import albedo/harness/extensions/bedrock/wire
 import albedo/harness/sdk/extension as harness_extension
 import albedo/harness/sdk/key_environment
 import albedo/harness/sdk/store
-import albedo/openai_api
 import albedo_model as types
 import albedo_model/cost
 import albedo_model_stream.{type Reducer}
+import albedo_openai
 import aws_sigv4
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -56,7 +56,7 @@ fn exchange(
   auth: wire.Auth,
   base_url: String,
   input: List(types.Input),
-) -> Result(openai_api.Exchange, types.Error) {
+) -> Result(albedo_openai.Exchange, types.Error) {
   wire.encode(
     auth,
     base_url,
@@ -66,7 +66,7 @@ fn exchange(
 }
 
 fn body(input: List(types.Input)) -> Dynamic {
-  let assert Ok(openai_api.Exchange(body: body, ..)) =
+  let assert Ok(albedo_openai.Exchange(body: body, ..)) =
     exchange(wire.Bearer("key"), runtime_url, input)
   let assert Ok(value) = json.parse(string_tree.to_string(body), decode.dynamic)
   value
@@ -84,10 +84,10 @@ pub fn encode_rejects_a_host_that_is_not_bedrock_runtime_or_mantle_test() -> Nil
 }
 
 pub fn encode_accepts_both_bedrock_endpoints_and_keeps_their_region_test() -> Nil {
-  let assert Ok(openai_api.Exchange(url: on_runtime, ..)) =
+  let assert Ok(albedo_openai.Exchange(url: on_runtime, ..)) =
     exchange(wire.Bearer("key"), runtime_url, [types.User("hi")])
   assert on_runtime == runtime_url <> "/anthropic/v1/messages"
-  let assert Ok(openai_api.Exchange(url: on_mantle, ..)) =
+  let assert Ok(albedo_openai.Exchange(url: on_mantle, ..)) =
     exchange(wire.Bearer("key"), "https://bedrock-mantle.eu-west-1.api.aws", [
       types.User("hi"),
     ])
@@ -107,12 +107,12 @@ pub fn encode_rejects_models_outside_the_claude_family_test() -> Nil {
 }
 
 pub fn encode_sends_the_bearer_key_as_x_api_key_and_signs_with_sigv4_otherwise_test() -> Nil {
-  let assert Ok(openai_api.Exchange(headers: bearer_headers, ..)) =
+  let assert Ok(albedo_openai.Exchange(headers: bearer_headers, ..)) =
     exchange(wire.Bearer("my-key"), runtime_url, [types.User("hi")])
   assert header(bearer_headers, "x-api-key") == "my-key"
   assert list.find(bearer_headers, fn(h) { h.0 == "authorization" })
     == Error(Nil)
-  let assert Ok(openai_api.Exchange(headers: sigv4_headers, ..)) =
+  let assert Ok(albedo_openai.Exchange(headers: sigv4_headers, ..)) =
     exchange(wire.SigV4(creds()), runtime_url, [types.User("hi")])
   assert string.starts_with(
     header(sigv4_headers, "authorization"),
@@ -164,7 +164,7 @@ pub fn replay_keeps_text_and_tool_calls_but_drops_thinking_test() -> Nil {
   assert at(call, ["id"], decode.string) == "call-1"
   assert at(call, ["name"], decode.string) == "bash"
   assert at(call, ["input", "cmd"], decode.string) == "ls"
-  let assert Ok(openai_api.Exchange(body: raw, ..)) =
+  let assert Ok(albedo_openai.Exchange(body: raw, ..)) =
     exchange(wire.Bearer("key"), runtime_url, [
       types.User("go"),
       types.Replay(item),
@@ -193,7 +193,7 @@ pub fn tool_choice_and_effort_encode_as_documented_fields_test() -> Nil {
         effort: Some(types.High),
       ),
     )
-  let assert Ok(openai_api.Exchange(body: raw, ..)) =
+  let assert Ok(albedo_openai.Exchange(body: raw, ..)) =
     wire.encode(wire.Bearer("key"), runtime_url, epoch, configured)
   let assert Ok(value) = json.parse(string_tree.to_string(raw), decode.dynamic)
   assert at(value, ["system"], decode.string) == "be nice"
@@ -221,7 +221,7 @@ pub fn tool_schemas_flatten_anthropic_combinators_test() -> Nil {
       Some(100),
       types.defaults,
     )
-  let assert Ok(openai_api.Exchange(body: raw, ..)) =
+  let assert Ok(albedo_openai.Exchange(body: raw, ..)) =
     wire.encode(wire.Bearer("key"), runtime_url, epoch, configured)
   let assert Ok(parsed) = json.parse(string_tree.to_string(raw), decode.dynamic)
   let assert [tool_entry] = at(parsed, ["tools"], decode.list(decode.dynamic))

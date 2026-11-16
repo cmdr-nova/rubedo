@@ -4,10 +4,10 @@
 
 import albedo/harness/extensions/bedrock/converse_stream
 import albedo/harness/sdk/network_context
-import albedo/openai_api
 import albedo_model as types
 import albedo_model_stream.{type Reducer}
 import albedo_model_stream/http
+import albedo_openai
 import aws_event_stream as eventstream
 import gleam/dynamic/decode
 import gleam/int
@@ -20,13 +20,13 @@ import gleam/string
 const max_frame_bytes = 8_388_608
 
 pub fn exchange(
-  exchange: openai_api.Exchange,
+  exchange: albedo_openai.Exchange,
   reducer: Reducer,
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
   use _ <- result.try(validate(exchange))
   http.exchange(
-    openai_api.to_pump(exchange),
+    albedo_openai.to_pump(exchange),
     network_context.transport(),
     wire(),
     reducer,
@@ -63,7 +63,7 @@ fn wire() -> http.Wire(eventstream.Decoder, eventstream.Message) {
   )
 }
 
-fn validate(exchange: openai_api.Exchange) -> Result(Nil, types.Error) {
+fn validate(exchange: albedo_openai.Exchange) -> Result(Nil, types.Error) {
   case exchange.timeout_ms <= 0 || exchange.max_event_bytes < 16 {
     True ->
       Error(types.InvalidRequest("timeouts and frame limits must be positive"))
@@ -94,13 +94,13 @@ fn binary_stream(headers: List(#(String, String))) -> Bool {
 /// One nonstreaming Converse POST. Production model loops use exchange; this
 /// helper shares the request/turn wire contract without event framing.
 pub fn exchange_sync(
-  exchange: openai_api.Exchange,
+  exchange: albedo_openai.Exchange,
   model: String,
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
   use _ <- result.try(validate(exchange))
   http.with_body(
-    openai_api.to_pump(exchange),
+    albedo_openai.to_pump(exchange),
     network_context.transport(),
     int.min(exchange.max_event_bytes, max_frame_bytes),
     True,

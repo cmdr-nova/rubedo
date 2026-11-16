@@ -4,10 +4,10 @@
 import albedo/anthropic_api/refusal
 import albedo/harness/extensions/bedrock/converse_http
 import albedo/harness/extensions/bedrock/converse_stream
-import albedo/openai_api
 import albedo_clock
 import albedo_model as types
 import albedo_model_stream.{type Reducer}
+import albedo_openai
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/json
@@ -63,8 +63,8 @@ fn event(name: String, payload: String) -> BitArray {
   )
 }
 
-fn request(fixture: Fixture) -> openai_api.Exchange {
-  openai_api.Exchange(
+fn request(fixture: Fixture) -> albedo_openai.Exchange {
+  albedo_openai.Exchange(
     url(fixture),
     [],
     string_tree.new(),
@@ -207,7 +207,7 @@ pub fn fragmented_binary_frames_deliver_callbacks_and_finish_only_at_eof_test() 
 pub fn binary_content_type_is_required_even_if_sse_requirement_is_disabled_test() -> Nil {
   let fixture = start(200, "text/event-stream", [Headers])
   let exchange =
-    openai_api.Exchange(..request(fixture), require_event_stream: False)
+    albedo_openai.Exchange(..request(fixture), require_event_stream: False)
   let assert Error(types.InvalidEvent(reason)) =
     converse_http.exchange(exchange, reducer(), fn(_) { types.Continue })
   string.contains(reason, "application/vnd.amazon.eventstream")
@@ -353,7 +353,10 @@ pub fn first_event_budget_covers_an_incomplete_first_frame_test() -> Nil {
   let assert Ok(prefix) = bit_array.slice(bytes, 0, 11)
   let fixture = start(200, content_type, [Headers, Send(prefix)])
   let exchange =
-    openai_api.Exchange(..request(fixture), first_event_timeout_ms: Some(200))
+    albedo_openai.Exchange(
+      ..request(fixture),
+      first_event_timeout_ms: Some(200),
+    )
   converse_http.exchange(exchange, reducer(), fn(_) { types.Continue })
   |> should.equal(Error(types.Timeout(types.AwaitingFirstEvent, 200)))
   await_closed(fixture) |> should.be_true
@@ -363,7 +366,10 @@ pub fn first_event_budget_covers_an_incomplete_first_frame_test() -> Nil {
 pub fn awaiting_headers_keeps_its_timeout_phase_test() -> Nil {
   let fixture = start(200, content_type, [])
   let exchange =
-    openai_api.Exchange(..request(fixture), first_event_timeout_ms: Some(200))
+    albedo_openai.Exchange(
+      ..request(fixture),
+      first_event_timeout_ms: Some(200),
+    )
   converse_http.exchange(exchange, reducer(), fn(_) { types.Continue })
   |> should.equal(Error(types.Timeout(types.AwaitingHeaders, 200)))
   await_closed(fixture) |> should.be_true
@@ -382,7 +388,10 @@ pub fn a_streaming_pause_is_not_the_first_event_timeout_test() -> Nil {
       Finish,
     ])
   let exchange =
-    openai_api.Exchange(..request(fixture), first_event_timeout_ms: Some(200))
+    albedo_openai.Exchange(
+      ..request(fixture),
+      first_event_timeout_ms: Some(200),
+    )
   converse_http.exchange(exchange, reducer(), fn(_) { types.Continue })
   |> should.equal(Ok(turn()))
   stop(fixture)
@@ -420,7 +429,8 @@ pub fn configured_frame_budget_is_applied_before_payload_buffering_test() -> Nil
       Headers,
       Send(event("text", string.repeat("x", 1000))),
     ])
-  let exchange = openai_api.Exchange(..request(fixture), max_event_bytes: 100)
+  let exchange =
+    albedo_openai.Exchange(..request(fixture), max_event_bytes: 100)
   converse_http.exchange(exchange, reducer(), fn(_) { types.Continue })
   |> should.equal(Error(types.EventTooLarge))
   await_closed(fixture) |> should.be_true
@@ -599,7 +609,7 @@ pub fn frame_limit_is_always_at_most_eight_mebibytes_test() -> Nil {
   let bytes = <<prelude:bits, crc32(prelude):size(32)>>
   let fixture = start(200, content_type, [Headers, Send(bytes)])
   let exchange =
-    openai_api.Exchange(..request(fixture), max_event_bytes: 16_777_216)
+    albedo_openai.Exchange(..request(fixture), max_event_bytes: 16_777_216)
   converse_http.exchange(exchange, reducer(), fn(_) { types.Continue })
   |> should.equal(Error(types.EventTooLarge))
   await_closed(fixture) |> should.be_true
@@ -608,7 +618,7 @@ pub fn frame_limit_is_always_at_most_eight_mebibytes_test() -> Nil {
 
 pub fn invalid_budget_cannot_panic_the_frame_decoder_test() -> Nil {
   let fixture = start(200, content_type, [])
-  let exchange = openai_api.Exchange(..request(fixture), max_event_bytes: 1)
+  let exchange = albedo_openai.Exchange(..request(fixture), max_event_bytes: 1)
   let assert Error(types.InvalidRequest(_)) =
     converse_http.exchange(exchange, reducer(), fn(_) { types.Continue })
   stop(fixture)
@@ -619,7 +629,7 @@ pub fn invalid_budget_cannot_panic_the_frame_decoder_test() -> Nil {
 pub fn capped_budget_probe() -> Nil {
   let fixture = start(200, content_type, [Headers])
   let exchange =
-    openai_api.Exchange(
+    albedo_openai.Exchange(
       ..request(fixture),
       timeout_ms: 1000,
       first_event_timeout_ms: Some(2000),
@@ -658,7 +668,8 @@ pub fn synchronous_converse_rejects_oversized_json_before_decode_test() -> Nil {
       Headers,
       Send(bit_array.from_string(string.repeat("x", 1000))),
     ])
-  let exchange = openai_api.Exchange(..request(fixture), max_event_bytes: 100)
+  let exchange =
+    albedo_openai.Exchange(..request(fixture), max_event_bytes: 100)
   converse_http.exchange_sync(exchange, "test-model", fn(_) { types.Continue })
   |> should.equal(Error(types.EventTooLarge))
   await_closed(fixture) |> should.be_true
@@ -740,7 +751,10 @@ pub fn slow_http_header_drips_cannot_extend_the_first_event_deadline_test() -> N
       Finish,
     ])
   let exchange =
-    openai_api.Exchange(..request(fixture), first_event_timeout_ms: Some(200))
+    albedo_openai.Exchange(
+      ..request(fixture),
+      first_event_timeout_ms: Some(200),
+    )
   let started = albedo_clock.monotonic_ms()
   converse_http.exchange(exchange, reducer(), keep)
   |> should.equal(Error(types.Timeout(types.AwaitingHeaders, 200)))
@@ -771,7 +785,10 @@ pub fn slow_http_chunk_line_drips_cannot_extend_the_first_event_deadline_test() 
       Finish,
     ])
   let exchange =
-    openai_api.Exchange(..request(fixture), first_event_timeout_ms: Some(500))
+    albedo_openai.Exchange(
+      ..request(fixture),
+      first_event_timeout_ms: Some(500),
+    )
   let started = albedo_clock.monotonic_ms()
   converse_http.exchange(exchange, reducer(), keep)
   |> should.equal(Error(types.Timeout(types.AwaitingFirstEvent, 500)))
@@ -791,7 +808,10 @@ pub fn expired_first_event_budget_rejects_an_already_queued_response_test() -> N
   clear_events()
   let fixture = start(200, content_type, [Headers, Send(complete()), Finish])
   let exchange =
-    openai_api.Exchange(..request(fixture), first_event_timeout_ms: Some(200))
+    albedo_openai.Exchange(
+      ..request(fixture),
+      first_event_timeout_ms: Some(200),
+    )
   converse_http.exchange(exchange, reducer(), fn(e) {
     record(e)
     case e {
@@ -818,7 +838,10 @@ pub fn a_fast_response_keeps_the_first_event_deadline_and_connection_reuse_test(
       Finish,
     ])
   let exchange =
-    openai_api.Exchange(..request(fixture), first_event_timeout_ms: Some(500))
+    albedo_openai.Exchange(
+      ..request(fixture),
+      first_event_timeout_ms: Some(500),
+    )
   converse_http.exchange(exchange, reducer(), fn(_) { types.Continue })
   |> should.equal(Ok(turn()))
   converse_http.exchange(exchange, reducer(), fn(_) { types.Continue })
@@ -843,7 +866,10 @@ pub fn synchronous_converse_clean_eof_preserves_connection_reuse_test() -> Nil {
       Finish,
     ])
   let exchange =
-    openai_api.Exchange(..request(fixture), first_event_timeout_ms: Some(500))
+    albedo_openai.Exchange(
+      ..request(fixture),
+      first_event_timeout_ms: Some(500),
+    )
   let assert Ok(first) =
     converse_http.exchange_sync(exchange, "test-model", fn(_) { types.Continue })
   first.finish |> should.equal(types.Complete)

@@ -25,7 +25,7 @@ const matchers = ["contains", "starts_with", "ends_with"]
 /// what it decodes.
 pub const edges = [
   // Provider wires: each decodes its own error bodies and stream events.
-  #("albedo/openai_api/", "OpenAI-compatible wire decoding"),
+  #("albedo_openai/", "OpenAI-compatible wire decoding"),
   #("albedo/anthropic_api/", "Anthropic Messages wire decoding"),
   #("albedo/gemini_api/", "Google generateContent wire decoding"),
   // Provider extensions that read their own refusal bodies and finish reasons.

@@ -23,8 +23,6 @@
 //// verified TLS for https, and kept alive between requests to the same host.
 //// Requests stay as iodata.
 
-import albedo/openai_api/request
-import albedo/openai_api/stream as reducer
 import albedo_model.{
   type Control, type Error, type Event, type Input, type Protocol, type Request,
   type Turn, ChatCompletions, Responses,
@@ -33,6 +31,8 @@ import albedo_model/cost
 import albedo_model/refusal
 import albedo_model_stream.{type Reducer}
 import albedo_model_stream/http
+import albedo_openai/request
+import albedo_openai/stream as reducer
 import albedo_sse as sse
 import gleam/list
 import gleam/option.{type Option, None}

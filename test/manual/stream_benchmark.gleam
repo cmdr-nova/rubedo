@@ -3,10 +3,10 @@
 //// streams, and encodes a large request, printing time per run. Profile a
 //// run with eprof for where the time goes.
 
-import albedo/openai_api/request
-import albedo/openai_api/stream
 import albedo_clock
 import albedo_model as types
+import albedo_openai/request
+import albedo_openai/stream
 import albedo_sse as sse
 import gleam/bit_array
 import gleam/float

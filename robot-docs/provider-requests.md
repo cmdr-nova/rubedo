@@ -90,8 +90,8 @@ recovery rules.
 
 ## Transport
 
-[`openai_api`](../src/albedo/openai_api.gleam) validates client header values
-before transport. The pump in the
+[`albedo_openai`](../packages/albedo_openai/src/albedo_openai.gleam) validates
+client header values before transport. The pump in the
 [`albedo_model_stream`](workspace-packages.md#current-packages) package,
 [`albedo_model_stream/http`](../packages/albedo_model_stream/src/albedo_model_stream/http.gleam),
 handles streaming exchanges over the `Transport` its caller passes: the
@@ -99,7 +99,7 @@ connection options and a cap every budget is held to.
 [`network_context.transport`](../src/albedo/harness/sdk/network_context.gleam)
 builds it in the sending process, with the cap `ALBEDO_PROVIDER_TIMEOUT_MS` sets
 when that is set. Every provider wire passes `network_context.transport()` where
-it calls `openai_api.exchange`, `http.exchange`, or `http.with_body`. The
+it calls `albedo_openai.exchange`, `http.exchange`, or `http.with_body`. The
 [`albedo_http`](../packages/albedo_http/src/albedo_http.gleam) workspace package
 is the streaming client, and exposes both ordinary receive and deadline-based
 receive functions. Do not assume every stream wait has a timeout. See
@@ -147,10 +147,10 @@ is a deferred part of its known base64 size, which
 [`types.base64_string` and `types.data_url`](../packages/albedo_model/src/albedo_model.gleam)
 place inside the encoded JSON, so a request holds at most one image payload at a
 time. Claude's billing block carries a digest part through
-[`attestation.spliced`](../src/albedo/openai_api/attestation.gleam), whose `cch`
-digits are an XXH64 of the whole body. Encoded JSON passes a part through
-untouched: the coalescer in
-[`albedo_openai_json`](../src/albedo/openai_api/albedo_openai_json.erl) keeps
+[`attestation.spliced`](../packages/albedo_openai/src/albedo_openai/attestation.gleam),
+whose `cch` digits are an XXH64 of the whole body. Encoded JSON passes a part
+through untouched: the coalescer in
+[`albedo_openai_ffi`](../packages/albedo_openai/src/albedo_openai_ffi.erl) keeps
 any tuple as it is.
 
 The client builds TLS options and reads the trusted roots only for HTTPS

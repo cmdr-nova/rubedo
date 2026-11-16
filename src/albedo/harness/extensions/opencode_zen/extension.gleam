@@ -14,8 +14,8 @@ import albedo/harness/extensions/opencode_zen/client
 import albedo/harness/extensions/opencode_zen/wire
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/rotation
-import albedo/openai_api
 import albedo_model as types
+import albedo_openai
 import gleam/int
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -60,7 +60,7 @@ fn resolve(
     _ -> {
       let client =
         wire.Client(
-          openai_api.client(types.ChatCompletions, base_url, api_key),
+          albedo_openai.client(types.ChatCompletions, base_url, api_key),
           client.session(context.session),
           client.project(context.home),
           client.user_agent(),

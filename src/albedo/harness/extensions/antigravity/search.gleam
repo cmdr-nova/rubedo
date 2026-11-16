@@ -5,8 +5,8 @@
 import albedo/harness/extensions/antigravity/wire
 import albedo/harness/sdk/http
 import albedo/harness/sdk/web_search
-import albedo/openai_api
 import albedo_model as types
+import albedo_openai
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/json
@@ -34,7 +34,7 @@ pub fn run(
 ) -> Result(web_search.Answer, String) {
   let request =
     types.Request(
-      ..openai_api.request(context.model.id, [types.User(query.text)]),
+      ..albedo_openai.request(context.model.id, [types.User(query.text)]),
       instructions: Some(web_search.instructions),
       options: types.Options(..types.defaults, effort: Some(types.Low)),
     )

@@ -9,10 +9,10 @@
 import albedo/harness/sdk/http
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
-import albedo/openai_api/catalog as model_catalog
 import albedo_bytes/digest
 import albedo_clock
 import albedo_http/buffered
+import albedo_openai/catalog as model_catalog
 import gleam/bit_array
 import gleam/crypto
 import gleam/dict.{type Dict}

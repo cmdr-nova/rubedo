@@ -11,7 +11,6 @@ import albedo/harness/extensions/claude/files
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/token_count
-import albedo/openai_api
 import albedo_bytes/scalars
 import albedo_http/body as request_body
 import albedo_json/decoding
@@ -19,6 +18,7 @@ import albedo_model as types
 import albedo_model/cost
 import albedo_model/replay
 import albedo_model_stream.{type Reducer}
+import albedo_openai
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto.{Sha256}
@@ -57,7 +57,7 @@ pub fn stream_for_mode(
   use exchange <- result.try(encode_for_mode(home, auth, request, [], fast))
   // Claude Code gzips its Messages bodies too.
   let exchange =
-    openai_api.Exchange(
+    albedo_openai.Exchange(
       ..exchange,
       body: request_body.gzip(exchange.body),
       refusal: fn(status, body) {
@@ -68,7 +68,7 @@ pub fn stream_for_mode(
         refusal.http(status, body)
       },
     )
-  openai_api.exchange(
+  albedo_openai.exchange(
     exchange,
     network_context.transport(),
     reducer(request.model, request.tools),
@@ -110,7 +110,7 @@ pub fn encode(
   home: String,
   auth: Auth,
   request: types.Request,
-) -> Result(openai_api.Exchange, types.Error) {
+) -> Result(albedo_openai.Exchange, types.Error) {
   encode_with(home, auth, request, [])
 }
 
@@ -121,7 +121,7 @@ pub fn encode_with(
   auth: Auth,
   request: types.Request,
   hosted: List(Json),
-) -> Result(openai_api.Exchange, types.Error) {
+) -> Result(albedo_openai.Exchange, types.Error) {
   encode_for_mode(home, auth, request, hosted, False)
 }
 
@@ -133,7 +133,7 @@ pub fn encode_for_mode(
   request: types.Request,
   hosted: List(Json),
   fast: Bool,
-) -> Result(openai_api.Exchange, types.Error) {
+) -> Result(albedo_openai.Exchange, types.Error) {
   let #(_, secret) = auth_header(auth)
   use <- bool.guard(
     secret == ""
@@ -222,7 +222,7 @@ pub fn encode_for_mode(
     request.model == "",
     Error(types.InvalidRequest("invalid Claude model")),
   )
-  Ok(openai_api.Exchange(
+  Ok(albedo_openai.Exchange(
     "https://api.anthropic.com/v1/messages",
     request_headers(auth, request, effort, fast),
     json.to_string_tree(json.object(fields)),

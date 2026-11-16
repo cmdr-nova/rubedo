@@ -5,9 +5,9 @@
 import albedo/harness/extensions/codex/wire
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/web_search
-import albedo/openai_api
-import albedo/openai_api/stream
 import albedo_model as types
+import albedo_openai
+import albedo_openai/stream
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/json
@@ -35,7 +35,7 @@ pub fn run(
     wire.validate(client, model) |> result.map_error(web_search.failure),
   )
   let exchange =
-    openai_api.Exchange(
+    albedo_openai.Exchange(
       url: string.remove_suffix(client.connection.base_url, "/")
         <> "/codex/responses",
       headers: wire.headers(client, model, None),
@@ -49,7 +49,7 @@ pub fn run(
       refusal: wire.refusal,
     )
   use turn <- result.try(
-    openai_api.exchange(
+    albedo_openai.exchange(
       exchange,
       network_context.transport(),
       stream.reducer(types.Responses),

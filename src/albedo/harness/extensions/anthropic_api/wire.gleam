@@ -7,10 +7,10 @@ import albedo/harness/extensions/anthropic_api/thinking
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/token_count
-import albedo/openai_api
-import albedo/openai_api/catalog
 import albedo_model as types
 import albedo_model/cost
+import albedo_openai
+import albedo_openai/catalog
 import gleam/bool
 import gleam/json
 import gleam/list
@@ -40,12 +40,12 @@ fn list_controls(value: String) -> Bool {
 }
 
 pub fn stream(
-  client: openai_api.Client,
+  client: albedo_openai.Client,
   request: types.Request,
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
   use exchange <- result.try(encode(client, request))
-  openai_api.exchange(
+  albedo_openai.exchange(
     exchange,
     network_context.transport(),
     messages_stream.reducer_with_details(
@@ -59,10 +59,10 @@ pub fn stream(
 }
 
 pub fn encode(
-  client: openai_api.Client,
+  client: albedo_openai.Client,
   request: types.Request,
-) -> Result(openai_api.Exchange, types.Error) {
-  use _ <- result.try(openai_api.validate_client(client))
+) -> Result(albedo_openai.Exchange, types.Error) {
+  use _ <- result.try(albedo_openai.validate_client(client))
   use <- bool.guard(
     !valid_endpoint(client.base_url)
       || !configuration.valid_api_key(client.api_key),
@@ -79,9 +79,9 @@ pub fn encode(
     |> list.append(fields)
     |> json.object
     |> json.to_string_tree
-  Ok(openai_api.Exchange(
+  Ok(albedo_openai.Exchange(
     catalog.root(client.base_url) <> "/messages",
-    openai_api.headers(client, [#("anthropic-version", "2023-06-01")]),
+    albedo_openai.headers(client, [#("anthropic-version", "2023-06-01")]),
     body,
     client.timeout_ms,
     None,
@@ -92,10 +92,10 @@ pub fn encode(
 }
 
 /// Messages counts a request at `/messages/count_tokens`.
-pub fn count_endpoint(client: openai_api.Client) -> token_count.Endpoint {
+pub fn count_endpoint(client: albedo_openai.Client) -> token_count.Endpoint {
   token_count.Endpoint(
     catalog.root(client.base_url) <> "/messages/count_tokens",
-    openai_api.headers(client, [#("anthropic-version", "2023-06-01")]),
+    albedo_openai.headers(client, [#("anthropic-version", "2023-06-01")]),
     ["input_tokens"],
     refusal.http,
     token_count.NotFound,

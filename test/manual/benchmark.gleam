@@ -3,9 +3,9 @@
 //// Makes at most three requests per protocol; stops a protocol on its first error.
 
 import albedo/harness/sdk/network_context
-import albedo/openai_api as openai
 import albedo_model as types
 import albedo_model/cost
+import albedo_openai as openai
 import gleam/io
 import gleam/json
 import gleam/list

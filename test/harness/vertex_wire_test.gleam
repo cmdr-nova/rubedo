@@ -5,8 +5,8 @@
 import albedo/harness/extensions/vertex/fast
 import albedo/harness/extensions/vertex/wire
 import albedo/harness/sdk/token_count
-import albedo/openai_api
 import albedo_model as types
+import albedo_openai
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -24,7 +24,7 @@ fn header(headers: List(#(String, String)), name: String) -> Option(String) {
 }
 
 pub fn priority_mode_sends_priority_only_headers_for_documented_model_and_endpoint_test() -> Nil {
-  let assert Ok(openai_api.Exchange(url: url, headers: headers, ..)) =
+  let assert Ok(albedo_openai.Exchange(url: url, headers: headers, ..)) =
     wire.encode_for_mode(
       "token",
       "project",
@@ -39,7 +39,7 @@ pub fn priority_mode_sends_priority_only_headers_for_documented_model_and_endpoi
 }
 
 pub fn normal_mode_keeps_priority_headers_absent_test() -> Nil {
-  let assert Ok(openai_api.Exchange(headers: headers, ..)) =
+  let assert Ok(albedo_openai.Exchange(headers: headers, ..)) =
     wire.encode("token", "project", "us-central1", request("gemini-2.5-flash"))
   assert header(headers, "X-Vertex-AI-LLM-Shared-Request-Type") == None
   assert header(headers, "X-Vertex-AI-LLM-Request-Type") == None

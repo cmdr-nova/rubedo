@@ -3,7 +3,7 @@
 -export([retention/0, actor/1, actor_json/1]).
 
 capture(Inputs) ->
-    Request = 'albedo@openai_api':request(<<"fixture">>, Inputs),
+    Request = albedo_openai:request(<<"fixture">>, Inputs),
     'albedo@daemon@context_snapshot':from_request(
         {some, 1234}, <<"fixture">>, <<"responses">>, responses, Request, none
     ).

@@ -8,9 +8,9 @@ import albedo/harness/extensions/bedrock/converse_stream
 import albedo/harness/extensions/bedrock/fast
 import albedo/harness/extensions/bedrock/reasoning
 import albedo/harness/extensions/bedrock/wire
-import albedo/openai_api
 import albedo_model as types
 import albedo_model/replay
+import albedo_openai
 import gleam/bit_array
 import gleam/bool
 import gleam/dict
@@ -49,7 +49,7 @@ pub fn encode(
   base_url: String,
   now: Int,
   request: types.Request,
-) -> Result(openai_api.Exchange, types.Error) {
+) -> Result(albedo_openai.Exchange, types.Error) {
   encode_for_operation(auth, base_url, now, request, True)
 }
 
@@ -59,7 +59,7 @@ pub fn encode_for_operation(
   now: Int,
   request: types.Request,
   streaming: Bool,
-) -> Result(openai_api.Exchange, types.Error) {
+) -> Result(albedo_openai.Exchange, types.Error) {
   encode_exchange(auth, base_url, now, request, streaming, False)
 }
 
@@ -70,7 +70,7 @@ pub fn encode_for_mode(
   now: Int,
   request: types.Request,
   fast_mode: Bool,
-) -> Result(openai_api.Exchange, types.Error) {
+) -> Result(albedo_openai.Exchange, types.Error) {
   encode_exchange(auth, base_url, now, request, True, fast_mode)
 }
 
@@ -81,7 +81,7 @@ fn encode_exchange(
   request: types.Request,
   streaming: Bool,
   fast_mode: Bool,
-) -> Result(openai_api.Exchange, types.Error) {
+) -> Result(albedo_openai.Exchange, types.Error) {
   use #(host, region, service) <- result.try(target(base_url))
   use _ <- result.try(fast.validate(base_url, request, fast_mode))
   use body_tree <- result.try(encode_body_for_mode(request, fast_mode))
@@ -109,7 +109,7 @@ fn encode_exchange(
         at: now,
       ))
   })
-  Ok(openai_api.Exchange(
+  Ok(albedo_openai.Exchange(
     "https://" <> host <> path,
     [
       // SigV4 owns its signed content-type; bearer headers add it once.

@@ -10,10 +10,10 @@
 
 import albedo/harness/sdk/accounts
 import albedo/harness/sdk/extension
-import albedo/openai_api
 import albedo_bytes/digest
 import albedo_bytes/scalars
 import albedo_model as types
+import albedo_openai
 import gleam/bit_array
 import gleam/erlang/process
 import gleam/list
@@ -87,7 +87,7 @@ pub fn require_provider(
 }
 
 /// Tests whether two OpenAI client configurations share the same API key.
-pub fn same_client(a: openai_api.Client, b: openai_api.Client) -> Bool {
+pub fn same_client(a: albedo_openai.Client, b: albedo_openai.Client) -> Bool {
   a.api_key == b.api_key
 }
 

@@ -3,11 +3,11 @@
 
 import albedo/harness/extensions/codex/wire as codex_wire
 import albedo/harness/extensions/mistral/wire as mistral_wire
-import albedo/harness/sdk/opencode_gateway as gateway
+import albedo_openai/opencode as gateway
 
-import albedo/openai_api as openai
-import albedo/openai_api/request
 import albedo_model as types
+import albedo_openai as openai
+import albedo_openai/request
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list

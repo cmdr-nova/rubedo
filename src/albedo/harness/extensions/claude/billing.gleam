@@ -2,9 +2,9 @@
 //// The `cch` digits are an XXH64 of the whole request body, so they ride as
 //// an attestation marker the transport fills in while it writes the body.
 
-import albedo/openai_api/attestation
 import albedo_bytes/digest
 import albedo_bytes/scalars
+import albedo_openai/attestation
 import gleam/bit_array
 import gleam/int
 import gleam/json.{type Json}

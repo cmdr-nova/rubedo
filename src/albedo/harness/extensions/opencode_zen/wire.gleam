@@ -2,11 +2,11 @@
 
 import albedo/harness/extensions/opencode_zen/client
 import albedo/harness/sdk/network_context
-import albedo/harness/sdk/opencode_gateway as gateway
-import albedo/openai_api
-import albedo/openai_api/stream as reducer
 import albedo_model as types
 import albedo_model/refusal as openai_refusal
+import albedo_openai
+import albedo_openai/opencode as gateway
+import albedo_openai/stream as reducer
 import gleam/json
 import gleam/list
 import gleam/option.{Some}
@@ -20,7 +20,7 @@ const gate_tool_names = ["bash", "glob", "grep", "read"]
 
 pub type Client {
   Client(
-    connection: openai_api.Client,
+    connection: albedo_openai.Client,
     session_id: String,
     project_id: String,
     user_agent: String,
@@ -40,18 +40,18 @@ pub fn stream(
     True ->
       Client(
         ..client,
-        connection: openai_api.Client(..client.connection, api_key: "public"),
+        connection: albedo_openai.Client(..client.connection, api_key: "public"),
       )
     False -> client
   }
-  use _ <- result.try(openai_api.validate_client(client.connection))
+  use _ <- result.try(albedo_openai.validate_client(client.connection))
   use _ <- result.try(
     case
       string.trim(client.session_id) == ""
       || string.trim(client.user_agent) == ""
       || list.any(
         [client.session_id, client.project_id, client.user_agent],
-        openai_api.unsafe_header,
+        albedo_openai.unsafe_header,
       )
     {
       True ->
@@ -82,8 +82,8 @@ pub fn stream(
         headers(client),
         request,
       ))
-      openai_api.exchange(
-        openai_api.Exchange(..exchange, refusal: refusal),
+      albedo_openai.exchange(
+        albedo_openai.Exchange(..exchange, refusal: refusal),
         network_context.transport(),
         gateway.responses_reducer(),
         on_event,
@@ -94,13 +94,13 @@ pub fn stream(
         True -> shape_for_free_lane(request)
         False -> request
       }
-      use prepared <- result.try(openai_api.encode_request(
+      use prepared <- result.try(albedo_openai.encode_request(
         client.connection,
         request,
         gateway.encode_openai,
       ))
-      openai_api.exchange(
-        openai_api.Exchange(..prepared, headers: headers(client), refusal:),
+      albedo_openai.exchange(
+        albedo_openai.Exchange(..prepared, headers: headers(client), refusal:),
         network_context.transport(),
         reducer.reducer_with(client.connection.protocol, gateway.cost),
         on_event,
@@ -182,7 +182,7 @@ fn gate_tool(name: String) -> types.Tool {
 }
 
 fn headers(client: Client) -> List(#(String, String)) {
-  openai_api.headers(client.connection, [
+  albedo_openai.headers(client.connection, [
     #("user-agent", client.user_agent),
     #("x-opencode-client", "cli"),
     #("x-opencode-session", client.session_id),

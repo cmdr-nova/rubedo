@@ -5,13 +5,13 @@ import albedo/harness/extensions/antigravity/catalog.{type Model}
 import albedo/harness/extensions/antigravity/family
 import albedo/harness/extensions/antigravity/identity
 import albedo/harness/extensions/antigravity/schema
-import albedo/openai_api
 import albedo_bytes/ids
 import albedo_model.{
   type Error, type Input, type Request, Assistant, InvalidRequest, Replay,
   ToolOutput, User, UserImage,
 } as types
 import albedo_model/replay
+import albedo_openai
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -66,7 +66,7 @@ pub type Replay {
 pub fn encode(
   context: Context,
   request: Request,
-) -> Result(openai_api.Exchange, Error) {
+) -> Result(albedo_openai.Exchange, Error) {
   encode_with(context, request, [], AcrossEfforts)
 }
 
@@ -115,7 +115,7 @@ pub fn encode_with(
   request: Request,
   hosted: List(Json),
   replay: Replay,
-) -> Result(openai_api.Exchange, Error) {
+) -> Result(albedo_openai.Exchange, Error) {
   let model = context.model
   use history <- result.try(
     list.try_fold(request.input, History([], dict.new()), fn(h, i) {
@@ -210,7 +210,7 @@ pub fn encode_with(
     ]
     family.Gemini | family.GptOss -> headers
   }
-  Ok(openai_api.Exchange(
+  Ok(albedo_openai.Exchange(
     catalog.endpoint <> path,
     headers,
     json.to_string_tree(envelope),

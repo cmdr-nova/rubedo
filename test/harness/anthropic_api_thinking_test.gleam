@@ -3,8 +3,8 @@
 //// fixture cannot enumerate.
 
 import albedo/harness/extensions/anthropic_api/thinking
-import albedo/openai_api
 import albedo_model as types
+import albedo_openai
 import gleam/json
 import gleam/option.{Some}
 import gleam/string
@@ -44,7 +44,7 @@ pub fn an_alias_gets_the_thinking_mode_of_its_model_test() -> Nil {
 /// an alias without a thinking mode is sent without one.
 pub fn an_effort_is_sent_as_the_nearest_level_the_model_takes_test() -> Nil {
   let fields = fn(model, effort) {
-    let base = openai_api.request(model, [types.User("hi")])
+    let base = albedo_openai.request(model, [types.User("hi")])
     types.Request(
       ..base,
       max_output_tokens: Some(64_000),

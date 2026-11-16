@@ -1,15 +1,15 @@
 //// ChatGPT request shaping. The shared codec owns ordinary Responses encoding.
 
 import albedo/harness/sdk/network_context
-import albedo/openai_api
-import albedo/openai_api/request as shared
-import albedo/openai_api/stream
 import albedo_bytes/ids
 import albedo_clock
 import albedo_http/body as request_body
 import albedo_model as types
 import albedo_model/cost
 import albedo_model/refusal as openai_refusal
+import albedo_openai
+import albedo_openai/request as shared
+import albedo_openai/stream
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -19,7 +19,11 @@ import gleam/string
 import gleam/string_tree.{type StringTree}
 
 pub type Client {
-  Client(connection: openai_api.Client, account_id: String, session_id: String)
+  Client(
+    connection: albedo_openai.Client,
+    account_id: String,
+    session_id: String,
+  )
 }
 
 pub fn client(
@@ -28,15 +32,19 @@ pub fn client(
   account: String,
   session: String,
 ) -> Client {
-  Client(openai_api.client(types.Responses, base_url, token), account, session)
+  Client(
+    albedo_openai.client(types.Responses, base_url, token),
+    account,
+    session,
+  )
 }
 
 pub fn validate(client: Client, model: String) -> Result(Nil, types.Error) {
-  use _ <- result.try(openai_api.validate_client(client.connection))
+  use _ <- result.try(albedo_openai.validate_client(client.connection))
   case
-    openai_api.unsafe_header(model)
+    albedo_openai.unsafe_header(model)
     || list.any([client.account_id, client.session_id], fn(id) {
-      string.trim(id) == "" || openai_api.unsafe_header(id)
+      string.trim(id) == "" || albedo_openai.unsafe_header(id)
     })
   {
     True -> Error(types.InvalidRequest("invalid Codex request identity"))
@@ -62,7 +70,7 @@ pub fn headers(
     #("session_id", client.session_id),
     #("x-client-request-id", ids.random_hex(16)),
   ]
-  openai_api.headers(client.connection, headers)
+  albedo_openai.headers(client.connection, headers)
 }
 
 pub fn stream(
@@ -77,8 +85,8 @@ pub fn stream(
     request,
   ))
   let connection = client.connection
-  openai_api.exchange(
-    openai_api.Exchange(
+  albedo_openai.exchange(
+    albedo_openai.Exchange(
       string.remove_suffix(connection.base_url, "/") <> "/codex/responses",
       headers(client, request.model, request.options.service_tier),
       // The Codex CLI sends this endpoint zstd bodies by default.

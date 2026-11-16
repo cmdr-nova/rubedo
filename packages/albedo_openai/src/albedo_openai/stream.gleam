@@ -1,8 +1,8 @@
-import albedo/openai_api/chat
-import albedo/openai_api/responses
 import albedo_model as types
 import albedo_model/cost
 import albedo_model_stream.{type Reducer}
+import albedo_openai/chat
+import albedo_openai/responses
 import albedo_sse as sse
 import gleam/option.{type Option}
 import gleam/result

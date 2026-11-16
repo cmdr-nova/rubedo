@@ -20,9 +20,9 @@ import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/token_count
-import albedo/openai_api
-import albedo/openai_api/count
 import albedo_model as types
+import albedo_openai
+import albedo_openai/count
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -110,7 +110,7 @@ pub fn pool(
     fn() { accounts.select(home, profile, session, keys) },
     fn(account) {
       use endpoint <- result.map(accounts.endpoint(home, profile, account))
-      openai_api.client(
+      albedo_openai.client(
         types.ChatCompletions,
         endpoint,
         key_accounts.key(account),

@@ -5,18 +5,18 @@
 //// (`supported_endpoints`); the catalog keeps that and `client` carries it, so
 //// a model routes by what the list says. Until a list has been fetched, the
 //// published model families stand in for it. Every route converts from and reduces back to portable ChatCompletions replay
-//// items (`openai_api/bridge`), so switching models keeps the conversation.
+//// items (`albedo_openai/bridge`), so switching models keeps the conversation.
 
 import albedo/anthropic_api/request as messages_request
 import albedo/anthropic_api/stream as messages_stream
 import albedo/harness/sdk/network_context
-import albedo/openai_api
-import albedo/openai_api/bridge
-import albedo/openai_api/request as openai_request
-import albedo/openai_api/stream as reducer
 import albedo_model.{type Error, type Request, Responses} as types
 import albedo_model/cost
 import albedo_model/refusal as openai_refusal
+import albedo_openai
+import albedo_openai/bridge
+import albedo_openai/request as openai_request
+import albedo_openai/stream as reducer
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/int
@@ -29,7 +29,7 @@ import gleam/string_tree
 
 pub type Client {
   Client(
-    connection: openai_api.Client,
+    connection: albedo_openai.Client,
     session_id: String,
     /// The endpoints each model is served on, by lowercased id, as the
     /// account's /models list gave them; empty before one was fetched.
@@ -43,8 +43,12 @@ pub fn client(
   session: String,
   served: Dict(String, List(String)),
 ) -> Client {
-  let connection = openai_api.client(types.ChatCompletions, base_url, token)
-  Client(openai_api.Client(..connection, timeout_ms: 120_000), session, served)
+  let connection = albedo_openai.client(types.ChatCompletions, base_url, token)
+  Client(
+    albedo_openai.Client(..connection, timeout_ms: 120_000),
+    session,
+    served,
+  )
 }
 
 pub const api_version = "2026-08-01"
@@ -85,7 +89,7 @@ pub fn headers(client: Client, request: Request) -> List(#(String, String)) {
     _ -> "agent"
   }
   let identity_headers =
-    openai_api.headers(client.connection, [
+    albedo_openai.headers(client.connection, [
       #("user-agent", identity.user_agent),
       #("editor-version", identity.editor_version),
       #("editor-plugin-version", identity.editor_plugin_version),
@@ -102,11 +106,11 @@ pub fn headers(client: Client, request: Request) -> List(#(String, String)) {
 }
 
 fn validate(client: Client, model: String) -> Result(Nil, Error) {
-  use _ <- result.try(openai_api.validate_client(client.connection))
+  use _ <- result.try(albedo_openai.validate_client(client.connection))
   case
     string.trim(client.session_id) == ""
-    || openai_api.unsafe_header(client.session_id)
-    || openai_api.unsafe_header(model)
+    || albedo_openai.unsafe_header(client.session_id)
+    || albedo_openai.unsafe_header(model)
   {
     True ->
       Error(types.InvalidRequest("invalid GitHub Copilot session identity"))
@@ -206,13 +210,13 @@ pub fn stream(
   use _ <- result.try(validate(client, request.model))
   case route(client.served, request.model) {
     ChatRoute -> {
-      use prepared <- result.try(openai_api.encode_request(
+      use prepared <- result.try(albedo_openai.encode_request(
         client.connection,
         request,
         encode_openai,
       ))
-      openai_api.exchange(
-        openai_api.Exchange(
+      albedo_openai.exchange(
+        albedo_openai.Exchange(
           ..prepared,
           headers: headers(client, request),
           refusal:,
@@ -224,7 +228,7 @@ pub fn stream(
     }
     ResponsesRoute -> {
       use exchange <- result.try(encode_responses(client, request))
-      openai_api.exchange(
+      albedo_openai.exchange(
         exchange,
         network_context.transport(),
         bridge.responses_reducer(cost),
@@ -233,7 +237,7 @@ pub fn stream(
     }
     MessagesRoute -> {
       use exchange <- result.try(encode_messages(client, request))
-      openai_api.exchange(
+      albedo_openai.exchange(
         exchange,
         network_context.transport(),
         messages_stream.reducer(request.model, request.tools, cost),
@@ -294,11 +298,11 @@ pub fn refusal(status: Int, body: String) -> Error {
 pub fn encode_responses(
   client: Client,
   request: Request,
-) -> Result(openai_api.Exchange, Error) {
+) -> Result(albedo_openai.Exchange, Error) {
   use inputs <- result.try(bridge.responses_inputs(request.input))
   let rewritten = types.Request(..request, input: inputs)
   use body <- result.map(encode_openai(Responses, rewritten))
-  openai_api.Exchange(
+  albedo_openai.Exchange(
     base(client) <> "/responses",
     headers(client, request),
     body,
@@ -327,7 +331,7 @@ pub fn cache_marks(request: Request) -> List(types.CacheMark) {
 pub fn encode_messages(
   client: Client,
   request: Request,
-) -> Result(openai_api.Exchange, Error) {
+) -> Result(albedo_openai.Exchange, Error) {
   use body <- result.map(messages_request.encode_body_cached(
     request,
     cache_ttl_seconds,
@@ -340,7 +344,7 @@ pub fn encode_messages(
     }),
     ..headers(client, request)
   ]
-  openai_api.Exchange(
+  albedo_openai.Exchange(
     base(client) <> "/v1/messages",
     headers,
     body,

@@ -11,10 +11,10 @@
 
 import albedo/harness/sdk/http
 import albedo/harness/sdk/settings
-import albedo/openai_api/catalog
 import albedo_clock
 import albedo_file
 import albedo_http/buffered
+import albedo_openai/catalog
 import albedo_process/registry.{type Registry}
 import albedo_protect
 import gleam/bit_array

@@ -4,8 +4,8 @@ import albedo/harness/sdk/credentials
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/profiles as configuration
-import albedo/openai_api/catalog
 import albedo_env
+import albedo_openai/catalog
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{None, Some}

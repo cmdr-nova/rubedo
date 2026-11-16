@@ -6,8 +6,8 @@
 import albedo/gemini_api/stream
 import albedo/harness/extensions/vertex/auth
 import albedo/harness/extensions/vertex/wire
-import albedo/openai_api
 import albedo_model as types
+import albedo_openai
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json
@@ -30,7 +30,7 @@ fn gemini_request(input: List(types.Input)) -> types.Request {
 }
 
 fn body(input: List(types.Input)) -> Dynamic {
-  let assert Ok(openai_api.Exchange(body: body, ..)) =
+  let assert Ok(albedo_openai.Exchange(body: body, ..)) =
     wire.encode("token", project, location, gemini_request(input))
   let assert Ok(value) = json.parse(string_tree.to_string(body), decode.dynamic)
   value
@@ -53,7 +53,7 @@ pub fn encode_rejects_models_outside_the_gemini_family_test() -> Nil {
 }
 
 pub fn encode_builds_the_project_and_location_scoped_url_and_bearer_header_test() -> Nil {
-  let assert Ok(openai_api.Exchange(url: url, headers: headers, ..)) =
+  let assert Ok(albedo_openai.Exchange(url: url, headers: headers, ..)) =
     wire.encode(
       "my-token",
       project,
@@ -68,7 +68,7 @@ pub fn encode_builds_the_project_and_location_scoped_url_and_bearer_header_test(
 }
 
 pub fn encode_uses_the_bare_host_for_the_global_location_test() -> Nil {
-  let assert Ok(openai_api.Exchange(url: url, ..)) =
+  let assert Ok(albedo_openai.Exchange(url: url, ..)) =
     wire.encode("t", project, "global", gemini_request([types.User("hi")]))
   assert string.starts_with(url, "https://aiplatform.googleapis.com/")
 }
@@ -134,7 +134,7 @@ pub fn tool_choice_modes_map_to_function_calling_config_test() -> Nil {
         tool_choice: Some(types.NamedTool("bash")),
       ),
     )
-  let assert Ok(openai_api.Exchange(body: raw, ..)) =
+  let assert Ok(albedo_openai.Exchange(body: raw, ..)) =
     wire.encode("t", project, location, named)
   let assert Ok(value) = json.parse(string_tree.to_string(raw), decode.dynamic)
   assert at(
@@ -291,7 +291,7 @@ pub fn from_text_rejects_malformed_json_test() -> Nil {
 }
 
 fn encoded(request: types.Request) -> Dynamic {
-  let assert Ok(openai_api.Exchange(body: raw, ..)) =
+  let assert Ok(albedo_openai.Exchange(body: raw, ..)) =
     wire.encode("t", project, location, request)
   let assert Ok(value) = json.parse(string_tree.to_string(raw), decode.dynamic)
   value

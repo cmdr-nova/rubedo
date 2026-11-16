@@ -4,10 +4,10 @@
 import albedo/harness/extensions/claude/fast
 import albedo/harness/extensions/claude/wire
 import albedo/harness/sdk/token_count
-import albedo/openai_api
 import albedo_bytes/digest
 import albedo_file
 import albedo_model as types
+import albedo_openai
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -41,14 +41,14 @@ fn parsed(body: string_tree.StringTree) -> dynamic.Dynamic {
 }
 
 pub fn fast_mode_encodes_speed_and_requires_beta_only_for_preview_models_test() -> Nil {
-  let assert Ok(openai_api.Exchange(body: ga_body, headers: ga_headers, ..)) =
+  let assert Ok(albedo_openai.Exchange(body: ga_body, headers: ga_headers, ..)) =
     wire.encode_for_mode(home, api_key, request("claude-opus-5-5"), [], True)
   let ga = parsed(ga_body)
   let assert Ok("fast") = decode.run(ga, decode.at(["speed"], decode.string))
   let assert Ok(beta_header) = dict_header(ga_headers)
   assert !string.contains(beta_header, "fast-mode-2026-02-01")
 
-  let assert Ok(openai_api.Exchange(
+  let assert Ok(albedo_openai.Exchange(
     body: preview_body,
     headers: preview_headers,
     ..,
@@ -61,7 +61,7 @@ pub fn fast_mode_encodes_speed_and_requires_beta_only_for_preview_models_test() 
 }
 
 pub fn ordinary_encoder_does_not_add_fast_payload_or_beta_test() -> Nil {
-  let assert Ok(openai_api.Exchange(body: body, headers: headers, ..)) =
+  let assert Ok(albedo_openai.Exchange(body: body, headers: headers, ..)) =
     wire.encode(home, api_key, request("claude-opus-5-5"))
   let value = parsed(body)
   let assert Error(_) = decode.run(value, decode.at(["speed"], decode.string))
@@ -184,7 +184,7 @@ pub fn historical_claude_alias_detail_replays_native_blocks_unchanged_test() -> 
   let assert Ok(item) =
     json.parse(saved_claude_turn, types.replay_decoder(types.ChatCompletions))
   let base = request("claude-opus-5-5")
-  let assert Ok(openai_api.Exchange(body: body, ..)) =
+  let assert Ok(albedo_openai.Exchange(body: body, ..)) =
     wire.encode(
       home,
       api_key,
@@ -213,7 +213,7 @@ pub fn native_call_identity_must_match_even_when_its_name_is_a_valid_alias_test(
   let assert Ok(item) =
     json.parse(saved, types.replay_decoder(types.ChatCompletions))
   let base = request("claude-opus-5-5")
-  let assert Ok(openai_api.Exchange(body: body, ..)) =
+  let assert Ok(albedo_openai.Exchange(body: body, ..)) =
     wire.encode(
       home,
       api_key,
@@ -310,7 +310,7 @@ fn replay_saved(saved: String) -> String {
   let assert Ok(item) =
     json.parse(saved, types.replay_decoder(types.ChatCompletions))
   let base = request("claude-opus-5-5")
-  let assert Ok(openai_api.Exchange(body: body, ..)) =
+  let assert Ok(albedo_openai.Exchange(body: body, ..)) =
     wire.encode(
       home,
       api_key,

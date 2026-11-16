@@ -1,6 +1,6 @@
 //// Raw JSON with a digest part spliced into it, for a provider whose request
 //// carries a digest of its own body, such as Claude Code's billing block.
-//// `request_body` owns the digest part's rules and computes it while the
+//// `albedo_http/body` owns the digest part's rules and computes it while the
 //// transport writes the body.
 
 import albedo_http/body as request_body

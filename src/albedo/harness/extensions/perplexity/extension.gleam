@@ -18,9 +18,9 @@ import albedo/harness/sdk/model_lists
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/web_search
-import albedo/openai_api
-import albedo/openai_api/catalog as model_catalog
 import albedo_model as types
+import albedo_openai
+import albedo_openai/catalog as model_catalog
 import gleam/bool
 import gleam/int
 import gleam/option.{type Option, None, Some}
@@ -138,8 +138,8 @@ fn pool_mode(
       let endpoint = accounts.endpoint(home, profile, account)
       // An agent run searches before answering, so its first event can take longer.
       Ok(
-        openai_api.Client(
-          ..openai_api.client(
+        albedo_openai.Client(
+          ..albedo_openai.client(
             types.Responses,
             endpoint,
             key_accounts.key(account),

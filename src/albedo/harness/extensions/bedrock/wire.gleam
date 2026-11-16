@@ -6,9 +6,9 @@ import albedo/anthropic_api/refusal
 import albedo/anthropic_api/request as messages
 import albedo/anthropic_api/stream as messages_stream
 import albedo/harness/sdk/network_context
-import albedo/openai_api
 import albedo_model.{type Error, type Request, InvalidRequest} as types
 import albedo_model/cost
+import albedo_openai
 import aws_sigv4.{type Credentials}
 import gleam/bit_array
 import gleam/bool
@@ -62,7 +62,7 @@ pub fn stream(
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, Error) {
   use exchange <- result.try(encode(auth, base_url, now, request))
-  openai_api.exchange(
+  albedo_openai.exchange(
     exchange,
     network_context.transport(),
     messages_stream.reducer(request.model, request.tools, cost.none),
@@ -75,7 +75,7 @@ pub fn encode(
   base_url: String,
   now: Int,
   request: Request,
-) -> Result(openai_api.Exchange, Error) {
+) -> Result(albedo_openai.Exchange, Error) {
   use <- bool.guard(
     !string.contains(string.lowercase(request.model), "claude"),
     Error(InvalidRequest(
@@ -99,7 +99,7 @@ pub fn encode(
         at: now,
       )
   }
-  Ok(openai_api.Exchange(
+  Ok(albedo_openai.Exchange(
     "https://" <> host <> "/anthropic/v1/messages",
     list.flatten([
       auth_headers,

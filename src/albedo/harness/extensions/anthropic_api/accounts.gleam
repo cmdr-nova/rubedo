@@ -7,8 +7,8 @@ import albedo/harness/sdk/http
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/profiles as configuration
-import albedo/openai_api/catalog
 import albedo_http/buffered
+import albedo_openai/catalog
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}

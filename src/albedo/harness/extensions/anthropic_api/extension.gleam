@@ -11,8 +11,8 @@ import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
-import albedo/openai_api
 import albedo_model as types
+import albedo_openai
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
@@ -150,7 +150,7 @@ pub fn pool(
         !wire.valid_endpoint(endpoint) || !configuration.valid_api_key(key),
         Error("Anthropic API provider configuration is invalid. Run /login"),
       )
-      Ok(openai_api.client(types.ChatCompletions, endpoint, key))
+      Ok(albedo_openai.client(types.ChatCompletions, endpoint, key))
     },
     wire.stream,
   )

@@ -13,17 +13,17 @@ import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/token_count
 import albedo/harness/sdk/usage_feed
-import albedo/openai_api
-import albedo/openai_api/catalog as model_catalog
-import albedo/openai_api/count
-import albedo/openai_api/request as wire
-import albedo/openai_api/stream as reducer
 import albedo_bytes/digest
 import albedo_file
 import albedo_http/body as request_body
 import albedo_model as types
 import albedo_model/cost
 import albedo_model/refusal
+import albedo_openai
+import albedo_openai/catalog as model_catalog
+import albedo_openai/count
+import albedo_openai/request as wire
+import albedo_openai/stream as reducer
 import gleam/bool
 import gleam/dict
 import gleam/dynamic/decode
@@ -312,7 +312,7 @@ fn pool_mode(
           || string.contains(key, "\n"),
         Error("OpenAI provider configuration is invalid; run /login"),
       )
-      Ok(openai_api.client(protocol, endpoint, key))
+      Ok(albedo_openai.client(protocol, endpoint, key))
     },
     fn(client, request, on_event) {
       // The endpoint's own facts, else models.dev's, as the catalog reads them.
@@ -327,7 +327,7 @@ fn pool_mode(
         request,
         fast_enabled,
       ))
-      openai_api.stream_encoded(
+      albedo_openai.stream_encoded(
         client,
         request,
         network_context.transport(),
@@ -342,7 +342,7 @@ fn pool_mode(
 /// The request encoder, sending zstd bodies where OpenAI documents them:
 /// Responses on its own API.
 fn encoder(
-  client: openai_api.Client,
+  client: albedo_openai.Client,
 ) -> fn(types.Protocol, types.Request) -> Result(StringTree, types.Error) {
   case client.protocol == types.Responses && fast.canonical(client.base_url) {
     True -> fn(protocol, request) {

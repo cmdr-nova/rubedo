@@ -6,7 +6,6 @@
 //// speaks Responses keeps one history shape across its routes, so switching
 //// models keeps the conversation. OpenCode Go and GitHub Copilot both need it.
 
-import albedo/openai_api/stream as reducer
 import albedo_json/decoding
 import albedo_model.{
   Assistant, ChatCompletions, InvalidRequest, Replay, Responses,
@@ -14,6 +13,7 @@ import albedo_model.{
 import albedo_model/cost
 import albedo_model/replay
 import albedo_model_stream.{type Reducer}
+import albedo_openai/stream as reducer
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list

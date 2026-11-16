@@ -1,13 +1,13 @@
 //// Shared OpenCode gateway request encoding and usage interpretation.
 //// Provider routing, account identity and headers remain provider-owned.
 
-import albedo/openai_api
-import albedo/openai_api/bridge
-import albedo/openai_api/request as openai_request
 import albedo_model.{type Error, type Request, Responses} as types
 import albedo_model/cost
 import albedo_model/refusal
 import albedo_model_stream.{type Reducer}
+import albedo_openai
+import albedo_openai/bridge
+import albedo_openai/request as openai_request
 import gleam/dynamic.{type Dynamic}
 import gleam/json
 import gleam/list
@@ -30,14 +30,14 @@ pub fn base_url(url: String) -> String {
 /// Encodes a ChatCompletions-projected request into an OpenAI `/responses`
 /// exchange for OpenCode Go models backed by Responses (GPT, Grok, Muse Spark).
 pub fn encode_responses(
-  client: openai_api.Client,
+  client: albedo_openai.Client,
   headers: List(#(String, String)),
   request: Request,
-) -> Result(openai_api.Exchange, Error) {
+) -> Result(albedo_openai.Exchange, Error) {
   use inputs <- result.try(bridge.responses_inputs(request.input))
   let rewritten = types.Request(..request, input: inputs)
   use body <- result.map(encode_openai(Responses, rewritten))
-  openai_api.Exchange(
+  albedo_openai.Exchange(
     base_url(client.base_url) <> "/responses",
     headers,
     body,

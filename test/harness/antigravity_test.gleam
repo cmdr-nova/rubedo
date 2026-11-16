@@ -6,9 +6,9 @@ import albedo/harness/extensions/antigravity/extension as antigravity
 import albedo/harness/extensions/antigravity/stream
 import albedo/harness/extensions/antigravity/wire
 import albedo/harness/sdk/auth_accounts
-import albedo/openai_api
 import albedo_model as types
 import albedo_model_stream.{type Reducer}
+import albedo_openai
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/int
@@ -77,7 +77,7 @@ fn context(id: String) -> wire.Context {
 }
 
 fn body(model: String, request: types.Request) -> dynamic.Dynamic {
-  let assert Ok(openai_api.Exchange(body: body, ..)) =
+  let assert Ok(albedo_openai.Exchange(body: body, ..)) =
     wire.encode(context(model), request)
   let assert Ok(value) = json.parse(string_tree.to_string(body), decode.dynamic)
   value
@@ -138,7 +138,7 @@ fn schema_json(source: String) -> json.Json {
 
 fn schema_request(id: String, schema: json.Json) -> types.Request {
   types.Request(
-    ..openai_api.request(id, [types.User("hi")]),
+    ..albedo_openai.request(id, [types.User("hi")]),
     tools: [types.Tool("inputs", "Choose inputs", schema, False)],
     options: types.Options(
       ..types.defaults,
@@ -483,7 +483,7 @@ pub fn same_model_replay_keeps_signed_parts_test() -> Nil {
   let assert [item] = turn.output
   let assert [call] = turn.tool_calls
   let request =
-    openai_api.request(gemini, [
+    albedo_openai.request(gemini, [
       types.User("hi"),
       types.Replay(item),
       types.ToolOutput(call.id, "a b", []),
@@ -525,13 +525,13 @@ pub fn another_effort_tiers_output_replays_its_signed_parts_test() -> Nil {
   let assert [item] = turn.output
   let assert [call] = turn.tool_calls
   let request =
-    openai_api.request("gemini-3.1-pro-high", [
+    albedo_openai.request("gemini-3.1-pro-high", [
       types.User("hi"),
       types.Replay(item),
       types.ToolOutput(call.id, "", []),
     ])
   let signatures = fn(replay) {
-    let assert Ok(openai_api.Exchange(body: raw, ..)) =
+    let assert Ok(albedo_openai.Exchange(body: raw, ..)) =
       wire.encode_with(context("gemini-3.1-pro-high"), request, [], replay)
     let assert Ok(value) =
       json.parse(string_tree.to_string(raw), decode.dynamic)
@@ -561,7 +561,7 @@ pub fn another_effort_tiers_output_replays_its_signed_parts_test() -> Nil {
 pub fn the_thinking_setting_follows_the_variant_without_an_effort_test() -> Nil {
   let budget = fn(id) {
     at(
-      body(id, openai_api.request(id, [types.User("hi")])),
+      body(id, albedo_openai.request(id, [types.User("hi")])),
       ["request", "generationConfig", "thinkingConfig", "thinkingBudget"],
       decode.int,
     )
@@ -615,7 +615,7 @@ pub fn an_effort_switch_keeps_the_gemini_variant_test() -> Nil {
   assert variant("claude-opus-5-5", Some(types.Max)) == "claude-opus-5-5-high"
   let tier = fn(id, effort) {
     types.Request(
-      ..openai_api.request(id, [types.User("hi")]),
+      ..albedo_openai.request(id, [types.User("hi")]),
       options: types.Options(..types.defaults, effort: Some(effort)),
     )
     |> catalog.within_tiers(home, id, _)
@@ -630,7 +630,7 @@ pub fn an_effort_switch_keeps_the_gemini_variant_test() -> Nil {
   let id = "gemini-3.8-flash-medium"
   let request =
     types.Request(
-      ..openai_api.request(id, [types.User("hi")]),
+      ..albedo_openai.request(id, [types.User("hi")]),
       options: types.Options(..types.defaults, effort: Some(types.High)),
     )
   let sent = body(id, request)
@@ -650,7 +650,7 @@ pub fn a_session_stays_on_the_variant_its_last_turn_ran_on_test() -> Nil {
   let assert Ok(turn) = outcome
   let assert [item] = turn.output
   let history =
-    openai_api.request(gemini, [types.User("hi"), types.Replay(item)])
+    albedo_openai.request(gemini, [types.User("hi"), types.Replay(item)])
   assert wire.last_variant(model("gemini-3.1-pro-high"), history)
     == Some(gemini)
   assert wire.last_variant(model("gemini-3.8-flash-medium"), history) == None
@@ -674,7 +674,7 @@ pub fn unsigned_gemini_thoughts_are_not_replayed_test() -> Nil {
     )
     == Ok("musing")
   let request =
-    openai_api.request(gemini, [
+    albedo_openai.request(gemini, [
       types.User("hi"),
       types.Replay(item),
       types.ToolOutput(call.id, "", []),
@@ -695,7 +695,7 @@ pub fn another_models_output_replays_portably_test() -> Nil {
   let assert [item] = turn.output
   let assert [call] = turn.tool_calls
   let request =
-    openai_api.request(claude, [
+    albedo_openai.request(claude, [
       types.User("hi"),
       types.Replay(item),
       types.ToolOutput(call.id, "", []),
@@ -730,7 +730,7 @@ pub fn foreign_calls_carry_the_skip_signature_on_gemini_test() -> Nil {
       types.replay_decoder(types.ChatCompletions),
     )
   let request =
-    openai_api.request(gemini, [
+    albedo_openai.request(gemini, [
       types.User("hi"),
       types.Replay(item),
       types.ToolOutput("c1", "ok", []),
@@ -756,7 +756,7 @@ pub fn frame_archive_images_carry_no_empty_text_part_test() -> Nil {
   let assert Ok(first) = types.image("image/png", "aGk=", 2, 3, 2)
   let assert Ok(second) = types.image("image/png", "aGk=", 2, 3, 2)
   let request =
-    openai_api.request(claude, [
+    albedo_openai.request(claude, [
       types.UserImage("the archive prompt", [first]),
       types.UserImage("", [second]),
     ])
@@ -900,7 +900,7 @@ pub fn thinking_and_answer_stay_within_the_output_room_test() -> Nil {
       body(
         "claude-room",
         types.Request(
-          ..openai_api.request(claude, [types.User("hi")]),
+          ..albedo_openai.request(claude, [types.User("hi")]),
           max_output_tokens: Some(20_000),
           options: types.Options(..types.defaults, output_room: room),
         ),
@@ -976,7 +976,7 @@ pub fn xhigh_variants_and_base_display_names_are_normalized_test() -> Nil {
   assert xhigh_model.id == "gemini-4-hydrogen-xhigh"
   cleanup(home)
 
-  let assert Ok(openai_api.Exchange(body: raw, ..)) =
+  let assert Ok(albedo_openai.Exchange(body: raw, ..)) =
     wire.encode(
       wire.Context(
         "token-1",
@@ -989,7 +989,7 @@ pub fn xhigh_variants_and_base_display_names_are_normalized_test() -> Nil {
         "00000000-0000-4000-8000-000000000001",
       ),
       types.Request(
-        ..openai_api.request(xhigh_model.id, [types.User("hi")]),
+        ..albedo_openai.request(xhigh_model.id, [types.User("hi")]),
         options: types.Options(..types.defaults, effort: Some(types.XHigh)),
       ),
     )

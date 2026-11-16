@@ -205,15 +205,16 @@ request's model ID. See
 OpenAI-compatible lists share
 [`model_lists.fetch`](../src/albedo/harness/sdk/model_lists.gleam), which reads
 `<endpoint>/models` through `sdk/http` on the caller's route, and
-[`catalog.ids`](../src/albedo/openai_api/catalog.gleam) for sorted, unique IDs.
-Providers retain eligibility, credential precedence, headers, timeouts, and HTTP
-status policy.
+[`catalog.ids`](../packages/albedo_openai/src/albedo_openai/catalog.gleam) for
+sorted, unique IDs. Providers retain eligibility, credential precedence,
+headers, timeouts, and HTTP status policy.
 
 The generic
 [OpenAI-compatible extension](../src/albedo/harness/extensions/openai/extension.gleam)
 also keeps the `architecture.input_modalities` each listed model reports (read
-by [`catalog.input_modalities`](../src/albedo/openai_api/catalog.gleam)) in
-`openai-modalities-<hash>.json` per endpoint, and its catalog lookup answers
+by
+[`catalog.input_modalities`](../packages/albedo_openai/src/albedo_openai/catalog.gleam))
+in `openai-modalities-<hash>.json` per endpoint, and its catalog lookup answers
 with them, completed from models.dev. A model that reports only text input then
 gets its images projected out instead of sent to a server that would refuse
 them. A model whose list entry omits the field keeps the old behavior. The

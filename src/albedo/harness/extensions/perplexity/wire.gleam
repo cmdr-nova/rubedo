@@ -11,15 +11,15 @@
 
 import albedo/harness/extensions/perplexity/fast
 import albedo/harness/sdk/network_context
-import albedo/openai_api.{type Client}
-import albedo/openai_api/request as request_encoding
-import albedo/openai_api/stream as reducer
 import albedo_model.{
   type Input, type Request, type Tool, AnyTool, Assistant, AutoTool,
   InvalidRequest, NamedTool, NoTool, Replay, Responses, ToolOutput, Unsupported,
   User, UserImage,
 } as types
 import albedo_model/refusal as openai_refusal
+import albedo_openai.{type Client}
+import albedo_openai/request as request_encoding
+import albedo_openai/stream as reducer
 import gleam/dynamic/decode
 import gleam/json.{type Json}
 import gleam/list
@@ -47,7 +47,7 @@ pub fn stream_for_mode(
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
   use exchange <- result.try(encode_for_mode(client, request, fast_enabled))
-  openai_api.exchange(
+  albedo_openai.exchange(
     exchange,
     network_context.transport(),
     reducer.reducer(Responses),
@@ -60,7 +60,7 @@ pub fn stream_for_mode(
 pub fn encode(
   client: Client,
   request: Request,
-) -> Result(openai_api.Exchange, types.Error) {
+) -> Result(albedo_openai.Exchange, types.Error) {
   encode_for_mode(client, request, False)
 }
 
@@ -69,11 +69,11 @@ pub fn encode_for_mode(
   client: Client,
   request: Request,
   fast_enabled: Bool,
-) -> Result(openai_api.Exchange, types.Error) {
+) -> Result(albedo_openai.Exchange, types.Error) {
   use body <- result.try(body(request, fast_enabled))
-  Ok(openai_api.Exchange(
+  Ok(albedo_openai.Exchange(
     string.remove_suffix(client.base_url, "/") <> "/agent",
-    openai_api.headers(client, []),
+    albedo_openai.headers(client, []),
     body,
     client.timeout_ms,
     None,

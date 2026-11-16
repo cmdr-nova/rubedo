@@ -235,6 +235,28 @@ Two packages hold the model contract every provider protocol shares.
   supplies the framing, the payload each frame carries, and its rules for a
   response; `with_body` runs a request whose answer is a whole body.
 
+Provider wire packages encode an `albedo_model` request in one provider's
+protocol and reduce its stream back, over the `albedo_model_stream` pump. They
+hold no provider identity, accounts, signing, or catalog policy; those stay in
+each provider's extension.
+
+- [`albedo_openai`](../packages/albedo_openai/src/albedo_openai.gleam): the
+  OpenAI-compatible Responses and Chat Completions wire. A `Client` names the
+  protocol, base URL, API key, timeout and event limit; `stream`, `stream_with`
+  and `stream_encoded` send a request through `exchange`, which runs one
+  streaming POST under the caller's `Transport`. Beside it,
+  [`request`](../packages/albedo_openai/src/albedo_openai/request.gleam) encodes
+  a request's fields and tools, `chat` and `responses` reduce each protocol's
+  stream, and `stream` picks one by protocol.
+  [`bridge`](../packages/albedo_openai/src/albedo_openai/bridge.gleam) replays a
+  portable Chat Completions history as Responses input and reduces a Responses
+  stream back into one portable message, `count` builds the body of the
+  Responses token-count endpoint, `catalog` reads `/models` lists, `attestation`
+  splices a digest part into raw JSON, and
+  [`opencode`](../packages/albedo_openai/src/albedo_openai/opencode.gleam)
+  encodes OpenCode gateway requests and reads the cost it reports. Its Erlang
+  binding `albedo_openai_ffi` coalesces encoded request JSON.
+
 Two packages implement AWS protocols for the Bedrock extension.
 
 - [`aws_sigv4`](../packages/aws_sigv4/src/aws_sigv4.gleam): AWS Signature
@@ -274,9 +296,9 @@ lowest first:
    [extension registry](../src/albedo/harness/extensions.gleam), which installs
    every extension. It may depend on every package.
 
-Today `albedo_model` and `albedo_model_stream` are in the second layer and every
-other package in the first. The rest of the second layer, the SDK, and the
-extensions still live in albedo's `src/`, where the
+Today `albedo_model`, `albedo_model_stream` and `albedo_openai` are in the
+second layer and every other package in the first. The rest of the second layer,
+the SDK, and the extensions still live in albedo's `src/`, where the
 [extension boundary rules](gleam-lint.md#extension-boundary-review) keep the
 same layering between modules. When they move into packages, the compiler and
 the checks below hold the layers for them, and the lint follows them by module
@@ -325,6 +347,8 @@ aws_sigv4           (none)
 aws_event_stream    (none)
 albedo_model     -> albedo_http, albedo_json, albedo_process, albedo_protect
 albedo_model_stream -> albedo_clock, albedo_http, albedo_model
+albedo_openai    -> albedo_bytes, albedo_http, albedo_json, albedo_model,
+                    albedo_model_stream, albedo_sse
 ```
 
 A package cannot call the SDK or any other albedo module. Take what the package
@@ -392,8 +416,8 @@ changing only a package until the digest covers every workspace application.
 Since the clock, protect, byte, environment, process, port, file and JSON
 helpers, the HTTP clients, the SSE parser, the OAuth and JWT pieces, the SQLite
 pool and checkpointer, image headers, negotiation, the settings journal, and the
-model types and the stream reducer and pump moved into packages, a change to any
-of them falls in this gap too.
+model types, the stream reducer and pump, and the OpenAI-compatible wire moved
+into packages, a change to any of them falls in this gap too.
 
 ## Nix
 

@@ -257,14 +257,21 @@ fn text_and_tokens(root: String) -> Nil {
     strings <> "pub fn a(error: String) { string.contains(error, \"x\") }",
     1,
   )
-  // An edge is a module path, so a provider wire keeps its exemption when it
-  // moves into a package.
+  // An edge is a module path, so a provider wire in a package keeps its
+  // exemption, and the path it had before its package renamed it has none.
   check(
     root,
     text_decisions.rule,
-    "packages/albedo_openai/src/albedo/openai_api/wire.gleam",
+    "packages/albedo_openai/src/albedo_openai/wire.gleam",
     strings <> "pub fn a(error: String) { string.contains(error, \"x\") }",
     0,
+  )
+  check(
+    root,
+    text_decisions.rule,
+    "src/albedo/openai_api/wire.gleam",
+    strings <> "pub fn a(error: String) { string.contains(error, \"x\") }",
+    1,
   )
   check(
     root,

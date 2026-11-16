@@ -10,12 +10,12 @@ import albedo/harness/sdk/message_content as events
 import albedo/harness/sdk/projection
 import albedo/harness/sdk/python_repair
 import albedo/harness/sdk/transcript
-import albedo/openai_api
-import albedo/openai_api/request
 import albedo_http/body as request_body
 import albedo_model as types
 import albedo_model/cost
 import albedo_model_stream.{type Reducer}
+import albedo_openai
+import albedo_openai/request
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -112,7 +112,7 @@ pub fn claude_tool_schemas_flatten_only_top_level_combiners_test() -> Result(
       None,
       types.defaults,
     )
-  let assert Ok(openai_api.Exchange(body: body, ..)) =
+  let assert Ok(albedo_openai.Exchange(body: body, ..)) =
     wire.encode(no_files_home, subscription, limited(request))
   let assert Ok(value) = json.parse(sent(body), decode.dynamic)
   let assert Ok([tool]) =
@@ -326,7 +326,7 @@ pub fn claude_schema_preserves_metadata_and_merge_precedence_in_requests_test() 
       None,
       types.defaults,
     )
-  let assert Ok(openai_api.Exchange(body: body, ..)) =
+  let assert Ok(albedo_openai.Exchange(body: body, ..)) =
     wire.encode(no_files_home, subscription, limited(request))
   let assert Ok(value) = json.parse(sent(body), decode.dynamic)
   let assert Ok([tool]) =
@@ -445,7 +445,7 @@ pub fn claude_stream_preserves_tool_calls_and_replay_test() -> Nil {
       None,
       types.defaults,
     )
-  let assert Ok(openai_api.Exchange(body: body, ..)) =
+  let assert Ok(albedo_openai.Exchange(body: body, ..)) =
     wire.encode(no_files_home, subscription, limited(request))
   let assert Ok(value) = json.parse(sent(body), decode.dynamic)
   let assert Ok(names) =
@@ -488,7 +488,7 @@ pub fn foreign_raw_names_with_same_model_rebuild_claude_calls_and_results_test()
       None,
       types.defaults,
     )
-  let assert Ok(openai_api.Exchange(body: body, ..)) =
+  let assert Ok(albedo_openai.Exchange(body: body, ..)) =
     wire.encode(no_files_home, subscription, limited(request))
   let encoded = sent(body)
   assert string.contains(encoded, "\"name\":\"Read\"")
@@ -549,7 +549,7 @@ pub fn claude_stream_shows_thinking_and_replays_it_signed_test() -> Nil {
       None,
       types.defaults,
     )
-  let assert Ok(openai_api.Exchange(body: body, ..)) =
+  let assert Ok(albedo_openai.Exchange(body: body, ..)) =
     wire.encode(no_files_home, subscription, limited(request))
   let assert Ok(value) = json.parse(sent(body), decode.dynamic)
   let block = fn(name) {
@@ -622,7 +622,7 @@ pub fn claude_stream_shows_thinking_and_replays_it_signed_test() -> Nil {
       None,
       types.defaults,
     )
-  let assert Ok(openai_api.Exchange(body: switched, ..)) =
+  let assert Ok(albedo_openai.Exchange(body: switched, ..)) =
     wire.encode(no_files_home, subscription, limited(changed))
   assert string.contains(sent(switched), "weighing options")
   assert !string.contains(sent(switched), "sig_1")
@@ -668,7 +668,7 @@ pub fn codex_reasoning_summary_survives_transfer_to_claude_test() -> Nil {
       None,
       types.defaults,
     )
-  let assert Ok(openai_api.Exchange(body: body, ..)) =
+  let assert Ok(albedo_openai.Exchange(body: body, ..)) =
     wire.encode(no_files_home, subscription, limited(request))
   let sent = sent(body)
   assert !string.contains(sent, "[Reasoning summary]")
@@ -758,7 +758,7 @@ pub fn claude_attested_body_digests_the_whole_body_test() -> Nil {
       None,
       types.defaults,
     )
-  let assert Ok(openai_api.Exchange(body: body, ..)) =
+  let assert Ok(albedo_openai.Exchange(body: body, ..)) =
     wire.encode(no_files_home, subscription, limited(request))
   let assert Ok(on_the_wire) = materialize(body)
   assert string.contains(on_the_wire, png)
@@ -887,7 +887,7 @@ pub fn claude_cache_marks_match_the_encoded_markers_test() -> Nil {
     wire.ApiKey("sk-ant-usr-test"),
   ])
   {
-    let assert Ok(openai_api.Exchange(body: body, ..)) =
+    let assert Ok(albedo_openai.Exchange(body: body, ..)) =
       wire.encode(no_files_home, auth, limited(request))
     let assert Ok(value) = json.parse(sent(body), decode.dynamic)
     // A request without tools sends no tools field at all.
@@ -967,7 +967,7 @@ pub fn claude_system_prompt_splits_after_the_shared_start_test() -> Nil {
       ),
     )
   let texts = fn(request) {
-    let assert Ok(openai_api.Exchange(body: body, ..)) =
+    let assert Ok(albedo_openai.Exchange(body: body, ..)) =
       wire.encode(no_files_home, wire.ApiKey("sk-ant-test"), limited(request))
     let assert Ok(value) = json.parse(sent(body), decode.dynamic)
     let assert Ok(texts) =

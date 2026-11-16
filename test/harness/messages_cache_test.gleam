@@ -4,9 +4,9 @@
 // The fake provider never checks the two agree, so this does.
 import albedo/harness/extensions/github_copilot/wire as copilot
 import albedo/harness/extensions/opencode_go/wire as opencode
-import albedo/openai_api
 import albedo_http/body as request_body
 import albedo_model as types
+import albedo_openai
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic/decode
@@ -182,7 +182,7 @@ fn declared_marks(
   list.map(marks, fn(mark) { #(mark.through, mark.ttl_seconds) })
 }
 
-fn body_text(exchange: openai_api.Exchange) -> String {
+fn body_text(exchange: albedo_openai.Exchange) -> String {
   let assert Ok(text) = materialize(exchange.body)
   text
 }

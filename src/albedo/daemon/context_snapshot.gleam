@@ -4,10 +4,10 @@
 import albedo/daemon/usage
 import albedo/harness/compaction as context_size
 import albedo/harness/sdk/message_content as events
-import albedo/openai_api/request as provider_request
 import albedo_bytes/scalars
 import albedo_model as types
 import albedo_model/size
+import albedo_openai/request as provider_request
 import gleam/bit_array
 import gleam/crypto
 import gleam/int

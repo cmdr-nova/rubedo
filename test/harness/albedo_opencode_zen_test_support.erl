@@ -52,7 +52,7 @@ reused_upstream_lanes() ->
                     fun({Model, Key, Tools}) ->
                         Request = setelement(
                             6,
-                            'albedo@openai_api':request(
+                            albedo_openai:request(
                                 Model,
                                 [{user, <<"hello">>}]
                             ),

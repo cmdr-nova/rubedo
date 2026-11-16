@@ -5,8 +5,8 @@
 import albedo/anthropic_api/refusal
 import albedo/harness/extensions/claude/wire
 import albedo/harness/sdk/web_search
-import albedo/openai_api
 import albedo_model as types
+import albedo_openai
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/json
@@ -36,7 +36,7 @@ pub fn run(
 ) -> Result(web_search.Answer, String) {
   let request =
     types.Request(
-      ..openai_api.request(model, [types.User(query.text)]),
+      ..albedo_openai.request(model, [types.User(query.text)]),
       instructions: Some(web_search.instructions),
       max_output_tokens: Some(4096),
     )

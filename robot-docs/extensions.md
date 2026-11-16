@@ -1099,7 +1099,7 @@ owners. [`albedo_bytes`](../packages/albedo_bytes/src/albedo_bytes.gleam),
 provide binary framing, native text conversion, and legacy term-order
 operations. Keep those conversions at foreign-data boundaries.
 
-[`sdk/opencode_gateway`](../src/albedo/harness/sdk/opencode_gateway.gleam)
+[`albedo_openai/opencode`](../packages/albedo_openai/src/albedo_openai/opencode.gleam)
 shares gateway request encoding, Responses replay reduction, and charged,
 allowance, and list-cost interpretation. Provider routing, account identity, and
 headers remain with each provider.

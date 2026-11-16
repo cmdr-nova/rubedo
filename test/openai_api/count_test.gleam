@@ -2,16 +2,16 @@
 //// that only steers generation, which those endpoints refuse.
 
 import albedo/harness/extensions/anthropic_api/wire as anthropic_wire
-import albedo/openai_api
-import albedo/openai_api/count
 import albedo_model as types
+import albedo_openai
+import albedo_openai/count
 import gleam/json
 import gleam/option.{Some}
 import gleam/string
 
 fn sample() -> types.Request {
   types.Request(
-    ..openai_api.request("model-a", [types.User("hello")]),
+    ..albedo_openai.request("model-a", [types.User("hello")]),
     instructions: Some("be brief"),
     max_output_tokens: Some(4096),
   )
@@ -44,7 +44,7 @@ pub fn a_chat_history_counts_as_responses_input_test() -> Nil {
       types.replay_decoder(types.ChatCompletions),
     )
   let request =
-    openai_api.request("model-a", [
+    albedo_openai.request("model-a", [
       types.User("hello"),
       types.Replay(item),
       types.ToolOutput("c1", "done", []),

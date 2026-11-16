@@ -9,18 +9,18 @@ import albedo/anthropic_api/stream as messages_stream
 import albedo/gemini_api/request as gemini_request
 import albedo/gemini_api/stream as gemini_stream
 import albedo/harness/sdk/network_context
-import albedo/harness/sdk/opencode_gateway as gateway
-import albedo/openai_api
-import albedo/openai_api/stream as reducer
 import albedo_model.{type Error, type Request} as types
 import albedo_model/refusal as openai_refusal
+import albedo_openai
+import albedo_openai/opencode as gateway
+import albedo_openai/stream as reducer
 import gleam/list
 import gleam/option.{None}
 import gleam/result
 import gleam/string
 
 pub type Client {
-  Client(connection: openai_api.Client, session_id: String, org_id: String)
+  Client(connection: albedo_openai.Client, session_id: String, org_id: String)
 }
 
 pub fn client(
@@ -29,15 +29,19 @@ pub fn client(
   session: String,
   org: String,
 ) -> Client {
-  Client(openai_api.client(types.ChatCompletions, base_url, key), session, org)
+  Client(
+    albedo_openai.client(types.ChatCompletions, base_url, key),
+    session,
+    org,
+  )
 }
 
 pub fn validate(client: Client) -> Result(Nil, Error) {
-  use _ <- result.try(openai_api.validate_client(client.connection))
+  use _ <- result.try(albedo_openai.validate_client(client.connection))
   case
     string.trim(client.session_id) == ""
-    || openai_api.unsafe_header(client.session_id)
-    || openai_api.unsafe_header(client.org_id)
+    || albedo_openai.unsafe_header(client.session_id)
+    || albedo_openai.unsafe_header(client.org_id)
   {
     True -> Error(types.InvalidRequest("invalid OpenCode Go session identity"))
     False -> Ok(Nil)
@@ -54,7 +58,7 @@ pub fn headers(client: Client) -> List(#(String, String)) {
     "" -> extra
     org -> [#("x-opencode-org-id", org), ..extra]
   }
-  openai_api.headers(client.connection, extra)
+  albedo_openai.headers(client.connection, extra)
 }
 
 pub type Route {
@@ -96,8 +100,8 @@ pub fn stream(
         headers(client),
         request,
       ))
-      openai_api.exchange(
-        openai_api.Exchange(..exchange, refusal:),
+      albedo_openai.exchange(
+        albedo_openai.Exchange(..exchange, refusal:),
         network_context.transport(),
         gateway.responses_reducer(),
         on_event,
@@ -109,7 +113,7 @@ pub fn stream(
         headers(client),
         request,
       ))
-      openai_api.exchange(
+      albedo_openai.exchange(
         exchange,
         network_context.transport(),
         messages_stream.reducer(request.model, request.tools, gateway.cost),
@@ -122,7 +126,7 @@ pub fn stream(
         headers(client),
         request,
       ))
-      openai_api.exchange(
+      albedo_openai.exchange(
         exchange,
         network_context.transport(),
         gemini_stream.reducer(),
@@ -183,10 +187,10 @@ pub fn cache_marks(request: Request) -> List(types.CacheMark) {
 /// exchange via `messages_request.encode_body_cached`, marking the prefixes the gateway
 /// can serve from its cache.
 pub fn encode_messages(
-  client: openai_api.Client,
+  client: albedo_openai.Client,
   headers: List(#(String, String)),
   request: Request,
-) -> Result(openai_api.Exchange, Error) {
+) -> Result(albedo_openai.Exchange, Error) {
   use body <- result.map(messages_request.encode_body_cached(
     request,
     cache_ttl_seconds,
@@ -196,7 +200,7 @@ pub fn encode_messages(
     #("x-api-key", client.api_key),
     ..headers
   ]
-  openai_api.Exchange(
+  albedo_openai.Exchange(
     gateway.base_url(client.base_url) <> "/messages",
     headers,
     body,
@@ -211,17 +215,17 @@ pub fn encode_messages(
 /// Encodes a ChatCompletions-projected request into a Gemini
 /// `:streamGenerateContent?alt=sse` exchange via `gemini_request.encode_body`.
 pub fn encode_gemini(
-  client: openai_api.Client,
+  client: albedo_openai.Client,
   headers: List(#(String, String)),
   request: Request,
-) -> Result(openai_api.Exchange, Error) {
+) -> Result(albedo_openai.Exchange, Error) {
   use body <- result.map(gemini_request.encode_body(request))
   let url =
     gateway.base_url(client.base_url)
     <> "/models/"
     <> request.model
     <> ":streamGenerateContent?alt=sse"
-  openai_api.Exchange(
+  albedo_openai.Exchange(
     url,
     headers,
     body,
@@ -239,13 +243,13 @@ pub fn stream_chat(
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, Error) {
   use _ <- result.try(validate(client))
-  use prepared <- result.try(openai_api.encode_request(
+  use prepared <- result.try(albedo_openai.encode_request(
     client.connection,
     request,
     gateway.encode_openai,
   ))
-  openai_api.exchange(
-    openai_api.Exchange(..prepared, headers: headers(client), refusal:),
+  albedo_openai.exchange(
+    albedo_openai.Exchange(..prepared, headers: headers(client), refusal:),
     network_context.transport(),
     reducer.reducer_with(client.connection.protocol, gateway.cost),
     on_event,

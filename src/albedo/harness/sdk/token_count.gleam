@@ -5,12 +5,12 @@
 //// and reads the number. Nothing here estimates a count.
 
 import albedo/harness/sdk/network_context
-import albedo/openai_api
-import albedo/openai_api/catalog
 import albedo_env/log
 import albedo_model as types
 import albedo_model/refusal
 import albedo_model_stream/http
+import albedo_openai
+import albedo_openai/catalog
 import albedo_process/memo
 import gleam/dynamic/decode
 import gleam/json.{type Json}
@@ -33,12 +33,12 @@ pub type Endpoint {
 /// The Responses API's count endpoint, `/responses/input_tokens` under the
 /// client's base url, with its credential. OpenAI and Mistral both serve it.
 pub fn responses_endpoint(
-  client: openai_api.Client,
+  client: albedo_openai.Client,
   refusal: fn(Int, String) -> types.Error,
 ) -> Endpoint {
   Endpoint(
     catalog.root(client.base_url) <> "/responses/input_tokens",
-    openai_api.headers(client, []),
+    albedo_openai.headers(client, []),
     ["input_tokens"],
     refusal,
     NotFound,

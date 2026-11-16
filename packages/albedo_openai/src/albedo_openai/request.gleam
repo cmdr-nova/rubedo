@@ -410,7 +410,7 @@ fn optional(
 /// One encoded input with its small fragments coalesced while only that
 /// input's fragments are live. The request then crosses to the HTTP connection
 /// process as a short list of binaries, large ones shared rather than copied.
-@external(erlang, "albedo_openai_json", "flatten")
+@external(erlang, "albedo_openai_ffi", "flatten")
 fn flatten(json: Json) -> Json
 
 /// A `data:` URL JSON string for an image payload; see `types.data_url`.
