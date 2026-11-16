@@ -19,7 +19,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Callable
 
-import albedo_proxy
+from albedo_plugins import proxy as albedo_proxy
 from albedo_plugins.ws import ConnectionClosed, SimpleWebSocketClient
 
 DEFAULT_API = "https://discord.com/api/v10"

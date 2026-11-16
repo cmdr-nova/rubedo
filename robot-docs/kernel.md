@@ -98,6 +98,20 @@ The modules in that directory divide the work as follows:
 Do not move kernel runtime code back into an extension, and do not add kernel
 housekeeping as extension plugins.
 
+[`albedo_cells.main`](../priv/python/albedo_cells.py) imports the plugin modules
+with the kernel's own directory first on `sys.path`, then replaces that entry
+with the workspace. A submodule loaded on first use, as
+[the browser package](../priv/python/albedo_plugins/browser/__init__.py) loads
+its own, can import a top-level `albedo_*` module only if startup already loaded
+it. Put a helper that only such code needs under `albedo_plugins`, which
+resolves through the package rather than `sys.path`, as
+[`proxy`](../priv/python/albedo_plugins/proxy.py) and
+[`ws`](../priv/python/albedo_plugins/ws.py) are. Do not put the kernel's
+directory back on `sys.path` to fix a missing module: a workspace file would
+then shadow it.
+[kernel_lazy_imports_test.py](../test/harness/kernel_lazy_imports_test.py)
+imports each booted plugin package's submodules after that switch.
+
 ## Execution and results
 
 [`kernel.execute` and `execute_saved`](../src/albedo/harness/kernel.gleam) send

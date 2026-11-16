@@ -70,7 +70,7 @@ sign-in exchanges the same way.
 [`openai_api/connect`](../src/albedo/openai_api/connect.gleam) negotiates the
 tunnel before destination TLS, and pool keys distinguish routes. The Discord
 helper and Colab's SSH bridge get the route as `ALBEDO_OUTBOUND_PROXY`, read by
-[`albedo_proxy`](../priv/python/albedo_proxy.py).
+[`albedo_plugins.proxy`](../priv/python/albedo_plugins/proxy.py).
 
 ## Related pages
 

@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import albedo_proc
-import albedo_proxy
+from albedo_plugins import proxy as albedo_proxy
 import albedo_ssh
 from albedo_api import PythonApi, Record
 from albedo_plugins.remote import RemoteError, remote

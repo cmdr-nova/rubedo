@@ -19,7 +19,7 @@ import struct
 import sys
 import urllib.parse
 
-import albedo_proxy
+from albedo_plugins import proxy as albedo_proxy
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 TEXT, BINARY, CLOSE, PING, PONG, CONTINUATION = 0x1, 0x2, 0x8, 0x9, 0xA, 0x0
