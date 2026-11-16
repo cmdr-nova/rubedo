@@ -189,6 +189,109 @@ pub fn export(
   }
 }
 
+/// The rows segments `export` would list, without their rows: each owner's
+/// tables with their versions and this daemon's columns, as a target's
+/// `check` takes them. It reads only the tables' declarations.
+pub fn shape(
+  ledger: store.Store,
+  adapters: List(Adapter),
+) -> Result(List(Segment), Refusal) {
+  store.snapshot(ledger, fn(db) {
+    adapters
+    |> list.flat_map(fn(adapter) {
+      list.map(adapter.tables, fn(table) { #(adapter.name, table) })
+    })
+    |> list.try_map(fn(item) {
+      let #(owner, table) = item
+      codec.shape(table, owner, db)
+      |> result.map_error(fn(reason) {
+        Refusal("export_failed", owner <> "/" <> table.name <> ": " <> reason)
+      })
+    })
+  })
+}
+
+/// The body of a target's `POST /transfers/check`.
+pub fn encode_shape(segments: List(Segment)) -> String {
+  json.object([
+    #("protocol", json.int(transfer.protocol)),
+    #(
+      "segments",
+      json.array(segments, fn(segment) {
+        json.object([
+          #("owner", json.string(segment.owner)),
+          #("name", json.string(segment.name)),
+          #("version", json.int(segment.version)),
+          #("columns", json.array(segment.columns, json.string)),
+        ])
+      }),
+    ),
+  ])
+  |> json.to_string
+}
+
+/// Whether this daemon would stage rows of the shapes in `text`
+/// (`encode_shape`), refusing as `stage` would. It reads only table
+/// columns: no receipt, directory, expiry or space check.
+pub fn check(
+  ledger: store.Store,
+  adapters: List(Adapter),
+  quarantined: List(String),
+  text: String,
+) -> Result(Nil, Refusal) {
+  let segment = {
+    use owner <- decode.field("owner", decode.string)
+    use name <- decode.field("name", decode.string)
+    use version <- decode.field("version", decode.int)
+    use columns <- decode.field("columns", decode.list(decode.string))
+    decode.success(transfer.Segment(owner, name, version, columns, 0, 0, ""))
+  }
+  let shape = {
+    use protocol <- decode.field("protocol", decode.int)
+    use segments <- decode.field("segments", decode.list(segment))
+    decode.success(#(protocol, segments))
+  }
+  case json.parse(text, shape) {
+    Ok(#(protocol, segments)) if protocol == transfer.protocol ->
+      admits(adapters, quarantined, columns(ledger), segments)
+    Ok(#(protocol, _)) ->
+      Error(Refusal(
+        "transfer_protocol",
+        "the source speaks transfer protocol "
+          <> int.to_string(protocol)
+          <> "; this daemon speaks "
+          <> int.to_string(transfer.protocol),
+      ))
+    Error(_) -> Error(Refusal("invalid_request", "the shape does not parse"))
+  }
+}
+
+/// Whether every segment's owner, table, version and columns are this
+/// daemon's, `columns` naming a table's columns here. An owner that is one
+/// of `quarantined` failed to load here; one that is not was never built in.
+pub fn admits(
+  adapters: List(Adapter),
+  quarantined: List(String),
+  columns: fn(String) -> Result(List(String), Refusal),
+  segments: List(Segment),
+) -> Result(Nil, Refusal) {
+  list.try_each(segments, fn(segment) {
+    known(columns, adapters, quarantined, Entry(Rows, segment))
+  })
+}
+
+fn columns(ledger: store.Store) -> fn(String) -> Result(List(String), Refusal) {
+  fn(table) {
+    store.read(
+      ledger,
+      "SELECT name FROM pragma_table_info(?)",
+      [sqlight.text(table)],
+      decode.field(0, decode.string, decode.success),
+    )
+    |> native
+  }
+}
+
 /// The manifest an export recorded, as the text a target is given.
 pub fn exported(ledger: store.Store, id: String) -> Result(String, Refusal) {
   use prior <- result.try(receipt(ledger, id, "export"))
@@ -392,11 +495,13 @@ fn export_files(
 
 /// Stages `manifest` to activate into `workspace`, refusing what this daemon
 /// cannot take before any byte arrives. A repeat with the same manifest and
-/// workspace answers the current status.
+/// workspace answers the current status. `quarantined` names the extensions
+/// built in here that failed to load, whose segments are refused as such.
 pub fn stage(
   ledger: store.Store,
   home: String,
   adapters: List(Adapter),
+  quarantined: List(String),
   id: String,
   text: String,
   workspace: String,
@@ -423,7 +528,12 @@ pub fn stage(
       ))
     None -> {
       use _ <- result.try(
-        list.try_each(manifest.entries, known(ledger, adapters, _)),
+        list.try_each(manifest.entries, known(
+          columns(ledger),
+          adapters,
+          quarantined,
+          _,
+        )),
       )
       use _ <- result.try(absent(ledger, manifest.sessions))
       use _ <- result.try(expire(ledger, home) |> native)
@@ -457,20 +567,32 @@ pub fn stage(
 /// The owner and version a segment names must be this daemon's, and its
 /// table must have every column the source sent.
 fn known(
-  ledger: store.Store,
+  columns: fn(String) -> Result(List(String), Refusal),
   adapters: List(Adapter),
+  quarantined: List(String),
   entry: Entry,
 ) -> Result(Nil, Refusal) {
   let segment = entry.segment
   use adapter <- result.try(
     list.find(adapters, fn(adapter) { adapter.name == segment.owner })
-    |> result.replace_error(Refusal(
-      "transfer_unsupported",
-      "this daemon has no extension "
-        <> segment.owner
-        <> " to receive "
-        <> segment.name,
-    )),
+    |> result.replace_error(case list.contains(quarantined, segment.owner) {
+      True ->
+        Refusal(
+          "transfer_extension_unavailable",
+          "extension "
+            <> segment.owner
+            <> " is built in here but failed to load, so it can't receive "
+            <> segment.name,
+        )
+      False ->
+        Refusal(
+          "transfer_unsupported",
+          "this daemon has no extension "
+            <> segment.owner
+            <> " to receive "
+            <> segment.name,
+        )
+    }),
   )
   case entry.kind {
     File -> Ok(Nil)
@@ -499,15 +621,7 @@ fn known(
             <> int.to_string(table.version),
         )),
       )
-      use columns <- result.try(
-        store.read(
-          ledger,
-          "SELECT name FROM pragma_table_info(?)",
-          [sqlight.text(segment.name)],
-          decode.field(0, decode.string, decode.success),
-        )
-        |> native,
-      )
+      use columns <- result.try(columns(segment.name))
       case list.filter(segment.columns, fn(c) { !list.contains(columns, c) }) {
         [] -> Ok(Nil)
         missing ->

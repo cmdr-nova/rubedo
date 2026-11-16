@@ -2261,6 +2261,7 @@ type MoveBinding struct {
 
 // MoveError defines model for MoveError.
 type MoveError struct {
+	// Code Why the move failed. `transfer_target_older` is a target too old to take a table version or column this daemon sends; moves go only from an older daemon to a newer one. `transfer_unsupported` is a target without an extension or table this daemon sends, because it is older or the extension failed to load there. `transfer_extension_unavailable` is a target whose extension failed to load. The detail is the target's own refusal, naming the first thing it lacks.
 	Code   string `json:"code"`
 	Detail string `json:"detail"`
 }
@@ -4090,6 +4091,9 @@ type TransferPreflight struct {
 	// Bytes The move's size, when known before export.
 	Bytes *int64 `json:"bytes" nullable:"true"`
 
+	// Code The stable code of the refusal that makes the move unavailable, null when it is available or the target was out of reach. It is the code a move would fail with, such as `transfer_target_older` (a missing extension, table, version or column), `transfer_extension_unavailable` (an extension that failed to load there), `transfer_protocol`, `session_busy`, `session_moved` or `profile_unavailable`. Daemons before this field omit it.
+	Code *string `json:"code,omitempty" nullable:"true"`
+
 	// Reason Why the move is unavailable, in words for a person.
 	Reason *string `json:"reason" nullable:"true"`
 
@@ -4135,6 +4139,17 @@ type TransferSessionProfile struct {
 
 	// SessionID Opaque identity. Never infer a resource type or route from its contents.
 	SessionID ID `json:"session_id"`
+}
+
+// TransferShape The rows segments a source's export would list, without their rows.
+type TransferShape struct {
+	Protocol int64 `json:"protocol"`
+	Segments []struct {
+		Columns []string `json:"columns"`
+		Name    string   `json:"name"`
+		Owner   string   `json:"owner"`
+		Version int64    `json:"version"`
+	} `json:"segments"`
 }
 
 // TransferStatus defines model for TransferStatus.
@@ -5329,6 +5344,9 @@ type RecordVisitJSONRequestBody = EmptyRequest
 
 // PatchSettingsApplicationMergePatchPlusJSONRequestBody defines body for PatchSettings for application/merge-patch+json ContentType.
 type PatchSettingsApplicationMergePatchPlusJSONRequestBody = SettingsPatch
+
+// CheckTransferShapeJSONRequestBody defines body for CheckTransferShape for application/json ContentType.
+type CheckTransferShapeJSONRequestBody = TransferShape
 
 // CheckTransferProfilesJSONRequestBody defines body for CheckTransferProfiles for application/json ContentType.
 type CheckTransferProfilesJSONRequestBody = TransferRunsThereRequest
@@ -6876,9 +6894,27 @@ type ClientInterface interface {
 	// Corresponds with GET /terminals/{terminal_id} (the `AttachTerminal` operationId).
 	AttachTerminal(ctx context.Context, terminalID ID, params *AttachTerminalParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// CheckTransferShapeWithBody Whether this daemon would stage rows of these shapes
+	//
+	// Called by a source's preflight through the relay. Runs the owner, table, version and column checks of staging and nothing else. It reads table columns only, and writes no receipt, staging directory or expiry, and checks no free space. A daemon from before this route answers 404 or 405, and the source then leaves the decision to staging. The 422 problem's code is `transfer_unsupported` for an owner or table this build lacks, `transfer_extension_unavailable` for an extension built in here that failed to load, `transfer_version` for a version or column this daemon lacks, or `transfer_protocol` for another transfer protocol.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /transfers/check (the `CheckTransferShape` operationId).
+	CheckTransferShapeWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CheckTransferShape Whether this daemon would stage rows of these shapes
+	//
+	// Called by a source's preflight through the relay. Runs the owner, table, version and column checks of staging and nothing else. It reads table columns only, and writes no receipt, staging directory or expiry, and checks no free space. A daemon from before this route answers 404 or 405, and the source then leaves the decision to staging. The 422 problem's code is `transfer_unsupported` for an owner or table this build lacks, `transfer_extension_unavailable` for an extension built in here that failed to load, `transfer_version` for a version or column this daemon lacks, or `transfer_protocol` for another transfer protocol.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /transfers/check (the `CheckTransferShape` operationId).
+	CheckTransferShape(ctx context.Context, body CheckTransferShapeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetTransferPreflight Whether a session could move to another daemon now
 	//
-	// Answers within about ten seconds. A target out of reach, a daemon there that speaks another transfer protocol, a session mid-turn or one that already moved is available false with the reason, not an error.
+	// Answers within about ten seconds. A target out of reach, a daemon there that speaks another transfer protocol or can't take what the export would send, a session mid-turn or one that already moved is available false with the reason, not an error. The target is asked through its read-only `POST /transfers/check`. A target from before that route is not checked, and its staging refuses what it lacks once the move starts.
 	//
 	// Corresponds with GET /transfers/preflight (the `GetTransferPreflight` operationId).
 	GetTransferPreflight(ctx context.Context, params *GetTransferPreflightParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -10339,9 +10375,47 @@ func (c *Client) AttachTerminal(ctx context.Context, terminalID ID, params *Atta
 	return c.Client.Do(req)
 }
 
+// CheckTransferShapeWithBody Whether this daemon would stage rows of these shapes
+//
+// Called by a source's preflight through the relay. Runs the owner, table, version and column checks of staging and nothing else. It reads table columns only, and writes no receipt, staging directory or expiry, and checks no free space. A daemon from before this route answers 404 or 405, and the source then leaves the decision to staging. The 422 problem's code is `transfer_unsupported` for an owner or table this build lacks, `transfer_extension_unavailable` for an extension built in here that failed to load, `transfer_version` for a version or column this daemon lacks, or `transfer_protocol` for another transfer protocol.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /transfers/check (the `CheckTransferShape` operationId).
+func (c *Client) CheckTransferShapeWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckTransferShapeRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CheckTransferShape Whether this daemon would stage rows of these shapes
+//
+// Called by a source's preflight through the relay. Runs the owner, table, version and column checks of staging and nothing else. It reads table columns only, and writes no receipt, staging directory or expiry, and checks no free space. A daemon from before this route answers 404 or 405, and the source then leaves the decision to staging. The 422 problem's code is `transfer_unsupported` for an owner or table this build lacks, `transfer_extension_unavailable` for an extension built in here that failed to load, `transfer_version` for a version or column this daemon lacks, or `transfer_protocol` for another transfer protocol.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /transfers/check (the `CheckTransferShape` operationId).
+func (c *Client) CheckTransferShape(ctx context.Context, body CheckTransferShapeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckTransferShapeRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetTransferPreflight Whether a session could move to another daemon now
 //
-// Answers within about ten seconds. A target out of reach, a daemon there that speaks another transfer protocol, a session mid-turn or one that already moved is available false with the reason, not an error.
+// Answers within about ten seconds. A target out of reach, a daemon there that speaks another transfer protocol or can't take what the export would send, a session mid-turn or one that already moved is available false with the reason, not an error. The target is asked through its read-only `POST /transfers/check`. A target from before that route is not checked, and its staging refuses what it lacks once the move starts.
 //
 // Corresponds with GET /transfers/preflight (the `GetTransferPreflight` operationId).
 func (c *Client) GetTransferPreflight(ctx context.Context, params *GetTransferPreflightParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -18038,6 +18112,46 @@ func NewAttachTerminalRequest(server string, terminalID ID, params *AttachTermin
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewCheckTransferShapeRequest calls the generic CheckTransferShape builder with application/json body
+func NewCheckTransferShapeRequest(server string, body CheckTransferShapeJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCheckTransferShapeRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCheckTransferShapeRequestWithBody constructs an http.Request for the CheckTransferShape method, with any body, and a specified content type
+func NewCheckTransferShapeRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/transfers/check")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }

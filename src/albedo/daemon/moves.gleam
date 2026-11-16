@@ -85,10 +85,12 @@ pub type Moved {
 }
 
 /// Whether a move to `target` could start now, and the daemon found there.
+/// `code` is the refusal's code when one says why not.
 pub type Preflight {
   Preflight(
     available: Bool,
     reason: Option(String),
+    code: Option(String),
     host: String,
     protocol: Option(Int),
     home: Option(String),
@@ -533,31 +535,31 @@ const preflight_runs_ms = 10_000
 
 /// Whether `session` could move to `target` now, answered within about ten
 /// seconds: the session's scope at rest, the target's daemon reachable over
-/// ssh, its transfer protocol this daemon's, and every session in scope able
-/// to run there.
+/// ssh, its transfer protocol this daemon's, its schema taking what the
+/// export would send, and every session in scope able to run there.
 pub fn preflight(
   ledger: store.Store,
   home_dir: String,
+  adapters: List(transfer.Adapter),
   session: String,
   target: String,
 ) -> Result(Preflight, Refusal) {
   use #(ssh_target, parsed) <- result.try(relays.remote(target))
   let host = relays.host_name(parsed)
-  let unavailable = fn(reason, protocol, home, sessions) {
-    Ok(Preflight(False, Some(reason), host, protocol, home, sessions, []))
-  }
+  let found = Preflight(False, None, None, host, None, None, [], [])
   use moved <- result.try(moved(ledger, session) |> storage)
   use scope <- result.try(
     case store.snapshot(ledger, transfers.scope(_, session)) {
       Ok(#(_, _, sessions)) -> Ok(Ok(sessions))
-      Error(Refusal("session_busy", detail)) -> Ok(Error(detail))
+      Error(Refusal("session_busy", _) as busy) -> Ok(Error(busy))
       Error(refusal) -> Error(refusal)
     },
   )
   case moved, scope {
-    Some(record), _ -> unavailable(refusal(record).detail, None, None, [])
-    None, Error(busy) -> unavailable(busy, None, None, [])
-    None, Ok(sessions) ->
+    Some(record), _ -> Ok(unavailable(found, relays.Refused(refusal(record))))
+    None, Error(busy) -> Ok(unavailable(found, relays.Refused(busy)))
+    None, Ok(sessions) -> {
+      let found = Preflight(..found, sessions:)
       case
         relays.connect(
           ssh_target,
@@ -567,57 +569,116 @@ pub fn preflight(
           relays.unobserved,
         )
       {
-        Error(relays.Transport(why)) | Error(relays.Flaky(why)) ->
-          unavailable(why, None, None, sessions)
-        Error(relays.Refused(refusal)) ->
-          unavailable(refusal.detail, None, None, sessions)
+        Error(trouble) -> Ok(unavailable(found, trouble))
         Ok(relay) -> {
-          let home = Some(relay.home)
-          let answer = case relays.target_protocol(relay, preflight_relay_ms) {
-            Error(trouble) ->
-              unavailable(relays.describe(trouble), None, home, sessions)
-            Ok(theirs) ->
-              case relays.compatible(host, theirs) {
-                Error(refusal) ->
-                  unavailable(refusal.detail, Some(theirs), home, sessions)
-                Ok(_) ->
-                  case
-                    runs_there(
-                      ledger,
-                      home_dir,
-                      relay,
-                      host,
-                      sessions,
-                      [],
-                      preflight_runs_ms,
-                    )
-                  {
-                    Error(trouble) ->
-                      unavailable(
-                        relays.describe(trouble),
-                        Some(theirs),
-                        home,
-                        sessions,
-                      )
-                    Ok(runs) -> {
-                      let reason = cannot_run(runs)
-                      Ok(Preflight(
-                        reason == None,
-                        reason,
-                        host,
-                        Some(theirs),
-                        home,
-                        sessions,
-                        runs,
-                      ))
-                    }
-                  }
-              }
-          }
+          let found = Preflight(..found, home: Some(relay.home))
+          let answer = reached(ledger, home_dir, adapters, relay, found)
           relays.close(relay.port)
-          answer
+          Ok(answer)
         }
       }
+    }
+  }
+}
+
+/// `found` unavailable for `trouble`, with its code when it is a refusal.
+fn unavailable(found: Preflight, trouble: relays.Trouble) -> Preflight {
+  let code = case trouble {
+    relays.Refused(refusal) -> Some(refusal.code)
+    relays.Transport(_) | relays.Flaky(_) -> None
+  }
+  Preflight(
+    ..found,
+    available: False,
+    reason: Some(relays.describe(trouble)),
+    code:,
+  )
+}
+
+/// The preflight's checks on a target it reached.
+fn reached(
+  ledger: store.Store,
+  home_dir: String,
+  adapters: List(transfer.Adapter),
+  relay: relays.Relay,
+  found: Preflight,
+) -> Preflight {
+  case relays.target_protocol(relay, preflight_relay_ms) {
+    Error(trouble) -> unavailable(found, trouble)
+    Ok(theirs) -> {
+      let found = Preflight(..found, protocol: Some(theirs))
+      let checked = {
+        use _ <- result.try(
+          relays.compatible(found.host, theirs)
+          |> result.map_error(relays.Refused),
+        )
+        use _ <- result.try(takes_rows(ledger, adapters, relay))
+        runs_there(
+          ledger,
+          home_dir,
+          relay,
+          found.host,
+          found.sessions,
+          [],
+          preflight_runs_ms,
+        )
+      }
+      case checked {
+        Error(trouble) -> unavailable(found, trouble)
+        Ok(runs) -> {
+          let reason = cannot_run(runs)
+          let code = option.map(reason, fn(_) { "profile_unavailable" })
+          Preflight(
+            ..found,
+            available: reason == None,
+            reason:,
+            code:,
+            runs_there: runs,
+          )
+        }
+      }
+    }
+  }
+}
+
+/// A target's check reads table columns only.
+const preflight_check_ms = 5000
+
+/// Whether the target would take the rows this daemon exports, asked of its
+/// `POST /transfers/check`, which writes nothing there. A target from before
+/// that route (404 or 405) can't say, so the move is offered and its staging
+/// refuses what it lacks.
+fn takes_rows(
+  ledger: store.Store,
+  adapters: List(transfer.Adapter),
+  relay: relays.Relay,
+) -> Result(Nil, relays.Trouble) {
+  use segments <- result.try(
+    transfers.shape(ledger, adapters) |> result.map_error(relays.Refused),
+  )
+  use answer <- result.try(relays.call(
+    relay,
+    "POST",
+    "/transfers/check",
+    "application/json",
+    bit_array.from_string(transfers.encode_shape(segments)),
+    preflight_check_ms,
+  ))
+  case answer.0 {
+    404 | 405 -> Ok(Nil)
+    _ ->
+      case relays.answered(answer, decode.success(Nil)) {
+        Error(relays.Refused(refusal)) ->
+          Error(relays.Refused(relays.checked(refusal)))
+        other -> other
+      }
+  }
+}
+
+fn remote_path(target: location.Location) -> String {
+  case target {
+    location.Remote(_, _, path) -> path
+    location.Local(path) -> path
   }
 }
 
@@ -968,17 +1029,21 @@ fn stage(
   use #(_, parsed) <- result.try(
     relays.remote(move.target) |> result.map_error(relays.Refused),
   )
-  let path = case parsed {
-    location.Remote(_, _, path) -> path
-    location.Local(path) -> path
-  }
   relays.call_json(
     relay,
     "PUT",
-    imports(driver.id) <> "?workspace=" <> uri.percent_encode(path),
+    imports(driver.id)
+      <> "?workspace="
+      <> uri.percent_encode(remote_path(parsed)),
     manifest,
     import_status(),
   )
+  |> result.map_error(fn(trouble) {
+    case trouble {
+      relays.Refused(refusal) -> relays.Refused(relays.staged(refusal))
+      _ -> trouble
+    }
+  })
 }
 
 /// Sends every segment from where the target's copy ends.

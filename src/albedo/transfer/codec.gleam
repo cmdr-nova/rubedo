@@ -165,6 +165,19 @@ pub fn export(
   }
 }
 
+/// The segment `export` would describe for `table`, without its rows: the
+/// owner, table, version and columns a target's staging checks.
+pub fn shape(
+  table: Table,
+  owner: String,
+  db: sqlight.Connection,
+) -> Result(Segment, String) {
+  use <- guard
+  use Nil <- result.try(identifier(table.name))
+  use columns <- result.map(columns(db, table.name))
+  Segment(owner, table.name, table.version, columns, 0, 0, "")
+}
+
 /// Writes every row to a new file. A failed or crashed export leaves no file.
 fn export_file(
   statement: Statement,

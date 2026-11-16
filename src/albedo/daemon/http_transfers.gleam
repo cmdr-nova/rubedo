@@ -47,7 +47,10 @@ fn failure(refusal: transfers.Refusal) -> sdk_http_api.Failure {
     | "segment_conflict"
     | "segment_invalid"
     | "transfer_collision" -> 409
-    "transfer_version" | "transfer_unsupported" -> 422
+    "transfer_version"
+    | "transfer_unsupported"
+    | "transfer_extension_unavailable"
+    | "transfer_protocol" -> 422
     "transfer_space" | "transfer_quota" -> 507
     "invalid_request" | "invalid_manifest" -> 400
     _ -> 500
@@ -165,6 +168,7 @@ pub fn stage(
       runtime.ledger(host),
       config.home,
       adapters(host),
+      quarantined(host),
       id,
       text,
       workspace,
@@ -172,6 +176,39 @@ pub fn stage(
     |> result.map(status(config, _))
     |> result.map_error(failure)
   })
+}
+
+/// `POST /transfers/check` with a source's row shapes
+/// (`transfers.encode_shape`): 200 when this daemon would stage them, else
+/// the refusal staging would give. It reads table columns and nothing else.
+pub fn check(
+  registry: Subject(registry.Message),
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  answer({
+    use _ <- result.try(sdk_http_api.parameters(req, []))
+    use _ <- result.try(sdk_http_api.json_body(req))
+    use text <- result.try(
+      bit_array.to_string(req.body)
+      |> result.replace_error(sdk_http_api.invalid("shape is not UTF-8")),
+    )
+    use host <- result.try(host(registry))
+    transfers.check(
+      runtime.ledger(host),
+      adapters(host),
+      quarantined(host),
+      text,
+    )
+    |> result.map(fn(_) {
+      sdk_http_api.reply(200, json.object([#("accepted", json.bool(True))]))
+    })
+    |> result.map_error(failure)
+  })
+}
+
+/// The extensions built in here that failed to load.
+fn quarantined(host: runtime.Runtime) -> List(String) {
+  runtime.quarantined(host) |> list.map(fn(found) { found.name })
 }
 
 /// `GET /transfers/{id}/import`: what has arrived, to resume from.

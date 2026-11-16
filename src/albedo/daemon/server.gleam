@@ -485,7 +485,8 @@ fn routed(
     Put, ["sessions", _, "inputs", _]
     | Post, ["sessions", _, "inputs", _, "edit"]
     -> http_api.input_body_limit
-    Put, ["transfers", _, "import"] -> http_transfers.manifest_limit
+    Put, ["transfers", _, "import"] | Post, ["transfers", "check"] ->
+      http_transfers.manifest_limit
     Put, ["transfers", _, "import", "segments", _] -> http_transfers.chunk_limit
     _, _ -> http_api.ordinary_body_limit
   }
@@ -753,6 +754,7 @@ fn daemon_route(
     Get, ["transfers", "protocol"] -> http_moves.protocol()
     Get, ["transfers", "preflight"] ->
       http_moves.preflight(config, registry, req)
+    Post, ["transfers", "check"] -> http_transfers.check(registry, req)
     Post, ["transfers", "runs-there"] ->
       http_moves.runs_there(config, registry, req)
     Get, ["transfers", id] -> http_moves.read(registry, id)

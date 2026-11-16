@@ -33,7 +33,7 @@ export interface paths {
         };
         /**
          * Whether a session could move to another daemon now
-         * @description Answers within about ten seconds. A target out of reach, a daemon there that speaks another transfer protocol, a session mid-turn or one that already moved is available false with the reason, not an error.
+         * @description Answers within about ten seconds. A target out of reach, a daemon there that speaks another transfer protocol or can't take what the export would send, a session mid-turn or one that already moved is available false with the reason, not an error. The target is asked through its read-only `POST /transfers/check`. A target from before that route is not checked, and its staging refuses what it lacks once the move starts.
          */
         get: operations["getTransferPreflight"];
         put?: never;
@@ -241,6 +241,26 @@ export interface paths {
          * @description Called by a source through the relay. For each session, ok when this daemon has the profile and it offers the model; otherwise problem says which is missing and alternatives lists the profiles here offering the model.
          */
         post: operations["checkTransferProfiles"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/transfers/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Whether this daemon would stage rows of these shapes
+         * @description Called by a source's preflight through the relay. Runs the owner, table, version and column checks of staging and nothing else. It reads table columns only, and writes no receipt, staging directory or expiry, and checks no free space. A daemon from before this route answers 404 or 405, and the source then leaves the decision to staging. The 422 problem's code is `transfer_unsupported` for an owner or table this build lacks, `transfer_extension_unavailable` for an extension built in here that failed to load, `transfer_version` for a version or column this daemon lacks, or `transfer_protocol` for another transfer protocol.
+         */
+        post: operations["checkTransferShape"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2202,6 +2222,8 @@ export interface components {
             available: boolean;
             /** @description Why the move is unavailable, in words for a person. */
             reason: string | null;
+            /** @description The stable code of the refusal that makes the move unavailable, null when it is available or the target was out of reach. It is the code a move would fail with, such as `transfer_target_older` (a missing extension, table, version or column), `transfer_extension_unavailable` (an extension that failed to load there), `transfer_protocol`, `session_busy`, `session_moved` or `profile_unavailable`. Daemons before this field omit it. */
+            code?: string | null;
             target_daemon: components["schemas"]["TransferTargetDaemon"];
             /** @description The move's size, when known before export. */
             bytes: number | null;
@@ -2238,6 +2260,16 @@ export interface components {
             reason: string | null;
             /** @description The target's other profiles offering the model, when this one does not. */
             alternatives: string[];
+        };
+        /** @description The rows segments a source's export would list, without their rows. */
+        TransferShape: {
+            protocol: number;
+            segments: {
+                owner: string;
+                name: string;
+                version: number;
+                columns: string[];
+            }[];
         };
         TransferRunsThereRequest: {
             sessions: components["schemas"]["TransferSessionProfile"][];
@@ -2311,6 +2343,7 @@ export interface components {
             bytes_total: number;
         };
         MoveError: {
+            /** @description Why the move failed. `transfer_target_older` is a target too old to take a table version or column this daemon sends; moves go only from an older daemon to a newer one. `transfer_unsupported` is a target without an extension or table this daemon sends, because it is older or the extension failed to load there. `transfer_extension_unavailable` is a target whose extension failed to load. The detail is the target's own refusal, naming the first thing it lacks. */
             code: string;
             detail: string;
         };
@@ -7090,6 +7123,36 @@ export interface operations {
             };
             400: components["responses"]["Problem400"];
             401: components["responses"]["Problem401"];
+        };
+    };
+    checkTransferShape: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferShape"];
+            };
+        };
+        responses: {
+            /** @description This daemon would stage rows of these shapes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        accepted: true;
+                    };
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            422: components["responses"]["Problem422"];
         };
     };
     admitForwardedMail: {

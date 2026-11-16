@@ -249,19 +249,49 @@ pub fn answered(
       json.parse(text, decoder)
       |> result.replace_error(Flaky("the target answered badly"))
     False -> {
-      let problem = {
-        use code <- decode.optional_field("code", "target_error", decode.string)
-        use detail <- decode.optional_field("detail", text, decode.string)
-        decode.success(Refusal(code, detail))
-      }
-      let refusal =
-        json.parse(text, problem)
-        |> result.unwrap(Refusal("target_error", text))
+      let refusal = refusal_of(answer)
       case status >= 500 {
         True -> Error(Flaky("the target failed: " <> refusal.detail))
         False -> Error(Refused(refusal))
       }
     }
+  }
+}
+
+/// The refusal an answer that is not 2xx carries: its code and detail, or
+/// `target_error` and the body when it carries none.
+fn refusal_of(answer: #(Int, BitArray)) -> Refusal {
+  let text = bit_array.to_string(answer.1) |> result.unwrap("")
+  let problem = {
+    use code <- decode.optional_field("code", "target_error", decode.string)
+    use detail <- decode.optional_field("detail", text, decode.string)
+    decode.success(Refusal(code, detail))
+  }
+  json.parse(text, problem) |> result.unwrap(Refusal("target_error", text))
+}
+
+/// A target's refusal at staging, keeping its words. A table version or a
+/// column it lacks is `transfer_target_older`: moves go only from an older
+/// daemon to a newer one (robot-docs/workspaces.md). A missing extension or
+/// table stays `transfer_unsupported`: a daemon from before
+/// `transfer_extension_unavailable` answers it for an extension that failed
+/// to load there too.
+pub fn staged(refusal: Refusal) -> Refusal {
+  case refusal.code {
+    "transfer_version" -> Refusal("transfer_target_older", refusal.detail)
+    _ -> refusal
+  }
+}
+
+/// A target's answer to `POST /transfers/check`, keeping its words. That
+/// route names an extension that failed to load there
+/// (`transfer_extension_unavailable`), so a missing extension, table, column
+/// or version is `transfer_target_older`.
+pub fn checked(refusal: Refusal) -> Refusal {
+  case refusal.code {
+    "transfer_version" | "transfer_unsupported" ->
+      Refusal("transfer_target_older", refusal.detail)
+    _ -> refusal
   }
 }
 

@@ -14,6 +14,10 @@ import (
 type TransferPreflight struct {
 	Bytes  *int64
 	Reason string
+	// Code is the stable code of the refusal behind Reason, such as
+	// TransferTargetOlder; empty when the move is available, the target was
+	// out of reach, or the daemon predates it.
+	Code string
 	// Host is the target daemon's host as it names itself; Home is its
 	// albedo home there, where its daemon.json is.
 	Host, Home string
@@ -23,6 +27,23 @@ type TransferPreflight struct {
 	RunsThere []RunsThere
 	Available bool
 }
+
+// The refusals of a target that can't take what the source sends; each
+// detail is the target's own words, naming the first thing it lacks.
+const (
+	// TransferTargetOlder is a target too old for a table, column or
+	// version the source sends. Moves go only from an older daemon to a
+	// newer one.
+	TransferTargetOlder = "transfer_target_older"
+	// TransferUnsupported is a target without an extension or table the
+	// source sends, at staging: it is older, or the extension failed to load
+	// there, and a target from before TransferExtensionUnavailable can't say
+	// which.
+	TransferUnsupported = "transfer_unsupported"
+	// TransferExtensionUnavailable is a target whose extension is built in
+	// but failed to load, so updating albedo there is not the remedy.
+	TransferExtensionUnavailable = "transfer_extension_unavailable"
+)
 
 // RunsThere is whether one moving session can run on the target with its
 // own profile and model. Alternatives are the target's other profiles that
@@ -115,7 +136,7 @@ func PreflightTransfer(ctx context.Context, conn *Connection, id, target string)
 	if err != nil {
 		return TransferPreflight{}, err
 	}
-	preflight := TransferPreflight{Available: w.Available, Reason: value(w.Reason), Host: w.TargetDaemon.Host, Home: value(w.TargetDaemon.Home), Bytes: w.Bytes, Sessions: w.Sessions}
+	preflight := TransferPreflight{Available: w.Available, Reason: value(w.Reason), Code: value(w.Code), Host: w.TargetDaemon.Host, Home: value(w.TargetDaemon.Home), Bytes: w.Bytes, Sessions: w.Sessions}
 	for _, r := range w.RunsThere {
 		preflight.RunsThere = append(preflight.RunsThere, RunsThere{SessionID: r.SessionID, Name: r.Name, Profile: r.Profile, Model: r.Model, Reason: value(r.Reason), Alternatives: r.Alternatives, OK: r.Ok})
 	}

@@ -74,7 +74,13 @@ pub fn preflight(
     )
     use host <- result.try(host(registry))
     use found <- result.try(
-      moves.preflight(runtime.ledger(host), config.home, session, target)
+      moves.preflight(
+        runtime.ledger(host),
+        config.home,
+        http_transfers.adapters(host),
+        session,
+        target,
+      )
       |> result.map_error(failure),
     )
     Ok(sdk_http_api.reply(
@@ -82,6 +88,7 @@ pub fn preflight(
       json.object([
         #("available", json.bool(found.available)),
         #("reason", json.nullable(found.reason, json.string)),
+        #("code", json.nullable(found.code, json.string)),
         #(
           "target_daemon",
           json.object([
