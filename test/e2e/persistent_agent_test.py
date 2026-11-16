@@ -60,6 +60,11 @@ def cut_reply(cut):
     return Reply("raw", events=[{"type": "response.incomplete", "response": response}])
 
 
+def held(frontier):
+    """What `frontier` takes as the daemon estimates memory tokens."""
+    return sum((len(summary.encode()) + 3) // 4 + 12 for _, summary in frontier)
+
+
 def contents(request):
     return [
         (item.get("role"), json.dumps(item.get("content", "")))
@@ -352,7 +357,7 @@ class PersistentAgentTests(Scenario):
         self.assertEqual(self.merged()[: len(failed)], failed)
         self.assertNotIn(failed[0], self.merged()[len(failed) :])
 
-    def consolidation_frontier(self, retained=50):
+    def consolidation_frontier(self, retained=50, count=9):
         self.merge_batches = []
 
         def merge(request):
@@ -373,7 +378,7 @@ class PersistentAgentTests(Scenario):
             merge=merge,
         )
         self.select("persistent-agent")
-        for n in range(8):
+        for n in range(count):
             self.turn(f"SOURCE-{n} " + LONG)
             self.await_formations(n + 1)
             wait_until(
@@ -391,7 +396,7 @@ class PersistentAgentTests(Scenario):
             )
         self.assertEqual(self.compact()["state"], "compacted")
         frontier = self.frontier()
-        self.assertEqual(len(frontier), 8)
+        self.assertEqual(len(frontier), count)
         return frontier
 
     def frontier(self):
@@ -402,59 +407,10 @@ class PersistentAgentTests(Scenario):
             self.session,
         )
 
-    def test_half_size_merge_selects_enough_old_memories_and_keeps_newest_detail(self):
-        before = self.consolidation_frontier()
-        budget = sum(len(summary) for _, summary in before) // 4 - 100
-        self.app.write_extensions(
-            {
-                "persistent-agent": {
-                    **SETTINGS,
-                    "foldTokens": 1_000_000,
-                    "memoryTokens": budget,
-                }
-            }
-        )
-        self.assertEqual(self.compact()["state"], "compacted")
-        self.assertEqual(self.merge_batches, [before[:-1]])
-        after = self.frontier()
-        self.assertEqual(after[-1], before[-1])
-        self.assertEqual(len(after), 2)
-        self.assertLessEqual(
-            sum((len(summary) + 3) // 4 + 12 for _, summary in after),
-            budget * 6 // 10,
-        )
-        parent = self.retrieve("lcm.describe", {"id": after[0][0]})
-        self.assertEqual(parent["children"], [node for node, _ in before[:-1]])
-        self.assertEqual(
-            [child["summary"] for child in parent["child_segments"]],
-            [summary for _, summary in before[:-1]],
-        )
-        source = self.retrieve("lcm.expand", {"id": after[0][0], "limit": 8000})
-        self.assertIn("SOURCE-0", source["content"])
-        self.assertIn("SOURCE-0", json.dumps(self.app.history(self.session)))
-
-    def test_half_size_merge_takes_full_frontier_without_serial_remerges(self):
-        before = self.consolidation_frontier()
-        budget = sum(len(summary) for _, summary in before) // 7
-        self.app.write_extensions(
-            {
-                "persistent-agent": {
-                    **SETTINGS,
-                    "foldTokens": 1_000_000,
-                    "memoryTokens": budget,
-                }
-            }
-        )
-        self.assertEqual(self.compact()["state"], "compacted")
-        self.assertEqual(self.merge_batches, [before])
-        self.assertEqual(len(self.frontier()), 1)
-        self.turn("continue after consolidating")
-        self.assertIn("MERGED:", json.dumps(contents(self.requests()[-1])))
-        self.assertEqual(len(self.merge_batches), 1)
-
-    def test_merge_saving_less_than_ten_percent_keeps_frontier_and_turn_resumes(self):
-        before = self.consolidation_frontier(retained=95)
-        budget = sum(len(summary) for _, summary in before) // 7
+    def consolidate_below(self, before):
+        """Sets memoryTokens just below what `before` holds, compacts, and
+        answers the budget."""
+        budget = held(before) - 100
         self.app.write_extensions(
             {
                 "persistent-agent": {
@@ -465,7 +421,44 @@ class PersistentAgentTests(Scenario):
             }
         )
         self.assertNotEqual(self.compact()["state"], "failed")
-        self.assertEqual(self.merge_batches, [before])
+        return budget
+
+    def test_old_memories_merge_four_of_a_level_and_stay_retrievable(self):
+        before = self.consolidation_frontier()
+        budget = self.consolidate_below(before)
+        # Down to six tenths of the budget, the oldest groups of four go
+        # first; the newest memory keeps its detail.
+        groups = [before[0:4], before[4:8]]
+        self.assertEqual(sorted(self.merge_batches), groups)
+        after = self.frontier()
+        self.assertEqual(len(after), 3)
+        self.assertEqual(after[-1], before[-1])
+        self.assertLessEqual(held(after), budget * 6 // 10)
+        for parent, group in zip(after, groups):
+            described = self.retrieve("lcm.describe", {"id": parent[0]})
+            self.assertEqual(described["children"], [node for node, _ in group])
+            self.assertEqual(
+                [child["summary"] for child in described["child_segments"]],
+                [summary for _, summary in group],
+            )
+        source = self.retrieve("lcm.expand", {"id": after[0][0], "limit": 8000})
+        self.assertIn("SOURCE-0", source["content"])
+        self.assertIn("SOURCE-0", json.dumps(self.app.history(self.session)))
+        # A merged memory waits for three more of its level: a fold within
+        # the budget merges nothing again.
+        self.assertEqual(self.compact()["state"], "compacted")
+        self.assertEqual(len(self.merge_batches), 2)
+        self.turn("continue after consolidating")
+        self.assertIn("MERGED:", json.dumps(contents(self.requests()[-1])))
+
+    def test_merge_saving_less_than_ten_percent_keeps_frontier_and_turn_resumes(self):
+        before = self.consolidation_frontier(retained=95)
+        self.consolidate_below(before)
+        # Both groups of four are refused, the round falls back to pairs, and
+        # a refused pair ends it.
+        pairs = [before[i : i + 2] for i in range(0, 8, 2)]
+        self.assertEqual(sorted(self.merge_batches[:2]), [before[0:4], before[4:8]])
+        self.assertEqual(sorted(self.merge_batches[2:]), pairs)
         self.assertEqual(self.frontier(), before)
         self.assertEqual(
             self.rows(

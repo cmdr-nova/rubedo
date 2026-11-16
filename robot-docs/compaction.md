@@ -72,12 +72,6 @@ its text fallback, and that strategy keeps its summary in rolling's table under
 rolling's storage handle. See
 [public features own their tables](extensions.md#public-features-own-their-tables).
 
-`persistent-agent` consolidates memories when they exceed `memoryTokens`, aiming
-to leave 60% of that budget. It selects the oldest prefix assuming the
-replacement retains half its text, so only half the selected size counts as
-space freed. It selects at least two nodes and takes the whole frontier when
-needed. Newer memories keep their detail when a shorter prefix is enough.
-
 `coding-lcm` and `persistent-agent` share the LCM summary graph. The
 [`lcm-memory`](../src/albedo/harness/extensions/lcm/memory.gleam) extension
 follows forks and rewinds for that graph through a
@@ -89,18 +83,24 @@ The graph's tables belong to `lcm-memory`. `coding-lcm` and `persistent-agent`
 declare its owner, so the graph's functions run under its storage handle
 whichever strategy calls them.
 
-`persistent-agent` consolidates the oldest memories when they exceed
-`memoryTokens`. Each consolidation prompt asks for a complete replacement at
-most half the selected memory text, capped at 60% of `memoryTokens`. The numeric
-token target uses the selected text's byte estimate and the current provider
-scale, with a one-token minimum for small inputs. The same target reaches both
-whole-batch summaries and multipart combines. This is prompt guidance, not a
-provider-enforced output limit, and the text is not truncated to fit it.
+`persistent-agent` consolidates memories once they take more than
+`memoryTokens`, down to six tenths of it.
+[`consolidation.plan`](../src/albedo/harness/extensions/persistent_agent/consolidation.gleam)
+picks the batches oldest first: four consecutive memories of one level merge
+into one a level up, a memory far past the merge size is rewritten alone once,
+and adjacent pairs merge only when no such group is left. It counts each batch
+as saving half its size and stops once that covers the excess, so older life
+grows lossier and the newest memories keep their detail. A pass runs its merges
+side by side, and a compaction runs at most eight passes.
 
-Consolidation keeps the original memories as graph children for retrieval. A
-replacement that saves less than 10% of their bytes is discarded, and
-consolidation stops. At most eight passes run in one compaction. These guards
-remain necessary when the model does not meet the requested target.
+Each merge prompt asks for about half the text it joins, at most half the
+summarizer's output limit, and for a cue to each detail it leaves out. The
+joined memories stay in the graph as the merge's children, so `lcm.grep`,
+`lcm.describe` and `lcm.expand` still reach them and their rows. The length is
+prompt guidance; nothing truncates the reply. A merge cut off at its output
+limit, or one that saves less than a tenth of the bytes it replaces, is
+discarded. The round then falls back from groups of four to pairs, a refused
+pair ends it, and no fold asks for that batch again for a day.
 
 ## Summary failures and progress
 
