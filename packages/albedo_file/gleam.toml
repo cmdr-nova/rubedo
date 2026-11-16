@@ -1,6 +1,6 @@
 name = "albedo_file"
 version = "0.1.0"
-description = "Files: whole and bounded reads, atomic synced replacement with a set mode, and a per-path lock"
+description = "Files: whole and bounded reads, atomic synced replacement with a set mode, a per-path lock, what a path names, and file revisions"
 # The albedo repository's licence; see robot-docs/workspace-packages.md.
 licences = ["AGPL-3.0-only"]
 gleam = ">= 1.19.0"

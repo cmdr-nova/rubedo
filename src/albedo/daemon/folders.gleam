@@ -12,8 +12,8 @@ import albedo/harness/ssh
 import albedo/harness/vcs
 import albedo_bytes/scalars
 import albedo_env
-import albedo_env/file_status
 import albedo_file
+import albedo_file/info as file_info
 import gleam/bit_array
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -834,8 +834,8 @@ fn entries(dir: String) -> List(Entry) {
 
 fn entry(dir: String, name: String) -> Entry {
   let path = disk.join(dir, name)
-  let symlink = case file_status.link_status(path) {
-    Ok(status) -> status.kind == file_status.Symlink
+  let symlink = case file_info.read_link(path) {
+    Ok(status) -> status.kind == file_info.Symlink
     Error(_) -> False
   }
   case disk.info(path) {

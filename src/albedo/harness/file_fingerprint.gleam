@@ -3,10 +3,9 @@
 //// of its first bytes. The access time is left out, so reading a file does
 //// not change its fingerprint.
 
-import albedo/harness/file_info
 import albedo_bytes/digest
 import albedo_file
-import gleam/erlang/atom.{type Atom}
+import albedo_file/info as file_info
 
 pub type Fingerprint {
   /// A regular file: its identity and the SHA-256 of at most `limit + 1`
@@ -15,11 +14,11 @@ pub type Fingerprint {
   /// Something other than a regular file.
   NotRegular(identity: file_info.Info)
   /// The path could not be inspected.
-  Unavailable(reason: Atom)
+  Unavailable(reason: file_info.Error)
 }
 
 /// The identity of whatever `path` names, following links.
-pub fn identity(path: String) -> Result(file_info.Info, Atom) {
+pub fn identity(path: String) -> Result(file_info.Info, file_info.Error) {
   file_info.read(path)
 }
 

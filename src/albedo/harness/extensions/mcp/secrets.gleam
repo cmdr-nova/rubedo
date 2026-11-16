@@ -5,7 +5,8 @@
 
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/settings_documents
-import albedo_env/file_status
+import albedo_file
+import albedo_file/info
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
@@ -20,11 +21,9 @@ pub fn server(name: String) -> Result(Dynamic, String) {
 
 /// `name`'s secrets in `home`: an empty object when it has none.
 pub fn server_at(home: String, name: String) -> Result(Dynamic, String) {
-  case file_status.link_status(file_status.join(home, "creds.json")) {
-    Error(file_status.Missing) -> Ok(empty())
-    Ok(file_status.Status(file_status.Regular, size, mode))
-      if size <= max_bytes
-    ->
+  case info.read_link(albedo_file.join(home, "creds.json")) {
+    Error(info.Missing) -> Ok(empty())
+    Ok(info.Info(kind: info.Regular, size:, mode:, ..)) if size <= max_bytes ->
       case int.bitwise_and(mode, 0o077) {
         0 -> saved(home, name)
         _ -> Error(unsafe_file)

@@ -5,15 +5,14 @@
 //// then read as if it were the workspace. A mirror is refreshed at most
 //// every few seconds, so composing one session reads the host once.
 
-import albedo/harness/file_info
 import albedo/harness/location
 import albedo/harness/sdk/settings
 import albedo/harness/ssh
 import albedo_bytes/digest
 import albedo_bytes/scalars
 import albedo_clock
-import albedo_env/file_status
 import albedo_file
+import albedo_file/info as file_info
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -120,7 +119,7 @@ fn mirror_name(workspace: String) -> String {
 /// The file whose presence marks a whole mirror and whose mtime says how
 /// fresh it is.
 fn stamp(mirror: String) -> String {
-  file_status.join(mirror, ".albedo-mirror")
+  albedo_file.join(mirror, ".albedo-mirror")
 }
 
 fn fresh(mirror: String, within_ms: Int) -> Bool {
@@ -144,7 +143,7 @@ fn replace(
     use _ <- result.try(
       list.filter(files, fn(entry) { safe(entry.0) })
       |> list.try_each(fn(entry) {
-        let path = file_status.join(next, entry.0)
+        let path = albedo_file.join(next, entry.0)
         use _ <- result.try(file_result(ensure_dir(path)))
         file_result(write_file(path, entry.1))
       }),

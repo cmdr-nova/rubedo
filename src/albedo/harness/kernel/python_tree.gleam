@@ -15,7 +15,6 @@
 //// Pruning spares every claimed copy, and claims and pruning take the same
 //// lock, so a boot never starts from a copy that pruning is removing.
 
-import albedo/harness/file_info
 import albedo/harness/sdk/settings
 import albedo/harness/shipped
 import albedo_bytes/digest
@@ -23,6 +22,7 @@ import albedo_bytes/scalars
 import albedo_clock
 import albedo_env/log
 import albedo_file
+import albedo_file/info as file_info
 import albedo_ports/subprocess
 import gleam/bit_array
 import gleam/crypto
@@ -299,7 +299,9 @@ fn copy_tree(from: String, to: String) -> Result(Nil, Saved) {
   use names <- result.try(
     file_info.list(from)
     |> result.map_error(fn(reason) {
-      Failed("list " <> from <> ": " <> atom.to_string(reason))
+      Failed(
+        "list " <> from <> ": " <> atom.to_string(file_info.reason(reason)),
+      )
     }),
   )
   list.try_each(names, fn(name) {
@@ -346,7 +348,9 @@ fn prune_unclaimed(root: String, keep: String) -> Result(Nil, Saved) {
   use names <- result.try(
     file_info.list(root)
     |> result.map_error(fn(reason) {
-      Failed("list " <> root <> ": " <> atom.to_string(reason))
+      Failed(
+        "list " <> root <> ": " <> atom.to_string(file_info.reason(reason)),
+      )
     }),
   )
   let claimed = claimed()

@@ -11,7 +11,6 @@ import albedo_bytes/digest
 import albedo_bytes/term
 import albedo_bytes/term_codec
 import albedo_env
-import albedo_env/file_status
 import albedo_file
 import albedo_ports/subprocess
 import gleam/bit_array
@@ -495,7 +494,7 @@ fn executable(command: String) -> Result(String, Nil) {
 /// The Python script a stdio server is launched through.
 fn launcher() -> Result(String, Nil) {
   use dir <- result.map(priv.directory())
-  file_status.join(file_status.join(dir, "python"), "mcp_stdio.py")
+  albedo_file.join(albedo_file.join(dir, "python"), "mcp_stdio.py")
 }
 
 /// The configured servers in name order, and the retry interval, from the

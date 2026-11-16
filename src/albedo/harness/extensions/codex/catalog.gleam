@@ -4,7 +4,6 @@
 //// soon as the backend lists it.
 
 import albedo_clock
-import albedo_env/file_status
 import albedo_file
 import albedo_process/once
 import gleam/bit_array
@@ -74,7 +73,7 @@ fn fetch(
 }
 
 fn write_cache(home: String, encoded: String) -> Result(Nil, String) {
-  albedo_file.write_private(file_status.join(home, "codex-models.json"), <<
+  albedo_file.write_private(albedo_file.join(home, "codex-models.json"), <<
     encoded:utf8,
   >>)
   |> result.replace_error("Codex model cache could not be written")
@@ -82,7 +81,7 @@ fn write_cache(home: String, encoded: String) -> Result(Nil, String) {
 
 fn read_cache(home: String) -> Result(BitArray, Nil) {
   use content <- result.try(
-    albedo_file.read_optional(file_status.join(home, "codex-models.json")),
+    albedo_file.read_optional(albedo_file.join(home, "codex-models.json")),
   )
   case content {
     Some(bytes) -> Ok(bytes)
@@ -94,14 +93,14 @@ fn read_cache(home: String) -> Result(BitArray, Nil) {
         False -> Ok(Nil)
       })
       use bytes <- result.try(
-        albedo_file.read(file_status.join(legacy_home, "codex-models.json")),
+        albedo_file.read(albedo_file.join(legacy_home, "codex-models.json")),
       )
       use _ <- result.try(
         json.parse_bits(bytes, cache_decoder()) |> result.replace_error(Nil),
       )
       use text <- result.try(bit_array.to_string(bytes))
       let _ =
-        albedo_file.write_private(file_status.join(home, "codex-models.json"), <<
+        albedo_file.write_private(albedo_file.join(home, "codex-models.json"), <<
           text:utf8,
         >>)
       Ok(bytes)

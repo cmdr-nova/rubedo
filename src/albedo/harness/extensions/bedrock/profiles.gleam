@@ -9,7 +9,6 @@ import albedo/harness/extensions/bedrock/converse_wire
 import albedo/harness/extensions/bedrock/wire
 import albedo/harness/sdk/http
 import albedo/openai_api/types
-import albedo_env/file_status
 import albedo_file
 import albedo_process/memo
 import gleam/bit_array
@@ -186,7 +185,7 @@ pub fn save(home: String, arn: String, model: String) -> Nil {
         |> json.to_string
       let _ =
         albedo_file.write_private(
-          file_status.join(home, "bedrock-inference-profiles.json"),
+          albedo_file.join(home, "bedrock-inference-profiles.json"),
           <<entries:utf8>>,
         )
       Nil
@@ -196,7 +195,7 @@ pub fn save(home: String, arn: String, model: String) -> Nil {
 
 fn read_saved(home: String) -> Result(dict.Dict(String, Dynamic), Nil) {
   use content <- result.try(
-    albedo_file.read_optional(file_status.join(
+    albedo_file.read_optional(albedo_file.join(
       home,
       "bedrock-inference-profiles.json",
     )),

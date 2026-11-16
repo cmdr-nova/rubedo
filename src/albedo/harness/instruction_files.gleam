@@ -2,7 +2,6 @@
 
 import albedo/harness/capabilities
 import albedo/harness/file_fingerprint
-import albedo/harness/file_info
 import albedo/harness/project_files
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
@@ -11,12 +10,13 @@ import albedo_bytes/digest
 import albedo_bytes/term_codec
 import albedo_env
 import albedo_file
+import albedo_file/info as file_info
 import albedo_protect
 import gleam/bit_array
 import gleam/crypto
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/erlang/atom.{type Atom}
+import gleam/erlang/atom
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -73,7 +73,10 @@ pub fn inspect_at(
 /// A file as the catalog lists it, and what it looked like when inspected.
 fn inspect_file(
   file: Candidate,
-) -> #(InspectedFile, #(Result(file_info.Info, Atom), Result(BitArray, Nil))) {
+) -> #(
+  InspectedFile,
+  #(Result(file_info.Info, file_info.Error), Result(BitArray, Nil)),
+) {
   let key = scope(file.location) <> ":" <> file.display
   let absolute = absname(file.path)
   let id = "instructions:" <> key <> ":" <> absolute
@@ -98,7 +101,7 @@ fn inspect_file(
 /// The identity and contents hash of a file that could not be loaded.
 fn unchanged(
   path: String,
-) -> #(Result(file_info.Info, Atom), Result(BitArray, Nil)) {
+) -> #(Result(file_info.Info, file_info.Error), Result(BitArray, Nil)) {
   case file_fingerprint.fingerprint(path, max_file_bytes) {
     file_fingerprint.Contents(info, digest) -> #(Ok(info), digest)
     file_fingerprint.NotRegular(info) -> #(Ok(info), Error(Nil))
@@ -119,7 +122,7 @@ type PromptFingerprint {
   /// A regular file's identity and the SHA-256 of all its bytes.
   Prompt(identity: file_info.Info, digest: Result(BitArray, Nil))
   /// Something else, or nothing readable, at the path.
-  NoPrompt(identity: Result(file_info.Info, Atom))
+  NoPrompt(identity: Result(file_info.Info, file_info.Error))
 }
 
 /// Content facts for retaining an unchanged discovery observation.

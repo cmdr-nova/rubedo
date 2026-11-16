@@ -1,7 +1,9 @@
 //// Files by path: whole and bounded reads, atomic replacement through a
 //// temporary file with its mode set before any byte is written, and a lock
 //// per path that serializes callers within the VM. Callers own decoding,
-//// file names, and error messages.
+//// file names, and error messages. `albedo_file/info` describes a path and
+//// lists a directory, and `albedo_file/revision` reads and sets a file's
+//// size and modification time.
 
 import albedo_process/lock
 import albedo_protect
@@ -136,6 +138,10 @@ pub fn ensure_parent(path: String) -> Nil {
   let _ = ensure_dir(path)
   Nil
 }
+
+/// `name` joined to `directory` as one path.
+@external(erlang, "filename", "join")
+pub fn join(directory: String, name: String) -> String
 
 /// Whether a path names a regular file.
 @external(erlang, "filelib", "is_regular")

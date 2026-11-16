@@ -14,8 +14,8 @@
 //// settings failure into its message and any other crash, including a Gleam
 //// `panic` or failed `let assert`, into `"invalid settings"`.
 
-import albedo/harness/file_info
 import albedo_file
+import albedo_file/info as file_info
 import albedo_process/lock as key_lock
 import albedo_protect
 import gleam/bit_array
@@ -155,11 +155,9 @@ fn directory(home: String) -> String {
 pub fn recover(home: String) -> Result(Nil, String) {
   let journal = join(home, ".settings-recovery")
   case file_info.read_link(journal) {
-    Error(reason) ->
-      case file_info.is(reason, "enoent") {
-        True -> Ok(Nil)
-        False -> Error("settings recovery record is unsafe or unreadable")
-      }
+    Error(file_info.Missing) -> Ok(Nil)
+    Error(file_info.Unreadable(_)) ->
+      Error("settings recovery record is unsafe or unreadable")
     Ok(info) ->
       case
         info.kind == file_info.Regular
@@ -361,11 +359,9 @@ pub fn load(
     _ -> {
       let path = join(home, file)
       case file_info.read(path) {
-        Error(reason) ->
-          case file_info.is(reason, "enoent") {
-            True -> Ok(dict.new())
-            False -> Error(file <> " is not a readable settings file")
-          }
+        Error(file_info.Missing) -> Ok(dict.new())
+        Error(file_info.Unreadable(_)) ->
+          Error(file <> " is not a readable settings file")
         Ok(info) ->
           case info.kind == file_info.Regular && info.size <= document_bytes {
             False -> Error(file <> " is not a readable settings file")
@@ -390,11 +386,8 @@ fn read_capabilities_locked(home: String) -> Result(BitArray, String) {
   let unreadable = Error("could not read capabilities.json")
   let path = join(home, "capabilities.json")
   case file_info.read(path) {
-    Error(reason) ->
-      case file_info.is(reason, "enoent") {
-        True -> Ok(<<"{}">>)
-        False -> unreadable
-      }
+    Error(file_info.Missing) -> Ok(<<"{}">>)
+    Error(file_info.Unreadable(_)) -> unreadable
     Ok(info) if info.kind == file_info.Regular ->
       case
         open(path, [

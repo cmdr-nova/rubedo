@@ -129,8 +129,8 @@ albedo_bytes@ids
 albedo_bytes@scalars
 albedo_bytes@term
 albedo_env
-albedo_env@file_revision
 albedo_file
+albedo_file@revision
 albedo_http
 albedo_http@body
 albedo_http@connect

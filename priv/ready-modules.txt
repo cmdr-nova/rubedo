@@ -108,7 +108,6 @@ albedo@harness@extensions@webhooks@ledger
 albedo@harness@extensions@work@ledger
 albedo@harness@extensions@work@migrations@cwd
 albedo@harness@extensions@worktrees@extension
-albedo@harness@file_info
 albedo@harness@kernel
 albedo@harness@kernel@base
 albedo@harness@kernel@journal
@@ -161,6 +160,7 @@ albedo_bytes@term_codec
 albedo_bytes@text
 albedo_clock
 albedo_env
+albedo_file@info
 albedo_ports
 albedo_process
 albedo_process@actor_call

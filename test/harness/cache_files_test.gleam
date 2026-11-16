@@ -3,7 +3,6 @@
 //// replaced, and Codex's cache moves from a legacy Unicode home.
 
 import albedo/harness/extensions/bedrock/profiles
-import albedo_env/file_status
 import albedo_file
 import gleam/dynamic/decode
 import gleam/json
@@ -17,7 +16,7 @@ fn mode(path: String) -> Int
 pub fn bedrock_cache_preserves_entries_and_ignores_non_objects_test() -> Nil {
   home(fn(home) {
     let name = "bedrock-inference-profiles.json"
-    assert albedo_file.write_private(file_status.join(home, name), <<"[]":utf8>>)
+    assert albedo_file.write_private(albedo_file.join(home, name), <<"[]":utf8>>)
       == Ok(Nil)
     assert profiles.saved(home, "first") == Error(Nil)
     profiles.save(home, "first", "model-one")
@@ -25,12 +24,12 @@ pub fn bedrock_cache_preserves_entries_and_ignores_non_objects_test() -> Nil {
     assert profiles.saved(home, "first") == Ok("model-one")
     assert profiles.saved(home, "second") == Ok("model-two")
     assert mode(home <> "/" <> name) == 384
-    assert albedo_file.write_private(file_status.join(home, name), <<
+    assert albedo_file.write_private(albedo_file.join(home, name), <<
         "{\"unknown\":{\"nested\":[1,true,null]}}":utf8,
       >>)
       == Ok(Nil)
     profiles.save(home, "new", "model")
-    let assert Ok(bytes) = albedo_file.read(file_status.join(home, name))
+    let assert Ok(bytes) = albedo_file.read(albedo_file.join(home, name))
     assert json.parse_bits(bytes, decode.dynamic)
       == json.parse(
         "{\"unknown\":{\"nested\":[1,true,null]},\"new\":\"model\"}",

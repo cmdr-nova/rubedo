@@ -9,7 +9,6 @@ import albedo/harness/sdk/http
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
 import albedo_bytes/text
-import albedo_env/file_status
 import albedo_file
 import albedo_process/once
 import albedo_protect
@@ -294,11 +293,11 @@ fn is_true() -> decode.Decoder(Bool) {
 
 /// Whether the cache file is missing or at least `max_age_ms` old.
 fn stale(home: String, max_age_ms: Int) -> Bool {
-  credential_store.stale(file_status.join(home, "antigravity.json"), max_age_ms)
+  credential_store.stale(albedo_file.join(home, "antigravity.json"), max_age_ms)
 }
 
 /// Replaces a cache file. A failed rename is a write failure like any other.
 fn store(home: String, name: String, text: String) -> Result(Nil, String) {
-  albedo_file.write_private(file_status.join(home, name), <<text:utf8>>)
+  albedo_file.write_private(albedo_file.join(home, name), <<text:utf8>>)
   |> result.replace_error("Antigravity model cache could not be written")
 }

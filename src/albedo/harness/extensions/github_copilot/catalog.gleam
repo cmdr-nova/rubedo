@@ -12,7 +12,6 @@ import albedo/harness/sdk/http
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/settings
 import albedo_bytes/digest
-import albedo_env/file_status
 import albedo_file
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -116,7 +115,7 @@ fn save_endpoints(
     json.dict(endpoints, fn(id) { id }, json.array(_, json.string))
     |> json.to_string
   let _ =
-    albedo_file.write_private(file_status.join(home, endpoints_file(api)), <<
+    albedo_file.write_private(albedo_file.join(home, endpoints_file(api)), <<
       text:utf8,
     >>)
   Nil
@@ -128,7 +127,7 @@ pub fn served_endpoints(
   home: String,
   api: String,
 ) -> Dict(String, List(String)) {
-  albedo_file.read(file_status.join(home, endpoints_file(api)))
+  albedo_file.read(albedo_file.join(home, endpoints_file(api)))
   |> result.try(fn(bytes) {
     json.parse_bits(
       bytes,

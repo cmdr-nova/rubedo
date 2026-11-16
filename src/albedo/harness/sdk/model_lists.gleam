@@ -11,7 +11,6 @@
 
 import albedo/harness/sdk/settings
 import albedo_clock
-import albedo_env/file_status
 import albedo_file
 import albedo_protect
 import gleam/bit_array
@@ -262,7 +261,7 @@ fn save(entry: String, owner: String, ids: List(String)) -> Nil {
     |> json.to_string
   let _ =
     albedo_file.write_private(
-      file_status.join(dirname(path(entry)), entry <> ".json"),
+      albedo_file.join(dirname(path(entry)), entry <> ".json"),
       <<saved:utf8>>,
     )
   registry_register(AlbedoModelLists, Saved(entry), Ok(ids))

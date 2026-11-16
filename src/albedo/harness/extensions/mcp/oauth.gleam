@@ -21,7 +21,6 @@ import albedo_bytes/scalars
 import albedo_bytes/term
 import albedo_bytes/text as patterns
 import albedo_clock
-import albedo_env/file_status
 import albedo_file
 import albedo_protect
 import gleam/bit_array
@@ -164,7 +163,7 @@ fn refreshed(
   }
   case
     albedo_file.with_lock(
-      file_status.join(home, "mcp-oauth/" <> name),
+      albedo_file.join(home, "mcp-oauth/" <> name),
       albedo_file.Within(refresh_wait_ms),
       run,
     )

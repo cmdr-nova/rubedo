@@ -5,7 +5,7 @@
 
 import albedo/harness/extensions/models/catalog
 import albedo/harness/extensions/models/catalog_cache
-import albedo_env/file_revision
+import albedo_file/revision as file_revision
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

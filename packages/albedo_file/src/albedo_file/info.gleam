@@ -1,6 +1,5 @@
 //// What the file system says about a path, typed from OTP's `#file_info{}`
-//// record, and the directory listing and link reads that discovery needs.
-//// Times are POSIX seconds. Errors are OTP's reason atoms, such as `enoent`.
+//// record, and directory listings. Times are POSIX seconds.
 
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
@@ -28,30 +27,42 @@ pub type Info {
   )
 }
 
+/// Why a path could not be inspected.
+pub type Error {
+  /// Nothing exists at the path, OTP's `enoent`.
+  Missing
+  /// Any other reason OTP's file module gave, such as `eacces` or `enotdir`.
+  Unreadable(reason: Atom)
+}
+
+/// OTP's reason atom for `error`: `enoent` for `Missing`.
+pub fn reason(error: Error) -> Atom {
+  case error {
+    Missing -> atom.create("enoent")
+    Unreadable(reason) -> reason
+  }
+}
+
 /// What `path` names, following symbolic links.
-pub fn read(path: String) -> Result(Info, Atom) {
+pub fn read(path: String) -> Result(Info, Error) {
   answer(read_file_info(path, [Time(Posix)]))
 }
 
-/// What `path` itself is: a symbolic link reports `Symlink`.
-pub fn read_link(path: String) -> Result(Info, Atom) {
+/// What `path` itself is: a symbolic link reports `Symlink`, not what it
+/// points to.
+pub fn read_link(path: String) -> Result(Info, Error) {
   answer(read_link_info(path, [Time(Posix)]))
 }
 
 /// The names in a directory, unsorted.
-pub fn list(directory: String) -> Result(List(String), Atom) {
+pub fn list(directory: String) -> Result(List(String), Error) {
   case list_dir(directory) {
     Ok(names) -> Ok(list.map(names, charlist.to_string))
-    Error(reason) -> Error(reason)
+    Error(reason) -> Error(error(reason))
   }
 }
 
-/// Whether `reason` is the named OTP reason, such as `"enoent"`.
-pub fn is(reason: Atom, name: String) -> Bool {
-  reason == atom.create(name)
-}
-
-fn answer(found: Result(Dynamic, Atom)) -> Result(Info, Atom) {
+fn answer(found: Result(Dynamic, Atom)) -> Result(Info, Error) {
   case found {
     Ok(record) ->
       Ok(Info(
@@ -64,7 +75,14 @@ fn answer(found: Result(Dynamic, Atom)) -> Result(Info, Atom) {
         minor_device: element(11, record),
         inode: element(12, record),
       ))
-    Error(reason) -> Error(reason)
+    Error(reason) -> Error(error(reason))
+  }
+}
+
+fn error(reason: Atom) -> Error {
+  case reason == atom.create("enoent") {
+    True -> Missing
+    False -> Unreadable(reason)
   }
 }
 

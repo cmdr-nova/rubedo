@@ -7,8 +7,8 @@
 //// only when a layer's revision or report changes. Both caches live in
 //// persistent terms, so a lookup costs one stat per layer.
 
-import albedo/harness/file_info
 import albedo/harness/sdk/credential_store
+import albedo_file/info as file_info
 import albedo_protect
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -160,17 +160,15 @@ fn resolve(source: Source(table), layer: Layer) -> Resolved {
         Ok(file_info.Info(kind: file_info.Regular, ..)) ->
           unread(label <> " table exceeds 1 MiB")
         Ok(_) -> unread(label <> " table is not a regular file")
-        Error(reason) ->
-          case file_info.is(reason, "enoent") {
-            True -> {
-              let error = case layer.name {
-                "default" -> Some("no shipped " <> label <> " table")
-                _ -> None
-              }
-              Resolved(layer.name, Some(path), None, False, error, [])
-            }
-            False -> unread(label <> " table could not be read")
+        Error(file_info.Missing) -> {
+          let error = case layer.name {
+            "default" -> Some("no shipped " <> label <> " table")
+            _ -> None
           }
+          Resolved(layer.name, Some(path), None, False, error, [])
+        }
+        Error(file_info.Unreadable(_)) ->
+          unread(label <> " table could not be read")
       }
     }
   }

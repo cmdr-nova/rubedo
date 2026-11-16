@@ -11,13 +11,13 @@
 //// the settings store reads, so every field this does not touch is written
 //// back byte for byte.
 
-import albedo/harness/file_info
 import albedo/harness/sdk/credential_store.{type Object}
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/profiles
 import albedo/harness/sdk/settings_store
 import albedo_bytes/digest
 import albedo_env
+import albedo_file/info as file_info
 import gleam/crypto
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -35,11 +35,8 @@ const opencode_url = "https://opencode.ai/inference/go/v1"
 /// Migrate `home`'s settings. A home without config.json has nothing to do.
 pub fn run(home: String) -> Result(Nil, String) {
   case file_info.read(home <> "/config.json") {
-    Error(reason) ->
-      case file_info.is(reason, "enoent") {
-        True -> Ok(Nil)
-        False -> migrate(home)
-      }
+    Error(file_info.Missing) -> Ok(Nil)
+    Error(file_info.Unreadable(_)) -> migrate(home)
     Ok(_) -> migrate(home)
   }
 }

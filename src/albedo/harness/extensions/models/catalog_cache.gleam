@@ -9,8 +9,8 @@ import albedo/harness/extensions/models/catalog.{
 import albedo/harness/sdk/cached_fetch
 import albedo/harness/sdk/credential_store
 import albedo_bytes/term_codec
-import albedo_env/file_revision.{type Revision, Revision}
 import albedo_file
+import albedo_file/revision.{type Revision, Revision} as file_revision
 import albedo_process/pinned
 import gleam/bit_array
 import gleam/dict.{type Dict}

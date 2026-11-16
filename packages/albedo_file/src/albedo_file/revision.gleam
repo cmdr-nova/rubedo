@@ -3,10 +3,9 @@
 //// the same size within the same second keeps its revision, so a writer
 //// that replaces the file also drops what it derived.
 
+import albedo_file/info
 import gleam/dynamic.{type Dynamic}
-import gleam/dynamic/decode
 import gleam/erlang/atom
-import gleam/result
 
 pub type Revision {
   Revision(size: Int, modified: Int)
@@ -23,20 +22,12 @@ pub type Status {
 /// The status of `path`, following symbolic links. A path that cannot be
 /// read is an error.
 pub fn read(path: String) -> Result(Status, Nil) {
-  use info <- result.try(
-    read_file_info(path, [Time(Posix)]) |> result.replace_error(Nil),
-  )
-  // `#file_info{}`: the record tag, then size, type, access, atime, mtime.
-  let fields = {
-    use size <- decode.field(1, decode.int)
-    use kind <- decode.field(2, atom.decoder())
-    use modified <- decode.field(5, decode.int)
-    decode.success(case kind == atom.create("regular") {
-      True -> Regular(Revision(size:, modified:))
-      False -> NotRegular
-    })
+  case info.read(path) {
+    Ok(info.Info(kind: info.Regular, size:, mtime:, ..)) ->
+      Ok(Regular(Revision(size:, modified: mtime)))
+    Ok(_) -> Ok(NotRegular)
+    Error(_) -> Error(Nil)
   }
-  decode.run(info, fields) |> result.replace_error(Nil)
 }
 
 /// Sets the modification time of `path` to `modified` POSIX seconds. The
@@ -103,12 +94,6 @@ type InfoOption {
 type TimeKind {
   Posix
 }
-
-@external(erlang, "file", "read_file_info")
-fn read_file_info(
-  path: String,
-  options: List(InfoOption),
-) -> Result(Dynamic, Dynamic)
 
 @external(erlang, "file", "write_file_info")
 fn write_file_info(

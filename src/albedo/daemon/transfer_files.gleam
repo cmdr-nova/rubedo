@@ -5,7 +5,7 @@
 
 import albedo_bytes/digest
 import albedo_bytes/term
-import albedo_env/file_status
+import albedo_file/info
 import albedo_ports
 import gleam/bit_array
 import gleam/crypto
@@ -59,8 +59,8 @@ pub fn regular_files(directory: String) -> Result(List(String), String) {
 
 /// Whether `path` itself is a regular file. A symbolic link is not.
 pub fn is_regular(path: String) -> Bool {
-  case file_status.link_status(path) {
-    Ok(file_status.Status(kind: file_status.Regular, ..)) -> True
+  case info.read_link(path) {
+    Ok(info.Info(kind: info.Regular, ..)) -> True
     _ -> False
   }
 }

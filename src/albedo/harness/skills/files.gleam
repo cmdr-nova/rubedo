@@ -7,11 +7,11 @@
 //// so a skill is identified by where its files really are.
 
 import albedo/harness/file_fingerprint
-import albedo/harness/file_info
 import albedo/harness/skills/frontmatter
 import albedo_bytes/digest
 import albedo_bytes/term_codec
 import albedo_file
+import albedo_file/info as file_info
 import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -319,15 +319,15 @@ fn root_entries(root: String) -> RootListing {
       case file_info.list(resolved) {
         Ok(entries) ->
           RootEntries(absname(root), list.sort(entries, string.compare))
-        Error(reason) ->
+        Error(file_info.Missing) -> RootMissing
+        Error(file_info.Unreadable(reason)) ->
           case atom.to_string(reason) {
-            "enoent" -> RootMissing
             "enotdir" -> RootFailed("is not a directory")
             _ -> RootFailed("cannot be listed")
           }
       }
     Error(reason) ->
-      case file_info.is(reason, "enoent") {
+      case reason == atom.create("enoent") {
         True -> RootMissing
         False -> RootFailed("cannot be resolved")
       }
@@ -457,7 +457,7 @@ fn parse_skill(path: String, entry: String) -> Entry {
         Error(_) -> Invalid("SKILL.md cannot be inspected")
       }
     Error(reason) ->
-      case file_info.is(reason, "enoent") {
+      case reason == atom.create("enoent") {
         True -> Invalid("missing SKILL.md")
         False -> Invalid("SKILL.md cannot be resolved")
       }
@@ -547,7 +547,7 @@ fn input_entries(
               input_entries(
                 rest,
                 root,
-                [Uninspected(path, reason), ..sources],
+                [Uninspected(path, file_info.reason(reason)), ..sources],
                 count + 1,
               )
           }
@@ -556,7 +556,7 @@ fn input_entries(
           input_entries(
             rest,
             root,
-            [Uninspected(path, reason), ..sources],
+            [Uninspected(path, file_info.reason(reason)), ..sources],
             count + 1,
           )
       }
@@ -845,7 +845,7 @@ fn read_selected_resource(
       case realpath(join([root, relative])) {
         Ok(actual) -> read_page(actual, offset, limit)
         Error(reason) ->
-          case file_info.is(reason, "enoent") {
+          case reason == atom.create("enoent") {
             True -> Error("resource does not exist")
             False -> Error("resource cannot be resolved")
           }
@@ -916,7 +916,7 @@ fn resolve_parts(
         Ok(file_info.Info(kind: file_info.Symlink, ..)) ->
           resolve_link(current, [], hops)
         Ok(_) -> Ok(absname(current))
-        Error(reason) -> Error(reason)
+        Error(reason) -> Error(file_info.reason(reason))
       }
     [".", ..rest] -> resolve_parts(current, rest, hops)
     ["..", ..rest] -> resolve_parts(dirname(current), rest, hops)
@@ -926,7 +926,7 @@ fn resolve_parts(
         Ok(file_info.Info(kind: file_info.Symlink, ..)) ->
           resolve_link(next, rest, hops)
         Ok(_) -> resolve_parts(next, rest, hops)
-        Error(reason) -> Error(reason)
+        Error(reason) -> Error(file_info.reason(reason))
       }
     }
   }
@@ -973,12 +973,13 @@ fn with_link_memo(run: fn() -> a) -> a {
   }
 }
 
-fn link_info(path: String) -> Result(file_info.Info, Atom) {
+fn link_info(path: String) -> Result(file_info.Info, file_info.Error) {
   let memo = memo_get(LinkMemo)
   case memo == undefined() {
     True -> file_info.read_link(path)
     False -> {
-      let memo: Dict(String, Result(file_info.Info, Atom)) = coerce(memo)
+      let memo: Dict(String, Result(file_info.Info, file_info.Error)) =
+        coerce(memo)
       case dict.get(memo, path) {
         Ok(known) -> known
         Error(Nil) -> {
@@ -1006,7 +1007,7 @@ fn memo_get(key: MemoKey) -> Dynamic
 @external(erlang, "erlang", "put")
 fn memo_put(
   key: MemoKey,
-  memo: Dict(String, Result(file_info.Info, Atom)),
+  memo: Dict(String, Result(file_info.Info, file_info.Error)),
 ) -> Dynamic
 
 @external(erlang, "erlang", "erase")

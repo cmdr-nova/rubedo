@@ -20,7 +20,6 @@ import albedo/openai_api/request as wire
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/types
 import albedo_bytes/digest
-import albedo_env/file_status
 import albedo_file
 import albedo_http/body as request_body
 import gleam/bool
@@ -396,7 +395,7 @@ fn lookup(
 ) -> Option(extension.ModelInfo) {
   use url <- option.then(endpoint)
   use saved <- option.then(
-    albedo_file.read(file_status.join(settings.home(), modalities_file(url)))
+    albedo_file.read(albedo_file.join(settings.home(), modalities_file(url)))
     |> result.try(fn(bytes) {
       json.parse_bits(
         bytes,
@@ -432,7 +431,7 @@ fn save_modalities(
         |> json.to_string
       let _ =
         albedo_file.write_private(
-          file_status.join(home, modalities_file(endpoint)),
+          albedo_file.join(home, modalities_file(endpoint)),
           <<text:utf8>>,
         )
       Nil

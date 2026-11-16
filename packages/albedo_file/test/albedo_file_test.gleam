@@ -1,9 +1,13 @@
 //// A replacement keeps the destination whole and private, and a failed one
 //// leaves it as it was with no temporary file behind. Bounded reads count
-//// bytes, including partial UTF-8 and exact end-of-file boundaries. Each runs
-//// against the real file system, in a scratch directory the test removes.
+//// bytes, including partial UTF-8 and exact end-of-file boundaries. A
+//// symbolic link reports itself rather than its target, and a file's revision
+//// follows its size and modification time. Each runs against the real file
+//// system, in a scratch directory the test removes.
 
 import albedo_file
+import albedo_file/info
+import albedo_file/revision
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -12,6 +16,7 @@ import gleam/erlang/charlist.{type Charlist}
 import gleam/int
 import gleam/list
 import gleam/option.{None}
+import gleam/string
 import gleeunit
 
 pub fn main() -> Nil {
@@ -61,6 +66,27 @@ pub fn bounded_reads_count_bytes_test() -> Nil {
   assert albedo_file.read_prefix(home, 10) == Error(albedo_file.Unavailable)
 }
 
+pub fn a_link_reports_itself_and_a_revision_follows_the_file_test() -> Nil {
+  use home <- scratch
+  let file = albedo_file.join(home, "secret")
+  let link = albedo_file.join(home, "link")
+  let assert Error(info.Missing) = info.read_link(file)
+  let assert True = write_file(file, <<"four">>) == ok()
+  let assert True = make_symlink(file, link) == ok()
+  let assert Ok(info.Info(kind: info.Regular, size: 4, ..)) =
+    info.read_link(file)
+  let assert Ok(info.Info(kind: info.Symlink, ..)) = info.read_link(link)
+  let assert Ok(info.Info(kind: info.Regular, ..)) = info.read(link)
+  let assert Ok(names) = info.list(home)
+  assert list.sort(names, string.compare) == ["link", "secret"]
+  let assert Ok(Nil) = revision.set_modified(file, 1_700_000_000)
+  let assert Ok(revision.Regular(revision.Revision(4, 1_700_000_000))) =
+    revision.read(link)
+  let assert Ok(revision.NotRegular) = revision.read(home)
+  let assert Error(Nil) = revision.read(albedo_file.join(home, "missing"))
+  Nil
+}
+
 /// Runs `run` in a fresh directory under /tmp and removes it afterwards.
 fn scratch(run: fn(String) -> Nil) -> Nil {
   let home =
@@ -91,6 +117,9 @@ fn make_dir(path: String) -> Dynamic
 
 @external(erlang, "file", "write_file")
 fn write_file(path: String, bytes: BitArray) -> Dynamic
+
+@external(erlang, "file", "make_symlink")
+fn make_symlink(target: String, link: String) -> Dynamic
 
 @external(erlang, "file", "del_dir_r")
 fn del_dir_r(path: String) -> Dynamic

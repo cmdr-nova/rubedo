@@ -8,7 +8,6 @@ import albedo/openai_api/types
 import albedo_bytes/digest
 import albedo_bytes/ids
 import albedo_clock
-import albedo_env/file_status
 import albedo_file
 import albedo_process/flag
 import albedo_process/memo
@@ -91,7 +90,7 @@ pub fn ensure(
             _ -> {
               let _ =
                 albedo_file.with_lock(
-                  file_status.join(home, "claude-files.upload"),
+                  albedo_file.join(home, "claude-files.upload"),
                   albedo_file.Within(50),
                   fn() {
                     ensure_admitted(home, auth, account, endpoint, missing)
@@ -115,7 +114,7 @@ fn ensure_admitted(
 ) -> Result(Nil, Nil) {
   use prepared <- result.try(
     albedo_file.with_lock(
-      file_status.join(home, cache_name),
+      albedo_file.join(home, cache_name),
       albedo_file.Forever,
       fn() {
         use cache <- result.try(load(home))
@@ -140,7 +139,7 @@ fn ensure_admitted(
     _ -> {
       use saved <- result.try(
         albedo_file.with_lock(
-          file_status.join(home, cache_name),
+          albedo_file.join(home, cache_name),
           albedo_file.Forever,
           fn() {
             case generation(home, account) == ticket {
@@ -206,7 +205,7 @@ pub fn reject(home: String, account: String, body: String) -> Nil {
       let _ =
         albedo_protect.attempt(fn() {
           albedo_file.with_lock(
-            file_status.join(home, cache_name),
+            albedo_file.join(home, cache_name),
             albedo_file.Forever,
             fn() {
               let _ = invalidate(home, account)
@@ -355,7 +354,7 @@ fn entry_decoder() -> decode.Decoder(Entry) {
 
 fn load(home: String) -> Result(Cache, Nil) {
   use bytes <- result.try(
-    albedo_file.read_optional(file_status.join(home, cache_name)),
+    albedo_file.read_optional(albedo_file.join(home, cache_name)),
   )
   case bytes {
     None -> Ok(dict.new())
@@ -402,7 +401,7 @@ fn save_account(
   json.object([#(account, encoded), ..saved])
   |> json.to_string
   |> bit_array.from_string
-  |> albedo_file.write_private(file_status.join(home, cache_name), _)
+  |> albedo_file.write_private(albedo_file.join(home, cache_name), _)
   |> result.replace_error(Nil)
 }
 

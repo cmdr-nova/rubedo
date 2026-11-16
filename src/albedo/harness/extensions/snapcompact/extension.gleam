@@ -19,7 +19,6 @@ import albedo/harness/size
 import albedo/openai_api/types
 import albedo_bytes/digest
 import albedo_bytes/scalars
-import albedo_env/file_status
 import albedo_file
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -98,13 +97,13 @@ fn render_frames(
     "albedo-snapcompact-",
     "frame rendering failed",
   )
-  let out = file_status.join(scratch, "out")
+  let out = albedo_file.join(scratch, "out")
   let assert Ok(Nil) = renderer.make_directory(out)
   // Names sort in chunk order: two digits, more when there are more chunks.
   let digits = int.max(2, string.byte_size(int.to_string(list.length(chunks))))
   list.index_map(chunks, fn(chunk, index) {
     let name = string.pad_start(int.to_string(index + 1), digits, "0")
-    renderer.write_input(file_status.join(scratch, name <> ".txt"), chunk)
+    renderer.write_input(albedo_file.join(scratch, name <> ".txt"), chunk)
   })
   let args = [
     "--snapcompact-dir",

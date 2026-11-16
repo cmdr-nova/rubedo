@@ -11,7 +11,6 @@ import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/settings
 import albedo/openai_api/types
 import albedo_bytes/scalars
-import albedo_env/file_status
 import albedo_file
 import gleam/bool
 import gleam/dynamic/decode
@@ -404,5 +403,5 @@ fn list_models(
 }
 
 fn read_discovered(home: String) -> Result(BitArray, Nil) {
-  albedo_file.read(file_status.join(home, "antigravity.json"))
+  albedo_file.read(albedo_file.join(home, "antigravity.json"))
 }
