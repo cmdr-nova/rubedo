@@ -2407,6 +2407,20 @@ pub fn resolve_effort(
   }
 }
 
+pub type UpstreamError {
+  FastUnavailable(String)
+  FastUnknown(String)
+  Other(String)
+}
+
+pub fn upstream_error_text(error: UpstreamError) -> String {
+  case error {
+    FastUnavailable(reason) -> "fast mode unavailable: " <> reason
+    FastUnknown(reason) -> "cannot verify fast mode: " <> reason
+    Other(reason) -> reason
+  }
+}
+
 pub fn upstream(
   runtime: Runtime,
   session: String,
@@ -2418,22 +2432,21 @@ pub fn upstream(
   effort: Option(String),
   fast: Bool,
   cyber_access: Option(String),
-) -> Result(extension.Upstream, String) {
+) -> Result(extension.Upstream, UpstreamError) {
   use edge <- result.try(case profile {
     "" -> Ok(None)
     _ ->
       configuration.named(home, profile)
       |> result.map(fn(profile) { profile.image_edge })
+      |> result.map_error(Other)
   })
-  use effort <- result.try(resolve_effort(
-    runtime,
-    home,
-    profile,
-    provider,
-    model,
-    effort,
-  ))
-  use selected <- result.try(enabled_for(runtime, session))
+  use effort <- result.try(
+    resolve_effort(runtime, home, profile, provider, model, effort)
+    |> result.map_error(Other),
+  )
+  use selected <- result.try(
+    enabled_for(runtime, session) |> result.map_error(Other),
+  )
   let context =
     extension.ModelContext(
       home,
@@ -2453,18 +2466,18 @@ pub fn upstream(
     True ->
       case extension.fast_mode(selected, context) {
         extension.FastAvailable(_, _) -> Ok(Nil)
-        extension.FastUnavailable(reason) ->
-          Error("fast mode unavailable: " <> reason)
-        extension.FastUnknown(reason) ->
-          Error("cannot verify fast mode: " <> reason)
+        extension.FastUnavailable(reason) -> Error(FastUnavailable(reason))
+        extension.FastUnknown(reason) -> Error(FastUnknown(reason))
       }
   })
   use _ <- result.try(case cyber_access {
     None -> Ok(Nil)
     Some("daybreak_blue") -> Ok(Nil)
-    Some(_) -> Error("unsupported cyber_access")
+    Some(_) -> Error(Other("unsupported cyber_access"))
   })
-  use upstream <- result.map(extension.upstream(selected, context))
+  use upstream <- result.map(
+    extension.upstream(selected, context) |> result.map_error(Other),
+  )
   let upstream = extension.Upstream(..upstream, resolved_effort: effort)
   let info =
     extension.model_info(

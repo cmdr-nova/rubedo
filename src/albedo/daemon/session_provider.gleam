@@ -47,18 +47,21 @@ pub fn configured_client(
       )
     _ -> state
   }
-  use client <- result.try(runtime.upstream(
-    state.host,
-    state.info.id,
-    state.home,
-    provider.name,
-    provider.extension,
-    state.info.model,
-    state.info.protocol,
-    state.info.effort,
-    state.info.fast,
-    state.info.cyber_access,
-  ))
+  use client <- result.try(
+    runtime.upstream(
+      state.host,
+      state.info.id,
+      state.home,
+      provider.name,
+      provider.extension,
+      state.info.model,
+      state.info.protocol,
+      state.info.effort,
+      state.info.fast,
+      state.info.cyber_access,
+    )
+    |> result.map_error(runtime.upstream_error_text),
+  )
   Ok(#(state, client))
 }
 

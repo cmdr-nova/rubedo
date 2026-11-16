@@ -405,18 +405,21 @@ fn generate(
     "" -> configuration.legacy(home)
     name -> configuration.named(home, name)
   })
-  use upstream <- result.try(runtime.upstream(
-    host,
-    info.id,
-    home,
-    profile.name,
-    profile.extension,
-    info.model,
-    info.protocol,
-    None,
-    info.fast,
-    info.cyber_access,
-  ))
+  use upstream <- result.try(
+    runtime.upstream(
+      host,
+      info.id,
+      home,
+      profile.name,
+      profile.extension,
+      info.model,
+      info.protocol,
+      None,
+      info.fast,
+      info.cyber_access,
+    )
+    |> result.map_error(runtime.upstream_error_text),
+  )
   let input =
     json.to_string(
       json.object([

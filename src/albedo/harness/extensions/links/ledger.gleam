@@ -11,6 +11,14 @@ import gleam/result
 import gleam/string
 import sqlight
 
+pub type Failure {
+  PageChanged
+  Changed
+  AlreadyLinked
+  MemberNotLinked
+  Storage(String)
+}
+
 pub type Group {
   Group(
     workspace: String,
@@ -83,8 +91,9 @@ fn capture(db: sqlight.Connection, workspace: String) -> Result(Group, String) {
 pub fn read(
   handle: storage.Storage,
   workspace: String,
-) -> Result(Group, String) {
+) -> Result(Group, Failure) {
   storage.snapshot(handle, metadata(_, workspace))
+  |> result.map_error(Storage)
 }
 
 /// Reads the bounded page and its metadata in one snapshot.
@@ -94,22 +103,26 @@ pub fn page(
   revision: Int,
   offset: Int,
   limit: Int,
-) -> Result(Group, String) {
+) -> Result(Group, Failure) {
   storage.snapshot(handle, fn(db) {
-    use group <- result.try(metadata(db, workspace))
+    use group <- result.try(
+      metadata(db, workspace) |> result.map_error(Storage),
+    )
     use _ <- result.try(case group.revision == revision && offset >= 0 {
       True -> Ok(Nil)
-      False -> Error("links page changed")
+      False -> Error(PageChanged)
     })
     use members <- result.try(case group.total {
       1 -> Ok(list.drop([workspace], offset) |> list.take(limit))
-      _ ->
+      _ -> {
         storage.rows(
           db,
           "SELECT workspace FROM workspace_links WHERE grp=(SELECT grp FROM workspace_links WHERE workspace=?1) ORDER BY workspace=?1 DESC,linked_at,workspace LIMIT ?2 OFFSET ?3",
           [sqlight.text(workspace), sqlight.int(limit), sqlight.int(offset)],
           decode.field(0, decode.string, decode.success),
         )
+        |> result.map_error(Storage)
+      }
     })
     Ok(Group(..group, members: members))
   })
@@ -126,32 +139,39 @@ pub fn merge(
   observed: String,
   other: String,
   other_observed: String,
-) -> Result(#(Group, Group, Group), String) {
+) -> Result(#(Group, Group, Group), Failure) {
   storage.query(handle, fn(db) {
-    storage.transaction(db, fn() {
-      use own <- result.try(capture(db, workspace))
-      use theirs <- result.try(capture(db, other))
+    storage.transaction_with(db, Storage, fn() {
+      use own <- result.try(capture(db, workspace) |> result.map_error(Storage))
+      use theirs <- result.try(capture(db, other) |> result.map_error(Storage))
       use _ <- result.try(
         case etag(own) == observed && etag(theirs) == other_observed {
           True -> Ok(Nil)
-          False -> Error("links changed")
+          False -> Error(Changed)
         },
       )
       use _ <- result.try(
         case workspace == other || list.contains(own.members, other) {
-          True -> Error("already linked")
+          True -> Error(AlreadyLinked)
           False -> Ok(Nil)
         },
       )
-      use groups <- result.try(storage.rows(
-        db,
-        "SELECT grp FROM workspace_links WHERE workspace IN (?,?) ORDER BY workspace=? DESC",
-        [sqlight.text(workspace), sqlight.text(other), sqlight.text(workspace)],
-        decode.field(0, decode.int, decode.success),
-      ))
+      use groups <- result.try(
+        storage.rows(
+          db,
+          "SELECT grp FROM workspace_links WHERE workspace IN (?,?) ORDER BY workspace=? DESC",
+          [
+            sqlight.text(workspace),
+            sqlight.text(other),
+            sqlight.text(workspace),
+          ],
+          decode.field(0, decode.int, decode.success),
+        )
+        |> result.map_error(Storage),
+      )
       use target <- result.try(case groups {
         [first, ..] -> Ok(first)
-        [] ->
+        [] -> {
           storage.one(
             db,
             "SELECT coalesce(max(grp),0)+1 FROM workspace_links",
@@ -159,6 +179,8 @@ pub fn merge(
             decode.field(0, decode.int, decode.success),
             "links group missing",
           )
+          |> result.map_error(Storage)
+        }
       })
       use _ <- result.try(
         list.try_each(list.drop(groups, 1), fn(old) {
@@ -166,6 +188,7 @@ pub fn merge(
             sqlight.int(target),
             sqlight.int(old),
           ])
+          |> result.map_error(Storage)
         }),
       )
       use _ <- result.try(
@@ -175,9 +198,12 @@ pub fn merge(
             "INSERT INTO workspace_links(workspace,grp) VALUES(?,?) ON CONFLICT(workspace) DO NOTHING",
             [sqlight.text(member), sqlight.int(target)],
           )
+          |> result.map_error(Storage)
         }),
       )
-      use changed <- result.try(capture(db, workspace))
+      use changed <- result.try(
+        capture(db, workspace) |> result.map_error(Storage),
+      )
       Ok(#(own, theirs, changed))
     })
   })
@@ -188,35 +214,39 @@ pub fn unlink(
   workspace: String,
   observed: String,
   member: String,
-) -> Result(#(Group, Group), String) {
+) -> Result(#(Group, Group), Failure) {
   storage.query(handle, fn(db) {
-    storage.transaction(db, fn() {
-      use own <- result.try(capture(db, workspace))
+    storage.transaction_with(db, Storage, fn() {
+      use own <- result.try(capture(db, workspace) |> result.map_error(Storage))
       use _ <- result.try(case etag(own) == observed {
         True -> Ok(Nil)
-        False -> Error("links changed")
+        False -> Error(Changed)
       })
       use _ <- result.try(
         case
           list.length(own.members) > 1 && list.contains(own.members, member)
         {
           True -> Ok(Nil)
-          False -> Error("member not linked")
+          False -> Error(MemberNotLinked)
         },
       )
       use _ <- result.try(
         storage.run(db, "DELETE FROM workspace_links WHERE workspace=?", [
           sqlight.text(member),
-        ]),
+        ])
+        |> result.map_error(Storage),
       )
       use _ <- result.try(
         storage.run(
           db,
           "DELETE FROM workspace_links WHERE grp IN (SELECT grp FROM workspace_links GROUP BY grp HAVING count(*)<2)",
           [],
-        ),
+        )
+        |> result.map_error(Storage),
       )
-      use changed <- result.try(capture(db, workspace))
+      use changed <- result.try(
+        capture(db, workspace) |> result.map_error(Storage),
+      )
       Ok(#(own, changed))
     })
   })

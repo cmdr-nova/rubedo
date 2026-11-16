@@ -105,18 +105,21 @@ fn apply(
     use #(loaded, provider, candidate) <- result.try(
       session_configure.validate_switch(state, pending.model, pending.provider),
     )
-    use upstream <- result.try(runtime.upstream(
-      state.host,
-      state.info.id,
-      state.home,
-      pending.provider,
-      provider.extension,
-      pending.model,
-      provider.protocol,
-      candidate.effort,
-      False,
-      None,
-    ))
+    use upstream <- result.try(
+      runtime.upstream(
+        state.host,
+        state.info.id,
+        state.home,
+        pending.provider,
+        provider.extension,
+        pending.model,
+        provider.protocol,
+        candidate.effort,
+        False,
+        None,
+      )
+      |> result.map_error(runtime.upstream_error_text),
+    )
     use inputs <- result.try(session_history.projected_entries(
       loaded.history,
       pending.provider,

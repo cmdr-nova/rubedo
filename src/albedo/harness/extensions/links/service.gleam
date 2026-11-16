@@ -20,14 +20,14 @@ import gleam/string
 import gleam/uri
 import mist
 
-fn failure(error: String) -> api.Failure {
+fn failure(error: ledger.Failure) -> api.Failure {
   case error {
-    "links page changed" ->
+    ledger.PageChanged ->
       api.invalid("links page changed; read the collection again")
-    "links changed" -> api.Failure(412, "precondition_failed", error)
-    "already linked" -> api.Failure(409, "already_linked", error)
-    "member not linked" -> api.Failure(404, "not_found", error)
-    _ -> api.Failure(503, "storage_failed", error)
+    ledger.Changed -> api.Failure(412, "precondition_failed", "links changed")
+    ledger.AlreadyLinked -> api.Failure(409, "already_linked", "already linked")
+    ledger.MemberNotLinked -> api.Failure(404, "not_found", "member not linked")
+    ledger.Storage(detail) -> api.Failure(503, "storage_failed", detail)
   }
 }
 

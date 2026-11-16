@@ -712,6 +712,7 @@ fn daemon(
         False,
         None,
       )
+      |> result.map_error(runtime.upstream_error_text)
     },
     fn(provider, endpoint) { runtime.model_names(host, provider, endpoint) },
     fn(profile, model) {

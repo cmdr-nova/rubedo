@@ -235,18 +235,21 @@ fn generate(
     "" -> configuration.legacy(home)
     name -> configuration.named(home, name)
   })
-  use upstream <- result.try(runtime.upstream(
-    host,
-    info.id,
-    home,
-    profile.name,
-    profile.extension,
-    info.model,
-    info.protocol,
-    info.effort,
-    info.fast,
-    info.cyber_access,
-  ))
+  use upstream <- result.try(
+    runtime.upstream(
+      host,
+      info.id,
+      home,
+      profile.name,
+      profile.extension,
+      info.model,
+      info.protocol,
+      info.effort,
+      info.fast,
+      info.cyber_access,
+    )
+    |> result.map_error(runtime.upstream_error_text),
+  )
   let upstream = session_run.stoppable(upstream, owner, stop)
   use #(request, _) <- result.try(loop.rebuild(
     host,

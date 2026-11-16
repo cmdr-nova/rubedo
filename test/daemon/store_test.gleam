@@ -79,6 +79,41 @@ pub fn memory_snapshot_is_read_only_and_serialized_test() -> Nil {
   store.close(database)
 }
 
+type TransactionFailure {
+  Refused
+  Sql(String)
+}
+
+/// A nested typed refusal must roll back its writes without losing the outer transaction.
+pub fn typed_refusal_rolls_back_a_savepoint_without_committing_callbacks_test() -> Nil {
+  let assert Ok(database) = store.start(":memory:", schema)
+  let notified = process.new_subject()
+  let outcome =
+    store.query(database, fn(db) {
+      store.transaction_with(db, Sql, fn() {
+        use _ <- result.try(
+          store.exec(db, "INSERT INTO samples VALUES(2)")
+          |> result.map_error(Sql),
+        )
+        let inner =
+          store.transaction_with(db, Sql, fn() {
+            use _ <- result.try(
+              store.exec(db, "INSERT INTO samples VALUES(3)")
+              |> result.map_error(Sql),
+            )
+            store.after_commit(db, fn() { process.send(notified, Nil) })
+            Error(Refused)
+          })
+        inner |> should.equal(Error(Refused))
+        count(db) |> result.map_error(Sql)
+      })
+    })
+  outcome |> should.equal(Ok(2))
+  store.snapshot(database, count) |> should.equal(Ok(2))
+  process.receive(notified, 0) |> should.equal(Error(Nil))
+  store.close(database)
+}
+
 pub fn file_snapshot_keeps_one_read_transaction_test() -> Nil {
   let path = temporary_database()
   let assert Ok(database) = store.start(path, schema)
