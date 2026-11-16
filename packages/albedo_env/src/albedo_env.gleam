@@ -1,5 +1,5 @@
-//// Daemon environment lookups that distinguish an unset variable from an
-//// empty one. `sdk/env.get` reads both as `""`.
+//// Environment variable lookups that distinguish an unset variable from an
+//// empty one.
 
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

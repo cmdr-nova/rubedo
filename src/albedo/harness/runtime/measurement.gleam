@@ -7,8 +7,8 @@
 
 import albedo/harness/runtime/admission
 import albedo/harness/runtime/state as runtime_state
-import albedo/harness/sdk/getenv
 import albedo_clock
+import albedo_env
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
@@ -201,7 +201,7 @@ fn path() -> Option(String) {
   case get(MeasurePath) {
     Some(path) -> path
     None -> {
-      let path = getenv.lookup("ALBEDO_ADMISSION_MEASURE")
+      let path = albedo_env.lookup("ALBEDO_ADMISSION_MEASURE")
       let _ = put(MeasurePath, Some(path))
       path
     }

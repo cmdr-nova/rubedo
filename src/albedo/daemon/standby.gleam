@@ -6,10 +6,10 @@
 //// the halts.
 
 import albedo/daemon/build_identity
-import albedo/harness/sdk/getenv
 import albedo/harness/sdk/port_program
 import albedo/harness/sdk/priv
 import albedo_clock
+import albedo_env
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -162,7 +162,7 @@ fn ok() -> Dynamic {
 
 /// How long a standby waits for a CLI, from `ALBEDO_STANDBY_IDLE` seconds.
 pub fn idle_ms() -> Int {
-  let seconds = case getenv.lookup("ALBEDO_STANDBY_IDLE") {
+  let seconds = case albedo_env.lookup("ALBEDO_STANDBY_IDLE") {
     Some(text) ->
       case int.parse(text) {
         Ok(seconds) if seconds > 0 -> seconds

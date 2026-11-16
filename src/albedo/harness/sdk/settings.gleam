@@ -5,8 +5,8 @@
 //// in decoder diagnostics.
 
 import albedo/harness/sdk/credential_store
-import albedo/harness/sdk/getenv
 import albedo/harness/sdk/settings_store
+import albedo_env
 import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -598,10 +598,10 @@ fn sections(home: String) -> Result(Dict(String, Dynamic), String) {
 /// `$ALBEDO_HOME`, else `~/.albedo`: where extension-owned state belongs.
 /// Without `HOME` either, the relative `.albedo`.
 pub fn home() -> String {
-  case getenv.lookup("ALBEDO_HOME") {
+  case albedo_env.lookup("ALBEDO_HOME") {
     Some(home) -> home
     None ->
-      case getenv.lookup("HOME") {
+      case albedo_env.lookup("HOME") {
         Some(home) -> join(home, ".albedo")
         None -> ".albedo"
       }

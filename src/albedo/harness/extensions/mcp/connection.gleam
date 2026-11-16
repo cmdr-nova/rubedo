@@ -25,8 +25,8 @@ import albedo/harness/extensions/mcp/preparation
 import albedo/harness/extensions/mcp/servers
 import albedo/harness/extensions/mcp/watcher.{type Watcher}
 import albedo/harness/sdk/extension
-import albedo/harness/sdk/log
 import albedo_clock
+import albedo_env/log
 import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}

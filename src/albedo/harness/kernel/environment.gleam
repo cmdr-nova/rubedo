@@ -1,8 +1,8 @@
 //// The environment of the programs the daemon starts for a kernel or a model
 //// tool, and how long a kernel outlives its daemon.
 
-import albedo/harness/sdk/getenv
 import albedo/harness/trust
+import albedo_env
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/charlist.{type Charlist}
@@ -77,7 +77,7 @@ pub fn blocked(name: String) -> Bool {
 /// Seconds a kernel outlives its last attach: `ALBEDO_KERNEL_GRACE_SECONDS`
 /// when it is a whole number of seconds, else an hour.
 pub fn grace() -> Int {
-  case getenv.lookup("ALBEDO_KERNEL_GRACE_SECONDS") {
+  case albedo_env.lookup("ALBEDO_KERNEL_GRACE_SECONDS") {
     Some(text) ->
       case int.parse(text) {
         Ok(seconds) if seconds >= 0 -> seconds

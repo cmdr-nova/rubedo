@@ -2,13 +2,13 @@
 
 import albedo/harness/sdk/accounts
 import albedo/harness/sdk/credential_store.{type Object}
-import albedo/harness/sdk/getenv
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings_store
 import albedo_bytes/digest
 import albedo_bytes/scalars
+import albedo_env
 import albedo_protect
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -637,7 +637,7 @@ fn stored_mark(
     EnvironmentKey(_, store, original) ->
       case credential_store.text(original, "_albedo_account_id") {
         Ok("env:" <> variable) ->
-          case getenv.lookup(variable) {
+          case albedo_env.lookup(variable) {
             Some(value) -> note_exact(store, original, dyn(value), until)
             None -> Error(unavailable)
           }

@@ -413,7 +413,9 @@
   "model_catalogs_test.py",
   "cache_ttl_test.py",
 ]
-"src/albedo/harness/sdk/file_revision.gleam" = ["model_catalogs_test.py"]
+"packages/albedo_env/src/albedo_env/file_revision.gleam" = [
+  "model_catalogs_test.py",
+]
 "src/albedo/harness/sdk/pinned.gleam" = ["model_catalogs_test.py"]
 "src/albedo/harness/account_migration.gleam" = [
   "anthropic_api_test.py",

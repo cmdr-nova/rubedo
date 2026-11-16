@@ -12,9 +12,9 @@ import albedo/harness/kernel/environment
 import albedo/harness/kernel/launch.{type Adoption, Missing, Ready, Unconfirmed}
 import albedo/harness/kernel/native
 import albedo/harness/kernel/python_tree
-import albedo/harness/sdk/getenv
 import albedo/process_helpers
 import albedo_clock
+import albedo_env
 import gleam/bit_array
 import gleam/bytes_tree
 
@@ -274,7 +274,7 @@ fn spare_port(modules: List(String)) -> Result(Channel, String) {
         native.Args([
           "-u",
           script,
-          getenv.lookup("ALBEDO_HOME") |> option.unwrap(""),
+          albedo_env.lookup("ALBEDO_HOME") |> option.unwrap(""),
           preload_argument(modules),
         ]),
         native.Env(environment.clean()),
@@ -735,7 +735,7 @@ fn zygote_start(owner: Pid, modules: List(String)) -> Nil {
   let watch = process.monitor(owner)
   let directory =
     native.join(
-      getenv.lookup("TMPDIR") |> option.unwrap("/tmp"),
+      albedo_env.lookup("TMPDIR") |> option.unwrap("/tmp"),
       "albedo-z-" <> native.os_getpid() <> "-" <> int.to_string(native.unique()),
     )
   let path = native.join(directory, "s")

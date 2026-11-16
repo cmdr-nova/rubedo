@@ -226,8 +226,9 @@ The SDK also provides these helpers.
   when the file is stale. `reload` fetches now and reports the failure. A fetch
   commits through `commit`, a rename that a failed fetch never reaches.
   `isolated` runs a large decode in a fresh process.
-- [`sdk/file_revision`](../src/albedo/harness/sdk/file_revision.gleam): A file's
-  size and modification time, for caches derived once per file revision.
+- [`albedo_env/file_revision`](../packages/albedo_env/src/albedo_env/file_revision.gleam):
+  A file's size and modification time, for caches derived once per file
+  revision.
 - [`sdk/pinned`](../src/albedo/harness/sdk/pinned.gleam): Values shared with
   every process without copying, under a namespace and key. Each `put` and
   `erase` costs a global garbage collection pass, so pin only values that change
@@ -237,9 +238,9 @@ The SDK also provides these helpers.
   cache file age. Hold the settings lock from
   [`sdk/settings_store`](../src/albedo/harness/sdk/settings_store.gleam) across
   a read and the write that depends on it.
-- [`sdk/file_status`](../src/albedo/harness/sdk/file_status.gleam): The kind,
-  size, and permission bits of a path without following a final symbolic link,
-  for checks that a secret file is private before reading it.
+- [`albedo_env/file_status`](../packages/albedo_env/src/albedo_env/file_status.gleam):
+  The kind, size, and permission bits of a path without following a final
+  symbolic link, for checks that a secret file is private before reading it.
 - [`sdk/settings_documents`](../src/albedo/harness/sdk/settings_documents.gleam):
   Whole settings documents such as `creds.json`, read and committed as a group
   through the settings store. Hold `with_lock` across a read and the commit that
@@ -249,8 +250,8 @@ The SDK also provides these helpers.
   daemons wrote. `decode_safe` refuses bytes that would create unknown atoms or
   functions. `tuple` and `binary` check decoded shapes exactly. Use JSON for new
   persisted data.
-- [`sdk/log`](../src/albedo/harness/sdk/log.gleam): Warning and debug messages
-  for the daemon's log. Never include secrets or tokens.
+- [`albedo_env/log`](../packages/albedo_env/src/albedo_env/log.gleam): Warning
+  and debug messages for the daemon's log. Never include secrets or tokens.
 - [`sdk/process_flag`](../src/albedo/harness/sdk/process_flag.gleam): Flags in
   the calling process's dictionary that last as long as that process. Use a key
   type your module owns.

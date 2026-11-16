@@ -17,13 +17,13 @@
 
 import albedo/harness/file_info
 import albedo/harness/sdk/file
-import albedo/harness/sdk/log
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/subprocess
 import albedo/harness/shipped
 import albedo_bytes/digest
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_env/log
 import gleam/bit_array
 import gleam/crypto
 import gleam/dynamic.{type Dynamic}

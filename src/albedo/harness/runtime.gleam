@@ -26,7 +26,6 @@ import albedo/harness/sdk/command
 import albedo/harness/sdk/context_block
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/follow
-import albedo/harness/sdk/getenv
 import albedo/harness/sdk/hook
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth
@@ -40,6 +39,7 @@ import albedo/process_helpers
 import albedo/shared
 import albedo/startup
 import albedo_clock
+import albedo_env
 import albedo_protect
 import gleam/dict
 import gleam/dynamic/decode
@@ -2871,7 +2871,7 @@ pub fn want_spares(runtime: Runtime) -> Nil {
 }
 
 fn spare_target() -> Int {
-  getenv.lookup("ALBEDO_KERNEL_SPARES")
+  albedo_env.lookup("ALBEDO_KERNEL_SPARES")
   |> option.unwrap("")
   |> int.parse
   |> result.map(int.clamp(_, 0, 32))

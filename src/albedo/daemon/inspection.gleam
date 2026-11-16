@@ -9,9 +9,9 @@
 //// `$ALBEDO_HOME/inspect.log` every N seconds.
 
 import albedo/daemon/lifecycle
-import albedo/harness/sdk/getenv
 import albedo_bytes/digest
 import albedo_clock
+import albedo_env
 import gleam/bit_array
 import gleam/crypto
 import gleam/dict
@@ -29,7 +29,7 @@ const epmd_wait_ms = 10_000
 
 /// Join distribution and start the periodic report when inspection is on.
 pub fn start(home: String) -> Nil {
-  case getenv.lookup("ALBEDO_INSPECT") {
+  case albedo_env.lookup("ALBEDO_INSPECT") {
     None | Some("") | Some("0") -> Nil
     Some(_) -> {
       let cookie = cookie(join(home, "inspect.cookie"))
@@ -54,7 +54,7 @@ pub fn start(home: String) -> Nil {
           }
         }
       }
-      case getenv.lookup("ALBEDO_INSPECT_EVERY") {
+      case albedo_env.lookup("ALBEDO_INSPECT_EVERY") {
         Some(every) ->
           case int.parse(every) {
             Ok(seconds) if seconds > 0 -> {

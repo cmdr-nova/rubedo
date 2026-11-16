@@ -1,8 +1,8 @@
 //// Model → tools → model. The session owns cancellation and durable commits.
 
 import albedo/harness/kernel/tool as cell_tool
-import albedo/harness/sdk/log
 import albedo/harness/sdk/session_info
+import albedo_env/log
 import albedo_protect
 
 import albedo/daemon/conversation

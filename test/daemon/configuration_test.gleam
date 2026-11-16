@@ -2,12 +2,12 @@
 //// Saved profiles preserve omitted Messages mode and explicit API selection.
 
 import albedo/daemon/settings
-import albedo/harness/sdk/getenv
 import albedo/harness/sdk/key_environment
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/settings_store
 import albedo/harness/settings/projection
 import albedo/openai_api/types
+import albedo_env
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -398,7 +398,7 @@ fn write_document(home: String, file: String, value: Dynamic) -> Nil {
 
 /// Runs `run` in a fresh home under the test run's TMPDIR, removed after.
 fn with_home(run: fn(String) -> Nil) -> Nil {
-  let root = getenv.lookup("TMPDIR") |> option.unwrap("/tmp")
+  let root = albedo_env.lookup("TMPDIR") |> option.unwrap("/tmp")
   let home =
     root
     <> "/albedo-configuration-"

@@ -5,8 +5,8 @@
 
 import albedo/harness/kernel/environment
 import albedo/harness/kernel/native
-import albedo/harness/sdk/getenv
 import albedo_clock
+import albedo_env
 import gleam/bytes_tree.{type BytesTree}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -54,7 +54,7 @@ pub fn start(
 /// Whether spares fork from the daemon's zygote (`albedo_zygote.py`): on
 /// Linux unless `ALBEDO_KERNEL_ZYGOTE=0`, elsewhere only with `=1`.
 pub fn zygote_enabled() -> Bool {
-  case getenv.lookup("ALBEDO_KERNEL_ZYGOTE") {
+  case albedo_env.lookup("ALBEDO_KERNEL_ZYGOTE") {
     Some("0") -> False
     Some("1") -> True
     _ -> os_type() == #(atom.create("unix"), atom.create("linux"))

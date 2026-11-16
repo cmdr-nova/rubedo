@@ -4,7 +4,6 @@
 import albedo/harness/sdk/accounts
 import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/extension
-import albedo/harness/sdk/getenv
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/profiles
 import albedo/harness/sdk/rotation
@@ -12,6 +11,7 @@ import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/token_count
 import albedo/openai_api/types
 import albedo_clock
+import albedo_env
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -341,7 +341,7 @@ pub fn environment_values(
   list.append(catalog, referenced_environment(home, store, endpoint))
   |> unique_sorted
   |> list.filter_map(fn(variable) {
-    case variable, getenv.lookup(variable) {
+    case variable, albedo_env.lookup(variable) {
       "", _ -> Error(Nil)
       _, Some(value) if value != "" -> {
         let id = "env:" <> variable
@@ -587,7 +587,7 @@ fn environment_native(
   store: String,
   variable: String,
 ) -> Option(NativeAccount) {
-  case getenv.lookup(variable) {
+  case albedo_env.lookup(variable) {
     None -> None
     Some(raw) ->
       case string.trim(raw) {
@@ -651,7 +651,7 @@ fn mark_selected(
           |> result.replace(Nil)
         Ok("env") -> {
           let assert Ok("env:" <> variable) = id
-          case getenv.lookup(variable) {
+          case albedo_env.lookup(variable) {
             None -> Error(unavailable)
             Some(raw) -> {
               // Direct fallback trims. Catalog environment accounts retain

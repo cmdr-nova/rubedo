@@ -13,7 +13,6 @@ import albedo/harness/extensions/snapcompact/transcript
 import albedo/harness/extensions/snapcompact/transfer
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/file
-import albedo/harness/sdk/file_status
 import albedo/harness/sdk/renderer
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
@@ -21,6 +20,7 @@ import albedo/harness/size
 import albedo/openai_api/types
 import albedo_bytes/digest
 import albedo_bytes/scalars
+import albedo_env/file_status
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode

@@ -9,6 +9,7 @@
 packages = [
   { name = "albedo_bytes", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_protect", "gleam_crypto", "gleam_erlang", "gleam_stdlib"], source = "local", path = "packages/albedo_bytes" },
   { name = "albedo_clock", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_protect", "gleam_erlang", "gleam_stdlib"], source = "local", path = "packages/albedo_clock" },
+  { name = "albedo_env", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_erlang", "gleam_stdlib"], source = "local", path = "packages/albedo_env" },
   { name = "albedo_protect", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_erlang", "gleam_stdlib"], source = "local", path = "packages/albedo_protect" },
   { name = "aws_event_stream", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_stdlib"], source = "local", path = "packages/aws_event_stream" },
   { name = "aws_sigv4", version = "0.1.0", build_tools = ["gleam"], requirements = ["gleam_crypto", "gleam_stdlib"], source = "local", path = "packages/aws_sigv4" },
@@ -33,6 +34,7 @@ packages = [
 [requirements]
 albedo_bytes = { path = "packages/albedo_bytes" }
 albedo_clock = { path = "packages/albedo_clock" }
+albedo_env = { path = "packages/albedo_env" }
 albedo_protect = { path = "packages/albedo_protect" }
 aws_event_stream = { path = "packages/aws_event_stream" }
 aws_sigv4 = { path = "packages/aws_sigv4" }

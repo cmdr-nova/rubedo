@@ -5,12 +5,12 @@
 import albedo/harness/extensions/antigravity/accounts
 import albedo/harness/extensions/antigravity/identity
 import albedo/harness/sdk/credential_store
-import albedo/harness/sdk/file_status
 import albedo/harness/sdk/http
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/once
 import albedo/harness/sdk/text
+import albedo_env/file_status
 import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}

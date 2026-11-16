@@ -4,10 +4,10 @@
 ////
 //// Code paths stay character lists, as the code server keeps them.
 
-import albedo/harness/sdk/getenv
 import albedo/harness/sdk/port_program
 import albedo/harness/sdk/priv
 import albedo_bytes/term
+import albedo_env
 import albedo_protect
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -42,7 +42,7 @@ pub fn prepare(home: String) -> Nil {
   let original = get_path()
   let cache = join(characters_to_list(home), charlist.from_string("code-cache"))
   let _ = del_dir_r(cache)
-  case getenv.lookup("ALBEDO_PRELOAD") {
+  case albedo_env.lookup("ALBEDO_PRELOAD") {
     Some("0") | Some("1") -> Nil
     _ -> {
       let paths = application_paths()
@@ -96,7 +96,7 @@ fn cache() -> Result(Charlist, Nil) {
 /// module, so an install removed later cannot take them away.
 pub fn start() -> Nil {
   let preloaded = key("preloaded")
-  case getenv.lookup("ALBEDO_PRELOAD"), cache() {
+  case albedo_env.lookup("ALBEDO_PRELOAD"), cache() {
     Some("0"), _ -> {
       let _ = put_term(preloaded, Ok(0))
       Nil
@@ -181,7 +181,7 @@ pub fn preload() -> Result(Int, String) {
       list.flat_map(apps, app_modules),
     )
   let modules =
-    case getenv.lookup("ALBEDO_PRELOAD") {
+    case albedo_env.lookup("ALBEDO_PRELOAD") {
       Some("1") -> reachable
       _ ->
         list.append(

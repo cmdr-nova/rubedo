@@ -6,14 +6,14 @@
 import albedo/harness/extensions/mcp/client
 import albedo/harness/extensions/mcp/oauth
 import albedo/harness/sdk/file
-import albedo/harness/sdk/file_status
-import albedo/harness/sdk/getenv
 import albedo/harness/sdk/priv
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/subprocess
 import albedo_bytes/digest
 import albedo_bytes/term
 import albedo_bytes/term_codec
+import albedo_env
+import albedo_env/file_status
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -469,7 +469,7 @@ fn member(value: Dynamic, key: String, default: Dynamic) -> Dynamic {
 
 /// The daemon's value of variable `name`, when it is set.
 fn variable(name: String) -> Result(String, Nil) {
-  getenv.lookup(name) |> option.to_result(Nil)
+  albedo_env.lookup(name) |> option.to_result(Nil)
 }
 
 fn stdio_environment(

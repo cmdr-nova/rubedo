@@ -13,11 +13,11 @@
 
 import albedo/harness/file_info
 import albedo/harness/sdk/credential_store.{type Object}
-import albedo/harness/sdk/getenv
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/profiles
 import albedo/harness/sdk/settings_store
 import albedo_bytes/digest
+import albedo_env
 import gleam/crypto
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -571,7 +571,7 @@ fn legacy_key(value: Object) -> Dynamic {
 /// `env:NAME` for each variable that is set and not empty.
 fn env_ids(names: List(String)) -> List(String) {
   list.filter_map(names, fn(name) {
-    case getenv.lookup(name) {
+    case albedo_env.lookup(name) {
       Some(value) if value != "" -> Ok("env:" <> name)
       _ -> Error(Nil)
     }

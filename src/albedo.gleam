@@ -1,8 +1,8 @@
 import albedo/daemon/server as daemon
 import albedo/daemon/standby_handover
 import albedo/daemon/storage_cli
-import albedo/harness/sdk/getenv
 import albedo_clock
+import albedo_env
 import gleam/int
 import gleam/option.{None, Some}
 
@@ -25,7 +25,7 @@ pub fn main() -> Nil {
 /// A test daemon runs its timers `ALBEDO_TEST_TIME_SCALE` times faster
 /// (robot-docs/runtime.md, "Clocks").
 fn test_time_scale() -> Nil {
-  case getenv.lookup("ALBEDO_TEST_TIME_SCALE") {
+  case albedo_env.lookup("ALBEDO_TEST_TIME_SCALE") {
     Some(text) ->
       case int.parse(text) {
         Ok(scale) -> albedo_clock.set_scale(scale)

@@ -12,8 +12,8 @@
 import albedo/actor_call
 import albedo/harness/extensions/mcp/endpoint
 import albedo/harness/sdk/extension
-import albedo/harness/sdk/log
 import albedo_clock
+import albedo_env/log
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/int
 import gleam/list

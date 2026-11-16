@@ -9,7 +9,6 @@
 //// per-socket receive is native, in `albedo_openai_transport.erl`, and
 //// `request_body` owns the body's plan and streaming write.
 
-import albedo/harness/sdk/getenv
 import albedo/harness/sdk/network.{type Route}
 import albedo/harness/sdk/network_context
 import albedo/openai_api/connect.{type Transport, Tcp, Tls}
@@ -18,6 +17,7 @@ import albedo/openai_api/pool
 import albedo/openai_api/request_body
 import albedo/openai_api/socket.{type Socket}
 import albedo_clock
+import albedo_env
 import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -392,7 +392,7 @@ fn encode_body(
 /// The ms every provider budget is held to, from ALBEDO_PROVIDER_TIMEOUT_MS,
 /// or 0 when it is unset: tests reach a timeout in seconds with it.
 pub fn budget_cap() -> Int {
-  case getenv.lookup("ALBEDO_PROVIDER_TIMEOUT_MS") {
+  case albedo_env.lookup("ALBEDO_PROVIDER_TIMEOUT_MS") {
     Some(text) -> {
       let #(cap, rest) = to_integer(text)
       case is_integer(cap) && rest == dynamic.string("") {

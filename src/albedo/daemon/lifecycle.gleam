@@ -4,9 +4,9 @@
 import albedo/daemon/boot_code
 import albedo/daemon/build_identity
 import albedo/daemon/standby_handover
-import albedo/harness/sdk/getenv
 import albedo/harness/sdk/port_program
 import albedo_bytes/digest
+import albedo_env
 import albedo_protect
 import gleam/bit_array
 import gleam/crypto
@@ -24,7 +24,7 @@ import gleam/result
 
 /// The value of environment variable `name`, or `""` when it is unset.
 pub fn env(name: String) -> String {
-  getenv.lookup(name) |> option.unwrap("")
+  albedo_env.lookup(name) |> option.unwrap("")
 }
 
 /// The home and bearer token this daemon serves, including on a direct
@@ -68,7 +68,7 @@ pub fn default_home() -> String {
 }
 
 fn home_default() -> Result(String, Nil) {
-  case getenv.lookup("HOME") {
+  case albedo_env.lookup("HOME") {
     Some(home) -> Ok(absname(join(home, ".albedo")))
     None -> Error(Nil)
   }
@@ -150,7 +150,7 @@ pub fn ready(
   webhook_port: Int,
   token: String,
 ) -> Result(Nil, String) {
-  let build = case getenv.lookup("ALBEDO_BUILD") {
+  let build = case albedo_env.lookup("ALBEDO_BUILD") {
     Some(build) -> [#("build", json.string(build))]
     None -> []
   }

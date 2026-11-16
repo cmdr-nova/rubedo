@@ -10,8 +10,8 @@
 //// Plain data, such as the session ID, the workspace, the daemon home, and
 //// the storage handle, is not a capability. The host always passes it.
 
-import albedo/harness/sdk/log
 import albedo/harness/sdk/memo
+import albedo_env/log
 import gleam/dynamic/decode
 import gleam/list
 

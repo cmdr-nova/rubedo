@@ -21,8 +21,8 @@ lookup uses. The
 owns isolated parsing, the persisted index, and publication of the provider and
 model maps together. It parses one file revision once. A revision is the file's
 size and modification time from
-[`sdk/file_revision`](../src/albedo/harness/sdk/file_revision.gleam). One caller
-parses a revision while the others wait on the catalog's
+[`albedo_env/file_revision`](../packages/albedo_env/src/albedo_env/file_revision.gleam).
+One caller parses a revision while the others wait on the catalog's
 [`sdk/file`](../src/albedo/harness/sdk/file.gleam) path lock. The maps are
 shared through [`sdk/pinned`](../src/albedo/harness/sdk/pinned.gleam) without
 copying them. The index is saved beside the catalog as `models.json.index` in

@@ -4,13 +4,13 @@
 //// encodes its request and names where the answer is; this module sends it
 //// and reads the number. Nothing here estimates a count.
 
-import albedo/harness/sdk/log
 import albedo/harness/sdk/memo
 import albedo/openai_api
 import albedo/openai_api/catalog
 import albedo/openai_api/refusal
 import albedo/openai_api/stream_http
 import albedo/openai_api/types
+import albedo_env/log
 import gleam/dynamic/decode
 import gleam/json.{type Json}
 import gleam/option.{None}

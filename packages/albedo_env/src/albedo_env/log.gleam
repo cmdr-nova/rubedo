@@ -1,4 +1,6 @@
-//// Messages for the daemon's log. Never include secrets or tokens.
+//// Messages for the VM's logger, at warning, error or debug level. The
+//// message is logged as given, never as a format string. Never include
+//// secrets or tokens.
 
 /// Logs `message` at warning level.
 pub fn warning(message: String) -> Nil {

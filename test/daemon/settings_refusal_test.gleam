@@ -4,8 +4,8 @@
 
 import albedo/daemon/settings
 import albedo/harness/sdk/extension
-import albedo/harness/sdk/getenv
 import albedo/harness/sdk/key_environment
+import albedo_env
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -348,7 +348,7 @@ fn should_equal(actual: a, expected: a) -> Nil {
 
 /// Runs `run` in a fresh home holding the fixture documents, removed after.
 fn with_home(run: fn(String) -> Nil) -> Nil {
-  let root = getenv.lookup("TMPDIR") |> option.unwrap("/tmp")
+  let root = albedo_env.lookup("TMPDIR") |> option.unwrap("/tmp")
   let home =
     root <> "/albedo-settings-" <> int.to_string(unique_integer([Positive]))
   let assert True = make_dir(home) == ok()

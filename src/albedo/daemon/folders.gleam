@@ -9,11 +9,11 @@ import albedo/daemon/disk
 import albedo/harness/languages.{type Language}
 import albedo/harness/location
 import albedo/harness/sdk/file
-import albedo/harness/sdk/file_status
-import albedo/harness/sdk/getenv
 import albedo/harness/ssh
 import albedo/harness/vcs
 import albedo_bytes/scalars
+import albedo_env
+import albedo_env/file_status
 import gleam/bit_array
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -810,7 +810,7 @@ fn child(dir: String, name: String) -> String {
 }
 
 fn home() -> String {
-  getenv.lookup("HOME") |> option.unwrap("/")
+  albedo_env.lookup("HOME") |> option.unwrap("/")
 }
 
 @external(erlang, "filelib", "is_dir")

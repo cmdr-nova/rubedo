@@ -9,8 +9,8 @@
 //// the idle limit, as an orphan is.
 
 import albedo/harness/kernel/process_probe.{type Sample}
-import albedo/harness/sdk/getenv
 import albedo_clock
+import albedo_env
 import gleam/float
 import gleam/int
 import gleam/option.{type Option, None, Some}
@@ -112,7 +112,7 @@ pub fn idle(verdict: Verdict, unbounded: Bool, silent_ms: Int) -> Bool {
 /// `ALBEDO_IDLE_SECONDS` as the daemon reads it: 10 minutes, clamped to
 /// between a second and a week, in milliseconds.
 pub fn idle_limit_ms() -> Int {
-  let seconds = case getenv.lookup("ALBEDO_IDLE_SECONDS") {
+  let seconds = case albedo_env.lookup("ALBEDO_IDLE_SECONDS") {
     Some(text) ->
       case int.parse(text) {
         Ok(seconds) -> int.clamp(seconds, 1, max_idle_seconds)
@@ -126,7 +126,7 @@ pub fn idle_limit_ms() -> Int {
 /// The kernel's own background threshold (`albedo_cells.BACKGROUND_SECONDS`),
 /// in milliseconds, at least 10.
 pub fn background_threshold_ms() -> Int {
-  let seconds = case getenv.lookup("ALBEDO_CELL_BACKGROUND_SECONDS") {
+  let seconds = case albedo_env.lookup("ALBEDO_CELL_BACKGROUND_SECONDS") {
     Some(text) ->
       case float.parse(text) {
         Ok(seconds) -> seconds

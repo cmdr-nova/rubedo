@@ -12,13 +12,13 @@
 //// `max_rounds` rounds. A provider failure (a 4xx, an unknown provider, a
 //// flaky CLI) is data: it comes back as `Ok(Report(error: Some(..)))`.
 
-import albedo/harness/sdk/getenv
 import albedo/harness/sdk/http
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/priv
 import albedo/harness/sdk/subprocess
+import albedo_env
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/int
@@ -168,7 +168,7 @@ fn advance(envelope: String) -> Result(String, String) {
 /// resort. An override that names no file is looked up on PATH, never
 /// replaced by the shipped binary.
 fn resolve() -> Result(String, Nil) {
-  case getenv.lookup("ALBEDO_USAGE_CORE") {
+  case albedo_env.lookup("ALBEDO_USAGE_CORE") {
     Some(override) if override != "" ->
       case is_file(override) {
         True -> Ok(override)

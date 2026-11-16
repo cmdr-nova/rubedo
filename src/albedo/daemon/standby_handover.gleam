@@ -11,8 +11,8 @@
 //// process they are connected to, and the halts.
 
 import albedo/daemon/standby
-import albedo/harness/sdk/getenv
 import albedo/harness/sdk/port_program
+import albedo_env
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -41,7 +41,7 @@ type Paths {
 /// Returns at once unless `ALBEDO_STANDBY_SERVE` names a standby directory;
 /// then returns only after a handover, with the CLI's environment applied.
 pub fn wait() -> Nil {
-  case getenv.lookup("ALBEDO_STANDBY_SERVE") {
+  case albedo_env.lookup("ALBEDO_STANDBY_SERVE") {
     None -> Nil
     Some(base) -> serve(base)
   }
@@ -66,7 +66,7 @@ fn serve(base: String) -> Nil {
   relay(log)
   let started = os_environment()
   let launched = launch_environment(paths)
-  let watcher = watch_parent(paths, getenv.lookup("ALBEDO_PARENT_PID"))
+  let watcher = watch_parent(paths, albedo_env.lookup("ALBEDO_PARENT_PID"))
   case standby.owned(base, paths.log) {
     True -> Nil
     False -> leave(paths)
@@ -96,7 +96,7 @@ fn serve(base: String) -> Nil {
 /// The environment the CLI started this standby with, before the launcher
 /// scripts changed it.
 fn launch_environment(paths: Paths) -> Dynamic {
-  case getenv.lookup("ALBEDO_STANDBY_ENV") {
+  case albedo_env.lookup("ALBEDO_STANDBY_ENV") {
     None -> leave(paths)
     Some(encoded) -> {
       let assert Ok(launched) = json.parse(encoded, decode.dynamic)
