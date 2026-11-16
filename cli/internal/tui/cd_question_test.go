@@ -159,9 +159,11 @@ type moveBody struct {
 }
 
 // moveDaemon is a fake source daemon that can move a session; preflight is
-// its answer, an available move of one session when empty.
+// its answer, an available move of one session when empty, and polled the
+// move as a read finds it, active when empty.
 type moveDaemon struct {
 	preflight string
+	polled    string
 	moves     []moveBody
 	mu        sync.Mutex
 	polls     int
@@ -188,7 +190,7 @@ func (d *moveDaemon) serve(t *testing.T) *daemon.Connection {
 			_, _ = io.WriteString(w, `{"id":"`+body.TransferID+`","session_id":"a","target":"`+cdShotTarget+`","state":"copying","progress":{"bytes_done":10,"bytes_total":1024},"error":null,"reason":null,"target_session_id":null,"target_home":null,"lost":[],"bindings":[]}`)
 		case strings.HasPrefix(r.URL.Path, "/transfers/"):
 			d.polls++
-			_, _ = io.WriteString(w, `{"id":"x","session_id":"a","target":"`+cdShotTarget+`","state":"active","progress":{"bytes_done":1024,"bytes_total":1024},"error":null,"reason":null,"target_session_id":"a","target_home":"/home/ana/.albedo","lost":["python namespace"],"bindings":[]}`)
+			_, _ = io.WriteString(w, cmp.Or(d.polled, `{"id":"x","session_id":"a","target":"`+cdShotTarget+`","state":"active","progress":{"bytes_done":1024,"bytes_total":1024},"error":null,"reason":null,"target_session_id":"a","target_home":"/home/ana/.albedo","lost":["python namespace"],"bindings":[]}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -281,6 +283,78 @@ func TestCDYesSendsTheProfilesPicked(t *testing.T) {
 	settleCD(t, app, cmd)
 	if len(fake.moves) != 1 || len(fake.moves[0].Profiles) != 1 || fake.moves[0].Profiles["a"] != "vertex" {
 		t.Fatalf("moves = %+v", fake.moves)
+	}
+}
+
+// An older target is refused in the preflight and, should a move start
+// anyway, at its staging. Both read the code as a target to update and keep
+// the target's words, which name what it lacks, beneath.
+func TestCDAnOlderTargetSaysToUpdateItAndKeepsItsWords(t *testing.T) {
+	const lacks = "core/sessions here lacks pending_switch_caller, pending_switch_model"
+	boxed := func(app *AppModel) string {
+		box := strings.ReplaceAll(ansi.Strip(strings.Join(app.cd.view(120, 40), "\n")), "│", "")
+		return strings.Join(strings.Fields(box), " ")
+	}
+	open := func(fake *moveDaemon) *AppModel {
+		session := cdShotSession()
+		app := NewAppModel(fake.serve(t), Bootstrap{Sessions: []daemon.Session{session}}, &session, shotHere, false, nil)
+		t.Cleanup(app.Chat.Close)
+		app.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+		_, cmd := app.Update(ChatExecuteCommandMsg{Name: "/cd", Args: cdShotTarget})
+		settleCD(t, app, cmd)
+		return app
+	}
+	says := func(box string) {
+		t.Helper()
+		for _, want := range []string{"older than this one", "Update albedo on vassago.", lacks} {
+			if !strings.Contains(box, want) {
+				t.Fatalf("the box lacks %q:\n%s", want, box)
+			}
+		}
+	}
+
+	before := open(&moveDaemon{preflight: `{"available":false,"reason":"` + lacks + `","code":"transfer_target_older","target_daemon":{"host":"vassago","protocol":1,"home":"/home/ana/.albedo"},"bytes":null,"sessions":["a"],"runs_there":[]}`})
+	if before.cd.canMove() || before.cd.key(keyEnter) != cdChooseNo {
+		t.Fatal("an older target must offer only no")
+	}
+	says(boxed(before))
+
+	fake := &moveDaemon{polled: `{"id":"x","session_id":"a","target":"` + cdShotTarget + `","state":"failed","progress":{"bytes_done":0,"bytes_total":0},"error":{"code":"transfer_target_older","detail":"` + lacks + `"},"reason":null,"target_session_id":null,"target_home":null,"lost":[],"bindings":[]}`}
+	during := open(fake)
+	_, cmd := during.Update(keyEnter)
+	settleCD(t, during, cmd)
+	if during.cd == nil || during.cd.phase != cdFailed {
+		t.Fatal("a move refused at staging must fail in the box")
+	}
+	says(boxed(during))
+}
+
+// An extension that failed to load on the target is no reason to update
+// albedo there, and a staging refusal from a target that can't tell that
+// apart from an older build names both causes. Both keep the target's words.
+func TestCDAMissingExtensionDoesNotAlwaysMeanUpdate(t *testing.T) {
+	const words = "extension discord is built in here but failed to load, so it can't receive discord_bots"
+	for code, want := range map[string][]string{
+		daemon.TransferExtensionUnavailable: {"isn't available on vassago", "failed to load"},
+		daemon.TransferUnsupported:          {"may be older", "failed to load there"},
+	} {
+		q := newCDQuestion("a", cdShotTarget, nil)
+		q.checked(daemon.TransferPreflight{Reason: words, Code: code, Host: "vassago"}, nil)
+		failed := newCDQuestion("a", cdShotTarget, nil)
+		failed.move = daemon.Move{State: "failed", ErrorCode: code, Error: words}
+		failed.phase = cdFailed
+		for _, box := range []*cdQuestion{q, failed} {
+			text := strings.ReplaceAll(ansi.Strip(strings.Join(box.view(120, 40), "\n")), "│", "")
+			text = strings.Join(strings.Fields(text), " ")
+			for _, w := range append(want, words) {
+				if !strings.Contains(text, w) {
+					t.Fatalf("%s: the box lacks %q:\n%s", code, w, text)
+				}
+			}
+			if code == daemon.TransferExtensionUnavailable && strings.Contains(text, "Update albedo") {
+				t.Fatalf("a quarantined extension must not ask to update albedo:\n%s", text)
+			}
+		}
 	}
 }
 

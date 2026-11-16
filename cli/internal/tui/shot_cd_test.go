@@ -17,6 +17,8 @@ func init() {
 	bytes := int64(48_600_000)
 	ready := daemon.TransferPreflight{Available: true, Host: "vassago", Home: "/home/ana/.albedo", Bytes: &bytes, Sessions: []string{"a", "b"}}
 	refused := daemon.TransferPreflight{Reason: "vassago runs transfer protocol 1, this daemon 2; update albedo on vassago", Host: "vassago"}
+	lacks := "core/sessions here lacks pending_switch_caller, pending_switch_provider, pending_switch_model"
+	older := daemon.TransferPreflight{Reason: lacks, Code: daemon.TransferTargetOlder, Host: "vassago", Home: "/home/ana/.albedo", Sessions: []string{"a"}}
 	pickOne := cdShotPicks(bytes, 1)
 	pickTwo := cdShotPicks(bytes, 2)
 	noProfile := daemon.TransferPreflight{Reason: "vassago has no claude profile: sign in there first", Host: "vassago", Sessions: []string{"a"},
@@ -29,6 +31,10 @@ func init() {
 			q.key(tea.KeyPressMsg{Code: tea.KeyDown})
 		})},
 		shotState{"unavailable", cdShot(func(q *cdQuestion) { q.checked(refused, nil) })},
+		shotState{"unavailable-older", cdShot(func(q *cdQuestion) { q.checked(older, nil) })},
+		shotState{"unavailable-extension", cdShot(func(q *cdQuestion) {
+			q.checked(daemon.TransferPreflight{Reason: "extension discord is built in here but failed to load, so it can't receive discord_bots", Code: daemon.TransferExtensionUnavailable, Host: "vassago", Sessions: []string{"a"}}, nil)
+		})},
 		shotState{"pick-one", cdShot(func(q *cdQuestion) { q.checked(pickOne, nil) })},
 		shotState{"pick-one-second", cdShot(func(q *cdQuestion) {
 			q.checked(pickOne, nil)
@@ -56,6 +62,17 @@ func init() {
 		shotState{"failed", cdShot(func(q *cdQuestion) {
 			q.checked(ready, nil)
 			q.phase, q.failure = cdFailed, "vassago refused the copy: 507 transfer_space, needs 1.1 GiB, has 400 MiB"
+		})},
+		shotState{"failed-older", cdShot(func(q *cdQuestion) {
+			q.checked(ready, nil)
+			q.phase, q.failure = cdFailed, lacks
+			q.move = daemon.Move{State: "failed", Target: cdShotTarget, ErrorCode: daemon.TransferTargetOlder, Error: lacks}
+		})},
+		shotState{"failed-unsupported", cdShot(func(q *cdQuestion) {
+			q.checked(ready, nil)
+			missing := "this daemon has no extension discord to receive discord_bots"
+			q.phase, q.failure = cdFailed, missing
+			q.move = daemon.Move{State: "failed", Target: cdShotTarget, ErrorCode: daemon.TransferUnsupported, Error: missing}
 		})},
 		shotState{"hidden-progress", cdShot(func(q *cdQuestion) {
 			q.checked(ready, nil)

@@ -84,6 +84,49 @@ func (q *cdQuestion) checking() bool { return q.preflight == nil && q.failure ==
 // canMove says yes is a choice: the target's daemon answered and can take it.
 func (q *cdQuestion) canMove() bool { return q.preflight != nil && q.preflight.Available }
 
+// unavailable is why yes can't be chosen, and the daemon's own words under
+// it when why is a reading of them.
+func (q *cdQuestion) unavailable() (why, words string) {
+	reason := q.failure
+	if q.preflight != nil {
+		reason = q.preflight.Reason
+	}
+	if reason == "" {
+		return "no albedo daemon answered on " + q.host(), ""
+	}
+	if q.preflight != nil {
+		if read := cdRefusal(q.preflight.Code, q.host()); read != "" {
+			return read, reason
+		}
+	}
+	return reason, ""
+}
+
+// failed is why the move failed, and the daemon's own words under it when
+// why is a reading of them.
+func (q *cdQuestion) failed() (why, words string) {
+	if q.move.State == "failed" {
+		if read := cdRefusal(q.move.ErrorCode, q.host()); read != "" {
+			return read, q.move.Error
+		}
+	}
+	return q.failure, ""
+}
+
+// cdRefusal reads a target's refusal of what this daemon sends for a
+// person, or is empty for other codes, whose detail says it already.
+func cdRefusal(code, host string) string {
+	switch code {
+	case daemon.TransferTargetOlder:
+		return "The target daemon is older than this one and can't accept this session. Update albedo on " + host + "."
+	case daemon.TransferUnsupported:
+		return "The daemon on " + host + " can't carry this session's data. It may be older than this one, or one of its extensions failed to load there."
+	case daemon.TransferExtensionUnavailable:
+		return "An extension this session uses isn't available on " + host + ": it failed to load there."
+	}
+	return ""
+}
+
 // checked takes the preflight's answer. The highlight goes to yes when the
 // move is possible, unless a key already moved it.
 func (q *cdQuestion) checked(preflight daemon.TransferPreflight, err error) {
@@ -280,8 +323,13 @@ func (q *cdQuestion) draw(width, tight int) []string {
 		body = append(body, DefaultStyles.Success.Render("moved")+DefaultStyles.Muted.Render(" · opening it on "+host)+" "+DefaultStyles.Agent.Render(face))
 		keys = []hint{{"esc", "hide"}}
 	case cdFailed:
-		wrap(func(s string) string { return DefaultStyles.Error.Render(s) }, q.failure)
+		why, words := q.failed()
+		wrap(func(s string) string { return DefaultStyles.Error.Render(s) }, why)
 		wrap(faint, "the session stays here, as it was.")
+		if words != "" {
+			body = append(body, "")
+			wrap(faint, words)
+		}
 		keys = []hint{{"esc", "close"}, {"enter", "retry"}}
 	}
 	body = append(body, "")
@@ -317,14 +365,15 @@ func (q *cdQuestion) choices(inner, tight int) []string {
 		rows = append(rows, line(false, "yes", DefaultStyles.Faint.Render("checking "+host+" ")+DefaultStyles.Agent.Render(connectingFace(host, q.frame))))
 	case !q.canMove():
 		rows = append(rows, line(false, "yes", DefaultStyles.Muted.Render("unavailable")))
-		reason := q.failure
-		if q.preflight != nil {
-			reason = q.preflight.Reason
+		why, words := q.unavailable()
+		if words == "" {
+			detail(why)
+			break
 		}
-		if reason == "" {
-			reason = "no albedo daemon answered on " + host
+		for l := range strings.SplitSeq(ansi.Wrap(why, inner-4, " "), "\n") {
+			rows = append(rows, "    "+DefaultStyles.Muted.Render(l))
 		}
-		detail(reason)
+		detail(words)
 	default:
 		rows = append(rows, line(q.yes, "yes", ""))
 		if tight < cdTightest {
