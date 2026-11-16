@@ -1,4 +1,8 @@
-//// Read admission runs separately from the ordered writer.
+//// A pool of read-only SQLite connections, apart from the connection that
+//// writes. `run` queues a callback in arrival order and runs it on the next
+//// idle connection, which is `query_only`. The pool stops when it is closed,
+//// when a connection's process exits, or when the process that started it
+//// exits.
 
 import albedo_process
 import gleam/erlang/process.{type Subject}
@@ -38,11 +42,19 @@ type State {
   )
 }
 
-pub fn start(path: String, connection_count: Int) -> Result(Pool, String) {
+/// Open `connection_count` connections to `path`, a file name or a `file:`
+/// URI, for the calling process. A connection that cannot be opened or
+/// configured is `actor.InitFailed` with SQLite's message, and the ones
+/// opened before it are closed. The pool's process is labelled
+/// `albedo_sqlite_readers` with the path and count.
+pub fn start(
+  path: String,
+  connection_count: Int,
+) -> Result(Pool, actor.StartError) {
   let writer = process.self()
   actor.new_with_initialiser(60_000, fn(self) {
     albedo_process.label(
-      "albedo_store_readers",
+      "albedo_sqlite_readers",
       path <> ":" <> int.to_string(connection_count),
     )
     use readers <- result.try(open(path, connection_count, []))
@@ -70,13 +82,12 @@ pub fn start(path: String, connection_count: Int) -> Result(Pool, String) {
   |> actor.on_message(handle)
   |> actor.start
   |> result.map(fn(started) { started.data })
-  |> result.map_error(string.inspect)
 }
 
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   case message {
-    OwnerStopped -> actor.stop_abnormal("storage writer stopped")
-    ReaderStopped -> actor.stop_abnormal("storage reader stopped")
+    OwnerStopped -> actor.stop_abnormal("sqlite pool owner stopped")
+    ReaderStopped -> actor.stop_abnormal("sqlite reader stopped")
     Read(work) ->
       case state.closing, state.idle {
         Some(_), _ -> actor.continue(state)
@@ -133,6 +144,7 @@ fn dispatch(
   )
 }
 
+/// The pool's process, for a caller that monitors it.
 pub fn owner(pool: Pool) -> process.Pid {
   let Pool(subject) = pool
   let assert Ok(pid) = process.subject_owner(subject)
@@ -155,6 +167,10 @@ pub fn run(pool: Pool, run: fn(sqlight.Connection) -> a) -> Result(a, Nil) {
   answer
 }
 
+/// Run the callbacks already queued, then close every connection and stop.
+/// A callback queued after `close` never runs, and its `run` answers
+/// `Error(Nil)` once the pool stops. The caller waits at most five seconds
+/// and crashes after that.
 pub fn close(pool: Pool) -> Nil {
   let Pool(subject) = pool
   actor.call(subject, 5000, Close)

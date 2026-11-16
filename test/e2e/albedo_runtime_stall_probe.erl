@@ -92,7 +92,7 @@ wait_capture() ->
                 case process_info(Pid, current_stacktrace) of
                     {current_stacktrace, Stack} ->
                         lists:any(
-                            fun({M, _, _, _}) -> M =:= 'albedo@harness@sdk@store@readers' end, Stack
+                            fun({M, _, _, _}) -> M =:= albedo_sqlite@readers end, Stack
                         ) andalso
                             lists:any(
                                 fun({M, _, _, _}) ->
@@ -166,7 +166,7 @@ capture_lock_order(Id, Path) ->
                         {current_stacktrace, Stack} ->
                             lists:any(
                                 fun({M, _, _, _}) ->
-                                    M =:= 'albedo@harness@sdk@store@readers'
+                                    M =:= albedo_sqlite@readers
                                 end,
                                 Stack
                             );
@@ -180,7 +180,7 @@ capture_lock_order(Id, Path) ->
         Admissions = [
             {Pid, Label}
          || Pid <- processes(),
-            {albedo_store_readers, Label} <- [proc_lib:get_label(Pid)]
+            {albedo_sqlite_readers, Label} <- [proc_lib:get_label(Pid)]
         ],
         %% Every queued read is dispatched before this admission-owner barrier.
         [_ = sys:get_state(Pid) || {Pid, _} <- Admissions],

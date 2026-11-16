@@ -1,4 +1,10 @@
-//// WAL backfill runs separately from committing writers.
+//// WAL backfill on a connection of its own, apart from the connection that
+//// commits. The writer turns SQLite's automatic checkpoint off and commits
+//// with `synchronous=FULL`; this process copies committed frames into the
+//// database once the WAL's current cycle holds 4 MiB or its oldest commit is
+//// 30 seconds old, with a passive checkpoint that never waits on a reader or
+//// the writer. It backfills once more and stops when it is closed or the
+//// process that started it exits.
 
 import albedo_clock
 import gleam/dynamic.{type Dynamic}
@@ -16,8 +22,8 @@ import sqlight
 /// turn rewrites is copied into the database once per many turns.
 const backfill_bytes = 4_194_304
 
-/// Backfill commits at the latest this long after the first of them, divided
-/// by `ALBEDO_TEST_TIME_SCALE` like the tick that checks it.
+/// Backfill commits at the latest this long after the first of them, scaled
+/// by `albedo_clock.delay_ms` like the tick that checks it.
 const backfill_age_ms = 30_000
 
 const tick_ms = 1000
@@ -146,12 +152,17 @@ fn pread(file: File, at: Int, size: Int) -> Dynamic
 @external(erlang, "file", "position")
 fn file_position(file: File, location: Location) -> Result(Int, Dynamic)
 
-/// `uri` opens the database; `path` is its file, beside which SQLite keeps
-/// the `-wal` file. Nothing here opens the `-shm` file: closing any
-/// descriptor of it would drop the POSIX locks this process's SQLite
+/// Start the checkpointer for the calling process, which writes the database.
+/// `uri` opens the database read-write; `path` is its file, beside which
+/// SQLite keeps the `-wal` file. Nothing here opens the `-shm` file: closing
+/// any descriptor of it would drop the POSIX locks this VM's SQLite
 /// connections hold on it, and another process would then rebuild it under
-/// their memory maps (the daemon dies of SIGBUS).
-pub fn start(uri: String, path: String) -> Result(Checkpoint, String) {
+/// their memory maps, which kills the VM with SIGBUS. A connection that cannot
+/// be opened or configured is `actor.InitFailed` with SQLite's message.
+pub fn start(
+  uri: String,
+  path: String,
+) -> Result(Checkpoint, actor.StartError) {
   let writer = process.self()
   actor.new_with_initialiser(60_000, fn(self) {
     use db <- result.try(sqlight.open(uri) |> result.map_error(string.inspect))
@@ -206,7 +217,6 @@ pub fn start(uri: String, path: String) -> Result(Checkpoint, String) {
   })
   |> actor.start
   |> result.map(fn(started) { started.data })
-  |> result.map_error(string.inspect)
 }
 
 /// Backfills commits once the WAL's current cycle holds `backfill_bytes` or
@@ -281,18 +291,20 @@ fn backfill(db: sqlight.Connection) -> Bool {
     Ok([complete]) -> complete
     Ok(_) -> False
     Error(error) -> {
-      io.println_error("store: checkpoint: " <> error.message)
+      io.println_error("albedo_sqlite checkpoint: " <> error.message)
       False
     }
   }
 }
 
+/// The checkpointer's process, for a caller that monitors it.
 pub fn owner(checkpoint: Checkpoint) -> process.Pid {
   let Checkpoint(subject) = checkpoint
   let assert Ok(pid) = process.subject_owner(subject)
   pid
 }
 
+/// Backfill what is left, close the connection, and stop.
 pub fn close(checkpoint: Checkpoint) -> Nil {
   let Checkpoint(subject) = checkpoint
   let reply = process.new_subject()

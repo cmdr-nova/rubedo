@@ -145,8 +145,6 @@ albedo@harness@sdk@settings
 albedo@harness@sdk@settings_store
 albedo@harness@sdk@storage
 albedo@harness@sdk@store
-albedo@harness@sdk@store@checkpoint
-albedo@harness@sdk@store@readers
 albedo@harness@sdk@usage_feed
 albedo@harness@sdk@web_search
 albedo@harness@settings@projection
@@ -172,6 +170,8 @@ albedo_registry
 albedo_runtime_admission
 albedo_settings_store
 albedo_sigterm
+albedo_sqlite@checkpoint
+albedo_sqlite@readers
 application
 application_controller
 application_master

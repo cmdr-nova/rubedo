@@ -501,6 +501,15 @@
 ]
 # The event-stream parser of the OpenAI-compatible wires and MCP over HTTP.
 "packages/albedo_sse/**" = ["provider_protocols_test.py", "mcp_http_test.py"]
+# The store's read pool and WAL checkpointer, and the probes that find them.
+"packages/albedo_sqlite/**" = [
+  "storage_test.py",
+  "storage_concurrency_test.py",
+  "session_actor_test.py",
+  "session_status_test.py",
+  "kernel_admission_test.py",
+  "daemon_test.py",
+]
 # Strict request decoding behind every JSON route and the settings patch.
 "packages/albedo_json/**" = [
   "daemon_test.py",

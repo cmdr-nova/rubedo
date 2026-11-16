@@ -1,11 +1,11 @@
 //// One ordered writer and a fixed pool of read-only snapshot connections.
 
-import albedo/harness/sdk/store/checkpoint
-import albedo/harness/sdk/store/readers
 import albedo_clock
 import albedo_process
 import albedo_process/actor_call
 import albedo_protect
+import albedo_sqlite/checkpoint
+import albedo_sqlite/readers
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
@@ -298,14 +298,19 @@ fn open_connections(
           ))
           let uri = "file:" <> uri.percent_encode(path)
           let read_only = uri <> "?mode=ro&cache=private"
-          use pool <- result.try(readers.start(read_only, 4))
-          case readers.start(read_only, 1) {
+          use pool <- result.try(
+            readers.start(read_only, 4) |> result.map_error(string.inspect),
+          )
+          case readers.start(read_only, 1) |> result.map_error(string.inspect) {
             Error(error) -> {
               readers.close(pool)
               Error(error)
             }
             Ok(captures) ->
-              case checkpoint.start(uri <> "?mode=rw&cache=private", path) {
+              case
+                checkpoint.start(uri <> "?mode=rw&cache=private", path)
+                |> result.map_error(string.inspect)
+              {
                 Ok(worker) -> Ok(Some(FileConnections(pool, captures, worker)))
                 Error(error) -> {
                   readers.close(captures)

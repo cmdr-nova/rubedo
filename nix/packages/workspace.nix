@@ -10,6 +10,9 @@
   beamPackages,
 }: let
   workspace = callPackage ./workspace-packages.nix {};
+  # esqlite, which sqlight wraps, loads the pc plugin during its Rebar3 build,
+  # which cannot fetch plugins from Hex inside the Nix sandbox.
+  rebar3 = beamPackages.rebar3WithPlugins {plugins = [beamPackages.pc];};
   gleamDeps = callPackage ./gleam-deps.nix {};
   build = name: let
     dir = workspace.dir name;
@@ -37,7 +40,7 @@
           ++ lib.concatMap (other: [(other + "/gleam.toml") (other + "/src")]) local);
       };
       sourceRoot = "source/${name}";
-      nativeBuildInputs = [gleam beamPackages.erlang];
+      nativeBuildInputs = [gleam beamPackages.erlang rebar3];
       buildPhase = ''
         runHook preBuild
         export HOME="$TMPDIR/home"

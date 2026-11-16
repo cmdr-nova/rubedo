@@ -11,7 +11,7 @@ hold_json() ->
     {ok, Runtime} = 'albedo@daemon@registry':host('gleam@erlang@process':named_subject(Name)),
     Ledger = 'albedo@harness@runtime':ledger(Runtime),
     {store, _, _, {some, Captures}} = Ledger,
-    Lane = 'albedo@harness@sdk@store@readers':owner(Captures),
+    Lane = albedo_sqlite@readers:owner(Captures),
     Caller = self(),
     spawn(fun() ->
         'albedo@harness@sdk@store':snapshot(Ledger, fun(_) ->
