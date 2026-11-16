@@ -8,9 +8,9 @@ import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/manager
 import albedo/harness/extensions/discord/refs
 import albedo/harness/extensions/discord/service
-import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/rpc
 import albedo/harness/sdk/storage
+import albedo_json
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json
@@ -343,7 +343,7 @@ fn relay(
   request: List(#(String, json.Json)),
 ) -> Result(json.Json, Error) {
   use answer <- result.try(ask(gateway, bot, request))
-  Ok(api.dynamic_json(answer))
+  Ok(albedo_json.to_json(answer))
 }
 
 fn ask(

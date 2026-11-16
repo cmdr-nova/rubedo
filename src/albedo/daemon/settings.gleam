@@ -24,6 +24,7 @@ import albedo/harness/sdk/settings_store
 import albedo/harness/settings/declared
 import albedo/harness/settings/projection
 import albedo/openai_api/types
+import albedo_json
 import albedo_protect
 import gleam/bit_array
 import gleam/bool
@@ -209,7 +210,7 @@ pub fn patch_group(
   let captured = {
     use <- locked(home)
     use #(documents, revisions) <- result.try(matched(inputs, etag))
-    use patch <- result.try(case strict_json(patch) {
+    use patch <- result.try(case albedo_json.decode(<<patch:utf8>>) {
       Ok(value) -> object_or_invalid(value)
       Error(_) -> Error(invalid())
     })
@@ -1626,7 +1627,7 @@ fn null() -> Dynamic {
 /// A native JSON value as compact JSON text, encoded as the saved documents
 /// and validators always have been.
 fn encode(value: Dynamic) -> String {
-  iolist_to_string(json_encode(value))
+  albedo_json.encode(value)
 }
 
 @external(erlang, "gleam_stdlib", "identity")
@@ -1641,13 +1642,3 @@ fn is_map(value: Dynamic) -> Bool
 /// Distinct values by Erlang's term order, where `1` and `1.0` are equal.
 @external(erlang, "lists", "usort")
 fn usort(values: List(Dynamic)) -> List(Dynamic)
-
-@external(erlang, "json", "encode")
-fn json_encode(value: Dynamic) -> Dynamic
-
-@external(erlang, "erlang", "iolist_to_binary")
-fn iolist_to_string(iodata: Dynamic) -> String
-
-/// Strict JSON: duplicate keys and trailing content are refused.
-@external(erlang, "albedo_sdk_http_api", "parse")
-fn strict_json(bytes: String) -> Result(Dynamic, Dynamic)

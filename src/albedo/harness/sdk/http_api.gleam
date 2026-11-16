@@ -6,6 +6,7 @@
 import albedo/harness/ssh
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_json
 import albedo_protect
 import gleam/bit_array
 import gleam/bool
@@ -156,17 +157,17 @@ pub fn reason(code: String, detail: String) -> json.Json {
   ])
 }
 
-@external(erlang, "albedo_sdk_http_api", "parse")
-fn strict_json(bytes: BitArray) -> Result(Dynamic, String)
-
-/// A native term as JSON text, encoded by OTP's `json` module.
-pub fn encode_dynamic(value: Dynamic) -> String {
-  iolist_to_binary(otp_json_encode(value))
-}
-
-/// A native term as JSON, encoded by OTP's `json` module.
-pub fn dynamic_json(value: Dynamic) -> json.Json {
-  binary_json(iolist_to_binary(otp_json_encode(value)))
+/// The one JSON value in `bytes`, refusing duplicate keys and trailing
+/// content, with the detail an `invalid` failure reports.
+fn strict_json(bytes: BitArray) -> Result(Dynamic, String) {
+  albedo_json.decode(bytes)
+  |> result.map_error(fn(error) {
+    case error {
+      albedo_json.DuplicateKey -> "JSON contains a duplicate key"
+      albedo_json.TrailingContent -> "JSON has trailing content"
+      albedo_json.Invalid -> "request is not valid JSON"
+    }
+  })
 }
 
 /// RFC 3339 UTC text with millisecond precision. Negative times clamp to the
@@ -485,7 +486,7 @@ pub fn json_value(encoded: String) -> Result(json.Json, Failure) {
     strict_json(bit_array.from_string(encoded))
     |> result.map_error(invalid),
   )
-  Ok(dynamic_json(value))
+  Ok(albedo_json.to_json(value))
 }
 
 pub fn fields(encoded: String) -> Result(List(#(String, json.Json)), Failure) {
@@ -496,7 +497,7 @@ pub fn fields(encoded: String) -> Result(List(#(String, json.Json)), Failure) {
   |> result.map_error(fn(_) { invalid("expected a JSON object") })
   |> result.map(fn(fields) {
     dict.to_list(fields)
-    |> list.map(fn(field) { #(field.0, dynamic_json(field.1)) })
+    |> list.map(fn(field) { #(field.0, albedo_json.to_json(field.1)) })
   })
 }
 
@@ -794,15 +795,6 @@ type SplitOption {
 fn split_global(text: String, separator: String) -> List(String) {
   binary_split(text, separator, [Global])
 }
-
-@external(erlang, "json", "encode")
-fn otp_json_encode(value: Dynamic) -> Dynamic
-
-@external(erlang, "erlang", "iolist_to_binary")
-fn iolist_to_binary(data: Dynamic) -> String
-
-@external(erlang, "gleam_stdlib", "identity")
-fn binary_json(encoded: String) -> json.Json
 
 @external(erlang, "calendar", "system_time_to_rfc3339")
 fn system_time_to_rfc3339(time: Int, options: List(Rfc3339Option)) -> Charlist

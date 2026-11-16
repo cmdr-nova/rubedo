@@ -20,6 +20,7 @@ import albedo_bytes/digest
 import albedo_bytes/ids
 import albedo_clock
 import albedo_file
+import albedo_json
 import albedo_protect
 import gleam/bit_array
 import gleam/crypto
@@ -1240,7 +1241,7 @@ fn encode_login(
     #("accounts", dynamic.list(created)),
   ])
   |> to_map
-  |> http_api.encode_dynamic
+  |> albedo_json.encode
 }
 
 fn null() -> Dynamic {
@@ -1273,7 +1274,7 @@ fn records(home: String) -> Result(Dict(String, Dynamic), Failure) {
         read_file(path) |> result.replace_error(storage_unavailable),
       )
       use value <- result.try(
-        strict_json(bytes) |> result.replace_error(storage_unavailable),
+        albedo_json.decode(bytes) |> result.replace_error(storage_unavailable),
       )
       decode.run(value, decode.dict(decode.string, decode.dynamic))
       |> result.replace_error(storage_unavailable)
@@ -1458,9 +1459,6 @@ fn signed_in(
 fn account_projection(home: String, logins: List(Login)) -> List(Dynamic) {
   auth_accounts.saved_accounts(home, logins)
 }
-
-@external(erlang, "albedo_sdk_http_api", "parse")
-fn strict_json(bytes: BitArray) -> Result(Dynamic, Dynamic)
 
 @external(erlang, "file", "read_link_info")
 fn read_link_info(path: String) -> Result(Dynamic, Dynamic)

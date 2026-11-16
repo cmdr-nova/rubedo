@@ -491,6 +491,13 @@
 ]
 # The event-stream parser of the OpenAI-compatible wires and MCP over HTTP.
 "packages/albedo_sse/**" = ["provider_protocols_test.py", "mcp_http_test.py"]
+# Strict request decoding behind every JSON route and the settings patch.
+"packages/albedo_json/**" = [
+  "daemon_test.py",
+  "settings_test.py",
+  "extension_service_test.py",
+  "events_test.py",
+]
 "src/albedo/openai_api/degenerate.gleam" = ["python_test.py"]
 "src/albedo/harness/sdk/albedo_httpc.erl" = [
   "anthropic_api_test.py",

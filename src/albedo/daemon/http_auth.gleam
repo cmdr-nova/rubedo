@@ -18,6 +18,7 @@ import albedo/harness/sdk/oauth
 import albedo/harness/sdk/oauth_flows
 import albedo/harness/settings/composition
 import albedo_bytes/scalars
+import albedo_json
 import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dict.{type Dict}
@@ -119,7 +120,7 @@ pub fn settings(
             config.home,
             group,
             request.get_header(req, "if-match") |> result.unwrap(""),
-            sdk_http_api.encode_dynamic(patch),
+            albedo_json.encode(patch),
             providers,
             logins,
             fn(patch) { resolve_global_capabilities(config.home, host, patch) },

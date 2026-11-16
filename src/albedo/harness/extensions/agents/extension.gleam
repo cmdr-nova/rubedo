@@ -15,7 +15,6 @@ import albedo/harness/sdk/helper
 import albedo/harness/sdk/history as conversation
 import albedo/harness/sdk/hook
 import albedo/harness/sdk/host
-import albedo/harness/sdk/http_api
 import albedo/harness/sdk/input
 import albedo/harness/sdk/mail
 import albedo/harness/sdk/rpc
@@ -26,6 +25,7 @@ import albedo/harness/sdk/sessions as session_facts
 import albedo/harness/sdk/storage
 import albedo/harness/worktree
 import albedo_bytes/scalars
+import albedo_json
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/int
@@ -819,11 +819,11 @@ fn moved_here(
     ask_moved(
       target,
       "/extensions/agents/sessions/" <> target <> "/" <> op,
-      http_api.encode_dynamic(args),
+      albedo_json.encode(args),
     )
   {
     Ok(None) -> here()
-    Ok(Some(answer)) -> Ok(http_api.dynamic_json(answer))
+    Ok(Some(answer)) -> Ok(albedo_json.to_json(answer))
     Error(reason) -> Error(reason)
   }
 }

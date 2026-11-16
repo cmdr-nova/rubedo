@@ -138,10 +138,10 @@ albedo_http@framing
 albedo_http@pool
 albedo_http@socket
 albedo_http_ffi
+albedo_json
 albedo_memory
 albedo_openai_json
 albedo_process@memo
-albedo_sdk_http_api
 albedo_sse
 base64
 dict

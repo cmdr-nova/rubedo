@@ -14,6 +14,7 @@ import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_json
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto
@@ -930,12 +931,12 @@ pub fn input_intent(input: Input) -> json.Json {
       json.object([
         #("kind", json.string("command")),
         #("command_id", json.string(command)),
-        #("arguments", sdk_http_api.dynamic_json(arguments)),
+        #("arguments", albedo_json.to_json(arguments)),
       ])
     AcpPromptInput(blocks) ->
       json.object([
         #("kind", json.string("acp_prompt")),
-        #("blocks", acp.encode_blocks(blocks, sdk_http_api.dynamic_json)),
+        #("blocks", acp.encode_blocks(blocks, albedo_json.to_json)),
       ])
   }
 }
