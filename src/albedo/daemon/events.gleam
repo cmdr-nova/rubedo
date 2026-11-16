@@ -770,8 +770,9 @@ pub fn observe(
             projection,
             outcome.receipt.operation.id,
             case display.source {
-              "chat" | "continue" -> session_activity.Chat
-              "mail" -> session_activity.Agent
+              operations.DisplayChat | operations.DisplayContinue ->
+                session_activity.Chat
+              operations.DisplayMail -> session_activity.Agent
               _ -> session_activity.System
             },
             display.text,

@@ -145,11 +145,11 @@ fn project_row(
     let turn_type = case
       option.map(ownership.display, fn(display) { display.source })
     {
-      Some("mail") -> "agent"
-      Some("webhook") -> "webhook"
-      Some("event") -> "event"
-      Some("job") -> "scheduled"
-      Some("continue") -> "continue"
+      Some(operations.DisplayMail) -> "agent"
+      Some(operations.DisplayWebhook) -> "webhook"
+      Some(operations.DisplayEvent) -> "event"
+      Some(operations.DisplayJob) -> "scheduled"
+      Some(operations.DisplayContinue) -> "continue"
       _ -> "user"
     }
     Entry(
@@ -366,7 +366,12 @@ fn user_view(
   case ownership.display {
     Some(display) ->
       case display.source {
-        "chat" | "acp" | "mail" | "webhook" | "event" | "continue" ->
+        operations.DisplayChat
+        | operations.DisplayAcp
+        | operations.DisplayMail
+        | operations.DisplayWebhook
+        | operations.DisplayEvent
+        | operations.DisplayContinue ->
           Some(#(
             "user",
             case ownership.letter {
@@ -375,7 +380,12 @@ fn user_view(
             },
             None,
           ))
-        _ -> Some(#("note", display.text, Some(display.source)))
+        _ ->
+          Some(#(
+            "note",
+            display.text,
+            Some(operations.display_source_name(display.source)),
+          ))
       }
     None ->
       case notice.is_notice(text), note.parse(text) {

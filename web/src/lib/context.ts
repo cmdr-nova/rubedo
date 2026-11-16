@@ -192,24 +192,8 @@ function jsonValueBytes(val: unknown): number {
 
 function shellCommandBytes(value: unknown): number | null {
   if (!value || typeof value !== 'object') return null;
-  const receipt = value as Record<string, unknown>;
-  if (
-    typeof receipt.command !== 'string' ||
-    typeof receipt.status !== 'string' ||
-    typeof receipt.output !== 'string'
-  )
-    return null;
-  const id = typeof receipt.id === 'string' ? receipt.id : '';
-  const exit =
-    typeof receipt.exit_code === 'number' ? ` (exit ${receipt.exit_code})` : '';
-  // Match shell_commands.model_text's fixed text and a UUID-sized session id.
-  const metadata = `[Human shell command; not a model tool call]\n$ ${receipt.command}\nStatus: ${receipt.status}${exit}\n\nRead full retained output with await output.read_shell("${id}", offset=0, limit=4000). Continue with next_offset (UTF-8 bytes). Resource: /sessions/${'0'.repeat(36)}/shell-commands/${id}/output${receipt.truncated === true ? '\n[Output truncated at the 16 MiB capture limit.]' : ''}`;
-  const prefix = new Uint8Array(16_384);
-  const previewBytes = new TextEncoder().encodeInto(
-    receipt.output,
-    prefix,
-  ).written;
-  return new TextEncoder().encode(metadata).byteLength + previewBytes;
+  const bytes = (value as Record<string, unknown>).model_text_bytes;
+  return typeof bytes === 'number' ? bytes : null;
 }
 
 function measureEntry(entry: HistoryEntry): EntryCost {

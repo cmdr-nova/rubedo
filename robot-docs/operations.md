@@ -42,8 +42,12 @@ commands, records output and completion, and tracks transcript attachment and
 delivery. A finished command's receipt waits in the [inbox](inbox.md) under the
 command's id. Its `interrupt_orphans_in` marks orphaned running commands
 interrupted during recovery. Attachment to history alone does not establish
-provider delivery. `mark_delivered_in` records that state separately. See also
-[sessions](sessions.md).
+provider delivery. `mark_delivered_in` records that state separately.
+
+The shell-command response includes `model_text_bytes`, the UTF-8 byte count of
+its model-facing receipt before timestamping. The shell owner computes it from
+the same text it delivers. Clients use that count instead of rebuilding the
+receipt or guessing the session ID's size. See also [sessions](sessions.md).
 
 ## Related pages
 

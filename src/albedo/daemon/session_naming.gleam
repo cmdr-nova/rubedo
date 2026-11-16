@@ -496,8 +496,9 @@ fn context(ledger: store.Store, session: String) -> Result(String, String) {
         list.filter_map(list.reverse(subs), fn(payload) {
           let d = operations.decode_display(payload)
           let raw = case d.title_text, d.source {
-            Some(t), "acp" | Some(t), "chat" -> t
-            None, "chat" -> d.text
+            Some(t), operations.DisplayAcp | Some(t), operations.DisplayChat ->
+              t
+            None, operations.DisplayChat -> d.text
             _, _ -> ""
           }
           case string.trim(raw) {

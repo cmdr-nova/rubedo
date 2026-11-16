@@ -15845,6 +15845,11 @@ components:
           type: integer
           minimum: 0
           maximum: 16777216
+        model_text_bytes:
+          type: integer
+          minimum: 0
+          description:
+            UTF-8 bytes in the exact model-facing receipt, before timestamping.
         truncated:
           type: boolean
         error:
@@ -15868,6 +15873,7 @@ components:
           exit_code,
           output,
           output_bytes,
+          model_text_bytes,
           truncated,
           error,
           history_seq,

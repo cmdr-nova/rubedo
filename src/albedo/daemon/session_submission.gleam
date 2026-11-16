@@ -58,10 +58,24 @@ pub fn refresh_ids(
   list.fold(ids, state, fn(state, id) { observed_id(state, id, None) })
 }
 
+fn display_source(source: turn.Source) -> operations.DisplaySource {
+  case source {
+    turn.Chat -> operations.DisplayChat
+    turn.JobWake -> operations.DisplayJob
+    turn.Mail(_, mail_value.Webhook) -> operations.DisplayWebhook
+    turn.Mail(_, mail_value.Event) -> operations.DisplayEvent
+    turn.Mail(..) -> operations.DisplayMail
+    turn.Note(origin) -> operations.DisplayNote(origin)
+    turn.Shell(_) -> operations.DisplayShell
+    turn.Continue -> operations.DisplayContinue
+    turn.Acp -> operations.DisplayAcp
+  }
+}
+
 pub fn display(submission: Submission) -> operations.Display {
   operations.Display(
     submission.display,
-    turn.source_name(submission.source),
+    display_source(submission.source),
     submission.client_id,
     submission.operation_id,
     list.map(submission.images, fn(image) {

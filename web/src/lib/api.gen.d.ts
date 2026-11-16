@@ -5286,6 +5286,8 @@ export interface components {
             exit_code: number | null;
             output: string;
             output_bytes: number;
+            /** @description UTF-8 bytes in the exact model-facing receipt, before timestamping. */
+            model_text_bytes: number;
             truncated: boolean;
             error: string | null;
             history_seq: number | null;

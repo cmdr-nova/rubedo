@@ -101,6 +101,7 @@ pub type Command {
     error: Option(String),
     history_seq: Option(Int),
     delivery: Delivery,
+    model_text_bytes: Int,
   )
 }
 
@@ -217,7 +218,7 @@ fn sweep_captures(db: sqlight.Connection, root: String) -> Result(Nil, String) {
   })
 }
 
-fn decoder() -> decode.Decoder(Command) {
+fn decoder(session: String) -> decode.Decoder(Command) {
   use id <- decode.field(0, decode.string)
   use command <- decode.field(1, decode.string)
   use status <- decode.field(2, status_decoder())
@@ -228,18 +229,26 @@ fn decoder() -> decode.Decoder(Command) {
   use error <- decode.field(7, decode.optional(decode.string))
   use history_seq <- decode.field(8, decode.optional(decode.int))
   use delivery <- decode.field(9, delivery_decoder())
-  decode.success(Command(
-    id,
-    command,
-    status,
-    exit_code,
-    output,
-    output_bytes,
-    truncated != 0,
-    error,
-    history_seq,
-    delivery,
-  ))
+  let command =
+    Command(
+      id,
+      command,
+      status,
+      exit_code,
+      output,
+      output_bytes,
+      truncated != 0,
+      error,
+      history_seq,
+      delivery,
+      0,
+    )
+  decode.success(
+    Command(
+      ..command,
+      model_text_bytes: string.byte_size(model_text(session, command)),
+    ),
+  )
 }
 
 const columns =
@@ -254,7 +263,7 @@ fn find_in(
     db,
     "SELECT " <> columns <> " FROM shell_commands WHERE session=? AND id=?",
     [sqlight.text(session), sqlight.text(id)],
-    decoder(),
+    decoder(session),
   )
   |> result.map(fn(found) { list.first(found) |> option.from_result })
 }
@@ -268,7 +277,7 @@ pub fn read_in(
     db,
     "SELECT " <> columns <> " FROM shell_commands WHERE session=? AND id=?",
     [sqlight.text(session), sqlight.text(id)],
-    decoder(),
+    decoder(session),
     "shell command not found",
   )
 }
@@ -285,7 +294,7 @@ pub fn read(
         db,
         "SELECT " <> columns <> " FROM shell_commands WHERE session=? AND id=?",
         [sqlight.text(session), sqlight.text(id)],
-        decoder(),
+        decoder(session),
       )
     })
     |> refusal.storage,
@@ -306,7 +315,7 @@ pub fn pending_in(
       <> columns
       <> " FROM shell_commands WHERE session=? AND history_seq IS NULL ORDER BY id LIMIT 32",
     [sqlight.text(session)],
-    decoder(),
+    decoder(session),
   )
 }
 
@@ -364,7 +373,7 @@ pub fn history_in(
       <> columns
       <> " FROM shell_commands WHERE session=? AND history_seq>=? AND history_seq<=?",
     [sqlight.text(session), sqlight.int(first), sqlight.int(last)],
-    decoder(),
+    decoder(session),
   )
 }
 
@@ -385,7 +394,7 @@ pub fn admit(
             <> columns
             <> " FROM shell_commands WHERE session=? AND id=?",
           [sqlight.text(session), sqlight.text(id)],
-          decoder(),
+          decoder(session),
         )
         |> refusal.storage,
       )
@@ -807,6 +816,7 @@ pub fn encode(c: Command) -> json.Json {
     #("exit_code", json.nullable(c.exit_code, json.int)),
     #("output", json.string(c.output)),
     #("output_bytes", json.int(c.output_bytes)),
+    #("model_text_bytes", json.int(c.model_text_bytes)),
     #("truncated", json.bool(c.truncated)),
     #("error", json.nullable(c.error, json.string)),
     #(

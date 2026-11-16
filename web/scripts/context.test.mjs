@@ -15,6 +15,14 @@ const code = stripTypeScriptTypes(source, { mode: 'transform' }).replace(
 const moduleURL = `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
 const { computeSegments } = await import(moduleURL);
 let historyId = 0;
+// The daemon's `shell_commands.model_text` size: fixed receipt text plus the
+// output cut at 16 KiB on a UTF-8 boundary.
+const modelTextBytes = (command, output) => {
+  const encoder = new TextEncoder();
+  const preview = encoder.encodeInto(output, new Uint8Array(16_384)).written;
+  const head = `[Human shell command; not a model tool call]\n$ ${command}\nStatus: completed (exit 0)\n\nRead full retained output with await output.read_shell("shell-1", offset=0, limit=4000). Continue with next_offset (UTF-8 bytes). Resource: /sessions/${'0'.repeat(36)}/shell-commands/shell-1/output`;
+  return encoder.encode(head).byteLength + preview;
+};
 const receipt = (
   output,
   id = `history-${++historyId}`,
@@ -33,6 +41,7 @@ const receipt = (
         exit_code: 0,
         output,
         output_bytes: output.length * 4,
+        model_text_bytes: modelTextBytes(command, output),
         truncated: false,
         error: null,
       },

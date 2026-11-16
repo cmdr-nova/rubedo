@@ -2,7 +2,15 @@ package tui
 
 import "slices"
 
+type NoticeKind uint8
+
+const (
+	GeneralNotice NoticeKind = iota
+	WorkspaceLinkNotice
+)
+
 type Notice struct {
+	Kind    NoticeKind
 	Message string
 	Error   bool
 }
@@ -10,10 +18,14 @@ type Notice struct {
 type Notices []Notice
 
 func (ns *Notices) Add(msg string, isErr bool) bool {
-	if msg == "" || slices.Contains(*ns, Notice{msg, isErr}) {
+	return ns.add(Notice{Message: msg, Error: isErr})
+}
+
+func (ns *Notices) add(notice Notice) bool {
+	if notice.Message == "" || slices.Contains(*ns, notice) {
 		return false
 	}
-	*ns = append(*ns, Notice{Message: msg, Error: isErr})
+	*ns = append(*ns, notice)
 	return true
 }
 

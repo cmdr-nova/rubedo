@@ -3755,11 +3755,14 @@ type ShellCommand struct {
 	HistorySeq *int64  `json:"history_seq" nullable:"true"`
 
 	// ID Client-generated lowercase UUIDv7. Retained decisions are checked before timestamp expiry.
-	ID          UUIDv7 `json:"id"`
-	Output      string `json:"output"`
-	OutputBytes int64  `json:"output_bytes"`
-	Status      string `json:"status"`
-	Truncated   bool   `json:"truncated"`
+	ID UUIDv7 `json:"id"`
+
+	// ModelTextBytes UTF-8 bytes in the exact model-facing receipt, before timestamping.
+	ModelTextBytes int64  `json:"model_text_bytes"`
+	Output         string `json:"output"`
+	OutputBytes    int64  `json:"output_bytes"`
+	Status         string `json:"status"`
+	Truncated      bool   `json:"truncated"`
 }
 
 // ShellCommandOutput defines model for ShellCommandOutput.

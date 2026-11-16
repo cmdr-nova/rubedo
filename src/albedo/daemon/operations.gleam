@@ -372,10 +372,50 @@ pub type FileMetadata {
   FileMetadata(name: String, bytes: Int)
 }
 
+pub type DisplaySource {
+  DisplayChat
+  DisplayJob
+  DisplayMail
+  DisplayWebhook
+  DisplayEvent
+  DisplayNote(origin: String)
+  DisplayShell
+  DisplayContinue
+  DisplayAcp
+}
+
+pub fn display_source_name(source: DisplaySource) -> String {
+  case source {
+    DisplayChat -> "chat"
+    DisplayJob -> "job"
+    DisplayMail -> "mail"
+    DisplayWebhook -> "webhook"
+    DisplayEvent -> "event"
+    DisplayNote(origin) -> origin
+    DisplayShell -> "shell"
+    DisplayContinue -> "continue"
+    DisplayAcp -> "acp"
+  }
+}
+
+fn display_source(text: String) -> DisplaySource {
+  case text {
+    "chat" -> DisplayChat
+    "job" -> DisplayJob
+    "mail" -> DisplayMail
+    "webhook" -> DisplayWebhook
+    "event" -> DisplayEvent
+    "shell" -> DisplayShell
+    "continue" -> DisplayContinue
+    "acp" -> DisplayAcp
+    origin -> DisplayNote(origin)
+  }
+}
+
 pub type Display {
   Display(
     text: String,
-    source: String,
+    source: DisplaySource,
     client_id: String,
     operation_id: Option(String),
     images: List(ImageMetadata),
@@ -389,8 +429,21 @@ pub type Commit {
   Commit(id: String, offset: Option(Int), display: Display)
 }
 
+fn encode_display(display: Display) -> BitArray {
+  term_to_binary(#(
+    atom.create("display"),
+    display.text,
+    display_source_name(display.source),
+    display.client_id,
+    display.operation_id,
+    display.images,
+    display.title_text,
+    display.files,
+  ))
+}
+
 @external(erlang, "erlang", "term_to_binary")
-fn encode_display(display: Display) -> BitArray
+fn term_to_binary(value: a) -> BitArray
 
 /// Decode a stored display, crashing on one that is not a display. Displays
 /// saved before messages held several images carry an option. Those saved
@@ -414,7 +467,15 @@ fn saved_display() -> decode.Decoder(Display) {
   use title_text <- decode.optional_field(6, None, saved_option(decode.string))
   use files <- decode.optional_field(7, [], decode.list(saved_file()))
   let display =
-    Display(text, source, client_id, operation_id, images, title_text, files)
+    Display(
+      text,
+      display_source(source),
+      client_id,
+      operation_id,
+      images,
+      title_text,
+      files,
+    )
   case tag == atom.create("display") {
     True -> decode.success(display)
     False -> decode.failure(display, "Display")

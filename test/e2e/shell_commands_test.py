@@ -145,7 +145,7 @@ class ShellCommandTests(unittest.TestCase):
 
     def test_result_is_in_next_model_request_without_fabricated_tool_calls(self):
         command_id = operation_id()
-        command = "printf 'user-shell-foobar\\n'"
+        command = "printf 'user-shell-foobar λ\\n'"
         self.put(command_id, command)
         result = self.done(command_id)
         history = self.shell_history()
@@ -165,6 +165,22 @@ class ShellCommandTests(unittest.TestCase):
         self.assertIn("user-shell-foobar", sent)
         self.assertIn("printf", sent)
         self.assertNotIn("function_call_output", sent)
+        receipt = next(
+            text
+            for item in self.provider.requests[-1]["request"]["input"]
+            for text in [
+                part.get("text", "") if isinstance(part, dict) else part
+                for part in (
+                    item["content"]
+                    if isinstance(item.get("content"), list)
+                    else [item.get("content", "")]
+                )
+            ]
+            if command_id in text
+        )
+        unstamped = receipt.split("\n", 1)[1]
+        self.assertEqual(result["model_text_bytes"], len(unstamped.encode("utf-8")))
+        self.assertEqual(metadata["model_text_bytes"], result["model_text_bytes"])
 
     def test_model_reads_output_beyond_its_context_excerpt_through_read_only_binding(
         self,
