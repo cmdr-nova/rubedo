@@ -341,10 +341,15 @@ the cell was backgrounded.
 [`termination.gleam`](../src/albedo/harness/kernel/termination.gleam) interprets
 checked process-group results. Each requested label needs exactly one
 confirmation, and every reported group must be gone before cleanup succeeds. The
-driver keeps collecting late job ownership during shutdown.
-[`albedo_signal.py`](../priv/python/albedo_signal.py) checks process identities
-and groups and performs the termination ladder. A local stop sends its request
-to the helper that
+driver keeps collecting late job ownership during shutdown. A shutdown request
+goes to the kernel even when the session link cannot record it. When the owner
+dies, its store can no longer record frames, and the kernel still needs the
+request to run its plugin cleanup callbacks before the driver signals what
+remains. Cleanup that started after the owner died still reports
+`kernel ownership cleanup was not confirmed`, because only the owner can forget
+the kernel's record. [`albedo_signal.py`](../priv/python/albedo_signal.py)
+checks process identities and groups and performs the termination ladder. A
+local stop sends its request to the helper that
 [`signal_helper.gleam`](../src/albedo/harness/kernel/signal_helper.gleam) keeps
 running. That helper exits after a minute without requests, and is killed when a
 request outlives its wait with nothing else in flight. When no helper can start,

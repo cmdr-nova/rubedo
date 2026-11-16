@@ -161,6 +161,23 @@ state", 30_000)
   Nil
 }
 
+/// The owner's loss still asks an idle kernel to shut down, so its cleanup
+/// callbacks run instead of a signal ending it after the shutdown grace.
+pub fn owner_loss_runs_the_kernels_cleanup_callbacks_test() -> Nil {
+  let assert Ok(store) = store.start(":memory:", "")
+  use marker <- with_marker
+  {
+    use <- with_cleanup(fn() { store.close(store) })
+    let assert Ok(kernel) = kernel_fixture.local(store, "/tmp")
+    let assert Ok(_) =
+      python.execute(kernel, "register", "import albedo_cells as kernel
+from pathlib import Path
+kernel.CLEANUP.append(lambda: Path('" <> marker <> "').write_text('entered'))", 30_000)
+    Nil
+  }
+  await_marker(marker, 10_000) |> should.be_true
+}
+
 // Cleanup must run even when readiness or an assertion fails.
 @external(erlang, "owner_supervision_test_support", "with_cleanup")
 fn with_cleanup(cleanup: fn() -> Nil, body: fn() -> a) -> a

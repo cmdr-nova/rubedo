@@ -3468,8 +3468,7 @@ fn shutdown_state(
 ) -> #(Result(Nil, String), State, Dict(String, Proc)) {
   let asked = case state.conn {
     None -> state
-    Some(_) ->
-      send_best_effort(json.object([#("type", json.string("shutdown"))]), state)
+    Some(_) -> request_shutdown(state)
   }
   let jobs = asked.groups
   let #(settled, shutdown_jobs) = case asked.exited || asked.conn == None {
@@ -3490,6 +3489,23 @@ fn shutdown_state(
       supervision.verdict(supervised),
     )
   #(result, State(..settled, conn: None), shutdown_jobs)
+}
+
+/// The shutdown request goes out even when the link cannot record it, as
+/// when the owner whose store holds the link is gone. The kernel ends either
+/// way and nothing replays a frame to it afterwards; unsent, its cleanup
+/// callbacks never run and the stop waits out its whole grace for an exit
+/// nobody asked for.
+fn request_shutdown(state: State) -> State {
+  let frame = json.to_string(json.object([#("type", json.string("shutdown"))]))
+  case send_encoded(frame, state, None) {
+    Ok(sent) -> sent
+    Error(#(_, kept)) -> {
+      let seq = kept.out + 1
+      write_envelope(kept, seq, frame)
+      State(..kept, out: seq)
+    }
+  }
 }
 
 fn abandon(state: State) -> Nil {
