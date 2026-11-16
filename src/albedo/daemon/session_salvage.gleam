@@ -6,6 +6,7 @@
 import albedo/harness/sdk/session_info
 
 import albedo/daemon/active_output
+import albedo/daemon/active_output_store
 import albedo/daemon/conversation
 import albedo/daemon/session_history
 import albedo/daemon/session_state
@@ -132,7 +133,7 @@ pub fn recover_crashed(
       False
     }
     text ->
-      case partial([#("text", text, None)]) {
+      case partial([#(active_output_store.Text, text, None)]) {
         Error(reason) -> {
           io.println_error("crash output recovery skipped: " <> reason)
           False
@@ -162,9 +163,12 @@ pub fn recover_crashed(
 
 /// The streamed text and thinking as one unfinished assistant item.
 fn partial(
-  segments: List(#(String, String, Option(Int))),
+  segments: List(#(active_output_store.OutputKind, String, Option(Int))),
 ) -> Result(List(types.Input), String) {
-  case joined(segments, "text"), joined(segments, "thinking") {
+  case
+    joined(segments, active_output_store.Text),
+    joined(segments, active_output_store.Thinking)
+  {
     "", "" -> Ok([])
     text, thinking ->
       projection.unfinished_output(text, thinking)
@@ -173,8 +177,8 @@ fn partial(
 }
 
 fn joined(
-  segments: List(#(String, String, Option(Int))),
-  kind: String,
+  segments: List(#(active_output_store.OutputKind, String, Option(Int))),
+  kind: active_output_store.OutputKind,
 ) -> String {
   segments
   |> list.filter_map(fn(segment) {
@@ -187,7 +191,9 @@ fn joined(
 }
 
 /// The longest the model thought in any streamed thinking segment.
-fn thought_ms(segments: List(#(String, String, Option(Int)))) -> Option(Int) {
+fn thought_ms(
+  segments: List(#(active_output_store.OutputKind, String, Option(Int))),
+) -> Option(Int) {
   segments
   |> list.filter_map(fn(segment) { option.to_result(segment.2, Nil) })
   |> list.max(int.compare)

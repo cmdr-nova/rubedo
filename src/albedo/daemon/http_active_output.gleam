@@ -21,7 +21,11 @@ import mist
 const content_page_bytes = 262_144
 
 type Boundary {
-  Boundary(generation: String, field: String, bytes: Int)
+  Boundary(
+    generation: String,
+    field: active_output_store.OutputKind,
+    bytes: Int,
+  )
 }
 
 pub fn snapshot(
@@ -47,7 +51,7 @@ pub fn snapshot(
         )
       json.object([
         #("url", json.string(path <> "?snapshot=" <> token)),
-        #("field", json.string(output.kind)),
+        #("field", json.string(active_output_store.kind_name(output.kind))),
         #("bytes", json.int(output.bytes)),
       ])
     }
@@ -55,7 +59,7 @@ pub fn snapshot(
   json.object([
     #("message_id", json.string(output.message_id)),
     #("run_id", json.string(output.run_id)),
-    #("kind", json.string(output.kind)),
+    #("kind", json.string(active_output_store.kind_name(output.kind))),
     #("bytes", json.int(output.bytes)),
     #("elapsed_ms", json.nullable(output.elapsed_ms, json.int)),
     #("text", json.nullable(output.text, json.string)),
@@ -66,7 +70,7 @@ pub fn snapshot(
 fn boundary_json(boundary: Boundary) -> json.Json {
   json.object([
     #("generation", json.string(boundary.generation)),
-    #("field", json.string(boundary.field)),
+    #("field", json.string(active_output_store.kind_name(boundary.field))),
     #("bytes", json.int(boundary.bytes)),
   ])
 }
@@ -96,7 +100,13 @@ fn captured_boundary(
   use boundary <- result.try(
     json.parse(state, {
       use generation <- decode.field("generation", decode.string)
-      use field <- decode.field("field", decode.string)
+      use field <- decode.field("field", {
+        use name <- decode.then(decode.string)
+        case active_output_store.parse_kind(name) {
+          Ok(kind) -> decode.success(kind)
+          Error(Nil) -> decode.failure(active_output_store.Text, "output kind")
+        }
+      })
       use bytes <- decode.field("bytes", decode.int)
       decode.success(Boundary(generation, field, bytes))
     })
@@ -104,11 +114,7 @@ fn captured_boundary(
       "invalid active output snapshot",
     )),
   )
-  case
-    boundary.generation != ""
-    && boundary.bytes >= 0
-    && { boundary.field == "text" || boundary.field == "thinking" }
-  {
+  case boundary.generation != "" && boundary.bytes >= 0 {
     True -> Ok(boundary)
     False -> Error(sdk_http_api.invalid("invalid active output snapshot"))
   }
@@ -215,7 +221,10 @@ pub fn content(
           json.array(
             [
               json.object([
-                #("field", json.string(boundary.field)),
+                #(
+                  "field",
+                  json.string(active_output_store.kind_name(boundary.field)),
+                ),
                 #("offset_bytes", json.int(offset)),
                 #("encoding", json.string("utf8")),
                 #("text", page.0),

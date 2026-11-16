@@ -3,6 +3,7 @@
 import albedo/harness/sdk/session_info
 
 import albedo/daemon/active_output
+import albedo/daemon/active_output_store
 import albedo/daemon/conversation
 import albedo/daemon/events as view
 import albedo/daemon/http_history
@@ -473,8 +474,11 @@ fn publish_range(
   after: Int,
   continuation_after: Int,
   include_rows: Bool,
-  live: List(#(String, String)),
-) -> #(session_state.State(message), List(#(String, String))) {
+  live: List(#(String, active_output_store.OutputKind)),
+) -> #(
+  session_state.State(message),
+  List(#(String, active_output_store.OutputKind)),
+) {
   case
     conversation.read_range(
       runtime.ledger(state.host),
@@ -540,15 +544,18 @@ fn publish_range(
 fn publish_entry(
   state: session_state.State(message),
   entry: http_history.Entry,
-  live: List(#(String, String)),
-) -> #(session_state.State(message), List(#(String, String))) {
+  live: List(#(String, active_output_store.OutputKind)),
+) -> #(
+  session_state.State(message),
+  List(#(String, active_output_store.OutputKind)),
+) {
   let claims = case entry.kind {
-    "assistant" if entry.parts != [] -> "text"
-    "thinking" -> "thinking"
-    _ -> ""
+    "assistant" if entry.parts != [] -> Some(active_output_store.Text)
+    "thinking" -> Some(active_output_store.Thinking)
+    _ -> None
   }
   let group =
-    list.find(live, fn(segment) { segment.1 == claims })
+    list.find(live, fn(segment) { Some(segment.1) == claims })
     |> result.map(fn(segment) {
       segment.0
       |> string.split(":")
@@ -559,7 +566,7 @@ fn publish_entry(
     })
   let #(claimed, rest) =
     list.partition(live, fn(segment) {
-      segment.1 == claims
+      Some(segment.1) == claims
       && case group {
         Ok(prefix) -> string.starts_with(segment.0, prefix <> ":")
         Error(_) -> False

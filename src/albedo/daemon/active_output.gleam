@@ -1,6 +1,8 @@
 //// Session-owned provisional output, with bounded memory and leased spill files.
 
-import albedo/daemon/active_output_store.{Draft, DraftSegment, SegmentOrigin}
+import albedo/daemon/active_output_store.{
+  type OutputKind, Draft, DraftSegment, SegmentOrigin, Text,
+}
 import gleam/dict
 import gleam/int
 import gleam/json
@@ -34,7 +36,7 @@ type Segment {
   Segment(
     message_id: String,
     run_id: String,
-    kind: String,
+    kind: OutputKind,
     order: Int,
     bytes: Int,
     elapsed_ms: Option(Int),
@@ -49,7 +51,7 @@ pub type Snapshot {
   Snapshot(
     message_id: String,
     run_id: String,
-    kind: String,
+    kind: OutputKind,
     bytes: Int,
     elapsed_ms: Option(Int),
     text: Option(String),
@@ -105,8 +107,8 @@ pub fn namespace(projection: Projection, message_id: String) -> String {
   <> message_id
 }
 
-/// Each provisional segment's id with its kind, `text` or `thinking`.
-pub fn kinds(projection: Projection) -> List(#(String, String)) {
+/// Each provisional segment's id with its kind.
+pub fn kinds(projection: Projection) -> List(#(String, OutputKind)) {
   list.map(projection.segments, fn(segment) {
     #(segment.message_id, segment.kind)
   })
@@ -117,7 +119,7 @@ pub fn observe(
   projection: Projection,
   run_id: String,
   message_id: String,
-  kind: String,
+  kind: OutputKind,
   text: String,
   elapsed_ms: Option(Int),
 ) -> Projection {
@@ -170,7 +172,7 @@ pub fn observe(
               Ok(_) -> projection.next_order
             },
             draft_dirty: projection.draft_dirty
-              || { kind == "text" && text != "" },
+              || { kind == Text && text != "" },
             encoded: case existing {
               Error(_) -> projection.encoded + 2
               Ok(_) -> projection.encoded
@@ -222,7 +224,7 @@ fn failed_segment(
   projection: Projection,
   run_id: String,
   message_id: String,
-  kind: String,
+  kind: OutputKind,
   elapsed_ms: Option(Int),
   reason: String,
 ) -> Projection {
@@ -298,7 +300,7 @@ fn append_segment(
               segment.kind,
               segment.order,
               projection.high_water,
-              segment.kind == "text",
+              segment.kind == Text,
             ),
           ))
           case
@@ -395,7 +397,7 @@ fn capture_segments(projection: Projection) -> Result(List(Snapshot), String) {
 /// reading spilled text back from its file.
 pub fn contents(
   projection: Projection,
-) -> Result(List(#(String, String, Option(Int))), String) {
+) -> Result(List(#(OutputKind, String, Option(Int))), String) {
   use snapshots <- result.try(capture(projection))
   list.try_map(snapshots, fn(snapshot) {
     case snapshot.text, snapshot.content_id {
@@ -444,7 +446,7 @@ pub fn flush_text(projection: Projection) -> Projection {
       let #(segments, flushed_bytes, inline_texts) =
         list.fold(projection.segments, #([], 0, []), fn(acc, segment) {
           let #(rev_segments, flushed, inline) = acc
-          case segment.kind == "text", segment.content_id {
+          case segment.kind == Text, segment.content_id {
             True, Some(content_id) if segment.pending != "" ->
               case
                 active_output_store.append(
@@ -524,7 +526,9 @@ pub fn recover(
     active_output_store.list_session_metas(home, session)
     |> list.filter_map(fn(meta) {
       case
-        meta.recoverable && meta.kind == "text" && meta.high_water == high_water
+        meta.recoverable
+        && meta.kind == Some(Text)
+        && meta.high_water == high_water
       {
         False -> Error(Nil)
         True ->

@@ -34,12 +34,36 @@ const meta_limit = 4096
 
 const unavailable = "active output storage is unavailable"
 
+/// Which stream a segment holds.
+pub type OutputKind {
+  /// The answer people read.
+  Text
+  /// The model's reasoning.
+  Thinking
+}
+
+/// A kind's stored and wire spelling.
+pub fn kind_name(kind: OutputKind) -> String {
+  case kind {
+    Text -> "text"
+    Thinking -> "thinking"
+  }
+}
+
+pub fn parse_kind(name: String) -> Result(OutputKind, Nil) {
+  case name {
+    "text" -> Ok(Text)
+    "thinking" -> Ok(Thinking)
+    _ -> Error(Nil)
+  }
+}
+
 /// Segment identity and recovery metadata stored on a spilled `.meta` file.
 pub type SegmentOrigin {
   SegmentOrigin(
     run_id: String,
     message_id: String,
-    kind: String,
+    kind: OutputKind,
     order: Int,
     high_water: Int,
     recoverable: Bool,
@@ -62,7 +86,8 @@ pub type SpillMeta {
     id: String,
     run_id: String,
     message_id: String,
-    kind: String,
+    /// None for a file whose stored kind is not one albedo writes.
+    kind: Option(OutputKind),
     order: Int,
     high_water: Int,
     recoverable: Bool,
@@ -431,7 +456,9 @@ fn read_spill_meta(
             id: id,
             run_id: meta_string(atom("run_id"), meta, ""),
             message_id: meta_string(atom("message_id"), meta, id),
-            kind: meta_string(atom("kind"), meta, ""),
+            kind: meta_string(atom("kind"), meta, "")
+              |> parse_kind
+              |> option.from_result,
             order: meta_int(atom("order"), meta, 0),
             high_water: meta_int(atom("high_water"), meta, -1),
             recoverable: meta_bool(atom("recoverable"), meta, False),
@@ -661,7 +688,7 @@ fn new_meta(
   |> map_put(atom("recoverable"), origin.recoverable, _)
   |> map_put(atom("run_id"), origin.run_id, _)
   |> map_put(atom("message_id"), origin.message_id, _)
-  |> map_put(atom("kind"), origin.kind, _)
+  |> map_put(atom("kind"), kind_name(origin.kind), _)
   |> map_put(atom("order"), origin.order, _)
   |> map_put(atom("high_water"), origin.high_water, _)
 }

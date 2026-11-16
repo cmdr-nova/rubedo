@@ -2,6 +2,7 @@
 
 import albedo/clock
 import albedo/daemon/active_output
+import albedo/daemon/active_output_store
 import albedo/daemon/bus
 import albedo/daemon/context_snapshot
 import albedo/daemon/conversation
@@ -299,7 +300,7 @@ fn publish_output(state: State(message), event: view.Event) -> State(message) {
           state.active_output,
           run_id,
           message_id,
-          "text",
+          active_output_store.Text,
           text,
           None,
         )
@@ -314,7 +315,7 @@ fn publish_output(state: State(message), event: view.Event) -> State(message) {
           state.active_output,
           run_id,
           message_id,
-          "thinking",
+          active_output_store.Thinking,
           text,
           elapsed,
         )
