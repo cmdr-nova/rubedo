@@ -6,10 +6,10 @@
 //// what payload a frame carries, when a body is its stream, and whether its
 //// reducer may settle a turn before the body ends.
 
-import albedo/clock
 import albedo/openai_api/stream
 import albedo/openai_api/transport
 import albedo/openai_api/types
+import albedo_clock
 import gleam/bit_array
 import gleam/int
 import gleam/list
@@ -75,7 +75,7 @@ pub fn exchange(
   on_event: fn(types.Event) -> types.Control,
 ) -> Result(types.Turn, types.Error) {
   let exchange = capped(exchange, transport.budget_cap())
-  let sent = clock.monotonic_ms()
+  let sent = albedo_clock.monotonic_ms()
   let wait =
     Wait(
       exchange.timeout_ms,
@@ -145,7 +145,7 @@ fn pump(
   use message <- result.try(receive(connection, wait, phase))
   case message {
     transport.Data(bytes, final) -> {
-      let now = clock.monotonic_ms()
+      let now = albedo_clock.monotonic_ms()
       use #(parser, frames) <- result.try(wire.feed(parser, bytes))
       let phase = case frames {
         [] -> phase
@@ -393,7 +393,7 @@ pub fn with_body(
   run: fn(String) -> Result(a, types.Error),
 ) -> Result(a, types.Error) {
   let exchange = capped(exchange, transport.budget_cap())
-  let sent = clock.monotonic_ms()
+  let sent = albedo_clock.monotonic_ms()
   let wait =
     Wait(
       exchange.timeout_ms,

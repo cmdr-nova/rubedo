@@ -1,12 +1,12 @@
 //// Incomplete native verdicts must retain cleanup ownership. E2E cannot make
 //// the signal helper return a partial response or duplicate a target identity.
 
-import albedo/clock
 import albedo/harness/kernel/driver
 import albedo/harness/kernel/launch
 import albedo/harness/kernel/link
 import albedo/harness/kernel/supervision
 import albedo/harness/kernel/termination
+import albedo_clock
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -55,7 +55,7 @@ pub fn late_job_is_owned_across_failed_cleanup_and_repeated_stop_test() -> Nil {
   let listener = process.new_subject()
   let run_dir =
     "/tmp/albedo-shutdown-"
-    <> int.to_string(clock.system_ms())
+    <> int.to_string(albedo_clock.system_ms())
     <> "-"
     <> int.to_string(int.random(1_000_000_000))
   let _ = make_dir(run_dir)

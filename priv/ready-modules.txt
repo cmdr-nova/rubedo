@@ -1,6 +1,6 @@
 albedo
 albedo@@main
-albedo@clock
+albedo_clock
 albedo@daemon@acp_attachments
 albedo@harness@sdk@profiles
 albedo@daemon@conversation

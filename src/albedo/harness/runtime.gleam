@@ -1,6 +1,5 @@
 //// An embeddable extension runtime with a shared ledger and session-owned Python kernels.
 
-import albedo/clock
 import albedo/daemon/bus
 import albedo/daemon/core_settings
 import albedo/daemon/mail
@@ -40,6 +39,7 @@ import albedo/openai_api/types
 import albedo/process_helpers
 import albedo/shared
 import albedo/startup
+import albedo_clock
 import albedo_protect
 import gleam/dict
 import gleam/dynamic/decode
@@ -330,7 +330,7 @@ pub fn start_with_config(
         spares: [],
         spare_target: spare_target(),
         // Monotonic time may be negative: no demand is "until now".
-        spare_demand: clock.monotonic_ms(),
+        spare_demand: albedo_clock.monotonic_ms(),
         warming: dict.new(),
         retired_spares: [],
         unconfirmed_spares: 0,

@@ -3,8 +3,8 @@
 //// saved efforts are renamed with the other profile upgrades in
 //// `account_migration`.
 
-import albedo/clock
 import albedo/harness/sdk/store
+import albedo_clock
 import gleam/dynamic/decode
 import gleam/result
 import sqlight
@@ -28,7 +28,7 @@ pub fn run(ledger: store.Store) -> Result(Nil, String) {
           store.run(
             db,
             "INSERT OR IGNORE INTO migrations(name, applied_at) VALUES('effort_names', ?)",
-            [sqlight.int(clock.system_seconds())],
+            [sqlight.int(albedo_clock.system_seconds())],
           )
         }
       }

@@ -7,7 +7,7 @@
 //// Callers own the program, its arguments and environment, and what each
 //// outcome means.
 
-import albedo/clock
+import albedo_clock
 import albedo_protect
 import gleam/bytes_tree.{type BytesTree}
 import gleam/dynamic.{type Dynamic}
@@ -149,7 +149,7 @@ fn collect_loop(
 
 /// How long until `deadline`, a monotonic time in milliseconds.
 pub fn remaining(deadline: Int) -> Int {
-  int.max(0, deadline - clock.monotonic_ms())
+  int.max(0, deadline - albedo_clock.monotonic_ms())
 }
 
 /// Close `port` and send its program KILL. Closing alone closes the pipes,
@@ -171,7 +171,7 @@ pub fn kill(port: Port) -> Nil {
           Binary,
           Hide,
         ])
-      case await_exit(killer, clock.monotonic_ms() + 1000) {
+      case await_exit(killer, albedo_clock.monotonic_ms() + 1000) {
         True -> Nil
         False -> close(killer)
       }

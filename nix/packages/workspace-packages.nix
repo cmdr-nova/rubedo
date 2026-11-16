@@ -7,7 +7,7 @@
     (builtins.readDir root));
   dir = name: root + "/${name}";
 in {
-  inherit names dir;
+  inherit root names dir;
   # What a project that depends on them compiles: each package's gleam.toml and
   # src, so a change to a package's tests does not rebuild its dependents.
   sources = lib.fileset.unions (lib.concatMap (name: [

@@ -12,13 +12,13 @@
 //// also measures one TTL for free: its request row's `cachedInputTokens`
 //// says whether the cache was still there.
 
-import albedo/clock
 import albedo/harness/cache_ttl
 import albedo/harness/compaction
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/worker
 import albedo/openai_api/types
+import albedo_clock
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/float
@@ -123,7 +123,7 @@ fn step(inbox: Subject(Message), warmer: Warmer, message: Message) -> Warmer {
     // A tick that fires late (a sleeping machine, a blocked scheduler) finds
     // the cache probably gone, so a ping would pay for a rewrite.
     Tick(generation, latest_ms) if generation == warmer.generation ->
-      case clock.system_ms() > latest_ms {
+      case albedo_clock.system_ms() > latest_ms {
         True -> warmer
         False -> ping(inbox, warmer)
       }
@@ -164,7 +164,7 @@ fn ping(inbox: Subject(Message), warmer: Warmer) -> Warmer {
   case due(warmer) {
     None -> warmer
     Some(#(handle, call, plan)) -> {
-      let started = clock.system_ms()
+      let started = albedo_clock.system_ms()
       let request =
         types.Request(
           ..call.request,
@@ -177,7 +177,7 @@ fn ping(inbox: Subject(Message), warmer: Warmer) -> Warmer {
         Ok(compaction.Answer(usage:, ..)) ->
           case cache_lost(call, usage), warmer.pings < plan.cap {
             False, True ->
-              schedule(inbox, warmer, plan, started, clock.system_ms())
+              schedule(inbox, warmer, plan, started, albedo_clock.system_ms())
             _, _ -> Nil
           }
         Error(_) -> Nil
@@ -202,7 +202,7 @@ fn schedule(
   }
   let at = anchor + plan.interval_ms
   let latest = latest_ms(at, plan.ttl_ms, plan.interval_ms)
-  let delay = int.max(0, at - clock.system_ms())
+  let delay = int.max(0, at - albedo_clock.system_ms())
   let _ = process.send_after(inbox, delay, Tick(warmer.generation, latest))
   Nil
 }
@@ -283,8 +283,8 @@ fn plan(
             0 -> None
             pings ->
               Some(Plan(
-                clock.delay_ms(ttl_seconds * 1000),
-                clock.delay_ms(interval_ms(ttl_seconds)),
+                albedo_clock.delay_ms(ttl_seconds * 1000),
+                albedo_clock.delay_ms(interval_ms(ttl_seconds)),
                 pings,
                 from_start,
               ))

@@ -1,6 +1,5 @@
 //// ChatGPT Codex subscription provider layered on the OpenAI transport.
 
-import albedo/clock
 import albedo/harness/extensions/codex/accounts
 import albedo/harness/extensions/codex/catalog
 import albedo/harness/extensions/codex/imagegen
@@ -17,6 +16,7 @@ import albedo/harness/sdk/settings
 import albedo/harness/sdk/usage_feed
 import albedo/harness/sdk/web_search
 import albedo/openai_api/types
+import albedo_clock
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -562,7 +562,7 @@ fn login_account(credential: Dynamic) -> oauth.Account {
       oauth.Account(
         id: accounts.identity(account),
         label:,
-        detail: oauth.limit_detail(credential, clock.system_ms()),
+        detail: oauth.limit_detail(credential, albedo_clock.system_ms()),
         selected: oauth.selected(credential),
       )
     }

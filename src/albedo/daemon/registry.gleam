@@ -11,9 +11,9 @@ import albedo/harness/sdk/session_identity as identity
 import albedo/harness/sdk/session_info
 
 import albedo/actor_call
-import albedo/clock
 import albedo/harness/sdk/storage
 import albedo/startup
+import albedo_clock
 
 import albedo/daemon/acp
 import albedo/daemon/bus
@@ -397,7 +397,8 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
     SessionDeleted(id) ->
       actor.continue(State(..state, sessions: dict.delete(state.sessions, id)))
     ScheduleTick -> {
-      let _ = clock.send_after(state.self, state.config.tick_ms, ScheduleTick)
+      let _ =
+        albedo_clock.send_after(state.self, state.config.tick_ms, ScheduleTick)
       case state.scheduling {
         Some(_) -> actor.continue(state)
         None -> actor.continue(dispatch(state, True))
@@ -453,7 +454,8 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
           )
         }
       }
-      let _ = clock.send_after(state.self, sweep_interval(state.config), Sweep)
+      let _ =
+        albedo_clock.send_after(state.self, sweep_interval(state.config), Sweep)
       actor.continue(state)
     }
     Shutdown(stop_kernels, deadline_ms) -> {
@@ -801,8 +803,8 @@ pub fn start(
       )
     case stage {
       Open -> {
-        let _ = clock.send_after(self, sweep_interval(config), Sweep)
-        let _ = clock.send_after(self, config.tick_ms, ScheduleTick)
+        let _ = albedo_clock.send_after(self, sweep_interval(config), Sweep)
+        let _ = albedo_clock.send_after(self, config.tick_ms, ScheduleTick)
         // The backlog of a home from before the text index.
         process.spawn_unlinked(fn() {
           transcript_text.drain(ledger, fn() { True })
@@ -995,7 +997,7 @@ fn dispatch_schedules(
   host: runtime.Runtime,
   registry: Subject(Message),
 ) -> Nil {
-  let time = clock.system_seconds()
+  let time = albedo_clock.system_seconds()
   list.each(runtime.schedules(host), fn(due) {
     case due(runtime.ledger(host), time) {
       Error(error) -> io.println("scheduler query failed: " <> error)
@@ -1136,7 +1138,10 @@ fn store_occurrence(
   let text = "[scheduled " <> job.kind <> " #" <> id <> "] " <> job.prompt
   store.query(db, fn(connection) {
     store.transaction(connection, fn() {
-      use advanced <- result.try(job.advance(connection, clock.system_seconds()))
+      use advanced <- result.try(job.advance(
+        connection,
+        albedo_clock.system_seconds(),
+      ))
       use <- bool.guard(!advanced, Ok(False))
       mail.post_input_in(
         connection,
@@ -1156,7 +1161,7 @@ fn store_occurrence(
 }
 
 fn advance(db: store.Store, job: extension.Due) -> Nil {
-  case store.query(db, job.advance(_, clock.system_seconds())) {
+  case store.query(db, job.advance(_, albedo_clock.system_seconds())) {
     Ok(_) -> Nil
     Error(error) ->
       io.println_error("schedule occurrence could not be advanced: " <> error)
@@ -1609,9 +1614,12 @@ fn drain_within(
     process.spawn_unlinked(fn() {
       drain(fn(name, run) {
         process.send(events, StepStarted(name))
-        let began = clock.monotonic_ms()
+        let began = albedo_clock.monotonic_ms()
         run()
-        process.send(events, StepDone(name, clock.monotonic_ms() - began))
+        process.send(
+          events,
+          StepDone(name, albedo_clock.monotonic_ms() - began),
+        )
       })
     })
   let selector =
@@ -1623,7 +1631,7 @@ fn drain_within(
   io.println(
     await_drain(
       selector,
-      clock.monotonic_ms() + deadline_ms,
+      albedo_clock.monotonic_ms() + deadline_ms,
       deadline_ms,
       "starting",
       [],
@@ -1640,7 +1648,7 @@ fn await_drain(
   current: String,
   done: List(String),
 ) -> String {
-  let left = int.max(0, deadline - clock.monotonic_ms())
+  let left = int.max(0, deadline - albedo_clock.monotonic_ms())
   case process.selector_receive(selector, left) {
     Ok(StepStarted(name)) ->
       await_drain(selector, deadline, deadline_ms, name, done)

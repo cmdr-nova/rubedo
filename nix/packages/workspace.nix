@@ -1,6 +1,7 @@
 # One derivation per workspace package: it compiles the package on its own
 # manifest, checks its formatting, and runs its tests. The output holds the
-# compiled application and the package's public interface.
+# compiled application and the package's public interface. A package that
+# depends on another workspace package compiles it from source beside it.
 {
   lib,
   stdenv,
@@ -13,20 +14,29 @@
   build = name: let
     dir = workspace.dir name;
     config = builtins.fromTOML (builtins.readFile (dir + "/gleam.toml"));
-    deps = gleamDeps (dir + "/manifest.toml");
+    manifestFile = dir + "/manifest.toml";
+    deps = gleamDeps manifestFile;
+    # The workspace packages its manifest locks, transitive ones included, by
+    # their paths from this package. Their tests are not part of the source.
+    local =
+      map (p: dir + "/${p.path}")
+      (lib.filter (p: p.source == "local") (builtins.fromTOML (builtins.readFile manifestFile)).packages);
   in
     stdenv.mkDerivation {
       pname = name;
       inherit (config) version;
+      # Rooted at packages/, so each path dependency's `../<name>` resolves.
       src = lib.fileset.toSource {
-        root = dir;
-        fileset = lib.fileset.unions [
-          (dir + "/gleam.toml")
-          (dir + "/manifest.toml")
-          (dir + "/src")
-          (lib.fileset.maybeMissing (dir + "/test"))
-        ];
+        inherit (workspace) root;
+        fileset = lib.fileset.unions ([
+            (dir + "/gleam.toml")
+            manifestFile
+            (dir + "/src")
+            (lib.fileset.maybeMissing (dir + "/test"))
+          ]
+          ++ lib.concatMap (other: [(other + "/gleam.toml") (other + "/src")]) local);
       };
+      sourceRoot = "source/${name}";
       nativeBuildInputs = [gleam beamPackages.erlang];
       buildPhase = ''
         runHook preBuild

@@ -7,13 +7,13 @@
 //// kernel's own grace exit, and the error says so. `termination.gleam`
 //// judges the verdicts.
 
-import albedo/clock
 import albedo/harness/kernel/environment
 import albedo/harness/kernel/native
 import albedo/harness/kernel/python_tree
 import albedo/harness/kernel/signal_helper
 import albedo/harness/kernel/termination
 import albedo/harness/ssh
+import albedo_clock
 import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dict.{type Dict}
@@ -414,7 +414,7 @@ pub fn run_helper(
         Some(line) -> native.command(port, bytes_tree.from_string(line))
         None -> Nil
       }
-      collect(port, Ok(<<>>), clock.monotonic_ms() + wait)
+      collect(port, Ok(<<>>), albedo_clock.monotonic_ms() + wait)
     }
   }
 }
@@ -426,7 +426,7 @@ fn collect(
   buffer: Result(BitArray, Nil),
   deadline: Int,
 ) -> Result(List(Dynamic), String) {
-  case clock.monotonic_ms() >= deadline {
+  case albedo_clock.monotonic_ms() >= deadline {
     True -> {
       native.close(port)
       Error("termination helper timed out")

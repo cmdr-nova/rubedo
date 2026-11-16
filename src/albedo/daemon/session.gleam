@@ -8,7 +8,7 @@ import albedo/harness/sdk/session_control as agents
 import albedo/harness/sdk/session_info
 
 import albedo/actor_call
-import albedo/clock
+import albedo_clock
 
 import albedo/daemon/acp
 import albedo/daemon/acp_attachments
@@ -646,8 +646,8 @@ pub fn start(
         None
       }
     }
-    let now_sys = clock.system_ms()
-    let now_mono = clock.monotonic_ms()
+    let now_sys = albedo_clock.system_ms()
+    let now_mono = albedo_clock.monotonic_ms()
     let active_holds = case
       mail.active_holds(runtime.ledger(host), info.id, now_sys)
     {
@@ -657,7 +657,7 @@ pub fn start(
         []
       }
     }
-    let max_hold = clock.delay_ms(hold_ms)
+    let max_hold = albedo_clock.delay_ms(hold_ms)
     let held_map =
       list.fold(active_holds, dict.new(), fn(acc, entry) {
         let #(id, until) = entry
@@ -768,7 +768,7 @@ pub fn start(
           None -> loop.Unpinned
         },
         prepared_head: prepared_head,
-        last_touch: clock.monotonic_ms(),
+        last_touch: albedo_clock.monotonic_ms(),
         booting: None,
         boot_ticket: None,
         boot_token: 0,
@@ -797,7 +797,7 @@ pub fn start(
         glance_timer: None,
         pending_output: [],
         output_timer: None,
-        output_published_at: clock.monotonic_ms(),
+        output_published_at: albedo_clock.monotonic_ms(),
         publish_output: PublishOutput,
         draft_timer: None,
         flush_draft: FlushDraft,
@@ -1094,7 +1094,7 @@ pub fn claim_deletion(
   actor_call.try_call(session, 5000, ClaimDeletion(
     request,
     token,
-    clock.monotonic_ms() + 5000,
+    albedo_clock.monotonic_ms() + 5000,
     _,
   ))
   |> result.map_error(fn(error) {
@@ -1122,7 +1122,7 @@ pub fn close_for_deletion(
   case process.subject_owner(session) {
     Error(_) -> Ok(Nil)
     Ok(owner) -> {
-      let deadline = clock.monotonic_ms() + timeout_ms
+      let deadline = albedo_clock.monotonic_ms() + timeout_ms
       let monitor = process.monitor(owner)
       let reply = process.new_subject()
       process.send(session, CloseForDeletion(reply))
@@ -1136,7 +1136,7 @@ pub fn close_for_deletion(
         Ok(Stopped) -> Ok(Nil)
         Ok(StopAcknowledged(Error(error))) -> Error(error)
         Ok(StopAcknowledged(Ok(_))) -> {
-          let remaining = deadline - clock.monotonic_ms()
+          let remaining = deadline - albedo_clock.monotonic_ms()
           case remaining <= 0 {
             True -> Error("session did not stop before deletion deadline")
             False ->
@@ -1501,7 +1501,7 @@ fn schedule_progress_flush(state: State) -> State {
     False, None | True, Some(_) -> state
     True, None -> {
       let token = state.progress_timer_token + 1
-      let timer = clock.send_after(state.self, 100, ProgressFlush(token))
+      let timer = albedo_clock.send_after(state.self, 100, ProgressFlush(token))
       session_state.State(
         ..state,
         progress_timer_token: token,
@@ -1899,7 +1899,7 @@ fn handle(
     | ReloadData(..)
     | ChangeWorkspace(..)
     | ApplyWorkspace(..) ->
-      session_state.State(..state, last_touch: clock.monotonic_ms())
+      session_state.State(..state, last_touch: albedo_clock.monotonic_ms())
     _ -> state
   }
   // Runs end in finish_turn and background_finish, which follow at once; this
@@ -2112,7 +2112,7 @@ fn handle(
         False, _ -> actor.continue(state)
         // A swap or boot under way: look again once it settles.
         True, True -> {
-          let _ = clock.send_after(state.self, 1000, IdleKernel(token))
+          let _ = albedo_clock.send_after(state.self, 1000, IdleKernel(token))
           actor.continue(state)
         }
         True, False -> begin_release(state, None, True)
@@ -2254,7 +2254,7 @@ fn handle(
           let requested = case interruptible_run(state), run_id {
             Some(run), Some(id) if run.id == id -> {
               interrupt_kernel(state)
-              let _ = clock.send_after(state.self, 2500, Abort(run.id))
+              let _ = albedo_clock.send_after(state.self, 2500, Abort(run.id))
               True
             }
             _, _ -> False
@@ -3204,7 +3204,7 @@ fn handle(
           uses_kernel(state),
           kernel,
           state.history != None,
-          clock.monotonic_ms() - state.last_touch,
+          albedo_clock.monotonic_ms() - state.last_touch,
           jobs,
         ),
       )
@@ -4152,7 +4152,7 @@ fn quiet(subject: Subject(Message), message: Message) -> Nil {
 }
 
 fn later(subject: Subject(Message), message: Message) -> Nil {
-  let _ = clock.send_after(subject, 100, message)
+  let _ = albedo_clock.send_after(subject, 100, message)
   Nil
 }
 
@@ -4386,7 +4386,8 @@ fn arm_rest(state: State, id: String) -> State {
   case state.kernel {
     Some(_) -> {
       let token = state.rest_token + 1
-      let _ = clock.send_after(state.self, rest_ms, RestKernel(id, token))
+      let _ =
+        albedo_clock.send_after(state.self, rest_ms, RestKernel(id, token))
       session_state.State(..state, rest_token: token)
     }
     None -> state
@@ -4395,7 +4396,7 @@ fn arm_rest(state: State, id: String) -> State {
 
 /// Checks a turn's kernel again while its model wait lasts.
 fn rest_later(self: Subject(Message), id: String, token: Int) -> Nil {
-  let _ = clock.send_after(self, 1000, RestKernel(id, token))
+  let _ = albedo_clock.send_after(self, 1000, RestKernel(id, token))
   Nil
 }
 
@@ -4713,11 +4714,11 @@ fn failed_queued(state: State, error: String) -> State {
     |> result.map(list.map(_, fn(row: turn.Queued) { row.id }))
     |> result.unwrap([])
   let _ = operations.block(runtime.ledger(state.host), waiting, error)
-  let _ = clock.send_after(state.self, 15_000, StartQueued)
+  let _ = albedo_clock.send_after(state.self, 15_000, StartQueued)
   session_state.emit(
     session_state.State(
       ..state,
-      blocked_until: clock.monotonic_ms() + 15_000,
+      blocked_until: albedo_clock.monotonic_ms() + 15_000,
       blocking: Some(error),
     ),
     view.error("waiting inputs are blocked: " <> error),
@@ -5454,8 +5455,12 @@ fn request_resting_release(state: State) -> State {
       let token = state.rest_token + 1
       let self = state.self
       let _ =
-        clock.send_after(self, checkpoint_idle_ms, CheckpointKernel(token))
-      let _ = clock.send_after(self, idle_release_ms, IdleKernel(token))
+        albedo_clock.send_after(
+          self,
+          checkpoint_idle_ms,
+          CheckpointKernel(token),
+        )
+      let _ = albedo_clock.send_after(self, idle_release_ms, IdleKernel(token))
       when_release_allowed(state, fn(available) {
         case available {
           True -> process.send(self, ReleaseResting)
@@ -5819,7 +5824,10 @@ fn start_queued(state: State) -> State {
     Some(_) -> state
     None ->
       case
-        session_state.retry_pending(state.blocked_until, clock.monotonic_ms())
+        session_state.retry_pending(
+          state.blocked_until,
+          albedo_clock.monotonic_ms(),
+        )
       {
         True -> state
         False -> start_waiting(state)
@@ -6516,7 +6524,7 @@ fn stop_waiting(state: State, cancelled: List(String)) -> #(State, Bool) {
     None, False -> #(state, False)
     Some(run), _ -> {
       interrupt_kernel(state)
-      let _ = clock.send_after(state.self, 2500, Abort(run.id))
+      let _ = albedo_clock.send_after(state.self, 2500, Abort(run.id))
       #(
         session_state.State(
           ..clear_tool_progress(refuse_acquires(state)),
@@ -6739,7 +6747,8 @@ fn inbox_changed(state: State) -> State {
     None, False, None ->
       case failure_waits(state) {
         True -> {
-          let _ = clock.send_after(state.self, failure_hold_ms, StartQueued)
+          let _ =
+            albedo_clock.send_after(state.self, failure_hold_ms, StartQueued)
           session_state.State(..state, holding_failure: True)
           |> session_state.announce
         }
@@ -6824,10 +6833,11 @@ fn hold_input_in(state: State, id: String) -> #(State, Result(Nil, Refusal)) {
           runtime.ledger(state.host),
           state.info.id,
           id,
-          clock.system_ms() + clock.delay_ms(hold_ms),
+          albedo_clock.system_ms() + albedo_clock.delay_ms(hold_ms),
         )
-      let deadline = clock.monotonic_ms() + hold_ms
-      let _ = clock.send_after(state.self, hold_ms, HoldLapsed(id, deadline))
+      let deadline = albedo_clock.monotonic_ms() + hold_ms
+      let _ =
+        albedo_clock.send_after(state.self, hold_ms, HoldLapsed(id, deadline))
       #(
         session_state.State(
           ..state,
@@ -6947,7 +6957,7 @@ fn cancel_input_in(
           })
         Some(run), [submission] if submission.operation_id == Some(id) -> {
           interrupt_kernel(state)
-          let _ = clock.send_after(state.self, 2500, Abort(run.id))
+          let _ = albedo_clock.send_after(state.self, 2500, Abort(run.id))
           process.send(reply, Ok(InterruptRequested))
           session_state.State(..state, activity: cancel_turn(state))
           |> session_state.announce

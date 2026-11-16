@@ -5,7 +5,6 @@
 //// then read as if it were the workspace. A mirror is refreshed at most
 //// every few seconds, so composing one session reads the host once.
 
-import albedo/clock
 import albedo/harness/file_info
 import albedo/harness/location
 import albedo/harness/sdk/digest
@@ -14,6 +13,7 @@ import albedo/harness/sdk/file_status
 import albedo/harness/sdk/settings
 import albedo/harness/ssh
 import albedo/text_scalars
+import albedo_clock
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -126,7 +126,7 @@ fn stamp(mirror: String) -> String {
 fn fresh(mirror: String, within_ms: Int) -> Bool {
   case file_info.read(stamp(mirror)) {
     Ok(info) ->
-      clock.system_seconds() - info.mtime < int.max(1, within_ms / 1000)
+      albedo_clock.system_seconds() - info.mtime < int.max(1, within_ms / 1000)
     Error(_) -> False
   }
 }

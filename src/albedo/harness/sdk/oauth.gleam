@@ -3,9 +3,9 @@
 //// callback listener, the race with a pasted code, and sign-in commits.
 //// `auth_accounts` owns account storage and public descriptors.
 
-import albedo/clock
 import albedo/harness/sdk/accounts
 import albedo/harness/sdk/device_flow
+import albedo_clock
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -270,7 +270,7 @@ pub fn authorize_url(base: String, query: List(#(String, String))) -> String {
 pub fn wait_for_input(milliseconds: Int) -> Nil {
   process.new_selector()
   |> select_input(fn(_) { Nil })
-  |> process.selector_receive(clock.delay_ms(milliseconds))
+  |> process.selector_receive(albedo_clock.delay_ms(milliseconds))
   |> result.unwrap(Nil)
 }
 

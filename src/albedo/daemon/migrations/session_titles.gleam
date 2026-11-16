@@ -1,7 +1,7 @@
 //// Mark sessions with existing history as having used their initial title attempt.
 
-import albedo/clock
 import albedo/harness/sdk/store
+import albedo_clock
 import gleam/dynamic/decode
 import gleam/result
 import sqlight
@@ -25,7 +25,7 @@ pub fn run(ledger: store.Store) -> Result(Nil, String) {
           store.run(
             db,
             "INSERT OR IGNORE INTO migrations(name, applied_at) VALUES('session_titles', ?)",
-            [sqlight.int(clock.system_seconds())],
+            [sqlight.int(albedo_clock.system_seconds())],
           )
         }
       }

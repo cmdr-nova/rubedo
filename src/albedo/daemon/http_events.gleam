@@ -1,6 +1,5 @@
 //// Multiplexed, bounded session and collection follows owned by one socket.
 
-import albedo/clock
 import albedo/daemon/http_session_collection as collection
 import albedo/daemon/http_session_stream as stream
 import albedo/daemon/refusal
@@ -8,6 +7,7 @@ import albedo/daemon/registry.{type Config, type Message}
 import albedo/daemon/session
 import albedo/harness/runtime
 import albedo/harness/sdk/http_api as sdk_http_api
+import albedo_clock
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
@@ -167,7 +167,7 @@ pub fn attach(
         handle,
         fn(_) {
           let subject = process.new_subject()
-          let _ = clock.send_after(subject, 15_000, Tick)
+          let _ = albedo_clock.send_after(subject, 15_000, Tick)
           #(
             State(config, registry, host, subject, dict.new(), 0),
             Some(
@@ -275,7 +275,7 @@ fn handle(
           subscribe(state, key, target, parameters, connection)
       }
     mist.Custom(Tick) -> {
-      let _ = clock.send_after(state.subject, 15_000, Tick)
+      let _ = albedo_clock.send_after(state.subject, 15_000, Tick)
       pong(state, connection)
     }
     mist.Custom(Wake(key, incarnation)) ->

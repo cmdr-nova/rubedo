@@ -1,6 +1,6 @@
 //// WAL backfill runs separately from committing writers.
 
-import albedo/clock
+import albedo_clock
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -166,7 +166,7 @@ pub fn start(uri: String, path: String) -> Result(Checkpoint, String) {
         Error(error.message)
       }
       Ok(_) -> {
-        let _ = clock.send_after(self, tick_ms, Tick)
+        let _ = albedo_clock.send_after(self, tick_ms, Tick)
         let wal = path <> "-wal"
         let state =
           State(db, self, wal, data_version(db), Error(Nil), #(<<>>, 0))
@@ -188,7 +188,7 @@ pub fn start(uri: String, path: String) -> Result(Checkpoint, String) {
     case message {
       Tick -> {
         let state = tick(state)
-        let _ = clock.send_after(state.self, tick_ms, Tick)
+        let _ = albedo_clock.send_after(state.self, tick_ms, Tick)
         actor.continue(state)
       }
       Close(reply) -> {
@@ -213,7 +213,7 @@ pub fn start(uri: String, path: String) -> Result(Checkpoint, String) {
 /// the oldest of them is `backfill_age_ms` old. Every commit already synced
 /// the WAL, so waiting costs no durability.
 fn tick(state: State) -> State {
-  let at = clock.monotonic_ms()
+  let at = albedo_clock.monotonic_ms()
   let version = data_version(state.db)
   let pending_since = case state.pending_since, version == state.version {
     Ok(since), _ -> Ok(since)
@@ -232,7 +232,7 @@ fn tick(state: State) -> State {
   }
   let due = case pending_since {
     Error(Nil) -> False
-    Ok(since) -> at - since >= clock.delay_ms(backfill_age_ms) || over
+    Ok(since) -> at - since >= albedo_clock.delay_ms(backfill_age_ms) || over
   }
   case due {
     False -> State(..state, version:, pending_since:)

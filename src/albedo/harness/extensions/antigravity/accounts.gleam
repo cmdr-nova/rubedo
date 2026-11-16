@@ -1,7 +1,6 @@
 //// Antigravity account policy. Handles travel with attempts, so an in-flight
 //// limit cannot be attributed to a replacement credential with the same email.
 
-import albedo/clock
 import albedo/gemini_api/refusal as gemini_refusal
 import albedo/harness/extensions/antigravity/errors
 import albedo/harness/extensions/antigravity/family
@@ -14,6 +13,7 @@ import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/text as sdk_text
 import albedo/harness/sdk/usage_feed
 import albedo/openai_api/types
+import albedo_clock
 import albedo_protect
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -316,7 +316,7 @@ fn heal_locked(
           decode.run(stored, decode.list(decode.dynamic))
           |> result.unwrap([stored])
       }
-      let now = clock.system_ms()
+      let now = albedo_clock.system_ms()
       let #(changed, updated) =
         list.map_fold(values, False, fn(changed, value) {
           case credential_store.object(value) {
@@ -418,7 +418,7 @@ pub fn suspend(
             "suspended",
             json.object([
               #("reason", json.string("TOS_VIOLATION")),
-              #("at", json.int(clock.system_ms())),
+              #("at", json.int(albedo_clock.system_ms())),
               #("appealUrl", json.string(suspension.appeal)),
             ]),
           ),
@@ -460,7 +460,7 @@ pub fn mark(
     _ -> Error("not_a_limit")
   })
   use _ <- result.try(credentials.mark(account, limit.until, limit.meter))
-  let now = clock.system_ms()
+  let now = albedo_clock.system_ms()
   let values = all(home) |> result.unwrap([]) |> usable
   let pool = credentials.bound(home, profile, values) |> result.unwrap([])
   let used = identity(credentials.value(account))
@@ -597,7 +597,7 @@ fn refined(status: Int, body: String, reason: types.Refusal) -> types.Refusal {
         False -> blocked(body, reason)
       }
     429, _ ->
-      case parse_limit(body, None, clock.system_ms()) {
+      case parse_limit(body, None, albedo_clock.system_ms()) {
         Ok(Limit(until, lasting, meter)) ->
           types.RateLimited(types.RateLimit(
             Some(case lasting {
@@ -750,7 +750,7 @@ fn meter_of(value: Option(String)) -> Option(String) {
 
 fn absolute_reset(value: Option(String)) -> Option(Int) {
   option.then(value, fn(text) {
-    clock.parse_rfc3339(text)
+    albedo_clock.parse_rfc3339(text)
     |> option.from_result
   })
 }

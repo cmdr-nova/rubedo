@@ -2,9 +2,9 @@
 //// Unicode organization selection and numeric expiry rounding without exporting
 //// the provider's private builders. E2E checks the saved sign-in and lookup timing.
 
-import albedo/clock
 import albedo/harness/extensions/opencode_go/accounts
 import albedo/harness/sdk/credentials
+import albedo_clock
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -76,10 +76,10 @@ pub fn expiry_seconds_preserve_positive_input_rounding_test() -> Nil {
       #(dynamic.nil(), 3600),
     ],
     fn(case_) {
-      let before = clock.system_ms()
+      let before = albedo_clock.system_ms()
       let assert Ok(saved) =
         accounts.device_flow().credential(token("refresh", "", case_.0))
-      let after = clock.system_ms()
+      let after = albedo_clock.system_ms()
       let assert Ok(raw) = dict.get(saved, "expires")
       let assert Ok(expires) = decode.run(raw, decode.int)
       assert expires >= before + case_.1 * 1000 - 60_000

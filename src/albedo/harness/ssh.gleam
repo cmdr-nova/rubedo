@@ -5,11 +5,11 @@
 //// robot-docs/kernel.md has the remote section.
 
 import albedo/actor_call
-import albedo/clock
 import albedo/harness/kernel/environment
 import albedo/harness/kernel/python_tree
 import albedo/harness/process_name
 import albedo/harness/sdk/port_program
+import albedo_clock
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -255,7 +255,7 @@ fn exec(
     ]),
   )
   port_program.command(port, bit_array.from_string(input))
-  collect(port, [], clock.monotonic_ms() + timeout_ms, None, <<>>)
+  collect(port, [], albedo_clock.monotonic_ms() + timeout_ms, None, <<>>)
 }
 
 /// Opens `command` on a remote host: `argv` is the ssh program and its
@@ -440,7 +440,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
           ..state,
           hosts: dict.insert(state.hosts, target, #(
             answer,
-            clock.monotonic_ms() + ttl(answer),
+            albedo_clock.monotonic_ms() + ttl(answer),
           )),
           running: dict.delete(state.running, target),
           steps: dict.delete(state.steps, target),
@@ -461,7 +461,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
 fn fresh(state: State, target: String) -> Result(String, Nil) {
   case dict.get(state.hosts, target) {
     Ok(#(answer, until)) ->
-      case until > clock.monotonic_ms() {
+      case until > albedo_clock.monotonic_ms() {
         True -> Ok(answer)
         False -> Error(Nil)
       }
@@ -558,7 +558,7 @@ fn helper(
           port_program.Env(environment.clean()),
         ])
       use port <- result.try(opened)
-      collect(port, [], clock.monotonic_ms() + wait_ms, on_line, <<>>)
+      collect(port, [], albedo_clock.monotonic_ms() + wait_ms, on_line, <<>>)
     }
   }
 }

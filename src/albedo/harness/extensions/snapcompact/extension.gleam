@@ -5,7 +5,7 @@
 //// request re-renders nothing. Frames assume the model accepts image input;
 //// disable via settings for text-only models.
 
-import albedo/clock
+import albedo_clock
 
 import albedo/harness/compaction
 import albedo/harness/extensions/rolling/strategy as rolling
@@ -491,7 +491,7 @@ fn initialise(setup: extension.Setup) -> Result(Nil, String) {
       storage.exec(
         db,
         "DELETE FROM snapcompact_frames WHERE created_at < "
-          <> int.to_string(clock.system_ms() - frame_retention_ms),
+          <> int.to_string(albedo_clock.system_ms() - frame_retention_ms),
       )
     Ok(Nil)
   })
@@ -1088,7 +1088,7 @@ fn frames(
               sqlight.int(row.width),
               sqlight.int(row.height),
               sqlight.int(row.bytes),
-              sqlight.int(clock.system_ms()),
+              sqlight.int(albedo_clock.system_ms()),
             ],
           )
         Nil

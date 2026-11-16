@@ -3,9 +3,9 @@
 //// place of its marker; a long one is saved under the daemon home and its
 //// marker names the file, so the model reads it when it needs to.
 
-import albedo/clock
 import albedo/daemon/disk
 import albedo/harness/sdk/credential_store
+import albedo_clock
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -132,7 +132,7 @@ fn reason_text(reason: Dynamic) -> String {
 /// ago or earlier goes, then each session folder left empty.
 pub fn prune(home: String, retention: Int) -> Int {
   let root = disk.join(home, "pastes")
-  let cutoff = clock.system_seconds() - retention
+  let cutoff = albedo_clock.system_seconds() - retention
   list.fold(disk.list(root), 0, fn(count, session) {
     let folder = disk.join(root, session)
     let deleted =

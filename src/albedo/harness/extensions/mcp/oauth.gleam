@@ -12,7 +12,6 @@
 //// signed_out. Its `resource` is the server URL it belongs to, so a record
 //// left by a server of the same name at another URL is never sent anywhere.
 
-import albedo/clock
 import albedo/harness/extensions/mcp/client
 import albedo/harness/sdk/file
 import albedo/harness/sdk/http
@@ -22,6 +21,7 @@ import albedo/harness/sdk/term
 import albedo/harness/sdk/text as patterns
 import albedo/openai_api/types
 import albedo/text_scalars
+import albedo_clock
 import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -131,7 +131,7 @@ fn usable(
   case text(saved, "state"), text(saved, "access") {
     Some("signed_in"), Some(token) -> {
       let fresh = case decode_field(saved, "expires", decode.int) {
-        Ok(expires) -> expires - clock.system_ms() > skew_ms
+        Ok(expires) -> expires - albedo_clock.system_ms() > skew_ms
         Error(Nil) -> True
       }
       case fresh, rejected {
@@ -1003,7 +1003,8 @@ pub fn exchange(
 /// account a token names, for "signed in as".
 fn with_tokens(saved: Object, tokens: Object, requested: Dynamic) -> Object {
   let expires = case decode_field(tokens, "expires_in", decode.int) {
-    Ok(seconds) if seconds > 0 -> dynamic.int(clock.system_ms() + seconds * 1000)
+    Ok(seconds) if seconds > 0 ->
+      dynamic.int(albedo_clock.system_ms() + seconds * 1000)
     _ -> term.json_null()
   }
   let refresh = case text(tokens, "refresh_token") {

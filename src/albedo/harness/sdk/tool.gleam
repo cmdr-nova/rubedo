@@ -3,7 +3,6 @@
 //// rendering and paging every such tool repeats. Searching lives in
 //// `albedo/harness/sdk/search`.
 
-import albedo/clock
 import albedo/harness/compaction
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/history
@@ -12,6 +11,7 @@ import albedo/harness/sdk/storage
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
 import albedo/text_scalars
+import albedo_clock
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/float
@@ -248,7 +248,7 @@ pub fn source_page(
         False -> "\n\n"
       }
       let when = case item.entry.timestamp {
-        Some(milliseconds) -> " · " <> clock.utc_iso(milliseconds)
+        Some(milliseconds) -> " · " <> albedo_clock.utc_iso(milliseconds)
         None -> ""
       }
       let text =

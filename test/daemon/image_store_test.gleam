@@ -1,4 +1,3 @@
-import albedo/clock
 /// Image deduplication and legacy migration need database fixtures absent from E2E.
 import albedo/daemon/conversation
 import albedo/daemon/family
@@ -13,6 +12,7 @@ import albedo/harness/sdk/session_info
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/openai_api/types
+import albedo_clock
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{None}
@@ -137,7 +137,7 @@ pub fn deleting_a_session_releases_only_unshared_payloads_test() -> Nil {
         False,
       ),
       "delete-a",
-      clock.monotonic_ms() + 5000,
+      albedo_clock.monotonic_ms() + 5000,
     )
   let assert Ok(_) = conversation.delete_claimed(ledger, "a", claim, [])
   count(ledger, "SELECT count(*) FROM images") |> should.equal(1)
@@ -156,7 +156,7 @@ pub fn deleting_a_session_releases_only_unshared_payloads_test() -> Nil {
         False,
       ),
       "delete-b",
-      clock.monotonic_ms() + 5000,
+      albedo_clock.monotonic_ms() + 5000,
     )
   let assert Ok(_) = conversation.delete_claimed(ledger, "b", claim, [])
   count(ledger, "SELECT count(*) FROM images") |> should.equal(0)

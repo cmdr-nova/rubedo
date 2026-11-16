@@ -2,7 +2,6 @@
 //// upgrades, and observations into a bounded set of workers, and reattaches
 //// recorded kernels after a daemon restart.
 
-import albedo/clock
 import albedo/daemon/host_memory
 import albedo/harness/extension/composition
 import albedo/harness/kernel as python
@@ -19,6 +18,7 @@ import albedo/harness/runtime/upgrade
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/store
 import albedo/shared
+import albedo_clock
 import albedo_protect
 import gleam/dict
 import gleam/erlang/process.{type Subject}
@@ -842,7 +842,8 @@ pub fn spare_ready(
       runtime_state.State(..state, spares: [spare, ..state.spares])
     Ok(spare) -> retire_spares(state, state.spares, [spare])
     Error(_) -> {
-      let _ = clock.send_after(state.self, 1000, runtime_state.FillSpares)
+      let _ =
+        albedo_clock.send_after(state.self, 1000, runtime_state.FillSpares)
       runtime_state.State(..state, spare_retry: True)
     }
   }
@@ -920,7 +921,7 @@ const spare_quiet_ms = 60_000
 /// Spares are kept only while released sessions wake, since their opens are
 /// what adopt one; at rest there are none.
 fn wanted_spares(state: runtime_state.State) -> Int {
-  case clock.monotonic_ms() < state.spare_demand {
+  case albedo_clock.monotonic_ms() < state.spare_demand {
     True -> state.spare_target
     False -> 0
   }
@@ -937,11 +938,16 @@ pub fn want_spares(state: runtime_state.State) -> runtime_state.State {
     None -> Nil
   }
   let timer =
-    clock.send_after(state.self, spare_quiet_ms, runtime_state.SparesQuiet)
+    albedo_clock.send_after(
+      state.self,
+      spare_quiet_ms,
+      runtime_state.SparesQuiet,
+    )
   runtime_state.State(
     ..state,
     spare_timer: Some(timer),
-    spare_demand: clock.monotonic_ms() + clock.delay_ms(spare_quiet_ms),
+    spare_demand: albedo_clock.monotonic_ms()
+      + albedo_clock.delay_ms(spare_quiet_ms),
   )
 }
 

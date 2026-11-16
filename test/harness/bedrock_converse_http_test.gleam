@@ -2,12 +2,12 @@
 //// owns a random port and records closure; reducers publish tools only at EOF.
 
 import albedo/anthropic_api/refusal
-import albedo/clock
 import albedo/harness/extensions/bedrock/converse_http
 import albedo/harness/extensions/bedrock/converse_stream
 import albedo/openai_api
 import albedo/openai_api/stream
 import albedo/openai_api/types
+import albedo_clock
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/json
@@ -740,10 +740,10 @@ pub fn slow_http_header_drips_cannot_extend_the_first_event_deadline_test() -> N
     ])
   let exchange =
     openai_api.Exchange(..request(fixture), first_event_timeout_ms: Some(200))
-  let started = clock.monotonic_ms()
+  let started = albedo_clock.monotonic_ms()
   converse_http.exchange(exchange, reducer(), keep)
   |> should.equal(Error(types.Timeout(types.AwaitingHeaders, 200)))
-  let elapsed = clock.monotonic_ms() - started
+  let elapsed = albedo_clock.monotonic_ms() - started
   assert elapsed >= 150 && elapsed < 500
   events() |> should.equal([])
   await_closed(fixture) |> should.be_true
@@ -771,10 +771,10 @@ pub fn slow_http_chunk_line_drips_cannot_extend_the_first_event_deadline_test() 
     ])
   let exchange =
     openai_api.Exchange(..request(fixture), first_event_timeout_ms: Some(500))
-  let started = clock.monotonic_ms()
+  let started = albedo_clock.monotonic_ms()
   converse_http.exchange(exchange, reducer(), keep)
   |> should.equal(Error(types.Timeout(types.AwaitingFirstEvent, 500)))
-  let elapsed = clock.monotonic_ms() - started
+  let elapsed = albedo_clock.monotonic_ms() - started
   assert elapsed >= 450 && elapsed < 850
   events() |> should.equal([types.Responded(200)])
   await_closed(fixture) |> should.be_true
@@ -794,7 +794,7 @@ pub fn expired_first_event_budget_rejects_an_already_queued_response_test() -> N
   converse_http.exchange(exchange, reducer(), fn(e) {
     record(e)
     case e {
-      types.Responded(_) -> clock.sleep(250)
+      types.Responded(_) -> albedo_clock.sleep(250)
       _ -> Nil
     }
     types.Continue

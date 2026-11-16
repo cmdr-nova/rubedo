@@ -5,12 +5,12 @@
 //// the same host costs no new sign-in. Moves (`daemon/moves.gleam`) and
 //// forwarded mail (`daemon/forwarding.gleam`) both talk through it.
 
-import albedo/clock
 import albedo/daemon/transfers.{type Refusal, Refusal}
 import albedo/harness/location
 import albedo/harness/sdk/port_program
 import albedo/harness/ssh
 import albedo/transfer
+import albedo_clock
 import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dynamic/decode
@@ -368,7 +368,7 @@ fn open(
       port_program.Hide,
     ]),
   )
-  case frame(port, clock.monotonic_ms() + timeout_ms) {
+  case frame(port, albedo_clock.monotonic_ms() + timeout_ms) {
     Ok(hello) -> Ok(#(port, hello))
     Error(why) -> {
       close(port)
@@ -392,7 +392,7 @@ fn relay_call(
   case sent {
     Error(_) -> Error("the connection to the target is closed")
     Ok(Nil) -> {
-      let deadline = clock.monotonic_ms() + timeout_ms
+      let deadline = albedo_clock.monotonic_ms() + timeout_ms
       let answer = {
         use answer <- result.try(frame(port, deadline))
         use bytes <- result.map(frame(port, deadline))

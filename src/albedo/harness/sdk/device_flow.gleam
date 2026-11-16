@@ -10,8 +10,8 @@
 //// what matters in it. GitHub's account needs the access token. OpenCode Go's
 //// needs its rotating refresh token and the organization it was granted.
 
-import albedo/clock
 import albedo/harness/sdk/http
+import albedo_clock
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -88,7 +88,7 @@ pub fn start(
               let interval =
                 positive_int(dict.get(started, "interval"), default_interval_s)
                 * 1000
-              let deadline = clock.system_ms() + expires_in * 1000
+              let deadline = albedo_clock.system_ms() + expires_in * 1000
               let url = verification_url(started, server)
               let instructions = flow.instructions(user_code, url)
               let complete = fn(progress) {
@@ -215,7 +215,7 @@ fn poll(
   deadline: Int,
   progress: fn(String) -> Nil,
 ) -> Result(Dict(String, Dynamic), String) {
-  case clock.system_ms() >= deadline {
+  case albedo_clock.system_ms() >= deadline {
     True -> Error(expired)
     False -> {
       progress(flow.progress)

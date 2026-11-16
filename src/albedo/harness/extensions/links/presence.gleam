@@ -1,6 +1,6 @@
-import albedo/clock
 import albedo/harness/location
 import albedo/harness/ssh
+import albedo_clock
 import gleam/erlang/process
 import gleam/int
 import gleam/list
@@ -43,10 +43,11 @@ pub fn presences(members: List(String), wait_ms: Int) -> List(Presence) {
         })
       #(member, answer, check)
     })
-  let deadline = clock.monotonic_ms() + wait_ms + location.exists_ms + 1000
+  let deadline =
+    albedo_clock.monotonic_ms() + wait_ms + location.exists_ms + 1000
   list.map(started, fn(started) {
     let #(member, answer, check) = started
-    process.receive(answer, int.max(0, deadline - clock.monotonic_ms()))
+    process.receive(answer, int.max(0, deadline - albedo_clock.monotonic_ms()))
     |> result.lazy_unwrap(fn() {
       process.kill(check)
       Unknown(member, ssh.Unreachable("the check did not answer in time"))

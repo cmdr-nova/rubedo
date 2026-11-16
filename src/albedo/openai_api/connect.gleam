@@ -9,9 +9,9 @@
 //// while it is inside a socket ownership operation. The socket and TLS calls
 //// themselves are direct bindings to gen_tcp, ssl, inet and public_key.
 
-import albedo/clock
 import albedo/harness/sdk/network.{type Route, Direct, Proxy}
 import albedo/openai_api/proxy
+import albedo_clock
 import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
@@ -130,7 +130,7 @@ pub fn connect(
   timeout_ms: Int,
   route: Route,
 ) -> Result(Socket, Error) {
-  let deadline_ms = clock.monotonic_ms() + timeout_ms
+  let deadline_ms = albedo_clock.monotonic_ms() + timeout_ms
   let dialed = case route {
     Direct -> endpoint.host
     Proxy(host:, ..) -> host
@@ -592,7 +592,7 @@ fn forget(coordinator: Coordinator, pid: Pid) -> Coordinator {
 }
 
 fn remaining(deadline_ms: Int) -> Int {
-  case deadline_ms - clock.monotonic_ms() {
+  case deadline_ms - albedo_clock.monotonic_ms() {
     left if left > 0 -> left
     _ -> 0
   }

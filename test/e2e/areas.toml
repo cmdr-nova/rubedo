@@ -550,7 +550,7 @@
   "context_test.py",
   "prompt_test.py",
 ]
-"src/albedo/clock.gleam" = [
+"packages/albedo_clock/**" = [
   "discord_test.py",
   "lcm_preparation_test.py",
   "antigravity_test.py",

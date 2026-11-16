@@ -1,6 +1,5 @@
 //// Session listing and its bounded invalidation subscription.
 
-import albedo/clock
 import albedo/daemon/bus
 import albedo/daemon/http_api
 import albedo/daemon/http_session_resource
@@ -14,6 +13,7 @@ import albedo/daemon/session_collection
 import albedo/daemon/usage
 import albedo/harness/runtime
 import albedo/harness/sdk/http_api as sdk_http_api
+import albedo_clock
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/http/request
@@ -164,7 +164,7 @@ pub fn read(
           http_stream.response(live, coded),
           fn(subject) {
             process.send(subject, StreamWake)
-            let _ = clock.send_after(subject, 5000, StreamTick)
+            let _ = albedo_clock.send_after(subject, 5000, StreamTick)
             CollectionStream(
               None,
               fn() {
@@ -466,7 +466,8 @@ fn collection_stream_loop(
               case message {
                 StreamWake -> Nil
                 StreamTick -> {
-                  let _ = clock.send_after(state.subject, 5000, StreamTick)
+                  let _ =
+                    albedo_clock.send_after(state.subject, 5000, StreamTick)
                   Nil
                 }
               }

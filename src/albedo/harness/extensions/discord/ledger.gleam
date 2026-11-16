@@ -4,7 +4,7 @@
 //// process environment. The handles and message numbers the session uses
 //// are in `refs`.
 
-import albedo/clock
+import albedo_clock
 
 import albedo/harness/extensions/discord/refs
 import albedo/harness/sdk/input
@@ -391,7 +391,7 @@ pub fn create(
               sqlight.text(name),
               sqlight.text(token),
               sqlight.text(owner_id),
-              sqlight.int(clock.system_ms()),
+              sqlight.int(albedo_clock.system_ms()),
             ],
           ),
         )
@@ -650,7 +650,7 @@ pub fn allow(
           sqlight.text(bot),
           sqlight.text(user_id),
           sqlight.nullable(sqlight.text, name),
-          sqlight.int(clock.system_ms()),
+          sqlight.int(albedo_clock.system_ms()),
         ],
       ),
     )
@@ -759,7 +759,7 @@ pub fn refuse(
         sqlight.text(user_id),
         sqlight.text(username),
         sqlight.text(text_scalars.take(content, 200)),
-        sqlight.int(clock.system_ms()),
+        sqlight.int(albedo_clock.system_ms()),
       ],
     ),
   )

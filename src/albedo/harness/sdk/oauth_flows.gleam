@@ -9,7 +9,6 @@
 //// only a keyed digest of the submitted intent and safe flow metadata,
 //// never submitted values. A restart keeps the records but not the flows.
 
-import albedo/clock
 import albedo/harness/sdk/auth_accounts
 import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/digest
@@ -20,6 +19,7 @@ import albedo/harness/sdk/network_context
 import albedo/harness/sdk/oauth.{type Account, type Keep, type Login}
 import albedo/harness/sdk/oauth_listener
 import albedo/harness/sdk/settings_store
+import albedo_clock
 import albedo_protect
 import gleam/bit_array
 import gleam/crypto
@@ -446,7 +446,7 @@ fn create(
               state: "waiting",
               progress: "Waiting for authorization.",
               instructions: "Paste the callback URL if the browser cannot reach the daemon.",
-              expires: clock.system_ms() + flow_timeout_ms,
+              expires: albedo_clock.system_ms() + flow_timeout_ms,
               account_ids: [],
               failure: None,
               terminal_at: None,
@@ -584,7 +584,10 @@ fn identified(
             True ->
               case stored.retain_until {
                 Some(until) -> {
-                  use <- ensure(until > clock.system_ms(), identity_expired)
+                  use <- ensure(
+                    until > albedo_clock.system_ms(),
+                    identity_expired,
+                  )
                   Ok(stored)
                 }
                 None -> Error(storage_unavailable)
@@ -592,7 +595,7 @@ fn identified(
             False -> {
               let next = case dict.get(owner.flows, id) {
                 Ok(Active(home: active_home, pid:, ..)) if active_home == home ->
-                  case stored.expires > clock.system_ms() {
+                  case stored.expires > albedo_clock.system_ms() {
                     False -> {
                       process.kill(pid)
                       finish(
@@ -729,11 +732,10 @@ fn store_credential(
         dict.get(records, id) |> result.replace_error(storage_unavailable),
       )
       use flow <- result.try(decode_record(stored))
-      use <- ensure(!terminal(flow) && flow.expires > clock.system_ms(), #(
-        409,
-        "login_ended",
-        "Provider sign-in has ended.",
-      ))
+      use <- ensure(
+        !terminal(flow) && flow.expires > albedo_clock.system_ms(),
+        #(409, "login_ended", "Provider sign-in has ended."),
+      )
       let value = to_map(credential)
       let raw_id = account(value).id
       use <- ensure(raw_id != "", storage_unavailable)
@@ -842,7 +844,7 @@ fn run_flow(
             Ok(url) -> {
               process.send(ready, Ready(url, None))
               let timeout = process.new_subject()
-              clock.send_after(timeout, flow_timeout_ms, TimedOut)
+              albedo_clock.send_after(timeout, flow_timeout_ms, TimedOut)
               let outcome = wait(grant.state, callbacks, timeout)
               oauth_listener.close(listener)
               case outcome {
@@ -1058,7 +1060,7 @@ fn terminal(record: Record) -> Bool {
 }
 
 fn failed_record(owner: Owner, record: Record, reason: String) -> Record {
-  let expired = record.expires <= clock.system_ms()
+  let expired = record.expires <= albedo_clock.system_ms()
   finish(
     owner,
     Record(
@@ -1078,8 +1080,8 @@ fn failed_record(owner: Owner, record: Record, reason: String) -> Record {
 
 /// A terminal record, retained for a while and then dropped from the live set.
 fn finish(owner: Owner, record: Record) -> Record {
-  clock.send_after(owner.direct, retain_ms, Forget(record.id))
-  let now = clock.system_ms()
+  albedo_clock.send_after(owner.direct, retain_ms, Forget(record.id))
+  let now = albedo_clock.system_ms()
   Record(..record, terminal_at: Some(now), retain_until: Some(now + retain_ms))
 }
 
@@ -1094,7 +1096,7 @@ fn fresh_identity(
   id: String,
   next: fn() -> Result(a, Failure),
 ) -> Result(a, Failure) {
-  let now = clock.system_ms()
+  let now = albedo_clock.system_ms()
   case http_api.validate_id(id, now) {
     Ok(Nil) -> {
       // A UUIDv7's first 48 bits are its creation time in milliseconds.
@@ -1330,7 +1332,7 @@ fn persisted(home: String, id: String, record: Record) -> Result(Record, Nil) {
 fn prune(
   records: Dict(String, Dynamic),
 ) -> Result(Dict(String, Dynamic), Failure) {
-  let now = clock.system_ms()
+  let now = albedo_clock.system_ms()
   dict.to_list(records)
   |> list.try_map(fn(entry) {
     use #(finished, retain_until) <- result.map(retention(entry.1))

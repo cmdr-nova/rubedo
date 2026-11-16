@@ -1,10 +1,10 @@
 //// The MCP watcher: its recovery policy, and the owned process that holds
 //// it, probes offline servers, and asks the session to refresh.
 
-import albedo/clock
 import albedo/harness/extensions/mcp/endpoint
 import albedo/harness/extensions/mcp/owned
 import albedo/harness/sdk/extension
+import albedo_clock
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Subject}
 import gleam/int
@@ -118,7 +118,7 @@ pub fn start(
           inboxes.0,
           inboxes.1,
           offline,
-          new(retry_ms, clock.monotonic_ms()),
+          new(retry_ms, albedo_clock.monotonic_ms()),
           lifetime,
         )
       },
@@ -194,7 +194,7 @@ fn folded(events: Subject(Event), turn_ended: Bool) -> Bool {
 }
 
 fn maybe_probe(offline: List(#(String, Dynamic)), policy: State) -> State {
-  case should_probe(policy, offline != [], clock.monotonic_ms()) {
+  case should_probe(policy, offline != [], albedo_clock.monotonic_ms()) {
     False -> policy
     True -> {
       let back =
@@ -204,7 +204,7 @@ fn maybe_probe(offline: List(#(String, Dynamic)), policy: State) -> State {
             False -> Error(Nil)
           }
         })
-      probed(policy, back, clock.monotonic_ms())
+      probed(policy, back, albedo_clock.monotonic_ms())
     }
   }
 }

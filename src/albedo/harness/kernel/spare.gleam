@@ -8,13 +8,13 @@
 //// zygote policy is `launch.gleam`, and the adopted environment is
 //// `environment.gleam`.
 
-import albedo/clock
 import albedo/harness/kernel/environment
 import albedo/harness/kernel/launch.{type Adoption, Missing, Ready, Unconfirmed}
 import albedo/harness/kernel/native
 import albedo/harness/kernel/python_tree
 import albedo/harness/sdk/getenv
 import albedo/process_helpers
+import albedo_clock
 import gleam/bit_array
 import gleam/bytes_tree
 
@@ -360,7 +360,7 @@ fn ready(channel: Result(Channel, String), watch: Option(Monitor)) -> Readied {
     Error(reason) -> NotReady(reason)
     Ok(channel) -> {
       let selector = channel_selector(channel, watch)
-      first_line(channel, selector, clock.monotonic_ms() + startup_ms)
+      first_line(channel, selector, albedo_clock.monotonic_ms() + startup_ms)
     }
   }
 }
@@ -370,7 +370,7 @@ fn first_line(
   selector: process.Selector(ChannelEvent),
   deadline: Int,
 ) -> Readied {
-  let left = int.max(0, deadline - clock.monotonic_ms())
+  let left = int.max(0, deadline - albedo_clock.monotonic_ms())
   case process.selector_receive(selector, left) {
     Ok(LineRead(line)) ->
       case launch.readiness(line) {
@@ -540,7 +540,7 @@ fn adoption_result(
     fields,
     run_dir,
     cleanup,
-    clock.monotonic_ms() + startup_ms,
+    albedo_clock.monotonic_ms() + startup_ms,
   )
 }
 
@@ -552,7 +552,7 @@ fn adoption_wait(
   cleanup: fn(Dynamic) -> Result(Nil, String),
   deadline: Int,
 ) -> Adoption {
-  let left = int.max(0, deadline - clock.monotonic_ms())
+  let left = int.max(0, deadline - albedo_clock.monotonic_ms())
   case process.selector_receive(selector, left) {
     Ok(ChannelClosed) ->
       case
@@ -759,7 +759,9 @@ fn zygote_start(owner: Pid, modules: List(String)) -> Nil {
           let selector =
             process.new_selector()
             |> native.select(native.port_to_dynamic(port), fn(event) { event })
-          case zygote_ready(selector, clock.monotonic_ms() + startup_ms) {
+          case
+            zygote_ready(selector, albedo_clock.monotonic_ms() + startup_ms)
+          {
             Ok(Nil) -> zygote_loop(owner, watch, port, path)
             Error(reason) -> native.log(ZygoteFailed(reason))
           }
@@ -783,7 +785,7 @@ fn zygote_ready(
   selector: process.Selector(native.Event),
   deadline: Int,
 ) -> Result(Nil, String) {
-  let left = int.max(0, deadline - clock.monotonic_ms())
+  let left = int.max(0, deadline - albedo_clock.monotonic_ms())
   case process.selector_receive(selector, left) {
     Ok(native.Eol(_)) -> Ok(Nil)
     Ok(native.Closed) -> Error("exited before it was ready")
@@ -806,7 +808,9 @@ fn zygote_loop(owner: Pid, watch: Monitor, port: Port, path: String) -> Nil {
     |> process.select_map(zygote_calls(process.self()), Path)
     |> process.select_specific_monitor(watch, fn(_) { OwnerGone })
     |> native.select(native.port_to_dynamic(port), PortEvent)
-  case process.selector_receive(selector, clock.delay_ms(zygote_idle_ms)) {
+  case
+    process.selector_receive(selector, albedo_clock.delay_ms(zygote_idle_ms))
+  {
     Ok(Path(PathRequest(reply, asker))) -> {
       process.send(reply, case asker {
         AnyAsker -> Some(path)

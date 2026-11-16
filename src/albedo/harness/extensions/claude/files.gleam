@@ -2,7 +2,6 @@
 //// Short file transactions capture and merge uploads; network work runs outside
 //// them. Rejection generations fence stale completion.
 
-import albedo/clock
 import albedo/harness/sdk/concurrent
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/file
@@ -11,6 +10,7 @@ import albedo/harness/sdk/ids
 import albedo/harness/sdk/memo
 import albedo/harness/sdk/process_flag
 import albedo/openai_api/types
+import albedo_clock
 import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -303,7 +303,7 @@ fn metadata(bytes: BitArray, size: Int) -> Result(Entry, String) {
       id,
       size,
       option.map(expires, fn(stamp) {
-        clock.parse_rfc3339(stamp) |> result.unwrap(0)
+        albedo_clock.parse_rfc3339(stamp) |> result.unwrap(0)
       }),
     ))
   }
@@ -319,7 +319,7 @@ fn metadata(bytes: BitArray, size: Int) -> Result(Entry, String) {
 
 fn expired(entry: Entry) -> Bool {
   case entry.expires_at {
-    Some(at) -> at != 0 && at <= clock.system_ms()
+    Some(at) -> at != 0 && at <= albedo_clock.system_ms()
     None -> False
   }
 }

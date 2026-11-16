@@ -6,10 +6,10 @@
 //// "Resumability and Redelivery"); 2026-07-28 removed resumption, so there a
 //// broken stream loses its request.
 
-import albedo/clock
 import albedo/harness/extensions/mcp/jsonrpc.{type Incoming}
 import albedo/openai_api/sse
 import albedo/openai_api/transport
+import albedo_clock
 import gleam/bit_array
 import gleam/bytes_tree.{type BytesTree}
 import gleam/erlang/process
@@ -114,7 +114,7 @@ pub fn post(
   timeout: Int,
   sink: Sink,
 ) -> Outcome {
-  let deadline = clock.monotonic_ms() + clock.delay_ms(timeout)
+  let deadline = albedo_clock.monotonic_ms() + albedo_clock.delay_ms(timeout)
   let exchange = Exchange(url, headers, in_session, Some(deadline), sink)
   case transport.open(url, headers, frame, timeout) {
     Error(transport.TimedOut) -> TimedOut
@@ -142,7 +142,7 @@ fn resume(
 ) -> Outcome {
   let assert Some(deadline) = exchange.deadline
   let wait = option.unwrap(progress.retry, resume_ms) |> int.min(max_retry_ms)
-  let left = deadline - clock.monotonic_ms() - wait
+  let left = deadline - albedo_clock.monotonic_ms() - wait
   case progress.last_event, misses >= max_resumes || left <= 0 {
     "", _ | _, True -> Failed(ended_early)
     last_event, False -> {
@@ -451,7 +451,7 @@ fn events(
   case receive(exchange, connection) {
     Error(transport.TimedOut) -> Stopped(TimedOut)
     Error(error) -> {
-      let now = clock.monotonic_ms()
+      let now = albedo_clock.monotonic_ms()
       case exchange.deadline {
         Some(deadline) if deadline <= now -> Stopped(Failed(describe(error)))
         _ -> Ended(progress(parser, count))

@@ -1,7 +1,7 @@
-import albedo/clock
 import albedo/harness/sdk/note
 import albedo/harness/skills/catalog.{type Load, Load} as skills
 import albedo/openai_api/types
+import albedo_clock
 import gleam/dynamic/decode
 import gleam/json
 import gleam/option.{type Option, None, Some}
@@ -200,7 +200,7 @@ pub fn stamp(input: types.Input, at: Option(Int)) -> types.Input {
   case at {
     None -> input
     Some(milliseconds) -> {
-      let header = "[" <> clock.utc_iso(milliseconds) <> "]"
+      let header = "[" <> albedo_clock.utc_iso(milliseconds) <> "]"
       case input {
         types.User(text) -> types.User(header <> "\n" <> text)
         types.UserImage(text, images) ->

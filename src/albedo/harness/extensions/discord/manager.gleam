@@ -10,7 +10,6 @@
 //// other code can find it.
 
 import albedo/actor_call
-import albedo/clock
 import albedo/harness/extension/selection
 import albedo/harness/extensions/discord/ingest
 import albedo/harness/extensions/discord/ledger
@@ -18,6 +17,7 @@ import albedo/harness/extensions/discord/port
 import albedo/harness/sdk/input
 import albedo/harness/sdk/network
 import albedo/harness/sdk/storage
+import albedo_clock
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -188,7 +188,7 @@ pub fn request(
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   case message {
     Tick -> {
-      clock.send_after(state.self, tick_ms, Tick)
+      albedo_clock.send_after(state.self, tick_ms, Tick)
       actor.continue(reconciled(state))
     }
     Reconcile(reply) -> {
@@ -322,7 +322,7 @@ fn reconcile_bot(
             ..stop(live),
             fatal: False,
             failures: 0,
-            retry_at: clock.monotonic_ms(),
+            retry_at: albedo_clock.monotonic_ms(),
           ),
           "bot is disabled",
         ),
@@ -331,7 +331,11 @@ fn reconcile_bot(
       case live.route {
         Error(reason) -> put(state, row.id, disabled(stop(live), reason))
         Ok(route) ->
-          case live.bot, live.fatal, clock.monotonic_ms() >= live.retry_at {
+          case
+            live.bot,
+            live.fatal,
+            albedo_clock.monotonic_ms() >= live.retry_at
+          {
             Some(_), _, _ | None, True, _ | None, False, False ->
               put(state, row.id, live)
             None, False, True -> launch(state, row.id, live, route)
@@ -341,7 +345,7 @@ fn reconcile_bot(
 }
 
 fn fresh(token: String, route: Result(network.Route, String)) -> Live {
-  let now = clock.monotonic_ms()
+  let now = albedo_clock.monotonic_ms()
   Live(
     token,
     route,
@@ -419,7 +423,7 @@ fn failed(live: Live, reason: String) -> Live {
     ..live,
     bot: None,
     failures: failures,
-    retry_at: clock.monotonic_ms() + pause,
+    retry_at: albedo_clock.monotonic_ms() + pause,
     status: Status(
       ..live.status,
       state: "reconnecting",

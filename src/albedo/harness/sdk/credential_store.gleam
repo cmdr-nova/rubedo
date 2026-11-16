@@ -11,8 +11,8 @@
 //// `invalid` for content that is not the expected JSON, and `busy` when the
 //// settings lock stays held.
 
-import albedo/clock
 import albedo/harness/sdk/settings_store
+import albedo_clock
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -173,7 +173,7 @@ pub fn stale(path: String, max_age_ms: Int) -> Bool {
   case modified {
     Ok(#(kind, modified)) ->
       case kind == atom.create("regular") {
-        True -> !{ clock.system_ms() - modified * 1000 < max_age_ms }
+        True -> !{ albedo_clock.system_ms() - modified * 1000 < max_age_ms }
         False -> True
       }
     Error(_) -> True

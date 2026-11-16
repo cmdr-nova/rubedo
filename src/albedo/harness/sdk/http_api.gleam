@@ -3,9 +3,9 @@
 //// paging tokens. The daemon's HTTP adapter and extension services share
 //// these definitions so both follow the same wire conventions.
 
-import albedo/clock
 import albedo/harness/ssh
 import albedo/text_scalars
+import albedo_clock
 import albedo_protect
 import gleam/bit_array
 import gleam/bool
@@ -192,9 +192,9 @@ pub fn etag(encoded: String) -> String {
 pub type IdentityFailure {
   /// Not a lowercase UUIDv7.
   IdentityInvalid
-  /// Created more than five minutes ahead of the daemon's clock.
+  /// Created more than five minutes ahead of the daemon's albedo_clock.
   IdentityFuture
-  /// Created more than seven days before the daemon's clock.
+  /// Created more than seven days before the daemon's albedo_clock.
   IdentityExpired
 }
 
@@ -300,7 +300,7 @@ pub fn page_token(secret: String, binding: String, state: String) -> String {
   let payload =
     json.object([
       #("binding", json.string(binding)),
-      #("expires", json.int(clock.system_ms() + 900_000)),
+      #("expires", json.int(albedo_clock.system_ms() + 900_000)),
       #("state", json.string(state)),
     ])
     |> json.to_string
@@ -361,7 +361,7 @@ pub fn page_state(
   }
   case decode.run(payload, continuation) {
     Ok(#(bound, state, expires)) if bound == binding ->
-      case expires > clock.system_ms() {
+      case expires > albedo_clock.system_ms() {
         True -> Ok(state)
         False -> Error(ContinuationExpired)
       }

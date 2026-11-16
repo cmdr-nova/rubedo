@@ -1,11 +1,11 @@
 //// Read-only storage accounting. SQL stays on the store owner; filesystem
 //// inspection runs in the HTTP request process after the projection returns.
 
-import albedo/clock
 import albedo/daemon/disk
 import albedo/harness/kernel/cell_storage
 import albedo/harness/sdk/store
 import albedo/text_scalars
+import albedo_clock
 import gleam/bool
 import gleam/dict
 import gleam/dynamic/decode
@@ -69,7 +69,7 @@ fn inspect(home: String, sessions: List(String)) -> Result(Filesystem, String) {
   // Native mtimes have second precision. Strict comparison conservatively
   // delays eligibility by less than a second instead of marking a newer file
   // old.
-  let cutoff = clock.system_seconds() - 30 * 24 * 60 * 60
+  let cutoff = albedo_clock.system_seconds() - 30 * 24 * 60 * 60
   let known = set.from_list(sessions)
   use kernels <- result.try(storage_files(
     disk.join(home, "kernels"),

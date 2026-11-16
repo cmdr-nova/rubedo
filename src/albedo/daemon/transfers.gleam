@@ -8,7 +8,6 @@
 
 import albedo/harness/sdk/session_info
 
-import albedo/clock
 import albedo/daemon/mail
 import albedo/daemon/migrations/pending_inputs_inbox
 import albedo/daemon/transfer_files
@@ -17,6 +16,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/store
 import albedo/transfer.{type Adapter, type Occurrence, type Segment}
 import albedo/transfer/codec
+import albedo_clock
 import albedo_protect
 import gleam/bit_array
 import gleam/bool
@@ -251,7 +251,7 @@ pub fn export(
           Error(refusal)
         }
         Ok(manifest) -> {
-          let now = clock.system_ms()
+          let now = albedo_clock.system_ms()
           use _ <- result.try(
             store.write(
               ledger,
@@ -692,7 +692,7 @@ pub fn stage(
       let dir = directory(home, id, Import)
       use _ <- result.try(native(transfer_files.remove_tree(dir)))
       use _ <- result.try(native(transfer_files.ensure_dir(dir)))
-      let now = clock.system_ms()
+      let now = albedo_clock.system_ms()
       use _ <- result.try(
         store.write(
           ledger,
@@ -910,7 +910,7 @@ pub fn ready(
             <> quoted_role(Import)
             <> " AND state="
             <> quoted(Staging),
-          [sqlight.int(clock.system_ms()), sqlight.text(id)],
+          [sqlight.int(albedo_clock.system_ms()), sqlight.text(id)],
         )
         |> native,
       )
@@ -1177,7 +1177,7 @@ pub fn activate(
           <> quoted(Ready),
         [
           sqlight.text(encode_activation(Activation(..fresh(), profiles:))),
-          sqlight.int(clock.system_ms()),
+          sqlight.int(albedo_clock.system_ms()),
           sqlight.text(id),
         ],
       )
@@ -1198,7 +1198,7 @@ pub fn cancel(
   adopt: fn(String) -> Nil,
 ) -> Result(Status, Refusal) {
   use found <- result.try(imported(ledger, id))
-  let now = clock.system_ms()
+  let now = albedo_clock.system_ms()
   use _ <- result.try(case found.state, found.activation.offsets {
     Staging, _ | Ready, _ | Importing, None ->
       store.write(
@@ -1738,7 +1738,7 @@ fn transact(
             [
               sqlight.text(state_name(next)),
               sqlight.text(encode_activation(activation)),
-              sqlight.int(clock.system_ms()),
+              sqlight.int(albedo_clock.system_ms()),
               sqlight.text(id),
             ],
           )
@@ -1770,7 +1770,7 @@ fn failed(
               sqlight.text(encode_activation(
                 Activation(..found.activation, error: Some(refusal)),
               )),
-              sqlight.int(clock.system_ms()),
+              sqlight.int(albedo_clock.system_ms()),
               sqlight.text(id),
             ],
           )
@@ -1799,7 +1799,7 @@ fn unready(
       sqlight.text(encode_activation(
         Activation(..fresh(), error: Some(refusal)),
       )),
-      sqlight.int(clock.system_ms()),
+      sqlight.int(albedo_clock.system_ms()),
       sqlight.text(id),
     ],
   )
@@ -2082,7 +2082,7 @@ fn activation_decoder() -> decode.Decoder(Activation) {
 
 /// Removes inactive transfers untouched for seven days, files then receipt.
 pub fn expire(ledger: store.Store, home: String) -> Result(Nil, String) {
-  let cutoff = clock.system_ms() - expiry_ms
+  let cutoff = albedo_clock.system_ms() - expiry_ms
   use stale <- result.try(
     store.read(
       ledger,

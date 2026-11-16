@@ -1,5 +1,5 @@
-import albedo/clock
 import albedo/harness/sdk/getenv
+import albedo_clock
 import gleam/int
 import gleam/io
 import gleam/option.{Some}
@@ -8,7 +8,7 @@ import gleam/option.{Some}
 pub fn measure(stage: String, run: fn() -> a) -> a {
   case getenv.lookup("ALBEDO_BOOT_TIMING") {
     Some("1") -> {
-      let began = clock.monotonic_ms()
+      let began = albedo_clock.monotonic_ms()
       let value = run()
       finished(stage, began)
       value
@@ -25,9 +25,9 @@ pub fn finished(stage: String, began: Int) -> Nil {
         "startup timing: "
         <> stage
         <> " "
-        <> int.to_string(clock.monotonic_ms() - began)
+        <> int.to_string(albedo_clock.monotonic_ms() - began)
         <> " ms at "
-        <> int.to_string(clock.system_ms()),
+        <> int.to_string(albedo_clock.system_ms()),
       )
     _ -> Nil
   }

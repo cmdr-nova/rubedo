@@ -1,6 +1,6 @@
-import albedo/clock
 import albedo/harness/sdk/sessions
 import albedo/harness/sdk/storage
+import albedo_clock
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
@@ -218,7 +218,7 @@ pub fn save(
   every: Option(Int),
 ) -> Result(Job, Error) {
   use _ <- result.try(validate(kind, prompt, Some(delay), every))
-  let next = clock.system_seconds() + delay
+  let next = albedo_clock.system_seconds() + delay
   let args = [
     sqlight.text(kind),
     sqlight.text(prompt),

@@ -2,7 +2,6 @@
 //// fake provider of the E2E suite never sends the signatures and repeated
 //// copies real providers do, so those shapes are rendered here.
 
-import albedo/clock
 import albedo/daemon/conversation
 import albedo/harness/kernel/result_view as python_view
 import albedo/harness/runtime
@@ -12,6 +11,7 @@ import albedo/harness/sdk/storage
 import albedo/harness/sdk/tool
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
+import albedo_clock
 import gleam/json
 import gleam/option.{None, Some}
 import gleam/set
@@ -58,7 +58,8 @@ pub fn arguments_that_are_not_an_object_stay_as_sent_test() -> Nil {
 pub fn stamp_formats_utc_user_and_tool_inputs_without_touching_assistant_test() -> Nil {
   // 2026-11-13T17:24:03Z = 1794590643s
   let at = Some(1_794_590_643_000)
-  clock.utc_iso(1_794_590_643_000) |> should.equal("2026-11-13T17:24:03Z")
+  albedo_clock.utc_iso(1_794_590_643_000)
+  |> should.equal("2026-11-13T17:24:03Z")
   transcript.stamp(types.User("hello"), at)
   |> should.equal(types.User("[2026-11-13T17:24:03Z]\nhello"))
   transcript.stamp(types.Assistant("reply"), at)

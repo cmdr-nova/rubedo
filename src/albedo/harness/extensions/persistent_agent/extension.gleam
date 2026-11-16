@@ -15,7 +15,6 @@
 //// The former honours runtime death at its next receive. A synchronous form
 //// call can delay that receive, so owner cleanup has no hard deadline.
 
-import albedo/clock
 import albedo/harness/compaction
 import albedo/harness/extensions/lcm/core as lcm
 import albedo/harness/extensions/lcm/graph
@@ -34,6 +33,7 @@ import albedo/harness/sdk/worker
 import albedo/harness/size
 import albedo/openai_api/types
 import albedo/text_scalars
+import albedo_clock
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
@@ -652,7 +652,7 @@ fn consolidate(
   use failed <- result.try(failures.recent(
     context.storage,
     context.session,
-    clock.system_ms(),
+    albedo_clock.system_ms(),
   ))
   consolidating(
     config,
@@ -749,7 +749,7 @@ fn consolidating(
                 context.storage,
                 context.session,
                 node_ids(batch),
-                clock.system_ms(),
+                albedo_clock.system_ms(),
               )
               |> result.replace(#(written, [batch, ..refused], errors))
           }

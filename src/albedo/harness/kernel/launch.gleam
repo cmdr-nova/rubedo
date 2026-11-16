@@ -3,10 +3,10 @@
 //// socket. Adoption is reported only after the kernel socket accepts a
 //// connection, and the spare's owner retains checked process cleanup.
 
-import albedo/clock
 import albedo/harness/kernel/environment
 import albedo/harness/kernel/native
 import albedo/harness/sdk/getenv
+import albedo_clock
 import gleam/bytes_tree.{type BytesTree}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -202,7 +202,7 @@ fn relay_loop(
     |> native.select_socket(connection, FromKernel)
     |> process.select_map(commands(process.self(), owner), FromOwner)
     |> process.select_specific_monitor(watch, fn(_) { OwnerDown })
-  case process.selector_receive(selector, clock.delay_ms(100)) {
+  case process.selector_receive(selector, albedo_clock.delay_ms(100)) {
     Ok(FromKernel(native.Received(data))) -> {
       process.send(to_owner, Data(data))
       relay_loop(owner, watch, to_owner, connection)

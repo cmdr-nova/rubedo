@@ -2,9 +2,9 @@
 //// session is deleted. A session's catalog bounds how many names it can
 //// load, so a session holds at most a few hundred rows.
 
-import albedo/clock
 import albedo/harness/sdk/storage
 import albedo/harness/skills/catalog
+import albedo_clock
 import gleam/dynamic/decode
 import gleam/json
 import gleam/option
@@ -42,7 +42,7 @@ pub fn record(
   session: String,
   load: catalog.Load,
 ) -> Result(Nil, String) {
-  let now = clock.system_seconds()
+  let now = albedo_clock.system_seconds()
   storage.write(
     handle,
     "INSERT INTO skill_loads(session,name,scope,source,first_at,last_at) VALUES(?,?,?,?,?,?) ON CONFLICT(session,name) DO UPDATE SET count=count+1,scope=excluded.scope,source=excluded.source,last_at=excluded.last_at",

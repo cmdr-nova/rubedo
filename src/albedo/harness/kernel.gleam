@@ -1,6 +1,5 @@
 //// One trusted CPython process per session. POSIX, Python 3.11+.
 
-import albedo/clock
 import albedo/harness/kernel/cell_status.{type CellStatus}
 import albedo/harness/kernel/driver
 import albedo/harness/kernel/environment
@@ -16,6 +15,7 @@ import albedo/harness/sdk/store
 import albedo/harness/ssh
 import albedo/openai_api/types
 import albedo/text_scalars
+import albedo_clock
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -485,8 +485,8 @@ pub fn stop_recorded_instance(
 /// directory. A failed stop keeps the orphan for the next sweep, unless it is
 /// past the cap.
 pub fn reap_orphans(store: store.Store, idle_ms: Int) -> Nil {
-  let now = clock.system_ms()
-  let limit = clock.delay_ms(idle_ms)
+  let now = albedo_clock.system_ms()
+  let limit = albedo_clock.delay_ms(idle_ms)
   link.orphans(store)
   |> list.index_map(fn(orphan, index) {
     let #(record, orphaned_at) = orphan

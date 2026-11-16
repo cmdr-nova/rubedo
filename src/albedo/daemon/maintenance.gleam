@@ -4,7 +4,6 @@ import albedo/daemon/host_memory
 import albedo/harness/sdk/session_info
 
 import albedo/actor_call
-import albedo/clock
 import albedo/daemon/active_output_store
 import albedo/daemon/conversation
 import albedo/daemon/disk
@@ -19,6 +18,7 @@ import albedo/daemon/transcript_text
 import albedo/harness/kernel as python
 import albedo/harness/runtime
 import albedo/harness/sdk/store
+import albedo_clock
 import gleam/int
 import gleam/io
 import gleam/list
@@ -81,8 +81,10 @@ pub fn run(sweep: Sweep) -> Nil {
     }
     False -> Nil
   }
-  let deadline = clock.monotonic_ms() + text_index_ms
-  transcript_text.drain(sweep.ledger, fn() { clock.monotonic_ms() < deadline })
+  let deadline = albedo_clock.monotonic_ms() + text_index_ms
+  transcript_text.drain(sweep.ledger, fn() {
+    albedo_clock.monotonic_ms() < deadline
+  })
   host_memory.collect_idle()
 }
 
@@ -440,7 +442,7 @@ fn reclaim_files(
   known: List(String),
 ) -> #(Int, Int) {
   let folder = disk.join(home, "kernels")
-  let now = clock.system_seconds()
+  let now = albedo_clock.system_seconds()
   list.fold(disk.list(folder), #(0, 0), fn(total, name) {
     case filename_extension(name) == ".state" {
       False -> total

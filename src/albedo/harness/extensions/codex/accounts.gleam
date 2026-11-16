@@ -1,6 +1,5 @@
 //// ChatGPT subscription policy. The shared credential SDK owns guarded storage.
 
-import albedo/clock
 import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/http
@@ -10,6 +9,7 @@ import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/usage_feed
 import albedo/openai_api/types
 import albedo/text_scalars
+import albedo_clock
 import gleam/bit_array
 import gleam/bool
 import gleam/dict
@@ -221,7 +221,7 @@ pub fn renew(
 ) -> Result(credentials.Stored(Account), String) {
   case
     option.unwrap(credentials.value(stored).expires, 0)
-    > clock.system_ms() + 60_000
+    > albedo_clock.system_ms() + 60_000
   {
     True -> Ok(stored)
     False -> {
@@ -229,7 +229,8 @@ pub fn renew(
         credentials.renew(stored, decoder(), identity, encode, fn(current) {
           case
             valid(current),
-            option.unwrap(current.expires, 0) > clock.system_ms() + 60_000
+            option.unwrap(current.expires, 0)
+            > albedo_clock.system_ms() + 60_000
           {
             False, _ -> Error("stored Codex credential is invalid")
             True, True -> Ok(current)
@@ -250,7 +251,8 @@ pub fn renew(
           let value = credentials.value(current)
           case
             valid(value)
-            && option.unwrap(value.expires, 0) > clock.system_ms() + 60_000
+            && option.unwrap(value.expires, 0)
+            > albedo_clock.system_ms() + 60_000
           {
             True -> Ok(current)
             False -> renewed
@@ -313,7 +315,7 @@ pub fn parse_refresh(
         Account(
           access,
           first([refresh, previous.refresh]),
-          Some(clock.system_ms() + seconds * 1000),
+          Some(albedo_clock.system_ms() + seconds * 1000),
           first([id, previous.account_id]),
           first([user, previous.user_id]),
           first([email, previous.email]),
@@ -367,7 +369,7 @@ pub fn exchange(
             Account(
               access,
               refresh,
-              Some(clock.system_ms() + float.round(seconds *. 1000.0)),
+              Some(albedo_clock.system_ms() + float.round(seconds *. 1000.0)),
               first([id, fallback_id]),
               first([user, fallback_user]),
               first([email, fallback_email]),
@@ -468,7 +470,7 @@ pub fn limited(
     credentials.order("codex", bound, "", identity, None)
     |> list.find(fn(value) {
       identity(credentials.value(value)) != identity(credentials.value(stored))
-      && credentials.until(value, None) <= clock.system_ms()
+      && credentials.until(value, None) <= albedo_clock.system_ms()
     })
     |> result.map(fn(value) { describe(credentials.value(value)) })
     |> result.unwrap("")

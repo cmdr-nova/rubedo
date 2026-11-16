@@ -3,7 +3,6 @@
 //// attachment, and paging. The shared failure, reply, and request decoding
 //// contract lives in `albedo/harness/sdk/http_api`.
 
-import albedo/clock
 import albedo/daemon/acp
 import albedo/daemon/operations
 import albedo/daemon/refusal
@@ -14,6 +13,7 @@ import albedo/harness/location
 import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/text_scalars
+import albedo_clock
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto
@@ -120,7 +120,7 @@ pub fn read_chunked(
   case chunked_source(connection) {
     Error(Nil) -> Error(mist.MalformedBody)
     Ok(#(buffered, receive)) -> {
-      let source = Source(receive, clock.monotonic_ms() + 15_000)
+      let source = Source(receive, albedo_clock.monotonic_ms() + 15_000)
       case chunks(source, buffered, limit, []) {
         Ok(#(body, <<>>)) -> Ok(body)
         Ok(_) | Error(Malformed) -> Error(mist.MalformedBody)
@@ -309,7 +309,7 @@ fn exact(
 }
 
 fn receive(source: Source, amount: Int) -> Result(BitArray, ChunkError) {
-  let timeout = source.deadline - clock.monotonic_ms()
+  let timeout = source.deadline - albedo_clock.monotonic_ms()
   use <- bool.guard(timeout <= 0, Error(Malformed))
   case source.receive(amount, timeout) {
     Ok(bytes) if bytes != <<>> -> Ok(bytes)

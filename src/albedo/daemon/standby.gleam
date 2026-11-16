@@ -5,11 +5,11 @@
 //// of those steps, the socket, the descriptor ports, the relay process and
 //// the halts.
 
-import albedo/clock
 import albedo/daemon/build_identity
 import albedo/harness/sdk/getenv
 import albedo/harness/sdk/port_program
 import albedo/harness/sdk/priv
+import albedo_clock
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -82,11 +82,13 @@ fn alive(pid: Int) -> Bool {
       port_program.Hide,
       port_program.StderrToStdout,
     ])
-  await_status(port, clock.monotonic_ms() + 5000)
+  await_status(port, albedo_clock.monotonic_ms() + 5000)
 }
 
 fn await_status(port: Port, deadline: Int) -> Bool {
-  case port_program.next(port, int.max(0, deadline - clock.monotonic_ms())) {
+  case
+    port_program.next(port, int.max(0, deadline - albedo_clock.monotonic_ms()))
+  {
     Ok(port_program.Exited(status)) -> status == 0
     Ok(_) -> await_status(port, deadline)
     Error(Nil) -> False

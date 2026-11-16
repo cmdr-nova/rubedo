@@ -107,7 +107,7 @@ Every other kernel module is private to core, including
 [harness base](#the-harness-base) modules, along with link, launch, recovery,
 termination, and cell storage. Reach the kernel through Python bindings and host
 routes, not by driving cells. Shared helpers outside the SDK are
-[`albedo/clock`](../src/albedo/clock.gleam),
+[`albedo_clock`](../packages/albedo_clock/src/albedo_clock.gleam),
 [`albedo/text_scalars`](../src/albedo/text_scalars.gleam), and
 [`albedo/actor_call`](../src/albedo/actor_call.gleam). Transfer adapters import
 [`albedo/transfer`](../src/albedo/transfer.gleam) for the `Adapter`, `Table`,

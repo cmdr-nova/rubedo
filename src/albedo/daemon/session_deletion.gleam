@@ -1,7 +1,7 @@
 //// Delete an observed family with bounded results and actual stop outcomes.
 
-import albedo/clock
 import albedo/text_scalars
+import albedo_clock
 
 import albedo/daemon/acp_attachments
 import albedo/daemon/bus
@@ -55,7 +55,12 @@ pub fn execute(
   let admission = case session.live(request.session) {
     Some(worker) -> session.claim_deletion(worker, request, token)
     None ->
-      family.claim_deletion(ledger, request, token, clock.monotonic_ms() + 5000)
+      family.claim_deletion(
+        ledger,
+        request,
+        token,
+        albedo_clock.monotonic_ms() + 5000,
+      )
   }
   use claim <- result.try(case admission {
     Ok(claim) -> Ok(claim)
@@ -81,7 +86,13 @@ fn finish(
 ) -> Result(Report, String) {
   let ledger = runtime.ledger(host)
   let deletion =
-    Deletion(host, home, claim, clock.monotonic_ms() + 30_000, on_deleted)
+    Deletion(
+      host,
+      home,
+      claim,
+      albedo_clock.monotonic_ms() + 30_000,
+      on_deleted,
+    )
   let outcome = walk(deletion, None, Progress([], dict.new()))
   let released = family.release_deletion(ledger, claim)
   use report <- result.try(outcome)
@@ -97,7 +108,7 @@ pub fn discard_unused_acp(
 ) -> Result(Nil, String) {
   let ledger = runtime.ledger(host)
   // Leave time for session/new to acquire its first attachment.
-  let cutoff = clock.system_ms() - clock.delay_ms(60_000)
+  let cutoff = albedo_clock.system_ms() - albedo_clock.delay_ms(60_000)
   use candidates <- result.try(family.unused_acp_sessions(ledger, cutoff))
   list.try_each(candidates, fn(id) {
     use claim <- result.try(acp_attachments.claim_unused(
@@ -128,12 +139,12 @@ fn walk(
     deletion.claim,
     after_member,
   ))
-  case members, clock.monotonic_ms() >= deletion.deadline {
+  case members, albedo_clock.monotonic_ms() >= deletion.deadline {
     [], _ | _, True -> report(ledger, deletion.claim, progress)
     _, False -> {
       let progress =
         list.fold(members, progress, fn(progress, member) {
-          let remaining_ms = deletion.deadline - clock.monotonic_ms()
+          let remaining_ms = deletion.deadline - albedo_clock.monotonic_ms()
           let removed = case remaining_ms <= 0 {
             True -> Error("deletion deadline reached")
             False -> remove(deletion, member.id, remaining_ms)

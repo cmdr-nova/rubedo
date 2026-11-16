@@ -30,7 +30,6 @@
 //// processes read without waiting for the driver.
 
 import albedo/cell_title
-import albedo/clock
 import albedo/harness/kernel/cell_status.{type CellStatus}
 import albedo/harness/kernel/frame as kernel_frame
 import albedo/harness/kernel/launch
@@ -48,6 +47,7 @@ import albedo/harness/kernel/wire
 import albedo/harness/sdk/term_codec
 import albedo/process_helpers
 import albedo/text_scalars
+import albedo_clock
 import albedo_protect
 import gleam/bit_array
 import gleam/bool
@@ -1137,7 +1137,12 @@ fn boot_driver(boot: Boot, reply: Subject(Result(Kernel, Error))) -> Nil {
   }
   case open_bridge(state, mode) {
     Ok(opened) ->
-      startup(opened, mode, reply, clock.monotonic_ms() + startup_timeout_ms)
+      startup(
+        opened,
+        mode,
+        reply,
+        albedo_clock.monotonic_ms() + startup_timeout_ms,
+      )
     Error(reason) -> process.send(reply, Error(Unavailable(reason)))
   }
 }
@@ -1311,7 +1316,8 @@ fn handshake(state: State, conn: Conn, first: List(String)) -> State {
     conn: Some(conn),
     acked: state.in_seq,
     greeted: False,
-    hello_by: clock.monotonic_ms() + clock.delay_ms(reattach_max_ms),
+    hello_by: albedo_clock.monotonic_ms()
+      + albedo_clock.delay_ms(reattach_max_ms),
   )
 }
 
@@ -1341,7 +1347,10 @@ fn startup(
   deadline: Int,
 ) -> Nil {
   let after =
-    int.max(1, hello_deadline(state, mode, deadline) - clock.monotonic_ms())
+    int.max(
+      1,
+      hello_deadline(state, mode, deadline) - albedo_clock.monotonic_ms(),
+    )
   let selector =
     process.new_selector()
     |> process.select_map(ticks(process.self()), StartTick)
@@ -1633,7 +1642,7 @@ fn loop(state: State) -> Nil {
     |> select_conn(state.conn, FromKernel)
     |> process.select_monitors(Down)
     |> process.select_other(fn(_) { Ignored })
-  case process.selector_receive(selector, clock.delay_ms(100)) {
+  case process.selector_receive(selector, albedo_clock.delay_ms(100)) {
     Ok(FromCaller(request)) -> requested(request, state)
     Ok(FromTimer(tick)) -> ticked(tick, state)
     Ok(FromKernel(event)) -> kernel_event(event, state)
@@ -1661,7 +1670,7 @@ fn requested(request: Request, state: State) -> Nil {
             Ok(sent) -> {
               let tag = reference.new()
               let timer =
-                clock.send_after(
+                albedo_clock.send_after(
                   ticks(process.self()),
                   timeout,
                   CellDeadline(tag),
@@ -1700,10 +1709,15 @@ fn requested(request: Request, state: State) -> Nil {
     }
     OpenClaims(reply) -> {
       process.send(reply, Nil)
-      loop(State(..state, claims_by: clock.monotonic_ms() + claim_timeout_ms))
+      loop(
+        State(
+          ..state,
+          claims_by: albedo_clock.monotonic_ms() + claim_timeout_ms,
+        ),
+      )
     }
     Ask(reply, kind, fields, Claims) -> {
-      case recovery.claim_wait(state.claims_by, clock.monotonic_ms()) {
+      case recovery.claim_wait(state.claims_by, albedo_clock.monotonic_ms()) {
         Ok(left) ->
           process.send(
             requests(process.self()),
@@ -1727,7 +1741,11 @@ fn requested(request: Request, state: State) -> Nil {
       case send(frame, state) {
         Ok(sent) -> {
           let timer =
-            clock.send_after(ticks(process.self()), timeout, AskTimeout(rid))
+            albedo_clock.send_after(
+              ticks(process.self()),
+              timeout,
+              AskTimeout(rid),
+            )
           loop(
             State(
               ..sent,
@@ -1834,7 +1852,7 @@ fn stop_one_job(
             Ok(sent) -> {
               let tag = reference.new()
               let timer =
-                clock.send_after(
+                albedo_clock.send_after(
                   ticks(process.self()),
                   remote_stop_timeout_ms,
                   StopTimeout(id, tag),
@@ -2018,7 +2036,7 @@ fn bridge_lost(state: State, gone_reported: Bool) -> Nil {
 fn reattach_later(state: State) -> State {
   let token = reference.new()
   let _ =
-    clock.send_after(
+    albedo_clock.send_after(
       ticks(process.self()),
       backoff(state),
       ReattachTimer(token),
@@ -2041,7 +2059,7 @@ fn lost_at(state: State) -> State {
       place(state),
       state.give_up,
       state.grace,
-      clock.monotonic_ms(),
+      albedo_clock.monotonic_ms(),
     ),
   )
 }
@@ -2056,7 +2074,7 @@ fn reattach(state: State) -> Nil {
       place(state),
       state.retries,
       state.give_up,
-      clock.monotonic_ms(),
+      albedo_clock.monotonic_ms(),
     )
   {
     recovery.Expire -> expire(state)
@@ -2155,7 +2173,7 @@ fn await_hello(state: State) -> State {
   case state.remote, state.conn {
     None, Some(conn) -> {
       let _ =
-        clock.send_after(
+        albedo_clock.send_after(
           ticks(process.self()),
           reattach_max_ms,
           HelloTimeout(conn),
@@ -2229,7 +2247,8 @@ fn schedule_ack(state: State) -> State {
   case state.flush_armed {
     True -> state
     False -> {
-      let _ = clock.send_after(ticks(process.self()), ack_delay_ms, FlushAck)
+      let _ =
+        albedo_clock.send_after(ticks(process.self()), ack_delay_ms, FlushAck)
       State(..state, flush_armed: True)
     }
   }
@@ -2669,7 +2688,7 @@ fn track(received: kernel_frame.Frame, state: State) -> State {
           let group =
             supervision.Proc(
               ..supervision.group_of(frame),
-              started: Some(clock.system_ms()),
+              started: Some(albedo_clock.system_ms()),
             )
           owns(state, dict.insert(state.groups, id, group))
         }
@@ -2764,7 +2783,11 @@ fn interrupt_active(state: State, reason: String) -> State {
     None -> state
     Some(active) -> {
       let _ =
-        clock.send_after(ticks(process.self()), 2000, CellKill(active.tag))
+        albedo_clock.send_after(
+          ticks(process.self()),
+          2000,
+          CellKill(active.tag),
+        )
       send_best_effort(
         json.object([
           #("type", json.string("interrupt")),
@@ -2810,10 +2833,10 @@ fn starting(id: String, data: String, timeout: Int, state: State) -> State {
           id,
           Started(
             timeout:,
-            at: clock.monotonic_ms(),
+            at: albedo_clock.monotonic_ms(),
             summary: first_line(code),
             durable:,
-            started_at: clock.system_ms(),
+            started_at: albedo_clock.system_ms(),
             title: cell_title.first_line(code),
           ),
         ),
@@ -2886,10 +2909,10 @@ fn backgrounded(
   synthesized: Bool,
   state: State,
 ) -> State {
-  let left = int.max(0, entry.at + entry.timeout - clock.monotonic_ms())
+  let left = int.max(0, entry.at + entry.timeout - albedo_clock.monotonic_ms())
   let due = case synthesized {
-    True -> clock.delay_ms(left)
-    False -> left + clock.delay_ms(backstop_grace_ms)
+    True -> albedo_clock.delay_ms(left)
+    False -> left + albedo_clock.delay_ms(backstop_grace_ms)
   }
   let token = reference.new()
   let _ = process.send_after(ticks(process.self()), due, Backstop(id, token))
@@ -2919,7 +2942,7 @@ fn backstop(id: String, token: Reference, state: State) -> State {
     Ok(cell), None if cell.timer == token -> {
       // Out of reach: the kernel keeps running it. Look again once attached.
       let _ =
-        clock.send_after(
+        albedo_clock.send_after(
           ticks(process.self()),
           reattach_max_ms,
           Backstop(id, token),
@@ -2928,7 +2951,7 @@ fn backstop(id: String, token: Reference, state: State) -> State {
     }
     Ok(cell), Some(_) if cell.timer == token -> {
       let _ =
-        clock.send_after(
+        albedo_clock.send_after(
           ticks(process.self()),
           backstop_kill_ms,
           BackstopKill(id, token),
@@ -2964,7 +2987,8 @@ fn arm_probe(state: State) -> State {
     False, Some(_) ->
       case watched(state) {
         True -> {
-          let _ = clock.send_after(ticks(process.self()), probe_ms, ProbeTick)
+          let _ =
+            albedo_clock.send_after(ticks(process.self()), probe_ms, ProbeTick)
           State(..state, probe_armed: True)
         }
         False -> state
@@ -3021,7 +3045,7 @@ fn probe_answered(seq: Int, state: State) -> State {
 
 fn probe_missed(state: State) -> Probed {
   let misses = state.probe_misses + 1
-  let now = clock.monotonic_ms()
+  let now = albedo_clock.monotonic_ms()
   let sample = sample(state)
   let first = wedge.window(state.probe_cpu, sample, now)
   let state = State(..state, probe_misses: misses, probe_cpu: first)
@@ -3073,13 +3097,13 @@ fn unbounded(state: State) -> Bool {
 }
 
 fn silent_ms(state: State) -> Int {
-  wedge.silent_ms(state.probe_cpu, clock.monotonic_ms())
+  wedge.silent_ms(state.probe_cpu, albedo_clock.monotonic_ms())
 }
 
 fn synthesize_background(verdict: wedge.Verdict, state: State) -> State {
   case state.active {
     Some(active) -> {
-      let now = clock.monotonic_ms()
+      let now = albedo_clock.monotonic_ms()
       let threshold = wedge.background_threshold_ms()
       case dict.get(state.started, active.id) {
         Ok(entry) if now - entry.at >= threshold -> {
@@ -3172,7 +3196,7 @@ fn answer_wedged(note: String, state: State) -> State {
       let _ = process.cancel_timer(active.timer)
       process.demonitor_process(active.caller)
       let ran = case dict.get(state.started, active.id) {
-        Ok(entry) -> seconds(clock.monotonic_ms() - entry.at)
+        Ok(entry) -> seconds(albedo_clock.monotonic_ms() - entry.at)
         Error(Nil) -> 0.0
       }
       process.send(
@@ -3203,7 +3227,7 @@ fn journal_wedged(note: String, state: State) -> Nil {
   case dict.is_empty(state.running) {
     True -> Nil
     False -> {
-      let now = clock.monotonic_ms()
+      let now = albedo_clock.monotonic_ms()
       let cells =
         dict.to_list(state.running)
         |> list.map(fn(entry) {
@@ -3517,7 +3541,8 @@ fn shutdown_state(
   let jobs = asked.groups
   let #(settled, shutdown_jobs) = case asked.exited || asked.conn == None {
     True -> #(asked, jobs)
-    False -> await_exit(asked, clock.monotonic_ms() + shutdown_grace_ms, jobs)
+    False ->
+      await_exit(asked, albedo_clock.monotonic_ms() + shutdown_grace_ms, jobs)
   }
   // The leader exiting does not prove its group empty: plain subprocesses
   // from a cell inherit the kernel group and can outlive it.
@@ -3564,7 +3589,7 @@ fn await_exit(
   jobs: Dict(String, Proc),
 ) -> #(State, Dict(String, Proc)) {
   let known = dict.merge(jobs, state.groups)
-  let now = clock.monotonic_ms()
+  let now = albedo_clock.monotonic_ms()
   case now >= deadline {
     True -> #(state, known)
     False -> {

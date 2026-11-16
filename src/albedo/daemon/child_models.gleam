@@ -6,7 +6,6 @@
 //// answers every request in the daemon, and an endpoint that never answers
 //// once held it for seconds per spawn, failing every request meanwhile.
 
-import albedo/clock
 import albedo/daemon/conversation
 import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/session_provider
@@ -14,6 +13,7 @@ import albedo/harness/runtime
 import albedo/harness/sdk/model_lists
 import albedo/harness/sdk/profiles as configuration
 import albedo/text_scalars
+import albedo_clock
 import gleam/dict
 import gleam/erlang/process
 import gleam/int
@@ -42,7 +42,7 @@ fn lookup(host: runtime.Runtime, home: String) -> Lookup {
   Lookup(
     host,
     session_provider.profile_endpoints(home),
-    clock.monotonic_ms() + model_lists.first_wait_ms(),
+    albedo_clock.monotonic_ms() + model_lists.first_wait_ms(),
   )
 }
 
@@ -293,7 +293,7 @@ fn concurrently(
   let received =
     process.receive(
       reply,
-      int.max(0, lookup.deadline - clock.monotonic_ms()) + 1000,
+      int.max(0, lookup.deadline - albedo_clock.monotonic_ms()) + 1000,
     )
     |> result.unwrap(dict.new())
   list.index_map(items, fn(_, index) {
@@ -312,7 +312,10 @@ fn collect(
     True -> received
     False ->
       case
-        process.receive(answers, int.max(0, deadline - clock.monotonic_ms()))
+        process.receive(
+          answers,
+          int.max(0, deadline - albedo_clock.monotonic_ms()),
+        )
       {
         Ok(#(index, value)) ->
           collect(

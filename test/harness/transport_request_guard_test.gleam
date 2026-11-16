@@ -2,13 +2,13 @@
 //// and pooled implicit replay bugs. Daemon E2E cannot insert a trusted host
 //// callback between socket acquisition and the first HTTP write.
 
-import albedo/clock
 import albedo/harness/extensions/bedrock/converse_http
 import albedo/openai_api
 import albedo/openai_api/refusal
 import albedo/openai_api/stream
 import albedo/openai_api/transport
 import albedo/openai_api/types
+import albedo_clock
 import gleam/option.{None}
 import gleam/result
 import gleam/string_tree
@@ -254,11 +254,11 @@ pub fn scopes_nest_restore_after_returns_and_raises_and_stay_process_local_test(
 
 pub fn expired_prewrite_authorization_refuses_without_shortening_timeout_test() -> Nil {
   let fixture = start(KeepAlive)
-  let expires_at = clock.monotonic_ms() - 1
+  let expires_at = albedo_clock.monotonic_ms() - 1
   transport.with_request_guard(
     fn() {
       connected(fixture, 1) |> should.be_true
-      case clock.monotonic_ms() >= expires_at {
+      case albedo_clock.monotonic_ms() >= expires_at {
         True -> Error("authorization expired")
         False -> Ok(Nil)
       }

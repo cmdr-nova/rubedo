@@ -2,7 +2,7 @@
 //// request carries its conversation, which is projected onto the profile's
 //// upstream and streamed back as Chat Completions.
 
-import albedo/clock
+import albedo_clock
 
 import albedo/harness/extensions/proxy/chat
 import albedo/harness/sdk/capability
@@ -279,7 +279,7 @@ fn complete(
   let reply =
     chat.Reply(
       chat.id(ids.unique_int()),
-      clock.system_seconds(),
+      albedo_clock.system_seconds(),
       completion.requested,
     )
   case resolved, completion.stream {

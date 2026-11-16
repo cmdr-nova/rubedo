@@ -1,10 +1,10 @@
 //// Cloud Code Assist project provisioning during browser sign-in. Onboarding
 //// polls the provider operation with the existing one-second/30-second budget.
 
-import albedo/clock
 import albedo/harness/extensions/antigravity/errors
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/http
+import albedo_clock
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -53,7 +53,7 @@ pub fn discover(
     True -> Ok(Nil)
     False -> {
       progress("provisioning the antigravity free tier")
-      let deadline = clock.monotonic_ms() + 30_000
+      let deadline = albedo_clock.monotonic_ms() + 30_000
       use operation <- result.try(call(
         context,
         "/v1internal:onboardUser",
@@ -131,7 +131,7 @@ fn settle(
     Complete -> Ok(Nil)
     Failed(reason) -> Error(reason)
     Pending(name) ->
-      case clock.monotonic_ms() + 1000 > deadline {
+      case albedo_clock.monotonic_ms() + 1000 > deadline {
         True -> Error("onboardUser timed out")
         False -> {
           process.sleep(1000)

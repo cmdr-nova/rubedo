@@ -1,6 +1,5 @@
 //// Actor-owned session data and its bounded event stream.
 
-import albedo/clock
 import albedo/daemon/active_output
 import albedo/daemon/active_output_store
 import albedo/daemon/bus
@@ -24,6 +23,7 @@ import albedo/harness/sdk/queue
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
+import albedo_clock
 import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/int
@@ -233,14 +233,14 @@ fn hold(state: State(message), event: view.Event) -> State(message) {
       )
     _ -> event
   }
-  let now = clock.monotonic_ms()
+  let now = albedo_clock.monotonic_ms()
   case state.pending_output, now - state.output_published_at >= frame_ms {
     [], True -> publish_output(State(..state, output_published_at: now), event)
     pending, _ -> {
       let timer = case state.output_timer {
         Some(timer) -> timer
         None ->
-          clock.send_after(
+          albedo_clock.send_after(
             state.self,
             int.max(0, state.output_published_at + frame_ms - now),
             state.publish_output,
@@ -268,7 +268,7 @@ pub fn flush_output(state: State(message)) -> State(message) {
           ..state,
           pending_output: [],
           output_timer: None,
-          output_published_at: clock.monotonic_ms(),
+          output_published_at: albedo_clock.monotonic_ms(),
         )
       list.fold(merge(pending, []), state, publish_output)
     }
@@ -360,7 +360,7 @@ fn arm_draft(state: State(message)) -> State(message) {
     None, True ->
       State(
         ..state,
-        draft_timer: Some(clock.send_after(
+        draft_timer: Some(albedo_clock.send_after(
           state.self,
           draft_ms,
           state.flush_draft,
@@ -451,7 +451,7 @@ pub fn watch_glances(state: State(message)) -> State(message) {
     [_, ..], None ->
       State(
         ..state,
-        glance_timer: Some(clock.send_after(
+        glance_timer: Some(albedo_clock.send_after(
           state.self,
           glance_ms,
           state.glances_due,
@@ -483,7 +483,9 @@ pub fn retry_pending(deadline: Int, monotonic_now: Int) -> Bool {
 }
 
 pub fn current_status(state: State(message)) -> session_activity.Status {
-  let blocking = case retry_pending(state.blocked_until, clock.monotonic_ms()) {
+  let blocking = case
+    retry_pending(state.blocked_until, albedo_clock.monotonic_ms())
+  {
     True -> state.blocking
     False -> None
   }

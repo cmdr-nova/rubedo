@@ -3,9 +3,9 @@
 //// deletion claims. The tables, their schema and the reads extensions use
 //// belong to `sdk/family`.
 
-import albedo/clock
 import albedo/harness/sdk/family as families
 import albedo/harness/sdk/session_identity.{type Stub, Member} as identity
+import albedo_clock
 
 import albedo/daemon/operations
 import albedo/daemon/refusal.{type Refusal}
@@ -373,7 +373,7 @@ pub fn claim_deletion(
 ) -> Result(DeletionClaim, Refusal) {
   store.query(ledger, fn(db) {
     store.transaction_with(db, refusal.Unavailable, fn() {
-      use _ <- result.try(case clock.monotonic_ms() >= deadline {
+      use _ <- result.try(case albedo_clock.monotonic_ms() >= deadline {
         True ->
           Error(refusal.Unavailable("deletion admission deadline reached"))
         False -> Ok(Nil)

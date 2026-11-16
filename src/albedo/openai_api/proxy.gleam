@@ -1,8 +1,8 @@
 //// SOCKS5 and HTTP CONNECT negotiation on a passive socket, before any
 //// origin bytes. The connector still verifies destination TLS through it.
 
-import albedo/clock
 import albedo/harness/sdk/network.{type Scheme, HttpConnect, Socks5h}
+import albedo_clock
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
@@ -132,7 +132,7 @@ fn send(socket: Socket, bytes: a) -> Result(Nil, Nil) {
 }
 
 fn read(socket: Socket, count: Int, deadline: Int) -> Result(BitArray, Nil) {
-  case deadline - clock.monotonic_ms() {
+  case deadline - albedo_clock.monotonic_ms() {
     left if left > 0 ->
       tcp_recv(socket, count, left) |> result.replace_error(Nil)
     _ -> Error(Nil)

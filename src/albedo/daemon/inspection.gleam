@@ -8,10 +8,10 @@
 //// `ALBEDO_INSPECT_EVERY=N` also appends a report to
 //// `$ALBEDO_HOME/inspect.log` every N seconds.
 
-import albedo/clock
 import albedo/daemon/lifecycle
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/getenv
+import albedo_clock
 import gleam/bit_array
 import gleam/crypto
 import gleam/dict
@@ -79,7 +79,7 @@ fn epmd() -> Result(Nil, String) {
     True -> Ok(Nil)
     False ->
       case charlist.to_string(os_cmd(charlist.from_string("epmd -daemon"))) {
-        "" -> await_epmd(clock.monotonic_ms() + epmd_wait_ms)
+        "" -> await_epmd(albedo_clock.monotonic_ms() + epmd_wait_ms)
         output -> Error("{epmd," <> string.inspect(output) <> "}")
       }
   }
@@ -89,7 +89,7 @@ fn await_epmd(deadline: Int) -> Result(Nil, String) {
   case epmd_answers() {
     True -> Ok(Nil)
     False ->
-      case clock.monotonic_ms() < deadline {
+      case albedo_clock.monotonic_ms() < deadline {
         True -> {
           process.sleep(10)
           await_epmd(deadline)
@@ -121,7 +121,7 @@ fn cookie(path: String) -> Atom {
 
 fn periodic(log: String, every: Int) -> Nil {
   process.sleep(every)
-  let stamp = rfc3339(clock.system_seconds())
+  let stamp = rfc3339(albedo_clock.system_seconds())
   let _ =
     append_file(log, ["=== ", charlist.to_string(stamp), "\n", report(), "\n"], [
       atom.create("append"),

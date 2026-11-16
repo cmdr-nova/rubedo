@@ -7,7 +7,7 @@
 //// `erlang:system_monitor` and the process and term inspection behind each
 //// line have no Gleam library, so they are bound here directly.
 
-import albedo/clock
+import albedo_clock
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
@@ -113,7 +113,7 @@ fn init(watching: process.Subject(Result(Nil, Nil)), options: Options) -> Nil {
       mapping: Stalled,
     )
     |> process.select_map(closed, Closed)
-  loop(options, events, closed, Window(clock.monotonic_ms(), 0, 0))
+  loop(options, events, closed, Window(albedo_clock.monotonic_ms(), 0, 0))
 }
 
 fn loop(
@@ -124,7 +124,7 @@ fn loop(
 ) -> Nil {
   case process.selector_receive_forever(events) {
     Stalled(event) -> {
-      let now = clock.monotonic_ms()
+      let now = albedo_clock.monotonic_ms()
       let window = roll(options, now, window)
       let overloaded = message_queue_len() > max_queue
       case window.lines < options.max_lines && !overloaded {

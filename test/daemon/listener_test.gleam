@@ -1,7 +1,7 @@
 /// A slow first start and a bounded restart are timing races E2E cannot
 /// set up on demand.
-import albedo/clock
 import albedo/daemon/listener
+import albedo_clock
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -39,11 +39,11 @@ pub fn a_bounded_listener_stops_after_its_failed_restarts_test() -> Nil {
     |> static_supervisor.start
   process.unlink(tree.pid)
   let _ = count("listener_test_calls")
-  let _ = clock.monotonic_ms()
+  let _ = albedo_clock.monotonic_ms()
   let start = fn() {
     // The start runs in the keeper, so its process dictionary counts calls.
     let call = count("listener_test_calls")
-    process.send(calls, #(call, clock.monotonic_ms()))
+    process.send(calls, #(call, albedo_clock.monotonic_ms()))
     case call {
       1 -> {
         process.link(tree.pid)
@@ -59,7 +59,7 @@ pub fn a_bounded_listener_stops_after_its_failed_restarts_test() -> Nil {
     listener.Bounded(2, fn() { process.send(stopped, Nil) }),
   )
   |> should.equal(Ok(Nil))
-  let killed = clock.monotonic_ms()
+  let killed = albedo_clock.monotonic_ms()
   // The keeper prints each restart and the give-up to stderr, the three
   // `listener ...` lines every gate log shows; "port taken" is this start's.
   process.kill(tree.pid)

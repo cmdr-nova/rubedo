@@ -3,7 +3,6 @@
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/session_info
 
-import albedo/clock
 import albedo/daemon/bus
 import albedo/daemon/conversation
 import albedo/daemon/events as view
@@ -26,6 +25,7 @@ import albedo/harness/sdk/store
 import albedo/openai_api
 import albedo/openai_api/types
 import albedo/text_scalars
+import albedo_clock
 import albedo_protect
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -378,7 +378,7 @@ fn start_job(
   let #(worker, stop) =
     session_run.supervised(
       owner,
-      clock.delay_ms(30_000),
+      albedo_clock.delay_ms(30_000),
       fn(stop) {
         albedo_protect.guarded(fn() {
           generate(host, home, info, owner, stop, initial_text)

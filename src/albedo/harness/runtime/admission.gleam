@@ -13,8 +13,8 @@
 //// Cell 2 counts the producer and the cleanup intents anchored to it.
 
 import albedo/actor_call
-import albedo/clock
 import albedo/process_helpers
+import albedo_clock
 import albedo_protect
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -406,7 +406,7 @@ fn reserve(
           bytes:,
           id:,
           generation: coerce(reference),
-          since: clock.monotonic_us(),
+          since: albedo_clock.monotonic_us(),
           relay: None,
           order: unique_order(),
           owned: False,
@@ -814,7 +814,7 @@ pub fn stats(pool: Pool) -> Dict(String, Int) {
         Free(..) -> Error(Nil)
       }
     })
-  let now = clock.monotonic_us()
+  let now = albedo_clock.monotonic_us()
   let count = fn(keep: fn(SlotRow) -> Bool) {
     list.length(list.filter(current, keep))
   }
@@ -1003,7 +1003,7 @@ fn relay_wait(relay: Relay(a), deadline: Option(Int)) -> Nil {
     Some(deadline) ->
       process.selector_receive(
         selector,
-        int.max(0, deadline - clock.monotonic_ms()),
+        int.max(0, deadline - albedo_clock.monotonic_ms()),
       )
   }
   let ticket = relay.ticket
@@ -1063,7 +1063,7 @@ pub fn required(
                   bytes: retained_bytes(message),
                   id: Some(id),
                   generation:,
-                  since: clock.monotonic_us(),
+                  since: albedo_clock.monotonic_us(),
                   relay: None,
                   order: unique_order(),
                   owned: True,
@@ -1152,7 +1152,7 @@ pub fn notice(pool: Pool, message: fn() -> a) -> Nil {
           bytes: retained_bytes(message),
           id: None,
           generation: undefined(),
-          since: clock.monotonic_us(),
+          since: albedo_clock.monotonic_us(),
           relay: None,
           order: unique_order(),
           owned: True,
@@ -1235,7 +1235,7 @@ pub fn submit_subject(
   failed: fn(String) -> Nil,
 ) -> Result(Ticket, Refusal) {
   let requester = process.self()
-  let deadline = clock.monotonic_ms() + timeout
+  let deadline = albedo_clock.monotonic_ms() + timeout
   submit(
     pool,
     class,
@@ -1412,7 +1412,7 @@ pub fn background(pool: Pool, run: fn() -> Nil) -> Result(Ticket, Refusal) {
               bytes:,
               id: None,
               generation: undefined(),
-              since: clock.monotonic_us(),
+              since: albedo_clock.monotonic_us(),
               relay: None,
               order: unique_order(),
               owned: True,

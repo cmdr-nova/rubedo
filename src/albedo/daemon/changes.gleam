@@ -13,7 +13,6 @@
 //// ssh for a remote host): facts and the base first, then the diff and the
 //// untracked files.
 
-import albedo/clock
 import albedo/daemon/disk
 import albedo/daemon/folders
 import albedo/harness/location
@@ -22,6 +21,7 @@ import albedo/harness/sdk/subprocess
 import albedo/harness/ssh
 import albedo/harness/vcs
 import albedo/text_scalars
+import albedo_clock
 import gleam/bit_array
 import gleam/bool
 import gleam/dict
@@ -167,8 +167,8 @@ pub fn read(
     found,
     NotARepository(runner.show(dir) <> " is not in a git or jj checkout"),
   ))
-  let started = clock.monotonic_ms()
-  let left = fn() { deadline_ms - { clock.monotonic_ms() - started } }
+  let started = albedo_clock.monotonic_ms()
+  let left = fn() { deadline_ms - { albedo_clock.monotonic_ms() - started } }
   let batch = fn(commands, reads) {
     case left() {
       remaining if remaining > 0 ->
@@ -1156,7 +1156,8 @@ fn run(
           port_program.Env(subprocess.command_environment()),
         ])
       {
-        Ok(port) -> drain(port, [], 0, cap, clock.monotonic_ms() + timeout_ms)
+        Ok(port) ->
+          drain(port, [], 0, cap, albedo_clock.monotonic_ms() + timeout_ms)
         Error(_) -> Error(Missing)
       }
     }

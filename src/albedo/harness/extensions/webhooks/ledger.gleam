@@ -2,7 +2,6 @@
 
 import albedo/harness/sdk/letter as mail_value
 
-import albedo/clock
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/input
@@ -12,6 +11,7 @@ import albedo/harness/sdk/storage
 import albedo/harness/sdk/webhook_address as webhook_intake
 import albedo/text_scalars
 import albedo/transfer
+import albedo_clock
 import gleam/bit_array
 import gleam/bool
 import gleam/dict
@@ -179,7 +179,7 @@ pub fn initialise(
     storage.run(
       connection,
       "INSERT INTO webhook_upgrades(name,done_at) VALUES('filed',?)",
-      [sqlight.int(clock.system_ms())],
+      [sqlight.int(albedo_clock.system_ms())],
     )
   })
 }
@@ -884,7 +884,7 @@ fn told(receipts: List(Receipt), letters: List(mail.Status)) -> List(Receipt) {
 /// writes it, which is how a delivery's own times are written.
 fn iso_ms(ms: Int) -> String {
   let fraction = string.pad_start(int.to_string(ms % 1000), to: 3, with: "0")
-  string.replace(clock.utc_iso(ms), "Z", "." <> fraction <> "Z")
+  string.replace(albedo_clock.utc_iso(ms), "Z", "." <> fraction <> "Z")
 }
 
 /// Historical rows do not depend on the hook still existing. A delivery is

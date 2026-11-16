@@ -1,13 +1,13 @@
 //// Authenticated fixed endpoints cannot use the E2E loopback provider. Scripted
 //// HTTP responses and real files catch refresh ordering, retention, and failures.
 
-import albedo/clock
 import albedo/harness/extensions/codex/catalog
 import albedo/harness/extensions/codex/extension as codex
 import albedo/harness/extensions/codex/wire as codex_wire
 import albedo/harness/sdk/extension
 import albedo/openai_api
 import albedo/openai_api/types
+import albedo_clock
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/json
@@ -75,7 +75,7 @@ pub fn upstream_rows_keep_valid_duplicates_and_independent_facts_test() -> Bool 
 
 pub fn fast_mode_is_account_scoped_and_old_metadata_is_unknown_test() -> Nil {
   let home = temporary_home()
-  let now = clock.os_system_ms()
+  let now = albedo_clock.os_system_ms()
   seed(
     home,
     json.to_string(

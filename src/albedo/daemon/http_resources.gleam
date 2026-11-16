@@ -1,7 +1,6 @@
 //// Daemon catalogs, workspace browsing, host observations, storage reports,
 //// and usage totals.
 
-import albedo/clock
 import albedo/daemon/changes
 import albedo/daemon/folders
 import albedo/daemon/hosts
@@ -25,6 +24,7 @@ import albedo/harness/sdk/storage
 import albedo/harness/ssh
 import albedo/openai_api/types
 import albedo/within
+import albedo_clock
 import gleam/bytes_tree
 import gleam/dict
 import gleam/dynamic/decode
@@ -134,7 +134,7 @@ pub fn usage_summary(
     use host <- result.try(
       registry.host(registry) |> result.map_error(refusal.failure),
     )
-    let now = clock.system_ms()
+    let now = albedo_clock.system_ms()
     use summary <- result.try(
       usage_hours.summary(
         runtime.ledger(host),

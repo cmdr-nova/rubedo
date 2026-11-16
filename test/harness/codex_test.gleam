@@ -1,6 +1,5 @@
 // Account pins and 429 handoff depend on OAuth identities and provider responses unavailable in E2E.
 // The login callback identity is internal; /auth replaces it with a public id.
-import albedo/clock
 import albedo/harness/extensions/codex/accounts
 import albedo/harness/extensions/codex/catalog
 import albedo/harness/extensions/codex/extension as codex
@@ -10,6 +9,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/rotation
 import albedo/openai_api
 import albedo/openai_api/types
+import albedo_clock
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -181,7 +181,7 @@ pub fn fast_mode_is_resolved_again_for_each_rotated_account_test() -> Nil {
     "account-1" -> "account-2"
     _ -> "account-1"
   }
-  let now = clock.os_system_ms()
+  let now = albedo_clock.os_system_ms()
   let _ =
     write(
       home,
@@ -460,7 +460,7 @@ pub fn stale_codex_attempt_cannot_limit_or_revoke_replacement_test() -> Nil {
     attempted.stored,
     types.RateLimit(
       Some(types.Lasting),
-      Some(clock.system_ms() + 900_000),
+      Some(albedo_clock.system_ms() + 900_000),
       None,
     ),
   )

@@ -5,7 +5,6 @@ import albedo/harness/sdk/log
 import albedo/harness/sdk/session_info
 import albedo_protect
 
-import albedo/clock
 import albedo/daemon/conversation
 import albedo/daemon/events as view
 import albedo/daemon/image_fit
@@ -34,6 +33,7 @@ import albedo/harness/size
 import albedo/openai_api/refusal
 import albedo/openai_api/types
 import albedo/text_scalars
+import albedo_clock
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -1821,7 +1821,7 @@ fn retry_stream(
             False -> Error(types.Cancelled)
             True -> {
               reset_progress(attempt)
-              clock.sleep(delay)
+              albedo_clock.sleep(delay)
               case kept {
                 [] ->
                   retry_stream(

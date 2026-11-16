@@ -9,13 +9,13 @@
 //// opening the port, so a caller that dies at any point cancels the helper.
 //// Cancellation is one NUL byte on the helper's control stream.
 
-import albedo/clock
 import albedo/harness/kernel/environment
 import albedo/harness/kernel/python_tree
 import albedo/harness/process_name
 import albedo/harness/sdk/port_program
 import albedo/harness/sdk/priv
 import albedo/harness/trust
+import albedo_clock
 import albedo_protect
 import gleam/bit_array
 import gleam/bytes_tree
@@ -82,7 +82,7 @@ fn run_owned(
     Ok(port) ->
       case command(port, bit_array.from_string(request <> "\n")) {
         Error(reason) -> cancel(port, StartFailed(reason))
-        Ok(Nil) -> collect(port, caller, [], clock.monotonic_ms() + wait)
+        Ok(Nil) -> collect(port, caller, [], albedo_clock.monotonic_ms() + wait)
       }
   }
 }
@@ -144,7 +144,7 @@ fn collect(
   case
     process.selector_receive(
       events(port, Ok(caller)),
-      int.max(0, deadline - clock.monotonic_ms()),
+      int.max(0, deadline - albedo_clock.monotonic_ms()),
     )
   {
     Ok(Data(data)) -> collect(port, caller, [data, ..output], deadline)
@@ -161,14 +161,14 @@ fn collect(
 /// command cleanup failed.
 fn cancel(port: Port, outcome: Outcome) -> Outcome {
   let _ = command(port, <<0>>)
-  settle(port, outcome, clock.monotonic_ms() + cancel_wait_ms)
+  settle(port, outcome, albedo_clock.monotonic_ms() + cancel_wait_ms)
 }
 
 fn settle(port: Port, outcome: Outcome, deadline: Int) -> Outcome {
   case
     process.selector_receive(
       events(port, Error(Nil)),
-      int.max(0, deadline - clock.monotonic_ms()),
+      int.max(0, deadline - albedo_clock.monotonic_ms()),
     )
   {
     Ok(Data(_)) | Ok(Other) -> settle(port, outcome, deadline)

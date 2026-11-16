@@ -185,13 +185,22 @@ the handed-out session for later opens. Notice publication remains in
 
 ## Clocks
 
-Use [`albedo/clock`](../src/albedo/clock.gleam) for Gleam clock access. Use
+Use [`albedo_clock`](../packages/albedo_clock/src/albedo_clock.gleam), a
+[workspace package](workspace-packages.md), for Gleam clock access. Use
 `system_ms` or `system_seconds` for stored timestamps and `monotonic_ms` for
 elapsed time and deadlines. Do not add local clock externals. The
 [`albedo_clock` lint rule](../tools/lint/src/albedo_lint/rules/clock.gleam)
 checks this boundary. See
 [runtime-helper guidance](contributing.md#reuse-runtime-helpers) for timer and
 deadline rules.
+
+A test daemon can run its timers faster. `albedo_clock.delay_ms` divides a
+timer's delay by the VM's scale, and `send_after` and `sleep` go through it. The
+package reads no environment: [`albedo.main`](../src/albedo.gleam) reads
+`ALBEDO_TEST_TIME_SCALE` and calls `albedo_clock.set_scale`, after a standby's
+handover has applied the CLI's environment and before the daemon or a storage
+command starts. A unit test or an inspection calls `set_scale` itself, and
+restores the previous scale when it is done. Clock readings are never scaled.
 
 ## Unicode scalar limits
 

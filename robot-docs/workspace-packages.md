@@ -26,7 +26,7 @@ enforces this: a path dependency compiles with only its own declared
 dependencies, so an `albedo/...` import fails to build.
 
 A package therefore cannot call albedo helpers such as
-[`clock`](../src/albedo/clock.gleam),
+[`clock`](../packages/albedo_clock/src/albedo_clock.gleam),
 [`text_scalars`](../src/albedo/text_scalars.gleam), or the SDK's
 [`bytes`](../src/albedo/harness/sdk/bytes.gleam). Take what the package needs as
 a parameter, such as the signing time, or write the small helper inside the

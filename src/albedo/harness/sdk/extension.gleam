@@ -1,6 +1,5 @@
 //// Extensions are ordered bundles of model context, tools, REPL modules, RPC routes, and request policies.
 
-import albedo/clock
 import albedo/harness/compaction
 import albedo/harness/context_limits
 import albedo/harness/kernel as python
@@ -36,6 +35,7 @@ import albedo/harness/worktree
 import albedo/openai_api/types
 import albedo/startup
 import albedo/transfer
+import albedo_clock
 import albedo_protect
 import gleam/bool
 import gleam/dict.{type Dict}
@@ -2137,7 +2137,7 @@ pub fn reload_catalogs(
     })
   })
   let expired = process.new_subject()
-  let timer = clock.send_after(expired, reload_timeout_ms, Nil)
+  let timer = albedo_clock.send_after(expired, reload_timeout_ms, Nil)
   let received =
     process.new_selector()
     |> process.select_map(answers, Some)

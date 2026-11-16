@@ -3,7 +3,6 @@
 //// turn, configured channels follow their row's delivery, and the rest is
 //// ignored or recorded as a DM request.
 
-import albedo/clock
 import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/refs
 import albedo/harness/sdk/input
@@ -12,6 +11,7 @@ import albedo/harness/sdk/mail
 import albedo/harness/sdk/storage
 import albedo/text_scalars
 import albedo/transfer
+import albedo_clock
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
@@ -589,7 +589,7 @@ fn reaction_body(
   <> int.to_string(target.number)
   <> quoted
   <> " · "
-  <> local_stamp(None, clock.system_ms())
+  <> local_stamp(None, albedo_clock.system_ms())
 }
 
 /// When a message was sent, in the daemon machine's local time with its
@@ -597,13 +597,13 @@ fn reaction_body(
 /// for a missing timestamp.
 pub fn local_stamp(sent: Option(String), now_ms: Int) -> String {
   let ms = case sent {
-    Some(text) -> clock.parse_rfc3339(text) |> result.unwrap(now_ms)
+    Some(text) -> albedo_clock.parse_rfc3339(text) |> result.unwrap(now_ms)
     None -> now_ms
   }
-  let clock.LocalParts(date, #(hour, minute, _), _, offset) =
-    clock.local_parts(ms)
+  let albedo_clock.LocalParts(date, #(hour, minute, _), _, offset) =
+    albedo_clock.local_parts(ms)
   let #(year, month_number, day) = date
-  let today = clock.local_parts(now_ms).date
+  let today = albedo_clock.local_parts(now_ms).date
   let prefix = case date == today, year == today.0 {
     True, _ -> ""
     False, True -> month(month_number) <> " " <> int.to_string(day) <> " "
@@ -794,7 +794,7 @@ pub fn body(
     <> int.to_string(number)
     <> reply
     <> " · "
-    <> local_stamp(message.timestamp, clock.system_ms())
+    <> local_stamp(message.timestamp, albedo_clock.system_ms())
   let content = case message.content {
     "" -> "(no text)"
     text ->

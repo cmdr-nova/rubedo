@@ -1,4 +1,3 @@
-import albedo/clock
 import albedo/daemon/bus
 import albedo/harness/local_command
 import albedo/harness/location
@@ -9,6 +8,7 @@ import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/text_scalars
+import albedo_clock
 import gleam/bit_array
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
@@ -281,7 +281,7 @@ pub fn create_for_agent(
       base_name
       <> "-"
       <> text_scalars.take(
-        sha256_hex(base_name <> ":" <> int.to_string(clock.system_ms())),
+        sha256_hex(base_name <> ":" <> int.to_string(albedo_clock.system_ms())),
         6,
       )
   }
@@ -638,7 +638,7 @@ fn record(
       sqlight.nullable(sqlight.text, wt.branch),
       sqlight.nullable(sqlight.text, wt.session),
       sqlight.nullable(sqlight.text, created_by),
-      sqlight.int(clock.system_seconds()),
+      sqlight.int(albedo_clock.system_seconds()),
     ],
   )
 }
@@ -675,7 +675,9 @@ fn choose_name(
       Ok(
         "wt-"
         <> text_scalars.take(
-          sha256_hex(repo_root <> ":" <> int.to_string(clock.system_ms())),
+          sha256_hex(
+            repo_root <> ":" <> int.to_string(albedo_clock.system_ms()),
+          ),
           8,
         ),
       )

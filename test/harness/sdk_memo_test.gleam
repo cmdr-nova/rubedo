@@ -1,8 +1,8 @@
 //// Expiry and namespace type mismatches require direct clock and cache access.
 //// Provider scenarios cannot observe reclamation of keys never read again.
 
-import albedo/clock
 import albedo/harness/sdk/memo
+import albedo_clock
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
@@ -10,8 +10,8 @@ import gleam/list
 
 pub fn put_until_expires_at_the_system_time_test() -> Nil {
   let values = memo.new("sdk_memo_test/system", decode.int)
-  memo.put_until(values, "live", 1, until: clock.system_ms() + 60_000)
-  memo.put_until(values, "past", 2, until: clock.system_ms() - 1)
+  memo.put_until(values, "live", 1, until: albedo_clock.system_ms() + 60_000)
+  memo.put_until(values, "past", 2, until: albedo_clock.system_ms() - 1)
   assert memo.get(values, "live") == Ok(1)
   assert memo.get(values, "past") == Error(Nil)
 }

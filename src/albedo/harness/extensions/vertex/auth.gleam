@@ -3,10 +3,10 @@
 //// workforce-federated login). No browser flow: both are already
 //// authorized before albedo runs.
 
-import albedo/clock
 import albedo/harness/sdk/file
 import albedo/harness/sdk/http
 import albedo/harness/sdk/rsa
+import albedo_clock
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/int
@@ -153,7 +153,7 @@ fn service_account_token(
   private_key: String,
   token_uri: String,
 ) -> Result(String, String) {
-  let now = clock.system_seconds()
+  let now = albedo_clock.system_seconds()
   let header =
     json.object([#("alg", json.string("RS256")), #("typ", json.string("JWT"))])
   let claims =

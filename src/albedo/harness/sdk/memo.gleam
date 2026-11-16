@@ -20,7 +20,7 @@
 //// A put replaces the previous entry for the key. Concurrent puts to one key
 //// leave one of the values; there is no read-modify-write operation.
 
-import albedo/clock
+import albedo_clock
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -62,7 +62,7 @@ pub fn put_for(
 ) -> Nil {
   native_put(memo.namespace, key, #(
     value,
-    MonotonicBefore(clock.monotonic_ms() + elapsed_ms),
+    MonotonicBefore(albedo_clock.monotonic_ms() + elapsed_ms),
   ))
 }
 
@@ -85,8 +85,8 @@ pub fn remove(memo: Memo(value), key: String) -> Nil {
 
 fn live(deadline: Deadline) -> Bool {
   case deadline {
-    SystemBefore(ms) -> clock.system_ms() < ms
-    MonotonicBefore(ms) -> clock.monotonic_ms() < ms
+    SystemBefore(ms) -> albedo_clock.system_ms() < ms
+    MonotonicBefore(ms) -> albedo_clock.monotonic_ms() < ms
   }
 }
 

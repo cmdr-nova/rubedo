@@ -1,4 +1,3 @@
-import albedo/clock
 import albedo/daemon/acp_attachments
 import albedo/daemon/active_output_store
 import albedo/daemon/api_digest
@@ -51,6 +50,7 @@ import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/usage_feed
 import albedo/startup
 import albedo/within
+import albedo_clock
 import gleam/bit_array
 import gleam/bool
 import gleam/bytes_tree
@@ -108,7 +108,7 @@ pub fn start(
     }),
   )
   io.println("startup: starting services")
-  let services_began = clock.monotonic_ms()
+  let services_began = albedo_clock.monotonic_ms()
   active_output_store.maintenance(config.home)
   let name = process.new_name("albedo_registry")
   use _ <- result.try(
@@ -911,7 +911,7 @@ fn daemon_route(
 }
 
 pub fn main() -> Nil {
-  startup.finished("main entry", clock.monotonic_ms())
+  startup.finished("main entry", albedo_clock.monotonic_ms())
   let assert Ok(#(home, token)) =
     startup.measure("defaults", lifecycle.defaults)
   // Provider sign-ins, linked to the daemon like its runtime. The owner
@@ -1379,7 +1379,8 @@ fn protocol_shutdown(
           ))
       },
     )
-    let _ = clock.send_after(registry, 100, Shutdown(supplied.2, supplied.1))
+    let _ =
+      albedo_clock.send_after(registry, 100, Shutdown(supplied.2, supplied.1))
     Ok(sdk_http_api.reply(
       202,
       json.object([

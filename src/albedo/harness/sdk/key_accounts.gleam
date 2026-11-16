@@ -1,7 +1,6 @@
 //// Typed snapshots of profile-bound key credentials. Rotation remains owned by
 //// rotation.Pool; snapshots only select and record the account actually used.
 
-import albedo/clock
 import albedo/harness/sdk/accounts
 import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/extension
@@ -12,6 +11,7 @@ import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/token_count
 import albedo/openai_api/types
+import albedo_clock
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -216,7 +216,7 @@ pub fn selected(account: Account) -> Bool {
 /// Whether the snapshot's captured cooldown is still active at the current
 /// Unix millisecond time. This does not reread stored account metadata.
 pub fn limited(account: Account) -> Bool {
-  accounts.limited(native_raw(account.native), clock.system_ms())
+  accounts.limited(native_raw(account.native), albedo_clock.system_ms())
 }
 
 /// Records provider-owned selection in the calling process, like select.
@@ -625,7 +625,7 @@ fn mark_selected(
     home,
     fn() {
       let until =
-        clock.system_ms()
+        albedo_clock.system_ms()
         + case lasting {
           True -> 900_000
           False -> 30_000
@@ -717,7 +717,7 @@ fn summary(
   until: Int,
 ) -> Result(rotation.Limited, String) {
   let id = native_identity(account)
-  let now = clock.system_ms()
+  let now = albedo_clock.system_ms()
   let next = case resolve_values(home, store, profile, keys) {
     Ok(values) ->
       list.filter(values, fn(value) {

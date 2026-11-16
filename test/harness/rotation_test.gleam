@@ -1,7 +1,6 @@
 //// Account quota, capacity routing, and exact pool ordering require provider
 //// limit states and captured clocks the E2E fake provider cannot reproduce.
 
-import albedo/clock
 import albedo/gemini_api/stream as gemini_stream
 import albedo/harness/extensions/antigravity/accounts as antigravity_accounts
 import albedo/harness/extensions/antigravity/extension as antigravity
@@ -20,6 +19,7 @@ import albedo/harness/sdk/rotation
 import albedo/openai_api
 import albedo/openai_api/refusal
 import albedo/openai_api/types
+import albedo_clock
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process
@@ -1016,7 +1016,7 @@ pub fn native_order_only_reads_identity_for_usable_sticky_accounts_test() -> Nil
     dict.insert(
       account,
       "limitedUntil",
-      dynamic.int(clock.system_ms() + 1_000_000),
+      dynamic.int(albedo_clock.system_ms() + 1_000_000),
     )
   native_order("identity-contract", [limited], "pinned", no_identity)
   |> should.equal([limited])

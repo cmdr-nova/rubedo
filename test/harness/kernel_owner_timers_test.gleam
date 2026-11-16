@@ -4,11 +4,11 @@
 //// was backgrounded again. E2E cannot make a timer fire at a chosen moment,
 //// so these drive the real loop with a hand-built state.
 
-import albedo/clock
 import albedo/harness/kernel/driver
 import albedo/harness/kernel/link
 import albedo/harness/kernel/supervision
 import albedo/harness/ssh
+import albedo_clock
 import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference
@@ -153,7 +153,7 @@ pub fn expired_remote_grace_settles_waiter_without_a_new_connection_test() -> Ni
       driver.State(
         ..waiting(listener),
         remote: Some(supervision.Remote(commands, "unreachable")),
-        give_up: Some(clock.monotonic_ms() - 1),
+        give_up: Some(albedo_clock.monotonic_ms() - 1),
         retries: 0,
         reattach: Some(token),
         active: Some(driver.Active(

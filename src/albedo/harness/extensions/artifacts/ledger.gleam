@@ -4,10 +4,10 @@
 //// never deleted with their session; an artifact goes only when someone
 //// deletes it from the gallery.
 
-import albedo/clock
 import albedo/harness/sdk/sessions as session_facts
 import albedo/harness/sdk/storage
 import albedo/text_scalars
+import albedo_clock
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto
@@ -447,7 +447,7 @@ fn transact(
   save: Save,
   title: Option(String),
 ) -> Result(#(String, Bool), Error) {
-  let now = clock.system_ms()
+  let now = albedo_clock.system_ms()
   case save.id {
     None -> {
       use title <- result.try(option.to_result(
@@ -772,7 +772,11 @@ pub fn set_state(
     storage.run(
       db,
       "INSERT INTO artifact_state(artifact,state,updated_at) VALUES(?,?,?) ON CONFLICT(artifact) DO UPDATE SET state=excluded.state,updated_at=excluded.updated_at",
-      [sqlight.text(id), sqlight.text(text), sqlight.int(clock.system_ms())],
+      [
+        sqlight.text(id),
+        sqlight.text(text),
+        sqlight.int(albedo_clock.system_ms()),
+      ],
     )
   })
   |> storage_error

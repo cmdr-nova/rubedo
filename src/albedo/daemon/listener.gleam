@@ -7,8 +7,8 @@
 //// and, each time the tree exits, starts it again after a pause that doubles
 //// up to a cap, so the port comes back once the pressure passes.
 
-import albedo/clock
 import albedo/process_helpers
+import albedo_clock
 import gleam/bool
 import gleam/erlang/process.{type Pid}
 import gleam/int
@@ -90,14 +90,14 @@ pub fn keep(
 
 /// Wait for the listener to exit, then bring it back.
 fn watch(start: Start, listener: Pid, pause: Int, restarts: Restarts) -> Nil {
-  let began = clock.monotonic_ms()
+  let began = albedo_clock.monotonic_ms()
   let exit =
     process.new_selector()
     |> process.select_trapped_exits(fn(exit) { exit })
     |> process.selector_receive_forever
   // Any other exit is the daemon's: the listener follows this process down.
   use <- bool.guard(exit.pid != listener, Nil)
-  let pause = case clock.monotonic_ms() - began >= settled_after {
+  let pause = case albedo_clock.monotonic_ms() - began >= settled_after {
     True -> first_pause
     False -> pause
   }

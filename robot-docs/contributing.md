@@ -67,10 +67,10 @@ For extension imports and native bindings, follow the
 [SDK import contract](extensions.md#sdk-imports-and-native-bindings). Keep
 shared extension helpers under `albedo/harness/sdk/` and call their Gleam APIs.
 
-Use [`clock`](../src/albedo/clock.gleam) for timestamps and deadlines. Use
-system time for durable timestamps and monotonic time for elapsed durations.
-Request an explicit native time unit. Keep a scaled test timer and the deadline
-it checks consistent.
+Use [`albedo_clock`](../packages/albedo_clock/src/albedo_clock.gleam) for
+timestamps and deadlines. Use system time for durable timestamps and monotonic
+time for elapsed durations. Request an explicit native time unit. Keep a scaled
+test timer and the deadline it checks consistent.
 
 Use [`text_scalars`](../src/albedo/text_scalars.gleam) for scalar-bounded
 previews and names. Do not allocate a codepoint list for the entire input just

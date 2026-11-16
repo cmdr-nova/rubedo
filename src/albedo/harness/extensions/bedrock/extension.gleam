@@ -8,7 +8,6 @@
 //// `AWS_PROFILE`'s own `credential_process` or static keys. No sign-in
 //// flow: create a profile with `"extension": "bedrock"` directly.
 
-import albedo/clock
 import albedo/harness/extensions/bedrock/aws_profile
 import albedo/harness/extensions/bedrock/converse_wire
 import albedo/harness/extensions/bedrock/count
@@ -22,6 +21,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/settings
 import albedo/openai_api/types
+import albedo_clock
 import aws_sigv4
 import gleam/bool
 import gleam/dynamic/decode
@@ -153,7 +153,7 @@ fn resolve(
       context.home,
       context.model,
       fn() { authenticate(config) },
-      clock.system_seconds(),
+      albedo_clock.system_seconds(),
     )
     use _ <- result.try(
       case config.api {
@@ -184,7 +184,7 @@ fn resolve(
             converse_wire.stream_for_mode(
               auth,
               base_url,
-              clock.system_seconds(),
+              albedo_clock.system_seconds(),
               request,
               context.fast,
               on_event,
@@ -203,7 +203,7 @@ fn resolve(
             wire.stream(
               auth,
               base_url,
-              clock.system_seconds(),
+              albedo_clock.system_seconds(),
               // Converse requests take `reasoning`'s verified levels instead.
               extension.within_listed_efforts(
                 request,
@@ -227,7 +227,13 @@ fn resolve(
         use auth <- result.try(
           authenticate(config) |> result.map_error(types.InvalidRequest),
         )
-        count.ask(auth, base_url, clock.system_seconds(), config.api, request)
+        count.ask(
+          auth,
+          base_url,
+          albedo_clock.system_seconds(),
+          config.api,
+          request,
+        )
       }),
     ))
   })

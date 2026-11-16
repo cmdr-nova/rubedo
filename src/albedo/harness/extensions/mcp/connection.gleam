@@ -14,7 +14,6 @@
 //// result for an attempt that is no longer current closes its own client.
 
 import albedo/actor_call
-import albedo/clock
 import albedo/harness/extensions/mcp/catalogue
 import albedo/harness/extensions/mcp/client
 import albedo/harness/extensions/mcp/connector
@@ -27,6 +26,7 @@ import albedo/harness/extensions/mcp/servers
 import albedo/harness/extensions/mcp/watcher.{type Watcher}
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/log
+import albedo_clock
 import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
@@ -524,7 +524,7 @@ fn stop_attempt(attempt: #(Pid, Monitor)) -> Nil {
   owned.await_down(
     pid,
     monitor,
-    clock.monotonic_ms() + clock.delay_ms(endpoint.close_ms),
+    albedo_clock.monotonic_ms() + albedo_clock.delay_ms(endpoint.close_ms),
   )
 }
 

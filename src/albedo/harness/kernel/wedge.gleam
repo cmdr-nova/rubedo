@@ -8,9 +8,9 @@
 //// in the kernel. A kernel nothing bounds that is asleep or stopped is given
 //// the idle limit, as an orphan is.
 
-import albedo/clock
 import albedo/harness/kernel/process_probe.{type Sample}
 import albedo/harness/sdk/getenv
+import albedo_clock
 import gleam/float
 import gleam/int
 import gleam/option.{type Option, None, Some}
@@ -104,7 +104,7 @@ pub fn cpu_used(window: Window, sample: Sample) -> Option(Int) {
 pub fn idle(verdict: Verdict, unbounded: Bool, silent_ms: Int) -> Bool {
   case verdict {
     Asleep | Stopped ->
-      unbounded && silent_ms >= clock.delay_ms(idle_limit_ms())
+      unbounded && silent_ms >= albedo_clock.delay_ms(idle_limit_ms())
     _ -> False
   }
 }

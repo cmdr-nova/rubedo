@@ -7,12 +7,12 @@
 //// `idle_per_host` per host. One that closes or sends anything meanwhile is
 //// dropped.
 
-import albedo/clock
 import albedo/harness/sdk/network.{type Route}
 import albedo/harness/sdk/term
 import albedo/openai_api/connect.{type Transport}
 import albedo/openai_api/framing.{type Framing}
 import albedo/openai_api/socket.{type Socket}
+import albedo_clock
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -270,7 +270,7 @@ fn settle(
             Conn(
               ..conn,
               phase: Idle,
-              since: clock.monotonic_us(),
+              since: albedo_clock.monotonic_us(),
               timer: process.send_after(
                 pool.self,
                 idle_ms,

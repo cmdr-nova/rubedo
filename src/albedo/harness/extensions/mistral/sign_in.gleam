@@ -6,12 +6,12 @@
 //// This module owns requests, URL validation, polling policy, PKCE, and the
 //// stored credential. The SDK OAuth worker owns cancellation and input wakes.
 
-import albedo/clock
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/http
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/openai_api/catalog as model_catalog
+import albedo_clock
 import gleam/bit_array
 import gleam/crypto
 import gleam/dict.{type Dict}
@@ -73,7 +73,11 @@ pub fn device_start_at(
         False -> Error("Mistral sign-in returned an unexpected URL.")
         True -> {
           let deadline =
-            expiry_deadline(expires, clock.system_ms(), clock.monotonic_ms())
+            expiry_deadline(
+              expires,
+              albedo_clock.system_ms(),
+              albedo_clock.monotonic_ms(),
+            )
           Ok(
             #(
               sign_in,
@@ -140,11 +144,11 @@ pub fn expiry_deadline(
   system_ms: Int,
   monotonic_ms: Int,
 ) -> Int {
-  let duration = case clock.parse_rfc3339(expires) {
+  let duration = case albedo_clock.parse_rfc3339(expires) {
     Ok(at) if at > system_ms -> at - system_ms
     _ -> 600_000
   }
-  monotonic_ms + clock.delay_ms(duration)
+  monotonic_ms + albedo_clock.delay_ms(duration)
 }
 
 fn poll(
@@ -153,7 +157,7 @@ fn poll(
   progress: fn(String) -> Nil,
   failures: Int,
 ) -> Result(String, String) {
-  case clock.monotonic_ms() >= deadline {
+  case albedo_clock.monotonic_ms() >= deadline {
     True -> Error("Mistral sign-in expired.")
     False -> {
       progress("Waiting for sign-in in your browser…")

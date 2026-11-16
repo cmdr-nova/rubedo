@@ -14,10 +14,10 @@
 //// alone, since their sockets, tokens and process groups are still another
 //// daemon's.
 
-import albedo/clock
 import albedo/harness/kernel/supervision
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/store
+import albedo_clock
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -547,7 +547,7 @@ fn recover(storage: store.Store, record: Record) -> Result(Nil, String) {
       sqlight.text(record.cwd),
       sqlight.text(record.owned),
       sqlight.text(settings.home()),
-      sqlight.int(clock.system_ms()),
+      sqlight.int(albedo_clock.system_ms()),
     ],
   )
 }
@@ -667,7 +667,7 @@ fn record_orphan(
     SELECT kernel,session,run_dir,cwd,pid,pgid,leader,groups,home,? FROM kernel_links
     WHERE session=? AND kernel=?",
     [
-      sqlight.int(clock.system_ms()),
+      sqlight.int(albedo_clock.system_ms()),
       sqlight.text(session),
       sqlight.text(kernel),
     ],

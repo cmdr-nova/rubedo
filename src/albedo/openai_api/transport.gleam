@@ -9,7 +9,6 @@
 //// per-socket receive is native, in `albedo_openai_transport.erl`, and
 //// `request_body` owns the body's plan and streaming write.
 
-import albedo/clock
 import albedo/harness/sdk/getenv
 import albedo/harness/sdk/network.{type Route}
 import albedo/harness/sdk/network_context
@@ -18,6 +17,7 @@ import albedo/openai_api/framing.{type Framing}
 import albedo/openai_api/pool
 import albedo/openai_api/request_body
 import albedo/openai_api/socket.{type Socket}
+import albedo_clock
 import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -807,7 +807,7 @@ pub fn receive_until(
             connection.ref,
             State(..state, receive_deadline: Some(deadline_ms)),
           )
-          let result = case clock.monotonic_ms() >= deadline_ms {
+          let result = case albedo_clock.monotonic_ms() >= deadline_ms {
             True -> Error(TimedOut)
             False -> receive(connection)
           }
@@ -816,7 +816,7 @@ pub fn receive_until(
               store(connection.ref, State(..after, receive_deadline: None))
             None -> Nil
           }
-          case clock.monotonic_ms() >= deadline_ms {
+          case albedo_clock.monotonic_ms() >= deadline_ms {
             True -> Error(TimedOut)
             False -> result
           }
@@ -910,7 +910,7 @@ fn await(
 ) -> Result(#(Message, State), #(Error, State)) {
   case state.receive_deadline {
     Some(deadline) -> {
-      let remaining = deadline - clock.monotonic_ms()
+      let remaining = deadline - albedo_clock.monotonic_ms()
       case remaining <= 0, wait {
         True, _ -> Error(#(TimedOut, state))
         False, Some(wait) ->

@@ -5,10 +5,10 @@
 //// go through the streaming transport instead. This module owns method
 //// validation, response conversion, error text, and redirect lookups.
 
-import albedo/clock
 import albedo/harness/sdk/network.{Direct, Proxy}
 import albedo/harness/sdk/network_context
 import albedo/openai_api/transport
+import albedo_clock
 import gleam/bit_array
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
@@ -233,7 +233,7 @@ pub fn failure(what: String, status: Int, body: BitArray) -> String {
 /// Each URL is asked once with HEAD and not followed. A lookup still running
 /// a second after `timeout_ms` is killed.
 pub fn locations(urls: List(String), timeout_ms: Int) -> List(String) {
-  let deadline = clock.monotonic_ms() + timeout_ms + 1000
+  let deadline = albedo_clock.monotonic_ms() + timeout_ms + 1000
   urls
   |> list.map(fn(url) {
     let reply = process.new_subject()
@@ -247,7 +247,9 @@ pub fn locations(urls: List(String), timeout_ms: Int) -> List(String) {
   })
   |> list.map(fn(ask) {
     let #(url, asker, reply) = ask
-    case process.receive(reply, int.max(0, deadline - clock.monotonic_ms())) {
+    case
+      process.receive(reply, int.max(0, deadline - albedo_clock.monotonic_ms()))
+    {
       Ok(Ok(location)) -> location
       Ok(Error(Nil)) -> url
       Error(Nil) -> {
@@ -313,7 +315,7 @@ fn native_request(
         #(response.0, text_headers(response.1), response.2)
       })
     Proxy(..) -> {
-      let deadline = clock.monotonic_ms() + timeout
+      let deadline = albedo_clock.monotonic_ms() + timeout
       let redirects = case redirect {
         True -> 5
         False -> 0
@@ -343,7 +345,7 @@ fn routed(
       #([#("content-type", kind), ..headers], bytes)
     }
   }
-  let left = deadline - clock.monotonic_ms()
+  let left = deadline - albedo_clock.monotonic_ms()
   use <- bool.guard(left <= 0, Error(transport.TimedOut))
   use connection <- result.try(transport.open_method(
     name,

@@ -1,13 +1,13 @@
 //// Claude subscription credentials. Persistence and account bindings belong to
 //// credentials; the token protocol and freshness policy belong here.
 
-import albedo/clock
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/http
 import albedo/harness/sdk/ids
 import albedo/harness/sdk/usage_feed
 import albedo/text_scalars
+import albedo_clock
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -143,13 +143,15 @@ pub fn renew(
   use _ <- result.try(valid_expiry(credentials.value(stored)))
   case
     option.unwrap(credentials.value(stored).expires, 0)
-    > clock.system_ms() + 60_000
+    > albedo_clock.system_ms() + 60_000
   {
     True -> Ok(stored)
     False ->
       credentials.renew(stored, decoder(), identity, encode, fn(current) {
         use _ <- result.try(valid_expiry(current))
-        case option.unwrap(current.expires, 0) > clock.system_ms() + 60_000 {
+        case
+          option.unwrap(current.expires, 0) > albedo_clock.system_ms() + 60_000
+        {
           True -> Ok(current)
           False ->
             case current.refresh {
@@ -261,7 +263,9 @@ pub fn token(body: BitArray) -> Result(Account, String) {
       Ok(Account(
         access,
         refresh,
-        Some(clock.system_ms() + float.round(seconds *. 1000.0) - 300_000),
+        Some(
+          albedo_clock.system_ms() + float.round(seconds *. 1000.0) - 300_000,
+        ),
         Some(credentials.fingerprint(refresh)),
         None,
       ))

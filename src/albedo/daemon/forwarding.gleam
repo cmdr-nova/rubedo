@@ -16,7 +16,6 @@
 //// move target where this daemon pushes, or the identity of the daemon that
 //// collects from here. A letter that waits a day bounces to its sender.
 
-import albedo/clock
 import albedo/daemon/family as daemon_family
 import albedo/daemon/keyed
 import albedo/daemon/mail
@@ -30,6 +29,7 @@ import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/ssh
+import albedo_clock
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -207,7 +207,7 @@ fn settle(db: store.Store, id: String) -> Result(Nil, String) {
   store.write(
     db,
     "UPDATE mail SET delivered_at=? WHERE id=? AND delivered_at IS NULL",
-    [sqlight.int(clock.system_ms()), sqlight.text(id)],
+    [sqlight.int(albedo_clock.system_ms()), sqlight.text(id)],
   )
 }
 
@@ -227,7 +227,7 @@ fn queue(
       sqlight.text(letter.sender_name),
       sqlight.text(letter.kind),
       sqlight.text(letter.body),
-      sqlight.int(clock.system_ms()),
+      sqlight.int(albedo_clock.system_ms()),
       sqlight.text(peer),
       sqlight.text(host),
       sqlight.text(direction(peer)),
@@ -345,7 +345,7 @@ fn settle_acks(
             db,
             "UPDATE mail_outbox SET delivered_at=?,last_error=NULL WHERE id=? AND peer=? AND delivered_at IS NULL",
             [
-              sqlight.int(clock.system_ms()),
+              sqlight.int(albedo_clock.system_ms()),
               sqlight.text(ack.id),
               sqlight.text(peer),
             ],
@@ -394,7 +394,7 @@ fn unreachable(
     [
       sqlight.text(peer),
       sqlight.text(relays.target_host(peer)),
-      sqlight.int(clock.system_ms()),
+      sqlight.int(albedo_clock.system_ms()),
       sqlight.text(why),
     ],
   )
@@ -414,7 +414,7 @@ fn reachable(db: store.Store, peer: String) -> Result(Nil, String) {
 /// target with letters waiting (after a restart, or a pusher that stopped
 /// as one was queued). The dispatcher calls it on its tick.
 pub fn sweep(db: store.Store) -> Nil {
-  let cutoff = clock.system_ms() - clock.delay_ms(bounce_after_ms)
+  let cutoff = albedo_clock.system_ms() - albedo_clock.delay_ms(bounce_after_ms)
   let expired =
     store.read(
       db,
@@ -467,7 +467,7 @@ fn bounce(db: store.Store, peer: String, letter: Wire, reason: String) -> Nil {
         connection,
         "UPDATE mail_outbox SET bounced_at=?,last_error=? WHERE id=? AND bounced_at IS NULL AND delivered_at IS NULL RETURNING host",
         [
-          sqlight.int(clock.system_ms()),
+          sqlight.int(albedo_clock.system_ms()),
           sqlight.text(reason),
           sqlight.text(letter.id),
         ],
@@ -597,7 +597,7 @@ fn admit_here(
           letter.sender_name,
           kind,
           letter.body,
-          clock.system_ms(),
+          albedo_clock.system_ms(),
         )
       let inserted =
         store.query(db, fn(connection) {
@@ -650,7 +650,11 @@ pub fn collect(
     store.write(
       db,
       "INSERT INTO mail_peers(peer,host,collected_at) VALUES(?,?,?) ON CONFLICT(peer) DO UPDATE SET host=excluded.host,collected_at=excluded.collected_at",
-      [sqlight.text(peer), sqlight.text(host), sqlight.int(clock.system_ms())],
+      [
+        sqlight.text(peer),
+        sqlight.text(host),
+        sqlight.int(albedo_clock.system_ms()),
+      ],
     ),
   )
   use found <- result.try(waiting(db, "pull", peer))

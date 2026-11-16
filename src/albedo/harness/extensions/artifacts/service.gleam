@@ -1,7 +1,6 @@
 //// The artifacts HTTP service: the gallery for clients, and the frame routes
 //// `albedo web` forwards pages through (robot-docs/artifacts.md).
 
-import albedo/clock
 import albedo/harness/extensions/artifacts/frame
 import albedo/harness/extensions/artifacts/ledger
 import albedo/harness/extensions/artifacts/waiting
@@ -10,6 +9,7 @@ import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/memo
 import albedo/harness/sdk/priv
 import albedo/text_scalars
+import albedo_clock
 import gleam/bit_array
 import gleam/bool
 import gleam/bytes_tree
@@ -153,7 +153,7 @@ fn dispatch(
         ledger.record_failure(
           daemon.storage,
           artifact.id,
-          ledger.Failure(..reported, at: clock.system_ms()),
+          ledger.Failure(..reported, at: albedo_clock.system_ms()),
         )
         |> result.map_error(failure),
       )

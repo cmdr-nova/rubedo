@@ -13,7 +13,6 @@
 //// errors exactly as the feed reported them, never anything derived. Phase 2
 //// derives what it needs from these rows.
 
-import albedo/clock
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
@@ -22,6 +21,7 @@ import albedo/harness/sdk/settings
 import albedo/harness/sdk/store
 import albedo/harness/sdk/usage_feed.{type Limit, type Report, type Target}
 import albedo/process_helpers
+import albedo_clock
 import albedo_protect
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
@@ -174,7 +174,7 @@ pub fn start(
 ) -> Result(actor.Started(Subject(Message)), actor.StartError) {
   actor.new_with_initialiser(30_000, fn(self) {
     process_helpers.label("albedo_quota", home)
-    let _ = clock.send_after(self, 0, Tick)
+    let _ = albedo_clock.send_after(self, 0, Tick)
     Ok(
       actor.initialised(State(
         home,
@@ -207,7 +207,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       retick(merged(
         State(..state, enumerating: None),
         targets,
-        clock.system_ms(),
+        albedo_clock.system_ms(),
       ))
     Polled(key, failed, busy, attempted_at) ->
       retick(finished(state, key, failed, busy, attempted_at))
@@ -219,7 +219,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
 
 fn on_tick(state: State) -> State {
   let config = load_settings()
-  let now = clock.system_ms()
+  let now = albedo_clock.system_ms()
   case config.enabled {
     False -> State(..state, accounts: dict.new())
     True -> {
@@ -359,7 +359,8 @@ fn fell(state: State, pid: process.Pid) -> State {
         |> list.find(fn(entry) { entry.1.polling == Some(pid) })
       {
         Error(_) -> state
-        Ok(#(key, _)) -> finished(state, key, True, False, clock.system_ms())
+        Ok(#(key, _)) ->
+          finished(state, key, True, False, albedo_clock.system_ms())
       }
   }
 }
@@ -370,7 +371,7 @@ fn retick(state: State) -> actor.Next(State, Message) {
   case state.ticking {
     True -> actor.continue(state)
     False -> {
-      let _ = clock.send_after(state.self, tick_delay(state), Tick)
+      let _ = albedo_clock.send_after(state.self, tick_delay(state), Tick)
       actor.continue(State(..state, ticking: True))
     }
   }
@@ -381,7 +382,7 @@ fn tick_delay(state: State) -> Int {
   case config.enabled {
     False -> config.poll_seconds * 1000
     True -> {
-      let now = clock.system_ms()
+      let now = albedo_clock.system_ms()
       let due =
         [
           list.map(dict.values(state.accounts), fn(account) { account.next_due }),
@@ -416,7 +417,7 @@ fn run(
   home: String,
 ) -> #(Bool, Bool) {
   let target = watched.target
-  let now = clock.system_ms()
+  let now = albedo_clock.system_ms()
   case
     network_context.routed(watched.service, fn() {
       fetch(target.provider, target.credential, now)

@@ -6,10 +6,10 @@
 //// as an encoded term so dead distributed node atoms never trip `safe`
 //// decoding. Spill writers share one home lock; drafts lock per session.
 
-import albedo/clock
 import albedo/daemon/disk
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/http_api
+import albedo_clock
 import albedo_protect
 import gleam/bit_array
 import gleam/crypto
@@ -218,7 +218,7 @@ pub fn lease(home: String, session: String, id: String) -> Result(Nil, String) {
       let assert True = meta_session(meta) == session
       save(
         meta_path(home, id),
-        map_put(atom("expires"), clock.system_ms() + lease_ms, meta),
+        map_put(atom("expires"), albedo_clock.system_ms() + lease_ms, meta),
       )
       Ok(Nil)
     })
@@ -237,7 +237,7 @@ pub fn release(home: String, id: String) -> Nil {
 
 fn release_unlocked(home: String, id: String) -> Nil {
   let meta = metadata(home, id)
-  case meta_expires(meta) > clock.system_ms() {
+  case meta_expires(meta) > albedo_clock.system_ms() {
     True -> {
       let updated =
         meta
@@ -277,7 +277,7 @@ pub fn read(
           use meta <- result.try(read_metadata(home, id))
           case
             meta_session(meta) == session
-            && meta_expires(meta) > clock.system_ms()
+            && meta_expires(meta) > albedo_clock.system_ms()
           {
             False -> Error(Expired)
             True -> {
@@ -369,7 +369,7 @@ pub fn save_draft(
             json.object([
               #("run_id", json.string(draft.run_id)),
               #("high_water", json.int(draft.high_water)),
-              #("created", json.int(clock.system_ms())),
+              #("created", json.int(albedo_clock.system_ms())),
               #("instance", json.string(instance_hex())),
               #("owner", json.string(pid_string(process.self()))),
               #(
@@ -571,7 +571,9 @@ fn removable(home: String, name: String) -> Bool {
           let keep_recoverable =
             meta_bool(atom("recoverable"), meta, False)
             && spill_fresh(data_path(home, id), meta)
-          !alive && !keep_recoverable && meta_expires(meta) <= clock.system_ms()
+          !alive
+          && !keep_recoverable
+          && meta_expires(meta) <= albedo_clock.system_ms()
         }
       }
     }
@@ -597,8 +599,9 @@ fn removable(home: String, name: String) -> Bool {
 fn spill_fresh(path: String, meta: Dynamic) -> Bool {
   case disk.info(path) {
     Ok(info) if info.size > 0 ->
-      info.modified_seconds + lease_ms / 1000 > clock.system_seconds()
-    _ -> meta_int(atom("created"), meta, 0) + lease_ms > clock.system_ms()
+      info.modified_seconds + lease_ms / 1000 > albedo_clock.system_seconds()
+    _ ->
+      meta_int(atom("created"), meta, 0) + lease_ms > albedo_clock.system_ms()
   }
 }
 
@@ -687,7 +690,7 @@ fn new_meta(
   |> map_put(atom("owner"), term_to_binary(owner), _)
   |> map_put(atom("instance"), instance, _)
   |> map_put(atom("expires"), expires, _)
-  |> map_put(atom("created"), clock.system_ms(), _)
+  |> map_put(atom("created"), albedo_clock.system_ms(), _)
   |> map_put(atom("recoverable"), origin.recoverable, _)
   |> map_put(atom("run_id"), origin.run_id, _)
   |> map_put(atom("message_id"), origin.message_id, _)
@@ -807,7 +810,7 @@ fn draft_removable(bytes: BitArray) -> Bool {
         Ok(#(created, inst, owner)) -> {
           let alive =
             inst != "" && inst == instance_hex() && pid_string_alive(owner)
-          !alive && created + lease_ms <= clock.system_ms()
+          !alive && created + lease_ms <= albedo_clock.system_ms()
         }
       }
   }

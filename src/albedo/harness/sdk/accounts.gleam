@@ -1,9 +1,9 @@
 //// Account pools: their order, session affinity, and recorded rate limits.
 //// `order` is pure. `arrange` captures time and session affinity around it.
 
-import albedo/clock
 import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/settings_store
+import albedo_clock
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -99,7 +99,7 @@ pub fn arrange(
   case values {
     [] -> []
     _ -> {
-      let now = clock.system_ms()
+      let now = albedo_clock.system_ms()
       let sticky = case
         decode.run(get(sticky_key(scope, session)), decode.string)
       {
@@ -202,7 +202,7 @@ pub fn mark_exact(
                 Error(_) -> #([stored], True)
               }
           }
-          let now = clock.system_ms()
+          let now = albedo_clock.system_ms()
           let hits =
             list.map(values, fn(value) {
               case is_object(value) && hit(value) {
@@ -284,7 +284,7 @@ fn update_mark(
 /// which outlives any limit short enough to wait on. Recording one drops the
 /// limits that have ended.
 pub fn note(scope: String, id: String, until: Int) -> Nil {
-  let now = clock.system_ms()
+  let now = albedo_clock.system_ms()
   register(limits_table(), #(scope, id), until)
   let ended = #(
     #(atom.create("_"), atom.create("$1")),
@@ -330,8 +330,8 @@ pub fn last_served(slot: slot, first: account) -> account {
 
 /// A limit's end as /login shows it: `HH:MM` today, else with the date.
 pub fn local_time(ms: Int) -> String {
-  let parts = clock.local_parts(ms)
-  let today = clock.local_parts(clock.system_ms()).date
+  let parts = albedo_clock.local_parts(ms)
+  let today = albedo_clock.local_parts(albedo_clock.system_ms()).date
   let #(year, month, day) = parts.date
   let #(hour, minute, _) = parts.time
   let time = pad(hour, 2) <> ":" <> pad(minute, 2)

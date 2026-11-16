@@ -1,8 +1,8 @@
-import albedo/clock
 import albedo/daemon/requests
 import albedo/harness/cache_fade
 import albedo/harness/size
 import albedo/openai_api/types
+import albedo_clock
 import gleam/int
 import gleam/option.{type Option, None, Some}
 
@@ -107,5 +107,5 @@ pub fn tokens_per_second(metadata: Metadata) -> Option(Float) {
 }
 
 pub fn now() -> Int {
-  clock.system_ms()
+  albedo_clock.system_ms()
 }

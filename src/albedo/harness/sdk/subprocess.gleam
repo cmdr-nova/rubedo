@@ -4,8 +4,8 @@
 //// that cannot run or times out answers 126: the feed routes around either
 //// the same way.
 
-import albedo/clock
 import albedo/harness/sdk/port_program
+import albedo_clock
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
@@ -174,7 +174,7 @@ pub fn run(
   }
   // The deadline is computed once and counts down across every chunk, so a
   // child that trickles a byte now and then still times out.
-  drain(port, [], 0, cap, clock.monotonic_ms() + timeout_ms)
+  drain(port, [], 0, cap, albedo_clock.monotonic_ms() + timeout_ms)
 }
 
 fn drain(

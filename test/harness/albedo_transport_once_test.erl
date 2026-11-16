@@ -47,12 +47,11 @@ invalid_headers_never_connect(Headers) ->
     end.
 
 network_budget_ignores_scaled_clock_test() ->
-    Key = {albedo_clock, scale},
-    Previous = persistent_term:get(Key, undefined),
+    Previous = albedo_clock:scale(),
     Fixture = albedo_transport_request_guard_fixture:start(keep_alive),
-    persistent_term:put(Key, 10),
+    albedo_clock:set_scale(10),
     try
-        ?assertEqual(210, 'albedo@clock':delay_ms(2100)),
+        ?assertEqual(210, albedo_clock:delay_ms(2100)),
         URL = albedo_transport_request_guard_fixture:url(Fixture),
         {ok, Connection} = 'albedo@openai_api@transport':open_once(URL, [], <<"payload">>, 2100),
         try
@@ -75,10 +74,7 @@ network_budget_ignores_scaled_clock_test() ->
             'albedo@openai_api@transport':close(Connection)
         end
     after
-        case Previous of
-            undefined -> persistent_term:erase(Key);
-            _ -> persistent_term:put(Key, Previous)
-        end,
+        albedo_clock:set_scale(Previous),
         albedo_transport_request_guard_fixture:stop(Fixture)
     end.
 

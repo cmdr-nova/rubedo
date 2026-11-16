@@ -15,7 +15,6 @@
 //// Pruning spares every claimed copy, and claims and pruning take the same
 //// lock, so a boot never starts from a copy that pruning is removing.
 
-import albedo/clock
 import albedo/harness/file_info
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/file
@@ -24,6 +23,7 @@ import albedo/harness/sdk/settings
 import albedo/harness/sdk/subprocess
 import albedo/harness/shipped
 import albedo/text_scalars
+import albedo_clock
 import gleam/bit_array
 import gleam/crypto
 import gleam/dynamic.{type Dynamic}
@@ -263,7 +263,7 @@ fn store(
   let target = join(root, bundle)
   case is_dir(target) {
     True -> {
-      let now = clock.local_parts(clock.system_ms())
+      let now = albedo_clock.local_parts(albedo_clock.system_ms())
       let _ = change_time(target, #(now.date, now.time))
       Ok(Nil)
     }

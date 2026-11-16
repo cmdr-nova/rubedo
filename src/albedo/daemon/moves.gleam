@@ -11,7 +11,6 @@
 //// HTTP calls to the target's loopback daemon with that daemon's own token;
 //// the token never leaves the target. robot-docs/workspaces.md has the rest.
 
-import albedo/clock
 import albedo/daemon/forwarding
 import albedo/daemon/keyed
 import albedo/daemon/mail
@@ -29,6 +28,7 @@ import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/ssh
 import albedo/transfer.{type Occurrence, Occurrence}
+import albedo_clock
 import gleam/bit_array
 import gleam/bool
 import gleam/dict
@@ -541,7 +541,7 @@ pub fn start(
           Error(_) -> Ok(Nil)
         },
       )
-      let now = clock.system_ms()
+      let now = albedo_clock.system_ms()
       use _ <- result.try(
         store.write(
           ledger,
@@ -961,7 +961,7 @@ fn drive(
             True -> Ok(Nil)
             False -> note(driver, Some(reason))
           }
-          clock.sleep(settle_ms)
+          albedo_clock.sleep(settle_ms)
           drive(driver, Some(relay), attempts)
         }
         Error(relays.Refused(refusal)) -> {
@@ -974,12 +974,12 @@ fn drive(
         }
         Error(relays.Flaky(why)) -> {
           let _ = note(driver, Some(why <> "; trying again"))
-          clock.sleep(relays.backoff(attempts.flaky))
+          albedo_clock.sleep(relays.backoff(attempts.flaky))
           drive(driver, None, Attempts(..attempts, flaky: attempts.flaky + 1))
         }
         Error(relays.Transport(why)) -> {
           let _ = note(driver, Some(why <> "; trying again"))
-          clock.sleep(relays.backoff(attempts.transport))
+          albedo_clock.sleep(relays.backoff(attempts.transport))
           drive(
             driver,
             None,
@@ -1051,8 +1051,8 @@ fn advance(
               <> ",reason=NULL,sessions=?,since=?,updated_at=? WHERE id=?",
             [
               sqlight.text(json.to_string(json.array(sessions, json.string))),
-              sqlight.int(clock.system_ms()),
-              sqlight.int(clock.system_ms()),
+              sqlight.int(albedo_clock.system_ms()),
+              sqlight.int(albedo_clock.system_ms()),
               sqlight.text(driver.id),
             ],
           )
@@ -1087,7 +1087,7 @@ fn advance(
               [
                 sqlight.int(status.bytes),
                 sqlight.int(int.sum(status.received)),
-                sqlight.int(clock.system_ms()),
+                sqlight.int(albedo_clock.system_ms()),
                 sqlight.text(driver.id),
               ],
             )
@@ -1216,7 +1216,7 @@ fn send(
       "UPDATE moves SET bytes_done=?,reason=NULL,updated_at=? WHERE id=?",
       [
         sqlight.int(done),
-        sqlight.int(clock.system_ms()),
+        sqlight.int(albedo_clock.system_ms()),
         sqlight.text(driver.id),
       ],
     )
@@ -1269,7 +1269,7 @@ fn activate(
         sqlight.nullable(sqlight.text, status.home),
         sqlight.text(json.to_string(json.array(status.lost, json.string))),
         sqlight.text(stored_bindings(bindings)),
-        sqlight.int(clock.system_ms()),
+        sqlight.int(albedo_clock.system_ms()),
         sqlight.text(driver.id),
       ],
     )
@@ -1451,7 +1451,7 @@ fn settled(
     | transfers.Installing, None
     | transfers.Ready, None
     -> {
-      clock.sleep(poll_ms)
+      albedo_clock.sleep(poll_ms)
       settled(driver, relay)
     }
     state, None ->
@@ -1522,7 +1522,7 @@ fn set_state(driver: Driver, state: MoveState) -> Result(Step, relays.Trouble) {
     "UPDATE moves SET state=?,reason=NULL,updated_at=? WHERE id=?",
     [
       sqlight.text(move_state_name(state)),
-      sqlight.int(clock.system_ms()),
+      sqlight.int(albedo_clock.system_ms()),
       sqlight.text(driver.id),
     ],
   )
@@ -1536,7 +1536,7 @@ fn note(driver: Driver, reason: Option(String)) -> Result(Nil, String) {
     "UPDATE moves SET reason=?,updated_at=? WHERE id=?",
     [
       sqlight.nullable(sqlight.text, reason),
-      sqlight.int(clock.system_ms()),
+      sqlight.int(albedo_clock.system_ms()),
       sqlight.text(driver.id),
     ],
   )
@@ -1551,7 +1551,7 @@ fn fail(driver: Driver, refusal: Refusal) -> Result(Nil, String) {
     [
       sqlight.text(refusal.code),
       sqlight.text(refusal.detail),
-      sqlight.int(clock.system_ms()),
+      sqlight.int(albedo_clock.system_ms()),
       sqlight.text(driver.id),
     ],
   )
@@ -1647,7 +1647,7 @@ pub fn finish(
             [
               sqlight.text(refusal.code),
               sqlight.text(refusal.detail),
-              sqlight.int(clock.system_ms()),
+              sqlight.int(albedo_clock.system_ms()),
               sqlight.text(id),
             ],
           )
@@ -1687,7 +1687,7 @@ fn finished(
   use _ <- result.try(
     store.write(ledger, "UPDATE moves SET bindings=?,updated_at=? WHERE id=?", [
       sqlight.text(stored_bindings(bindings)),
-      sqlight.int(clock.system_ms()),
+      sqlight.int(albedo_clock.system_ms()),
       sqlight.text(move.id),
     ])
     |> storage,
@@ -1862,7 +1862,7 @@ fn mark_moved(
   move: Move,
   sessions: List(String),
 ) -> Result(Moved, String) {
-  let now = clock.system_ms()
+  let now = albedo_clock.system_ms()
   let moved = Moved(relays.target_host(move.target), move.target, move.id, now)
   let record =
     json.object([
@@ -1997,7 +1997,7 @@ pub fn refuse_letter(
       ledger,
       "UPDATE mail SET delivered_at=?,last_error=? WHERE id=? AND delivered_at IS NULL",
       [
-        sqlight.int(clock.system_ms()),
+        sqlight.int(albedo_clock.system_ms()),
         sqlight.nullable(sqlight.text, case forwarded {
           True -> None
           False -> Some(reason)

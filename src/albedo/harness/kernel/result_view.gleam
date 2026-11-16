@@ -3,11 +3,11 @@
 //// fields that are set, then the output as printed, so code and logs arrive
 //// unescaped (JSON-escaped Go source cost 28% more tokens).
 
-import albedo/clock
 import albedo/harness/kernel/tool
 import albedo/harness/sdk/message_content
 import albedo/harness/sdk/transcript
 import albedo/openai_api/types
+import albedo_clock
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -82,7 +82,7 @@ fn text_decoder(at: Option(Int)) -> decode.Decoder(String) {
       Some(#("status", json.string(status))),
       option.map(duration, fn(seconds) { #("duration", json.float(seconds)) }),
       option.map(at, fn(milliseconds) {
-        #("at", json.string(clock.utc_iso(milliseconds)))
+        #("at", json.string(albedo_clock.utc_iso(milliseconds)))
       }),
       // output.read pages a truncated result by its id, and cells.read a
       // failure without a repair note, which would otherwise name it.

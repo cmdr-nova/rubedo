@@ -4,7 +4,6 @@
 //// `memory` object reaches them through the route below wherever it runs.
 //// A workspace writes only its own memory and reads its whole link group.
 
-import albedo/clock
 import albedo/harness/extensions/memory/files
 import albedo/harness/links
 import albedo/harness/sdk/extension
@@ -12,6 +11,7 @@ import albedo/harness/sdk/file
 import albedo/harness/sdk/host
 import albedo/harness/sdk/rpc
 import albedo/transfer
+import albedo_clock
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/json
@@ -163,7 +163,7 @@ pub fn import_snapshot(
     origin,
     transfer_id,
     snapshot,
-    clock.system_seconds(),
+    albedo_clock.system_seconds(),
   )
 }
 

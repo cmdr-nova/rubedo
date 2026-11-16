@@ -1,7 +1,6 @@
 //// OpenCode Go subscription provider over Chat Completions, Responses,
 //// Anthropic Messages, and Gemini wire formats.
 
-import albedo/clock
 import albedo/harness/extensions/opencode_go/accounts
 import albedo/harness/extensions/opencode_go/catalog
 import albedo/harness/extensions/opencode_go/wire
@@ -13,6 +12,7 @@ import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/usage_feed
 import albedo/openai_api/types
+import albedo_clock
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
@@ -240,7 +240,7 @@ fn account(credential: Dynamic) -> oauth.Account {
       oauth.Account(
         id: accounts.login_identity(credential),
         label: accounts.login_label(credential),
-        detail: oauth.limit_detail(credential, clock.system_ms()),
+        detail: oauth.limit_detail(credential, albedo_clock.system_ms()),
         selected: oauth.selected(credential),
       )
   }

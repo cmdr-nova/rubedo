@@ -5,10 +5,10 @@
 //// sample, kept in the runtime process's dictionary. Each event is one JSON
 //// line appended to the file `ALBEDO_ADMISSION_MEASURE` names.
 
-import albedo/clock
 import albedo/harness/runtime/admission
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/sdk/getenv
+import albedo_clock
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
@@ -26,7 +26,7 @@ pub fn sample(state: runtime_state.State) -> Nil {
   case path() {
     None -> Nil
     Some(path) -> {
-      let now = clock.monotonic_us()
+      let now = albedo_clock.monotonic_us()
       let previous = times()
       let pending =
         list.fold(state.waiting, dict.new(), fn(pending, request) {
@@ -90,7 +90,7 @@ pub fn started(ticket: Reference, request: runtime_state.BootRequest) -> Nil {
   case path() {
     None -> Nil
     Some(path) -> {
-      let now = clock.monotonic_us()
+      let now = albedo_clock.monotonic_us()
       let class = class(request)
       let wait = now - { dict.get(times(), key(request)) |> result.unwrap(now) }
       let _ = put(Started(ticket), Some(#(now, class, wait)))
@@ -109,7 +109,7 @@ pub fn started(ticket: Reference, request: runtime_state.BootRequest) -> Nil {
 pub fn finished(ticket: Reference, outcome: String) -> Nil {
   case erase(Started(ticket)), path() {
     Some(#(since, class, wait)), Some(path) -> {
-      let now = clock.monotonic_us()
+      let now = albedo_clock.monotonic_us()
       emit(path, [
         #("event", json.string("finished")),
         #("ticket", json.string(ticket_id(ticket))),

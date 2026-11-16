@@ -9,9 +9,9 @@
 //// One fetch runs per entry, and a failed one keeps the saved list. Every
 //// period except the fetch limit is divided by `ALBEDO_TEST_TIME_SCALE`.
 
-import albedo/clock
 import albedo/harness/sdk/file
 import albedo/harness/sdk/settings
+import albedo_clock
 import albedo_protect
 import gleam/bit_array
 import gleam/crypto
@@ -103,7 +103,7 @@ pub fn saved(owner: String, key: String) -> Result(List(String), Nil) {
 /// How long `ids` waits on a first fetch, in milliseconds (8 s, scaled by
 /// ALBEDO_TEST_TIME_SCALE).
 pub fn first_wait_ms() -> Int {
-  clock.delay_ms(first_wait_unscaled_ms)
+  albedo_clock.delay_ms(first_wait_unscaled_ms)
 }
 
 /// Whether `ids` answers without waiting on a first fetch: a list was saved,
@@ -167,7 +167,7 @@ type Table {
 }
 
 fn fresh(entry: String) -> Result(Result(List(String), String), Nil) {
-  let now = clock.monotonic_ms()
+  let now = albedo_clock.monotonic_ms()
   use found <- result.try(lookup(Listed(entry)))
   let Fresh(until, result) = found
   case until > now {
@@ -182,7 +182,7 @@ fn remember(
   ttl_ms: Int,
   result: Result(List(String), String),
 ) -> Nil {
-  remember_for(entry, clock.delay_ms(ttl_ms), result)
+  remember_for(entry, albedo_clock.delay_ms(ttl_ms), result)
 }
 
 fn remember_for(
@@ -190,7 +190,7 @@ fn remember_for(
   milliseconds: Int,
   result: Result(List(String), String),
 ) -> Nil {
-  let now = clock.monotonic_ms()
+  let now = albedo_clock.monotonic_ms()
   registry_register(
     AlbedoModelLists,
     Listed(entry),
@@ -220,7 +220,8 @@ fn saved_entry(entry: String) -> Result(List(String), Nil) {
       let saved = case read_saved(path(entry)) {
         Ok(#(listed, fetched)) -> {
           let left =
-            clock.delay_ms(listed_ttl_ms) - { clock.system_ms() - fetched }
+            albedo_clock.delay_ms(listed_ttl_ms)
+            - { albedo_clock.system_ms() - fetched }
           case fresh(entry), left > 0 {
             Error(Nil), True -> remember_for(entry, left, Ok(listed))
             _, _ -> Nil
@@ -253,7 +254,7 @@ fn read_saved(path: String) -> Result(#(List(String), Int), Nil) {
 fn save(entry: String, owner: String, ids: List(String)) -> Nil {
   let saved =
     json.object([
-      #("fetched", json.int(clock.system_ms())),
+      #("fetched", json.int(albedo_clock.system_ms())),
       #("ids", json.array(ids, json.string)),
       #("owner", json.string(owner)),
     ])
@@ -290,7 +291,7 @@ fn stale(path: Charlist) -> Bool {
     decode.run(info, regular) |> result.replace_error(Nil)
   }
   case modified {
-    Ok(seconds) -> clock.system_ms() - seconds * 1000 >= unused_ms
+    Ok(seconds) -> albedo_clock.system_ms() - seconds * 1000 >= unused_ms
     Error(Nil) -> True
   }
 }
@@ -353,9 +354,9 @@ fn start_fetcher(
 
 /// Fetches once and remembers the answer, saving a list.
 fn record(entry: String, owner: String, fetch: Fetch) -> Nil {
-  let started = clock.monotonic_ms()
+  let started = albedo_clock.monotonic_ms()
   let result = bounded(fetch)
-  let ttl = case clock.monotonic_ms() - started < fast_failure_ms {
+  let ttl = case albedo_clock.monotonic_ms() - started < fast_failure_ms {
     True -> fast_failed_ttl_ms
     False -> failed_ttl_ms
   }

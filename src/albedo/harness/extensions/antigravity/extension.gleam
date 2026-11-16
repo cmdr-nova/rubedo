@@ -2,7 +2,6 @@
 //// albedo requests and replay to Gemini's wire format over the OpenAI
 //// transport, so history, projection, and tools stay provider-neutral.
 
-import albedo/clock
 import albedo/harness/extensions/antigravity/accounts
 import albedo/harness/extensions/antigravity/catalog
 import albedo/harness/extensions/antigravity/counter
@@ -25,6 +24,7 @@ import albedo/harness/sdk/storage
 import albedo/harness/sdk/web_search
 import albedo/openai_api
 import albedo/openai_api/types
+import albedo_clock
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -191,7 +191,7 @@ fn search(query: web_search.Query) -> Result(web_search.Answer, String) {
       query.session,
       catalog.model(home, model, Some(types.Low)),
       user_agent(home),
-      clock.system_ms(),
+      albedo_clock.system_ms(),
       reservation.index,
       reservation.trajectory,
     ),
@@ -247,7 +247,7 @@ fn upstream(
             session,
             resolved_model,
             user_agent,
-            clock.system_ms(),
+            albedo_clock.system_ms(),
             0,
             "",
           )
@@ -587,7 +587,7 @@ fn account(credential: Dynamic) -> oauth.Account {
       oauth.Account(
         accounts.login_identity(credential),
         label,
-        limit_detail(credential, clock.system_ms()),
+        limit_detail(credential, albedo_clock.system_ms()),
         oauth.selected(credential),
       )
     }

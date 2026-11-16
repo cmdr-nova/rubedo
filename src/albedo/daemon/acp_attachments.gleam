@@ -6,12 +6,12 @@
 //// missing.
 
 import albedo/actor_call
-import albedo/clock
 import albedo/daemon/acp
 import albedo/daemon/family
 import albedo/daemon/refusal.{type Refusal}
 import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/store
+import albedo_clock
 import gleam/dict.{type Dict}
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Subject}
@@ -274,14 +274,14 @@ pub fn save_catalogue(
 }
 
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
-  let now = clock.monotonic_ms()
+  let now = albedo_clock.monotonic_ms()
   case message {
     Attach(ledger, session, digest, reply) -> {
       case store.query(ledger, family.open_in(_, session)) {
         Error(reason) ->
           reply_with(state, reply, Error(SessionUnavailable(reason)))
         Ok(_) -> {
-          let now = clock.monotonic_ms()
+          let now = albedo_clock.monotonic_ms()
           let entry = entry(state, session)
           case entry.attachment {
             Some(held) if held.deadline > now ->
@@ -462,12 +462,12 @@ fn live(entry: Entry, digest: acp.Digest, now: Int) -> Option(Attachment) {
 }
 
 fn extend(attachment: Attachment, now: Int) -> Attachment {
-  let scaled = clock.delay_ms(lease_ms)
+  let scaled = albedo_clock.delay_ms(lease_ms)
   Attachment(..attachment, deadline: now + scaled)
 }
 
 fn lease() -> Lease {
-  Lease(clock.delay_ms(heartbeat_ms), clock.delay_ms(lease_ms))
+  Lease(albedo_clock.delay_ms(heartbeat_ms), albedo_clock.delay_ms(lease_ms))
 }
 
 fn reply_with(

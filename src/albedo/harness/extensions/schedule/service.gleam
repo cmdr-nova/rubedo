@@ -1,4 +1,3 @@
-import albedo/clock
 import albedo/harness/extensions/schedule/ledger
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/extension
@@ -6,6 +5,7 @@ import albedo/harness/sdk/history as conversation
 import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/page
 import albedo/harness/sdk/storage
+import albedo_clock
 import gleam/dynamic/decode
 import gleam/http.{Delete, Get, Patch, Post}
 import gleam/http/request
@@ -180,7 +180,7 @@ pub fn dispatch(
       )
       let next_at = case fields.2 {
         None -> current.next_at
-        Some(delay) -> clock.system_seconds() + delay
+        Some(delay) -> albedo_clock.system_seconds() + delay
       }
       use changed <- result.try(
         ledger.update_observed(
@@ -276,7 +276,7 @@ pub fn sidebar(
   _workspace: String,
 ) -> Result(page.Glance, String) {
   use jobs <- result.try(ledger.list(storage, session, 12))
-  let now = clock.system_seconds()
+  let now = albedo_clock.system_seconds()
   Ok(page.Glance(
     "scheduled",
     list.map(jobs, fn(job) {

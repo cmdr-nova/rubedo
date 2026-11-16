@@ -3,11 +3,11 @@
 //// streams, and encodes a large request, printing time per run. Profile a
 //// run with eprof for where the time goes.
 
-import albedo/clock
 import albedo/openai_api/request
 import albedo/openai_api/sse
 import albedo/openai_api/stream
 import albedo/openai_api/types
+import albedo_clock
 import gleam/bit_array
 import gleam/float
 import gleam/int
@@ -52,10 +52,10 @@ fn encode(protocol: types.Protocol, request: types.Request) -> String {
 
 fn time(label: String, bytes: Int, run: fn() -> String) -> Nil {
   let summary = run()
-  let started = clock.monotonic_ms()
+  let started = albedo_clock.monotonic_ms()
   list.each(list.repeat(Nil, runs), fn(_) { run() })
   let per_run =
-    int.to_float(clock.monotonic_ms() - started) /. int.to_float(runs)
+    int.to_float(albedo_clock.monotonic_ms() - started) /. int.to_float(runs)
   let rate = case bytes {
     0 -> ""
     _ ->

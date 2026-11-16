@@ -10,11 +10,11 @@
 //// PTY output, which the credit window already bounds.
 
 import albedo/actor_call
-import albedo/clock
 import albedo/harness/kernel/environment
 import albedo/harness/kernel/python_tree
 import albedo/harness/process_name as python_name
 import albedo/harness/sdk/port_program
+import albedo_clock
 import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -572,7 +572,11 @@ fn open_pty_port(
             port,
             bit_array.from_string(json.to_string(json.object(spec))),
           )
-          await_ready(port, cwd, clock.monotonic_ms() + startup_timeout_ms)
+          await_ready(
+            port,
+            cwd,
+            albedo_clock.monotonic_ms() + startup_timeout_ms,
+          )
         }
       }
     }
@@ -584,7 +588,9 @@ fn await_ready(
   fallback_cwd: String,
   deadline: Int,
 ) -> Result(#(Port, String, String), String) {
-  case port_program.next(port, int.max(0, deadline - clock.monotonic_ms())) {
+  case
+    port_program.next(port, int.max(0, deadline - albedo_clock.monotonic_ms()))
+  {
     Ok(port_program.Data(<<tag, ready:bytes>>)) if tag == frame_ready -> {
       let decoder = {
         use cwd <- decode.optional_field("cwd", fallback_cwd, decode.string)
@@ -823,7 +829,7 @@ fn schedule_idle(idle: Subject(Nil), status: Status) -> process.Timer {
     Running -> running_idle_ms
     Exited(_) -> exited_idle_ms
   }
-  clock.send_after(idle, delay, Nil)
+  albedo_clock.send_after(idle, delay, Nil)
 }
 
 fn append_history(history: BitArray, chunk: BitArray) -> BitArray {
@@ -905,7 +911,11 @@ fn schedule_flush(state: Worker) -> Worker {
         True ->
           Worker(
             ..state,
-            flush_timer: Some(clock.send_after(state.flush, flush_ms, Nil)),
+            flush_timer: Some(albedo_clock.send_after(
+              state.flush,
+              flush_ms,
+              Nil,
+            )),
           )
         False -> state
       }
@@ -951,13 +961,15 @@ fn shutdown_port(port: Option(Port)) -> Nil {
     None -> Nil
     Some(port) -> {
       port_program.command(port, <<frame_stop>>)
-      await_exit(port, clock.monotonic_ms() + 300)
+      await_exit(port, albedo_clock.monotonic_ms() + 300)
     }
   }
 }
 
 fn await_exit(port: Port, deadline: Int) -> Nil {
-  case port_program.next(port, int.max(0, deadline - clock.monotonic_ms())) {
+  case
+    port_program.next(port, int.max(0, deadline - albedo_clock.monotonic_ms()))
+  {
     Ok(port_program.Exited(_)) -> Nil
     Ok(_) -> await_exit(port, deadline)
     Error(Nil) -> port_program.close(port)

@@ -10,10 +10,10 @@
 //// the connector still ends its linked workers.
 
 import albedo/actor_call
-import albedo/clock
 import albedo/harness/extensions/mcp/endpoint
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/log
+import albedo_clock
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/int
 import gleam/list
@@ -92,7 +92,7 @@ pub fn start(
     process.new_selector()
     |> process.select_map(started, Ok)
     |> process.select_specific_monitor(monitor, fn(_) { Error(Nil) })
-    |> process.selector_receive(clock.delay_ms(start_ms))
+    |> process.selector_receive(albedo_clock.delay_ms(start_ms))
   case outcome {
     Ok(Ok(#(control, ready))) -> {
       process.demonitor_process(monitor)
@@ -107,7 +107,7 @@ pub fn start(
       await_down(
         pid,
         monitor,
-        clock.monotonic_ms() + clock.delay_ms(endpoint.close_ms),
+        albedo_clock.monotonic_ms() + albedo_clock.delay_ms(endpoint.close_ms),
       )
       // Readiness precedes the DOWN just consumed, so this drain is final.
       let _ = process.receive(started, 0)
@@ -175,9 +175,11 @@ pub fn acknowledge(
 pub fn adopt(handle: Handle) -> Result(Nil, String) {
   let caller = process.self()
   case
-    actor_call.try_call(handle.control, clock.delay_ms(adopt_ms), fn(reply) {
-      Adopt(caller, reply)
-    })
+    actor_call.try_call(
+      handle.control,
+      albedo_clock.delay_ms(adopt_ms),
+      fn(reply) { Adopt(caller, reply) },
+    )
   {
     Ok(answer) -> answer
     Error(actor_call.TimedOut) -> Error("MCP adoption timed out")
@@ -202,7 +204,8 @@ pub fn close(handles: List(Handle)) -> Nil {
     list.map(handles, fn(handle) { #(handle, process.monitor(handle.pid)) })
   list.each(stopping, fn(entry) { stop(entry.0) })
   let deadline =
-    clock.monotonic_ms() + clock.delay_ms(endpoint.close_ms + close_slack_ms)
+    albedo_clock.monotonic_ms()
+    + albedo_clock.delay_ms(endpoint.close_ms + close_slack_ms)
   list.each(stopping, fn(entry) {
     await_down({ entry.0 }.pid, entry.1, deadline)
   })
@@ -216,12 +219,17 @@ pub fn await_down(pid: Pid, monitor: Monitor, deadline: Int) -> Nil {
     process.new_selector()
     |> process.select_specific_monitor(monitor, fn(_) { Nil })
   case
-    process.selector_receive(down, int.max(0, deadline - clock.monotonic_ms()))
+    process.selector_receive(
+      down,
+      int.max(0, deadline - albedo_clock.monotonic_ms()),
+    )
   {
     Ok(Nil) -> Nil
     Error(Nil) -> {
       process.kill(pid)
-      case process.selector_receive(down, clock.delay_ms(endpoint.close_ms)) {
+      case
+        process.selector_receive(down, albedo_clock.delay_ms(endpoint.close_ms))
+      {
         Ok(Nil) -> Nil
         Error(Nil) -> {
           log.error("MCP cleanup unconfirmed for " <> string.inspect(pid))

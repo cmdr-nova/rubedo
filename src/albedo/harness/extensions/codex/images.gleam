@@ -1,9 +1,9 @@
 //// Codex image generation wire transport. Shared imagegen admission owns
 //// the worker that calls it.
 
-import albedo/clock
 import albedo/harness/sdk/env
 import albedo/openai_api/transport
+import albedo_clock
 import gleam/bit_array
 import gleam/list
 import gleam/option.{None, Some}
@@ -106,7 +106,7 @@ fn request(
     #("content-type", "application/json"),
     #("accept", "application/json"),
   ]
-  let deadline = clock.monotonic_ms() + timeout_ms
+  let deadline = albedo_clock.monotonic_ms() + timeout_ms
   case
     transport.open_once(url, headers, string_tree.from_string(body), 10_000)
   {
@@ -127,7 +127,7 @@ fn read(
   chunks: List(BitArray),
   size: Int,
 ) -> Result(#(Int, String, String), String) {
-  let left = deadline - clock.monotonic_ms()
+  let left = deadline - albedo_clock.monotonic_ms()
   case left > 0 {
     False -> uncertain(request_id, "deadline exceeded")
     True ->

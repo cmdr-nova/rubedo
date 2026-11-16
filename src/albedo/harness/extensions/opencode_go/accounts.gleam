@@ -1,6 +1,5 @@
 //// OpenCode Go's mixed Console subscription and plain-key policy.
 
-import albedo/clock
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/env
 import albedo/harness/sdk/http
@@ -9,6 +8,7 @@ import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/openai_api/catalog as model_catalog
 import albedo/openai_api/types
+import albedo_clock
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -118,7 +118,7 @@ fn device_credential(
         server:,
         access:,
         refresh:,
-        expires: clock.system_ms() + expires_in * 1000 - 60_000,
+        expires: albedo_clock.system_ms() + expires_in * 1000 - 60_000,
         granted_org: token_field(token, "org_id"),
         user:,
         orgs:,
@@ -489,7 +489,7 @@ fn renew(account: credentials.Stored(Account)) -> credentials.Stored(Account) {
     Key(_) -> account
     OAuth(previous) ->
       case
-        previous.expires > clock.system_ms() + 60_000
+        previous.expires > albedo_clock.system_ms() + 60_000
         || option.unwrap(previous.refresh, "") == ""
       {
         True -> account
@@ -503,7 +503,7 @@ fn renew(account: credentials.Stored(Account)) -> credentials.Stored(Account) {
               case current.credential {
                 Key(_) -> Error("OpenCode Go credential changed during refresh")
                 OAuth(value) ->
-                  case value.expires > clock.system_ms() + 60_000 {
+                  case value.expires > albedo_clock.system_ms() + 60_000 {
                     True -> Ok(current)
                     False ->
                       case value.refresh == previous.refresh {
@@ -580,7 +580,7 @@ fn refresh(previous: Subscription) -> Result(Subscription, String) {
               ..previous,
               access: access,
               refresh: Some(refresh),
-              expires: clock.system_ms() + expires * 1000 - 60_000,
+              expires: albedo_clock.system_ms() + expires * 1000 - 60_000,
               org_id: first([org, previous.org_id]),
             ),
           )
@@ -695,7 +695,7 @@ pub fn limited(
 ) -> Result(rotation.Limited, String) {
   let lasting = limit.limit == Some(types.Lasting)
   let until =
-    clock.system_ms()
+    albedo_clock.system_ms()
     + case lasting {
       True -> 900_000
       False -> 30_000
@@ -706,7 +706,7 @@ pub fn limited(
     |> result.unwrap([])
     |> list.find(fn(v) {
       access(credentials.value(v)) != access(credentials.value(account))
-      && credentials.until(v, None) <= clock.system_ms()
+      && credentials.until(v, None) <= albedo_clock.system_ms()
     })
     |> result.map(fn(v) { label(credentials.value(v)) })
     |> result.unwrap("")

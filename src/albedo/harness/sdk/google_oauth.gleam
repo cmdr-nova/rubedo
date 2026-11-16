@@ -1,9 +1,9 @@
 //// Shared Google token renewal. The SDK rereads and merges under its lock;
 //// each product supplies its own account decoder, identity and required fields.
 
-import albedo/clock
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/http
+import albedo_clock
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -52,7 +52,7 @@ fn patch(tokens: Tokens) -> json.Json {
 fn fresh(tokens: Tokens) -> Bool {
   tokens.access != ""
   && tokens.refresh != ""
-  && option.unwrap(tokens.expires, 0) > clock.system_ms() + 60_000
+  && option.unwrap(tokens.expires, 0) > albedo_clock.system_ms() + 60_000
 }
 
 /// Validate the account and reuse tokens with more than 60 seconds remaining.
@@ -156,7 +156,7 @@ fn refresh(app: App, previous: Tokens) -> Result(Tokens, String) {
           "" -> previous.refresh
           _ -> rotated
         },
-        Some(clock.system_ms() + lifetime * 1000 - 300_000),
+        Some(albedo_clock.system_ms() + lifetime * 1000 - 300_000),
       ))
   }
 }
@@ -198,7 +198,7 @@ pub fn exchange(
       Ok(Tokens(
         access,
         refresh,
-        Some(clock.system_ms() + lifetime * 1000 - 300_000),
+        Some(albedo_clock.system_ms() + lifetime * 1000 - 300_000),
       ))
     True, False -> Error("no refresh token received; sign in again")
     False, _ -> Error(app.name <> " token exchange response is incomplete")

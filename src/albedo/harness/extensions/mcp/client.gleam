@@ -10,7 +10,6 @@
 //// that does not answer it as a 2026-07-28 server would.
 
 import albedo/actor_call
-import albedo/clock
 import albedo/harness/extensions/mcp/http
 import albedo/harness/extensions/mcp/jsonrpc.{type Incoming, type Rejection}
 import albedo/harness/sdk/http as service_http
@@ -18,6 +17,7 @@ import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/port_program
 import albedo/harness/sdk/subprocess
+import albedo_clock
 import gleam/bit_array
 import gleam/bytes_tree.{type BytesTree}
 import gleam/dict.{type Dict}
@@ -265,7 +265,7 @@ fn start_with_owners(
     |> process.select_specific_monitor(monitor, fn(_) {
       Error(Unreachable("the MCP client exited"))
     })
-    |> process.selector_receive(clock.delay_ms(startup_ms) + 250)
+    |> process.selector_receive(albedo_clock.delay_ms(startup_ms) + 250)
   case outcome {
     Ok(Ok(#(subject, opened))) -> {
       process.demonitor_process(monitor)
@@ -363,7 +363,7 @@ pub fn request_with(
   parameters: List(#(String, String)),
   timeout: Int,
 ) -> Result(Dynamic, Failure) {
-  let wait = clock.delay_ms(timeout) + 1000
+  let wait = albedo_clock.delay_ms(timeout) + 1000
   case
     actor_call.try_call(client.subject, wait, fn(reply) {
       Call(method, params, parameters, timeout, reply)
@@ -646,7 +646,7 @@ fn send_request(
   era: Option(Era),
 ) -> Result(State, String) {
   let id = state.next_id
-  let timer = clock.send_after(state.subject, timeout, Expired(id))
+  let timer = albedo_clock.send_after(state.subject, timeout, Expired(id))
   let state =
     State(
       ..state,
@@ -1329,7 +1329,7 @@ fn listened(state: State, end: http.StreamEnd) -> Result(State, String) {
           let wait =
             int.max(backoff, option.unwrap(retry, 0))
             |> int.min(max_listen_wait_ms)
-          clock.send_after(state.subject, wait, Relisten)
+          albedo_clock.send_after(state.subject, wait, Relisten)
           Ok(State(..state, listener: Waiting(failures)))
         }
       }

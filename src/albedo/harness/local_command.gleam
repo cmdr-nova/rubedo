@@ -2,9 +2,9 @@
 //// feed's environment allowlist, a deadline, and a stdout cap, in the
 //// directory they are about. Callers decide what each outcome means.
 
-import albedo/clock
 import albedo/harness/sdk/port_program
 import albedo/harness/sdk/subprocess
+import albedo_clock
 import gleam/bit_array
 import gleam/erlang/port.{type Port}
 import gleam/list
@@ -49,7 +49,7 @@ pub fn run(
       case port_program.start(executable, settings) {
         Error(reason) -> Ok(Failed(reason))
         Ok(port) ->
-          Ok(drain(port, [], 0, cap, clock.monotonic_ms() + timeout_ms))
+          Ok(drain(port, [], 0, cap, albedo_clock.monotonic_ms() + timeout_ms))
       }
     }
   }

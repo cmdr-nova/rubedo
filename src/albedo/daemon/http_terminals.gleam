@@ -1,6 +1,5 @@
 //// Interactive pseudo-terminal WebSocket attachment and lifecycle routes.
 
-import albedo/clock
 import albedo/daemon/http_api
 import albedo/daemon/registry.{type Message}
 import albedo/daemon/terminals
@@ -8,6 +7,7 @@ import albedo/harness/runtime
 import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/storage
+import albedo_clock
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Pid, type Subject}
@@ -134,7 +134,7 @@ pub fn attach(
         fn(_) {
           let startup = process.new_subject()
           let subject = process.new_subject()
-          let _ = clock.send_after(subject, 15_000, Tick)
+          let _ = albedo_clock.send_after(subject, 15_000, Tick)
           process.send(startup, Open(cols, rows, restart))
           #(
             State(id, cwd, shell, subject, process.self()),
@@ -329,7 +329,7 @@ fn handle(
       mist.stop()
     }
     mist.Custom(Tick) -> {
-      let _ = clock.send_after(state.subject, 15_000, Tick)
+      let _ = albedo_clock.send_after(state.subject, 15_000, Tick)
       case
         send_json(connection, json.object([#("type", json.string("pong"))]))
       {

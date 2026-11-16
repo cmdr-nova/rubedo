@@ -10,7 +10,7 @@
 //// apart as a warm append or a cache-busting rewrite without storing any
 //// request body. Requests are never stored, only hashed.
 
-import albedo/clock
+import albedo_clock
 
 import albedo/daemon/stream_trace
 import albedo/harness/compaction
@@ -864,7 +864,7 @@ fn marks_decoder(stored: String) -> decode.Decoder(List(types.CacheMark)) {
 
 /// The ms clock request rows are timestamped with.
 pub fn now() -> Int {
-  clock.system_ms()
+  albedo_clock.system_ms()
 }
 
 /// Rows a page asks for when it does not say.

@@ -1,10 +1,10 @@
 //// One ordered writer and a fixed pool of read-only snapshot connections.
 
 import albedo/actor_call
-import albedo/clock
 import albedo/harness/sdk/store/checkpoint
 import albedo/harness/sdk/store/readers
 import albedo/process_helpers
+import albedo_clock
 import albedo_protect
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -207,7 +207,7 @@ fn group(
               let assert Ok(_) = exec(db, "RELEASE albedo_group")
               result
             })
-          let committing = clock.monotonic_ms()
+          let committing = albedo_clock.monotonic_ms()
           let committed = exec(db, "COMMIT")
           log_commit(list.length(batch), committing)
           case committed {
@@ -249,7 +249,7 @@ fn gather(
 fn run_one(db: sqlight.Connection, message: Message) -> fn() -> Nil {
   case message {
     Run(caller, callback, _, run) -> {
-      let began = clock.monotonic_ms()
+      let began = albedo_clock.monotonic_ms()
       let _ = take_committed()
       let delivery = run(db)
       let committed = take_committed()
@@ -324,7 +324,7 @@ fn open_connections(
 /// A group's commit syncs the WAL for every run in it; a slow disk shows here
 /// rather than in any one callback.
 fn log_commit(runs: Int, began: Int) -> Nil {
-  let held = clock.monotonic_ms() - began
+  let held = albedo_clock.monotonic_ms() - began
   case held >= slow_ms {
     True ->
       io.println_error(
@@ -339,7 +339,7 @@ fn log_commit(runs: Int, began: Int) -> Nil {
 }
 
 fn log_duration(caller: process.Pid, callback: String, began: Int) -> Nil {
-  let held = clock.monotonic_ms() - began
+  let held = albedo_clock.monotonic_ms() - began
   case held >= slow_ms {
     True ->
       io.println_error(

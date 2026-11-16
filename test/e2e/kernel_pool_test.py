@@ -373,7 +373,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         self.boot()
         self.ready()
         self.inspect_runtime(
-            "Call(persistent_term, put, [{albedo_clock, scale}, 12]), "
+            "Call(albedo_clock, set_scale, [12]), "
             "Call('albedo@harness@runtime', want_spares, [Runtime])"
         )
         wait_until(

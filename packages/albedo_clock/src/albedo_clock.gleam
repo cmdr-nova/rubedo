@@ -1,4 +1,8 @@
-//// Wall timestamps and elapsed-time deadlines use distinct clocks.
+//// Wall timestamps and elapsed-time deadlines use distinct clocks. Read the
+//// system clock for a timestamp you store or show, and the monotonic clock
+//// for a duration or a deadline: a change to the wall clock does not move it.
+//// Each reading names its native unit, which the VM otherwise leaves to the
+//// platform.
 
 import albedo_protect
 import gleam/erlang/charlist.{type Charlist}
@@ -39,27 +43,46 @@ pub fn monotonic_us() -> Int {
   monotonic_time(Microsecond)
 }
 
-/// Codex cache freshness retains its OS-clock source.
+/// The operating system's wall clock, which the VM's own `system_ms` can
+/// drift from while it corrects a time warp.
 pub fn os_system_ms() -> Int {
   os_system_time(Millisecond)
 }
 
-/// A timer's delay: `milliseconds`, divided by `ALBEDO_TEST_TIME_SCALE` when a
-/// test daemon sets it (robot-docs/runtime.md). Every daemon timer and wait
-/// goes through this.
+/// A timer's delay: `milliseconds`, divided by the scale `set_scale` gave
+/// this VM. `send_after` and `sleep` go through it, and so should every other
+/// timer or wait a test may want to run faster.
 pub fn delay_ms(milliseconds: Int) -> Int {
   case milliseconds <= 0 {
     True -> milliseconds
     False ->
-      case time_scale() {
+      case scale() {
         1 -> milliseconds
         scale -> int.max(1, milliseconds / scale)
       }
   }
 }
 
-/// The persistent term that holds the scale, `{albedo_clock, scale}`. Tests
-/// set it directly to speed up a running daemon's timers.
+/// Runs this VM's timers `scale` times faster: `delay_ms` divides every delay
+/// by it. A test sets it once, before it starts the timers it speeds up. A
+/// scale of 1 or less restores real time. The scale is a persistent term, so
+/// each change costs the VM a global scan; do not change it often.
+pub fn set_scale(scale: Int) -> Nil {
+  case scale > 1 {
+    True -> persistent_term_put(scale_key(), scale)
+    False -> {
+      let _ = persistent_term_erase(scale_key())
+      Nil
+    }
+  }
+}
+
+/// The scale `set_scale` gave this VM, 1 until it is set.
+pub fn scale() -> Int {
+  persistent_term_get(scale_key(), 1)
+}
+
+/// The persistent term that holds the scale, `{albedo_clock, scale}`.
 type ScaleKey {
   AlbedoClock(ScaleField)
 }
@@ -68,25 +91,8 @@ type ScaleField {
   Scale
 }
 
-/// The test time scale, read from the environment once per VM. 0 marks a
-/// scale not yet read.
-fn time_scale() -> Int {
-  let key = AlbedoClock(Scale)
-  case persistent_term_get(key, 0) {
-    0 -> {
-      let configured =
-        getenv(charlist.from_string("ALBEDO_TEST_TIME_SCALE"), [])
-        |> charlist.to_string
-        |> int.parse
-      let scale = case configured {
-        Ok(value) if value > 1 -> value
-        _ -> 1
-      }
-      persistent_term_put(key, scale)
-      scale
-    }
-    scale -> scale
-  }
+fn scale_key() -> ScaleKey {
+  AlbedoClock(Scale)
 }
 
 @external(erlang, "persistent_term", "get")
@@ -95,8 +101,8 @@ fn persistent_term_get(key: ScaleKey, default: Int) -> Int
 @external(erlang, "persistent_term", "put")
 fn persistent_term_put(key: ScaleKey, value: Int) -> Nil
 
-@external(erlang, "os", "getenv")
-fn getenv(name: Charlist, default: List(Int)) -> Charlist
+@external(erlang, "persistent_term", "erase")
+fn persistent_term_erase(key: ScaleKey) -> Bool
 
 pub fn send_after(
   subject: process.Subject(message),

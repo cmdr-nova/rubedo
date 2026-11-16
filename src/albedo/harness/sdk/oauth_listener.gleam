@@ -8,7 +8,7 @@
 //// socket; connections already accepted finish. A killed or crashed flow
 //// takes the loop and its connections with it.
 
-import albedo/clock
+import albedo_clock
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -117,7 +117,7 @@ fn respond(
   path: String,
   callbacks: Subject(Dict(String, String)),
 ) -> Nil {
-  let deadline = clock.monotonic_ms() + request_ms
+  let deadline = albedo_clock.monotonic_ms() + request_ms
   let #(status, text, query) = case read_target(connection, deadline) {
     Error(Nil) -> #(400, "Bad request.", None)
     Ok(target) -> {
@@ -191,7 +191,7 @@ fn skip_headers(connection: Socket, deadline: Int) -> Nil {
 }
 
 fn remaining(deadline: Int) -> Int {
-  int.max(deadline - clock.monotonic_ms(), 0)
+  int.max(deadline - albedo_clock.monotonic_ms(), 0)
 }
 
 fn page(status: Int, text: String) -> String {

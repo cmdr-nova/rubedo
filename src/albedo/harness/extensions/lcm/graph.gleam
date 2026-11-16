@@ -1,10 +1,10 @@
 //// Derived summary tree. The transcript remains the authority for every leaf.
 
-import albedo/clock
 import albedo/harness/compaction
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/history
 import albedo/harness/sdk/storage
+import albedo_clock
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
@@ -1016,12 +1016,12 @@ pub fn spans(
 /// ("Sun Nov 1 2026, 8:53am UTC-5"). It never says "today", so a memory's
 /// header reads the same on every later request.
 pub fn stamp(ms: Int) -> String {
-  let clock.LocalParts(
+  let albedo_clock.LocalParts(
     #(year, month_number, day),
     #(hour, minute, _),
     weekday,
     offset,
-  ) = clock.local_parts(ms)
+  ) = albedo_clock.local_parts(ms)
   let weekday = case weekday {
     1 -> "Mon"
     2 -> "Tue"

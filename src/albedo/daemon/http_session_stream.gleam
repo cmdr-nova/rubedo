@@ -1,12 +1,12 @@
 //// Session SSE ownership: replay cursors, durable resets, and delivery acknowledgement.
 
-import albedo/clock
 import albedo/daemon/http_session_resource
 import albedo/daemon/http_stream
 import albedo/daemon/refusal
 import albedo/daemon/session
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/store
+import albedo_clock
 import albedo_protect
 import gleam/erlang/process.{type Subject}
 import gleam/http/request
@@ -151,7 +151,7 @@ pub fn attach(
     fn(subject) {
       watch(worker, "", fn() { process.send(subject, StreamWake) })
       process.send(subject, StreamWake)
-      let _ = clock.send_after(subject, 5000, StreamTick)
+      let _ = albedo_clock.send_after(subject, 5000, StreamTick)
       State(
         secret,
         ledger,
@@ -249,7 +249,7 @@ fn next_batch(state: State, message: StreamMessage) -> mist.ChunkNext(State) {
           acknowledge(state.worker, "", page.cursor, message == StreamWake)
           case message {
             StreamTick -> {
-              let _ = clock.send_after(state.subject, 5000, StreamTick)
+              let _ = albedo_clock.send_after(state.subject, 5000, StreamTick)
               Nil
             }
             StreamWake -> Nil

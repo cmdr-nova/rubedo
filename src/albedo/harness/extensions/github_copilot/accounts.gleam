@@ -1,7 +1,6 @@
 //// Copilot's GitHub credentials, minted session tokens and entitlement access.
 //// Selection remembers only for model requests; listing uses discovery access.
 
-import albedo/clock
 import albedo/harness/extensions/github_copilot/wire
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/env
@@ -12,6 +11,7 @@ import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/openai_api/catalog as model_catalog
 import albedo/openai_api/types
+import albedo_clock
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -161,7 +161,7 @@ fn candidates(
       }
       let available =
         list.filter(selected, fn(value) {
-          credentials.until(value, None) <= clock.system_ms()
+          credentials.until(value, None) <= albedo_clock.system_ms()
         })
       let ordered = case available {
         [] -> selected
@@ -169,7 +169,7 @@ fn candidates(
           list.append(
             available,
             list.filter(selected, fn(value) {
-              credentials.until(value, None) > clock.system_ms()
+              credentials.until(value, None) > albedo_clock.system_ms()
             }),
           )
       }
@@ -243,7 +243,7 @@ pub fn mark(
 ) -> Result(rotation.Limited, String) {
   let lasting = limit.limit == Some(types.Lasting)
   let until =
-    clock.system_ms()
+    albedo_clock.system_ms()
     + case lasting {
       True -> 900_000
       False -> 30_000
@@ -255,7 +255,7 @@ pub fn mark(
     |> result.unwrap([])
     |> list.find(fn(account) {
       identity(credentials.value(account)) != used
-      && credentials.until(account, None) <= clock.system_ms()
+      && credentials.until(account, None) <= albedo_clock.system_ms()
     })
     |> result.map(fn(account) { label(credentials.value(account)) })
     |> result.unwrap("")
@@ -489,7 +489,7 @@ fn mint(github: String) -> Result(Session, String) {
       case token {
         "" -> Error("GitHub returned an incomplete Copilot token response.")
         _ -> {
-          let now = clock.system_ms()
+          let now = albedo_clock.system_ms()
           let expires = case relative {
             0 ->
               case absolute {
@@ -525,7 +525,7 @@ fn mint(github: String) -> Result(Session, String) {
         sessions(),
         fingerprint(github),
         value,
-        until: clock.system_ms() + 300_000,
+        until: albedo_clock.system_ms() + 300_000,
       )
       Ok(value)
     }
