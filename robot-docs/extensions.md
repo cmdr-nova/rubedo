@@ -448,6 +448,11 @@ Erlang modules with `@external` from an extension.
   decoding into native terms that refuses duplicate keys and trailing content,
   and JSON encoding of native terms. Encode a native term through it rather than
   binding `json:encode`.
+  [`albedo_json/fields`](../packages/albedo_json/src/albedo_json/fields.gleam)
+  reads the common shape of a decoded provider event's fields before falling
+  back to a decoder, and
+  [`albedo_json/decoding`](../packages/albedo_json/src/albedo_json/decoding.gleam)
+  words a decode failure without its values.
 - [`albedo_image`](../packages/albedo_image/src/albedo_image.gleam): An image's
   MIME type, dimensions, and size read from canonical base64 PNG, JPEG, or WebP
   under a caller's byte limit. Admit an image to a request through `sdk/image`,

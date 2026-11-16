@@ -1,7 +1,7 @@
 //// Compatible-provider reasoning fields. Preserve their names and opaque metadata.
 
-import albedo/openai_api/fields
 import albedo/openai_api/types
+import albedo_json/fields
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

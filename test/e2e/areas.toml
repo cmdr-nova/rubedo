@@ -607,6 +607,20 @@
   "skills_test.py",
   "artifacts_test.py",
 ]
+# Field reads and decode diagnostics behind every provider stream decoder,
+# and the python repair's walk over replayed calls.
+"packages/albedo_json/src/albedo_json/fields.gleam" = [
+  "provider_protocols_test.py",
+  "anthropic_api_test.py",
+  "antigravity_test.py",
+  "stream_replay_test.py",
+  "python_test.py",
+]
+"packages/albedo_json/src/albedo_json/decoding.gleam" = [
+  "provider_protocols_test.py",
+  "anthropic_api_test.py",
+  "antigravity_test.py",
+]
 # Strict request decoding behind every JSON route and the settings patch.
 "packages/albedo_json/**" = [
   "daemon_test.py",

@@ -3,11 +3,11 @@
 import albedo/anthropic_api/refusal
 import albedo/anthropic_api/request
 import albedo/openai_api/cost
-import albedo/openai_api/decoding
-import albedo/openai_api/fields
 import albedo/openai_api/replay
 import albedo/openai_api/stream.{type Reducer}
 import albedo/openai_api/types
+import albedo_json/decoding
+import albedo_json/fields
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json.{type Json}

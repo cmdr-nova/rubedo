@@ -116,7 +116,6 @@ albedo@openai_api@catalog
 albedo@openai_api@chat
 albedo@openai_api@cost
 albedo@openai_api@count
-albedo@openai_api@fields
 albedo@openai_api@reasoning
 albedo@openai_api@refusal
 albedo@openai_api@replay
@@ -138,6 +137,7 @@ albedo_http@framing
 albedo_http@pool
 albedo_http@socket
 albedo_http_ffi
+albedo_json@fields
 albedo_memory
 albedo_openai_json
 albedo_process@memo

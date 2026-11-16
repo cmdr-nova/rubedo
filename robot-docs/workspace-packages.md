@@ -83,6 +83,13 @@ package's name, so the module `albedo_process/memo` is the atom
   OTP's `json:decode/3` takes its object callbacks from Gleam, so the package
   has no Erlang module. Albedo encodes native terms through it rather than
   binding `json:encode`.
+  [`albedo_json/fields`](../packages/albedo_json/src/albedo_json/fields.gleam)
+  reads a field of a decoded object with one map lookup and one type test,
+  answering `Error(Nil)` for any shape the matching `gleam/dynamic/decode`
+  decoder would not take as is, so a provider stream reads the common shape
+  there and falls back to that decoder.
+  [`albedo_json/decoding`](../packages/albedo_json/src/albedo_json/decoding.gleam)
+  words a decode failure by its types and field path, never the values.
 - [`albedo_sqlite`](../packages/albedo_sqlite/src/albedo_sqlite/readers.gleam):
   SQLite in WAL mode beside one writer.
   [`albedo_sqlite.autocommit`](../packages/albedo_sqlite/src/albedo_sqlite.gleam)
@@ -268,7 +275,7 @@ albedo_bytes     -> albedo_protect
 albedo_process   -> albedo_protect, albedo_clock
 albedo_ports     -> albedo_protect, albedo_clock
 albedo_file      -> albedo_protect, albedo_process
-albedo_json      -> albedo_protect
+albedo_json      -> albedo_protect, albedo_bytes
 albedo_sqlite    -> albedo_clock, albedo_process
 albedo_image        (none)
 albedo_web       -> albedo_bytes
