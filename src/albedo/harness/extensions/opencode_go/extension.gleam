@@ -89,6 +89,8 @@ fn resolve(
   )
   let pool = pool(context.home, context.profile, context.session, context.keys)
   use client <- result.map(pool.current())
+  // `count` stays None: OpenCode Go publishes no token-count endpoint for its
+  // Chat Completions, Responses or Messages routes.
   let upstream =
     rotation.upstream(
       client.client.connection.base_url,

@@ -71,6 +71,7 @@ fn resolve(
           context.keys,
         )
       use client <- result.try(pool.current())
+      // `count` stays None: Perplexity's API has no token-count endpoint.
       Ok(key_accounts.upstream(pool, client, explain))
     },
   )

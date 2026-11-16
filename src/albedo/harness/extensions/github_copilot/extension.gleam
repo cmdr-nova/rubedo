@@ -75,6 +75,8 @@ fn resolve(
   )
   let pool = pool(context.home, context.profile, context.session, context.keys)
   use client <- result.map(pool.current())
+  // `count` stays None: Copilot offers no token-count endpoint on any of its
+  // Chat Completions, Responses or Messages routes.
   let upstream =
     rotation.upstream(
       client.client.connection.base_url,

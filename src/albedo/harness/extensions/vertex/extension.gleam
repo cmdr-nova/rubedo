@@ -10,6 +10,7 @@ import albedo/harness/extensions/vertex/wire
 import albedo/harness/sdk/env
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/token_count
 import albedo/openai_api/types
 import gleam/bool
 import gleam/dynamic/decode
@@ -60,13 +61,7 @@ fn resolve(
             "Google Vertex Priority PayGo is not documented for this model and endpoint",
           )),
         )
-        use creds <- result.try(
-          auth.load(credentials_path())
-          |> result.map_error(types.InvalidRequest),
-        )
-        use token <- result.try(
-          auth.access_token(creds) |> result.map_error(types.InvalidRequest),
-        )
+        use token <- result.try(access_token())
         wire.stream_for_mode(
           token,
           project,
@@ -82,9 +77,25 @@ fn resolve(
       types.ImageLimits(types.max_image_edge, None, types.gemini_vision),
       extension.NoCeiling,
       None,
-      None,
+      Some(fn(request) {
+        use token <- result.try(access_token())
+        use body <- result.try(wire.count_body(request))
+        token_count.ask(
+          wire.count_endpoint(token, project, location, request),
+          body,
+        )
+      }),
     ))
   })
+}
+
+/// An access token from the application default credentials.
+fn access_token() -> Result(String, types.Error) {
+  use creds <- result.try(
+    auth.load(credentials_path())
+    |> result.map_error(types.InvalidRequest),
+  )
+  auth.access_token(creds) |> result.map_error(types.InvalidRequest)
 }
 
 fn fast_mode(context: extension.ModelContext) -> extension.FastMode {

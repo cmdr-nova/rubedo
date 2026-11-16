@@ -9,7 +9,9 @@ import albedo/harness/extensions/bedrock/sigv4.{type Credentials}
 import albedo/openai_api
 import albedo/openai_api/cost
 import albedo/openai_api/types.{type Error, type Request, InvalidRequest}
+import gleam/bit_array
 import gleam/bool
+import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
@@ -74,6 +76,43 @@ pub fn encode(
     True,
     refusal: refusal.http,
   ))
+}
+
+/// The input of Bedrock's CountTokens operation for a Messages request: the
+/// InvokeModel body Claude takes, base64 as the operation wants it. It carries
+/// the prompt alone, with the output limit and version that body requires.
+pub fn count_input(request: Request) -> Result(json.Json, Error) {
+  use <- bool.guard(
+    !string.contains(string.lowercase(request.model), "claude"),
+    Error(InvalidRequest(
+      "this Bedrock profile serves Claude models through the Anthropic Messages route; configure an anthropic.claude* model id",
+    )),
+  )
+  use fields <- result.try(messages.count_fields(request, None))
+  use max_tokens <- result.map(types.required_output_limit(
+    request,
+    "Anthropic Messages",
+  ))
+  let body =
+    json.object([
+      #("anthropic_version", json.string("bedrock-2023-05-31")),
+      #("max_tokens", json.int(max_tokens)),
+      ..fields
+    ])
+  json.object([
+    #(
+      "invokeModel",
+      json.object([
+        #(
+          "body",
+          json.string(bit_array.base64_encode(
+            bit_array.from_string(json.to_string(body)),
+            True,
+          )),
+        ),
+      ]),
+    ),
+  ])
 }
 
 /// `(host, region, service)` from a configured `baseUrl`. The SigV4

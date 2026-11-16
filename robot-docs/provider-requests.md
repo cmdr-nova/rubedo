@@ -55,6 +55,30 @@ include all matching aggregate rows, including rows omitted from those lists.
 These are totals of recorded usage, not an independent measurement of provider
 billing.
 
+## Token counts
+
+`Upstream.count` is a provider's own count of the input tokens a request would
+take, asked of its count endpoint, or `None` for a route that has none. Nothing
+estimates a count in its place.
+[`sdk/token_count`](../src/albedo/harness/sdk/token_count.gleam) posts the body
+the provider extension encoded and reads the number at the path its `Endpoint`
+names; a refusal comes back as the provider's own error. An endpoint says what a
+refusal means: `NotFound` marks the route absent for a day on a 404 or 405, and
+`AnyRefusal` does on any refusal, for a credential the endpoint is not
+documented to take. The two are remembered apart.
+
+OpenAI profiles that speak Responses ask `/responses/input_tokens`, and Mistral
+asks the same path with its history bridged to Responses items. Anthropic API
+keys ask `/messages/count_tokens`. A Claude subscription asks the same on
+`api.anthropic.com` in Claude's identity encoding, with its billing block's
+placeholder digits and `AnyRefusal`. Vertex asks the model's `:countTokens` with
+the Gemini contents, system instruction and tools. Bedrock asks `CountTokens` on
+bedrock-runtime with a Converse input or Claude's InvokeModel body, signed over
+the exact body.
+
+Antigravity, Codex, GitHub Copilot, OpenCode Go and Zen, and Perplexity count
+nothing, and each says why where its upstream is built.
+
 ## Image generation
 
 The [Codex image driver](../src/albedo/harness/extensions/codex/imagegen.gleam)

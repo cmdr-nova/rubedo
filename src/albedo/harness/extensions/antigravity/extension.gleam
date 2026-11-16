@@ -213,6 +213,9 @@ fn connect(
 }
 
 /// Streams on `access`, and on sibling Google accounts when it hits a limit.
+/// It counts nothing: Cloud Code Assist's `v1internal:countTokens` is
+/// Gemini CLI's call and no documented Antigravity API, and a client that
+/// calls it risks the account's suspension, so `count` stays None.
 fn upstream(
   scope: storage.Storage,
   home: String,

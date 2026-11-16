@@ -211,32 +211,8 @@ fn encode_body_for_mode(
   )
   use _ <- result.try(controls(request))
   use reasoning_fields <- result.try(reasoning.additional_fields(request))
-  let images =
-    list.flat_map(request.input, fn(input) {
-      case input {
-        types.UserImage(_, images) | types.ToolOutput(_, _, images) -> images
-        _ -> []
-      }
-    })
-  use <- bool.guard(
-    list.length(images) > 20
-      || list.any(images, fn(image) {
-      let #(_, width, height, bytes) = types.image_meta(image)
-      width > 8000 || height > 8000 || bytes > 3_932_160
-    }),
-    Error(types.InvalidRequest(
-      "Converse images exceed 20 images, 8000px, or 3.75MiB limits",
-    )),
-  )
-  use messages <- result.try(
-    list.try_fold(request.input, [], fn(acc, input) {
-      add(acc, input, request.model)
-    }),
-  )
-  use <- bool.guard(
-    messages == [],
-    Error(types.InvalidRequest("Converse requires messages")),
-  )
+  use _ <- result.try(check_images(request))
+  use messages <- result.try(messages_json(request))
   // Bedrock's default is the model's maximum.
   let inference = case request.max_output_tokens {
     Some(tokens) -> [#("maxTokens", json.int(tokens))]
@@ -255,31 +231,12 @@ fn encode_body_for_mode(
     stops -> [#("stopSequences", json.array(stops, json.string)), ..inference]
   }
   let fields = [
-    #(
-      "messages",
-      messages
-        |> list.reverse
-        |> json.array(fn(m) {
-          json.object([
-            #("role", json.string(m.role)),
-            #("content", json.preprocessed_array(m.blocks)),
-          ])
-        }),
-    ),
+    #("messages", messages),
     #("inferenceConfig", json.object(inference)),
   ]
-  let fields = case request.instructions {
-    Some(text) if text != "" -> [
-      #("system", json.preprocessed_array([text_block(text)])),
-      ..fields
-    ]
-    _ -> fields
-  }
-  use tool_config <- result.try(tools(request))
-  let fields = case tool_config {
-    Some(config) -> [#("toolConfig", config), ..fields]
-    None -> fields
-  }
+  let fields = list.append(system_field(request), fields)
+  use tool_config <- result.try(tool_config_field(request))
+  let fields = list.append(tool_config, fields)
   let fields = case reasoning_fields {
     Some(value) -> [#("additionalModelRequestFields", value), ..fields]
     None -> fields
@@ -295,6 +252,93 @@ fn encode_body_for_mode(
     False -> fields
   }
   Ok(json.to_string_tree(json.object(fields)))
+}
+
+fn check_images(request: types.Request) -> Result(Nil, types.Error) {
+  let images =
+    list.flat_map(request.input, fn(input) {
+      case input {
+        types.UserImage(_, images) | types.ToolOutput(_, _, images) -> images
+        _ -> []
+      }
+    })
+  use <- bool.guard(
+    list.length(images) > 20
+      || list.any(images, fn(image) {
+      let #(_, width, height, bytes) = types.image_meta(image)
+      width > 8000 || height > 8000 || bytes > 3_932_160
+    }),
+    Error(types.InvalidRequest(
+      "Converse images exceed 20 images, 8000px, or 3.75MiB limits",
+    )),
+  )
+  Ok(Nil)
+}
+
+/// The Converse `messages` of a request, which must have some.
+fn messages_json(request: types.Request) -> Result(Json, types.Error) {
+  use messages <- result.try(
+    list.try_fold(request.input, [], fn(acc, input) {
+      add(acc, input, request.model)
+    }),
+  )
+  use <- bool.guard(
+    messages == [],
+    Error(types.InvalidRequest("Converse requires messages")),
+  )
+  messages
+  |> list.reverse
+  |> json.array(fn(m) {
+    json.object([
+      #("role", json.string(m.role)),
+      #("content", json.preprocessed_array(m.blocks)),
+    ])
+  })
+  |> Ok
+}
+
+fn system_field(request: types.Request) -> List(#(String, Json)) {
+  case request.instructions {
+    Some(text) if text != "" -> [
+      #("system", json.preprocessed_array([text_block(text)])),
+    ]
+    _ -> []
+  }
+}
+
+fn tool_config_field(
+  request: types.Request,
+) -> Result(List(#(String, Json)), types.Error) {
+  use config <- result.map(tools(request))
+  case config {
+    Some(config) -> [#("toolConfig", config)]
+    None -> []
+  }
+}
+
+/// The input of Bedrock's CountTokens operation for a Converse request: its
+/// messages, system prompt and tools, none of its inference settings.
+pub fn count_input(request: types.Request) -> Result(Json, types.Error) {
+  use <- bool.guard(
+    !valid_model_id(request.model),
+    Error(types.InvalidRequest("invalid Converse model")),
+  )
+  use _ <- result.try(controls(request))
+  use _ <- result.try(check_images(request))
+  use messages <- result.try(messages_json(request))
+  use tool_config <- result.map(tool_config_field(request))
+  json.object([
+    #(
+      "converse",
+      json.object(
+        list.flatten([
+          [#("messages", messages)],
+          system_field(request),
+          tool_config,
+        ]),
+      ),
+    ),
+  ])
 }
 
 fn controls(request: types.Request) -> Result(Nil, types.Error) {

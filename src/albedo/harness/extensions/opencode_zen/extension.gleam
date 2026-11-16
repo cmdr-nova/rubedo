@@ -72,7 +72,8 @@ fn resolve(
 
 /// An upstream served by the shared OpenAI-compatible stream. `wire.stream`
 /// chooses the lane for each request's model, so a request for another model
-/// on this upstream still gets its own lane.
+/// on this upstream still gets its own lane. `count` stays None: OpenCode Zen
+/// publishes no token-count endpoint.
 fn upstream(client: wire.Client) -> extension.Upstream {
   extension.Upstream(
     client.connection.base_url,

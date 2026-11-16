@@ -6,9 +6,11 @@ import albedo/gemini_api/refusal
 import albedo/gemini_api/request as gemini_request
 import albedo/gemini_api/stream
 import albedo/harness/extensions/vertex/fast as vertex_fast
+import albedo/harness/sdk/token_count
 import albedo/openai_api
 import albedo/openai_api/types.{type Error, type Request, InvalidRequest}
 import gleam/bool
+import gleam/json
 import gleam/option.{None}
 import gleam/result
 import gleam/string
@@ -91,6 +93,46 @@ pub fn encode_for_mode(
     True,
     refusal: refusal.http,
   ))
+}
+
+/// Vertex counts a request at the model's `:countTokens`, answering
+/// `totalTokens`.
+pub fn count_endpoint(
+  token: String,
+  project: String,
+  location: String,
+  request: Request,
+) -> token_count.Endpoint {
+  token_count.Endpoint(
+    endpoint(location)
+      <> "/v1/projects/"
+      <> project
+      <> "/locations/"
+      <> location
+      <> "/publishers/google/models/"
+      <> request.model
+      <> ":countTokens",
+    [
+      #("authorization", "Bearer " <> token),
+      #("content-type", "application/json"),
+      #("accept", "application/json"),
+    ],
+    ["totalTokens"],
+    refusal.http,
+    token_count.NotFound,
+  )
+}
+
+/// The request as `:countTokens` takes it: its contents, system instruction
+/// and tools at the top level, for the model the path names.
+pub fn count_body(request: Request) -> Result(json.Json, Error) {
+  use <- bool.guard(
+    !string.contains(string.lowercase(request.model), "gemini"),
+    Error(InvalidRequest(
+      "this Vertex profile serves Gemini models; configure a gemini* model id",
+    )),
+  )
+  gemini_request.count_fields(request) |> result.map(json.object)
 }
 
 /// Global and US/EU multi-region endpoints are not region-prefixed hosts.

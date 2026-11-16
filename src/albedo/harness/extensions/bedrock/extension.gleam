@@ -11,6 +11,7 @@
 import albedo/clock
 import albedo/harness/extensions/bedrock/aws_profile
 import albedo/harness/extensions/bedrock/converse_wire
+import albedo/harness/extensions/bedrock/count
 import albedo/harness/extensions/bedrock/fast
 import albedo/harness/extensions/bedrock/profiles
 import albedo/harness/extensions/bedrock/reasoning
@@ -222,7 +223,12 @@ fn resolve(
       },
       extension.NoCeiling,
       None,
-      None,
+      Some(fn(request) {
+        use auth <- result.try(
+          authenticate(config) |> result.map_error(types.InvalidRequest),
+        )
+        count.ask(auth, base_url, clock.system_seconds(), config.api, request)
+      }),
     ))
   })
 }

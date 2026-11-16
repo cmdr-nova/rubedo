@@ -4,8 +4,10 @@
 
 import albedo/harness/extensions/vertex/fast
 import albedo/harness/extensions/vertex/wire
+import albedo/harness/sdk/token_count
 import albedo/openai_api
 import albedo/openai_api/types
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -76,5 +78,45 @@ pub fn priority_mode_rejects_undocumented_model_and_endpoint_pairs_test() -> Nil
       request("gemini-3.8-flash-cyber"),
       True,
     )
+  Nil
+}
+
+pub fn count_asks_the_models_count_tokens_with_the_prompt_alone_test() -> Nil {
+  let model =
+    types.Request(
+      ..request("gemini-3.8-flash"),
+      instructions: Some("be brief"),
+      tools: [
+        types.Tool(
+          "read",
+          "reads",
+          json.object([#("type", json.string("object"))]),
+          False,
+        ),
+      ],
+    )
+  let token_count.Endpoint(url, headers, field, _, absence) =
+    wire.count_endpoint("token", "project", "us-central1", model)
+  assert url
+    == "https://us-central1-aiplatform.googleapis.com/v1/projects/project/locations/us-central1/publishers/google/models/gemini-3.8-flash:countTokens"
+  assert header(headers, "authorization") == Some("Bearer token")
+  assert field == ["totalTokens"]
+  assert absence == token_count.NotFound
+
+  let assert Ok(body) = wire.count_body(model)
+  let text = json.to_string(body)
+  assert string.contains(text, "\"contents\"")
+  assert string.contains(text, "hi")
+  assert string.contains(text, "\"systemInstruction\"")
+  assert string.contains(text, "\"functionDeclarations\"")
+  // A count takes the prompt, not how it is generated.
+  assert !string.contains(text, "generationConfig")
+  assert !string.contains(text, "toolConfig")
+  assert !string.contains(text, "maxOutputTokens")
+}
+
+pub fn count_refuses_a_model_that_is_not_gemini_test() -> Nil {
+  let assert Error(types.InvalidRequest(_)) =
+    wire.count_body(request("claude-sonnet-5"))
   Nil
 }

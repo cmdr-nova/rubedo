@@ -237,6 +237,9 @@ fn resolve(
   // The list refreshes here, once per resolved session, and not in the rotation
   // pool: a pool reconnect is not a reason to reach the network again.
   catalog.refresh_later(context.home, access.token, access.account_id)
+  // `count` stays None: the ChatGPT backend a Codex sign-in token reaches has
+  // no count endpoint; `/responses/input_tokens` belongs to the OpenAI API,
+  // which that token is not issued for.
   let upstream =
     rotation.upstream(
       base_url,
