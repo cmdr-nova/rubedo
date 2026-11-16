@@ -74,7 +74,7 @@ import urllib.parse
 import uuid
 
 import fake_provider
-from fake_provider import Reply, error, python, text  # noqa: F401
+from fake_provider import Reply, error, python, quota_error, text  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "test"))

@@ -11,7 +11,15 @@ import time
 import unittest
 import urllib.error
 
-from harness import Albedo, Provider, error, exclusive, operation_id, text
+from harness import (
+    Albedo,
+    Provider,
+    error,
+    exclusive,
+    operation_id,
+    quota_error,
+    text,
+)
 
 
 # exclusive: mutates global accounts, provider settings, and daemon environment.
@@ -164,7 +172,7 @@ class AccountRotationTest(unittest.TestCase):
         self.assertIn(account_id, [row["id"] for row in self.accounts(app)])
 
     def test_explicit_rotation_retries_on_second_key_and_records_its_label(self):
-        app = self.app_for(lambda _request: error(429, "insufficient_quota"))
+        app = self.app_for(lambda _request: quota_error())
         _, first = self.save_key(app, "first-secret", label="first")
         # A different endpoint proves the account, not the profile, owns routing.
         arrived = threading.Event()
@@ -222,7 +230,7 @@ class AccountRotationTest(unittest.TestCase):
         self.assertEqual(profile["account_ids"], [first["id"], second["id"]])
 
     def test_plain_key_profile_never_falls_back_to_another_saved_key(self):
-        app = self.app_for(lambda _request: error(429, "insufficient_quota"))
+        app = self.app_for(lambda _request: quota_error())
         app.store_secrets("providers", {app.profile: {"apiKey": "own-secret"}})
         self.save_key(app, "unrelated-secret", label="unrelated")
         self.turn(app)
@@ -259,8 +267,8 @@ class AccountRotationTest(unittest.TestCase):
 
         app = self.app_for(
             lambda _request: [
-                error(429, "insufficient_quota"),
-                error(429, "insufficient_quota"),
+                quota_error(),
+                quota_error(),
                 error(401, "revoked"),
             ],
             prepare=prepare,

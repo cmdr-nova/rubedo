@@ -146,6 +146,25 @@ def error(status: int, body: str = "fixture error") -> Reply:
     return Reply("error", body, status=status)
 
 
+def quota_error() -> Reply:
+    """A 429 for a spent quota, worded as OpenAI-compatible APIs send it."""
+    message = (
+        "You exceeded your current quota, please check your plan and billing details."
+    )
+    return Reply(
+        "error",
+        message,
+        status=429,
+        error_body={
+            "error": {
+                "message": message,
+                "type": "insufficient_quota",
+                "code": "insufficient_quota",
+            }
+        },
+    )
+
+
 # Guards the provider registry and the shared provider server.
 _config_lock = threading.RLock()
 

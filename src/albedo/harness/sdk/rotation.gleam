@@ -11,6 +11,7 @@
 import albedo/harness/sdk/accounts
 import albedo/harness/sdk/digest
 import albedo/harness/sdk/extension
+import albedo/openai_api/refusal
 import albedo/openai_api/types
 import albedo/text_scalars
 import gleam/bit_array
@@ -109,16 +110,15 @@ pub fn require_provider(
   }
 }
 
-/// Whether a compatible API's 429 reports a spent quota or billing failure.
+/// Whether a compatible API's 429 names a spent quota or balance.
 pub fn key_lasting(body: String) -> Bool {
-  let body = string.lowercase(body)
-  list.any(
-    [
-      "insufficient_quota", "exceeded your current quota", "exhausted",
-      "arrearage", "overdue", "billing",
-    ],
-    fn(marker) { string.contains(body, marker) },
-  )
+  case refusal.openai(429, body) {
+    types.Refused(
+      types.RateLimited(types.RateLimit(Some(types.Lasting), ..)),
+      ..,
+    ) -> True
+    _ -> False
+  }
 }
 
 /// Tests whether two OpenAI client configurations share the same API key.

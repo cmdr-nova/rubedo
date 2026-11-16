@@ -20,12 +20,12 @@ from harness import (
     Provider,
     Reply,
     alive,
-    error,
     exclusive,
     fresh_prompt,
     latest_user,
     operation_id,
     python,
+    quota_error,
     text,
 )
 from stream_support import StreamProbe
@@ -637,17 +637,14 @@ for target, model in [({child!r}, 'no-such-switch-model'),
 
         def limited(request):
             if "hit the limit" in latest_user(request):
-                return error(
-                    429,
-                    json.dumps(
-                        {
-                            "error": {
-                                "type": "insufficient_quota",
-                                "message": "You exceeded your current quota "
-                                + operation_id(),
-                            }
-                        }
-                    ),
+                message = "You exceeded your current quota " + operation_id()
+                return Reply(
+                    "error",
+                    message,
+                    status=429,
+                    error_body={
+                        "error": {"type": "insufficient_quota", "message": message}
+                    },
                 )
             return answer(request)
 
@@ -678,7 +675,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
 
         def limited(request):
             if "hit the limit" in latest_user(request):
-                return error(429, json.dumps({"error": {"type": "insufficient_quota"}}))
+                return quota_error()
             return answer(request)
 
         self.provider.script = limited

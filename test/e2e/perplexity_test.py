@@ -28,6 +28,7 @@ from harness import (
     exclusive_class,
     operation_id,
     python,
+    quota_error,
     strip_timestamp,
     text,
 )
@@ -393,9 +394,7 @@ class PerplexityTests(unittest.TestCase):
         def prepare(app):
             app.env["PERPLEXITY_API_KEY"] = "  environment-fixture-key  "
 
-        app, provider = self.start(
-            [error(429, "insufficient_quota")], key=False, prepare=prepare
-        )
+        app, provider = self.start([quota_error()], key=False, prepare=prepare)
         session = self.ask(app)
         self.assertEqual(len(provider.requests), 1)
         self.assertEqual(
