@@ -355,6 +355,18 @@ pub fn transaction(
   store.transaction(db, body)
 }
 
+/// `store.transaction_with`: `transaction` for a body that fails with the
+/// caller's own error type. Any error of `body` rolls it back and is
+/// answered as it is; `failed` turns a failure to begin or commit into that
+/// type, as a body turns the `String` errors of `rows`, `one`, and `run`.
+pub fn transaction_with(
+  db: sqlight.Connection,
+  failed: fn(String) -> e,
+  body: fn() -> Result(a, e),
+) -> Result(a, e) {
+  store.transaction_with(db, failed, body)
+}
+
 /// `store.after_commit`: run `callback` once the write `db` belongs to
 /// commits.
 pub fn after_commit(db: sqlight.Connection, callback: fn() -> Nil) -> Nil {

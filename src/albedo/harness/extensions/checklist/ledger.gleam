@@ -5,6 +5,7 @@
 
 import albedo/harness/sdk/storage
 import albedo/text_scalars
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -81,31 +82,28 @@ pub fn add(
     _, False -> Ok(Nil)
   })
   storage.query(store, fn(db) {
-    storage.transaction(db, fn() {
-      use open <- result.try(storage.one(
+    use <- storage.transaction_with(db, Storage)
+    use open <- result.try(
+      storage.one(
         db,
         "SELECT count(*) FROM checklist_items WHERE session=? AND done=0",
         [sqlight.text(session)],
         decode.field(0, decode.int, decode.success),
         "count answered no row",
-      ))
-      case open >= max_open {
-        True -> Ok(Error(Full))
-        False ->
-          storage.one(
-            db,
-            "INSERT INTO checklist_items(session, text) VALUES(?, ?) RETURNING "
-              <> columns,
-            [sqlight.text(session), sqlight.text(text)],
-            item(),
-            "insert answered no row",
-          )
-          |> result.map(Ok)
-      }
-    })
+      )
+      |> result.map_error(Storage),
+    )
+    use <- bool.guard(open >= max_open, Error(Full))
+    storage.one(
+      db,
+      "INSERT INTO checklist_items(session, text) VALUES(?, ?) RETURNING "
+        <> columns,
+      [sqlight.text(session), sqlight.text(text)],
+      item(),
+      "insert answered no row",
+    )
+    |> result.map_error(Storage)
   })
-  |> result.map_error(Storage)
-  |> result.flatten
 }
 
 /// `session`'s items, open ones first, newest first within each, at most

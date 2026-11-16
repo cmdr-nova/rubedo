@@ -627,6 +627,17 @@ pub fn transaction(
   db: sqlight.Connection,
   body: fn() -> Result(a, String),
 ) -> Result(a, String) {
+  transaction_with(db, fn(error) { error }, body)
+}
+
+/// `transaction` for a body that fails with the caller's own error type:
+/// any error of `body` rolls it back and is answered as it is, and `failed`
+/// turns a failure to begin or commit into that type.
+pub fn transaction_with(
+  db: sqlight.Connection,
+  failed: fn(String) -> e,
+  body: fn() -> Result(a, e),
+) -> Result(a, e) {
   let #(begin, commit, rollback) = case autocommit(db) {
     True -> #("BEGIN IMMEDIATE", "COMMIT", "ROLLBACK")
     False -> #(
@@ -635,7 +646,7 @@ pub fn transaction(
       "ROLLBACK TO albedo_transaction; RELEASE albedo_transaction",
     )
   }
-  use _ <- result.try(exec(db, begin))
+  use _ <- result.try(exec(db, begin) |> result.map_error(failed))
   // A rolled-back body committed nothing, so nobody hears of it.
   let registered = committed_mark()
   case body() {
@@ -645,7 +656,7 @@ pub fn transaction(
         Error(error) -> {
           let _ = sqlight.exec(rollback, db)
           committed_restore(registered)
-          Error(error)
+          Error(failed(error))
         }
       }
     Error(error) -> {

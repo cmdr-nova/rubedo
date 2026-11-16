@@ -120,9 +120,20 @@ write. See
 Run SQL through [`sdk/storage`](../src/albedo/harness/sdk/storage.gleam), never
 `sdk/store`. Use `storage.read` for a read on a reader, `storage.query` for work
 on the writer, and `storage.transaction` inside a `query` for several statements
-that commit together. `transaction` takes a body whose error is a `String`. To
-return a domain error from inside it, answer `Ok(Error(domain))` and flatten the
-result outside, as `ledger.add` does for a full checklist.
+that commit together. `transaction` takes a body whose error is a `String`.
+`storage.transaction_with(db, failed, body)` takes a body that fails with your
+own error type, and `failed` turns a failure to begin or commit into it. Any
+error of the body rolls the transaction back. `ledger.add` uses it to answer
+`Full` for a full checklist. In outline:
+
+```gleam
+storage.query(store, fn(db) {
+  use <- storage.transaction_with(db, Storage)
+  use open <- result.try(count_open(db, session) |> result.map_error(Storage))
+  use <- bool.guard(open >= max_open, Error(Full))
+  insert(db, session, text) |> result.map_error(Storage)
+})
+```
 
 Bound what each session can store, open and finished rows alike: a transfer
 carries every row, and the rows stay until the session is deleted. The checklist

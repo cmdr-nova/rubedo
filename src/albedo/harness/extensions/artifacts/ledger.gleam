@@ -434,17 +434,8 @@ pub fn save(store: Store, save: Save) -> Result(#(Artifact, Bool), Error) {
     None -> Ok(None)
   })
   storage.query(store, fn(db) {
-    storage.transaction(db, fn() {
-      case transact(db, save, title) {
-        Ok(value) -> Ok(Ok(value))
-        // A storage failure rolls back what was written. A refusal comes
-        // before any write, so committing it changes nothing.
-        Error(Storage(message)) -> Error(message)
-        Error(refusal) -> Ok(Error(refusal))
-      }
-    })
-    |> result.map_error(Storage)
-    |> result.flatten
+    // A storage failure or a refusal rolls back what was written.
+    storage.transaction_with(db, Storage, fn() { transact(db, save, title) })
   })
   |> result.try(fn(saved) {
     get(store, saved.0) |> result.map(fn(artifact) { #(artifact, saved.1) })
