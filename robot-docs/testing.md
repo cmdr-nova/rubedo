@@ -166,10 +166,10 @@ transfer carries.
 
 [`antigravity_test.py`](../test/e2e/antigravity_test.py) drives the real adapter
 through a private copy of the runner's sealed daemon. The
-[fixture](../test/e2e/antigravity_support.py) replaces the streaming transport's
-`destination` function and the non-streaming HTTP binding in that copy and
-reseals it before boot. Production endpoints and profile settings remain
-unchanged.
+[fixture](../test/e2e/antigravity_support.py) replaces the
+[`albedo_http`](workspace-packages.md) client's `destination` function and the
+non-streaming httpc binding, `albedo_httpc`, in that copy and reseals it before
+boot. Production endpoints and profile settings remain unchanged.
 
 The [route guard](../test/e2e/albedo_antigravity_offline.erl) accepts only the
 exact inference URL, the dummy bearer token, and the fixture's marked home. The

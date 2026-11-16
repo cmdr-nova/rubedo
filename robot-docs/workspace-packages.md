@@ -43,6 +43,44 @@ package's name, so the module `albedo_process/memo` is the atom
   the deadline kill, and `albedo_ports/subprocess` runs a bounded command with
   an environment allowlist.
 
+Two packages hold albedo's outbound HTTP client.
+
+- [`albedo_http`](../packages/albedo_http/src/albedo_http.gleam): a streaming
+  HTTP/1.1 client over a socket the calling process owns. `open`, `open_method`,
+  and `open_once` take `Options`: `route`, `trust`, and `guard`. `options()` is
+  direct, trusts OTP's store, and checks nothing.
+  - [`albedo_http/route`](../packages/albedo_http/src/albedo_http/route.gleam):
+    `Direct`, or `Proxy(scheme, host, port)` over SOCKS5, SOCKS5 with remote
+    names, or HTTP CONNECT. A kept connection is reused only on its own route.
+  - [`albedo_http/tls`](../packages/albedo_http/src/albedo_http/tls.gleam):
+    `SystemRoots`, OTP's `public_key:cacerts_get/0`, or `Roots(fn)`, read only
+    when an HTTPS connection opens. Hostname and IP-literal certificate checks
+    always apply.
+  - `guard`: an admission check run on the connected socket before the first
+    byte. A guarded request is never sent twice.
+  - [`albedo_http/body`](../packages/albedo_http/src/albedo_http/body.gleam): a
+    body is iodata that may carry `deferred(size, read)` parts, read only while
+    the body is written, and one `digest(init, update, emit, placeholder)` part,
+    computed over the whole body with its placeholder in its place. `zstd` and
+    `gzip` ask for compression, which a body with a deferred part never gets.
+    `materialize` returns the exact bytes, and a broken rule is a typed
+    `Invalid`.
+
+  `connect`, `framing`, `pool`, `proxy`, and `socket` are internal modules. The
+  pool runs as the registered process `albedo_http_pool`.
+
+- [`albedo_sse`](../packages/albedo_sse/src/albedo_sse.gleam): an incremental
+  Server-Sent Events parser. `feed` takes body bytes split anywhere and returns
+  the events they complete, refusing one larger than the parser's limit.
+
+Albedo keeps its network policy and its own parts. `sdk/network` resolves a
+service's route from settings, and
+[`network_context.connection_options`](../src/albedo/harness/sdk/network_context.gleam)
+passes the current route and the roots
+[`harness/trust`](../src/albedo/harness/trust.gleam) filters. A stored image is
+a deferred part, and Claude's billing digest a digest part; see
+[provider requests](provider-requests.md#transport).
+
 Two packages implement AWS protocols for the Bedrock extension.
 
 - [`aws_sigv4`](../packages/aws_sigv4/src/aws_sigv4.gleam): AWS Signature
@@ -73,6 +111,8 @@ albedo_clock     -> albedo_protect
 albedo_bytes     -> albedo_protect
 albedo_process   -> albedo_protect, albedo_clock
 albedo_ports     -> albedo_protect, albedo_clock
+albedo_http      -> albedo_protect, albedo_clock, albedo_bytes
+albedo_sse       -> albedo_bytes
 aws_sigv4           (none)
 aws_event_stream    (none)
 ```
@@ -91,7 +131,10 @@ Keep the public API shaped for an outside caller. Return typed errors rather
 than strings, and keep albedo policy, such as Bedrock's signed content type, in
 the albedo module that calls the package. A package does not read albedo's
 environment variables either: albedo reads `ALBEDO_TEST_TIME_SCALE` and passes
-the scale to `albedo_clock.set_scale`.
+the scale to `albedo_clock.set_scale`, and
+[`stream_http`](../src/albedo/openai_api/stream_http.gleam) reads
+`ALBEDO_PROVIDER_TIMEOUT_MS` and shortens the budgets it passes to
+`albedo_http`.
 
 ## How albedo consumes a package
 
@@ -114,8 +157,9 @@ and registered process name a package adds must not collide with any other in
 the release. Keep them all under the package's name: a package's Erlang binding
 takes a name such as `albedo_protect_ffi`, since the Gleam module
 `albedo_protect` owns the atom `albedo_protect`, and its registered owners take
-names such as `albedo_process_lock`.
-[priv/boot-modules.txt](../priv/boot-modules.txt) and
+names such as `albedo_process_lock`. Albedo's httpc binding was renamed
+`albedo_httpc` so that `albedo_http` could be the HTTP package's top-level
+module. [priv/boot-modules.txt](../priv/boot-modules.txt) and
 [priv/ready-modules.txt](../priv/ready-modules.txt) list modules by atom, so a
 module moved into a package must be renamed there.
 [test/manual/record_boot_modules.py](../test/manual/record_boot_modules.py)
@@ -130,8 +174,9 @@ does not help: equal nonempty digests decide sameness. Nix builds are not
 affected in practice, because the digest also covers files that embed the
 daemon's store path, which changes when a package does. Restart the daemon after
 changing only a package until the digest covers every workspace application.
-Since the clock, protect, byte, environment, process, and port helpers moved
-into packages, a change to any of them falls in this gap too.
+Since the clock, protect, byte, environment, process, and port helpers, the HTTP
+client, and the SSE parser moved into packages, a change to any of them falls in
+this gap too.
 
 ## Nix
 

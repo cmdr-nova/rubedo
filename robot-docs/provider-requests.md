@@ -92,35 +92,62 @@ recovery rules.
 
 [`openai_api`](../src/albedo/openai_api.gleam) validates client header values
 before transport. [`stream_http`](../src/albedo/openai_api/stream_http.gleam)
-handles streaming exchanges, and
-[`transport`](../src/albedo/openai_api/transport.gleam) exposes both ordinary
-receive and deadline-based receive functions. Do not assume every stream wait
-has a timeout.
+handles streaming exchanges and caps every budget at
+`ALBEDO_PROVIDER_TIMEOUT_MS` when that is set. The
+[`albedo_http`](../packages/albedo_http/src/albedo_http.gleam) workspace package
+is the streaming client, and exposes both ordinary receive and deadline-based
+receive functions. Do not assume every stream wait has a timeout. See
+[workspace packages](workspace-packages.md) for its interface.
 
-The [connection coordinator](../src/albedo/openai_api/connect.gleam) tries IPv4
-and IPv6 concurrently for hostnames. HTTPS selects the first connection that
-completes certificate verification, so a failed or stalled TLS handshake on one
-family does not discard a usable connection on the other. IP literals use only
-their own address family.
+A caller opens a connection with `albedo_http.Options`: the route, the trusted
+roots, and an optional admission check. The client reads no settings,
+environment, or process state of its own. Provider requests and other albedo
+traffic take
+[`network_context.connection_options`](../src/albedo/harness/sdk/network_context.gleam),
+the calling process's [outbound route](network.md) with the roots
+[`harness/trust`](../src/albedo/harness/trust.gleam) filters. Do not open
+albedo's outbound connections with `albedo_http.options()`, which connects
+directly and trusts OTP's store unfiltered.
 
-The [streaming transport](../src/albedo/openai_api/transport.gleam) owns the
-request flow, pooled reuse, the replay rules, and each connection's state.
-[`framing`](../src/albedo/openai_api/framing.gleam) reads response bodies, and
-the [connection pool](../src/albedo/openai_api/pool.gleam) keeps finished
-connections for the next request to the same host.
-[`request_body`](../src/albedo/openai_api/request_body.gleam) owns a body's
-plan, its length, whether it may be compressed, and its streaming write with
-stored images and the attestation marker. Its writer reports a refused send as
-`SendError`, so the error keeps the socket reason. The
-[native transport adapter](../src/albedo/openai_api/albedo_openai_transport.erl)
-keeps only the receive that waits on one socket and the walk over untyped body
-iodata. The transport's `destination` function returns the request URL
-unchanged. The offline Antigravity fixture in
+The
+[connection coordinator](../packages/albedo_http/src/albedo_http/connect.gleam)
+tries IPv4 and IPv6 concurrently for hostnames. HTTPS selects the first
+connection that completes certificate verification, so a failed or stalled TLS
+handshake on one family does not discard a usable connection on the other. IP
+literals use only their own address family.
+
+The client owns the request flow, pooled reuse, the replay rules, and each
+connection's state.
+[`framing`](../packages/albedo_http/src/albedo_http/framing.gleam) reads
+response bodies, and the
+[connection pool](../packages/albedo_http/src/albedo_http/pool.gleam) keeps
+finished connections for the next request to the same host, route, and roots.
+[`albedo_http/body`](../packages/albedo_http/src/albedo_http/body.gleam) owns a
+body's plan, its length, whether it may be compressed, and its streaming write.
+A body is iodata that may carry a deferred part, read only while it is written,
+and one digest part, computed over the whole body. Its writer reports a refused
+send as `SendError`, so the error keeps the socket reason, and a broken body
+rule as a typed `Invalid`. The
+[native adapter](../packages/albedo_http/src/albedo_http_ffi.erl) keeps only the
+receive that waits on one socket and the walk over untyped body iodata. The
+client's `destination` function returns the request URL unchanged. The offline
+Antigravity fixture in
 [`antigravity_support`](../test/e2e/antigravity_support.py) replaces it in the
-generated Erlang of a private build to route requests to a local server.
+compiled module of a private build to route requests to a local server.
 
-The streaming transport builds TLS options and loads trusted certificates only
-for HTTPS connections. Plain HTTP connections do not need that initialization.
+Albedo builds its two kinds of part on that interface. A stored image's payload
+is a deferred part of its known base64 size, which
+[`types.base64_string` and `types.data_url`](../src/albedo/openai_api/types.gleam)
+place inside the encoded JSON, so a request holds at most one image payload at a
+time. Claude's billing block carries a digest part through
+[`attestation.spliced`](../src/albedo/openai_api/attestation.gleam), whose `cch`
+digits are an XXH64 of the whole body. Encoded JSON passes a part through
+untouched: the coalescer in
+[`albedo_openai_json`](../src/albedo/openai_api/albedo_openai_json.erl) keeps
+any tuple as it is.
+
+The client builds TLS options and reads the trusted roots only for HTTPS
+connections. Plain HTTP connections do not need that initialization.
 
 One monotonic deadline covers fresh connection establishment, including DNS,
 TCP, TLS, and socket handoff. Cleanup confirms that losing attempts have stopped
@@ -132,32 +159,31 @@ Every provider connection is marked DSCP CS1 (bulk) after it connects, `tos` on
 IPv4 and `tclass` on IPv6, so routers that queue by DSCP and Wi-Fi's background
 access category send games and calls ahead of large request uploads. A platform
 that refuses the option leaves the connection unmarked. See `mark_bulk` in
-[`connect.gleam`](../src/albedo/openai_api/connect.gleam).
+[`connect.gleam`](../packages/albedo_http/src/albedo_http/connect.gleam).
 
 A wire asks for a compressed request body with
-[`transport.zstd` or `transport.gzip`](../src/albedo/openai_api/transport.gleam);
-the transport compresses it once before taking a connection and adds the
-matching `content-encoding`, so a pooled retry resends the same bytes. Only
-endpoints known to accept it ask: the Codex backend with zstd, which its own CLI
-sends by default; Responses on `https://api.openai.com/v1` with zstd, which
-OpenAI documents; and Claude's Messages with gzip, which Claude Code sends. A
-body carrying stored images goes out uncompressed, because compressing it would
-hold every image in memory at once and base64 images barely shrink. See
-`encode_body` in the
-[streaming transport](../src/albedo/openai_api/transport.gleam).
+[`body.zstd` or `body.gzip`](../packages/albedo_http/src/albedo_http/body.gleam);
+the client compresses it once before taking a connection and adds the matching
+`content-encoding`, so a pooled retry resends the same bytes. Only endpoints
+known to accept it ask: the Codex backend with zstd, which its own CLI sends by
+default; Responses on `https://api.openai.com/v1` with zstd, which OpenAI
+documents; and Claude's Messages with gzip, which Claude Code sends. A body
+carrying a deferred part, such as a stored image, goes out uncompressed, because
+compressing it would hold every payload in memory at once and base64 images
+barely shrink.
 
 The coordinator owns the attempt processes, their cleanup, socket handoff, and
 connection selection policy. Each attempt dials, upgrades to TLS and checks an
 IP literal's certificate through direct gen_tcp, ssl and public_key bindings in
-[`connect.gleam`](../src/albedo/openai_api/connect.gleam). Attempts must not
-send HTTP requests. Only the selected connection reaches the existing request
-guard and HTTP writer. Preserve certificate and hostname verification, pool
-ownership, and the rule that guarded requests never replay implicitly when
+[`connect.gleam`](../packages/albedo_http/src/albedo_http/connect.gleam).
+Attempts must not send HTTP requests. Only the selected connection reaches the
+request guard and HTTP writer. Preserve certificate and hostname verification,
+pool ownership, and the rule that guarded requests never replay implicitly when
 changing this path.
 
 A provider's [outbound route](network.md) is its extension id's. Tunnel
 negotiation precedes destination TLS verification, and pool keys distinguish
-routes.
+routes and trusted roots.
 
 ## Antigravity metadata
 

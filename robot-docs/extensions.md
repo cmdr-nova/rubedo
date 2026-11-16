@@ -158,9 +158,10 @@ The existing SDK modules are:
   timeout settings. `request` returns status, headers, and bytes, including
   non-2xx responses. `failure` formats status errors; `locations` follows
   redirect locations concurrently. The httpc binding
-  [`albedo_http`](../src/albedo/harness/sdk/albedo_http.erl) owns TLS options
+  [`albedo_httpc`](../src/albedo/harness/sdk/albedo_httpc.erl) owns TLS options
   and the address-family fallback. Its `get/4` and `request/6` remain for core
-  Erlang callers.
+  Erlang callers. Under a proxy route a request goes through `albedo_http`
+  instead.
 - [`sdk/settings`](../src/albedo/harness/sdk/settings.gleam): Extension settings
   declarations and decoding.
 - [`sdk/credentials`](../src/albedo/harness/sdk/credentials.gleam): Credential
@@ -390,6 +391,17 @@ Erlang modules with `@external` from an extension.
 - [`albedo_ports/subprocess`](../packages/albedo_ports/src/albedo_ports/subprocess.gleam):
   Credential helpers with bounded stdout and timeouts, the command environment
   allowlist, and PATH lookup.
+- [`albedo_http`](../packages/albedo_http/src/albedo_http.gleam): The streaming
+  HTTP/1.1 client provider wires and MCP over HTTP use. Open albedo's outbound
+  connections with
+  [`network_context.connection_options()`](../src/albedo/harness/sdk/network_context.gleam),
+  which carries the [outbound route](network.md) and albedo's trusted roots, not
+  with `albedo_http.options()`.
+  [`albedo_http/body`](../packages/albedo_http/src/albedo_http/body.gleam) adds
+  deferred and digest parts and compression to a request body. See
+  [provider requests](provider-requests.md#transport).
+- [`albedo_sse`](../packages/albedo_sse/src/albedo_sse.gleam): An incremental,
+  bounded Server-Sent Events parser.
 
 ## Extension storage
 
