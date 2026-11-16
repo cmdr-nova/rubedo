@@ -45,6 +45,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
+import fcntl
 import hashlib
 import json
 import os
@@ -274,6 +275,17 @@ def closure_of(workspace: Workspace, package: Project, errors: list[str]) -> Clo
                     f"{where}: locks {name} from {entry.get('source')}, but it is a path dependency"
                 )
                 return
+            locked_path = entry.get("path")
+            if (
+                locked_path is None
+                or (package.dir / locked_path).resolve() != requirement.path
+            ):
+                # Gleam builds from the locked path, and keys and the
+                # closure follow the declared one, so they must agree.
+                errors.append(
+                    f"{where}: locks {name} at {locked_path}, but {declarer} declares {rel(requirement.path)}"
+                )
+                return
             dependency = workspace.project_at(requirement.path)
             children = dependency.requirements("dependencies")
             closure.edges[name] = [child.name for child in children]
@@ -454,6 +466,21 @@ def dependency_order(workspace: Workspace, errors: list[str]) -> list[str]:
 # --- Artefact keys -----------------------------------------------------------
 
 
+# Variables that change what the Erlang compiler, rebar3 or a NIF's C
+# build produce, so an artefact built under one value is not reused under
+# another.
+COMPILE_PREFIXES = ("ERL_", "REBAR_", "NIX_CFLAGS", "NIX_LDFLAGS")
+COMPILE_VARIABLES = {"CC", "CXX", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS"}
+
+
+def compile_environment() -> list[str]:
+    return [
+        name
+        for name in os.environ
+        if name in COMPILE_VARIABLES or name.startswith(COMPILE_PREFIXES)
+    ]
+
+
 def toolchain_key() -> str:
     def tool(name: str) -> str:
         found = shutil.which(name)
@@ -480,6 +507,7 @@ def toolchain_key() -> str:
         otp,
         gleam.strip(),
         *(f"{name}={tool(name)}" for name in ("gleam", "erl", "rebar3", "cc")),
+        *(f"{name}={os.environ[name]}" for name in sorted(compile_environment())),
     ]
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
@@ -619,6 +647,21 @@ class Builder:
             ),
         }
         wanted = {name: plan.keys(name) for name in plan.project.locked()}
+        # Another run may share this package's build/: staging, building,
+        # recording and exporting all read or replace it, so one run at a
+        # time owns it from staging until its tests finish.
+        (plan.project.dir / "build").mkdir(exist_ok=True)
+        with open(plan.project.dir / "build" / ".packages.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            return self.locked_attempt(plan, wanted, env, log)
+
+    def locked_attempt(
+        self,
+        plan: Plan,
+        wanted: dict[str, str],
+        env: dict[str, str],
+        log: list[str],
+    ) -> tuple[bool, str]:
         self.stage(plan, wanted)
 
         def gleam(*args: str) -> bool:

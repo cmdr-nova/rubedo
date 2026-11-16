@@ -424,16 +424,22 @@ everything the package shares with albedo, and resolves only what is new. It
 needs the Hex API. Do not edit a manifest by hand.
 
 Builds run in dependency order, several at once, each in the package's own
-`build/`. The static checks have compared every manifest with every
-`gleam.toml`, so the script marks each path dependency's configuration as
-current and gleam does not resolve versions again over the Hex API. A
-dependency's compiled artefacts are reused from `build/package-artefacts/` at
-the root only under a key over its source checksum, the keys of its own
-dependency closure, the toolchain (the store paths and versions of `gleam`,
-`erl`, `rebar3`, and `cc`), the build mode, and the platform. The package under
-check is never seeded. Its own artefacts stay in its `build/` only while every
-dependency it compiled against keeps its key, and are deleted otherwise. A
-workspace package's cached artefact is compiled from its `src` alone with
+`build/`. One run at a time holds a package's `build/`, under a lock on
+`build/.packages.lock`, from staging its dependencies until its tests finish.
+The static checks have compared every manifest with every `gleam.toml`, so the
+script marks each path dependency's configuration as current and gleam does not
+resolve versions again over the Hex API. A dependency's compiled artefacts are
+reused from `build/package-artefacts/` at the root only under a key over its
+source checksum, the keys of its own dependency closure, the toolchain (the
+store paths and versions of `gleam`, `erl`, `rebar3`, and `cc`, plus every
+`ERL_*`, `REBAR_*`, `NIX_CFLAGS*`, `NIX_LDFLAGS*`, `CC`, `CXX`, `CFLAGS`,
+`CXXFLAGS`, `CPPFLAGS`, and `LDFLAGS` variable, which change what the compilers
+produce), the build mode, and the platform. Gleam builds a path dependency from
+the path its manifest locks, so the check refuses a manifest whose locked path
+differs from the path its `gleam.toml` declares. The package under check is
+never seeded. Its own artefacts stay in its `build/` only while every dependency
+it compiled against keeps its key, and are deleted otherwise. A workspace
+package's cached artefact is compiled from its `src` alone with
 `gleam compile-package --no-dev`, so no dependency's tests are copied. Hex and
 vendored artefacts are taken from the first build that compiled them as
 dependencies. Copies share extents where the filesystem allows, and are never
