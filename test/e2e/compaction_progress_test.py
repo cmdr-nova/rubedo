@@ -29,7 +29,9 @@ class CompactionProgressTests(unittest.TestCase):
         self.hold_main = False
         self.main_entered = threading.Event()
         self.main_release = threading.Event()
-        self.provider = Provider(self.reply, chunk_size=64_000)
+        # Usage in proportion to what each reply read and wrote: the large
+        # replies must cost what their text does for LCM to chunk them.
+        self.provider = Provider(self.reply, chunk_size=64_000, usage="proportional")
         self.addCleanup(self.provider.close)
         self.app = Albedo(self.provider, protocol="responses")
         self.app.__enter__()

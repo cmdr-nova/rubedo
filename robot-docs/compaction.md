@@ -41,10 +41,15 @@ observed. The context meter draws compaction at that point and counts the tokens
 left until it, and draws neither when the strategy reports none. Clients must
 not derive the point from the window themselves.
 
-`persistent-agent` folds only on the provider's count. A request with no
-reusable count, such as the first after a model switch or a fold, never folds
-and says so in its observation; the next request carries the count of this one's
-response. A request that overflows before any count arrives comes back as a
+`persistent-agent` and `coding-lcm` size requests and rows through
+`compaction.Sizing`: the provider's count of the request when the route has a
+count endpoint, else the reported usage of the request it continues plus the
+[`size`](../src/albedo/harness/size.gleam) module's corrected estimate of what
+came after, else that estimate of the whole request. Rows are priced from the
+reported usage of the calls that wrote and first sent them, else estimated. The
+observation names which, in `estimate_method`. Their tails, chunk checks,
+pressure relief and merge guards use the same sizes, and neither strategy turns
+lengths into tokens itself. A request that still overflows comes back as a
 `ContextTooLong` refusal, and [`loop`](../src/albedo/harness/loop.gleam) forces
 one compaction and resends it.
 
@@ -122,9 +127,10 @@ memory a merge wrote during this compaction is not merged again, alone or in a
 batch, until the next compaction, so a memory climbs at most one level per
 compaction. The trailing level-0 memories, grouped in fours from the oldest of
 them, end in the newest group of written memories, whole or still forming. A
-batch touching it is merged only when nothing older can merge and the compaction
-has not merged anything yet, so recent memories stay as the agent wrote them
-even when that leaves the memories over `memoryTokens` until a later compaction.
+batch touching it is merged only when that group is the whole frontier and the
+compaction has not merged anything yet, so recent memories stay as the agent
+wrote them even when that leaves the memories over `memoryTokens` until a later
+compaction.
 
 Each merge prompt asks for a length relative to the memories it joins, never a
 number: about half as long, or a third when half would pass half the

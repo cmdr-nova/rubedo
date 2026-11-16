@@ -242,29 +242,22 @@ fn fold_at(
 // The request
 
 /// The agent's memories, each a note naming its days answered by the agent
-/// itself, then every row they do not cover; whether the provider's count of
-/// that request reached the fold with enough before its tail to fold. A
-/// request with no reusable count never folds: the next one has its count.
+/// itself, then every row they do not cover; whether that request reached
+/// the fold with enough before its tail to fold. The request is sized as
+/// `compaction.Sizing` sizes it: the provider's count where the route has a
+/// count endpoint, else reported usage and a corrected estimate of the rest.
 fn project(
   config: Config,
   context: compaction.Context,
   history: List(types.Input),
 ) -> Result(compaction.View, String) {
   use View(inputs:, folds:, rows:) <- result.try(view(context, history))
-  let estimated = context.pinned_tokens + compaction.estimate_inputs(inputs)
-  let scale = compaction.scale(context.reported, estimated)
-  let measure = case context.reported {
-    Some(_) -> compaction.reported_method
-    None -> unmeasured
-  }
+  let total = lcm.request_size(context, inputs)
+  let measured = size.total_tokens(total)
+  let measure = size.describe_total(total)
   let fold_at = fold_at(config, context, history)
-  let foldable =
-    lcm.foldable_tokens(rows, compaction.unscaled(config.tail_tokens, scale))
-    |> compaction.scaled(scale)
-  let over = case context.reported {
-    Some(tokens) -> tokens >= fold_at
-    None -> False
-  }
+  let foldable = lcm.foldable_tokens(context, rows, config.tail_tokens)
+  let over = measured >= fold_at
   // A fold that would take less than one memory's worth frees nothing worth
   // a summary: the pinned prompt, memories and tail already fill the fold.
   let helps = foldable >= config.chunk_tokens
@@ -299,7 +292,7 @@ fn project(
       input_limit_tokens: option.map(context.capacity, fn(capacity) {
         capacity.tokens
       }),
-      estimated_input_tokens: context.reported,
+      estimated_input_tokens: Some(measured),
       estimate_method: Some(measure),
       before_items: Some(list.length(history)),
       after_items: Some(list.length(inputs)),
@@ -308,11 +301,6 @@ fn project(
     folds,
   ))
 }
-
-/// Why a request has no measure: no provider count of this session's last
-/// request carries over to it.
-const unmeasured =
-  "no provider count for this request; the fold waits for the next request's"
 
 /// What a request shows under the saved graph: its inputs, how many lead
 /// with memories, and the rows a fold could still take.
@@ -426,18 +414,6 @@ fn compact(
   use lcm.Saved(snapshot:, frontier: previous, ..) <- result.try(lcm.saved(
     context,
   ))
-  // The provider's count for the request this fold replaces, over its
-  // estimate: every budget below is in provider tokens.
-  use scale <- result.try(case context.reported {
-    None -> Ok(1000)
-    Some(_) -> {
-      use View(inputs:, ..) <- result.map(view(context, history))
-      compaction.scale(
-        context.reported,
-        context.pinned_tokens + compaction.estimate_inputs(inputs),
-      )
-    }
-  })
   use seeded <- result.try(case previous {
     [] -> lcm.seed(context, history, snapshot)
     _ -> Ok(False)
@@ -458,17 +434,14 @@ fn compact(
     )
     |> result.map(list.reverse),
   )
-  let foldable = case
-    lcm.before_tail(rows, compaction.unscaled(config.tail_tokens, scale))
-  {
-    [] if context.force -> lcm.before_newest_turn(rows)
+  let foldable = case lcm.before_tail(context, rows, config.tail_tokens) {
+    [] if context.force -> lcm.before_newest_turn(context, rows)
     foldable -> foldable
   }
   let kept_from = list.drop(rows, list.length(foldable)) |> list.first
   use folded <- result.try(fold_rows(
     config,
     context,
-    scale,
     covered,
     foldable,
     kept_from,
@@ -487,7 +460,6 @@ fn compact(
 fn fold_rows(
   config: Config,
   context: compaction.Context,
-  scale: Int,
   covered: Int,
   foldable: List(transcript.SourcedEntry),
   kept_from: Result(transcript.SourcedEntry, Nil),
@@ -505,7 +477,7 @@ fn fold_rows(
       case rest {
         [] -> publish(context, chain, [])
         [first, ..] ->
-          case chain != [] && waits(config, context, scale, rest) {
+          case chain != [] && waits(config, context, rest) {
             True -> publish(context, chain, [])
             False -> {
               let stale =
@@ -550,14 +522,13 @@ fn fold_rows(
 fn waits(
   config: Config,
   context: compaction.Context,
-  scale: Int,
   rest: List(transcript.SourcedEntry),
 ) -> Bool {
   use <- bool.guard(context.force, False)
-  let size =
-    compaction.estimate_inputs(list.map(rest, fn(row) { row.entry.input }))
-    |> compaction.scaled(scale)
-  size < config.chunk_tokens
+  let tokens =
+    lcm.sized(context, list.map(rest, fn(row) { row.entry.input }))
+    |> list.fold(0, fn(total, item) { total + item.1 })
+  tokens < config.chunk_tokens
 }
 
 fn publish(
@@ -681,7 +652,7 @@ fn consolidate(
   consolidating(
     config,
     context,
-    measure(context),
+    lcm.measure(context),
     frontier,
     consolidation_passes,
     consolidation.Groups,
@@ -693,7 +664,7 @@ fn consolidate(
 fn consolidating(
   config: Config,
   context: compaction.Context,
-  measure: Measure,
+  measure: lcm.Measure,
   frontier: List(graph.Node),
   passes: Int,
   sizes: consolidation.Sizes,
@@ -705,7 +676,7 @@ fn consolidating(
   let nodes = dict.from_list(list.map(frontier, fn(node) { #(node.id, node) }))
   let of = fn(batch: List(consolidation.Memory)) {
     list.filter_map(batch, fn(memory) { dict.get(nodes, memory.id) })
-    |> list.map(written_memory)
+    |> list.map(lcm.written)
     |> measure
   }
   let memories =
@@ -754,7 +725,7 @@ fn consolidating(
       let #(written, refused, errors) = outcome
       case pair {
         #(batch, Ok(merged)) -> {
-          use kept <- result.try(kept(measure, merged, batch))
+          use kept <- result.try(lcm.shorter(measure, merged, batch))
           case kept {
             True ->
               graph.save_parent_as(
@@ -802,54 +773,6 @@ fn consolidating(
       )
     }
   }
-}
-
-/// How many tokens memories take together, each given by its text and the
-/// provider request that wrote it.
-type Measure =
-  fn(List(#(String, Option(Int)))) -> Result(size.Total, String)
-
-/// Sizes memories with provider numbers wherever they exist: the provider's
-/// count of the request with them in it, past the request without, when the
-/// route has a count endpoint; else what the call that wrote each reported
-/// for its output, thinking included; else an estimate (`size`).
-fn measure(context: compaction.Context) -> Measure {
-  let base = context.sizing.request([])
-  fn(memories: List(#(String, Option(Int)))) {
-    let shown = fn(memory: #(String, Option(Int))) {
-      [types.Assistant(memory.0)]
-    }
-    case base.estimated {
-      0 -> {
-        let whole = context.sizing.request(list.flat_map(memories, shown))
-        Ok(size.Total(..whole, measured: whole.measured - base.measured))
-      }
-      _ -> {
-        let writers =
-          list.filter_map(memories, fn(memory) {
-            option.to_result(memory.1, Nil)
-          })
-        use outputs <- result.map(requests.outputs(
-          context.storage,
-          context.session,
-          writers,
-        ))
-        list.flat_map(memories, fn(memory) {
-          case
-            option.to_result(memory.1, Nil) |> result.try(dict.get(outputs, _))
-          {
-            Ok(tokens) -> [size.Measured(tokens, size.ReportedUsage)]
-            Error(Nil) -> context.sizing.inputs(shown(memory))
-          }
-        })
-        |> size.total
-      }
-    }
-  }
-}
-
-fn written_memory(node: graph.Node) -> #(String, Option(Int)) {
-  #(node.summary, node.written_by)
 }
 
 /// What a merge asks to write at most: half the summarizer's output limit,
@@ -900,19 +823,6 @@ fn merge(
     lcm.node_text,
     compaction.Merging,
   )
-}
-
-/// Whether `merged` may replace `batch`: it ended before its output limit
-/// and takes a tenth less than what it replaces.
-fn kept(
-  measure: Measure,
-  merged: compaction.Summary,
-  batch: List(graph.Node),
-) -> Result(Bool, String) {
-  use <- bool.guard(merged.cut_off, Ok(False))
-  use after <- result.try(measure([#(merged.text, merged.written_by)]))
-  use before <- result.map(measure(list.map(batch, written_memory)))
-  size.total_tokens(after) * 10 <= size.total_tokens(before) * 9
 }
 
 /// A forced fold rewrites, in the agent's own voice from their source rows,
@@ -1126,10 +1036,15 @@ fn form(
         )
         |> result.map(list.reverse),
       )
-      let size =
-        compaction.estimate_inputs(list.map(rows, fn(row) { row.entry.input }))
-        |> compaction.scaled(call_scale(call))
-      case rows, size >= config.chunk_tokens {
+      // The former has no ledger pricing of these rows: it sizes them with
+      // the estimate the call's route has learned from its reported usage.
+      let tokens =
+        size.estimate(
+          size.Route(call.endpoint, call.request.model),
+          list.map(rows, fn(row) { row.entry.input }),
+        )
+        |> size.tokens
+      case rows, tokens >= config.chunk_tokens {
         [first, ..], True -> {
           let request =
             forming(
@@ -1186,19 +1101,6 @@ fn carries_archive(call: extension.SentCall) -> Bool {
     Some(replaced) -> replaced > 0
     None -> False
   }
-}
-
-/// Provider tokens per thousand estimated ones for the call's request.
-fn call_scale(call: extension.SentCall) -> Int {
-  let request = call.request
-  compaction.scale(
-    option.map(call.usage, fn(usage) { usage.input_tokens }),
-    compaction.estimate_pinned(
-      option.unwrap(request.instructions, ""),
-      request.tools,
-    )
-      + compaction.estimate_inputs(request.input),
-  )
 }
 
 /// The turn's request with the note that asks for a memory at its end.

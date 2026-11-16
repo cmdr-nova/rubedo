@@ -9,6 +9,7 @@ import sqlite3
 import time
 import unittest
 
+import fake_provider
 from harness import (
     Albedo,
     Provider,
@@ -61,13 +62,14 @@ def cut_reply(cut):
 
 
 def written(summary):
-    """The output tokens the fixture reports for writing `summary`."""
-    return max(1, len(summary) // 4)
+    """The output tokens the proportional fixture reports for writing
+    `summary`."""
+    return fake_provider.proportional_usage(0, text(summary))["output_tokens"]
 
 
 def held(frontier):
     """What `frontier` takes as the daemon sizes memories: the output tokens
-    reported for writing each."""
+    the fixture reported for writing each."""
     return sum(written(summary) for _, summary in frontier)
 
 
@@ -115,19 +117,10 @@ class Scenario(unittest.TestCase):
                 return python(self.code)
             return answer(request)
 
-        def priced(request):
-            # Usage in proportion to what the reply read and wrote, so sizes
-            # learned from it (memories, the estimate's correction) are not
-            # the fixture's flat default.
-            answer = reply(request)
-            if answer.kind in ("text", "python"):
-                answer.usage = {
-                    "input_tokens": max(1, len(json.dumps(request)) // 4),
-                    "output_tokens": written(answer.value),
-                }
-            return answer
-
-        self.provider = Provider(priced)
+        # Usage in proportion to what each reply read and wrote, so sizes the
+        # daemon learns from it (memories, the estimate's correction) follow
+        # the text.
+        self.provider = Provider(reply, usage="proportional")
         self.addCleanup(self.provider.close)
 
         def prepare(app):
@@ -366,9 +359,21 @@ class PersistentAgentTests(Scenario):
         for below in merged:
             self.assertTrue(below == [below[0]] * 4 or len(below) == 2, below)
         self.assertGreaterEqual(max(depths.values()), 2)
-        frontier = [summary for _, _, summary, parent in nodes if parent is None]
-        held = sum(written(summary) for summary in frontier)
-        self.assertLessEqual(held, budget)
+        # Memories older than the newest group fit the budget; the newest
+        # group stays as written even when it leaves the whole over it.
+        frontier = self.rows(
+            "SELECT n.depth, n.summary FROM lcm_compaction_node n"
+            " LEFT JOIN lcm_compaction_edge e ON e.child = n.id"
+            " WHERE n.session=? AND e.child IS NULL ORDER BY n.first_seq, n.id",
+            self.session,
+        )
+        leaves = len(frontier) - next(
+            (i + 1 for i, (depth, _) in reversed(list(enumerate(frontier))) if depth),
+            0,
+        )
+        newest = (leaves - 1) % 4 + 1 if leaves else 0
+        older = frontier[: len(frontier) - newest]
+        self.assertLessEqual(sum(written(summary) for _, summary in older), budget)
         # The newest memory is still the one the agent wrote.
         newest = max(nodes, key=lambda node: node[0] if node[1] == 0 else -1)
         self.assertIsNone(newest[3])
@@ -668,15 +673,17 @@ class FoldInsideATurnTests(Scenario):
         sent = [r for r in self.requests() if FORM not in last_user(r)]
         before, after = turn[-1]["input"], sent[len(turn)]["input"]
         self.assertEqual(after[: len(before)], before)
-        self.assertIn("provider-reported", measured[-1]["estimate_method"])
+        self.assertIn("reported usage", measured[-1]["estimate_method"])
 
 
 # exclusive: the fixture writes persistent-agent's settings into extensions.json
 @exclusive
 class ProviderCountTests(Scenario):
     def test_a_request_without_provider_numbers_folds_on_a_labelled_estimate(self):
-        # The history is far past foldTokens and no reply reports usage, so the
-        # request is sized by the calibrated estimate alone, and it folds.
+        # No reply reports usage and the route has no count endpoint, so the
+        # request is sized by the size module's estimate alone. The history is
+        # far past foldTokens, so it folds, and the observation says the size
+        # was estimated.
         def answer(_request):
             return Reply("text", "answer", usage=None)
 
@@ -686,6 +693,9 @@ class ProviderCountTests(Scenario):
             self.turn(f"prompt {n} " + LONG * 3)
         nodes = "SELECT COUNT(*) FROM lcm_compaction_node WHERE session=?"
         self.assertGreater(self.rows(nodes, self.session)[0][0], 0)
+        with self.app.api(f"/sessions/{self.session}/context") as response:
+            compaction = json.load(response)["compaction"]
+        self.assertIn("estimated", compaction["estimate_method"])
 
 
 class CodingLcmTests(Scenario):

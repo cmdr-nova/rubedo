@@ -19,6 +19,7 @@ import albedo/harness/extensions/rolling/strategy as rolling
 import albedo/harness/kernel/python_tool
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
+import albedo/harness/size
 import albedo/openai_api/types
 import gleam/int
 import gleam/list
@@ -32,10 +33,38 @@ fn host(capacity: Int) -> #(runtime.Runtime, runtime.Session) {
   host_with(capacity, [])
 }
 
+/// The route these tests' estimates are made for, taught that the provider
+/// counts what the crude measure does, so a test reads sizes it can predict.
+fn route() -> size.Route {
+  let route = size.Route("", "model")
+  let request =
+    types.Request(
+      "model",
+      Some(""),
+      [types.User("abcd")],
+      [],
+      None,
+      types.defaults,
+    )
+  list.each([1, 2, 3], fn(_) { size.observe(route, 13, request) })
+  route
+}
+
+/// Sizing whose request the provider reported at `tokens`.
+fn reported_sizing(tokens: Int) -> compaction.Sizing {
+  let route = route()
+  compaction.Sizing(
+    fn(_) { size.total([size.Measured(tokens, size.ReportedUsage)]) },
+    fn(inputs) { list.map(inputs, fn(input) { size.estimate(route, [input]) }) },
+    fn(width, height) { size.estimate_image(route, width, height) },
+  )
+}
+
 fn host_with(
   capacity: Int,
   others: List(extension.Extension),
 ) -> #(runtime.Runtime, runtime.Session) {
+  let _ = route()
   let installed = [
     memory.extension(),
     lcm_extension.configured_extension(lcm.Config(Some(capacity), Some(90), 1)),
@@ -456,7 +485,7 @@ pub fn the_trigger_reads_the_tokens_the_provider_reported_test() -> Nil {
       fn(_) { Nil },
       compaction.unprojected,
       fn() { False },
-      None,
+      option.map(reported, reported_sizing),
     )
   }
   // Under the 90% trigger by albedo's own count, over it by the provider's.
@@ -871,6 +900,7 @@ pub fn the_tail_is_the_uncovered_rows_as_the_provider_reads_them_test() -> Nil {
 
 /// A host whose verbatim tail takes `tail` percent of a `capacity` window.
 fn tight(capacity: Int, tail: Int) -> #(runtime.Runtime, runtime.Session) {
+  let _ = route()
   let installed = [
     memory.extension(),
     lcm_extension.configured_extension(lcm.Config(
@@ -929,18 +959,18 @@ fn prepare_reported(
     fn(_) { Nil },
     compaction.unprojected,
     fn() { False },
-    None,
+    Some(reported_sizing(reported)),
   )
 }
 
 pub fn a_window_too_small_to_make_room_is_reported_not_folded_test() -> Nil {
   let #(host, session) = tight(1000, 40)
   // Over the trigger, but all a fold could take is the opening message: the
-  // newest step alone outweighs the 400-token tail.
+  // newest step alone outweighs the tail, 40% of the whole window.
   let history = [
     types.User("the task"),
-    types.Assistant("look " <> string.repeat("w", 1400)),
-    types.ToolOutput("call-1", string.repeat("r", 1400), []),
+    types.Assistant("look " <> string.repeat("w", 3000)),
+    types.ToolOutput("call-1", string.repeat("r", 3000), []),
   ]
   save(host, history)
   let assert Ok(prepared) =
@@ -965,7 +995,7 @@ pub fn a_fold_that_can_make_room_still_runs_test() -> Nil {
       let n = int.to_string(i)
       [
         types.Assistant("look " <> n),
-        types.ToolOutput("call-" <> n, string.repeat("r", 600), []),
+        types.ToolOutput("call-" <> n, string.repeat("r", 1200), []),
       ]
     })
   ]

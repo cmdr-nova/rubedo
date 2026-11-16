@@ -75,8 +75,8 @@ fn length(tokens: Int, wanted: Int) -> Length {
 /// pairs of one level, and then of any levels. A batch that `failed` already
 /// is never taken, nor one holding a memory `written` by this compaction, so
 /// a memory climbs at most one level per compaction. A batch touching the
-/// newest group of written memories is taken only when nothing older can
-/// merge and this compaction has written nothing yet. A pass sizes the
+/// newest group of written memories is taken only when that group is the
+/// whole frontier and this compaction has written nothing yet. A pass sizes the
 /// batches it takes and, once, the memories it leaves.
 ///
 /// Each merge asks for half its batch, at most `cap` (see `target`). When
@@ -117,9 +117,11 @@ pub fn plan(
           [],
         )
       }
-      use chosen <- result.try(case take(older), written {
-        Ok([]), [] -> take(skip)
-        chosen, _ -> chosen
+      // The newest group merges only when it is all there is, as for a
+      // session whose memories have only just passed the budget.
+      use chosen <- result.try(case newest == memories, written {
+        True, [] -> take(skip)
+        _, _ -> take(older)
       })
       let merged = list.fold(chosen, 0, fn(total, entry) { total + entry.1 })
       let halves =

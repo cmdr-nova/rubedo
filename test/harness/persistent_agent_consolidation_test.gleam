@@ -117,8 +117,11 @@ pub fn a_pass_takes_runs_until_their_savings_cover_the_need_test() -> Nil {
 }
 
 pub fn without_a_group_pairs_of_one_level_come_before_any_pair_test() -> Nil {
-  [#(Memory(1, 2), 8000), ..written([2, 3, 4])]
-  |> plan(16_999, 16_998)
+  list.append(
+    [#(Memory(1, 2), 8000), ..memories([2, 3, 4], 1, 3000)],
+    written([5]),
+  )
+  |> plan(19_999, 19_998)
   |> ids
   |> should.equal([[2, 3]])
   [#(Memory(1, 2), 8000), #(Memory(2, 1), 6000)]
@@ -195,31 +198,28 @@ pub fn a_memory_merged_this_compaction_is_not_merged_again_test() -> Nil {
   ids(merges) |> should.equal([[1, 2, 3, 4]])
 }
 
-pub fn the_newest_memories_merge_only_when_nothing_older_can_test() -> Nil {
+pub fn the_newest_memories_merge_only_when_they_are_all_there_is_test() -> Nil {
   // The newest four leaves are the only group, but two older memories of one
   // level can pair, so the leaves stay as they were written. The pair cannot
   // bring them under the budget, so it asks for as little as it may.
   list.append(memories([1, 2], 1, 2000), written([3, 4, 5, 6]))
   |> plan(10_000, 6000)
   |> should.equal([Merge(batch([1, 2], 1), Quarter)])
+  // One older memory cannot merge alone, but its being there keeps the
+  // newest group as written, even over the budget.
+  [#(Memory(9, 1), 6000), ..written([3, 4, 5, 6])]
+  |> plan(10_000, 6000)
+  |> should.equal([])
   // Once this compaction has merged, a batch touching the newest group waits
-  // for the next one, even over the budget.
+  // for the next one, even when the group is all there is.
   let assert Ok(merges) =
-    plan_with(
-      [#(Memory(9, 1), 6000), ..written([3, 4, 5, 6])],
-      10_000,
-      6000,
-      4,
-      [],
-      [9],
-      [],
-    )
+    plan_with(written([3, 4, 5, 6]), 10_000, 6000, 4, [], [9], [])
   merges |> should.equal([])
 }
 
 pub fn a_merge_fits_the_budget_when_nothing_else_can_test() -> Nil {
   // tansy: memoryTokens 4000 aims at 2400. The four memories are the newest
-  // group and nothing older can merge, so they merge. Half of them would
+  // group and all there is, so they merge. Half of them would
   // leave 6000, so the merge asks for what fits: 4000 of 12000, a third.
   written([1, 2, 3, 4])
   |> plan(4000, 2400)
