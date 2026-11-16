@@ -9,6 +9,7 @@ import albedo/daemon/conversation
 import albedo/daemon/mail
 import albedo/daemon/moves
 import albedo/harness/extension/composition
+import albedo/harness/extensions/agents/sessions as agent_sessions
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/mcp/extension as mcp
 import albedo/harness/kernel
@@ -714,6 +715,7 @@ fn history_reads(
       "tool.source_page",
       read(tool.source_page(handle, forged, 0, 1_000_000, "row", 0, 4000)),
     ),
+    #("search.newest", read(search.newest(handle, session, "needle", 3))),
     #(
       "search.page",
       read(search.page(handle, session, "needle", 0, 1_000_000, 0, 10)),
@@ -1256,31 +1258,27 @@ pub fn every_state_operation_is_classified_test() -> Nil {
   |> should.equal([])
 }
 
-/// Searching every session's messages both discovers other sessions and
-/// reads their transcripts, so `search.fold` needs `Sessions` and
-/// `History`.
+/// Searching every session's messages both lists other sessions and reads
+/// their transcripts, so it needs `Sessions` and `History`.
 pub fn searching_every_session_needs_sessions_and_history_test() -> Nil {
   let ledger = history_ledger()
-  let fold = fn(handle) {
-    search.fold(
-      handle,
-      search.Beyond("own", ""),
-      "needle",
-      [],
-      fn(_, _) { True },
-      fn(found, match: search.Match) { [match.session, ..found] },
+  let assert Ok(_) = family.initialise(storage.host(ledger))
+  let find = fn(handle) {
+    agent_sessions.find(handle, "own", "needle", "", 0, 100)
+    |> result.map(
+      list.map(_, fn(found: agent_sessions.Found) { found.info.id }),
     )
   }
   let bound = fn(uses) {
     extension.session_storage_of(fixture(uses), ledger, "own")
   }
   // The other session's message matches, so the search reads its text.
-  fold(storage.host(ledger)) |> should.equal(Ok(["other"]))
-  fold(bound([capability.History, capability.Sessions]))
+  find(storage.host(ledger)) |> should.equal(Ok(["other"]))
+  find(bound([capability.History, capability.Sessions]))
   |> should.equal(Ok(["other"]))
-  fold(bound([capability.Sessions]))
+  find(bound([capability.Sessions]))
   |> should.equal(Error("fixture does not declare history"))
-  fold(bound([capability.History]))
+  find(bound([capability.History]))
   |> should.equal(Error("fixture does not declare sessions"))
   store.close(ledger)
 }

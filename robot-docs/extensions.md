@@ -656,8 +656,8 @@ caller's own data. `capability.functions` lists them with the capability whose
 authority they grant. The rule for `Sessions` is that a function which answers
 the ID of a session other than one its caller passed in needs it:
 
-- listings: `history.sessions`, `search.fold`, `family.children`,
-  `resources.recorded_kernels`, `sessions.all`, and `mail.requested`;
+- listings: `history.sessions`, `family.children`, `resources.recorded_kernels`,
+  `sessions.all`, and `mail.requested`;
 - a name resolved to an ID: `family.resolve`, `family.locate`, `family.remote`,
   and `sessions.find`;
 - a related session's ID: `family.get`, which names the parent, and
@@ -668,13 +668,12 @@ the ID of a session other than one its caller passed in needs it:
 `sessions.occupied` answers no ID, but it tells whether any session works in a
 workspace, so it needs `Sessions` too. `family.set_role` and
 `family.set_verifier` change another session's family row, so they need
-`SessionControl`. `search.fold` is listed under both `Sessions` and `History`,
-because it finds other sessions and reads their messages. `mail.requested` is
-listed under `Mail` and `Sessions`, because it reads a session's letters and
-answers their recipients. `mail.statuses_in`, `queued_in`, `undelivered_in`,
-`delivered_in`, and `file_in` read or file letters in the inbox, so they need
-`Inbox`, which posts them. A function listed more than once needs every
-capability listed for it. These mail functions also keep the session rule below.
+`SessionControl`. `mail.requested` is listed under `Mail` and `Sessions`,
+because it reads a session's letters and answers their recipients.
+`mail.statuses_in`, `queued_in`, `undelivered_in`, `delivered_in`, and `file_in`
+read or file letters in the inbox, so they need `Inbox`, which posts them. A
+function listed more than once needs every capability listed for it. These mail
+functions also keep the session rule below.
 
 Holding another session's ID, from a letter, a webhook, or a tool argument the
 model supplied, does not let an extension read that session's history.
@@ -684,7 +683,7 @@ session's stored history: its `sessions` row (`history.get`,
 `history.acp_marker`, `history.context_use`), its transcript
 (`history.snapshot`, `source_stats`, `latest_user_seq`, `rows_before`,
 `fold_sources`, `uploaded_image`, `seqs`, `spans`, `tool.transcript_read`,
-`tool.source_page`, `search.page`, `page_without`, `running_call`, and
+`tool.source_page`, `search.newest`, `page`, `page_without`, `running_call`, and
 `transcript_grep`), its request history (`request_history.last_turn`), and its
 kernel journal (`journal.get`, `find_call`, `draft`, `prepare`, `unfinished`,
 `recent`, `trace`, and `saved_trace`). Each one calls `storage.permit_session`

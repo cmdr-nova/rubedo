@@ -639,11 +639,15 @@ fn dispatch(
         },
         "query and cwd must be strings; limit and offset integers",
       ))
-      use found <- result.try(sessions.find(db, session, query, cwd))
-      found
-      |> list.drop(int.max(offset, 0))
-      |> list.take(int.clamp(limit, 1, 100))
-      |> json.array(found_json(db, control, letters, _))
+      use found <- result.try(sessions.find(
+        db,
+        session,
+        query,
+        cwd,
+        int.max(offset, 0),
+        int.clamp(limit, 1, 100),
+      ))
+      json.array(found, found_json(db, control, letters, _))
       |> Ok
     }
     "agents.resources" -> {

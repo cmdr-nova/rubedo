@@ -4,7 +4,7 @@
 import albedo/harness/sdk/history as conversation
 import albedo/harness/sdk/search
 import albedo/harness/sdk/storage
-import gleam/dict.{type Dict}
+import gleam/bool
 import gleam/list
 import gleam/result
 import gleam/string
@@ -23,56 +23,72 @@ pub type Found {
 /// Hits kept per session: enough to show why it matched.
 const hits_per_session = 3
 
-/// Every session opened in `cwd` ("" for all), most recently active first.
-/// A nonblank `query` keeps those whose title, given name, or family name
-/// contains it case-insensitively, and those whose messages do. The caller's
-/// own messages are not searched: they would always hold the query.
+/// A page of `limit` sessions after the first `offset` of every session
+/// opened in `cwd` ("" for all), most recently active first. A nonblank
+/// `query` keeps those whose title, given name, or family name contains it
+/// case-insensitively, and those whose messages do; sessions are searched in
+/// order until the page is full. The caller's own messages are not searched:
+/// they would always hold the query.
 pub fn find(
   db: storage.Storage,
   caller: String,
   query: String,
   cwd: String,
+  offset: Int,
+  limit: Int,
 ) -> Result(List(Found), String) {
   use listed <- result.try(conversation.sessions(db, cwd))
   case string.trim(query) {
-    "" -> Ok(list.map(listed, fn(pair) { Found(pair.0, []) }))
+    "" ->
+      listed
+      |> list.drop(offset)
+      |> list.take(limit)
+      |> list.map(fn(pair) { Found(pair.0, []) })
+      |> Ok
     _ -> {
       use needle <- result.try(search.needle(query))
-      use hits <- result.try(
-        search.fold(
-          db,
-          search.Beyond(caller, cwd),
-          needle,
-          dict.new(),
-          fn(hits, session) {
-            list.length(hit_list(hits, session)) < hits_per_session
-          },
-          fn(hits, match) {
-            let hit = Hit(match.seq, search.preview(match.text, needle))
-            dict.insert(hits, match.session, [
-              hit,
-              ..hit_list(hits, match.session)
-            ])
-          },
-        ),
-      )
-      listed
-      |> list.filter_map(fn(pair) {
-        let #(info, name) = pair
-        let found = dict.get(hits, info.id) |> result.map(list.reverse)
-        let named =
-          string.contains(string.lowercase(info.title <> "\n" <> name), needle)
-        case found, named {
-          Ok(hits), _ -> Ok(Found(info, hits))
-          Error(_), True -> Ok(Found(info, []))
-          Error(_), False -> Error(Nil)
-        }
-      })
-      |> Ok
+      matching(db, caller, needle, listed, offset + limit, [])
+      |> result.map(list.drop(_, offset))
     }
   }
 }
 
-fn hit_list(hits: Dict(String, List(Hit)), session: String) -> List(Hit) {
-  dict.get(hits, session) |> result.unwrap([])
+/// The first `count` of `listed` whose names or messages hold `needle`.
+fn matching(
+  db: storage.Storage,
+  caller: String,
+  needle: String,
+  listed: List(#(conversation.Info, String)),
+  count: Int,
+  found: List(Found),
+) -> Result(List(Found), String) {
+  case listed {
+    [#(info, name), ..rest] if count > 0 -> {
+      use hits <- result.try(hits(db, caller, info.id, needle))
+      let named =
+        string.contains(string.lowercase(info.title <> "\n" <> name), needle)
+      case hits, named {
+        [], False -> matching(db, caller, needle, rest, count, found)
+        _, _ ->
+          matching(db, caller, needle, rest, count - 1, [
+            Found(info, hits),
+            ..found
+          ])
+      }
+    }
+    _ -> Ok(list.reverse(found))
+  }
+}
+
+fn hits(
+  db: storage.Storage,
+  caller: String,
+  session: String,
+  needle: String,
+) -> Result(List(Hit), String) {
+  use <- bool.guard(session == caller, Ok([]))
+  use matches <- result.map(search.newest(db, session, needle, hits_per_session))
+  list.map(matches, fn(match) {
+    Hit(match.seq, search.preview(match.text, needle))
+  })
 }

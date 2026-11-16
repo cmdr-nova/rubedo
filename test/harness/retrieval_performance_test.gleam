@@ -4,8 +4,10 @@
 import albedo/harness/sdk/session_info
 
 import albedo/daemon/conversation
+import albedo/harness/extensions/agents/sessions
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/runtime
+import albedo/harness/sdk/family
 import albedo/harness/sdk/history
 import albedo/harness/sdk/search
 import albedo/harness/sdk/storage
@@ -33,12 +35,13 @@ fn fixture() -> #(runtime.Runtime, store.Store) {
   // No extensions: this module measures store, search, graph and tool reads
   // directly, so the default install would put 43 extensions' initialisers
   // and schema migrations inside runtime.start's 10s start ack for tables
-  // none of the queries touch. The two schemas the queries need are created
+  // none of the queries touch. The schemas the queries need are created
   // below.
   let assert Ok(host) = runtime.start_with_extensions(":memory:", [])
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
   let assert Ok(_) = graph.initialise(lcm_storage(ledger))
+  let assert Ok(_) = family.initialise(storage.host(ledger))
   let _ =
     list.each(["wanted", "other"], fn(session) {
       let assert Ok(_) =
@@ -94,18 +97,12 @@ pub fn sparse_scoped_search_advances_by_rows_not_global_sequence_gaps_test() -> 
   counts.decoded |> should.equal(2)
   let #(result, counts) =
     measure(store.owner(ledger), fn() {
-      search.fold(
-        storage.host(ledger),
-        search.Beyond("other", "/tmp"),
-        "needle",
-        [],
-        fn(_, _) { True },
-        fn(found, match) { [match.seq, ..found] },
-      )
+      search.newest(storage.host(ledger), "wanted", "needle", 1)
     })
-  result |> should.equal(Ok([200_000, 600_000]))
-  should.be_true(counts.pages <= 4)
-  counts.decoded |> should.equal(2)
+  let assert Ok([newest]) = result
+  newest.seq |> should.equal(600_000)
+  counts.pages |> should.equal(1)
+  counts.decoded |> should.equal(1)
   runtime.stop(host)
 }
 
@@ -183,28 +180,41 @@ pub fn node_listing_decodes_only_page_and_source_read_stops_after_page_test() ->
   runtime.stop(host)
 }
 
-pub fn excluded_global_rows_advance_cross_session_cursor_without_decoding_test() -> Nil {
+pub fn session_search_stops_once_the_page_is_full_test() -> Nil {
   let #(host, ledger) = fixture()
-  insert(ledger, "wanted", 1, "needle")
+  let _ =
+    list.each([#("wanted", 2), #("other", 1)], fn(pair) {
+      let assert Ok(_) =
+        store.write(ledger, "UPDATE sessions SET activity_seq=? WHERE id=?", [
+          sqlight.int(pair.1),
+          sqlight.text(pair.0),
+        ])
+    })
   let _ =
     list.each(
-      list.index_map(list.repeat(Nil, 2200), fn(_, index) { index + 2 }),
-      fn(seq) { insert(ledger, "other", seq, "needle") },
+      list.index_map(list.repeat(Nil, 2200), fn(_, index) { index + 1 }),
+      fn(seq) {
+        insert(ledger, "other", seq, "needle")
+        insert(ledger, "wanted", seq + 2200, "needle")
+      },
     )
-  let #(result, counts) =
+  let found = fn(offset) {
     measure(store.owner(ledger), fn() {
-      search.fold(
-        storage.host(ledger),
-        search.Beyond("other", "/tmp"),
-        "needle",
-        [],
-        fn(_, _) { True },
-        fn(found, match) { [match.seq, ..found] },
-      )
+      sessions.find(storage.host(ledger), "caller", "NEEDLE", "", offset, 1)
     })
-  result |> should.equal(Ok([1]))
-  should.be_true(counts.pages * 20 < 2200)
-  counts.decoded |> should.equal(1)
+  }
+  let #(result, counts) = found(0)
+  let assert Ok([sessions.Found(info, hits)]) = result
+  info.id |> should.equal("wanted")
+  list.map(hits, fn(hit) { hit.seq }) |> should.equal([4400, 4399, 4398])
+  counts.pages |> should.equal(1)
+  counts.decoded |> should.equal(3)
+  let #(result, counts) = found(1)
+  let assert Ok([sessions.Found(info, hits)]) = result
+  info.id |> should.equal("other")
+  list.map(hits, fn(hit) { hit.seq }) |> should.equal([2200, 2199, 2198])
+  counts.pages |> should.equal(2)
+  counts.decoded |> should.equal(6)
   runtime.stop(host)
 }
 

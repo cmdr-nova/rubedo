@@ -21,17 +21,9 @@ import gleam/result
 import gleam/string
 import sqlight
 
-pub type Scope {
-  /// One session's rows.
-  Within(session: String)
-  /// The rows of every session but `caller`, and only of those opened in
-  /// `cwd` unless it is "".
-  Beyond(caller: String, cwd: String)
-}
-
 /// A row whose text contains the needle.
 pub type Match {
-  Match(session: String, seq: Int, text: String)
+  Match(seq: Int, text: String)
 }
 
 /// `pattern` trimmed, checked, and lowercased for matching.
@@ -43,26 +35,30 @@ pub fn needle(pattern: String) -> Result(String, String) {
   }
 }
 
-/// `step` over each row in `scope` whose text contains `needle`, newest
-/// first. A row of a session for which `wants(acc, session)` is False is
-/// passed over without being decoded.
-pub fn fold(
+/// Up to `count` of `session`'s rows whose text contains `needle`, newest
+/// first. Paging stops once it has them.
+pub fn newest(
   ledger: storage.Storage,
-  scope: Scope,
+  session: String,
   needle: String,
-  acc: a,
-  wants: fn(a, String) -> Bool,
-  step: fn(a, Match) -> a,
-) -> Result(a, String) {
-  use _ <- result.try(storage.permit(
-    ledger,
-    "albedo/harness/sdk/search",
-    "fold",
-  ))
-  use #(low, high) <- result.try(bounds(ledger, scope))
+  count: Int,
+) -> Result(List(Match), String) {
+  use _ <- result.try(permitted(ledger, "newest", session))
+  use #(low, high) <- result.try(bounds(ledger, session))
   let scan =
-    Scan(ledger, needle, probe(needle), scope, low, high, False, wants, step)
-  pages(scan, high + 1, acc)
+    Scan(
+      ledger,
+      needle,
+      probe(needle),
+      session,
+      low,
+      high,
+      False,
+      fn(found) { list.length(found) < count },
+      fn(found, match) { [match, ..found] },
+    )
+  pages(scan, high + 1, [])
+  |> result.map(list.reverse)
 }
 
 type Scan(a) {
@@ -70,11 +66,11 @@ type Scan(a) {
     ledger: storage.Storage,
     needle: String,
     probe: String,
-    scope: Scope,
+    session: String,
     low: Int,
     high: Int,
     ascending: Bool,
-    wants: fn(a, String) -> Bool,
+    wants: fn(a) -> Bool,
     step: fn(a, Match) -> a,
   )
 }
@@ -83,24 +79,19 @@ const window_rows = 2048
 
 fn bounds(
   ledger: storage.Storage,
-  scope: Scope,
+  session: String,
 ) -> Result(#(Int, Int), String) {
-  let #(sql, arguments) = case scope {
-    Within(session) -> #(
+  use rows <- result.try(
+    storage.read(
+      ledger,
       "SELECT (SELECT COALESCE(MIN(seq),1) FROM transcript WHERE session=?),(SELECT COALESCE(MAX(seq),0) FROM transcript WHERE session=?)",
       [sqlight.text(session), sqlight.text(session)],
-    )
-    Beyond(_, _) -> #(
-      "SELECT (SELECT COALESCE(MIN(seq),1) FROM transcript),(SELECT COALESCE(MAX(seq),0) FROM transcript)",
-      [],
-    )
-  }
-  use rows <- result.try(
-    storage.read(ledger, sql, arguments, {
-      use low <- decode.field(0, decode.int)
-      use high <- decode.field(1, decode.int)
-      decode.success(#(low, high))
-    }),
+      {
+        use low <- decode.field(0, decode.int)
+        use high <- decode.field(1, decode.int)
+        decode.success(#(low, high))
+      },
+    ),
   )
   case rows {
     [bounds] -> Ok(bounds)
@@ -108,27 +99,12 @@ fn bounds(
   }
 }
 
-fn scope_filter(scope: Scope) -> #(String, List(sqlight.Value)) {
-  case scope {
-    Within(session) -> #("t.session=?", [sqlight.text(session)])
-    Beyond(caller, "") -> #("t.session<>?", [sqlight.text(caller)])
-    Beyond(caller, cwd) -> #("t.session<>? AND s.cwd=?", [
-      sqlight.text(caller),
-      sqlight.text(cwd),
-    ])
-  }
-}
-
-/// Page actual rows before filtering candidates, so a rare probe cannot
-/// make one store call scan the entire transcript. The cursor advances even
-/// when no row in the page contains the probe. Cross-session scans page global
-/// rows before scope filtering to bound work when most sessions are excluded.
+/// Page the session's rows before filtering candidates, so a rare probe
+/// cannot make one store call scan the whole transcript. The cursor advances
+/// even when no row in the page contains the probe. A page selects seqs
+/// alone, and payloads are read only for rows the probe picks. Paging stops
+/// at the scan's bound or once it wants no more matches.
 fn pages(scan: Scan(a), cursor: Int, acc: a) -> Result(a, String) {
-  let #(where, arguments) = scope_filter(scan.scope)
-  let #(raw_scope, raw_arguments, hit_scope, hit_arguments) = case scan.scope {
-    Within(_) -> #(where <> " AND ", arguments, "", [])
-    Beyond(_, _) -> #("", [], where <> " AND ", arguments)
-  }
   let #(comparison, order, boundary) = case scan.ascending {
     True -> #(">", "ASC", "MAX")
     False -> #("<", "DESC", "MIN")
@@ -136,36 +112,30 @@ fn pages(scan: Scan(a), cursor: Int, acc: a) -> Result(a, String) {
   use rows <- result.try(
     storage.read(
       scan.ledger,
-      "WITH page AS MATERIALIZED (SELECT t.session,t.seq,t.payload FROM transcript t WHERE "
-        <> raw_scope
-        <> "t.seq>=? AND t.seq<=? AND t.seq"
+      "WITH page AS MATERIALIZED (SELECT seq FROM transcript WHERE session=? AND seq>=? AND seq<=? AND seq"
         <> comparison
-        <> "? ORDER BY t.seq "
+        <> "? ORDER BY seq "
         <> order
-        <> " LIMIT ?), hits AS (SELECT t.session,t.seq,t.payload FROM page t JOIN sessions s ON s.id=t.session WHERE "
-        <> hit_scope
-        <> "instr(lower(t.payload),?)>0) SELECT (SELECT COALESCE("
+        <> " LIMIT ?), hits AS (SELECT seq,payload FROM transcript WHERE seq IN page AND instr(lower(payload),?)>0) SELECT (SELECT COALESCE("
         <> boundary
-        <> "(seq),-1) FROM page),hits.session,hits.seq,hits.payload FROM (SELECT 1) LEFT JOIN hits ON 1 ORDER BY hits.seq "
+        <> "(seq),-1) FROM page),hits.seq,hits.payload FROM (SELECT 1) LEFT JOIN hits ON 1 ORDER BY hits.seq "
         <> order,
-      list.append(raw_arguments, [
+      [
+        sqlight.text(scan.session),
         sqlight.int(scan.low),
         sqlight.int(scan.high),
         sqlight.int(cursor),
         sqlight.int(window_rows),
-      ])
-        |> list.append(hit_arguments)
-        |> list.append([sqlight.text(scan.probe)]),
+        sqlight.text(scan.probe),
+      ],
       {
         use cursor <- decode.field(0, decode.int)
-        use session <- decode.field(1, decode.optional(decode.string))
-        use seq <- decode.field(2, decode.optional(decode.int))
-        use payload <- decode.field(3, decode.optional(decode.bit_array))
+        use seq <- decode.field(1, decode.optional(decode.int))
+        use payload <- decode.field(2, decode.optional(decode.bit_array))
         decode.success(
-          #(cursor, case session, seq, payload {
-            Some(session), Some(seq), Some(payload) ->
-              Some(#(session, seq, payload))
-            _, _, _ -> None
+          #(cursor, case seq, payload {
+            Some(seq), Some(payload) -> Some(#(seq, payload))
+            _, _ -> None
           }),
         )
       },
@@ -181,7 +151,14 @@ fn pages(scan: Scan(a), cursor: Int, acc: a) -> Result(a, String) {
             None -> acc
           }
         })
-      pages(scan, next, acc)
+      let last = case scan.ascending {
+        True -> next >= scan.high
+        False -> next <= scan.low
+      }
+      case last || !scan.wants(acc) {
+        True -> Ok(acc)
+        False -> pages(scan, next, acc)
+      }
     }
     [] -> Error("could not read transcript search page")
   }
@@ -224,11 +201,11 @@ pub fn page_without(
       ledger,
       needle,
       probe(needle),
-      Within(session),
+      session,
       first,
       int.min(last, snapshot.upper),
       True,
-      fn(_, _) { True },
+      fn(_) { True },
       fn(page: Page, match) {
         use <- bool.guard(skip == Some(match.seq), page)
         let matches = case page.count >= offset && page.count - offset < limit {
@@ -280,18 +257,18 @@ pub fn running_call(
   }
 }
 
-/// `acc` stepped with `row` when its session is wanted and its text holds
+/// `acc` stepped with `row` while the scan wants matches and its text holds
 /// the needle. Packed rows also match on field names and tags, so the text
 /// decides.
-fn visit(scan: Scan(a), acc: a, row: #(String, Int, BitArray)) -> a {
-  let #(session, seq, payload) = row
-  use <- bool.guard(!scan.wants(acc, session), acc)
+fn visit(scan: Scan(a), acc: a, row: #(Int, BitArray)) -> a {
+  let #(seq, payload) = row
+  use <- bool.guard(!scan.wants(acc), acc)
   let text =
     history.read_input(scan.ledger, payload)
     |> result.map(tool.row_text)
     |> result.unwrap("")
   case string.contains(string.lowercase(text), scan.needle) {
-    True -> scan.step(acc, Match(session, seq, text))
+    True -> scan.step(acc, Match(seq, text))
     False -> acc
   }
 }
