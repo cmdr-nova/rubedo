@@ -4,9 +4,9 @@
 //// authorized before albedo runs.
 
 import albedo/harness/sdk/http
-import albedo/harness/sdk/rsa
 import albedo_clock
 import albedo_file
+import albedo_jwt
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/int
@@ -154,8 +154,6 @@ fn service_account_token(
   token_uri: String,
 ) -> Result(String, String) {
   let now = albedo_clock.system_seconds()
-  let header =
-    json.object([#("alg", json.string("RS256")), #("typ", json.string("JWT"))])
   let claims =
     json.object([
       #("iss", json.string(client_email)),
@@ -164,16 +162,10 @@ fn service_account_token(
       #("iat", json.int(now)),
       #("exp", json.int(now + 3600)),
     ])
-  let signing_input = b64(header) <> "." <> b64(claims)
-  use signature <- result.try(
-    rsa.sign_rs256(
-      bit_array.from_string(private_key),
-      bit_array.from_string(signing_input),
-    )
+  use assertion <- result.try(
+    albedo_jwt.rs256(claims:, private_key_pem: private_key)
     |> result.replace_error("invalid Vertex service-account private key"),
   )
-  let assertion =
-    signing_input <> "." <> bit_array.base64_url_encode(signature, False)
   post_for_token_as(
     token_uri,
     form([
@@ -189,13 +181,6 @@ fn basic_header(client_id: String, client_secret: String) -> String {
   <> bit_array.base64_encode(
     bit_array.from_string(client_id <> ":" <> client_secret),
     True,
-  )
-}
-
-fn b64(value: json.Json) -> String {
-  bit_array.base64_url_encode(
-    bit_array.from_string(json.to_string(value)),
-    False,
   )
 }
 

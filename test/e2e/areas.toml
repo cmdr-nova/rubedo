@@ -380,10 +380,7 @@
   "opencode_go_login_test.py",
 ]
 "src/albedo/harness/sdk/*helper*" = ["hooks_test.py", "agents_python_test.py"]
-"src/albedo/harness/sdk/*rsa*" = [
-  "fast_mode_test.py",
-  "provider_protocols_test.py",
-]
+"packages/albedo_jwt/**" = ["fast_mode_test.py", "provider_protocols_test.py"]
 "src/albedo/harness/extensions/opencode_zen/**" = [
   "integration_test.py",
   "context_test.py",

@@ -3,8 +3,15 @@
 //// padding is deterministic, so these pin the bytes for one throwaway
 //// 1024-bit test key, in both its PKCS1 and its PKCS8 PEM encoding.
 
-import albedo/harness/sdk/rsa
+import albedo_jwt
 import gleam/bit_array
+import gleam/json
+import gleam/string
+import gleeunit
+
+pub fn main() -> Nil {
+  gleeunit.main()
+}
 
 /// A throwaway key generated for this test, as PKCS1.
 const pkcs1 =
@@ -19,21 +26,39 @@ const signature =
 
 pub fn signs_with_a_pkcs1_key_test() -> Nil {
   let assert Ok(bytes) =
-    rsa.sign_rs256(bit_array.from_string(pkcs1), <<"header.claims">>)
+    albedo_jwt.sign(bit_array.from_string(pkcs1), <<"header.claims">>)
   assert bit_array.base16_encode(bytes) == signature
 }
 
 pub fn signs_with_a_pkcs8_key_test() -> Nil {
   let assert Ok(bytes) =
-    rsa.sign_rs256(bit_array.from_string(pkcs8), <<"header.claims">>)
+    albedo_jwt.sign(bit_array.from_string(pkcs8), <<"header.claims">>)
   assert bit_array.base16_encode(bytes) == signature
 }
 
 pub fn rejects_a_malformed_key_test() -> Nil {
   let malformed =
     "-----BEGIN PRIVATE KEY-----\nkey\n-----END PRIVATE KEY-----\n"
-  assert rsa.sign_rs256(bit_array.from_string(malformed), <<"m">>) == Error(Nil)
-  assert rsa.sign_rs256(<<>>, <<"m">>) == Error(Nil)
-  assert rsa.sign_rs256(bit_array.from_string(pkcs1 <> pkcs8), <<"m">>)
-    == Error(Nil)
+  assert albedo_jwt.sign(bit_array.from_string(malformed), <<"m">>)
+    == Error(albedo_jwt.InvalidKey)
+  assert albedo_jwt.sign(<<>>, <<"m">>) == Error(albedo_jwt.InvalidKey)
+  assert albedo_jwt.sign(bit_array.from_string(pkcs1 <> pkcs8), <<"m">>)
+    == Error(albedo_jwt.InvalidKey)
+}
+
+pub fn a_token_is_its_header_claims_and_their_signature_test() -> Nil {
+  let claims = json.object([#("iss", json.string("someone@example.com"))])
+  let assert Ok(token) = albedo_jwt.rs256(claims:, private_key_pem: pkcs8)
+  let assert [header, body, signature] = string.split(token, ".")
+  assert header == "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9"
+  assert bit_array.base64_url_decode(body)
+    == Ok(<<"{\"iss\":\"someone@example.com\"}">>)
+  let assert Ok(expected) =
+    albedo_jwt.sign(
+      private_key_pem: bit_array.from_string(pkcs1),
+      message: bit_array.from_string(header <> "." <> body),
+    )
+  assert signature == bit_array.base64_url_encode(expected, False)
+  assert albedo_jwt.rs256(claims:, private_key_pem: "")
+    == Error(albedo_jwt.InvalidKey)
 }
