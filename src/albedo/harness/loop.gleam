@@ -1030,7 +1030,10 @@ fn invoke(state: Loop, call: types.ToolCall) -> Result(Invoked, String) {
   let call = runtime.as_cell(state.prepared, call)
   let asked = hook.Call(call.id, call.name, call.arguments, None)
   let started = requests.now()
-  use hook.Answer(calling, _) <- result.try(hooked(state, hook.Calling(asked)))
+  use hook.Answer(calling, _, calling_context) <- result.try(hooked(
+    state,
+    hook.Calling(asked),
+  ))
   let call =
     types.ToolCall(
       ..call,
@@ -1051,7 +1054,7 @@ fn invoke(state: Loop, call: types.ToolCall) -> Result(Invoked, String) {
     types.ToolOutput(_, body, _) -> body
     _ -> ""
   }
-  let hook.Answer(called, by) =
+  let hook.Answer(called, by, called_context) =
     runtime.hook(
       state.prepared,
       hook.Called(
@@ -1065,9 +1068,9 @@ fn invoke(state: Loop, call: types.ToolCall) -> Result(Invoked, String) {
   // A block after the call cannot undo it: its reason is context.
   let added =
     list.flatten([
-      calling.context,
+      list.map(calling_context, hook.given_input),
       option.values([option.map(called.block, hook.input(by, _))]),
-      called.context,
+      list.map(called_context, hook.given_input),
     ])
   Ok(Invoked(call, output, failed, list.map(added, types.User), called.halt))
 }
@@ -1122,7 +1125,7 @@ fn prompted(
     0, [transcript.Entry(input: types.User(text), ..), ..]
     | 0, [transcript.Entry(input: types.UserImage(text, _), ..), ..]
     -> {
-      use hook.Answer(verdict, _) <- result.try(hooked(
+      use hook.Answer(verdict, _, given) <- result.try(hooked(
         state,
         hook.Prompted(text),
       ))
@@ -1135,7 +1138,8 @@ fn prompted(
           Ok(None)
         }
         None -> {
-          let added = list.map(verdict.context, types.User)
+          let added =
+            list.map(given, fn(item) { types.User(hook.given_input(item)) })
           use added <- result.try(commit_hooked(
             state,
             added,
@@ -1164,14 +1168,14 @@ fn stopping(
         |> list.map(message_content.output_text)
         |> list.filter(fn(text) { text != "" })
         |> string.join("\n\n")
-      use hook.Answer(verdict, by) <- result.try(hooked(
+      use hook.Answer(verdict, by, given) <- result.try(hooked(
         state,
         hook.Stopping(reply, state.held),
       ))
       let block = option.map(verdict.block, hook.input(by, _))
       let held =
         list.map(
-          list.append(option.values([block]), verdict.context),
+          list.append(option.values([block]), list.map(given, hook.given_input)),
           types.User,
         )
       commit_hooked(state, held, session_info.Model)

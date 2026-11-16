@@ -62,24 +62,33 @@ pub const proceed = Verdict(None, None, [], [], None)
 pub type Hook =
   #(String, fn(Event) -> Verdict)
 
-/// What every hook said, merged, and which extension the block or halt
-/// that won came from.
+/// What every hook said, merged, which extension the block or halt that won
+/// came from, and the context each hook gave, still under its author.
 pub type Answer {
-  Answer(verdict: Verdict, by: String)
+  Answer(verdict: Verdict, by: String, context: List(Given))
+}
+
+/// Context `by` gave the model.
+pub type Given {
+  Given(by: String, text: String)
+}
+
+/// `given` as the input the model reads: a note from the extension.
+pub fn given_input(given: Given) -> String {
+  note.wrap(given.by, given.text)
 }
 
 /// Asks every hook in order. The first block, rewrite or halt wins, a later
 /// hook sees the arguments an earlier one rewrote, and a crashed hook is a
-/// note. Context comes back as notes naming the extension that wrote it, so
-/// the transcript never shows it as the user's.
+/// note. Context comes back under the extension that wrote it
+/// (`Answer.context`), so the transcript never shows it as the user's.
 pub fn ask(hooks: List(Hook), event: Event) -> Answer {
   let #(_, answer) =
-    list.fold(hooks, #(event, Answer(proceed, "")), fn(state, hook) {
-      let #(event, Answer(verdict, by)) = state
+    list.fold(hooks, #(event, Answer(proceed, "", [])), fn(state, hook) {
+      let #(event, Answer(verdict, by, context)) = state
       let #(name, ask) = hook
       let next = case protect.attempt(fn() { ask(event) }) {
-        Ok(next) ->
-          Verdict(..next, context: list.map(next.context, note.wrap(name, _)))
+        Ok(next) -> next
         Error(crash) ->
           Verdict(..proceed, notes: [name <> " hook crashed: " <> crash])
       }
@@ -91,7 +100,8 @@ pub fn ask(hooks: List(Hook), event: Event) -> Answer {
         None, None, Some(_), _ | None, None, _, Some(_) -> name
         _, _, _, _ -> by
       }
-      #(event, Answer(merge(verdict, next), by))
+      let given = list.map(next.context, Given(name, _))
+      #(event, Answer(merge(verdict, next), by, list.append(context, given)))
     })
   answer
 }
@@ -109,14 +119,6 @@ fn merge(first: Verdict, next: Verdict) -> Verdict {
     notes: list.append(first.notes, next.notes),
     halt: option.or(first.halt, next.halt),
   )
-}
-
-/// A note's body, for text that goes somewhere notes are not read.
-fn body(text: String) -> String {
-  case note.parse(text) {
-    Some(#(_, body)) -> body
-    None -> text
-  }
 }
 
 /// The `hook.call` and `hook.called` host route a kernel reports its inner
@@ -152,10 +154,7 @@ pub fn route(hooks: List(Hook)) -> host.Route {
               json.nullable(option.or(verdict.block, verdict.halt), json.string),
             ),
             #("arguments", json.nullable(verdict.arguments, json.string)),
-            #(
-              "context",
-              json.array(list.map(verdict.context, body), json.string),
-            ),
+            #("context", json.array(verdict.context, json.string)),
             #("notes", json.array(verdict.notes, json.string)),
           ]),
         )
