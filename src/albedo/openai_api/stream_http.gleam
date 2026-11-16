@@ -6,6 +6,8 @@
 //// what payload a frame carries, when a body is its stream, and whether its
 //// reducer may settle a turn before the body ends.
 
+import albedo/harness/sdk/network_context
+
 import albedo/openai_api/stream
 import albedo/openai_api/transport
 import albedo/openai_api/types
@@ -85,6 +87,7 @@ pub fn exchange(
     )
   use connection <- result.try(
     transport.open(
+      network_context.connection_options(),
       exchange.url,
       exchange.headers,
       exchange.body,
@@ -403,6 +406,7 @@ pub fn with_body(
     )
   use connection <- result.try(
     transport.open(
+      network_context.connection_options(),
       exchange.url,
       exchange.headers,
       exchange.body,

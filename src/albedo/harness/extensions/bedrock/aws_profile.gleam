@@ -3,8 +3,8 @@
 
 import albedo/harness/sdk/env
 import albedo/harness/sdk/file
-import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
+import albedo/openai_api/route
 import albedo_bytes/scalars
 import albedo_ports/subprocess
 import aws_sigv4
@@ -70,8 +70,8 @@ fn active_profile() -> String {
 
 fn from_process(command: String) -> Result(aws_sigv4.Credentials, String) {
   use _ <- result.try(case network_context.current() {
-    network.Direct -> Ok(Nil)
-    network.Proxy(..) ->
+    route.Direct -> Ok(Nil)
+    route.Proxy(..) ->
       Error("AWS credential_process cannot use a selected proxy route")
   })
   use argv <- result.try(command_argv(command))

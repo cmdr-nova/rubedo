@@ -2,6 +2,7 @@
 //// the worker that calls it.
 
 import albedo/harness/sdk/env
+import albedo/harness/sdk/network_context
 import albedo/openai_api/transport
 import albedo_clock
 import gleam/bit_array
@@ -108,7 +109,13 @@ fn request(
   ]
   let deadline = albedo_clock.monotonic_ms() + timeout_ms
   case
-    transport.open_once(url, headers, string_tree.from_string(body), 10_000)
+    transport.open_once(
+      network_context.connection_options(),
+      url,
+      headers,
+      string_tree.from_string(body),
+      10_000,
+    )
   {
     Ok(connection) -> {
       let result = read(connection, deadline, 0, "", [], 0)

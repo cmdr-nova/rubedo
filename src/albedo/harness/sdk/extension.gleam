@@ -32,6 +32,7 @@ import albedo/harness/sdk/web_search
 import albedo/harness/settings/declared as declared_settings
 import albedo/harness/size
 import albedo/harness/worktree
+import albedo/openai_api/route
 import albedo/openai_api/types
 import albedo/startup
 import albedo/transfer
@@ -2640,7 +2641,7 @@ pub fn upstream(
   })
 }
 
-fn model_route(context: ModelContext) -> Result(network.Route, String) {
+fn model_route(context: ModelContext) -> Result(route.Route, String) {
   network.resolve_model(context.profile, network.Extension(context.provider))
 }
 

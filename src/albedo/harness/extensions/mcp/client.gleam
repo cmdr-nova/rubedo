@@ -14,6 +14,7 @@ import albedo/harness/extensions/mcp/jsonrpc.{type Incoming, type Rejection}
 import albedo/harness/sdk/http as service_http
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
+import albedo/openai_api/route
 import albedo_clock
 import albedo_ports
 import albedo_ports/subprocess
@@ -249,7 +250,7 @@ fn start_with_owners(
   owners: List(Pid),
 ) -> Result(Client, StartError) {
   use route <- result.try(case transport {
-    Stdio(..) -> Ok(network.Direct)
+    Stdio(..) -> Ok(route.Direct)
     Http(..) -> network.resolve(network.Mcp) |> result.map_error(Unreachable)
   })
   let started = process.new_subject()

@@ -9,12 +9,11 @@
 //// per-socket receive is native, in `albedo_openai_transport.erl`, and
 //// `request_body` owns the body's plan and streaming write.
 
-import albedo/harness/sdk/network.{type Route}
-import albedo/harness/sdk/network_context
 import albedo/openai_api/connect.{type Transport, Tcp, Tls}
 import albedo/openai_api/framing.{type Framing}
 import albedo/openai_api/pool
 import albedo/openai_api/request_body
+import albedo/openai_api/route.{type Route}
 import albedo/openai_api/socket.{type Socket}
 import albedo_clock
 import albedo_env
@@ -51,6 +50,26 @@ pub type Error {
 pub type Message {
   Headers(status: Int, headers: List(#(String, String)), final: Bool)
   Data(bytes: BitArray, final: Bool)
+}
+
+/// How a request reaches its server and what it must pass before it is sent.
+pub type Options {
+  Options(
+    /// Direct, or through a proxy. A kept connection is reused only for a
+    /// request on the same route.
+    route: Route,
+    /// An admission check run on the connected socket immediately before
+    /// the request's first byte. An error refuses the request with its
+    /// message, which must be safe to show; a check that raises refuses it
+    /// with a constant message. A guarded request may take a kept
+    /// connection but is never sent twice.
+    guard: Option(fn() -> Result(Nil, String)),
+  )
+}
+
+/// A direct connection with no admission check.
+pub fn options() -> Options {
+  Options(route: route.Direct, guard: None)
 }
 
 // Socket messages that may queue before the socket pauses; the client
@@ -174,60 +193,23 @@ type HostnameCheck {
   MatchFun(Dynamic)
 }
 
-/// Run with a calling-process-local admission check. The transport captures
-/// the check for each request and runs it after acquiring a connected socket,
-/// immediately before writing HTTP bytes. Error messages must be safe to show
-/// to callers; a raised check becomes a constant refusal message.
-///
-/// Nested scopes restore the previous check on return or raise. This is a
-/// trusted host callback, not a sandbox. Guarded requests may reuse healthy
-/// pooled sockets, but never implicitly replay the same prepared request.
-pub fn with_request_guard(
-  guard: fn() -> Result(Nil, String),
-  run: fn() -> value,
-) -> value {
-  // Only the calling process sees this scope. The request captures its
-  // check before acquiring a socket.
-  let previous = guard_get(guard_key())
-  guard_put(guard_key(), coerce(guard))
-  albedo_protect.finally(run, fn() {
-    case previous == coerce(Undefined) {
-      True -> guard_erase(guard_key())
-      False -> guard_put(guard_key(), previous)
-    }
-  })
-}
-
-/// The calling process's current request guard.
-fn request_guard() -> Option(Guard) {
-  let found = guard_get(guard_key())
-  case found == coerce(Undefined) {
-    True -> None
-    False -> Some(coerce(found))
-  }
-}
-
-/// The process-dictionary key of the request guard,
-/// `{albedo_openai_transport, request_guard}`.
-fn guard_key() -> #(Atom, Atom) {
-  #(atom.create("albedo_openai_transport"), atom.create("request_guard"))
-}
-
 /// Open a POST request and begin its streaming response.
 /// Header names must be nonempty HTTP tokens and values must contain no CR/LF.
 /// Invalid headers are refused before socket acquisition. Valid values retain
 /// their exact bytes, including caller-supplied signed Host headers.
 pub fn open(
+  options: Options,
   url: String,
   headers: List(#(String, String)),
   body: StringTree,
   timeout_ms: Int,
 ) -> Result(Connection, Error) {
-  open_method("POST", url, headers, body, timeout_ms)
+  open_method(options, "POST", url, headers, body, timeout_ms)
 }
 
 /// `open` with another HTTP method; a GET sends no body.
 pub fn open_method(
+  options: Options,
   method: String,
   url: String,
   headers: List(#(String, String)),
@@ -235,9 +217,8 @@ pub fn open_method(
   timeout_ms: Int,
 ) -> Result(Connection, Error) {
   use <- valid_request(headers, timeout_ms)
-  case parse_url(destination(url, headers), method) {
+  case parse_url(destination(url, headers), method, options) {
     Ok(request) -> {
-      let request = Request(..request, guard: request_guard())
       let #(headers, body) = encode_body(headers, body)
       case connection(request, headers, body, timeout_ms) {
         Ok(state) -> {
@@ -258,15 +239,15 @@ pub fn open_method(
 /// `open` on a fresh connection that is never pooled or replayed, for a
 /// side-effecting request. The socket still belongs to the caller.
 pub fn open_once(
+  options: Options,
   url: String,
   headers: List(#(String, String)),
   body: StringTree,
   timeout_ms: Int,
 ) -> Result(Connection, Error) {
   use <- valid_request(headers, timeout_ms)
-  case parse_url(destination(url, headers), "POST") {
+  case parse_url(destination(url, headers), "POST", options) {
     Ok(request) -> {
-      let request = Request(..request, guard: request_guard())
       let #(headers, body) = encode_body(headers, body)
       case fresh(request, headers, body, timeout_ms) {
         Ok(state) -> {
@@ -690,30 +671,15 @@ fn send_prepared(
   }
 }
 
-// The host supplies only display-safe refusal text. Exceptions and malformed
-// callback results never leak their details into a provider error.
+// The caller supplies only display-safe refusal text. A check that raises
+// never leaks its details into the error.
 fn check_guard(guard: Option(Guard)) -> Result(Nil, String) {
   case guard {
     None -> Ok(Nil)
     Some(guard) ->
-      case protect(fn() { coerce(guard()) }) {
-        Ok(result) -> {
-          let result: Dynamic = result
-          case result == coerce(Ok(Nil)) {
-            True -> Ok(Nil)
-            False ->
-              case
-                is_tuple(result)
-                && tuple_size(result) == 2
-                && element(1, result) == atom.to_dynamic(atom.create("error"))
-                && is_binary(element(2, result))
-              {
-                True -> Error(coerce(element(2, result)))
-                False -> Error("request guard failed")
-              }
-          }
-        }
-        Error(_) -> Error("request guard failed")
+      case protect(guard) {
+        Ok(result) -> result
+        Error(Nil) -> Error("request guard failed")
       }
   }
 }
@@ -1090,11 +1056,15 @@ fn collect(
   }
 }
 
-fn parse_url(url: String, method: String) -> Result(Request, Nil) {
+fn parse_url(
+  url: String,
+  method: String,
+  options: Options,
+) -> Result(Request, Nil) {
   case protect(fn() { uri_string_parse(url) }) {
     Ok(parsed) ->
       case is_map(parsed) {
-        True -> validate_url(coerce(parsed), method)
+        True -> validate_url(coerce(parsed), method, options)
         False -> Error(Nil)
       }
     Error(_) -> Error(Nil)
@@ -1104,6 +1074,7 @@ fn parse_url(url: String, method: String) -> Result(Request, Nil) {
 fn validate_url(
   uri: Dict(Atom, Dynamic),
   method: String,
+  options: Options,
 ) -> Result(Request, Nil) {
   let part = fn(name) { dict.get(uri, atom.create(name)) }
   let scheme = case part("scheme") {
@@ -1152,8 +1123,8 @@ fn validate_url(
             port:,
             target: request_target(part("path"), part("query")),
             method:,
-            guard: None,
-            route: network_context.current(),
+            guard: options.guard,
+            route: options.route,
           ))
         Error(Nil) -> Error(Nil)
       }
@@ -1353,15 +1324,6 @@ fn decode_packet(
   buffer: BitArray,
   options: List(Nil),
 ) -> Dynamic
-
-@external(erlang, "erlang", "put")
-fn guard_put(key: #(Atom, Atom), guard: Dynamic) -> Dynamic
-
-@external(erlang, "erlang", "get")
-fn guard_get(key: #(Atom, Atom)) -> Dynamic
-
-@external(erlang, "erlang", "erase")
-fn guard_erase(key: #(Atom, Atom)) -> Dynamic
 
 @external(erlang, "zstd", "compress")
 fn zstd_compress(plain: BitArray) -> Dynamic

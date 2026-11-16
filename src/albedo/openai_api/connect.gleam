@@ -9,8 +9,8 @@
 //// while it is inside a socket ownership operation. The socket and TLS calls
 //// themselves are direct bindings to gen_tcp, ssl, inet and public_key.
 
-import albedo/harness/sdk/network.{type Route, Direct, Proxy}
 import albedo/openai_api/proxy
+import albedo/openai_api/route.{type Route, Direct, Proxy}
 import albedo_clock
 import albedo_protect
 import gleam/dynamic.{type Dynamic}

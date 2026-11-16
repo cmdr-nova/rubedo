@@ -7,9 +7,9 @@
 //// `idle_per_host` per host. One that closes or sends anything meanwhile is
 //// dropped.
 
-import albedo/harness/sdk/network.{type Route}
 import albedo/openai_api/connect.{type Transport}
 import albedo/openai_api/framing.{type Framing}
+import albedo/openai_api/route.{type Route}
 import albedo/openai_api/socket.{type Socket}
 import albedo_bytes/term
 import albedo_clock

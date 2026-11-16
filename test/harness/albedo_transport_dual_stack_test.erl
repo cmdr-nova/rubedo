@@ -37,7 +37,12 @@ unresolvable_name_reports_the_failure_test() ->
     ?assertMatch(
         {error, {transport_error, <<"connection failed: nxdomain">>}},
         'albedo@openai_api@transport':open_method(
-            <<"GET">>, <<"http://missing.dual-stack.test/">>, [], <<>>, 2000
+            'albedo@openai_api@transport':options(),
+            <<"GET">>,
+            <<"http://missing.dual-stack.test/">>,
+            [],
+            <<>>,
+            2000
         )
     ).
 
@@ -46,7 +51,12 @@ refused_connection_reports_refusal_not_a_missing_family_test() ->
         ?assertMatch(
             {error, {transport_error, <<"connection failed: econnrefused">>}},
             'albedo@openai_api@transport':open_method(
-                <<"GET">>, <<"http://closed.dual-stack.test:1/">>, [], <<>>, 2000
+                'albedo@openai_api@transport':options(),
+                <<"GET">>,
+                <<"http://closed.dual-stack.test:1/">>,
+                [],
+                <<>>,
+                2000
             )
         )
     end).
@@ -72,7 +82,12 @@ https_establishment_uses_one_budget_and_closes_timed_out_sockets_test() ->
             ?assertEqual(
                 {error, timed_out},
                 'albedo@openai_api@transport':open_method(
-                    <<"GET">>, tls_url("tls.dual-stack.test", Port), [], <<>>, 250
+                    'albedo@openai_api@transport':options(),
+                    <<"GET">>,
+                    tls_url("tls.dual-stack.test", Port),
+                    [],
+                    <<>>,
+                    250
                 )
             ),
             Elapsed = erlang:monotonic_time(millisecond) - Started,
@@ -87,7 +102,12 @@ caller_death_closes_an_in_progress_tls_attempt_test() ->
         with_hosts([{?V4, "tls.dual-stack.test"}], fun() ->
             {Caller, Monitor} = spawn_monitor(fun() ->
                 'albedo@openai_api@transport':open_method(
-                    <<"GET">>, tls_url("tls.dual-stack.test", Port), [], <<>>, 10000
+                    'albedo@openai_api@transport':options(),
+                    <<"GET">>,
+                    tls_url("tls.dual-stack.test", Port),
+                    [],
+                    <<>>,
+                    10000
                 )
             end),
             receive
@@ -150,7 +170,11 @@ fetch(Host, Port) ->
     fetch_url(URL, 3000).
 
 fetch_url(URL, Timeout) ->
-    case 'albedo@openai_api@transport':open_method(<<"GET">>, URL, [], <<>>, Timeout) of
+    case
+        'albedo@openai_api@transport':open_method(
+            'albedo@openai_api@transport':options(), <<"GET">>, URL, [], <<>>, Timeout
+        )
+    of
         {error, _} = Error -> Error;
         {ok, Connection} -> read_response(Connection)
     end.

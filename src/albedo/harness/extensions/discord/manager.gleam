@@ -16,6 +16,7 @@ import albedo/harness/extensions/discord/port
 import albedo/harness/sdk/input
 import albedo/harness/sdk/network
 import albedo/harness/sdk/storage
+import albedo/openai_api/route
 import albedo_clock
 import albedo_process/actor_call
 import gleam/dict.{type Dict}
@@ -67,7 +68,7 @@ pub opaque type Message {
 type Live {
   Live(
     token: String,
-    route: Result(network.Route, String),
+    route: Result(route.Route, String),
     bot: Option(port.Bot),
     generation: Int,
     status: Status,
@@ -292,7 +293,7 @@ fn reconciled(state: State) -> State {
 fn reconcile_bot(
   state: State,
   global: Bool,
-  route: Result(network.Route, String),
+  route: Result(route.Route, String),
   row: ledger.Runnable,
 ) -> State {
   let live = case dict.get(state.bots, row.id) {
@@ -344,7 +345,7 @@ fn reconcile_bot(
   }
 }
 
-fn fresh(token: String, route: Result(network.Route, String)) -> Live {
+fn fresh(token: String, route: Result(route.Route, String)) -> Live {
   let now = albedo_clock.monotonic_ms()
   Live(
     token,
@@ -375,12 +376,7 @@ fn stop(live: Live) -> Live {
   Live(..live, bot: None, generation: 0)
 }
 
-fn launch(
-  state: State,
-  bot: String,
-  live: Live,
-  route: network.Route,
-) -> State {
+fn launch(state: State, bot: String, live: Live, route: route.Route) -> State {
   let generation = state.generation + 1
   let self = state.self
   let state = State(..state, generation: generation)

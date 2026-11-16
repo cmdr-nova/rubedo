@@ -1,29 +1,21 @@
 //// Outbound routes from the `network` settings section: `services` picks
 //// `direct` or a name from `proxies` per service, `default` for the rest,
-//// and `profiles` overrides a provider profile's model requests.
+//// and `profiles` overrides a provider profile's model requests. A route is
+//// the streaming transport's `route.Route`; this module owns only the policy
+//// that picks one.
 
 import albedo/harness/sdk/profiles
 import albedo/harness/sdk/settings
+import albedo/openai_api/route.{
+  type Route, Direct, HttpConnect, Proxy, Socks5, Socks5h,
+}
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
-import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
-import gleam/string
 import gleam/uri
-
-pub type Scheme {
-  Socks5
-  Socks5h
-  HttpConnect
-}
-
-pub type Route {
-  Direct
-  Proxy(scheme: Scheme, host: String, port: Int)
-}
 
 /// What a route is chosen for: albedo's own outbound services, or a provider
 /// or search extension by its id.
@@ -216,14 +208,6 @@ fn first(
   }
 }
 
-/// `host:port`, with an IPv6 literal in brackets.
-pub fn authority(host: String, port: Int) -> String {
-  case string.contains(host, ":") {
-    True -> "[" <> host <> "]:" <> int.to_string(port)
-    False -> host <> ":" <> int.to_string(port)
-  }
-}
-
 /// Null for direct, else `{"url": ...}`, as the Python helpers read it.
 pub fn encode(route: Route) -> json.Json {
   case route {
@@ -235,7 +219,7 @@ pub fn encode(route: Route) -> json.Json {
         HttpConnect -> "http"
       }
       json.object([
-        #("url", json.string(scheme <> "://" <> authority(host, port))),
+        #("url", json.string(scheme <> "://" <> route.authority(host, port))),
       ])
     }
   }

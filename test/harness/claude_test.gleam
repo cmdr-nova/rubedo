@@ -760,7 +760,8 @@ pub fn claude_attested_body_streams_through_the_transport_test() -> Nil {
   let assert Ok(openai_api.Exchange(body: body, ..)) =
     wire.encode(no_files_home, subscription, limited(request))
   let fixture = start(Stream)
-  let assert Ok(connection) = transport.open(url(fixture), [], body, 5000)
+  let assert Ok(connection) =
+    transport.open(transport.options(), url(fixture), [], body, 5000)
   let received = await_body(fixture)
   transport.close(connection)
   stop(fixture)

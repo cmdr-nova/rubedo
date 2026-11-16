@@ -1,6 +1,8 @@
 //// Outbound routing is local to the calling process, not inherited by children.
 
-import albedo/harness/sdk/network.{type Route, type Service, Direct}
+import albedo/harness/sdk/network.{type Service}
+import albedo/openai_api/route.{type Route, Direct}
+import albedo/openai_api/transport
 import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
@@ -15,6 +17,11 @@ pub fn current() -> Route {
     True -> Direct
     False -> coerce(route)
   }
+}
+
+/// Options for a streaming connection this process opens: its current route.
+pub fn connection_options() -> transport.Options {
+  transport.Options(..transport.options(), route: current())
 }
 
 /// Restore the outer route on return or exception. Spawned workers do not

@@ -5,8 +5,8 @@
 //// go through the streaming transport instead. This module owns method
 //// validation, response conversion, error text, and redirect lookups.
 
-import albedo/harness/sdk/network.{Direct, Proxy}
 import albedo/harness/sdk/network_context
+import albedo/openai_api/route.{Direct, Proxy}
 import albedo/openai_api/transport
 import albedo_clock
 import gleam/bit_array
@@ -348,6 +348,7 @@ fn routed(
   let left = deadline - albedo_clock.monotonic_ms()
   use <- bool.guard(left <= 0, Error(transport.TimedOut))
   use connection <- result.try(transport.open_method(
+    network_context.connection_options(),
     name,
     url,
     sent,

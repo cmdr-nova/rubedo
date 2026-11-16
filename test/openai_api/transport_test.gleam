@@ -5,10 +5,9 @@
 //// and the exact signed bytes, which daemon output cannot establish.
 
 import albedo/harness/extensions/mcp/http as mcp_http
-import albedo/harness/sdk/network
-import albedo/harness/sdk/network_context
 import albedo/openai_api
 import albedo/openai_api/refusal
+import albedo/openai_api/route
 import albedo/openai_api/stream as reducer
 import albedo/openai_api/stream_http
 import albedo/openai_api/transport
@@ -110,10 +109,23 @@ pub fn invalid_headers_are_refused_before_connecting_test() -> Nil {
   ]
   use header <- list.each(invalid)
   let fixture = start(HeaderProbe)
-  transport.open(url(fixture), [header], string_tree.new(), 1000)
+  transport.open(
+    transport.options(),
+    url(fixture),
+    [header],
+    string_tree.new(),
+    1000,
+  )
   |> should.equal(Error(transport.InvalidHeaders))
   unopened(fixture) |> should.be_true
-  transport.open_method("GET", url(fixture), [header], string_tree.new(), 1000)
+  transport.open_method(
+    transport.options(),
+    "GET",
+    url(fixture),
+    [header],
+    string_tree.new(),
+    1000,
+  )
   |> should.equal(Error(transport.InvalidHeaders))
   unopened(fixture) |> should.be_true
   stop(fixture)
@@ -129,9 +141,17 @@ pub fn valid_signed_headers_keep_their_bytes_test() -> Nil {
     #("X-Empty", ""),
   ]
   let opened = case method {
-    "POST" -> transport.open(url(fixture), headers, string_tree.new(), 1000)
+    "POST" ->
+      transport.open(
+        transport.options(),
+        url(fixture),
+        headers,
+        string_tree.new(),
+        1000,
+      )
     _ ->
       transport.open_method(
+        transport.options(),
         method,
         url(fixture),
         headers,
@@ -162,7 +182,8 @@ pub fn a_body_asked_for_compression_is_compressed_unless_it_carries_images_test(
   let text = string.repeat("{\"role\":\"user\",\"content\":\"hello\"},", 200)
   let body = compressed(string_tree.from_string(text))
   let fixture = start(HeaderProbe)
-  let assert Ok(connection) = transport.open(url(fixture), [], body, 1000)
+  let assert Ok(connection) =
+    transport.open(transport.options(), url(fixture), [], body, 1000)
   let head = await_headers(fixture)
   string.contains(head, "\r\ncontent-encoding: " <> encoding <> "\r\n")
   |> should.be_true
@@ -170,7 +191,8 @@ pub fn a_body_asked_for_compression_is_compressed_unless_it_carries_images_test(
   stop(fixture)
 
   let fixture = start(ContentLength)
-  let assert Ok(connection) = transport.open(url(fixture), [], body, 1000)
+  let assert Ok(connection) =
+    transport.open(transport.options(), url(fixture), [], body, 1000)
   let sent = await_body(fixture)
   { bit_array.byte_size(sent) < string.byte_size(text) } |> should.be_true
   decompress(sent) |> should.equal(<<text:utf8>>)
@@ -179,7 +201,13 @@ pub fn a_body_asked_for_compression_is_compressed_unless_it_carries_images_test(
 
   let fixture = start(HeaderProbe)
   let assert Ok(connection) =
-    transport.open(url(fixture), [], compressed(image_body()), 1000)
+    transport.open(
+      transport.options(),
+      url(fixture),
+      [],
+      compressed(image_body()),
+      1000,
+    )
   string.contains(await_headers(fixture), "content-encoding")
   |> should.be_false
   transport.close(connection)
@@ -236,7 +264,7 @@ pub fn close_delimited_transport_releases_owned_sockets_test() -> Nil {
 
   let idle = start(SilentHead)
   let assert Ok(connection) =
-    transport.open(url(idle), [], string_tree.new(), 100)
+    transport.open(transport.options(), url(idle), [], string_tree.new(), 100)
   transport.receive(connection) |> should.equal(Error(transport.TimedOut))
   transport.close(connection)
   await_closed(idle) |> should.be_true
@@ -248,7 +276,13 @@ pub fn close_delimited_transport_releases_owned_sockets_test() -> Nil {
 pub fn a_silent_body_is_awaited_past_the_timeout_test() -> Nil {
   let fixture = start(SilentBody)
   let assert Ok(connection) =
-    transport.open(url(fixture), [], string_tree.new(), 500)
+    transport.open(
+      transport.options(),
+      url(fixture),
+      [],
+      string_tree.new(),
+      500,
+    )
   let assert Ok(transport.Headers(200, _, False)) =
     transport.receive(connection)
   body(connection, <<>>) |> should.equal(Ok(<<"hello world, all">>))
@@ -277,8 +311,12 @@ pub fn a_finished_response_leaves_its_connection_for_the_next_request_test() -> 
 pub fn a_proxy_route_never_reuses_a_direct_connection_test() -> Nil {
   let fixture = start(KeepAlive)
   get(url(fixture)) |> should.equal(Ok(<<"hello world, all">>))
-  let unreachable = network.Proxy(network.Socks5h, "127.0.0.1", 1)
-  network_context.with_route(unreachable, fn() { opened(url(fixture), 5) })
+  let unreachable =
+    transport.Options(
+      ..transport.options(),
+      route: route.Proxy(route.Socks5h, "127.0.0.1", 1),
+    )
+  transport.open(unreachable, url(fixture), [], string_tree.new(), 10_000)
   |> should.be_error
   get(url(fixture)) |> should.equal(Ok(<<"hello world, all">>))
   stop(fixture)
@@ -327,7 +365,7 @@ pub fn a_failed_body_send_reports_the_socket_reason_test() -> Nil {
   let body =
     coerce(list.repeat(AlbedoImage(1_048_576, fn() { Ok(payload) }), 64))
   let assert Error(transport.TransportError(reason)) =
-    transport.open(url(fixture), [], body, 10_000)
+    transport.open(transport.options(), url(fixture), [], body, 10_000)
   stop(fixture)
   assert string.starts_with(reason, "request failed: ")
 }
@@ -335,7 +373,13 @@ pub fn a_failed_body_send_reports_the_socket_reason_test() -> Nil {
 pub fn https_verifies_the_server_certificate_test() -> Nil {
   let untrusted = start_tls(KeepAlive)
   let assert Error(transport.TransportError(reason)) =
-    transport.open(url(untrusted), [], string_tree.new(), 10_000)
+    transport.open(
+      transport.options(),
+      url(untrusted),
+      [],
+      string_tree.new(),
+      10_000,
+    )
   string.contains(reason, "Unknown CA") |> should.be_true
   stop(untrusted)
 
@@ -406,7 +450,7 @@ fn opened(
   url: String,
   attempts: Int,
 ) -> Result(transport.Connection, transport.Error) {
-  case transport.open(url, [], string_tree.new(), 10_000) {
+  case transport.open(transport.options(), url, [], string_tree.new(), 10_000) {
     Ok(connection) -> Ok(connection)
     Error(transport.TransportError(reason)) ->
       case attempts > 1 && string.contains(reason, "econnrefused") {

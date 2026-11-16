@@ -44,6 +44,7 @@ class AntigravityOfflineTests(unittest.TestCase):
             probe = f"""
                 URL = {literal(INFERENCE)}, Target = {literal(target)}, Home = {literal(str(home))},
                 Good = [{{<<"authorization">>, <<"Bearer fixture-antigravity">>}}],
+                Options = 'albedo@openai_api@transport':options(),
                 true = os:putenv("ALBEDO_HOME", binary_to_list(Home)),
                 Expected = <<Target/binary, "/v1internal:streamGenerateContent?alt=sse">>,
                 Expected = albedo_antigravity_offline:route(URL, Good, Target, Home),
@@ -51,11 +52,11 @@ class AntigravityOfflineTests(unittest.TestCase):
                 Duplicate = Good ++ Wrong,
                 lists:foreach(fun(Headers) ->
                     <<>> = albedo_antigravity_offline:route(URL, Headers, Target, Home),
-                    {{error, invalid_url}} = 'albedo@openai_api@transport':open(URL, Headers, <<>>, 100)
+                    {{error, invalid_url}} = 'albedo@openai_api@transport':open(Options, URL, Headers, <<>>, 100)
                 end, [[], Wrong, Duplicate]),
-                {{error, invalid_headers}} = 'albedo@openai_api@transport':open(URL,
+                {{error, invalid_headers}} = 'albedo@openai_api@transport':open(Options, URL,
                     [{{<<"x-test">>, <<"bad", 13, 10, "header">>}} | Good], <<>>, 100),
-                {{error, invalid_url}} = 'albedo@openai_api@transport':open(<<"https://example.invalid/">>, Good, <<>>, 100),
+                {{error, invalid_url}} = 'albedo@openai_api@transport':open(Options, <<"https://example.invalid/">>, Good, <<>>, 100),
                 lists:foreach(fun(Bad) ->
                     <<>> = albedo_antigravity_offline:route(URL, Good, Bad, Home)
                 end, [<<"https://127.0.0.1:80/t/1">>, <<"http://localhost:80/t/1">>,

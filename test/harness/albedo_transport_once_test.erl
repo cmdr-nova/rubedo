@@ -32,7 +32,9 @@ invalid_headers_never_connect(Headers) ->
     try
         ?assertEqual(
             {error, invalid_headers},
-            'albedo@openai_api@transport':open_once(URL, Headers, <<"payload">>, 2000)
+            'albedo@openai_api@transport':open_once(
+                'albedo@openai_api@transport':options(), URL, Headers, <<"payload">>, 2000
+            )
         ),
         %% A completed connect would be queued even with no acceptor running.
         case gen_tcp:accept(Listen, 0) of
@@ -53,7 +55,9 @@ network_budget_ignores_scaled_clock_test() ->
     try
         ?assertEqual(210, albedo_clock:delay_ms(2100)),
         URL = albedo_transport_request_guard_fixture:url(Fixture),
-        {ok, Connection} = 'albedo@openai_api@transport':open_once(URL, [], <<"payload">>, 2100),
+        {ok, Connection} = 'albedo@openai_api@transport':open_once(
+            'albedo@openai_api@transport':options(), URL, [], <<"payload">>, 2100
+        ),
         try
             Captured = state(Connection),
             ?assertEqual(2100, maps:get(timeout, Captured)),
@@ -88,9 +92,9 @@ refused_guard_writes_no_bytes_test() ->
         end,
         ?assertEqual(
             {error, {request_refused, <<"cancelled before write">>}},
-            'albedo@openai_api@transport':with_request_guard(Guard, fun() ->
-                'albedo@openai_api@transport':open_once(URL, [], <<"image prompt">>, 2000)
-            end)
+            'albedo@openai_api@transport':open_once(
+                guarded(Guard), URL, [], <<"image prompt">>, 2000
+            )
         ),
         ?assert(albedo_transport_request_guard_fixture:closed(Fixture, 1)),
         ?assertEqual({1, 0, 0}, albedo_transport_request_guard_fixture:stats(Fixture))
@@ -102,9 +106,13 @@ fresh_even_with_idle_connection_test() ->
     Fixture = albedo_transport_request_guard_fixture:start(keep_alive),
     try
         URL = albedo_transport_request_guard_fixture:url(Fixture),
-        {ok, First} = 'albedo@openai_api@transport':open(URL, [], <<"first">>, 2000),
+        {ok, First} = 'albedo@openai_api@transport':open(
+            'albedo@openai_api@transport':options(), URL, [], <<"first">>, 2000
+        ),
         finish(First),
-        {ok, Second} = 'albedo@openai_api@transport':open_once(URL, [], <<"second">>, 2000),
+        {ok, Second} = 'albedo@openai_api@transport':open_once(
+            'albedo@openai_api@transport':options(), URL, [], <<"second">>, 2000
+        ),
         try
             ?assert(albedo_transport_request_guard_fixture:connected(Fixture, 2)),
             ?assertEqual(none, maps:get(retry, state(Second))),
@@ -135,9 +143,9 @@ post_guard_timeout_and_early_close_test() ->
     end),
     Guard = fun() -> {ok, nil} end,
     try
-        {ok, Connection} = 'albedo@openai_api@transport':with_request_guard(Guard, fun() ->
-            'albedo@openai_api@transport':open_once(URL, [], <<"payload">>, 2100)
-        end),
+        {ok, Connection} = 'albedo@openai_api@transport':open_once(
+            guarded(Guard), URL, [], <<"payload">>, 2100
+        ),
         try
             Captured = state(Connection),
             ?assertEqual({some, Guard}, maps:get(guard, Captured)),
@@ -166,6 +174,12 @@ post_guard_timeout_and_early_close_test() ->
         exit(Server, kill),
         erlang:demonitor(Monitor, [flush])
     end.
+
+%% The transport's default options with Guard as their admission check, the
+%% record's last field.
+guarded(Guard) ->
+    Options = 'albedo@openai_api@transport':options(),
+    setelement(tuple_size(Options), Options, {some, Guard}).
 
 %% The fields of transport.gleam's connection state these tests inspect.
 state({albedo_http, Owner, Ref}) when Owner =:= self() ->

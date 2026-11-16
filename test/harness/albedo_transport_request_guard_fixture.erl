@@ -9,8 +9,6 @@
     record/1,
     events/0,
     raise_guard/0,
-    caught/1,
-    isolated/1,
     close_client_socket/1,
     requested/2
 ]).
@@ -181,21 +179,6 @@ events() ->
         Recorded -> lists:reverse(Recorded)
     end.
 raise_guard() -> erlang:error(<<"secret exception detail">>).
-caught(Run) ->
-    try
-        Run(),
-        false
-    catch
-        _:_ -> true
-    end.
-isolated(Run) ->
-    Parent = self(),
-    Ref = make_ref(),
-    spawn(fun() -> Parent ! {Ref, Run()} end),
-    receive
-        {Ref, Result} -> Result
-    after 3000 -> error(guard_fixture_timeout)
-    end.
 
 %% Force a send failure after a healthy pooled socket has been acquired.
 %% The trusted guard can affect its own socket; this does not fake transport.

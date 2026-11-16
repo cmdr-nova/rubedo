@@ -7,6 +7,7 @@
 //// broken stream loses its request.
 
 import albedo/harness/extensions/mcp/jsonrpc.{type Incoming}
+import albedo/harness/sdk/network_context
 import albedo/openai_api/sse
 import albedo/openai_api/transport
 import albedo_clock
@@ -116,7 +117,15 @@ pub fn post(
 ) -> Outcome {
   let deadline = albedo_clock.monotonic_ms() + albedo_clock.delay_ms(timeout)
   let exchange = Exchange(url, headers, in_session, Some(deadline), sink)
-  case transport.open(url, headers, frame, timeout) {
+  case
+    transport.open(
+      network_context.connection_options(),
+      url,
+      headers,
+      frame,
+      timeout,
+    )
+  {
     Error(transport.TimedOut) -> TimedOut
     Error(error) -> Failed(describe(error))
     Ok(connection) -> {
@@ -150,6 +159,7 @@ fn resume(
       let headers = stream_headers(exchange.headers, last_event)
       case
         transport.open_method(
+          network_context.connection_options(),
           "GET",
           exchange.url,
           headers,
@@ -215,6 +225,7 @@ pub fn listen(
   let #(opened, id, last_event) = case how {
     Get(last_event) -> #(
       transport.open_method(
+        network_context.connection_options(),
         "GET",
         url,
         stream_headers(headers, last_event),
@@ -225,7 +236,13 @@ pub fn listen(
       last_event,
     )
     Subscribe(frame, id) -> #(
-      transport.open(url, headers, frame, listen_open_ms),
+      transport.open(
+        network_context.connection_options(),
+        url,
+        headers,
+        frame,
+        listen_open_ms,
+      ),
       Some(id),
       "",
     )

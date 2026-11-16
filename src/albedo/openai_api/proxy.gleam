@@ -1,7 +1,7 @@
 //// SOCKS5 and HTTP CONNECT negotiation on a passive socket, before any
 //// origin bytes. The connector still verifies destination TLS through it.
 
-import albedo/harness/sdk/network.{type Scheme, HttpConnect, Socks5h}
+import albedo/openai_api/route.{type Scheme, HttpConnect, Socks5h}
 import albedo_clock
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
@@ -30,7 +30,7 @@ pub fn negotiate(
 ) -> Result(Nil, Nil) {
   case scheme {
     HttpConnect -> {
-      let authority = network.authority(host, port)
+      let authority = route.authority(host, port)
       use _ <- result.try(send(
         socket,
         "CONNECT "
