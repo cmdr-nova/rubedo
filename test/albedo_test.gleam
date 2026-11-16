@@ -1,3 +1,4 @@
+import albedo/harness/host_install
 import albedo/harness/sdk/priv
 import albedo_ports/subprocess
 import gleam/int
@@ -8,6 +9,8 @@ import gleam/option.{None}
 const build_timeout_ms = 900_000
 
 pub fn main() -> Nil {
+  // Tests read shipped files and start Python helpers as the daemon does.
+  host_install.install()
   ensure_renderer()
   isolate_home()
   run()

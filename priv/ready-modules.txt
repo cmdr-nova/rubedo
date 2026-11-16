@@ -108,6 +108,7 @@ albedo@harness@extensions@webhooks@ledger
 albedo@harness@extensions@work@ledger
 albedo@harness@extensions@work@migrations@cwd
 albedo@harness@extensions@worktrees@extension
+albedo@harness@host_install
 albedo@harness@kernel
 albedo@harness@kernel@base
 albedo@harness@kernel@journal
@@ -130,6 +131,7 @@ albedo@harness@sdk@credentials
 albedo@harness@sdk@extension
 albedo@harness@sdk@family
 albedo@harness@sdk@history
+albedo@harness@sdk@host_resources
 albedo@harness@sdk@http_api
 albedo@harness@sdk@images
 albedo@harness@sdk@key_environment
@@ -137,7 +139,6 @@ albedo@harness@sdk@migration
 albedo@harness@sdk@network
 albedo@harness@sdk@network_context
 albedo@harness@sdk@oauth_flows
-albedo@harness@sdk@priv
 albedo@harness@sdk@profiles
 albedo@harness@sdk@session_info
 albedo@harness@sdk@sessions

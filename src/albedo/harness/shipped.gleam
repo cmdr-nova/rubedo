@@ -1,6 +1,7 @@
-//// Where albedo's shipped files are: the priv directory `sdk/priv` pinned at
-//// boot. Unlike `sdk/priv`, a build without a priv directory has no
-//// shipped files here, rather than a relative `priv` directory.
+//// Where albedo's shipped files are: the priv directory the host installed
+//// (`sdk/host_resources`). Unlike `sdk/priv`, a build without a priv
+//// directory, or a VM with nothing installed, has no shipped files here,
+//// rather than a relative `priv` directory.
 
 import albedo/harness/sdk/priv
 import gleam/option.{type Option, None, Some}

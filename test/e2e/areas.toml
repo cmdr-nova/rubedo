@@ -409,6 +409,28 @@
 ]
 "packages/albedo_oauth/src/albedo_oauth/listener.gleam" = ["mcp_oauth_test.py"]
 "src/albedo/harness/sdk/*helper*" = ["hooks_test.py", "agents_python_test.py"]
+# Host resources: the priv directory and Python launches the daemon installs
+# first at boot, before a standby loads its manifests.
+"src/albedo/harness/sdk/host_resources.gleam" = [
+  "standby_test.py",
+  "discord_test.py",
+  "hooks_test.py",
+  "artifacts_test.py",
+  "mcp_test.py",
+]
+"src/albedo/harness/host_install.gleam" = [
+  "standby_test.py",
+  "discord_test.py",
+  "hooks_test.py",
+  "artifacts_test.py",
+  "mcp_test.py",
+]
+"src/albedo/harness/sdk/priv.gleam" = [
+  "standby_test.py",
+  "artifacts_test.py",
+  "mcp_test.py",
+]
+"src/albedo.gleam" = ["standby_test.py", "daemon_test.py"]
 "packages/albedo_jwt/**" = ["fast_mode_test.py", "provider_protocols_test.py"]
 "src/albedo/harness/extensions/opencode_zen/**" = [
   "integration_test.py",

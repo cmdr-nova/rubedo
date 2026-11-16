@@ -36,9 +36,10 @@ fn key(name: String) -> Key {
 /// and point the code path at the copies, so a rebuilt checkout does not
 /// change code this daemon loads later. Directories in a pinned Nix store
 /// root stay where they are. A failed snapshot restores the original path
-/// and leaves preloading to `start`.
+/// and leaves preloading to `start`. `albedo.main` installed the host
+/// resources before this, so the priv directory they name is the original
+/// one, not the snapshot's.
 pub fn prepare(home: String) -> Nil {
-  priv.pin()
   let original = get_path()
   let cache = join(characters_to_list(home), charlist.from_string("code-cache"))
   let _ = del_dir_r(cache)

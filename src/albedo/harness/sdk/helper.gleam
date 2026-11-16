@@ -1,5 +1,6 @@
-//// One-shot Python helpers: runs a script from `priv/python` with the
-//// daemon's interpreter and cleaned environment, sends it one request line
+//// One-shot Python helpers: runs a script of the kernel's Python tree with
+//// the daemon's interpreter and cleaned environment, through the host's
+//// `open_kernel_script` (`sdk/host_resources`), sends it one request line
 //// on stdin and collects its stdout until it exits. The helper is tied to
 //// the calling process: if the caller dies or the wait runs out first, the
 //// owner requests cancellation and waits up to five seconds for the Python
@@ -9,11 +10,7 @@
 //// opening the port, so a caller that dies at any point cancels the helper.
 //// Cancellation is one NUL byte on the helper's control stream.
 
-import albedo/harness/kernel/environment
-import albedo/harness/kernel/python_tree
-import albedo/harness/process_name
-import albedo/harness/sdk/priv
-import albedo/harness/trust
+import albedo/harness/sdk/host_resources
 import albedo_clock
 import albedo_ports
 import albedo_protect
@@ -22,7 +19,6 @@ import gleam/bytes_tree
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
-import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/port.{type Port}
 import gleam/erlang/process.{type Monitor}
 import gleam/int
@@ -41,9 +37,10 @@ pub type Outcome {
 /// How long cancellation waits for the helper to exit.
 const cancel_wait_ms = 5000
 
-/// Runs `script`, a file name in `priv/python`, with `request` and a newline
-/// on its stdin, waiting at most `wait` milliseconds. `label` names the OS
-/// process (`albedo-<label>`). The helper's stderr is not collected.
+/// Runs `script`, a file name in the kernel's Python tree, with `request`
+/// and a newline on its stdin, waiting at most `wait` milliseconds. `label`
+/// names the OS process (`albedo-<label>`). The helper's stderr is not
+/// collected. Without installed host resources it is `StartFailed`.
 pub fn run(
   script script: String,
   label label: String,
@@ -77,8 +74,17 @@ fn run_owned(
   wait: Int,
   caller: Monitor,
 ) -> Outcome {
-  case open(script, label) {
-    Error(reason) -> StartFailed(reason)
+  case
+    host_resources.open_kernel_script(
+      host_resources.PythonScript(
+        script:,
+        label:,
+        environment: [],
+        settings: [],
+      ),
+    )
+  {
+    Error(error) -> StartFailed(host_resources.describe(error))
     Ok(port) ->
       case command(port, bit_array.from_string(request <> "\n")) {
         Error(reason) -> cancel(port, StartFailed(reason))
@@ -200,68 +206,6 @@ fn describe(reason: Dynamic) -> String {
   albedo_protect.describe(reason)
 }
 
-/// Opens `priv/python/<script>` under `python3` from `PATH` for a
-/// long-running helper an extension reads itself, named `albedo-<label>`, in
-/// the script's directory, with `env` added to the daemon's trusted
-/// environment. `settings` adds port settings, such as line framing. The
-/// calling process owns the port.
-pub fn open_python(
-  script script: String,
-  label label: String,
-  env env: List(#(String, String)),
-  settings settings: List(albedo_ports.Setting),
-) -> Result(Port, String) {
-  case albedo_ports.find_executable("python3"), priv.directory() {
-    Error(Nil), _ -> Error("python3 not found on PATH")
-    _, Error(Nil) -> Error("albedo priv directory not found")
-    Ok(python), Ok(priv) -> {
-      let path = filename_absname(filename_join(priv, "python/" <> script))
-      let environment =
-        list.append(
-          list.map(trust.environment(), fn(entry) {
-            #(entry.0, to_dynamic(entry.1))
-          }),
-          list.map(env, fn(entry) {
-            #(
-              charlist.from_string(entry.0),
-              to_dynamic(binary_to_list(entry.1)),
-            )
-          }),
-        )
-      albedo_ports.start(process_name.python(python, label), [
-        albedo_ports.Binary,
-        albedo_ports.ExitStatus,
-        albedo_ports.UseStdio,
-        albedo_ports.Hide,
-        albedo_ports.Args(["-u", path]),
-        albedo_ports.Cd(filename_dirname(path)),
-        albedo_ports.Env(environment),
-        ..settings
-      ])
-    }
-  }
-}
-
-/// Opens `priv/python/<script>` under the daemon's interpreter, named
-/// `albedo-<label>`, with the cleaned environment. The caller owns the port.
-fn open(script: String, label: String) -> Result(Port, String) {
-  case python_tree.local_paths() {
-    Error(reason) -> Error(describe(to_dynamic(reason)))
-    Ok(#(python, kernel)) ->
-      albedo_ports.start(process_name.python(python, label), [
-        albedo_ports.Binary,
-        albedo_ports.ExitStatus,
-        albedo_ports.UseStdio,
-        albedo_ports.Hide,
-        albedo_ports.Args([
-          "-u",
-          filename_join(filename_dirname(kernel), script),
-        ]),
-        albedo_ports.Env(environment.clean()),
-      ])
-  }
-}
-
 /// Writes `data` to the port. A closed port is an error naming why.
 fn command(port: Port, data: BitArray) -> Result(Nil, String) {
   albedo_ports.send(port, bytes_tree.from_bit_array(data))
@@ -270,18 +214,6 @@ fn command(port: Port, data: BitArray) -> Result(Nil, String) {
 fn close(port: Port) -> Nil {
   albedo_ports.close(port)
 }
-
-@external(erlang, "filename", "join")
-fn filename_join(directory: String, name: String) -> String
-
-@external(erlang, "filename", "dirname")
-fn filename_dirname(path: String) -> String
-
-@external(erlang, "filename", "absname")
-fn filename_absname(path: String) -> String
-
-@external(erlang, "erlang", "binary_to_list")
-fn binary_to_list(text: String) -> Charlist
 
 @external(erlang, "gleam_stdlib", "identity")
 fn unchecked_text(bytes: BitArray) -> String

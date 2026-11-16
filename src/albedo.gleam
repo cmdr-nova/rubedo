@@ -1,12 +1,16 @@
 import albedo/daemon/server as daemon
 import albedo/daemon/standby_handover
 import albedo/daemon/storage_cli
+import albedo/harness/host_install
 import albedo_clock
 import albedo_env
 import gleam/int
 import gleam/option.{None, Some}
 
 pub fn main() -> Nil {
+  // Before a standby reads its module manifests and before the daemon points
+  // the code path at its snapshot (robot-docs/runtime.md, "Host resources").
+  host_install.install()
   case storage_cli.arguments() {
     [] -> {
       // A standby applies the CLI's environment at its handover, so the scale

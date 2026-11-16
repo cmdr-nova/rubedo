@@ -3,7 +3,7 @@
 //// ids the helper's replies answer. Every other line reaches `on_line` raw.
 //// The reader closes its port when the process that opened it exits.
 
-import albedo/harness/sdk/helper
+import albedo/harness/sdk/host_resources
 import albedo_ports
 import gleam/bit_array
 import gleam/bytes_tree
@@ -303,12 +303,15 @@ const max_line = 65_536
 /// Opens the helper's port with `env` added to the daemon's trusted
 /// environment. The calling process owns the port.
 fn open_port(env: List(#(String, String))) -> Result(Port, String) {
-  helper.open_python(
-    script: "albedo_discord.py",
-    label: "discord",
-    env:,
-    settings: [albedo_ports.Line(max_line)],
+  host_resources.open_python(
+    host_resources.PythonScript(
+      script: "albedo_discord.py",
+      label: "discord",
+      environment: env,
+      settings: [albedo_ports.Line(max_line)],
+    ),
   )
+  |> result.map_error(host_resources.describe)
 }
 
 /// Writes `data` to the port; an error when the port has closed.

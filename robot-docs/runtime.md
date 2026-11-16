@@ -202,6 +202,47 @@ handover has applied the CLI's environment and before the daemon or a storage
 command starts. A unit test or an inspection calls `set_scale` itself, and
 restores the previous scale when it is done. Clock readings are never scaled.
 
+## Host resources
+
+[`sdk/host_resources`](../src/albedo/harness/sdk/host_resources.gleam) holds
+what the host lends the SDK outside any session: `assets`, albedo's priv
+directory, and two launch policies for Python scripts. `open_python` starts
+`assets/python/<script>` under `python3` from `PATH`, in the script's directory,
+with the daemon's trusted environment. `open_kernel_script` starts a script of
+the kernel's own Python tree under the daemon's interpreter with the cleaned
+environment that one-shot helpers get. Each launch takes a `PythonScript`: the
+script, the process label (`albedo-<label>`), variables added to the policy's
+environment, and port settings. The calling process owns the port. A launch that
+fails answers `LaunchFailed` with its reason, such as
+`python3 not found on PATH`.
+[`host_install`](../src/albedo/harness/host_install.gleam) builds the record,
+resolving a checkout's priv link to its target once, and installs it with
+`albedo_process/pinned`. The record captures only that directory; each launch
+reads the environment when it runs.
+
+[`sdk/priv`](../src/albedo/harness/sdk/priv.gleam),
+[`shipped`](../src/albedo/harness/shipped.gleam), and
+[`sdk/helper`](../src/albedo/harness/sdk/helper.gleam) read through it, and
+through them the renderer, the usage feed, MCP's stdio launcher, the artifacts
+bridge, the shipped tables, skills and instructions, and the kernel's tree.
+Discord's bots start through `open_python`. Before an install `assets` is
+`None`, `priv.directory` answers an error, and a launch answers `NotInstalled`.
+No reader crashes, but each behaves as in a build without a priv directory, so
+every entry point that runs albedo code reading them installs first:
+
+| Entry point                                                            | Installs                                       | Order                                                                                                                                    |
+| ---------------------------------------------------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| [`albedo.main`](../src/albedo.gleam): the daemon, a standby, `storage` | `host_install.install()`, first                | Before a standby's `standby.load_code` reads the module manifests, and before `boot_code.prepare` points the code path at its snapshot.  |
+| A standby's handover                                                   | Nothing more                                   | The VM installed before it waited; the daemon after the handover reuses the record, whose launches read the handed-over environment.     |
+| [Root test runner](../test/albedo_test.gleam)                          | `host_install.install()`, first in `main`      | Before the renderer check and any test.                                                                                                  |
+| Sealing VMs: `build_identity.seal_build`                               | Nothing                                        | Building extension declarations reads no host resource, which [`host_resources_test.py`](../test/harness/host_resources_test.py) checks. |
+| Helper VMs a test starts on built beams                                | Nothing, unless the code under test reads them | The storage maintenance helper and the job window and offline-transport probes read none. A new helper that does installs first.         |
+| The Python zygote and kernels                                          | Not a VM                                       | The daemon's launcher, which has the resources, starts them.                                                                             |
+
+The record holds host behavior, so it is the one process-wide registration of
+callbacks the SDK reads. It is installed once and never changes; a session or a
+request reaches everything else through a context.
+
 ## Unicode scalar limits
 
 Use

@@ -95,6 +95,7 @@ albedo@harness@sdk@key_accounts
 albedo@harness@sdk@letter
 albedo@harness@sdk@mail
 albedo@harness@sdk@message_content
+albedo@harness@sdk@priv
 albedo@harness@sdk@projection
 albedo@harness@sdk@queue
 albedo@harness@sdk@request_history

@@ -228,12 +228,16 @@ The SDK also provides these helpers.
   Whole settings documents such as `creds.json`, read and committed as a group
   through the settings store. Hold `with_lock` across a read and the commit that
   depends on it. `mcp_secrets` reads the `mcp` section of `creds.json`.
+- [`sdk/host_resources`](../src/albedo/harness/sdk/host_resources.gleam): What
+  the host lends the SDK outside any session: albedo's priv directory and the
+  two Python launch policies, `open_python` for a long-running helper port an
+  extension reads itself and `open_kernel_script`. See
+  [host resources](runtime.md#host-resources).
 - [`sdk/priv`](../src/albedo/harness/sdk/priv.gleam): Paths and reads of files
-  shipped in albedo's priv directory, as `pin` pinned it at boot. A failed read
+  shipped in albedo's priv directory, as the host installed it. A failed read
   names the path and the file error.
 - [`sdk/helper`](../src/albedo/harness/sdk/helper.gleam): Python helper
-  subprocess execution with explicit outcomes, and `open_python` for a
-  long-running helper port an extension reads itself.
+  subprocess execution with explicit outcomes.
 - [`sdk/renderer`](../src/albedo/harness/sdk/renderer.gleam): Runs of the
   optional `albedo-render` binary, its report lines, and a scratch directory
   deleted after each render.
@@ -279,9 +283,10 @@ Process-wide infrastructure lives where every layer can use it:
 [`albedo_registry`](../src/albedo/albedo_registry.erl) holds keyed ETS
 registries whose tables outlive their callers.
 [`sdk/priv`](../src/albedo/harness/sdk/priv.gleam) answers albedo's priv
-directory, with the link the daemon resolved at boot. The daemon keeps its own
-handler registries in `albedo_registry` tables through
-[`keyed`](../src/albedo/daemon/keyed.gleam), such as the coordinator in
+directory from the [host resources](runtime.md#host-resources) the daemon
+installed at boot. The daemon keeps its own handler registries in
+`albedo_registry` tables through [`keyed`](../src/albedo/daemon/keyed.gleam),
+such as the coordinator in
 [`session_control`](../src/albedo/daemon/session_control.gleam) and the state
 closures in [`command_state`](../src/albedo/daemon/command_state.gleam).
 Extensions reach them only through capabilities in their context, such as
@@ -289,7 +294,9 @@ Extensions reach them only through capabilities in their context, such as
 not let the SDK or an extension find a process, handler, or callback that
 carries daemon or extension behavior through a process-wide registration, such
 as a registered name, a registry key, a persistent term, or a named table. Pass
-a capability or opaque handle in a context instead. Caches, single-flight
+a capability or opaque handle in a context instead. The one exception is the
+[host resources](runtime.md#host-resources) record, which the host installs once
+per VM for work outside any session and never changes. Caches, single-flight
 claims, subscriptions, and locks may stay process-wide, because they hand out no
 behavior. The same rule covers a process an extension starts itself. Create its
 handle in the `StartupPlugin` callback and return the `extension.Started`
