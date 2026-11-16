@@ -15,11 +15,11 @@ import albedo/openai_api.{type Client}
 import albedo/openai_api/refusal as openai_refusal
 import albedo/openai_api/request as request_encoding
 import albedo/openai_api/stream as reducer
-import albedo/openai_api/types.{
+import albedo_model.{
   type Input, type Request, type Tool, AnyTool, Assistant, AutoTool,
   InvalidRequest, NamedTool, NoTool, Replay, Responses, ToolOutput, Unsupported,
   User, UserImage,
-}
+} as types
 import gleam/dynamic/decode
 import gleam/json.{type Json}
 import gleam/list

@@ -14,7 +14,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/hook
 import albedo/harness/sdk/selection
 import albedo/harness/sdk/store
-import albedo/openai_api/types
+import albedo_model as types
 import albedo_protect
 import gleam/bool
 import gleam/io

@@ -143,7 +143,7 @@ compiled module of a private build to route requests to a local server.
 
 Albedo builds its two kinds of part on that interface. A stored image's payload
 is a deferred part of its known base64 size, which
-[`types.base64_string` and `types.data_url`](../src/albedo/openai_api/types.gleam)
+[`types.base64_string` and `types.data_url`](../packages/albedo_model/src/albedo_model.gleam)
 place inside the encoded JSON, so a request holds at most one image payload at a
 time. Claude's billing block carries a digest part through
 [`attestation.spliced`](../src/albedo/openai_api/attestation.gleam), whose `cch`
@@ -231,8 +231,8 @@ a shared constant from a capture. Counter semantics are Albedo's explicit
 reservation policy, not a recovered native retry protocol.
 
 [Session naming](../src/albedo/daemon/session_naming.gleam) sets
-[`Options.purpose`](../src/albedo/openai_api/types.gleam) to `SessionTitle`.
-Antigravity encodes it as `requestType: checkpoint` with a fresh
+[`Options.purpose`](../packages/albedo_model/src/albedo_model.gleam) to
+`SessionTitle`. Antigravity encodes it as `requestType: checkpoint` with a fresh
 `checkpoint/<uuid>` request ID and omits agent lifecycle labels. Other requests
 default to `agent`. Purpose does not select a model or change instructions,
 tools, or input. It is not a generic JSON request field for other providers.

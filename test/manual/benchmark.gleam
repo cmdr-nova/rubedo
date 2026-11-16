@@ -5,7 +5,7 @@
 import albedo/harness/sdk/network_context
 import albedo/openai_api as openai
 import albedo/openai_api/cost
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/io
 import gleam/json
 import gleam/list

@@ -11,7 +11,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/history as conversation
 import albedo/harness/sdk/host
 import albedo/harness/sdk/python_repair
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json

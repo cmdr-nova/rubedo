@@ -1,6 +1,6 @@
 // Proxy history and encoded provider-state IDs have malformed and truncated wire inputs the E2E flow cannot reliably generate.
 import albedo/harness/extensions/proxy/chat
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list

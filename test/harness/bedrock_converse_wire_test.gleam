@@ -7,7 +7,7 @@ import albedo/harness/extensions/bedrock/converse_wire as wire
 import albedo/harness/extensions/bedrock/fast
 import albedo/harness/extensions/bedrock/wire as messages
 import albedo/openai_api
-import albedo/openai_api/types
+import albedo_model as types
 import aws_sigv4
 import gleam/bit_array
 import gleam/crypto

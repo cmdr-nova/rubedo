@@ -3,7 +3,7 @@
 //// share them; Antigravity reads its own account details on top.
 
 import albedo/openai_api/refusal
-import albedo/openai_api/types.{type Error, type Refusal}
+import albedo_model.{type Error, type Refusal} as types
 import gleam/dynamic.{type Dynamic}
 import gleam/list
 import gleam/option.{type Option, None, Some}

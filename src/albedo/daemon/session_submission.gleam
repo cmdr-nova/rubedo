@@ -10,7 +10,7 @@ import albedo/harness/runtime
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/note
 import albedo/harness/sdk/transcript
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result

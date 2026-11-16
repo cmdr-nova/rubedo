@@ -11,7 +11,7 @@
 
 import albedo/harness/extensions/opencode_zen/client
 import albedo/harness/extensions/opencode_zen/wire
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/json
 import gleam/list
 import gleam/option.{None}

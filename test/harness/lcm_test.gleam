@@ -20,7 +20,7 @@ import albedo/harness/kernel/python_tool
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
 import albedo/harness/size
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}

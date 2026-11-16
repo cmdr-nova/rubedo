@@ -1,7 +1,7 @@
 //// Verified Converse reasoning controls. Model IDs are exact AWS identifiers,
 //// not name heuristics. See robot-docs/auth.md for the provider documentation.
 
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/bool
 import gleam/json.{type Json}
 import gleam/list

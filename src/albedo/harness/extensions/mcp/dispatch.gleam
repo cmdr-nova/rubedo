@@ -5,7 +5,7 @@
 import albedo/harness/extensions/mcp/catalogue
 import albedo/harness/extensions/mcp/client
 import albedo/harness/extensions/mcp/param_headers
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

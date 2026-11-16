@@ -8,7 +8,7 @@ import albedo/harness/extensions/rolling/strategy as rolling
 import albedo/harness/runtime
 import albedo/harness/sdk/store
 import albedo/harness/size
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int

@@ -11,7 +11,7 @@ import albedo/harness/extension/selection
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/profiles as configuration
-import albedo/openai_api/types as albedo_types
+import albedo_model as albedo_types
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/int

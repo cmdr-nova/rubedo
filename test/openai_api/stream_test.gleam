@@ -1,6 +1,6 @@
 // OpenAI streaming wire-format errors and partial tool calls must never become executable output.
 import albedo/openai_api/stream
-import albedo/openai_api/types
+import albedo_model as types
 import albedo_sse as sse
 import gleam/dynamic/decode
 import gleam/json

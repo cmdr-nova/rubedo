@@ -12,7 +12,7 @@ import albedo/daemon/conversation
 import albedo/daemon/operations
 import albedo/daemon/refusal.{type Refusal}
 import albedo/harness/compaction
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom

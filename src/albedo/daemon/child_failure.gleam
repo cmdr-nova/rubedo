@@ -7,8 +7,8 @@ import albedo/harness/sdk/letter.{
   type StopReason, CredentialRefused, Errored, ProviderUnavailable, QuotaSpent,
   RateLimited, TimedOut,
 }
-import albedo/openai_api/types
 import albedo_bytes/scalars
+import albedo_model as types
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, Some}

@@ -7,7 +7,7 @@
 import albedo/harness/sdk/image_codec
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/dynamic/decode
 import gleam/list
 import gleam/result

@@ -11,8 +11,8 @@ import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/usage_feed
-import albedo/openai_api/types
 import albedo_clock
+import albedo_model as types
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int

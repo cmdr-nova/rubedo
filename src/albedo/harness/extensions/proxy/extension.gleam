@@ -12,10 +12,10 @@ import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/projection
 import albedo/harness/sdk/python_repair
 import albedo/openai_api/refusal
-import albedo/openai_api/types
 import albedo_bytes/digest
 import albedo_bytes/ids
 import albedo_env
+import albedo_model as types
 import gleam/bytes_tree
 import gleam/dynamic/decode
 import gleam/erlang/process

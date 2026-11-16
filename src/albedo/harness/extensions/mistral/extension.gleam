@@ -22,7 +22,7 @@ import albedo/harness/sdk/settings
 import albedo/harness/sdk/token_count
 import albedo/openai_api
 import albedo/openai_api/count
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

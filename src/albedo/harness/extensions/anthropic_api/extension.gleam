@@ -12,7 +12,7 @@ import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
 import albedo/openai_api
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/int

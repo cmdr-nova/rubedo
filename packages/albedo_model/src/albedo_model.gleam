@@ -1,3 +1,13 @@
+//// The provider-neutral model types: a request and its inputs, tools and
+//// options, the stream events and finished turn a provider answers with,
+//// replay items carried between turns, images, usage, and typed errors and
+//// refusals. Each protocol package encodes and decodes its own wire to and
+//// from these.
+////
+//// Sessions persist some of these constructors as external terms, so keep
+//// their names, field order and arity (robot-docs/migrations.md, "Persisted
+//// terms").
+
 import albedo_http/body as request_body
 import albedo_json
 import gleam/bit_array

@@ -31,7 +31,7 @@ import albedo/harness/sdk/hook
 import albedo/harness/sdk/host
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode

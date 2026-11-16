@@ -14,7 +14,7 @@ import albedo/harness/sdk/store
 import albedo/openai_api
 import albedo/openai_api/cost
 import albedo/openai_api/stream as reducer
-import albedo/openai_api/types
+import albedo_model as types
 import aws_sigv4
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

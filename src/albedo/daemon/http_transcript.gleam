@@ -12,8 +12,8 @@ import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/images
 import albedo/harness/sdk/store
-import albedo/openai_api/types
 import albedo_bytes/scalars
+import albedo_model as types
 import albedo_web/etag
 import gleam/bytes_tree
 import gleam/dynamic/decode

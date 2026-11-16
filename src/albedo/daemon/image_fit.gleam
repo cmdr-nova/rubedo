@@ -17,7 +17,7 @@ import albedo/harness/sdk/image_fit
 import albedo/harness/sdk/note
 import albedo/harness/sdk/renderer
 import albedo/harness/sdk/transcript
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/int
 import gleam/list
 import gleam/option

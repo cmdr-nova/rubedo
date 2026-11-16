@@ -227,7 +227,9 @@ visually using the repository's
 ## Preserve provider and retry boundaries
 
 Keep `ModelProviderPlugin`, `ModelContext`, and `Upstream` as the provider
-boundary. Shared request and replay types belong under
+boundary. Shared request and replay types belong in the
+[`albedo_model`](../packages/albedo_model/src/albedo_model.gleam) package, and
+the shared OpenAI-compatible wire under
 [`openai_api`](../src/albedo/openai_api.gleam). Provider identity, signing, file
 handling, and body repair remain provider-owned. Reuse shared codecs and
 transport where they fit.

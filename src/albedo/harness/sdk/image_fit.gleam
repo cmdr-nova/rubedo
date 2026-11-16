@@ -4,7 +4,7 @@
 //// Producing a fit stays with the daemon's turn loop.
 
 import albedo/harness/sdk/transcript
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/bit_array
 import gleam/crypto
 import gleam/dict.{type Dict}

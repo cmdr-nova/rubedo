@@ -2,7 +2,7 @@
 
 import albedo/anthropic_api/request as messages
 import albedo/harness/extensions/models/catalogue as models
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/bool
 import gleam/int
 import gleam/json

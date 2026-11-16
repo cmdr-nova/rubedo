@@ -12,8 +12,8 @@
 //// `binary` and `string` modules do, so the verdict matches across releases.
 
 import albedo/openai_api/replay
-import albedo/openai_api/types.{type Input, type ReplayItem}
 import albedo_json/fields
+import albedo_model.{type Input, type ReplayItem} as types
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/int

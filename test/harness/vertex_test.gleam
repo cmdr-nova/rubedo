@@ -7,7 +7,7 @@ import albedo/gemini_api/stream
 import albedo/harness/extensions/vertex/auth
 import albedo/harness/extensions/vertex/wire
 import albedo/openai_api
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json

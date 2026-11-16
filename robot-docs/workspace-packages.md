@@ -190,13 +190,25 @@ The other packages leave albedo's contracts in albedo as well.
 [`sdk/store`](../src/albedo/harness/sdk/store.gleam) owns the writer, the schema
 and the store's lifecycle, and starts `albedo_sqlite`'s pools and checkpointer.
 [`sdk/image`](../src/albedo/harness/sdk/image.gleam) applies the provider image
-limit to `albedo_image` and builds the request's `types.Image`.
+limit to `albedo_image` and builds the request's `albedo_model.Image`.
 [`sdk/http_api`](../src/albedo/harness/sdk/http_api.gleam) decides which
 representations a route offers and answers its problems, preconditions, revision
 validators and paging tokens.
 [`sdk/settings_store`](../src/albedo/harness/sdk/settings_store.gleam) holds the
 home's lock and passes `albedo_file/journal` its publishable documents, limits
 and JSON-object check, and words each failure.
+
+One package holds the model contract every provider protocol shares.
+
+- [`albedo_model`](../packages/albedo_model/src/albedo_model.gleam): the
+  provider-neutral request, its inputs, tools and options, the stream events and
+  finished turn a provider answers with, replay items, images, usage, and typed
+  errors and refusals. The OpenAI-compatible, Anthropic and Google wires in
+  albedo encode and decode their protocols to and from these types. Sessions
+  persist some of its constructors as external terms, so their names, field
+  order and arity stay fixed; see
+  [persisted terms](migrations.md#persisted-terms). Albedo imports it as
+  `types`.
 
 Two packages implement AWS protocols for the Bedrock extension.
 
@@ -237,8 +249,9 @@ lowest first:
    [extension registry](../src/albedo/harness/extensions.gleam), which installs
    every extension. It may depend on every package.
 
-Today every package is in the first layer. The SDK and the extensions still live
-in albedo's `src/`, where the
+Today `albedo_model` is in the second layer and every other package in the
+first. The rest of the second layer, the SDK, and the extensions still live in
+albedo's `src/`, where the
 [extension boundary rules](gleam-lint.md#extension-boundary-review) keep the
 same layering between modules. When they move into packages, the compiler and
 the checks below hold the layers for them, and the lint follows them by module
@@ -285,6 +298,7 @@ albedo_oauth     -> albedo_clock
 albedo_jwt       -> albedo_protect
 aws_sigv4           (none)
 aws_event_stream    (none)
+albedo_model     -> albedo_http, albedo_json
 ```
 
 A package cannot call the SDK or any other albedo module. Take what the package
@@ -351,8 +365,8 @@ daemon's store path, which changes when a package does. Restart the daemon after
 changing only a package until the digest covers every workspace application.
 Since the clock, protect, byte, environment, process, port, file and JSON
 helpers, the HTTP clients, the SSE parser, the OAuth and JWT pieces, the SQLite
-pool and checkpointer, image headers, negotiation, and the settings journal
-moved into packages, a change to any of them falls in this gap too.
+pool and checkpointer, image headers, negotiation, the settings journal, and the
+model types moved into packages, a change to any of them falls in this gap too.
 
 ## Nix
 

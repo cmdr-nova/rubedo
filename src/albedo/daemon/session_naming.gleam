@@ -23,9 +23,9 @@ import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/openai_api
-import albedo/openai_api/types
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_model as types
 import albedo_protect
 import gleam/dynamic/decode
 import gleam/erlang/process

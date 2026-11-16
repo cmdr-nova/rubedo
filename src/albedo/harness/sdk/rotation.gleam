@@ -11,9 +11,9 @@
 import albedo/harness/sdk/accounts
 import albedo/harness/sdk/extension
 import albedo/openai_api
-import albedo/openai_api/types
 import albedo_bytes/digest
 import albedo_bytes/scalars
+import albedo_model as types
 import gleam/bit_array
 import gleam/erlang/process
 import gleam/list

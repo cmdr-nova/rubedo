@@ -13,7 +13,7 @@ import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/transcript
 import albedo/harness/size
-import albedo/openai_api/types
+import albedo_model as types
 import albedo_process/parallel
 import gleam/bool
 import gleam/dict

@@ -6,7 +6,7 @@ import albedo/harness/extensions/bedrock/converse_wire
 import albedo/harness/extensions/bedrock/count
 import albedo/harness/extensions/bedrock/wire
 import albedo/harness/sdk/token_count
-import albedo/openai_api/types
+import albedo_model as types
 import aws_sigv4
 import gleam/bit_array
 import gleam/crypto

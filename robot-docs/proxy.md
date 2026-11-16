@@ -36,7 +36,8 @@ logs unknown fields at debug level, and validates options, tool count, and token
 limit. It rejects invalid input with a 400 response.
 
 A request that names `reasoning_effort` or `reasoning.effort` must name an
-albedo level ([`types.Effort`](../src/albedo/openai_api/types.gleam)); any other
+albedo level
+([`types.Effort`](../packages/albedo_model/src/albedo_model.gleam)); any other
 name is refused with a 400. The level is checked against the efforts the profile
 accepts for its model, the list sessions use: the model's catalogue entry, or
 the Bedrock Converse table for such profiles.

@@ -21,8 +21,8 @@ import albedo/harness/sdk/kernel as sdk_kernel
 import albedo/harness/sdk/page
 import albedo/harness/sdk/transcript
 import albedo/openai_api/cost
-import albedo/openai_api/types
 import albedo_clock
+import albedo_model as types
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json

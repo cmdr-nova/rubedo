@@ -1,6 +1,6 @@
 //// Session metadata and persisted stage values, shared without storage access.
 
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/option.{type Option}
 
 pub type Info {

@@ -4,10 +4,10 @@
 
 import albedo/anthropic_api/schema
 import albedo/openai_api/replay
-import albedo/openai_api/types.{
+import albedo_model.{
   type Error, type Input, type Request, Assistant, InvalidRequest, Replay,
   ToolOutput, User, UserImage,
-}
+} as types
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

@@ -4,8 +4,8 @@
 //// step never raises it above what the call itself read.
 
 import albedo/harness/cache_ttl
-import albedo/openai_api/types
 import albedo_clock
+import albedo_model as types
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json.{type Json}

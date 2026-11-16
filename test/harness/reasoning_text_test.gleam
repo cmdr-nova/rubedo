@@ -4,7 +4,7 @@
 //// read it as thinking and then again as a reply.
 
 import albedo/harness/sdk/message_content
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/json
 import gleam/option
 import gleeunit/should

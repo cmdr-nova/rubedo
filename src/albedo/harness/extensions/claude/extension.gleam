@@ -18,7 +18,7 @@ import albedo/harness/sdk/settings
 import albedo/harness/sdk/token_count
 import albedo/harness/sdk/usage_feed
 import albedo/harness/sdk/web_search
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}

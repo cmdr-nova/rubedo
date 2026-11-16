@@ -17,8 +17,8 @@ import albedo/harness/compaction
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/worker
-import albedo/openai_api/types
 import albedo_clock
+import albedo_model as types
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/float

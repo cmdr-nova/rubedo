@@ -8,7 +8,7 @@
 // from, so its delay and byte counts are checked here too.
 import albedo/daemon/requests
 import albedo/daemon/stream_trace
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/dict.{type Dict}
 import gleam/int
 import gleam/list

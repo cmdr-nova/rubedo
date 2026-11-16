@@ -11,7 +11,7 @@
 //// numbers and never stands in for one that exists. Nothing else turns
 //// lengths into tokens.
 
-import albedo/openai_api/types
+import albedo_model as types
 import albedo_process/memo
 import gleam/dynamic/decode
 import gleam/int

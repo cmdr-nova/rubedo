@@ -6,8 +6,8 @@
 
 import albedo/harness/kernel as python
 import albedo/harness/sdk/store
-import albedo/openai_api/types
 import albedo_image
+import albedo_model as types
 import gleam/int
 import gleam/json
 import gleam/list

@@ -453,6 +453,10 @@ Erlang modules with `@external` from an extension.
   back to a decoder, and
   [`albedo_json/decoding`](../packages/albedo_json/src/albedo_json/decoding.gleam)
   words a decode failure without its values.
+- [`albedo_model`](../packages/albedo_model/src/albedo_model.gleam): The
+  provider-neutral model types: requests, inputs, tools, stream events, replay
+  items, images, usage, errors and refusals. Provider extensions build requests
+  and read turns through them, imported as `types`.
 - [`albedo_image`](../packages/albedo_image/src/albedo_image.gleam): An image's
   MIME type, dimensions, and size read from canonical base64 PNG, JPEG, or WebP
   under a caller's byte limit. Admit an image to a request through `sdk/image`,

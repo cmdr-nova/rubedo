@@ -8,9 +8,9 @@
 import albedo/harness/sdk/image_codec
 import albedo/harness/sdk/transcript
 import albedo/harness/sdk/transcript_codec
-import albedo/openai_api/types
 import albedo_bytes/digest
 import albedo_bytes/term_codec
+import albedo_model as types
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

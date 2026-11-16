@@ -7,9 +7,9 @@
 //// reducer may settle a turn before the body ends.
 
 import albedo/openai_api/stream
-import albedo/openai_api/types
 import albedo_clock
 import albedo_http
+import albedo_model as types
 import gleam/bit_array
 import gleam/int
 import gleam/list

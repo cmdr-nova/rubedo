@@ -16,8 +16,8 @@ import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
-import albedo/openai_api/types
 import albedo_bytes/ids
+import albedo_model as types
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/list

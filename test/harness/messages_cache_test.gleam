@@ -5,8 +5,8 @@
 import albedo/harness/extensions/github_copilot/wire as copilot
 import albedo/harness/extensions/opencode_go/wire as opencode
 import albedo/openai_api
-import albedo/openai_api/types
 import albedo_http/body as request_body
+import albedo_model as types
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic/decode

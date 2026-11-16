@@ -3,7 +3,7 @@
 import albedo/anthropic_api/refusal as anthropic
 import albedo/gemini_api/refusal as gemini
 import albedo/openai_api/refusal
-import albedo/openai_api/types.{Refused}
+import albedo_model.{Refused} as types
 import gleam/option.{None, Some}
 
 pub fn openai_quota_is_a_lasting_limit_test() -> Nil {

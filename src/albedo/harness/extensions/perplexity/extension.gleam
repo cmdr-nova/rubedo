@@ -20,7 +20,7 @@ import albedo/harness/sdk/settings
 import albedo/harness/sdk/web_search
 import albedo/openai_api
 import albedo/openai_api/catalog as model_catalog
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/bool
 import gleam/int
 import gleam/option.{type Option, None, Some}

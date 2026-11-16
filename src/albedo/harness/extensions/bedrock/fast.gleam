@@ -5,7 +5,7 @@
 
 import albedo/harness/extensions/bedrock/wire
 import albedo/harness/sdk/extension
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/option.{Some}
 
 const source =

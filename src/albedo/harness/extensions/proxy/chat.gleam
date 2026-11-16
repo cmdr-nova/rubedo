@@ -7,10 +7,10 @@ import albedo/harness/sdk/image
 import albedo/harness/sdk/message_content as events
 import albedo/harness/sdk/transcript
 import albedo/openai_api/replay
-import albedo/openai_api/types
 import albedo_bytes
 import albedo_bytes/zlib
 import albedo_env/log
+import albedo_model as types
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic/decode

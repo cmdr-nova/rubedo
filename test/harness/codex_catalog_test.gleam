@@ -6,8 +6,8 @@ import albedo/harness/extensions/codex/extension as codex
 import albedo/harness/extensions/codex/wire as codex_wire
 import albedo/harness/sdk/extension
 import albedo/openai_api
-import albedo/openai_api/types
 import albedo_clock
+import albedo_model as types
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/json

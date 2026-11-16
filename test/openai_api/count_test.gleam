@@ -4,7 +4,7 @@
 import albedo/harness/extensions/anthropic_api/wire as anthropic_wire
 import albedo/openai_api
 import albedo/openai_api/count
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/json
 import gleam/option.{Some}
 import gleam/string

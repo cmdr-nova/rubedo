@@ -23,7 +23,7 @@ import albedo/harness/sdk/network_context
 import albedo/openai_api as openai
 import albedo/openai_api/cost
 import albedo/openai_api/refusal
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/float
 import gleam/int
 import gleam/io

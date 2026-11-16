@@ -5,7 +5,7 @@
 
 import albedo/anthropic_api/refusal
 import albedo/harness/sdk/token_count
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/bit_array
 import gleam/bytes_tree
 import gleam/erlang/process

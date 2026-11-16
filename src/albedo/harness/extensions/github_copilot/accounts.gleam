@@ -8,10 +8,10 @@ import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/openai_api/catalog as model_catalog
-import albedo/openai_api/types
 import albedo_clock
 import albedo_env
 import albedo_http/buffered
+import albedo_model as types
 import albedo_process/memo
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

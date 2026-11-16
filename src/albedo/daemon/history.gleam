@@ -16,7 +16,7 @@ import albedo/harness/sdk/message_content as events
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/harness/sdk/transcript_codec
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list

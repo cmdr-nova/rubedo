@@ -9,9 +9,9 @@ import albedo/harness/sdk/history
 import albedo/harness/sdk/message_content
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/transcript
-import albedo/openai_api/types
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_model as types
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/float

@@ -7,8 +7,8 @@ import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/openai_api
 import albedo/openai_api/stream
-import albedo/openai_api/types
 import albedo_bytes/scalars
+import albedo_model as types
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int

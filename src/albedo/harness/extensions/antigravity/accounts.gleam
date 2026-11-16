@@ -11,9 +11,9 @@ import albedo/harness/sdk/google_oauth
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/usage_feed
-import albedo/openai_api/types
 import albedo_bytes/text as native_text
 import albedo_clock
+import albedo_model as types
 import albedo_protect
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

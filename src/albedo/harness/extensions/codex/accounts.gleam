@@ -7,10 +7,10 @@ import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/usage_feed
-import albedo/openai_api/types
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_http/buffered
+import albedo_model as types
 import gleam/bit_array
 import gleam/bool
 import gleam/dict

@@ -56,8 +56,8 @@ import albedo/harness/sdk/migration
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/store
-import albedo/openai_api/types
 import albedo/transfer
+import albedo_model as types
 import albedo_process/registry as keyed
 import albedo_protect
 import gleam/bool

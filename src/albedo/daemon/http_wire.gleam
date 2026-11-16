@@ -21,8 +21,8 @@ import albedo/harness/location
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/size
 import albedo/harness/vcs
-import albedo/openai_api/types
 import albedo_clock
+import albedo_model as types
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}

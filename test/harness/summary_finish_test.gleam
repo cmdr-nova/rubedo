@@ -6,7 +6,7 @@
 //// so this covers every finish against the one rule they all reach.
 
 import albedo/harness/compaction
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/option.{None}
 import gleam/string
 import gleeunit/should

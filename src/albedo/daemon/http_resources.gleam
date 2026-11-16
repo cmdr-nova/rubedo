@@ -22,8 +22,8 @@ import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/storage
 import albedo/harness/ssh
-import albedo/openai_api/types
 import albedo_clock
+import albedo_model as types
 import albedo_process/within
 import albedo_web/etag
 import gleam/bytes_tree

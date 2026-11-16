@@ -6,7 +6,7 @@ import albedo/harness/extensions/vertex/fast
 import albedo/harness/extensions/vertex/wire
 import albedo/harness/sdk/token_count
 import albedo/openai_api
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}

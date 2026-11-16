@@ -13,10 +13,10 @@ import albedo/harness/sdk/kernel.{type Job} as sdk_kernel
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/store
 import albedo/harness/ssh
-import albedo/openai_api/types
 import albedo_bytes/ids
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_model as types
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

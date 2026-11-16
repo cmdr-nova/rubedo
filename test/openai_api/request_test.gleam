@@ -7,7 +7,7 @@ import albedo/harness/sdk/opencode_gateway as gateway
 
 import albedo/openai_api as openai
 import albedo/openai_api/request
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list

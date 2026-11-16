@@ -40,8 +40,8 @@ import albedo/harness/sdk/store
 import albedo/harness/sdk/tool
 import albedo/harness/sdk/transcript
 import albedo/harness/worktree
-import albedo/openai_api/types
 import albedo/transfer
+import albedo_model as types
 import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dict

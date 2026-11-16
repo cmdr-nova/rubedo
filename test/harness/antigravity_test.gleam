@@ -8,7 +8,7 @@ import albedo/harness/extensions/antigravity/wire
 import albedo/harness/sdk/auth_accounts
 import albedo/openai_api
 import albedo/openai_api/stream as provider_stream
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/int

@@ -14,8 +14,8 @@ import albedo/openai_api
 import albedo/openai_api/cost
 import albedo/openai_api/request
 import albedo/openai_api/stream as reducer
-import albedo/openai_api/types
 import albedo_http/body as request_body
+import albedo_model as types
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}

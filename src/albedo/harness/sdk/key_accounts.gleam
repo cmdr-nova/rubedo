@@ -10,9 +10,9 @@ import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/token_count
 import albedo/openai_api
-import albedo/openai_api/types
 import albedo_clock
 import albedo_env
+import albedo_model as types
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}

@@ -123,7 +123,6 @@ albedo@openai_api@request
 albedo@openai_api@responses
 albedo@openai_api@stream
 albedo@openai_api@stream_http
-albedo@openai_api@types
 albedo_bytes
 albedo_bytes@ids
 albedo_bytes@scalars
@@ -139,6 +138,7 @@ albedo_http@socket
 albedo_http_ffi
 albedo_json@fields
 albedo_memory
+albedo_model
 albedo_openai_json
 albedo_process@memo
 albedo_sse

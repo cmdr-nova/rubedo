@@ -14,7 +14,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/http
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

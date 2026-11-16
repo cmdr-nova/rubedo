@@ -8,7 +8,7 @@ import albedo/harness/runtime
 import albedo/harness/sdk/extension as harness
 import albedo/harness/sdk/key_environment
 import albedo/harness/sdk/store
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string

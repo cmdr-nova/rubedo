@@ -2,9 +2,9 @@ import albedo/openai_api/cost
 import albedo/openai_api/reasoning
 import albedo/openai_api/refusal
 import albedo/openai_api/replay
-import albedo/openai_api/types
 import albedo_bytes/term
 import albedo_json/fields
+import albedo_model as types
 import gleam/dict.{type Dict}
 import gleam/dynamic
 import gleam/dynamic/decode

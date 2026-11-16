@@ -4,7 +4,7 @@
 import albedo/harness/sdk/message_content as events
 import albedo/harness/sdk/transcript
 import albedo/openai_api/replay
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/dict.{type Dict}
 import gleam/dynamic
 import gleam/dynamic/decode

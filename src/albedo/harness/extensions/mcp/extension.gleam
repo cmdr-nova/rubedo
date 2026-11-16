@@ -11,7 +11,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/rpc
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

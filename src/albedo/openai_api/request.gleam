@@ -1,8 +1,8 @@
-import albedo/openai_api/types.{
+import albedo_model.{
   type Error, type Input, type Protocol, type Request, type Tool, Assistant,
   ChatCompletions, InvalidRequest, Replay, Responses, ToolOutput, User,
   UserImage,
-}
+} as types
 import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}

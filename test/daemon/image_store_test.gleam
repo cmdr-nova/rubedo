@@ -11,8 +11,8 @@ import albedo/harness/sdk/images
 import albedo/harness/sdk/session_info
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
-import albedo/openai_api/types
 import albedo_clock
+import albedo_model as types
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{None}

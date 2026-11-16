@@ -635,6 +635,16 @@
   "proxy_test.py",
   "stream_replay_test.py",
 ]
+# The model types every provider request, stream, replay row and persisted
+# submission image is built from.
+"packages/albedo_model/**" = [
+  "provider_protocols_test.py",
+  "integration_test.py",
+  "context_test.py",
+  "prompt_test.py",
+  "stream_replay_test.py",
+  "image_limits_test.py",
+]
 "src/albedo/openai_api/replay.gleam" = [
   "python_test.py",
   "stream_replay_test.py",

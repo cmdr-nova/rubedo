@@ -1,7 +1,7 @@
 //// OpenAI Fast API eligibility based on documented endpoint and exact model IDs.
 //// This reports documented request compatibility, not account entitlement or live serving.
 
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/bool
 import gleam/list
 import gleam/option.{None, Some}

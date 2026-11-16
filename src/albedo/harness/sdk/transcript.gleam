@@ -1,7 +1,7 @@
 import albedo/harness/sdk/note
 import albedo/harness/skills/catalog.{type Load, Load} as skills
-import albedo/openai_api/types
 import albedo_clock
+import albedo_model as types
 import gleam/dynamic/decode
 import gleam/json
 import gleam/option.{type Option, None, Some}

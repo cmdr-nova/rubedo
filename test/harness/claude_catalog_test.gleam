@@ -4,7 +4,7 @@
 import albedo/harness/extensions/claude/catalog
 import albedo/harness/sdk/extension
 import albedo/openai_api
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json

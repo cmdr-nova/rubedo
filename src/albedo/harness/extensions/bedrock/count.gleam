@@ -7,7 +7,7 @@ import albedo/anthropic_api/refusal
 import albedo/harness/extensions/bedrock/converse_wire
 import albedo/harness/extensions/bedrock/wire
 import albedo/harness/sdk/token_count
-import albedo/openai_api/types.{type Error, type Request}
+import albedo_model.{type Error, type Request} as types
 import gleam/bool
 import gleam/json.{type Json}
 import gleam/result

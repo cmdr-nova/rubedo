@@ -75,7 +75,7 @@ import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/harness/size
 import albedo/harness/ssh
-import albedo/openai_api/types
+import albedo_model as types
 import albedo_process
 import albedo_process/registry.{type Registry}
 import albedo_protect

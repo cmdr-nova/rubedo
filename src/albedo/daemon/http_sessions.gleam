@@ -48,7 +48,7 @@ import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/skills/catalog as skills
 import albedo/harness/skills/mentions
-import albedo/openai_api/types
+import albedo_model as types
 import albedo_web/etag
 import gleam/bit_array
 import gleam/bytes_tree

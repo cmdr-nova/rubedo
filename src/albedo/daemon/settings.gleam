@@ -22,8 +22,8 @@ import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings_store
 import albedo/harness/settings/declared
 import albedo/harness/settings/projection
-import albedo/openai_api/types
 import albedo_json
+import albedo_model as types
 import albedo_protect
 import albedo_web/etag
 import gleam/bit_array

@@ -10,7 +10,7 @@ import albedo/harness/extensions/bedrock/reasoning
 import albedo/harness/extensions/bedrock/wire
 import albedo/openai_api
 import albedo/openai_api/replay
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/bit_array
 import gleam/bool
 import gleam/dict

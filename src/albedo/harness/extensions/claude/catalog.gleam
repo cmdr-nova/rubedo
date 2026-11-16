@@ -5,9 +5,9 @@
 import albedo/harness/extensions/claude/accounts
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/http
-import albedo/openai_api/types
 import albedo_file
 import albedo_http/buffered
+import albedo_model as types
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}

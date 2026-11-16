@@ -1,9 +1,9 @@
 //// Assistant replay messages, tool calls, and provider detail blocks.
 
 import albedo/openai_api/reasoning
-import albedo/openai_api/types
 import albedo_json
 import albedo_json/fields
+import albedo_model as types
 import albedo_protect
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

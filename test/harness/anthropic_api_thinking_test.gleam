@@ -4,7 +4,7 @@
 
 import albedo/harness/extensions/anthropic_api/thinking
 import albedo/openai_api
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/json
 import gleam/option.{Some}
 import gleam/string

@@ -4,8 +4,8 @@
 
 import albedo/harness/sdk/image_codec
 import albedo/harness/sdk/transcript
-import albedo/openai_api/types
 import albedo_bytes/term_codec
+import albedo_model as types
 import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

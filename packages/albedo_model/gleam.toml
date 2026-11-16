@@ -1,0 +1,17 @@
+name = "albedo_model"
+version = "0.1.0"
+description = "The provider-neutral model request, stream event, replay and usage types every model protocol speaks"
+# The albedo repository's licence; see robot-docs/workspace-packages.md.
+licences = ["AGPL-3.0-only"]
+gleam = ">= 1.19.0"
+target = "erlang"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+gleam_crypto = ">= 1.0.0 and < 2.0.0"
+gleam_json = ">= 3.1.0 and < 4.0.0"
+albedo_http = { path = "../albedo_http" }
+albedo_json = { path = "../albedo_json" }
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

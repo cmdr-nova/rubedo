@@ -24,8 +24,8 @@ import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/web_search
 import albedo/openai_api
-import albedo/openai_api/types
 import albedo_clock
+import albedo_model as types
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

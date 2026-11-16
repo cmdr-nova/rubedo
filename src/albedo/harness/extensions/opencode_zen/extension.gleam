@@ -15,7 +15,7 @@ import albedo/harness/extensions/opencode_zen/wire
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/rotation
 import albedo/openai_api
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/int
 import gleam/option.{type Option, None, Some}
 import gleam/result

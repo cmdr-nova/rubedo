@@ -8,8 +8,8 @@ import albedo/harness/sdk/credentials as credential_sdk
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/rotation
 import albedo/openai_api
-import albedo/openai_api/types
 import albedo_clock
+import albedo_model as types
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/erlang/process

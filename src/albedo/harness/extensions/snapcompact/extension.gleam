@@ -16,10 +16,10 @@ import albedo/harness/sdk/renderer
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/size
-import albedo/openai_api/types
 import albedo_bytes/digest
 import albedo_bytes/scalars
 import albedo_file
+import albedo_model as types
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode

@@ -3,7 +3,7 @@
 
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list

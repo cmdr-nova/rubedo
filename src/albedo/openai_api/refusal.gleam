@@ -2,7 +2,7 @@
 //// its own error body here, or in its format's module on top of `by_status`;
 //// generic code then matches only `types.Refusal`.
 
-import albedo/openai_api/types.{type Error, type Refusal}
+import albedo_model.{type Error, type Refusal} as types
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int

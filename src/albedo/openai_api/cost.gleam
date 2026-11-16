@@ -16,7 +16,7 @@
 //// `amount` selects the figure to show. The ledger keeps all the figures, and
 //// `add_cost` adds a total per statement.
 
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int

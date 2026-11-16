@@ -3,7 +3,7 @@
 
 import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/settings_store
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

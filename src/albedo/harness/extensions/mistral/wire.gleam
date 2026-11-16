@@ -8,12 +8,12 @@ import albedo/openai_api
 import albedo/openai_api/refusal as openai_refusal
 import albedo/openai_api/request as shared
 import albedo/openai_api/stream
-import albedo/openai_api/types.{
+import albedo_bytes/scalars
+import albedo_model.{
   type Control, type Error, type Event, type Input, type Request, type Turn,
   Assistant, ChatCompletions, InvalidRequest, Replay, ToolOutput, User,
   UserImage,
-}
-import albedo_bytes/scalars
+} as types
 import albedo_sse as sse
 import gleam/bit_array
 import gleam/crypto

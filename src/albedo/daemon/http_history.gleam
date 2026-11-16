@@ -10,9 +10,9 @@ import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/message_content as events
 import albedo/harness/sdk/transcript
 import albedo/harness/skills/catalog as skills
-import albedo/openai_api/types
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_model as types
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json

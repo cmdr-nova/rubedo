@@ -12,10 +12,10 @@
 //// are the ones earlier daemons wrote. Golden rows in
 //// `test/fixtures/transcript-codec-golden.txt` pin them.
 
-import albedo/openai_api/types
 import albedo_bytes/digest
 import albedo_bytes/term_codec
 import albedo_image
+import albedo_model as types
 import albedo_protect
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}

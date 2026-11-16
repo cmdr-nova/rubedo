@@ -6,7 +6,7 @@ import albedo/harness/extensions/bedrock/converse_stream
 import albedo/harness/extensions/bedrock/converse_wire
 import albedo/harness/extensions/bedrock/reasoning
 import albedo/harness/extensions/bedrock/wire
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json

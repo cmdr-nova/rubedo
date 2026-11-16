@@ -20,12 +20,12 @@ replay(Index, Bytes) ->
     ),
     {ok, Item} = 'gleam@json':parse(
         Encoded,
-        'albedo@openai_api@types':replay_decoder(responses)
+        albedo_model:replay_decoder(responses)
     ),
     {replay, Item}.
 
 inline() ->
-    {ok, Image} = 'albedo@openai_api@types':image(
+    {ok, Image} = albedo_model:image(
         <<"image/png">>,
         payload(<<"INLINE_SENTINEL:">>, 1, 1048576),
         10,
@@ -35,7 +35,7 @@ inline() ->
     Image.
 stored() ->
     Sentinel = payload(<<"READER_SENTINEL:">>, 1, 1048576),
-    {ok, Image} = 'albedo@openai_api@types':stored_image(
+    {ok, Image} = albedo_model:stored_image(
         <<"image/png">>,
         <<"stored-hash">>,
         1048576,

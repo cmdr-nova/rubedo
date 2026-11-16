@@ -4,7 +4,7 @@
 
 import albedo/harness/size
 import albedo/openai_api
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}

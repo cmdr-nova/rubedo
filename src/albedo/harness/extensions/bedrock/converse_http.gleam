@@ -7,7 +7,7 @@ import albedo/harness/sdk/network_context
 import albedo/openai_api
 import albedo/openai_api/stream
 import albedo/openai_api/stream_http
-import albedo/openai_api/types
+import albedo_model as types
 import aws_event_stream as eventstream
 import gleam/dynamic/decode
 import gleam/int

@@ -2,7 +2,7 @@
 
 import albedo/openai_api/reasoning
 import albedo/openai_api/replay
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/dynamic/decode
 import gleam/json
 import gleam/option.{type Option, None, Some}

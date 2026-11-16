@@ -9,7 +9,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/settings
-import albedo/openai_api/types
+import albedo_model as types
 import albedo_protect
 import gleam/bit_array
 import gleam/dict

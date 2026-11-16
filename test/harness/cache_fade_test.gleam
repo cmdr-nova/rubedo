@@ -11,7 +11,7 @@ import albedo/harness/cache_fade.{Fade, Step}
 import albedo/harness/cache_ttl
 import albedo/harness/runtime
 import albedo/harness/sdk/request_history
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/option.{type Option, None, Some}
 import gleeunit/should
 

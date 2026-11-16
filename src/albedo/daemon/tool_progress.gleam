@@ -2,8 +2,8 @@
 
 import albedo/cell_title
 import albedo/harness/kernel/tool as cell_tool
-import albedo/openai_api/types
 import albedo_bytes/scalars
+import albedo_model as types
 import gleam/dict.{type Dict}
 import gleam/int
 import gleam/list

@@ -104,12 +104,13 @@ replace it with their own preferred level.
 ## Request effort
 
 A request carries a typed effort,
-[`types.Effort`](../src/albedo/openai_api/types.gleam): `none`, `minimal`,
-`low`, `medium`, `high`, `xhigh` or `max`, or no effort at all. Saved session
-and profile choices stay strings, `inherit`, `default` or a level name. Session
-configuration, child and peer creation, profile settings and the proxy parse a
-level name with `types.parse_effort` when it arrives and refuse one it does not
-name; `runtime.resolve_effort` turns the saved choice into the turn's effort.
+[`types.Effort`](../packages/albedo_model/src/albedo_model.gleam): `none`,
+`minimal`, `low`, `medium`, `high`, `xhigh` or `max`, or no effort at all. Saved
+session and profile choices stay strings, `inherit`, `default` or a level name.
+Session configuration, child and peer creation, profile settings and the proxy
+parse a level name with `types.parse_effort` when it arrives and refuse one it
+does not name; `runtime.resolve_effort` turns the saved choice into the turn's
+effort.
 
 A provider sends the effort a request asks for when the model takes it, and
 otherwise applies its own rule with what its catalog knows about the model.

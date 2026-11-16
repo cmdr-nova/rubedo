@@ -3,7 +3,7 @@
 // here. The readers of the provider routes are in
 // test/harness/provider_cost_test.gleam.
 import albedo/openai_api/cost
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json

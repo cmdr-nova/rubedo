@@ -4,7 +4,7 @@
 
 import albedo/openai_api/bridge
 import albedo/openai_api/request as encode
-import albedo/openai_api/types.{type Error, type Request, Responses}
+import albedo_model.{type Error, type Request, Responses} as types
 import gleam/json.{type Json}
 import gleam/option.{None, Some}
 import gleam/result

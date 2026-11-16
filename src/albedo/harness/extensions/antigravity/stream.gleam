@@ -7,10 +7,10 @@ import albedo/harness/extensions/antigravity/family
 import albedo/harness/extensions/antigravity/wire
 import albedo/openai_api/replay
 import albedo/openai_api/stream as reducer
-import albedo/openai_api/types
 import albedo_bytes/ids
 import albedo_json/decoding
 import albedo_json/fields
+import albedo_model as types
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json.{type Json}

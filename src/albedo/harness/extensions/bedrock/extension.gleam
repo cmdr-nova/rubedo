@@ -19,9 +19,9 @@ import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/settings
-import albedo/openai_api/types
 import albedo_clock
 import albedo_env
+import albedo_model as types
 import aws_sigv4
 import gleam/bool
 import gleam/dynamic/decode

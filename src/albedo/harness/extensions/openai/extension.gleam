@@ -20,10 +20,10 @@ import albedo/openai_api/count
 import albedo/openai_api/refusal
 import albedo/openai_api/request as wire
 import albedo/openai_api/stream as reducer
-import albedo/openai_api/types
 import albedo_bytes/digest
 import albedo_file
 import albedo_http/body as request_body
+import albedo_model as types
 import gleam/bool
 import gleam/dict
 import gleam/dynamic/decode

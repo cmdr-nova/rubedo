@@ -11,7 +11,7 @@
 //// process that made the trace, whose mailbox holds them until `reported`
 //// reads them once the call has ended.
 
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Subject}
 import gleam/option.{type Option, None, Some}

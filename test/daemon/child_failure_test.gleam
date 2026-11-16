@@ -9,7 +9,7 @@ import albedo/daemon/session_submission
 import albedo/daemon/turn
 import albedo/harness/loop
 import albedo/harness/sdk/letter as mail_value
-import albedo/openai_api/types
+import albedo_model as types
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}

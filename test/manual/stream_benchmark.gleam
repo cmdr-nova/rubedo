@@ -5,8 +5,8 @@
 
 import albedo/openai_api/request
 import albedo/openai_api/stream
-import albedo/openai_api/types
 import albedo_clock
+import albedo_model as types
 import albedo_sse as sse
 import gleam/bit_array
 import gleam/float

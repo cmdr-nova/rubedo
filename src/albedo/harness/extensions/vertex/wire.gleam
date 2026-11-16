@@ -9,7 +9,7 @@ import albedo/harness/extensions/vertex/fast as vertex_fast
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/token_count
 import albedo/openai_api
-import albedo/openai_api/types.{type Error, type Request, InvalidRequest}
+import albedo_model.{type Error, type Request, InvalidRequest} as types
 import gleam/bool
 import gleam/json
 import gleam/option.{None}

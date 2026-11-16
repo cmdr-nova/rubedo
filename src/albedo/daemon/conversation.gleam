@@ -30,8 +30,8 @@ import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript.{type FoldStep, Continue, Stop}
 import albedo/harness/sdk/transcript_codec.{type SourceRow} as codec
 import albedo/openai_api/cost
-import albedo/openai_api/types
 import albedo_bytes/scalars
+import albedo_model as types
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/int

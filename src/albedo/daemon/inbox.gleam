@@ -10,8 +10,8 @@ import albedo/daemon/usage
 import albedo/harness/sdk/letter.{type Letter, Letter} as mail_value
 import albedo/harness/sdk/queue
 import albedo/harness/sdk/store
-import albedo/openai_api/types
 import albedo_bytes/scalars
+import albedo_model as types
 import gleam/bool
 import gleam/dict
 import gleam/list

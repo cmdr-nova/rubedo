@@ -7,7 +7,7 @@ import albedo/openai_api/cost
 import albedo/openai_api/refusal
 import albedo/openai_api/request as openai_request
 import albedo/openai_api/stream as reducer
-import albedo/openai_api/types.{type Error, type Request, Responses}
+import albedo_model.{type Error, type Request, Responses} as types
 import gleam/dynamic.{type Dynamic}
 import gleam/json
 import gleam/list

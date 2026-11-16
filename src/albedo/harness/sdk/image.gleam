@@ -1,8 +1,8 @@
 //// Images as albedo's provider requests carry them: transport data checked
 //// by `albedo_image` against albedo's size limit, as a `types.Image`.
 
-import albedo/openai_api/types
 import albedo_image
+import albedo_model as types
 import gleam/result
 import gleam/string
 
