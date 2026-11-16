@@ -189,36 +189,92 @@ pub fn export(
   }
 }
 
-/// The rows segments `export` would list, without their rows: each owner's
-/// tables with their versions and this daemon's columns, as a target's
-/// `check` takes them. It reads only the tables' declarations.
+/// What `export` would list for `session`, without the data: each owner's
+/// tables with their versions and this daemon's columns, and one file entry
+/// for each owner that carries files and no tables but has files to send,
+/// as a target's `check` takes them. It reads the tables' declarations and
+/// asks those owners for their files.
 pub fn shape(
   ledger: store.Store,
+  home: String,
   adapters: List(Adapter),
-) -> Result(List(Segment), Refusal) {
+  session: String,
+) -> Result(List(Entry), Refusal) {
   store.snapshot(ledger, fn(db) {
-    adapters
-    |> list.flat_map(fn(adapter) {
-      list.map(adapter.tables, fn(table) { #(adapter.name, table) })
-    })
-    |> list.try_map(fn(item) {
-      let #(owner, table) = item
-      codec.shape(table, owner, db)
-      |> result.map_error(fn(reason) {
-        Refusal("export_failed", owner <> "/" <> table.name <> ": " <> reason)
+    use #(_, workspace, sessions) <- result.try(scope(db, session))
+    let scope = transfer.Scope(home, sessions, workspace)
+    use rows <- result.try(
+      adapters
+      |> list.flat_map(fn(adapter) {
+        list.map(adapter.tables, fn(table) { #(adapter.name, table) })
       })
-    })
+      |> list.try_map(fn(item) {
+        let #(owner, table) = item
+        codec.shape(table, owner, db)
+        |> result.map(Entry(Rows, _))
+        |> result.map_error(fn(reason) {
+          Refusal("export_failed", owner <> "/" <> table.name <> ": " <> reason)
+        })
+      }),
+    )
+    // An owner with tables is checked through them; one with only files is
+    // checked as staging checks a file's owner.
+    use files <- result.map(
+      adapters
+      |> list.filter(fn(adapter) { adapter.tables == [] })
+      |> list.try_map(fn(adapter) {
+        adapter.files(scope)
+        |> result.map(fn(found) {
+          case found {
+            [] -> []
+            [first, ..] -> [
+              Entry(
+                File,
+                transfer.Segment(
+                  adapter.name,
+                  file_name(first),
+                  0,
+                  [],
+                  0,
+                  0,
+                  "",
+                ),
+              ),
+            ]
+          }
+        })
+        |> result.map_error(fn(reason) {
+          Refusal("export_failed", adapter.name <> " files: " <> reason)
+        })
+      })
+      |> result.map(list.flatten),
+    )
+    list.append(rows, files)
   })
 }
 
+fn file_name(file: transfer.File) -> String {
+  case file {
+    transfer.OnDisk(name, _) | transfer.Contents(name, _) -> name
+  }
+}
+
 /// The body of a target's `POST /transfers/check`.
-pub fn encode_shape(segments: List(Segment)) -> String {
+pub fn encode_shape(entries: List(Entry)) -> String {
   json.object([
     #("protocol", json.int(transfer.protocol)),
     #(
       "segments",
-      json.array(segments, fn(segment) {
+      json.array(entries, fn(entry) {
+        let segment = entry.segment
         json.object([
+          #(
+            "kind",
+            json.string(case entry.kind {
+              Rows -> "rows"
+              File -> "file"
+            }),
+          ),
           #("owner", json.string(segment.owner)),
           #("name", json.string(segment.name)),
           #("version", json.int(segment.version)),
@@ -230,30 +286,36 @@ pub fn encode_shape(segments: List(Segment)) -> String {
   |> json.to_string
 }
 
-/// Whether this daemon would stage rows of the shapes in `text`
-/// (`encode_shape`), refusing as `stage` would. It reads only table
-/// columns: no receipt, directory, expiry or space check.
+/// Whether this daemon would stage what `text` (`encode_shape`) describes,
+/// refusing as `stage` would. It reads only table columns: no receipt,
+/// directory, expiry or space check.
 pub fn check(
   ledger: store.Store,
   adapters: List(Adapter),
   quarantined: List(String),
   text: String,
 ) -> Result(Nil, Refusal) {
-  let segment = {
+  let entry = {
+    use kind <- decode.field("kind", decode.string)
     use owner <- decode.field("owner", decode.string)
     use name <- decode.field("name", decode.string)
     use version <- decode.field("version", decode.int)
     use columns <- decode.field("columns", decode.list(decode.string))
-    decode.success(transfer.Segment(owner, name, version, columns, 0, 0, ""))
+    let segment = transfer.Segment(owner, name, version, columns, 0, 0, "")
+    case kind {
+      "rows" -> decode.success(Entry(Rows, segment))
+      "file" -> decode.success(Entry(File, segment))
+      _ -> decode.failure(Entry(File, segment), "kind")
+    }
   }
   let shape = {
     use protocol <- decode.field("protocol", decode.int)
-    use segments <- decode.field("segments", decode.list(segment))
-    decode.success(#(protocol, segments))
+    use entries <- decode.field("segments", decode.list(entry))
+    decode.success(#(protocol, entries))
   }
   case json.parse(text, shape) {
-    Ok(#(protocol, segments)) if protocol == transfer.protocol ->
-      admits(adapters, quarantined, columns(ledger), segments)
+    Ok(#(protocol, entries)) if protocol == transfer.protocol ->
+      admits(adapters, quarantined, columns(ledger), entries)
     Ok(#(protocol, _)) ->
       Error(Refusal(
         "transfer_protocol",
@@ -266,18 +328,17 @@ pub fn check(
   }
 }
 
-/// Whether every segment's owner, table, version and columns are this
-/// daemon's, `columns` naming a table's columns here. An owner that is one
-/// of `quarantined` failed to load here; one that is not was never built in.
+/// Whether every entry's owner is this daemon's and, for rows, its table,
+/// version and columns, `columns` naming a table's columns here. An owner
+/// that is one of `quarantined` failed to load here; one that is not was
+/// never built in.
 pub fn admits(
   adapters: List(Adapter),
   quarantined: List(String),
   columns: fn(String) -> Result(List(String), Refusal),
-  segments: List(Segment),
+  entries: List(Entry),
 ) -> Result(Nil, Refusal) {
-  list.try_each(segments, fn(segment) {
-    known(columns, adapters, quarantined, Entry(Rows, segment))
-  })
+  list.try_each(entries, known(columns, adapters, quarantined, _))
 }
 
 fn columns(ledger: store.Store) -> fn(String) -> Result(List(String), Refusal) {

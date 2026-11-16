@@ -7904,7 +7904,10 @@ components:
       additionalProperties: false
       required: [protocol, segments]
       description:
-        The rows segments a source's export would list, without their rows.
+        What a source's export would list, without the data. Each table is a
+        rows segment. An owner that carries files and no tables, but has files
+        to send, is one file segment, whose owner is checked as staging checks a
+        file's owner.
       properties:
         protocol: { type: integer }
         segments:
@@ -7912,8 +7915,9 @@ components:
           items:
             type: object
             additionalProperties: false
-            required: [owner, name, version, columns]
+            required: [kind, owner, name, version, columns]
             properties:
+              kind: { type: string, enum: [rows, file] }
               owner: { type: string }
               name: { type: string }
               version: { type: integer }

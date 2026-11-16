@@ -92,15 +92,16 @@ The preflight asks the target before a move starts, through
 `POST /transfers/check`
 ([`transfers.check`](../src/albedo/daemon/transfers.gleam)). The source sends
 `transfers.shape`: every table the export would list, with its version and this
-daemon's columns, without rows. The target runs the same `known` checks and
-nothing else. It reads table columns, and writes no receipt or directory, runs
-no expiry, and checks no space. The check knows which extensions are
-quarantined, so the source reads a missing extension or table from it as
-`transfer_target_older` (`relays.checked`), and `transfer_extension_unavailable`
-stays as it is. Either makes the preflight unavailable with that `code` and the
-target's detail. A target from before the route answers 404 or 405. The
-preflight then offers the move, and staging refuses what that target lacks. The
-check sends no files, so an owner that carries files must also carry a table.
+daemon's columns, without rows. It also sends one file entry for each owner that
+carries files and no tables, such as memory, when that owner has files to send.
+The target runs the same `known` checks and nothing else. It reads table
+columns, and writes no receipt or directory, runs no expiry, and checks no
+space. The check knows which extensions are quarantined, so the source reads a
+missing extension or table from it as `transfer_target_older`
+(`relays.checked`), and `transfer_extension_unavailable` stays as it is. Either
+makes the preflight unavailable with that `code` and the target's detail. A
+target from before the route answers 404 or 405. The preflight then offers the
+move, and staging refuses what that target lacks.
 
 Clients read these codes for a person and keep the target's detail as secondary
 text. `transfer_target_older` asks to update albedo on the target.

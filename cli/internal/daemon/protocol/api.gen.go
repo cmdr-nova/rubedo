@@ -4141,11 +4141,12 @@ type TransferSessionProfile struct {
 	SessionID ID `json:"session_id"`
 }
 
-// TransferShape The rows segments a source's export would list, without their rows.
+// TransferShape What a source's export would list, without the data. Each table is a rows segment. An owner that carries files and no tables, but has files to send, is one file segment, whose owner is checked as staging checks a file's owner.
 type TransferShape struct {
 	Protocol int64 `json:"protocol"`
 	Segments []struct {
 		Columns []string `json:"columns"`
+		Kind    string   `json:"kind"`
 		Name    string   `json:"name"`
 		Owner   string   `json:"owner"`
 		Version int64    `json:"version"`

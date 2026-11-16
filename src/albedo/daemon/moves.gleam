@@ -572,7 +572,8 @@ pub fn preflight(
         Error(trouble) -> Ok(unavailable(found, trouble))
         Ok(relay) -> {
           let found = Preflight(..found, home: Some(relay.home))
-          let answer = reached(ledger, home_dir, adapters, relay, found)
+          let answer =
+            reached(ledger, home_dir, adapters, session, relay, found)
           relays.close(relay.port)
           Ok(answer)
         }
@@ -600,6 +601,7 @@ fn reached(
   ledger: store.Store,
   home_dir: String,
   adapters: List(transfer.Adapter),
+  session: String,
   relay: relays.Relay,
   found: Preflight,
 ) -> Preflight {
@@ -612,7 +614,13 @@ fn reached(
           relays.compatible(found.host, theirs)
           |> result.map_error(relays.Refused),
         )
-        use _ <- result.try(takes_rows(ledger, adapters, relay))
+        use _ <- result.try(takes_export(
+          ledger,
+          home_dir,
+          adapters,
+          session,
+          relay,
+        ))
         runs_there(
           ledger,
           home_dir,
@@ -644,17 +652,20 @@ fn reached(
 /// A target's check reads table columns only.
 const preflight_check_ms = 5000
 
-/// Whether the target would take the rows this daemon exports, asked of its
-/// `POST /transfers/check`, which writes nothing there. A target from before
-/// that route (404 or 405) can't say, so the move is offered and its staging
-/// refuses what it lacks.
-fn takes_rows(
+/// Whether the target would take what this daemon exports for `session`,
+/// its rows and its files' owners, asked of its `POST /transfers/check`,
+/// which writes nothing there. A target from before that route (404 or 405)
+/// can't say, so the move is offered and its staging refuses what it lacks.
+fn takes_export(
   ledger: store.Store,
+  home: String,
   adapters: List(transfer.Adapter),
+  session: String,
   relay: relays.Relay,
 ) -> Result(Nil, relays.Trouble) {
   use segments <- result.try(
-    transfers.shape(ledger, adapters) |> result.map_error(relays.Refused),
+    transfers.shape(ledger, home, adapters, session)
+    |> result.map_error(relays.Refused),
   )
   use answer <- result.try(relays.call(
     relay,

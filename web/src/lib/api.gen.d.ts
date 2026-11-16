@@ -2261,10 +2261,12 @@ export interface components {
             /** @description The target's other profiles offering the model, when this one does not. */
             alternatives: string[];
         };
-        /** @description The rows segments a source's export would list, without their rows. */
+        /** @description What a source's export would list, without the data. Each table is a rows segment. An owner that carries files and no tables, but has files to send, is one file segment, whose owner is checked as staging checks a file's owner. */
         TransferShape: {
             protocol: number;
             segments: {
+                /** @enum {string} */
+                kind: "rows" | "file";
                 owner: string;
                 name: string;
                 version: number;

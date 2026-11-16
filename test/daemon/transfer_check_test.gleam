@@ -2,9 +2,10 @@
 //// reads `transfer_unsupported` from the check as an older target, so an
 //// extension that is built in but failed to load must answer
 //// `transfer_extension_unavailable` instead. E2E daemons can't quarantine an
-//// extension on demand, so this calls the classifier with real adapters.
+//// extension on demand, so this calls the classifier with real adapters,
+//// for owners of tables and owners of files only.
 
-import albedo/daemon/transfers.{Refusal}
+import albedo/daemon/transfers.{Entry, File, Refusal, Rows}
 import albedo/transfer
 import gleeunit/should
 
@@ -26,11 +27,11 @@ fn segment(
   name: String,
   version: Int,
   columns: List(String),
-) -> transfer.Segment {
-  transfer.Segment(owner, name, version, columns, 0, 0, "")
+) -> transfers.Entry {
+  Entry(Rows, transfer.Segment(owner, name, version, columns, 0, 0, ""))
 }
 
-fn code(segments: List(transfer.Segment), quarantined: List(String)) -> String {
+fn code(segments: List(transfers.Entry), quarantined: List(String)) -> String {
   case transfers.admits(adapters(), quarantined, columns, segments) {
     Ok(Nil) -> "ok"
     Error(Refusal(code, _)) -> code
@@ -58,5 +59,24 @@ pub fn an_extension_never_built_in_is_unsupported_test() -> Nil {
 
 pub fn an_extension_that_failed_to_load_is_unavailable_not_older_test() -> Nil {
   code([segment("discord", "discord_bots", 1, ["id"])], ["discord"])
+  |> should.equal("transfer_extension_unavailable")
+}
+
+/// The entry a source sends for an owner that carries only files.
+fn files_of(owner: String) -> transfers.Entry {
+  Entry(File, transfer.Segment(owner, "notes.md", 0, [], 0, 0, ""))
+}
+
+pub fn an_owner_of_files_only_is_checked_like_a_table_owner_test() -> Nil {
+  transfers.admits(
+    [transfer.declare("memory", [], []), ..adapters()],
+    [],
+    columns,
+    [files_of("memory")],
+  )
+  |> should.equal(Ok(Nil))
+  code([files_of("memory")], [])
+  |> should.equal("transfer_unsupported")
+  code([files_of("memory")], ["memory"])
   |> should.equal("transfer_extension_unavailable")
 }
