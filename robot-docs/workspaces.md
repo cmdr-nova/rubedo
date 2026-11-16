@@ -61,6 +61,12 @@ session's new daemon through `host.Context.ask_moved`, and refuse arrivals for
 it through `extension.Daemon.tell_refused` and `hook_gone`. These callbacks keep
 relay and refusal behavior with [`moves`](../src/albedo/daemon/moves.gleam).
 
+Each owner keeps its stored states as a type with one codec for the stored and
+HTTP spelling. `transfers` owns `TransferState` and `TransferRole`, and `moves`
+owns `MoveState` and the binding status. A move reads the target's import state
+through `transfers.parse_state`. Build SQL state literals from the codec, and do
+not match a state's name in text.
+
 ### Moves between versions
 
 Moves between daemons of different builds are supported in one direction only,

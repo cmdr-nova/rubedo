@@ -854,7 +854,7 @@ and session metadata lists. The daemon reads history through the same functions
 and keeps every transcript write. Keep the captured snapshot through related
 reads. [`sdk/transcript`](../src/albedo/harness/sdk/transcript.gleam) and
 [`sdk/session_info`](../src/albedo/harness/sdk/session_info.gleam) own the
-shared value types.
+shared value types, including a session stage's stored spelling.
 [`sdk/transcript_codec`](../src/albedo/harness/sdk/transcript_codec.gleam) owns
 the stored row format, and
 [`sdk/image_fit`](../src/albedo/harness/sdk/image_fit.gleam) applies image fit

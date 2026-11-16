@@ -25,6 +25,7 @@ import albedo/daemon/transfers
 import albedo/harness/sdk/family
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/session_identity as identity
+import albedo/harness/sdk/session_info
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
@@ -569,6 +570,10 @@ fn admit_here(
       {
         use known <- decode.field(0, decode.int)
         use stage <- decode.field(1, decode.optional(decode.string))
+        let stage =
+          option.then(stage, fn(name) {
+            session_info.parse_stage(name) |> option.from_result
+          })
         use moved <- decode.field(2, decode.optional(decode.int))
         use local <- decode.field(3, decode.int)
         decode.success(#(known > 0, stage, moved == Some(1), local > 0))
@@ -577,7 +582,9 @@ fn admit_here(
   case found {
     Error(reason) -> Error(Refused(reason))
     Ok([#(True, _, _, _)]) -> Ok(Nil)
-    Ok([#(False, Some(stage), False, local)]) if stage != "importing" -> {
+    Ok([#(False, Some(stage), False, local)])
+      if stage != session_info.Importing
+    -> {
       let sender = case local {
         True -> Some(letter.sender)
         False -> None

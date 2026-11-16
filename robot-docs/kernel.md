@@ -71,6 +71,12 @@ The modules in that directory divide the work as follows:
 - [`kernel/driver`](../src/albedo/harness/kernel/driver.gleam) is the process
   that owns one kernel: its connection, sequencing, job ownership, probes, and
   cleanup.
+- [`kernel/frame`](../src/albedo/harness/kernel/frame.gleam) reads each frame
+  the kernel sends into a typed kind once, in the driver's `read_wire`, and
+  names the asks the driver sends. Match on `Kind`, not on the frame's `type`
+  text. [`kernel/cell_status`](../src/albedo/harness/kernel/cell_status.gleam)
+  is how a cell ended, with its wire spelling. The journal stores its
+  constructor atoms, so do not rename them.
 - [`kernel/supervision`](../src/albedo/harness/kernel/supervision.gleam) runs
   checked process stops, recorded stops, and run-directory discovery.
 - [`kernel/spare`](../src/albedo/harness/kernel/spare.gleam) owns spare

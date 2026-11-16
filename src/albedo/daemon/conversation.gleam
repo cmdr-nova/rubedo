@@ -22,7 +22,7 @@ import albedo/harness/sdk/message_content as events
 import albedo/harness/sdk/note
 import albedo/harness/sdk/session_identity as identity
 import albedo/harness/sdk/session_info.{
-  Idle, Importing, Info, Interrupted, Model, Tool,
+  Importing, Info, Interrupted, Model, Tool,
 }
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
@@ -440,7 +440,7 @@ pub fn finish_turn(
         db,
         "UPDATE sessions SET stage=?,activity_at=?,activity_seq=(SELECT COALESCE(MAX(activity_seq),0)+1 FROM sessions) WHERE id=?",
         [
-          sqlight.text(stage_name(completion.stage)),
+          sqlight.text(session_info.stage_name(completion.stage)),
           sqlight.int(now),
           sqlight.text(completion.session_id),
         ],
@@ -456,17 +456,6 @@ pub fn finish_turn(
 /// has inserted but not yet activated (`daemon/transfers`); it is not resumed.
 pub type Stage =
   session_info.Stage
-
-/// The stored and reported spelling of a stage.
-pub fn stage_name(stage: Stage) -> String {
-  case stage {
-    Idle -> "idle"
-    Model -> "model"
-    Tool -> "tool"
-    Interrupted -> "interrupted"
-    Importing -> "importing"
-  }
-}
 
 /// A restart picks up a turn that was waiting on the model or a tool.
 pub fn resumable(stage: Stage) -> Bool {
@@ -544,7 +533,13 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
         use _ <- result.try(
           store.run(
             db,
-            "UPDATE sessions SET stage='interrupted' WHERE acp=1 AND stage IN ('model','tool')",
+            "UPDATE sessions SET stage="
+              <> session_info.stage_sql(Interrupted)
+              <> " WHERE acp=1 AND stage IN ("
+              <> session_info.stage_sql(Model)
+              <> ","
+              <> session_info.stage_sql(Tool)
+              <> ")",
             [],
           ),
         )
@@ -1109,7 +1104,9 @@ pub fn list(store: store.Store) -> Result(List(Info), String) {
     store,
     "SELECT "
       <> history.info_columns
-      <> " FROM sessions WHERE stage!='importing' ORDER BY activity_seq DESC,rowid DESC",
+      <> " FROM sessions WHERE stage!="
+      <> session_info.stage_sql(Importing)
+      <> " ORDER BY activity_seq DESC,rowid DESC",
     [],
     history.info_decoder(),
   )
@@ -1119,7 +1116,8 @@ pub fn list(store: store.Store) -> Result(List(Info), String) {
 pub fn activity(store: store.Store) -> Result(List(#(String, Int)), String) {
   store.read(
     store,
-    "SELECT id,COALESCE(activity_at,created_at,0) FROM sessions WHERE stage!='importing'",
+    "SELECT id,COALESCE(activity_at,created_at,0) FROM sessions WHERE stage!="
+      <> session_info.stage_sql(Importing),
     [],
     {
       use id <- decode.field(0, decode.string)
@@ -2939,7 +2937,7 @@ fn commit_with_letters(
           db,
           "UPDATE sessions SET stage=?,title=CASE WHEN title_by_model=1 THEN title ELSE COALESCE(?,title) END,activity_at=?,activity_seq=(SELECT COALESCE(MAX(activity_seq),0)+1 FROM sessions),last_assistant_at=CASE WHEN ?=1 THEN unixepoch() ELSE last_assistant_at END WHERE id=?",
           [
-            sqlight.text(stage_name(stage)),
+            sqlight.text(session_info.stage_name(stage)),
             sqlight.nullable(
               sqlight.text,
               option.map(latest_user(titled_inputs), title),

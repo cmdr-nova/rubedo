@@ -27,6 +27,7 @@ import albedo/harness/sdk/letter.{
 } as mail_value
 import albedo/harness/sdk/mail as sdk_mail
 import albedo/harness/sdk/session_identity as identity
+import albedo/harness/sdk/session_info
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/text_scalars
@@ -823,7 +824,9 @@ pub fn recipients(db: store.Store) -> Result(List(String), String) {
     db,
     "SELECT recipient FROM mail WHERE "
       <> waits
-      <> " AND deliver IN ('steer','wait','alone') AND recipient NOT IN (SELECT id FROM sessions WHERE stage='importing') AND NOT (kind IN "
+      <> " AND deliver IN ('steer','wait','alone') AND recipient NOT IN (SELECT id FROM sessions WHERE stage="
+      <> session_info.stage_sql(session_info.Importing)
+      <> ") AND NOT (kind IN "
       <> closed_unread
       <> " AND EXISTS (SELECT 1 FROM session_family WHERE session_family.session=mail.recipient AND session_family.closed_at IS NOT NULL)) GROUP BY recipient ORDER BY MIN(created_at)",
     [],

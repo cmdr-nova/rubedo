@@ -4,9 +4,7 @@
 
 import albedo/harness/sdk/image_fit
 import albedo/harness/sdk/images
-import albedo/harness/sdk/session_info.{
-  Idle, Importing, Info, Interrupted, Model, Tool,
-}
+import albedo/harness/sdk/session_info.{Info}
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript.{
@@ -65,23 +63,13 @@ pub fn info_decoder() -> decode.Decoder(Info) {
       "responses" -> types.Responses
       _ -> types.ChatCompletions
     },
-    parse_stage(stage),
+    // An unrecognised stored stage is treated as a turn that did not finish.
+    session_info.parse_stage(stage) |> result.unwrap(session_info.Interrupted),
     last_assistant_at,
     effort,
     fast,
     cyber_access,
   ))
-}
-
-/// An unrecognised stored stage is treated as a turn that did not finish.
-fn parse_stage(name: String) -> session_info.Stage {
-  case name {
-    "idle" -> Idle
-    "model" -> Model
-    "tool" -> Tool
-    "importing" -> Importing
-    _ -> Interrupted
-  }
 }
 
 /// Session metadata without allocating or waking a runtime.
@@ -100,7 +88,8 @@ pub fn read_info(db: sqlight.Connection, id: String) -> Result(Info, String) {
     db,
     "SELECT "
       <> info_columns
-      <> " FROM sessions WHERE id=? AND stage!='importing'",
+      <> " FROM sessions WHERE id=? AND stage!="
+      <> session_info.stage_sql(session_info.Importing),
     [sqlight.text(id)],
     info_decoder(),
     "session not found",
@@ -123,7 +112,9 @@ pub fn sessions(
     ledger,
     "SELECT "
       <> info_columns
-      <> ",COALESCE((SELECT name FROM session_family WHERE session=sessions.id),'') FROM sessions WHERE stage!='importing' AND (?='' OR cwd=?) ORDER BY activity_seq DESC,rowid DESC",
+      <> ",COALESCE((SELECT name FROM session_family WHERE session=sessions.id),'') FROM sessions WHERE stage!="
+      <> session_info.stage_sql(session_info.Importing)
+      <> " AND (?='' OR cwd=?) ORDER BY activity_seq DESC,rowid DESC",
     [sqlight.text(workspace), sqlight.text(workspace)],
     {
       use info <- decode.then(info_decoder())

@@ -12,6 +12,7 @@
 //// sessions the caller did not name, so they need `Sessions`
 //// (`capability.functions`).
 
+import albedo/harness/sdk/session_info
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import gleam/dynamic/decode
@@ -158,8 +159,11 @@ pub fn occupied(
   |> result.map(fn(found) { found != [] })
 }
 
-const standing_sql =
-  "SELECT stage='importing',moved IS NOT NULL FROM sessions WHERE id=?"
+fn standing_sql() -> String {
+  "SELECT stage="
+  <> session_info.stage_sql(session_info.Importing)
+  <> ",moved IS NOT NULL FROM sessions WHERE id=?"
+}
 
 fn standing_decoder() -> decode.Decoder(Standing) {
   use importing <- decode.field(0, sqlight.decode_bool())
@@ -172,7 +176,7 @@ pub fn standing(
   db: storage.Storage,
   session: String,
 ) -> Result(Option(Standing), String) {
-  storage.read(db, standing_sql, [sqlight.text(session)], standing_decoder())
+  storage.read(db, standing_sql(), [sqlight.text(session)], standing_decoder())
   |> result.map(fn(found) { list.first(found) |> option.from_result })
 }
 
@@ -182,7 +186,7 @@ pub fn standing_in(
   connection: sqlight.Connection,
   session: String,
 ) -> Result(Option(Standing), String) {
-  store.rows(connection, standing_sql, [sqlight.text(session)], {
+  store.rows(connection, standing_sql(), [sqlight.text(session)], {
     standing_decoder()
   })
   |> result.map(fn(found) { list.first(found) |> option.from_result })
@@ -198,7 +202,9 @@ pub fn importing(
     _ ->
       storage.read(
         db,
-        "SELECT id FROM sessions WHERE stage='importing' AND id IN (SELECT value FROM json_each(?))",
+        "SELECT id FROM sessions WHERE stage="
+          <> session_info.stage_sql(session_info.Importing)
+          <> " AND id IN (SELECT value FROM json_each(?))",
         [id_list(ids)],
         decode.field(0, decode.string, decode.success),
       )

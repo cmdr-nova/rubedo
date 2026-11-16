@@ -242,7 +242,7 @@ pub fn importing_stage_reads_back_as_importing_test() -> Nil {
       [],
       history.info_decoder(),
     )
-  conversation.stage_name(info.stage) |> should.equal("importing")
+  session_info.stage_name(info.stage) |> should.equal("importing")
   runtime.stop(host)
   cleanup(path)
 }
