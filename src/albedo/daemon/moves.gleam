@@ -297,6 +297,7 @@ fn binding_decoder() -> decode.Decoder(Binding) {
   use locate <- decode.field("locate", decode.optional(decode.string))
   use status <- decode.field("status", decode.string)
   use error <- decode.field("error", decode.optional(decode.string))
+  let kind = transfer.parse_kind(kind) |> result.unwrap(transfer.Schedule)
   let found =
     transfer.Binding(kind, id, session, label, detail, old_url, new_url, locate)
   decode.success(Binding(owner, found, status, error))
@@ -307,7 +308,7 @@ fn binding_decoder() -> decode.Decoder(Binding) {
 fn binding_fields(binding: Binding) -> List(#(String, json.Json)) {
   let found = binding.found
   [
-    #("kind", json.string(found.kind)),
+    #("kind", json.string(transfer.kind_name(found.kind))),
     #("id", json.string(found.id)),
     #("label", json.string(found.label)),
     #("detail", json.string(found.detail)),
@@ -1661,7 +1662,7 @@ fn report(
         "occurrences",
         json.array(list.take(found, 10_000), fn(occurrence) {
           json.object([
-            #("kind", json.string(occurrence.kind)),
+            #("kind", json.string(transfer.kind_name(occurrence.kind))),
             #("origin", json.string(occurrence.origin)),
             #("key", json.string(occurrence.key)),
             #("detail", json.nullable(occurrence.detail, json.string)),
@@ -1889,11 +1890,11 @@ pub fn refuse_letter(
     | False, mail_value.Answer(_)
     | False, mail_value.Stopped(..)
     -> bounce(ledger, letter)
-    False, kind ->
+    False, _kind ->
       refuse(
         ledger,
         adapters,
-        transfer.Arrival(mail.kind_name(kind), letter.id, letter.recipient),
+        transfer.Arrival(transfer.Letter, letter.id, letter.recipient),
       )
   }
 }

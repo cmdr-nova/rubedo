@@ -72,16 +72,45 @@ pub type Staged {
 }
 
 /// Binding and arrival kinds, named once for every owner and the core.
-pub const schedule = "schedule"
+pub type TransferKind {
+  Schedule
+  Heartbeat
+  Webhook
+  Discord
+  Letter
+}
 
-pub const heartbeat = "heartbeat"
+pub fn kind_name(kind: TransferKind) -> String {
+  case kind {
+    Schedule -> "schedule"
+    Heartbeat -> "heartbeat"
+    Webhook -> "webhook"
+    Discord -> "discord"
+    Letter -> "letter"
+  }
+}
 
-pub const webhook = "webhook"
+pub fn parse_kind(name: String) -> Result(TransferKind, Nil) {
+  case name {
+    "schedule" -> Ok(Schedule)
+    "heartbeat" -> Ok(Heartbeat)
+    "webhook" -> Ok(Webhook)
+    "discord" -> Ok(Discord)
+    "letter" -> Ok(Letter)
+    _ -> Error(Nil)
+  }
+}
 
-pub const discord = "discord"
+pub const schedule = Schedule
+
+pub const heartbeat = Heartbeat
+
+pub const webhook = Webhook
+
+pub const discord = Discord
 
 /// The occurrence kind of a letter a session took (`Occurrence`).
-pub const letter = "letter"
+pub const letter = Letter
 
 /// Something an owner armed here for a session that would still act for it
 /// after it moved. `new_url` is None from the owner; the core fills it from
@@ -89,7 +118,7 @@ pub const letter = "letter"
 /// hands it back to `disarm`.
 pub type Binding {
   Binding(
-    kind: String,
+    kind: TransferKind,
     id: String,
     session: String,
     label: String,
@@ -103,7 +132,7 @@ pub type Binding {
 /// Something that reached a moved session here and did not run: a schedule
 /// that came due (`schedule`, its id) or a letter (its mail kind name and id).
 pub type Arrival {
-  Arrival(kind: String, id: String, session: String)
+  Arrival(kind: TransferKind, id: String, session: String)
 }
 
 /// What a session ran on the source after its export, for the target to
@@ -111,7 +140,12 @@ pub type Arrival {
 /// (origin the hook, key the event id, detail the source's delivery id) or a
 /// letter (its id; origin empty).
 pub type Occurrence {
-  Occurrence(kind: String, origin: String, key: String, detail: Option(String))
+  Occurrence(
+    kind: TransferKind,
+    origin: String,
+    key: String,
+    detail: Option(String),
+  )
 }
 
 pub type Adapter {
@@ -218,14 +252,14 @@ pub fn declare(
 pub fn occurred_in(
   _db: storage.Storage,
   connection: sqlight.Connection,
-  kind: String,
+  kind: TransferKind,
   origin: String,
   key: String,
 ) -> Result(Option(Occurrence), String) {
   storage.rows(
     connection,
     "SELECT detail FROM transfer_occurrences WHERE kind=? AND origin=? AND key=?",
-    [sqlight.text(kind), sqlight.text(origin), sqlight.text(key)],
+    [sqlight.text(kind_name(kind)), sqlight.text(origin), sqlight.text(key)],
     decode.field(0, decode.optional(decode.string), decode.success),
   )
   |> result.map(fn(found) {

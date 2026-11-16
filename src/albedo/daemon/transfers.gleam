@@ -972,7 +972,7 @@ pub fn record_occurrences(
         db,
         "INSERT INTO transfer_occurrences(kind,origin,key,transfer,detail) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING 1",
         [
-          sqlight.text(occurrence.kind),
+          sqlight.text(transfer.kind_name(occurrence.kind)),
           sqlight.text(occurrence.origin),
           sqlight.text(occurrence.key),
           sqlight.text(id),

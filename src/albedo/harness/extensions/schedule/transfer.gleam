@@ -63,7 +63,7 @@ fn binding(job: schedule.Job) -> transfer.Binding {
     kind:,
     id:,
     session: job.session,
-    label: kind <> " #" <> id,
+    label: transfer.kind_name(kind) <> " #" <> id,
     detail: job.prompt <> " · " <> cadence,
     old_url: None,
     new_url: None,

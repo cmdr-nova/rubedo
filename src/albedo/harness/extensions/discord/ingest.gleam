@@ -526,7 +526,13 @@ fn store_event_letter(
   // counts as delivered here too (`transfers.record_occurrences`).
   use posted <- result.try(mail.statuses_in(db, connection, [id]))
   use <- bool.guard(posted != [], Ok(False))
-  use moved <- result.try(transfer.occurred_in(db, connection, "letter", "", id))
+  use moved <- result.try(transfer.occurred_in(
+    db,
+    connection,
+    transfer.Letter,
+    "",
+    id,
+  ))
   case moved {
     Some(_) -> Ok(False)
     None ->

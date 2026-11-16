@@ -244,7 +244,12 @@ pub fn occurrences(
               None,
               decode.optional(decode.string),
             )
-            decode.success(transfer.Occurrence(kind, origin, key, detail))
+            decode.success(transfer.Occurrence(
+              transfer.parse_kind(kind) |> result.unwrap(transfer.Schedule),
+              origin,
+              key,
+              detail,
+            ))
           }),
         )
         decode.success(occurrences)

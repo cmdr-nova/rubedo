@@ -3,7 +3,6 @@
 
 import albedo/harness/extensions/discord/ledger as discord
 import albedo/harness/extensions/discord/manager
-import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/storage
 import albedo/transfer.{Table}
 import gleam/list
@@ -79,7 +78,7 @@ fn refuse(
   db: storage.Storage,
   arrival: transfer.Arrival,
 ) -> Result(Option(String), String) {
-  case arrival.kind == mail_value.kind_name(mail_value.Event) {
+  case arrival.kind == transfer.Discord {
     False -> Ok(None)
     True ->
       retire(gateway, db, arrival.session)

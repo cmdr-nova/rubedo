@@ -1073,7 +1073,12 @@ fn dispatch_schedule(
   let id = int.to_string(job.id)
   let skipped = job.kind == "heartbeat" && bus.is_running(job.session)
   case
-    transfers.occurred(db, transfer.schedule, id, int.to_string(job.next_at)),
+    transfers.occurred(
+      db,
+      transfer.kind_name(transfer.schedule),
+      id,
+      int.to_string(job.next_at),
+    ),
     lookup(registry, job.session)
   {
     // The daemon this session moved from ran it after its export.

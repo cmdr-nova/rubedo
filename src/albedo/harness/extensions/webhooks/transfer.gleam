@@ -2,7 +2,6 @@
 //// source's hooks a move retires.
 
 import albedo/harness/extensions/webhooks/ledger as hooks
-import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/webhook_address as webhook_intake
 import albedo/transfer.{Table}
@@ -107,7 +106,7 @@ fn refuse(
   db: storage.Storage,
   arrival: transfer.Arrival,
 ) -> Result(Option(String), String) {
-  case arrival.kind == mail_value.kind_name(mail_value.Webhook) {
+  case arrival.kind == transfer.Webhook {
     False -> Ok(None)
     True ->
       hooks.refuse_delivery(db, arrival.id)

@@ -1292,7 +1292,7 @@ pub fn accept(
           }
           True, None, Some(key) -> {
             use earlier <- result.try(
-              transfer.occurred_in(db, connection, "webhook", id, key)
+              transfer.occurred_in(db, connection, transfer.Webhook, id, key)
               |> result.map_error(Storage),
             )
             case earlier {
