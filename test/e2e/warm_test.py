@@ -362,6 +362,10 @@ job.id"""
                 or None
             )
         )
+        # A ping holds the session until its row is written, and a selection
+        # change waits for an idle session; the turn's budget runs out after
+        # two, so once both rows land no ping is in flight.
+        self.settle_pings(parent, turn)
 
         with self.app.api(f"/sessions/{parent}?view=configuration") as response:
             json.load(response)
@@ -378,9 +382,29 @@ job.id"""
                 ]
             )
         self.api(f"/sessions/{parent}/reload", {"target": "session"})
-        settled = len(self.pings(self.requests("/parent/")))
+        # The child still runs, so a fresh turn would be warmed again had the
+        # worker outlived its composition.
+        self.app.prompt(parent, "after disabling").close()
+        self.app.idle(parent)
+        turn = self.turns("/parent/")[-1]
         time.sleep(fast_seconds(QUIET_SECONDS))
-        self.assertEqual(len(self.pings(self.requests("/parent/"))), settled)
+        self.assertNotIn(
+            {**turn, "max_output_tokens": PING_TOKENS},
+            self.pings(self.requests("/parent/")),
+        )
+
+    def settle_pings(self, parent, turn):
+        """Wait until `turn` has had its two pings and every ping's request
+        row is written, so none still holds the session."""
+        ping = {**turn, "max_output_tokens": PING_TOKENS}
+
+        def settled():
+            pings = self.pings(self.requests("/parent/"))
+            rows = self.rows(parent)
+            background = [row for row in rows if row["kind"] == "background"]
+            return pings.count(ping) == 2 and len(background) == len(pings)
+
+        wait_for(settled)
 
     # exclusive: writes daemon-wide cache TTL and warmer settings
     @exclusive
