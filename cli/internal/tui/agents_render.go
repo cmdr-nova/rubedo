@@ -59,7 +59,11 @@ func (m AgentsViewModel) paneHeader() []string {
 	if parent := m.nodes[n.parent]; parent != nil {
 		meta = append(meta, "parent "+parent.name)
 	}
-	rows = append(rows, DefaultStyles.Faint.Render(ansi.Truncate(strings.Join(meta, " · "), width, "…")), "")
+	rows = append(rows, DefaultStyles.Faint.Render(ansi.Truncate(strings.Join(meta, " · "), width, "…")))
+	if usage := providerCall(n.usage); usage != "" {
+		rows = append(rows, DefaultStyles.Faint.Render(ansi.Truncate(usage, width, "…")))
+	}
+	rows = append(rows, "")
 	for _, field := range []struct{ label, text string }{{"request", n.currentRequest}, {"latest", n.latestProgress}} {
 		if field.text == "" {
 			continue
@@ -93,6 +97,22 @@ func (m AgentsViewModel) paneHeader() []string {
 		live += DefaultStyles.Faint.Render(" · earlier output omitted")
 	}
 	return append(rows, live)
+}
+
+// providerCall words what the provider reported for an agent's latest call, or
+// is empty when no call was reported.
+func providerCall(usage *daemon.Usage) string {
+	if usage == nil {
+		return ""
+	}
+	var parts []string
+	if usage.PromptTokens != nil {
+		parts = append(parts, compactCount(*usage.PromptTokens)+" in")
+	}
+	if usage.CompletionTokens != nil {
+		parts = append(parts, compactCount(*usage.CompletionTokens)+" out")
+	}
+	return "last call " + strings.Join(parts, " · ") + " tok"
 }
 
 // foldPane lists a fold's closed agents, newest turn first, ending in a
@@ -185,7 +205,7 @@ func (m AgentsViewModel) View() string {
 	if m.Width <= 0 || m.Height <= 0 {
 		return ""
 	}
-	live, tokens := 0, 0
+	live, written := 0, 0
 	for id, n := range m.nodes {
 		if id == agentsYou {
 			continue
@@ -193,9 +213,9 @@ func (m AgentsViewModel) View() string {
 		if n.running {
 			live++
 		}
-		tokens += n.chars / 4
+		written += n.outputBytes
 	}
-	right := DefaultStyles.Faint.Render(fmt.Sprintf("%d agents · %d running · ▴%s tok", len(m.nodes)-1, live, compactCount(tokens)))
+	right := DefaultStyles.Faint.Render(fmt.Sprintf("%d agents · %d running · ▴%s out", len(m.nodes)-1, live, compactBytes(written)))
 	out := []string{" " + titleRule(m.Width-1, brand("albedo")+" "+DefaultStyles.Muted.Render("/agents"), right)}
 
 	var confirmRows []string

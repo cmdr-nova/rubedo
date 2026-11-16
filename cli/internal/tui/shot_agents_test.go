@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"time"
 
 	"albedo/cli/internal/daemon"
 
@@ -119,6 +120,20 @@ func init() {
 	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
 	registerShots("agents",
 		shotState{"graph", agentsShot(func(m *AgentsViewModel) { m.selected = "coder" })},
+		shotState{"graph-activity", agentsShot(func(m *AgentsViewModel) {
+			m.selected = "coder"
+			m.apply(daemon.AgentEvent{Type: "mail", From: "lead", To: "coder", Kind: "message", Bytes: 3000})
+			m.apply(daemon.AgentEvent{Type: "mail", From: "coder", To: "lead", Kind: "message", Bytes: 420})
+			for id, written := range map[string]int{"lead": 48_000, "coder": 12_345, "tests": 880} {
+				m.nodes[id].outputBytes = written
+			}
+			m.nodes["coder"].usage = &daemon.Usage{PromptTokens: new(48_200), CompletionTokens: new(1_200)}
+			// Let the packets leave and one arrive, so their weights show.
+			for range 3 {
+				m.last = time.Now().Add(-150 * time.Millisecond)
+				m.step()
+			}
+		})},
 		shotState{"family-folded", agentsFamilyShot("coder")},
 		shotState{"fold-selected", agentsFamilyShot(agentsFoldPrefix + "lead")},
 		shotState{"fold-expanded", agentsFamilyShot(agentsFoldPrefix+"lead", tea.KeyPressMsg{Code: tea.KeyRight})},

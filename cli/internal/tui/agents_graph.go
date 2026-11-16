@@ -18,7 +18,7 @@ type agentPacket struct {
 	hue    rgb
 	pos    float64
 	blocks int
-	tokens int
+	bytes  int
 }
 
 type agentFloat struct {
@@ -227,7 +227,10 @@ func route(a, b *agentNode) [][2]int {
 
 func edgeKey(a, b string) string { return a + ">" + b }
 
-func (m *AgentsViewModel) send(from, to string, tokens int) {
+// send starts a packet from one dot to another. Its weight is the bytes the
+// letter or message carried, which the daemon counted; nothing here estimates
+// tokens, because no provider measured them.
+func (m *AgentsViewModel) send(from, to string, bytes int) {
 	a, b := m.nodes[from], m.nodes[to]
 	if a == nil || b == nil || from == to {
 		return
@@ -236,14 +239,14 @@ func (m *AgentsViewModel) send(from, to string, tokens int) {
 	if len(path) == 0 {
 		return
 	}
-	blocks := max(1, min(5, int(math.Round(math.Log2(float64(tokens)/200+1)))))
+	blocks := max(1, min(5, int(math.Round(math.Log2(float64(bytes)/800+1)))))
 	var key string
 	if a.parent == to {
 		key = edgeKey(to, from)
 	} else {
 		key = edgeKey(from, to)
 	}
-	m.packets = append(m.packets, agentPacket{path: path, pos: -float64(blocks), blocks: blocks, hue: a.hue, to: to, tokens: tokens, edge: key})
+	m.packets = append(m.packets, agentPacket{path: path, pos: -float64(blocks), blocks: blocks, hue: a.hue, to: to, bytes: bytes, edge: key})
 	m.heat[key] = 1
 }
 
@@ -261,7 +264,7 @@ func (m *AgentsViewModel) step() {
 		if p.pos-float64(p.blocks) >= float64(len(p.path)-1) {
 			if n := m.nodes[p.to]; n != nil {
 				n.flash = 1
-				m.floats = append(m.floats, agentFloat{x: n.x + 2, y: n.y - 1, text: "▴" + compactCount(p.tokens), hue: p.hue})
+				m.floats = append(m.floats, agentFloat{x: n.x + 2, y: n.y - 1, text: "▴" + compactBytes(p.bytes), hue: p.hue})
 			}
 			continue
 		}
@@ -312,6 +315,18 @@ func compactCount(n int) string {
 		return fmt.Sprintf("%.1fk", float64(n)/1000)
 	}
 	return fmt.Sprintf("%d", n)
+}
+
+// compactBytes is a byte count with its unit: 340B, 12.3kB, 1.5MB.
+func compactBytes(n int) string {
+	switch {
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1fMB", float64(n)/1_000_000)
+	case n >= 1000:
+		return fmt.Sprintf("%.1fkB", float64(n)/1000)
+	default:
+		return fmt.Sprintf("%dB", n)
+	}
 }
 
 var agentGlyphs = map[int]rune{5: '│', 10: '─', 6: '╭', 12: '╮', 3: '╰', 9: '╯', 7: '├', 13: '┤', 14: '┬', 11: '┴', 15: '┼', 1: '│', 4: '│', 2: '─', 8: '─'}
@@ -478,7 +493,7 @@ func (m *AgentsViewModel) drawNodes(c *agentCanvas) {
 			}
 			continue
 		}
-		// The jam: five bars riding the token rate.
+		// The jam: five bars riding the output rate.
 		var bars strings.Builder
 		level := math.Min(1, n.rate/400)
 		for i := range 5 {
@@ -493,8 +508,8 @@ func (m *AgentsViewModel) drawNodes(c *agentCanvas) {
 			barHue = n.hue
 		}
 		c.put(n.x+2, n.y+1, bars.String(), barHue)
-		if n.chars > 0 {
-			c.put(n.x+8, n.y+1, compactCount(n.chars/4), colors.faint)
+		if n.outputBytes > 0 {
+			c.put(n.x+8, n.y+1, compactBytes(n.outputBytes), colors.faint)
 		}
 	}
 	for _, p := range m.packets {

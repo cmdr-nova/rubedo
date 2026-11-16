@@ -14,7 +14,7 @@ import (
 )
 
 // The orchestrator view: every agent in the active session's tree as a dot,
-// drawn in terminal cells. Running agents jam on their token rate, and mail
+// drawn in terminal cells. Running agents jam on their output rate, and mail
 // travels the edges as a packet of blocks. The daemon's agents stream feeds
 // it; the selected agent's tail sits beside it, and what you type goes to
 // that agent as you.
@@ -108,6 +108,7 @@ type agentMail struct {
 type agentNode struct {
 	session                        daemon.Session
 	cursor                         *daemon.Cursor
+	usage                          *daemon.Usage // the provider's report of its latest call, once its session was read
 	latestInput, latestAnswer      string
 	currentRequest, latestProgress string
 	id, parent, name, model        string
@@ -126,7 +127,7 @@ type agentNode struct {
 	phase                          float64
 	createdAt, activityAt          int64 // unix milliseconds; activityAt is a turn's start or end
 	depth                          int
-	chars                          int
+	outputBytes                    int // UTF-8 bytes the agent has written, as the daemon counted them
 	x, y                           int
 	lineKind                       tailKind
 	running, closed                bool
@@ -356,6 +357,7 @@ func (m AgentsViewModel) update(msg tea.Msg) (AgentsViewModel, tea.Cmd) {
 			if msg.Session != nil {
 				n.session = *msg.Session
 				n.cursor = msg.Session.Cursor
+				n.usage = msg.Session.LastUsage()
 			}
 		}
 		n.revision++

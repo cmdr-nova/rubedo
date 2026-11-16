@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"albedo/cli/internal/daemon"
 )
@@ -105,7 +104,7 @@ func (m *AgentsViewModel) apply(event daemon.AgentEvent) (reshaped bool) {
 		}
 		addMail(to, true, m.label(source, fromName))
 		addMail(source, false, m.label(to, ""))
-		m.send(source, to, max(1, bytes/4))
+		m.send(source, to, max(1, bytes))
 		return false
 	}
 	n, ok := m.nodes[id]
@@ -140,9 +139,9 @@ func (m *AgentsViewModel) apply(event daemon.AgentEvent) (reshaped bool) {
 		if event.Status != nil {
 			n.session.Status = *event.Status
 		}
-		delta := max(0, int(event.Activity.OutputScalars)-n.chars)
+		delta := max(0, int(event.Activity.OutputUTF8Bytes)-n.outputBytes)
 		n.rate += float64(delta)
-		n.chars = int(event.Activity.OutputScalars)
+		n.outputBytes = int(event.Activity.OutputUTF8Bytes)
 		n.tail, n.preview = agentTail{}, agentTail{}
 		n.lineKind = tailText
 		n.progressByCallID = nil
@@ -169,13 +168,13 @@ func (m *AgentsViewModel) apply(event daemon.AgentEvent) (reshaped bool) {
 		}
 		if input := event.Activity.LatestInput; input != nil && input.InputID != n.latestInput {
 			if n.latestInput != "" && input.Source == "chat" {
-				m.send(agentsYou, id, max(1, int(input.Bytes)/4))
+				m.send(agentsYou, id, max(1, int(input.Bytes)))
 			}
 			n.latestInput = input.InputID
 		}
 		if answer := event.Activity.LatestAnswer; answer != nil && answer.MessageID != n.latestAnswer {
 			if n.latestAnswer != "" && n.parent == "" && !n.peer {
-				m.send(id, agentsYou, max(1, int(answer.Bytes)/4))
+				m.send(id, agentsYou, max(1, int(answer.Bytes)))
 			}
 			n.latestAnswer = answer.MessageID
 		}
@@ -187,7 +186,7 @@ func (m *AgentsViewModel) apply(event daemon.AgentEvent) (reshaped bool) {
 		}
 	case "text", "thinking":
 		text := event.Text
-		n.chars += utf8.RuneCountInString(text)
+		n.outputBytes += len(text)
 		n.rate += float64(len(text))
 		tail := tailText
 		if kind == "thinking" {
@@ -235,12 +234,12 @@ func (m *AgentsViewModel) apply(event daemon.AgentEvent) (reshaped bool) {
 		m.pushTail(n, tailMeta, "← "+firstLine(text))
 		// Mail already travelled as a packet; a person typing is new.
 		if event.Source == "chat" {
-			m.send(agentsYou, id, max(1, len(text)/4))
+			m.send(agentsYou, id, max(1, len(text)))
 		}
 	case "message":
 		// A root's answer goes back to you.
 		if n.parent == "" && !n.peer {
-			m.send(id, agentsYou, max(1, len(event.Text)/4))
+			m.send(id, agentsYou, max(1, len(event.Text)))
 		}
 	case "error":
 		m.clearProgress(n)
