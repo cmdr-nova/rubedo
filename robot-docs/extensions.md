@@ -125,8 +125,9 @@ The existing SDK modules are:
   extension HTTP services.
 - [`sdk/http_api`](../src/albedo/harness/sdk/http_api.gleam): HTTP failures,
   problem and JSON replies, request decoding through `albedo_json`'s strict
-  decoder with field policy, negotiation, validators, and paging tokens shared
-  with the daemon.
+  decoder with field policy, which representations a route offers,
+  preconditions, revision validators, and paging tokens shared with the daemon.
+  It reads Accept headers through `albedo_web/accept`.
 - [`sdk/worker`](../src/albedo/harness/sdk/worker.gleam): Owned worker startup
   and adoption.
 - [`sdk/host`](../src/albedo/harness/sdk/host.gleam): Context and routes for
@@ -155,14 +156,14 @@ The existing SDK modules are:
   [extension storage](#extension-storage).
 - [`sdk/page`](../src/albedo/harness/sdk/page.gleam): Sidebar rows and command
   argument parsing.
-- [`sdk/http`](../src/albedo/harness/sdk/http.gleam): Buffered HTTP requests and
-  timeout settings. `request` returns status, headers, and bytes, including
-  non-2xx responses. `failure` formats status errors; `locations` follows
-  redirect locations concurrently. The httpc binding
-  [`albedo_httpc`](../src/albedo/harness/sdk/albedo_httpc.erl) owns TLS options
-  and the address-family fallback. Its `get/4` and `request/6` remain for core
-  Erlang callers. Under a proxy route a request goes through `albedo_http`
-  instead.
+- [`sdk/http`](../src/albedo/harness/sdk/http.gleam): Buffered HTTP requests
+  under albedo's network policy. Each call sends through
+  [`albedo_http/buffered`](../packages/albedo_http/src/albedo_http/buffered.gleam)
+  with the caller's route and albedo's trusted roots, and words the failure.
+  Build `buffered.Timeouts` and `buffered.Body`, and read `buffered.Response`.
+  `request` returns status, headers, and bytes, including non-2xx responses.
+  `failure` formats status errors; `locations` follows redirect locations
+  concurrently under the caller's route.
 - [`sdk/settings`](../src/albedo/harness/sdk/settings.gleam): Extension settings
   declarations and decoding.
 - [`sdk/credentials`](../src/albedo/harness/sdk/credentials.gleam): Credential
@@ -317,7 +318,8 @@ Erlang modules with `@external` from an extension.
   crash again, and `finally` for cleanup that must run however a callback ends.
 - [`albedo_clock`](../packages/albedo_clock/src/albedo_clock.gleam): System and
   monotonic clocks in explicit units, timers and sleeps that a test can scale,
-  and UTC and RFC 3339 text. See [clocks](runtime.md#clocks).
+  and UTC and RFC 3339 text. `format_rfc3339` writes the millisecond timestamps
+  HTTP replies carry. See [clocks](runtime.md#clocks).
 - [`albedo_bytes/scalars`](../packages/albedo_bytes/src/albedo_bytes/scalars.gleam):
   Scalar-bounded `length`, `take`, `drop`, and `tail` for previews and names.
   See [Unicode scalar limits](runtime.md#unicode-scalar-limits).
@@ -341,16 +343,12 @@ Erlang modules with `@external` from an extension.
   variable lookup. `lookup` tells an unset variable from an empty one, and `get`
   reads both as `""`. Read a variable during resolution or startup callbacks,
   never while constructing an extension's declaration: a sealed build caches
-  declarations, so a value read there would be frozen into the build.
+  declarations, so a value read there would be frozen into the build. `set` and
+  `unset` change the VM's environment, which every process shares; extensions do
+  not call them.
 - [`albedo_env/log`](../packages/albedo_env/src/albedo_env/log.gleam): Warning,
   error, and debug messages for the daemon's log. Never include secrets or
   tokens.
-- [`albedo_env/file_revision`](../packages/albedo_env/src/albedo_env/file_revision.gleam):
-  A file's size and modification time, for caches derived once per file
-  revision.
-- [`albedo_env/file_status`](../packages/albedo_env/src/albedo_env/file_status.gleam):
-  The kind, size, and permission bits of a path without following a final
-  symbolic link, for checks that a secret file is private before reading it.
 - [`albedo_process/actor_call`](../packages/albedo_process/src/albedo_process/actor_call.gleam):
   Monitored actor calls that answer a timeout or a dead callee as a value.
 - [`albedo_process/memo`](../packages/albedo_process/src/albedo_process/memo.gleam):
@@ -380,6 +378,9 @@ Erlang modules with `@external` from an extension.
 - [`albedo_process/flag`](../packages/albedo_process/src/albedo_process/flag.gleam):
   Flags in the calling process's dictionary that last as long as that process.
   Use a key type your module owns.
+- [`albedo_process/within`](../packages/albedo_process/src/albedo_process/within.gleam):
+  Work on a helper process that the caller gives up on, and kills, at a
+  deadline. See [reuse runtime helpers](contributing.md#reuse-runtime-helpers).
 - [`albedo_process`](../packages/albedo_process/src/albedo_process.gleam):
   Process labels, callback names that leave out a closure's environment, and
   garbage collection once a heap grows.
@@ -398,21 +399,42 @@ Erlang modules with `@external` from an extension.
   with `albedo_http.options()`.
   [`albedo_http/body`](../packages/albedo_http/src/albedo_http/body.gleam) adds
   deferred and digest parts and compression to a request body. See
-  [provider requests](provider-requests.md#transport).
+  [provider requests](provider-requests.md#transport). For a buffered request,
+  call `sdk/http`, which passes albedo's options to `albedo_http/buffered`.
 - [`albedo_sse`](../packages/albedo_sse/src/albedo_sse.gleam): An incremental,
   bounded Server-Sent Events parser.
 - [`albedo_file`](../packages/albedo_file/src/albedo_file.gleam): File reads and
-  private atomic writes by path. Join a name to a home with
-  [`file_status.join`](../packages/albedo_env/src/albedo_env/file_status.gleam).
+  private atomic writes by path. Join a name to a home with `albedo_file.join`.
   `read_optional` distinguishes absence from read failure so a save can preserve
   an unreadable existing file. Bounded prefix and range reads close descriptors
   on every outcome. `write_private` replaces a file through a synced temporary
   file with mode 0600. `with_lock` serializes a complete cache update for one
   path within the VM, waiting `Forever` or `Within` a limit; it is separate from
   credential transactions and does not coordinate other OS processes.
+- [`albedo_file/info`](../packages/albedo_file/src/albedo_file/info.gleam): What
+  a path names, its kind, size, times, mode, device, and inode, following links
+  with `read` or not with `read_link`, and directory listings. A missing path is
+  `Missing`. Check that a secret file is a private regular file with `read_link`
+  before reading it.
+- [`albedo_file/revision`](../packages/albedo_file/src/albedo_file/revision.gleam):
+  A file's size and modification time, for caches derived once per file
+  revision.
+- [`albedo_file/journal`](../packages/albedo_file/src/albedo_file/journal.gleam):
+  Durable group replacement of files through a recovery record. The settings
+  store publishes through it; extensions save settings through `sdk/settings`
+  instead.
 - [`albedo_json`](../packages/albedo_json/src/albedo_json.gleam): Strict JSON
   decoding into native terms that refuses duplicate keys and trailing content,
-  and JSON encoding of native terms.
+  and JSON encoding of native terms. Encode a native term through it rather than
+  binding `json:encode`.
+- [`albedo_image`](../packages/albedo_image/src/albedo_image.gleam): An image's
+  MIME type, dimensions, and size read from canonical base64 PNG, JPEG, or WebP
+  under a caller's byte limit. Admit an image to a request through `sdk/image`,
+  which applies albedo's limit.
+- [`albedo_web/accept`](../packages/albedo_web/src/albedo_web/accept.gleam) and
+  [`albedo_web/etag`](../packages/albedo_web/src/albedo_web/etag.gleam): Accept
+  and Accept-Encoding parsing and ranking, and strong entity tags. An extension
+  service negotiates through `sdk/http_api` and `sdk/service`, not directly.
 - [`albedo_jwt`](../packages/albedo_jwt/src/albedo_jwt.gleam): RS256-signed JWTs
   from a PEM private key, for service-account assertions. The caller chooses the
   claims and their times.
@@ -939,7 +961,8 @@ encoding, and image validation use
 [`sdk/projection`](../src/albedo/harness/sdk/projection.gleam),
 [`sdk/message_content`](../src/albedo/harness/sdk/message_content.gleam),
 [`sdk/note`](../src/albedo/harness/sdk/note.gleam), and
-[`sdk/image`](../src/albedo/harness/sdk/image.gleam).
+[`sdk/image`](../src/albedo/harness/sdk/image.gleam), which reads headers
+through [`albedo_image`](../packages/albedo_image/src/albedo_image.gleam).
 [`sdk/request_history`](../src/albedo/harness/sdk/request_history.gleam) owns
 the request `Prefix` type. Its `last_turn` returns the latest successful
 transcript turn's input identity. Background pings do not replace that

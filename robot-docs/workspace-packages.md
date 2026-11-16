@@ -7,7 +7,7 @@ and Nix derivation.
 
 ## Current packages
 
-Eight packages hold albedo's general BEAM helpers. Each module lives under its
+Eleven packages hold albedo's general helpers. Each module lives under its
 package's name, so the module `albedo_process/memo` is the atom
 `albedo_process@memo`.
 
@@ -17,9 +17,9 @@ package's name, so the module `albedo_process/memo` is the atom
   however a callback ends. Its catches live in `albedo_protect_ffi.erl`.
 - [`albedo_clock`](../packages/albedo_clock/src/albedo_clock.gleam): system and
   monotonic clocks in explicit units, `send_after` and `sleep` through
-  `delay_ms`, calendar parts, `utc_iso`, and `parse_rfc3339`. `set_scale` and
-  `scale` set and read the VM's timer scale; the package reads no environment.
-  See [clocks](runtime.md#clocks).
+  `delay_ms`, calendar parts, `utc_iso`, and `format_rfc3339` and
+  `parse_rfc3339`. `set_scale` and `scale` set and read the VM's timer scale;
+  the package reads no environment. See [clocks](runtime.md#clocks).
 - `albedo_bytes`:
   [`albedo_bytes`](../packages/albedo_bytes/src/albedo_bytes.gleam) compacts,
   validates and searches binaries for protocol decoders, and
@@ -29,10 +29,8 @@ package's name, so the module `albedo_process/memo` is the atom
   ordering, and safe external-term decoding.
 - `albedo_env`:
   [`albedo_env.lookup`](../packages/albedo_env/src/albedo_env.gleam) tells an
-  unset variable from an empty one and `get` reads both as `""`, and
-  `albedo_env/log`, `file_status`, and `file_revision` log a message, describe a
-  path without following a final link, and read or set a file's size and
-  modification time.
+  unset variable from an empty one, `get` reads both as `""`, `set` and `unset`
+  change one, and `albedo_env/log` logs a message.
 - `albedo_process`:
   [`albedo_process`](../packages/albedo_process/src/albedo_process.gleam) labels
   processes and names callbacks, `albedo_process/actor_call` makes monitored
@@ -46,7 +44,8 @@ package's name, so the module `albedo_process/memo` is the atom
   `albedo_process_subscriptions`. Each table is created by the first caller that
   finds none, in an unlinked owner that idles for the VM's lifetime. `pinned`
   keeps values for the VM's lifetime in persistent terms, and `flag` sets flags
-  in the calling process's dictionary.
+  in the calling process's dictionary. `within.run` runs work on a helper it
+  kills at a deadline.
 - `albedo_ports`:
   [`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam) opens
   programs through ports with typed settings and events, selective reads, and
@@ -55,15 +54,46 @@ package's name, so the module `albedo_process/memo` is the atom
 - [`albedo_file`](../packages/albedo_file/src/albedo_file.gleam): whole,
   optional and byte-bounded reads by path; `replace`, an atomic replacement
   through an exclusive temporary file whose mode is set before any byte, and
-  `write_private`, the synced 0600 one; and `with_lock`, a lock per absolute
-  path that waits `Forever` or `Within` a limit. A failed write is a typed
-  `WriteError`. Callers join a name to a directory with
-  `albedo_env/file_status.join`.
+  `write_private`, the synced 0600 one; `with_lock`, a lock per absolute path
+  that waits `Forever` or `Within` a limit; and `join`. A failed write is a
+  typed `WriteError`.
+  - [`albedo_file/info`](../packages/albedo_file/src/albedo_file/info.gleam):
+    what a path names, read through links or not, and directory listings, from
+    OTP's `#file_info{}` record. A missing path is `Missing`, any other failure
+    `Unreadable(reason)`.
+  - [`albedo_file/revision`](../packages/albedo_file/src/albedo_file/revision.gleam):
+    a file's size and modification time, read and set.
+  - [`albedo_file/journal`](../packages/albedo_file/src/albedo_file/journal.gleam):
+    durable replacement of several files in one directory as a group. `commit`
+    makes a private record holding every replacement durable before it replaces
+    any file, and `recover` finishes a recorded group however far it got. A
+    `Journal` names the record, the atom tagging its term `{Tag, 1, Files}`, its
+    size limit, and a `check` run before recording and before replay. Failures
+    are typed and name the step. The caller holds the lock.
 - [`albedo_json`](../packages/albedo_json/src/albedo_json.gleam): `decode` reads
   exactly one JSON value into native terms and answers a typed `DuplicateKey`,
   `TrailingContent`, or `Invalid`; `encode` and `to_json` write a native term.
   OTP's `json:decode/3` takes its object callbacks from Gleam, so the package
-  has no Erlang module.
+  has no Erlang module. Albedo encodes native terms through it rather than
+  binding `json:encode`.
+- [`albedo_sqlite`](../packages/albedo_sqlite/src/albedo_sqlite/readers.gleam):
+  SQLite in WAL mode beside one writer. `albedo_sqlite/readers` is a pool of
+  `query_only` connections that runs queued callbacks in arrival order, and
+  `albedo_sqlite/checkpoint` backfills the WAL on a connection of its own with
+  passive checkpoints, never opening the `-shm` file. Both stop with the process
+  that started them, and a failed start is gleam_otp's `actor.StartError`. The
+  pool's process is labelled `albedo_sqlite_readers`.
+- [`albedo_image`](../packages/albedo_image/src/albedo_image.gleam): what a
+  canonical base64 PNG, JPEG or WebP says about itself. `inspect` reads its MIME
+  type, dimensions and decoded size under a caller's byte limit and checks the
+  stream is whole; `matches` checks stored data against an `Image` reading only
+  a header prefix where it can.
+- `albedo_web`: server-side HTTP semantics over plain strings.
+  [`albedo_web/accept`](../packages/albedo_web/src/albedo_web/accept.gleam)
+  parses Accept-style headers into ranges with qualities, skipping empty
+  elements, and answers the quality of a media type or a content coding;
+  [`albedo_web/etag`](../packages/albedo_web/src/albedo_web/etag.gleam) makes
+  strong entity tags.
 
 Two packages hold albedo's outbound HTTP client.
 
@@ -71,6 +101,14 @@ Two packages hold albedo's outbound HTTP client.
   HTTP/1.1 client over a socket the calling process owns. `open`, `open_method`,
   and `open_once` take `Options`: `route`, `trust`, and `guard`. `options()` is
   direct, trusts OTP's store, and checks nothing.
+  - [`albedo_http/buffered`](../packages/albedo_http/src/albedo_http/buffered.gleam):
+    `send` reads a whole response under the same `Options`. A direct route
+    without a guard goes through OTP's httpc, IPv6 first, with verified TLS from
+    `trust` on every request, so an HTTPS redirect is verified too; a proxy
+    route or a guarded request goes through the streaming client under one
+    deadline. Failures are typed: `UnsupportedMethod`, `Httpc(reason)`, or
+    `Stream(error)`. `locations` resolves redirects concurrently under the
+    options it is given. Only the private `exchange` calls httpc.
   - [`albedo_http/route`](../packages/albedo_http/src/albedo_http/route.gleam):
     `Direct`, or `Proxy(scheme, host, port)` over SOCKS5, SOCKS5 with remote
     names, or HTTP CONNECT. A kept connection is reused only on its own route.
@@ -122,11 +160,25 @@ albedo's pages. For outbound HTTP, `sdk/network` resolves a service's route from
 settings, and
 [`network_context.connection_options`](../src/albedo/harness/sdk/network_context.gleam)
 passes the current route and the roots
-[`harness/trust`](../src/albedo/harness/trust.gleam) filters. A parallel map's
+[`harness/trust`](../src/albedo/harness/trust.gleam) filters.
+[`sdk/http`](../src/albedo/harness/sdk/http.gleam) passes those options to
+`albedo_http/buffered` on every call and words its failures. A parallel map's
 workers keep the caller's route when it passes `network_context.carried` as
 `map_carrying`'s `carry`. A stored image is a deferred part, and Claude's
 billing digest a digest part; see
 [provider requests](provider-requests.md#transport).
+
+The other packages leave albedo's contracts in albedo as well.
+[`sdk/store`](../src/albedo/harness/sdk/store.gleam) owns the writer, the schema
+and the store's lifecycle, and starts `albedo_sqlite`'s pools and checkpointer.
+[`sdk/image`](../src/albedo/harness/sdk/image.gleam) applies the provider image
+limit to `albedo_image` and builds the request's `types.Image`.
+[`sdk/http_api`](../src/albedo/harness/sdk/http_api.gleam) decides which
+representations a route offers and answers its problems, preconditions, revision
+validators and paging tokens.
+[`sdk/settings_store`](../src/albedo/harness/sdk/settings_store.gleam) holds the
+home's lock and passes `albedo_file/journal` its publishable documents, limits
+and JSON-object check, and words each failure.
 
 Two packages implement AWS protocols for the Bedrock extension.
 
@@ -160,6 +212,9 @@ albedo_process   -> albedo_protect, albedo_clock
 albedo_ports     -> albedo_protect, albedo_clock
 albedo_file      -> albedo_protect, albedo_process
 albedo_json      -> albedo_protect
+albedo_sqlite    -> albedo_clock, albedo_process
+albedo_image        (none)
+albedo_web       -> albedo_bytes
 albedo_http      -> albedo_protect, albedo_clock, albedo_bytes
 albedo_sse       -> albedo_bytes
 albedo_oauth     -> albedo_clock
@@ -208,9 +263,8 @@ and registered process name a package adds must not collide with any other in
 the release. Keep them all under the package's name: a package's Erlang binding
 takes a name such as `albedo_protect_ffi`, since the Gleam module
 `albedo_protect` owns the atom `albedo_protect`, and its registered owners take
-names such as `albedo_process_lock`. Albedo's httpc binding was renamed
-`albedo_httpc` so that `albedo_http` could be the HTTP package's top-level
-module. [priv/boot-modules.txt](../priv/boot-modules.txt) and
+names such as `albedo_process_lock`. The buffered client binds httpc from Gleam
+and adds no Erlang module. [priv/boot-modules.txt](../priv/boot-modules.txt) and
 [priv/ready-modules.txt](../priv/ready-modules.txt) list modules by atom, so a
 module moved into a package must be renamed there.
 [test/manual/record_boot_modules.py](../test/manual/record_boot_modules.py)
@@ -226,8 +280,9 @@ affected in practice, because the digest also covers files that embed the
 daemon's store path, which changes when a package does. Restart the daemon after
 changing only a package until the digest covers every workspace application.
 Since the clock, protect, byte, environment, process, port, file and JSON
-helpers, the HTTP client, the SSE parser, and the OAuth and JWT pieces moved
-into packages, a change to any of them falls in this gap too.
+helpers, the HTTP clients, the SSE parser, the OAuth and JWT pieces, the SQLite
+pool and checkpointer, image headers, negotiation, and the settings journal
+moved into packages, a change to any of them falls in this gap too.
 
 ## Nix
 
@@ -241,6 +296,10 @@ manifest locks beside its own, so a `../<name>` path dependency resolves in the
 sandbox. [default.nix](../nix/packages/default.nix) exposes each as
 `packages.<name>` and `checks.<name>`, so `nix build .#aws_sigv4` builds one and
 `nix flake check` tests all of them.
+
+The package build has rebar3 with the `pc` plugin, which the NIF build of
+esqlite, under sqlight, loads, so a package may depend on sqlight as
+`albedo_sqlite` does.
 
 [daemon.nix](../nix/packages/daemon.nix) compiles the packages from source as
 path dependencies. Its source includes each package's `gleam.toml` and `src`

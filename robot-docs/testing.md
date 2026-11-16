@@ -168,8 +168,10 @@ transfer carries.
 through a private copy of the runner's sealed daemon. The
 [fixture](../test/e2e/antigravity_support.py) replaces the
 [`albedo_http`](workspace-packages.md) client's `destination` function and the
-non-streaming httpc binding, `albedo_httpc`, in that copy and reseals it before
-boot. Production endpoints and profile settings remain unchanged.
+buffered client's `exchange`, its only call into httpc, in that copy and reseals
+it before boot. The fixture refuses a build in which another function of
+`albedo_http/buffered` calls httpc. Production endpoints and profile settings
+remain unchanged.
 
 The [route guard](../test/e2e/albedo_antigravity_offline.erl) accepts only the
 exact inference URL, the dummy bearer token, and the fixture's marked home. The

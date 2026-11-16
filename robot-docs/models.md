@@ -21,7 +21,7 @@ lookup uses. The
 owns isolated parsing, the persisted index, and publication of the provider and
 model maps together. It parses one file revision once. A revision is the file's
 size and modification time from
-[`albedo_env/file_revision`](../packages/albedo_env/src/albedo_env/file_revision.gleam).
+[`albedo_file/revision`](../packages/albedo_file/src/albedo_file/revision.gleam).
 One caller parses a revision while the others wait on the catalog's
 [`albedo_file`](../packages/albedo_file/src/albedo_file.gleam) path lock. The
 maps are shared through

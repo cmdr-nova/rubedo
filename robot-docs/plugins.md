@@ -284,7 +284,11 @@ event stream with `406 not_acceptable`.
 [`sdk/http_api`](../src/albedo/harness/sdk/http_api.gleam) owns the HTTP
 contract that extension services share with the daemon. It defines `Failure`,
 problem and bounded JSON replies, strict body and query decoding, `Accept`
-negotiation, validators, timestamps, and paging tokens. The daemon's
+negotiation, preconditions, revision validators, and paging tokens. It ranks
+Accept headers with
+[`albedo_web/accept`](../packages/albedo_web/src/albedo_web/accept.gleam); a
+content validator is `albedo_web/etag.strong`, and a timestamp
+`albedo_clock.format_rfc3339`. The daemon's
 [HTTP adapter](../src/albedo/daemon/http_api.gleam) imports these definitions
 and keeps session creation, input admission, ACP attachment, and daemon failure
 codes. Extensions import the SDK module, never the daemon adapter.

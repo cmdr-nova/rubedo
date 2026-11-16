@@ -71,10 +71,14 @@ service's route; a spawned worker keeps its caller's route through `carried`,
 which is also the `carry` a
 [parallel map](../packages/albedo_process/src/albedo_process/parallel.gleam)
 takes in `map_carrying`. `connection_options()` turns the current route, with
-albedo's trusted roots, into the options a streaming connection opens with;
-stream_http, [`sdk/http`](../src/albedo/harness/sdk/http.gleam), MCP's HTTP
-transport, and Codex image generation pass it. Do not set process-wide proxy
-environment variables or the global `httpc` proxy to route one service.
+albedo's trusted roots, into the options a connection opens with; stream_http,
+[`sdk/http`](../src/albedo/harness/sdk/http.gleam), MCP's HTTP transport, and
+Codex image generation pass it. `sdk/http` passes it to
+[`albedo_http/buffered`](../packages/albedo_http/src/albedo_http/buffered.gleam),
+which sends a direct request through httpc and a proxied one through the
+streaming client, and verifies HTTPS against those roots either way. Do not set
+process-wide proxy environment variables or the global `httpc` proxy to route
+one service.
 
 [`extension`](../src/albedo/harness/sdk/extension.gleam) routes model provider
 requests, streams, catalogs, and search by extension id. [Quota](quota.md) and

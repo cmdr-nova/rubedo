@@ -350,11 +350,13 @@ endpoint-compatible selected saved keys, then its environment keys. These
 policies live in each provider's `accounts.gleam`, not in a universal resolver.
 
 Exa reads its `exa.apiKey` service section through `credentials.service`.
-[`http.gleam`](../src/albedo/harness/sdk/http.gleam) owns ordinary GET/JSON POST
-bindings with explicit request/connect timeouts. Streaming, provider status
-interpretation, and authentication policy remain with their existing owners. MCP
-credentials retain their stricter permission checks and resource-bound OAuth
-owner; ordinary service reads do not replace that contract.
+[`http.gleam`](../src/albedo/harness/sdk/http.gleam) sends ordinary GET and JSON
+POST requests with explicit request and connect timeouts, through
+[`albedo_http/buffered`](../packages/albedo_http/src/albedo_http/buffered.gleam)
+under the caller's route. Streaming, provider status interpretation, and
+authentication policy remain with their existing owners. MCP credentials retain
+their stricter permission checks and resource-bound OAuth owner; ordinary
+service reads do not replace that contract.
 
 ## Related pages
 

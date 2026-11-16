@@ -116,10 +116,13 @@ provider resolution, and legacy null behavior.
 [`sdk/settings_store`](../src/albedo/harness/sdk/settings_store.gleam) uses a
 home lock and a durable `.settings-recovery` record for grouped changes. Lock
 holders recover a committed record before reading or writing settings. Recovery
-publishes destination files sequentially, then removes the record. The lock
-coordinates participating readers. It does not make the sequence atomic to
-external filesystem readers. Recovery errors report the failed step without
-exposing journal bytes, which can contain credentials.
+publishes destination files sequentially, then removes the record.
+[`albedo_file/journal`](../packages/albedo_file/src/albedo_file/journal.gleam)
+writes and replays the record, the term `{settings_group, 1, Documents}`; the
+settings store chooses which documents a group may replace, their limits, and
+the messages. The lock coordinates participating readers. It does not make the
+sequence atomic to external filesystem readers. Recovery errors report the
+failed step without exposing journal bytes, which can contain credentials.
 
 The store answers failures as values. `lock` passes a `LockFailure` to its
 `unavailable` callback: `Busy` when the lock stayed held for 20 seconds, or
