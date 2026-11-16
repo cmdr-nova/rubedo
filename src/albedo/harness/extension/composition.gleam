@@ -440,6 +440,22 @@ pub fn python_modules(composition: Composition) -> List(String) {
   }
 }
 
+/// The modules a composition of `extensions` loads from their static
+/// declarations, with `hook`: what a spare imports before any session adopts
+/// it. A managed plugin prepares per session, so the modules it adds (an
+/// editor's `mcp`) and whether it hooks are unknown until then; `hook` is
+/// counted because default sessions hook (agents does). An extension whose
+/// module should load early declares it in a `ToolPlugin`.
+pub fn declared_python_modules(
+  extensions: List(extension.Extension),
+) -> List(String) {
+  extensions
+  |> list.flat_map(extension.declared)
+  |> list.flat_map(fn(value) { value.python_modules })
+  |> list.unique
+  |> list.append(["hook"])
+}
+
 /// Every session command, in registry order. One list feeds the CLI menu,
 /// the kernel bindings, and the aggregate command routes.
 /// Every session command, scoped like `tools`: each runs with its own

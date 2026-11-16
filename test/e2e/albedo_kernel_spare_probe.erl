@@ -8,7 +8,7 @@ run_json(Id, Cwd, ChangedBundle) ->
     Ledger = 'albedo@harness@runtime':ledger(Runtime),
     Owner = 'albedo@harness@sdk@store':owner(Ledger),
     Host = fun(_, _) -> <<"{\"ok\":true,\"value\":null}">> end,
-    {ok, Spare} = 'albedo@harness@kernel@driver':start_spare(Owner),
+    {ok, Spare} = 'albedo@harness@kernel@driver':start_spare(Owner, [<<"run">>]),
     true = 'albedo@harness@kernel@driver':spare_current(Spare),
     case ChangedBundle of
         <<>> ->
@@ -32,7 +32,7 @@ run_json(Id, Cwd, ChangedBundle) ->
         Path = <<Cwd/binary, "/namespace.state">>,
         {ok, _} = 'albedo@harness@kernel':snapshot(Kernel, Path, 5000),
         {ok, nil} = 'albedo@harness@kernel@driver':stop(Kernel),
-        {ok, Spare2} = 'albedo@harness@kernel@driver':start_spare(Owner),
+        {ok, Spare2} = 'albedo@harness@kernel@driver':start_spare(Owner, [<<"run">>]),
         {ok, {Restored, _}} = 'albedo@harness@kernel':open_with_spare(
             Ledger, Id, Cwd, Host, [<<"run">>], {some, Spare2}
         ),
@@ -158,10 +158,10 @@ stop_json() ->
             stop -> ok
         end
     end),
-    {ok, Spare} = 'albedo@harness@kernel@driver':start_spare(Owner),
+    {ok, Spare} = 'albedo@harness@kernel@driver':start_spare(Owner, [<<"run">>]),
     {ok, nil} = 'albedo@harness@kernel@driver':stop_spare(Spare),
     false = 'albedo@harness@kernel@driver':spare_current(Spare),
-    {ok, Spare2} = 'albedo@harness@kernel@driver':start_spare(Owner),
+    {ok, Spare2} = 'albedo@harness@kernel@driver':start_spare(Owner, [<<"run">>]),
     Owner ! stop,
     Wait = fun
         Again(0) ->

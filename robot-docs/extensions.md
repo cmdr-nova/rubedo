@@ -983,6 +983,12 @@ an interface to its host routes, not a separate permission grant. Its module is
 `python_modules`. See
 [add a Python binding](../docs/extensions.md#add-a-python-binding).
 
+Declare a binding's module in a static `ToolPlugin` unless whether it loads
+depends on the session, as the editor's `mcp` does. Spares import the modules
+that the harness base and the default extensions declare statically before a
+session adopts them. A module named only by a managed plugin loads at adoption
+instead. See [fresh spare kernels](kernel.md#fresh-spare-kernels).
+
 An extension owns the tables it creates. Keep SQL that names those tables inside
 the owning extension and expose operations through its interfaces. Declare them
 as described in [extension storage](#extension-storage). The

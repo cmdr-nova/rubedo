@@ -18,6 +18,7 @@ import albedo/harness/runtime/upgrade
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/store
+import albedo/shared
 import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference.{type Reference}
@@ -257,12 +258,13 @@ fn start(
     runtime_state.Abandoned(request, kind <> " worker exited before reporting")
   }
   case request {
-    runtime_state.WarmSpare(ticket) ->
+    runtime_state.WarmSpare(ticket) -> {
+      let preload = shared.read(state.installed).preload
       work(
         state,
         Some(request),
         fn() {
-          protect.attempt(fn() { python.start_spare(runtime_owner) })
+          protect.attempt(fn() { python.start_spare(runtime_owner, preload) })
           |> result.replace_error(python.Unavailable("spare worker exited"))
           |> result.flatten
         },
@@ -280,6 +282,7 @@ fn start(
           runtime_state.SpareAbandoned(ticket),
         ),
       )
+    }
     runtime_state.StopSpare(ticket, spare) ->
       work(
         state,

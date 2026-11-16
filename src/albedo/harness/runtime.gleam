@@ -280,15 +280,17 @@ pub fn start_with_config(
         "extension " <> failure.name <> " is quarantined: " <> failure.reason,
       )
     })
+    let harness = base.contribution()
     let installed =
       shared.publish(runtime_state.Installed(
-        base.contribution(),
+        harness,
         installed,
         default_enabled,
         quarantined,
         extension.followers(config.extensions),
         extension.schedules(config.extensions),
         extension.key_environment(config.extensions),
+        selection.preload_modules(harness, installed, default_enabled),
       ))
     let admission =
       admission.start(

@@ -670,6 +670,21 @@ pub fn overrides(
   )
 }
 
+/// The Python modules a spare imports ahead of adoption: those the harness
+/// base and the built-in default selection declare. Users' changes to the
+/// defaults are left out so the list stays fixed for the daemon's life, and
+/// one zygote serves every spare; a module it misses loads at adoption.
+pub fn preload_modules(
+  harness: extension.Extension,
+  installed: List(extension.Extension),
+  defaults: List(String),
+) -> List(String) {
+  composition.declared_python_modules([
+    harness,
+    ..select(installed, defaults, [])
+  ])
+}
+
 /// A compaction strategy the session enabled by name displaces one that only
 /// the defaults enable, as with a default strategy installed after the choice.
 /// A name no installed extension has selects nothing, so a saved choice for

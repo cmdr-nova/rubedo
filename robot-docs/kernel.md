@@ -110,7 +110,8 @@ resolves through the package rather than `sys.path`, as
 directory back on `sys.path` to fix a missing module: a workspace file would
 then shadow it.
 [kernel_lazy_imports_test.py](../test/harness/kernel_lazy_imports_test.py)
-imports each booted plugin package's submodules after that switch.
+imports every plugin module, then each plugin package's submodules after that
+switch.
 
 ## Execution and results
 
@@ -375,6 +376,27 @@ opens that use a spare. [albedo_spare.py](../priv/python/albedo_spare.py)
 implements the Python spare path. Keep adoption and cleanup in those owners
 rather than adding another pool in daemon handlers. See
 [extension lifecycle guidance](contributing.md#preserve-extension-lifecycle-boundaries).
+
+A spare imports some plugin modules before adoption, so the adopting session
+only calls their `setup`. The runtime computes that list once at startup with
+[`selection.preload_modules`](../src/albedo/harness/extension/selection.gleam):
+the modules that the harness base and the built-in default extensions declare in
+static plugins, plus `hook`. It passes the list to `albedo_spare.py` and
+`albedo_zygote.py` as a JSON argument. Do not keep a module list in Python. A
+module outside the list loads at adoption, before the workspace enters
+`sys.path`, like a cold kernel's modules. Users' default changes are left out,
+so every spare and the one zygote import the same list for the daemon's life.
+
+The list does not cover every shipped module. A zygote exits after a minute
+without forks, and from then on each kernel it forked keeps the modules it
+imported as private memory. Every plugin module together cost about 3.1 MB of
+USS over the bare spare, against 1.1 MB for the default list. Most of the
+difference is `colab`, which pulls in `http.client` and `urllib.request` through
+`proxy`. Importing a module can also have effects: `cua` registers itself as
+`cua` in `sys.modules`, which would shadow a workspace module of that name in
+sessions that never enabled it.
+[python_modules_test.gleam](../test/harness/python_modules_test.gleam) checks
+that every declared and preloaded name is a shipped module.
 
 ## Related pages
 

@@ -25,7 +25,7 @@
     rebind_caller/1,
     release_and_await_finished/3,
     unknown_spare_budget/0,
-    gate_spare/1,
+    gate_spare/2,
     with_runtime_cleanup/3
 ]).
 
@@ -180,7 +180,7 @@ unknown_spare_budget() ->
         code:purge(Copy)
     end.
 
-gate_spare(Runtime) ->
+gate_spare(Runtime, _Modules) ->
     Parent = self(),
     Custodian = spawn(fun() ->
         Monitor = monitor(process, Runtime),

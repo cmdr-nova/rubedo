@@ -1,9 +1,9 @@
 """Fork fresh spares from one interpreter that already imported the kernel (Linux).
 
-    albedo_zygote.py <socket-path>
+    albedo_zygote.py <socket-path> [<preload-json>]
 
-Imports what a spare imports, freezes the heap so children share its pages,
-prints `{"ready": bundle}`, then forks one child per connection to the unix
+Imports what a spare imports, with the plugin modules the daemon lists, freezes
+the heap so children share its pages, prints `{"ready": bundle}`, then forks one child per connection to the unix
 socket. The child serves albedo_spare's stdio protocol over that connection;
 once the bundle has changed, the connection gets `{"stale": bundle}` instead.
 The zygote stays single-threaded, so forking is safe; it exits on stdin EOF
@@ -50,10 +50,10 @@ def child(connection: socket.socket, bundle: str) -> None:
     albedo_spare.main(bundle)
 
 
-def main(path: str) -> None:
+def main(path: str, modules: list[str]) -> None:
     if os.getpgrp() != os.getpid():
         os.setsid()
-    bundle = albedo_spare.preimport()
+    bundle = albedo_spare.preimport(modules)
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     directory, name = os.path.split(path)
     os.chdir(directory)
@@ -92,4 +92,4 @@ def main(path: str) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], albedo_spare.preload(sys.argv[2:]))

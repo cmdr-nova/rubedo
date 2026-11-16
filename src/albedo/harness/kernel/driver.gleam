@@ -824,8 +824,8 @@ pub fn stop_recorded(
   }
 }
 
-pub fn start_spare(owner: Pid) -> Result(Spare, Error) {
-  spare.start(owner, cleanup_spare) |> result.map_error(Unavailable)
+pub fn start_spare(owner: Pid, modules: List(String)) -> Result(Spare, Error) {
+  spare.start(owner, modules, cleanup_spare) |> result.map_error(Unavailable)
 }
 
 pub fn stop_spare(spare: Spare) -> Result(Nil, String) {

@@ -44,8 +44,12 @@ pub fn bloated(kernel: Kernel) -> Bool {
   driver.bloated(kernel)
 }
 
-pub fn start_spare(owner: process.Pid) -> Result(Spare, Error) {
-  driver.start_spare(owner) |> result.map_error(from_driver)
+/// A spare for `owner` that has imported `modules` (`albedo_plugins` names).
+pub fn start_spare(
+  owner: process.Pid,
+  modules: List(String),
+) -> Result(Spare, Error) {
+  driver.start_spare(owner, modules) |> result.map_error(from_driver)
 }
 
 pub fn stop_spare(spare: Spare) -> Result(Nil, String) {

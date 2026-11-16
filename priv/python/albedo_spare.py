@@ -12,16 +12,24 @@ import albedo_bundle
 import albedo_cells
 import albedo_proc
 
-# Import trusted packaged modules only; setup needs the adopting session's host.
-PREIMPORT = (
-    "run work mail agents paperclips artifacts files memory commands remote browser web_search skills hook"
-).split()
+
+def preload(argv: list[str]) -> list[str]:
+    """The plugin modules the daemon passed as the JSON list in `argv`, the
+    ones its default sessions declare (`selection.preload_modules`); none
+    when it passed none."""
+    names = json.loads(argv[0]) if argv else []
+    if not isinstance(names, list) or not all(
+        isinstance(name, str) and name.isidentifier() for name in names
+    ):
+        raise ValueError(f"invalid spare preload list: {argv[0]!r}")
+    return names
 
 
-def preimport() -> str:
-    """Import the packaged plugins; returns the bundle digest they came from."""
+def preimport(modules: list[str]) -> str:
+    """Import packaged plugin modules; returns the bundle digest they came
+    from. Only imports them: setup needs the adopting session's host."""
     bundle = albedo_bundle.digest()
-    for name in PREIMPORT:
+    for name in modules:
         importlib.import_module("albedo_plugins." + name)
     return bundle
 
@@ -33,7 +41,7 @@ def main(bundle: str | None = None) -> None:
     if os.getpgrp() != os.getpid():
         os.setsid()
     if bundle is None:
-        bundle = preimport()
+        bundle = preimport(preload(sys.argv[2:]))
     print(
         json.dumps(
             {

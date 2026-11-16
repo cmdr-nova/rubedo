@@ -57,6 +57,9 @@ pub type Installed {
     /// The key environment lookups of every declared extension, quarantined
     /// ones included, which every key account reader is given.
     keys: KeyEnvironment,
+    /// The Python modules every spare imports before adoption
+    /// (`selection.preload_modules`).
+    preload: List(String),
   )
 }
 

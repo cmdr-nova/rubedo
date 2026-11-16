@@ -72,13 +72,16 @@ pub fn calls(custodian: Pid) -> Subject(Call) {
   )
 }
 
-/// Starts a custodian for `owner`. It ends with the owner.
+/// Starts a custodian for `owner` over a spare that has imported `modules`.
+/// It ends with the owner.
 pub fn start(
   owner: Pid,
+  modules: List(String),
   cleanup: fn(Dynamic) -> Result(Nil, String),
 ) -> Result(Spare, String) {
   let reply = process.new_subject()
-  let pid = process.spawn_unlinked(fn() { custodian(owner, reply, cleanup) })
+  let pid =
+    process.spawn_unlinked(fn() { custodian(owner, modules, reply, cleanup) })
   let monitor = process.monitor(pid)
   let selector =
     process.new_selector()
@@ -182,22 +185,23 @@ type Readied {
 
 fn custodian(
   owner: Pid,
+  modules: List(String),
   parent: Subject(Result(Spare, String)),
   cleanup: fn(Dynamic) -> Result(Nil, String),
 ) -> Nil {
   process.trap_exits(True)
   let watch = process.monitor(owner)
-  let readied = case zygote_path(owner) {
+  let readied = case zygote_path(owner, modules) {
     Some(path) ->
       case ready(connect_channel(path), Some(watch)) {
-        StaleZygote -> ready(spare_port(), Some(watch))
+        StaleZygote -> ready(spare_port(modules), Some(watch))
         NotReady(reason) -> {
           native.log(ZygoteForkFailed(reason))
-          ready(spare_port(), Some(watch))
+          ready(spare_port(modules), Some(watch))
         }
         forked -> forked
       }
-    None -> ready(spare_port(), Some(watch))
+    None -> ready(spare_port(modules), Some(watch))
   }
   case readied {
     Imported(channel, fields) ->
@@ -255,7 +259,7 @@ pub fn hold(
   spare
 }
 
-fn spare_port() -> Result(Channel, String) {
+fn spare_port(modules: List(String)) -> Result(Channel, String) {
   case python_tree.paths() {
     Error(python_tree.Unavailable(reason)) -> Error(reason)
     Ok(#(python, bridge)) -> {
@@ -270,12 +274,18 @@ fn spare_port() -> Result(Channel, String) {
           "-u",
           script,
           getenv.lookup("ALBEDO_HOME") |> option.unwrap(""),
+          preload_argument(modules),
         ]),
         native.Env(environment.clean()),
       ])
       |> result.map(PortChannel)
     }
   }
+}
+
+/// The modules a spare or the zygote imports, as its last argument.
+fn preload_argument(modules: List(String)) -> String {
+  json.to_string(json.array(modules, json.string))
 }
 
 fn connect_channel(path: String) -> Result(Channel, String) {
@@ -678,14 +688,16 @@ fn zygote_ask(holder: Pid, asker: Asker) -> Option(String) {
   path
 }
 
-/// The zygote's socket for `owner`, or None to use a port.
-fn zygote_path(owner: Pid) -> Option(String) {
+/// The zygote's socket for `owner`, or None to use a port. The first spare
+/// starts the zygote with its `modules`; the runtime passes every spare the
+/// same list.
+fn zygote_path(owner: Pid, modules: List(String)) -> Option(String) {
   case launch.zygote_enabled() {
     False -> None
     True -> {
       let holder = case native.whereis_pid(zygote_name()) {
         Some(holder) -> holder
-        None -> zygote_holder(owner)
+        None -> zygote_holder(owner, modules)
       }
       zygote_ask(holder, OwnerAsker(owner))
     }
@@ -694,13 +706,13 @@ fn zygote_path(owner: Pid) -> Option(String) {
 
 /// The holder is registered before it starts, so spares warming together
 /// share one zygote rather than one of them starting a spare directly.
-fn zygote_holder(owner: Pid) -> Pid {
+fn zygote_holder(owner: Pid, modules: List(String)) -> Pid {
   let go = atom.to_dynamic(atom.create("albedo_zygote_start"))
   let pid =
     process.spawn_unlinked(fn() {
       let started = process.unsafely_create_subject(process.self(), go)
       let _ = process.receive_forever(started)
-      zygote_start(owner)
+      zygote_start(owner, modules)
     })
   case native.register(zygote_name(), pid) {
     Ok(Nil) -> {
@@ -710,14 +722,14 @@ fn zygote_holder(owner: Pid) -> Pid {
     Error(Nil) -> {
       process.kill(pid)
       case native.whereis_pid(zygote_name()) {
-        None -> zygote_holder(owner)
+        None -> zygote_holder(owner, modules)
         Some(holder) -> holder
       }
     }
   }
 }
 
-fn zygote_start(owner: Pid) -> Nil {
+fn zygote_start(owner: Pid, modules: List(String)) -> Nil {
   native.label("albedo_zygote", "")
   let watch = process.monitor(owner)
   let directory =
@@ -738,7 +750,7 @@ fn zygote_start(owner: Pid) -> Nil {
           native.UseStdio,
           native.Eof,
           native.Hide,
-          native.Args(["-u", script, path]),
+          native.Args(["-u", script, path, preload_argument(modules)]),
           native.Env(environment.clean()),
         ])
       {

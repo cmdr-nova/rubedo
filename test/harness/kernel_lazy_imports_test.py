@@ -18,17 +18,21 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 PYTHON = ROOT / "priv/python"
 
-# Boot as a spare does, leave sys.path as albedo_cells.main does, then import
-# every submodule of each plugin package that booted.
+# Boot as a spare does, with every plugin module a session might load, leave
+# sys.path as albedo_cells.main does, then import every submodule of each
+# plugin package that booted.
 PROBE = """
 import importlib
 import pkgutil
 import sys
 
 sys.path.insert(0, sys.argv[1])
+import albedo_plugins
 import albedo_spare
 
-albedo_spare.preimport()
+albedo_spare.preimport(
+    [info.name for info in pkgutil.iter_modules(albedo_plugins.__path__)]
+)
 sys.path[0] = ""
 packages = [
     module
