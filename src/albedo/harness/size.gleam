@@ -134,15 +134,6 @@ pub fn total_tokens(total: Total) -> Int {
   total.measured + total.estimated
 }
 
-/// How `size` was taken, in the words the inspector and logs show.
-pub fn describe(size: Size) -> String {
-  case size {
-    Measured(_, CountEndpoint) -> "counted by the provider"
-    Measured(_, ReportedUsage) -> "from the provider's reported usage"
-    Estimated(_, correction) -> "estimated, " <> describe_correction(correction)
-  }
-}
-
 pub fn describe_total(total: Total) -> String {
   let measured = case total.measured, total.counted {
     0, _ -> "no provider numbers"

@@ -315,19 +315,10 @@ pub fn retire_generation(
   )
 }
 
-/// Stop whatever the session's kernel became after kernel work ended without
-/// reporting: the handle that work was given, if any, then the recorded
-/// kernel. `after` runs once the stop has been attempted. An unconfirmed stop
-/// fences the session through `failed_stops` until a later stop confirms.
-pub fn reconcile(
-  state: runtime_state.State,
-  id: String,
-  known: Option(runtime_state.Session),
-  after: fn() -> Nil,
-) -> runtime_state.State {
-  reconcile_held(state, id, None, known, after)
-}
-
+/// Stop the known and recorded kernel after work ended without reporting,
+/// retaining the generation's cleanup credit. `after` runs once the stop has
+/// been attempted. An unconfirmed stop fences the session through
+/// `failed_stops` until a later stop confirms.
 pub fn reconcile_generation(
   state: runtime_state.State,
   id: String,

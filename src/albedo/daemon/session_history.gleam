@@ -162,20 +162,6 @@ pub fn ensure_history(
   }
 }
 
-/// The model inputs of the transcript through `upper`, the boundary a turn's
-/// opening commit left, for a worker to send. It reads the rows itself and
-/// projects them once, saving any result it had to move beside its call.
-pub fn opening_inputs(
-  ledger: store.Store,
-  session: String,
-  provider: String,
-  protocol: types.Protocol,
-  upper: Int,
-) -> Result(List(types.Input), String) {
-  opening_entries(ledger, session, provider, protocol, upper)
-  |> result.map(list.map(_, fn(entry) { entry.input }))
-}
-
 /// The projected transcript entries through `upper` with their timestamps.
 pub fn opening_entries(
   ledger: store.Store,
@@ -582,18 +568,6 @@ fn publish_entry(
       rest,
     )
   }
-}
-
-/// Read-only projection: legacy result moves are settled only in memory.
-pub fn inputs_through(
-  ledger: store.Store,
-  session: String,
-  provider: String,
-  protocol: types.Protocol,
-  upper: Int,
-) -> Result(List(types.Input), String) {
-  entries_through(ledger, session, provider, protocol, upper)
-  |> result.map(list.map(_, fn(entry) { entry.input }))
 }
 
 /// Read-only projected entries through `upper` preserving source timestamps.

@@ -279,16 +279,6 @@ fn account_fast_mode(
   }
 }
 
-/// A successful refresh identifies the bearer that supplied the account's
-/// metadata. Another refresh between validation and reading fails closed.
-pub fn blue_models(
-  home: String,
-  access: String,
-  account: String,
-) -> Result(List(String), String) {
-  blue_models_at(home, access, account, clock.os_system_ms(), fetch)
-}
-
 /// Scripted transport seam for account/bearer capability regressions.
 pub fn blue_models_at(
   home: String,

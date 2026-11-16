@@ -6,7 +6,6 @@ import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/usage
 import albedo/harness/sdk/http_api
 import albedo/harness/sdk/store
-import albedo/text_scalars
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -20,10 +19,6 @@ import sqlight
 /// It is the same quoted SHA-256 that `http_api.etag` produces.
 pub fn fingerprint(encoded: String) -> String {
   http_api.etag(encoded)
-}
-
-pub fn scalar_prefix(text: String, limit: Int) -> String {
-  text_scalars.take(text, limit)
 }
 
 /// Canonical message descriptor shared by direct inputs and child creation.
