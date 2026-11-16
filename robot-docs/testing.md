@@ -78,6 +78,52 @@ scenario that owns that home. Run the script on the scratch root to clear
 processes left by an interrupted run. That also stops the daemons of a gate
 still running in another checkout.
 
+## Mixed-version moves
+
+[`move_versions_test.py`](../test/e2e/move_versions_test.py) moves sessions
+between this checkout's daemon and an older reference daemon, in both
+directions. Both run as peer daemons. The move is the real one, over the
+loopback ssh that `move_test.py` uses. Each session carries a transcript, kernel
+cells, a memory note, a work item, a vent, a delivered webhook letter, a
+schedule, and a workspace link. The scenario finishes the checklist and runs a
+cell and a turn on the target. A third scenario adds a column only this daemon
+has to `sessions`. It checks that the reference refuses the manifest at staging
+with `transfer_version` and that the source keeps the session. The rules these
+scenarios check are in
+[moves between versions](workspaces.md#moves-between-versions).
+
+[test/reference-daemon.sh](../test/reference-daemon.sh) pins the reference
+commit in `REFERENCE`. Albedo has no release tags, so the pin is a commit on
+`main`. The script extracts it with `git archive`, builds it with that commit's
+own `test/snapshot-daemon.sh` and its CLI, and prints the directory. It fetches
+the commit first when a shallow clone lacks it. Builds are cached under
+`ALBEDO_REFERENCE_CACHE`, which defaults to `~/.cache/albedo-reference`, one
+directory per commit. A cold build took 37 s on a developer machine with warm
+Hex and Go module caches. A cached run returns at once. CI keeps the directory
+in its `albedo-reference` cache, keyed by the script, so `./test.sh --full`
+builds it once per pin.
+
+Bump the pin when a commit that users run lands, such as one deployed to another
+host, or when the reference falls back past a transfer protocol change.
+
+1. Set `REFERENCE` to the full commit hash.
+2. Run `nix develop -c python3 test/e2e/run.py move_versions_test.py`.
+3. Report any failure as an incompatibility between the two builds. Do not
+   loosen an assertion to make it pass.
+
+[`areas.toml`](../test/e2e/areas.toml) selects the file for changes to transfer
+code, adapters, migrations, and the core tables in `conversation.gleam` and
+`mail.gleam`. A schema change in another owner reaches it only through
+`./test.sh --full`. Run it directly after adding a column or table that a
+transfer carries.
+
+The move from this daemon to the reference is marked `expectedFailure`. Commit
+`4de2d000` added the carried columns `sessions.pending_switch_caller`,
+`pending_switch_provider`, `pending_switch_model` and `mail.held_until`, and the
+carried table `session_side_questions`. The reference refuses that manifest with
+`core/sessions here lacks pending_switch_caller, pending_switch_provider, pending_switch_model`.
+Remove the mark with the fix.
+
 ## Offline Antigravity scenarios
 
 [`antigravity_test.py`](../test/e2e/antigravity_test.py) drives the real adapter
@@ -112,3 +158,4 @@ checks are separate from the automated gate.
 - [Change guidance](contributing.md)
 - [Gleam lint](gleam-lint.md)
 - [Storage migrations](migrations.md)
+- [Workspaces and moves](workspaces.md)

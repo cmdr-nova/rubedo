@@ -59,6 +59,29 @@ After a move, extensions reach the session's new daemon through
 `extension.Daemon.tell_refused` and `hook_gone`. These callbacks keep relay and
 refusal behavior with [`moves`](../src/albedo/daemon/moves.gleam).
 
+### Moves between versions
+
+A move runs between daemons of different builds when both speak the same
+`transfer.protocol`. The source checks the target's protocol before it exports.
+Moves must work in both directions, to an older daemon as well as from one. The
+target refuses a segment at staging in `transfers.known` when:
+
+- its owner is an extension the target lacks (`transfer_unsupported`)
+- its table is one that owner does not carry there (`transfer_unsupported`)
+- its table version differs (`transfer_version`)
+- it has a column the target's table lacks (`transfer_version`, as
+  `owner/table here lacks column`)
+
+The manifest lists every carried table and every column, including empty ones. A
+new column or table in a carried table therefore breaks moves to older daemons.
+Keep new local state in a table no transfer carries, as
+[extensions](extensions.md) describes. Keep adapter names stable, because the
+target finds a segment's adapter by its owner name. Settle imported rows from an
+older daemon in the adapter's `activate`.
+[`move_versions_test.py`](../test/e2e/move_versions_test.py) moves sessions both
+ways between this checkout and a pinned older build. See
+[mixed-version moves](testing.md#mixed-version-moves).
+
 ## Browsing
 
 [`folders.directory`](../src/albedo/daemon/folders.gleam) returns a directory
@@ -72,3 +95,4 @@ unavailable host is a distinct failure from a missing local directory.
 - [Change guidance](contributing.md)
 - [Worktrees](worktrees.md)
 - [Session attachment](sessions.md)
+- [Test execution](testing.md)
