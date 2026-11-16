@@ -523,8 +523,9 @@ Mark a migration `Breaking` when a build without it would misread or lose the
 extension's data, for example after a rename or a format rewrite. The host
 records a breaking migration's name in the home before it writes, and a build
 that does not know the name refuses that home. Prefix the name with the
-extension's name, never change it, and keep a breaking migration declared after
-it has nothing left to do. See [downgrades](migrations.md#downgrades).
+extension's name and never change it. When you remove a breaking migration, or
+the extension that declares it, add its name to `migrations.retired`. See
+[downgrades](migrations.md#downgrades).
 
 ### Public features own their tables
 

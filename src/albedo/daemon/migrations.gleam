@@ -23,9 +23,11 @@ type Step {
   )
 }
 
-/// Breaking core migrations whose step was removed. A home may record them,
-/// so their names stay known for good.
-const retired: List(String) = []
+/// Every breaking migration whose declaration this build no longer carries:
+/// a core step that was removed, or an extension migration, including one
+/// whose whole extension was removed. A home may record them, so their names
+/// stay known for good. This is the one list for every owner.
+pub const retired: List(String) = []
 
 /// Upgrade image storage, classify transcript rows, note which profiles wrote
 /// each session's rows, move session prompts to their own table, then move
@@ -71,7 +73,7 @@ pub fn run(
   })
 }
 
-/// Every core migration name a home may record, retired ones included.
+/// The name of every core step.
 pub fn names() -> List(String) {
-  list.append(list.map(steps(), fn(step) { step.name }), retired)
+  list.map(steps(), fn(step) { step.name })
 }

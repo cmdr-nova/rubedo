@@ -127,10 +127,11 @@ too.
    is not recorded.
 
 Never rename a migration or reuse a name. Once a home records a name, every
-later build must know it. When a breaking core step is removed, move its name to
-`retired` in [migrations.gleam](../src/albedo/daemon/migrations.gleam). Keep an
-extension's breaking migration declared, with a `run` or `apply` that does
-nothing.
+later build must know it. When you remove a breaking migration's declaration,
+move its name to `retired` in
+[migrations.gleam](../src/albedo/daemon/migrations.gleam). This covers a core
+step, an extension migration, and every breaking migration of an extension that
+is removed whole. `retired` is the one list for every owner.
 
 ### Homes from before the record
 

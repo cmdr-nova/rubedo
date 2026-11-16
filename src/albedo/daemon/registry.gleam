@@ -536,16 +536,24 @@ pub fn unknown_migrations(
   home: String,
   installed: List(extension.Extension),
 ) -> Result(List(String), String) {
-  migration.unknown(home <> "/albedo.sqlite", known_migrations(installed))
+  migration.unknown(
+    home <> "/albedo.sqlite",
+    known_migrations(installed, migrations.retired),
+  )
 }
 
-/// Every migration this build declares, core, kernel, and `installed`
-/// extensions', whether breaking or not.
-pub fn known_migrations(installed: List(extension.Extension)) -> List(String) {
+/// Every migration this build knows: those it declares, core, kernel, and
+/// `installed` extensions', whether breaking or not, and the `retired` ones
+/// it no longer declares.
+pub fn known_migrations(
+  installed: List(extension.Extension),
+  retired: List(String),
+) -> List(String) {
   list.flatten([
     migrations.names(),
     [cell_images.name],
     extension.migration_names(installed),
+    retired,
   ])
 }
 

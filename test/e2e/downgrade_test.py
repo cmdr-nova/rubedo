@@ -18,7 +18,7 @@ import urllib.error
 from contextlib import closing
 
 from harness import Provider, alive, operation_id, peer_daemon, text
-from reference_support import run_reference
+from reference_support import run_current, run_reference
 
 PROFILE = "downgrade"
 FUTURE = "from_a_newer_build"
@@ -125,6 +125,14 @@ class Downgrades(unittest.TestCase):
         self.assertNotEqual(body(daemon, "/server")["digest"], upgraded_by)
         self.assertTrue(self.said(daemon, session, "kept across the rollback"))
         self.assertEqual(body(daemon, f"/sessions/{session}")["id"], session)
+        # The older build writes, and this build opens the home again.
+        written = self.converse(daemon, "written by the older build")
+
+        daemon.restart(prepare=lambda: run_current(daemon))
+
+        self.assertEqual(body(daemon, "/server")["digest"], upgraded_by)
+        self.assertTrue(self.said(daemon, session, "kept across the rollback"))
+        self.assertTrue(self.said(daemon, written, "written by the older build"))
 
     def test_a_home_with_an_unknown_breaking_migration_is_refused_unwritten(self):
         daemon = peer_daemon("downgrade-refused", self.prepare)

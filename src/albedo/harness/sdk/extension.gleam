@@ -730,9 +730,9 @@ pub type McpServers {
 
 /// Every migration has a `name`, unique across the daemon and stable forever:
 /// a home records a breaking one under it, and a daemon that finds a name it
-/// does not know refuses that home. Prefix it with the extension's name. Keep
-/// a breaking migration declared after it has nothing left to do, with a `run`
-/// or `apply` that does nothing, so its name stays known.
+/// does not know refuses that home. Prefix it with the extension's name. When
+/// a breaking migration, or its whole extension, is removed, its name moves to
+/// `retired` in `albedo/daemon/migrations`, so it stays known.
 pub type Migration {
   /// Applied immediately after the owning extension creates its tables, in
   /// the same transaction as its record when it is breaking.

@@ -29,3 +29,12 @@ def run_reference(daemon):
     daemon.env["ALBEDO_DAEMON"] = str(build / "daemon" / "albedo-daemon")
     daemon.env["ALBEDO_TEST_CLI"] = str(build / "albedo")
     daemon.env["ALBEDO_ROOT"] = str(build / "src")
+
+
+def run_current(daemon):
+    """Undo `run_reference`: `daemon`'s next boot runs this checkout again."""
+    for key in ("ALBEDO_DAEMON", "ALBEDO_TEST_CLI", "ALBEDO_ROOT"):
+        if key in daemon.pristine_env:
+            daemon.env[key] = daemon.pristine_env[key]
+        else:
+            daemon.env.pop(key, None)
