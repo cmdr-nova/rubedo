@@ -82,7 +82,7 @@ pub fn activation_json(activation: catalog.Activation) -> json.Json {
     #("name", json.string(activation.name)),
     #("description", json.string(activation.description)),
     #("source", json.string(activation.source)),
-    #("scope", json.string(activation.scope)),
+    #("scope", json.string(catalog.scope_name(activation.scope))),
     #("arguments", json.string(activation.arguments)),
     #("instructions", json.string(activation.instructions)),
   ])

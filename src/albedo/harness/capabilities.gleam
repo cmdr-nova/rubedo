@@ -11,6 +11,29 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import sqlight
 
+pub type CapabilityKind {
+  Skills
+  Instructions
+  Mcp
+}
+
+pub fn kind_name(kind: CapabilityKind) -> String {
+  case kind {
+    Skills -> "skills"
+    Instructions -> "instructions"
+    Mcp -> "mcp"
+  }
+}
+
+pub fn parse_kind(name: String) -> Result(CapabilityKind, Nil) {
+  case name {
+    "skills" -> Ok(Skills)
+    "instructions" -> Ok(Instructions)
+    "mcp" -> Ok(Mcp)
+    _ -> Error(Nil)
+  }
+}
+
 pub opaque type Preferences {
   Unscoped
   Scoped(config: Dynamic, overrides: Dict(#(String, String), Bool))
@@ -50,7 +73,7 @@ pub fn load(
 /// Unspecified capabilities are enabled.
 pub fn enabled(
   preferences: Preferences,
-  kind: String,
+  kind: CapabilityKind,
   name: String,
 ) -> Result(Bool, String) {
   choices(preferences, kind, name)
@@ -69,7 +92,7 @@ pub fn validate_preferences(preferences: Preferences) -> Result(Nil, String) {
 /// in full before a mutation or snapshot.
 pub fn choices(
   preferences: Preferences,
-  kind: String,
+  kind: CapabilityKind,
   name: String,
 ) -> Result(#(Option(Bool), Option(Bool), Bool), String) {
   case preferences {
@@ -83,8 +106,10 @@ pub fn choices(
         )
         decode.success(named)
       }
-      let group = decode.optional_field(kind, None, choice, decode.success)
-      let override = dict.get(overrides, #(kind, name)) |> option.from_result
+      let group =
+        decode.optional_field(kind_name(kind), None, choice, decode.success)
+      let override =
+        dict.get(overrides, #(kind_name(kind), name)) |> option.from_result
       let decoder = {
         use global <- decode.optional_field("global", None, group)
         decode.success(#(
@@ -111,8 +136,8 @@ pub fn validate(config: Dynamic) -> Result(Nil, String) {
 }
 
 fn validate_scope(fields: Dict(String, Dynamic)) -> Result(Nil, String) {
-  list.try_each(["skills", "instructions", "mcp"], fn(kind) {
-    use choices <- result.try(section(fields, kind))
+  list.try_each([Skills, Instructions, Mcp], fn(kind) {
+    use choices <- result.try(section(fields, kind_name(kind)))
     list.try_each(dict.values(choices), fn(value) {
       decode.run(value, decode.bool)
       |> result.replace_error("invalid settings")

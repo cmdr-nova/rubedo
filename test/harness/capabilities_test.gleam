@@ -32,31 +32,37 @@ pub fn selection_snapshot_survives_replacement_test() -> Nil {
     )
   let assert Ok(snapshot) =
     capabilities.load(home, Some(#(storage.host(ledger), "session")))
-  capabilities.enabled(snapshot, "skills", "demo") |> should.equal(Ok(False))
+  capabilities.enabled(snapshot, capabilities.Skills, "demo")
+  |> should.equal(Ok(False))
   let _ =
     write(
       home,
       "capabilities.json",
       "{\"global\":{\"skills\":{\"demo\":true}}}",
     )
-  capabilities.enabled(snapshot, "skills", "demo") |> should.equal(Ok(False))
+  capabilities.enabled(snapshot, capabilities.Skills, "demo")
+  |> should.equal(Ok(False))
   let assert Ok(updated) =
     capabilities.load(home, Some(#(storage.host(ledger), "session")))
-  capabilities.enabled(updated, "skills", "demo") |> should.equal(Ok(True))
+  capabilities.enabled(updated, capabilities.Skills, "demo")
+  |> should.equal(Ok(True))
   let assert Ok(_) =
     store.write(ledger, "INSERT INTO session_selection VALUES(?,?,?,?)", [
       sqlight.text("session"),
-      sqlight.text("skills"),
+      sqlight.text(capabilities.kind_name(capabilities.Skills)),
       sqlight.text("demo"),
       sqlight.int(0),
     ])
-  capabilities.enabled(updated, "skills", "demo") |> should.equal(Ok(True))
+  capabilities.enabled(updated, capabilities.Skills, "demo")
+  |> should.equal(Ok(True))
   let assert Ok(overridden) =
     capabilities.load(home, Some(#(storage.host(ledger), "session")))
-  capabilities.enabled(overridden, "skills", "demo") |> should.equal(Ok(False))
+  capabilities.enabled(overridden, capabilities.Skills, "demo")
+  |> should.equal(Ok(False))
   let _ = write(home, "capabilities.json", "invalid json")
   let assert Ok(unscoped) = capabilities.load(home, None)
-  capabilities.enabled(unscoped, "skills", "demo") |> should.equal(Ok(True))
+  capabilities.enabled(unscoped, capabilities.Skills, "demo")
+  |> should.equal(Ok(True))
   store.close(ledger)
   cleanup(root)
 }

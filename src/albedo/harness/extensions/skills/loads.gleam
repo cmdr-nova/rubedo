@@ -7,6 +7,7 @@ import albedo/harness/sdk/storage
 import albedo/harness/skills/catalog
 import gleam/dynamic/decode
 import gleam/json
+import gleam/option
 import sqlight
 
 pub type Loaded {
@@ -48,7 +49,7 @@ pub fn record(
     [
       sqlight.text(session),
       sqlight.text(load.name),
-      sqlight.text(load.scope),
+      sqlight.text(catalog.scope_name(load.scope)),
       sqlight.text(load.source),
       sqlight.int(now),
       sqlight.int(now),
@@ -73,7 +74,13 @@ pub fn list(
       use first_at <- decode.field(4, decode.int)
       use last_at <- decode.field(5, decode.int)
       decode.success(Loaded(
-        catalog.Load(name, scope, source),
+        catalog.Load(
+          name,
+          catalog.parse_scope(scope)
+            |> option.from_result
+            |> option.unwrap(catalog.User),
+          source,
+        ),
         count,
         first_at,
         last_at,
@@ -85,7 +92,7 @@ pub fn list(
 pub fn to_json(loaded: Loaded) -> json.Json {
   json.object([
     #("name", json.string(loaded.load.name)),
-    #("scope", json.string(loaded.load.scope)),
+    #("scope", json.string(catalog.scope_name(loaded.load.scope))),
     #("source", json.string(loaded.load.source)),
     #("count", json.int(loaded.count)),
     #("first_loaded_at", json.int(loaded.first_at)),

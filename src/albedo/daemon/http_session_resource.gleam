@@ -14,6 +14,7 @@ import albedo/daemon/session
 import albedo/daemon/shell_commands
 import albedo/daemon/side_question
 import albedo/daemon/turn
+import albedo/harness/capability_catalog
 import albedo/harness/extension/selection
 import albedo/harness/runtime
 import albedo/harness/sdk/history
@@ -282,7 +283,7 @@ pub fn encode(
                       json.object(
                         capture.composition.discovery.candidates
                         |> list.filter(fn(candidate) {
-                          candidate.kind == kind.1
+                          capability_catalog.kind_name(candidate.kind) == kind.1
                         })
                         |> list.map(fn(candidate) {
                           #(

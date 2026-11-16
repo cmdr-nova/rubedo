@@ -9,6 +9,7 @@ import albedo/daemon/session_history
 import albedo/daemon/session_provider
 import albedo/daemon/session_state
 import albedo/daemon/turn
+import albedo/harness/capability_catalog
 import albedo/harness/context_limits
 import albedo/harness/extension/selection
 import albedo/harness/kernel/base
@@ -629,7 +630,8 @@ fn resolve_choices(
               list.try_map(requested, fn(choice) {
                 case
                   list.find(catalog.candidates, fn(row) {
-                    row.kind == group.1 && row.id == choice.0
+                    capability_catalog.kind_name(row.kind) == group.1
+                    && row.id == choice.0
                   })
                 {
                   Ok(row) -> {
@@ -680,7 +682,8 @@ fn resolve_choices(
       let defaults =
         catalog.candidates
         |> list.filter(fn(row) {
-          row.kind == "extension" && option.unwrap(row.global_preference, False)
+          row.kind == capability_catalog.Extension
+          && option.unwrap(row.global_preference, False)
         })
         |> list.map(fn(row) { row.id })
       use _ <- result.try(

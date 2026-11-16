@@ -2,6 +2,7 @@
 //// it: the discovery inventory, the desired selection and its revision, and
 //// the observation an HTTP caller or the session actor reads.
 
+import albedo/harness/capability_catalog
 import albedo/harness/extension/composition
 import albedo/harness/extension/selection
 import albedo/harness/runtime/catalog as session_catalog
@@ -207,7 +208,8 @@ pub fn observe_composition_value(
       discovery,
       discovery.candidates
         |> list.filter(fn(candidate) {
-          candidate.kind == "extension" && candidate.effective_enabled
+          candidate.kind == capability_catalog.Extension
+          && candidate.effective_enabled
         })
         |> list.map(fn(candidate) { candidate.id }),
     )
@@ -226,7 +228,9 @@ pub fn observe_composition_value(
   let availability =
     list.map(
       discovery.candidates
-        |> list.filter(fn(candidate) { candidate.kind == "extension" }),
+        |> list.filter(fn(candidate) {
+          candidate.kind == capability_catalog.Extension
+        }),
       fn(candidate) {
         #(
           candidate.id,

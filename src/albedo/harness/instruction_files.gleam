@@ -326,7 +326,7 @@ fn select(
     list.try_map(files, fn(file) {
       capabilities.enabled(
         preferences,
-        "instructions",
+        capabilities.Instructions,
         scope(file.location) <> ":" <> file.display,
       )
       |> result.map(fn(enabled) { #(file, enabled) })

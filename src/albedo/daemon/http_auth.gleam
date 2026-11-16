@@ -6,6 +6,7 @@ import albedo/daemon/core_settings
 import albedo/daemon/http_api
 import albedo/daemon/registry.{type Config, type Message}
 import albedo/daemon/settings
+import albedo/harness/capability_catalog
 import albedo/harness/extension/selection
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
@@ -550,9 +551,9 @@ fn resolve_global_capabilities(
         "candidate has no preference key",
       ))
       use kind <- result.try(case candidate.kind {
-        "skill" -> Ok("skills")
-        "instruction" -> Ok("instructions")
-        "mcp" -> Ok("mcp")
+        capability_catalog.Skill -> Ok("skills")
+        capability_catalog.Instruction -> Ok("instructions")
+        capability_catalog.Mcp -> Ok("mcp")
         _ -> Error("extension defaults belong to the extensions settings group")
       })
       use _ <- result.try(case choice.1 {

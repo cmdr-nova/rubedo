@@ -32,6 +32,7 @@ import albedo/daemon/turn
 import albedo/daemon/uploads
 import albedo/daemon/usage
 import albedo/harness/cache_ttl
+import albedo/harness/capability_catalog
 import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
@@ -540,10 +541,10 @@ pub fn catalog(
       |> list.filter(fn(candidate) {
         case kind {
           "" -> True
-          "extensions" -> candidate.kind == "extension"
-          "skills" -> candidate.kind == "skill"
-          "instructions" -> candidate.kind == "instruction"
-          "mcp" -> candidate.kind == "mcp"
+          "extensions" -> candidate.kind == capability_catalog.Extension
+          "skills" -> candidate.kind == capability_catalog.Skill
+          "instructions" -> candidate.kind == capability_catalog.Instruction
+          "mcp" -> candidate.kind == capability_catalog.Mcp
           _ -> False
         }
       })
@@ -980,7 +981,7 @@ fn prepare_input(
       use selected <- result.try(
         list.find(snapshot.candidates, fn(candidate) {
           candidate.id == candidate_id
-          && candidate.kind == "skill"
+          && candidate.kind == capability_catalog.Skill
           && candidate.valid
           && candidate.eligible
           && candidate.shadowed_by == None

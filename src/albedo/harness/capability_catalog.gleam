@@ -17,10 +17,26 @@ pub type Extensions {
   Extensions(skills: Bool, instructions: Bool, fingerprint: String)
 }
 
+pub type CandidateKind {
+  Extension
+  Skill
+  Instruction
+  Mcp
+}
+
+pub fn kind_name(kind: CandidateKind) -> String {
+  case kind {
+    Extension -> "extension"
+    Skill -> "skill"
+    Instruction -> "instruction"
+    Mcp -> "mcp"
+  }
+}
+
 pub type Candidate {
   Candidate(
     id: String,
-    kind: String,
+    kind: CandidateKind,
     title: String,
     description: Option(String),
     source: String,
@@ -90,12 +106,12 @@ pub fn inspect(
     list.try_map(discovered_skills.candidates, fn(skill) {
       use #(global, override, effective) <- result.try(choices(
         preferences,
-        "skills",
+        capabilities.Skills,
         skill.name,
       ))
       Ok(Candidate(
         skill.id,
-        "skills",
+        Skill,
         option.unwrap(skill.name, source_title(skill.source)),
         skill.description,
         skill.source,
@@ -115,12 +131,12 @@ pub fn inspect(
     list.try_map(discovered_instructions.candidates, fn(file) {
       use #(global, override, effective) <- result.try(capabilities.choices(
         preferences,
-        "instructions",
+        capabilities.Instructions,
         file.key,
       ))
       Ok(Candidate(
         file.id,
-        "instructions",
+        Instruction,
         file.display,
         None,
         file.path,
@@ -157,7 +173,7 @@ pub fn inspect(
 
 fn choices(
   preferences: capabilities.Preferences,
-  kind: String,
+  kind: capabilities.CapabilityKind,
   key: Option(String),
 ) -> Result(#(Option(Bool), Option(Bool), Bool), String) {
   case key {

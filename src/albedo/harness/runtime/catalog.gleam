@@ -30,7 +30,7 @@ import sqlight
 pub type Candidate {
   Candidate(
     id: String,
-    kind: String,
+    kind: capability_catalog.CandidateKind,
     title: String,
     description: String,
     source: String,
@@ -260,7 +260,7 @@ pub fn inspect_with(
     list.map(summaries, fn(summary) {
       Candidate(
         summary.name,
-        "extension",
+        capability_catalog.Extension,
         summary.name,
         summary.description,
         "installed",
@@ -287,8 +287,8 @@ pub fn inspect_with(
       Candidate(
         candidate.id,
         case candidate.kind {
-          "skills" -> "skill"
-          _ -> "instruction"
+          capability_catalog.Skill -> capability_catalog.Skill
+          _ -> capability_catalog.Instruction
         },
         candidate.title,
         option.unwrap(candidate.description, ""),
@@ -312,12 +312,12 @@ pub fn inspect_with(
     list.try_map(definitions, fn(definition) {
       use choices <- result.try(capabilities.choices(
         preferences,
-        "mcp",
+        capabilities.Mcp,
         definition.0,
       ))
       Ok(Candidate(
         definition.0,
-        "mcp",
+        capability_catalog.Mcp,
         definition.0,
         "MCP server",
         "settings",
@@ -352,7 +352,9 @@ pub fn inspect_with(
         captured.info.cwd,
         observed_inputs.basis,
         candidates
-          |> list.filter(fn(candidate) { candidate.kind != "extension" })
+          |> list.filter(fn(candidate) {
+            candidate.kind != capability_catalog.Extension
+          })
           |> list.map(fn(candidate) {
             #(
               candidate.kind,

@@ -13,6 +13,29 @@ import gleam/option.{type Option, None}
 import gleam/result
 import gleam/string
 
+pub type SkillScope {
+  BuiltIn
+  Workspace
+  User
+}
+
+pub fn scope_name(scope: SkillScope) -> String {
+  case scope {
+    BuiltIn -> "built-in"
+    Workspace -> "workspace"
+    User -> "user"
+  }
+}
+
+pub fn parse_scope(name: String) -> Result(SkillScope, Nil) {
+  case name {
+    "built-in" -> Ok(BuiltIn)
+    "workspace" -> Ok(Workspace)
+    "user" -> Ok(User)
+    _ -> Error(Nil)
+  }
+}
+
 pub type Skill {
   Skill(
     name: String,
@@ -22,7 +45,7 @@ pub type Skill {
     resolved_source: String,
     selection_identity: String,
     /// Where the skill was discovered: "workspace", "user", or "built-in".
-    scope: String,
+    scope: SkillScope,
   )
 }
 
@@ -67,7 +90,7 @@ pub type Activation {
     name: String,
     description: String,
     source: String,
-    scope: String,
+    scope: SkillScope,
     arguments: String,
     instructions: String,
   )
@@ -146,7 +169,7 @@ pub fn scan_at(
 
 /// The discovery root an installed `SKILL.md` path sits under. Native
 /// discovery joins the roots it scans lexically, so a prefix decides it.
-fn scope(path: String, project: String, builtin: String) -> String {
+fn scope(path: String, project: String, builtin: String) -> SkillScope {
   let under = fn(root) {
     let prefix = case string.ends_with(root, "/") {
       True -> root
@@ -155,9 +178,9 @@ fn scope(path: String, project: String, builtin: String) -> String {
     root != "" && string.starts_with(path, prefix)
   }
   case under(builtin), under(project) {
-    True, _ -> "built-in"
-    False, True -> "workspace"
-    False, False -> "user"
+    True, _ -> BuiltIn
+    False, True -> Workspace
+    False, False -> User
   }
 }
 
@@ -249,7 +272,7 @@ pub fn activation_prompt(activation: Activation) -> String {
       #("name", json.string(activation.name)),
       #("description", json.string(activation.description)),
       #("source", json.string(activation.source)),
-      #("scope", json.string(activation.scope)),
+      #("scope", json.string(scope_name(activation.scope))),
       #("arguments", json.string(activation.arguments)),
       #("instructions", json.string(activation.instructions)),
     ]),
@@ -278,7 +301,7 @@ pub fn mention_prompt(
                 #("name", json.string(activation.name)),
                 #("description", json.string(activation.description)),
                 #("source", json.string(activation.source)),
-                #("scope", json.string(activation.scope)),
+                #("scope", json.string(scope_name(activation.scope))),
                 #("instructions", json.string(activation.instructions)),
               ])
             }),
@@ -296,13 +319,13 @@ const activation_preamble =
 
 /// One skill a session loaded: its name, scope, and installed `SKILL.md`.
 pub type Load {
-  Load(name: String, scope: String, source: String)
+  Load(name: String, scope: SkillScope, source: String)
 }
 
 pub fn load_json(load: Load) -> json.Json {
   json.object([
     #("name", json.string(load.name)),
-    #("scope", json.string(load.scope)),
+    #("scope", json.string(scope_name(load.scope))),
     #("source", json.string(load.source)),
   ])
 }
@@ -356,7 +379,8 @@ fn activation_fields(prompt: String) -> Option(#(Load, String)) {
         use kind <- decode.field("type", decode.string)
         use name <- decode.field("name", decode.string)
         use source <- decode.field("source", decode.string)
-        use scope <- decode.optional_field("scope", "", decode.string)
+        use scope_name <- decode.optional_field("scope", "user", decode.string)
+        let scope = parse_scope(scope_name) |> result.unwrap(User)
         use arguments <- decode.optional_field("arguments", "", decode.string)
         let fields = #(Load(name, scope, source), arguments)
         case kind {

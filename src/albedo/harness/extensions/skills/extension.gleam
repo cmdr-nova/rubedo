@@ -84,7 +84,7 @@ fn prepare(
     list.try_fold(discovered.skills, [], fn(acc, skill) {
       use enabled <- result.try(capabilities.enabled(
         preferences,
-        "skills",
+        capabilities.Skills,
         skill.name,
       ))
       Ok(case enabled {

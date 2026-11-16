@@ -284,7 +284,7 @@ fn selected(
         decode.run(config, decode.at(["enabled"], decode.dynamic))
         |> result.unwrap(dynamic.bool(True))
         |> decode.run(decode.bool)
-      case enabled, capabilities.enabled(preferences, "mcp", name) {
+      case enabled, capabilities.enabled(preferences, capabilities.Mcp, name) {
         Ok(True), Ok(True) -> Ok(True)
         Ok(False), _ -> Ok(False)
         _, Ok(False) -> Ok(False)

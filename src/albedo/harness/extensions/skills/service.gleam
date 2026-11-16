@@ -5,6 +5,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/page
 import albedo/harness/sdk/storage
+import albedo/harness/skills/catalog
 import gleam/http.{Get}
 import gleam/http/request
 import gleam/http/response
@@ -55,7 +56,7 @@ pub fn sidebar(
       page.Row(
         item.load.name,
         item.load.name,
-        item.load.scope,
+        catalog.scope_name(item.load.scope),
         page.Muted,
         item.load.source,
       )

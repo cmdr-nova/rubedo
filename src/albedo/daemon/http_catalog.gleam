@@ -1,5 +1,6 @@
 //// Protocol 3 catalog encoding from native discovery facts.
 
+import albedo/harness/capability_catalog
 import albedo/harness/extension/shelves
 import albedo/harness/kernel/base
 import albedo/harness/runtime
@@ -48,7 +49,7 @@ pub fn global_extensions(
 pub fn encode(candidate: session_catalog.Candidate) -> json.Json {
   json.object([
     #("id", json.string(candidate.id)),
-    #("kind", json.string(candidate.kind)),
+    #("kind", json.string(capability_catalog.kind_name(candidate.kind))),
     #("title", json.string(candidate.title)),
     #("description", json.string(candidate.description)),
     #("source", json.string(candidate.source)),
@@ -230,7 +231,7 @@ pub fn native_commands(
     installed
     |> list.filter(fn(item) {
       list.any(discovery.candidates, fn(candidate) {
-        candidate.kind == "extension"
+        candidate.kind == capability_catalog.Extension
         && candidate.id == item.name
         && candidate.valid
         && candidate.eligible
@@ -253,7 +254,7 @@ pub fn native_commands(
   let skill_inputs =
     discovery.candidates
     |> list.filter(fn(candidate) {
-      candidate.kind == "skill"
+      candidate.kind == capability_catalog.Skill
       && candidate.valid
       && candidate.eligible
       && candidate.effective_enabled

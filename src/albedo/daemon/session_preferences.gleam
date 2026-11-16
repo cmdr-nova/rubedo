@@ -2,6 +2,7 @@
 //// the database. The file owner removes imported fields after the SQL commit.
 
 import albedo/daemon/session_configuration
+import albedo/harness/capability_catalog
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/store
@@ -165,9 +166,10 @@ pub fn migrate(
                   list.map(entries, fn(entry) {
                     let #(kind, key, enabled) = entry
                     let candidate_kind = case kind {
-                      "skills" -> "skill"
-                      "instructions" -> "instruction"
-                      _ -> kind
+                      "skills" -> capability_catalog.Skill
+                      "instructions" -> capability_catalog.Instruction
+                      "mcp" -> capability_catalog.Mcp
+                      _ -> capability_catalog.Extension
                     }
                     let candidate =
                       catalog.candidates
