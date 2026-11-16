@@ -159,6 +159,10 @@ helper before using it to understand which state it changes.
 - [`tethers_check.py`](tethers_check.py): runs movement and layout flows and
   checks new stale-tether records after each board's initial settle. Inspect
   initial errors and ordinary page errors separately.
+- [`image_gallery_check.py`](image_gallery_check.py): exercises uploaded and
+  tool image navigation, dialog focus and teardown, original links, and
+  desktop/phone sizing in light and dark themes. It saves interaction captures
+  and changes the seed's hello chat.
 - [`artifact_touch_check.py`](artifact_touch_check.py): exercises artifact touch
   behavior and changes preferences and boards. Use a disposable run.
 

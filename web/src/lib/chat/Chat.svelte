@@ -94,6 +94,7 @@
   import { Transcript, type Displayed, type Made } from '../transcript.svelte';
   import Composer from './Composer.svelte';
   import QueuePanel from './QueuePanel.svelte';
+  import ImageGallery from './ImageGallery.svelte';
   import Markdown from './Markdown.svelte';
   import Receipt from './Receipt.svelte';
   import WorkSteps from './WorkSteps.svelte';
@@ -1279,22 +1280,30 @@
             {/if}
             {#if group.images.length}
               <div class="pictures" class:unseen>
-                {#each group.images as picture, index (index)}
-                  <a
-                    href={picture.src}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title="Image #{index + 1}"
-                  >
-                    <img
-                      src={picture.src}
-                      alt="Image #{index + 1}"
-                      width={picture.width}
-                      height={picture.height}
-                      loading="lazy"
-                    />
-                  </a>
-                {/each}
+                <ImageGallery pictures={group.images} label="Image">
+                  {#snippet children(open)}
+                    {#each group.images as picture, index (index)}
+                      <a
+                        href={picture.src}
+                        onclick={(event) => open(event, index)}
+                        onkeydown={(event) => {
+                          if (event.key === 'Enter') event.stopPropagation();
+                        }}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Image #{index + 1}"
+                      >
+                        <img
+                          src={picture.src}
+                          alt="Image #{index + 1}"
+                          width={picture.width}
+                          height={picture.height}
+                          loading="lazy"
+                        />
+                      </a>
+                    {/each}
+                  {/snippet}
+                </ImageGallery>
               </div>
             {/if}
             {#if group.files.length}

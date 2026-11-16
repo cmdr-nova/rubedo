@@ -68,6 +68,30 @@ def long_text(parts: int) -> str:
     return "\n\n".join(f"### part {i}\n\n{PARAGRAPH}" for i in range(1, parts + 1))
 
 
+GALLERY = r"""import struct, zlib
+from pathlib import Path
+
+def gallery_png(width, height, color):
+    def chunk(kind, data):
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+    # A colored panel with a contrasting inset, no image-library dependency.
+    rows = []
+    for y in range(height):
+        row = bytearray()
+        for x in range(width):
+            inset = width // 8 < x < width * 7 // 8 and height // 8 < y < height * 7 // 8
+            row.extend(color if inset else (235, 230, 215))
+        rows.append(b'\0' + row)
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(b''.join(rows))) + chunk(b'IEND', b'')
+
+gallery_paths = []
+for number, (width, height, color) in enumerate([(1200, 700, (86, 128, 105)), (600, 1000, (165, 102, 82)), (900, 650, (93, 112, 165))], 1):
+    path = Path(f'gallery-{number}.png')
+    path.write_bytes(gallery_png(width, height, color))
+    gallery_paths.append(path)
+show_image(*gallery_paths)
+"""
+
 TOOL = """import platform
 for i in range(3):
     print('step', i, platform.system())"""
@@ -171,6 +195,12 @@ def script(request: dict) -> Reply:
     if messages and messages[-1].get("role") == "tool":
         return text("Done: the cell ran, its output is above.\n\n" + MD)
     ask = last_user_text(request).lower()
+    if "gallery markdown" in ask:
+        return text(
+            "![remote image](https://example.com/evidence.png) and [normal link](https://example.com/)"
+        )
+    if "image gallery" in ask:
+        return python(GALLERY)
     if "d3" in ask:
         return python(ARTIFACT_D3)
     if "hostile" in ask:

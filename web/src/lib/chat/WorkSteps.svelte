@@ -12,6 +12,7 @@
     type Made,
     type Transcript,
   } from '../transcript.svelte';
+  import ImageGallery from './ImageGallery.svelte';
   import Markdown from './Markdown.svelte';
   import LiveFace from '../LiveFace.svelte';
   import { prefs } from '../prefs.svelte';
@@ -346,23 +347,31 @@
   {/if}
   {#if pictures.length}
     <div class="pictures" bind:this={strip} onscroll={onStripScroll}>
-      {#each pictures as picture, index (index)}
-        <a
-          href={picture.src}
-          target="_blank"
-          rel="noopener noreferrer"
-          title="Tool image #{index + 1}"
-        >
-          <img
-            src={picture.src}
-            alt="Tool image #{index + 1}"
-            width={picture.width}
-            height={picture.height}
-            loading="lazy"
-            onload={onImageLoad}
-          />
-        </a>
-      {/each}
+      <ImageGallery {pictures} label="Tool image">
+        {#snippet children(open)}
+          {#each pictures as picture, index (index)}
+            <a
+              href={picture.src}
+              onclick={(event) => open(event, index)}
+              onkeydown={(event) => {
+                if (event.key === 'Enter') event.stopPropagation();
+              }}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Tool image #{index + 1}"
+            >
+              <img
+                src={picture.src}
+                alt="Tool image #{index + 1}"
+                width={picture.width}
+                height={picture.height}
+                loading="lazy"
+                onload={onImageLoad}
+              />
+            </a>
+          {/each}
+        {/snippet}
+      </ImageGallery>
     </div>
   {/if}
 </div>

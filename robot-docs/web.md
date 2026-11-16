@@ -117,8 +117,14 @@ transcript's pending rows and shows only in the queue until it is committed.
 
 [`WorkSteps.svelte`](../web/src/lib/chat/WorkSteps.svelte) also renders images
 from tool results, including `show_image`, using their history image references.
-These previews remain visible when tool details collapse. Selecting a preview
-opens the referenced image in a new tab.
+These previews remain visible when tool details collapse. Selecting an uploaded
+image or tool preview opens the shared
+[`ImageGallery.svelte`](../web/src/lib/chat/ImageGallery.svelte) modal viewer.
+Buttons and Left/Right arrow keys browse the existing image strip: one message
+for uploads, or one tool-work stretch for tool images. Escape or Close returns
+focus to the selected preview. Open original and modified clicks keep the
+original image URL available in a new tab. Markdown image syntax remains a link,
+not an automatically loaded remote image.
 
 ## Context controls
 
