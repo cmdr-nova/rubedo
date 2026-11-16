@@ -15,6 +15,7 @@ import albedo/openai_api/pool
 import albedo/openai_api/request_body
 import albedo/openai_api/route.{type Route}
 import albedo/openai_api/socket.{type Socket}
+import albedo/openai_api/tls.{type Trust}
 import albedo_clock
 import albedo_protect
 import gleam/bit_array
@@ -57,6 +58,9 @@ pub type Options {
     /// Direct, or through a proxy. A kept connection is reused only for a
     /// request on the same route.
     route: Route,
+    /// The roots an HTTPS server's certificate must chain to. A kept
+    /// connection is reused only for a request that trusts the same roots.
+    trust: Trust,
     /// An admission check run on the connected socket immediately before
     /// the request's first byte. An error refuses the request with its
     /// message, which must be safe to show; a check that raises refuses it
@@ -66,9 +70,9 @@ pub type Options {
   )
 }
 
-/// A direct connection with no admission check.
+/// A direct connection that trusts OTP's store, with no admission check.
 pub fn options() -> Options {
-  Options(route: route.Direct, guard: None)
+  Options(route: route.Direct, trust: tls.SystemRoots, guard: None)
 }
 
 // Socket messages that may queue before the socket pauses; the client
@@ -90,6 +94,7 @@ type Request {
     method: String,
     guard: Option(Guard),
     route: Route,
+    trust: Trust,
   )
 }
 
@@ -182,7 +187,7 @@ type SocketOption {
 
 type TlsOption {
   Verify(Atom)
-  Cacerts(Dynamic)
+  Cacerts(List(Dynamic))
   CustomizeHostnameCheck(List(HostnameCheck))
   AlpnAdvertisedProtocols(List(BitArray))
   ServerNameIndication(Charlist)
@@ -439,7 +444,7 @@ fn connect_socket(
         connect.connect(
           endpoint,
           coerce(options),
-          coerce(tls_options(request.transport, host)),
+          coerce(tls_options(request.transport, host, request.trust)),
           timeout_ms,
           request.route,
         )
@@ -497,9 +502,13 @@ fn keepalive(timeout_ms: Int) -> List(SocketOption) {
   ]
 }
 
-// Verified against harness/trust's CAs with HTTPS hostname matching; SNI
-// names the host unless it is an IP address.
-fn tls_options(transport: Transport, host: Charlist) -> List(TlsOption) {
+// Verified against the request's trusted roots with HTTPS hostname matching;
+// SNI names the host unless it is an IP address.
+fn tls_options(
+  transport: Transport,
+  host: Charlist,
+  trust: Trust,
+) -> List(TlsOption) {
   case transport {
     Tcp -> []
     Tls -> {
@@ -509,7 +518,7 @@ fn tls_options(transport: Transport, host: Charlist) -> List(TlsOption) {
       }
       [
         Verify(atom.create("verify_peer")),
-        Cacerts(cacerts()),
+        Cacerts(tls.roots(trust)),
         CustomizeHostnameCheck([
           MatchFun(pkix_verify_hostname_match_fun(atom.create("https"))),
         ]),
@@ -676,7 +685,7 @@ fn host_header(request: Request) -> String {
 }
 
 fn key(request: Request) -> pool.Key {
-  #(request.transport, request.host, request.port, request.route)
+  #(request.transport, request.host, request.port, request.route, request.trust)
 }
 
 /// Wait for the next response headers or body chunk. The open timeout bounds
@@ -1105,6 +1114,7 @@ fn validate_url(
             method:,
             guard: options.guard,
             route: options.route,
+            trust: options.trust,
           ))
         Error(Nil) -> Error(Nil)
       }
@@ -1370,9 +1380,6 @@ fn parse_address(host: Charlist) -> Result(Dynamic, Dynamic)
 
 @external(erlang, "application", "ensure_all_started")
 fn ensure_all_started(application: Atom) -> Result(Dynamic, Dynamic)
-
-@external(erlang, "albedo@harness@trust", "cacerts")
-fn cacerts() -> Dynamic
 
 @external(erlang, "public_key", "pkix_verify_hostname_match_fun")
 fn pkix_verify_hostname_match_fun(protocol: Atom) -> Dynamic

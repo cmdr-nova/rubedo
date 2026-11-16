@@ -11,6 +11,7 @@ import albedo/openai_api/connect.{type Transport}
 import albedo/openai_api/framing.{type Framing}
 import albedo/openai_api/route.{type Route}
 import albedo/openai_api/socket.{type Socket}
+import albedo/openai_api/tls.{type Trust}
 import albedo_bytes/term
 import albedo_clock
 import gleam/bit_array
@@ -37,9 +38,10 @@ const wait_ms = 50
 
 const call_ms = 1000
 
-/// The transport, host, port, and route a connection reaches.
+/// The transport, host, port, and route a connection reaches, and the roots
+/// it verified its server against.
 pub type Key =
-  #(Transport, String, Int, Route)
+  #(Transport, String, Int, Route, Trust)
 
 type Message {
   Checkout(reply: Subject(Result(Socket, Nil)), from: Pid, key: Key)
