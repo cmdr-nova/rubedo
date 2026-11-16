@@ -9,8 +9,11 @@
 
 import albedo/harness/sdk/file
 import albedo/harness/sdk/store
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/erlang/process
+import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
@@ -79,7 +82,7 @@ pub fn recorded(database: String) -> Result(List(String), String) {
     False -> Ok([])
     True -> {
       use options <- result.try(read_only(database))
-      alone(fn() {
+      alone(read_timeout_ms, fn() {
         use db <- result.try(open(database, options))
         let recorded = read_record(db)
         let _ = sqlight.close(db)
@@ -94,26 +97,80 @@ pub fn recorded(database: String) -> Result(List(String), String) {
 /// copy is one consistent snapshot from before any of them writes. Recording
 /// them with it means a later startup does not copy the home again for the
 /// same migrations, even one whose owner fails to install.
+///
+/// The copy holds secrets such as webhook signing keys, so its directory is
+/// made 0700 and the copy 0600. It is written as `<backup>.partial` and
+/// renamed into place only once complete; a failed or timed-out copy leaves
+/// no file under `backup`, and its partial is removed.
 pub fn back_up(
   database: String,
   pending: List(String),
   backup: String,
 ) -> Result(Nil, String) {
+  let partial = backup <> partial_suffix
   file.ensure_parent(backup)
-  alone(fn() {
-    use db <- result.try(open(database, "?mode=rw"))
-    let done = {
-      use _ <- result.try(store.exec(db, "PRAGMA busy_timeout=3000"))
-      use _ <- result.try(
-        store.run(db, "VACUUM INTO ?", [sqlight.text(backup)])
-        |> result.map_error(fn(error) { "backup failed: " <> error }),
-      )
-      store.transaction(db, fn() { list.try_each(pending, record(db, _)) })
+  use _ <- result.try(private(dirname(backup), 0o700))
+  let copied =
+    alone(backup_timeout_ms, fn() {
+      use db <- result.try(open(database, "?mode=rw"))
+      let done = {
+        use _ <- result.try(store.exec(db, "PRAGMA busy_timeout=3000"))
+        use _ <- result.try(
+          store.run(db, "VACUUM INTO ?", [sqlight.text(partial)])
+          |> result.map_error(fn(error) { "backup failed: " <> error }),
+        )
+        use _ <- result.try(private(partial, 0o600))
+        use _ <- result.try(rename(partial, backup))
+        store.transaction(db, fn() { list.try_each(pending, record(db, _)) })
+      }
+      let _ = sqlight.close(db)
+      done
+    })
+  case copied {
+    Ok(Nil) -> Ok(Nil)
+    Error(reason) -> {
+      file.delete(partial)
+      Error(reason)
     }
-    let _ = sqlight.close(db)
-    done
-  })
+  }
 }
+
+/// The suffix of a copy `back_up` has not finished.
+pub const partial_suffix = ".partial"
+
+/// How long the record's read may take before the check fails closed.
+const read_timeout_ms = 30_000
+
+/// How long a whole-home copy may take: a large home with screenshots in it
+/// copies at disk speed.
+const backup_timeout_ms = 1_800_000
+
+fn private(path: String, mode: Int) -> Result(Nil, String) {
+  case change_mode(path, mode) == ok() {
+    True -> Ok(Nil)
+    False -> Error("could not make " <> path <> " private")
+  }
+}
+
+fn rename(from: String, to: String) -> Result(Nil, String) {
+  case move(from, to) == ok() {
+    True -> Ok(Nil)
+    False -> Error("backup could not be put in place")
+  }
+}
+
+fn ok() -> Dynamic {
+  atom.to_dynamic(atom.create("ok"))
+}
+
+@external(erlang, "filename", "dirname")
+fn dirname(path: String) -> String
+
+@external(erlang, "file", "change_mode")
+fn change_mode(path: String, mode: Int) -> Dynamic
+
+@external(erlang, "file", "rename")
+fn move(from: String, to: String) -> Dynamic
 
 fn open(
   database: String,
@@ -128,10 +185,14 @@ fn open(
 /// leaves it open until they are, and a connection left open makes SQLite
 /// refuse or reorder the daemon's own writes to the same file. A process's
 /// statements go with it.
-fn alone(use_home: fn() -> Result(a, String)) -> Result(a, String) {
+/// One that takes longer than `timeout_ms` is killed, and the check fails.
+fn alone(
+  timeout_ms: Int,
+  use_home: fn() -> Result(a, String),
+) -> Result(a, String) {
   let reply = process.new_subject()
-  let reader = process.spawn_unlinked(fn() { process.send(reply, use_home()) })
-  let gone = process.monitor(reader)
+  let worker = process.spawn_unlinked(fn() { process.send(reply, use_home()) })
+  let gone = process.monitor(worker)
   let exited = fn() {
     process.new_selector()
     |> process.select_specific_monitor(gone, fn(_) { Nil })
@@ -141,13 +202,22 @@ fn alone(use_home: fn() -> Result(a, String)) -> Result(a, String) {
     process.new_selector()
     |> process.select_map(reply, Some)
     |> process.select_specific_monitor(gone, fn(_) { None })
-    |> process.selector_receive_forever
+    |> process.selector_receive(timeout_ms)
   {
-    Some(answer) -> {
+    Ok(Some(answer)) -> {
       exited()
       answer
     }
-    None -> Error("the process reading the migration record exited")
+    Ok(None) -> Error("the process using the home's database exited")
+    Error(Nil) -> {
+      process.kill(worker)
+      exited()
+      Error(
+        "the home's database did not answer within "
+        <> int.to_string(timeout_ms / 1000)
+        <> " s",
+      )
+    }
   }
 }
 
@@ -165,10 +235,17 @@ fn alone(use_home: fn() -> Result(a, String)) -> Result(a, String) {
 /// - A log with commits but no index: SQLite cannot read the log without
 ///   writing an index, so the check fails rather than miss a record there.
 fn read_only(database: String) -> Result(String, String) {
-  let logged = case file.read_prefix(database <> "-wal", 1) {
-    Ok(<<_, _:bits>>) -> True
-    _ -> False
-  }
+  let log = database <> "-wal"
+  use logged <- result.try(case file.read_prefix(log, 1) {
+    Ok(<<_, _:bits>>) -> Ok(True)
+    Ok(_) -> Ok(False)
+    // A log that is there but unreadable may hold the only copy of a record.
+    Error(_) ->
+      case exists(log) {
+        False -> Ok(False)
+        True -> Error(log <> " exists but cannot be read")
+      }
+  })
   case logged, file.is_regular(database <> "-shm") {
     False, _ -> Ok("?mode=ro&immutable=1")
     True, True -> Ok("?mode=ro&readonly_shm=1")
@@ -201,6 +278,18 @@ fn read_record(db: sqlight.Connection) -> Result(List(String), String) {
 }
 
 /// What a daemon says when it refuses a home for `names`.
+/// Whether anything is at `path`. Only `enoent` means nothing is: a path that
+/// cannot even be looked up counts as there, so the check fails closed.
+fn exists(path: String) -> Bool {
+  case link_info(path) {
+    Error(reason) -> reason != atom.to_dynamic(atom.create("enoent"))
+    Ok(_) -> True
+  }
+}
+
+@external(erlang, "file", "read_link_info")
+fn link_info(path: String) -> Result(Dynamic, Dynamic)
+
 pub fn refusal(names: List(String)) -> String {
   "This home was upgraded by a newer albedo ("
   <> string.join(names, ", ")

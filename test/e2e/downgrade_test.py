@@ -143,6 +143,9 @@ class Downgrades(unittest.TestCase):
         # Copies older builds left, which the oldest go to keep three.
         for stamp in ("1000000000001", "1000000000002", "1000000000003"):
             (backups / f"albedo-before-breaking-{stamp}.sqlite").write_bytes(b"")
+        # A copy a crash left unfinished, newest of all: it counts for nothing.
+        unfinished = backups / "albedo-before-breaking-9999999999999.sqlite.partial"
+        unfinished.write_bytes(b"")
         # As if this build declared a breaking migration the home never ran.
         pending = sorted(recorded(database))[0]
 
@@ -161,6 +164,9 @@ class Downgrades(unittest.TestCase):
             ],
         )
         self.assertEqual(len(copies), 3)
+        self.assertFalse(unfinished.exists())
+        self.assertEqual(copies[-1].stat().st_mode & 0o777, 0o600)
+        self.assertEqual(backups.stat().st_mode & 0o777, 0o700)
         # The copy is the home from before the migration: its session, and
         # a record without the pending name.
         with closing(sqlite3.connect(copies[-1])) as copy:

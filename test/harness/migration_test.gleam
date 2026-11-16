@@ -10,6 +10,8 @@ import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
+import gleam/int
 import gleam/list
 import gleam/result
 import gleeunit/should
@@ -205,9 +207,11 @@ pub fn the_check_reads_a_crashed_homes_log_without_writing_test() -> Nil {
   // The files as a daemon killed now leaves them, the record only in the log.
   let crashed = temporary_database()
   let unindexed = temporary_database()
+  let unreadable = temporary_database()
   list.each(["", "-wal", "-shm"], fn(suffix) {
     let assert Ok(_) = copy(live <> suffix, crashed <> suffix)
     let assert Ok(_) = copy(live <> suffix, unindexed <> suffix)
+    let assert Ok(_) = copy(live <> suffix, unreadable <> suffix)
   })
   let _ = sqlight.close(writer)
   cleanup(live)
@@ -231,7 +235,66 @@ pub fn the_check_reads_a_crashed_homes_log_without_writing_test() -> Nil {
   let assert Error(_) = migration.unknown(unindexed, [])
   files(unindexed) |> should.equal(before)
   cleanup(unindexed)
+
+  // A log that is there but cannot be read may hold the only copy of the
+  // record, so it is not taken for an absent one.
+  let assert True = change_mode(unreadable <> "-wal", 0o000) == ok()
+  let assert Error(_) = migration.unknown(unreadable, [])
+  let assert True = change_mode(unreadable <> "-wal", 0o600) == ok()
+  cleanup(unreadable)
 }
+
+/// A copy that fails leaves nothing under the backup's name, nor its
+/// partial, and records nothing: the home is copied again next time.
+pub fn a_failed_backup_leaves_nothing_test() -> Nil {
+  let path = temporary_database()
+  let assert Ok(db) = sqlight.open(path)
+  let assert Ok(_) = migration.record(db, "already_run")
+  let assert Ok(_) = sqlight.close(db)
+  let backup = path <> ".backups/albedo-before-breaking-1.sqlite"
+  file.ensure_parent(backup)
+  // VACUUM INTO refuses a destination that is not empty.
+  let assert Ok(_) = write(backup <> migration.partial_suffix, <<"in the way">>)
+  let assert Error(_) = migration.back_up(path, ["pending"], backup)
+  file.is_regular(backup) |> should.be_false
+  file.is_regular(backup <> migration.partial_suffix) |> should.be_false
+  migration.unknown(path, []) |> should.equal(Ok(["already_run"]))
+
+  // A copy that succeeds is private, and records the pending names.
+  let assert Ok(_) = migration.back_up(path, ["pending"], backup)
+  file.is_regular(backup) |> should.be_true
+  mode(backup) |> should.equal(0o600)
+  mode(path <> ".backups") |> should.equal(0o700)
+  migration.unknown(path, []) |> should.equal(Ok(["already_run", "pending"]))
+  cleanup(path)
+}
+
+fn ok() -> Dynamic {
+  atom.to_dynamic(atom.create("ok"))
+}
+
+/// The permission bits of `path`.
+fn mode(path: String) -> Int {
+  let assert Ok(info) = read_file_info(path)
+  let assert Ok(mode) = decode.run(info, decode.at([7], decode.int))
+  int.bitwise_and(mode, 0o777)
+}
+
+@external(erlang, "file", "change_mode")
+fn change_mode(path: String, mode: Int) -> Dynamic
+
+@external(erlang, "file", "write_file")
+fn write_file(path: String, bytes: BitArray) -> Dynamic
+
+fn write(path: String, bytes: BitArray) -> Result(Nil, Nil) {
+  case write_file(path, bytes) == ok() {
+    True -> Ok(Nil)
+    False -> Error(Nil)
+  }
+}
+
+@external(erlang, "file", "read_file_info")
+fn read_file_info(path: String) -> Result(Dynamic, Dynamic)
 
 /// A cleanly stopped home has no log. Reading it creates none, nor an index.
 pub fn the_check_leaves_a_stopped_home_without_sidecars_test() -> Nil {

@@ -3,27 +3,32 @@
 
 import albedo/daemon/disk
 import albedo/harness/sdk/file
+import albedo/harness/sdk/migration
 import albedo/harness/sdk/store
 import gleam/list
 import gleam/result
 import gleam/string
 import sqlight
 
-/// Deletes all but the newest `count` files in `directory` named
-/// `<prefix><ms>.sqlite`. Their names carry a millisecond time of the same
-/// width, so the newest sort last.
+/// Deletes all but the newest `count` copies in `directory` named
+/// `<prefix><ms>.sqlite`, and any unfinished `<prefix>*.partial` a crash left.
+/// Only finished copies count toward `count`. Their names carry a millisecond
+/// time of the same width, so the newest sort last.
 pub fn keep_newest(directory: String, prefix: String, count: Int) -> Nil {
   case disk.names(directory) {
     Error(_) -> Nil
-    Ok(names) ->
-      names
-      |> list.filter(fn(name) {
-        string.starts_with(name, prefix) && string.ends_with(name, ".sqlite")
-      })
+    Ok(names) -> {
+      let ours = list.filter(names, string.starts_with(_, prefix))
+      ours
+      |> list.filter(string.ends_with(_, migration.partial_suffix))
+      |> list.each(fn(name) { file.delete(directory <> "/" <> name) })
+      ours
+      |> list.filter(string.ends_with(_, ".sqlite"))
       |> list.sort(string.compare)
       |> list.reverse
       |> list.drop(count)
       |> list.each(fn(name) { file.delete(directory <> "/" <> name) })
+    }
   }
 }
 

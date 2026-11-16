@@ -89,6 +89,11 @@ index. `migration.unknown` picks its options from the files present:
 - A `-wal` with commits but no `-shm`: SQLite cannot read the log without
   writing an index. The check fails and startup stops, rather than miss a record
   that only the log holds.
+- A `-wal` that exists but cannot be read: the check fails the same way. Only a
+  `-wal` that is not there at all (`enoent`) counts as absent.
+
+The read is bounded at 30 seconds. A read that takes longer is killed, and the
+check fails.
 
 The read runs in a process of its own, and the check returns once that process
 has exited. `sqlight.close` leaves a connection open until its statements are
@@ -123,9 +128,15 @@ runtime opens storage, so the copy predates every write those migrations make.
 Recording the names with the copy means the next startup does not copy the home
 again, even when a migration's owner fails to install.
 
-`check_storage` keeps the newest three such copies and deletes older ones. A
-home with no record yet is a new home, or one from before the record whose first
-startup backfills it. Neither is copied.
+The copy is written as `<name>.partial` and renamed into place only once it is
+complete. A failed copy removes its partial file, records nothing, and stops
+startup. The copy holds secrets such as webhook signing keys, so `backups/` is
+made 0700 and the copy 0600.
+
+After a successful copy, `check_storage` keeps the newest three finished copies
+and deletes older ones, along with any `.partial` file a crash left. Partial
+files never count toward the three. A home with no record yet is a new home, or
+one from before the record whose first startup backfills it. Neither is copied.
 
 To roll back across a breaking migration, stop the daemon, put the copy in place
 of `albedo.sqlite`, and remove `albedo.sqlite-wal` and `albedo.sqlite-shm`.
