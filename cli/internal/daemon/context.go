@@ -14,8 +14,20 @@ type ContextSection struct {
 }
 type CompactionState struct {
 	TriggerTokens, InputLimitTokens, EstimatedInputTokens, ProviderInputTokens, ProviderCachedInputTokens, BeforeItems, AfterItems *int
-	Strategy, Status, Source, EstimateMethod                                                                                       string
+	Strategy, Source, EstimateMethod                                                                                               string
+	Status                                                                                                                         CompactionStatus
 }
+
+// CompactionStatus is whether the session's compaction has applied.
+type CompactionStatus string
+
+const (
+	CompactionNotConfigured CompactionStatus = "not_configured"
+	CompactionNotNeeded     CompactionStatus = "not_needed"
+	CompactionApplied       CompactionStatus = "compacted"
+	CompactionUnknown       CompactionStatus = "unknown"
+)
+
 type ContextSnapshot struct {
 	SnapshotID                               string
 	Compaction                               CompactionState
@@ -45,7 +57,12 @@ func GetContextSnapshot(ctx context.Context, conn *Connection, id string) (Conte
 			return fieldError("context snapshot ID")
 		}
 		c := w.Compaction
-		result = ContextSnapshot{SnapshotID: value(w.SnapshotID), CapturedAt: timestampMilliseconds(value(w.CapturedAt)), ContextWindowTokens: intPointer(w.ContextWindowTokens), State: w.State, Provider: value(w.Provider), Model: value(w.Model), Protocol: value(w.Protocol), Compaction: CompactionState{TriggerTokens: intPointer(c.TriggerTokens), InputLimitTokens: intPointer(c.InputLimitTokens), EstimatedInputTokens: intPointer(c.EstimatedInputTokens), ProviderInputTokens: intPointer(c.ProviderInputTokens), ProviderCachedInputTokens: intPointer(c.ProviderCachedInputTokens), BeforeItems: intPointer(c.BeforeItems), AfterItems: intPointer(c.AfterItems), Strategy: value(c.Strategy), Status: c.Status, Source: value(c.Source), EstimateMethod: value(c.EstimateMethod)}}
+		switch CompactionStatus(c.Status) {
+		case CompactionNotConfigured, CompactionNotNeeded, CompactionApplied, CompactionUnknown:
+		default:
+			return fieldError("compaction status")
+		}
+		result = ContextSnapshot{SnapshotID: value(w.SnapshotID), CapturedAt: timestampMilliseconds(value(w.CapturedAt)), ContextWindowTokens: intPointer(w.ContextWindowTokens), State: w.State, Provider: value(w.Provider), Model: value(w.Model), Protocol: value(w.Protocol), Compaction: CompactionState{TriggerTokens: intPointer(c.TriggerTokens), InputLimitTokens: intPointer(c.InputLimitTokens), EstimatedInputTokens: intPointer(c.EstimatedInputTokens), ProviderInputTokens: intPointer(c.ProviderInputTokens), ProviderCachedInputTokens: intPointer(c.ProviderCachedInputTokens), BeforeItems: intPointer(c.BeforeItems), AfterItems: intPointer(c.AfterItems), Strategy: value(c.Strategy), Status: CompactionStatus(c.Status), Source: value(c.Source), EstimateMethod: value(c.EstimateMethod)}}
 		if w.Reason != nil {
 			result.Reason = w.Reason.Detail
 		}

@@ -15,7 +15,7 @@ func init() {
 		if light {
 			theme = "light"
 		}
-		for _, sample := range []string{"python", "run", "wrapped", "file"} {
+		for _, sample := range []string{"python", "run", "wrapped", "file", "failed"} {
 			registerShots("cards", shotState{name: theme + "-" + sample, view: func(w, h int) string {
 				before, styles := transcriptInk, DefaultStyles
 				defer func() { transcriptInk, DefaultStyles = before, styles }()
@@ -53,12 +53,19 @@ func cardShotEntry(sample string) HistoryEntry {
 	case "wrapped":
 		code = "message = \"" + strings.Repeat("東京 é source files and tests; ", 6) + "\"\nprint(message)"
 		output = "done"
+	case "failed":
+		code = "# read the missing file\nopen('missing.txt').read()"
+		output = "FileNotFoundError: missing.txt"
 	case "file":
 		code = "# display the source file\ndisplay(source, title='main.go')"
 		trace.Activities = []daemon.ToolActivity{{Kind: "display", Target: "main.go", Detail: "**main.go**\n\npackage main\n\nfunc main() {\n    println(\"hello\")\n}"}}
 		output = ""
 	}
-	return HistoryEntry{Kind: EntryTool, ToolName: "python", ToolArgs: map[string]any{"code": code}, ToolResult: output, ToolTrace: trace, Timestamp: 1}
+	status := "completed"
+	if sample == "failed" {
+		status = "failed"
+	}
+	return HistoryEntry{Kind: EntryTool, ToolName: "python", ToolArgs: map[string]any{"code": code}, ToolResult: output, ToolStatus: status, ToolTrace: trace, Timestamp: 1}
 }
 
 func TestHighlightedCardCopiesPlainCode(t *testing.T) {

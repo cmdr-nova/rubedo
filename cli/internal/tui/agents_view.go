@@ -299,7 +299,7 @@ func (m AgentsViewModel) update(msg tea.Msg) (AgentsViewModel, tea.Cmd) {
 			n.seeded = false
 			n.session = wire.Session
 			n.cursor = nil
-			m.apply(daemon.AgentEvent{Type: "activity", Session: wire.Session.ID, Cursor: wire.Cursor, Activity: &wire.Activity, CurrentProgress: wire.CurrentProgress, Running: wire.Running})
+			m.apply(daemon.AgentEvent{Type: daemon.AgentActivity, Session: wire.Session.ID, Cursor: wire.Cursor, Activity: &wire.Activity, CurrentProgress: wire.CurrentProgress, Running: wire.Running})
 			n.model = wire.Session.Model
 			n.createdAt, n.activityAt = millis(wire.Session.CreatedAt), millis(wire.Session.ActivityAt)
 			n.depth = wire.Depth
@@ -375,7 +375,7 @@ func (m AgentsViewModel) update(msg tea.Msg) (AgentsViewModel, tea.Cmd) {
 		return m, nil
 
 	case agentsEventsMsg:
-		if len(msg.Events) == 1 && msg.Events[0].Type == "overflow" {
+		if len(msg.Events) == 1 && msg.Events[0].Type == daemon.AgentOverflow {
 			return m, m.restartStream()
 		}
 		var snapshot tea.Cmd
@@ -387,18 +387,17 @@ func (m AgentsViewModel) update(msg tea.Msg) (AgentsViewModel, tea.Cmd) {
 		relayout := false
 		for _, event := range msg.Events {
 			if m.snapshotInFlight {
-				switch event.Type {
-				case "invalidate", "spawn", "gone", "running", "renamed", "closed":
+				if event.Type == daemon.AgentInvalidate {
 					m.snapshotDirty = true
 				}
 			}
-			if event.Type == "activity" && m.snapshotInFlight {
+			if event.Type == daemon.AgentActivity && m.snapshotInFlight {
 				if m.bufferedActivity == nil {
 					m.bufferedActivity = map[string]daemon.AgentEvent{}
 				}
 				m.bufferedActivity[event.Session] = event
 			}
-			if event.Type == "invalidate" && !m.snapshotInFlight {
+			if event.Type == daemon.AgentInvalidate && !m.snapshotInFlight {
 				m.snapshotInFlight = true
 				snapshot = m.snapshotCmd(m.Gen)
 			}

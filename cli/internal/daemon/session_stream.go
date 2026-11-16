@@ -234,7 +234,7 @@ func (c *ChatClient) readStream(ctx context.Context, scanner *bufio.Scanner, onB
 				if err != nil {
 					return streamFailure(StreamProtocol, err)
 				}
-				events[0].Reason = decoded.Reason
+				events[0].Reset = decoded.Reset
 				continue
 			}
 			if envelope.Type == "reset" || envelope.Type == "failure" || envelope.Sequence == nil || *envelope.Sequence != sequence+1 {

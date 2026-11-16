@@ -133,7 +133,7 @@ func TestShellDeliveryReducerPreservesAckAndExecutionState(t *testing.T) {
 		t.Fatal("stale snapshot restored running/cancel state")
 	}
 
-	m.handleStreamEvent(daemon.StreamEvent{Type: daemon.EventReset, Reason: "reconnect", ShellCommands: []daemon.ShellCommand{{ID: pending.ID, Command: pending.Command, Status: "completed", Delivery: "delivered"}}})
+	m.handleStreamEvent(daemon.StreamEvent{Type: daemon.EventReset, Reset: daemon.ResetRecovery, ShellCommands: []daemon.ShellCommand{{ID: pending.ID, Command: pending.Command, Status: "completed", Delivery: "delivered"}}})
 	entry = m.History.Entries()[m.History.Find(pending.ID)]
 	if entry.ShellCommand.Delivery != "delivered" {
 		t.Fatalf("reset lost delivery receipt: %#v", entry.ShellCommand)

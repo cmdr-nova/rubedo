@@ -130,11 +130,11 @@ func TestResetProgressPrecedesLaterTerminalEvent(t *testing.T) {
 		writeBatch(w, map[string]any{"generation": generationA, "cursor": 1, "snapshot": snapshot, "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}, canonicalEvent("tool_progress", 1, map[string]any{"progress": nil})}})
 	})
 	var progress []bool
-	var reason string
+	var reason ResetReason
 	err := NewChatClient(conn, "test").Stream(t.Context(), 0, func(event StreamEvent) error {
 		switch event.Type {
 		case EventReset:
-			reason = event.Reason
+			reason = event.Reset
 		case EventToolProgress:
 			progress = append(progress, event.Progress != nil)
 		}

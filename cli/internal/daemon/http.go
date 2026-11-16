@@ -83,20 +83,15 @@ func isConnectionError(err error) bool {
 		return false
 	}
 	if errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) ||
 		errors.Is(err, syscall.ECONNREFUSED) ||
 		errors.Is(err, syscall.ECONNRESET) ||
 		errors.Is(err, syscall.EPIPE) ||
 		errors.Is(err, net.ErrClosed) {
 		return true
 	}
-	if _, ok := errors.AsType[*net.OpError](err); ok {
-		return true
-	}
-	msg := err.Error()
-	return strings.Contains(msg, "connection refused") ||
-		strings.Contains(msg, "connection reset") ||
-		strings.Contains(msg, "broken pipe") ||
-		strings.Contains(msg, "EOF")
+	_, ok := errors.AsType[*net.OpError](err)
+	return ok
 }
 
 // responseLimits preserves each endpoint's accepted status and bounded reads.

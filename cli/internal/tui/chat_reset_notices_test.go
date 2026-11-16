@@ -14,11 +14,11 @@ import (
 func TestOnlyALaterResetClearsNotices(t *testing.T) {
 	m := newTestChatModel(t, &daemon.Session{ID: "s"})
 	m.AddError("Could not finish editing the prompt: exit status 7")
-	m.handleStreamEvent(daemon.StreamEvent{Type: daemon.EventReset, Reason: "initial"})
+	m.handleStreamEvent(daemon.StreamEvent{Type: daemon.EventReset, Reset: daemon.ResetInitial})
 	if len(m.Notices) != 1 {
 		t.Fatalf("the first reset dropped the notice: %v", m.Notices)
 	}
-	m.handleStreamEvent(daemon.StreamEvent{Type: daemon.EventReset, Reason: "recovery"})
+	m.handleStreamEvent(daemon.StreamEvent{Type: daemon.EventReset, Reset: daemon.ResetRecovery})
 	if len(m.Notices) != 0 {
 		t.Fatalf("a recovery reset kept the notice: %v", m.Notices)
 	}

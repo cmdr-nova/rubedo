@@ -13,6 +13,7 @@ func contextSnapshot() *daemon.ContextSnapshot {
 	return &daemon.ContextSnapshot{
 		State: "ready", Provider: "claude", Model: "claude-sonnet", Protocol: "messages",
 		ContextWindowTokens: &window,
+		Compaction:          daemon.CompactionState{Strategy: "rolling", Status: daemon.CompactionNotNeeded},
 		Sections: []daemon.ContextSection{
 			{ID: "system", Label: "System instructions", Kind: "system", Source: "AGENTS.md + workspace", ItemCount: 3, ByteCount: 9120, Pages: 1, Preview: "You are albedo, a coding agent..."},
 			{ID: "tools", Label: "Tool definitions", Kind: "tools", Source: "extensions", ItemCount: 14, ByteCount: 22040, Pages: 2},

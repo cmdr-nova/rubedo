@@ -128,8 +128,18 @@ func (m ContextInspectorModel) Init() tea.Cmd {
 	return m.loadSnapshotCmd(m.Generation)
 }
 
-var compactionStatuses = map[string]string{
-	"not_configured": "not configured", "not_needed": "not needed", "compacted": "applied", "unknown": "state unavailable",
+// compactionStatusLabel is how the inspector words a compaction status.
+func compactionStatusLabel(status daemon.CompactionStatus) string {
+	switch status {
+	case daemon.CompactionNotConfigured:
+		return "not configured"
+	case daemon.CompactionNotNeeded:
+		return "not needed"
+	case daemon.CompactionApplied:
+		return "applied"
+	default:
+		return "state unavailable"
+	}
 }
 
 func (m ContextInspectorModel) loadSnapshotCmd(gen int) tea.Cmd {
@@ -248,9 +258,7 @@ func (m ContextInspectorModel) requestFacts(width int) []string {
 	lines := factRows("model", label, width)
 	lines = append(lines, factRows("window", window, width)...)
 	strategy := cmp.Or(compaction.Strategy, "none")
-	if status := compactionStatuses[compaction.Status]; status != "" {
-		strategy += " · " + status
-	}
+	strategy += " · " + compactionStatusLabel(compaction.Status)
 	lines = append(lines, factRows("compact", strategy, width)...)
 	if compaction.TriggerTokens != nil {
 		lines = append(lines, factRows("trigger", "compacts at "+contextCount(*compaction.TriggerTokens, "token"), width)...)

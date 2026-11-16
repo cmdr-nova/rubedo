@@ -129,7 +129,7 @@ func (s *session) load(message request) (failure error) {
 func (s *session) replay(event daemon.StreamEvent) error {
 	switch event.Type {
 	case daemon.EventUser:
-		if event.Source == "chat" {
+		if event.Source.FromPerson() {
 			s.chunk("user_message_chunk", event.EntryID, event.Text)
 		}
 	case daemon.EventMessage, daemon.EventText:

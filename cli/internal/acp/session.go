@@ -385,14 +385,14 @@ func (s *session) admitSuccessor() {
 		s.admit(next)
 	}
 }
-func (s *session) complete(state string) {
-	switch state {
-	case "interrupted":
+func (s *session) complete(outcome daemon.TurnOutcome) {
+	switch outcome {
+	case daemon.OutcomeInterrupted:
 		s.finish("cancelled", nil)
-	case "failed", "abandoned":
+	case daemon.OutcomeFailed:
 		failure := s.failure
 		if failure == nil {
-			failure = problem(-32603, state, "The turn "+state)
+			failure = problem(-32603, "failed", "The turn failed")
 		}
 		s.finish("", failure)
 	default:
@@ -489,7 +489,7 @@ func (s *session) observe(event daemon.StreamEvent) {
 		}
 		s.finishTool(event)
 	case daemon.EventError:
-		reason := event.Reason
+		reason := event.Code
 		if reason == "" {
 			reason = "turn_failed"
 		}
@@ -513,7 +513,7 @@ func (s *session) observe(event daemon.StreamEvent) {
 		}
 		s.inherited = slices.DeleteFunc(s.inherited, func(id string) bool { return slices.Contains(event.SubmissionIDs, id) })
 		if s.active != nil {
-			s.complete(event.Source)
+			s.complete(event.Outcome)
 		} else {
 			s.turn = ""
 			s.failure = nil

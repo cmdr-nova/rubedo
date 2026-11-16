@@ -25,7 +25,7 @@ const (
 type HistoryEntry struct {
 	MessageID       string
 	ID              string
-	Source          string
+	Source          daemon.InputSource
 	MailKind        string
 	SenderSessionID string
 	ToolArgs        map[string]any
@@ -43,6 +43,8 @@ type HistoryEntry struct {
 	Text       string
 	ToolName   string
 	ToolResult string
+	// ToolStatus is the daemon's outcome of the call: "completed" or "failed".
+	ToolStatus string
 	ToolTitle  string
 	// Strategy is the compaction strategy that produced a compacted entry.
 	Strategy  string

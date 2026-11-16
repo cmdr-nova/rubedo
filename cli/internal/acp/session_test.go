@@ -122,7 +122,7 @@ func TestCompletionWinsCancelReceipt(t *testing.T) {
 	s.mu.Lock()
 	id := s.active.handle.ID()
 	s.observe(daemon.StreamEvent{Type: daemon.EventTurnMembership, TurnID: "turn", SubmissionIDs: []string{id}})
-	s.observe(daemon.StreamEvent{Type: daemon.EventTurnCompleted, TurnID: "turn", Source: "completed", SubmissionIDs: []string{id}})
+	s.observe(daemon.StreamEvent{Type: daemon.EventTurnCompleted, TurnID: "turn", Outcome: daemon.OutcomeCompleted, SubmissionIDs: []string{id}})
 	s.mu.Unlock()
 	select {
 	case data := <-backend.written:
@@ -169,7 +169,7 @@ func TestMembershipConfirmsAdmissionBeforeHTTPAck(t *testing.T) {
 		t.Fatal("cancellation changed identity")
 	}
 	s.mu.Lock()
-	s.observe(daemon.StreamEvent{Type: daemon.EventTurnCompleted, TurnID: "turn", Source: "interrupted", SubmissionIDs: []string{id}})
+	s.observe(daemon.StreamEvent{Type: daemon.EventTurnCompleted, TurnID: "turn", Outcome: daemon.OutcomeInterrupted, SubmissionIDs: []string{id}})
 	s.mu.Unlock()
 	select {
 	case data := <-backend.written:
@@ -200,7 +200,7 @@ func TestLargePrefixAndTurnRetirement(t *testing.T) {
 		t.Fatal("matching digest rejected")
 	}
 	s.observe(daemon.StreamEvent{Type: daemon.EventTool, TurnID: "turn", ProgressCallID: "tool", ToolStatus: "completed"})
-	s.observe(daemon.StreamEvent{Type: daemon.EventTurnCompleted, TurnID: "turn", Source: "completed"})
+	s.observe(daemon.StreamEvent{Type: daemon.EventTurnCompleted, TurnID: "turn", Outcome: daemon.OutcomeCompleted})
 	if len(s.live)+len(s.tools)+len(s.durable)+len(s.boundaries)+len(s.withheld) != 0 {
 		t.Fatal("finished turn retained reconciliation state")
 	}

@@ -318,7 +318,7 @@ func (m *ChatModel) appendBlock(before []HistoryEntry, entry HistoryEntry) {
 }
 
 func (m *ChatModel) appendRows(entry HistoryEntry, block settledBlock) {
-	if entry.Kind == EntryUser && (entry.Source == "" || entry.Source == "chat") {
+	if entry.Kind == EntryUser && entry.Source.FromPerson() {
 		m.userRows = append(m.userRows, len(m.settledLines)+block.head)
 	}
 	m.settledSpans = append(m.settledSpans, settledSpan{rows: len(block.rows), head: block.head})

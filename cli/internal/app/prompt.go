@@ -185,7 +185,7 @@ func awaitReply(ctx context.Context, client *daemon.ChatClient, prompt string) (
 			// Waiting inputs the daemon cannot start (no credentials, a broken
 			// provider) are retried every 15 s with an error outside any turn;
 			// nobody is there to fix it, so the prompt stops instead.
-			if turnID == "" && event.Type == daemon.EventError && event.TurnID == "" && event.Reason == "session_error" {
+			if turnID == "" && event.Type == daemon.EventError && event.TurnID == "" {
 				return "", errors.New(event.Text)
 			}
 			if turnID == "" || event.TurnID != "" && event.TurnID != turnID {
@@ -204,10 +204,10 @@ func awaitReply(ctx context.Context, client *daemon.ChatClient, prompt string) (
 				if event.TurnID != turnID {
 					continue
 				}
-				if event.Source == "interrupted" {
+				if event.Outcome == daemon.OutcomeInterrupted {
 					return "", errors.New("the turn was interrupted")
 				}
-				if event.Source == "failed" && failure == nil {
+				if event.Outcome == daemon.OutcomeFailed && failure == nil {
 					failure = errors.New("the turn failed")
 				}
 				if failure != nil {

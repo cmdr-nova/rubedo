@@ -237,14 +237,16 @@ type StreamEvent struct {
 	Usage         *Usage
 	ToolTrace     *ToolTrace
 	// Skill is the skill a user's slash activation loaded.
-	Skill          *SkillLoad
-	Timestamp      *int64
-	ToolArgs       map[string]any
-	Progress       *ToolProgress
-	TurnID         string
-	Type           EventType
-	Text           string
-	Source         string
+	Skill     *SkillLoad
+	Timestamp *int64
+	ToolArgs  map[string]any
+	Progress  *ToolProgress
+	TurnID    string
+	Type      EventType
+	Text      string
+	// Source is who submitted a user entry; Origin names what wrote a note.
+	Source         InputSource
+	Origin         string
 	Summary        string
 	Strategy       string
 	ToolName       string
@@ -264,14 +266,55 @@ type StreamEvent struct {
 	// its first row (the cursor for the next older page), More whether one exists.
 	Before int64
 	More   bool
-	// Reason is the failure code or the reason a reset replaced the history:
-	// initial, generation_changed, replay_unavailable, or recovery.
-	Reason string
+	// Reset is why a reset replaced the history.
+	Reset ResetReason
+	// Code is the failure code of an error event.
+	Code string
+	// Outcome is how a turn ended, for a turn_completed event.
+	Outcome TurnOutcome
 	// Replayed marks an event from the transcript snapshot that follows a
 	// reset: history, which says nothing about what the session does now.
 	Replayed       bool
 	SnapshotOrigin bool
 }
+
+// InputSource is who submitted a user entry.
+type InputSource string
+
+const (
+	SourceChat     InputSource = "chat"
+	SourceMail     InputSource = "mail"
+	SourceWebhook  InputSource = "webhook"
+	SourceEvent    InputSource = "event"
+	SourceJob      InputSource = "job"
+	SourceContinue InputSource = "continue"
+)
+
+// FromPerson reports whether a person typed the entry. A local echo the
+// daemon has not confirmed yet has no source and is a person's.
+func (s InputSource) FromPerson() bool {
+	return s == "" || s == SourceChat
+}
+
+// ResetReason is why the daemon replaced the history a stream had shown.
+type ResetReason string
+
+const (
+	ResetInitial           ResetReason = "initial"
+	ResetGenerationChanged ResetReason = "generation_changed"
+	ResetReplayUnavailable ResetReason = "replay_unavailable"
+	ResetRecovery          ResetReason = "recovery"
+)
+
+// TurnOutcome is how a turn ended. A turn the daemon abandoned reports
+// OutcomeFailed.
+type TurnOutcome string
+
+const (
+	OutcomeCompleted   TurnOutcome = "completed"
+	OutcomeInterrupted TurnOutcome = "interrupted"
+	OutcomeFailed      TurnOutcome = "failed"
+)
 
 type ResourceInvalidation struct {
 	Session, Settings, Catalog, Context, Extension bool

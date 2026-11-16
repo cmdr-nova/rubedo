@@ -47,6 +47,23 @@ var orderFamily = []orderAgent{
 	{id: "twin-a", parent: "root", created: 6, activity: 20},
 }
 
+// orderActivity is the activity event of a session that started or stopped working.
+func orderActivity(id string, running bool) daemon.AgentEvent {
+	status := daemon.AgentStatus{Running: running}
+	return daemon.AgentEvent{
+		Type: daemon.AgentActivity, Session: id, Running: running, Status: &status,
+		Cursor:   &daemon.Cursor{Generation: "order", Sequence: 1},
+		Activity: &daemon.Activity{},
+	}
+}
+
+// orderWorkingOldIdle is orderFamily after old-idle started working.
+var orderWorkingOldIdle = func() []orderAgent {
+	agents := slices.Clone(orderFamily)
+	agents[0].working, agents[0].activity = true, 35
+	return agents
+}()
+
 func orderModel(t *testing.T, agents ...orderAgent) AgentsViewModel {
 	t.Helper()
 	m := NewAgentsViewModel(nil, "root")
@@ -94,14 +111,14 @@ func TestAgentOrderHoldsWhileTheSelectionMoves(t *testing.T) {
 	before := shownUnder(m, "root")
 	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	selected := m.selected
-	m, _ = m.Update(agentsEventsMsg{Gen: 1, Events: []daemon.AgentEvent{{Type: "running", Session: "old-idle", Running: true}}})
+	m, _ = m.Update(agentsEventsMsg{Gen: 1, Events: []daemon.AgentEvent{orderActivity("old-idle", true)}})
 	if got := shownUnder(m, "root"); !slices.Equal(got, before) {
 		t.Fatalf("held order = %v, want %v", got, before)
 	}
 	if m.selected != selected {
 		t.Fatalf("selection moved to %s from %s", m.selected, selected)
 	}
-	m, _ = m.Update(agentsEventsMsg{Gen: 1, Events: []daemon.AgentEvent{{Type: "spawn", Session: "new", Parent: "root", Name: "new"}, {Type: "running", Session: "new", Running: true}}})
+	m, _ = m.Update(agentsSnapshotMsg{Gen: 1, Root: "root", Nodes: orderNodes(append(slices.Clone(orderWorkingOldIdle), orderAgent{id: "new", parent: "root", created: 7, activity: 30, working: true})...)})
 	if got := shownUnder(m, "root"); got[0] != "new" {
 		t.Fatalf("a new working agent should lead a held order: %v", got)
 	}

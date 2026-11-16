@@ -29,18 +29,31 @@ func validGeneration(generation string) bool {
 }
 
 type AgentEvent struct {
-	MailID                                                                                                     string
-	Progress                                                                                                   *ToolProgress
-	Type, Session, Parent, Name, Model, From, To, FromName, Kind, Text, CallID, ProgressCallID, Output, Source string
-	Depth, Bytes                                                                                               int
-	Running                                                                                                    bool
-	Cursor                                                                                                     *Cursor
-	Status                                                                                                     *AgentStatus
-	CurrentProgress                                                                                            []ToolProgress
-	Activity                                                                                                   *Activity
-	SessionIDs                                                                                                 []string
-	ScopeDirty                                                                                                 bool
+	Type                              AgentEventType
+	MailID                            string
+	Session, From, To, FromName, Kind string
+	Bytes                             int
+	Running                           bool
+	Cursor                            *Cursor
+	Status                            *AgentStatus
+	CurrentProgress                   []ToolProgress
+	Activity                          *Activity
+	SessionIDs                        []string
+	ScopeDirty                        bool
 }
+
+// AgentEventType is what a collection stream event reports.
+type AgentEventType string
+
+const (
+	AgentReady      AgentEventType = "ready"
+	AgentReset      AgentEventType = "reset"
+	AgentOverflow   AgentEventType = "overflow"
+	AgentActivity   AgentEventType = "activity"
+	AgentMail       AgentEventType = "mail"
+	AgentInvalidate AgentEventType = "invalidate"
+)
+
 type AgentNode struct {
 	Parent, Address *string
 	Session         Session
@@ -126,20 +139,20 @@ func decodeAgentEvent(raw json.RawMessage) (*AgentEvent, error) {
 	if envelope.Type == "" || envelope.Data == nil || string(envelope.Data) == "null" {
 		return nil, fieldError("collection event")
 	}
-	event := &AgentEvent{Type: envelope.Type}
-	switch envelope.Type {
-	case "ready", "overflow":
-	case "reset":
+	event := &AgentEvent{Type: AgentEventType(envelope.Type)}
+	switch event.Type {
+	case AgentReady, AgentOverflow:
+	case AgentReset:
 		var d struct {
-			Reason string `json:"reason"`
+			Reason ResetReason `json:"reason"`
 		}
 		if err := decodeRequired(envelope.Data, &d, "reason"); err != nil {
 			return nil, err
 		}
-		if d.Reason != "initial" {
+		if d.Reason != ResetInitial {
 			return nil, fieldError("collection reset")
 		}
-	case "activity":
+	case AgentActivity:
 		var d struct {
 			SessionID string                  `json:"session_id"`
 			Cursor    Cursor                  `json:"cursor"`
@@ -178,14 +191,14 @@ func decodeAgentEvent(raw json.RawMessage) (*AgentEvent, error) {
 			}
 			event.CurrentProgress = append(event.CurrentProgress, *progress)
 		}
-	case "mail":
+	case AgentMail:
 		var d protocol.MailMetadata
 		if err := decodeRequired(envelope.Data, &d); err != nil {
 			return nil, err
 		}
 		event.MailID = d.MailID
 		event.From, event.To, event.FromName, event.Kind, event.Bytes = value(d.SenderSessionID), d.ReceiverSessionID, value(d.SenderLabel), d.Kind, int(d.Bytes)
-	case "invalidate":
+	case AgentInvalidate:
 		var d struct {
 			SessionIDs []string `json:"session_ids"`
 			ScopeDirty bool     `json:"scope_dirty"`
