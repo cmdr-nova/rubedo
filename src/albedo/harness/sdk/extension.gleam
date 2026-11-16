@@ -22,6 +22,7 @@ import albedo/harness/sdk/oauth
 import albedo/harness/sdk/page
 import albedo/harness/sdk/profiles
 import albedo/harness/sdk/request_history
+import albedo/harness/sdk/selection
 import albedo/harness/sdk/session_control
 import albedo/harness/sdk/session_info
 import albedo/harness/sdk/settings
@@ -236,6 +237,8 @@ pub type Startup {
     /// Call it after the state change commits, never from a storage
     /// transaction. It does not write feature state.
     invalidate: fn(List(String), List(String), Bool) -> Nil,
+    /// The daemon's saved extension selection (`sdk/selection`).
+    selection: selection.Selection,
     /// The store scoped to the extension whose startup runs. `install` sets
     /// it for each extension.
     storage: storage.Storage,
@@ -857,6 +860,10 @@ pub type Daemon {
     /// Read the webhook intake listener's port now, as
     /// `Preparation.intake_port` does.
     intake_port: fn() -> Result(Int, Nil),
+    /// Sessions' job books and their jobs' output (`sdk/kernel.Jobs`). Read
+    /// one inside the `command.KernelRead` of the session it names, with the
+    /// kernel that operation hands over.
+    kernel_jobs: kernel.Jobs,
     /// The store scoped to the extension whose service handles the request.
     /// `service` sets it before calling the handler.
     storage: storage.Storage,
@@ -1055,14 +1062,29 @@ pub fn scoped(
 /// `value`'s commands as the host runs them for `extension`: each call's
 /// `command.Invocation` carries the extension's handle, bound to the
 /// session of the `command.Context` the host runs it with, as `scoped`
-/// gives its tools and routes theirs.
+/// gives its tools and routes theirs, and the host's `selection`, denied
+/// unless `extension` declares `Selection`.
 pub fn scoped_commands(
   value: Managed,
   extension: Extension,
   ledger: store.Store,
+  selection: selection.Selection,
 ) -> List(command.Command(command.Context)) {
   let scope = storage_of(extension, ledger)
-  list.map(value.commands, command.bind(_, storage.bind(scope, _)))
+  list.map(
+    value.commands,
+    command.bind(_, fn(context: command.Context) {
+      gate_invocation(
+        command.Invocation(
+          context.state,
+          context.session,
+          storage.bind(scope, context.session),
+          selection,
+        ),
+        extension,
+      )
+    }),
+  )
 }
 
 /// The context a hook of `extension` is asked with in `session`: the
@@ -1150,6 +1172,14 @@ pub fn gate_host(context: host.Context, extension: Extension) -> host.Context {
     },
     session_state: gated_state(extension, context.session_state),
     control: gated_control(extension, context.control),
+    kernel_resources: {
+      use refusal <- gate(
+        extension,
+        capability.KernelResources,
+        context.kernel_resources,
+      )
+      kernel.Resources(recorded: fn(_) { Error(refusal()) })
+    },
   )
 }
 
@@ -1222,6 +1252,13 @@ pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
     },
     control: gated_control(extension, daemon.control),
     intake_port: gated_port(extension, daemon.intake_port),
+    kernel_jobs: {
+      use refusal <- gate(extension, capability.KernelJobs, daemon.kernel_jobs)
+      kernel.Jobs(
+        list: fn(_, _) { Error(kernel.Unavailable(refusal())) },
+        read: fn(_, _, _, _, _) { Error(kernel.Unavailable(refusal())) },
+      )
+    },
   )
 }
 
@@ -1274,13 +1311,47 @@ pub fn gate_activation(
   transfer.Activation(..context, inbox: gated_inbox(extension, context.inbox))
 }
 
-/// `startup` with its inbox and `invalidate` denied unless `extension`
-/// declares them.
+/// `invocation` with its `selection` denied unless `extension` declares
+/// `Selection`.
+pub fn gate_invocation(
+  invocation: command.Invocation,
+  extension: Extension,
+) -> command.Invocation {
+  command.Invocation(
+    ..invocation,
+    selection: gated_selection(extension, invocation.selection),
+  )
+}
+
+/// `startup` with its inbox, `invalidate`, and `selection` denied unless
+/// `extension` declares them.
 pub fn gate_startup(startup: Startup, extension: Extension) -> Startup {
   Startup(
     ..startup,
     inbox: gated_inbox(extension, startup.inbox),
     invalidate: gated_invalidate(extension, startup.invalidate),
+    selection: gated_selection(extension, startup.selection),
+  )
+}
+
+/// `selection` unless `extension` declares `Selection`: then
+/// `enabled_by_default` answers `False` and `raised_caps` an empty list,
+/// and `raise_cap` answers the refusal.
+fn gated_selection(
+  extension: Extension,
+  selection: selection.Selection,
+) -> selection.Selection {
+  use refusal <- gate(extension, capability.Selection, selection)
+  selection.Selection(
+    enabled_by_default: fn(_) {
+      let _ = refusal()
+      False
+    },
+    raised_caps: fn() {
+      let _ = refusal()
+      []
+    },
+    raise_cap: fn(_, _) { Error(refusal()) },
   )
 }
 

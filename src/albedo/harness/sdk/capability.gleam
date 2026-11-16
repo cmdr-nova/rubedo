@@ -65,6 +65,17 @@ pub type Capability {
   Invalidate
   /// `Preparation.editor_overlay`: resolve the session's editor MCP overlay.
   EditorOverlay
+  /// `selection` on `command.Invocation` and `Startup`: read which
+  /// extensions sessions run by default, and read and change the models
+  /// whose context cap is raised for every session (`sdk/selection`).
+  Selection
+  /// `Daemon.kernel_jobs`: read a session's job book and pages of its jobs'
+  /// output, live or saved (`sdk/kernel.Jobs`).
+  KernelJobs
+  /// `host.Context.kernel_resources`: read where every session's kernel and
+  /// job processes run (`sdk/kernel.Resources`). It answers other sessions'
+  /// IDs, which also needs `Sessions`.
+  KernelResources
 }
 
 /// Each context field that carries a capability: the context, written as
@@ -86,6 +97,7 @@ pub const fields = [
   #("host.Context", "worktrees", Providers),
   #("host.Context", "imagegens", Providers),
   #("host.Context", "followers", Providers),
+  #("host.Context", "kernel_resources", KernelResources),
   #("extension.Daemon", "inbox", Inbox),
   #("extension.Daemon", "upstream", Upstream),
   #("extension.Daemon", "models", Models),
@@ -98,14 +110,17 @@ pub const fields = [
   #("extension.Daemon", "session_state", SessionState),
   #("extension.Daemon", "control", SessionControl),
   #("extension.Daemon", "intake_port", Intake),
+  #("extension.Daemon", "kernel_jobs", KernelJobs),
   #("extension.Preparation", "letters", Mail),
   #("extension.Preparation", "editor_overlay", EditorOverlay),
   #("extension.Preparation", "intake_port", Intake),
   #("extension.Startup", "inbox", Inbox),
   #("extension.Startup", "invalidate", Invalidate),
+  #("extension.Startup", "selection", Selection),
   #("extension.Setup", "inbox", Inbox),
   #("transfer.BindingsContext", "intake_url", Intake),
   #("transfer.Activation", "inbox", Inbox),
+  #("command.Invocation", "selection", Selection),
 ]
 
 /// SDK functions that take only a storage handle yet act beyond the
@@ -293,6 +308,9 @@ pub fn name(capability: Capability) -> String {
     Providers -> "providers"
     Invalidate -> "invalidate"
     EditorOverlay -> "editor_overlay"
+    Selection -> "selection"
+    KernelJobs -> "kernel_jobs"
+    KernelResources -> "kernel_resources"
   }
 }
 

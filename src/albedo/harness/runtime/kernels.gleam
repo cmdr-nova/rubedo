@@ -13,6 +13,7 @@ import albedo/daemon/shell_commands
 import albedo/harness/extension/composition
 import albedo/harness/kernel as python
 import albedo/harness/kernel/link
+import albedo/harness/kernel/resources as kernel_resources
 import albedo/harness/runtime/admission
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/sdk/extension
@@ -97,6 +98,7 @@ pub fn kernel_routes(
       daemon_family.correspondents(owner),
       command_state.context(id),
       session_control.call,
+      kernel_resources.capability(),
       extension.unscoped(owner),
     )
   fn(method, args) { rpc.handle(routes, context, method, args) }

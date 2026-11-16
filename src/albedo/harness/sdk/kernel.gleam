@@ -1,10 +1,14 @@
 //// What the SDK and extensions see of a session's Python kernel: the handle
-//// a tool context and a `command.KernelRead` carry, and the live background
-//// jobs a `command.KernelJobs` projects. The kernel runtime under
+//// a tool context and a `command.KernelRead` carry, the live background
+//// jobs a `command.KernelJobs` projects, the job book and recorded processes
+//// the host reads for them, and the `kernel_jobs` and `kernel_resources`
+//// capabilities that carry those reads. The kernel runtime under
 //// `albedo/harness/kernel` owns the driver behind the handle and stays
 //// private to core (robot-docs/extensions.md, "SDK imports and native
 //// bindings").
 
+import albedo/harness/sdk/storage
+import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Pid}
 import gleam/json
 import gleam/option.{type Option}
@@ -39,4 +43,126 @@ pub fn job_json(job: Job) -> json.Json {
     #("parent_id", json.nullable(job.parent_id, json.string)),
     #("started_at", json.int(job.started_at)),
   ])
+}
+
+/// Wire fields shared by the `/jobs` command result and the run extension's
+/// jobs page: the live jobs and the count of top-level ones the kernel
+/// reported.
+pub fn jobs_fields(
+  jobs: List(Job),
+  live_job_count: Option(Int),
+) -> List(#(String, json.Json)) {
+  [
+    #("items", json.array(jobs, job_json)),
+    #("live_job_count", json.nullable(live_job_count, json.int)),
+  ]
+}
+
+pub type JobState {
+  Running
+  Exited
+}
+
+pub fn state_name(state: JobState) -> String {
+  case state {
+    Running -> "running"
+    Exited -> "exited"
+  }
+}
+
+/// One job in a kernel's job book, finished jobs too. Times are wall-clock
+/// milliseconds, and `bytes` is everything the job has written.
+pub type JobRecord {
+  JobRecord(
+    id: String,
+    command: String,
+    state: JobState,
+    exit_code: Option(Int),
+    timed_out: Bool,
+    service: Bool,
+    kind: String,
+    parent_id: Option(String),
+    started_at: Int,
+    ended_at: Option(Int),
+    bytes: Int,
+  )
+}
+
+/// A page of a job's output: the bytes it spans and the text they hold.
+pub type JobPage {
+  JobPage(job: JobRecord, offset: Int, next_offset: Int, text: String)
+}
+
+/// Why a job book read failed.
+pub type JobFailure {
+  NoSuchJob
+  /// The page is beyond what the kernel kept of the output.
+  OutputLost(String)
+  Rejected(String)
+  Unavailable(String)
+}
+
+pub fn record_json(job: JobRecord) -> json.Json {
+  json.object([
+    #("id", json.string(job.id)),
+    #("command", json.string(job.command)),
+    #("state", json.string(state_name(job.state))),
+    #("exit_code", json.nullable(job.exit_code, json.int)),
+    #("timed_out", json.bool(job.timed_out)),
+    #("service", json.bool(job.service)),
+    #("kind", json.string(job.kind)),
+    #("parent_id", json.nullable(job.parent_id, json.string)),
+    #("started_at", json.int(job.started_at)),
+    #("ended_at", json.nullable(job.ended_at, json.int)),
+    #("bytes", json.int(job.bytes)),
+  ])
+}
+
+pub fn page_json(page: JobPage) -> json.Json {
+  json.object([
+    #("job", record_json(page.job)),
+    #("offset", json.int(page.offset)),
+    #("next_offset", json.int(page.next_offset)),
+    #("text", json.string(page.text)),
+  ])
+}
+
+/// The `kernel_jobs` capability: a session's job book, which the host reads
+/// from the kernel a `command.KernelRead` hands over, or from the book a
+/// released kernel saved beside the session's state when it has none, so a
+/// viewer never boots one. The host falls back to the saved book only when
+/// the kernel it asked stopped under it; missing output or a rejected
+/// request answers as it is. Pass the session and the kernel the same
+/// `KernelRead` answered for, so the capability reads the session that
+/// operation checked.
+pub type Jobs {
+  Jobs(
+    /// Every job the session's kernel knows, newest first. A kernel on
+    /// another python bundle or protocol has none to show.
+    list: fn(String, Option(Kernel)) -> Result(List(JobRecord), JobFailure),
+    /// One page of a job's output: at most `limit` bytes (the last
+    /// argument) from the byte offset, or the page that ends the output when
+    /// there is none. The arguments are the session, its kernel, the job,
+    /// the offset, and the limit.
+    read: fn(String, Option(Kernel), String, Option(Int), Int) ->
+      Result(JobPage, JobFailure),
+  )
+}
+
+/// A session's recorded kernel: its pid and group, and the job groups it
+/// reported, as the JSON the kernel link stores them.
+pub type RecordedKernel {
+  RecordedKernel(pid: Option(Int), pgid: Option(Int), groups: String)
+}
+
+/// The `kernel_resources` capability: where sessions' processes run, as the
+/// daemon last recorded them.
+pub type Resources {
+  Resources(
+    /// Every session's recorded kernel, keyed by session ID, live records
+    /// over staged ones. It answers other sessions' IDs, so the handle's
+    /// extension must declare `Sessions` too.
+    recorded: fn(storage.Storage) ->
+      Result(Dict(String, RecordedKernel), String),
+  )
 }

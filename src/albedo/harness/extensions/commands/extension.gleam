@@ -2,8 +2,8 @@
 
 import albedo/harness/cache_ttl
 import albedo/harness/context_limits
-import albedo/harness/extension/selection
 import albedo/harness/extensions/commands/client
+import albedo/harness/sdk/capability
 import albedo/harness/sdk/command.{
   type Command, type Invocation, Accounts, Argument, Command, Compact,
   CompactAtGet, CompactAtSet, ContextPage, ContextSummary, Data, EffortGet,
@@ -48,9 +48,13 @@ pub fn extension() -> extension.Extension {
     ],
     extension.no_initialise,
     tables: [],
-    uses: [],
+    uses:,
   )
 }
+
+/// The host capabilities this extension uses: `/raise-cap` reads and changes
+/// the models whose context cap is raised for every session.
+pub const uses = [capability.Selection]
 
 const naming_instructions =
   "Session name: the session list shows what this session is called, and until named it falls back to the latest message. A background request names it alongside the first message. Once you know what the session is for, usually after the first exchange, name it yourself with `await commands.rename(\"fix flaky upload tests\")`. "
@@ -388,14 +392,14 @@ fn raise_cap() -> Command(Invocation) {
               |> result.replace_error("could not read this session's model")
             }
           })
-          let raised = list.contains(selection.raised_caps(), model)
+          let raised = list.contains(ctx.selection.raised_caps(), model)
           use raise <- result.try(case dict.get(args, "state") {
             Ok("on") -> Ok(True)
             Ok("off") -> Ok(False)
             Ok(other) -> Error("state must be on or off, not " <> other)
             Error(_) -> Ok(!raised)
           })
-          use _ <- result.try(selection.raise_cap(model, raise))
+          use _ <- result.try(ctx.selection.raise_cap(model, raise))
           let message = case raise {
             True ->
               "Raised the context cap for "

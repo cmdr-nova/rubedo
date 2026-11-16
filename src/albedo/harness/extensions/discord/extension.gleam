@@ -68,7 +68,9 @@ fn start_manager(
         |> supervisor.restart_tolerance(intensity: 10, period: 60)
         |> supervisor.add(
           supervision.worker(fn() {
-            manager.start(gateway, db, host.inbox, host.invalidate)
+            manager.start(gateway, db, host.inbox, host.invalidate, fn() {
+              host.selection.enabled_by_default("discord")
+            })
           })
           |> supervision.timeout(0),
         )
@@ -87,9 +89,11 @@ fn start_manager(
 /// The host capabilities this extension uses: it posts Discord messages to bot
 /// sessions, reads whether those letters were posted or delivered from its
 /// gateway manager, whose handle is bound to no session because it acts for
-/// every bot's, and announces bot changes.
+/// every bot's, announces bot changes, and runs bots only while the extension
+/// is enabled by default.
 pub const uses = [
   capability.Correspondence,
   capability.Inbox,
   capability.Invalidate,
+  capability.Selection,
 ]

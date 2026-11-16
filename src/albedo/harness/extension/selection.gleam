@@ -10,6 +10,7 @@ import albedo/harness/extension/composition
 import albedo/harness/kernel/base
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/page
+import albedo/harness/sdk/selection as sdk_selection
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
@@ -144,10 +145,44 @@ pub fn resolved_defaults(
   installed: List(extension.Extension),
   built_in: List(String),
 ) -> List(String) {
+  defaults_among(compaction_names(installed), built_in)
+}
+
+/// `resolved_defaults` with the installed compaction strategies named.
+fn defaults_among(
+  strategies: List(String),
+  built_in: List(String),
+) -> List(String) {
   let chosen = global_choices()
-  exclusive(global_defaults(built_in), compaction_named(installed, _), fn(name) {
+  exclusive(global_defaults(built_in), list.contains(strategies, _), fn(name) {
     dict.get(chosen, name) == Ok(True)
   })
+}
+
+fn compaction_names(installed: List(extension.Extension)) -> List(String) {
+  list.filter_map(installed, fn(ext) {
+    case is_compaction(ext) {
+      True -> Ok(ext.name)
+      False -> Error(Nil)
+    }
+  })
+}
+
+/// The `selection` capability (`sdk/selection`) over `installed` and the
+/// built-in `default_enabled`. Its callbacks capture only the names they
+/// need, since the host copies it into every composition.
+pub fn capability(
+  installed: List(extension.Extension),
+  default_enabled: List(String),
+) -> sdk_selection.Selection {
+  let strategies = compaction_names(installed)
+  sdk_selection.Selection(
+    enabled_by_default: fn(name) {
+      list.contains(defaults_among(strategies, default_enabled), name)
+    },
+    raised_caps:,
+    raise_cap:,
+  )
 }
 
 /// Models whose context cap the user raised, from the `raisedCaps` section

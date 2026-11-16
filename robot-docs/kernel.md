@@ -62,7 +62,10 @@ The modules in that directory divide the work as follows:
   wire, so peers of any version stage its segments; do not rename them.
 - [`kernel/jobs`](../src/albedo/harness/kernel/jobs.gleam) and
   [`kernel/resources`](../src/albedo/harness/kernel/resources.gleam) serve job
-  observation and recorded process ownership to the run and agents extensions.
+  observation and recorded process ownership to the run and agents extensions,
+  through the `kernel_jobs` and `kernel_resources`
+  [capabilities](extensions.md#extension-capabilities) they build. The types
+  those carry are in [`sdk/kernel`](../src/albedo/harness/sdk/kernel.gleam).
 - [`kernel/cell_codec`](../src/albedo/harness/kernel/cell_codec.gleam) encodes
   the stored form of a cell's outcome and trace. It reads every shape earlier
   daemons wrote.
@@ -193,12 +196,14 @@ preview as complete output. The job and capture implementations are in
 [run.py](../priv/python/albedo_plugins/run.py) and
 [albedo_capture.py](../priv/python/albedo_capture.py).
 
-The public [`kernel/jobs`](../src/albedo/harness/kernel/jobs.gleam) API owns
-live and saved job observations. A failed live read falls back to the saved book
-only when it is unavailable and the kernel is dead. Missing output or a rejected
-request does not trigger that fallback.
+[`kernel/jobs`](../src/albedo/harness/kernel/jobs.gleam) owns live and saved job
+observations, and its `capability` is the `kernel_jobs` record the run
+extension's service reads them through. A failed live read falls back to the
+saved book only when it is unavailable and the kernel is dead. Missing output or
+a rejected request does not trigger that fallback.
 [`kernel/resources`](../src/albedo/harness/kernel/resources.gleam) provides
-recorded kernel-process attribution to the agents extension.
+recorded kernel-process attribution to the agents extension as the
+`kernel_resources` capability.
 
 Cells that outlast the foreground timeout (`status=backgrounded`) also appear in
 the job observation (`running_jobs`, `/jobs`, and `/jobs/recent`) with

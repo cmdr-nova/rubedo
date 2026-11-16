@@ -65,6 +65,7 @@ pub fn build_cached(
       inventory.ledger,
       id,
       cwd,
+      selection.capability(inventory.installed, inventory.defaults),
     )
   // A session opening on its own composes around whatever is broken, but an
   // extension the caller just asked for, and one a change must not break,

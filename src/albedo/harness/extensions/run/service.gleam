@@ -2,7 +2,6 @@
 //// jobs printed: the kernel's job book (finished jobs too) and pages of one
 //// job's output.
 
-import albedo/harness/kernel/jobs as job_book
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
@@ -51,11 +50,11 @@ fn failure(error: command.StateError) -> api.Failure {
 /// The most output one page carries, the kernel's own preview bound.
 const page_limit = 65_536
 
-fn refusal(failure: job_book.Failure) -> command.StateError {
+fn refusal(failure: kernel.JobFailure) -> command.StateError {
   case failure {
-    job_book.NoSuchJob -> command.JobNotFound
-    job_book.OutputLost(why) -> command.OutputLost(why)
-    job_book.Rejected(why) | job_book.Unavailable(why) -> command.Other(why)
+    kernel.NoSuchJob -> command.JobNotFound
+    kernel.OutputLost(why) -> command.OutputLost(why)
+    kernel.Rejected(why) | kernel.Unavailable(why) -> command.Other(why)
   }
 }
 
@@ -64,7 +63,7 @@ pub fn dispatch(
   path: List(String),
   req: request.Request(BitArray),
 ) -> Result(response.Response(mist.ResponseData), api.Failure) {
-  let home = daemon.home
+  let book = daemon.kernel_jobs
   use parameters <- result.try(
     api.parameters(req, case job_route(path) {
       Ok(#(_, _, "output")) -> ["offset", "limit"]
@@ -82,7 +81,7 @@ pub fn dispatch(
           command.KernelJobs(fn(jobs, live_job_count) {
             json.object([
               #("page", descriptor(declared_actions, jobs, live_job_count)),
-              ..job_book.jobs_fields(jobs, live_job_count)
+              ..kernel.jobs_fields(jobs, live_job_count)
             ])
           }),
         )
@@ -114,15 +113,8 @@ pub fn dispatch(
       use jobs <- result.try(
         daemon.session_state(id).state(
           command.KernelRead(fn(attached) {
-            case attached {
-              Some(kernel) ->
-                job_book.from_book(kernel, fn() { job_book.list(kernel) }, fn() {
-                  job_book.saved_list(home, id)
-                })
-              // A released kernel's book, read from disk: viewing never boots one.
-              None -> job_book.saved_list(home, id)
-            }
-            |> result.map(fn(jobs) { json.array(jobs, job_book.record_json) })
+            book.list(id, attached)
+            |> result.map(fn(jobs) { json.array(jobs, kernel.record_json) })
             |> result.map_error(refusal)
           }),
         )
@@ -150,16 +142,8 @@ pub fn dispatch(
       use page <- result.try(
         daemon.session_state(id).state(
           command.KernelRead(fn(attached) {
-            case attached {
-              Some(kernel) ->
-                job_book.from_book(
-                  kernel,
-                  fn() { job_book.read(kernel, job, offset, limit) },
-                  fn() { job_book.saved_read(home, id, job, offset, limit) },
-                )
-              None -> job_book.saved_read(home, id, job, offset, limit)
-            }
-            |> result.map(job_book.page_json)
+            book.read(id, attached, job, offset, limit)
+            |> result.map(kernel.page_json)
             |> result.map_error(refusal)
           }),
         )

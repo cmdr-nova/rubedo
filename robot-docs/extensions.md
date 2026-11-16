@@ -92,24 +92,25 @@ Extensions import nothing from `albedo/daemon/`. Storage is the scoped
 [extension storage](#extension-storage), and the HTTP contract is
 [`sdk/http_api`](../src/albedo/harness/sdk/http_api.gleam). The allowed harness
 domain imports are `location`, `ssh`, `worktree`, `compaction`, `cache_ttl`,
-`capabilities`, `project_files`, `instruction_files`, `context_limits`, `links`,
-and `extension/selection`, each under `albedo/harness/`. Any extension may also
-import the core kernel modules
-[`kernel/jobs`](../src/albedo/harness/kernel/jobs.gleam), which owns live and
-saved job reads and fallback rules, and
-[`kernel/resources`](../src/albedo/harness/kernel/resources.gleam), which
-exposes the supported kernel resource types. Any extension may import the core
-skills modules under [`albedo/harness/skills/`](../src/albedo/harness/skills).
-Every other kernel module is private to core, including
+`capabilities`, `project_files`, `instruction_files`, `context_limits`, and
+`links`, each under `albedo/harness/`. Any extension may import the core skills
+modules under [`albedo/harness/skills/`](../src/albedo/harness/skills). Every
+kernel module is private to core, including
 [`albedo/harness/kernel`](../src/albedo/harness/kernel.gleam),
 [`kernel/journal`](../src/albedo/harness/kernel/journal.gleam),
+[`kernel/jobs`](../src/albedo/harness/kernel/jobs.gleam),
+[`kernel/resources`](../src/albedo/harness/kernel/resources.gleam),
 [`kernel/tool`](../src/albedo/harness/kernel/tool.gleam), and the
 [harness base](#the-harness-base) modules, along with link, launch, recovery,
-termination, and cell storage. Reach the kernel through Python bindings and host
-routes, not by driving cells. Extensions also import the
-[workspace packages](#workspace-packages) listed below directly. Transfer
-adapters import [`albedo/transfer`](../src/albedo/transfer.gleam) for the
-`Adapter`, `Table`, `Shift`, and `Activation` types. Use supplied host or
+termination, and cell storage. Extensions take the kernel's types from
+[`sdk/kernel`](../src/albedo/harness/sdk/kernel.gleam), and read its job book
+and recorded processes through the `kernel_jobs` and `kernel_resources`
+[capabilities](#extension-capabilities). The saved extension selection is the
+`selection` capability, not an import of `extension/selection`. Reach the kernel
+through Python bindings and host routes, not by driving cells. Extensions also
+import the [workspace packages](#workspace-packages) listed below directly.
+Transfer adapters import [`albedo/transfer`](../src/albedo/transfer.gleam) for
+the `Adapter`, `Table`, `Shift`, and `Activation` types. Use supplied host or
 session callbacks for daemon effects that the SDK does not expose. Follow the
 [shared contribution rules](contributing.md).
 
@@ -133,11 +134,17 @@ The existing SDK modules are:
 - [`sdk/host`](../src/albedo/harness/sdk/host.gleam): Context and routes for
   kernel host calls.
 - [`sdk/kernel`](../src/albedo/harness/sdk/kernel.gleam): The `Kernel` handle a
-  tool context and `command.KernelRead` carry, and the live background `Job`
-  that `command.KernelJobs` projects. The kernel runtime behind the handle stays
-  in core.
+  tool context and `command.KernelRead` carry, the live background `Job` that
+  `command.KernelJobs` projects, the job book's records, pages and failures, and
+  the `Jobs` and `Resources` records of the `kernel_jobs` and `kernel_resources`
+  capabilities. The kernel runtime behind the handle stays in core, which builds
+  those records (`kernel/jobs.capability` and `kernel/resources.capability`).
 - [`sdk/rpc`](../src/albedo/harness/sdk/rpc.gleam): Host-call dispatch and
   argument decoding.
+- [`sdk/selection`](../src/albedo/harness/sdk/selection.gleam): The `Selection`
+  record of the `selection` capability: whether an extension is enabled by
+  default, and the models whose context cap is raised. Core's
+  `extension/selection.capability` builds it.
 - [`sdk/command`](../src/albedo/harness/sdk/command.gleam): Session command
   declarations and state operations.
 - [`sdk/follow`](../src/albedo/harness/sdk/follow.gleam): Core history and
@@ -690,23 +697,26 @@ directory and its [`tables`](#extension-storage): `editor-mcp` passes
 Set `uses` only in the constructor. A record update such as
 `extension.Extension(..bundled, plugins: ...)` keeps its record's declaration.
 
-| Capability       | Context fields                                                                                 |
-| ---------------- | ---------------------------------------------------------------------------------------------- |
-| `Inbox`          | `inbox` on `Setup`, `Startup`, `Daemon`, `host.Context`, and `transfer.Activation`             |
-| `Mail`           | `letters` on `Preparation` and `host.Context`, and `host.Context.send_mail`                    |
-| `SessionControl` | `control` on `Daemon` and `host.Context`                                                       |
-| `SessionState`   | `session_state` on `Daemon` and `host.Context`                                                 |
-| `Sessions`       | `Daemon.sessions`                                                                              |
-| `History`        | none: the SDK reads of another session's history                                               |
-| `Correspondence` | none: the SDK reads and changes of another session's letters                                   |
-| `Remote`         | `host.Context.correspondents` and `ask_moved`, and `Daemon.tell_refused` and `hook_gone`       |
-| `Intake`         | `intake_port` on `Daemon` and `Preparation`, and `transfer.BindingsContext.intake_url`         |
-| `ShellOutput`    | `host.Context.read_shell_output`                                                               |
-| `Upstream`       | `Daemon.upstream`                                                                              |
-| `Models`         | `Daemon.models` and `Daemon.efforts`                                                           |
-| `Providers`      | `searches`, `worktrees`, `imagegens`, and `followers` on `host.Context`, and `Daemon.searches` |
-| `Invalidate`     | `invalidate` on `Startup` and `Daemon`                                                         |
-| `EditorOverlay`  | `Preparation.editor_overlay`                                                                   |
+| Capability        | Context fields                                                                                 |
+| ----------------- | ---------------------------------------------------------------------------------------------- |
+| `Inbox`           | `inbox` on `Setup`, `Startup`, `Daemon`, `host.Context`, and `transfer.Activation`             |
+| `Mail`            | `letters` on `Preparation` and `host.Context`, and `host.Context.send_mail`                    |
+| `SessionControl`  | `control` on `Daemon` and `host.Context`                                                       |
+| `SessionState`    | `session_state` on `Daemon` and `host.Context`                                                 |
+| `Sessions`        | `Daemon.sessions`                                                                              |
+| `History`         | none: the SDK reads of another session's history                                               |
+| `Correspondence`  | none: the SDK reads and changes of another session's letters                                   |
+| `Remote`          | `host.Context.correspondents` and `ask_moved`, and `Daemon.tell_refused` and `hook_gone`       |
+| `Intake`          | `intake_port` on `Daemon` and `Preparation`, and `transfer.BindingsContext.intake_url`         |
+| `ShellOutput`     | `host.Context.read_shell_output`                                                               |
+| `Upstream`        | `Daemon.upstream`                                                                              |
+| `Models`          | `Daemon.models` and `Daemon.efforts`                                                           |
+| `Providers`       | `searches`, `worktrees`, `imagegens`, and `followers` on `host.Context`, and `Daemon.searches` |
+| `Invalidate`      | `invalidate` on `Startup` and `Daemon`                                                         |
+| `EditorOverlay`   | `Preparation.editor_overlay`                                                                   |
+| `Selection`       | `selection` on `command.Invocation` and `Startup`                                              |
+| `KernelJobs`      | `Daemon.kernel_jobs`                                                                           |
+| `KernelResources` | `host.Context.kernel_resources`                                                                |
 
 `capability.fields` in
 [`sdk/capability`](../src/albedo/harness/sdk/capability.gleam) holds this table.
@@ -720,23 +730,26 @@ Every other field is plain data that the host always passes: session IDs, the
 workspace, the daemon home, the storage handle, the preparation owner, the tool
 context's kernel and image limits, and `host.Context.progress`, which is bound
 to the calling session. `ModelContext`, `compaction.Context`,
-`web_search.Query`, `hook.Context`, and a command's `command.Invocation` carry
-no capability.
+`web_search.Query`, and `hook.Context` carry no capability. A command's
+`command.Invocation` carries one, `selection`.
 
 The host gates capabilities where it scopes `storage`. `composition.compose`
-gates each extension's routes, `extension.service` its `Daemon`,
-`composition.prepare` its `Preparation`, `extension.install` its `Setup` and
-`Startup`, and `extension.transfers` each adapter's `BindingsContext` and
-`Activation`. It replaces every capability the extension does not declare with a
-stand-in of the same type:
+gates each extension's routes, `extension.scoped_commands` each call's
+`command.Invocation`, `extension.service` its `Daemon`, `composition.prepare`
+its `Preparation`, `extension.install` its `Setup` and `Startup`, and
+`extension.transfers` each adapter's `BindingsContext` and `Activation`. It
+replaces every capability the extension does not declare with a stand-in of the
+same type:
 
 - An operation that answers a `Result` answers
   `Error("<extension> does not declare <capability>")`. The inbox's `post` and
   `post_in` answer `input.Failed` with that text, and `intake_port` answers
-  `Error(Nil)`, as it does while the listener is down.
-- `Daemon.models`, `Daemon.efforts`, and `Daemon.sessions` answer an empty list.
-  `invalidate` and `tell_refused` do nothing. `hook_gone` answers the refusal
-  text as its description, and `intake_url` answers `None`.
+  `Error(Nil)`, as it does while the listener is down. The job book's reads
+  answer `Unavailable` with that text.
+- `Daemon.models`, `Daemon.efforts`, `Daemon.sessions`, and the selection's
+  `raised_caps` answer an empty list, and its `enabled_by_default` answers
+  `False`. `invalidate` and `tell_refused` do nothing. `hook_gone` answers the
+  refusal text as its description, and `intake_url` answers `None`.
 - The four provider lists on `host.Context` have no failing path, so a denied
   `Providers` passes them empty.
 
@@ -751,7 +764,9 @@ authority they grant. The rule for `Sessions` is that a function which answers
 the ID of a session other than one its caller passed in needs it:
 
 - listings: `history.sessions`, `search.candidates`, `family.children`,
-  `resources.recorded_kernels`, `sessions.all`, and `mail.requested`;
+  `resources.recorded_kernels`, `sessions.all`, and `mail.requested`. The
+  `kernel_resources` capability's `recorded` calls `recorded_kernels` with the
+  handle the extension passes, so it needs `Sessions` besides `KernelResources`;
 - a name resolved to an ID: `family.resolve`, `family.locate`, `family.remote`,
   and `sessions.find`;
 - a related session's ID: `family.get`, which names the parent, and

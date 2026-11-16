@@ -15,6 +15,7 @@
 import albedo/harness/sdk/capability.{type Capability}
 import albedo/harness/sdk/kernel
 import albedo/harness/sdk/queue
+import albedo/harness/sdk/selection
 import albedo/harness/sdk/storage
 import albedo/harness/skills/catalog as skills_catalog
 import albedo_protect
@@ -238,6 +239,8 @@ pub type Invocation {
     /// The session `state` serves.
     session: String,
     storage: storage.Storage,
+    /// The daemon's saved extension selection (`sdk/selection`).
+    selection: selection.Selection,
   )
 }
 
@@ -266,15 +269,12 @@ pub type Command(context) {
   )
 }
 
-/// `declared` as the host runs it: each call's `Context` becomes an
-/// `Invocation` with the handle `storage` answers for its session.
+/// `declared` as the host runs it: each call's `Context` becomes the
+/// `Invocation` that `invocation` makes of it.
 pub fn bind(
   declared: Command(Invocation),
-  storage: fn(String) -> storage.Storage,
+  invocation: fn(Context) -> Invocation,
 ) -> Command(Context) {
-  let invocation = fn(context: Context) {
-    Invocation(context.state, context.session, storage(context.session))
-  }
   let Command(
     name:,
     description:,

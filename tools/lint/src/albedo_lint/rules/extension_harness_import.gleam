@@ -5,10 +5,12 @@ import gleam/list
 import gleam/string
 import glinter/rule
 
-// Only `kernel/jobs` and `kernel/resources` of the kernel are open to
-// extensions. The kernel itself, its journal, the python tool and the harness
-// base (`kernel/base`) are core's: every session composes them, so no
-// extension drives cells.
+// No kernel module is open to extensions. The kernel itself, its journal, job
+// book and recorded processes, the python tool and the harness base
+// (`kernel/base`) are core's: every session composes them, so no extension
+// drives cells. Extensions take the kernel's types from `sdk/kernel` and read
+// its job book and processes through the `kernel_jobs` and `kernel_resources`
+// capabilities, and the saved selection through `selection`.
 const allowed = [
   "albedo/harness/context_limits",
   "albedo/harness/links",
@@ -21,9 +23,6 @@ const allowed = [
   "albedo/harness/capabilities",
   "albedo/harness/project_files",
   "albedo/harness/instruction_files",
-  "albedo/harness/extension/selection",
-  "albedo/harness/kernel/jobs",
-  "albedo/harness/kernel/resources",
 ]
 
 // Core-owned domains whose submodules are all available to extensions.

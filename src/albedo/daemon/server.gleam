@@ -40,6 +40,7 @@ import albedo/daemon/stalls
 import albedo/daemon/transfers
 import albedo/daemon/webhook_intake
 import albedo/harness/extensions
+import albedo/harness/kernel/jobs
 import albedo/harness/runtime
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/extension
@@ -733,6 +734,7 @@ fn daemon(
     command_state.context,
     session_control.call,
     webhook_intake.port,
+    jobs.capability(config.home),
     extension.unscoped(runtime.ledger(host)),
   )
 }

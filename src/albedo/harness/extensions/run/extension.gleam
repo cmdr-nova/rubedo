@@ -1,13 +1,13 @@
 //// Start supervised programs from Python, without a shell.
 
 import albedo/harness/extensions/run/service
-import albedo/harness/kernel/jobs as kernel
 import albedo/harness/sdk/capability
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command.{Data}
 import albedo/harness/sdk/extension as harness_extension
 import albedo/harness/sdk/host
 import albedo/harness/sdk/input
+import albedo/harness/sdk/kernel
 import albedo/harness/sdk/notice
 import albedo/harness/sdk/rpc
 import albedo/harness/sdk/service as http_service
@@ -106,5 +106,10 @@ fn route(
 /// The host capabilities this extension uses: it posts job notices and reads
 /// job state through the session. Its service, bound to no session, lists
 /// and reads the jobs and output of the session a request names, which is
-/// that session's history.
-pub const uses = [capability.History, capability.Inbox, capability.SessionState]
+/// that session's history, through the host's job book.
+pub const uses = [
+  capability.History,
+  capability.Inbox,
+  capability.KernelJobs,
+  capability.SessionState,
+]

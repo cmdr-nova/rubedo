@@ -10,11 +10,13 @@ import albedo/daemon/mail
 import albedo/daemon/moves
 import albedo/daemon/transcript_text
 import albedo/harness/extension/composition
+import albedo/harness/extension/selection
 import albedo/harness/extensions/agents/sessions as agent_sessions
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/mcp/extension as mcp
 import albedo/harness/kernel
 import albedo/harness/kernel/base
+import albedo/harness/kernel/jobs
 import albedo/harness/kernel/journal
 import albedo/harness/kernel/resources
 import albedo/harness/sdk/capability
@@ -164,6 +166,7 @@ pub fn the_host_denies_capabilities_an_extension_does_not_declare_test() -> Nil 
       extension.Startup(
         mail.inbox(),
         fn(names, _, _) { process.send(invalidated, names) },
+        selection.capability([], []),
         extension.unscoped(ledger),
       ),
     )
@@ -179,6 +182,7 @@ pub fn the_host_denies_capabilities_an_extension_does_not_declare_test() -> Nil 
       ledger,
       "s",
       "/tmp",
+      selection.capability([], []),
     )
   let #(stage, overlay) = heard(seen)
   stage |> should.equal("open overlay")
@@ -207,6 +211,7 @@ pub fn the_host_denies_capabilities_an_extension_does_not_declare_test() -> Nil 
       fn(_, _) { Ok(None) },
       command.Context(fn(_) { Ok(json.null()) }, "s"),
       fn(_) { Ok(session_control.RunningState(True)) },
+      resources.capability(),
       extension.unscoped(ledger),
     )
   let assert Ok(#(_, open)) = find_route(composition.routes(composed), "open")
@@ -274,6 +279,7 @@ fn daemon(ledger: store.Store) -> extension.Daemon {
     fn(_) { command.Context(fn(_) { Ok(json.null()) }, "s") },
     fn(_) { Ok(session_control.RunningState(True)) },
     fn() { Error(Nil) },
+    jobs.capability("/tmp"),
     extension.unscoped(ledger),
   )
 }
@@ -354,6 +360,7 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
       fn(_, _) { Ok(None) },
       command.Context(fn(_) { Ok(json.null()) }, "s"),
       fn(_) { Ok(session_control.RunningState(True)) },
+      resources.capability(),
       scope,
     )
   let daemon = daemon(ledger)
@@ -367,18 +374,32 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
       fn() { Ok(1) },
       scope,
     )
-  let startup = extension.Startup(mail.inbox(), fn(_, _, _) { Nil }, scope)
+  let startup =
+    extension.Startup(
+      mail.inbox(),
+      fn(_, _, _) { Nil },
+      selection.capability([], []),
+      scope,
+    )
   let setup = extension.Setup(mail.inbox(), scope)
   let bindings =
     transfer.BindingsContext(["s"], fn(_) { option.Some("url") }, scope)
   let activation = transfer.Activation(["s"], mail.inbox(), scope)
+  let invocation =
+    command.Invocation(
+      fn(_) { Ok(json.null()) },
+      "s",
+      scope,
+      selection.capability([], []),
+    )
   let contexts = [
     #(
       "host.Context",
       [
         "inbox", "letters", "session", "workspace", "searches", "worktrees",
         "imagegens", "followers", "progress", "read_shell_output", "send_mail",
-        "ask_moved", "correspondents", "session_state", "control", "storage",
+        "ask_moved", "correspondents", "session_state", "control",
+        "kernel_resources", "storage",
       ],
       record_values(host_context),
       fn(fixture) { record_values(extension.gate_host(host_context, fixture)) },
@@ -388,7 +409,7 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
       [
         "home", "inbox", "upstream", "models", "efforts", "sessions", "searches",
         "invalidate", "tell_refused", "hook_gone", "session_state", "control",
-        "intake_port", "storage",
+        "intake_port", "kernel_jobs", "storage",
       ],
       record_values(daemon),
       fn(fixture) { record_values(extension.gate_daemon(daemon, fixture)) },
@@ -406,7 +427,7 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
     ),
     #(
       "extension.Startup",
-      ["inbox", "invalidate", "storage"],
+      ["inbox", "invalidate", "selection", "storage"],
       record_values(startup),
       fn(fixture) { record_values(extension.gate_startup(startup, fixture)) },
     ),
@@ -428,6 +449,14 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
       record_values(activation),
       fn(fixture) {
         record_values(extension.gate_activation(activation, fixture))
+      },
+    ),
+    #(
+      "command.Invocation",
+      ["state", "session", "storage", "selection"],
+      record_values(invocation),
+      fn(fixture) {
+        record_values(extension.gate_invocation(invocation, fixture))
       },
     ),
   ]
@@ -515,16 +544,15 @@ pub fn capability_functions_refuse_a_handle_whose_extension_does_not_declare_the
   store.close(ledger)
 }
 
-/// Every recorded kernel is keyed by its session's ID, so the listing is
-/// gated under `Sessions` like any other listing of sessions.
+/// Every recorded kernel is keyed by its session's ID, so the listing the
+/// `kernel_resources` capability reads is gated under `Sessions` like any
+/// other listing of sessions, for the handle the extension passes it.
 pub fn recorded_kernels_refuse_a_handle_without_sessions_test() -> Nil {
   let assert Ok(ledger) = store.start(":memory:", "")
-  resources.recorded_kernels(extension.storage_of(fixture([]), ledger))
+  let recorded = resources.capability().recorded
+  recorded(extension.storage_of(fixture([]), ledger))
   |> should.equal(Error("fixture does not declare sessions"))
-  resources.recorded_kernels(extension.storage_of(
-    fixture([capability.Sessions]),
-    ledger,
-  ))
+  recorded(extension.storage_of(fixture([capability.Sessions]), ledger))
   |> should.equal(Ok(dict.new()))
   store.close(ledger)
 }
@@ -1342,6 +1370,7 @@ pub fn the_host_binds_a_routes_handle_to_its_session_test() -> Nil {
       ledger,
       "own",
       "/tmp",
+      selection.capability([], []),
     )
   let context =
     host.Context(
@@ -1360,6 +1389,7 @@ pub fn the_host_binds_a_routes_handle_to_its_session_test() -> Nil {
       fn(_, _) { Ok(None) },
       command.Context(fn(_) { Ok(json.null()) }, "s"),
       fn(_) { Ok(session_control.RunningState(True)) },
+      resources.capability(),
       extension.unscoped(ledger),
     )
   let assert Ok(#(_, route)) =

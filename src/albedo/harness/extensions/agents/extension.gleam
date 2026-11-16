@@ -16,6 +16,7 @@ import albedo/harness/sdk/history as conversation
 import albedo/harness/sdk/hook
 import albedo/harness/sdk/host
 import albedo/harness/sdk/input
+import albedo/harness/sdk/kernel
 import albedo/harness/sdk/mail
 import albedo/harness/sdk/rpc
 import albedo/harness/sdk/service as http_service
@@ -58,6 +59,7 @@ pub fn extension() -> extension.Extension {
             context.ask_moved,
             context.correspondents,
             context.control,
+            context.kernel_resources,
             method,
             args,
           )
@@ -282,6 +284,7 @@ fn handle(
   ask_moved: AskMoved,
   correspondents: family.Correspondents,
   control: agents.Control,
+  kernels: kernel.Resources,
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
@@ -300,6 +303,7 @@ fn handle(
         ask_moved,
         correspondents,
         control,
+        kernels,
         method,
         args,
       )
@@ -463,6 +467,7 @@ fn dispatch(
   ask_moved: AskMoved,
   correspondents: family.Correspondents,
   control: agents.Control,
+  kernels: kernel.Resources,
   method: String,
   args: dynamic.Dynamic,
 ) -> Result(json.Json, String) {
@@ -661,14 +666,14 @@ fn dispatch(
         |> result.unwrap("")
         |> string.trim
       use owners <- result.try(case to {
-        "" -> resources.all(db)
-        "self" -> resources.one(db, session) |> result.map(list.wrap)
+        "" -> resources.all(db, kernels)
+        "self" -> resources.one(db, kernels, session) |> result.map(list.wrap)
         _ -> {
           let id =
             family.resolve(db, session, to)
             |> result.map(fn(address) { address.session })
             |> result.unwrap(to)
-          use owner <- result.try(resources.one(db, id))
+          use owner <- result.try(resources.one(db, kernels, id))
           Ok([owner])
         }
       })
@@ -975,11 +980,13 @@ fn member_status(
 /// The host capabilities this extension uses: it spawns and controls sessions,
 /// posts and reads their mail, gives children worktrees, and reaches sessions
 /// that moved to another daemon. It lists every session and a session's
-/// children, and reads and searches other sessions' messages.
+/// children, reads and searches other sessions' messages, and reads where
+/// every session's kernel and jobs run.
 pub const uses = [
   capability.Correspondence,
   capability.History,
   capability.Inbox,
+  capability.KernelResources,
   capability.Mail,
   capability.Providers,
   capability.Remote,

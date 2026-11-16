@@ -5,6 +5,7 @@
 //// because the daemon only loads albedo's own registry, so the rule is
 //// checked here against deliberately broken extensions.
 
+import albedo/harness/extension/selection
 import albedo/harness/sdk/family
 import albedo/harness/sdk/session_info
 
@@ -459,6 +460,7 @@ pub fn a_failed_bundle_removes_all_capabilities_and_dependents_test() -> Nil {
       ledger,
       "s",
       "/tmp",
+      selection.capability([], []),
     )
   composition.tools(composed)
   |> list.map(fn(tool) { tool.definition.name })
@@ -507,6 +509,7 @@ pub fn context_failure_never_prepares_the_rest_of_the_bundle_test() -> Nil {
       ledger,
       "s",
       "/tmp",
+      selection.capability([], []),
     )
   composition.extensions(composed) |> should.equal([])
   process.receive(prepared, 0) |> should.equal(Error(Nil))
@@ -559,6 +562,7 @@ pub fn registry_order_resolves_whole_bundle_collisions_test() -> Nil {
       ledger,
       "s",
       "/tmp",
+      selection.capability([], []),
     )
   composition.tools(composed)
   |> list.map(fn(tool) { tool.definition.name })
@@ -592,6 +596,7 @@ pub fn only_a_shared_python_module_may_come_from_two_extensions_test() -> Nil {
       ledger,
       "s",
       "/tmp",
+      selection.capability([], []),
     )
   composition.extensions(composed)
   |> list.map(fn(item) { item.name })
@@ -930,6 +935,7 @@ pub fn a_later_owned_prepare_failure_terminates_the_first_resource_test() -> Nil
       ledger,
       "s",
       "/tmp",
+      selection.capability([], []),
     )
   let assert Ok(resource) = process.receive(allocated, 1000)
   resource_down(resource) |> should.be_true
@@ -964,6 +970,7 @@ pub fn a_later_adoption_refusal_terminates_earlier_adopted_resources_test() -> N
       ledger,
       "s",
       "/tmp",
+      selection.capability([], []),
     )
   let assert Ok(first) = process.receive(allocated, 1000)
   let assert Ok(last) = process.receive(allocated, 1000)
@@ -995,6 +1002,7 @@ pub fn collision_and_dependency_rejections_never_adopt_resources_test() -> Nil {
       ledger,
       "s",
       "/tmp",
+      selection.capability([], []),
     )
   let assert Ok(collision) = process.receive(allocated, 1000)
   let assert Ok(dependent) = process.receive(allocated, 1000)
@@ -1041,6 +1049,7 @@ pub fn preparer_death_during_second_plugin_terminates_accumulated_resource_test(
           ledger,
           "s",
           "/tmp",
+          selection.capability([], []),
         )
       Nil
     })
@@ -1210,6 +1219,7 @@ fn startup(ledger: store.Store) -> extension.Startup {
   extension.Startup(
     mail.inbox(),
     fn(_, _, _) { Nil },
+    selection.capability([], []),
     extension.unscoped(ledger),
   )
 }

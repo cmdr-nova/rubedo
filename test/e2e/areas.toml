@@ -592,12 +592,30 @@
   "context_test.py",
   "prompt_test.py",
 ]
-# The kernel handle and live job type the SDK hands extensions.
+# The kernel handle and job types the SDK hands extensions, and the job book
+# and recorded processes the run and agents extensions read through the host's
+# kernel_jobs and kernel_resources capabilities.
 "src/albedo/harness/sdk/kernel.gleam" = [
   "job_wake_test.py",
   "extension_service_test.py",
   "cell_background_test.py",
   "agents_python_test.py",
+]
+"src/albedo/harness/kernel/jobs.gleam" = [
+  "extension_service_test.py",
+  "job_wake_test.py",
+  "cell_background_test.py",
+]
+"src/albedo/harness/kernel/resources.gleam" = ["agents_python_test.py"]
+"src/albedo/harness/extensions/run/**" = [
+  "extension_service_test.py",
+  "job_wake_test.py",
+  "cell_background_test.py",
+]
+# The selection capability: /raise-cap and whether discord runs its bots.
+"src/albedo/harness/sdk/selection.gleam" = [
+  "context_test.py",
+  "discord_test.py",
 ]
 "packages/albedo_clock/**" = [
   "discord_test.py",

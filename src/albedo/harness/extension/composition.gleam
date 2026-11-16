@@ -12,6 +12,7 @@ import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/hook
+import albedo/harness/sdk/selection
 import albedo/harness/sdk/store
 import albedo/openai_api/types
 import albedo_protect
@@ -42,6 +43,9 @@ pub opaque type Composition {
     failures: List(extension.Prepared),
     /// The store `tools` and `routes` scope each extension's handle on.
     ledger: store.Store,
+    /// The host's selection capability, which each extension's commands
+    /// receive in their `command.Invocation` when it declares `Selection`.
+    selection: selection.Selection,
   )
 }
 
@@ -59,8 +63,9 @@ pub fn compose(
   ledger: store.Store,
   session: String,
   workspace: String,
+  selection: selection.Selection,
 ) -> Composition {
-  let empty = Composition(selected, [], [], [], [], ledger)
+  let empty = Composition(selected, [], [], [], [], ledger, selection)
   let composed =
     list.fold([harness, ..selected], empty, fn(composed, candidate) {
       let #(static, load_failures) = split(loaded(candidate, workspace))
@@ -498,7 +503,12 @@ fn bound_commands(
     })
   {
     Ok(candidate) ->
-      extension.scoped_commands(item.value, candidate, composition.ledger)
+      extension.scoped_commands(
+        item.value,
+        candidate,
+        composition.ledger,
+        composition.selection,
+      )
     Error(Nil) -> []
   }
 }

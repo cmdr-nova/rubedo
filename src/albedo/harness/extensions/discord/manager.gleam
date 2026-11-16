@@ -9,7 +9,6 @@
 //// fresh at startup, so a restarted manager answers the same handle and no
 //// other code can find it.
 
-import albedo/harness/extension/selection
 import albedo/harness/extensions/discord/ingest
 import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/port
@@ -85,6 +84,9 @@ type State {
     inbox: input.Inbox,
     /// Announces committed bot changes to clients.
     invalidate: Invalidate,
+    /// Whether the discord extension is enabled for sessions without their
+    /// own choice, which is what mounts its service.
+    enabled: fn() -> Bool,
     self: Subject(Message),
     bots: Dict(String, Live),
     generation: Int,
@@ -119,11 +121,20 @@ pub fn start(
   db: storage.Storage,
   inbox: input.Inbox,
   invalidate: Invalidate,
+  enabled: fn() -> Bool,
 ) -> Result(actor.Started(Subject(Message)), actor.StartError) {
   actor.new_with_initialiser(5000, fn(self) {
     process.send(self, Tick)
     Ok(
-      actor.initialised(State(db, inbox, invalidate, self, dict.new(), 0))
+      actor.initialised(State(
+        db,
+        inbox,
+        invalidate,
+        enabled,
+        self,
+        dict.new(),
+        0,
+      ))
       |> actor.returning(self)
       |> actor.selecting(
         process.new_selector()
@@ -255,21 +266,12 @@ pub fn changed(invalidate: Invalidate, bot: String) -> Nil {
   )
 }
 
-/// Whether the discord extension is enabled for sessions without their own
-/// choice, which is what mounts its service.
-fn globally_enabled(db: storage.Storage) -> Result(Bool, String) {
-  use overrides <- result.map(selection.overrides(db, ""))
-  case list.key_find(overrides, "discord") {
-    Ok(enabled) -> enabled
-    Error(_) -> list.contains(selection.resolved_defaults([], []), "discord")
-  }
-}
-
 /// A failed read keeps every bot as it is until the next tick.
 fn reconciled(state: State) -> State {
-  case ledger.runnable(state.db), globally_enabled(state.db) {
-    Error(_), _ | _, Error(_) -> state
-    Ok(rows), Ok(global) -> {
+  case ledger.runnable(state.db) {
+    Error(_) -> state
+    Ok(rows) -> {
+      let global = state.enabled()
       let wanted = list.map(rows, fn(row) { row.id })
       let state =
         dict.fold(state.bots, state, fn(state, bot, live) {

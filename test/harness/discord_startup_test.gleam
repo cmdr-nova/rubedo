@@ -31,6 +31,7 @@ fn tree(
           storage.new(db, "discord", ledger.tables),
           mail.inbox(),
           fn(_, _, _) { Nil },
+          fn() { True },
         )
       })
       |> supervision.timeout(0),

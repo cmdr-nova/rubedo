@@ -50,7 +50,7 @@ pub fn main() {
       }
     })
   let table = capability_table.load(real)
-  let assert 15 = list.length(table.names)
+  let assert 18 = list.length(table.names)
   let entries =
     list.flatten([table.fields, table.functions, table.session_functions])
   let assert True =
@@ -874,6 +874,55 @@ pub fn main() {
     "alpha/transfer.gleam",
     "import albedo/transfer\npub fn adapter(a) { transfer.Adapter(..a, bindings: fn(context) { context.intake_url(\"/\") }) }",
     1,
+  )
+  // The selection, the job book and recorded processes are capabilities on
+  // the contexts that carry them, a command's `Invocation` included.
+  check(
+    root,
+    "alpha/extension.gleam",
+    sdk
+      <> "import albedo/harness/sdk/command\npub fn plugin() { extension.CommandPlugin([command.Command(\"/x\", \"\", [], False, False, False, None, fn(ctx, _, _) { ctx.selection.raise_cap(\"m\", True) })]) }",
+    1,
+  )
+  check(
+    root,
+    "alpha/command.gleam",
+    "import albedo/harness/sdk/command\npub fn go(ctx: command.Invocation) { ctx.selection.raised_caps() }",
+    1,
+  )
+  check(
+    root,
+    "alpha/extension.gleam",
+    sdk
+      <> "pub fn plugin() { extension.StartupPlugin(fn(startup) { startup.selection.enabled_by_default(\"alpha\") Ok([]) }) }",
+    1,
+  )
+  check(
+    root,
+    "alpha/extension.gleam",
+    "import albedo/harness/sdk/service\npub fn plugin() { service.json(1024, fn(daemon, path, request) { daemon.kernel_jobs.list(\"s\", None) }) }",
+    1,
+  )
+  check(
+    root,
+    "alpha/extension.gleam",
+    sdk
+      <> "pub fn plugin() { extension.ToolPlugin(\"\", [], [], [#(\"alpha\", fn(context, method, args) { context.kernel_resources.recorded(context.storage) })]) }",
+    1,
+  )
+  check(
+    root,
+    "alpha/extension.gleam",
+    sdk
+      <> declare
+      <> "import albedo/harness/sdk/command\npub const uses = [capability.Selection]\n"
+      <> build(
+      "alpha",
+      "alpha",
+      "extension.CommandPlugin([command.Command(\"/x\", \"\", [], False, False, False, None, fn(ctx, _, _) { ctx.selection.raise_cap(\"m\", True) })])",
+      "uses:",
+    ),
+    0,
   )
 
   // A record pattern of a context, an alias of a context variable, an

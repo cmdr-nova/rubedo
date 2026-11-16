@@ -5,6 +5,7 @@ import albedo/harness/sdk/family
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/imagegen
 import albedo/harness/sdk/input
+import albedo/harness/sdk/kernel
 import albedo/harness/sdk/letter
 import albedo/harness/sdk/mail
 import albedo/harness/sdk/session_control
@@ -54,6 +55,9 @@ pub type Context {
     /// The daemon's session coordinator. Pass it to the typed
     /// `sdk/session_control` functions.
     control: session_control.Control,
+    /// Where every session's kernel and job processes run, as the daemon
+    /// recorded them. Pass this context's `storage` to its `recorded`.
+    kernel_resources: kernel.Resources,
     /// The store scoped to the extension whose route runs. The host builds
     /// one context per composition, and the composition gives each
     /// extension's routes their own handle before they run.

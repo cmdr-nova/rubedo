@@ -276,6 +276,7 @@ pub fn start_with_config(
           extension.Startup(
             mail.inbox(),
             bus.invalidate,
+            selection.capability(installed, default_enabled),
             extension.unscoped(ledger),
           ),
         )

@@ -59,15 +59,17 @@ pub fn main() {
     root,
     extension_harness_import.rule,
     "alpha/imports.gleam",
-    "import albedo/harness/sdk/http\nimport albedo/harness/extensions/alpha/helper\nimport albedo/harness/location\nimport albedo/harness/ssh\nimport albedo/harness/worktree\nimport albedo/harness/compaction\nimport albedo/harness/cache_ttl\nimport albedo/harness/capabilities\nimport albedo/harness/project_files\nimport albedo/harness/instruction_files\nimport albedo/harness/extension/selection",
+    "import albedo/harness/sdk/http\nimport albedo/harness/extensions/alpha/helper\nimport albedo/harness/location\nimport albedo/harness/ssh\nimport albedo/harness/worktree\nimport albedo/harness/compaction\nimport albedo/harness/cache_ttl\nimport albedo/harness/capabilities\nimport albedo/harness/project_files\nimport albedo/harness/instruction_files\nimport albedo/harness/sdk/kernel\nimport albedo/harness/sdk/selection\nimport albedo/harness/skills/catalog",
     0,
   )
+  // The selection, job book and recorded processes reach extensions as
+  // capabilities, not imports.
   check(
     root,
     extension_harness_import.rule,
     "alpha/imports.gleam",
-    "import albedo/harness/kernel/jobs\nimport albedo/harness/kernel/resources\nimport albedo/harness/skills/catalog",
-    0,
+    "import albedo/harness/extension/selection\nimport albedo/harness/kernel/jobs\nimport albedo/harness/kernel/resources",
+    3,
   )
   check(
     root,

@@ -12,7 +12,7 @@ hold(Bot) ->
     ],
     %% Select this bot's reader from its owner, independently of transient
     %% monitors the manager holds during store and actor calls.
-    {state, _Store, _Inbox, _Invalidate, _Subject, Bots, _ManagerGeneration} = sys:get_state(
+    {state, _Store, _Inbox, _Invalidate, _Enabled, _Subject, Bots, _ManagerGeneration} = sys:get_state(
         Manager
     ),
     {live, _Token, _Route, {some, {bot, Reader, _Commands}}, _Generation, _Status, _Failures,

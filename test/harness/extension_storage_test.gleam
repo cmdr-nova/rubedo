@@ -14,6 +14,7 @@ import albedo/daemon/mail
 import albedo/daemon/session_control
 import albedo/harness/compaction
 import albedo/harness/extension/composition
+import albedo/harness/extension/selection
 import albedo/harness/extensions
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/lcm/memory as lcm_memory
@@ -21,6 +22,7 @@ import albedo/harness/extensions/persistent_agent/extension as persistent_agent
 import albedo/harness/extensions/rolling/strategy as rolling
 import albedo/harness/extensions/snapcompact/extension as snapcompact
 import albedo/harness/kernel/base
+import albedo/harness/kernel/resources
 import albedo/harness/runtime
 import albedo/harness/sdk/capability
 import albedo/harness/sdk/command
@@ -107,6 +109,7 @@ pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
       extension.Startup(
         mail.inbox(),
         fn(_, _, _) { Nil },
+        selection.capability([], []),
         extension.unscoped(ledger),
       ),
     )
@@ -123,6 +126,7 @@ pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
       ledger,
       "s",
       "/tmp",
+      selection.capability([], []),
     )
   heard(seen) |> should.equal(#("alpha prepare", "alpha", ["alpha_items"]))
   heard(seen) |> should.equal(#("beta prepare", "beta", ["beta_items"]))
@@ -145,6 +149,7 @@ pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
       daemon_family.correspondents(ledger),
       command_state.context("s"),
       session_control.call,
+      resources.capability(),
       extension.unscoped(ledger),
     )
   list.each(["alpha", "beta"], fn(name) {
@@ -278,6 +283,7 @@ pub fn a_dependent_without_the_grant_is_refused_test() -> Nil {
       extension.Startup(
         mail.inbox(),
         fn(_, _, _) { Nil },
+        selection.capability([], []),
         extension.unscoped(ledger),
       ),
     )
@@ -378,6 +384,7 @@ pub fn commands_see_their_own_extensions_handle_bound_to_the_caller_test() -> Ni
       extension.Startup(
         mail.inbox(),
         fn(_, _, _) { Nil },
+        selection.capability([], []),
         extension.unscoped(ledger),
       ),
     )
@@ -389,6 +396,7 @@ pub fn commands_see_their_own_extensions_handle_bound_to_the_caller_test() -> Ni
       ledger,
       "s",
       "/tmp",
+      selection.capability([], []),
     )
   let expected = [
     #("alpha", fn(session) {
@@ -488,6 +496,7 @@ pub fn hooks_see_their_own_extensions_handle_bound_to_the_caller_test() -> Nil {
       extension.Startup(
         mail.inbox(),
         fn(_, _, _) { Nil },
+        selection.capability([], []),
         extension.unscoped(ledger),
       ),
     )
@@ -499,6 +508,7 @@ pub fn hooks_see_their_own_extensions_handle_bound_to_the_caller_test() -> Nil {
       ledger,
       "s",
       "/tmp",
+      selection.capability([], []),
     )
   list.each(["s", "t"], fn(session) {
     hook.ask(
@@ -563,6 +573,7 @@ pub fn hooks_are_asked_in_extension_order_static_or_managed_test() -> Nil {
         extension.Startup(
           mail.inbox(),
           fn(_, _, _) { Nil },
+          selection.capability([], []),
           extension.unscoped(ledger),
         ),
       )
@@ -574,6 +585,7 @@ pub fn hooks_are_asked_in_extension_order_static_or_managed_test() -> Nil {
         ledger,
         "s",
         "/tmp",
+        selection.capability([], []),
       )
     let hooks = composition.hooks(composed, "s", "/tmp")
     list.map(hooks, fn(item) { item.0 }) |> should.equal(["first", "second"])
