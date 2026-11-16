@@ -14,10 +14,10 @@ import albedo/openai_api
 import albedo/openai_api/cost
 import albedo/openai_api/decoding
 import albedo/openai_api/replay
-import albedo/openai_api/request_body
 import albedo/openai_api/stream
 import albedo/openai_api/types
 import albedo_bytes/scalars
+import albedo_http/body as request_body
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto.{Sha256}

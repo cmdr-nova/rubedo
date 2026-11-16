@@ -16,8 +16,8 @@ import albedo/harness/sdk/http
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/priv
-import albedo/openai_api/route
 import albedo_env
+import albedo_http/route
 import albedo_ports/subprocess
 import gleam/bit_array
 import gleam/dynamic/decode

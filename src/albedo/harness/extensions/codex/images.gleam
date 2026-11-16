@@ -1,10 +1,10 @@
-//// Codex image generation wire transport. Shared imagegen admission owns
+//// Codex image generation wire albedo_http. Shared imagegen admission owns
 //// the worker that calls it.
 
 import albedo/harness/sdk/env
 import albedo/harness/sdk/network_context
-import albedo/openai_api/transport
 import albedo_clock
+import albedo_http
 import gleam/bit_array
 import gleam/list
 import gleam/option.{None, Some}
@@ -109,7 +109,7 @@ fn request(
   ]
   let deadline = albedo_clock.monotonic_ms() + timeout_ms
   case
-    transport.open_once(
+    albedo_http.open_once(
       network_context.connection_options(),
       url,
       headers,
@@ -119,7 +119,7 @@ fn request(
   {
     Ok(connection) -> {
       let result = read(connection, deadline, 0, "", [], 0)
-      transport.close(connection)
+      albedo_http.close(connection)
       result
     }
     Error(_) -> uncertain("", "connection failed")
@@ -127,7 +127,7 @@ fn request(
 }
 
 fn read(
-  connection: transport.Connection,
+  connection: albedo_http.Connection,
   deadline: Int,
   status: Int,
   request_id: String,
@@ -138,8 +138,8 @@ fn read(
   case left > 0 {
     False -> uncertain(request_id, "deadline exceeded")
     True ->
-      case transport.receive_within(connection, left) {
-        Ok(transport.Headers(code, headers, final)) -> {
+      case albedo_http.receive_within(connection, left) {
+        Ok(albedo_http.Headers(code, headers, final)) -> {
           let id =
             header(
               "x-codex-imagegen-request-id",
@@ -151,7 +151,7 @@ fn read(
             False -> read(connection, deadline, code, id, [], 0)
           }
         }
-        Ok(transport.Data(data, final)) -> {
+        Ok(albedo_http.Data(data, final)) -> {
           let size = size + bit_array.byte_size(data)
           case size <= max_body, final {
             False, _ -> uncertain(request_id, "response body exceeds limit")

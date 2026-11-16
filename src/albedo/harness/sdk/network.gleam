@@ -6,7 +6,7 @@
 
 import albedo/harness/sdk/profiles
 import albedo/harness/sdk/settings
-import albedo/openai_api/route.{
+import albedo_http/route.{
   type Route, Direct, HttpConnect, Proxy, Socks5, Socks5h,
 }
 import gleam/dict.{type Dict}

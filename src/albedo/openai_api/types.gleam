@@ -1,4 +1,4 @@
-import albedo/openai_api/request_body
+import albedo_http/body as request_body
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto

@@ -1,9 +1,9 @@
 %% A host that publishes one address family, or a network that resolves one,
-%% must still connect. E2E cannot control name resolution, so this registers
-%% names with only an IPv4 or IPv6 address and checks that the streaming
-%% transport and the httpc front door reach the host over whichever family
-%% answers, even when the other refuses.
--module(albedo_transport_dual_stack_test).
+%% must still connect. Name resolution is outside the client's control, so
+%% this registers names with only an IPv4 or IPv6 address and checks that the
+%% client reaches the host over whichever family answers, even when the other
+%% refuses.
+-module(albedo_http_dual_stack_test).
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("public_key/include/public_key.hrl").
 
@@ -36,8 +36,8 @@ refusing_family_does_not_block_the_other_test() ->
 unresolvable_name_reports_the_failure_test() ->
     ?assertMatch(
         {error, {transport_error, <<"connection failed: nxdomain">>}},
-        'albedo@openai_api@transport':open_method(
-            'albedo@openai_api@transport':options(),
+        albedo_http:open_method(
+            options(),
             <<"GET">>,
             <<"http://missing.dual-stack.test/">>,
             [],
@@ -50,8 +50,8 @@ refused_connection_reports_refusal_not_a_missing_family_test() ->
     with_hosts([{?V4, "closed.dual-stack.test"}], fun() ->
         ?assertMatch(
             {error, {transport_error, <<"connection failed: econnrefused">>}},
-            'albedo@openai_api@transport':open_method(
-                'albedo@openai_api@transport':options(),
+            albedo_http:open_method(
+                options(),
                 <<"GET">>,
                 <<"http://closed.dual-stack.test:1/">>,
                 [],
@@ -81,8 +81,8 @@ https_establishment_uses_one_budget_and_closes_timed_out_sockets_test() ->
             Started = erlang:monotonic_time(millisecond),
             ?assertEqual(
                 {error, timed_out},
-                'albedo@openai_api@transport':open_method(
-                    'albedo@openai_api@transport':options(),
+                albedo_http:open_method(
+                    options(),
                     <<"GET">>,
                     tls_url("tls.dual-stack.test", Port),
                     [],
@@ -100,9 +100,10 @@ https_establishment_uses_one_budget_and_closes_timed_out_sockets_test() ->
 caller_death_closes_an_in_progress_tls_attempt_test() ->
     with_tls_servers([?V4], ?V4, fun(Port, Servers, Ref) ->
         with_hosts([{?V4, "tls.dual-stack.test"}], fun() ->
+            Options = options(),
             {Caller, Monitor} = spawn_monitor(fun() ->
-                'albedo@openai_api@transport':open_method(
-                    'albedo@openai_api@transport':options(),
+                albedo_http:open_method(
+                    Options,
                     <<"GET">>,
                     tls_url("tls.dual-stack.test", Port),
                     [],
@@ -145,34 +146,14 @@ https_checks_dns_and_ip_certificate_identity_test() ->
         ]
     ).
 
-only_ipv6_name_reaches_httpc_front_door_test() ->
-    with_listener(?V6, fun(Port) ->
-        with_hosts([{?V6, "httpc-v6.dual-stack.test"}], fun() ->
-            URL = iolist_to_binary(io_lib:format("http://httpc-v6.dual-stack.test:~B/", [Port])),
-            ?assertMatch(
-                {ok, {200, _, <<"ok">>}}, albedo_http:request(get, URL, [], none, 3000, 3000)
-            )
-        end)
-    end).
-
-only_ipv4_name_reaches_httpc_front_door_test() ->
-    with_listener(?V4, fun(Port) ->
-        with_hosts([{?V4, "httpc-v4.dual-stack.test"}], fun() ->
-            URL = iolist_to_binary(io_lib:format("http://httpc-v4.dual-stack.test:~B/", [Port])),
-            ?assertMatch(
-                {ok, {200, _, <<"ok">>}}, albedo_http:request(get, URL, [], none, 3000, 3000)
-            )
-        end)
-    end).
-
 fetch(Host, Port) ->
     URL = iolist_to_binary(io_lib:format("http://~s:~B/", [Host, Port])),
     fetch_url(URL, 3000).
 
 fetch_url(URL, Timeout) ->
     case
-        'albedo@openai_api@transport':open_method(
-            'albedo@openai_api@transport':options(), <<"GET">>, URL, [], <<>>, Timeout
+        albedo_http:open_method(
+            options(), <<"GET">>, URL, [], <<>>, Timeout
         )
     of
         {error, _} = Error -> Error;
@@ -181,11 +162,11 @@ fetch_url(URL, Timeout) ->
 
 read_response(Connection) ->
     try
-        {ok, {headers, 200, _, false}} = 'albedo@openai_api@transport':'receive'(Connection),
-        {ok, {data, <<"ok">>, true}} = 'albedo@openai_api@transport':'receive'(Connection),
+        {ok, {headers, 200, _, false}} = albedo_http:'receive'(Connection),
+        {ok, {data, <<"ok">>, true}} = albedo_http:'receive'(Connection),
         ok
     after
-        'albedo@openai_api@transport':close(Connection)
+        albedo_http:close(Connection)
     end.
 
 %% A one-shot HTTP answer on the loopback address of one family.
@@ -242,10 +223,10 @@ with_hosts(Hosts, Run) ->
     end.
 
 %% Raw listeners let one family accept TCP without completing its TLS handshake.
-%% The other uses a real certificate signed by a temporary trusted root.
+%% The other uses a real certificate signed by a temporary root, which
+%% options/0 trusts while the servers run.
 with_tls_servers(Addresses, Stalled, Run) ->
     {ok, _} = application:ensure_all_started(ssl),
-    PreviousRoots = public_key:cacerts_get(),
     Name = #'Extension'{
         extnID = ?'id-ce-subjectAltName',
         critical = false,
@@ -260,7 +241,7 @@ with_tls_servers(Addresses, Stalled, Run) ->
         server_chain => #{root => Key, intermediates => [], peer => [{extensions, [Name]} | Key]},
         client_chain => #{root => Key, intermediates => [], peer => Key}
     }),
-    ok = load_roots(proplists:get_value(cacerts, Client)),
+    put({?MODULE, roots}, proplists:get_value(cacerts, Client)),
     Ref = make_ref(),
     Parent = self(),
     {Listeners, Port} = tls_listeners(Addresses, 0, []),
@@ -276,7 +257,7 @@ with_tls_servers(Addresses, Stalled, Run) ->
         [exit(Pid, kill) || {Pid, _} <- Servers],
         [gen_tcp:close(Listen) || {_, Listen} <- Listeners],
         [erlang:demonitor(Monitor, [flush]) || {_, Monitor} <- Servers],
-        load_roots([Der || #cert{der = Der} <- PreviousRoots]),
+        erase({?MODULE, roots}),
         flush_server_messages(Ref)
     end.
 
@@ -353,16 +334,11 @@ flush_server_messages(Ref) ->
 
 tls_url(Host, Port) -> iolist_to_binary(io_lib:format("https://~s:~B/", [Host, Port])).
 
-load_roots(Roots) ->
-    Path = filename:join(
-        os:getenv("TMPDIR", "/tmp"),
-        "albedo-dual-stack-ca-" ++ integer_to_list(erlang:unique_integer([positive])) ++ ".pem"
-    ),
-    ok = file:write_file(
-        Path, public_key:pem_encode([{'Certificate', Der, not_encrypted} || Der <- Roots])
-    ),
-    try
-        public_key:cacerts_load(Path)
-    after
-        file:delete(Path)
+%% The client's options, trusting the temporary root of the TLS servers this
+%% process is running, if any. Options = {options, Route, Trust, Guard}.
+options() ->
+    {options, Route, Trust, Guard} = albedo_http:options(),
+    case get({?MODULE, roots}) of
+        undefined -> {options, Route, Trust, Guard};
+        Roots -> {options, Route, {roots, fun() -> Roots end}, Guard}
     end.

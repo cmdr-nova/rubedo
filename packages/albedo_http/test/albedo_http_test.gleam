@@ -1,25 +1,26 @@
 //// Hard process death cannot execute callback cleanup; real socket ownership,
 //// receive deadlines, responses split at every byte, connection reuse, and
-//// certificate verification require native transport probes beyond daemon
-//// output. Header probes also observe refusal before connection acquisition
-//// and the exact signed bytes, which daemon output cannot establish.
+//// certificate verification need a real server on loopback. Header probes
+//// also observe refusal before connection acquisition and the exact signed
+//// bytes.
 
-import albedo/harness/extensions/mcp/http as mcp_http
-import albedo/openai_api
-import albedo/openai_api/refusal
-import albedo/openai_api/request_body
-import albedo/openai_api/route
-import albedo/openai_api/stream as reducer
-import albedo/openai_api/stream_http
-import albedo/openai_api/transport
-import albedo/openai_api/types
+import albedo_http
+import albedo_http/body as request_body
+import albedo_http/route
+import albedo_http/tls
 import gleam/bit_array
+import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process
+import gleam/int
 import gleam/list
-import gleam/option.{None, Some}
 import gleam/string
 import gleam/string_tree
+import gleeunit
 import gleeunit/should
+
+pub fn main() -> Nil {
+  gleeunit.main()
+}
 
 type Fixture
 
@@ -34,54 +35,51 @@ type Mode {
   DropSecond
   SlowEnd
   LateEnd
-  KeepaliveComments
   SilentHead
   SilentBody
   CloseAfterHeaders
 }
 
-@external(erlang, "albedo_openai_transport_test_server", "start")
+@external(erlang, "albedo_http_test_server", "start")
 fn start(mode: Mode) -> Fixture
 
-@external(erlang, "albedo_openai_transport_test_server", "start_tls")
+@external(erlang, "albedo_http_test_server", "start_tls")
 fn start_tls(mode: Mode) -> Fixture
 
-@external(erlang, "albedo_openai_transport_test_server", "url")
+@external(erlang, "albedo_http_test_server", "url")
 fn url(fixture: Fixture) -> String
 
-@external(erlang, "albedo_openai_transport_test_server", "trust")
-fn trust(fixture: Fixture) -> Nil
+/// The DER roots a TLS fixture's certificate chains to.
+@external(erlang, "albedo_http_test_server", "roots")
+fn roots(fixture: Fixture) -> List(Dynamic)
 
-@external(erlang, "albedo_openai_transport_test_server", "distrust")
-fn distrust() -> Nil
-
-@external(erlang, "albedo_openai_transport_test_server", "owner_after_headers")
+@external(erlang, "albedo_http_test_server", "owner_after_headers")
 fn owner_after_headers(fixture: Fixture) -> Owner
 
-@external(erlang, "albedo_openai_transport_test_server", "kill_owner")
+@external(erlang, "albedo_http_test_server", "kill_owner")
 fn kill_owner(owner: Owner) -> Bool
 
-@external(erlang, "albedo_openai_transport_test_server", "await_closed")
+@external(erlang, "albedo_http_test_server", "await_closed")
 fn await_closed(fixture: Fixture) -> Bool
 
-@external(erlang, "albedo_openai_transport_test_server", "stop")
+@external(erlang, "albedo_http_test_server", "stop")
 fn stop(fixture: Fixture) -> Nil
 
 // HeaderProbe leaves accept under explicit fixture control so unopened checks
 // inspect the listener backlog after open returns, without an acceptor race.
-@external(erlang, "albedo_openai_transport_test_server", "unopened")
+@external(erlang, "albedo_http_test_server", "unopened")
 fn unopened(fixture: Fixture) -> Bool
 
-@external(erlang, "albedo_openai_transport_test_server", "await_headers")
+@external(erlang, "albedo_http_test_server", "await_headers")
 fn await_headers(fixture: Fixture) -> String
 
-@external(erlang, "albedo_openai_transport_test_server", "await_body")
+@external(erlang, "albedo_http_test_server", "await_body")
 fn await_body(fixture: Fixture) -> BitArray
 
-@external(erlang, "albedo_openai_transport_test_server", "unzstd")
+@external(erlang, "albedo_http_test_server", "unzstd")
 fn unzstd(bytes: BitArray) -> BitArray
 
-@external(erlang, "albedo_openai_transport_test_server", "gunzip")
+@external(erlang, "albedo_http_test_server", "gunzip")
 fn gunzip(bytes: BitArray) -> BitArray
 
 /// A body with a deferred part the transport reads only while sending.
@@ -107,24 +105,24 @@ pub fn invalid_headers_are_refused_before_connecting_test() -> Nil {
   ]
   use header <- list.each(invalid)
   let fixture = start(HeaderProbe)
-  transport.open(
-    transport.options(),
+  albedo_http.open(
+    albedo_http.options(),
     url(fixture),
     [header],
     string_tree.new(),
     1000,
   )
-  |> should.equal(Error(transport.InvalidHeaders))
+  |> should.equal(Error(albedo_http.InvalidHeaders))
   unopened(fixture) |> should.be_true
-  transport.open_method(
-    transport.options(),
+  albedo_http.open_method(
+    albedo_http.options(),
     "GET",
     url(fixture),
     [header],
     string_tree.new(),
     1000,
   )
-  |> should.equal(Error(transport.InvalidHeaders))
+  |> should.equal(Error(albedo_http.InvalidHeaders))
   unopened(fixture) |> should.be_true
   stop(fixture)
 }
@@ -140,16 +138,16 @@ pub fn valid_signed_headers_keep_their_bytes_test() -> Nil {
   ]
   let opened = case method {
     "POST" ->
-      transport.open(
-        transport.options(),
+      albedo_http.open(
+        albedo_http.options(),
         url(fixture),
         headers,
         string_tree.new(),
         1000,
       )
     _ ->
-      transport.open_method(
-        transport.options(),
+      albedo_http.open_method(
+        albedo_http.options(),
         method,
         url(fixture),
         headers,
@@ -168,7 +166,7 @@ pub fn valid_signed_headers_keep_their_bytes_test() -> Nil {
   string.split(string.lowercase(captured), "\r\nhost:")
   |> list.length
   |> should.equal(2)
-  transport.close(connection)
+  albedo_http.close(connection)
   stop(fixture)
 }
 
@@ -181,26 +179,26 @@ pub fn a_body_asked_for_compression_is_compressed_unless_it_carries_images_test(
   let body = compressed(string_tree.from_string(text))
   let fixture = start(HeaderProbe)
   let assert Ok(connection) =
-    transport.open(transport.options(), url(fixture), [], body, 1000)
+    albedo_http.open(albedo_http.options(), url(fixture), [], body, 1000)
   let head = await_headers(fixture)
   string.contains(head, "\r\ncontent-encoding: " <> encoding <> "\r\n")
   |> should.be_true
-  transport.close(connection)
+  albedo_http.close(connection)
   stop(fixture)
 
   let fixture = start(ContentLength)
   let assert Ok(connection) =
-    transport.open(transport.options(), url(fixture), [], body, 1000)
+    albedo_http.open(albedo_http.options(), url(fixture), [], body, 1000)
   let sent = await_body(fixture)
   { bit_array.byte_size(sent) < string.byte_size(text) } |> should.be_true
   decompress(sent) |> should.equal(<<text:utf8>>)
-  transport.close(connection)
+  albedo_http.close(connection)
   stop(fixture)
 
   let fixture = start(HeaderProbe)
   let assert Ok(connection) =
-    transport.open(
-      transport.options(),
+    albedo_http.open(
+      albedo_http.options(),
       url(fixture),
       [],
       compressed(deferred_body()),
@@ -208,49 +206,8 @@ pub fn a_body_asked_for_compression_is_compressed_unless_it_carries_images_test(
     )
   string.contains(await_headers(fixture), "content-encoding")
   |> should.be_false
-  transport.close(connection)
+  albedo_http.close(connection)
   stop(fixture)
-}
-
-pub fn invalid_headers_are_nonretryable_for_streams_and_bodies_test() -> Nil {
-  let fixture = start(HeaderProbe)
-  let headers = [#("Authorization", "fixture-secret\r\nx-injected: yes")]
-  let expected = Error(types.InvalidRequest("invalid HTTP headers"))
-  openai_api.exchange(
-    openai_api.Exchange(
-      url(fixture),
-      headers,
-      string_tree.new(),
-      timeout_ms: 1000,
-      first_event_timeout_ms: None,
-      max_event_bytes: 65_536,
-      require_event_stream: True,
-      refusal: refusal.openai,
-    ),
-    reducer.reducer(types.Responses),
-    fn(_) { types.Continue },
-  )
-  |> should.equal(expected)
-  stream_http.with_body(
-    stream_http.Exchange(
-      url(fixture),
-      headers,
-      string_tree.new(),
-      1000,
-      None,
-      65_536,
-      refusal: refusal.openai,
-    ),
-    65_536,
-    True,
-    fn(_) { types.Continue },
-    fn(_) { Ok(Nil) },
-  )
-  |> should.equal(Error(types.InvalidRequest("invalid HTTP headers")))
-  unopened(fixture) |> should.be_true
-  stop(fixture)
-  mcp_http.describe(transport.InvalidHeaders)
-  |> should.equal("the MCP request headers are invalid")
 }
 
 pub fn close_delimited_transport_releases_owned_sockets_test() -> Nil {
@@ -262,9 +219,15 @@ pub fn close_delimited_transport_releases_owned_sockets_test() -> Nil {
 
   let idle = start(SilentHead)
   let assert Ok(connection) =
-    transport.open(transport.options(), url(idle), [], string_tree.new(), 100)
-  transport.receive(connection) |> should.equal(Error(transport.TimedOut))
-  transport.close(connection)
+    albedo_http.open(
+      albedo_http.options(),
+      url(idle),
+      [],
+      string_tree.new(),
+      100,
+    )
+  albedo_http.receive(connection) |> should.equal(Error(albedo_http.TimedOut))
+  albedo_http.close(connection)
   await_closed(idle) |> should.be_true
   stop(idle)
 }
@@ -274,17 +237,17 @@ pub fn close_delimited_transport_releases_owned_sockets_test() -> Nil {
 pub fn a_silent_body_is_awaited_past_the_timeout_test() -> Nil {
   let fixture = start(SilentBody)
   let assert Ok(connection) =
-    transport.open(
-      transport.options(),
+    albedo_http.open(
+      albedo_http.options(),
       url(fixture),
       [],
       string_tree.new(),
       500,
     )
-  let assert Ok(transport.Headers(200, _, False)) =
-    transport.receive(connection)
+  let assert Ok(albedo_http.Headers(200, _, False)) =
+    albedo_http.receive(connection)
   body(connection, <<>>) |> should.equal(Ok(<<"hello world, all">>))
-  transport.close(connection)
+  albedo_http.close(connection)
   stop(fixture)
 }
 
@@ -310,11 +273,11 @@ pub fn a_proxy_route_never_reuses_a_direct_connection_test() -> Nil {
   let fixture = start(KeepAlive)
   get(url(fixture)) |> should.equal(Ok(<<"hello world, all">>))
   let unreachable =
-    transport.Options(
-      ..transport.options(),
+    albedo_http.Options(
+      ..albedo_http.options(),
       route: route.Proxy(route.Socks5h, "127.0.0.1", 1),
     )
-  transport.open(unreachable, url(fixture), [], string_tree.new(), 10_000)
+  albedo_http.open(unreachable, url(fixture), [], string_tree.new(), 10_000)
   |> should.be_error
   get(url(fixture)) |> should.equal(Ok(<<"hello world, all">>))
   stop(fixture)
@@ -365,17 +328,19 @@ pub fn a_failed_body_send_reports_the_socket_reason_test() -> Nil {
       request_body.deferred(1_048_576, fn() { Ok(payload) }),
       64,
     ))
-  let assert Error(transport.TransportError(reason)) =
-    transport.open(transport.options(), url(fixture), [], body, 10_000)
+  let assert Error(albedo_http.TransportError(reason)) =
+    albedo_http.open(albedo_http.options(), url(fixture), [], body, 10_000)
   stop(fixture)
   assert string.starts_with(reason, "request failed: ")
 }
 
 pub fn https_verifies_the_server_certificate_test() -> Nil {
+  // Each fixture has a CA of its own, so one's roots do not trust another.
+  let other = start_tls(KeepAlive)
   let untrusted = start_tls(KeepAlive)
-  let assert Error(transport.TransportError(reason)) =
-    transport.open(
-      transport.options(),
+  let assert Error(albedo_http.TransportError(reason)) =
+    albedo_http.open(
+      trusting(other),
       url(untrusted),
       [],
       string_tree.new(),
@@ -383,48 +348,105 @@ pub fn https_verifies_the_server_certificate_test() -> Nil {
     )
   string.contains(reason, "Unknown CA") |> should.be_true
   stop(untrusted)
+  stop(other)
 
+  // The caller's roots decide; the second request reuses the connection the
+  // first verified.
   let trusted = start_tls(KeepAlive)
-  trust(trusted)
-  let first = get(url(trusted))
-  let second = get(url(trusted))
-  distrust()
+  let first = get_with(trusting(trusted), url(trusted))
+  let second = get_with(trusting(trusted), url(trusted))
   stop(trusted)
   first |> should.equal(Ok(<<"hello world, all">>))
   second |> should.equal(Ok(<<"hello world, all">>))
 }
 
-/// Keepalive comments carry no event, so they hold off the idle budget but
-/// not the first-event deadline.
-pub fn the_first_event_deadline_outlasts_keepalives_test() -> Nil {
-  let fixture = start(KeepaliveComments)
-  openai_api.exchange(
-    openai_api.Exchange(
-      url(fixture),
-      [],
-      string_tree.new(),
-      timeout_ms: 2000,
-      first_event_timeout_ms: Some(300),
-      max_event_bytes: 65_536,
-      require_event_stream: True,
-      refusal: refusal.openai,
-    ),
-    reducer.reducer(types.Responses),
-    fn(_) { types.Continue },
+/// Options that trust only the CA `fixture`'s certificate chains to.
+fn trusting(fixture: Fixture) -> albedo_http.Options {
+  albedo_http.Options(
+    ..albedo_http.options(),
+    trust: tls.Roots(fn() { roots(fixture) }),
   )
-  |> should.equal(Error(types.Timeout(types.AwaitingFirstEvent, 300)))
+}
+
+/// The bytes on the wire are the body's materialized bytes: deferred parts
+/// read in place, and the digest computed over the whole body with its
+/// placeholder in its place.
+pub fn deferred_and_digest_parts_go_out_as_materialized_test() -> Nil {
+  let body =
+    string_tree.concat([
+      string_tree.from_string("head:"),
+      request_body.deferred(5, fn() { Ok(<<"image">>) }),
+      string_tree.from_string(":sum="),
+      request_body.digest(
+        init: fn() { 0 },
+        update: fn(total, bytes) { total + bit_array.byte_size(bytes) },
+        emit: fn(total) { <<int.to_string(total):utf8>> },
+        placeholder: <<"00":utf8>>,
+      ),
+      string_tree.from_string(":tail"),
+    ])
+  let expected = <<"head:image:sum=22:tail":utf8>>
+  request_body.materialize(body) |> should.equal(Ok(expected))
+  let fixture = start(ContentLength)
+  let assert Ok(connection) =
+    albedo_http.open(albedo_http.options(), url(fixture), [], body, 1000)
+  await_body(fixture) |> should.equal(expected)
+  albedo_http.close(connection)
   stop(fixture)
 }
 
+/// The body module refuses a body that breaks its rules, before a byte is
+/// sent.
+pub fn bodies_that_break_the_part_rules_are_refused_test() -> Nil {
+  let digest = fn(emitted) {
+    request_body.digest(
+      init: fn() { Nil },
+      update: fn(state, _) { state },
+      emit: fn(_) { emitted },
+      placeholder: <<"00":utf8>>,
+    )
+  }
+  let deferred = request_body.deferred(2, fn() { Ok(<<"ab">>) })
+  [
+    #(
+      string_tree.concat([digest(<<"11">>), digest(<<"22">>)]),
+      request_body.SecondDigest,
+    ),
+    #(
+      string_tree.concat([digest(<<"11">>), deferred]),
+      request_body.DeferredAfterDigest,
+    ),
+    #(digest(<<"111">>), request_body.DigestLength),
+    #(
+      request_body.deferred(3, fn() { Ok(<<"ab">>) }),
+      request_body.UnreadablePart,
+    ),
+    #(
+      request_body.deferred(2, fn() { Error(Nil) }),
+      request_body.UnreadablePart,
+    ),
+  ]
+  |> list.each(fn(case_) {
+    request_body.materialize(case_.0) |> should.equal(Error(case_.1))
+  })
+}
+
 /// One request read to its end and closed.
-fn get(url: String) -> Result(BitArray, transport.Error) {
-  let assert Ok(connection) = opened(url, 5)
+fn get(url: String) -> Result(BitArray, albedo_http.Error) {
+  get_with(albedo_http.options(), url)
+}
+
+fn get_with(
+  options: albedo_http.Options,
+  url: String,
+) -> Result(BitArray, albedo_http.Error) {
+  let assert Ok(connection) = opened(options, url, 5)
   let read = {
-    let assert Ok(transport.Headers(200, _, False)) =
-      transport.receive(connection)
+    let assert Ok(albedo_http.Headers(200, _, False)) =
+      albedo_http.receive(connection)
     body(connection, <<>>)
   }
-  transport.close(connection)
+  albedo_http.close(connection)
   read
 }
 
@@ -434,11 +456,12 @@ fn first_chunk(
   url: String,
   finish: fn(BitArray) -> Result(BitArray, Nil),
 ) -> Result(BitArray, Nil) {
-  let assert Ok(connection) = opened(url, 5)
-  use <- transport.with_connection(connection)
-  let assert Ok(transport.Headers(200, _, False)) =
-    transport.receive(connection)
-  let assert Ok(transport.Data(bytes, False)) = transport.receive(connection)
+  let assert Ok(connection) = opened(albedo_http.options(), url, 5)
+  use <- albedo_http.with_connection(connection)
+  let assert Ok(albedo_http.Headers(200, _, False)) =
+    albedo_http.receive(connection)
+  let assert Ok(albedo_http.Data(bytes, False)) =
+    albedo_http.receive(connection)
   finish(bytes)
 }
 
@@ -448,33 +471,34 @@ fn first_chunk(
 /// still ending, and the server refuses the new one it would open instead;
 /// a fresh attempt finds the kept connection idle by then and reuses it.
 fn opened(
+  options: albedo_http.Options,
   url: String,
   attempts: Int,
-) -> Result(transport.Connection, transport.Error) {
-  case transport.open(transport.options(), url, [], string_tree.new(), 10_000) {
+) -> Result(albedo_http.Connection, albedo_http.Error) {
+  case albedo_http.open(options, url, [], string_tree.new(), 10_000) {
     Ok(connection) -> Ok(connection)
-    Error(transport.TransportError(reason)) ->
+    Error(albedo_http.TransportError(reason)) ->
       case attempts > 1 && string.contains(reason, "econnrefused") {
         True -> {
           process.sleep(100)
-          opened(url, attempts - 1)
+          opened(options, url, attempts - 1)
         }
-        False -> Error(transport.TransportError(reason))
+        False -> Error(albedo_http.TransportError(reason))
       }
     Error(error) -> Error(error)
   }
 }
 
 fn body(
-  connection: transport.Connection,
+  connection: albedo_http.Connection,
   read: BitArray,
-) -> Result(BitArray, transport.Error) {
-  case transport.receive(connection) {
-    Ok(transport.Data(bytes, True)) -> Ok(bit_array.append(read, bytes))
-    Ok(transport.Data(bytes, False)) ->
+) -> Result(BitArray, albedo_http.Error) {
+  case albedo_http.receive(connection) {
+    Ok(albedo_http.Data(bytes, True)) -> Ok(bit_array.append(read, bytes))
+    Ok(albedo_http.Data(bytes, False)) ->
       body(connection, bit_array.append(read, bytes))
-    Ok(transport.Headers(..)) ->
-      Error(transport.TransportError("headers again"))
+    Ok(albedo_http.Headers(..)) ->
+      Error(albedo_http.TransportError("headers again"))
     Error(error) -> Error(error)
   }
 }

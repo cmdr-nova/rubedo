@@ -7,13 +7,13 @@
 //// `idle_per_host` per host. One that closes or sends anything meanwhile is
 //// dropped.
 
-import albedo/openai_api/connect.{type Transport}
-import albedo/openai_api/framing.{type Framing}
-import albedo/openai_api/route.{type Route}
-import albedo/openai_api/socket.{type Socket}
-import albedo/openai_api/tls.{type Trust}
 import albedo_bytes/term
 import albedo_clock
+import albedo_http/connect.{type Transport}
+import albedo_http/framing.{type Framing}
+import albedo_http/route.{type Route}
+import albedo_http/socket.{type Socket}
+import albedo_http/tls.{type Trust}
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -384,7 +384,7 @@ fn drop(socket: Socket, conns: Dict(Socket, Conn)) -> Dict(Socket, Conn) {
 }
 
 fn name() -> process.Name(Message) {
-  coerce(atom.create("albedo_openai_pool"))
+  coerce(atom.create("albedo_http_pool"))
 }
 
 // The pool's messages carry its registered name as their tag, so a sender

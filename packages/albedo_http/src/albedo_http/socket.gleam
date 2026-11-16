@@ -1,10 +1,10 @@
 //// Calls the streaming transport and its connection pool make on a connected
 //// socket, through gen_tcp, inet and ssl, and the per-socket receive in
-//// `albedo_openai_transport.erl`. The process that owns a socket receives its
+//// `albedo_http_ffi.erl`. The process that owns a socket receives its
 //// messages. `active` sockets send
 //// them until the given count, then go passive and say so.
 
-import albedo/openai_api/connect.{type Transport}
+import albedo_http/connect.{type Transport}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
 import gleam/erlang/process.{type Pid}
@@ -35,7 +35,7 @@ type Mode {
 
 /// Waits at most `wait` ms, or forever for `None`, for the socket's next
 /// message, leaving every other message in the mailbox.
-@external(erlang, "albedo_openai_transport", "await")
+@external(erlang, "albedo_http_ffi", "await")
 pub fn await(transport: Transport, socket: Socket, wait: Option(Int)) -> Event
 
 pub fn send(

@@ -21,11 +21,14 @@ SIGNATURE = "Zml4dHVyZS1zaWduYXR1cmU="
 GEMINI = "gemini-3-flash"
 CLAUDE = "claude-opus-5-5"
 GUARD = Path(__file__).with_name("albedo_antigravity_offline.erl")
-TRANSPORT = "albedo@openai_api@transport"
+TRANSPORT = "albedo_http"
+HTTPC = "albedo_httpc"
+# The OTP application each replaced module ships in.
+APPLICATIONS = {TRANSPORT: "albedo_http", HTTPC: "albedo"}
 
 # No inets entry point in the private build can contact a provider. Retain
 # the production exports so an added front door fails fixture setup.
-HTTP_STUB = """-module(albedo_http).
+HTTP_STUB = """-module(albedo_httpc).
 -export([get/4, request/6, request/7]).
 get(U, H, T, C) -> request(get, U, H, none, T, C).
 request(M, U, H, B, T, C) -> request(M, U, H, B, T, C, true).
@@ -33,7 +36,7 @@ request(_, _, _, _, _, _, _) -> {error, offline_fixture}.
 """
 
 
-# The streaming transport's routing seam, `destination` in transport.gleam,
+# The streaming client's routing seam, `destination` in albedo_http.gleam,
 # as its generated Erlang: the identity on its first argument.
 SEAM = (
     "[{function, _, destination, 2, Clauses}] = [F || {function, _, destination, 2, _} = F <- Forms], "
@@ -59,7 +62,7 @@ def compile_offline(ebin: Path, source: Path, home: Path, target: str) -> None:
     )
     # Rewrite the build's generated Erlang for the transport, read back from
     # its debug info, so only `destination` differs from production.
-    built = ROOT / f"build/dev/erlang/albedo/ebin/{TRANSPORT}.beam"
+    built = ROOT / f"build/dev/erlang/{APPLICATIONS[TRANSPORT]}/ebin/{TRANSPORT}.beam"
     patch = f"""
         {{ok, {{Module, [{{debug_info, {{debug_info_v1, Backend, Data}}}}]}}}} =
             beam_lib:chunks({chars(str(built))}, [debug_info]),
@@ -82,7 +85,7 @@ def compile_offline(ebin: Path, source: Path, home: Path, target: str) -> None:
     if patched.returncode != 0:
         raise AssertionError(patched.stderr or patched.stdout)
     source.mkdir()
-    original = (ROOT / "src/albedo/harness/sdk/albedo_http.erl").read_text()
+    original = (ROOT / "src/albedo/harness/sdk/albedo_httpc.erl").read_text()
 
     def exports(text: str) -> set[str]:
         return set(
@@ -93,7 +96,7 @@ def compile_offline(ebin: Path, source: Path, home: Path, target: str) -> None:
 
     if exports(original) != exports(HTTP_STUB):
         raise AssertionError("non-streaming HTTP exports changed")
-    (source / "albedo_http.erl").write_text(HTTP_STUB)
+    (source / f"{HTTPC}.erl").write_text(HTTP_STUB)
     subprocess.run(
         [
             "erlc",
@@ -114,16 +117,21 @@ def prepare(app: Albedo, provider: Provider) -> None:
     if app.daemon.concurrent or app.daemon.booted:
         raise AssertionError("Antigravity fixture requires a fresh exclusive daemon")
     original = Path(app.env["ALBEDO_DAEMON"]).parent
-    for module in [TRANSPORT, "albedo_http"]:
-        built = ROOT / f"build/dev/erlang/albedo/ebin/{module}.beam"
-        if (original / f"albedo/ebin/{module}.beam").read_bytes() != built.read_bytes():
+    for module, application in APPLICATIONS.items():
+        built = ROOT / f"build/dev/erlang/{application}/ebin/{module}.beam"
+        if (
+            original / f"{application}/ebin/{module}.beam"
+        ).read_bytes() != built.read_bytes():
             raise AssertionError("snapshot differs from the current daemon build")
     snapshot = app.root / "antigravity-daemon"
     shutil.copytree(original, snapshot)
+    for module, application in APPLICATIONS.items():
+        directory = snapshot / application / "ebin"
+        directory.chmod(directory.stat().st_mode | 0o200)
+        (directory / f"{module}.beam").unlink()
+    # Every replacement goes in albedo's ebin, which the boot code path holds
+    # beside albedo_http's.
     ebin = snapshot / "albedo/ebin"
-    ebin.chmod(ebin.stat().st_mode | 0o200)
-    for module in [TRANSPORT, "albedo_http"]:
-        (ebin / f"{module}.beam").unlink()
     (app.home / ".antigravity-offline").write_text("offline fixture\n")
     compile_offline(ebin, app.root / "offline-source", app.home, provider.url)
     subprocess.run(

@@ -6,9 +6,9 @@
 //// validation, response conversion, error text, and redirect lookups.
 
 import albedo/harness/sdk/network_context
-import albedo/openai_api/route.{Direct, Proxy}
-import albedo/openai_api/transport
 import albedo_clock
+import albedo_http
+import albedo_http/route.{Direct, Proxy}
 import gleam/bit_array
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
@@ -336,7 +336,7 @@ fn routed(
   body: Dynamic,
   deadline: Int,
   redirects: Int,
-) -> Result(#(Int, List(#(String, String)), BitArray), transport.Error) {
+) -> Result(#(Int, List(#(String, String)), BitArray), albedo_http.Error) {
   let name = string.uppercase(atom.to_string(method))
   let #(sent, bytes) = case body == no_body() {
     True -> #(headers, <<>>)
@@ -346,8 +346,8 @@ fn routed(
     }
   }
   let left = deadline - albedo_clock.monotonic_ms()
-  use <- bool.guard(left <= 0, Error(transport.TimedOut))
-  use connection <- result.try(transport.open_method(
+  use <- bool.guard(left <= 0, Error(albedo_http.TimedOut))
+  use connection <- result.try(albedo_http.open_method(
     network_context.connection_options(),
     name,
     url,
@@ -356,7 +356,7 @@ fn routed(
     left,
   ))
   let response = receive(connection, name == "HEAD", deadline, 0, [], [])
-  transport.close(connection)
+  albedo_http.close(connection)
   use #(status, received, _) as response <- result.try(response)
   let target = {
     use location <- result.try(list.key_find(received, "location"))
@@ -391,21 +391,21 @@ fn routed(
 }
 
 fn receive(
-  connection: transport.Connection,
+  connection: albedo_http.Connection,
   head: Bool,
   deadline: Int,
   status: Int,
   headers: List(#(String, String)),
   chunks: List(BitArray),
-) -> Result(#(Int, List(#(String, String)), BitArray), transport.Error) {
-  case transport.receive_until(connection, deadline) {
-    Ok(transport.Headers(status, headers, final)) if final || head ->
+) -> Result(#(Int, List(#(String, String)), BitArray), albedo_http.Error) {
+  case albedo_http.receive_until(connection, deadline) {
+    Ok(albedo_http.Headers(status, headers, final)) if final || head ->
       Ok(#(status, headers, <<>>))
-    Ok(transport.Headers(status, headers, _)) ->
+    Ok(albedo_http.Headers(status, headers, _)) ->
       receive(connection, head, deadline, status, headers, chunks)
-    Ok(transport.Data(bytes, False)) ->
+    Ok(albedo_http.Data(bytes, False)) ->
       receive(connection, head, deadline, status, headers, [bytes, ..chunks])
-    Ok(transport.Data(bytes, True)) ->
+    Ok(albedo_http.Data(bytes, True)) ->
       Ok(#(status, headers, bit_array.concat(list.reverse([bytes, ..chunks]))))
     Error(error) -> Error(error)
   }
@@ -413,7 +413,7 @@ fn receive(
 
 /// `body` is `none` or `{ContentType, Payload}`. Headers in the response are
 /// httpc's character lists.
-@external(erlang, "albedo_http", "request")
+@external(erlang, "albedo_httpc", "request")
 fn httpc_request(
   method: Atom,
   url: String,

@@ -32,11 +32,11 @@ import albedo/harness/sdk/web_search
 import albedo/harness/settings/declared as declared_settings
 import albedo/harness/size
 import albedo/harness/worktree
-import albedo/openai_api/route
 import albedo/openai_api/types
 import albedo/startup
 import albedo/transfer
 import albedo_clock
+import albedo_http/route
 import albedo_protect
 import gleam/bool
 import gleam/dict.{type Dict}

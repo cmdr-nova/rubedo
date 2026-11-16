@@ -9,10 +9,10 @@
 import albedo/harness/sdk/network_context
 
 import albedo/openai_api/stream
-import albedo/openai_api/transport
 import albedo/openai_api/types
 import albedo_clock
 import albedo_env
+import albedo_http
 import gleam/bit_array
 import gleam/int
 import gleam/list
@@ -87,7 +87,7 @@ pub fn exchange(
       }),
     )
   use connection <- result.try(
-    transport.open(
+    albedo_http.open(
       network_context.connection_options(),
       exchange.url,
       exchange.headers,
@@ -103,7 +103,7 @@ pub fn exchange(
   use <- with_connection(connection, wire.discard_on_error)
   use first <- result.try(receive(connection, wait, types.AwaitingHeaders))
   case first {
-    transport.Headers(status, headers, final) -> {
+    albedo_http.Headers(status, headers, final) -> {
       use _ <- result.try(notify([types.Responded(status)], on_event))
       let failed = fn() {
         http_error(connection, wait, exchange.refusal, status, final, [], 0)
@@ -137,7 +137,7 @@ pub fn exchange(
 }
 
 fn pump(
-  connection: transport.Connection,
+  connection: albedo_http.Connection,
   wait: Wait,
   phase: types.TimeoutPhase,
   parser: parser,
@@ -148,7 +148,7 @@ fn pump(
 ) -> Result(types.Turn, types.Error) {
   use message <- result.try(receive(connection, wait, phase))
   case message {
-    transport.Data(bytes, final) -> {
+    albedo_http.Data(bytes, final) -> {
       let now = albedo_clock.monotonic_ms()
       use #(parser, frames) <- result.try(wire.feed(parser, bytes))
       let phase = case frames {
@@ -235,13 +235,13 @@ fn settle(
 }
 
 fn with_connection(
-  connection: transport.Connection,
+  connection: albedo_http.Connection,
   discard_on_error: Bool,
   run: fn() -> value,
 ) -> value {
   case discard_on_error {
-    True -> transport.with_connection_discard_errors(connection, run)
-    False -> transport.with_connection(connection, run)
+    True -> albedo_http.with_connection_discard_errors(connection, run)
+    False -> albedo_http.with_connection(connection, run)
   }
 }
 
@@ -315,41 +315,41 @@ type Wait {
 /// one runs, else within the idle budget until the first event. Once events
 /// flow, a body chunk waits while the connection is alive.
 fn receive(
-  connection: transport.Connection,
+  connection: albedo_http.Connection,
   wait: Wait,
   phase: types.TimeoutPhase,
-) -> Result(transport.Message, types.Error) {
+) -> Result(albedo_http.Message, types.Error) {
   case wait.first_event, phase {
     Some(#(deadline, total)), types.AwaitingHeaders
     | Some(#(deadline, total)), types.AwaitingFirstEvent
     ->
-      transport.receive_until(connection, deadline)
+      albedo_http.receive_until(connection, deadline)
       |> result.map_error(transport_error(_, phase, total))
     _, types.Streaming ->
-      transport.receive(connection)
+      albedo_http.receive(connection)
       |> result.map_error(transport_error(_, phase, wait.idle_ms))
     _, _ ->
-      transport.receive_within(connection, wait.idle_ms)
+      albedo_http.receive_within(connection, wait.idle_ms)
       |> result.map_error(transport_error(_, phase, wait.idle_ms))
   }
 }
 
 fn transport_error(
-  error: transport.Error,
+  error: albedo_http.Error,
   phase: types.TimeoutPhase,
   waited_ms: Int,
 ) -> types.Error {
   case error {
-    transport.InvalidUrl -> types.InvalidRequest("invalid HTTP endpoint")
-    transport.InvalidHeaders -> types.InvalidRequest("invalid HTTP headers")
-    transport.RequestRefused(message) -> types.InvalidRequest(message)
-    transport.TransportError(message) -> types.ConnectionError(message)
-    transport.TimedOut -> types.Timeout(phase, waited_ms)
+    albedo_http.InvalidUrl -> types.InvalidRequest("invalid HTTP endpoint")
+    albedo_http.InvalidHeaders -> types.InvalidRequest("invalid HTTP headers")
+    albedo_http.RequestRefused(message) -> types.InvalidRequest(message)
+    albedo_http.TransportError(message) -> types.ConnectionError(message)
+    albedo_http.TimedOut -> types.Timeout(phase, waited_ms)
   }
 }
 
 fn http_error(
-  connection: transport.Connection,
+  connection: albedo_http.Connection,
   wait: Wait,
   refusal: fn(Int, String) -> types.Error,
   status: Int,
@@ -374,7 +374,7 @@ fn http_error(
         types.AwaitingFirstEvent,
       ))
       case message {
-        transport.Data(bytes, final) -> {
+        albedo_http.Data(bytes, final) -> {
           let remaining = max_error_bytes - size
           let bytes = case bit_array.byte_size(bytes) > remaining {
             True -> bit_array.slice(bytes, 0, remaining) |> result.unwrap(<<>>)
@@ -415,7 +415,7 @@ pub fn with_body(
       }),
     )
   use connection <- result.try(
-    transport.open(
+    albedo_http.open(
       network_context.connection_options(),
       exchange.url,
       exchange.headers,
@@ -431,7 +431,7 @@ pub fn with_body(
   use <- with_connection(connection, discard_on_error)
   use first <- result.try(receive(connection, wait, types.AwaitingHeaders))
   case first {
-    transport.Headers(status, _, final) -> {
+    albedo_http.Headers(status, _, final) -> {
       use _ <- result.try(notify([types.Responded(status)], on_event))
       case status >= 200 && status < 300 {
         False ->
@@ -461,7 +461,7 @@ pub fn with_body(
 }
 
 fn collect(
-  connection: transport.Connection,
+  connection: albedo_http.Connection,
   wait: Wait,
   phase: types.TimeoutPhase,
   final: Bool,
@@ -474,7 +474,7 @@ fn collect(
     False -> {
       use message <- result.try(receive(connection, wait, phase))
       case message {
-        transport.Data(bytes, final) -> {
+        albedo_http.Data(bytes, final) -> {
           let size = size + bit_array.byte_size(bytes)
           case size > limit {
             True -> Error(types.EventTooLarge)

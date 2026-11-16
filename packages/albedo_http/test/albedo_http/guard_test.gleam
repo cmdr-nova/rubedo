@@ -2,8 +2,8 @@
 //// replay bugs. Daemon E2E cannot insert a trusted host callback between
 //// socket acquisition and the first HTTP write.
 
-import albedo/openai_api/transport
 import albedo_clock
+import albedo_http
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string_tree
@@ -16,37 +16,37 @@ type Mode {
   DropSecond
 }
 
-@external(erlang, "albedo_transport_request_guard_fixture", "start")
+@external(erlang, "albedo_http_guard_fixture", "start")
 fn start(mode: Mode) -> Fixture
 
-@external(erlang, "albedo_transport_request_guard_fixture", "url")
+@external(erlang, "albedo_http_guard_fixture", "url")
 fn url(fixture: Fixture) -> String
 
-@external(erlang, "albedo_transport_request_guard_fixture", "stop")
+@external(erlang, "albedo_http_guard_fixture", "stop")
 fn stop(fixture: Fixture) -> Nil
 
-@external(erlang, "albedo_transport_request_guard_fixture", "connected")
+@external(erlang, "albedo_http_guard_fixture", "connected")
 fn connected(fixture: Fixture, count: Int) -> Bool
 
-@external(erlang, "albedo_transport_request_guard_fixture", "closed")
+@external(erlang, "albedo_http_guard_fixture", "closed")
 fn closed(fixture: Fixture, count: Int) -> Bool
 
-@external(erlang, "albedo_transport_request_guard_fixture", "requested")
+@external(erlang, "albedo_http_guard_fixture", "requested")
 fn requested(fixture: Fixture, count: Int) -> Bool
 
-@external(erlang, "albedo_transport_request_guard_fixture", "stats")
+@external(erlang, "albedo_http_guard_fixture", "stats")
 fn stats(fixture: Fixture) -> #(Int, Int, Int)
 
-@external(erlang, "albedo_transport_request_guard_fixture", "record")
+@external(erlang, "albedo_http_guard_fixture", "record")
 fn record(event: String) -> Nil
 
-@external(erlang, "albedo_transport_request_guard_fixture", "events")
+@external(erlang, "albedo_http_guard_fixture", "events")
 fn events() -> List(String)
 
-@external(erlang, "albedo_transport_request_guard_fixture", "raise_guard")
+@external(erlang, "albedo_http_guard_fixture", "raise_guard")
 fn raise_guard() -> Result(Nil, String)
 
-@external(erlang, "albedo_transport_request_guard_fixture", "close_client_socket")
+@external(erlang, "albedo_http_guard_fixture", "close_client_socket")
 fn close_client_socket(fixture: Fixture) -> Result(Nil, String)
 
 type Guard =
@@ -55,9 +55,9 @@ type Guard =
 fn open(
   fixture: Fixture,
   guard: Option(Guard),
-) -> Result(transport.Connection, transport.Error) {
-  transport.open(
-    transport.Options(..transport.options(), guard:),
+) -> Result(albedo_http.Connection, albedo_http.Error) {
+  albedo_http.open(
+    albedo_http.Options(..albedo_http.options(), guard:),
     url(fixture),
     [],
     string_tree.from_string("payload"),
@@ -68,12 +68,12 @@ fn open(
 fn get(
   fixture: Fixture,
   guard: Option(Guard),
-) -> Result(BitArray, transport.Error) {
+) -> Result(BitArray, albedo_http.Error) {
   use connection <- result.try(open(fixture, guard))
-  use <- transport.with_connection(connection)
-  let assert Ok(transport.Headers(200, _, False)) =
-    transport.receive(connection)
-  let assert Ok(transport.Data(bytes, True)) = transport.receive(connection)
+  use <- albedo_http.with_connection(connection)
+  let assert Ok(albedo_http.Headers(200, _, False)) =
+    albedo_http.receive(connection)
+  let assert Ok(albedo_http.Data(bytes, True)) = albedo_http.receive(connection)
   connected(fixture, 1) |> should.be_true
   Ok(bytes)
 }
@@ -90,7 +90,7 @@ fn expect_refused(
   reason: String,
 ) -> Nil {
   let assert Error(error) = open(fixture, Some(guard))
-  error |> should.equal(transport.RequestRefused(reason))
+  error |> should.equal(albedo_http.RequestRefused(reason))
   closed(fixture, count) |> should.be_true
 }
 
@@ -176,7 +176,7 @@ pub fn guarded_cached_send_failure_has_no_fresh_fallback_test() -> Nil {
   get(fixture, None) |> should.equal(Ok(<<"ok">>))
   requested(fixture, 1) |> should.be_true
   let before = stats(fixture)
-  let assert Error(transport.TransportError(_)) =
+  let assert Error(albedo_http.TransportError(_)) =
     open(
       fixture,
       Some(fn() {
@@ -201,9 +201,9 @@ pub fn cached_close_before_response_never_replays_guarded_request_test() -> Nil 
         Ok(Nil)
       }),
     )
-  let response = transport.receive(connection)
-  transport.close(connection)
-  let assert Error(transport.TransportError(_)) = response
+  let response = albedo_http.receive(connection)
+  albedo_http.close(connection)
+  let assert Error(albedo_http.TransportError(_)) = response
   closed(fixture, 1) |> should.be_true
   stats(fixture).0 |> should.equal(1)
   stats(fixture).1 |> should.equal(2)

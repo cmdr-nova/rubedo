@@ -1,8 +1,8 @@
 //// SOCKS5 and HTTP CONNECT negotiation on a passive socket, before any
 //// origin bytes. The connector still verifies destination TLS through it.
 
-import albedo/openai_api/route.{type Scheme, HttpConnect, Socks5h}
 import albedo_clock
+import albedo_http/route.{type Scheme, HttpConnect, Socks5h}
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom

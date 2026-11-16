@@ -3,7 +3,7 @@
 //// `request_body` owns the digest part's rules and computes it while the
 //// transport writes the body.
 
-import albedo/openai_api/request_body
+import albedo_http/body as request_body
 import gleam/json.{type Json}
 
 /// Raw JSON bytes `before`, the digest part, then raw JSON bytes `after`.

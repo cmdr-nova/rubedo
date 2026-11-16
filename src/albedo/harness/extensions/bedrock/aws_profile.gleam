@@ -4,8 +4,8 @@
 import albedo/harness/sdk/env
 import albedo/harness/sdk/file
 import albedo/harness/sdk/network_context
-import albedo/openai_api/route
 import albedo_bytes/scalars
+import albedo_http/route
 import albedo_ports/subprocess
 import aws_sigv4
 import gleam/bit_array

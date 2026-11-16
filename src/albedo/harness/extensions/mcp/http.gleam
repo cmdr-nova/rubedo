@@ -8,8 +8,8 @@
 
 import albedo/harness/extensions/mcp/jsonrpc.{type Incoming}
 import albedo/harness/sdk/network_context
-import albedo/openai_api/transport
 import albedo_clock
+import albedo_http
 import albedo_sse as sse
 import gleam/bit_array
 import gleam/bytes_tree.{type BytesTree}
@@ -118,7 +118,7 @@ pub fn post(
   let deadline = albedo_clock.monotonic_ms() + albedo_clock.delay_ms(timeout)
   let exchange = Exchange(url, headers, in_session, Some(deadline), sink)
   case
-    transport.open(
+    albedo_http.open(
       network_context.connection_options(),
       url,
       headers,
@@ -126,11 +126,11 @@ pub fn post(
       timeout,
     )
   {
-    Error(transport.TimedOut) -> TimedOut
+    Error(albedo_http.TimedOut) -> TimedOut
     Error(error) -> Failed(describe(error))
     Ok(connection) -> {
       let read = respond(exchange, connection, id)
-      transport.close(connection)
+      albedo_http.close(connection)
       case read {
         Answered -> Finished
         Stopped(outcome) -> outcome
@@ -158,7 +158,7 @@ fn resume(
       process.sleep(wait)
       let headers = stream_headers(exchange.headers, last_event)
       case
-        transport.open_method(
+        albedo_http.open_method(
           network_context.connection_options(),
           "GET",
           exchange.url,
@@ -170,7 +170,7 @@ fn resume(
         Error(error) -> Failed(describe(error))
         Ok(connection) -> {
           let read = resumed(exchange, connection, id, progress)
-          transport.close(connection)
+          albedo_http.close(connection)
           case read {
             Answered -> Finished
             Stopped(outcome) -> outcome
@@ -185,7 +185,7 @@ fn resume(
 
 fn resumed(
   exchange: Exchange,
-  connection: transport.Connection,
+  connection: albedo_http.Connection,
   id: Option(Int),
   progress: Progress,
 ) -> Read {
@@ -224,7 +224,7 @@ pub fn listen(
   let exchange = Exchange(url, headers, in_session, None, sink)
   let #(opened, id, last_event) = case how {
     Get(last_event) -> #(
-      transport.open_method(
+      albedo_http.open_method(
         network_context.connection_options(),
         "GET",
         url,
@@ -236,7 +236,7 @@ pub fn listen(
       last_event,
     )
     Subscribe(frame, id) -> #(
-      transport.open(
+      albedo_http.open(
         network_context.connection_options(),
         url,
         headers,
@@ -251,7 +251,7 @@ pub fn listen(
     Error(_) -> Dropped(last_event, None, False)
     Ok(connection) -> {
       let end = listened(exchange, connection, id, last_event)
-      transport.close(connection)
+      albedo_http.close(connection)
       end
     }
   }
@@ -259,7 +259,7 @@ pub fn listen(
 
 fn listened(
   exchange: Exchange,
-  connection: transport.Connection,
+  connection: albedo_http.Connection,
   id: Option(Int),
   last_event: String,
 ) -> StreamEnd {
@@ -303,7 +303,7 @@ fn listened(
 
 fn respond(
   exchange: Exchange,
-  connection: transport.Connection,
+  connection: albedo_http.Connection,
   id: Option(Int),
 ) -> Read {
   use status, content, final, challenge <- headers(exchange, connection)
@@ -328,15 +328,15 @@ fn respond(
 /// `WWW-Authenticate` value ("" when none) to `next`.
 fn headers(
   exchange: Exchange,
-  connection: transport.Connection,
+  connection: albedo_http.Connection,
   next: fn(Int, String, Bool, String) -> Read,
 ) -> Read {
   case receive(exchange, connection) {
-    Error(transport.TimedOut) -> Stopped(TimedOut)
+    Error(albedo_http.TimedOut) -> Stopped(TimedOut)
     Error(error) -> Stopped(Failed(describe(error)))
-    Ok(transport.Data(..)) ->
+    Ok(albedo_http.Data(..)) ->
       Stopped(Failed("the MCP server sent data before headers"))
-    Ok(transport.Headers(status, headers, final)) -> {
+    Ok(albedo_http.Headers(status, headers, final)) -> {
       case list.key_find(headers, "mcp-session-id") {
         Ok(session) -> exchange.sink.session(session)
         Error(Nil) -> Nil
@@ -358,7 +358,7 @@ fn is_stream(content: String) -> Bool {
 /// challenge is not an answer, so its body is drained unread.
 fn refused(
   exchange: Exchange,
-  connection: transport.Connection,
+  connection: albedo_http.Connection,
   status: Int,
   final: Bool,
   challenge: String,
@@ -384,7 +384,7 @@ fn refused(
 /// challenge it carries; None for any other refusal.
 fn challenged(
   exchange: Exchange,
-  connection: transport.Connection,
+  connection: albedo_http.Connection,
   status: Int,
   final: Bool,
   challenge: String,
@@ -402,9 +402,9 @@ fn challenged(
   }
 }
 
-fn drain(exchange: Exchange, connection: transport.Connection) -> Nil {
+fn drain(exchange: Exchange, connection: albedo_http.Connection) -> Nil {
   case receive(exchange, connection) {
-    Ok(transport.Data(_, False)) -> drain(exchange, connection)
+    Ok(albedo_http.Data(_, False)) -> drain(exchange, connection)
     _ -> Nil
   }
 }
@@ -419,25 +419,26 @@ fn result_read(outcome: Result(Nil, Outcome), next: fn(Nil) -> Read) -> Read {
 /// Reads a whole JSON body and passes on its messages.
 fn body(
   exchange: Exchange,
-  connection: transport.Connection,
+  connection: albedo_http.Connection,
 ) -> Result(Nil, Outcome) {
   collect(exchange, connection, bytes_tree.new(), 0)
 }
 
 fn collect(
   exchange: Exchange,
-  connection: transport.Connection,
+  connection: albedo_http.Connection,
   collected: BytesTree,
   size: Int,
 ) -> Result(Nil, Outcome) {
   use message <- result.try(case receive(exchange, connection) {
     Ok(message) -> Ok(message)
-    Error(transport.TimedOut) -> Error(TimedOut)
+    Error(albedo_http.TimedOut) -> Error(TimedOut)
     Error(error) -> Error(Failed(describe(error)))
   })
   case message {
-    transport.Headers(..) -> Error(Failed("the MCP server sent headers twice"))
-    transport.Data(bytes, final) -> {
+    albedo_http.Headers(..) ->
+      Error(Failed("the MCP server sent headers twice"))
+    albedo_http.Data(bytes, final) -> {
       let size = size + bit_array.byte_size(bytes)
       let collected = bytes_tree.append(collected, bytes)
       case size > max_message_bytes, final {
@@ -460,13 +461,13 @@ fn collect(
 /// Reads SSE events, passing each message on, until one answers `id`.
 fn events(
   exchange: Exchange,
-  connection: transport.Connection,
+  connection: albedo_http.Connection,
   id: Option(Int),
   parser: sse.Parser,
   count: Int,
 ) -> Read {
   case receive(exchange, connection) {
-    Error(transport.TimedOut) -> Stopped(TimedOut)
+    Error(albedo_http.TimedOut) -> Stopped(TimedOut)
     Error(error) -> {
       let now = albedo_clock.monotonic_ms()
       case exchange.deadline {
@@ -474,9 +475,9 @@ fn events(
         _ -> Ended(progress(parser, count))
       }
     }
-    Ok(transport.Headers(..)) ->
+    Ok(albedo_http.Headers(..)) ->
       Stopped(Failed("the MCP server sent headers twice"))
-    Ok(transport.Data(bytes, final)) -> {
+    Ok(albedo_http.Data(bytes, final)) -> {
       let fed = case sse.feed(parser, bytes) {
         Error(_) -> Error(Nil)
         Ok(#(parser, frames)) if final ->
@@ -530,11 +531,11 @@ fn deliver(sink: Sink, text: String, id: Option(Int)) -> Bool {
 
 fn receive(
   exchange: Exchange,
-  connection: transport.Connection,
-) -> Result(transport.Message, transport.Error) {
+  connection: albedo_http.Connection,
+) -> Result(albedo_http.Message, albedo_http.Error) {
   case exchange.deadline {
-    Some(deadline) -> transport.receive_until(connection, deadline)
-    None -> transport.receive(connection)
+    Some(deadline) -> albedo_http.receive_until(connection, deadline)
+    None -> albedo_http.receive(connection)
   }
 }
 
@@ -555,12 +556,12 @@ fn stream_headers(
   }
 }
 
-pub fn describe(error: transport.Error) -> String {
+pub fn describe(error: albedo_http.Error) -> String {
   case error {
-    transport.InvalidUrl -> "the MCP server URL is invalid"
-    transport.InvalidHeaders -> "the MCP request headers are invalid"
-    transport.TransportError(reason) -> reason
-    transport.RequestRefused(reason) -> reason
-    transport.TimedOut -> "the MCP server timed out"
+    albedo_http.InvalidUrl -> "the MCP server URL is invalid"
+    albedo_http.InvalidHeaders -> "the MCP request headers are invalid"
+    albedo_http.TransportError(reason) -> reason
+    albedo_http.RequestRefused(reason) -> reason
+    albedo_http.TimedOut -> "the MCP server timed out"
   }
 }

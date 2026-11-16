@@ -44,7 +44,7 @@ class AntigravityOfflineTests(unittest.TestCase):
             probe = f"""
                 URL = {literal(INFERENCE)}, Target = {literal(target)}, Home = {literal(str(home))},
                 Good = [{{<<"authorization">>, <<"Bearer fixture-antigravity">>}}],
-                Options = 'albedo@openai_api@transport':options(),
+                Options = albedo_http:options(),
                 true = os:putenv("ALBEDO_HOME", binary_to_list(Home)),
                 Expected = <<Target/binary, "/v1internal:streamGenerateContent?alt=sse">>,
                 Expected = albedo_antigravity_offline:route(URL, Good, Target, Home),
@@ -52,11 +52,11 @@ class AntigravityOfflineTests(unittest.TestCase):
                 Duplicate = Good ++ Wrong,
                 lists:foreach(fun(Headers) ->
                     <<>> = albedo_antigravity_offline:route(URL, Headers, Target, Home),
-                    {{error, invalid_url}} = 'albedo@openai_api@transport':open(Options, URL, Headers, <<>>, 100)
+                    {{error, invalid_url}} = albedo_http:open(Options, URL, Headers, <<>>, 100)
                 end, [[], Wrong, Duplicate]),
-                {{error, invalid_headers}} = 'albedo@openai_api@transport':open(Options, URL,
+                {{error, invalid_headers}} = albedo_http:open(Options, URL,
                     [{{<<"x-test">>, <<"bad", 13, 10, "header">>}} | Good], <<>>, 100),
-                {{error, invalid_url}} = 'albedo@openai_api@transport':open(Options, <<"https://example.invalid/">>, Good, <<>>, 100),
+                {{error, invalid_url}} = albedo_http:open(Options, <<"https://example.invalid/">>, Good, <<>>, 100),
                 lists:foreach(fun(Bad) ->
                     <<>> = albedo_antigravity_offline:route(URL, Good, Bad, Home)
                 end, [<<"https://127.0.0.1:80/t/1">>, <<"http://localhost:80/t/1">>,
@@ -68,10 +68,10 @@ class AntigravityOfflineTests(unittest.TestCase):
                 true = os:putenv("ALBEDO_HOME", binary_to_list(Home)),
                 ok = file:delete(filename:join(binary_to_list(Home), ".antigravity-offline")),
                 <<>> = albedo_antigravity_offline:route(URL, Good, Target, Home),
-                {{error, offline_fixture}} = albedo_http:request(get, URL, [], none, 100, 100),
-                {{error, offline_fixture}} = albedo_http:request(head, URL, [], none, 100, 100, false),
-                {{error, offline_fixture}} = albedo_http:request(post, URL, [], {{<<"application/json">>, <<"{{}}">>}}, 100, 100, true),
-                {{error, offline_fixture}} = albedo_http:get(URL, [], 100, 100),
+                {{error, offline_fixture}} = albedo_httpc:request(get, URL, [], none, 100, 100),
+                {{error, offline_fixture}} = albedo_httpc:request(head, URL, [], none, 100, 100, false),
+                {{error, offline_fixture}} = albedo_httpc:request(post, URL, [], {{<<"application/json">>, <<"{{}}">>}}, 100, 100, true),
+                {{error, offline_fixture}} = albedo_httpc:get(URL, [], 100, 100),
                 halt().
             """
             result = subprocess.run(

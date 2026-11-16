@@ -53,6 +53,8 @@ const memo = "packages/albedo_process/src/albedo_process/memo.gleam"
 
 const lock = "packages/albedo_process/src/albedo_process/lock.gleam"
 
+const http_pool = "packages/albedo_http/src/albedo_http/pool.gleam"
+
 /// Reviewed uses that hand out no daemon or extension behavior.
 pub const reviewed = [
   Allowed(
@@ -133,6 +135,18 @@ pub const reviewed = [
     "erlang:whereis",
     Lock,
     "a caller finds the lock owner, or starts it when there is none",
+  ),
+  Allowed(
+    http_pool,
+    "gleam/erlang/process.register",
+    Cache,
+    "the connection pool registers as albedo_http_pool, so every request reuses one set of kept-alive connections",
+  ),
+  Allowed(
+    http_pool,
+    "gleam/erlang/process.named",
+    Cache,
+    "a request finds the connection pool, or starts it when there is none",
   ),
   Allowed(
     clock,

@@ -16,8 +16,8 @@ import albedo/harness/extensions/discord/port
 import albedo/harness/sdk/input
 import albedo/harness/sdk/network
 import albedo/harness/sdk/storage
-import albedo/openai_api/route
 import albedo_clock
+import albedo_http/route
 import albedo_process/actor_call
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

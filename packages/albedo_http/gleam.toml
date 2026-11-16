@@ -1,0 +1,26 @@
+name = "albedo_http"
+version = "0.1.0"
+description = "A streaming HTTP/1.1 client: dual-stack and verified TLS dialling, SOCKS5 and HTTP CONNECT proxies, pooled keep-alive, chunked framing, streamed request bodies with deferred and digest parts, and compression"
+# The albedo repository's licence; see robot-docs/workspace-packages.md.
+licences = ["AGPL-3.0-only"]
+gleam = ">= 1.19.0"
+target = "erlang"
+# The connection machinery behind albedo_http.open; callers use albedo_http,
+# albedo_http/body, albedo_http/route and albedo_http/tls.
+internal_modules = [
+  "albedo_http/connect",
+  "albedo_http/framing",
+  "albedo_http/pool",
+  "albedo_http/proxy",
+  "albedo_http/socket",
+]
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+gleam_erlang = ">= 1.3.0 and < 2.0.0"
+albedo_bytes = { path = "../albedo_bytes" }
+albedo_clock = { path = "../albedo_clock" }
+albedo_protect = { path = "../albedo_protect" }
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

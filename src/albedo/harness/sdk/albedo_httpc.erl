@@ -1,4 +1,4 @@
--module(albedo_http).
+-module(albedo_httpc).
 %% The httpc binding behind albedo/harness/sdk/http.gleam, which owns method
 %% validation, response conversion, error text, and redirect lookups. This
 %% stays Erlang because httpc has no Gleam library: its request tuple and
@@ -9,7 +9,7 @@
 %% URL, and plain http has no TLS options. httpc reaches a host over IPv4 only
 %% unless told otherwise, so a name that resolves to IPv6 alone fails with
 %% nxdomain. started/0 sets inet6fb4: IPv6 first, IPv4 when that fails.
-%% Streaming requests race both families in openai_api/connect.gleam instead.
+%% Streaming requests race both families in the albedo_http package instead.
 
 -export([get/4, request/6, request/7]).
 

@@ -1,4 +1,4 @@
--module(albedo_transport_request_guard_fixture).
+-module(albedo_http_guard_fixture).
 -export([
     start/1,
     url/1,

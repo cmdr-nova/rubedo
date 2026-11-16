@@ -1,4 +1,4 @@
-//// A request body as the streaming transport writes it: iodata, as a
+//// A request body as `albedo_http` writes it: iodata, as a
 //// `StringTree`, that may carry parts besides bytes.
 ////
 //// - A deferred part has a known size and is read only while the body is
@@ -15,7 +15,7 @@
 //// a deferred part is never compressed, since compressing it would hold
 //// every payload in memory at once.
 ////
-//// `albedo_openai_transport.erl` tells each untyped iodata term apart; this
+//// `albedo_http_ffi.erl` tells each untyped iodata term apart; this
 //// module walks the body into a typed plan and owns what a plan means: its
 //// length on the wire, how it is written, and the bytes it stands for.
 
@@ -28,7 +28,7 @@ import gleam/option.{type Option, None, Some}
 import gleam/string_tree.{type StringTree}
 
 /// A part as it sits in a body's iodata. The constructors compile to the
-/// tagged tuples `albedo_openai_transport:piece/1` recognises.
+/// tagged tuples `albedo_http_ffi:piece/1` recognises.
 type Part {
   AlbedoHttpDeferred(size: Int, read: fn() -> Result(BitArray, Nil))
   AlbedoHttpDigest(
@@ -360,7 +360,7 @@ fn read_payload(
   }
 }
 
-/// One term of a body's iodata, as `albedo_openai_transport:piece/1` tells
+/// One term of a body's iodata, as `albedo_http_ffi:piece/1` tells
 /// it apart.
 type Piece {
   /// A binary or a byte, kept as the term it was, and its size.
@@ -450,7 +450,7 @@ fn flush(current: List(Dynamic), done: List(Segment)) -> List(Segment) {
   }
 }
 
-@external(erlang, "albedo_openai_transport", "piece")
+@external(erlang, "albedo_http_ffi", "piece")
 fn piece(term: Dynamic) -> Piece
 
 @external(erlang, "erlang", "iolist_size")

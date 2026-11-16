@@ -15,16 +15,15 @@
     'harness@runtime_test',
     'harness@antigravity_errors_test',
     'harness@bedrock_converse_http_test',
-    'openai_api@transport_test',
+    'openai_api@stream_http_test',
     %% Writes a sealed extension cache, which swaps HOME, PATH and TMPDIR.
     'harness@extension_cache_test',
     'harness@github_copilot_sign_in_test',
     'harness@opencode_go_sign_in_test',
     %% Counts the VM's atoms, which other suites may create meanwhile.
     'harness@oauth_test',
-    %% Changes the VM-wide clock scale, which other suites must not observe.
-    albedo_transport_once_test,
-    albedo_transport_dual_stack_test
+    %% Changes the VM-wide host table, which other suites must not observe.
+    albedo_httpc_dual_stack_test
 ]).
 
 main() ->

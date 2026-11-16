@@ -1,6 +1,6 @@
 //// How an outbound connection reaches its server: directly, or through a
 //// SOCKS5 or HTTP CONNECT proxy. The caller chooses the route and passes it
-//// to `transport.open`; nothing here reads settings or process state.
+//// to `albedo_http.open`; nothing here reads settings or process state.
 
 import gleam/int
 import gleam/string

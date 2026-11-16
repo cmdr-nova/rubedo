@@ -2,9 +2,9 @@
 
 import albedo/harness/sdk/network.{type Service}
 import albedo/harness/trust
-import albedo/openai_api/route.{type Route, Direct}
-import albedo/openai_api/tls
-import albedo/openai_api/transport
+import albedo_http
+import albedo_http/route.{type Route, Direct}
+import albedo_http/tls
 import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
@@ -23,9 +23,9 @@ pub fn current() -> Route {
 
 /// Options for a streaming connection this process opens: its current route,
 /// verified against albedo's trusted roots.
-pub fn connection_options() -> transport.Options {
-  transport.Options(
-    ..transport.options(),
+pub fn connection_options() -> albedo_http.Options {
+  albedo_http.Options(
+    ..albedo_http.options(),
     route: current(),
     trust: tls.Roots(trust.cacerts),
   )

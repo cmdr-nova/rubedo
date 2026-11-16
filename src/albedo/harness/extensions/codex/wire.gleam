@@ -4,11 +4,11 @@ import albedo/openai_api
 import albedo/openai_api/cost
 import albedo/openai_api/refusal as openai_refusal
 import albedo/openai_api/request as shared
-import albedo/openai_api/request_body
 import albedo/openai_api/stream
 import albedo/openai_api/types
 import albedo_bytes/ids
 import albedo_clock
+import albedo_http/body as request_body
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list

@@ -1,5 +1,5 @@
 //// The roots an HTTPS server's certificate must chain to. The caller
-//// chooses them and passes them to `transport.open`; the transport reads
+//// chooses them and passes them to `albedo_http.open`, which reads
 //// them only when it opens an HTTPS connection.
 
 import gleam/dynamic.{type Dynamic}

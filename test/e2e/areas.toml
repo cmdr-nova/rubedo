@@ -3,7 +3,8 @@
 [areas]
 "test/e2e/network_support.py" = ["network_test.py", "discord_test.py"]
 "src/albedo/harness/sdk/network*.gleam" = ["network_test.py", "discord_test.py"]
-"src/albedo/openai_api/proxy.gleam" = ["network_test.py"]
+"packages/albedo_http/src/albedo_http/proxy.gleam" = ["network_test.py"]
+"packages/albedo_http/src/albedo_http/route.gleam" = ["network_test.py"]
 "priv/python/albedo_plugins/proxy.py" = ["discord_test.py", "browser_test.py"]
 "src/albedo/transfer/**" = [
   "transfer_test.py",
@@ -460,50 +461,18 @@
   "context_test.py",
   "prompt_test.py",
 ]
-"src/albedo/openai_api/albedo_openai_transport.erl" = [
+# The streaming client every provider request goes through.
+"packages/albedo_http/**" = [
   "antigravity_test.py",
   "provider_protocols_test.py",
   "integration_test.py",
   "context_test.py",
   "prompt_test.py",
 ]
-"src/albedo/openai_api/transport.gleam" = [
-  "antigravity_test.py",
-  "provider_protocols_test.py",
-  "integration_test.py",
-  "context_test.py",
-  "prompt_test.py",
-]
+# The event-stream parser of the OpenAI-compatible wires and MCP over HTTP.
+"packages/albedo_sse/**" = ["provider_protocols_test.py", "mcp_http_test.py"]
 "src/albedo/openai_api/degenerate.gleam" = ["python_test.py"]
-"src/albedo/openai_api/pool.gleam" = [
-  "antigravity_test.py",
-  "provider_protocols_test.py",
-  "integration_test.py",
-  "context_test.py",
-  "prompt_test.py",
-]
-"src/albedo/openai_api/framing.gleam" = [
-  "antigravity_test.py",
-  "provider_protocols_test.py",
-  "integration_test.py",
-  "context_test.py",
-  "prompt_test.py",
-]
-"src/albedo/openai_api/socket.gleam" = [
-  "antigravity_test.py",
-  "provider_protocols_test.py",
-  "integration_test.py",
-  "context_test.py",
-  "prompt_test.py",
-]
-"src/albedo/openai_api/connect.gleam" = [
-  "antigravity_test.py",
-  "provider_protocols_test.py",
-  "integration_test.py",
-  "context_test.py",
-  "prompt_test.py",
-]
-"src/albedo/harness/sdk/albedo_http.erl" = [
+"src/albedo/harness/sdk/albedo_httpc.erl" = [
   "anthropic_api_test.py",
   "antigravity_test.py",
   "integration_test.py",

@@ -3,20 +3,26 @@
 //// only the caller, and a finished exchange leaves its connection with
 //// `pool` for the next request to the same host.
 ////
+//// `open` takes `Options`: the `route` the connection takes, direct or
+//// through a proxy (`albedo_http/route`), the roots an HTTPS server must
+//// chain to (`albedo_http/tls`), and an optional admission check. The
+//// client reads no settings, environment or process context of its own. A
+//// body is iodata that may carry deferred and digest parts and ask for
+//// compression; `albedo_http/body` owns its rules.
+////
 //// A connection's state lives in its owner's process dictionary, so `close`
 //// sees how far the last receive read and can tell a reusable connection
 //// from a broken one. The socket closes when its owner exits. The
-//// per-socket receive is native, in `albedo_openai_transport.erl`, and
-//// `request_body` owns the body's plan and streaming write.
+//// per-socket receive is native, in `albedo_http_ffi.erl`.
 
-import albedo/openai_api/connect.{type Transport, Tcp, Tls}
-import albedo/openai_api/framing.{type Framing}
-import albedo/openai_api/pool
-import albedo/openai_api/request_body
-import albedo/openai_api/route.{type Route}
-import albedo/openai_api/socket.{type Socket}
-import albedo/openai_api/tls.{type Trust}
 import albedo_clock
+import albedo_http/body as request_body
+import albedo_http/connect.{type Transport, Tcp, Tls}
+import albedo_http/framing.{type Framing}
+import albedo_http/pool
+import albedo_http/route.{type Route}
+import albedo_http/socket.{type Socket}
+import albedo_http/tls.{type Trust}
 import albedo_protect
 import gleam/bit_array
 import gleam/dict.{type Dict}
@@ -151,9 +157,9 @@ type Head {
 
 // The body form the native writer sends.
 // The process-dictionary key of a connection's state, which compiles to
-// `{albedo_openai_transport, Ref}`.
+// `{albedo_http_state, Ref}`.
 type StateKey {
-  AlbedoOpenaiTransport(ref: Reference)
+  AlbedoHttpState(ref: Reference)
 }
 
 type SslNotStarted {
@@ -389,8 +395,12 @@ fn connect_socket(
   // The host as it reaches the resolver: its bytes read as Latin-1
   // characters.
   let host = binary_to_list(request.host)
-  case ensure_tls(request.transport) {
-    Ok(Nil) -> {
+  let tls_options = {
+    use Nil <- result.try(ensure_tls(request.transport))
+    tls_options(request.transport, host, request.trust)
+  }
+  case tls_options {
+    Ok(tls_options) -> {
       let endpoint =
         connect.Endpoint(
           request.transport,
@@ -401,7 +411,7 @@ fn connect_socket(
         connect.connect(
           endpoint,
           coerce(options),
-          coerce(tls_options(request.transport, host, request.trust)),
+          coerce(tls_options),
           timeout_ms,
           request.route,
         )
@@ -460,28 +470,33 @@ fn keepalive(timeout_ms: Int) -> List(SocketOption) {
 }
 
 // Verified against the request's trusted roots with HTTPS hostname matching;
-// SNI names the host unless it is an IP address.
+// SNI names the host unless it is an IP address. Roots that cannot be read,
+// such as an OS store OTP finds no certificates in, fail the connection.
 fn tls_options(
   transport: Transport,
   host: Charlist,
   trust: Trust,
-) -> List(TlsOption) {
+) -> Result(List(TlsOption), Dynamic) {
   case transport {
-    Tcp -> []
+    Tcp -> Ok([])
     Tls -> {
+      use roots <- result.try(
+        albedo_protect.rescue(fn() { tls.roots(trust) })
+        |> result.map_error(fn(crash) { crash.reason }),
+      )
       let sni = case parse_address(host) {
         Ok(_) -> []
         Error(_) -> [ServerNameIndication(host)]
       }
-      [
+      Ok([
         Verify(atom.create("verify_peer")),
-        Cacerts(tls.roots(trust)),
+        Cacerts(roots),
         CustomizeHostnameCheck([
           MatchFun(pkix_verify_hostname_match_fun(atom.create("https"))),
         ]),
         AlpnAdvertisedProtocols([<<"http/1.1":utf8>>]),
         ..sni
-      ]
+      ])
     }
   }
 }
@@ -1143,7 +1158,7 @@ fn destination(url: String, _headers: List(#(String, String))) -> String {
 }
 
 fn load(ref: Reference) -> Option(State) {
-  let value = get(AlbedoOpenaiTransport(ref))
+  let value = get(AlbedoHttpState(ref))
   case value == coerce(Undefined) {
     True -> None
     False -> Some(coerce(value))
@@ -1151,7 +1166,7 @@ fn load(ref: Reference) -> Option(State) {
 }
 
 fn take(ref: Reference) -> Option(State) {
-  let value = erase(AlbedoOpenaiTransport(ref))
+  let value = erase(AlbedoHttpState(ref))
   case value == coerce(Undefined) {
     True -> None
     False -> Some(coerce(value))
@@ -1159,7 +1174,7 @@ fn take(ref: Reference) -> Option(State) {
 }
 
 fn store(ref: Reference, state: State) -> Nil {
-  put(AlbedoOpenaiTransport(ref), state)
+  put(AlbedoHttpState(ref), state)
   Nil
 }
 

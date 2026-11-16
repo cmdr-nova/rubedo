@@ -1,4 +1,4 @@
--module(albedo_openai_transport_test_server).
+-module(albedo_http_test_server).
 
 -include_lib("public_key/include/public_key.hrl").
 
@@ -6,8 +6,7 @@
     start/1,
     start_tls/1,
     url/1,
-    trust/1,
-    distrust/0,
+    roots/1,
     await_body/1,
     await_closed/1,
     stop/1,
@@ -40,8 +39,8 @@ start(Mode) ->
     URL = iolist_to_binary(io_lib:format("http://127.0.0.1:~B/v1/chat?fixture=yes", [Port])),
     {fixture, Pid, URL, none}.
 
-%% A TLS server for localhost under a fresh test CA, which no system trusts
-%% until trust/1 loads it.
+%% A TLS server for localhost under a fresh test CA, which no system trusts;
+%% roots/1 returns it for a client to trust.
 start_tls(Mode) ->
     {ok, _} = application:ensure_all_started(ssl),
     Name = #'Extension'{
@@ -72,13 +71,9 @@ key() -> [{key, {namedCurve, ?secp256r1}}, {digest, sha256}].
 
 url({fixture, _Pid, URL, _}) -> URL.
 
-trust({fixture, _Pid, _URL, CaFile}) ->
-    ok = public_key:cacerts_load(CaFile),
-    nil.
-
-distrust() ->
-    public_key:cacerts_clear(),
-    nil.
+roots({fixture, _Pid, _URL, CaFile}) ->
+    {ok, Pem} = file:read_file(CaFile),
+    [Der || {'Certificate', Der, not_encrypted} <- public_key:pem_decode(Pem)].
 
 await_body({fixture, Pid, _URL, _}) ->
     receive
@@ -119,14 +114,14 @@ stop({fixture, Pid, _URL, CaFile}) ->
 owner_after_headers(Fixture) ->
     Parent = self(),
     {Owner, Monitor} = spawn_monitor(fun() ->
-        {ok, Connection} = 'albedo@openai_api@transport':open(
-            'albedo@openai_api@transport':options(), url(Fixture), [], <<>>, 10000
+        {ok, Connection} = albedo_http:open(
+            albedo_http:options(), url(Fixture), [], <<>>, 10000
         ),
         {ok, {headers, 200, _, false}} =
-            'albedo@openai_api@transport':'receive'(Connection),
+            albedo_http:'receive'(Connection),
         Parent ! {transport_owner_ready, self()},
         receive
-            stop -> 'albedo@openai_api@transport':close(Connection)
+            stop -> albedo_http:close(Connection)
         end
     end),
     receive
@@ -324,12 +319,6 @@ respond(Socket, slow_end, Owner) ->
     respond_slow(Socket, Owner, slow_end, 10);
 respond(Socket, late_end, Owner) ->
     respond_slow(Socket, Owner, late_end, 300);
-respond(Socket, keepalive_comments, Owner) ->
-    ok = send(Socket, <<
-        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n"
-        "transfer-encoding: chunked\r\n\r\n"
-    >>),
-    ping(Socket, Owner);
 respond(Socket, silent_head, Owner) ->
     wait_for_close(Socket, Owner);
 respond(Socket, silent_body, Owner) ->
@@ -345,15 +334,6 @@ respond(Socket, close_delimited, Owner) ->
         <<"content-type: application/octet-stream\r\n\r\n">>
     ]),
     wait_for_close(Socket, Owner).
-
-%% SSE comments every 50 ms, which carry no event, until the client hangs up.
-ping(Socket, Owner) ->
-    case send(Socket, <<"8\r\n: ping\n\n\r\n">>) of
-        ok -> receive
-            after 50 -> ping(Socket, Owner)
-            end;
-        {error, _} -> Owner ! {fixture_closed, self()}
-    end.
 
 %% The last body chunk lands Delay ms after the response's data, past the
 %% pool's wait for a connection that is still ending in the late_end mode.

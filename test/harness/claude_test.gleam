@@ -12,10 +12,9 @@ import albedo/harness/sdk/transcript
 import albedo/openai_api
 import albedo/openai_api/cost
 import albedo/openai_api/request
-import albedo/openai_api/request_body
 import albedo/openai_api/stream as reducer
-import albedo/openai_api/transport
 import albedo/openai_api/types
+import albedo_http/body as request_body
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -720,25 +719,10 @@ fn split_every(text: String, size: Int) -> List(String) {
   }
 }
 
-type Fixture
-
-type ServerMode {
-  Stream
-}
-
-@external(erlang, "albedo_openai_transport_test_server", "start")
-fn start(mode: ServerMode) -> Fixture
-
-@external(erlang, "albedo_openai_transport_test_server", "url")
-fn url(fixture: Fixture) -> String
-
-@external(erlang, "albedo_openai_transport_test_server", "await_body")
-fn await_body(fixture: Fixture) -> BitArray
-
-@external(erlang, "albedo_openai_transport_test_server", "stop")
-fn stop(fixture: Fixture) -> Nil
-
-pub fn claude_attested_body_streams_through_the_transport_test() -> Nil {
+/// albedo_http's own tests show that a body goes out on the wire as its
+/// materialized bytes; this checks that Claude's are attested over the whole
+/// body, stored image included.
+pub fn claude_attested_body_digests_the_whole_body_test() -> Nil {
   let image =
     stored_image(
       "image/png",
@@ -760,15 +744,7 @@ pub fn claude_attested_body_streams_through_the_transport_test() -> Nil {
     )
   let assert Ok(openai_api.Exchange(body: body, ..)) =
     wire.encode(no_files_home, subscription, limited(request))
-  let fixture = start(Stream)
-  let assert Ok(connection) =
-    transport.open(transport.options(), url(fixture), [], body, 5000)
-  let received = await_body(fixture)
-  transport.close(connection)
-  stop(fixture)
-  let assert Ok(on_the_wire) = bit_array.to_string(received)
-  let assert Ok(materialized) = materialize(body)
-  assert on_the_wire == materialized
+  let assert Ok(on_the_wire) = materialize(body)
   assert string.contains(on_the_wire, png)
   let assert Ok(value) = json.parse(on_the_wire, decode.dynamic)
   let assert Ok([billing, _]) =
