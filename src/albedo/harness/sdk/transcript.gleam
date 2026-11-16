@@ -1,5 +1,5 @@
 import albedo/harness/sdk/note
-import albedo/harness/skills/catalog.{type Load, Load} as skills
+import albedo/harness/sdk/skills/catalog.{type Load, Load} as skills
 import albedo_clock
 import albedo_model as types
 import gleam/dynamic/decode

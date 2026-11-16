@@ -92,10 +92,9 @@ Extensions import nothing from `albedo/daemon/`. Storage is the scoped
 [extension storage](#extension-storage), and the HTTP contract is
 [`sdk/http_api`](../src/albedo/harness/sdk/http_api.gleam). The allowed harness
 domain imports are `location`, `ssh`, `worktree`, `project_files`, and
-`instruction_files`, each under `albedo/harness/`. Any extension may import the
-core skills modules under
-[`albedo/harness/skills/`](../src/albedo/harness/skills). Every kernel module is
-private to core, including
+`instruction_files`, each under `albedo/harness/`. The skills catalog is part of
+the SDK, under [`sdk/skills/`](../src/albedo/harness/sdk/skills). Every kernel
+module is private to core, including
 [`albedo/harness/kernel`](../src/albedo/harness/kernel.gleam),
 [`kernel/journal`](../src/albedo/harness/kernel/journal.gleam),
 [`kernel/jobs`](../src/albedo/harness/kernel/jobs.gleam),
@@ -266,6 +265,11 @@ The SDK also provides these helpers.
   See [linked workspaces](workspaces.md#linked-workspaces).
 - [`sdk/trust`](../src/albedo/harness/sdk/trust.gleam): The CA roots albedo's
   TLS clients and started programs trust.
+- [`sdk/skills/catalog`](../src/albedo/harness/sdk/skills/catalog.gleam): The
+  Agent Skills catalog behind each session's `skills` configuration, with its
+  scanner, frontmatter policy, and prompt mentions. `scan_at` reads project
+  skills from the directory its `readable` argument answers. See
+  [skills](skills.md).
 - [`sdk/file_fingerprint`](../src/albedo/harness/sdk/file_fingerprint.gleam) and
   [`sdk/local_command`](../src/albedo/harness/sdk/local_command.gleam): A file's
   content fingerprint, and bounded local commands.

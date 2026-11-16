@@ -7,7 +7,7 @@
 //// so a skill is identified by where its files really are.
 
 import albedo/harness/sdk/file_fingerprint
-import albedo/harness/skills/frontmatter
+import albedo/harness/sdk/skills/frontmatter
 import albedo_bytes/digest
 import albedo_bytes/term_codec
 import albedo_file

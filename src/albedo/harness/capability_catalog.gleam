@@ -3,9 +3,9 @@
 import albedo/harness/instruction_files
 import albedo/harness/sdk/capabilities
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/skills/catalog as skills
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
-import albedo/harness/skills/catalog as skills
 import albedo_bytes/digest
 import albedo_bytes/term_codec
 import gleam/bit_array

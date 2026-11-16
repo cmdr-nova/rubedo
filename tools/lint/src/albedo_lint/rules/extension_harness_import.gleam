@@ -19,9 +19,6 @@ const allowed = [
   "albedo/harness/instruction_files",
 ]
 
-// Core-owned domains whose submodules are all available to extensions.
-const allowed_prefixes = ["albedo/harness/skills/"]
-
 pub fn rule(index: Index) -> rule.Rule {
   rule.module_rule_from_fn(
     name: "albedo_extension_harness_import",
@@ -38,7 +35,6 @@ pub fn rule(index: Index) -> rule.Rule {
               && !string.starts_with(imported, "albedo/harness/sdk/")
               && !string.starts_with(imported, "albedo/harness/extensions/")
               && !list.contains(allowed, imported)
-              && !list.any(allowed_prefixes, string.starts_with(imported, _))
             {
               False -> []
               True -> [

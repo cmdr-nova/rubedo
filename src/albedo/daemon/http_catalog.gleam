@@ -9,7 +9,7 @@ import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as sdk_http_api
-import albedo/harness/skills/catalog as skills
+import albedo/harness/sdk/skills/catalog as skills
 import gleam/dict
 import gleam/json
 import gleam/list

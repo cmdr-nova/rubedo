@@ -2,9 +2,8 @@
 
 import albedo_env
 
-import albedo/harness/project_files
 import albedo/harness/sdk/priv
-import albedo/harness/skills/files
+import albedo/harness/sdk/skills/files
 import gleam/bit_array
 import gleam/json
 import gleam/list
@@ -144,16 +143,17 @@ const reserved_commands = [
 
 /// Explicit home and built-in root make tests and embedders independent of the
 /// daemon account and install; an empty `builtin` ships no built-in skills.
-/// A remote workspace's project skills are read from its daemon-side mirror
-/// (project_files); while its host is out of reach only the home and
-/// built-in directories are scanned (native discovery takes "" as no
-/// project), and a diagnostic says so.
+/// `readable` answers the directory to read `workspace`'s project skills from,
+/// such as a remote workspace's daemon-side mirror, or why there is none right
+/// now. Then only the home and built-in directories are scanned (native
+/// discovery takes "" as no project), and a diagnostic says so.
 pub fn scan_at(
   workspace: String,
   home: String,
   builtin: String,
+  readable readable: fn(String) -> Result(String, String),
 ) -> Result(Catalog, String) {
-  let #(project, skipped) = case project_files.readable(workspace) {
+  let #(project, skipped) = case readable(workspace) {
     Ok(dir) -> #(dir, [])
     Error(why) -> #("", ["project skills skipped: " <> why])
   }

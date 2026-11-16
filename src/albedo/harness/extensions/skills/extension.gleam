@@ -10,14 +10,15 @@ import albedo/harness/extensions/skills/loads
 import albedo/harness/extensions/skills/rpc
 import albedo/harness/extensions/skills/service
 import albedo/harness/extensions/skills/transfer
+import albedo/harness/project_files
 import albedo/harness/sdk/capabilities
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension as harness_extension
 import albedo/harness/sdk/host
 import albedo/harness/sdk/service as http_service
 import albedo/harness/sdk/settings
+import albedo/harness/sdk/skills/catalog
 import albedo/harness/sdk/storage
-import albedo/harness/skills/catalog
 import gleam/dict
 import gleam/list
 import gleam/option.{None, Some}
@@ -73,6 +74,7 @@ fn prepare(
     workspace,
     home(),
     catalog.native_builtin(),
+    readable: project_files.readable,
   ))
   use preferences <- result.try(
     capabilities.load(settings.home(), case discovered.skills {

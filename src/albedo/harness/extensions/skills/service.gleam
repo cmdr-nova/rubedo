@@ -4,8 +4,8 @@ import albedo/harness/extensions/skills/loads
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/page
+import albedo/harness/sdk/skills/catalog
 import albedo/harness/sdk/storage
-import albedo/harness/skills/catalog
 import gleam/http.{Get}
 import gleam/http/request
 import gleam/http/response

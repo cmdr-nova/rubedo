@@ -16,8 +16,8 @@ import albedo/harness/sdk/capability.{type Capability}
 import albedo/harness/sdk/kernel
 import albedo/harness/sdk/queue
 import albedo/harness/sdk/selection
+import albedo/harness/sdk/skills/catalog as skills_catalog
 import albedo/harness/sdk/storage
-import albedo/harness/skills/catalog as skills_catalog
 import albedo_protect
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode

@@ -8,8 +8,8 @@ import albedo/daemon/tool_progress as progress
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/message_content as events
+import albedo/harness/sdk/skills/catalog as skills
 import albedo/harness/sdk/transcript
-import albedo/harness/skills/catalog as skills
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_model as types

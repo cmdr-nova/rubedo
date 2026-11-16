@@ -10,11 +10,11 @@ import albedo/harness/sdk/capabilities
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/settings_store
+import albedo/harness/sdk/skills/catalog as skills
+import albedo/harness/sdk/skills/files as skill_files
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/settings/composition
-import albedo/harness/skills/catalog as skills
-import albedo/harness/skills/files as skill_files
 import albedo_bytes/digest
 import albedo_bytes/term_codec
 import albedo_protect

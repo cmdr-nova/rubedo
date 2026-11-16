@@ -6,7 +6,7 @@
 
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/session_info
-import albedo/harness/skills/catalog as skills_catalog
+import albedo/harness/sdk/skills/catalog as skills_catalog
 
 import albedo/daemon/conversation
 import albedo/daemon/operations

@@ -59,7 +59,7 @@ pub fn main() {
     root,
     extension_harness_import.rule,
     "alpha/imports.gleam",
-    "import albedo/harness/sdk/http\nimport albedo/harness/extensions/alpha/helper\nimport albedo/harness/location\nimport albedo/harness/ssh\nimport albedo/harness/worktree\nimport albedo/harness/sdk/compaction\nimport albedo/harness/sdk/cache_ttl\nimport albedo/harness/sdk/capabilities\nimport albedo/harness/project_files\nimport albedo/harness/instruction_files\nimport albedo/harness/sdk/kernel\nimport albedo/harness/sdk/selection\nimport albedo/harness/skills/catalog",
+    "import albedo/harness/sdk/http\nimport albedo/harness/extensions/alpha/helper\nimport albedo/harness/location\nimport albedo/harness/ssh\nimport albedo/harness/worktree\nimport albedo/harness/sdk/compaction\nimport albedo/harness/sdk/cache_ttl\nimport albedo/harness/sdk/capabilities\nimport albedo/harness/project_files\nimport albedo/harness/instruction_files\nimport albedo/harness/sdk/kernel\nimport albedo/harness/sdk/selection\nimport albedo/harness/sdk/skills/catalog",
     0,
   )
   // The selection, job book and recorded processes reach extensions as
@@ -90,7 +90,7 @@ pub fn main() {
     root,
     extension_harness_import.rule,
     "alpha/imports.gleam",
-    "import albedo/harness/kernels\nimport albedo/harness/skills\nimport albedo/harness/skillset/catalog",
+    "import albedo/harness/kernels\nimport albedo/harness/skills/catalog\nimport albedo/harness/skillset/catalog",
     3,
   )
   check_at(

@@ -129,9 +129,9 @@ local folder read after thirty seconds.
 
 Do not make core depend on extension internals. Daemon, harness, and SDK modules
 reach extension behavior through plugin contracts in the active composition. The
-kernel runtime under [`albedo/harness/kernel`](../src/albedo/harness/kernel) and
-the skills catalog under
-[`albedo/harness/skills/`](../src/albedo/harness/skills) are core-owned.
+kernel runtime under [`albedo/harness/kernel`](../src/albedo/harness/kernel) is
+core-owned, and the skills catalog under
+[`albedo/harness/sdk/skills/`](../src/albedo/harness/sdk/skills) is SDK-owned.
 Extensions import only the parts the
 [SDK import contract](extensions.md#sdk-imports-and-native-bindings) allows.
 

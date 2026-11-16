@@ -19,8 +19,8 @@ import albedo/harness/kernel/cell_codec
 import albedo/harness/kernel/cell_status
 import albedo/harness/sdk/image_codec
 import albedo/harness/sdk/letter
+import albedo/harness/sdk/skills/catalog as skills_catalog
 import albedo/harness/sdk/transcript_codec
-import albedo/harness/skills/catalog as skills_catalog
 import albedo_bytes/term_codec
 import albedo_file
 import albedo_model as types

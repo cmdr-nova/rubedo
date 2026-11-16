@@ -44,10 +44,10 @@ import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/image
 import albedo/harness/sdk/profiles as configuration
+import albedo/harness/sdk/skills/catalog as skills
+import albedo/harness/sdk/skills/mentions
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
-import albedo/harness/skills/catalog as skills
-import albedo/harness/skills/mentions
 import albedo_model as types
 import albedo_web/etag
 import gleam/bit_array
