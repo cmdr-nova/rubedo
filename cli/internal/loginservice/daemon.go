@@ -18,6 +18,35 @@ import (
 
 const daemonMarker = "# albedo daemon service v1\n"
 
+// Exit statuses with which the daemon refuses its home. A restart cannot help
+// either one, so a service manager must not restart the daemon after them.
+const (
+	// ExitHomeInUse: another daemon or maintenance command holds the home.
+	ExitHomeInUse = 75
+	// ExitNewerStorage: a newer albedo upgraded the home's storage past what
+	// this build reads.
+	ExitNewerStorage = 78
+)
+
+// ExitReason names a refusal exit status, or "" for any other status.
+func ExitReason(status int) string {
+	switch status {
+	case ExitHomeInUse:
+		return "home in use"
+	case ExitNewerStorage:
+		return "home upgraded by a newer albedo"
+	}
+	return ""
+}
+
+// restartExempt is the systemd RestartPreventExitStatus value, as written in
+// the unit and as systemctl show reports it.
+var restartExempt = fmt.Sprintf("%d %d", ExitHomeInUse, ExitNewerStorage)
+
+// formerRestartExempt is the value units generated before ExitNewerStorage
+// carry. They stay owned, so albedo daemon install rewrites them.
+var formerRestartExempt = strconv.Itoa(ExitHomeInUse)
+
 type DaemonUnit struct {
 	path, name, home string
 	declarative      bool
@@ -212,7 +241,7 @@ func (s DaemonUnit) Render(definition Definition) ([]byte, error) {
 		}
 		fmt.Fprintln(&data, "Environment="+unitQuote(key+"="+definition.Environment[key]))
 	}
-	fmt.Fprintf(&data, "KillMode=process\nRestart=on-failure\nRestartSec=3\nRestartPreventExitStatus=75\nTimeoutStopSec=45\nStandardOutput=%s\nStandardError=%s\n\n[Install]\nWantedBy=default.target\n", strings.ReplaceAll("append:"+filepath.Join(s.home, "daemon.log"), "%", "%%"), strings.ReplaceAll("append:"+filepath.Join(s.home, "daemon.log"), "%", "%%"))
+	fmt.Fprintf(&data, "KillMode=process\nRestart=on-failure\nRestartSec=3\nRestartPreventExitStatus=%s\nTimeoutStopSec=45\nStandardOutput=%s\nStandardError=%s\n\n[Install]\nWantedBy=default.target\n", restartExempt, strings.ReplaceAll("append:"+filepath.Join(s.home, "daemon.log"), "%", "%%"), strings.ReplaceAll("append:"+filepath.Join(s.home, "daemon.log"), "%", "%%"))
 	return []byte(data.String()), nil
 }
 
@@ -261,7 +290,8 @@ func (s DaemonUnit) parseDefinition(data []byte) (Definition, error) {
 	if err != nil {
 		return definition, err
 	}
-	if !bytes.Equal(data, expected) {
+	former := bytes.Replace(expected, []byte("RestartPreventExitStatus="+restartExempt+"\n"), []byte("RestartPreventExitStatus="+formerRestartExempt+"\n"), 1)
+	if !bytes.Equal(data, expected) && !bytes.Equal(data, former) {
 		return definition, errors.New("unit contains edits outside the generated service format")
 	}
 	return definition, nil
@@ -313,7 +343,7 @@ func (s DaemonUnit) loadedContract(observation Observation) (Definition, string)
 	if p["ExitType"] != "" && p["ExitType"] != "main" {
 		return Definition{}, "unsupported loaded property ExitType"
 	}
-	if p["RestartPreventExitStatus"] != "75" {
+	if exempt := p["RestartPreventExitStatus"]; exempt != restartExempt && exempt != formerRestartExempt {
 		return Definition{}, "unsupported loaded property RestartPreventExitStatus"
 	}
 	loaded := Definition{}

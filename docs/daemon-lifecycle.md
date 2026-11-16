@@ -99,10 +99,15 @@ reconnection. Use `albedo daemon status` to inspect it, or `status --json` for
 structured output.
 
 The unit uses `KillMode=process` so daemon stops leave kernels alive, and
-`Restart=on-failure` so crashes restart. Exit 75 means storage is held elsewhere
-and does not restart. Kernels end when the user manager exits or the host
-reboots. A managed build mismatch prints a notice instead of offering a restart,
-because the CLI cannot establish which build the service would start.
+`Restart=on-failure` so crashes restart. Two refusals do not restart, through
+`RestartPreventExitStatus=75 78`. Exit 75 means storage is held elsewhere. Exit
+78 means a newer Albedo upgraded the home past what this build reads (see
+[downgrades](../robot-docs/migrations.md#downgrades)). The CLI reports either
+refusal with what the daemon logged, and does not retry it. A unit installed
+before exit 78 existed exempts only 75. It stays owned, and
+`albedo daemon install` rewrites it. Kernels end when the user manager exits or
+the host reboots. A managed build mismatch prints a notice instead of offering a
+restart, because the CLI cannot establish which build the service would start.
 
 The CLI can attach to a compatible daemon beside an edited or unsupported unit,
 but refuses lifecycle changes. Fedora's unmodified global timeout-abort drop-in
@@ -126,6 +131,10 @@ loaded launchd configuration and refuses service changes when it cannot safely
 interpret the output. Compatible attachment still works, and a home with no
 service file or registration runs standalone. The agent starts at load and
 restarts after a failed exit. Rapid failures are throttled, with no start limit.
+launchd's `KeepAlive` cannot exempt an exit status, so it keeps relaunching a
+daemon that refused its home with exit 75 or 78. The CLI reports the refusal
+with what the daemon logged instead of waiting on the retries. After exit 78,
+update Albedo or remove the agent with `albedo daemon uninstall` to stop them.
 Clients bootstrap an owned agent that is not loaded, or kickstart a loaded idle
 one. They never replace a loaded registration.
 

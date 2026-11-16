@@ -292,7 +292,9 @@ in {
           KillMode = "process";
           Restart = "on-failure";
           RestartSec = 3;
-          RestartPreventExitStatus = 75;
+          # Refusals a restart cannot fix: home in use, home upgraded by a
+          # newer albedo.
+          RestartPreventExitStatus = "75 78";
           TimeoutStopSec = 45;
           StandardOutput = "append:${escapeSystemdSpecifiers logPath}";
           StandardError = "append:${escapeSystemdSpecifiers logPath}";

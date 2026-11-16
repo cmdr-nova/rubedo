@@ -41,8 +41,8 @@ func launchdStatus(view localdaemon.ServiceView) localdaemon.ServiceStatus {
 
 func launchdExit(job *loginservice.LaunchdObservation) string {
 	if job.ExitCode != nil {
-		if *job.ExitCode == 75 {
-			return "; exit 75: home in use"
+		if reason := loginservice.ExitReason(*job.ExitCode); reason != "" {
+			return fmt.Sprintf("; exit %d: %s", *job.ExitCode, reason)
 		}
 		return fmt.Sprintf("; last exit=%d", *job.ExitCode)
 	}

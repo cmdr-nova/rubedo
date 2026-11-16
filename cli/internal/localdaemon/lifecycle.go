@@ -3,6 +3,7 @@ package localdaemon
 
 import (
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/loginservice"
 	"context"
 	"encoding/json"
 	"errors"
@@ -279,6 +280,8 @@ type startupProgress struct {
 	lastCheck    time.Time
 	logPath      string
 	logSize      int64
+	// logStart is the log's size when startup began.
+	logStart int64
 }
 
 // startupScale divides the startup budgets. Only this package's tests raise it:
@@ -295,7 +298,37 @@ func watchStartup(home string) startupProgress {
 	if info, err := os.Stat(progress.logPath); err == nil {
 		progress.logSize = info.Size()
 	}
+	progress.logStart = progress.logSize
 	return progress
+}
+
+// logSince is up to 4 KiB of the log written from offset on, trimmed.
+func logSince(logPath string, offset int64) string {
+	file, err := os.Open(logPath)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	if _, err = file.Seek(offset, io.SeekStart); err != nil {
+		return ""
+	}
+	output, _ := io.ReadAll(io.LimitReader(file, 4096))
+	return strings.TrimSpace(string(output))
+}
+
+// refusal is the error for a service-managed daemon that refused its home
+// with `status`, carrying what it logged since startup began, or nil for any
+// other status. A restart cannot help, so the caller reports it as final.
+func (progress *startupProgress) refusal(status int, home string) error {
+	reason := loginservice.ExitReason(status)
+	if reason == "" {
+		return nil
+	}
+	message := fmt.Sprintf("daemon refused its home: %s (exit %d)", reason, status)
+	if tail := logSince(progress.logPath, progress.logStart); tail != "" {
+		message += ":\n" + tail
+	}
+	return &LocalError{Kind: StartupFailed, HomeDir: home, Cause: errors.New(message)}
 }
 
 func (progress *startupProgress) stalled() bool {
@@ -510,7 +543,7 @@ func startLocal(parent context.Context, cmd *exec.Cmd, options LocalOptions, dea
 		select {
 		case waitErr := <-exited:
 			exited = nil
-			if exitStatus(waitErr) == 75 {
+			if exitStatus(waitErr) == loginservice.ExitHomeInUse {
 				contended = true
 			} else {
 				return nil, &LocalError{Kind: StartupFailed, HomeDir: options.HomeDir, Cause: startupExitError(waitErr, logPath, logStart, options.ProjectRoot)}
@@ -558,14 +591,8 @@ func startupWaitError(home, logPath string, contended bool, reason string) error
 
 func startupExitError(waitErr error, logPath string, logStart int64, projectRoot string) error {
 	message := "daemon stopped before it finished starting"
-	if file, err := os.Open(logPath); err == nil {
-		defer file.Close()
-		if _, err := file.Seek(logStart, io.SeekStart); err == nil {
-			output, _ := io.ReadAll(io.LimitReader(file, 4096))
-			if tail := strings.TrimSpace(string(output)); tail != "" {
-				message += ":\n" + tail
-			}
-		}
+	if tail := logSince(logPath, logStart); tail != "" {
+		message += ":\n" + tail
 	}
 	if projectRoot != "" {
 		message += fmt.Sprintf("\nsource checkout: %s; check ALBEDO_ROOT", projectRoot)

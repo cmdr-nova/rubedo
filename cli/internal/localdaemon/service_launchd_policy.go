@@ -153,8 +153,12 @@ func AwaitLaunchd(ctx context.Context, home string, initial loginservice.Observa
 		failed := job.Signal != nil || (job.ExitCode != nil && *job.ExitCode != 0)
 		if view.Class == ServiceRetrying && attempted && failed {
 			reason := "startup failure"
-			if job.ExitCode != nil && *job.ExitCode == 75 {
-				reason = "home in use (exit 75)"
+			if job.ExitCode != nil {
+				// launchd's KeepAlive cannot exempt an exit status, so it
+				// relaunches a refusing daemon; report the refusal itself.
+				if refused := progress.refusal(*job.ExitCode, home); refused != nil {
+					return nil, fmt.Errorf("%w\nlaunchd relaunches it%s; %s", refused, launchdHistory(job), ServiceAdvice(initial))
+				}
 			}
 			return nil, fmt.Errorf("%s%s; launchd may retry; check %s/daemon.log; %s", reason, launchdHistory(job), home, ServiceAdvice(initial))
 		}

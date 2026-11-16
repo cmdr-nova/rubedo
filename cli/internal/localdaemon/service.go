@@ -179,6 +179,12 @@ func AwaitManaged(ctx context.Context, home string, dead daemon.ConnectionSnapsh
 		}
 		p := view.Observation.Properties
 		if p["ActiveState"] == "failed" {
+			// The unit's RestartPreventExitStatus leaves a refusal failed.
+			if status, err := strconv.Atoi(p["ExecMainStatus"]); err == nil {
+				if refused := progress.refusal(status, home); refused != nil {
+					return nil, refused
+				}
+			}
 			return nil, fmt.Errorf("daemon service failed: result=%s status=%s; check %s/daemon.log", p["Result"], p["ExecMainStatus"], home)
 		}
 		if view.Class == ServiceIdle && p["ActiveState"] == "inactive" {

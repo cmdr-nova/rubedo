@@ -303,7 +303,7 @@ if role == "daemon" or command == "daemon-reload":
                     "EnvironmentFiles": "",
                     "KillMode": "process",
                     "Restart": "on-failure",
-                    "RestartPreventExitStatus": "75",
+                    "RestartPreventExitStatus": "75 78",
                     "RestartForceExitStatus": "",
                     "KillSignal": "15",
                     "SendSIGHUP": "no",
