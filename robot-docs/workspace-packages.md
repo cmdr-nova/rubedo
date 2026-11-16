@@ -65,8 +65,12 @@ records every loaded module whatever its application.
 The [build digest](../src/albedo/daemon/build_identity.gleam) hashes only the
 `albedo` application's `ebin` and `priv`. A change confined to a workspace
 package leaves a source checkout's digest unchanged, so the CLI does not see a
-rebuilt checkout as a different build. A packaged build still differs by its
-`ALBEDO_BUILD` label.
+rebuilt checkout as a different build, and keeps the running daemon with the old
+package code until it is restarted explicitly. A differing `ALBEDO_BUILD` label
+does not help: equal nonempty digests decide sameness. Nix builds are not
+affected in practice, because the digest also covers files that embed the
+daemon's store path, which changes when a package does. Restart the daemon after
+changing only a package until the digest covers every workspace application.
 
 ## Nix
 
