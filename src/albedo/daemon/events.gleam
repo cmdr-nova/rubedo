@@ -76,7 +76,11 @@ pub type Event {
     replaces_live_ids: List(String),
     replaces_all_live: Bool,
   )
-  TurnCompleted(run_id: String, state: String, input_ids: List(String))
+  TurnCompleted(
+    run_id: String,
+    state: operations.TurnState,
+    input_ids: List(String),
+  )
   Compacted(
     observation: Option(compaction.Observation),
     evicted: Int,
@@ -203,7 +207,7 @@ pub fn encode(session: String, sequence: Int, event: Event) -> json.Json {
       "turn_completed",
       json.object([
         #("run_id", json.string(run_id)),
-        #("state", json.string(state)),
+        #("state", json.string(operations.turn_state_name(state))),
         #("input_ids", json.array(list.take(ids, 200), json.string)),
         #("input_count", json.int(list.length(ids))),
         #("truncated", json.bool(list.length(ids) > 200)),
@@ -424,7 +428,7 @@ fn glance_row(row: page.Row) -> json.Json {
 
 pub fn status(value: session_activity.Status) -> json.Json {
   json.object([
-    #("phase", json.string(value.phase)),
+    #("phase", json.string(session_activity.phase_name(value.phase))),
     #("run_id", json.nullable(value.run_id, json.string)),
     #("interrupt_requested", json.bool(value.interrupt_requested)),
     #(
@@ -483,7 +487,7 @@ fn activity_value(value: session_activity.Projection) -> json.Json {
       "lines",
       json.array(value.lines, fn(line) {
         json.object([
-          #("kind", json.string(line.kind)),
+          #("kind", json.string(session_activity.line_kind_name(line.kind))),
           #("text", json.string(line.text)),
         ])
       }),
@@ -506,7 +510,10 @@ fn activity_value(value: session_activity.Projection) -> json.Json {
       json.nullable(value.latest_input, fn(input) {
         json.object([
           #("input_id", json.string(input.id)),
-          #("source", json.string(input.source)),
+          #(
+            "source",
+            json.string(session_activity.input_source_name(input.source)),
+          ),
           #("bytes", json.int(input.bytes)),
         ])
       }),
@@ -549,7 +556,7 @@ pub fn progress(value: progress.Snapshot) -> json.Json {
 
 pub fn input(value: operations.InputOutcome) -> json.Json {
   let receipt = value.receipt
-  let admitted = receipt.status == "accepted"
+  let admitted = receipt.status == operations.Accepted
   let problem =
     json.nullable(receipt.rejection, fn(rejection) {
       sdk_http_api.problem(sdk_http_api.Failure(
@@ -561,14 +568,8 @@ pub fn input(value: operations.InputOutcome) -> json.Json {
   json.object([
     #("id", json.string(receipt.operation.id)),
     #("session_id", json.string(receipt.operation.target)),
-    #(
-      "kind",
-      json.string(case receipt.operation.kind {
-        "user" -> "message"
-        other -> other
-      }),
-    ),
-    #("admission", json.string(receipt.status)),
+    #("kind", json.string(operations.kind_name(receipt.operation.kind))),
+    #("admission", json.string(operations.status_name(receipt.status))),
     #("http_status", json.int(receipt.http_status)),
     #("problem", problem),
     #("accepted_at", case admitted {
@@ -579,7 +580,12 @@ pub fn input(value: operations.InputOutcome) -> json.Json {
       True -> json.int(value.acceptance_order)
       False -> json.null()
     }),
-    #("delivery", json.nullable(receipt.delivery, json.string)),
+    #(
+      "delivery",
+      json.nullable(receipt.delivery, fn(delivery) {
+        json.string(operations.delivery_name(delivery))
+      }),
+    ),
     #(
       "blocking_reason",
       json.nullable(receipt.blocking_reason, sdk_http_api.reason(
@@ -593,7 +599,7 @@ pub fn input(value: operations.InputOutcome) -> json.Json {
       json.nullable(value.turn, fn(turn) {
         json.object([
           #("id", json.string(turn.id)),
-          #("state", json.string(turn.state)),
+          #("state", json.string(operations.turn_state_name(turn.state))),
           #("started_at", timestamp(turn.started_at)),
           #("ended_at", json.nullable(turn.ended_at, timestamp)),
           #("outcome", json.null()),
@@ -705,23 +711,24 @@ pub fn observe(
   case event {
     Status(value) ->
       case value.phase {
-        "preparing" ->
+        session_activity.Preparing ->
           session_activity.Projection(..projection, streamed_answer: False)
         _ -> projection
       }
-    Text(_, _, text) -> session_activity.output(projection, "assistant", text)
+    Text(_, _, text) ->
+      session_activity.output(projection, session_activity.AssistantLine, text)
     Thinking(_, _, text, _) ->
-      session_activity.output(projection, "thinking", text)
+      session_activity.output(projection, session_activity.ThinkingLine, text)
     Input(outcome, Some(display)) ->
       case outcome.receipt.delivery {
-        Some("committed") ->
+        Some(operations.Committed) ->
           session_activity.input(
             projection,
             outcome.receipt.operation.id,
             case display.source {
-              "chat" | "continue" -> "chat"
-              "mail" -> "agent"
-              _ -> "system"
+              "chat" | "continue" -> session_activity.Chat
+              "mail" -> session_activity.Agent
+              _ -> session_activity.System
             },
             display.text,
           )
@@ -742,12 +749,17 @@ pub fn observe(
         "assistant" -> projection
         "user" ->
           case entry.input_id {
-            None -> session_activity.append(projection, "input", text)
+            None ->
+              session_activity.append(
+                projection,
+                session_activity.InputLine,
+                text,
+              )
             Some(_) -> projection
           }
         "thinking" -> projection
         "note" | "compaction" | "image_fit" ->
-          session_activity.append(projection, "note", text)
+          session_activity.append(projection, session_activity.NoteLine, text)
         _ -> projection
       }
     }
@@ -758,15 +770,17 @@ pub fn observe(
           decode.field("output", decode.string, decode.success),
         )
         |> result.unwrap(output)
-      session_activity.append(projection, "tool", text)
+      session_activity.append(projection, session_activity.ToolLine, text)
     }
     Note(_, "agent", text, None) ->
       session_activity.Projection(
         ..projection,
         latest_progress: Some(sdk_http_api.scalar_prefix(text, 512)),
       )
-    Note(_, _, text, _) -> session_activity.append(projection, "note", text)
-    Failure(_, _, text) -> session_activity.append(projection, "error", text)
+    Note(_, _, text, _) ->
+      session_activity.append(projection, session_activity.NoteLine, text)
+    Failure(_, _, text) ->
+      session_activity.append(projection, session_activity.ErrorLine, text)
     _ -> projection
   }
 }

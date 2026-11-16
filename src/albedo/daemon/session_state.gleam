@@ -9,6 +9,7 @@ import albedo/daemon/conversation
 import albedo/daemon/event_buffer
 import albedo/daemon/events as view
 import albedo/daemon/mail
+import albedo/daemon/operations
 import albedo/daemon/session_activity
 import albedo/daemon/shell_commands
 import albedo/daemon/side_question
@@ -507,7 +508,8 @@ fn publish(state: State(message), event: view.Event) -> State(message) {
     })
   let observed = view.observe(state.live_activity, event, usage.now())
   let committed_mail = case event {
-    view.Input(outcome, _) -> outcome.receipt.delivery == Some("committed")
+    view.Input(outcome, _) ->
+      outcome.receipt.delivery == Some(operations.Committed)
     view.Message(entry, _) -> entry.letter != None
     _ -> False
   }

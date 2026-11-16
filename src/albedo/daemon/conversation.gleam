@@ -50,7 +50,12 @@ pub type Info =
   session_info.Info
 
 pub type RunCompletion {
-  RunCompletion(session_id: String, run_id: String, stage: Stage, state: String)
+  RunCompletion(
+    session_id: String,
+    run_id: String,
+    stage: Stage,
+    state: operations.TurnState,
+  )
 }
 
 pub type Preview {
@@ -362,7 +367,7 @@ pub fn create_child_identified(
           use _ <- result.try(
             case
               child.input.target == child.info.id
-              && child.input.kind != "create"
+              && child.input.kind != operations.Create
               && child.task.id == child.input.id
               && child.task.recipient == child.info.id
               && child.task.sender == Some(child.parent_id)

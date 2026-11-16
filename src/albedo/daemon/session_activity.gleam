@@ -12,9 +12,30 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string
 
+/// What the session is doing, as clients see it.
+pub type Phase {
+  Idle
+  Preparing
+  Interrupting
+  Compacting
+  Generating
+  Running
+}
+
+pub fn phase_name(phase: Phase) -> String {
+  case phase {
+    Idle -> "idle"
+    Preparing -> "preparing"
+    Interrupting -> "interrupting"
+    Compacting -> "compacting"
+    Generating -> "generating"
+    Running -> "running"
+  }
+}
+
 pub type Status {
   Status(
-    phase: String,
+    phase: Phase,
     run_id: Option(String),
     interrupt_requested: Bool,
     blocking_reason: Option(String),
@@ -22,12 +43,48 @@ pub type Status {
   )
 }
 
+/// What a line of the live tail shows.
+pub type LineKind {
+  AssistantLine
+  ThinkingLine
+  InputLine
+  NoteLine
+  ToolLine
+  ErrorLine
+}
+
+pub fn line_kind_name(kind: LineKind) -> String {
+  case kind {
+    AssistantLine -> "assistant"
+    ThinkingLine -> "thinking"
+    InputLine -> "input"
+    NoteLine -> "note"
+    ToolLine -> "tool"
+    ErrorLine -> "error"
+  }
+}
+
 pub type Line {
-  Line(kind: String, text: String)
+  Line(kind: LineKind, text: String)
+}
+
+/// Who an input came from, as the live tail names it.
+pub type InputSource {
+  Chat
+  Agent
+  System
+}
+
+pub fn input_source_name(source: InputSource) -> String {
+  case source {
+    Chat -> "chat"
+    Agent -> "agent"
+    System -> "system"
+  }
 }
 
 pub type Input {
-  Input(id: String, source: String, bytes: Int)
+  Input(id: String, source: InputSource, bytes: Int)
 }
 
 pub type Answer {
@@ -61,8 +118,8 @@ pub fn status(
     None ->
       Status(
         case preparing {
-          True -> "preparing"
-          False -> "idle"
+          True -> Preparing
+          False -> Idle
         },
         None,
         False,
@@ -72,16 +129,16 @@ pub fn status(
     Some(run) ->
       Status(
         case run.cancelled, run.compaction, run.work {
-          True, _, _ -> "interrupting"
-          _, Some(_), _ -> "compacting"
-          _, _, turn.Compaction(..) -> "compacting"
-          _, _, turn.Background(_) | _, _, turn.Summary(..) -> "generating"
+          True, _, _ -> Interrupting
+          _, Some(_), _ -> Compacting
+          _, _, turn.Compaction(..) -> Compacting
+          _, _, turn.Background(_) | _, _, turn.Summary(..) -> Generating
           _, _, turn.Turn(Some(stage)) ->
             case stage {
-              session_info.Tool -> "running"
-              _ -> "generating"
+              session_info.Tool -> Running
+              _ -> Generating
             }
-          _, _, turn.Turn(None) -> "preparing"
+          _, _, turn.Turn(None) -> Preparing
         },
         Some(run.id),
         run.cancelled,
@@ -93,7 +150,7 @@ pub fn status(
 
 pub fn output(
   projection: Projection,
-  kind: String,
+  kind: LineKind,
   text: String,
 ) -> Projection {
   case text {
@@ -103,7 +160,7 @@ pub fn output(
         ..append(projection, kind, text),
         output_scalars: projection.output_scalars + text_scalars.length(text),
         output_utf8_bytes: projection.output_utf8_bytes + string.byte_size(text),
-        streamed_answer: projection.streamed_answer || kind == "assistant",
+        streamed_answer: projection.streamed_answer || kind == AssistantLine,
       )
   }
 }
@@ -111,14 +168,14 @@ pub fn output(
 pub fn input(
   projection: Projection,
   id: String,
-  source: String,
+  source: InputSource,
   text: String,
 ) -> Projection {
   case projection.latest_input {
     Some(Input(previous, _, _)) if previous == id -> projection
     _ ->
       Projection(
-        ..append(projection, "input", text),
+        ..append(projection, InputLine, text),
         latest_input: Some(Input(id, source, string.byte_size(text))),
       )
   }
@@ -127,7 +184,7 @@ pub fn input(
 pub fn answer(projection: Projection, id: String, text: String) -> Projection {
   let completed = case projection.streamed_answer {
     True -> projection
-    False -> output(projection, "assistant", text)
+    False -> output(projection, AssistantLine, text)
   }
   Projection(
     ..completed,
@@ -138,7 +195,7 @@ pub fn answer(projection: Projection, id: String, text: String) -> Projection {
 
 pub fn append(
   projection: Projection,
-  kind: String,
+  kind: LineKind,
   text: String,
 ) -> Projection {
   // Keep the current partial line as the final element. A trailing newline
@@ -146,7 +203,8 @@ pub fn append(
   let parts = string.split(text, "\n")
   let lines = case list.reverse(projection.lines), parts {
     [Line(previous_kind, previous_text), ..rest], [first, ..remaining]
-      if previous_kind == kind && { kind == "assistant" || kind == "thinking" }
+      if previous_kind == kind
+      && { kind == AssistantLine || kind == ThinkingLine }
     ->
       list.reverse(rest)
       |> list.append([Line(kind, tail(previous_text <> first))])
@@ -161,7 +219,7 @@ pub fn append(
 
 fn append_lines(
   lines: List(Line),
-  kind: String,
+  kind: LineKind,
   parts: List(String),
 ) -> List(Line) {
   list.fold(parts, lines, fn(lines, text) {

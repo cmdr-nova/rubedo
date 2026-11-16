@@ -81,7 +81,7 @@ fn pending_input(input: operations.Pending) -> json.Json {
   let preview = sdk_http_api.scalar_prefix(submission.display, 256)
   json.object([
     #("id", json.string(input.id)),
-    #("kind", json.string(input.kind)),
+    #("kind", json.string(operations.kind_name(input.kind))),
     #(
       "preview",
       json.object([
@@ -92,7 +92,7 @@ fn pending_input(input: operations.Pending) -> json.Json {
     ),
     #("accepted_at", http_wire.timestamp(input.accepted_at)),
     #("acceptance_order", json.int(input.acceptance_order)),
-    #("delivery", json.string("pending")),
+    #("delivery", json.string(operations.delivery_name(operations.Awaiting))),
     #(
       "blocking_reason",
       json.nullable(input.blocking_reason, sdk_http_api.reason(

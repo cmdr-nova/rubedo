@@ -5188,6 +5188,17 @@ fn editor_ready(state: State) -> Result(Nil, Refusal) {
   |> result.replace(Nil)
 }
 
+fn turn_state(
+  run: turn.Run,
+  outcome: Result(Nil, String),
+) -> operations.TurnState {
+  case run.cancelled, outcome {
+    True, _ -> operations.Interrupted
+    _, Error(_) -> operations.Failed
+    _, Ok(_) -> operations.Completed
+  }
+}
+
 fn finish_run(
   state: State,
   run: turn.Run,
@@ -5235,11 +5246,7 @@ fn finish_turn(
       state.info.id,
       run.id,
       turn.final_stage(run, outcome),
-      case run.cancelled, outcome {
-        True, _ -> "interrupted"
-        _, Error(_) -> "failed"
-        _, Ok(_) -> "completed"
-      },
+      turn_state(run, outcome),
     )
   // The run holds the session until its end is durable, so nothing starts
   // behind a turn the store still calls running.
@@ -5363,11 +5370,7 @@ fn finished_turn(
       |> session_submission.refresh_ids(ids)
       |> session_state.emit(view.TurnCompleted(
         run.id,
-        case run.cancelled, outcome {
-          True, _ -> "interrupted"
-          _, Error(_) -> "failed"
-          _, Ok(_) -> "completed"
-        },
+        turn_state(run, outcome),
         ids,
       ))
     }
@@ -6388,7 +6391,7 @@ fn admission_committed(
       let held = turn.holds_letter(state.active_submissions, id)
       case operations.input_outcome(runtime.ledger(state.host), id), held {
         Ok(Some(outcome)), False
-          if outcome.receipt.delivery == Some("pending")
+          if outcome.receipt.delivery == Some(operations.Awaiting)
         -> {
           let state =
             session_naming.maybe_start(

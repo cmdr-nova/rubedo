@@ -41,10 +41,10 @@ pub fn a_turn_shows_compacting_until_its_request_is_prepared_test() -> Nil {
     session_activity.status(activity, False, None).phase
   }
   let activity = turn.committed(running("a"), "a", session_info.Tool)
-  phase(activity) |> should.equal("running")
+  phase(activity) |> should.equal(session_activity.Running)
   let compacting =
     turn.progress(activity, "a", compaction.CompactionStarted("coding-lcm"), 1)
-  phase(compacting) |> should.equal("compacting")
+  phase(compacting) |> should.equal(session_activity.Compacting)
   turn.clear_compaction(compacting, "old") |> should.equal(compacting)
   turn.progress(compacting, "old", compaction.StepCompleted, 2)
   |> should.equal(compacting)
@@ -64,7 +64,8 @@ pub fn a_turn_shows_compacting_until_its_request_is_prepared_test() -> Nil {
   let assert Some(progress) =
     session_activity.status(cleared_calls, False, None).compaction
   progress.active |> should.equal(0)
-  phase(turn.clear_compaction(compacting, "a")) |> should.equal("running")
+  phase(turn.clear_compaction(compacting, "a"))
+  |> should.equal(session_activity.Running)
   phase(turn.committed(compacting, "a", session_info.Model))
-  |> should.equal("generating")
+  |> should.equal(session_activity.Generating)
 }

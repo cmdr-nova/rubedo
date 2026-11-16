@@ -117,7 +117,7 @@ pub fn task_input(
   operations.Request(
     id,
     operations.fingerprint(submitted),
-    "message",
+    operations.Message,
     session,
     None,
   )

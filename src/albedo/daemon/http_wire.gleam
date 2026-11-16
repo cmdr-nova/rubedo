@@ -138,7 +138,7 @@ pub fn summary(
     Some(live) -> live.status
     None ->
       session_activity.Status(
-        "idle",
+        session_activity.Idle,
         None,
         False,
         option.then(

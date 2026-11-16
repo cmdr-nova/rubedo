@@ -12,6 +12,7 @@ import albedo/daemon/operations
 import albedo/daemon/refusal
 import albedo/daemon/registry.{type Config, type Message}
 import albedo/daemon/session
+import albedo/daemon/session_activity
 import albedo/daemon/session_lookup
 import albedo/harness/location
 import albedo/harness/runtime
@@ -303,7 +304,7 @@ pub fn attach(
       False -> Ok([])
       True ->
         case capture.status.run_id, capture.status.phase {
-          None, "idle" ->
+          None, session_activity.Idle ->
             validate_and_probe_overlay(
               runtime.installed(host),
               attach.servers,
@@ -350,7 +351,7 @@ fn encode_attachment(
   let pending =
     list.filter_map(capture.pending_inputs, fn(input) {
       case input.kind {
-        "acp_prompt" -> Ok(input.id)
+        operations.AcpPrompt -> Ok(input.id)
         _ -> Error(Nil)
       }
     })
@@ -419,7 +420,7 @@ fn active_turn(
       let acp_input =
         list.find_map(members, fn(member) {
           case member.1 {
-            "acp_prompt" -> Ok(member.0)
+            operations.AcpPrompt -> Ok(member.0)
             _ -> Error(Nil)
           }
         })

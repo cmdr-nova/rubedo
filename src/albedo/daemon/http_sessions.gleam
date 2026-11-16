@@ -82,12 +82,12 @@ fn creation_failure(
     |> option.unwrap(201)
   let admission =
     option.map(receipt, fn(receipt) { receipt.status })
-    |> option.unwrap("accepted")
+    |> option.unwrap(operations.Accepted)
   let decision =
     json.object([
       #("kind", json.string("creation")),
       #("session_id", json.string(id)),
-      #("admission", json.string(admission)),
+      #("admission", json.string(operations.status_name(admission))),
       #("http_status", json.int(status)),
       #("creation", creation),
       #(
@@ -261,7 +261,7 @@ pub fn create(
           None,
         )
       Error(reason) -> Error(refusal.failure(reason))
-      Ok(receipt) if receipt.status != "accepted" ->
+      Ok(receipt) if receipt.status != operations.Accepted ->
         creation_failure(ledger, id, rejection_failure(receipt), Some(receipt))
       Ok(_) -> {
         use _ <- result.try(case attachment, submitted {
@@ -303,7 +303,7 @@ fn read_side_creation_outcome(
   outcome: Result(operations.Receipt, Refusal),
 ) -> Option(Bool) {
   case outcome {
-    Ok(receipt) -> Some(receipt.status == "accepted")
+    Ok(receipt) -> Some(receipt.status == operations.Accepted)
     Error(_) ->
       case conversation.creation(ledger, id) {
         Ok(Some(record)) ->
@@ -388,9 +388,9 @@ fn missing_session_decision(
       )
       case receipt {
         Some(receipt)
-          if receipt.operation.kind == "create"
+          if receipt.operation.kind == operations.Create
           && receipt.operation.target == id
-          && receipt.status != "accepted"
+          && receipt.status != operations.Accepted
         ->
           creation_failure(
             ledger,
@@ -794,11 +794,14 @@ pub fn input(
     use _ <- result.try(http_api.json_parameters(req, []))
     use input <- result.try(http_api.input(req))
     let #(kind, client) = case input {
-      http_api.MessageInput(client_id: client, ..) -> #("message", client)
-      http_api.ContinueInput(client) -> #("continue", client)
-      http_api.SkillInput(_, _, _, client) -> #("skill", client)
-      http_api.CommandInput(_, _, client) -> #("command", client)
-      http_api.AcpPromptInput(_) -> #("acp_prompt", None)
+      http_api.MessageInput(client_id: client, ..) -> #(
+        operations.Message,
+        client,
+      )
+      http_api.ContinueInput(client) -> #(operations.Continue, client)
+      http_api.SkillInput(_, _, _, client) -> #(operations.Skill, client)
+      http_api.CommandInput(_, _, client) -> #(operations.Command, client)
+      http_api.AcpPromptInput(_) -> #(operations.AcpPrompt, None)
     }
     let request =
       operations.Request(
@@ -1092,7 +1095,7 @@ fn input_outcome(
   case known {
     Some(outcome)
       if outcome.receipt.operation.target == session_id
-      && outcome.receipt.operation.kind != "create"
+      && outcome.receipt.operation.kind != operations.Create
     -> Ok(outcome)
     Some(_) ->
       Error(sdk_http_api.Failure(
@@ -1118,7 +1121,7 @@ fn input_decision_response(
   outcome: operations.InputOutcome,
 ) -> response.Response(mist.ResponseData) {
   case outcome.receipt.status {
-    "accepted" ->
+    operations.Accepted ->
       sdk_http_api.reply(outcome.receipt.http_status, http_wire.input(outcome))
     _ -> {
       let fields =
@@ -1219,8 +1222,8 @@ pub fn cancel(
     use token <- result.try(http_api.attachment_token(req))
     use known <- result.try(input_outcome(runtime.ledger(host), id, input_id))
     let terminal =
-      known.receipt.status == "rejected"
-      || known.receipt.delivery == Some("cancelled")
+      known.receipt.status == operations.Rejected
+      || known.receipt.delivery == Some(operations.Cancelled)
       || case known.turn {
         Some(turn) -> turn.ended_at != None
         None -> False

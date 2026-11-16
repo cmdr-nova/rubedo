@@ -53,11 +53,129 @@ pub const retention_ms = 604_800_000
 pub const schema =
   "CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,kind TEXT NOT NULL,target TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('accepted','rejected')),http_status INTEGER NOT NULL,response TEXT NOT NULL,created_at INTEGER NOT NULL,terminal_at INTEGER,delivery TEXT CHECK(delivery IN ('pending','committed','cancelled')),blocking_reason TEXT,committed_seq INTEGER); CREATE INDEX IF NOT EXISTS operations_expiry ON operations(terminal_at) WHERE terminal_at IS NOT NULL; CREATE TABLE IF NOT EXISTS pending_inputs(seq INTEGER PRIMARY KEY AUTOINCREMENT,operation_id TEXT NOT NULL UNIQUE REFERENCES operations(id),session TEXT NOT NULL REFERENCES sessions(id),payload BLOB NOT NULL,accepted_at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS pending_inputs_session ON pending_inputs(session,seq); CREATE TABLE IF NOT EXISTS submission_events(session TEXT NOT NULL REFERENCES sessions(id),seq INTEGER NOT NULL,operation_id TEXT NOT NULL,payload BLOB NOT NULL,UNIQUE(session,operation_id)); CREATE INDEX IF NOT EXISTS submission_events_session ON submission_events(session,seq); CREATE TABLE IF NOT EXISTS continuation_markers(operation_id TEXT NOT NULL,session TEXT NOT NULL REFERENCES sessions(id),seq INTEGER NOT NULL,payload BLOB NOT NULL,UNIQUE(session,operation_id)); CREATE INDEX IF NOT EXISTS continuation_markers_session ON continuation_markers(session,seq);"
 
+/// What an operation asks of its target.
+pub type Kind {
+  Create
+  Message
+  Continue
+  Skill
+  Command
+  AcpPrompt
+  /// A kind an older release recorded, kept so its receipt still reads.
+  Recorded(String)
+}
+
+/// The spelling of `kind` in storage and on the wire.
+pub fn kind_name(kind: Kind) -> String {
+  case kind {
+    Create -> "create"
+    Message -> "message"
+    Continue -> "continue"
+    Skill -> "skill"
+    Command -> "command"
+    AcpPrompt -> "acp_prompt"
+    Recorded(name) -> name
+  }
+}
+
+fn kind_decoder() -> decode.Decoder(Kind) {
+  use name <- decode.map(decode.string)
+  case name {
+    "create" -> Create
+    // Messages were recorded as "user" before inputs had kinds of their own.
+    "message" | "user" -> Message
+    "continue" -> Continue
+    "skill" -> Skill
+    "command" -> Command
+    "acp_prompt" -> AcpPrompt
+    other -> Recorded(other)
+  }
+}
+
+/// Whether the daemon took the operation.
+pub type Status {
+  Accepted
+  Rejected
+}
+
+pub fn status_name(status: Status) -> String {
+  case status {
+    Accepted -> "accepted"
+    Rejected -> "rejected"
+  }
+}
+
+fn status_decoder() -> decode.Decoder(Status) {
+  use name <- decode.then(decode.string)
+  case name {
+    "accepted" -> decode.success(Accepted)
+    "rejected" -> decode.success(Rejected)
+    _ -> decode.failure(Rejected, "operation status")
+  }
+}
+
+/// Where an accepted input stands: waiting in the inbox, taken by a turn, or
+/// cancelled before one took it.
+pub type Delivery {
+  Awaiting
+  Committed
+  Cancelled
+}
+
+pub fn delivery_name(delivery: Delivery) -> String {
+  case delivery {
+    Awaiting -> "pending"
+    Committed -> "committed"
+    Cancelled -> "cancelled"
+  }
+}
+
+fn delivery_decoder() -> decode.Decoder(Delivery) {
+  use name <- decode.then(decode.string)
+  case name {
+    "pending" -> decode.success(Awaiting)
+    "committed" -> decode.success(Committed)
+    "cancelled" -> decode.success(Cancelled)
+    _ -> decode.failure(Awaiting, "operation delivery")
+  }
+}
+
+/// How a turn that took inputs stands.
+pub type TurnState {
+  Running
+  Completed
+  Interrupted
+  Failed
+  Abandoned
+}
+
+pub fn turn_state_name(state: TurnState) -> String {
+  case state {
+    Running -> "running"
+    Completed -> "completed"
+    Interrupted -> "interrupted"
+    Failed -> "failed"
+    Abandoned -> "abandoned"
+  }
+}
+
+fn turn_state_decoder() -> decode.Decoder(TurnState) {
+  use name <- decode.then(decode.string)
+  case name {
+    "running" -> decode.success(Running)
+    "completed" -> decode.success(Completed)
+    "interrupted" -> decode.success(Interrupted)
+    "failed" -> decode.success(Failed)
+    "abandoned" -> decode.success(Abandoned)
+    _ -> decode.failure(Failed, "turn state")
+  }
+}
+
 pub type Request {
   Request(
     id: String,
     fingerprint: String,
-    kind: String,
+    kind: Kind,
     target: String,
     client_id: Option(String),
   )
@@ -66,11 +184,11 @@ pub type Request {
 pub type Receipt {
   Receipt(
     operation: Request,
-    status: String,
+    status: Status,
     http_status: Int,
     response: String,
     created_at: Int,
-    delivery: Option(String),
+    delivery: Option(Delivery),
     blocking_reason: Option(String),
     committed_seq: Option(Int),
     rejection: Option(Rejection),
@@ -88,14 +206,19 @@ pub type Pending {
     payload: BitArray,
     accepted_at: Int,
     acceptance_order: Int,
-    kind: String,
+    kind: Kind,
     blocking_reason: Option(String),
     client_id: Option(String),
   )
 }
 
 pub type TurnOutcome {
-  TurnOutcome(id: String, state: String, started_at: Int, ended_at: Option(Int))
+  TurnOutcome(
+    id: String,
+    state: TurnState,
+    started_at: Int,
+    ended_at: Option(Int),
+  )
 }
 
 pub type InputOutcome {
@@ -220,7 +343,7 @@ pub fn input_outcome(
             [sqlight.text(id)],
             {
               use id <- decode.field(0, decode.string)
-              use state <- decode.field(1, decode.string)
+              use state <- decode.field(1, turn_state_decoder())
               use started <- decode.field(2, decode.int)
               use ended <- decode.field(3, decode.optional(decode.int))
               decode.success(TurnOutcome(id, state, started, ended))
@@ -361,13 +484,13 @@ fn binary_to_term(payload: BitArray, options: List(DecodeOption)) -> Dynamic
 fn receipt_decoder() -> decode.Decoder(Receipt) {
   use id <- decode.field(0, decode.string)
   use fingerprint <- decode.field(1, decode.string)
-  use kind <- decode.field(2, decode.string)
+  use kind <- decode.field(2, kind_decoder())
   use target <- decode.field(3, decode.string)
-  use status <- decode.field(4, decode.string)
+  use status <- decode.field(4, status_decoder())
   use http_status <- decode.field(5, decode.int)
   use response <- decode.field(6, decode.string)
   use created_at <- decode.field(7, decode.int)
-  use delivery <- decode.field(8, decode.optional(decode.string))
+  use delivery <- decode.field(8, decode.optional(delivery_decoder()))
   use blocking <- decode.field(9, decode.optional(decode.string))
   use committed_seq <- decode.field(10, decode.optional(decode.int))
   use client_id <- decode.field(11, decode.optional(decode.string))
@@ -448,7 +571,7 @@ pub fn admit_in(
   request: Request,
   http_status: Int,
   response: String,
-  delivery: Option(String),
+  delivery: Option(Delivery),
   mutate: fn(sqlight.Connection) -> Result(Nil, Refusal),
 ) -> Result(Receipt, Refusal) {
   use previous <- result.try(check_in(db, request))
@@ -457,13 +580,13 @@ pub fn admit_in(
     None -> {
       let now = usage.now()
       use _ <- result.try(
-        insert(db, request, "accepted", http_status, response, now, delivery)
+        insert(db, request, Accepted, http_status, response, now, delivery)
         |> refusal.storage,
       )
       use _ <- result.try(mutate(db))
       Ok(Receipt(
         request,
-        "accepted",
+        Accepted,
         http_status,
         response,
         now,
@@ -506,7 +629,7 @@ pub fn admit_pending_in(
   http_status: Int,
   response: String,
 ) -> Result(Receipt, Refusal) {
-  admit_in(db, request, http_status, response, Some("pending"), fn(db) {
+  admit_in(db, request, http_status, response, Some(Awaiting), fn(db) {
     use available <- result.try(
       store.one(
         db,
@@ -570,7 +693,7 @@ fn reject_in(
       None -> {
         let now = usage.now()
         use _ <- result.try(
-          insert(db, request, "rejected", rejection.status, "", now, None)
+          insert(db, request, Rejected, rejection.status, "", now, None)
           |> refusal.storage,
         )
         use _ <- result.try(
@@ -587,7 +710,7 @@ fn reject_in(
         )
         Ok(Receipt(
           request,
-          "rejected",
+          Rejected,
           rejection.status,
           "",
           now,
@@ -604,11 +727,11 @@ fn reject_in(
 fn insert(
   db: sqlight.Connection,
   request: Request,
-  status: String,
+  status: Status,
   http_status: Int,
   response: String,
   now: Int,
-  delivery: Option(String),
+  delivery: Option(Delivery),
 ) -> Result(Nil, String) {
   store.run(
     db,
@@ -616,17 +739,17 @@ fn insert(
     [
       sqlight.text(request.id),
       sqlight.text(request.fingerprint),
-      sqlight.text(request.kind),
+      sqlight.text(kind_name(request.kind)),
       sqlight.text(request.target),
-      sqlight.text(status),
+      sqlight.text(status_name(status)),
       sqlight.int(http_status),
       sqlight.text(response),
       sqlight.int(now),
       sqlight.nullable(sqlight.int, case delivery {
-        Some("pending") -> None
+        Some(Awaiting) -> None
         _ -> Some(now)
       }),
-      sqlight.nullable(sqlight.text, delivery),
+      sqlight.nullable(sqlight.text, option.map(delivery, delivery_name)),
       sqlight.nullable(sqlight.text, request.client_id),
     ],
   )
@@ -655,7 +778,7 @@ pub fn pending_in(
       use payload <- decode.field(2, decode.bit_array)
       use accepted_at <- decode.field(3, decode.int)
       use order <- decode.field(4, decode.int)
-      use kind <- decode.field(5, decode.string)
+      use kind <- decode.field(5, kind_decoder())
       use blocking <- decode.field(6, decode.optional(decode.string))
       use client_id <- decode.field(7, decode.optional(decode.string))
       decode.success(Pending(
@@ -821,18 +944,22 @@ pub fn begin_turn_in(
 pub fn finish_turn_in(
   db: sqlight.Connection,
   id: String,
-  state: String,
+  state: TurnState,
   now: Int,
 ) -> Result(Nil, String) {
   use _ <- result.try(case state {
-    "completed" | "interrupted" | "failed" | "abandoned" -> Ok(Nil)
-    _ -> Error("invalid terminal turn state")
+    Running -> Error("invalid terminal turn state")
+    _ -> Ok(Nil)
   })
   use _ <- result.try(
     store.run(
       db,
       "UPDATE input_turns SET state=?,ended_at=? WHERE id=? AND state='running'",
-      [sqlight.text(state), sqlight.int(now), sqlight.text(id)],
+      [
+        sqlight.text(turn_state_name(state)),
+        sqlight.int(now),
+        sqlight.text(id),
+      ],
     ),
   )
   store.run(
@@ -852,7 +979,7 @@ pub fn abandon_unfinished(db: sqlight.Connection) -> Result(Nil, String) {
     decode.field(0, decode.string, decode.success),
   ))
   store.transaction(db, fn() {
-    list.try_each(runs, finish_turn_in(db, _, "abandoned", now))
+    list.try_each(runs, finish_turn_in(db, _, Abandoned, now))
   })
 }
 
@@ -860,7 +987,7 @@ pub fn abandon_unfinished(db: sqlight.Connection) -> Result(Nil, String) {
 pub fn turn_inputs(
   ledger: store.Store,
   turn_id: String,
-) -> Result(List(#(String, String)), String) {
+) -> Result(List(#(String, Kind)), String) {
   store.query(ledger, fn(db) {
     store.rows(
       db,
@@ -868,7 +995,7 @@ pub fn turn_inputs(
       [sqlight.text(turn_id)],
       {
         use id <- decode.field(0, decode.string)
-        use kind <- decode.field(1, decode.string)
+        use kind <- decode.field(1, kind_decoder())
         decode.success(#(id, kind))
       },
     )
@@ -952,7 +1079,7 @@ pub fn finish_deleted_session_in(
     [sqlight.text(session)],
     decode.field(0, decode.string, decode.success),
   ))
-  list.try_each(runs, finish_turn_in(db, _, "interrupted", usage.now()))
+  list.try_each(runs, finish_turn_in(db, _, Interrupted, usage.now()))
 }
 
 /// Cancel pending inputs for exactly the claimed deletion membership.
