@@ -2,6 +2,7 @@
 //// source's hooks a move retires.
 
 import albedo/harness/extensions/webhooks/ledger as hooks
+import albedo/harness/sdk/input
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/webhook_address as webhook_intake
@@ -9,6 +10,7 @@ import albedo/transfer.{Table}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import sqlight
 
 const scope = "session IN (SELECT id FROM transfer_scope)"
 
@@ -24,13 +26,30 @@ pub fn adapter() -> transfer.Adapter {
         Table("webhook_hooks", 1, scope, ["sessions"]),
         Table("webhook_deliveries", 1, scoped_hooks, ["webhook_hooks"]),
       ],
-      [],
+      [
+        transfer.Excluded(
+          "webhook_upgrades",
+          "which upgrades this home's deliveries had; an import is settled as it goes live",
+        ),
+      ],
     ),
     bindings:,
     disarm:,
     occurrences:,
     refuse:,
+    activate:,
   )
+}
+
+/// Gives the imported deliveries the letters this daemon's own have: an
+/// older daemon posted them unfiled, or kept them before its inbox existed.
+fn activate(
+  db: storage.Storage,
+  inbox: input.Inbox,
+  connection: sqlight.Connection,
+  sessions: List(String),
+) -> Result(Nil, String) {
+  hooks.settle(db, connection, inbox, Some(sessions))
 }
 
 /// The hooks of `sessions` that still take deliveries here, with their url

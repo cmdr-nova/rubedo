@@ -411,10 +411,15 @@ or the letters waiting for some sessions, which `mail.pending_limit` bounds, not
 about every row an extension ever kept. Do not filter a page by a core fact by
 walking the extension's history in Gleam. Page from the side whose index the
 filter selects, as webhooks' receipts page the letters filed under their hook in
-the state the page asks for, or keep the fact in the extension's own table, as
-webhooks' `filed` does for its startup check. `schedule` reads its first 25 due
-jobs and reads again without any importing session's, so those jobs never crowd
-out others.
+the state the page asks for. Do not add a column to a table a transfer carries
+to keep such a fact: a transfer exports every column, and a daemon refuses a
+segment with a column its own table lacks, so moves to older daemons would fail.
+Keep a grouping in a column the table already has, as `input.Filed` keeps it in
+the letter's key, and keep local bookkeeping in a table no transfer carries, as
+webhooks' `webhook_upgrades` does. Settle an owner's imported rows in its
+transfer adapter's `activate`, which runs as the import goes live. `schedule`
+reads its first 25 due jobs and reads again without any importing session's, so
+those jobs never crowd out others.
 
 The host gives each extension a
 [`storage.Storage`](../src/albedo/harness/sdk/storage.gleam) handle that carries
@@ -428,8 +433,8 @@ too: `ManagedPlugin` and `StartedManaged`, `GlancePlugin`, `SchedulePlugin`,
 `DataMigration`, `FoldPlugin`, and `extension.storage_initialise`. No plugin
 variant hands an extension the raw store. Callbacks that receive a connection,
 such as `CleanPlugin`, `SchemaMigration`, `FollowPlugin`, and `Due.advance`,
-need no handle. The transfer adapter's `disarm`, `occurrences`, and `refuse`
-take the handle.
+need no handle. The transfer adapter's `disarm`, `occurrences`, `refuse`, and
+`activate` take the handle.
 
 When the host builds one context before it knows which extension receives it, it
 fills `storage` with `extension.unscoped`, which names no extension and no
@@ -460,8 +465,8 @@ tables. The host replaces it before an extension's callback runs:
 - `extension.compaction` and `extension.notes` scope the `compaction.Context`.
 - `extension.searches` scopes each provider's `web_search.Query`.
 - `extension.transfers` scopes each adapter's `BindingsContext` and the handle
-  its `disarm`, `occurrences`, and `refuse` receive. The daemon passes them
-  `extension.unscoped`.
+  its `disarm`, `occurrences`, `refuse`, and `activate` receive, and gates the
+  inbox `activate` receives. The daemon passes them `extension.unscoped`.
 - `extension.install` builds each extension's `Setup` and `Startup`.
 
 Run the extension's own SQL through `sdk/storage`, not `sdk/store`. Its

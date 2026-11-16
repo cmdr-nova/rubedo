@@ -1613,7 +1613,7 @@ pub fn migrate(
 }
 
 /// Every installed owner's transfer declarations, regardless of selection.
-/// Each adapter's `bindings`, `disarm`, `occurrences`, and `refuse` receive
+/// Each adapter's `bindings`, `disarm`, `occurrences`, `refuse`, and `activate` receive
 /// the store scoped to the adapter's extension.
 pub fn transfers(installed: List(Extension)) -> List(transfer.Adapter) {
   extension_values(installed, fn(extension, plugin) {
@@ -1637,6 +1637,14 @@ pub fn transfers(installed: List(Extension)) -> List(transfer.Adapter) {
             },
             refuse: fn(unscoped, arrival) {
               adapter.refuse(rescope(extension, unscoped), arrival)
+            },
+            activate: fn(unscoped, inbox, connection, sessions) {
+              adapter.activate(
+                rescope(extension, unscoped),
+                gated_inbox(extension, inbox),
+                connection,
+                sessions,
+              )
             },
           ),
         )

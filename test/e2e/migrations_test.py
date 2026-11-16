@@ -150,6 +150,8 @@ class MigrationsTest(unittest.TestCase):
                             hashlib.sha256(body).hexdigest(),
                         ),
                     )
+                    # Nor had it recorded the upgrade that settles them.
+                    db.execute("DELETE FROM webhook_upgrades")
 
             app.restart(prepare=legacy_delivery)
             deadline = time.monotonic() + 30

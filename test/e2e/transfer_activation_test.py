@@ -11,6 +11,7 @@ expansion, the moved memory note, and a new turn.
 
 from contextlib import closing
 import hashlib
+import hmac
 import json
 import re
 import shlex
@@ -24,6 +25,7 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+from hashlib import sha256
 from pathlib import Path
 
 from harness import (
@@ -645,6 +647,103 @@ class ActivationTests(unittest.TestCase):
             self.assertEqual(self.target_rows(table, session), count, table)
         self.gone(staged)
         self.say(self.target, session, "still answers after the resumed install")
+
+    def test_moves_carry_receipts_across_daemon_versions(self):
+        """An export carries mail and webhook deliveries in the columns daemons
+        before letters were filed carry, so either can import it; and receipts
+        an older daemon exported, with letters it posted unfiled, show on this
+        one as soon as the import goes live."""
+        # The target serves the webhooks resources, as the shared daemon does.
+        self.target.install_shared_features()
+        session = self.app.session(name="webhook receipts move")
+        with self.app.api(
+            "/extensions/webhooks/hooks",
+            {"name": f"moved-{self.provider.route}", "session_id": session},
+        ) as response:
+            created = json.load(response)
+        hook, secret = created["resource"]["value"]["id"], created["secret"]
+        route = f"/extensions/webhooks/hooks/{hook}/deliveries"
+        body = b'{"status":"down"}'
+        signature = "sha256=" + hmac.new(secret.encode(), body, sha256).hexdigest()
+        delivery = json.loads(
+            urllib.request.urlopen(
+                urllib.request.Request(
+                    self.app.base + route,
+                    data=body,
+                    headers={"X-Albedo-Signature": signature},
+                ),
+                timeout=25,
+            ).read()
+        )["delivery_id"]
+        self.app.idle(session)
+
+        transfer, manifest, segments = self.exported(session)
+        columns = {
+            ("core", "mail"): MAIL_COLUMNS,
+            ("webhooks", "webhook_deliveries"): DELIVERY_COLUMNS,
+        }
+        for (owner, name), expected in columns.items():
+            self.assertEqual(
+                self.segment(manifest, owner, name)[1]["columns"], expected
+            )
+        # What a daemon from before letters were filed exports: the same
+        # letter, with no key.
+        index, segment = self.segment(manifest, "core", "mail")
+        key = segment["columns"].index("key")
+        data = b"".join(
+            encode([None if i == key else v for i, v in enumerate(row)])
+            for row in rows(segments[index])
+        )
+        segments[index] = data
+        segment.update(bytes=len(data), digest=hashlib.sha256(data).hexdigest())
+        self.stage(transfer, json.dumps(manifest).encode(), segments)
+        self.activate(transfer)
+        self.assertIsNone(self.until(transfer, {"active"})["error"])
+
+        def receipts(state):
+            found = answer(self.target, "GET", f"{route}?state={state}")
+            return [item["id"] for item in found["items"]]
+
+        self.assertEqual(receipts("delivered"), [delivery])
+        self.assertEqual(receipts("pending"), [])
+
+
+# The columns daemons before letters were filed export for these tables. A
+# daemon refuses a segment whose columns its table lacks, so a move to such a
+# daemon works only while these stay the same.
+MAIL_COLUMNS = [
+    "id",
+    "recipient",
+    "sender",
+    "sender_name",
+    "kind",
+    "body",
+    "created_at",
+    "delivered_at",
+    "delivery_owner",
+    "attempts",
+    "last_error",
+    "position",
+    "display",
+    "payload",
+    "dropped_at",
+    "deliver",
+    "key",
+    "held_until",
+]
+DELIVERY_COLUMNS = [
+    "id",
+    "hook",
+    "name",
+    "session",
+    "body",
+    "body_sha256",
+    "event_key",
+    "received_at",
+    "delivered_at",
+    "attempts",
+    "last_error",
+]
 
 
 if __name__ == "__main__":

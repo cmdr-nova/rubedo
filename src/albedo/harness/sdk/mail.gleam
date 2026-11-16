@@ -178,7 +178,7 @@ fn filed_page(
     connection,
     "SELECT "
       <> status_columns
-      <> " FROM mail WHERE filed=? AND filed IS NOT NULL AND "
+      <> " FROM mail WHERE key=? AND key IS NOT NULL AND "
       <> state
       <> " AND id>? ORDER BY id LIMIT ?",
     [sqlight.text(under), sqlight.text(after), sqlight.int(limit)],
@@ -202,7 +202,7 @@ pub fn file_in(
     _ ->
       store.run(
         connection,
-        "UPDATE mail SET filed=? WHERE filed IS NULL AND id IN (SELECT value FROM json_each(?))",
+        "UPDATE mail SET key=? WHERE key IS NULL AND id IN (SELECT value FROM json_each(?))",
         [sqlight.text(under), id_list(ids)],
       )
   }

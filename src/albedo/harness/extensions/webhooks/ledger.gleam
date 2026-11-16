@@ -31,7 +31,10 @@ import sqlight
 /// A delivery's letter, the hook's session, and the events a moved session
 /// already received on the source are core records, read through
 /// `sdk/mail`, `sdk/sessions`, and `albedo/transfer`.
-pub const tables = ["webhook_permissions", "webhook_hooks", "webhook_deliveries"]
+pub const tables = [
+  "webhook_permissions", "webhook_hooks", "webhook_deliveries",
+  "webhook_upgrades",
+]
 
 pub type Actor {
   Human
@@ -136,6 +139,10 @@ CREATE TABLE IF NOT EXISTS webhook_deliveries (
 CREATE UNIQUE INDEX IF NOT EXISTS webhook_event_key ON webhook_deliveries(hook,event_key) WHERE event_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS webhook_pending ON webhook_deliveries(received_at) WHERE delivered_at IS NULL;
 CREATE INDEX IF NOT EXISTS webhook_deliveries_session ON webhook_deliveries(session);
+CREATE TABLE IF NOT EXISTS webhook_upgrades (
+ name TEXT PRIMARY KEY,
+ done_at INTEGER NOT NULL
+);
 "
 
 /// Creates or upgrades the webhook tables, after the inbox they refer to.
@@ -160,16 +167,20 @@ pub fn initialise(
         #("moved_noted", "INTEGER NOT NULL DEFAULT 0"),
       ]),
     )
-    // `filed` is set once the delivery's letter is in the inbox filed under
-    // its hook, or the delivery was delivered before the inbox existed:
-    // `accept` sets it with the letter, and `move_inbox` for older rows.
-    use _ <- result.try(
-      storage.add_columns(connection, "webhook_deliveries", [
-        #("filed", "INTEGER NOT NULL DEFAULT 0"),
-      ]),
-    )
     use _ <- result.try(storage.exec(connection, indexes))
-    move_inbox(db, connection, inbox)
+    use checked <- result.try(storage.rows(
+      connection,
+      "SELECT 1 FROM webhook_upgrades WHERE name='filed'",
+      [],
+      decode.success(Nil),
+    ))
+    use <- bool.guard(checked != [], Ok(Nil))
+    use _ <- result.try(settle(db, connection, inbox, None))
+    storage.run(
+      connection,
+      "INSERT INTO webhook_upgrades(name,done_at) VALUES('filed',?)",
+      [sqlight.int(clock.system_ms())],
+    )
   })
 }
 
@@ -180,80 +191,113 @@ const indexes =
   "
 CREATE INDEX IF NOT EXISTS webhook_deliveries_hook ON webhook_deliveries(hook,id);
 CREATE INDEX IF NOT EXISTS webhook_delivered_before ON webhook_deliveries(hook,id) WHERE delivered_at IS NOT NULL;
-CREATE INDEX IF NOT EXISTS webhook_unfiled ON webhook_deliveries(received_at,id) WHERE filed=0;
+CREATE INDEX IF NOT EXISTS webhook_received ON webhook_deliveries(received_at,id);
+CREATE INDEX IF NOT EXISTS webhook_session_received ON webhook_deliveries(session,received_at,id);
 "
 
-/// How many deliveries `move_inbox` reads at a time.
-const migration_page = 500
+/// The grouping a hook's letters are filed under in the inbox
+/// (`input.Filed`), which receipts page by.
+fn letters_of(hook: String) -> String {
+  "webhook:" <> hook
+}
 
-/// Deliveries accepted before the daemon's mail inbox existed waited in this
-/// table; each becomes the letter it would have been, filed under its hook.
-/// A letter posted before letters were filed is filed under its hook now.
-/// Later deliveries write their filed letter in `accept`. A delivery is
-/// marked `filed` once checked, so this reads only rows no startup has
-/// checked: every row once after an upgrade, a page at a time, and none on
-/// later startups. It runs before the service takes requests, so every
-/// waiting delivery a receipt page reads has its letter.
-fn move_inbox(
+/// How many deliveries `settle` reads at a time.
+const settle_page = 500
+
+/// Gives each delivery of `sessions`, or every delivery for `None`, the
+/// letter `accept` gives a new one: a delivery accepted before the inbox
+/// existed, still waiting, becomes the letter it would have been, and a
+/// letter posted before letters were filed is filed under its hook.
+/// `accept` writes every later delivery's letter filed, so this runs once
+/// when the daemon upgrades (`webhook_upgrades` remembers it) and for the
+/// sessions an import brings, as the import goes live (`transfer.activate`).
+/// It reads a page of deliveries at a time.
+pub fn settle(
   db: storage.Storage,
   connection: sqlight.Connection,
   inbox: input.Inbox,
+  sessions: Option(List(String)),
 ) -> Result(Nil, String) {
+  case sessions {
+    None -> settle_after(db, connection, inbox, None, #("", ""))
+    Some(sessions) ->
+      list.try_each(sessions, fn(session) {
+        settle_after(db, connection, inbox, Some(session), #("", ""))
+      })
+  }
+}
+
+fn settle_after(
+  db: storage.Storage,
+  connection: sqlight.Connection,
+  inbox: input.Inbox,
+  session: Option(String),
+  after: #(String, String),
+) -> Result(Nil, String) {
+  let #(received, id) = after
   use page <- result.try(
     storage.rows(
       connection,
-      "SELECT id,hook,delivered_at IS NULL FROM webhook_deliveries WHERE filed=0 ORDER BY received_at,id LIMIT ?",
-      [sqlight.int(migration_page)],
+      "SELECT id,hook,received_at,delivered_at IS NULL FROM webhook_deliveries WHERE "
+        <> case session {
+        None -> "?1 IS NULL"
+        Some(_) -> "session=?1"
+      }
+        <> " AND (received_at>?2 OR (received_at=?2 AND id>?3)) ORDER BY received_at,id LIMIT ?4",
+      [
+        sqlight.nullable(sqlight.text, session),
+        sqlight.text(received),
+        sqlight.text(id),
+        sqlight.int(settle_page),
+      ],
       {
         use id <- decode.field(0, decode.string)
         use hook <- decode.field(1, decode.string)
-        use waiting <- decode.field(2, sqlight.decode_bool())
-        decode.success(#(id, hook, waiting))
+        use received <- decode.field(2, decode.string)
+        use waiting <- decode.field(3, sqlight.decode_bool())
+        decode.success(#(id, hook, received, waiting))
       },
     ),
   )
-  use <- bool.guard(page == [], Ok(Nil))
-  let ids = list.map(page, fn(row) { row.0 })
-  use letters <- result.try(mail.statuses_in(db, connection, ids))
-  let letters = set.from_list(list.map(letters, fn(letter) { letter.id }))
-  let #(lettered, missing) =
-    list.partition(page, fn(row) { set.contains(letters, row.0) })
-  use _ <- result.try(
-    list.group(lettered, fn(row) { row.1 })
-    |> dict.to_list
-    |> list.try_each(fn(group) {
-      mail.file_in(
-        db,
-        connection,
-        group.0,
-        list.map(group.1, fn(row) { row.0 }),
+  case list.last(page) {
+    Error(Nil) -> Ok(Nil)
+    Ok(last) -> {
+      let ids = list.map(page, fn(row) { row.0 })
+      use letters <- result.try(mail.statuses_in(db, connection, ids))
+      let letters = set.from_list(list.map(letters, fn(letter) { letter.id }))
+      let #(lettered, missing) =
+        list.partition(page, fn(row) { set.contains(letters, row.0) })
+      use _ <- result.try(
+        list.group(lettered, fn(row) { row.1 })
+        |> dict.to_list
+        |> list.try_each(fn(group) {
+          mail.file_in(
+            db,
+            connection,
+            letters_of(group.0),
+            list.map(group.1, fn(row) { row.0 }),
+          )
+        }),
       )
-    }),
-  )
-  use _ <- result.try(
-    list.try_each(missing, fn(row) {
-      let #(id, _, waiting) = row
-      use <- bool.guard(!waiting, Ok(Nil))
-      use delivery <- result.try(storage.one(
-        connection,
-        "SELECT id,hook,name,session,body FROM webhook_deliveries WHERE id=?",
-        [sqlight.text(id)],
-        delivery_decoder(),
-        "webhook delivery " <> id <> " not found",
-      ))
-      inbox.post_in(connection, posted(delivery))
-      |> result.map_error(input.refused_text)
-      |> result.replace(Nil)
-    }),
-  )
-  use _ <- result.try(
-    storage.run(
-      connection,
-      "UPDATE webhook_deliveries SET filed=1 WHERE id IN (SELECT value FROM json_each(?))",
-      [json_list(ids)],
-    ),
-  )
-  move_inbox(db, connection, inbox)
+      use _ <- result.try(
+        list.try_each(missing, fn(row) {
+          let #(id, _, _, waiting) = row
+          use <- bool.guard(!waiting, Ok(Nil))
+          use delivery <- result.try(storage.one(
+            connection,
+            "SELECT id,hook,name,session,body FROM webhook_deliveries WHERE id=?",
+            [sqlight.text(id)],
+            delivery_decoder(),
+            "webhook delivery " <> id <> " not found",
+          ))
+          inbox.post_in(connection, posted(delivery))
+          |> result.map_error(input.refused_text)
+          |> result.replace(Nil)
+        }),
+      )
+      settle_after(db, connection, inbox, session, #(last.2, last.0))
+    }
+  }
 }
 
 /// A delivery as its session reads it: a bounded preview, with the whole
@@ -272,7 +316,7 @@ fn posted(delivery: Delivery) -> input.Input {
     preview,
     preview,
     mail_value.AfterTurn,
-    input.Filed(delivery.id, delivery.hook),
+    input.Filed(delivery.id, letters_of(delivery.hook)),
   )
 }
 
@@ -873,7 +917,7 @@ pub fn receipts(
       }
       "pending" -> {
         use letters <- result.try(
-          mail.undelivered_in(db, connection, hook, after, limit)
+          mail.undelivered_in(db, connection, letters_of(hook), after, limit)
           |> result.map_error(Storage),
         )
         use page <- result.map(lettered(connection, letters))
@@ -881,7 +925,7 @@ pub fn receipts(
       }
       "delivered" -> {
         use letters <- result.try(
-          mail.delivered_in(db, connection, hook, after, limit)
+          mail.delivered_in(db, connection, letters_of(hook), after, limit)
           |> result.map_error(Storage),
         )
         use before <- result.try(query(
@@ -1336,7 +1380,7 @@ fn enqueue(
   let written = {
     use inserted <- result.try(query(
       connection,
-      "INSERT INTO webhook_deliveries(id,hook,name,session,body,body_sha256,event_key,filed) VALUES(?,?,?,?,?,?,?,1) ON CONFLICT DO NOTHING RETURNING id",
+      "INSERT INTO webhook_deliveries(id,hook,name,session,body,body_sha256,event_key) VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id",
       [
         sqlight.text(delivery.id),
         sqlight.text(delivery.hook),

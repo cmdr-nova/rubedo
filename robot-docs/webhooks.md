@@ -52,11 +52,15 @@ A page of pending receipts reads the hook's undelivered letters
 an index that holds only rows in that state, so a page reads about the rows it
 returns, whatever the hook's or its session's history holds.
 
-Deliveries stored before the inbox existed get their letter at startup, and
-letters posted before letters were filed are filed under their hook. Each
-delivery carries `filed` once its letter is filed or it was delivered before the
-inbox: `accept` sets it with the letter, and startup checks older rows a page at
-a time, once, before the service takes requests.
+`ledger.settle` gives older deliveries the letter `accept` gives a new one: a
+delivery stored before the inbox existed, still waiting, gets its letter, and a
+letter posted before letters were filed is filed under its hook. It reads a page
+of deliveries at a time. It runs once when a daemon upgrades, before the service
+takes requests, and `webhook_upgrades`, a table no transfer carries, remembers
+that it ran. It runs again for the sessions an import brings, in the transfer
+adapter's `activate` as the import goes live, so a move from an older daemon
+shows its receipts at once. Filing adds no column to `mail` or
+`webhook_deliveries`, so a move to an older daemon still works.
 
 A delivery to a hook whose session moved to another daemon is refused with
 status 410. The service tells the session once through

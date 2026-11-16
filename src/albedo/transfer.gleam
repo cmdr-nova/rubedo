@@ -1,5 +1,6 @@
 //// Versioned owner declarations and bounded transfer segments.
 
+import albedo/harness/sdk/input
 import albedo/harness/sdk/storage
 import gleam/dynamic/decode
 import gleam/option.{type Option, None, Some}
@@ -149,6 +150,13 @@ pub type Adapter {
     /// An occurrence the source reported, with this owner's numbers moved to
     /// the target's by the import's offsets; others' come back unchanged.
     remap: fn(Occurrence, fn(Sequence) -> Int) -> Occurrence,
+    /// Settles this owner's imported rows of `sessions` (the last argument)
+    /// as the import goes live, inside the activation's transaction on the
+    /// connection it receives. Like `disarm`, it receives the store scoped to
+    /// the adapter's extension, and the daemon's inbox gated by that
+    /// extension's capabilities.
+    activate: fn(storage.Storage, input.Inbox, sqlight.Connection, List(String)) ->
+      Result(Nil, String),
   )
 }
 
@@ -187,6 +195,7 @@ pub fn declare(
     fn(_, _, _) { Ok([]) },
     fn(_, _) { Ok(None) },
     fn(occurrence, _) { occurrence },
+    fn(_, _, _, _) { Ok(Nil) },
   )
 }
 

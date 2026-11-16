@@ -74,8 +74,7 @@ CREATE TABLE IF NOT EXISTS mail (
  payload BLOB,
  dropped_at INTEGER,
  deliver TEXT NOT NULL DEFAULT 'steer' CHECK(deliver IN ('steer','wait','alone','next_turn','attach')),
- key TEXT,
- filed TEXT
+ key TEXT
 );
 CREATE TABLE IF NOT EXISTS mail_remote (
  letter TEXT PRIMARY KEY REFERENCES mail(id) ON DELETE CASCADE,
@@ -117,8 +116,8 @@ CREATE INDEX IF NOT EXISTS mail_waiting ON mail(recipient,position) WHERE delive
 CREATE INDEX IF NOT EXISTS mail_conversation ON mail(recipient,sender,created_at);
 CREATE INDEX IF NOT EXISTS mail_outgoing ON mail(sender,recipient,created_at);
 CREATE INDEX IF NOT EXISTS mail_key ON mail(recipient,key) WHERE key IS NOT NULL;
-CREATE INDEX IF NOT EXISTS mail_filed_undelivered ON mail(filed,id) WHERE filed IS NOT NULL AND delivered_at IS NULL;
-CREATE INDEX IF NOT EXISTS mail_filed_delivered ON mail(filed,id) WHERE filed IS NOT NULL AND delivered_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS mail_key_undelivered ON mail(key,id) WHERE key IS NOT NULL AND delivered_at IS NULL;
+CREATE INDEX IF NOT EXISTS mail_key_delivered ON mail(key,id) WHERE key IS NOT NULL AND delivered_at IS NOT NULL;
 "
 
 pub fn initialise(db: store.Store) -> Result(Nil, String) {
@@ -138,7 +137,6 @@ pub fn initialise(db: store.Store) -> Result(Nil, String) {
           #("deliver", "TEXT NOT NULL DEFAULT 'steer'"),
           #("key", "TEXT"),
           #("held_until", "INTEGER"),
-          #("filed", "TEXT"),
         ]),
       )
       use _ <- result.try(mail_kinds.apply(connection, schema))
@@ -439,7 +437,9 @@ pub type Stored {
     delivery: Delivery,
     latest: Option(String),
     first: Bool,
-    /// The producer's grouping an `input.Filed` letter is filed under.
+    /// The producer's grouping an `input.Filed` letter is filed under,
+    /// kept as its key: a `Latest` key and a grouping are both a key the
+    /// producer chose, and a letter has at most one.
     filed: Option(String),
   )
 }
@@ -508,9 +508,9 @@ fn write(
       "COALESCE((SELECT MAX(position) FROM mail WHERE recipient=?2 AND delivered_at IS NULL AND dropped_at IS NULL),0)+1"
   }
   sqlight.query(
-    "INSERT INTO mail(id,recipient,sender,sender_name,kind,body,created_at,position,display,payload,deliver,key,filed) SELECT ?1,?2,?3,?4,?5,?6,?7,"
+    "INSERT INTO mail(id,recipient,sender,sender_name,kind,body,created_at,position,display,payload,deliver,key) SELECT ?1,?2,?3,?4,?5,?6,?7,"
       <> position
-      <> ",?8,?9,?11,?12,?13 WHERE (SELECT count(*) FROM mail WHERE recipient=?2 AND delivered_at IS NULL AND dropped_at IS NULL)<?10 RETURNING id",
+      <> ",?8,?9,?11,?12 WHERE (SELECT count(*) FROM mail WHERE recipient=?2 AND delivered_at IS NULL AND dropped_at IS NULL)<?10 RETURNING id",
     connection,
     [
       sqlight.text(id),
@@ -524,8 +524,7 @@ fn write(
       sqlight.nullable(sqlight.blob, how.payload),
       sqlight.int(sdk_mail.pending_limit),
       sqlight.text(mail_value.delivery_name(how.delivery)),
-      sqlight.nullable(sqlight.text, how.latest),
-      sqlight.nullable(sqlight.text, how.filed),
+      sqlight.nullable(sqlight.text, option.or(how.latest, how.filed)),
     ],
     decode.field(0, decode.string, decode.success),
   )

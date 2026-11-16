@@ -2,6 +2,7 @@
 
 import albedo/daemon/mail
 import albedo/harness/extensions/webhooks/ledger as webhooks
+import albedo/harness/extensions/webhooks/transfer as webhooks_transfer
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import gleam/bit_array
@@ -10,6 +11,7 @@ import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/option.{None}
+import gleam/result
 import gleam/string
 import gleeunit/should
 import sqlight
@@ -97,26 +99,22 @@ fn ints(db: storage.Storage, sql: String) -> List(Int) {
   found
 }
 
-/// `count` deliveries of `hook` to `infra`, named `<prefix>-00001` on, and
-/// with `filed` as given.
+/// `count` deliveries of `hook` to `infra`, named `<prefix>-00001` on.
 fn deliveries(
   db: storage.Storage,
   hook: String,
   prefix: String,
   count: Int,
-  filed: Int,
 ) -> Nil {
   exec(
     db,
     "WITH RECURSIVE nums(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM nums WHERE n<"
       <> int.to_string(count)
-      <> ") INSERT INTO webhook_deliveries(id,hook,name,session,body,body_sha256,filed) SELECT '"
+      <> ") INSERT INTO webhook_deliveries(id,hook,name,session,body,body_sha256) SELECT '"
       <> prefix
       <> "-'||printf('%05d',n),'"
       <> hook
-      <> "','outage','infra',x'7b7d','',"
-      <> int.to_string(filed)
-      <> " FROM nums",
+      <> "','outage','infra',x'7b7d','' FROM nums",
   )
 }
 
@@ -127,8 +125,9 @@ type Fate {
   Dropped
 }
 
-/// A letter for each of `prefix`'s deliveries, filed under its hook when
-/// `filed`.
+/// A letter for each of `prefix`'s deliveries, filed under its hook as
+/// `accept` files one when `filed`, and unfiled as an older daemon posted
+/// it otherwise.
 fn letters(
   db: storage.Storage,
   prefix: String,
@@ -141,12 +140,12 @@ fn letters(
     Dropped -> #("NULL", "1000")
   }
   let under = case filed {
-    True -> "hook"
+    True -> "'webhook:'||hook"
     False -> "NULL"
   }
   exec(
     db,
-    "INSERT INTO mail(id,recipient,sender_name,kind,body,created_at,delivered_at,dropped_at,filed) SELECT id,'infra','outage','webhook','{}',0,"
+    "INSERT INTO mail(id,recipient,sender_name,kind,body,created_at,delivered_at,dropped_at,key) SELECT id,'infra','outage','webhook','{}',0,"
       <> delivered
       <> ","
       <> dropped
@@ -184,12 +183,12 @@ pub fn a_receipt_page_reads_a_page_not_the_history_test() -> Nil {
     webhooks.create(db, webhooks.Human, "infra", "busy", None)
   let assert Ok(webhooks.Provisioned(quiet, _)) =
     webhooks.create(db, webhooks.Human, "infra", "quiet", None)
-  deliveries(db, busy.id, "a", 10_000, 1)
+  deliveries(db, busy.id, "a", 10_000)
   letters(db, "a", Delivered, True)
-  deliveries(db, busy.id, "d", 10_000, 1)
+  deliveries(db, busy.id, "d", 10_000)
   letters(db, "d", Dropped, True)
   // From before the inbox: delivered, with no letter.
-  deliveries(db, busy.id, "z", 3, 1)
+  deliveries(db, busy.id, "z", 3)
   exec(
     db,
     "UPDATE webhook_deliveries SET delivered_at='2026-01-01T00:00:00.000Z' WHERE id LIKE 'z-%'",
@@ -203,7 +202,7 @@ pub fn a_receipt_page_reads_a_page_not_the_history_test() -> Nil {
   found |> should.equal([])
   { statements <= 3 } |> should.be_true
 
-  deliveries(db, quiet.id, "q", 3, 1)
+  deliveries(db, quiet.id, "q", 3)
   letters(db, "q", Waiting, True)
   let #(statements, found) = page(db, quiet.id, "pending")
   found |> should.equal(["q-00001", "q-00002", "q-00003"])
@@ -229,50 +228,80 @@ pub fn a_receipt_page_reads_a_page_not_the_history_test() -> Nil {
   store.close(storage.ledger(db))
 }
 
-/// Deliveries from before the inbox become letters at startup, filed under
-/// their hook, and letters posted before letters were filed are filed. The
-/// check reads a page at a time and marks what it checked, so a later
-/// startup reads none of the history again.
-pub fn startup_checks_each_delivery_for_its_letter_once_test() -> Nil {
-  let db = database()
-  let assert Ok(webhooks.Provisioned(hook, _)) =
-    webhooks.create(db, webhooks.Human, "infra", "outage", None)
-  // Delivered before the inbox, waiting before the inbox, and lettered.
-  deliveries(db, hook.id, "old", 10_000, 0)
+/// The deliveries an older daemon left: delivered before its inbox
+/// existed, waiting since before it, and posted unfiled, ten thousand of
+/// the first.
+fn older(db: storage.Storage, hook: String) -> Nil {
+  deliveries(db, hook, "old", 10_000)
   exec(
     db,
     "UPDATE webhook_deliveries SET delivered_at='2026-01-01T00:00:00.000Z' WHERE id LIKE 'old-%'",
   )
-  deliveries(db, hook.id, "waiting", 2, 0)
-  deliveries(db, hook.id, "new", 10, 0)
+  deliveries(db, hook, "waiting", 2)
+  deliveries(db, hook, "new", 10)
   letters(db, "new", Delivered, False)
+}
+
+/// Every pending and delivered receipt of `hook` shows, from its first page.
+fn shown(db: storage.Storage, hook: String) -> Nil {
+  let assert Ok(pending) =
+    webhooks.receipts(db, hook, "pending", "", 50) |> result.map(ids)
+  pending |> should.equal(["waiting-00001", "waiting-00002"])
+  let assert Ok(delivered) =
+    webhooks.receipts(db, hook, "delivered", "", 50) |> result.map(ids)
+  // The ten filed letters sort before the deliveries from before the inbox.
+  list.take(delivered, 10)
+  |> list.all(string.starts_with(_, "new-"))
+  |> should.be_true
+  list.length(delivered) |> should.equal(50)
+}
+
+/// A daemon upgrading from one that posted letters unfiled gives each
+/// delivery the filed letter `accept` gives a new one, once: a page at a
+/// time, and on no later startup.
+pub fn an_upgrade_files_each_delivery_once_test() -> Nil {
+  let db = database()
+  let assert Ok(webhooks.Provisioned(hook, _)) =
+    webhooks.create(db, webhooks.Human, "infra", "outage", None)
+  older(db, hook.id)
+  // The home has not upgraded yet.
+  exec(db, "DELETE FROM webhook_upgrades")
 
   let #(first, migrated) =
     counted(db, fn() { webhooks.initialise(db, mail.inbox()) })
   migrated |> should.equal(Ok(Nil))
   // A page of 500 at a time, not a statement per delivery.
   { first < 200 } |> should.be_true
-  let assert Ok(posted) =
-    storage.query(db, fn(connection) {
-      sqlight.query(
-        "SELECT id FROM mail WHERE id LIKE 'waiting-%' OR id LIKE 'old-%' ORDER BY id",
-        connection,
-        [],
-        decode.field(0, decode.string, decode.success),
-      )
-    })
-  posted |> should.equal(["waiting-00001", "waiting-00002"])
-  ints(db, "SELECT count(*) FROM mail WHERE filed='" <> hook.id <> "'")
-  |> should.equal([12])
+  ints(db, "SELECT count(*) FROM mail WHERE id LIKE 'old-%'")
+  |> should.equal([0])
+  shown(db, hook.id)
 
-  // The next startup reads no checked delivery, even one whose letter is
-  // gone since.
-  exec(db, "DELETE FROM mail WHERE id LIKE 'waiting-%'")
+  // The next startup reads none of the history again.
   let #(again, migrated) =
     counted(db, fn() { webhooks.initialise(db, mail.inbox()) })
   migrated |> should.equal(Ok(Nil))
-  { again < 20 } |> should.be_true
-  ints(db, "SELECT count(*) FROM mail WHERE id LIKE 'waiting-%'")
-  |> should.equal([0])
+  { again < 10 } |> should.be_true
+  store.close(storage.ledger(db))
+}
+
+/// Sessions an import brings from an older daemon are settled as the import
+/// goes live, through the transfer adapter, so their receipts show at once.
+pub fn an_import_settles_its_sessions_deliveries_test() -> Nil {
+  let db = database()
+  let assert Ok(webhooks.Provisioned(hook, _)) =
+    webhooks.create(db, webhooks.Human, "infra", "outage", None)
+  older(db, hook.id)
+  webhooks.receipts(db, hook.id, "pending", "", 50)
+  |> should.equal(Ok([]))
+  let adapter = webhooks_transfer.adapter()
+  let #(statements, settled) =
+    counted(db, fn() {
+      storage.query(db, fn(connection) {
+        adapter.activate(db, mail.inbox(), connection, ["infra"])
+      })
+    })
+  settled |> should.equal(Ok(Nil))
+  { statements < 200 } |> should.be_true
+  shown(db, hook.id)
   store.close(storage.ledger(db))
 }

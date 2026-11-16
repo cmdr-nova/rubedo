@@ -10,9 +10,11 @@ import albedo/harness/sdk/session_info
 
 import albedo/clock
 import albedo/daemon/conversation
+import albedo/daemon/mail
 import albedo/daemon/migrations/pending_inputs_inbox
 import albedo/daemon/transfer_files
 import albedo/harness/kernel/journal
+import albedo/harness/sdk/extension
 import albedo/harness/sdk/protect
 import albedo/harness/sdk/store
 import albedo/transfer.{type Adapter, type Occurrence, type Segment}
@@ -1385,6 +1387,21 @@ fn install(
           "UPDATE sessions SET provider=?,protocol=?,config_revision=config_revision+1 WHERE id=?",
           [sqlight.text(name), sqlight.text(protocol), sqlight.text(session)],
         )
+      }),
+    )
+    // Each owner settles the rows it imported, such as webhooks filing the
+    // letters an older daemon posted unfiled.
+    use _ <- result.try(
+      list.try_each(adapters, fn(adapter) {
+        protect.guarded(fn() {
+          adapter.activate(
+            extension.unscoped(ledger),
+            mail.inbox(),
+            db,
+            found.manifest.sessions,
+          )
+        })
+        |> result.map_error(fn(reason) { adapter.name <> ": " <> reason })
       }),
     )
     Ok(#(

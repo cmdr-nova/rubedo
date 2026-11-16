@@ -80,10 +80,14 @@ A producer that shows where its posts stand reads them through
 [`sdk/mail`](../src/albedo/harness/sdk/mail.gleam), not through SQL on `mail`:
 `statuses_in` reads letters by ID, which is a `Once` key, `queued_in` reads the
 letters still waiting for some sessions, and `undelivered_in` and `delivered_in`
-page the letters filed under one grouping by whether they were delivered,
-through indexes on the `filed` column. `file_in` files letters a producer posted
-before it filed them. All run on the caller's connection and need the `Inbox`
-capability. Webhooks reads its deliveries' letters this way
+page the letters filed under one grouping by whether they were delivered. A
+filed letter keeps its grouping as its key, the column a `Latest` key uses, so
+filing adds no column a transfer would carry; partial indexes on the key hold
+the delivered and the undelivered ones apart. Choose a grouping no `Latest` key
+of the recipient can equal, such as a prefixed id. `file_in` files letters a
+producer posted before it filed them, and leaves a letter that has a key alone.
+All run on the caller's connection and need the `Inbox` capability. Webhooks
+reads its deliveries' letters this way
 ([extension storage](extensions.md#extension-storage)).
 
 Letters between agents go through `host.Context.send_mail`, which
