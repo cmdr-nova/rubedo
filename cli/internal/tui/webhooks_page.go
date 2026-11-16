@@ -418,7 +418,7 @@ func (m WebhooksPageModel) browseKey(msg tea.KeyPressMsg) (WebhooksPageModel, te
 			m.Error, m.Notice = "", ""
 			m.Form = newWebhookForm(&hook, m.Sessions, m.SessionID)
 		}
-	case "ctrl+d":
+	case "ctrl+d", "ctrl+x":
 		if selected {
 			m.askHook(daemon.WebhookDelete, hook, "delete", "Its URL will stop working; accepted deliveries stay in the inbox. Delete "+hook.Name+"?")
 		}

@@ -502,7 +502,7 @@ func (m DiscordPageModel) browseKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.
 			m.Error, m.Notice = "", ""
 			m.Form = newDiscordForm(&bot, sessionChoice{Sessions: m.Sessions, Current: m.SessionID})
 		}
-	case "ctrl+d":
+	case "ctrl+d", "ctrl+x":
 		if selected {
 			m.Error = ""
 			m.confirm.ask("delete", bot.ID, "delete", "The bot goes offline and forgets its channels and DM list; the Discord application stays. Delete "+bot.Name+"?")
@@ -623,15 +623,13 @@ func (m DiscordPageModel) dmKey(msg tea.KeyPressMsg) (DiscordPageModel, tea.Cmd)
 			})
 		}
 		return m, nil
-	case "ctrl+x":
-		if selected && kind == "request" {
+	case "ctrl+x", "ctrl+d":
+		switch {
+		case selected && kind == "request" && msg.String() == "ctrl+x":
 			return m.begin("Dismissed. If they DM again, they show up here again.", true, func(ctx context.Context, conn *daemon.Connection) error {
 				return daemon.DismissDiscordRequest(ctx, conn, bot, user)
 			})
-		}
-		return m, nil
-	case "ctrl+d":
-		if selected && kind == "allowed" {
+		case selected && kind == "allowed":
 			m.Error = ""
 			m.confirm.ask("remove", user, "remove", "They will no longer reach the session by DM. Remove "+row.name+"?")
 		}

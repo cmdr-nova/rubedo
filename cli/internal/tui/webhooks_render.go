@@ -101,7 +101,7 @@ func (m WebhooksPageModel) browseHints() []hint {
 	}
 	hints = append(hints, hint{"ctrl+t", "agent access"}, hint{"ctrl+o", "add hook"})
 	if selected {
-		hints = append(hints, hint{"ctrl+e", "edit"}, hint{"ctrl+l", "copy url"}, hint{"ctrl+d", "delete"}, hint{"ctrl+g", "new secret"})
+		hints = append(hints, hint{"ctrl+e", "edit"}, hint{"ctrl+l", "copy url"}, hint{"ctrl+x", "delete"}, hint{"ctrl+g", "new secret"})
 	}
 	return append(hints, hint{"ctrl+r", "refresh"}, hint{"esc", "back"})
 }

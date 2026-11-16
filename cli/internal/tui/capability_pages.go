@@ -342,6 +342,9 @@ func (m CapabilityPageModel) listKey(msg tea.KeyPressMsg) (CapabilityPageModel, 
 		if !mcp && ok && m.canClear(item) {
 			m.askToggle(scopeInherit)
 		}
+		if mcp && ok {
+			m.askDeleteServer(item)
+		}
 	case "ctrl+o":
 		if mcp {
 			m.openForm(false)
@@ -352,7 +355,7 @@ func (m CapabilityPageModel) listKey(msg tea.KeyPressMsg) (CapabilityPageModel, 
 		}
 	case "ctrl+d":
 		if mcp && ok {
-			m.confirm.ask(actionDeleteServer, item.ID, "delete", fmt.Sprintf("Its stored credentials will also be removed. Delete MCP server %s?", item.Title))
+			m.askDeleteServer(item)
 		}
 	case "ctrl+g":
 		if mcp && ok && serverDisabled(item) {
@@ -389,6 +392,11 @@ func (m CapabilityPageModel) enableServer(item capabilityItem) (CapabilityPageMo
 	return m.save(func(gen int) tea.Cmd {
 		return m.saveMCPCmd(mcpSubmission{Name: item.ID, Server: server, Secrets: daemon.MCPSecretsPatch{}}, gen)
 	})
+}
+
+// askDeleteServer asks before removing an MCP server and its credentials.
+func (m *CapabilityPageModel) askDeleteServer(item capabilityItem) {
+	m.confirm.ask(actionDeleteServer, item.ID, "delete", fmt.Sprintf("Its stored credentials will also be removed. Delete MCP server %s?", item.Title))
 }
 
 // askToggle asks before changing a row in one scope, or before dropping
@@ -672,7 +680,7 @@ func (m CapabilityPageModel) hints(item capabilityItem, ok bool) []hint {
 		hints = append(hints, hint{"ctrl+o", "add server"})
 		if ok {
 			hints = append(hints, m.signInHints(item)...)
-			hints = append(hints, hint{"ctrl+e", "edit"}, hint{"ctrl+d", "delete"})
+			hints = append(hints, hint{"ctrl+e", "edit"}, hint{"ctrl+x", "delete"})
 		}
 	}
 	if ok {

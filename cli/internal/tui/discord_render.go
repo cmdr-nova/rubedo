@@ -218,7 +218,7 @@ func (m DiscordPageModel) hints() []hint {
 		case selected && kind == "request":
 			hints = append(hints, hint{"enter", "allow"}, hint{"ctrl+x", "dismiss"})
 		case selected && kind == "allowed":
-			hints = append(hints, hint{"ctrl+d", "remove"})
+			hints = append(hints, hint{"ctrl+x", "remove"})
 		}
 		return append(hints, hint{"ctrl+o", "add person"}, hint{"tab", "channels"}, hint{"ctrl+l", "copy invite"}, hint{"ctrl+e", "edit bot"}, hint{"ctrl+r", "refresh"}, hint{"esc", "bots"})
 	case m.Open != "":
@@ -235,7 +235,7 @@ func (m DiscordPageModel) hints() []hint {
 	}
 	hints = append(hints, hint{"ctrl+o", "add bot"})
 	if selected {
-		hints = append(hints, hint{"ctrl+t", "turn " + onOff(!bot.Enabled)}, hint{"ctrl+e", "edit"}, hint{"ctrl+d", "delete"})
+		hints = append(hints, hint{"ctrl+t", "turn " + onOff(!bot.Enabled)}, hint{"ctrl+e", "edit"}, hint{"ctrl+x", "delete"})
 	}
 	return append(hints, hint{"ctrl+r", "refresh"}, hint{"esc", "back"})
 }
@@ -422,7 +422,7 @@ func (m DiscordPageModel) personDetails(kind, user string, width int) []string {
 		lines := paneTitle(cmp.Or(p.Name, p.UserID), "allowed to DM the session", width)
 		lines = append(lines, factRows("user id", p.UserID, width)...)
 		lines = append(lines, factRows("added", ago(now, p.AddedAt), width)...)
-		return append(append(lines, ""), paneNote("Their DMs reach the session after its current tool call. ctrl+d removes them.", width)...)
+		return append(append(lines, ""), paneNote("Their DMs reach the session after its current tool call. ctrl+x removes them.", width)...)
 	}
 	i := slices.IndexFunc(m.DMs.Requests, func(r daemon.DiscordRequest) bool { return r.UserID == user })
 	if i < 0 {

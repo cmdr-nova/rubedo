@@ -439,7 +439,7 @@ fn actions(session: String) -> List(client_api.Action) {
     client_api.Action(
       id: "delete",
       label: "delete",
-      keyboard_hint: "ctrl+d",
+      keyboard_hint: "ctrl+x",
       confirmation: Some("Delete this item?"),
       fields: [],
       operation: client_api.Operation(

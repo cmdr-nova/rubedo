@@ -386,7 +386,7 @@ pub fn page(
       client_api.Action(
         id: "unlink",
         label: "unlink",
-        keyboard_hint: "ctrl+d",
+        keyboard_hint: "ctrl+x",
         confirmation: Some(
           "Unlink this workspace? Its memory and work items will remain.",
         ),
