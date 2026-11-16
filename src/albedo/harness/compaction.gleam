@@ -1063,16 +1063,16 @@ pub fn sized_observation(
   after: Int,
 ) -> Observation {
   Observation(
-    strategy,
-    status,
-    source,
-    history_source,
-    Some(100 - trigger_percent),
-    capacity,
-    Some(size.total_tokens(total)),
-    Some(size.describe_total(total)),
-    Some(before),
-    Some(after),
+    strategy:,
+    status:,
+    source:,
+    history_source:,
+    trigger_tokens: option.map(capacity, trigger_tokens(_, trigger_percent)),
+    input_limit_tokens: capacity,
+    estimated_input_tokens: Some(size.total_tokens(total)),
+    estimate_method: Some(size.describe_total(total)),
+    before_items: Some(before),
+    after_items: Some(after),
   )
 }
 
