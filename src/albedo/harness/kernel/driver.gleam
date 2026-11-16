@@ -265,6 +265,29 @@ pub type StopWaiter {
   )
 }
 
+pub type AskKind {
+  JobList
+  JobRead
+  CellClaim
+}
+
+fn ask_name(kind: AskKind) -> String {
+  case kind {
+    JobList -> "job_list"
+    JobRead -> "job_read"
+    CellClaim -> "cell_claim"
+  }
+}
+
+fn parse_ask(name: String) -> Option(AskKind) {
+  case name {
+    "job_list" -> Some(JobList)
+    "job_read" -> Some(JobRead)
+    "cell_claim" -> Some(CellClaim)
+    _ -> None
+  }
+}
+
 pub type Asker {
   Asker(reply: Subject(Result(String, String)), timer: Timer)
 }
@@ -437,7 +460,7 @@ pub type Request {
   OpenClaims(reply: Subject(Nil))
   Ask(
     reply: Subject(Result(String, String)),
-    kind: String,
+    kind: AskKind,
     fields: List(#(String, Json)),
     within: Within,
   )
@@ -640,7 +663,7 @@ pub fn stop_job(kernel: Kernel, id: String) -> Result(Nil, String) {
 
 /// The kernel's job book as the kernel's own JSON reply.
 pub fn job_list(kernel: Kernel) -> Result(String, String) {
-  ask(kernel, "job_list", [], Within(ask_timeout_ms))
+  ask(kernel, JobList, [], Within(ask_timeout_ms))
 }
 
 /// One page of a job's output. `offset` is None for the page that ends it.
@@ -655,7 +678,7 @@ pub fn job_read(
     None -> fields
     Some(at) -> [#("offset", json.int(at)), ..fields]
   }
-  ask(kernel, "job_read", fields, Within(ask_timeout_ms))
+  ask(kernel, JobRead, fields, Within(ask_timeout_ms))
 }
 
 /// Starts the deadline every `cell_claim` until the next call shares, so one
@@ -668,12 +691,12 @@ pub fn open_claims(kernel: Kernel) -> Nil {
 /// A cell whose call a restart lost: the kernel's done frame for it, after
 /// backgrounding it if it still runs, as the kernel's own JSON reply.
 pub fn cell_claim(kernel: Kernel, id: String) -> Result(String, String) {
-  ask(kernel, "cell_claim", [#("cell", json.string(id))], Claims)
+  ask(kernel, CellClaim, [#("cell", json.string(id))], Claims)
 }
 
 fn ask(
   kernel: Kernel,
-  kind: String,
+  kind: AskKind,
   fields: List(#(String, Json)),
   within: Within,
 ) -> Result(String, String) {
@@ -1709,7 +1732,7 @@ fn requested(request: Request, state: State) -> Nil {
       let rid = "ask-" <> int.to_string(native.unique())
       let frame =
         json.object([
-          #("type", json.string(kind)),
+          #("type", json.string(ask_name(kind))),
           #("id", json.string(rid)),
           ..fields
         ])
@@ -2376,6 +2399,7 @@ fn frame_type(frame: Dynamic) -> String {
 /// One kernel frame. Test supports drive this directly.
 pub fn handle_frame(frame: Dynamic, state: State) -> State {
   let kind = frame_type(frame)
+  let ask = parse_ask(kind)
   let id = field_string(frame, "id")
   case kind, id, state.active {
     "done", Some(id), Some(active) if active.id == id -> {
@@ -2445,9 +2469,8 @@ pub fn handle_frame(frame: Dynamic, state: State) -> State {
           State(..state, stopping: dict.delete(state.stopping, id))
         }
       }
-    "job_list", Some(rid), _
-    | "job_read", Some(rid), _
-    | "cell_claim", Some(rid), _
+    _, Some(rid), _
+      if ask == Some(JobList) || ask == Some(JobRead) || ask == Some(CellClaim)
     ->
       case dict.get(state.asking, rid) {
         // Answered after its deadline. The turn took the stand-in, so a

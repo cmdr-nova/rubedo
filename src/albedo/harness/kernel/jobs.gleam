@@ -16,13 +16,33 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
+pub type JobState {
+  Running
+  Exited
+}
+
+pub fn state_name(state: JobState) -> String {
+  case state {
+    Running -> "running"
+    Exited -> "exited"
+  }
+}
+
+fn parse_state(name: String) -> Result(JobState, Nil) {
+  case name {
+    "running" -> Ok(Running)
+    "exited" -> Ok(Exited)
+    _ -> Error(Nil)
+  }
+}
+
 /// One job. `state` is `running` or `exited`; times are wall-clock
 /// milliseconds, and `bytes` is everything the job has written.
 pub type Record {
   Record(
     id: String,
     command: String,
-    state: String,
+    state: JobState,
     exit_code: Option(Int),
     timed_out: Bool,
     service: Bool,
@@ -218,7 +238,8 @@ fn saved(home: String, session: String) -> Result(List(Saved), Failure) {
 fn record() -> decode.Decoder(Record) {
   use id <- decode.field("id", decode.string)
   use command <- decode.field("command", decode.string)
-  use state <- decode.field("state", decode.string)
+  use state_name <- decode.field("state", decode.string)
+  let state = parse_state(state_name) |> result.unwrap(Running)
   use exit_code <- decode.field("exit_code", decode.optional(decode.int))
   use timed_out <- decode.field("timed_out", decode.bool)
   use service <- decode.field("service", decode.bool)
@@ -250,7 +271,7 @@ pub fn record_json(job: Record) -> json.Json {
   json.object([
     #("id", json.string(job.id)),
     #("command", json.string(job.command)),
-    #("state", json.string(job.state)),
+    #("state", json.string(state_name(job.state))),
     #("exit_code", json.nullable(job.exit_code, json.int)),
     #("timed_out", json.bool(job.timed_out)),
     #("service", json.bool(job.service)),
