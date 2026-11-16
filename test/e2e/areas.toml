@@ -63,6 +63,14 @@
   "account_migration_test.py",
   "python_test.py",
 ]
+# Group publication and crash recovery of settings and credentials.
+"packages/albedo_file/src/albedo_file/journal.gleam" = [
+  "settings_test.py",
+  "daemon_test.py",
+  "credentials_test.py",
+  "accounts_test.py",
+  "account_migration_test.py",
+]
 "packages/albedo_file/src/albedo_file/revision.gleam" = [
   "model_catalogs_test.py",
 ]

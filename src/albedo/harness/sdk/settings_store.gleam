@@ -3,10 +3,12 @@
 //// credential mutation holds the home's lock. A lock holder recovers a
 //// committed group before it reads or writes settings.
 ////
-//// Publication is one durable recovery record, `.settings-recovery`. It holds
-//// the replacement bytes, so recovery does not depend on a temporary file
-//// surviving a rename or process failure. Once the record and its name are
-//// durable, recovery completes the replacement rather than undoing it.
+//// Publication is one durable recovery record, `.settings-recovery`, written
+//// and replayed by `albedo_file/journal`. It holds the replacement bytes, so
+//// recovery does not depend on a temporary file surviving a rename or
+//// process failure. Once the record and its name are durable, recovery
+//// completes the replacement rather than undoing it. This module decides
+//// which documents a group may replace, their limits, and the messages.
 ////
 //// `load`, `section`, `commit` and `lock` report failures as values. The
 //// older `read`, `object`, `commit_group` and `check` raise a settings
@@ -14,8 +16,8 @@
 //// settings failure into its message and any other crash, including a Gleam
 //// `panic` or failed `let assert`, into `"invalid settings"`.
 
-import albedo_file
 import albedo_file/info as file_info
+import albedo_file/journal
 import albedo_json
 import albedo_process/lock as key_lock
 import albedo_protect
@@ -24,11 +26,9 @@ import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
-import gleam/int
 import gleam/json
 import gleam/list
 import gleam/result
-import gleam/string
 
 /// The largest `capabilities.json` the store reads or publishes.
 pub const capability_bytes = 1_048_576
@@ -150,92 +150,51 @@ fn directory(home: String) -> String {
 
 // ---- recovery ---------------------------------------------------------------
 
+/// The home's group publication journal, `.settings-recovery`. Its record is
+/// the term `{settings_group, 1, Documents}`, which a record written before
+/// the journal moved into `albedo_file` still is.
+fn journal(home: String) -> journal.Journal(StoreError) {
+  journal.Journal(
+    directory: home,
+    record: ".settings-recovery",
+    tag: "settings_group",
+    limit: record_bytes,
+    check: validate,
+  )
+}
+
 /// Finish a committed group left by an interrupted publication, then remove
 /// its record. A home without a record has nothing to do. Errors name the
 /// failed step only.
 pub fn recover(home: String) -> Result(Nil, String) {
-  let journal = join(home, ".settings-recovery")
-  case file_info.read_link(journal) {
-    Error(file_info.Missing) -> Ok(Nil)
-    Error(file_info.Unreadable(_)) ->
-      Error("settings recovery record is unsafe or unreadable")
-    Ok(info) ->
-      case
-        info.kind == file_info.Regular
-        && info.size <= record_bytes
-        && int.bitwise_and(info.mode, 0o077) == 0
-      {
-        False -> Error("settings recovery record is unsafe or unreadable")
-        True ->
-          replay(home, journal)
-          |> result.map_error(fn(failure) {
-            "settings recovery could not complete: "
-            <> case failure {
-              Unavailable(step) -> step
-              Refused -> "the record is invalid"
-            }
-          })
-      }
+  journal.recover(journal(home)) |> result.map_error(recovery_reason)
+}
+
+/// A recovery failure's message. It never holds the record's bytes, which
+/// can include credentials.
+fn recovery_reason(failure: journal.RecoveryError(StoreError)) -> String {
+  case failure {
+    journal.UnsafeRecord -> "settings recovery record is unsafe or unreadable"
+    journal.InvalidRecord | journal.RefusedRecord(Refused) ->
+      "settings recovery could not complete: the record is invalid"
+    journal.RefusedRecord(Unavailable(reason)) ->
+      "settings recovery could not complete: " <> reason
+    journal.RecoveryFailed(step, reason) ->
+      "settings recovery could not complete: " <> failed(step, reason)
   }
 }
 
-fn replay(home: String, journal: String) -> Result(Nil, StoreError) {
-  use bytes <- result.try(
-    read_file(journal)
-    |> result.map_error(fn(reason) {
-      Unavailable(failed("read the recovery record", atom.to_dynamic(reason)))
-    }),
-  )
-  use documents <- result.try(record(bytes))
-  use _ <- result.try(validate(documents))
-  use _ <- result.try(publish(home, documents))
-  use _ <- result.try(
-    posix("delete the recovery record", delete(journal))
-    |> result.map_error(Unavailable),
-  )
-  sync_directory(home)
-}
-
-/// The record's documents. A record that is not the term `commit` writes is
-/// refused.
-fn record(bytes: BitArray) -> Result(Dict(String, BitArray), StoreError) {
-  use term <- result.try(
-    albedo_protect.attempt(fn() { binary_to_term(bytes, [Safe]) })
-    |> result.replace_error(Refused),
-  )
-  let decoder = {
-    use tag <- decode.field(0, atom.decoder())
-    use version <- decode.field(1, decode.int)
-    use documents <- decode.field(
-      2,
-      decode.dict(decode.string, decode.bit_array),
-    )
-    case tag == atom.create("settings_group") && version == 1 {
-      True -> decode.success(documents)
-      False -> decode.failure(documents, "settings group record")
-    }
+/// A step's failure, naming its POSIX reason.
+fn failed(step: journal.Step, reason: Atom) -> String {
+  let step = case step {
+    journal.WriteRecord -> "write the recovery record"
+    journal.ReadRecord -> "read the recovery record"
+    journal.WriteFile(file) -> "write " <> file
+    journal.DeleteRecord -> "delete the recovery record"
+    journal.OpenDirectory -> "open the settings directory"
+    journal.SyncDirectory -> "sync the settings directory"
   }
-  decode.run(term, decoder) |> result.replace_error(Refused)
-}
-
-/// Replace each destination in name order, then sync the directory.
-fn publish(
-  home: String,
-  documents: Dict(String, BitArray),
-) -> Result(Nil, StoreError) {
-  use _ <- result.try(
-    dict.to_list(documents)
-    |> list.sort(fn(first, second) { string.compare(first.0, second.0) })
-    |> list.try_each(fn(document) {
-      let #(file, bytes) = document
-      case albedo_file.write_private(join(home, file), bytes) {
-        Ok(Nil) -> Ok(Nil)
-        Error(albedo_file.WriteError(reason)) ->
-          Error(Unavailable(failed("write " <> file, atom.to_dynamic(reason))))
-      }
-    }),
-  )
-  sync_directory(home)
+  step <> " failed (" <> atom.to_string(reason) <> ")"
 }
 
 // ---- publication ------------------------------------------------------------
@@ -252,23 +211,16 @@ pub fn commit(
   documents: Dict(String, Dynamic),
 ) -> Result(Nil, StoreError) {
   let documents = dict.map_values(documents, fn(_, value) { encode(value) })
-  use _ <- result.try(validate(documents))
-  let journal = join(home, ".settings-recovery")
-  use _ <- result.try(recover(home) |> result.map_error(Unavailable))
-  use _ <- result.try(
-    albedo_file.write_private(
-      journal,
-      term_to_binary(SettingsGroup(1, documents)),
-    )
-    |> result.replace_error(Unavailable("could not publish settings")),
-  )
-  use _ <- result.try(sync_directory(home))
-  recover(home) |> result.map_error(Unavailable)
-}
-
-/// The record term, `{settings_group, 1, Documents}` as Erlang sees it.
-type Record {
-  SettingsGroup(version: Int, documents: Dict(String, BitArray))
+  journal.commit(journal(home), documents)
+  |> result.map_error(fn(failure) {
+    case failure {
+      journal.Refused(refusal) -> refusal
+      journal.Unrecovered(failure) -> Unavailable(recovery_reason(failure))
+      journal.Failed(journal.WriteRecord, _) ->
+        Unavailable("could not publish settings")
+      journal.Failed(step, reason) -> Unavailable(failed(step, reason))
+    }
+  })
 }
 
 fn validate(documents: Dict(String, BitArray)) -> Result(Nil, StoreError) {
@@ -299,43 +251,6 @@ fn is_object(bytes: BitArray) -> Bool {
   case json.parse_bits(bytes, decode.dynamic) {
     Ok(value) -> is_map(value)
     Error(_) -> False
-  }
-}
-
-fn sync_directory(home: String) -> Result(Nil, StoreError) {
-  use device <- result.try(
-    open(home, [
-      atom.create("read"),
-      atom.create("raw"),
-      atom.create("directory"),
-    ])
-    |> result.map_error(fn(reason) {
-      Unavailable(failed("open the settings directory", reason))
-    }),
-  )
-  let synced = posix("sync the settings directory", sync(device))
-  let _ = close(device)
-  synced |> result.map_error(Unavailable)
-}
-
-/// `ok` as `Ok(Nil)`, and `{error, Reason}` as the step's failure.
-fn posix(step: String, outcome: Dynamic) -> Result(Nil, String) {
-  case outcome == atom.to_dynamic(atom.create("ok")) {
-    True -> Ok(Nil)
-    False ->
-      Error(failed(
-        step,
-        decode.run(outcome, decode.at([1], decode.dynamic))
-          |> result.unwrap(outcome),
-      ))
-  }
-}
-
-/// A step's failure, naming a POSIX reason when there is one.
-fn failed(step: String, reason: Dynamic) -> String {
-  case decode.run(reason, atom.decoder()) {
-    Ok(reason) -> step <> " failed (" <> atom.to_string(reason) <> ")"
-    Error(_) -> step <> " failed"
   }
 }
 
@@ -488,10 +403,6 @@ pub fn to_dynamic(value: a) -> Dynamic
 
 // ---- natives ----------------------------------------------------------------
 
-type TermOption {
-  Safe
-}
-
 /// Marks `key` held in this process while `run` runs, clearing it however
 /// `run` ends. A run that crashes inside a process that survives, because a
 /// caller caught the crash, must still clear its mark, or later calls in that
@@ -521,12 +432,6 @@ fn unsafe_object(value: Dynamic) -> Dict(String, Dynamic)
 @external(erlang, "erlang", "is_map")
 fn is_map(value: Dynamic) -> Bool
 
-@external(erlang, "erlang", "term_to_binary")
-fn term_to_binary(term: Record) -> BitArray
-
-@external(erlang, "erlang", "binary_to_term")
-fn binary_to_term(bytes: BitArray, options: List(TermOption)) -> Dynamic
-
 @external(erlang, "unicode", "characters_to_binary")
 fn characters_to_binary(path: String) -> String
 
@@ -539,12 +444,6 @@ fn absname(path: String) -> String
 @external(erlang, "filename", "join")
 fn join(directory: String, name: String) -> String
 
-@external(erlang, "file", "read_file")
-fn read_file(path: String) -> Result(BitArray, Atom)
-
-@external(erlang, "file", "delete")
-fn delete(path: String) -> Dynamic
-
 type Device
 
 @external(erlang, "file", "open")
@@ -552,9 +451,6 @@ fn open(path: String, modes: List(Atom)) -> Result(Device, Dynamic)
 
 @external(erlang, "file", "read")
 fn read_device(device: Device, size: Int) -> Dynamic
-
-@external(erlang, "file", "sync")
-fn sync(device: Device) -> Dynamic
 
 @external(erlang, "file", "close")
 fn close(device: Device) -> Dynamic
