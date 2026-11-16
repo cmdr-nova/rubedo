@@ -131,8 +131,12 @@ effort.
 - Antigravity picks the nearest of the variant tiers the model lists, and takes
   the level as asked for a model listing none.
 
-A generated title asks for `none`, which a provider sends as the lowest level
-the model takes. The request ledger records the effort a request asked for.
+A summarizer request of its own (`loop.separate`: lcm leaves and merges,
+persistent-agent consolidation, rolling and rewind summaries) asks for `medium`.
+Replayed summaries and the persistent-agent memory request keep the turn's
+effort, because they read the turn's cached prefix. A generated title asks for
+`none`, which a provider sends as the lowest level the model takes. The request
+ledger records the effort a request asked for.
 
 New sessions save `inherit` when effort is omitted or null. Existing saved
 levels remain explicit overrides. Existing null choices retain their legacy

@@ -2052,7 +2052,9 @@ fn cached(state: Loop) -> Bool {
 /// that model's wire replays them. The session's tools ride along because a
 /// provider may refuse tool calls in a request that defines none; the
 /// summary asks for none, and since nothing sends this prefix again, it
-/// writes no cache.
+/// writes no cache. It asks for medium effort, which the provider maps onto
+/// what the model takes; a replayed request keeps the turn's effort, part of
+/// the prefix it reads.
 fn separate(
   state: Loop,
   model: String,
@@ -2083,7 +2085,7 @@ fn separate(
   let base =
     request_for(
       model,
-      state.effort,
+      Some(types.Medium),
       state.prepared,
       state.upstream.images,
       Prompt(instructions, 0, []),

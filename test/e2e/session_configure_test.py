@@ -178,6 +178,46 @@ class SessionConfigureTest(unittest.TestCase):
             self.provider.requests[-1]["request"]["reasoning"]["effort"], "high"
         )
 
+    def summary_effort(self, user_text):
+        """Rewinds to `user_text` with a summary and returns the effort the
+        summarizer's request sent."""
+        items = self.read(f"/sessions/{self.session}/history?view=checkpoints")["items"]
+        checkpoint = next(
+            item["checkpoint_id"]
+            for item in items
+            if item["preview"]["text"] == user_text
+        )
+        start = len(self.provider.requests)
+        with self.app.api(
+            f"/sessions/{self.session}/rewind",
+            {"checkpoint_id": checkpoint, "summary": {}},
+            method="POST",
+        ) as response:
+            json.load(response)
+        asked = next(
+            record["request"]
+            for record in self.provider.requests[start:]
+            if "<newly-evicted-history>" in json.dumps(record["request"])
+        )
+        return asked["reasoning"].get("effort")
+
+    def test_a_summary_asks_for_medium_at_the_nearest_level_the_model_lists(self):
+        # Turns keep the session's effort; a summary of its own asks for
+        # medium, which a model without it gets as its nearest lower level.
+        self.app.prompt(self.session, "first question").close()
+        self.app.idle(self.session)
+        self.turn()
+        self.assertEqual(
+            self.provider.requests[-1]["request"]["reasoning"]["effort"], "high"
+        )
+        self.assertEqual(self.summary_effort("prepare a request"), "low")
+        self.app.patch_session(self.session, {"model": "second"})
+        self.turn()
+        self.assertEqual(
+            self.provider.requests[-1]["request"]["reasoning"]["effort"], "high"
+        )
+        self.assertEqual(self.summary_effort("prepare a request"), "medium")
+
     def test_profile_edit_cannot_send_unsupported_inherited_effort(self):
         self.app.patch_session(self.session, {"effort": "default", "model": "third"})
         # Start with a valid inherited profile, then change it under the session.
