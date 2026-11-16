@@ -75,6 +75,13 @@ after-commit order are the same as a direct call. Daemon modules call
 keep an inbox in process-wide state, and do not build another one in an
 extension.
 
+A producer that shows where its posts stand reads them through
+[`sdk/mail`](../src/albedo/harness/sdk/mail.gleam), not through SQL on `mail`:
+`statuses_in` reads letters by ID, which is a `Once` key, and `queued_in` reads
+the letters still waiting for some sessions. Both run on the caller's connection
+and need the `Inbox` capability. Webhooks reads its deliveries' letters this way
+([extension storage](extensions.md#extension-storage)).
+
 Letters between agents go through `host.Context.send_mail`, which
 [`kernels.gleam`](../src/albedo/harness/runtime/kernels.gleam) binds to the
 calling session and [`forwarding.send`](../src/albedo/daemon/forwarding.gleam).

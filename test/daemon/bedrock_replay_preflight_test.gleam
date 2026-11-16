@@ -136,7 +136,6 @@ fn fake_provider() -> extension.Extension {
     ],
     extension.no_initialise,
     tables: [],
-    reads: [],
     uses: [],
   )
 }

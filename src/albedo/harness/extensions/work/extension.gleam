@@ -88,7 +88,6 @@ pub fn extension() -> harness_extension.Extension {
     ],
     harness_extension.storage_initialise(work.initialise),
     tables: work.tables,
-    reads: [],
     uses:,
   )
 }

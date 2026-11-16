@@ -1,7 +1,9 @@
 //// Versioned owner declarations and bounded transfer segments.
 
 import albedo/harness/sdk/storage
-import gleam/option.{type Option, None}
+import gleam/dynamic/decode
+import gleam/option.{type Option, None, Some}
+import gleam/result
 import sqlight
 
 /// Rows of one table a transfer carries. `filter_sql` selects them using the
@@ -186,6 +188,31 @@ pub fn declare(
     fn(_, _) { Ok(None) },
     fn(occurrence, _) { occurrence },
   )
+}
+
+/// The occurrence of `kind` under `origin` and `key` that the daemon a
+/// session moved from ran after its export, when the import recorded one,
+/// read on the caller's connection inside its transaction. It reads no
+/// session's data, so it needs no capability.
+pub fn occurred_in(
+  _db: storage.Storage,
+  connection: sqlight.Connection,
+  kind: String,
+  origin: String,
+  key: String,
+) -> Result(Option(Occurrence), String) {
+  storage.rows(
+    connection,
+    "SELECT detail FROM transfer_occurrences WHERE kind=? AND origin=? AND key=?",
+    [sqlight.text(kind), sqlight.text(origin), sqlight.text(key)],
+    decode.field(0, decode.optional(decode.string), decode.success),
+  )
+  |> result.map(fn(found) {
+    case found {
+      [detail, ..] -> Some(Occurrence(kind, origin, key, detail))
+      [] -> None
+    }
+  })
 }
 
 /// One immutable segment: a table's rows or one file, with its SHA-256.

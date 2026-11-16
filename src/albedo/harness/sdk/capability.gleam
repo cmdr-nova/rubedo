@@ -131,6 +131,13 @@ pub const functions = [
   #("albedo/harness/worktree", "remove", Sessions),
   #("albedo/harness/worktree", "running_occupant", Sessions),
   #("albedo/harness/kernel/resources", "recorded_kernels", Sessions),
+  #("albedo/harness/sdk/sessions", "find", Sessions),
+  #("albedo/harness/sdk/sessions", "all", Sessions),
+  #("albedo/harness/sdk/sessions", "occupied", Sessions),
+  #("albedo/harness/sdk/mail", "requested", Mail),
+  #("albedo/harness/sdk/mail", "requested", Sessions),
+  #("albedo/harness/sdk/mail", "statuses_in", Inbox),
+  #("albedo/harness/sdk/mail", "queued_in", Inbox),
   #("albedo/harness/sdk/family", "set_role", SessionControl),
   #("albedo/harness/sdk/family", "set_verifier", SessionControl),
 ]
@@ -145,7 +152,9 @@ pub const functions = [
 /// read of the capability, but flags a missing declaration only where the
 /// handle comes from a context that carries no session, since it cannot
 /// tell which session a variable names. Family facts, such as a role or a
-/// name, and image payloads read by content hash are not listed.
+/// name, and image payloads read by content hash are not listed. One entry
+/// reads no history: `sessions.describe` answers a session's workspace,
+/// which every `Sessions` listing shows, so it is listed under `Sessions`.
 pub const session_functions = [
   #("albedo/harness/sdk/history", "get", History),
   #("albedo/harness/sdk/history", "acp_marker", History),
@@ -155,6 +164,9 @@ pub const session_functions = [
   #("albedo/harness/sdk/history", "rows_before", History),
   #("albedo/harness/sdk/history", "fold_sources", History),
   #("albedo/harness/sdk/history", "uploaded_image", History),
+  #("albedo/harness/sdk/history", "seqs", History),
+  #("albedo/harness/sdk/history", "spans", History),
+  #("albedo/harness/sdk/history", "context_use", History),
   #("albedo/harness/sdk/search", "page", History),
   #("albedo/harness/sdk/search", "page_without", History),
   #("albedo/harness/sdk/search", "running_call", History),
@@ -170,6 +182,8 @@ pub const session_functions = [
   #("albedo/harness/kernel/journal", "recent", History),
   #("albedo/harness/kernel/journal", "trace", History),
   #("albedo/harness/kernel/journal", "saved_trace", History),
+  // A session's workspace: every `Sessions` listing shows it already.
+  #("albedo/harness/sdk/sessions", "describe", Sessions),
 ]
 
 /// The capabilities `functions` lists for `function` of `module`, all of

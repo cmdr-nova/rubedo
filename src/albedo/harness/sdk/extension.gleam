@@ -818,15 +818,10 @@ pub type Extension {
     /// the extension's `storage.Storage` handle to them, and the table
     /// ownership lint checks the extension's SQL against them. Declare them
     /// in a `pub const tables` in the extension's directory and pass that
-    /// constant here (robot-docs/extensions.md).
+    /// constant here (robot-docs/extensions.md). The extension's SQL names
+    /// no other table: it reads and changes core tables through typed core
+    /// and SDK operations that take its handle.
     tables: List(String),
-    /// The core tables this extension's SQL reads but never writes: tables
-    /// the daemon creates, not an extension. The table ownership lint lets
-    /// the extension name them only in a read position, and refuses a table
-    /// an extension creates. Write a core table through a typed core or SDK
-    /// operation. Declare them in a `pub const reads` in the extension's
-    /// directory and pass that constant here, or `[]`.
-    reads: List(String),
     /// The host capabilities this extension's code uses (`sdk/capability`).
     /// The host replaces each capability it does not declare with a denying
     /// stand-in in every context it passes the extension, and the
@@ -1279,7 +1274,6 @@ pub fn python_module(
     [ToolPlugin(instructions, [], [module], [])],
     no_initialise,
     tables: [],
-    reads: [],
     uses: [],
   )
 }

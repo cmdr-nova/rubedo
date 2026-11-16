@@ -146,7 +146,13 @@ fn fork_in(
   use pending <- result.try(unmatched_calls(rows))
   let title = prefix_title(rows)
   use _ <- result.try(insert_session(db, source, branch_id, title))
-  use _ <- result.try(copy_prefix(db, source_id, branch_id, checkpoint, rows))
+  use copies <- result.try(copy_prefix(
+    db,
+    source_id,
+    branch_id,
+    checkpoint,
+    rows,
+  ))
   use _ <- result.try(follow.apply(
     followers,
     db,
@@ -155,6 +161,7 @@ fn fork_in(
       branch_id,
       checkpoint,
       list.map(rows, fn(row) { row.seq }),
+      copies,
     ),
   ))
   use _ <- result.try(copy_selection(db, source_id, branch_id))
@@ -454,7 +461,7 @@ fn copy_prefix(
   branch_id: String,
   checkpoint: Int,
   rows: List(Row),
-) -> Result(Nil, String) {
+) -> Result(List(Int), String) {
   use _ <- result.try(store.run(
     db,
     // A branch starts with no rename notes, so the rows it copies carry the
@@ -513,6 +520,7 @@ fn copy_prefix(
       }
     }
   })
+  |> result.replace(positions)
 }
 
 /// The cell a tool result reports, when it is a cell's.

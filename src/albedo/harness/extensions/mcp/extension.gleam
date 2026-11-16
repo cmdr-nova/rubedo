@@ -194,7 +194,6 @@ pub fn configured_extension() -> extension.Extension {
     ],
     extension.storage_initialise(initialise_catalogues),
     tables: tables,
-    reads: [],
     uses: [],
   )
 }
@@ -215,7 +214,6 @@ pub fn editor_extension() -> extension.Extension {
     ],
     fn(_) { Ok(Nil) },
     tables: [],
-    reads: [],
     uses: editor_uses,
   )
 }

@@ -186,7 +186,6 @@ pub fn blocked_preparations_leave_session_capture_responsive_test() -> Nil {
         store.query(storage.ledger(scope), link.apply)
       }),
       tables: [],
-      reads: [],
       uses: [],
     )
   let assert Ok(host) = runtime.start_with_extensions(":memory:", [held])

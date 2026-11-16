@@ -51,7 +51,6 @@ pub fn extension() -> extension.Extension {
     ],
     initialise: extension.no_initialise,
     tables: [],
-    reads: [],
     uses: [],
   )
 }
@@ -204,7 +203,7 @@ its useful behavior and relevant failure or cleanup cases. Follow the
 ## Choose the contributions
 
 Declare the extension's name, description, requirements, plugins, initializer,
-tables, core reads, and capabilities with
+tables, and capabilities with
 [`extension.Extension`](../src/albedo/harness/sdk/extension.gleam). Keep
 declarations free of I/O and environment capture. A sealed build caches them.
 

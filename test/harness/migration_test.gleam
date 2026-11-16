@@ -50,7 +50,6 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
         ))
       }),
       tables: [],
-      reads: [],
       uses: [],
     ),
     extension.Extension(
@@ -76,7 +75,6 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
         store.write(ledger, "INSERT INTO owner(revision) VALUES(2)", [])
       }),
       tables: [],
-      reads: [],
       uses: [],
     ),
   ]

@@ -54,17 +54,12 @@ pub fn extension() -> extension.Extension {
     ],
     extension.storage_initialise(ledger.initialise),
     tables:,
-    reads:,
     uses:,
   )
 }
 
 /// The table this extension keeps its jobs in.
 pub const tables = ["schedules"]
-
-/// The core table its SQL reads: due jobs skip sessions a transfer is
-/// still importing.
-pub const reads = ["sessions"]
 
 /// The registry's dispatcher delivers each due occurrence and advances it
 /// through the job it came from.

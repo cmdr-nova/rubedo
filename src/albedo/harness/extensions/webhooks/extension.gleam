@@ -47,7 +47,6 @@ pub fn extension() -> extension.Extension {
     ],
     fn(setup: extension.Setup) { ledger.initialise(setup.storage, setup.inbox) },
     tables: ledger.tables,
-    reads: ledger.reads,
     uses:,
   )
 }

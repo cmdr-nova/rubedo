@@ -147,6 +147,10 @@ The existing SDK modules are:
   provider contracts and selection.
 - [`sdk/search`](../src/albedo/harness/sdk/search.gleam): Transcript search with
   bounded database reads.
+- [`sdk/sessions`](../src/albedo/harness/sdk/sessions.gleam): What the
+  `sessions` table says about sessions: their names, workspaces, and whether a
+  transfer is importing them or moved them. See
+  [extension storage](#extension-storage).
 - [`sdk/page`](../src/albedo/harness/sdk/page.gleam): Sidebar rows and command
   argument parsing.
 - [`sdk/http`](../src/albedo/harness/sdk/http.gleam): Buffered HTTP requests and
@@ -365,19 +369,46 @@ explicitly.
 
 Core tables belong to the daemon, not to an extension: `sessions`,
 `session_family`, `mail`, `transcript`, `transfer_occurrences`,
-`session_extensions`, and the other tables the daemon creates. An extension
-whose own SQL reads a core table declares it in the `reads` field of its
-`Extension`, written as a `pub const reads: List(String)` of string literals in
-its directory in the same way, or `[]` when it reads none. Its SQL may name a
-`reads` table only to read it, in a `SELECT`, `FROM` list, `JOIN`, subquery, or
-`EXISTS`. Change a core table through a typed core or SDK operation, never
-through extension SQL. For example, an extension that was renamed moves
-sessions' choices of its former name with `extension.rename_session_choices`,
-which owns the write to `session_extensions`. List only core tables in `reads`.
-Reach another extension's tables through its
-[public feature](#public-features-own-their-tables). Prefer a typed SDK lookup,
-such as `sdk/session_info`, `sdk/family`, or `sdk/history`, to a core read when
-one answers the question.
+`session_extensions`, and the other tables the daemon creates. Extension SQL
+names only the extension's own tables. Read or change a core table through a
+typed core or SDK operation that takes the extension's handle, never through
+extension SQL. Those operations apply the capability and session rules
+([extension capabilities](#extension-capabilities)), which no lint can check in
+SQL. For example, an extension that was renamed moves sessions' choices of its
+former name with `extension.rename_session_choices`, which owns the write to
+`session_extensions`. Reach another extension's tables through its
+[public feature](#public-features-own-their-tables).
+
+The typed core reads that extensions use are:
+
+- [`sdk/sessions`](../src/albedo/harness/sdk/sessions.gleam): a session's
+  `names`, given name, family name, and title, from which each caller picks its
+  own precedence (`label` gives the one agents and `family.name_of` use); its
+  `standing`, whether a transfer is importing it or it moved; which of some
+  sessions are `importing`; `describe`, its names with its workspace; and the
+  discovery reads `find`, `all`, and `occupied`.
+- [`sdk/history`](../src/albedo/harness/sdk/history.gleam): besides the history
+  reads, `seqs` for a page of a session's transcript rows, `spans` for when
+  ranges of them were written, and `context_use` for its pin and the prompt
+  tokens of its latest request.
+- [`sdk/mail`](../src/albedo/harness/sdk/mail.gleam): `statuses_in` for the
+  letters an extension posted, by ID, `queued_in` for the letters still waiting
+  for some sessions, and `requested` for whom a session asked for work.
+- [`albedo/transfer`](../src/albedo/transfer.gleam): `occurred_in`, for an
+  occurrence the daemon a session moved from ran after its export.
+- [`follow.Forked`](../src/albedo/harness/sdk/follow.gleam) carries the branch's
+  copied rows as `branch_seqs`, so a follower maps source rows to their copies
+  without reading the transcript.
+
+A read whose name ends in `_in` takes the caller's connection as well as its
+handle, so it runs inside the caller's transaction or read snapshot with the
+extension's own reads. Where a feature filtered its own rows by a core fact in
+one statement, it now reads its rows and asks the typed read about the sessions
+or letters they name. Keep such a split bounded: ask about the rows of one page,
+or the letters waiting for some sessions, which `mail.pending_limit` bounds, not
+about every row an extension ever kept. `schedule` reads its first 25 due jobs
+and reads again without any importing session's, so those jobs never crowd out
+others.
 
 The host gives each extension a
 [`storage.Storage`](../src/albedo/harness/sdk/storage.gleam) handle that carries
@@ -449,10 +480,8 @@ extension code:
   table. It also flags SQL that names a table the extension does not declare,
   including one it creates. SQLite's `sqlite_` schema tables, `pragma_`
   functions, `json_each`, and `json_tree` are exempt. Core tables are not
-  exempt. Read them through the SDK, or declare them in `reads`. The rule flags
-  SQL that writes a `reads` table, a `reads` entry that names a table an
-  extension creates, a `tables` entry the extension does not create, and a table
-  listed in both.
+  exempt: read them through the typed operations above. The rule also flags a
+  `tables` entry the extension does not create.
 
 ### Public features own their tables
 
@@ -498,11 +527,11 @@ and each extension that calls it declares a `FeaturePlugin`.
 
 ### No storage baseline
 
-Every extension declares its tables and core reads and runs its SQL through its
-handle, so both storage rules apply to all extension code without exceptions.
-There is no baseline to add a finding to. Fix a new finding by declaring the
-table, by moving the SQL behind the handle, or by routing a core-table write
-through a typed core or SDK operation. See
+Every extension declares its tables and runs its SQL through its handle, so both
+storage rules apply to all extension code without exceptions. There is no
+baseline to add a finding to. Fix a new finding by declaring the table, by
+moving the SQL behind the handle, or by reading or changing the core table
+through a typed core or SDK operation, adding one where none answers. See
 [Gleam lint](gleam-lint.md#extension-storage-rules) for what the rules match.
 
 ## Extension capabilities
@@ -581,18 +610,23 @@ caller's own data. `capability.functions` lists them with the capability whose
 authority they grant. The rule for `Sessions` is that a function which answers
 the ID of a session other than one its caller passed in needs it:
 
-- listings: `history.sessions`, `search.fold`, `family.children`, and
-  `resources.recorded_kernels`;
-- a name resolved to an ID: `family.resolve`, `family.locate`, and
-  `family.remote`;
+- listings: `history.sessions`, `search.fold`, `family.children`,
+  `resources.recorded_kernels`, `sessions.all`, and `mail.requested`;
+- a name resolved to an ID: `family.resolve`, `family.locate`, `family.remote`,
+  and `sessions.find`;
 - a related session's ID: `family.get`, which names the parent, and
   `family.started_by`;
 - the session a worktree records or runs: `worktree.get`, `for_session`,
   `for_workspace`, `list`, `remove`, and `running_occupant`.
 
-`family.set_role` and `family.set_verifier` change another session's family row,
-so they need `SessionControl`. `search.fold` is listed under both `Sessions` and
-`History`, because it finds other sessions and reads their messages. A function
+`sessions.occupied` answers no ID, but it tells whether any session works in a
+workspace, so it needs `Sessions` too. `family.set_role` and
+`family.set_verifier` change another session's family row, so they need
+`SessionControl`. `search.fold` is listed under both `Sessions` and `History`,
+because it finds other sessions and reads their messages. `mail.requested` is
+listed under `Mail` and `Sessions`, because it reads a session's letters and
+answers their recipients. `mail.statuses_in` and `mail.queued_in` read where
+letters in the inbox stand, so they need `Inbox`, which posts them. A function
 listed more than once needs every capability listed for it.
 
 Holding another session's ID, from a letter, a webhook, or a tool argument the
@@ -600,18 +634,22 @@ model supplied, does not let an extension read that session's history.
 `capability.session_functions` lists the SDK functions that take a session ID,
 or a `transcript.Snapshot` or kernel cell that names one, and read that
 session's stored history: its `sessions` row (`history.get`,
-`history.acp_marker`), its transcript (`history.snapshot`, `source_stats`,
-`latest_user_seq`, `rows_before`, `fold_sources`, `uploaded_image`,
-`tool.transcript_read`, `tool.source_page`, `search.page`, `page_without`,
-`running_call`, and `transcript_grep`), its request history
-(`request_history.last_turn`), and its kernel journal (`journal.get`,
-`find_call`, `draft`, `prepare`, `unfinished`, `recent`, `trace`, and
-`saved_trace`). Each one calls `storage.permit_session` with the session it
-reads. The rule is:
+`history.acp_marker`, `history.context_use`), its transcript
+(`history.snapshot`, `source_stats`, `latest_user_seq`, `rows_before`,
+`fold_sources`, `uploaded_image`, `seqs`, `spans`, `tool.transcript_read`,
+`tool.source_page`, `search.page`, `page_without`, `running_call`, and
+`transcript_grep`), its request history (`request_history.last_turn`), and its
+kernel journal (`journal.get`, `find_call`, `draft`, `prepare`, `unfinished`,
+`recent`, `trace`, and `saved_trace`). Each one calls `storage.permit_session`
+with the session it reads. The rule is:
 
 - a host handle reads any session;
 - a handle bound to a session reads that session without a capability;
 - a handle reads any other session only when its extension declares `History`.
+
+`sessions.describe` follows the same rule under `Sessions` instead of `History`.
+It answers a session's workspace, not its history, and every `Sessions` listing
+shows that workspace already.
 
 The host binds a handle to the session of the context or callback that carries
 one, where it scopes `storage`: the tool `Context` and `host.Context` in
@@ -628,10 +666,12 @@ session and checks the session a feature call names. Only the host calls
 
 Family facts, such as `family.role`, `family.closed`, `family.owns`, and
 `family.name_of`, stay plain: they address a session but do not read its
-history. `images.bytes` and `images.reader` stay plain too, because they read an
-image by its content hash, which only a transcript row names. Finding another
-session's ID still takes a `Sessions` function, and reading its history takes
-`History`.
+history. So do `sessions.names`, `standing`, `standing_in`, and `importing`,
+which answer only about the sessions their caller names, and
+`transfer.occurred_in`, which reads no session's data. `images.bytes` and
+`images.reader` stay plain too, because they read an image by its content hash,
+which only a transcript row names. Finding another session's ID still takes a
+`Sessions` function, and reading its history takes `History`.
 
 A callback that holds a connection, from `storage.snapshot`, `storage.query`, or
 a plugin that receives one, has no handle to check. So the SDK readers that take
@@ -662,15 +702,11 @@ a public feature keeps its caller's capabilities. `permit` and `permit_session`
 refuse a function their list does not name, so a check cannot pass by a misspelt
 name.
 
-Extension SQL that reads a core table named in `reads` is not checked at run
-time, as [extension storage](#extension-storage) describes, so the session rule
-does not cover it. `imagegen` and `lcm/graph` read only `seq` and `timestamp`
-from `transcript`, and the other core reads are `sessions`, `session_family`,
-`mail`, and `transfer_occurrences` rows that their features join or check. A
-`reads` entry does not require a capability: requiring `History` for it would
-let those extensions read any session's history through the SDK, which none of
-them needs. Review a new core read for whose rows it reads. Read another
-session's transcript content through the SDK functions above.
+Extension SQL names no core table, so every core read an extension makes goes
+through one of these typed operations and its check. Add a typed operation for a
+new core read, and list it in `capability.functions` or
+`capability.session_functions` when it answers another session's ID or reads
+another session's history.
 
 The `albedo_extension_capability` lint rule checks the declaration in extension
 code. It flags a capability field read, or a call of a `capability.functions`

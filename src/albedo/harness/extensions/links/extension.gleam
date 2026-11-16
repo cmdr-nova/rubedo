@@ -70,7 +70,6 @@ pub fn extension() -> extension.Extension {
     ],
     extension.storage_initialise(ledger.initialise),
     tables: ledger.tables,
-    reads: [],
     uses:,
   )
 }

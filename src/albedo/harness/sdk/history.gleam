@@ -299,6 +299,82 @@ pub fn rows_before(
   })
 }
 
+/// The sequences of `session`'s first `limit` transcript rows after
+/// `after`, in order. A caller that pages rows reads their identities here
+/// and bounds its next `fold_sources` by the last one.
+pub fn seqs(
+  ledger: storage.Storage,
+  session: String,
+  after: Int,
+  limit: Int,
+) -> Result(List(Int), String) {
+  use _ <- result.try(permitted(ledger, "seqs", session))
+  storage.read(
+    ledger,
+    "SELECT seq FROM transcript WHERE session=? AND seq>? ORDER BY seq LIMIT ?",
+    [sqlight.text(session), sqlight.int(after), sqlight.int(limit)],
+    decode.field(0, decode.int, decode.success),
+  )
+}
+
+/// When each of `ranges` of `session`'s transcript was written, in one read
+/// snapshot: for a range `#(first, last)` of sequences, the timestamp of
+/// the first row at or after `first` and of the last row at or before
+/// `last`, in Unix milliseconds. A range without both is `None`. The
+/// answers follow the order of `ranges`.
+pub fn spans(
+  ledger: storage.Storage,
+  session: String,
+  ranges: List(#(Int, Int)),
+) -> Result(List(Option(#(Int, Int))), String) {
+  use _ <- result.try(permitted(ledger, "spans", session))
+  storage.snapshot(ledger, fn(db) {
+    list.try_map(ranges, fn(range) {
+      store.rows(
+        db,
+        "SELECT (SELECT timestamp FROM transcript WHERE session=?1 AND seq>=?2 ORDER BY seq LIMIT 1),(SELECT timestamp FROM transcript WHERE session=?1 AND seq<=?3 ORDER BY seq DESC LIMIT 1)",
+        [sqlight.text(session), sqlight.int(range.0), sqlight.int(range.1)],
+        {
+          use first <- decode.field(0, decode.optional(decode.int))
+          use last <- decode.field(1, decode.optional(decode.int))
+          decode.success(#(first, last))
+        },
+      )
+      |> result.map(fn(rows) {
+        case rows {
+          [#(Some(first), Some(last))] -> Some(#(first, last))
+          _ -> None
+        }
+      })
+    })
+  })
+}
+
+/// Whether a person pinned `session`, and how many prompt tokens its latest
+/// request used, when it recorded any.
+pub type ContextUse {
+  ContextUse(pinned: Bool, prompt_tokens: Option(Int))
+}
+
+/// `session`'s pin and context use, or `None` when it has no row.
+pub fn context_use(
+  ledger: storage.Storage,
+  session: String,
+) -> Result(Option(ContextUse), String) {
+  use _ <- result.try(permitted(ledger, "context_use", session))
+  storage.read(
+    ledger,
+    "SELECT pinned,usage_prompt_tokens FROM sessions WHERE id=?",
+    [sqlight.text(session)],
+    {
+      use pinned <- decode.field(0, decode.optional(decode.int))
+      use tokens <- decode.field(1, decode.optional(decode.int))
+      decode.success(ContextUse(pinned == Some(1), tokens))
+    },
+  )
+  |> result.map(fn(rows) { list.first(rows) |> option.from_result })
+}
+
 type FitSchedule =
   List(#(Int, image_fit.Replacements))
 

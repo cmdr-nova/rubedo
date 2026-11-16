@@ -4,9 +4,8 @@
 ////
 //// SQL in an extension may also name only the tables the extension declares
 //// in a `pub const tables` list, plus SQLite's own schema tables and
-//// table-valued functions. It may read, but not write, the core tables the
-//// extension declares in a `pub const reads` list, and that list may name
-//// only tables no extension creates.
+//// table-valued functions. It names no core table: an extension reads and
+//// changes those through typed core and SDK operations.
 
 import albedo_lint/index.{type Index}
 import albedo_lint/sql
@@ -47,7 +46,6 @@ pub fn rule(index: Index) -> rule.Rule {
             check_constant(index, path, constant.definition.value)
           }),
           declared(index, path, module, source),
-          core_reads(index, path, module),
           owned(index, path, module),
         ])
       })
@@ -110,38 +108,22 @@ fn declared(
 ) -> List(rule.RuleError) {
   case index.extension_of(path) {
     Error(_) -> []
-    Ok(extension) -> {
-      let reads = index.reads_by(index, extension)
+    Ok(extension) ->
       undeclared(index, extension, module, source)
       |> list.map(fn(reference) {
-        case list.contains(reads, reference.table) {
-          True ->
-            rule.error(
-              message: "the "
-                <> extension
-                <> " extension writes "
-                <> reference.table
-                <> ", a core table it only reads",
-              details: "Change a core table through a typed core or SDK operation, not extension SQL.",
-              location: reference.location,
-            )
-          False ->
-            rule.error(
-              message: reference.table
-                <> " is not a table the "
-                <> extension
-                <> " extension declares",
-              details: "Add it to the extension's `pub const tables` if the extension owns it, to its `pub const reads` if it only reads a core table, or reach it through the SDK or the owning extension.",
-              location: reference.location,
-            )
-        }
+        rule.error(
+          message: reference.table
+            <> " is not a table the "
+            <> extension
+            <> " extension declares",
+          details: "Add it to the extension's `pub const tables` if the extension creates it. Reach a core table through a typed core or SDK operation that takes the extension's handle, and another extension's table through its public feature.",
+          location: reference.location,
+        )
       })
-    }
   }
 }
 
-/// The references in `module` to tables `extension` does not declare, and
-/// the writes to core tables it declares only as reads.
+/// The references in `module` to tables `extension` does not declare.
 fn undeclared(
   index: Index,
   extension: String,
@@ -149,63 +131,10 @@ fn undeclared(
   source: String,
 ) -> List(Reference) {
   let own = index.declared_by(index, extension)
-  let reads = index.reads_by(index, extension)
   references(module, source)
   |> list.filter(fn(reference) {
-    !list.contains(own, reference.table)
-    && !exempt(reference.table)
-    && !{ list.contains(reads, reference.table) && !reference.written }
+    !list.contains(own, reference.table) && !exempt(reference.table)
   })
-}
-
-/// Errors for each table a `pub const reads` list in `path` names that is
-/// not a core table: one an extension creates, or one the extension also
-/// lists in `tables`.
-fn core_reads(
-  index: Index,
-  path: String,
-  module: glance.Module,
-) -> List(rule.RuleError) {
-  case index.extension_of(path) {
-    Error(_) -> []
-    Ok(extension) -> {
-      let own = index.declared_by(index, extension)
-      index.declared_list(module, "reads")
-      |> list.filter_map(fn(read) {
-        let #(table, location) = read
-        case list.contains(own, table), dict.get(index.table_owners, table) {
-          True, _ ->
-            Ok(rule.error(
-              message: table
-                <> " is in both the tables and the reads of the "
-                <> extension
-                <> " extension",
-              details: "List a table the extension creates in `tables`, and a core table it only reads in `reads`.",
-              location:,
-            ))
-          False, Error(_) -> Error(Nil)
-          False, Ok(owner) if owner == extension ->
-            Ok(rule.error(
-              message: table
-                <> " is a table the "
-                <> extension
-                <> " extension creates, not a core table",
-              details: "Declare the extension's own tables in its `pub const tables`.",
-              location:,
-            ))
-          False, Ok(owner) ->
-            Ok(rule.error(
-              message: table
-                <> " belongs to the "
-                <> owner
-                <> " extension, not the core",
-              details: "`reads` lists only core tables. Reach another extension's tables through its public feature, which runs its SQL under the owner's handle.",
-              location:,
-            ))
-        }
-      })
-    }
-  }
 }
 
 /// Tables an extension declares in `tables` without creating them, with
@@ -250,7 +179,7 @@ fn owned(
                 <> " is not a table the "
                 <> extension
                 <> " extension creates",
-              details: "`tables` lists only tables a CREATE TABLE in the extension's own directory makes. Declare a core table it reads in `reads`, and change core tables through a typed core or SDK operation.",
+              details: "`tables` lists only tables a CREATE TABLE in the extension's own directory makes. Read and change core tables through typed core or SDK operations.",
               location:,
             ))
         }

@@ -5,13 +5,14 @@
 //// workspace that filed it, plus the reply the user answered it with and,
 //// when a model closed it, the note on what fixed it and the session that did.
 
+import albedo/harness/sdk/sessions as session_facts
 import albedo/harness/sdk/storage
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{type Option}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import sqlight
@@ -62,10 +63,6 @@ pub type Store =
 
 /// The table the paperclips extension creates.
 pub const tables = ["paperclips"]
-
-/// The core tables its SQL reads: the names of the sessions that filed
-/// vents.
-pub const reads = ["sessions", "session_family"]
 
 /// Creates the table at install; the extension contributes its upgrades.
 pub fn initialise(ledger: Store) -> Result(Nil, String) {
@@ -300,34 +297,26 @@ pub fn session_labels(
   store: Store,
   ids: List(String),
 ) -> Result(Dict(String, String), Error) {
-  case ids {
-    [] -> Ok(dict.new())
-    _ -> {
-      let placeholders = ids |> list.map(fn(_) { "?" }) |> string.join(",")
-      storage.query(store, fn(db) {
-        storage.rows(
-          db,
-          "SELECT s.id, COALESCE(NULLIF(s.name,''), f.name, NULLIF(s.title,'new session'), '')"
-            <> " FROM sessions s LEFT JOIN session_family f ON f.session=s.id"
-            <> " WHERE s.id IN ("
-            <> placeholders
-            <> ")",
-          list.map(ids, sqlight.text),
-          label_decoder(),
-        )
-      })
-      |> result.map_error(Storage)
-      |> result.map(fn(pairs) {
-        pairs |> list.filter(fn(pair) { pair.1 != "" }) |> dict.from_list
-      })
-    }
-  }
+  session_facts.names(store, ids)
+  |> result.map_error(Storage)
+  |> result.map(fn(found) {
+    list.filter_map(found, fn(names) {
+      case label(names) {
+        "" -> Error(Nil)
+        shown -> Ok(#(names.id, shown))
+      }
+    })
+    |> dict.from_list
+  })
 }
 
-fn label_decoder() -> decode.Decoder(#(String, String)) {
-  use id <- decode.field(0, decode.string)
-  use label <- decode.field(1, decode.string)
-  decode.success(#(id, label))
+fn label(names: session_facts.Names) -> String {
+  case names.given, names.family, names.title {
+    "", Some(family), _ -> family
+    "", None, "new session" -> ""
+    "", None, title -> title
+    given, _, _ -> given
+  }
 }
 
 pub fn get(store: Store, id: Int) -> Result(Vent, Error) {

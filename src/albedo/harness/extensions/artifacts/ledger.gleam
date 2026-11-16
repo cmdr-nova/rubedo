@@ -5,6 +5,7 @@
 //// deletes it from the gallery.
 
 import albedo/clock
+import albedo/harness/sdk/sessions as session_facts
 import albedo/harness/sdk/storage
 import albedo/text_scalars
 import gleam/bit_array
@@ -29,10 +30,6 @@ pub const tables = [
   "artifacts", "artifact_versions", "artifact_files", "artifact_state",
   "artifact_errors",
 ]
-
-/// The core tables its SQL reads: the names of the sessions that made
-/// artifacts.
-pub const reads = ["sessions", "session_family"]
 
 pub type Error {
   Invalid(String)
@@ -869,31 +866,26 @@ pub fn sessions(
   store: Store,
   ids: List(String),
 ) -> Result(Dict(String, Option(String)), Error) {
-  case ids {
-    [] -> Ok(dict.new())
-    _ ->
-      storage.snapshot(store, fn(db) {
-        storage.rows(
-          db,
-          "SELECT s.id, COALESCE(NULLIF(s.name,''), f.name, NULLIF(s.title,'new session'), '')"
-            <> " FROM sessions s LEFT JOIN session_family f ON f.session=s.id"
-            <> " WHERE s.id IN ("
-            <> list.map(ids, fn(_) { "?" }) |> string.join(",")
-            <> ")",
-          list.map(ids, sqlight.text),
-          {
-            use id <- decode.field(0, decode.string)
-            use label <- decode.field(1, decode.string)
-            decode.success(
-              #(id, case label {
-                "" -> None
-                _ -> Some(label)
-              }),
-            )
-          },
-        )
+  session_facts.names(store, ids)
+  |> storage_error
+  |> result.map(fn(found) {
+    list.map(found, fn(names) {
+      #(names.id, case shown(names) {
+        "" -> None
+        label -> Some(label)
       })
-      |> storage_error
-      |> result.map(dict.from_list)
+    })
+    |> dict.from_list
+  })
+}
+
+/// The name someone gave a session, else its family name, else a title
+/// other than the default one.
+fn shown(names: session_facts.Names) -> String {
+  case names.given, names.family, names.title {
+    "", Some(family), _ -> family
+    "", None, "new session" -> ""
+    "", None, title -> title
+    given, _, _ -> given
   }
 }

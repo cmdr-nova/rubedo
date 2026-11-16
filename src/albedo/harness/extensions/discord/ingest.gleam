@@ -8,8 +8,10 @@ import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/refs
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter as mail_value
+import albedo/harness/sdk/mail
 import albedo/harness/sdk/storage
 import albedo/text_scalars
+import albedo/transfer
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/int
@@ -170,6 +172,7 @@ pub fn ingest_reaction(
           let self_id = option.or(self_id, stored_self)
           use <- bool.guard(self_id == Some(reaction.author.id), Ok(False))
           use delivery <- result.try(reaction_delivery(
+            db,
             connection,
             bot,
             self_id,
@@ -196,6 +199,7 @@ pub fn ingest_reaction(
                 None,
               ))
               store_event_letter(
+                db,
                 connection,
                 inbox,
                 reaction_letter_id(bot, reaction.id),
@@ -212,6 +216,7 @@ pub fn ingest_reaction(
 }
 
 fn reaction_delivery(
+  db: storage.Storage,
   connection: sqlight.Connection,
   bot: String,
   self_id: Option(String),
@@ -242,6 +247,7 @@ fn reaction_delivery(
         None -> Ok(None)
         Some(config) -> {
           use allowed <- result.try(reaction_allowed(
+            db,
             connection,
             bot,
             self_id,
@@ -265,6 +271,7 @@ fn reaction_delivery(
 }
 
 fn reaction_allowed(
+  db: storage.Storage,
   connection: sqlight.Connection,
   bot: String,
   self_id: Option(String),
@@ -281,13 +288,12 @@ fn reaction_allowed(
       case authored_by_bot {
         True -> Ok(True)
         False ->
-          storage.rows(
-            connection,
-            "SELECT 1 FROM mail WHERE id=? AND delivered_at IS NOT NULL",
-            [sqlight.text(letter_id(bot, reaction.message_id))],
-            decode.success(Nil),
+          mail.statuses_in(db, connection, [
+            letter_id(bot, reaction.message_id),
+          ])
+          |> result.map(
+            list.any(_, fn(letter) { option.is_some(letter.delivered_at) }),
           )
-          |> result.map(fn(rows) { rows != [] })
       }
     }
   }
@@ -312,8 +318,9 @@ pub fn ingest(
           let self_id = option.or(self_id, stored_self)
           let own = Some(message.author.id) == self_id
           case message.is_dm {
-            True -> direct(connection, inbox, bot, session, owner, own, message)
-            False -> guild(connection, inbox, bot, session, own, message)
+            True ->
+              direct(db, connection, inbox, bot, session, owner, own, message)
+            False -> guild(db, connection, inbox, bot, session, own, message)
           }
         }
       }
@@ -345,6 +352,7 @@ fn recipient(
 }
 
 fn direct(
+  db: storage.Storage,
   connection: sqlight.Connection,
   inbox: input.Inbox,
   bot: String,
@@ -376,7 +384,15 @@ fn direct(
         message.channel_id,
         message.id,
       ))
-      store_letter(connection, inbox, bot, session, mail_value.Steer, message)
+      store_letter(
+        db,
+        connection,
+        inbox,
+        bot,
+        session,
+        mail_value.Steer,
+        message,
+      )
     }
     False, False ->
       ledger.refuse(
@@ -405,6 +421,7 @@ fn known_channel(
 }
 
 fn guild(
+  db: storage.Storage,
   connection: sqlight.Connection,
   inbox: input.Inbox,
   bot: String,
@@ -434,7 +451,7 @@ fn guild(
             "tool" -> mail_value.Steer
             _ -> mail_value.AfterTurn
           }
-          store_letter(connection, inbox, bot, session, delivery, message)
+          store_letter(db, connection, inbox, bot, session, delivery, message)
         }
       }
     }
@@ -444,6 +461,7 @@ fn guild(
 /// A message delivered once already (a catch-up replay) stores nothing; nor
 /// does one past the session's full inbox.
 fn store_letter(
+  db: storage.Storage,
   connection: sqlight.Connection,
   inbox: input.Inbox,
   bot: String,
@@ -485,6 +503,7 @@ fn store_letter(
     _, _ -> Ok(None)
   })
   store_event_letter(
+    db,
     connection,
     inbox,
     letter_id(bot, message.id),
@@ -495,6 +514,7 @@ fn store_letter(
 }
 
 fn store_event_letter(
+  db: storage.Storage,
   connection: sqlight.Connection,
   inbox: input.Inbox,
   id: String,
@@ -504,15 +524,12 @@ fn store_event_letter(
 ) -> Result(Bool, String) {
   // A letter the daemon this session moved from delivered after its export
   // counts as delivered here too (`transfers.record_occurrences`).
-  use existing <- result.try(storage.rows(
-    connection,
-    "SELECT 1 FROM mail WHERE id=?1 UNION ALL SELECT 1 FROM transfer_occurrences WHERE kind='letter' AND origin='' AND key=?1",
-    [sqlight.text(id)],
-    decode.success(Nil),
-  ))
-  case existing {
-    [_, ..] -> Ok(False)
-    [] ->
+  use posted <- result.try(mail.statuses_in(db, connection, [id]))
+  use <- bool.guard(posted != [], Ok(False))
+  use moved <- result.try(transfer.occurred_in(db, connection, "letter", "", id))
+  case moved {
+    Some(_) -> Ok(False)
+    None ->
       case
         inbox.post_in(
           connection,

@@ -1,4 +1,5 @@
 import albedo/clock
+import albedo/harness/sdk/sessions
 import albedo/harness/sdk/storage
 import gleam/bool
 import gleam/dynamic/decode
@@ -7,6 +8,7 @@ import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/set
 import gleam/string
 import sqlight
 
@@ -121,16 +123,37 @@ pub fn for_sessions(
   )
 }
 
-/// Due jobs, leaving out sessions a transfer is still importing.
+/// The first 25 due jobs, leaving out sessions a transfer is still
+/// importing. A page that holds an importing session's jobs is read again
+/// without that session, so its jobs never crowd out others that are due.
 pub fn due(db: storage.Storage, time: Int) -> Result(List(Job), String) {
-  storage.read(
+  due_without(db, time, [])
+}
+
+fn due_without(
+  db: storage.Storage,
+  time: Int,
+  skipped: List(String),
+) -> Result(List(Job), String) {
+  use jobs <- result.try(storage.read(
     db,
     "SELECT "
       <> columns
-      <> " FROM schedules WHERE next_at<=? AND session NOT IN (SELECT id FROM sessions WHERE stage='importing') ORDER BY next_at LIMIT 25",
-    [sqlight.int(time)],
+      <> " FROM schedules WHERE next_at<=? AND session NOT IN (SELECT value FROM json_each(?)) ORDER BY next_at LIMIT 25",
+    [
+      sqlight.int(time),
+      sqlight.text(json.to_string(json.array(skipped, json.string))),
+    ],
     decoder(),
-  )
+  ))
+  use importing <- result.try(sessions.importing(
+    db,
+    list.map(jobs, fn(job) { job.session }) |> list.unique,
+  ))
+  case set.is_empty(importing) {
+    True -> Ok(jobs)
+    False -> due_without(db, time, list.append(skipped, set.to_list(importing)))
+  }
 }
 
 /// Validate text and repetition, plus a relative delay when supplied.

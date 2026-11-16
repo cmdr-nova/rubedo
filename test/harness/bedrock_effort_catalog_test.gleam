@@ -42,7 +42,6 @@ pub fn verify(home: String, helper_calls: fn() -> Int) -> Nil {
       ],
       harness.no_initialise,
       tables: [],
-      reads: [],
       uses: [],
     )
   // Bedrock's profile rules alone, so its provider never answers the catalog.
@@ -54,7 +53,6 @@ pub fn verify(home: String, helper_calls: fn() -> Int) -> Nil {
       [harness.ProfileModelPlugin(bedrock.profile_model())],
       harness.no_initialise,
       tables: [],
-      reads: [],
       uses: [],
     )
   let assert Ok(host) =

@@ -1,7 +1,7 @@
 //// What the rules need to know about the checkout and glinter does not tell
 //// a module rule: which file a module came from, which extension created
 //// each table and owns each Erlang module, and which tables each extension
-//// declares and which core tables it reads.
+//// declares.
 
 import albedo_lint/capabilities
 import albedo_lint/capability_table
@@ -29,9 +29,6 @@ pub type Index {
     /// Each extension directory's declared tables: the string elements of
     /// every `pub const tables` list in a Gleam module under it.
     declared: Dict(String, List(String)),
-    /// Each extension directory's declared core reads: the string elements
-    /// of every `pub const reads` list in a Gleam module under it.
-    reads: Dict(String, List(String)),
     /// Each extension directory's `extension.Extension` constructors, with
     /// the capabilities each declares in `uses`, or `Error(Nil)` when its
     /// `uses` is neither `[]` nor a capability constant in the directory.
@@ -96,7 +93,6 @@ pub fn build(root: String) -> Index {
     native_owners: owned_natives(prefix),
     daemon_natives: daemon_natives(prefix),
     declared: declarations(files, "tables"),
-    reads: declarations(files, "reads"),
     extensions: constructors(parsed),
     external:,
     outside:,
@@ -353,11 +349,6 @@ fn capability_reads(
 /// The tables the extension named `extension` declares.
 pub fn declared_by(index: Index, extension: String) -> List(String) {
   dict.get(index.declared, extension) |> result.unwrap([])
-}
-
-/// The core tables the extension named `extension` declares it reads.
-pub fn reads_by(index: Index, extension: String) -> List(String) {
-  dict.get(index.reads, extension) |> result.unwrap([])
 }
 
 /// The string elements of each extension module's `pub const <constant>`

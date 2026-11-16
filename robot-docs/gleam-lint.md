@@ -92,16 +92,14 @@ module under the extension's directory, through the
 one source, so the rule checks that source once for each path and reports a
 shared finding once.
 
-The index reads an extension's core reads from every `pub const reads` list of
-string literals under its directory in the same way. A `reads` table is declared
-for reading only: the rule flags a statement that writes it. It also flags each
-`reads` entry that names a table an extension creates, whether another
-extension's or the declaring extension's own, and a table listed in both
-`tables` and `reads`.
+A core table is not one the extension declares, so the rule flags extension SQL
+that names one, to read it or to write it. Read a core table through a typed
+core or SDK operation that takes the extension's handle
+([extension storage](extensions.md#extension-storage)).
 
 `tables` lists only tables the extension creates, so declaring a core table
-there cannot make it writable. The rule flags each `tables` entry that no
-`CREATE TABLE` in a module under the extension's directory makes. Extensions
+there cannot make extension SQL name it. The rule flags each `tables` entry that
+no `CREATE TABLE` in a module under the extension's directory makes. Extensions
 that share a directory share its created tables. Two entries are allowed
 explicitly, each with its reason in the rule's `adopted` list: `links` declares
 `workspace_links`, whose schema core

@@ -59,7 +59,6 @@ pub fn contribution() -> extension.Extension {
     // runtime's.
     extension.no_initialise,
     tables: [],
-    reads: [],
     uses:,
   )
 }

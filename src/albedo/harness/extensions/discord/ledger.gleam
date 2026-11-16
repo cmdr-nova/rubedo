@@ -9,6 +9,7 @@ import albedo/clock
 import albedo/harness/extensions/discord/refs
 import albedo/harness/sdk/input
 import albedo/harness/sdk/mail
+import albedo/harness/sdk/sessions
 import albedo/harness/sdk/storage
 import albedo/text_scalars
 import gleam/bit_array
@@ -18,6 +19,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/order
 import gleam/result
+import gleam/set
 import gleam/string
 import sqlight
 
@@ -27,11 +29,6 @@ pub const tables = [
   "discord_bots", "discord_channels", "discord_allowed", "discord_requests",
   "discord_cursors", "discord_channel_refs", "discord_message_refs",
 ]
-
-/// The core tables its SQL reads: a bot's session and whether it is
-/// importing, a message's letter, and the letters a moved session already
-/// took on the source.
-pub const reads = ["sessions", "mail", "transfer_occurrences"]
 
 pub type Bot {
   Bot(
@@ -338,15 +335,26 @@ pub fn retire(
 
 /// Bots the manager keeps connected; a session still being imported has none.
 pub fn runnable(db: storage.Storage) -> Result(List(Runnable), Error) {
-  let sql =
-    "SELECT id,token,enabled FROM discord_bots WHERE session NOT IN (SELECT id FROM sessions WHERE stage='importing')"
-  storage.read(db, sql, [], {
-    use id <- decode.field(0, decode.string)
-    use token <- decode.field(1, decode.string)
-    use enabled <- decode.field(2, decode.int)
-    decode.success(Runnable(id, token, enabled == 1))
+  use bots <- result.try(
+    storage.read(db, "SELECT session,id,token,enabled FROM discord_bots", [], {
+      use session <- decode.field(0, decode.string)
+      use id <- decode.field(1, decode.string)
+      use token <- decode.field(2, decode.string)
+      use enabled <- decode.field(3, decode.int)
+      decode.success(#(session, Runnable(id, token, enabled == 1)))
+    })
+    |> result.map_error(Storage),
+  )
+  use importing <- result.map(
+    sessions.importing(db, list.map(bots, fn(bot) { bot.0 }))
+    |> result.map_error(Storage),
+  )
+  list.filter_map(bots, fn(bot) {
+    case set.contains(importing, bot.0) {
+      True -> Error(Nil)
+      False -> Ok(bot.1)
+    }
   })
-  |> result.map_error(Storage)
 }
 
 pub fn create(
@@ -360,18 +368,17 @@ pub fn create(
   use _ <- result.try(validate_token(token))
   use _ <- result.try(validate_owner(owner_id))
   storage.query(db, fn(connection) {
-    use sessions <- result.try(
-      count(connection, "SELECT count(*) FROM sessions WHERE id=?", [
-        sqlight.text(session),
-      ]),
+    use standing <- result.try(
+      sessions.standing_in(db, connection, session)
+      |> result.map_error(Storage),
     )
     use existing <- result.try(
       count(connection, "SELECT count(*) FROM discord_bots WHERE session=?", [
         sqlight.text(session),
       ]),
     )
-    case sessions, existing {
-      0, _ -> Error(SessionNotFound)
+    case standing, existing {
+      None, _ -> Error(SessionNotFound)
       _, 0 -> {
         let id = mail.new_id()
         use _ <- result.try(

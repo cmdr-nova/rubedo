@@ -130,7 +130,6 @@ fn owned(
     ],
     extension.no_initialise,
     tables: [],
-    reads: [],
     uses: [],
   )
 }
@@ -162,7 +161,6 @@ fn context_gate(
     ],
     extension.no_initialise,
     tables: [],
-    reads: [],
     uses: [],
   )
 }
@@ -177,7 +175,6 @@ fn broken(label: String) -> extension.Extension {
     ],
     extension.no_initialise,
     tables: [],
-    reads: [],
     uses: [],
   )
 }
@@ -459,7 +456,6 @@ pub fn partial_adoption_failure_publishes_nothing_and_allows_reprepare_test() ->
       ],
       extension.no_initialise,
       tables: [],
-      reads: [],
       uses: [],
     )
   let host =

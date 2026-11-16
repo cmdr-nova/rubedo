@@ -24,7 +24,6 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
-import sqlight
 
 type Reference {
   Transcript(String)
@@ -52,14 +51,9 @@ pub fn extension() -> extension.Extension {
     ],
     extension.no_initialise,
     tables: [],
-    reads:,
     uses:,
   )
 }
-
-/// The core tables imagegen's SQL reads: it pages a session's transcript
-/// rows to find their images.
-pub const reads = ["transcript"]
 
 /// One admission serves the daemon's store. Each prepared composition leases
 /// its session, so a call outlives a reload that keeps image generation, and
@@ -208,11 +202,11 @@ fn rows(
   after: Int,
   limit: Int,
 ) -> Result(List(transcript.SourcedEntry), String) {
-  use seqs <- result.try(storage.read(
+  use seqs <- result.try(conversation.seqs(
     context.storage,
-    "SELECT seq FROM transcript WHERE session=? AND seq>? ORDER BY seq LIMIT ?",
-    [sqlight.text(context.session), sqlight.int(after), sqlight.int(limit)],
-    decode.field(0, decode.int, decode.success),
+    context.session,
+    after,
+    limit,
   ))
   case list.last(seqs) {
     Error(_) -> Ok([])

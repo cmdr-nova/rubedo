@@ -6,6 +6,7 @@ import albedo/harness/sdk/family
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/host
 import albedo/harness/sdk/rpc
+import albedo/harness/sdk/sessions
 import albedo/harness/sdk/storage
 import albedo/harness/worktree
 import gleam/dynamic/decode
@@ -14,7 +15,6 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
-import sqlight
 
 pub fn extension() -> extension.Extension {
   extension.Extension(
@@ -46,14 +46,9 @@ pub fn extension() -> extension.Extension {
     ],
     extension.storage_initialise(fn(scope) { worktree.initialise(scope) }),
     tables: [],
-    reads:,
     uses:,
   )
 }
-
-/// The core tables this extension's SQL reads: a session's workspace, and
-/// the names of the sessions that own worktrees.
-pub const reads = ["sessions", "session_family"]
 
 const instructions =
   "await worktrees.create(name=None, revision=None, branch=None, kind=None, cwd=None) makes an isolated checkout of the repository enclosing cwd (default: your workspace) under ~/.albedo/wt/<repo-slug>/<name> with whichever version-control extension (jj, git, ...) owns the repository (kind=\"git\" or \"jj\" picks one when both do; jj wins by default), and returns a Worktree; without a name one is chosen. await worktrees.get(target, cwd=None) returns the Worktree for an id, name, or path (a Worktree is accepted too). await worktrees.list(query=\"\", repo=None, kind=None, session=None, all=False) returns a list of Worktrees and await worktrees.query(...) takes the same filters and returns a record with worktrees and count; query matches case-insensitively against id, name, path, workspace, repo, kind, revision, branch, and the owning session's name or id, `repo` is a repository path (or a substring of one), `kind` is \"jj\", \"git\", ..., `session` is \"self\", \"parent\", a name, a session id, or an agent handle and keeps the worktrees that session works in, and all=True looks across every repository instead of just yours. await worktrees.remove(target, force=False, cwd=None) deletes a worktree and returns True; it refuses while a session in it is mid-turn unless force=True. A Worktree has id, name, path, workspace (the directory inside it that matches your subdirectory), repo, origin, kind, revision, branch, session, exists, and await wt.remove(force=False). Pass one to agents.self.spawn(..., worktree=wt) or agents.start(..., worktree=wt), or worktree=True to make a fresh one for the agent, and its kernel runs there; worktrees are never deleted automatically, closing the agent keeps them, so remove them yourself when merged or abandoned. WorktreeError is raised when a call fails, such as when no enabled extension recognises the repository."
@@ -219,13 +214,10 @@ fn effective_cwd(
 }
 
 fn session_cwd(db: storage.Storage, session: String) -> Result(String, String) {
-  use rows <- result.try(storage.read(
-    db,
-    "SELECT COALESCE(desired_workspace, cwd) FROM sessions WHERE id=?",
-    [sqlight.text(session)],
-    decode.at([0], decode.string),
-  ))
-  list.first(rows) |> result.replace_error("session not found")
+  use found <- result.try(sessions.describe(db, [session]))
+  list.first(found)
+  |> result.map(fn(summary) { summary.workspace })
+  |> result.replace_error("session not found")
 }
 
 fn of_session(
@@ -258,22 +250,12 @@ fn listed(db: storage.Storage, found: List(worktree.Worktree)) -> json.Json {
   let ids =
     list.filter_map(found, fn(wt) { option.to_result(wt.session, Nil) })
     |> list.unique
-  let marks = list.map(ids, fn(_) { "?" }) |> string.join(",")
   let owners =
-    storage.read(
-      db,
-      "SELECT s.id, COALESCE(f.name, NULLIF(s.name, ''), s.title), s.cwd FROM sessions s LEFT JOIN session_family f ON f.session = s.id WHERE s.id IN ("
-        <> marks
-        <> ")",
-      list.map(ids, sqlight.text),
-      {
-        use id <- decode.field(0, decode.string)
-        use name <- decode.field(1, decode.string)
-        use cwd <- decode.field(2, decode.string)
-        decode.success(#(id, name, cwd))
-      },
-    )
+    sessions.describe(db, ids)
     |> result.unwrap([])
+    |> list.map(fn(summary) {
+      #(summary.names.id, sessions.label(summary.names), summary.cwd)
+    })
   json.object([
     #("worktrees", json.array(found, worktree.to_json)),
     #(

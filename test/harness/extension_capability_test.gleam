@@ -7,6 +7,7 @@
 
 import albedo/daemon/conversation
 import albedo/daemon/mail
+import albedo/daemon/moves
 import albedo/harness/extension/composition
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/mcp/extension as mcp
@@ -21,11 +22,13 @@ import albedo/harness/sdk/family
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/history
 import albedo/harness/sdk/host
+import albedo/harness/sdk/mail as sdk_mail
 import albedo/harness/sdk/request_history as requests
 import albedo/harness/sdk/search
 import albedo/harness/sdk/session_control
 import albedo/harness/sdk/session_identity as identity
 import albedo/harness/sdk/session_info
+import albedo/harness/sdk/sessions
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/tool
@@ -44,6 +47,7 @@ import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
+import gleam/set
 import gleam/string
 import gleeunit/should
 import mist
@@ -118,7 +122,6 @@ fn reporting(
     ],
     extension.no_initialise,
     tables: [],
-    reads: [],
     uses:,
   )
 }
@@ -416,7 +419,6 @@ fn fixture(uses: List(capability.Capability)) -> extension.Extension {
     [],
     extension.no_initialise,
     tables: [],
-    reads: [],
     uses:,
   )
 }
@@ -530,6 +532,84 @@ pub fn session_id_lookups_refuse_a_handle_without_sessions_test() -> Nil {
   family.owns(silent, "p", "c") |> should.be_true
   family.closed(silent, "c") |> should.equal(Ok(False))
   family.name_of(silent, "c") |> should.equal("scout")
+  store.close(ledger)
+}
+
+/// The typed reads that replaced extension SQL on core tables keep the
+/// rules of the gated readers: finding a session by name, listing every
+/// session, or asking whether any works in a workspace needs `Sessions`,
+/// another session's workspace needs `Sessions`, its transcript and context
+/// use need `History`, the letters an extension posted need `Inbox`, and
+/// whom a session asked for work needs `Mail` and `Sessions`. What a caller
+/// asks about the sessions it names stays plain.
+pub fn typed_core_reads_keep_the_capability_rules_test() -> Nil {
+  let ledger = history_ledger()
+  let assert Ok(_) = mail.initialise(ledger)
+  let assert Ok(_) = moves.initialise(ledger)
+  let assert Ok(_) = family.initialise(storage.host(ledger))
+  let bound = fn(uses) {
+    extension.session_storage_of(fixture(uses), ledger, "own")
+  }
+  let silent = bound([])
+
+  // Discovery.
+  sessions.find(silent, "other") |> should.equal(denied("sessions"))
+  sessions.all(silent) |> should.equal(denied("sessions"))
+  sessions.occupied(silent, "/work") |> should.equal(denied("sessions"))
+  let assert Ok(Some(found)) =
+    sessions.find(bound([capability.Sessions]), "other")
+  found.names.id |> should.equal("other")
+  sessions.all(bound([capability.Sessions]))
+  |> result.map(list.length)
+  |> should.equal(Ok(2))
+  sessions.occupied(bound([capability.Sessions]), "/work")
+  |> should.equal(Ok(True))
+
+  // A workspace: the bound session's freely, another's under `Sessions`.
+  sessions.describe(silent, ["own"])
+  |> result.map(list.map(_, fn(summary) { summary.workspace }))
+  |> should.equal(Ok(["/work"]))
+  sessions.describe(silent, ["own", "other"])
+  |> should.equal(denied("sessions"))
+  sessions.describe(bound([capability.Sessions]), ["other"])
+  |> result.map(list.length)
+  |> should.equal(Ok(1))
+
+  // Transcript rows and context use: another session's under `History`.
+  let assert Ok([_, ..]) = history.seqs(silent, "own", 0, 10)
+  history.seqs(silent, "other", 0, 10) |> should.equal(denied("history"))
+  history.spans(silent, "other", [#(0, 1_000_000)])
+  |> should.equal(denied("history"))
+  history.context_use(silent, "other") |> should.equal(denied("history"))
+  let assert Ok([Some(_)]) =
+    history.spans(bound([capability.History]), "other", [#(0, 1_000_000)])
+  history.context_use(bound([capability.History]), "other")
+  |> should.equal(Ok(Some(history.ContextUse(False, None))))
+
+  // Letters.
+  let posted = fn(handle) {
+    storage.query(handle, fn(connection) {
+      sdk_mail.statuses_in(handle, connection, ["letter"])
+      |> result.try(fn(_) { sdk_mail.queued_in(handle, connection, ["own"]) })
+    })
+  }
+  posted(silent) |> should.equal(denied("inbox"))
+  posted(bound([capability.Inbox])) |> should.equal(Ok([]))
+  sdk_mail.requested(bound([capability.Sessions]), "own")
+  |> should.equal(denied("mail"))
+  sdk_mail.requested(bound([capability.Mail]), "own")
+  |> should.equal(denied("sessions"))
+  sdk_mail.requested(bound([capability.Mail, capability.Sessions]), "own")
+  |> should.equal(Ok([]))
+
+  // Plain facts about the sessions a caller names.
+  let unbound = extension.storage_of(fixture([]), ledger)
+  sessions.names(unbound, ["other"])
+  |> result.map(list.map(_, fn(names) { names.id }))
+  |> should.equal(Ok(["other"]))
+  sessions.standing(unbound, "other")
+  |> should.equal(Ok(Some(sessions.Standing(False, False))))
+  sessions.importing(unbound, ["own", "other"]) |> should.equal(Ok(set.new()))
   store.close(ledger)
 }
 
@@ -896,4 +976,9 @@ pub fn public_features_keep_the_session_rule_test() -> Nil {
   |> should.equal(list.map(other, fn(_) { refusal }))
   reads(dependent([capability.History]), "own") |> should.equal(own)
   store.close(ledger)
+}
+
+/// The refusal a fixture handle gets for an undeclared `capability`.
+fn denied(capability: String) -> Result(a, String) {
+  Error("fixture does not declare " <> capability)
 }

@@ -7,13 +7,15 @@ import sqlight
 
 pub type Change {
   /// `branch` was created with copies of `source`'s rows through
-  /// `checkpoint`. `source_seqs` lists the copied source rows in order. The
-  /// branch's rows hold their copies in the same order.
+  /// `checkpoint`. `source_seqs` lists the copied source rows in order, and
+  /// `branch_seqs` the branch's rows that hold their copies, in the same
+  /// order, so the nth of each name one row.
   Forked(
     source: String,
     branch: String,
     checkpoint: Int,
     source_seqs: List(Int),
+    branch_seqs: List(Int),
   )
   /// `session` lost every row after `keep_through`.
   Truncated(session: String, keep_through: Int)

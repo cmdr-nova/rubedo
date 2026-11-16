@@ -1,7 +1,6 @@
 //// Parses fixture extensions to check the storage handle and table
 //// declaration rules: SQL text recognition, declared tables read from
-//// `pub const tables`, core reads declared in `pub const reads`,
-//// and the refusal of host-only `sdk/storage` functions such as `storage.new`
+//// `pub const tables`, SQL that names a core table, and the refusal of host-only `sdk/storage` functions such as `storage.new`
 //// and `storage.ledger`.
 
 import albedo_lint/index
@@ -217,13 +216,13 @@ pub fn main() {
     "pub fn read(db) { storage.rows(db, \"SELECT name FROM sqlite_master; SELECT value FROM json_each(?)\", [], d) }\npub fn say() { \"we could not read from the ledger\" }",
     0,
   )
-  // An extension reads the core tables it declares in `reads`, and writes
-  // them only through typed core or SDK operations.
+  // An extension's SQL names no core table, to read it or to write it: it
+  // reaches core tables through typed core or SDK operations.
   check(
     root,
     table_ownership.rule,
     "delta/extension.gleam",
-    "pub const schema = \"CREATE TABLE IF NOT EXISTS delta_items(id)\"\npub const tables = [\"delta_items\"]\npub const reads = [\"sessions\", \"session_family\"]",
+    "pub const schema = \"CREATE TABLE IF NOT EXISTS delta_items(id)\"\npub const tables = [\"delta_items\"]",
     0,
   )
   check(
@@ -231,7 +230,7 @@ pub fn main() {
     table_ownership.rule,
     "delta/ledger.gleam",
     "pub fn read(db) { storage.rows(db, \"SELECT * FROM delta_items JOIN sessions ON 1 WHERE EXISTS (SELECT 1 FROM session_family)\", [], d) }\npub fn copy(db) { storage.run(db, \"INSERT INTO delta_items SELECT id FROM sessions\", []) }",
-    0,
+    3,
   )
   check(
     root,
@@ -247,7 +246,7 @@ pub fn main() {
     "pub fn clean(db, s) { storage.forget_session(db, [\"sessions\"], s) }\npub fn grow(db) { storage.add_columns(db, \"session_family\", []) }\npub fn drop(db) { storage.exec(db, \"DROP TABLE sessions\") }",
     3,
   )
-  // A WITH name or a quoted name does not hide a write to a core read.
+  // A WITH name or a quoted name does not hide a core table.
   check(
     root,
     table_ownership.rule,
@@ -270,7 +269,6 @@ pub fn main() {
     "import albedo/harness/sdk/storage as s\npub fn g(db) { s.add_columns(db, \"sessions\", []) }",
     1,
   )
-  // A core read does not declare a core table the extension does not list.
   check(
     root,
     table_ownership.rule,
@@ -278,32 +276,15 @@ pub fn main() {
     "pub fn read(db) { storage.rows(db, \"SELECT * FROM mail\", [], d) }",
     1,
   )
-  // `reads` names only core tables: not another extension's, nor its own.
-  check_with(
-    root,
-    table_ownership.rule,
-    [schema_of("alpha", "alpha_items")],
-    "src/albedo/harness/extensions/delta/extension.gleam",
-    "pub const reads = [\"alpha_items\", \"sessions\"]",
-    1,
-  )
-  check_with(
-    root,
-    table_ownership.rule,
-    [schema_of("delta", "delta_items")],
-    "src/albedo/harness/extensions/delta/extension.gleam",
-    "pub const tables = [\"delta_items\"]\npub const reads = [\"delta_items\"]",
-    1,
-  )
   // `tables` lists only tables the extension creates, so it never makes a
-  // core table writable, and no table is in both lists.
+  // core table one the extension's SQL may name.
   check_with(
     root,
     table_ownership.rule,
     [],
     "src/albedo/harness/extensions/delta/extension.gleam",
-    "pub const tables = [\"sessions\"]\npub const reads = [\"sessions\"]",
-    2,
+    "pub const tables = [\"sessions\"]",
+    1,
   )
   check_with(
     root,
@@ -466,8 +447,8 @@ pub fn main() {
     0,
   )
   // There is no baseline: every extension module is checked, nested ones
-  // included, for a raw store import and for each core table it reads
-  // without declaring.
+  // included, for a raw store import and for each core table its SQL
+  // names.
   check(
     root,
     extension_raw_store.rule,

@@ -2,6 +2,7 @@
 
 import albedo/clock
 import albedo/harness/sdk/follow
+import albedo/harness/sdk/history
 import albedo/harness/sdk/storage
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
@@ -38,10 +39,6 @@ pub const tables = [
   "lcm_compaction_state", "lcm_compaction_node", "lcm_compaction_edge",
   "lcm_pending_memory",
 ]
-
-/// The core tables LCM's SQL reads: it finds a session's transcript rows
-/// and their timestamps.
-pub const reads = ["transcript"]
 
 /// The owner of the LCM tables. This module's public functions run their
 /// SQL under the owner's handle, which `storage.as_owner` gives a caller
@@ -229,8 +226,15 @@ pub fn follow(
   change: follow.Change,
 ) -> Result(Nil, String) {
   case change {
-    follow.Forked(source, branch, checkpoint, source_seqs) ->
-      inherit_fork_prefix(db, source, branch, checkpoint, source_seqs)
+    follow.Forked(source, branch, checkpoint, source_seqs, branch_seqs) ->
+      inherit_fork_prefix(
+        db,
+        source,
+        branch,
+        checkpoint,
+        source_seqs,
+        branch_seqs,
+      )
     follow.Truncated(session, keep_through) ->
       truncate(db, session, keep_through)
     follow.WorktreeRemoved(..) -> Ok(Nil)
@@ -247,6 +251,7 @@ fn inherit_fork_prefix(
   branch: String,
   checkpoint: Int,
   source_seqs: List(Int),
+  branch_seqs: List(Int),
 ) -> Result(Nil, String) {
   use installed <- result.try(storage.rows(
     db,
@@ -288,6 +293,7 @@ fn inherit_fork_prefix(
         branch,
         checkpoint,
         source_seqs,
+        branch_seqs,
         nodes,
         dict.from_list(voices),
       )
@@ -300,15 +306,10 @@ fn inherit_nodes(
   branch: String,
   checkpoint: Int,
   source_seqs: List(Int),
+  branch_seqs: List(Int),
   nodes: List(Node),
   voices: Dict(Int, String),
 ) -> Result(Nil, String) {
-  use branch_seqs <- result.try(storage.rows(
-    db,
-    "SELECT seq FROM transcript WHERE session=? ORDER BY seq",
-    [sqlight.text(branch)],
-    decode.field(0, decode.int, decode.success),
-  ))
   use seq_map <- result.try(
     list.strict_zip(source_seqs, branch_seqs)
     |> result.map(dict.from_list)
@@ -894,30 +895,17 @@ pub fn spans(
   nodes: List(Node),
 ) -> Result(Dict(Int, #(Int, Int)), String) {
   use ledger <- result.try(owned(caller, Some(session)))
-  storage.snapshot(ledger, fn(db) {
-    list.try_fold(nodes, dict.new(), fn(found, node) {
-      use rows <- result.try(
-        storage.rows(
-          db,
-          "SELECT (SELECT timestamp FROM transcript WHERE session=?1 AND seq>=?2 ORDER BY seq LIMIT 1),(SELECT timestamp FROM transcript WHERE session=?1 AND seq<=?3 ORDER BY seq DESC LIMIT 1)",
-          [
-            sqlight.text(session),
-            sqlight.int(node.first_seq),
-            sqlight.int(node.last_seq),
-          ],
-          {
-            use first <- decode.field(0, decode.optional(decode.int))
-            use last <- decode.field(1, decode.optional(decode.int))
-            decode.success(#(first, last))
-          },
-        ),
-      )
-      Ok(case rows {
-        [#(Some(first), Some(last))] ->
-          dict.insert(found, node.id, #(first, last))
-        _ -> found
-      })
-    })
+  use found <- result.map(history.spans(
+    ledger,
+    session,
+    list.map(nodes, fn(node) { #(node.first_seq, node.last_seq) }),
+  ))
+  list.zip(nodes, found)
+  |> list.fold(dict.new(), fn(spans, pair) {
+    case pair {
+      #(node, Some(span)) -> dict.insert(spans, node.id, span)
+      #(_, None) -> spans
+    }
   })
 }
 

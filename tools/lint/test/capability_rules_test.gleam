@@ -30,7 +30,7 @@ fn build(function: String, name: String, plugins: String, uses: String) {
   <> name
   <> "\", \"\", [], ["
   <> plugins
-  <> "], extension.no_initialise, tables: [], reads: [], "
+  <> "], extension.no_initialise, tables: [], "
   <> uses
   <> ") }\n"
 }
@@ -245,7 +245,7 @@ pub fn main() {
     "src/albedo/harness/extensions/alpha/extension.gleam",
     sdk
       <> declare
-      <> "pub const uses = [capability.Inbox]\npub fn build() { extension.Extension(\"alpha\", \"\", [], [], extension.no_initialise, tables: [], reads: [], uses: []) }",
+      <> "pub const uses = [capability.Inbox]\npub fn build() { extension.Extension(\"alpha\", \"\", [], [], extension.no_initialise, tables: [], uses: []) }",
     1,
   )
   check_with(
@@ -256,7 +256,7 @@ pub fn main() {
     "src/albedo/harness/extensions/alpha/extension.gleam",
     sdk
       <> declare
-      <> "pub const uses = [capability.Inbox]\npub fn build() { #(extension.Extension(\"alpha\", \"\", [], [], extension.no_initialise, tables: [], reads: [], uses:), extension.Extension(\"beta\", \"\", [], [], extension.no_initialise, tables: [], reads: [], uses: uses)) }",
+      <> "pub const uses = [capability.Inbox]\npub fn build() { #(extension.Extension(\"alpha\", \"\", [], [], extension.no_initialise, tables: [], uses:), extension.Extension(\"beta\", \"\", [], [], extension.no_initialise, tables: [], uses: uses)) }",
     0,
   )
   check_with(
@@ -270,14 +270,14 @@ pub fn main() {
     ],
     "src/albedo/harness/extensions/alpha/extension.gleam",
     sdk
-      <> "import albedo/harness/extensions/alpha/declared\npub fn build() { extension.Extension(\"alpha\", \"\", [], [], extension.no_initialise, tables: [], reads: [], uses: declared.uses) }",
+      <> "import albedo/harness/extensions/alpha/declared\npub fn build() { extension.Extension(\"alpha\", \"\", [], [], extension.no_initialise, tables: [], uses: declared.uses) }",
     0,
   )
   check(
     root,
     "alpha/extension.gleam",
     sdk
-      <> "pub fn build(other) { extension.Extension(\"alpha\", \"\", [], [], extension.no_initialise, tables: [], reads: [], uses: other) }",
+      <> "pub fn build(other) { extension.Extension(\"alpha\", \"\", [], [], extension.no_initialise, tables: [], uses: other) }",
     1,
   )
 
@@ -580,21 +580,21 @@ pub fn main() {
     root,
     "alpha/extension.gleam",
     local
-      <> "pub fn alpha() { let caps = [] extension.Extension(\"alpha\", \"\", [], [extension.OwnedManagedPlugin(prepare)], extension.no_initialise, tables: [], reads: [], uses: caps) }",
+      <> "pub fn alpha() { let caps = [] extension.Extension(\"alpha\", \"\", [], [extension.OwnedManagedPlugin(prepare)], extension.no_initialise, tables: [], uses: caps) }",
     3,
   )
   check(
     root,
     "alpha/extension.gleam",
     local
-      <> "pub fn alpha(caps) { extension.Extension(\"alpha\", \"\", [], [extension.OwnedManagedPlugin(prepare)], extension.no_initialise, tables: [], reads: [], uses: caps) }",
+      <> "pub fn alpha(caps) { extension.Extension(\"alpha\", \"\", [], [extension.OwnedManagedPlugin(prepare)], extension.no_initialise, tables: [], uses: caps) }",
     3,
   )
   check(
     root,
     "alpha/extension.gleam",
     local
-      <> "pub fn alpha() { extension.Extension(\"alpha\", \"\", [], [extension.OwnedManagedPlugin(prepare)], extension.no_initialise, tables: [], reads: [], uses: caps) }",
+      <> "pub fn alpha() { extension.Extension(\"alpha\", \"\", [], [extension.OwnedManagedPlugin(prepare)], extension.no_initialise, tables: [], uses: caps) }",
     0,
   )
 
@@ -611,14 +611,14 @@ pub fn main() {
     "alpha/extension.gleam",
     sdk
       <> declare
-      <> "pub fn build() { extension.Extension(\"alpha\", \"\", [], [], extension.no_initialise, tables: [], reads: [], uses: [capability.Inbox]) }",
+      <> "pub fn build() { extension.Extension(\"alpha\", \"\", [], [], extension.no_initialise, tables: [], uses: [capability.Inbox]) }",
     1,
   )
   check(
     root,
     "alpha/extension.gleam",
     sdk
-      <> "pub fn build() { extension.Extension(\"alpha\", \"\", [], [], extension.no_initialise, tables: [], reads: [], uses: []) }",
+      <> "pub fn build() { extension.Extension(\"alpha\", \"\", [], [], extension.no_initialise, tables: [], uses: []) }",
     0,
   )
 
