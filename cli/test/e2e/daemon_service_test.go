@@ -280,7 +280,7 @@ func TestDaemonServiceFailedEnableKeepsEnabledRegistration(t *testing.T) {
 		t.Fatalf("partial enable was not reported: %v %s", err, output)
 	}
 	if _, err = os.Stat(filepath.Join(home, "daemon-unit-enabled")); err != nil {
-		t.Fatal("partial enable was destructively undone")
+		t.Fatalf("partial enable was destructively undone: %s", output)
 	}
 	_ = os.Remove(filepath.Join(home, "fail-after-enable"))
 }

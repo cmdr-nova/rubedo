@@ -217,7 +217,12 @@ if role == "daemon" or command == "daemon-reload":
         if not pid:
             return False
         try:
-            if Path(f"/proc/{pid}/stat").read_text().split(") ", 1)[1].startswith("Z"):
+            # An exited, unreaped process is a zombie with one thread. A Go
+            # process that execs from a thread other than its leader shows the
+            # leader as a zombie too, until the exec completes, but the exec'ing
+            # thread still counts: systemd keeps that main PID running.
+            fields = Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1].split()
+            if fields[0] == "Z" and int(fields[17]) <= 1:
                 return False
         except FileNotFoundError:
             pass
