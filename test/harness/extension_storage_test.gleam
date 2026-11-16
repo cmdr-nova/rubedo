@@ -482,6 +482,7 @@ pub fn hooks_see_their_own_extensions_handle_bound_to_the_caller_test() -> Nil {
     )
   let composed =
     composition.compose(
+      base.contribution(),
       installed,
       extension.preparation_owner(process.self()),
       ledger,
