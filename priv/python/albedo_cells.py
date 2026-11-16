@@ -266,20 +266,25 @@ def die() -> None:
     """
     global SHUTTING_DOWN
     SHUTTING_DOWN = True
+    failure = None
     try:
         if LOOP.is_running():
             asyncio.run_coroutine_threadsafe(cleanup(), LOOP).result(CLEANUP_DEADLINE)
         else:
             LOOP.run_until_complete(asyncio.wait_for(cleanup(), CLEANUP_DEADLINE))
+    except TimeoutError:
+        # cleanup() catches each callback's own errors, so this is the
+        # deadline: a callback ran long, or a cell held the loop throughout.
+        failure = f"plugin cleanup did not finish within {CLEANUP_DEADLINE} s"
     except BaseException as error:
+        failure = f"{type(error).__name__}: {error}"
+    if failure is not None:
         try:
             send(
                 {
                     "type": "cleanup",
                     "module": "kernel",
-                    "failures": [
-                        f"cleanup incomplete: {type(error).__name__}: {error}"
-                    ],
+                    "failures": [f"cleanup incomplete: {failure}"],
                 }
             )
         except (OSError, ValueError):

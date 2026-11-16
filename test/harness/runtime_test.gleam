@@ -104,6 +104,10 @@ pub fn hard_timeout_requires_explicit_reset_test() -> Nil {
       "import signal\nsignal.signal(signal.SIGINT, signal.SIG_IGN)",
       10_000,
     )
+  // The forced stop asks the kernel to shut down while this cell holds its
+  // event loop, so plugin cleanup cannot start: the kernel reports
+  // `kernel_cleanup_failed` after its 1.5 s cleanup deadline, inside the
+  // driver's 2 s grace, and the gate log shows that report.
   let assert Ok(execution) =
     runtime.execute(host, session, "while True: pass", 100)
   execution.result |> should.equal(Error(python.Lost))
