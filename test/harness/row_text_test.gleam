@@ -124,6 +124,16 @@ pub fn a_cell_call_that_could_not_run_keeps_its_error_reply_test() -> Nil {
   )
 }
 
+pub fn a_cell_whose_outcome_was_lost_reaches_the_model_as_saved_test() -> Nil {
+  let lost = "{\"cell_id\":\"c1\",\"error\":\"interrupted; outcome unknown\"}"
+  python_view.request_entry(
+    types.ToolOutput("t1", lost, []),
+    Some(1_794_590_643_000),
+    set.from_list(["t1"]),
+  )
+  |> should.equal(types.ToolOutput("t1", lost, []))
+}
+
 pub fn source_page_includes_utc_timestamp_in_header_test() -> Nil {
   let assert Ok(host) = runtime.start_with_extensions(":memory:", [])
   let ledger = runtime.ledger(host)

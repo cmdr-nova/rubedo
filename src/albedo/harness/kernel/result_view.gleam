@@ -40,10 +40,24 @@ pub fn cell_calls(inputs: List(types.Input)) -> Set(String) {
   |> set.from_list
 }
 
-/// The text view of a stored cell result. A cell call that could not run has
-/// an error reply instead, which has no view.
+/// The text view of a stored cell result. A call whose cell the tool could not
+/// run, or whose outcome it lost, reports the cell id and why, and reaches the
+/// model as saved. A call that could not run at all has an error reply, which
+/// has no view.
 fn stored_text(stored: String, at: Option(Int)) -> Result(String, Nil) {
-  json.parse(stored, text_decoder(at)) |> result.replace_error(Nil)
+  case json.parse(stored, text_decoder(at)) {
+    Ok(text) -> Ok(text)
+    Error(_) ->
+      json.parse(stored, failure_decoder())
+      |> result.replace(stored)
+      |> result.replace_error(Nil)
+  }
+}
+
+fn failure_decoder() -> decode.Decoder(Nil) {
+  use _ <- decode.field("cell_id", decode.string)
+  use _ <- decode.field("error", decode.string)
+  decode.success(Nil)
 }
 
 fn text_decoder(at: Option(Int)) -> decode.Decoder(String) {
