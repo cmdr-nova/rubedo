@@ -74,7 +74,7 @@ pub fn below_trigger_and_stored_prior_do_not_decode_archived_payloads_test() -> 
   let assert Ok(last) = list.last(list.take(rows, 800))
   let assert Ok(_) =
     graph.save_leaves(lcm_storage(ledger), "preparation", [
-      graph.Leaf(first.source.seq, last.source.seq, "archived prefix"),
+      graph.Leaf(first.source.seq, last.source.seq, "archived prefix", False),
     ])
   let #(control, positive_decodes) =
     count_decodes(store.owner(ledger), fn() {
@@ -150,7 +150,7 @@ pub fn below_trigger_and_stored_prior_do_not_decode_archived_payloads_test() -> 
         "model",
         None,
         "",
-        fn(_) { Ok("short") },
+        fn(_) { Ok(compaction.Summary("short", False)) },
         next,
       )
     })

@@ -33,6 +33,24 @@ def last_user(request):
     return ""
 
 
+def cut_reply(cut):
+    """A responses reply its output limit stopped after `cut`."""
+    message = {
+        "id": "message",
+        "type": "message",
+        "role": "assistant",
+        "status": "incomplete",
+        "content": [{"type": "output_text", "text": cut, "annotations": []}],
+    }
+    response = {
+        "id": "fixture",
+        "status": "incomplete",
+        "incomplete_details": {"reason": "max_output_tokens"},
+        "output": [message],
+    }
+    return Reply("raw", events=[{"type": "response.incomplete", "response": response}])
+
+
 def contents(request):
     return [
         (item.get("role"), json.dumps(item.get("content", "")))
@@ -43,10 +61,11 @@ def contents(request):
 class Scenario(unittest.TestCase):
     """A session on one daemon, with the fake provider's script and helpers."""
 
-    def start(self, settings=None, memory="", merge=None):
+    def start(self, settings=None, memory="", merge=None, leaf=None):
         self.formed = 0
         self.memory = memory
         merge = merge or text("CONSOLIDATED: the whole stretch")
+        leaf = leaf or text("SPEC: the user asked for things")
 
         def reply(request):
             instructions = request.get("instructions", "")
@@ -57,8 +76,8 @@ class Scenario(unittest.TestCase):
                 return merge(request) if callable(merge) else merge
             if FROM_ROWS in instructions:
                 return text("REMEMBERED-NOW: from the rows")
-            if LEAF in instructions:
-                return text("SPEC: the user asked for things")
+            if LEAF in instructions or LEAF in last_user(request):
+                return leaf(request) if callable(leaf) else leaf
             if NOTES in instructions:
                 return text("NOTES-TEXT")
             return text("answer")
@@ -276,23 +295,7 @@ class PersistentAgentTests(Scenario):
         self.assertIsNone(newest[3])
 
     def test_a_merge_cut_at_its_output_limit_keeps_the_memories_it_joins(self):
-        cut = "CUT-OFF " + "half a memory " * 200
-        message = {
-            "id": "message",
-            "type": "message",
-            "role": "assistant",
-            "status": "incomplete",
-            "content": [{"type": "output_text", "text": cut, "annotations": []}],
-        }
-        response = {
-            "id": "fixture",
-            "status": "incomplete",
-            "incomplete_details": {"reason": "max_output_tokens"},
-            "output": [message],
-        }
-        merge = Reply(
-            "raw", events=[{"type": "response.incomplete", "response": response}]
-        )
+        merge = cut_reply("CUT-OFF " + "half a memory " * 200)
         self.start(SETTINGS, memory=" " + LONG, merge=merge)
         self.select("persistent-agent")
         for n in range(4):
@@ -340,6 +343,35 @@ class PersistentAgentTests(Scenario):
             self.session,
         )
         self.assertEqual(nodes[0], ("memory", "REMEMBERED-NOW: from the rows"))
+
+    def test_a_forced_fold_re_forms_an_old_leaf_cut_at_its_output_limit(self):
+        cutting = [True]
+
+        def leaf(_request):
+            if cutting[0]:
+                return cut_reply("CUT-SPEC " + "half a spec " * 200)
+            return text("SPEC: the user asked for things " + "in detail " * 120)
+
+        self.start({**SETTINGS, "reformDays": 0}, leaf=leaf)
+        for n in range(3):
+            self.turn(f"prompt {n} " + LONG)
+        self.assertEqual(self.compact("coding-lcm")["state"], "compacted")
+        cutting[0] = False
+        for n in range(3, 6):
+            self.turn(f"prompt {n} " + LONG)
+        self.assertEqual(self.compact("coding-lcm")["state"], "compacted")
+        leaves = "SELECT voice,cut_off,summary FROM lcm_compaction_node WHERE session=? AND depth=0 ORDER BY first_seq"
+        self.assertEqual(
+            [row[:2] for row in self.rows(leaves, self.session)],
+            [("spec", 1), ("spec", 0)],
+        )
+        # With reformDays 0 only the newest leaf is recent; the older one is
+        # re-formed because it was cut off, long as it is.
+        self.assertEqual(self.compact("persistent-agent")["state"], "compacted")
+        self.assertEqual(
+            self.rows(leaves, self.session)[0],
+            ("memory", 0, "REMEMBERED-NOW: from the rows"),
+        )
 
 
 class CodingLcmTests(Scenario):

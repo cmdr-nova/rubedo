@@ -7,6 +7,7 @@
 import albedo/harness/sdk/session_info
 
 import albedo/daemon/conversation
+import albedo/harness/compaction
 import albedo/harness/extensions
 import albedo/harness/extensions/lcm/core as lcm
 import albedo/harness/extensions/lcm/extension as lcm_extension
@@ -86,7 +87,7 @@ fn projections_write_nothing(
       "model",
       None,
       "",
-      fn(_) { Ok("summary of earlier work") },
+      fn(_) { Ok(compaction.Summary("summary of earlier work", False)) },
       history,
     )
   let prepare = fn(history) {

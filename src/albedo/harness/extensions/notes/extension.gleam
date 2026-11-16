@@ -268,8 +268,8 @@ fn write_separately(
   option.to_result(notes, "no history to write notes from")
 }
 
-fn written(text: String) -> Result(String, String) {
-  let text = string.trim(text)
+fn written(summary: compaction.Summary) -> Result(String, String) {
+  let text = string.trim(summary.text)
   use _ <- result.try(compaction.require(
     text != "",
     "the model returned empty notes",

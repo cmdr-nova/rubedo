@@ -517,7 +517,14 @@ fn fold_rows(
               graph.save_leaves_as(
                 context.storage,
                 context.session,
-                [graph.Leaf(first.source.seq, last.source.seq, memory)],
+                [
+                  graph.Leaf(
+                    first.source.seq,
+                    last.source.seq,
+                    memory.text,
+                    memory.cut_off,
+                  ),
+                ],
                 graph.memory_voice,
               )
               |> result.replace(True)
@@ -577,7 +584,7 @@ fn remember(
   before: List(graph.Node),
   rows: List(transcript.SourcedEntry),
   kept_from: Result(transcript.SourcedEntry, Nil),
-) -> Result(String, String) {
+) -> Result(compaction.Summary, String) {
   let recent = recent_memories(list.map(before, fn(node) { node.summary }))
   let replayed = case context.current, rows, kept_from {
     Some(current), [first, ..], Ok(boundary) ->
@@ -594,7 +601,7 @@ fn remember(
     _, _, _ -> Error("no cached request to replay")
   }
   case replayed {
-    Ok(memory) -> Ok(memory)
+    Ok(_) -> replayed
     Error(_) -> {
       use inputs <- result.try(
         context.project(
@@ -739,7 +746,8 @@ fn consolidating(
                 context.storage,
                 context.session,
                 batch,
-                merged,
+                merged.text,
+                merged.cut_off,
                 graph.memory_voice,
               )
               |> result.replace(#(True, refused, errors))
@@ -828,7 +836,7 @@ fn merge(
   context: compaction.Context,
   batch: List(graph.Node),
   spans: Dict(Int, #(Int, Int)),
-) -> Result(String, String) {
+) -> Result(compaction.Summary, String) {
   let inputs =
     list.map(batch, fn(node) {
       types.User(
@@ -853,12 +861,12 @@ fn merge(
 
 /// Whether `merged` may replace `batch`: it ended before its output limit
 /// and is a tenth shorter than what it replaces.
-fn kept(merged: String, batch: List(graph.Node)) -> Bool {
+fn kept(merged: compaction.Summary, batch: List(graph.Node)) -> Bool {
   let replaced =
     list.fold(batch, 0, fn(total, node) {
       total + string.byte_size(node.summary)
     })
-  !compaction.cut_off(merged) && string.byte_size(merged) * 10 <= replaced * 9
+  !merged.cut_off && string.byte_size(merged.text) * 10 <= replaced * 9
 }
 
 fn memory_tokens(frontier: List(graph.Node)) -> Int {
@@ -931,7 +939,13 @@ fn reform(config: Config, context: compaction.Context) -> Result(Bool, String) {
     |> list.try_fold([], fn(failures, pair) {
       case pair {
         #(#(node, _, _), Ok(memory)) ->
-          graph.reform(context.storage, context.session, node.id, memory)
+          graph.reform(
+            context.storage,
+            context.session,
+            node.id,
+            memory.text,
+            memory.cut_off,
+          )
           |> result.replace(failures)
         #(_, Error(reason)) -> Ok([reason, ..failures])
       }
@@ -944,7 +958,8 @@ fn reform(config: Config, context: compaction.Context) -> Result(Bool, String) {
 }
 
 /// A spec leaf with source rows that ended after `since` or whose summary
-/// failed; never the pointer to another strategy's archive.
+/// failed, or any leaf cut off at its output limit; never the pointer to
+/// another strategy's archive.
 fn reformable(
   node: graph.Node,
   voices: Dict(Int, String),
@@ -952,8 +967,9 @@ fn reformable(
   since: Int,
 ) -> Bool {
   use <- bool.guard(node.depth != 0, False)
-  use <- bool.guard(dict.get(voices, node.id) != Ok(graph.spec_voice), False)
   use <- bool.guard(node.summary == lcm.archived_pointer, False)
+  use <- bool.guard(node.cut_off, True)
+  use <- bool.guard(dict.get(voices, node.id) != Ok(graph.spec_voice), False)
   let recent = case dict.get(spans, node.id) {
     Ok(#(_, last)) -> last >= since
     Error(_) -> False
@@ -1091,7 +1107,8 @@ fn form(
             former.session,
             after + 1,
             through,
-            memory,
+            memory.text,
+            memory.cut_off,
           )
         }
         _, _ -> Ok(Nil)

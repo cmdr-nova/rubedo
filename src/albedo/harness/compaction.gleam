@@ -94,21 +94,29 @@ pub fn unfinished_summary(reason: String) -> Bool {
   reason == empty_summary || string.starts_with(reason, incomplete_summary)
 }
 
+/// A summarizer's answer. `cut_off` is true when its output limit stopped
+/// the reply and the text was kept anyway; the text then ends with a note
+/// for whoever reads it, which no code matches on.
+pub type Summary {
+  Summary(text: String, cut_off: Bool)
+}
+
 /// A reply's text as a summary may keep it. A refusal or a filter keeps
 /// none, and neither does an output limit reached before much text, which is
 /// how a reply whose thinking spent its whole budget ends; a long reply cut
-/// at the limit keeps what it wrote and says where it stopped.
+/// at the limit keeps what it wrote, says where it stopped, and is marked
+/// `cut_off`.
 pub fn reply_text(
   text: String,
   finish: types.Finish,
-) -> Result(String, String) {
+) -> Result(Summary, String) {
   let text = string.trim(text)
   case text, finish {
     "", _ -> Error(empty_summary)
-    _, types.Complete | _, types.ToolCalls -> Ok(text)
+    _, types.Complete | _, types.ToolCalls -> Ok(Summary(text, False))
     _, types.LengthLimit ->
       case text_scalars.length(text) >= kept_cut_off_chars {
-        True -> Ok(text <> "\n\n" <> cut_off_mark)
+        True -> Ok(Summary(text <> "\n\n" <> cut_off_mark, True))
         False -> Error(incomplete_summary <> ": its output limit came first")
       }
     _, types.ContentFiltered ->
@@ -121,18 +129,13 @@ pub fn reply_text(
 const kept_cut_off_chars = 2000
 
 /// What ends a summary `reply_text` kept from a reply cut at its limit.
-const cut_off_mark = "[the reply reached its output limit here]"
+/// Only the LCM graph's one-time `cut_off` backfill matches it.
+pub const cut_off_mark = "[the reply reached its output limit here]"
 
-/// Whether `summary` is a reply `reply_text` kept although its output limit
-/// cut it off.
-pub fn cut_off(summary: String) -> Bool {
-  string.ends_with(summary, cut_off_mark)
-}
-
-/// What a background call answered: its usage, and its reply's text as
+/// What a background call answered: its usage, and its reply as
 /// `reply_text` keeps it, or why it has none.
 pub type Answer {
-  Answer(usage: Option(types.Usage), text: Result(String, String))
+  Answer(usage: Option(types.Usage), text: Result(Summary, String))
 }
 
 /// A context window a catalog or configuration actually reported, with the
@@ -151,7 +154,7 @@ pub type Context {
     /// A window set on this session, which outranks every other source.
     session_window: Option(Int),
     force: Bool,
-    summarize: fn(SummaryRequest) -> Result(String, String),
+    summarize: fn(SummaryRequest) -> Result(Summary, String),
     /// History with folds stored by other strategies applied; see `Prior`.
     prior: fn(List(types.Input)) -> Result(Prior, String),
     /// Who reads the request, when a models catalog knows the model.

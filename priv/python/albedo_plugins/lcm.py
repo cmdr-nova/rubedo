@@ -17,7 +17,7 @@ class Lcm:
         return nested_record(await self._host("lcm." + method, args))
 
     async def list(self, limit: int = 20, offset: int = 0) -> Any:
-        """A page of every stored fold: id, depth, seq range, when, preview."""
+        """A page of every stored fold: id, depth, seq range, cut_off, when, preview."""
         return await self._call("list", {"limit": limit, "offset": offset})
 
     async def grep(
@@ -39,7 +39,7 @@ class Lcm:
         )
 
     async def describe(self, id: int) -> Any:
-        """One node: its summary, source range and children."""
+        """One node: its summary, source range, cut_off and children."""
         return await self._call("describe", {"id": id})
 
     async def expand(self, id: int, offset: int = 0, limit: int = 4000) -> Any:

@@ -1919,7 +1919,7 @@ pub fn prepare_history_with(
   prepared: Prepared,
   model: String,
   instructions: String,
-  summarize: fn(compaction.SummaryRequest) -> Result(String, String),
+  summarize: fn(compaction.SummaryRequest) -> Result(compaction.Summary, String),
   history: List(types.Input),
 ) -> Result(List(types.Input), String) {
   prepare_view_scoped(
@@ -2521,7 +2521,7 @@ pub fn compact_history_scoped(
   source: String,
   endpoint: Option(String),
   instructions: String,
-  summarize: fn(compaction.SummaryRequest) -> Result(String, String),
+  summarize: fn(compaction.SummaryRequest) -> Result(compaction.Summary, String),
   history: List(types.Input),
 ) -> Result(List(types.Input), String) {
   prepare_view_scoped(
@@ -2551,7 +2551,7 @@ pub fn prepare_view_scoped(
   source: String,
   endpoint: Option(String),
   instructions: String,
-  summarize: fn(compaction.SummaryRequest) -> Result(String, String),
+  summarize: fn(compaction.SummaryRequest) -> Result(compaction.Summary, String),
   history: List(types.Input),
   force: Bool,
   images: types.ImageLimits,
@@ -2618,7 +2618,7 @@ fn view_scoped(
   source: String,
   endpoint: Option(String),
   instructions: String,
-  summarize: fn(compaction.SummaryRequest) -> Result(String, String),
+  summarize: fn(compaction.SummaryRequest) -> Result(compaction.Summary, String),
   history: List(types.Input),
   force: Bool,
   images: types.ImageLimits,

@@ -453,8 +453,8 @@ fn generate(
     )
   let prefix = requests.prefix(prompt, [], req.input, req.input, None)
   use answer <- result.try(loop.auxiliary(ctx, req, prefix, requests.Title))
-  use raw <- result.try(answer.text)
-  list.find(string.split(raw, "\n"), fn(line) { string.trim(line) != "" })
+  use reply <- result.try(answer.text)
+  list.find(string.split(reply.text, "\n"), fn(line) { string.trim(line) != "" })
   |> result.replace_error("the title model returned no name")
   |> result.try(fn(line) {
     option.to_result(

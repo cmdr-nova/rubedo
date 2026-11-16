@@ -12,6 +12,7 @@ import albedo/daemon/command_state
 import albedo/daemon/family as daemon_family
 import albedo/daemon/mail
 import albedo/daemon/session_control
+import albedo/harness/compaction
 import albedo/harness/extension/composition
 import albedo/harness/extensions
 import albedo/harness/extensions/lcm/graph
@@ -240,7 +241,7 @@ pub fn a_dependent_reaches_the_owners_tables_through_its_grant_test() -> Nil {
       "model-a",
       None,
       "",
-      fn(_) { Ok("folded facts") },
+      fn(_) { Ok(compaction.Summary("folded facts", False)) },
       history(),
     )
   let assert Ok(["folded facts"]) =

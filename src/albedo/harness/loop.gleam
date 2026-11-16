@@ -753,6 +753,7 @@ pub fn summarize_branch(
       None,
     ),
   )
+  |> result.map(fn(summary) { summary.text })
 }
 
 /// One background call: `request` sent exactly as given — never rebuilt
@@ -1932,7 +1933,7 @@ fn summarize(
   state: Loop,
   original_entries: List(transcript.Entry),
   request: compaction.SummaryRequest,
-) -> Result(String, String) {
+) -> Result(compaction.Summary, String) {
   let compaction.SummaryRequest(
     model,
     previous,

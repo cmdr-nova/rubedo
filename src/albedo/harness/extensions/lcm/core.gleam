@@ -490,9 +490,9 @@ fn relieve(
           }
           let result =
             whole_summary(context, None, inputs, merge_instructions, node_text)
-            |> result.map(fn(text) {
+            |> result.map(fn(summary) {
               context.compacting(compaction.StepCompleted)
-              text
+              summary
             })
           #(result, True)
         }
@@ -515,14 +515,15 @@ fn relieve(
           total + string.byte_size(node.summary)
         })
       use <- bool.guard(
-        string.byte_size(merged) * 10 > replaced * 9,
+        string.byte_size(merged.text) * 10 > replaced * 9,
         Ok(frontier),
       )
       use _ <- result.try(graph.save_parent(
         context.storage,
         context.session,
         batch,
-        merged,
+        merged.text,
+        merged.cut_off,
       ))
       use next <- result.try(graph.frontier(context.storage, context.session))
       case batch {
@@ -608,7 +609,7 @@ pub fn seed(
     None -> Ok(False)
     Some(#(first, last)) ->
       graph.save_leaves(context.storage, context.session, [
-        graph.Leaf(first, last, archived_pointer),
+        graph.Leaf(first, last, archived_pointer, False),
       ])
       |> result.replace(True)
   }
@@ -834,7 +835,12 @@ fn summarize_leaf(
         },
       )
       graph.save_leaves(context.storage, context.session, [
-        graph.Leaf(first.source.seq, last.source.seq, summary),
+        graph.Leaf(
+          first.source.seq,
+          last.source.seq,
+          summary.text,
+          summary.cut_off,
+        ),
       ])
     }
     _, _ -> Error("cannot summarize an empty source range")
@@ -849,7 +855,7 @@ fn replayed_leaf(
   frontier: List(graph.Node),
   first: transcript.SourcedEntry,
   kept_from: Result(transcript.SourcedEntry, Nil),
-) -> Result(String, String) {
+) -> Result(compaction.Summary, String) {
   case context.current, kept_from {
     Some(current), Ok(boundary) ->
       attempt_replay(
@@ -868,7 +874,7 @@ fn separate_leaf(
   context: compaction.Context,
   frontier: List(graph.Node),
   eligible: List(transcript.SourcedEntry),
-) -> Result(String, String) {
+) -> Result(compaction.Summary, String) {
   let remembered = case frontier {
     [] -> None
     nodes ->
@@ -890,9 +896,9 @@ pub fn attempt_replay(
   context: compaction.Context,
   current: List(types.Input),
   instructions: String,
-) -> Result(String, String) {
+) -> Result(compaction.Summary, String) {
   context.compacting(compaction.StageStarted(compaction.Summarizing, Some(1)))
-  use text <- result.try(
+  use summary <- result.try(
     context.summarize(compaction.SummaryRequest(
       context.model,
       None,
@@ -902,10 +908,10 @@ pub fn attempt_replay(
       Some(current),
     )),
   )
-  let text = string.trim(text)
+  let text = string.trim(summary.text)
   use _ <- result.try(compaction.require(text != "", compaction.empty_summary))
   context.compacting(compaction.StepCompleted)
-  Ok(text)
+  Ok(compaction.Summary(..summary, text:))
 }
 
 /// A row as a summary request names it: its kind, when it was written, and
@@ -948,7 +954,7 @@ fn summary(
   inputs: List(types.Input),
   instructions: String,
   render: fn(types.Input) -> Result(String, Nil),
-) -> Result(String, String) {
+) -> Result(compaction.Summary, String) {
   summary_with(
     context,
     previous,
@@ -968,7 +974,7 @@ pub fn summary_with(
   instructions: String,
   combine: String,
   render: fn(types.Input) -> Result(String, Nil),
-) -> Result(String, String) {
+) -> Result(compaction.Summary, String) {
   summary_with_stage(
     context,
     previous,
@@ -986,6 +992,10 @@ fn summary_parts(inputs: List(types.Input)) -> List(List(types.Input)) {
   |> compaction.chunk_units(summary_input_tokens)
 }
 
+/// `summary_with`, reporting its progress under `stage`. A summary combined
+/// from parts is `cut_off` only when the reply that combined them was; a part
+/// cut at its limit reaches that reply with its closing note, and its own
+/// flag goes no further.
 pub fn summary_with_stage(
   context: compaction.Context,
   previous: Option(String),
@@ -994,11 +1004,11 @@ pub fn summary_with_stage(
   combine: String,
   render: fn(types.Input) -> Result(String, Nil),
   stage: compaction.ProgressStage,
-) -> Result(String, String) {
+) -> Result(compaction.Summary, String) {
   case summary_parts(inputs) {
     [] | [_] -> {
       context.compacting(compaction.StageStarted(stage, Some(1)))
-      use text <- result.try(whole_summary(
+      use summary <- result.try(whole_summary(
         context,
         previous,
         inputs,
@@ -1006,7 +1016,7 @@ pub fn summary_with_stage(
         render,
       ))
       context.compacting(compaction.StepCompleted)
-      Ok(text)
+      Ok(summary)
     }
     parts -> {
       context.compacting(compaction.StageStarted(
@@ -1030,9 +1040,9 @@ pub fn summary_with_stage(
               <> " of the history, oldest first; summarize only this part.",
             render,
           )
-          |> result.map(fn(text) {
+          |> result.map(fn(summary) {
             context.compacting(compaction.StepCompleted)
-            types.User("[" <> label <> "]\n" <> text)
+            types.User("[" <> label <> "]\n" <> summary.text)
           })
         })
         |> result.all,
@@ -1086,22 +1096,22 @@ fn whole_summary(
   inputs: List(types.Input),
   instructions: String,
   render: fn(types.Input) -> Result(String, Nil),
-) -> Result(String, String) {
+) -> Result(compaction.Summary, String) {
   use first <- result.try(attempt_summary(
     context,
     previous,
     inputs,
     instructions,
   ))
-  use <- bool.guard(first != "", Ok(first))
+  use <- bool.guard(first.text != "", Ok(first))
   use retry <- result.try(attempt_summary(
     context,
     previous,
     inputs,
     instructions <> plain_prose_retry,
   ))
-  use <- bool.guard(retry != "", Ok(retry))
-  Ok(kept_verbatim(inputs, render))
+  use <- bool.guard(retry.text != "", Ok(retry))
+  Ok(compaction.Summary(kept_verbatim(inputs, render), False))
 }
 
 /// One summarizer call, trimmed. An empty reply is an empty summary.
@@ -1110,7 +1120,7 @@ fn attempt_summary(
   previous: Option(String),
   inputs: List(types.Input),
   instructions: String,
-) -> Result(String, String) {
+) -> Result(compaction.Summary, String) {
   case
     context.summarize(compaction.SummaryRequest(
       context.model,
@@ -1121,10 +1131,11 @@ fn attempt_summary(
       None,
     ))
   {
-    Ok(summary) -> Ok(string.trim(summary))
+    Ok(summary) ->
+      Ok(compaction.Summary(..summary, text: string.trim(summary.text)))
     Error(reason) ->
       case compaction.unfinished_summary(reason) {
-        True -> Ok("")
+        True -> Ok(compaction.Summary("", False))
         False -> Error(reason)
       }
   }

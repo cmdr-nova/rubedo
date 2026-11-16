@@ -12,9 +12,9 @@ import gleeunit/should
 
 pub fn a_finished_reply_is_kept_trimmed_test() -> Nil {
   compaction.reply_text("  remembered  ", types.Complete)
-  |> should.equal(Ok("remembered"))
+  |> should.equal(Ok(compaction.Summary("remembered", False)))
   compaction.reply_text("remembered", types.ToolCalls)
-  |> should.equal(Ok("remembered"))
+  |> should.equal(Ok(compaction.Summary("remembered", False)))
 }
 
 pub fn an_empty_reply_is_empty_whatever_stopped_it_test() -> Nil {
@@ -45,10 +45,15 @@ pub fn a_short_reply_cut_at_its_limit_keeps_nothing_test() -> Nil {
 pub fn a_long_reply_cut_at_its_limit_says_where_it_stopped_test() -> Nil {
   let long = string.repeat("remembered ", 400)
   let assert Ok(kept) = compaction.reply_text(long, types.LengthLimit)
-  string.starts_with(kept, "remembered") |> should.be_true
-  compaction.cut_off(kept) |> should.be_true
+  string.starts_with(kept.text, "remembered") |> should.be_true
+  should.be_true(string.length(kept.text) > string.length(string.trim(long)))
+  kept.cut_off |> should.be_true
   let assert Ok(finished) = compaction.reply_text(long, types.Complete)
-  compaction.cut_off(finished) |> should.be_false
+  finished.cut_off |> should.be_false
+  // The flag is the fact: a finished reply that happens to end with the
+  // mark's words is not cut off.
+  let assert Ok(lookalike) = compaction.reply_text(kept.text, types.Complete)
+  lookalike.cut_off |> should.be_false
 }
 
 pub fn other_errors_are_not_recoverable_test() -> Nil {

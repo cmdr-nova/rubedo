@@ -122,6 +122,7 @@ fn list_folds(
           #("first_seq", json.int(node.first_seq)),
           #("last_seq", json.int(node.last_seq)),
           #("frontier", json.bool(frontier)),
+          #("cut_off", json.bool(node.cut_off)),
           #("when", case dict.get(spans, node.id) {
             Ok(#(first, last)) ->
               json.string(graph.stamp(first) <> " to " <> graph.stamp(last))
@@ -231,6 +232,7 @@ fn describe(
     #("depth", json.int(node.depth)),
     #("first_seq", json.int(node.first_seq)),
     #("last_seq", json.int(node.last_seq)),
+    #("cut_off", json.bool(node.cut_off)),
     #("children", json.array(children, json.int)),
     #(
       "child_segments",
@@ -240,6 +242,7 @@ fn describe(
           #("depth", json.int(child.depth)),
           #("first_seq", json.int(child.first_seq)),
           #("last_seq", json.int(child.last_seq)),
+          #("cut_off", json.bool(child.cut_off)),
           #("summary", json.string(child.summary)),
         ])
       }),

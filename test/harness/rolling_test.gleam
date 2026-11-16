@@ -94,7 +94,7 @@ pub fn legacy_item_count_state_resumes_and_compaction_upgrades_it_test() -> Nil 
       "",
       fn(request: compaction.SummaryRequest) {
         request.previous |> should.equal(Some("legacy facts"))
-        Ok("folded facts")
+        Ok(compaction.Summary("folded facts", False))
       },
       longer,
     )
@@ -142,7 +142,10 @@ pub fn long_eviction_summarizes_in_chunks_test() -> Nil {
       "",
       fn(request: compaction.SummaryRequest) {
         process.send(requests, request)
-        Ok("after " <> int.to_string(list.length(request.evicted)))
+        Ok(compaction.Summary(
+          "after " <> int.to_string(list.length(request.evicted)),
+          False,
+        ))
       },
       history,
     )

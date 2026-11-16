@@ -87,12 +87,16 @@ whichever strategy calls them.
 
 [`reply_text`](../src/albedo/harness/compaction.gleam) rejects an empty
 summarizer reply and detects replies that stopped before finishing. A long reply
-cut at its output limit is kept with a closing mark that `cut_off` detects.
-`persistent-agent` discards a consolidation merge that carries it, because the
-merge lost its end and would replace complete memories. Compaction exposes
-progress stages and updates through `ProgressUpdate`. Consumers must handle
-failure as well as progress. A compacted request is a projection, not a
-replacement for the durable transcript.
+cut at its output limit is kept as a `Summary` with `cut_off` set, and its text
+ends with a closing note for the reader. Code decides on the flag, never on the
+note. `persistent-agent` discards a consolidation merge marked `cut_off`,
+because the merge lost its end and would replace complete memories. LCM graph
+nodes and pending memories store the flag in a `cut_off` column, and a forced
+`persistent-agent` fold re-forms any cut-off leaf from its rows. Nodes written
+before that column were marked once, when it was added, by whether their text
+ends with the note. Compaction exposes progress stages and updates through
+`ProgressUpdate`. Consumers must handle failure as well as progress. A compacted
+request is a projection, not a replacement for the durable transcript.
 
 The [notes layer](../src/albedo/harness/extensions/notes/extension.gleam) can
 rewrite notes when newly evicted history extends beyond its saved cut. A

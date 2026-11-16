@@ -23,8 +23,10 @@ import albedo/openai_api/types
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
 import gleam/string
 import gleeunit/should
+import sqlight
 
 fn host(capacity: Int) -> #(runtime.Runtime, runtime.Session) {
   host_with(capacity, [])
@@ -105,9 +107,9 @@ pub fn lcm_fork_inside_summary_reuses_only_complete_child_nodes_test() -> Nil {
     conversation.load_sources(ledger, "lcm-test")
   let assert Ok(_) =
     graph.save_leaves(lcm_storage(ledger), "lcm-test", [
-      graph.Leaf(first.source.seq, second.source.seq, "first unit"),
-      graph.Leaf(third.source.seq, fourth.source.seq, "second unit"),
-      graph.Leaf(fifth.source.seq, sixth.source.seq, "third unit"),
+      graph.Leaf(first.source.seq, second.source.seq, "first unit", False),
+      graph.Leaf(third.source.seq, fourth.source.seq, "second unit", True),
+      graph.Leaf(fifth.source.seq, sixth.source.seq, "third unit", False),
     ])
   let assert Ok([one, two, three]) =
     graph.frontier(lcm_storage(ledger), "lcm-test")
@@ -117,6 +119,7 @@ pub fn lcm_fork_inside_summary_reuses_only_complete_child_nodes_test() -> Nil {
       "lcm-test",
       [one, two, three],
       "all three units",
+      False,
     )
 
   let followers = runtime.followers(host)
@@ -126,6 +129,8 @@ pub fn lcm_fork_inside_summary_reuses_only_complete_child_nodes_test() -> Nil {
     graph.frontier(lcm_storage(ledger), "partial")
   branch_one.summary |> should.equal("first unit")
   branch_two.summary |> should.equal("second unit")
+  // A fork keeps which summaries were cut off.
+  #(branch_one.cut_off, branch_two.cut_off) |> should.equal(#(False, True))
   let assert Ok([_, _, _, branch_fourth]) =
     conversation.load_sources(ledger, "partial")
   graph.last_seq(lcm_storage(ledger), "partial")
@@ -140,6 +145,50 @@ pub fn lcm_fork_inside_summary_reuses_only_complete_child_nodes_test() -> Nil {
     conversation.load_sources(ledger, "mid-leaf")
   graph.last_seq(lcm_storage(ledger), "mid-leaf")
   |> should.equal(Ok(middle_second.source.seq))
+  runtime.stop(host)
+}
+
+/// A ledger from before `cut_off` gains it, and the backfill marks only the
+/// summaries that end with the cut-off mark, once.
+pub fn the_cut_off_flag_is_backfilled_once_from_the_mark_test() -> Nil {
+  let #(host, _) = host(2000)
+  let ledger = runtime.ledger(host)
+  let cut = "half a summary\n\n" <> compaction.cut_off_mark
+  let quoted = "[part 1 of 2]\n" <> cut <> "\n\n[part 2 of 2]\nthe rest"
+  let assert Ok(_) =
+    store.query(ledger, fn(db) {
+      use _ <- result.try(store.exec(
+        db,
+        "ALTER TABLE lcm_compaction_node DROP COLUMN cut_off; ALTER TABLE lcm_pending_memory DROP COLUMN cut_off",
+      ))
+      use _ <- result.try(
+        store.run(
+          db,
+          "INSERT INTO lcm_compaction_node(session,depth,first_seq,last_seq,summary) VALUES('lcm-test',0,1,1,?1),('lcm-test',0,2,2,?2),('lcm-test',0,3,3,'complete')",
+          [sqlight.text(cut), sqlight.text(quoted)],
+        ),
+      )
+      store.run(
+        db,
+        "INSERT INTO lcm_pending_memory(session,first_seq,last_seq,summary) VALUES('lcm-test',4,4,?1)",
+        [sqlight.text(cut)],
+      )
+    })
+  let assert Ok(_) = graph.initialise(lcm_storage(ledger))
+  let cut_offs = fn() {
+    let assert Ok(frontier) = graph.frontier(lcm_storage(ledger), "lcm-test")
+    list.map(frontier, fn(node) { node.cut_off })
+  }
+  cut_offs() |> should.equal([True, False, False])
+  let assert Ok([pending]) = graph.pending(lcm_storage(ledger), "lcm-test")
+  pending.cut_off |> should.be_true
+  // Once the column exists, the text decides nothing.
+  let assert Ok(_) =
+    graph.save_leaves(lcm_storage(ledger), "lcm-test", [
+      graph.Leaf(5, 5, cut, False),
+    ])
+  let assert Ok(_) = graph.initialise(lcm_storage(ledger))
+  cut_offs() |> should.equal([True, False, False, False])
   runtime.stop(host)
 }
 
@@ -168,6 +217,7 @@ fn leaves(host: runtime.Runtime, count: Int, size: Int) -> List(types.Input) {
           first.source.seq,
           second.source.seq,
           "leaf " <> int.to_string(i) <> " " <> string.repeat("s", size),
+          False,
         )
       }),
     )
@@ -251,6 +301,7 @@ pub fn merged_parents_of_any_size_merge_one_depth_up_test() -> Nil {
       "lcm-test",
       [one, two],
       string.repeat("p", 400),
+      False,
     )
   let assert Ok(_) =
     graph.save_parent(
@@ -258,6 +309,7 @@ pub fn merged_parents_of_any_size_merge_one_depth_up_test() -> Nil {
       "lcm-test",
       [three],
       string.repeat("q", 2800),
+      False,
     )
   let assert Ok(_) =
     compact(host, session, fn(_) { Ok("both parents") }, history)
@@ -316,7 +368,9 @@ fn compact(
     "model",
     None,
     "",
-    summarize,
+    fn(request) {
+      summarize(request) |> result.map(compaction.Summary(_, False))
+    },
     history,
   )
 }
@@ -351,7 +405,7 @@ pub fn the_trigger_reads_the_tokens_the_provider_reported_test() -> Nil {
       "model",
       None,
       "",
-      fn(_) { Ok("folded") },
+      fn(_) { Ok(compaction.Summary("folded", False)) },
       history,
       False,
       types.any_images,
@@ -394,7 +448,7 @@ pub fn a_leaf_summarizes_its_rows_as_the_requests_provider_reads_them_test() -> 
         // Every evicted row arrives converted, none as it was written.
         should.be_true(mentions(request, "converted"))
         should.be_false(mentions(request, "look 1"))
-        Ok("folded")
+        Ok(compaction.Summary("folded", False))
       },
       history,
       True,
@@ -816,7 +870,7 @@ fn prepare_reported(
     "model",
     None,
     "",
-    fn(_) { Ok("folded") },
+    fn(_) { Ok(compaction.Summary("folded", False)) },
     history,
     False,
     types.any_images,
