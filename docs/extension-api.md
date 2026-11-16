@@ -37,6 +37,16 @@ HTML does not make them supported extension imports. The
 defines which daemon, domain, and cross-extension modules may be used. The SDK
 ships with Albedo and follows the checkout's version.
 
+Extensions also import the general helpers in
+[workspace packages](../robot-docs/workspace-packages.md), such as
+`albedo_clock`, `albedo_bytes/digest`, and `albedo_process/memo`. They are not
+part of the SDK, and the root reference does not render them. Build a package's
+reference in its own directory, for example
+`cd packages/albedo_clock && nix develop ../.. -c gleam docs build`, and open
+its `build/dev/docs/albedo_clock/index.html`. The
+[workspace package list](../robot-docs/extensions.md#workspace-packages) links
+each one by purpose.
+
 ## Find an operation
 
 The

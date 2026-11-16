@@ -106,13 +106,10 @@ Every other kernel module is private to core, including
 [`kernel/tool`](../src/albedo/harness/kernel/tool.gleam), and the
 [harness base](#the-harness-base) modules, along with link, launch, recovery,
 termination, and cell storage. Reach the kernel through Python bindings and host
-routes, not by driving cells. Shared helpers outside the SDK are
-[`albedo_clock`](../packages/albedo_clock/src/albedo_clock.gleam),
-[`albedo_bytes/scalars`](../packages/albedo_bytes/src/albedo_bytes/scalars.gleam),
-and
-[`albedo_process/actor_call`](../packages/albedo_process/src/albedo_process/actor_call.gleam).
-Transfer adapters import [`albedo/transfer`](../src/albedo/transfer.gleam) for
-the `Adapter`, `Table`, `Shift`, and `Activation` types. Use supplied host or
+routes, not by driving cells. Extensions also import the
+[workspace packages](#workspace-packages) listed below directly. Transfer
+adapters import [`albedo/transfer`](../src/albedo/transfer.gleam) for the
+`Adapter`, `Table`, `Shift`, and `Activation` types. Use supplied host or
 session callbacks for daemon effects that the SDK does not expose. Follow the
 [shared contribution rules](contributing.md).
 
@@ -198,19 +195,11 @@ The existing SDK modules are:
   model-list helpers.
 - [`sdk/concurrent`](../src/albedo/harness/sdk/concurrent.gleam): Linked
   concurrent calls with caller lifetime.
-- [`sdk/protect`](../packages/albedo_protect/src/albedo_protect.gleam): Callback
-  crash recovery as a result value, a typed `rescue` that can raise the crash
-  again, and `finally` for cleanup that must run however a callback ends.
 - [`sdk/usage_feed`](../src/albedo/harness/sdk/usage_feed.gleam): Usage driver
   execution and bounded I/O.
 
 The SDK also provides these helpers.
 
-- [`albedo_bytes/digest`](../packages/albedo_bytes/src/albedo_bytes/digest.gleam):
-  Hash, hex, base64, HMAC, and constant-time comparison helpers.
-- [`albedo_bytes/ids`](../packages/albedo_bytes/src/albedo_bytes/ids.gleam):
-  Random and unique identifier helpers, including a version-4-shaped UUID
-  derived from a seed.
 - [`sdk/env`](../src/albedo/harness/sdk/env.gleam): Environment variable lookup,
   returning an empty string when unset. Read it during resolution or startup
   callbacks, never while constructing cached declarations.
@@ -227,9 +216,6 @@ The SDK also provides these helpers.
   when the file is stale. `reload` fetches now and reports the failure. A fetch
   commits through `commit`, a rename that a failed fetch never reaches.
   `isolated` runs a large decode in a fresh process.
-- [`albedo_env/file_revision`](../packages/albedo_env/src/albedo_env/file_revision.gleam):
-  A file's size and modification time, for caches derived once per file
-  revision.
 - [`sdk/pinned`](../src/albedo/harness/sdk/pinned.gleam): Values shared with
   every process without copying, under a namespace and key. Each `put` and
   `erase` costs a global garbage collection pass, so pin only values that change
@@ -239,52 +225,27 @@ The SDK also provides these helpers.
   cache file age. Hold the settings lock from
   [`sdk/settings_store`](../src/albedo/harness/sdk/settings_store.gleam) across
   a read and the write that depends on it.
-- [`albedo_env/file_status`](../packages/albedo_env/src/albedo_env/file_status.gleam):
-  The kind, size, and permission bits of a path without following a final
-  symbolic link, for checks that a secret file is private before reading it.
 - [`sdk/settings_documents`](../src/albedo/harness/sdk/settings_documents.gleam):
   Whole settings documents such as `creds.json`, read and committed as a group
   through the settings store. Hold `with_lock` across a read and the commit that
   depends on it. `mcp_secrets` reads the `mcp` section of `creds.json`.
-- [`albedo_bytes/term_codec`](../packages/albedo_bytes/src/albedo_bytes/term_codec.gleam):
-  The Erlang external term format for caches and fingerprints that earlier
-  daemons wrote. `decode_safe` refuses bytes that would create unknown atoms or
-  functions. `tuple` and `binary` check decoded shapes exactly. Use JSON for new
-  persisted data.
-- [`albedo_env/log`](../packages/albedo_env/src/albedo_env/log.gleam): Warning
-  and debug messages for the daemon's log. Never include secrets or tokens.
 - [`sdk/process_flag`](../src/albedo/harness/sdk/process_flag.gleam): Flags in
   the calling process's dictionary that last as long as that process. Use a key
   type your module owns.
-- [`albedo_bytes/zlib`](../packages/albedo_bytes/src/albedo_bytes/zlib.gleam):
-  zlib compression and inflation bounded by a caller's byte limit. A damaged
-  stream or checksum mismatch is an error.
 - [`sdk/priv`](../src/albedo/harness/sdk/priv.gleam): Paths and reads of files
   shipped in albedo's priv directory, as `pin` pinned it at boot. A failed read
   names the path and the file error.
-- [`albedo_ports/subprocess`](../packages/albedo_ports/src/albedo_ports/subprocess.gleam):
-  Credential helpers with bounded stdout and timeouts, the command environment
-  allowlist, and PATH lookup.
 - [`sdk/helper`](../src/albedo/harness/sdk/helper.gleam): Python helper
   subprocess execution with explicit outcomes, and `open_python` for a
   long-running helper port an extension reads itself.
-- [`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam): Typed
-  `open_port` settings and events, port reads that select only the port's own
-  messages, writes and closes that tolerate a closed port, and the deadline
-  kill.
 - [`sdk/rsa`](../src/albedo/harness/sdk/rsa.gleam): RS256 signing for provider
   authentication.
 - [`sdk/renderer`](../src/albedo/harness/sdk/renderer.gleam): Runs of the
   optional `albedo-render` binary, its report lines, and a scratch directory
   deleted after each render.
-- [`albedo_process/memo`](../packages/albedo_process/src/albedo_process/memo.gleam):
-  Typed cache handles with explicit expiry clocks and decoded reads. The owner
-  sweeps expired entries every second. Each namespace keeps at most 1024 entries
-  and evicts its oldest write when full.
 - [`sdk/once`](../src/albedo/harness/sdk/once.gleam): Single-flight work shared
   by concurrent callers. The returned process runs the job; killing it cancels
   that job.
-
 - [`sdk/subscriptions`](../src/albedo/harness/sdk/subscriptions.gleam): One-shot
   keyed wakeups with owner-death and explicit close cleanup. Subscribe before
   reading state and publish after commit. Handles belong to their creating
@@ -367,6 +328,68 @@ names, even by a known prefix. Test probes under `test/` may do so to inspect a
 running daemon. Fix any other finding by passing a capability or handle in a
 context. [Gleam lint](gleam-lint.md#process-wide-registration-checks) describes
 what each check matches.
+
+### Workspace packages
+
+The general BEAM helpers live in [workspace packages](workspace-packages.md)
+under `packages/`. They are not part of the SDK and import nothing from albedo.
+Extensions, the SDK, and the daemon import their Gleam APIs directly; the
+boundary rules treat them as declared dependencies. Do not bind a package's
+Erlang modules with `@external` from an extension.
+
+- [`albedo_protect`](../packages/albedo_protect/src/albedo_protect.gleam):
+  Callback crash recovery as a result value, a typed `rescue` that can raise the
+  crash again, and `finally` for cleanup that must run however a callback ends.
+- [`albedo_clock`](../packages/albedo_clock/src/albedo_clock.gleam): System and
+  monotonic clocks in explicit units, timers and sleeps that a test can scale,
+  and UTC and RFC 3339 text. See [clocks](runtime.md#clocks).
+- [`albedo_bytes/scalars`](../packages/albedo_bytes/src/albedo_bytes/scalars.gleam):
+  Scalar-bounded `length`, `take`, `drop`, and `tail` for previews and names.
+  See [Unicode scalar limits](runtime.md#unicode-scalar-limits).
+- [`albedo_bytes/digest`](../packages/albedo_bytes/src/albedo_bytes/digest.gleam):
+  Hash, hex, base64, HMAC, and constant-time comparison helpers.
+- [`albedo_bytes/ids`](../packages/albedo_bytes/src/albedo_bytes/ids.gleam):
+  Random and unique identifier helpers, including a version-4-shaped UUID
+  derived from a seed.
+- [`albedo_bytes/term_codec`](../packages/albedo_bytes/src/albedo_bytes/term_codec.gleam):
+  The Erlang external term format for caches and fingerprints that earlier
+  daemons wrote. `decode_safe` refuses bytes that would create unknown atoms or
+  functions. `tuple` and `binary` check decoded shapes exactly. Use JSON for new
+  persisted data.
+- [`albedo_bytes/zlib`](../packages/albedo_bytes/src/albedo_bytes/zlib.gleam):
+  zlib compression and inflation bounded by a caller's byte limit. A damaged
+  stream or checksum mismatch is an error.
+- [`albedo_env`](../packages/albedo_env/src/albedo_env.gleam): Environment
+  variable lookup that tells an unset variable from an empty one, where
+  [`sdk/env`](../src/albedo/harness/sdk/env.gleam) reads both as `""`.
+- [`albedo_env/log`](../packages/albedo_env/src/albedo_env/log.gleam): Warning,
+  error, and debug messages for the daemon's log. Never include secrets or
+  tokens.
+- [`albedo_env/file_revision`](../packages/albedo_env/src/albedo_env/file_revision.gleam):
+  A file's size and modification time, for caches derived once per file
+  revision.
+- [`albedo_env/file_status`](../packages/albedo_env/src/albedo_env/file_status.gleam):
+  The kind, size, and permission bits of a path without following a final
+  symbolic link, for checks that a secret file is private before reading it.
+- [`albedo_process/actor_call`](../packages/albedo_process/src/albedo_process/actor_call.gleam):
+  Monitored actor calls that answer a timeout or a dead callee as a value.
+- [`albedo_process/memo`](../packages/albedo_process/src/albedo_process/memo.gleam):
+  Typed cache handles with explicit expiry clocks and decoded reads. The owner
+  sweeps expired entries every second. Each namespace keeps at most 1024 entries
+  and evicts its oldest write when full.
+- [`albedo_process/lock`](../packages/albedo_process/src/albedo_process/lock.gleam):
+  A mutex per key within the node. `hold` waits `Within` a limit or `Forever`
+  and answers `Error(Nil)` when the key stays busy.
+- [`albedo_process`](../packages/albedo_process/src/albedo_process.gleam):
+  Process labels, callback names that leave out a closure's environment, and
+  garbage collection once a heap grows.
+- [`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam): Typed
+  `open_port` settings and events, port reads that select only the port's own
+  messages, writes and closes that tolerate a closed port, and the deadline
+  kill.
+- [`albedo_ports/subprocess`](../packages/albedo_ports/src/albedo_ports/subprocess.gleam):
+  Credential helpers with bounded stdout and timeouts, the command environment
+  allowlist, and PATH lookup.
 
 ## Extension storage
 
