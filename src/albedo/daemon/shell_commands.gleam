@@ -27,24 +27,86 @@ pub const preview_limit = 65_536
 
 const chunk_limit = 65_536
 
+/// Where a human shell command stands. Only `Running` can still change.
+pub type Status {
+  Running
+  Completed
+  Cancelled
+  Failed
+  /// Its session stopped while it ran.
+  Interrupted
+}
+
+/// The spelling of `status` in storage, on the wire and in the helper's frames.
+pub fn status_name(status: Status) -> String {
+  case status {
+    Running -> "running"
+    Completed -> "completed"
+    Cancelled -> "cancelled"
+    Failed -> "failed"
+    Interrupted -> "interrupted"
+  }
+}
+
+fn status_decoder() -> decode.Decoder(Status) {
+  use name <- decode.then(decode.string)
+  case name {
+    "running" -> decode.success(Running)
+    "completed" -> decode.success(Completed)
+    "cancelled" -> decode.success(Cancelled)
+    "interrupted" -> decode.success(Interrupted)
+    "failed" -> decode.success(Failed)
+    _ -> decode.failure(Failed, "shell command status")
+  }
+}
+
+/// Whether the session's transcript or inbox has taken the command's result.
+pub type Delivery {
+  Pending
+  Delivered
+  /// A rewind cut the transcript row it was attached to.
+  Detached
+  Unknown
+}
+
+pub fn delivery_name(delivery: Delivery) -> String {
+  case delivery {
+    Pending -> "pending"
+    Delivered -> "delivered"
+    Detached -> "detached"
+    Unknown -> "unknown"
+  }
+}
+
+fn delivery_decoder() -> decode.Decoder(Delivery) {
+  use name <- decode.then(decode.string)
+  case name {
+    "pending" -> decode.success(Pending)
+    "delivered" -> decode.success(Delivered)
+    "detached" -> decode.success(Detached)
+    "unknown" -> decode.success(Unknown)
+    _ -> decode.failure(Unknown, "shell command delivery")
+  }
+}
+
 pub type Command {
   Command(
     id: String,
     command: String,
-    status: String,
+    status: Status,
     exit_code: Option(Int),
     output: String,
     output_bytes: Int,
     truncated: Bool,
     error: Option(String),
     history_seq: Option(Int),
-    delivery: String,
+    delivery: Delivery,
   )
 }
 
 pub type Frame {
   Output(String, Bool)
-  Ended(String, Option(Int), Option(String))
+  Ended(Status, Option(Int), Option(String))
 }
 
 pub fn initialise_in(db: sqlight.Connection) -> Result(Nil, String) {
@@ -158,14 +220,14 @@ fn sweep_captures(db: sqlight.Connection, root: String) -> Result(Nil, String) {
 fn decoder() -> decode.Decoder(Command) {
   use id <- decode.field(0, decode.string)
   use command <- decode.field(1, decode.string)
-  use status <- decode.field(2, decode.string)
+  use status <- decode.field(2, status_decoder())
   use exit_code <- decode.field(3, decode.optional(decode.int))
   use output <- decode.field(4, decode.string)
   use output_bytes <- decode.field(5, decode.int)
   use truncated <- decode.field(6, decode.int)
   use error <- decode.field(7, decode.optional(decode.string))
   use history_seq <- decode.field(8, decode.optional(decode.int))
-  use delivery <- decode.field(9, decode.string)
+  use delivery <- decode.field(9, delivery_decoder())
   decode.success(Command(
     id,
     command,
@@ -264,7 +326,7 @@ pub fn attach_in(
 ) -> Result(Nil, String) {
   use current <- result.try(read_in(db, session, id))
   case current.status, current.history_seq {
-    "running", _ -> Error("shell command is still running")
+    Running, _ -> Error("shell command is still running")
     _, Some(_) -> Error("shell command is already attached")
     _, None ->
       store.run(
@@ -358,7 +420,7 @@ pub fn admit(
             )
           use _ <- result.try(
             case
-              list.any(pending, fn(c) { c.status == "running" })
+              list.any(pending, fn(c) { c.status == Running })
               || list.length(pending) >= 32
               || reserved > 524_288
             {
@@ -395,7 +457,7 @@ pub fn append(
     store.transaction(db, fn() {
       use c <- result.try(read_in(db, session, id))
       case c.status {
-        "running" -> {
+        Running -> {
           let text = prefix(text, int.max(0, output_limit - c.output_bytes))
           let preview = case c.output_bytes == string.byte_size(c.output) {
             True ->
@@ -569,7 +631,7 @@ pub fn finish(
   ledger: store.Store,
   session: String,
   id: String,
-  status: String,
+  status: Status,
   exit_code: Option(Int),
   error: Option(String),
 ) -> Result(Command, String) {
@@ -579,7 +641,7 @@ pub fn finish(
         db,
         "UPDATE shell_commands SET status=?,exit_code=?,error=? WHERE session=? AND id=? AND status='running'",
         [
-          sqlight.text(status),
+          sqlight.text(status_name(status)),
           sqlight.nullable(sqlight.int, exit_code),
           sqlight.nullable(sqlight.text, error),
           sqlight.text(session),
@@ -741,7 +803,7 @@ pub fn encode(c: Command) -> json.Json {
   json.object([
     #("id", json.string(c.id)),
     #("command", json.string(c.command)),
-    #("status", json.string(c.status)),
+    #("status", json.string(status_name(c.status))),
     #("exit_code", json.nullable(c.exit_code, json.int)),
     #("output", json.string(c.output)),
     #("output_bytes", json.int(c.output_bytes)),
@@ -757,7 +819,7 @@ pub fn encode(c: Command) -> json.Json {
         json.int,
       ),
     ),
-    #("delivery", json.string(c.delivery)),
+    #("delivery", json.string(delivery_name(c.delivery))),
   ])
 }
 
@@ -780,7 +842,7 @@ pub fn model_text(session: String, c: Command) -> String {
   "[Human shell command; not a model tool call]\n$ "
   <> c.command
   <> "\nStatus: "
-  <> c.status
+  <> status_name(c.status)
   <> case c.exit_code {
     Some(code) -> " (exit " <> int.to_string(code) <> ")"
     None -> ""
@@ -810,7 +872,7 @@ pub fn decode_frame(text: String) -> Result(Frame, String) {
         decode.success(Output(text, truncated))
       }
       "ended" -> {
-        use status <- decode.field("status", decode.string)
+        use status <- decode.field("status", status_decoder())
         use exit_code <- decode.field("exit_code", decode.optional(decode.int))
         use error <- decode.field("error", decode.optional(decode.string))
         decode.success(Ended(status, exit_code, error))

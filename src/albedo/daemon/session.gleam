@@ -250,7 +250,7 @@ pub type Message {
   ShellChanged(shell_commands.Command, Subject(Nil))
   ShellEnded(
     String,
-    String,
+    shell_commands.Status,
     Option(Int),
     Option(String),
     Subject(Result(Nil, String)),
@@ -691,7 +691,7 @@ pub fn start(
     // before this session loaded is posted now (once: its key is its id).
     list.each(shells, fn(command) {
       case command.status {
-        "running" -> Ok(False)
+        shell_commands.Running -> Ok(False)
         _ ->
           mail.post_input(
             runtime.ledger(host),
@@ -1952,7 +1952,9 @@ fn handle(
     }
     ShellChanged(command, reply) -> {
       let worker = case state.shell_worker {
-        Some(#(id, _)) if id == command.id && command.status != "running" -> None
+        Some(#(id, _))
+          if id == command.id && command.status != shell_commands.Running
+        -> None
         other -> other
       }
       let state =
@@ -3460,7 +3462,7 @@ fn start_shell(
       let failed = fn(error) {
         // Whatever was captured is flushed before the outcome is recorded.
         let _ = shell_commands.sync(ledger, session, id)
-        case ended("failed", None, Some(error)) {
+        case ended(shell_commands.Failed, None, Some(error)) {
           // No actor is left to own the outcome. A replacement actor also
           // reconciles running records before admitting any new command.
           Error(actor_call.CalleeDown) -> {
@@ -3469,7 +3471,7 @@ fn start_shell(
                 ledger,
                 session,
                 id,
-                "interrupted",
+                shell_commands.Interrupted,
                 None,
                 Some(error),
               )
@@ -3522,7 +3524,7 @@ fn start_shell(
 /// transcript at once (`flush_attached`).
 fn queue_shell(state: State, command: shell_commands.Command) -> State {
   case command.status {
-    "running" -> state
+    shell_commands.Running -> state
     _ ->
       case
         mail.post_input(

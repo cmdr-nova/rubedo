@@ -2666,7 +2666,7 @@ pub fn commit_shell(
       use _ <- result.try(mail.receive(db, session, [id]))
       case current.history_seq, current.status {
         Some(_), _ -> Ok(current)
-        _, "running" -> Error("shell command is still running")
+        _, shell_commands.Running -> Error("shell command is still running")
         None, _ -> {
           use _ <- result.try(append_note_in(
             db,

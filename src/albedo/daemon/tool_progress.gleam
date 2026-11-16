@@ -10,12 +10,26 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string
 
+/// Whether a streaming call is still receiving its arguments or has begun.
+pub type Phase {
+  Generating
+  Running
+}
+
+/// The spelling of `phase` on the wire.
+pub fn phase_name(phase: Phase) -> String {
+  case phase {
+    Generating -> "generating"
+    Running -> "running"
+  }
+}
+
 pub type Snapshot {
   Snapshot(
     call_id: String,
     tool_call_id: Option(String),
     name: String,
-    phase: String,
+    phase: Phase,
     title: Option(String),
     code: Option(#(Int, String)),
   )
@@ -44,7 +58,7 @@ type Call {
     tool_call_id: Option(String),
     name: String,
     scanner: Scanner,
-    phase: String,
+    phase: Phase,
     dirty: Bool,
   )
 }
@@ -163,7 +177,7 @@ pub fn update(
                   None,
                   "",
                   scanner(),
-                  "generating",
+                  Generating,
                   False,
                 ),
                 incoming_name,
@@ -235,7 +249,7 @@ pub fn running(
         None,
         bounded(name, 100),
         scanner(),
-        "generating",
+        Generating,
         False,
       )
   }
@@ -247,7 +261,7 @@ pub fn running(
         False -> None
       },
       name: bounded(name, 100),
-      phase: "running",
+      phase: Running,
       dirty: False,
     )
   let calls = case
@@ -318,8 +332,8 @@ pub fn generating(projection: Projection) -> List(String) {
   snapshots(projection)
   |> list.filter_map(fn(snapshot) {
     case snapshot.phase {
-      "generating" -> Ok(snapshot.name)
-      _ -> Error(Nil)
+      Generating -> Ok(snapshot.name)
+      Running -> Error(Nil)
     }
   })
 }

@@ -528,7 +528,7 @@ pub fn progress(value: progress.Snapshot) -> json.Json {
     #("call_id", json.string(value.call_id)),
     #("tool_call_id", json.nullable(value.tool_call_id, json.string)),
     #("name", json.string(value.name)),
-    #("phase", json.string(value.phase)),
+    #("phase", json.string(progress.phase_name(value.phase))),
     #("intent", json.string("unknown")),
     #("title", json.nullable(value.title, json.string)),
   ]

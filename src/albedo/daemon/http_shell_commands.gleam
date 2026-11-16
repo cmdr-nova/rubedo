@@ -93,7 +93,7 @@ pub fn stop(
       |> result.map_error(refusal.failure),
     )
     case prior.status {
-      "running" -> {
+      shell_commands.Running -> {
         use worker <- result.try(
           registry.lookup(registry, id) |> result.map_error(refusal.failure),
         )
