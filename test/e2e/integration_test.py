@@ -151,6 +151,7 @@ class IntegrationTest(IntegrationScenario):
                     "transcript_users",
                     "transcript_fits",
                     "transcript_pending_class",
+                    "transcript_pending_kind",
                 ):
                     db.execute(f"DROP INDEX IF EXISTS {name}")
                 db.execute("ALTER TABLE transcript DROP COLUMN row_class")
