@@ -1,8 +1,9 @@
 <script lang="ts" module>
   /**
    * Where each window's chat was read when it unmounted (a board switch
-   * remounts the whole board): the block at the top of the thread and how
-   * far through it the reader was, as `reading` holds it. A chat left at its end keeps no place.
+   * remounts the whole board): the key of the row at the top of the thread
+   * and how far through it the reader was, as `reading` holds it. A chat
+   * left at its end keeps no place.
    */
   const places = new Map<string, { block: string; share: number }>();
 
@@ -92,7 +93,18 @@
   import { prefs } from '../prefs.svelte';
   import { overlayScrollbars } from '../scrollbars';
   import { face, formatElapsed } from '../moods';
-  import { Transcript, type Displayed, type Made } from '../transcript.svelte';
+  import {
+    Transcript,
+    type Displayed,
+    type Group,
+    type Made,
+  } from '../transcript.svelte';
+  import { traceLink } from '../tracelink.svelte';
+  import {
+    defaultRangeExtractor,
+    type VirtualItem,
+  } from '@tanstack/virtual-core';
+  import { VirtualList } from './virtual.svelte';
   import Composer from './Composer.svelte';
   import QueuePanel from './QueuePanel.svelte';
   import ImageGallery from './ImageGallery.svelte';
@@ -378,14 +390,11 @@
   let hot = $state<string | null>(null);
 
   function hover(event: PointerEvent) {
-    let row = (event.target as Element).closest('.assistant, [data-end]');
-    while (
-      row &&
-      !row.hasAttribute('data-end') &&
-      !row.classList.contains('user')
-    )
+    const start = (event.target as Element).closest('.assistant, [data-end]');
+    let row = start?.closest('.row') ?? null;
+    while (row && !row.firstElementChild?.matches('[data-end], .user'))
       row = row.nextElementSibling;
-    hot = row?.getAttribute('data-end') ?? null;
+    hot = row?.firstElementChild?.getAttribute('data-end') ?? null;
   }
   const last = $derived(
     transcript.groups.findLast(
@@ -437,6 +446,7 @@
   let scroller = $state<HTMLElement>();
   let thread = $state<HTMLElement>();
   let top = $state<HTMLElement>();
+  let list = $state<HTMLElement>();
   let pinned = $state(true);
   let dockHeight = $state(0);
   // The end of the chat as it was when the reader scrolled up from it, so a
@@ -449,6 +459,150 @@
   const unseen = $derived(!pinned && leftAt !== null && end !== leftAt);
   let settled = $state(false);
   let older = false;
+
+  // Only the rows near the view are drawn: a long chat paged in whole would
+  // hold tens of thousands of elements, and every one of them in memory.
+  // Where the rows start in the scroller and the gap between them are read
+  // off the page.
+  let listBox = $state({ margin: 0, gap: 14 });
+  function placeList() {
+    if (!list) return;
+    const margin = list.offsetTop;
+    const gap = parseFloat(getComputedStyle(list).rowGap) || 0;
+    if (margin !== listBox.margin || gap !== listBox.gap)
+      listBox = { margin, gap };
+  }
+
+  /** About how tall a row of each kind draws, until it is measured. */
+  function estimate(group: Group): number {
+    if (group.kind === 'assistant') return 160;
+    if (group.kind === 'user') return 72;
+    if (group.kind === 'work') return 36;
+    return 28;
+  }
+
+  // Rows a note on the board is tied to stay drawn, so its tie has
+  // something to reach wherever the reader is.
+  const tied = $derived.by(() => {
+    const board = boards.board;
+    if (inline || !board) return [];
+    const entries = new Set(
+      board.list.flatMap((node) => {
+        const target = node.type === 'note' ? node.data.target : undefined;
+        return target?.window === windowId && 'entry' in target && target.entry
+          ? [target.entry]
+          : [];
+      }),
+    );
+    if (!entries.size) return [];
+    return transcript.groups.flatMap((group, index) =>
+      entries.has(group.key) ||
+      (group.kind === 'work' &&
+        group.steps.some((step) => entries.has(step.key)))
+        ? [index]
+        : [],
+    );
+  });
+
+  // The rows a selection spans stay drawn too: a range whose rows unmount
+  // loses its ends, and copying it then copies something else.
+  let selected = $state<[string, string] | null>(null);
+  $effect(() => {
+    const select = () => {
+      const chosen = getSelection();
+      const ends = [chosen?.anchorNode, chosen?.focusNode].map((node) => {
+        const row = (
+          node instanceof Element ? node : node?.parentElement
+        )?.closest<HTMLElement>('.row');
+        return row && list?.contains(row) ? row.dataset.key! : null;
+      });
+      const [from, to] = ends;
+      selected =
+        chosen && !chosen.isCollapsed && from !== null && to !== null
+          ? [from, to]
+          : null;
+    };
+    document.addEventListener('selectionchange', select);
+    return () => document.removeEventListener('selectionchange', select);
+  });
+
+  const rows = new VirtualList(() => {
+    const groups = transcript.groups;
+    const keep = [...tied];
+    if (selected) {
+      const [from, to] = selected.map((key) =>
+        groups.findIndex((group) => group.key === key),
+      );
+      for (let index = Math.min(from, to); index <= Math.max(from, to); index++)
+        if (index >= 0) keep.push(index);
+    }
+    return {
+      scroller,
+      count: groups.length,
+      getItemKey: (index) => groups[index].key,
+      estimateSize: (index) => estimate(groups[index]),
+      overscan: 6,
+      gap: listBox.gap,
+      scrollMargin: listBox.margin,
+      anchorTo: 'end',
+      followOnAppend: true,
+      scrollEndThreshold: 40,
+      useAnimationFrameWithResizeObserver: true,
+      rangeExtractor: (range) => {
+        const drawn = defaultRangeExtractor(range);
+        if (!keep.length) return drawn;
+        return [...new Set([...drawn, ...keep])]
+          .filter((index) => index < groups.length)
+          .sort((a, b) => a - b);
+      },
+    };
+  });
+  // The chat keeps the reader's place itself as rows resize (holdAt, from the
+  // page as drawn); the list moving the scroll for them too moves it twice.
+  rows.virtualizer.shouldAdjustScrollPositionOnItemSizeChange = () => false;
+  const drawn = $derived(
+    rows.items.filter((item) => item.index < transcript.groups.length),
+  );
+
+  // Rows drawn or dropped above the reader move what they read: held again
+  // before the page paints, not a frame later when the thread's size is seen.
+  // A scroll since the place was read (its event not yet handled) wins.
+  $effect(() => {
+    void drawn;
+    untrack(() => {
+      if (
+        pinned ||
+        !scroller ||
+        !reading?.block.isConnected ||
+        scroller.scrollTop !== reading.top
+      )
+        return;
+      holdAt(reading.block, reading.share);
+      reading.top = scroller.scrollTop;
+    });
+  });
+
+  /** Room above a drawn row for the rows before it that are not drawn. */
+  function skipped(items: VirtualItem[], at: number): number {
+    const previous = items[at - 1];
+    return previous
+      ? items[at].start - previous.end - listBox.gap
+      : items[at].start - listBox.margin;
+  }
+
+  // A call picked in a trace is drawn first, so its steps can bring it into view.
+  $effect(() => {
+    const entry = traceLink.reveal;
+    if (!entry) return;
+    const index = transcript.groups.findIndex(
+      (group) =>
+        group.kind === 'work' && group.steps.some((step) => step.key === entry),
+    );
+    untrack(() => {
+      if (index >= 0 && !drawn.some((item) => item.index === index))
+        rows.virtualizer.scrollToIndex(index, { align: 'center' });
+    });
+  });
 
   // What the agent makes while the chat is open opens as it arrives: beside
   // the chat on the canvas, inside it on a phone.
@@ -510,11 +664,9 @@
     // Unmounted before it got back to its place, it keeps the one it had.
     if (!settled) return;
     places.delete(windowId);
-    if (pinned || !reading) return;
-    places.set(windowId, {
-      block: `[data-block="${CSS.escape(reading.block.getAttribute('data-block')!)}"]`,
-      share: reading.share,
-    });
+    const block = reading?.block.getAttribute('data-key');
+    if (pinned || !reading || !block) return;
+    places.set(windowId, { block, share: reading.share });
     if (places.size > 64) places.delete(places.keys().next().value!);
   }
 
@@ -522,14 +674,21 @@
   async function restore() {
     const place = places.get(windowId);
     if (!place) return toBottom();
-    let block: Element | null = null;
-    for (let pages = 0; ; pages++) {
-      await tick();
-      block = thread?.querySelector(place.block) ?? null;
-      if (block || !transcript.more || pages >= 20) break;
+    const at = () =>
+      transcript.groups.findIndex((group) => group.key === place.block);
+    for (let pages = 0; at() < 0 && transcript.more && pages < 20; pages++)
       await transcript.loadOlder();
-    }
-    if (!block || !scroller) return toBottom();
+    const index = at();
+    if (index < 0 || !scroller) return toBottom();
+    await tick();
+    rows.virtualizer.scrollToIndex(index, { align: 'start' });
+    // Heights measured as the rows draw move the row; held once they settle.
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    const block = list?.querySelector(
+      `:scope > [data-key="${CSS.escape(place.block)}"]`,
+    );
+    if (!block) return toBottom();
     holdAt(block, place.share);
     pinned =
       scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
@@ -558,19 +717,23 @@
   });
 
   // Earlier pages load one at a time when the reader nears the top, keeping
-  // their place. Watching starts once the first page sits at the bottom.
+  // their place. Watching starts once the first page sits at the bottom. A
+  // reader can scroll through a page before the next arrives, so pages keep
+  // loading while the top is still in reach.
   $effect(() => {
     if (!top || !scroller || !settled) return;
+    const view = scroller;
+    const edge = top;
+    const near = () => view.scrollTop <= edge.offsetTop + 200;
     const observer = new IntersectionObserver(
       async ([entry]) => {
-        if (!entry.isIntersecting || !transcript.more || older || !scroller)
-          return;
+        if (!entry.isIntersecting || older) return;
         older = true;
-        const before = scroller.scrollHeight;
         try {
-          await transcript.loadOlder();
-          await tick();
-          scroller.scrollTop += scroller.scrollHeight - before;
+          while (transcript.more && near()) {
+            await transcript.loadOlder();
+            await new Promise(requestAnimationFrame);
+          }
         } finally {
           older = false;
         }
@@ -592,12 +755,12 @@
   // A reflow resizes the thread and its text rewraps: a chat at its end stays
   // there, and one read further up stays as far through the block at its top
   // as it was (holding that block's top still, as scroll anchoring does, moves
-  // everything after it as the block rewraps). The block is the top one of the
-  // transcript's own (`data-block`), so `places` can find it again.
-  let reading: { block: Element; share: number } | null = null;
+  // everything after it as the block rewraps). The block is the top row, which
+  // `places` finds again by its key. `top` is the scroll it was read at.
+  let reading: { block: Element; share: number; top: number } | null = null;
 
   function mark() {
-    const blocks = thread?.children;
+    const blocks = list?.children;
     if (!scroller || !blocks?.length) return;
     const edge = scroller.getBoundingClientRect().top;
     let low = 0;
@@ -607,14 +770,15 @@
       if (blocks[middle].getBoundingClientRect().top <= edge) low = middle;
       else high = middle - 1;
     }
-    let block: Element | null = blocks[low];
-    while (block && !block.hasAttribute('data-block'))
-      block = block.nextElementSibling;
-    const rect = block?.getBoundingClientRect();
-    reading =
-      block && rect?.height
-        ? { block, share: (edge - rect.top) / rect.height }
-        : null;
+    const block = blocks[low];
+    const rect = block.getBoundingClientRect();
+    reading = rect.height
+      ? {
+          block,
+          share: (edge - rect.top) / rect.height,
+          top: scroller.scrollTop,
+        }
+      : null;
   }
 
   /** Scrolls the thread so its top edge is `share` of the way through `block`. */
@@ -637,8 +801,11 @@
     if (!scroller || !thread) return;
     const view = scroller;
     const observer = new ResizeObserver(() => {
+      placeList();
       if (pinned) return scrollTo(view.scrollHeight);
-      if (reading?.block.isConnected) holdAt(reading.block, reading.share);
+      if (!reading?.block.isConnected) return;
+      holdAt(reading.block, reading.share);
+      reading.top = view.scrollTop;
     });
     observer.observe(view);
     observer.observe(thread);
@@ -697,7 +864,10 @@
 
   /** Back to the end at once. */
   function latest() {
-    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    pinned = true;
+    leftAt = null;
+    reading = null;
+    rows.virtualizer.scrollToEnd();
   }
 
   // Notes tied to this chat or any window of its session go with the next
@@ -1230,352 +1400,384 @@
         <p class="quiet">earlier messages load as you scroll up</p>
       {/if}
 
-      {#each transcript.groups as group (group.key)}
-        {#if group.kind === 'user'}
-          {@const unseen = group.state === 'sending' || group.state === 'sent'}
-          {@const agentRole = agentBubbleRole(group, sessionId, knownSessions)}
-          {@const senderLabel =
-            (group.from?.trim() || null) ?? (agentRole ? 'agent' : null)}
+      <div
+        class="rows"
+        bind:this={list}
+        style:padding-bottom="{drawn.length
+          ? rows.size - (drawn[drawn.length - 1].end - listBox.margin)
+          : 0}px"
+      >
+        {#each drawn as item, at (item.key)}
+          {@const group = transcript.groups[item.index]}
           <div
-            class="user"
-            class:incoming={agentRole !== null}
-            class:subagent={agentRole === 'subagent'}
-            class:other-agent={agentRole === 'agent'}
-            class:failed={group.state === 'failed'}
-            data-entry={group.key}
-            data-block={group.key}
+            class="row"
+            data-index={item.index}
+            data-key={item.key}
+            style:margin-top="{skipped(drawn, at)}px"
+            {@attach rows.measure}
           >
-            {#if senderLabel || group.gap}
-              <span
-                class="plate"
-                title={agentRole ? `${agentRole} · ${senderLabel}` : undefined}
-                >{#if agentRole === 'subagent'}<svg
-                    class="subagent"
-                    viewBox="0 0 16 16"
-                    width="12"
-                    height="12"
-                    aria-hidden="true"
-                    ><path
-                      d="M3.5 8h3m0 0c2 0 1-4 3.5-4H12.5M6.5 8c2 0 1 4 3.5 4h2.5"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.6"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                    /><circle
-                      cx="3"
-                      cy="8"
-                      r="1.4"
-                      fill="currentColor"
-                    /><circle
-                      cx="13"
-                      cy="4"
-                      r="1.4"
-                      fill="currentColor"
-                    /><circle
-                      cx="13"
-                      cy="12"
-                      r="1.4"
-                      fill="currentColor"
-                    /></svg
-                  >{/if}<span
-                  class:you={!senderLabel}
-                  class:subagent={agentRole === 'subagent'}
-                  class:other-agent={agentRole === 'agent'}
-                  >{senderLabel ?? 'you'}</span
-                >{#if group.gap}<span class="meta">{' · '}{group.gap}</span
-                  >{/if}</span
+            {#if group.kind === 'user'}
+              {@const unseen =
+                group.state === 'sending' || group.state === 'sent'}
+              {@const agentRole = agentBubbleRole(
+                group,
+                sessionId,
+                knownSessions,
+              )}
+              {@const senderLabel =
+                (group.from?.trim() || null) ?? (agentRole ? 'agent' : null)}
+              <div
+                class="user"
+                class:incoming={agentRole !== null}
+                class:subagent={agentRole === 'subagent'}
+                class:other-agent={agentRole === 'agent'}
+                class:failed={group.state === 'failed'}
+                data-entry={group.key}
+                data-block={group.key}
               >
-            {/if}
-            {#if group.images.length}
-              <div class="pictures" class:unseen>
-                <ImageGallery pictures={group.images} label="Image">
-                  {#snippet children(open)}
-                    {#each group.images as picture, index (index)}
-                      <a
-                        href={picture.src}
-                        onclick={(event) => open(event, index)}
-                        onkeydown={(event) => {
-                          if (event.key === 'Enter') event.stopPropagation();
-                        }}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title="Image #{index + 1}"
-                      >
-                        <img
-                          src={picture.src}
-                          alt="Image #{index + 1}"
-                          width={picture.width}
-                          height={picture.height}
-                          loading="lazy"
-                        />
-                      </a>
+                {#if senderLabel || group.gap}
+                  <span
+                    class="plate"
+                    title={agentRole
+                      ? `${agentRole} · ${senderLabel}`
+                      : undefined}
+                    >{#if agentRole === 'subagent'}<svg
+                        class="subagent"
+                        viewBox="0 0 16 16"
+                        width="12"
+                        height="12"
+                        aria-hidden="true"
+                        ><path
+                          d="M3.5 8h3m0 0c2 0 1-4 3.5-4H12.5M6.5 8c2 0 1 4 3.5 4h2.5"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="1.6"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        /><circle
+                          cx="3"
+                          cy="8"
+                          r="1.4"
+                          fill="currentColor"
+                        /><circle
+                          cx="13"
+                          cy="4"
+                          r="1.4"
+                          fill="currentColor"
+                        /><circle
+                          cx="13"
+                          cy="12"
+                          r="1.4"
+                          fill="currentColor"
+                        /></svg
+                      >{/if}<span
+                      class:you={!senderLabel}
+                      class:subagent={agentRole === 'subagent'}
+                      class:other-agent={agentRole === 'agent'}
+                      >{senderLabel ?? 'you'}</span
+                    >{#if group.gap}<span class="meta">{' · '}{group.gap}</span
+                      >{/if}</span
+                  >
+                {/if}
+                {#if group.images.length}
+                  <div class="pictures" class:unseen>
+                    <ImageGallery pictures={group.images} label="Image">
+                      {#snippet children(open)}
+                        {#each group.images as picture, index (index)}
+                          <a
+                            href={picture.src}
+                            onclick={(event) => open(event, index)}
+                            onkeydown={(event) => {
+                              if (event.key === 'Enter')
+                                event.stopPropagation();
+                            }}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Image #{index + 1}"
+                          >
+                            <img
+                              src={picture.src}
+                              alt="Image #{index + 1}"
+                              width={picture.width}
+                              height={picture.height}
+                              loading="lazy"
+                            />
+                          </a>
+                        {/each}
+                      {/snippet}
+                    </ImageGallery>
+                  </div>
+                {/if}
+                {#if group.files.length}
+                  <ul
+                    class="attached-files"
+                    class:unseen
+                    aria-label="attached files"
+                  >
+                    {#each group.files as file, index (index)}
+                      {@const name = filenameParts(file.name)}
+                      <li title={file.name}>
+                        <svg
+                          viewBox="0 0 16 16"
+                          width="14"
+                          height="14"
+                          aria-hidden="true"
+                          ><path
+                            d="M9 2H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6L9 2Zm0 0v4h4"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.2"
+                            stroke-linejoin="round"
+                          /></svg
+                        >
+                        <span class="attachment-name"
+                          ><span>{name.stem}</span><span>{name.extension}</span
+                          ></span
+                        >
+                        <span class="attachment-size"
+                          >{formatSize(file.size)}</span
+                        >
+                      </li>
                     {/each}
-                  {/snippet}
-                </ImageGallery>
+                  </ul>
+                {/if}
+                {#if group.text.trim()}
+                  <div class="bubble" class:unseen>
+                    {#each pieces(group.text) as piece, index (index)}{#if piece.kind === 'quote'}<blockquote
+                        >
+                          {piece.text}
+                        </blockquote>{:else if piece.kind === 'code'}<pre>{piece.text}</pre>{:else}<p
+                        >
+                          {piece.text}
+                        </p>{/if}{/each}
+                  </div>
+                {/if}
+                {#if group.at || group.skill || (transcript.receipt === group.key && group.state !== 'failed')}
+                  <span class="user-foot">
+                    {#if group.skill}<span
+                        class="skill"
+                        title="loaded the {group.skill} skill"
+                        >skill · {group.skill}</span
+                      >{/if}
+                    {#if group.at}
+                      <time
+                        class="stamp"
+                        datetime={new Date(group.at).toISOString()}
+                        title={fullStamp(group.at)}>{stamp(group.at)}</time
+                      >
+                    {/if}
+                    {#if transcript.receipt === group.key && group.state !== 'failed'}
+                      <Receipt state={group.state} />
+                    {/if}
+                  </span>
+                {/if}
+                {#if group.state === 'failed'}
+                  <span class="problem">
+                    not sent: {group.error}
+                    <button
+                      onclick={() =>
+                        transcript.retry(group.key.slice('pending:'.length))}
+                      >retry</button
+                    >
+                    <button
+                      onclick={() =>
+                        transcript.discard(group.key.slice('pending:'.length))}
+                      >discard</button
+                    >
+                  </span>
+                {/if}
               </div>
-            {/if}
-            {#if group.files.length}
-              <ul
-                class="attached-files"
-                class:unseen
-                aria-label="attached files"
+            {:else if group.kind === 'assistant'}
+              <div
+                class="assistant"
+                data-entry={group.key}
+                data-block={group.key}
               >
-                {#each group.files as file, index (index)}
-                  {@const name = filenameParts(file.name)}
-                  <li title={file.name}>
+                {#if group.plate}<span class="plate agent">albedo</span>{/if}
+                <Markdown text={group.text} />
+              </div>
+            {:else if group.kind === 'shell'}
+              <ShellCommand
+                {sessionId}
+                command={group.command}
+                onopen={() => openShellCommand(group.command.id)}
+                openLabel={inline
+                  ? 'Open command output'
+                  : 'Open command on canvas'}
+              />
+            {:else if group.kind === 'work'}
+              <WorkSteps
+                block={group.key}
+                steps={group.steps}
+                live={running &&
+                  (group === last ||
+                    group.steps.some(
+                      (step) =>
+                        step.kind === 'progress' ||
+                        step.key.startsWith('live:') ||
+                        (step.kind === 'tool' && !step.done),
+                    ))}
+                {transcript}
+                session={view}
+                onreview={(turnId, from, path) =>
+                  review(group.key, turnId, from, path)}
+                onartifact={openArtifact}
+                ondisplay={openDisplay}
+              />
+            {:else if group.kind === 'end'}
+              {@const metaText = [
+                group.elapsedMs >= 1000 ? formatElapsed(group.elapsedMs) : '',
+                group.tools
+                  ? `${group.tools} ${group.tools === 1 ? 'tool' : 'tools'}`
+                  : '',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+              {@const hasReview = !!(group.changed.files && group.turnId)}
+              <p
+                class="end"
+                class:hot={hot === group.key}
+                data-end={group.key}
+                data-block={group.key}
+              >
+                <span class="face kaomoji" title={group.mood}
+                  >{face(group.mood, group.seed)}</span
+                >
+                {#if metaText}
+                  <span class="meta">{metaText}</span>
+                {/if}
+                {#if hasReview}
+                  <button
+                    class="review"
+                    title="review this turn's changes"
+                    aria-expanded={inline ? shown?.at === group.key : undefined}
+                    onclick={() => review(group.key, group.turnId!, group.from)}
+                  >
+                    review {group.changed.files}
+                    {group.changed.files === 1 ? 'file' : 'files'}
+                    {#if group.changed.added || group.changed.removed}<span
+                        class="added">+{group.changed.added}</span
+                      >
+                      <span class="removed">−{group.changed.removed}</span>{/if}
+                  </button>
+                {/if}
+                {#if group.seed}
+                  <time
+                    class="stamp"
+                    datetime={new Date(group.seed).toISOString()}
+                    title={fullStamp(group.seed)}
+                    >{metaText && !hasReview
+                      ? `· ${stamp(group.seed)}`
+                      : stamp(group.seed)}</time
+                  >
+                {/if}
+                {#if group.turnId && group.tools && !inline}
+                  <button
+                    class="act"
+                    title="trace this turn and its agents on a timeline"
+                    aria-label="trace"
+                    onclick={() =>
+                      boards.board?.openTrace(sessionId, group.from, windowId)}
+                  >
                     <svg
                       viewBox="0 0 16 16"
                       width="14"
                       height="14"
                       aria-hidden="true"
                       ><path
-                        d="M9 2H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6L9 2Zm0 0v4h4"
+                        d="M2 4h6M5 8h8M3 12h5"
                         fill="none"
                         stroke="currentColor"
-                        stroke-width="1.2"
-                        stroke-linejoin="round"
+                        stroke-width="1.6"
+                        stroke-linecap="round"
                       /></svg
                     >
-                    <span class="attachment-name"
-                      ><span>{name.stem}</span><span>{name.extension}</span
-                      ></span
-                    >
-                    <span class="attachment-size">{formatSize(file.size)}</span>
-                  </li>
-                {/each}
-              </ul>
-            {/if}
-            {#if group.text.trim()}
-              <div class="bubble" class:unseen>
-                {#each pieces(group.text) as piece, index (index)}{#if piece.kind === 'quote'}<blockquote
-                    >
-                      {piece.text}
-                    </blockquote>{:else if piece.kind === 'code'}<pre>{piece.text}</pre>{:else}<p
-                    >
-                      {piece.text}
-                    </p>{/if}{/each}
-              </div>
-            {/if}
-            {#if group.at || group.skill || (transcript.receipt === group.key && group.state !== 'failed')}
-              <span class="user-foot">
-                {#if group.skill}<span
-                    class="skill"
-                    title="loaded the {group.skill} skill"
-                    >skill · {group.skill}</span
-                  >{/if}
-                {#if group.at}
-                  <time
-                    class="stamp"
-                    datetime={new Date(group.at).toISOString()}
-                    title={fullStamp(group.at)}>{stamp(group.at)}</time
+                  </button>
+                {/if}
+                {#if group.text}
+                  <button
+                    class="act"
+                    title={copied === group.key ? 'copied' : 'copy this reply'}
+                    aria-label={copied === group.key ? 'copied' : 'copy'}
+                    onclick={() => copy(group.key, group.text)}
                   >
+                    {#if copied === group.key}
+                      <svg
+                        viewBox="0 0 16 16"
+                        width="14"
+                        height="14"
+                        aria-hidden="true"
+                        ><path
+                          d="M3.5 8.5l3 3 6-7"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="1.7"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        /></svg
+                      >
+                    {:else}
+                      <svg
+                        viewBox="0 0 16 16"
+                        width="14"
+                        height="14"
+                        aria-hidden="true"
+                        ><rect
+                          x="5.5"
+                          y="5.5"
+                          width="8"
+                          height="8"
+                          rx="2"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="1.5"
+                        /><path
+                          d="M10.5 3.5v-.2a1.8 1.8 0 0 0-1.8-1.8H3.8A1.8 1.8 0 0 0 2 3.3v4.9a1.8 1.8 0 0 0 1.8 1.8h.2"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="1.5"
+                          stroke-linecap="round"
+                        /></svg
+                      >
+                    {/if}
+                  </button>
                 {/if}
-                {#if transcript.receipt === group.key && group.state !== 'failed'}
-                  <Receipt state={group.state} />
-                {/if}
-              </span>
-            {/if}
-            {#if group.state === 'failed'}
-              <span class="problem">
-                not sent: {group.error}
-                <button
-                  onclick={() =>
-                    transcript.retry(group.key.slice('pending:'.length))}
-                  >retry</button
+              </p>
+            {:else if group.kind === 'note'}
+              {@const text = group.text.trim()}
+              {#if folds(text)}
+                <details class="note" data-block={group.key}>
+                  <summary>{firstSentence(text)}</summary>
+                  <p>{text}</p>
+                </details>
+              {:else}
+                <p class="note" data-block={group.key}>{text}</p>
+              {/if}
+            {:else if group.kind === 'failure'}
+              {@const open = unfolded === group.key}
+              <button
+                class="failure"
+                class:open
+                data-block={group.key}
+                aria-expanded={open}
+                title={open ? undefined : group.detail}
+                onclick={() => (unfolded = open ? null : group.key)}
+              >
+                <span class="kaomoji">(｡•︿•｡)</span>
+                <span class="why"
+                  >this turn failed: {group.text}{#if open && group.detail !== group.text}<code
+                      >{group.detail}</code
+                    >{/if}</span
                 >
-                <button
-                  onclick={() =>
-                    transcript.discard(group.key.slice('pending:'.length))}
-                  >discard</button
-                >
-              </span>
+              </button>
+            {:else if group.kind === 'compaction'}
+              <p class="note" data-block={group.key}>
+                {'(>_<)'} earlier context was compacted here
+              </p>
             {/if}
           </div>
-        {:else if group.kind === 'assistant'}
-          <div class="assistant" data-entry={group.key} data-block={group.key}>
-            {#if group.plate}<span class="plate agent">albedo</span>{/if}
-            <Markdown text={group.text} />
-          </div>
-        {:else if group.kind === 'shell'}
-          <ShellCommand
-            {sessionId}
-            command={group.command}
-            onopen={() => openShellCommand(group.command.id)}
-            openLabel={inline
-              ? 'Open command output'
-              : 'Open command on canvas'}
-          />
-        {:else if group.kind === 'work'}
-          <WorkSteps
-            block={group.key}
-            steps={group.steps}
-            live={running &&
-              (group === last ||
-                group.steps.some(
-                  (step) =>
-                    step.kind === 'progress' ||
-                    step.key.startsWith('live:') ||
-                    (step.kind === 'tool' && !step.done),
-                ))}
-            {transcript}
-            session={view}
-            onreview={(turnId, from, path) =>
-              review(group.key, turnId, from, path)}
-            onartifact={openArtifact}
-            ondisplay={openDisplay}
-          />
-        {:else if group.kind === 'end'}
-          {@const metaText = [
-            group.elapsedMs >= 1000 ? formatElapsed(group.elapsedMs) : '',
-            group.tools
-              ? `${group.tools} ${group.tools === 1 ? 'tool' : 'tools'}`
-              : '',
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-          {@const hasReview = !!(group.changed.files && group.turnId)}
-          <p
-            class="end"
-            class:hot={hot === group.key}
-            data-end={group.key}
-            data-block={group.key}
-          >
-            <span class="face kaomoji" title={group.mood}
-              >{face(group.mood, group.seed)}</span
-            >
-            {#if metaText}
-              <span class="meta">{metaText}</span>
-            {/if}
-            {#if hasReview}
-              <button
-                class="review"
-                title="review this turn's changes"
-                aria-expanded={inline ? shown?.at === group.key : undefined}
-                onclick={() => review(group.key, group.turnId!, group.from)}
-              >
-                review {group.changed.files}
-                {group.changed.files === 1 ? 'file' : 'files'}
-                {#if group.changed.added || group.changed.removed}<span
-                    class="added">+{group.changed.added}</span
-                  > <span class="removed">−{group.changed.removed}</span>{/if}
-              </button>
-            {/if}
-            {#if group.seed}
-              <time
-                class="stamp"
-                datetime={new Date(group.seed).toISOString()}
-                title={fullStamp(group.seed)}
-                >{metaText && !hasReview
-                  ? `· ${stamp(group.seed)}`
-                  : stamp(group.seed)}</time
-              >
-            {/if}
-            {#if group.turnId && group.tools && !inline}
-              <button
-                class="act"
-                title="trace this turn and its agents on a timeline"
-                aria-label="trace"
-                onclick={() =>
-                  boards.board?.openTrace(sessionId, group.from, windowId)}
-              >
-                <svg
-                  viewBox="0 0 16 16"
-                  width="14"
-                  height="14"
-                  aria-hidden="true"
-                  ><path
-                    d="M2 4h6M5 8h8M3 12h5"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.6"
-                    stroke-linecap="round"
-                  /></svg
-                >
-              </button>
-            {/if}
-            {#if group.text}
-              <button
-                class="act"
-                title={copied === group.key ? 'copied' : 'copy this reply'}
-                aria-label={copied === group.key ? 'copied' : 'copy'}
-                onclick={() => copy(group.key, group.text)}
-              >
-                {#if copied === group.key}
-                  <svg
-                    viewBox="0 0 16 16"
-                    width="14"
-                    height="14"
-                    aria-hidden="true"
-                    ><path
-                      d="M3.5 8.5l3 3 6-7"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.7"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                    /></svg
-                  >
-                {:else}
-                  <svg
-                    viewBox="0 0 16 16"
-                    width="14"
-                    height="14"
-                    aria-hidden="true"
-                    ><rect
-                      x="5.5"
-                      y="5.5"
-                      width="8"
-                      height="8"
-                      rx="2"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.5"
-                    /><path
-                      d="M10.5 3.5v-.2a1.8 1.8 0 0 0-1.8-1.8H3.8A1.8 1.8 0 0 0 2 3.3v4.9a1.8 1.8 0 0 0 1.8 1.8h.2"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.5"
-                      stroke-linecap="round"
-                    /></svg
-                  >
-                {/if}
-              </button>
-            {/if}
-          </p>
-        {:else if group.kind === 'note'}
-          {@const text = group.text.trim()}
-          {#if folds(text)}
-            <details class="note" data-block={group.key}>
-              <summary>{firstSentence(text)}</summary>
-              <p>{text}</p>
-            </details>
-          {:else}
-            <p class="note" data-block={group.key}>{text}</p>
-          {/if}
-        {:else if group.kind === 'failure'}
-          {@const open = unfolded === group.key}
-          <button
-            class="failure"
-            class:open
-            data-block={group.key}
-            aria-expanded={open}
-            title={open ? undefined : group.detail}
-            onclick={() => (unfolded = open ? null : group.key)}
-          >
-            <span class="kaomoji">(｡•︿•｡)</span>
-            <span class="why"
-              >this turn failed: {group.text}{#if open && group.detail !== group.text}<code
-                  >{group.detail}</code
-                >{/if}</span
-            >
-          </button>
-        {:else if group.kind === 'compaction'}
-          <p class="note" data-block={group.key}>
-            {'(>_<)'} earlier context was compacted here
-          </p>
-        {/if}
-      {/each}
+        {/each}
+      </div>
 
       {#if (running || answering) && (compaction || !(prefs.collapseTraces && last?.kind === 'work'))}
         <p
@@ -2070,12 +2272,15 @@
   .thread.waiting {
     visibility: hidden;
   }
-  /* A row off screen skips layout and paint: a long session holds tens of
-     thousands of elements, which every page read and every delta would lay
-     out again. `auto` keeps a row's last drawn height once it has been seen. */
-  .thread > :global([data-block]) {
-    content-visibility: auto;
-    contain-intrinsic-size: auto 80px;
+  /* Rows lay out as the thread's own children did, so a row measures what
+     its block draws. */
+  .rows,
+  .row {
+    display: flex;
+    flex-direction: column;
+  }
+  .rows {
+    gap: inherit;
   }
   .skeleton {
     position: absolute;
@@ -2132,12 +2337,15 @@
       animation: none;
     }
   }
+  /* The virtual list keeps the place of rows that resize above the view;
+     the browser's scroll anchoring would move it a second time. */
   .scroller {
     position: relative;
     isolation: isolate;
     flex: 1;
     min-height: 0;
     overflow-y: auto;
+    overflow-anchor: none;
     overscroll-behavior: contain;
     scrollbar-width: thin;
   }
