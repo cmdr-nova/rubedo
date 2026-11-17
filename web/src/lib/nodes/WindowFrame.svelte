@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import type { Attachment } from 'svelte/attachments';
   import { WINDOW_ZOOM } from '../board.svelte';
   import { boards } from '../boards.svelte';
   import { option } from '../keys';
@@ -69,6 +70,26 @@
 
   let open = $state(false);
   let button = $state<HTMLElement>();
+
+  // A zoomed body lays its view out at its size over the zoom and scales it
+  // up, so lines break as at that zoom without the browser keeping a new set
+  // of fonts for every level, as CSS zoom does. A window as tall as its view
+  // gives back what the scale adds to the view's height.
+  let tall = $state(0);
+  const measured: Attachment<HTMLElement> = (view) => {
+    // A frame later, so the slot it resizes is not resized inside this
+    // observer's delivery.
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => (tall = view.offsetHeight));
+    });
+    observer.observe(view);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  };
 </script>
 
 <article
@@ -238,12 +259,17 @@
       >
     </button>
   </header>
-  <div
-    class="body nodrag"
-    style:zoom={zoom !== 1 ? zoom : undefined}
-    style:--window-zoom={zoom}
-  >
-    {@render children()}
+  <div class="body nodrag" style:--window-zoom={zoom}>
+    <div
+      class="view"
+      class:zoomed={zoom !== 1}
+      style:margin-bottom={autoHeight && zoom !== 1
+        ? `${tall * (zoom - 1)}px`
+        : undefined}
+      {@attach autoHeight && measured}
+    >
+      {@render children()}
+    </div>
   </div>
 </article>
 
@@ -508,5 +534,18 @@
     border-radius: 0 0 14px 14px;
     cursor: auto;
     user-select: text;
+  }
+  .view {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .view.zoomed {
+    flex: none;
+    width: calc(100% / var(--window-zoom));
+    height: calc(100% / var(--window-zoom));
+    transform: scale(var(--window-zoom));
+    transform-origin: 0 0;
   }
 </style>

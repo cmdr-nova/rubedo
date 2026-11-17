@@ -197,6 +197,35 @@ model picker's search on desktop, the same look without the row-sized width and
 height. Use it for a new dropdown instead of styling another pane. The fold pane
 of a row of controls and the phone's model sheet are not menus.
 
+## Window zoom
+
+A window's own zoom (Alt with the wheel or a pinch on a canvas, ⌥+, ⌥−, ⌥0, or
+the window menu) is `zoom` in its board data: 50% to 200% in 5% steps, left out
+at 100%. `clampWindowZoom` in
+[`board.svelte.ts`](../web/src/lib/board.svelte.ts) rounds it on every change
+and on load. A pinch keeps its unrounded zoom while it lasts, so its small steps
+add up instead of rounding away.
+
+[`WindowFrame.svelte`](../web/src/lib/nodes/WindowFrame.svelte) lays a zoomed
+body's view out at the body's size divided by the zoom and scales it up with a
+transform, so lines break as they would at that size. Do not zoom a window with
+CSS `zoom`: in Chrome on macOS, every level keeps a new set of font instances,
+about 10 MB for each level a chat visits, and never frees them. The body's
+`--window-zoom` and `board.zoomOf` say what a view is drawn at, for a view that
+undoes the scale, like a canvas that would blur under it.
+
+The transform has consequences for what a window holds:
+
+- A `position: fixed` element inside it is placed in the view, not the page. A
+  pane that must leave the window goes in the top layer (a popover or a modal
+  dialog), like `Menu.svelte`'s `float`. The top layer is drawn at the page's
+  scale, not the window's.
+- The wheel scrolls a zoomed window by the same CSS pixels as at 100%, which on
+  screen is the zoom times as far, as on a zoomed canvas.
+- Measure with `getBoundingClientRect` over `offsetWidth`, as
+  [`popover.ts`](../web/src/lib/popover.ts) does, to find the scale an element
+  is drawn at.
+
 ## Settings
 
 [`Settings.svelte`](../web/src/lib/Settings.svelte) owns the settings interface.
