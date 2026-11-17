@@ -302,8 +302,9 @@ whole page and makes Chrome hit-test it again for hover; toggling visibility
 skips the layout but rebuilds the compositor layers. Both cost the page a frame
 of main-thread work twice a second for every streaming session in the rail.
 Giving the face its own compositing layer does not help. The `animateFaces`
-browser preference ("animate session faces") holds every face on its first frame
-and stops the clock.
+browser preference ("animate session faces") and
+`prefers-reduced-motion: reduce` hold every face on its first frame and stop the
+clock; offscreen faces and hidden tabs pause it too.
 
 The `blinkCursor` preference ("blink terminal cursor") is xterm's `cursorBlink`
 in [`PtyView.svelte`](../web/src/lib/views/PtyView.svelte), read when a terminal

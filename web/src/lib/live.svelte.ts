@@ -2,22 +2,59 @@ import type { Session } from './api';
 import { FRAME_MS, frames, type Mood } from './moods';
 
 // One clock for every animated face on the page, so they step together and
-// a page with many windows still wakes only twice a second.
+// a page with many windows still wakes only twice a second, pausing while the
+// tab is hidden.
 class Clock {
   tick = $state(0);
   #timer: ReturnType<typeof setInterval> | undefined;
   #users = 0;
+  #onVisibility = () => {
+    if (!document.hidden && this.#users > 0) this.tick++;
+    this.#sync();
+  };
+
+  #sync() {
+    const active = this.#users > 0 && !document.hidden;
+    if (active && !this.#timer) {
+      this.#timer = setInterval(() => this.tick++, FRAME_MS);
+    } else if (!active && this.#timer) {
+      clearInterval(this.#timer);
+      this.#timer = undefined;
+    }
+  }
 
   use() {
-    if (this.#users++ === 0)
-      this.#timer = setInterval(() => this.tick++, FRAME_MS);
+    if (this.#users++ === 0) {
+      document.addEventListener('visibilitychange', this.#onVisibility);
+      this.#sync();
+    }
     return () => {
-      if (--this.#users === 0) clearInterval(this.#timer);
+      if (--this.#users === 0) {
+        document.removeEventListener('visibilitychange', this.#onVisibility);
+        this.#sync();
+      }
     };
   }
 }
 
 export const clock = new Clock();
+
+class Motion {
+  reduced = $state(
+    typeof matchMedia === 'function' &&
+      matchMedia('(prefers-reduced-motion: reduce)').matches,
+  );
+
+  constructor() {
+    if (typeof matchMedia !== 'function') return;
+    const query = matchMedia('(prefers-reduced-motion: reduce)');
+    query.addEventListener('change', (event) => {
+      this.reduced = event.matches;
+    });
+  }
+}
+
+export const motion = new Motion();
 
 /**
  * Whether a session has a turn in hand. The daemon reports preparing,

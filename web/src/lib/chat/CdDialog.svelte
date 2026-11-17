@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { copyText } from '../api';
-  import { FRAME_MS, frames } from '../moods';
+  import { clock, motion } from '../live.svelte';
+  import { frames } from '../moods';
+  import { prefs } from '../prefs.svelte';
   import { NOTE, QUESTION, type CdQuestion } from './cd.svelte';
 
   // The /cd question for a folder on another host, centred over the page
@@ -23,7 +25,6 @@
   } = $props();
 
   let dialog = $state<HTMLDialogElement>();
-  let frame = $state(0);
   const q = $derived(question);
   const listing = $derived(q.phase === 'checklist' || q.phase === 'finishing');
   const animating = $derived(
@@ -32,20 +33,21 @@
       q.phase === 'finishing' ||
       (q.phase === 'checklist' && !q.move && !q.failure),
   );
+  const animated = $derived(
+    animating && !q.hidden && prefs.animateFaces && !motion.reduced,
+  );
   let copied = $state('');
   const face = $derived.by(() => {
     const shown = frames(
       'connecting',
       [...q.host].reduce((sum, char) => sum * 31 + char.charCodeAt(0), 7),
     );
-    return shown[frame % shown.length];
+    return shown[(animated ? clock.tick : 0) % shown.length];
   });
 
   onMount(() => dialog?.showModal());
   $effect(() => {
-    if (!animating) return;
-    const timer = setInterval(() => frame++, FRAME_MS);
-    return () => clearInterval(timer);
+    if (animated) return clock.use();
   });
   // A box put away comes back when the move settles.
   $effect(() => {

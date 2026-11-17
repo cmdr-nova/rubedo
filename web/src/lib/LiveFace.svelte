@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Session } from './api';
-  import { clock, liveFrames, liveMood } from './live.svelte';
+  import { clock, liveFrames, liveMood, motion } from './live.svelte';
   import { hasFastAnimation } from './moods';
   import { prefs } from './prefs.svelte';
 
@@ -18,17 +18,27 @@
     session ? liveFrames(session.id, mood, session.fast) : [],
   );
 
-  const now = $derived(
-    prefs.animateFaces ? clock.tick % Math.max(set.length, 1) : 0,
-  );
+  let root = $state<HTMLElement>();
+  let visible = $state(true);
+  $effect(() => {
+    if (!root) return void (visible = true);
+    const watcher = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+    });
+    watcher.observe(root);
+    return () => watcher.disconnect();
+  });
+
+  const animated = $derived(prefs.animateFaces && !motion.reduced);
+  const now = $derived(animated ? clock.tick % Math.max(set.length, 1) : 0);
 
   $effect(() => {
-    if (prefs.animateFaces) return clock.use();
+    if (animated && visible) return clock.use();
   });
 </script>
 
 {#if session}
-  <span class="live" title={mood}>
+  <span class="live" bind:this={root} title={mood}>
     {#if label}<span class="word">{mood}</span>{/if}
     <span
       class="face kaomoji"
