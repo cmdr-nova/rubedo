@@ -3,6 +3,7 @@
 import albedo/daemon/conversation
 import albedo/daemon/refusal
 import albedo/harness/capability_catalog
+import albedo/harness/capability_preferences
 import albedo/harness/extension/selection
 import albedo/harness/instruction_files
 import albedo/harness/project_files
@@ -329,7 +330,7 @@ fn read_snapshot(
     inventory.ledger,
   ))
   use definitions <- result.try(composition.mcp_definitions(home))
-  use preferences <- result.try(capabilities.load(
+  use preferences <- result.try(capability_preferences.load(
     home,
     Some(#(storage.host(inventory.ledger), id)),
   ))

@@ -1,15 +1,17 @@
-//// Capability preferences: session choices override global defaults.
+//// Capability preferences: which skills, instruction files, and MCP servers
+//// a session uses, where its own choices override the global defaults in
+//// `capabilities.json`. This module holds the preferences, their validation,
+//// and the precedence that decides each choice. The host loads them: core's
+//// `capability_preferences` reads `capabilities.json` and the session's saved
+//// choices, and hands a preparing extension its session's preferences as
+//// `extension.Preparation.preferences`.
 
-import albedo/harness/sdk/settings_store
-import albedo/harness/sdk/storage
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import sqlight
 
 pub type CapabilityKind {
   Skills
@@ -39,35 +41,20 @@ pub opaque type Preferences {
   Scoped(config: Dynamic, overrides: Dict(#(String, String), Bool))
 }
 
-/// Load one immutable snapshot for a selection operation.
-pub fn load(
-  home: String,
-  scope: Option(#(storage.Storage, String)),
-) -> Result(Preferences, String) {
-  case scope {
-    None -> Ok(Unscoped)
-    Some(#(ledger, session)) -> {
-      use bytes <- result.try(read(home))
-      use config <- result.try(
-        json.parse_bits(bytes, decode.dynamic)
-        |> result.replace_error("invalid capabilities.json"),
-      )
-      use choices <- result.try(
-        storage.read(
-          ledger,
-          "SELECT kind,preference_key,enabled FROM session_selection WHERE session=?",
-          [sqlight.text(session)],
-          {
-            use kind <- decode.field(0, decode.string)
-            use key <- decode.field(1, decode.string)
-            use enabled <- decode.field(2, sqlight.decode_bool())
-            decode.success(#(#(kind, key), enabled))
-          },
-        ),
-      )
-      Ok(Scoped(config, dict.from_list(choices)))
-    }
-  }
+/// No preferences: every choice is enabled. A selection that names nothing
+/// to choose among reads none.
+pub fn unscoped() -> Preferences {
+  Unscoped
+}
+
+/// The preferences `config`, a decoded `capabilities.json`, and a session's
+/// saved `overrides`, keyed by kind name and choice, make: one immutable
+/// snapshot for a selection operation. The host builds it.
+pub fn scoped(
+  config: Dynamic,
+  overrides: Dict(#(String, String), Bool),
+) -> Preferences {
+  Scoped(config, overrides)
 }
 
 /// Unspecified capabilities are enabled.
@@ -122,10 +109,6 @@ pub fn choices(
       |> result.replace_error("invalid capabilities.json")
     }
   }
-}
-
-fn read(home: String) -> Result(BitArray, String) {
-  settings_store.read_capabilities(home)
 }
 
 /// Validate every known capability group while allowing unrelated fields.

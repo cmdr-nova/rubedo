@@ -16,8 +16,6 @@ import albedo/harness/extensions/mcp/watcher.{type Watcher}
 import albedo/harness/sdk/capabilities
 import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/extension
-import albedo/harness/sdk/settings
-import albedo/harness/sdk/storage
 import albedo_clock
 import albedo_protect
 import gleam/dynamic.{type Dynamic}
@@ -25,7 +23,7 @@ import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/json
 import gleam/list
-import gleam/option.{type Option, None, Some}
+import gleam/option.{type Option, None}
 import gleam/result
 import gleam/string
 
@@ -60,8 +58,7 @@ const invalid_overlay = "editor MCP servers are invalid"
 /// nothing else can say what it offers.
 pub fn prepare(
   config: String,
-  scope: storage.Storage,
-  session: String,
+  preferences: fn() -> Result(capabilities.Preferences, String),
   lookup: Lookup,
   save: preparation.Save,
   owner: extension.PreparationOwner,
@@ -71,11 +68,11 @@ pub fn prepare(
     servers.configured_candidates(config)
     |> result.replace_error(invalid_configuration),
   )
-  let selection = case candidates {
-    [] -> None
-    _ -> Some(#(scope, session))
-  }
-  use preferences <- result.try(capabilities.load(settings.home(), selection))
+  // No configured server chooses among nothing, so it reads no preferences.
+  use preferences <- result.try(case candidates {
+    [] -> Ok(capabilities.unscoped())
+    _ -> preferences()
+  })
   let seams = endpoint.seams()
   use #(joined, offline) <- result.try(
     preparation.configured(

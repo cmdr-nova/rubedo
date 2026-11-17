@@ -1,5 +1,6 @@
 //// Extensions are ordered bundles of model context, tools, REPL modules, RPC routes, and request policies.
 
+import albedo/harness/sdk/capabilities
 import albedo/harness/sdk/capability.{type Capability}
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
@@ -224,6 +225,11 @@ pub type Preparation {
     /// has none. The port can disappear while the daemon runs, so read it
     /// each time an address is shown (`sdk/webhook_address`).
     intake_port: fn() -> Result(Int, Nil),
+    /// This session's capability preferences, read when called: the global
+    /// choices in `capabilities.json` with the session's own over them
+    /// (`sdk/capabilities`). Call it only when there is something to choose
+    /// among, so an empty selection reads and validates nothing.
+    preferences: fn() -> Result(capabilities.Preferences, String),
     /// The store scoped to the extension that prepares.
     storage: storage.Storage,
   )

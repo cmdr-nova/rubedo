@@ -16,12 +16,11 @@ import albedo/harness/sdk/command
 import albedo/harness/sdk/extension as harness_extension
 import albedo/harness/sdk/host
 import albedo/harness/sdk/service as http_service
-import albedo/harness/sdk/settings
 import albedo/harness/sdk/skills/catalog
 import albedo/harness/sdk/storage
 import gleam/dict
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{Some}
 import gleam/result
 import gleam/string
 
@@ -55,12 +54,7 @@ fn extension_with(home: fn() -> String) -> harness_extension.Extension {
       // prepares: a failed preparation leaves the whole extension out.
       harness_extension.ToolPlugin(instructions, [], ["skills"], []),
       harness_extension.ManagedPlugin(fn(preparation) {
-        prepare(
-          home,
-          preparation.storage,
-          preparation.session,
-          preparation.workspace,
-        )
+        prepare(home, preparation)
       }),
     ],
     harness_extension.storage_initialise(loads.initialise),
@@ -71,22 +65,19 @@ fn extension_with(home: fn() -> String) -> harness_extension.Extension {
 
 fn prepare(
   home: fn() -> String,
-  handle: storage.Storage,
-  session: String,
-  workspace: String,
+  preparation: harness_extension.Preparation,
 ) -> Result(harness_extension.Managed, String) {
   use discovered <- result.try(catalog.scan_at(
-    workspace,
+    preparation.workspace,
     home(),
     catalog.native_builtin(),
     readable: project_files.readable,
   ))
-  use preferences <- result.try(
-    capabilities.load(settings.home(), case discovered.skills {
-      [] -> None
-      _ -> Some(#(handle, session))
-    }),
-  )
+  // An empty catalog chooses among nothing, so it reads no preferences.
+  use preferences <- result.try(case discovered.skills {
+    [] -> Ok(capabilities.unscoped())
+    _ -> preparation.preferences()
+  })
   use names <- result.try(
     list.try_fold(discovered.skills, [], fn(acc, skill) {
       use enabled <- result.try(capabilities.enabled(

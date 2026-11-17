@@ -260,8 +260,11 @@ The SDK also provides these helpers.
   shipped default, a remote copy, and a local override. See
   [cache TTL](cache-ttl.md).
 - [`sdk/capabilities`](../src/albedo/harness/sdk/capabilities.gleam): Skill,
-  instruction, and MCP preferences, where a session's choice overrides the
-  global default.
+  instruction, and MCP preferences, their validation, and the precedence where a
+  session's choice overrides the global default. The host loads them: core's
+  [`capability_preferences`](../src/albedo/harness/capability_preferences.gleam)
+  reads `capabilities.json` and the session's saved choices, and a preparing
+  extension reads its session's through `Preparation.preferences`.
 - [`sdk/links`](../src/albedo/harness/sdk/links.gleam): Linked workspace groups.
   See [linked workspaces](workspaces.md#linked-workspaces).
 - [`sdk/skills/catalog`](../src/albedo/harness/sdk/skills/catalog.gleam): The

@@ -1,5 +1,6 @@
 //// Fresh management discovery, independent of prepared commands and prompt state.
 
+import albedo/harness/capability_preferences
 import albedo/harness/instruction_files
 import albedo/harness/sdk/capabilities
 import albedo/harness/sdk/extension
@@ -97,7 +98,7 @@ pub fn inspect(
     workspace,
     instruction_files.home(),
   ))
-  use preferences <- result.try(capabilities.load(
+  use preferences <- result.try(capability_preferences.load(
     home,
     Some(#(storage.host(ledger), session)),
   ))

@@ -1,5 +1,6 @@
 //// Instruction file discovery, selection, prompt precedence, and rendering.
 
+import albedo/harness/capability_preferences
 import albedo/harness/project_files
 import albedo/harness/sdk/capabilities
 import albedo/harness/sdk/file_fingerprint
@@ -272,7 +273,7 @@ pub fn load_selected(
     // An empty selection must not read or validate capability preferences.
     [] -> Ok(#("", skipped))
     _ -> {
-      use preferences <- result.try(capabilities.load(
+      use preferences <- result.try(capability_preferences.load(
         settings.home(),
         Some(scope),
       ))

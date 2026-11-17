@@ -183,13 +183,7 @@ pub fn configured_extension() -> extension.Extension {
       )),
       extension.OwnedManagedPlugin(fn(preparation) {
         use config <- result.try(settings.load_section(config_section()))
-        prepare(
-          preparation.owner,
-          config,
-          preparation.storage,
-          preparation.session,
-          preparation.workspace,
-        )
+        prepare(preparation, config)
       }),
     ],
     extension.storage_initialise(initialise_catalogues),
@@ -332,16 +326,13 @@ fn save_catalogue(
 }
 
 fn prepare(
-  owner: extension.PreparationOwner,
+  preparation: extension.Preparation,
   config: Config,
-  scope: storage.Storage,
-  session: String,
-  _workspace: String,
 ) -> Result(Option(extension.Owned), String) {
+  let extension.Preparation(owner:, storage: scope, ..) = preparation
   use handle <- result.try(bundle.prepare(
     encode_config(config),
-    scope,
-    session,
+    preparation.preferences,
     fn(server, fingerprint) { saved_catalogue(scope, server, fingerprint) },
     fn(server, fingerprint, catalogue) {
       save_catalogue(scope, server, fingerprint, catalogue)

@@ -6,6 +6,7 @@
 import albedo/daemon/acp_overlay
 import albedo/daemon/mail
 import albedo/daemon/webhook_intake
+import albedo/harness/capability_preferences
 import albedo/harness/kernel/base
 import albedo/harness/kernel/tool as cell_tool
 import albedo/harness/sdk/client_api
@@ -13,6 +14,8 @@ import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/hook
 import albedo/harness/sdk/selection
+import albedo/harness/sdk/settings
+import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo_model as types
 import albedo_protect
@@ -566,6 +569,12 @@ pub fn prepare(
           workspace,
           fn() { acp_overlay.resolve(ledger, session) },
           webhook_intake.port,
+          fn() {
+            capability_preferences.load(
+              settings.home(),
+              option.Some(#(storage.host(ledger), session)),
+            )
+          },
           extension.session_storage_of(candidate, ledger, session),
         ),
         candidate,

@@ -19,6 +19,7 @@ import albedo/harness/kernel/base
 import albedo/harness/kernel/jobs
 import albedo/harness/kernel/journal
 import albedo/harness/kernel/resources
+import albedo/harness/sdk/capabilities
 import albedo/harness/sdk/capability
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
@@ -372,6 +373,7 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
       "/tmp",
       fn() { Ok(None) },
       fn() { Ok(1) },
+      fn() { Ok(capabilities.unscoped()) },
       scope,
     )
   let startup =
@@ -418,7 +420,7 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
       "extension.Preparation",
       [
         "owner", "letters", "session", "workspace", "editor_overlay",
-        "intake_port", "storage",
+        "intake_port", "preferences", "storage",
       ],
       record_values(preparation),
       fn(fixture) {
