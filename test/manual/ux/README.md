@@ -5,7 +5,8 @@ local fake provider, and an owned Chrome browser. Drive it from an Albedo Python
 kernel. It is an opt-in manual workflow, outside the test gate.
 
 [`seed.py`](seed.py) owns seed creation. [`kit.py`](kit.py) owns each running
-review and its browser. Follow the repository's
+review and its browser. [`perf.py`](perf.py) owns memory, trace, count, and
+interleaved-repetition measurements. Follow the repository's
 [private-daemon and UI review rules](../../../AGENTS.md#own-private-daemons) and
 the [web client guide](../../../robot-docs/web.md).
 
@@ -21,13 +22,13 @@ go -C cli build -o bin/albedo ./cmd/albedo
 python3 test/manual/ux/seed.py
 ```
 
-Install Chrome separately if it is unavailable. The browser binding finds an
-installed browser, rather than downloading one. Run the Python examples below in
-an Albedo kernel, where the `albedo` tool bindings exist, rather than in
-standalone Python. Set the same `ALBEDO_UX` in that kernel's environment
-**before importing `kit`**. Its base path is fixed at import time.
-`seed.py --base PATH` can also select a base, but does not set the kernel's
-environment.
+Install Chrome separately if it is unavailable (`nix develop` provides
+`chrome-headless-shell`). Both `kit` and `perf` run inside an Albedo Python
+kernel and in standalone `nix develop -c python3`. `kit` resolves `ALBEDO_UX`
+dynamically (or via `base=`), discovers a built `albedo` CLI across the current
+worktree, `<base>/bin/albedo`, the enclosing main checkout, or `PATH`, and
+installs `web/node_modules` automatically when `kit.build()` runs in a fresh
+worktree.
 
 Seeding builds a daemon snapshot in `daemon/`, a web build in `dist/`, two Git
 workspaces in `ws/`, and a home in `seed/`. It creates chats covering markdown,
@@ -42,8 +43,9 @@ edits. Use separate bases for reviewers who need independent workspace state.
 
 ## Start, inspect, and stop
 
-Choose a new run name for every review. Existing names are rejected, including
-stopped runs, so their screenshots and homes are preserved.
+Choose a new run name for every review, or pass `unique=True` (`perf.start`
+enables this by default) to append a numeric suffix when retrying. Existing
+names are never overwritten, so their screenshots and homes are preserved.
 
 ```python
 import sys
@@ -165,6 +167,37 @@ helper before using it to understand which state it changes.
   and changes the seed's hello chat.
 - [`artifact_touch_check.py`](artifact_touch_check.py): exercises artifact touch
   behavior and changes preferences and boards. Use a disposable run.
+- [`perf.py`](perf.py):
+  - `await perf.start(name, ...)` starts a review with Chrome's `Accessibility`
+    domain disabled before the first navigation (avoiding Blink AX-tree
+    retention and double reloads) and `unique=True`. Pass `dpr=2` to launch
+    Chrome with `--force-device-scale-factor=2` so WebGL canvases keep 2x
+    backing buffers instead of emulated DPR.
+  - `await perf.counts(ui)` measures deterministic idle counts (`raf_per_s`,
+    `frames_per_s`, `layouts_per_s`, `recalcs_per_s`, `nodes`, `listeners`,
+    `heap_used` after forced GC, `font_combos`, and running infinite
+    `animations`).
+  - `await perf.wheel_up(ui, w)` sends real wheel-up notches (`ui.wheel` accepts
+    `wait=`, default `0.05` s) and checks distance gained, `snap_backs`, and
+    frame-to-frame `scrollHeight` `oscillating_frames`.
+  - `await perf.trace(ui, seconds)` and `await perf.allocators(ui)` summarize
+    per-thread CPU (`tdur`), frame rates, live sub-allocators (`malloc_live`,
+    `blink_gc_live`, `v8_live`), and macOS SF font instances.
+  - `await perf.interleave({"ctl": ..., "var": ...}, reps=3)` rotates variant
+    order across repetitions and returns rows plus `median [min-max]` summaries.
+  - `await perf.snapshot(ui, path)` streams a V8 heap snapshot to disk. Taking a
+    snapshot permanently retains ~9–10 MB of renderer `malloc` on that page;
+    take snapshots last or call `await perf.fresh_browser(ui)` afterward.
+  - `python3 test/manual/ux/perf.py check [--seed] [--base PATH] [--dist PATH]`
+    runs the standalone count and wheel-scroll budget gate across `huge_chat`,
+    `tiles-basic` (focused and unfocused terminal), and `dense`. Without
+    `--dist`, it builds this checkout's `web/` into a temporary directory so a
+    stale `<base>/dist` is never tested by accident; `--seed` builds the CLI if
+    needed and seeds a fresh base first (used by `perf-web.yml` in CI).
+  - In an Albedo kernel, run long benchmark loops directly in a cell (which
+    backgrounds at 60 s and wakes the session on completion) rather than via
+    `asyncio.ensure_future` or `asyncio.create_task`, which never wake an idle
+    session.
 
 [`replies.py`](replies.py) selects fake responses by message content. Examples
 include slow or hung replies, failures, tools, jobs, agents, edits, tables, long
