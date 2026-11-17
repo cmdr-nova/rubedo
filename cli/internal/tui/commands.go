@@ -109,10 +109,7 @@ func (m CommandMenuModel) Matches(input string, cursor int) []ChatCommand {
 			argumentIndex--
 			partial = words[argumentIndex]
 		}
-		prefix := name + " "
-		if partial != "" {
-			prefix += strings.TrimSuffix(rest, partial)
-		}
+		prefix := strings.TrimSuffix(input, partial)
 		seen := make(map[string]bool)
 		var direct, others []ChatCommand
 		for _, command := range m.Catalog {

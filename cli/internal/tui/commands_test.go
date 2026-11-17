@@ -11,6 +11,7 @@ func TestCommandMenuMatchesArgumentChoices(t *testing.T) {
 	menu := CommandMenuModel{Catalog: []daemon.SessionCommand{
 		{Name: "/reload", Arguments: []daemon.CommandArgument{{Name: "target", Description: "reload target", Choices: []string{"session", "models", "both"}}}},
 		{Name: "/reload", Arguments: []daemon.CommandArgument{{Name: "target", Choices: []string{"models", "other"}}}},
+		{Name: "/paint", Arguments: []daemon.CommandArgument{{Name: "color"}, {Name: "city", Choices: []string{"東京"}}}},
 		{Name: "/research", Arguments: []daemon.CommandArgument{{Name: "prompt"}}},
 	}}
 	tests := []struct {
@@ -20,6 +21,7 @@ func TestCommandMenuMatchesArgumentChoices(t *testing.T) {
 		{input: "/reload ", want: []string{"/reload session", "/reload models", "/reload both", "/reload other"}},
 		{input: "/reload m", want: []string{"/reload models"}},
 		{input: "/reload both", want: []string{"/reload both"}},
+		{input: "/paint red ", want: []string{"/paint red 東京"}},
 		{input: "/research some words"},
 		{input: "/unknown "},
 		{input: "/reload\n", want: nil},
