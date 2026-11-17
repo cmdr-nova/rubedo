@@ -39,9 +39,10 @@ success for an empty staged list without checking or creating a manifest. See
 
 ## Locks and merge behavior
 
-The owner serializes cooperating callers with `global:trans`. This is not a
-filesystem lock. External writers do not participate, and the lock is not a
-basis for independent daemons to share a home.
+The owner serializes cooperating callers with `albedo_file.with_lock` on the
+workspace directory, a lock within the daemon's VM. This is not a filesystem
+lock. External writers do not participate, and the lock is not a basis for
+independent daemons to share a home.
 
 Export holds the source lock and recovers pending imports for the files it
 exports, so export can write recovery state. Import holds only the target lock.
@@ -86,8 +87,11 @@ metadata.
 
 The owner is [`files.gleam`](files.gleam). Its native
 [`albedo_ext_memory_ffi.erl`](../../../../albedo_ext_memory_ffi.erl) keeps the
-file and lock primitives that no SDK helper provides. `files.gleam` encodes
-import receipts and transfer digests in the external term format through
+reads, appends, directory creation and journal glob that
+[`albedo_file`](../../../../../../albedo_file/src/albedo_file.gleam) does not
+provide; paths, file information, listings, atomic replacement and the lock go
+through `albedo_file`. `files.gleam` encodes import receipts and transfer
+digests in the external term format through
 [`albedo_bytes/term_codec`](../../../../../../albedo_bytes/src/albedo_bytes/term_codec.gleam).
 Supporting scenarios live in the
 [snapshot tests](../../../../../../../test/harness/memory_snapshot_test.erl),

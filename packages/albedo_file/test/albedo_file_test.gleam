@@ -43,10 +43,14 @@ pub fn failed_replacement_preserves_the_destination_test() -> Nil {
   let assert True = make_dir(destination) == ok()
   let marker = destination <> "/existing"
   let assert True = write_file(marker, <<"preserved">>) == ok()
-  let assert Error(albedo_file.WriteError(_)) =
+  let assert Error(albedo_file.WriteError(reason)) =
     albedo_file.write_private(destination, <<"replacement">>)
   assert albedo_file.read(marker) == Ok(<<"preserved">>)
   assert list_dir(home) == Ok(["cache"])
+  // A message quotes the reason in the OS's words, as OTP gives them.
+  assert albedo_file.describe(reason) != atom.to_string(reason)
+  assert albedo_file.describe(atom.create("enoent"))
+    == "no such file or directory"
 }
 
 pub fn bounded_reads_count_bytes_test() -> Nil {

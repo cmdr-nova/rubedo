@@ -50,8 +50,6 @@ pub type Allowed {
 
 const sdk = "packages/albedo_sdk/src/albedo_sdk/"
 
-const memory_ffi = "packages/albedo_ext_memory/src/albedo_ext_memory_ffi.erl"
-
 const discord_manager =
   "packages/albedo_ext_discord/src/albedo/harness/extensions/discord/manager.gleam"
 
@@ -239,12 +237,6 @@ pub const reviewed = [
     "persistent_term:erase",
     Cache,
     "pinned drops a value its owner replaced",
-  ),
-  Allowed(
-    memory_ffi,
-    "global:trans",
-    Lock,
-    "serializes writes to one memory workspace",
   ),
   Allowed(
     discord_manager,

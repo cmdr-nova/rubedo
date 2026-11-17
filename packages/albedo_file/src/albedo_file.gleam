@@ -10,6 +10,7 @@ import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
+import gleam/erlang/charlist.{type Charlist}
 import gleam/int
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -125,6 +126,13 @@ pub fn replace(
   }
 }
 
+/// The text OTP's file module gives for a reason, such as "permission denied"
+/// for `eacces`, for messages that quote a `WriteError` or an
+/// `albedo_file/info` error.
+pub fn describe(reason: Atom) -> String {
+  characters_to_binary(format_error(reason))
+}
+
 /// Removes the file at `path`. A file that is already gone, or cannot be
 /// removed, is left for the caller's next write to replace.
 pub fn delete(path: String) -> Nil {
@@ -219,6 +227,12 @@ type Mode {
 
 @external(erlang, "file", "read_file")
 fn read_file(path: String) -> Result(BitArray, Dynamic)
+
+@external(erlang, "file", "format_error")
+fn format_error(reason: Atom) -> Charlist
+
+@external(erlang, "unicode", "characters_to_binary")
+fn characters_to_binary(characters: Charlist) -> String
 
 @external(erlang, "filename", "absname")
 fn absname(path: String) -> String

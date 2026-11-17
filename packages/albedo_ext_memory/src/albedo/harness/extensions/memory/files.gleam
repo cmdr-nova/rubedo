@@ -2,11 +2,13 @@
 //// $ALBEDO_HOME/memories, `memory.md` plus `journal/<date>.md`. The kernel
 //// reaches it through the memory host route wherever the kernel runs, so a
 //// remote session's memory lives here too. Writes to one workspace are
-//// serialized through a global lock. Reads span a workspace's link group.
+//// serialized through a lock on its directory. Reads span a workspace's link group.
 //// See README.md for snapshot transfer, receipts, and recovery.
 
 import albedo_bytes/digest
 import albedo_bytes/term_codec
+import albedo_file
+import albedo_file/info as file_info
 import albedo_sdk/settings
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
@@ -649,11 +651,22 @@ fn receipt(path: String, state: Receipt) -> Result(Nil, String) {
   atomic_write(path <> ".imports", encode_receipt(state))
 }
 
-@external(erlang, "albedo_ext_memory_ffi", "join")
-fn join(parts: List(String)) -> String
+/// The parts joined as one path, each later part under the one before.
+fn join(parts: List(String)) -> String {
+  case parts {
+    [] -> ""
+    [first, ..rest] -> list.fold(rest, first, albedo_file.join)
+  }
+}
 
-@external(erlang, "albedo_ext_memory_ffi", "info")
-fn info(path: String) -> Info
+fn info(path: String) -> Info {
+  case file_info.read(path) {
+    Ok(found) -> Found(found.kind == file_info.Regular, found.size)
+    Error(file_info.Missing) -> Missing
+    Error(file_info.Unreadable(reason)) ->
+      InfoFailed(albedo_file.describe(reason))
+  }
+}
 
 @external(erlang, "albedo_ext_memory_ffi", "read")
 fn read_file(path: String) -> Result(BitArray, ReadError)
@@ -663,8 +676,10 @@ fn append_file(path: String, bytes: BitArray) -> Result(Nil, String)
 
 /// Replaces a file through a synced, exclusively created temporary file in
 /// the same directory.
-@external(erlang, "albedo_ext_memory_ffi", "atomic_write")
-fn atomic_write(path: String, bytes: BitArray) -> Result(Nil, String)
+fn atomic_write(path: String, bytes: BitArray) -> Result(Nil, String) {
+  albedo_file.replace(path, bytes, sync: True, mode: None)
+  |> result.map_error(fn(error) { albedo_file.describe(error.reason) })
+}
 
 @external(erlang, "albedo_ext_memory_ffi", "ensure_path")
 fn ensure_path(dir: String) -> Result(Nil, String)
@@ -672,15 +687,32 @@ fn ensure_path(dir: String) -> Result(Nil, String)
 @external(erlang, "albedo_ext_memory_ffi", "ensure_dir")
 fn ensure_dir(path: String) -> Result(Nil, String)
 
-@external(erlang, "albedo_ext_memory_ffi", "list_dir")
-fn list_dir(dir: String) -> Result(List(String), ListError)
+fn list_dir(dir: String) -> Result(List(String), ListError) {
+  file_info.list(dir)
+  |> result.map_error(fn(error) {
+    case error {
+      file_info.Missing ->
+        ListError(True, albedo_file.describe(file_info.reason(error)))
+      file_info.Unreadable(reason) ->
+        ListError(False, albedo_file.describe(reason))
+    }
+  })
+}
 
 @external(erlang, "albedo_ext_memory_ffi", "journals")
 fn journals(root: String) -> List(String)
 
 /// Serializes cooperating callers on one workspace root within the daemon.
-@external(erlang, "albedo_ext_memory_ffi", "with_lock")
-fn with_lock(root: String, run: fn() -> Result(a, String)) -> Result(a, String)
+/// The lock waits for its turn, so it is never refused; a caller's exit
+/// releases it.
+fn with_lock(
+  root: String,
+  run: fn() -> Result(a, String),
+) -> Result(a, String) {
+  albedo_file.with_lock(root, albedo_file.Forever, run)
+  |> result.replace_error("memory workspace lock unavailable")
+  |> result.flatten
+}
 
 /// The SHA-256 of a value's external term format, which import keys and
 /// transfer digests have always used.

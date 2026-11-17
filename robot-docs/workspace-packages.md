@@ -63,7 +63,8 @@ package's name, so the module `albedo_process/memo` is the atom
   through an exclusive temporary file whose mode is set before any byte, and
   `write_private`, the synced 0600 one; `with_lock`, a lock per absolute path
   that waits `Forever` or `Within` a limit; and `join`. A failed write is a
-  typed `WriteError`.
+  typed `WriteError`, and `describe` words its reason, or an `albedo_file/info`
+  error's, as OTP does.
   - [`albedo_file/info`](../packages/albedo_file/src/albedo_file/info.gleam):
     what a path names, read through links or not, and directory listings, from
     OTP's `#file_info{}` record. A missing path is `Missing`, any other failure
