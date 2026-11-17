@@ -3,7 +3,7 @@ package tui
 import "testing"
 
 // The composer must offer completion exactly where the daemon activates a
-// mention (test/e2e/skills_test.py covers its side). Each case is a draft whose
+// mention (e2e/skills_test.py covers its side). Each case is a draft whose
 // cursor sits at the end; a TUI round trip per case would add only daemon
 // startup to the same check.
 func TestSkillMentionAtFollowsTheDaemonsProseRules(t *testing.T) {

@@ -190,8 +190,8 @@ nix fmt                         # treefmt: Nix, Gleam, Go, Python, and shell fil
 pre-commit install              # once per checkout; available in `nix develop`
 pre-commit run --all-files       # format, lint Python, and type-check Python
 test/quick.sh                   # every static check, without a hook
-gleam format src test           # fix Gleam formatting
-ruff format priv/python test    # fix Python formatting
+gleam format apps/albedo/src apps/albedo/test           # fix Gleam formatting
+ruff format python test e2e perf    # fix Python formatting
 ruff check                      # lint Python
 ty check                        # type-check the kernel, plugins, and tests
 ```
@@ -206,7 +206,7 @@ tests
 ./test.sh               # gleam, native go cli, and daemon suites
 go -C cli test ./...    # native go cli tests
 go -C cli vet ./...     # native go cli vet
-gleam test              # gleam suite
+(cd apps/albedo && gleam test) # daemon Gleam suite
 ```
 
 `test/manual` holds opt-in checks that need a packaged binary or real

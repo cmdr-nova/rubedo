@@ -6,9 +6,9 @@ person to allow a blocked file.
 
 ## In the kernel
 
-[albedo_direnv.refresh](../priv/python/albedo_direnv.py) locates `direnv` once
-per kernel and invokes `direnv export json` in the kernel's current directory
-when an `.envrc` may apply. It applies string values and removes variables whose
+[albedo_direnv.refresh](../python/albedo_direnv.py) locates `direnv` once per
+kernel and invokes `direnv export json` in the kernel's current directory when
+an `.envrc` may apply. It applies string values and removes variables whose
 values are null. Jobs inherit the resulting environment. See
 [the kernel](kernel.md).
 

@@ -16,7 +16,7 @@ extension, host, and model with case-insensitive glob patterns. An absent field
 matches anything. The accepted shapes and values are defined by `entry_decoder`
 and its helper decoders in
 [`cache_ttl.gleam`](../packages/albedo_sdk/src/albedo_sdk/cache_ttl.gleam). The
-shipped data is [`priv/cache-ttl.json`](../priv/cache-ttl.json).
+shipped data is [`priv/cache-ttl.json`](../apps/albedo/priv/cache-ttl.json).
 
 `Refresh` and `Fixed` entries with a tier provide a clock. `Evict` and `Unknown`
 do not. `lifetime` uses the shortest explicit cache mark when present, otherwise
@@ -58,8 +58,8 @@ implement this path.
 matching entry, and a continuation when needed. The lookup uses `extension`,
 `host`, and `model` parameters, defaulting absent values to empty strings.
 Provider parameters are rejected for this view. See the route in
-[`http_resources.gleam`](../src/albedo/daemon/http_resources.gleam) and its
-contract in [`openapi.yaml`](../docs/openapi.yaml).
+[`http_resources.gleam`](../apps/albedo/src/albedo/daemon/http_resources.gleam)
+and its contract in [`openapi.yaml`](../docs/openapi.yaml).
 
 ## Related pages
 

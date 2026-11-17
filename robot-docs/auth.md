@@ -28,7 +28,7 @@ merges saved profile keys into configuration on read. A nonempty key still in
 ## Custom Anthropic gateways
 
 The
-[`anthropic-api` extension](../packages/albedo_ext_anthropic_api/src/albedo_ext_anthropic_api/extension.gleam)
+[`anthropic-api` extension](../extensions/anthropic_api/src/albedo_ext_anthropic_api/extension.gleam)
 uses bearer-token key accounts for custom Anthropic Messages gateways. It
 follows the OpenAI-compatible provider's profile selection and rotation rules.
 It does not use Claude Code OAuth, Claude Code identity headers, or the
@@ -49,7 +49,7 @@ model it names (`thinking.claude_id`), and requests still send the alias. It
 never sends the gateway token as `x-api-key`.
 
 The
-[gateway thinking policy](../packages/albedo_ext_anthropic_api/src/albedo_ext_anthropic_api/thinking.gleam)
+[gateway thinking policy](../extensions/anthropic_api/src/albedo_ext_anthropic_api/thinking.gleam)
 owns mode selection and the efforts advertised by discovery. A catalog effort
 alone does not establish a supported thinking mode.
 
@@ -116,13 +116,14 @@ describes.
 Environment discovery reads the variables that the profile's account IDs name.
 OpenCode Go and Mistral also name their own variables. Other key stores ask a
 [`key_environment.KeyEnvironment`](../packages/albedo_sdk/src/albedo_sdk/key_environment.gleam)
-that the caller passes in. The [runtime](../src/albedo/harness/runtime.gleam)
-composes one from the `KeyEnvironmentPlugin` lookups of every declared
-extension, quarantined ones included, and `runtime.key_environment` returns it.
-The models extension contributes the variables its cached models.dev catalog
-names for the endpoint host. Discovery combines the catalog, self-named, and
-profile-referenced variables, then sorts and deduplicates them. Without the
-models extension, it finds only the self-named and profile-referenced ones.
+that the caller passes in. The
+[runtime](../apps/albedo/src/albedo/harness/runtime.gleam) composes one from the
+`KeyEnvironmentPlugin` lookups of every declared extension, quarantined ones
+included, and `runtime.key_environment` returns it. The models extension
+contributes the variables its cached models.dev catalog names for the endpoint
+host. Discovery combines the catalog, self-named, and profile-referenced
+variables, then sorts and deduplicates them. Without the models extension, it
+finds only the self-named and profile-referenced ones.
 
 The value reaches each reader explicitly:
 
@@ -152,7 +153,7 @@ its noted cooldown. Registry limits remain scoped by store and account identity,
 and affinity remains scoped by store and session.
 
 Perplexity's
-[model account policy](../packages/albedo_ext_perplexity/src/albedo_ext_perplexity/accounts.gleam)
+[model account policy](../extensions/perplexity/src/albedo_ext_perplexity/accounts.gleam)
 uses the account endpoint, profile endpoint, `PERPLEXITY_BASE_URL`, then the
 default endpoint. Its explicit `PERPLEXITY_API_KEY` fallback retains its
 captured identity and label, with transient limits. Environment values are never
@@ -164,13 +165,13 @@ Follow the shared
 when extending these APIs.
 
 Mistral keeps its plain-profile policy in
-[`mistral/accounts.gleam`](../packages/albedo_ext_mistral/src/albedo_ext_mistral/accounts.gleam):
+[`mistral/accounts.gleam`](../extensions/mistral/src/albedo_ext_mistral/accounts.gleam):
 only endpoint-compatible saved keys are candidates, selected saved keys take
 precedence, and environment candidates follow. Explicit bindings use the shared
 selection path. Both paths carry the consumed snapshot for labels and limits.
 
 Zen's
-[account policy](../packages/albedo_ext_opencode_zen/src/albedo_ext_opencode_zen/accounts.gleam)
+[account policy](../extensions/opencode_zen/src/albedo_ext_opencode_zen/accounts.gleam)
 retains its endpoint aliases and environment precedence. It does not join a
 rotating key-account pool; free-lane selection remains request-owned. Malformed
 named profiles are refused rather than falling back to another credential
@@ -189,10 +190,10 @@ read followed by binding is a snapshot, not a transaction across both
 operations.
 
 Login identity projections in
-[`claude/accounts`](../packages/albedo_ext_claude/src/albedo_ext_claude/accounts.gleam),
-[`antigravity/accounts`](../packages/albedo_ext_antigravity/src/albedo_ext_antigravity/accounts.gleam),
+[`claude/accounts`](../extensions/claude/src/albedo_ext_claude/accounts.gleam),
+[`antigravity/accounts`](../extensions/antigravity/src/albedo_ext_antigravity/accounts.gleam),
 and
-[`opencode_go/accounts`](../packages/albedo_ext_opencode_go/src/albedo_ext_opencode_go/accounts.gleam)
+[`opencode_go/accounts`](../extensions/opencode_go/src/albedo_ext_opencode_go/accounts.gleam)
 can display incomplete legacy rows. A non-string refresh value is treated as
 empty for this projection. Claude retains a present account ID or email, and
 Antigravity uses its email or the empty-token fingerprint. OpenCode Go preserves
@@ -232,7 +233,7 @@ account for a failed-authentication reading when its stored access token remains
 usable as an input to the feed.
 
 Antigravity's
-[account policy](../packages/albedo_ext_antigravity/src/albedo_ext_antigravity/accounts.gleam)
+[account policy](../extensions/antigravity/src/albedo_ext_antigravity/accounts.gleam)
 interprets Google limit responses and reconciles quota readings with cooldowns.
 Malformed details containers or exceptions during Unicode and duration
 conversion return not-a-limit without marking an account. Existing request retry
@@ -242,7 +243,7 @@ gain snapshot replacement protection.
 
 A 403 whose details carry the reason `TOS_VIOLATION` means Google suspended the
 account.
-[`errors.suspension`](../packages/albedo_ext_antigravity/src/albedo_ext_antigravity/errors.gleam)
+[`errors.suspension`](../extensions/antigravity/src/albedo_ext_antigravity/errors.gleam)
 reads Google's message and an `https` appeal link, the extension shows both
 once, and `accounts.suspend` records a `suspended` object on the saved
 credential. Selection, discovery, quota reads, and limit advice skip suspended
@@ -314,10 +315,11 @@ Provider extensions own their token exchanges and account projection.
 
 [`oauth_flows.gleam`](../packages/albedo_sdk/src/albedo_sdk/oauth_flows.gleam)
 runs sign-ins. Its `Service` is an opaque handle to one owner process. The
-daemon starts it in [`server.main`](../src/albedo/daemon/server.gleam), linked
-to the daemon, and passes it in `registry.Config.oauth`.
-[`http_auth`](../src/albedo/daemon/http_auth.gleam) is its only caller. It calls
-`start_identified`, `get_identified`, `input_identified`, and
+daemon starts it in
+[`server.main`](../apps/albedo/src/albedo/daemon/server.gleam), linked to the
+daemon, and passes it in `registry.Config.oauth`.
+[`http_auth`](../apps/albedo/src/albedo/daemon/http_auth.gleam) is its only
+caller. It calls `start_identified`, `get_identified`, `input_identified`, and
 `cancel_identified` with that handle. Nothing finds the owner by name. Pass the
 handle to any new caller instead of starting a second service, which would not
 see the first one's live flows. Extensions never receive it. They declare a
@@ -400,7 +402,7 @@ is labelled with. Existing accounts are never renamed, and a renamed account
 keeps its label when signed in again.
 
 Mistral's
-[sign-in policy](../packages/albedo_ext_mistral/src/albedo_ext_mistral/sign_in.gleam)
+[sign-in policy](../extensions/mistral/src/albedo_ext_mistral/sign_in.gleam)
 uses the custom `oauth.Device` callback rather than RFC 8628 `DeviceFlow`. It
 validates returned console URLs before polling or exchanging the token, keeps
 the PKCE verifier through exchange, and saves the minted key in the existing
@@ -420,8 +422,8 @@ during waits and HTTP calls. Keep provider polling policy in the extension
 rather than adding another lifecycle owner.
 
 A `LoginResolverPlugin` names sign-ins at request time and supplies `keep`.
-[`http_auth`](../src/albedo/daemon/http_auth.gleam) resolves these through the
-installed extensions, enabled or not, and passes `keep` to
+[`http_auth`](../apps/albedo/src/albedo/daemon/http_auth.gleam) resolves these
+through the installed extensions, enabled or not, and passes `keep` to
 `oauth_flows.start_identified`. The sign-in service then calls `keep` under the
 settings lock instead of storing a provider account. The sign-in's public id is
 its login's `store` key. Keep `keep` pure. MCP resource-bound OAuth and cloud

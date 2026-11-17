@@ -83,11 +83,11 @@ cd /work/src
 tree=/work/tree
 rm -rf "$tree" && mkdir -p "$tree/bin" "$tree/lib"
 
-gleam export erlang-shipment >/tmp/gleam.log 2>&1 || {
+(cd apps/albedo && gleam export erlang-shipment) >/tmp/gleam.log 2>&1 || {
   tail -n 60 /tmp/gleam.log
   exit 1
 }
-cp -R build/erlang-shipment "$tree/lib/albedo"
+cp -RL apps/albedo/build/erlang-shipment "$tree/lib/albedo"
 install -m 755 /work/release/albedo-daemon "$tree/bin/albedo-daemon"
 
 mkdir -p "$tree/erlang/lib/erlang/lib"

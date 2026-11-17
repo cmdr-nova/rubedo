@@ -21,25 +21,29 @@
   daemonSource = lib.fileset.toSource {
     root = ../..;
     fileset = lib.fileset.unions [
-      ../../gleam.toml
-      ../../manifest.toml
-      ../../src
+      ../../apps/albedo/gleam.toml
+      ../../apps/albedo/manifest.toml
+      ../../apps/albedo/src
       ../../vendor
       workspace.sources
-      (lib.fileset.fileFilter (file: !file.hasExt "pyc") ../../priv)
+      (lib.fileset.fileFilter (file: !file.hasExt "pyc") ../../python)
+      (lib.fileset.fileFilter (file: !file.hasExt "pyc") ../../apps/albedo/priv)
     ];
   };
-  deps = callPackage ./gleam-deps.nix {} (builtins.fromTOML (builtins.readFile ../../manifest.toml));
+  deps = callPackage ./gleam-deps.nix {} (builtins.fromTOML (builtins.readFile ../../apps/albedo/manifest.toml));
 in
   stdenv.mkDerivation {
     pname = "albedo-server";
     version = "1.0.0";
     src = daemonSource;
+    sourceRoot = "source/apps/albedo";
     nativeBuildInputs = [gleam erlang rebar3 makeWrapper];
     buildPhase = ''
       runHook preBuild
       export HOME="$TMPDIR/home"
       mkdir -p "$HOME"
+      rm priv/python
+      cp -R ../../python priv/python
       ${deps.stage}
       gleam export erlang-shipment
       runHook postBuild

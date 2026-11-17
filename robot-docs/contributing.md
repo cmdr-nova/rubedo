@@ -5,12 +5,12 @@ describe current behavior and its limits.
 
 > **Restart the daemon after a change confined to a workspace package.** The
 > build digest that tells the CLI a checkout was rebuilt covers only the
-> `albedo` application, not the packages under `packages/`, the SDK among them.
-> After an edit only to a package, the CLI keeps the running daemon and its old
-> package code. Run `albedo daemon --stop` and then `albedo daemon` under the
-> same environment before testing the change by hand. The gate and the
-> end-to-end harness start their own daemons from a fresh build, so they are not
-> affected. See
+> `albedo` application, not the libraries under `packages/` or the extensions
+> under `extensions/`. After an edit only to a package, the CLI keeps the
+> running daemon and its old package code. Run `albedo daemon --stop` and then
+> `albedo daemon` under the same environment before testing the change by hand.
+> The gate and the end-to-end harness start their own daemons from a fresh
+> build, so they are not affected. See
 > [how albedo consumes a package](workspace-packages.md#how-albedo-consumes-a-package).
 
 ## Choose the owning layer
@@ -48,21 +48,22 @@ parse it again to add fields. See
 [`command.StateOp`](../packages/albedo_sdk/src/albedo_sdk/command.gleam).
 
 Carry a refusal as a typed value from the place that decides it. Daemon
-operations return a [`Refusal`](../src/albedo/daemon/refusal.gleam) variant, and
-`refusal.failure` is the only place that chooses its HTTP status, problem code
-and sentence. A storage or dependency failure that no caller treats specially
-travels as `Unavailable`. Do not branch on the text of an error, and do not
-build a `Failure` from a code string. Add a variant when a caller needs to tell
-the failure apart. The `albedo_text_decisions`
+operations return a [`Refusal`](../apps/albedo/src/albedo/daemon/refusal.gleam)
+variant, and `refusal.failure` is the only place that chooses its HTTP status,
+problem code and sentence. A storage or dependency failure that no caller treats
+specially travels as `Unavailable`. Do not branch on the text of an error, and
+do not build a `Failure` from a code string. Add a variant when a caller needs
+to tell the failure apart. The `albedo_text_decisions`
 [lint](gleam-lint.md#text-and-token-rules) refuses a search, a literal `case`
 arm, or a literal comparison on a value named like an error or a message. A
 module that decodes outside text once, such as a provider wire, is listed in the
 rule's `edges` with the reason.
 
 Keep unfinished-output projection policy in
-[`active_output.gleam`](../src/albedo/daemon/active_output.gleam). Its spill
-[store](../src/albedo/daemon/active_output_store.gleam) owns file operations. Do
-not reconstruct output by replaying events when a typed projection is available.
+[`active_output.gleam`](../apps/albedo/src/albedo/daemon/active_output.gleam).
+Its spill [store](../apps/albedo/src/albedo/daemon/active_output_store.gleam)
+owns file operations. Do not reconstruct output by replaying events when a typed
+projection is available.
 
 ## Keep reusable code in workspace packages
 
@@ -106,14 +107,14 @@ Take a token estimate from
 `albedo_token_estimates` [lint](gleam-lint.md#text-and-token-rules) refuses a
 length divided by 3 or 4, and an `estimate_*` function, anywhere else.
 
-Use [`shared`](../src/albedo/shared.gleam) for long-lived immutable values
-shared across processes. Release a handle at the end of its owner's lifetime. Do
-not turn changing provider caches into repeatedly replaced compound persistent
-terms. Use
+Use [`shared`](../apps/albedo/src/albedo/shared.gleam) for long-lived immutable
+values shared across processes. Release a handle at the end of its owner's
+lifetime. Do not turn changing provider caches into repeatedly replaced compound
+persistent terms. Use
 [`albedo_process/memo`](../packages/albedo_process/src/albedo_process/memo.gleam)
 for changing per-key caches with expiry. Capture compact arguments in stored
 callbacks rather than the whole actor state.
-[`session_namespace.watch_kernel`](../src/albedo/daemon/session_namespace.gleam)
+[`session_namespace.watch_kernel`](../apps/albedo/src/albedo/daemon/session_namespace.gleam)
 demonstrates that pattern.
 
 Use
@@ -138,7 +139,8 @@ local folder read after thirty seconds.
 
 Do not make core depend on extension internals. Daemon, harness, and SDK modules
 reach extension behavior through plugin contracts in the active composition. The
-kernel runtime under [`albedo/harness/kernel`](../src/albedo/harness/kernel) is
+kernel runtime under
+[`albedo/harness/kernel`](../apps/albedo/src/albedo/harness/kernel) is
 core-owned, and the skills catalog under
 [`albedo_sdk/skills/`](../packages/albedo_sdk/src/albedo_sdk/skills) is
 SDK-owned. Extensions import only the parts the
@@ -146,9 +148,9 @@ SDK-owned. Extensions import only the parts the
 
 Keep discovery read-only. A catalog read must not boot Python, allocate managed
 resources, execute commands, or contact providers.
-[`runtime/catalog.gleam`](../src/albedo/harness/runtime/catalog.gleam) owns
-discovery, and
-[`runtime/preparation.gleam`](../src/albedo/harness/runtime/preparation.gleam)
+[`runtime/catalog.gleam`](../apps/albedo/src/albedo/harness/runtime/catalog.gleam)
+owns discovery, and
+[`runtime/preparation.gleam`](../apps/albedo/src/albedo/harness/runtime/preparation.gleam)
 owns preparation work.
 
 Distinguish installed extensions, saved selection, and loaded composition. Use
@@ -161,7 +163,7 @@ when a resource must survive handoff. A resource must establish its lifecycle
 monitors before reporting readiness, and adoption must finish before
 publication. Make close callbacks idempotent.
 [`sdk/worker.gleam`](../packages/albedo_sdk/src/albedo_sdk/worker.gleam) and
-[`composition.adopt`](../src/albedo/harness/extension/composition.gleam)
+[`composition.adopt`](../apps/albedo/src/albedo/harness/extension/composition.gleam)
 implement these contracts. Legacy managed callbacks do not acquire them
 automatically.
 
@@ -179,7 +181,7 @@ owner that closes each resource, and the state retained after failure.
 Keep lifecycle waits and slow work outside session actors. Command handlers must
 run outside the actor whose state operations they call. A handler that waits on
 its own actor deadlocks. See [commands](commands.md) and
-[`session.gleam`](../src/albedo/daemon/session.gleam).
+[`session.gleam`](../apps/albedo/src/albedo/daemon/session.gleam).
 
 Use
 [`store.read` or `snapshot`](../packages/albedo_sdk/src/albedo_sdk/store.gleam)

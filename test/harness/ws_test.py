@@ -13,7 +13,7 @@ import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-PRIV = ROOT / "priv" / "python"
+PRIV = ROOT / "python"
 sys.path.insert(0, str(PRIV))
 
 from albedo_plugins.ws import SimpleWebSocketClient, mask  # noqa: E402

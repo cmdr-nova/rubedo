@@ -47,7 +47,11 @@ pub fn rule(index: Index) -> rule.Rule {
     run: fn(module, source) {
       index.paths_of(index, source)
       |> list.filter_map(fn(path) {
-        use #(directory, _) <- result.try(layout.package_of(path))
+        use #(directory, package_name) <- result.try(layout.package_of(path))
+        use _ <- result.try(case package_name {
+          "albedo" -> Error(Nil)
+          _ -> Ok(Nil)
+        })
         use package <- result.map(index.package(index, directory))
         #(package, !layout.is_source(path))
       })

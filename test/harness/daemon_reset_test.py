@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "test" / "e2e"))
+sys.path.insert(0, str(ROOT / "e2e"))
 import harness  # noqa: E402
 
 

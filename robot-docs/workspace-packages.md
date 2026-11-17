@@ -5,6 +5,33 @@ and that other projects could use. Each one lives in its own directory under
 [packages/](../packages), with its own `gleam.toml`, manifest, sources, tests,
 and Nix derivation.
 
+## Repository layout
+
+The daemon Gleam project lives in `apps/albedo`. General libraries live in
+`packages/<package>`, and each extension lives in `extensions/<name>` with the
+package name `albedo_ext_<name>`. Each Gleam tool under `tools/` keeps its own
+`gleam.toml`. Source modules sit under `src/<package>` and tests under
+`test/<package>`, beside the top module and test entry point.
+
+`cli/` and `web/` own the clients. `python/` owns the kernel and Python helpers.
+The daemon's `priv/python` symlink exposes that tree through the existing host
+resource contract. Sealed snapshots and shipments copy those resources into
+their own `priv/python` directory. Other shipped assets stay in
+`apps/albedo/priv`.
+
+`e2e/` owns the real-daemon Python scenarios, and `perf/` owns performance
+measurements. Repository-wide validation scripts and Python harness checks
+remain in `test/`. The daemon's Gleam tests and persisted fixtures live in
+`apps/albedo/test`.
+
+Run `nix develop -c ./test.sh` and `nix fmt` from the repository root. Run
+`gleam check`, `gleam test`, and `gleam deps download` from the relevant Gleam
+project root. From the repository root, use
+`nix develop -c sh -c 'cd apps/albedo && gleam test'` for the daemon suite and
+`test/packages.sh check` or `test/packages.sh test` for libraries and
+extensions. `tools/lint/test.sh` runs the lint tool's rule suites from the
+repository root.
+
 ## Current packages
 
 Eleven packages hold albedo's general helpers. Each module lives under its
@@ -194,9 +221,9 @@ One package holds the contracts extensions build on.
   The SDK's modules live under its name: `albedo_sdk/<name>`, compiled as the
   atom `albedo_sdk@<name>`. Renaming one changes that atom, which boot lists,
   test probes and persisted-term decoders name, so a rename takes the checks in
-  [persisted terms](migrations.md#persisted-terms). The SDK has no top module
-  `albedo_sdk` yet: Gleam warns about a module with no public definitions, so it
-  comes with the first definition that belongs there.
+  [persisted terms](migrations.md#persisted-terms). The top module `albedo_sdk`
+  exports the `Extension` type alias. Its constructors remain owned by
+  `albedo_sdk/extension`.
 
 The SDK keeps albedo's network policy and its own parts. For a device sign-in,
 [`oauth.device_start`](../packages/albedo_sdk/src/albedo_sdk/oauth.gleam) passes
@@ -324,7 +351,7 @@ their names and schemas did not change when the code moved, and runs its SQL
 under that extension's handle
 ([shared library tables](extensions.md#shared-library-tables)). The LCM and
 rolling strategies need a store with core's tables, so their unit tests stay in
-albedo's `test/harness/`.
+`apps/albedo/test/albedo/harness/`.
 
 Every extension is a workspace package, named `albedo_ext_<dir>` for its
 directory, 49 in all. The tools are `browser`, `checklist`, `colab`, `cua`,
@@ -337,23 +364,23 @@ directory, 49 in all. The tools are `browser`, `checklist`, `colab`, `cua`,
 `warm`, `web_search`, `webhooks` and `work`. The compaction extensions are
 `lcm`, `persistent_agent`, `rolling` and `snapcompact`. Of the extension code,
 albedo's `src/` keeps only the
-[extension registry](../src/albedo/harness/extensions.gleam). Each package
-depends on `albedo_sdk` and on the general packages, provider wire packages,
-shared libraries and Hex packages its modules import, and on no other extension;
-see [extensions](extensions.md#sdk-imports-and-native-bindings). Its top module,
-such as
-[`albedo_ext_checklist`](../packages/albedo_ext_checklist/src/albedo_ext_checklist.gleam),
+[extension registry](../apps/albedo/src/albedo/harness/extensions.gleam). Each
+package depends on `albedo_sdk` and on the general packages, provider wire
+packages, shared libraries and Hex packages its modules import, and on no other
+extension; see [extensions](extensions.md#sdk-imports-and-native-bindings). Its
+top module, such as
+[`albedo_ext_checklist`](../extensions/checklist/src/albedo_ext_checklist.gleam),
 exports the constructors the registry installs.
 
 Every extension uses its package's module prefix: the source
-`packages/albedo_ext_checklist/src/albedo_ext_checklist/ledger.gleam` defines
+`extensions/checklist/src/albedo_ext_checklist/ledger.gleam` defines
 `albedo_ext_checklist/ledger`, compiled as `albedo_ext_checklist@ledger`. Each
 rename updates the boot and ready lists, probes and lint paths, while preserving
 constructor tags, field order, arity and preloads. Run the
 [persisted-term checks](migrations.md#persisted-terms) without re-recording
 fixtures. An extension's Erlang binding is the exception: it sits at the top of
 its package's `src/` and takes the package's name, as memory's
-[`albedo_ext_memory_ffi`](../packages/albedo_ext_memory/src/albedo_ext_memory_ffi.erl)
+[`albedo_ext_memory_ffi`](../extensions/memory/src/albedo_ext_memory_ffi.erl)
 does, so it cannot collide with another application's module. The boot list
 names that atom.
 
@@ -362,9 +389,9 @@ An extension package that serves HTTP routes, such as `webhooks`, `links` or
 response types, as albedo and `albedo_sdk` do.
 
 An extension package reads no file of its own by path. The Python modules its
-plugins name stay in the kernel's `priv/python/albedo_plugins`, and the helper
+plugins name stay in the kernel's `python/albedo_plugins`, and the helper
 scripts it runs, such as the hooks extension's `albedo_hook_command.py`, stay in
-albedo's `priv/python`; the host serves both through
+albedo's `python`; the host serves both through
 [host resources](runtime.md#host-resources), whatever application the calling
 code lives in. A unit test that needs no albedo module runs in the package's own
 `test/`, such as the hooks extension's `configured` cases, Colab's account
@@ -376,8 +403,8 @@ operations, installs host resources, imports several extensions, uses albedo's
 shared test helpers or end-to-end fixtures, or writes under albedo's home stays
 in albedo's `test/`, such as `worktree_vcs_test` for `git` and `jj`, the
 sign-in, rotation and Bedrock profile tests, the MCP client and ownership tests,
-which start `test/e2e/fake_mcp_server.py`, memory's snapshot test, and
-snapcompact's tests, which render frames through host resources.
+which start `e2e/fake_mcp_server.py`, memory's snapshot test, and snapcompact's
+tests, which render frames through host resources.
 
 Two packages implement AWS protocols for the Bedrock extension.
 
@@ -385,13 +412,13 @@ Two packages implement AWS protocols for the Bedrock extension.
   Version 4 for services other than S3. `sign` takes a `Request`, `Credentials`,
   a region, a service, and the signing time, and returns the headers to send.
   The Bedrock extension signs through
-  [`wire.signed_headers`](../packages/albedo_ext_bedrock/src/albedo_ext_bedrock/wire.gleam),
+  [`wire.signed_headers`](../extensions/bedrock/src/albedo_ext_bedrock/wire.gleam),
   which adds Bedrock's signed `content-type`.
 - [`aws_event_stream`](../packages/aws_event_stream/src/aws_event_stream.gleam):
   the bounded incremental decoder for `application/vnd.amazon.eventstream`.
   `feed` and `finish` return a typed `FrameError`, and `describe` words it. The
   Bedrock Converse stream decodes through it in
-  [`converse_http.gleam`](../packages/albedo_ext_bedrock/src/albedo_ext_bedrock/converse_http.gleam).
+  [`converse_http.gleam`](../extensions/bedrock/src/albedo_ext_bedrock/converse_http.gleam).
 
 ## Dependency direction
 
@@ -414,11 +441,13 @@ lowest first:
 3. Extension packages, each named `albedo_ext_<dir>` for its directory, and the
    libraries several extensions share. An extension may depend on a shared
    library, never on another extension.
-4. Albedo itself, the root package: the daemon, the kernel, the runtime, and the
-   [extension registry](../src/albedo/harness/extensions.gleam), which installs
-   every extension. It may depend on every package. The registry imports each
-   extension through its top module `albedo_ext_<dir>`, the module an extension
-   package is named after, which exports the directory's constructors.
+4. Albedo itself, the application in `apps/albedo`: the daemon, the kernel, the
+   runtime, and the
+   [extension registry](../apps/albedo/src/albedo/harness/extensions.gleam),
+   which installs every extension. It may depend on every package. The registry
+   imports each extension through its top module `albedo_ext_<dir>`, the module
+   an extension package is named after, which exports the directory's
+   constructors.
 
 Today `albedo_sdk`, `albedo_model`, `albedo_model_stream`, and the provider wire
 packages `albedo_openai`, `albedo_anthropic` and `albedo_gemini` are in the
@@ -435,14 +464,15 @@ follows extensions by module path
 `test/packages.sh check` refuses the declarations that would break the
 direction:
 
-- a package that depends on albedo, by name or by a path to the repository;
+- a package that depends on albedo, by name or by a path to `apps/albedo`;
 - a package that depends on an extension package, one named `albedo_ext_*`. Only
   albedo may, so extensions cannot depend on each other either;
-- a path dependency outside `packages/` and `vendor/`;
+- a path dependency outside `packages/`, `extensions/`, and `vendor/`;
 - a cycle among workspace packages;
 - an extension package that albedo's `gleam.toml` does not name as a path
   dependency, or that the
-  [extension registry](../src/albedo/harness/extensions.gleam) does not import.
+  [extension registry](../apps/albedo/src/albedo/harness/extensions.gleam) does
+  not import.
 
 The other direction rules are lint rules.
 [`albedo_package_external`](gleam-lint.md#package-bindings) keeps a package's
@@ -531,17 +561,17 @@ which shortens the budgets it passes to `albedo_http`.
 
 ## How albedo consumes a package
 
-The root [gleam.toml](../gleam.toml) names each package as a path dependency, as
-it does the patched copy under `vendor/`. `gleam deps download` records it in
-the root [manifest.toml](../manifest.toml) with `source = "local"`. Gleam
-compiles the package into the root `build/` and recompiles it when its source
-changes.
+The root [gleam.toml](../apps/albedo/gleam.toml) names each package as a path
+dependency, as it does the patched copy under `vendor/`. `gleam deps download`
+records it in the root [manifest.toml](../apps/albedo/manifest.toml) with
+`source = "local"`. Gleam compiles the package into the root `build/` and
+recompiles it when its source changes.
 
 The erlang-shipment, the test snapshot from
 [test/snapshot-daemon.sh](../test/snapshot-daemon.sh), and the code-path
-snapshot in [`boot_code`](../src/albedo/daemon/boot_code.gleam) each take every
-application on the code path. A package's application ships and loads with no
-extra step.
+snapshot in [`boot_code`](../apps/albedo/src/albedo/daemon/boot_code.gleam) each
+take every application on the code path. A package's application ships and loads
+with no extra step.
 
 A package's modules keep their own names on the VM. The module `aws_sigv4` is
 the atom `aws_sigv4`, and `albedo_bytes/scalars` is `albedo_bytes@scalars`, not
@@ -551,27 +581,29 @@ the release. Keep them all under the package's name: a package's Erlang binding
 takes a name such as `albedo_protect_ffi`, since the Gleam module
 `albedo_protect` owns the atom `albedo_protect`, and its registered owners take
 names such as `albedo_process_lock`. The buffered client binds httpc from Gleam
-and adds no Erlang module. [priv/boot-modules.txt](../priv/boot-modules.txt) and
-[priv/ready-modules.txt](../priv/ready-modules.txt) list modules by atom, so a
-module renamed as it moves into a package must be renamed there too.
+and adds no Erlang module.
+[priv/boot-modules.txt](../apps/albedo/priv/boot-modules.txt) and
+[priv/ready-modules.txt](../apps/albedo/priv/ready-modules.txt) list modules by
+atom, so a module renamed as it moves into a package must be renamed there too.
 [test/manual/record_boot_modules.py](../test/manual/record_boot_modules.py)
 records every loaded module whatever its application.
 
-The [build digest](../src/albedo/daemon/build_identity.gleam) hashes only the
-`albedo` application's `ebin` and `priv`. A change confined to a workspace
-package leaves a source checkout's digest unchanged, so the CLI does not see a
-rebuilt checkout as a different build, and keeps the running daemon with the old
-package code until it is restarted explicitly. A differing `ALBEDO_BUILD` label
-does not help: equal nonempty digests decide sameness. Nix builds are not
-affected in practice, because the digest also covers files that embed the
-daemon's store path, which changes when a package does. Restart the daemon after
-changing only a package until the digest covers every workspace application.
-Since the clock, protect, byte, environment, process, port, file and JSON
-helpers, the HTTP clients, the SSE parser, the OAuth and JWT pieces, the SQLite
-pool and checkpointer, image headers, negotiation, the settings journal, the
-model types, the stream reducer and pump, the OpenAI-compatible, Anthropic and
-Google wires, the whole SDK, the shared extension libraries, and the extensions
-that moved into packages, a change to any of them falls in this gap too.
+The [build digest](../apps/albedo/src/albedo/daemon/build_identity.gleam) hashes
+only the `albedo` application's `ebin` and `priv`. A change confined to a
+workspace package leaves a source checkout's digest unchanged, so the CLI does
+not see a rebuilt checkout as a different build, and keeps the running daemon
+with the old package code until it is restarted explicitly. A differing
+`ALBEDO_BUILD` label does not help: equal nonempty digests decide sameness. Nix
+builds are not affected in practice, because the digest also covers files that
+embed the daemon's store path, which changes when a package does. Restart the
+daemon after changing only a package until the digest covers every workspace
+application. Since the clock, protect, byte, environment, process, port, file
+and JSON helpers, the HTTP clients, the SSE parser, the OAuth and JWT pieces,
+the SQLite pool and checkpointer, image headers, negotiation, the settings
+journal, the model types, the stream reducer and pump, the OpenAI-compatible,
+Anthropic and Google wires, the whole SDK, the shared extension libraries, and
+the extensions that moved into packages, a change to any of them falls in this
+gap too.
 
 A sealed build's extension cache is keyed apart from the build digest. It holds
 functions of the SDK's and other packages' modules, so `seal_build` keys it on
@@ -580,10 +612,11 @@ sealed output, and writes that key to `.extensions-key` beside albedo's
 `.build-digest`, after the cache. A cache whose key does not match is not read,
 so a seal after a change confined to a package never boots from the cache an
 earlier seal left. The daemon reads the cache after
-[`boot_code`](../src/albedo/daemon/boot_code.gleam) points the code path at its
-copies under `code-cache`, so the copy of albedo's application carries the cache
-and its key with its beams. A build in a pinned Nix store path is not copied and
-reads them in place. See [persisted terms](migrations.md#persisted-terms).
+[`boot_code`](../apps/albedo/src/albedo/daemon/boot_code.gleam) points the code
+path at its copies under `code-cache`, so the copy of albedo's application
+carries the cache and its key with its beams. A build in a pinned Nix store path
+is not copied and reads them in place. See
+[persisted terms](migrations.md#persisted-terms).
 
 Gleam keeps the `.beam` of a module deleted from albedo's `src/`, and lists it
 in `albedo.app`. A module that moves into a package with its name kept therefore
@@ -593,9 +626,10 @@ calls functions the old module never had: when `albedo_http` moved, every
 session crashed on `undefined function albedo_http:options/0` and its clients
 showed it preparing.
 
-[priv/bin/albedo-build](../priv/bin/albedo-build) builds the checkout and
-rebuilds albedo's application itself when another application builds one of its
-modules. The [checkout launcher](../priv/bin/albedo-daemon) and
+[apps/albedo/priv/bin/albedo-build](../apps/albedo/priv/bin/albedo-build) builds
+the checkout and rebuilds albedo's application itself when another application
+builds one of its modules. The
+[checkout launcher](../apps/albedo/priv/bin/albedo-daemon) and
 [test/snapshot-daemon.sh](../test/snapshot-daemon.sh) both build through it, so
 a daemon started from a checkout, the gate and the end-to-end harness never load
 a stale copy. Build through it in any new launcher instead of calling
@@ -605,13 +639,13 @@ a stale copy. Build through it in any new launcher instead of calling
 ## Nix
 
 [workspace-packages.nix](../nix/packages/workspace-packages.nix) lists every
-directory under `packages/` that holds a `gleam.toml`.
+directory under `packages/` or `extensions/` that holds a `gleam.toml`.
 [workspace.nix](../nix/packages/workspace.nix) builds each one on its own
 manifest with warnings as errors, checks its formatting, runs its tests, and
 installs its `ebin` and `package-interface.json`. Its source is rooted at the
-repository and unpacked at `packages/<name>`. It holds the package's own files
-and the `gleam.toml`, `src` and `priv` of each path dependency its manifest
-locks, at that dependency's manifest path. A workspace package's
+repository and unpacked at the package's own directory. It holds the package's
+own files and the `gleam.toml`, `src` and `priv` of each path dependency its
+manifest locks, at that dependency's manifest path. A workspace package's
 `../albedo_protect` and the patched `../../vendor/mist` both resolve in the
 sandbox as they do in a checkout. [default.nix](../nix/packages/default.nix)
 exposes each as `packages.<name>` and `checks.<name>`, so
@@ -621,10 +655,10 @@ A package's check compiles only the package itself. Its dependencies are
 explicit inputs:
 
 - `workspace-hex`, also exposed as a package and a check, compiles every Hex
-  package the root manifest locks once, in a scratch project that requires each
-  at its locked version. A package's check copies in the ones its manifest locks
-  at the root's version and checksum. Any other compiles from source in the
-  check, so a mismatch costs time, not correctness.
+  package the daemon manifest locks once, in a scratch project that requires
+  each at its locked version. A package's check copies in the ones its manifest
+  locks at the daemon's version and checksum. Any other compiles from source in
+  the check, so a mismatch costs time, not correctness.
 - Each path dependency, a workspace package or a copy under `vendor/`, has a
   library derivation, `albedo-gleam-lib-<name>`: its `src` compiled alone with
   `gleam compile-package --no-dev` against the libraries of its own
@@ -673,9 +707,9 @@ The static checks run before any build:
 - The [dependency direction](#dependency-direction) rules.
 
 `test/packages.sh sync <name>` re-locks a refused manifest through
-`gleam deps download`, starting from the root's packages and the root's
-requirements together with the package's own. Gleam keeps the root's version of
-everything the package shares with albedo, and resolves only what is new. It
+`gleam deps download`, starting from the daemon's packages and the daemon's
+requirements together with the package's own. Gleam keeps the daemon's version
+of everything the package shares with albedo, and resolves only what is new. It
 needs the Hex API. Do not edit a manifest by hand.
 
 Builds run in dependency order, several at once, each in the package's own
@@ -701,10 +735,11 @@ dependencies. Copies share extents where the filesystem allows, and are never
 hard links, since gleam rewrites what it compiles in place. Entries unused for
 two weeks, and every entry from another toolchain, are deleted.
 
-The default [lint profile](gleam-lint.md) includes `packages/` and excludes each
-package's `build/`. glinter's rules apply to packages. Albedo's own rules find
-code by module path in albedo's `src/` and each package's `src/`, so a module
-that moves into a package with its name kept is checked as before; see
+The default [lint profile](gleam-lint.md) includes `apps/albedo`, `packages/`,
+and `extensions/`, and excludes each package's `build/`. glinter's rules apply
+to packages. Albedo's own rules find code by module path in albedo's `src/` and
+each package's `src/`, so a module that moves into a package with its name kept
+is checked as before; see
 [code in workspace packages](gleam-lint.md#code-in-workspace-packages). The
 layering rules for albedo's core and extensions apply to the modules they name
 wherever those live. The clock, text scalar, text decision, and token estimate
@@ -722,14 +757,20 @@ Gleam API, and `albedo_extension_external` still refuses an extension's
 
 ## Add a package
 
+The steps below use a library under `packages/`. For an extension, use
+`extensions/<name>` and package name `albedo_ext_<name>`. Its dependencies on
+libraries use `../../packages/<library>`, and the daemon depends on it through
+`../../extensions/<name>`. The module and test namespace remains
+`albedo_ext_<name>`.
+
 1. Create `packages/<name>/` with a `gleam.toml` that sets `name`, `version`,
    `description`, `licences`, `gleam`, and `target = "erlang"`. Name another
    workspace package it needs as `<other> = { path = "../<other>" }`. Add
    `src/<name>.gleam`, `test/<name>_test.gleam` with a `gleeunit` `main`, and a
    `.gitignore` holding `/build`.
-2. Add `<name> = { path = "packages/<name>" }` to the root `gleam.toml` and run
-   `gleam deps download` at the root, so albedo locks whatever the package
-   needs.
+2. Add `<name> = { path = "../../packages/<name>" }` to `apps/albedo/gleam.toml`
+   and run `gleam deps download` in `apps/albedo`, so albedo locks whatever the
+   package needs.
 3. In `nix develop`, run `test/packages.sh sync <name>` to write the package's
    `manifest.toml` from albedo's lock. A plain `gleam deps download` in the
    package directory locks the newest versions, which the check refuses where
@@ -738,8 +779,7 @@ Gleam API, and `albedo_extension_external` still refuses an extension's
    API and delete the old modules.
 5. Search `priv/*.txt`, tests, and lint fixtures for the old module atoms and
    paths, and update them. File paths also name moved code in
-   [test/e2e/areas.toml](../test/e2e/areas.toml), whose first matching rule
-   wins, in the
+   [e2e/areas.toml](../e2e/areas.toml), whose first matching rule wins, in the
    [registration allow-list](../tools/lint/src/albedo_lint/registrations.gleam),
    and in wiki links.
 6. Add the files to git, then run `nix build .#<name>`,

@@ -14,12 +14,12 @@ def maintenance_command(home, executable=None, *, operation=None, gate=""):
     if not packages:
         raise RuntimeError("gated storage tests require the compiled test snapshot")
     return [
-        str(ROOT / "priv/bin/albedo-daemon"),
+        str(ROOT / "apps/albedo/priv/bin/albedo-daemon"),
         "erl",
         "-pa",
         *(str(package) for package in packages),
         "-eval",
-        "albedo@@main:run(harness@storage_maintenance_support)",
+        "albedo@@main:run(albedo@harness@storage_maintenance_support)",
         "-noshell",
         "-extra",
         operation,

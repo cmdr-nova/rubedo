@@ -1,22 +1,25 @@
-# The Gleam packages under packages/: every directory there with a gleam.toml.
-# Adding one needs no change here. See robot-docs/workspace-packages.md.
+# Discover libraries and extension packages without changing their dependency layers.
 {lib}: let
-  # The repository: a package's path dependencies, such as ../albedo_protect
-  # or ../../vendor/mist, resolve inside it.
   repo = ../..;
-  root = repo + "/packages";
-  names = lib.attrNames (lib.filterAttrs
-    (name: type: type == "directory" && builtins.pathExists (root + "/${name}/gleam.toml"))
-    (builtins.readDir root));
-  dir = name: root + "/${name}";
-  # What a project that depends on a Gleam package compiles: its gleam.toml,
-  # src and priv, so a change to its tests does not rebuild its dependents.
+  roots = [(repo + "/packages") (repo + "/extensions")];
+  directories = lib.concatMap (root:
+    map (name: root + "/${name}") (lib.attrNames (lib.filterAttrs
+      (name: type: type == "directory" && builtins.pathExists (root + "/${name}/gleam.toml"))
+      (builtins.readDir root))))
+  roots;
+  projects = lib.listToAttrs (map (path:
+    lib.nameValuePair
+    (builtins.fromTOML (builtins.readFile (path + "/gleam.toml"))).name
+    path)
+  directories);
+  names = lib.attrNames projects;
+  dir = name: projects.${name};
   compiled = path: [
     (path + "/gleam.toml")
     (path + "/src")
     (lib.fileset.maybeMissing (path + "/priv"))
   ];
 in {
-  inherit repo root names dir compiled;
+  inherit repo names dir compiled;
   sources = lib.fileset.unions (lib.concatMap (name: compiled (dir name)) names);
 }

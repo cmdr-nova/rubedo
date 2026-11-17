@@ -4,7 +4,7 @@ Every flaky test is treated as a product bug until shown otherwise, and most
 only fail when the machine is busy. This keeps two cores hashing and one
 process rewriting and fsyncing a 1 MiB file while the command runs:
 
-    python3 test/manual/stress.py python3 test/e2e/run.py acp:AcpLoadTests
+    python3 test/manual/stress.py python3 e2e/run.py acp:AcpLoadTests
 
 With no command it runs the Python e2e suite. It exits with the command's code.
 """
@@ -43,7 +43,7 @@ def main(command: list[str]) -> int:
     for process in load:
         process.start()
     try:
-        return subprocess.run(command or [sys.executable, "test/e2e/run.py"]).returncode
+        return subprocess.run(command or [sys.executable, "e2e/run.py"]).returncode
     finally:
         stop.set()
         for process in load:

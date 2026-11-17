@@ -52,7 +52,7 @@ class TestRunnerTests(unittest.TestCase):
         script = """
 import sys, unittest
 from pathlib import Path
-sys.path.insert(0, str(Path('test/e2e').resolve()))
+sys.path.insert(0, str(Path('e2e').resolve()))
 import run
 root = Path(sys.argv[1])
 valid = root / 'valid_test.py'
@@ -88,15 +88,18 @@ for collect in [
 
     def test_erlang_runner_requires_test_exports_but_ignores_support(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            repository = Path(directory)
+            root = repository / "apps" / "albedo"
+            root.mkdir(parents=True)
+            (repository / "test").mkdir()
             tests = root / "test"
             tests.mkdir()
-            (tests / "resources.py").write_bytes(
+            (repository / "test/resources.py").write_bytes(
                 (ROOT / "test/resources.py").read_bytes()
             )
             sources = [
-                ROOT / "test/albedo_test_runner.erl",
-                ROOT / "test/albedo_test_home.erl",
+                ROOT / "apps/albedo/test/albedo_test_runner.erl",
+                ROOT / "apps/albedo/test/albedo_test_home.erl",
             ]
             subprocess.run(
                 ["erlc", "-Werror", "-o", directory, *map(str, sources)],
@@ -132,7 +135,10 @@ for collect in [
                     )
                     # The actual Gleam entrypoint and fixtures must be excluded.
                     (tests / "albedo_test.gleam").write_text("pub fn main() { Nil }\n")
-                    paths = [directory, str(ROOT / "build/dev/erlang/gleeunit/ebin")]
+                    paths = [
+                        directory,
+                        str(ROOT / "apps/albedo/build/dev/erlang/gleeunit/ebin"),
+                    ]
                     result = subprocess.run(
                         [
                             "erl",

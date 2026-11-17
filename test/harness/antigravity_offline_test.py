@@ -12,13 +12,15 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e2e"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
 from antigravity_support import INFERENCE, compile_offline
 
 EBINS = [
     str(path)
     for path in sorted(
-        (Path(__file__).resolve().parents[2] / "build/dev/erlang").glob("*/ebin")
+        (Path(__file__).resolve().parents[2] / "apps/albedo/build/dev/erlang").glob(
+            "*/ebin"
+        )
     )
 ]
 

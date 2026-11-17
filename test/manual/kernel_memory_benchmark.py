@@ -22,7 +22,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-KERNEL = ROOT / "priv" / "python" / "albedo_kernel.py"  # --kernel-dir points elsewhere
+KERNEL = ROOT / "python" / "albedo_kernel.py"  # --kernel-dir points elsewhere
 sys.path.insert(0, str(ROOT / "test"))
 import scratch  # noqa: E402
 

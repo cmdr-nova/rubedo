@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "priv" / "python"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 import albedo_bundle  # noqa: E402
 import albedo_ssh  # noqa: E402
 

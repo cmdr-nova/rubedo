@@ -1,9 +1,9 @@
 {
-  "include": ["priv/python"],
+  "include": ["python"],
   "pythonVersion": "3.11",
   "executionEnvironments": [
     {
-      "root": "priv/python"
+      "root": "python"
     }
   ],
   "reportImplicitOverride": "none"

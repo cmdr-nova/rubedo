@@ -11,4 +11,4 @@ and long ranges are split into several images.
 ![Lines 86-104 of src/layout.rs, rendered; line 97 wraps](example.png)
 
 Install it with `./install.sh` (needs cargo), which puts the binary in
-`priv/bin`.
+`apps/albedo/priv/bin`.

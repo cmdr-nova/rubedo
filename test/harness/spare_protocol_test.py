@@ -13,7 +13,7 @@ import sys
 import tempfile
 import unittest
 
-PYTHON = Path(__file__).resolve().parents[2] / "priv/python"
+PYTHON = Path(__file__).resolve().parents[2] / "python"
 
 
 class SpareProtocolTest(unittest.TestCase):

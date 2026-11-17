@@ -165,7 +165,7 @@ fn advance(envelope: String) -> Result(String, String) {
 }
 
 /// ALBEDO_USAGE_CORE overrides resolution, so tests can point at a fake; the
-/// shipped binary sits in priv/bin beside albedo-render, and PATH is the last
+/// shipped binary sits in apps/albedo/priv/bin beside albedo-render, and PATH is the last
 /// resort. An override that names no file is looked up on PATH, never
 /// replaced by the shipped binary.
 fn resolve() -> Result(String, Nil) {

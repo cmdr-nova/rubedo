@@ -2,7 +2,7 @@
 
 The worktrees extension creates and tracks version-control checkouts for
 sessions and agents. Its
-[extension](../packages/albedo_ext_worktrees/src/albedo_ext_worktrees/extension.gleam)
+[extension](../extensions/worktrees/src/albedo_ext_worktrees/extension.gleam)
 registers host calls and managed context. The work splits in two:
 
 - [`sdk/worktree`](../packages/albedo_sdk/src/albedo_sdk/worktree.gleam) is the
@@ -11,11 +11,11 @@ registers host calls and managed context. The work splits in two:
   the `worktrees` [capability](extensions.md#extension-capabilities), the
   `Origins` reads linked groups take, and path, file, and command helpers for
   providers.
-- Core's [`worktree`](../src/albedo/harness/worktree.gleam) is the host's
-  service: the `worktrees` table, placement and naming, provider detection,
-  occupancy, and removal with its followers. It builds the capability and the
-  origin reads. It keeps the edge to `daemon/bus` that tells which session is
-  running.
+- Core's [`worktree`](../apps/albedo/src/albedo/harness/worktree.gleam) is the
+  host's service: the `worktrees` table, placement and naming, provider
+  detection, occupancy, and removal with its followers. It builds the capability
+  and the origin reads. It keeps the edge to `daemon/bus` that tells which
+  session is running.
 
 | Function                                                                                 | Owner                                                                                                                  |
 | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -44,13 +44,13 @@ A `worktree.Provider` detects a repository and implements creation, listing, and
 removal for its version-control system. Each callback receives the
 [`local_command.Runner`](../packages/albedo_sdk/src/albedo_sdk/local_command.gleam)
 it runs git or jj through, which the host supplies from
-[`local_run`](../src/albedo/harness/local_run.gleam), so a provider starts no
-process itself. `worktree.detect` selects a matching enabled provider.
+[`local_run`](../apps/albedo/src/albedo/harness/local_run.gleam), so a provider
+starts no process itself. `worktree.detect` selects a matching enabled provider.
 `worktree.create` creates the checkout and records it. If recording fails, it
 attempts to remove the checkout. A capability `Request` may name a provider
 `kind`, which the host matches without case. See
-[`worktree.gleam`](../src/albedo/harness/worktree.gleam) and the
-[extension dispatch](../packages/albedo_ext_worktrees/src/albedo_ext_worktrees/extension.gleam).
+[`worktree.gleam`](../apps/albedo/src/albedo/harness/worktree.gleam) and the
+[extension dispatch](../extensions/worktrees/src/albedo_ext_worktrees/extension.gleam).
 
 ## The worktrees capability
 
@@ -67,11 +67,10 @@ longer reach extensions.
 
 ## Python
 
-The [Python binding](../priv/python/albedo_plugins/worktrees.py) exposes
-asynchronous `worktrees.create`, `get`, `query`, `list`, and `remove`. A
-`Worktree` record includes its ID, repository, workspace, kind, revision,
-branch, session, and existence state. `query` supports filters. `list` returns
-the matching records.
+The [Python binding](../python/albedo_plugins/worktrees.py) exposes asynchronous
+`worktrees.create`, `get`, `query`, `list`, and `remove`. A `Worktree` record
+includes its ID, repository, workspace, kind, revision, branch, session, and
+existence state. `query` supports filters. `list` returns the matching records.
 
 `worktree.remove` refuses the main checkout and paths outside the managed base.
 Without `force`, it refuses a worktree occupied by a running session. Removal
@@ -80,20 +79,20 @@ deletes the checkout, then runs every declared extension's `WorktreeRemoved`
 record. The capability binds those followers. The work extension's follower
 moves work-ledger entries to the origin checkout. Closing an agent does not
 automatically delete its worktree. See
-[`remove`](../src/albedo/harness/worktree.gleam) and the
-[extension instructions](../packages/albedo_ext_worktrees/src/albedo_ext_worktrees/extension.gleam).
+[`remove`](../apps/albedo/src/albedo/harness/worktree.gleam) and the
+[extension instructions](../extensions/worktrees/src/albedo_ext_worktrees/extension.gleam).
 
 ## Agents
 
 The extension accepts a worktree for agent creation, or a request to create one
 for the agent. The agent's workspace then points into that checkout. See the
-[worktrees extension](../packages/albedo_ext_worktrees/src/albedo_ext_worktrees/extension.gleam)
+[worktrees extension](../extensions/worktrees/src/albedo_ext_worktrees/extension.gleam)
 and [agents](agent-sessions.md).
 
 ## Managed context
 
 For a session associated with a worktree, the
-[extension](../packages/albedo_ext_worktrees/src/albedo_ext_worktrees/extension.gleam)
+[extension](../extensions/worktrees/src/albedo_ext_worktrees/extension.gleam)
 adds context naming the checkout and origin. Its context identifies the origin
 as the shared scope for memory and the work ledger. See
 [workspaces](workspaces.md) for locations and links.

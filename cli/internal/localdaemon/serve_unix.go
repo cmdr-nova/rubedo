@@ -21,7 +21,7 @@ func ValidateServiceLauncher(options LocalOptions) error {
 	}
 	if options.ProjectRoot != "" {
 		candidate, _ := filepath.EvalSymlinks(selected)
-		checkout, _ := filepath.EvalSymlinks(filepath.Join(options.ProjectRoot, "priv/bin/albedo-daemon"))
+		checkout, _ := filepath.EvalSymlinks(filepath.Join(options.ProjectRoot, "apps/albedo/priv/bin/albedo-daemon"))
 		if candidate != "" && candidate == checkout {
 			return errors.New("checkout gleam launchers are not supported by daemon services")
 		}

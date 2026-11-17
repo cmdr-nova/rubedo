@@ -12,7 +12,7 @@ import sys
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "priv" / "python"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 import albedo_memory  # noqa: E402
 
 FULL = (

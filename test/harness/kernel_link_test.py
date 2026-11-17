@@ -21,7 +21,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "priv" / "python"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 import albedo_link  # noqa: E402
 
 

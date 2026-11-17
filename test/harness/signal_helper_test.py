@@ -15,7 +15,7 @@ import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-HELPER = os.path.join(ROOT, "priv", "python", "albedo_signal.py")
+HELPER = os.path.join(ROOT, "python", "albedo_signal.py")
 SLEEPER = "import time\nwhile True: time.sleep(1)"
 
 

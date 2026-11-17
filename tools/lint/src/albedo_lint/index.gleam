@@ -30,7 +30,7 @@ pub opaque type Index {
 type Facts {
   Facts(
     /// A module's source text to its path under the project, such as
-    /// `src/albedo/shared.gleam` or
+    /// `apps/albedo/src/albedo/shared.gleam` or
     /// `packages/albedo_clock/src/albedo_clock.gleam`. glinter hands a module
     /// rule the source and not the path.
     paths: Dict(String, List(String)),

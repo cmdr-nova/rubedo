@@ -37,7 +37,7 @@ _: {
       # Git stops looking at build/.
       shellHook = ''
         if top="$(git rev-parse --show-toplevel 2>/dev/null)"; then
-          export GIT_CEILING_DIRECTORIES="$top/build''${GIT_CEILING_DIRECTORIES:+:$GIT_CEILING_DIRECTORIES}"
+          export GIT_CEILING_DIRECTORIES="$top/apps/albedo/build''${GIT_CEILING_DIRECTORIES:+:$GIT_CEILING_DIRECTORIES}"
         fi
       '';
     };

@@ -3,7 +3,7 @@
 The last user message picks one by keyword: d3, hostile, hang, slow, fail, tool, edit,
 make an artifact, think, code, table, long. Anything else gets a short markdown answer.
 
-    python3 test/e2e/fake_provider.py test/manual/ux/replies.py
+    python3 e2e/fake_provider.py test/manual/ux/replies.py
 """
 
 from fake_provider import Reply, error, python, text

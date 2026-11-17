@@ -1151,7 +1151,7 @@ type Nomatch {
 fn binary_match(subject: String, pattern: String) -> Dynamic
 
 // The URL a request goes to, which is `url` itself. The offline Antigravity
-// fixture (test/e2e/antigravity_support.py) replaces this function in the
+// fixture (e2e/antigravity_support.py) replaces this function in the
 // generated Erlang of a private build to route its requests to a local server.
 fn destination(url: String, _headers: List(#(String, String))) -> String {
   url

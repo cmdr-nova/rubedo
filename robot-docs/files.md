@@ -1,7 +1,7 @@
 # Files extension
 
-The [Python files plugin](../priv/python/albedo_plugins/files.py) provides
-bounded reads, exact edits, directory listings, and searches in the kernel's
+The [Python files plugin](../python/albedo_plugins/files.py) provides bounded
+reads, exact edits, directory listings, and searches in the kernel's
 environment. Relative paths resolve in that environment's working directory. See
 [workspaces](workspaces.md).
 
@@ -17,7 +17,7 @@ returns numbered lines. `limit` counts lines and `max_chars` bounds output. The
 maximum character budget is 200,000. If the budget stops the read, the result
 identifies where to resume. `files.ls` lists one directory and excludes hidden
 entries by default. The implementation is in
-[`Files.read` and `Files.ls`](../priv/python/albedo_plugins/files.py).
+[`Files.read` and `Files.ls`](../python/albedo_plugins/files.py).
 
 `files.cat(path)` returns the whole file as text, without line numbers and with
 its line endings kept, for code that transforms the text and writes it back. It
@@ -51,12 +51,12 @@ on the daemon's filesystem. Images stay in the existing image store; fetching
 one creates no extracted file or additional image-store entry. User-upload bytes
 remain separate from provider-sized image fits and tool screenshots. The
 transcript reader in
-[conversation.gleam](../src/albedo/daemon/conversation.gleam) owns the
-selection, and the files extension exposes it through its existing host routes.
-The default search pages row identities through an upload-candidate index, then
-reads one payload at a time. The candidate tag also covers legacy inline images;
-prose containing it is decoded and skipped. The search resumes between Python
-awaits, so cancellation stops the look-back between pages.
+[conversation.gleam](../apps/albedo/src/albedo/daemon/conversation.gleam) owns
+the selection, and the files extension exposes it through its existing host
+routes. The default search pages row identities through an upload-candidate
+index, then reads one payload at a time. The candidate tag also covers legacy
+inline images; prose containing it is decoded and skipped. The search resumes
+between Python awaits, so cancellation stops the look-back between pages.
 
 ## Edit
 
@@ -68,14 +68,14 @@ and creates parent directories.
 
 `files.write` and a remote connection's `write` refuse content that is a `read`
 listing, raising `ValueError` before anything is written.
-[`refuse_listing`](../priv/python/albedo_plugins/files.py) treats content as a
+[`refuse_listing`](../python/albedo_plugins/files.py) treats content as a
 listing when more than half of its lines start with a line number in `read`'s
 format and those numbers rise, so a listing is still caught after code changed
 or added lines. `Path.write_text` writes such text when it is intended.
 
-[`_snapshot` and `_replace`](../priv/python/albedo_plugins/files.py) compare the
-file before replacement and refuse a detected concurrent change. The comparison
-and `os.replace` are separate operations, so another writer can still change the
+[`_snapshot` and `_replace`](../python/albedo_plugins/files.py) compare the file
+before replacement and refuse a detected concurrent change. The comparison and
+`os.replace` are separate operations, so another writer can still change the
 file between them. The temporary file is synced and retains the original mode.
 
 ## Search
@@ -86,7 +86,7 @@ Python fallback. `find` excludes hidden and ignored files by default, accepts
 literal or regular-expression searches, and returns bounded results. External
 search commands run as supervised [jobs](kernel.md) with a 30-second timeout.
 See
-[`Files.find`, `Files.paths`, and `_run`](../priv/python/albedo_plugins/files.py).
+[`Files.find`, `Files.paths`, and `_run`](../python/albedo_plugins/files.py).
 
 ## Credential boundary
 
@@ -94,7 +94,7 @@ See
 search filters that path from results. This is a boundary of those operations,
 not a filesystem sandbox. Other processes and operations have their own
 permissions. See
-[`_secret` and `_refuse_secrets`](../priv/python/albedo_plugins/files.py) and
+[`_secret` and `_refuse_secrets`](../python/albedo_plugins/files.py) and
 [settings](settings.md).
 
 ## Related pages

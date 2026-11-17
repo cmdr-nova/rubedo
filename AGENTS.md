@@ -17,9 +17,10 @@ policy, not necessarily a runtime check. If code and a rule disagree,
 investigate the conflict rather than deleting the rule or silently changing
 behavior.
 
-Use the [design-preflight skill](priv/skills/design-preflight/SKILL.md) before
-substantial implementation changes. Reuse an existing owner or pattern instead
-of adding a parallel implementation.
+Use the
+[design-preflight skill](apps/albedo/priv/skills/design-preflight/SKILL.md)
+before substantial implementation changes. Reuse an existing owner or pattern
+instead of adding a parallel implementation.
 
 ## Write and maintain the documentation
 
@@ -52,7 +53,7 @@ Gleam packages. Do not edit the generated `manifest.toml` by hand.
 
 Use the tools supplied by `nix develop`. In particular, keep Go and gopls from
 the same pinned toolchain. The declared versions and settings live in
-[gleam.toml](gleam.toml), [pyproject.toml](pyproject.toml), and the
+[gleam.toml](apps/albedo/gleam.toml), [pyproject.toml](pyproject.toml), and the
 [Nix development shell](nix/devShells.nix).
 
 Run `nix fmt` before committing any change, including prose-only changes. It
@@ -62,8 +63,9 @@ edited wiki and instruction pages usually need it too.
 
 Run the checks relevant to the changed language:
 
-- Gleam: `gleam check`, `gleam format src test`, and `test/gleam-lint.sh`.
-- Python: `ruff format priv/python test`, `ruff check`, and `ty check`.
+- Gleam: `(cd apps/albedo && gleam check)`,
+  `gleam format apps/albedo/src apps/albedo/test`, and `test/gleam-lint.sh`.
+- Python: `ruff format python test e2e perf`, `ruff check`, and `ty check`.
 - Go: `go -C cli vet ./...`, `go -C cli test ./...`, and
   `python3 test/gopls_all.py` inside `nix develop`.
 - Renderer:
@@ -82,9 +84,9 @@ heading, and whitespace checks, not new tests that assert documentation wording.
 ## Choose and run tests
 
 Follow the [writing-tests skill](.agents/skills/writing-tests/SKILL.md). Prefer
-a scenario through the real daemon and shared harness in `test/e2e`. Unit tests
-need a cross-cutting invariant or bug-prone logic that an end-to-end scenario
-cannot exercise reliably.
+a scenario through the real daemon and shared harness in `e2e`. Unit tests need
+a cross-cutting invariant or bug-prone logic that an end-to-end scenario cannot
+exercise reliably.
 
 Keep reusable Python fixtures in `_support.py` modules. Keep test state on the
 test instance. Use the harness's exclusive modes for global settings or daemon
@@ -149,17 +151,18 @@ reasoning. Do not write that body for them.
 
 ## Find the implementation
 
-- [src/albedo/daemon](src/albedo/daemon): session coordination, durable storage,
-  HTTP adapters, settings, migrations, and observation.
-- [src/albedo/harness](src/albedo/harness): the model loop, plugin contracts,
-  composition, runtime, and provider integration.
-  [extensions.gleam](src/albedo/harness/extensions.gleam) owns the installed and
-  default extension lists.
+- [apps/albedo/src/albedo/daemon](apps/albedo/src/albedo/daemon): session
+  coordination, durable storage, HTTP adapters, settings, migrations, and
+  observation.
+- [apps/albedo/src/albedo/harness](apps/albedo/src/albedo/harness): the model
+  loop, plugin contracts, composition, runtime, and provider integration.
+  [extensions.gleam](apps/albedo/src/albedo/harness/extensions.gleam) owns the
+  installed and default extension lists.
 - [cli/internal](cli/internal): command wiring, application workflows, daemon
   transport, ACP, the web server, and the TUI.
 - [web/src](web/src): the browser client.
-- [priv/python](priv/python): kernel execution, job handling, bindings, and
-  supporting processes.
+- [python](python): kernel execution, job handling, bindings, and supporting
+  processes.
 - [native/render](native/render): the renderer.
 - [release](release), [test](test), and [nix](nix): packaging, validation, and
   development tools.
@@ -167,5 +170,5 @@ reasoning. Do not write that body for them.
 Use the [wiki index](robot-docs/README.md) for detailed subsystem pages.
 Repo-local design, TUI, test, and Tangled skills live under
 [.agents/skills](.agents/skills). Shipped model skills live under
-[priv/skills](priv/skills). Preserve the patch notes under vendored dependencies
-when changing them.
+[apps/albedo/priv/skills](apps/albedo/priv/skills). Preserve the patch notes
+under vendored dependencies when changing them.

@@ -20,7 +20,7 @@ def ebins() -> list[str]:
     # The gate's sealed snapshot when there is one: `gleam test` may be
     # rebuilding build/dev while this runs.
     snapshot = os.environ.get("ALBEDO_TEST_DAEMON")
-    root = Path(snapshot).parent if snapshot else ROOT / "build/dev/erlang"
+    root = Path(snapshot).parent if snapshot else ROOT / "apps/albedo/build/dev/erlang"
     found = sorted(str(path) for path in root.glob("*/ebin"))
     if not found:
         raise RuntimeError(f"no compiled applications under {root}")

@@ -35,9 +35,9 @@ environment:
 # toolchain.
 cache:
   - key: gleam-build
-    hash: [manifest.toml, gleam.toml, flake.lock]
+    hash: [apps/albedo/manifest.toml, apps/albedo/gleam.toml, flake.lock]
     when: always
-    paths: [build]
+    paths: [apps/albedo/build, build]
   - key: go
     hash: [cli/go.sum, cli/tools/apigen/go.sum, flake.lock]
     fallback: true
@@ -51,4 +51,4 @@ cache:
 
 steps:
   - name: replay performance gate and report
-    command: nix develop -c python3 test/perf/report/ci.py
+    command: nix develop -c python3 perf/report/ci.py

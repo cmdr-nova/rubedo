@@ -32,17 +32,18 @@ and the
 [extension types](../packages/albedo_sdk/src/albedo_sdk/extension.gleam).
 
 The daemon builds every `Context`.
-[`command_state`](../src/albedo/daemon/command_state.gleam) keeps each session
-actor's state closure by session ID. `command_state.context` serializes a state
-call through that actor. State calls return `command.StateError`: a missing
-actor is `SessionUnavailable`, a missing job is `JobNotFound`, and an output
-page no longer retained is `OutputLost(detail)`. Other failures carry their
-message in `Other(detail)`. A failed or timed-out state call returns
-`Other("session state call failed; outcome unknown")`. Match these variants when
-choosing a response. Use `command.state_error_text` only when displaying the
-failure. Core dispatch calls it directly. Extensions receive a context from the
-host instead: `host.Context.session_state` for the calling session, and
-`extension.Daemon.session_state` for a session a service request names.
+[`command_state`](../apps/albedo/src/albedo/daemon/command_state.gleam) keeps
+each session actor's state closure by session ID. `command_state.context`
+serializes a state call through that actor. State calls return
+`command.StateError`: a missing actor is `SessionUnavailable`, a missing job is
+`JobNotFound`, and an output page no longer retained is `OutputLost(detail)`.
+Other failures carry their message in `Other(detail)`. A failed or timed-out
+state call returns `Other("session state call failed; outcome unknown")`. Match
+these variants when choosing a response. Use `command.state_error_text` only
+when displaying the failure. Core dispatch calls it directly. Extensions receive
+a context from the host instead: `host.Context.session_state` for the calling
+session, and `extension.Daemon.session_state` for a session a service request
+names.
 
 Command handlers run outside the session actor. A handler already running inside
 that actor must not call a command whose state operation waits on the actor,
@@ -54,13 +55,13 @@ invocation. See
 ## Python bindings
 
 At kernel boot, the
-[Python commands plugin](../priv/python/albedo_plugins/commands.py) creates an
-async method for each eligible model-callable command. Its signature and
-docstring come from the declaration. `commands.catalog()` reads the current
-catalog, and `commands.invoke(name, arguments)` invokes a model-callable command
-by name with text or a dictionary. Reserved, invalid, or later-added method
-names remain available through `invoke`. Model calls return data rather than
-submitting a turn.
+[Python commands plugin](../python/albedo_plugins/commands.py) creates an async
+method for each eligible model-callable command. Its signature and docstring
+come from the declaration. `commands.catalog()` reads the current catalog, and
+`commands.invoke(name, arguments)` invokes a model-callable command by name with
+text or a dictionary. Reserved, invalid, or later-added method names remain
+available through `invoke`. Model calls return data rather than submitting a
+turn.
 
 ## Client commands
 

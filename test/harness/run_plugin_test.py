@@ -5,7 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "priv" / "python"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 from job_wake_test import Owner  # noqa: E402
 
 

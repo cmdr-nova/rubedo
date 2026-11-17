@@ -2,23 +2,23 @@
 
 Storage upgrades run at daemon startup before sessions open. Core and extension
 migrations have separate owners. The
-[extension runtime](../src/albedo/harness/runtime.gleam) exposes `migrate` for
-extension data migrations.
+[extension runtime](../apps/albedo/src/albedo/harness/runtime.gleam) exposes
+`migrate` for extension data migrations.
 
 ## Startup order
 
-[server.main](../src/albedo/daemon/server.gleam) checks the home's
+[server.main](../apps/albedo/src/albedo/daemon/server.gleam) checks the home's
 [breaking-migration record](#downgrades) before anything opens storage. Then
 `server.start` calls `registry.prepare_storage` before serving sessions.
-[Core migrations.run](../src/albedo/daemon/migrations.gleam) runs image storage,
-transcript classification, transcript row kinds, session profiles, prompts,
-prompt context blocks, titles, usage-hour, waiting-input, effort-name, and
-transcript text upgrades in that order, each declared with its compatibility
-(see [Downgrades](#downgrades)). Each result is checked, so an error stops the
-sequence. The waiting-input upgrade moves inputs from the retired
-`pending_inputs` table into the [inbox](inbox.md).
-[`effort_names`](../src/albedo/daemon/migrations/effort_names.gleam) renames
-sessions' saved `extra-low` effort to `minimal`, the name
+[Core migrations.run](../apps/albedo/src/albedo/daemon/migrations.gleam) runs
+image storage, transcript classification, transcript row kinds, session
+profiles, prompts, prompt context blocks, titles, usage-hour, waiting-input,
+effort-name, and transcript text upgrades in that order, each declared with its
+compatibility (see [Downgrades](#downgrades)). Each result is checked, so an
+error stops the sequence. The waiting-input upgrade moves inputs from the
+retired `pending_inputs` table into the [inbox](inbox.md).
+[`effort_names`](../apps/albedo/src/albedo/daemon/migrations/effort_names.gleam)
+renames sessions' saved `extra-low` effort to `minimal`, the name
 [`types.Effort`](../packages/albedo_model/src/albedo_model.gleam) gives
 Antigravity's lowest tier;
 [account migration](../packages/albedo_sdk/src/albedo_sdk/account_migration.gleam)
@@ -28,28 +28,28 @@ for it. Startup prints `migration <name>: <rows> rows` for each core, kernel,
 and extension migration that rewrote rows.
 
 After the core upgrades, `prepare_storage` runs the kernel's
-[`cell_images`](../src/albedo/harness/kernel/migrations/cell_images.gleam)
+[`cell_images`](../apps/albedo/src/albedo/harness/kernel/migrations/cell_images.gleam)
 upgrade and then the installed extensions' data migrations. `session_titles`,
 `effort_names` and `cell_images` record their completion in the `migrations`
 table so homes that already ran them skip them on later startups. Keep that name
 if the migration moves again. The kernel's schema is created by the
 [runtime](kernel.md#ownership), not by an extension.
 
-[Paperclips extension](../packages/albedo_ext_paperclips/src/albedo_ext_paperclips/extension.gleam)
+[Paperclips extension](../extensions/paperclips/src/albedo_ext_paperclips/extension.gleam)
 contributes schema migrations alongside its table initializer. Extension-owned
 schema changes belong with their owner. See [extensions](extensions.md) and
 [paperclips](paperclips.md).
 
 ## Compatibility and interruption
 
-[session_prompts.run](../src/albedo/daemon/migrations/session_prompts.gleam)
+[session_prompts.run](../apps/albedo/src/albedo/daemon/migrations/session_prompts.gleam)
 moves older session prompt columns into the prompt table.
-[session_context_blocks.run](../src/albedo/daemon/migrations/session_context_blocks.gleam)
+[session_context_blocks.run](../apps/albedo/src/albedo/daemon/migrations/session_context_blocks.gleam)
 rewrites saved prompt contexts from rendered inputs to JSON name and body
 blocks.
-[transcript_classes.run](../src/albedo/daemon/migrations/transcript_classes.gleam)
+[transcript_classes.run](../apps/albedo/src/albedo/daemon/migrations/transcript_classes.gleam)
 handles older transcript rows.
-[transcript_kinds.run](../src/albedo/daemon/migrations/transcript_kinds.gleam)
+[transcript_kinds.run](../apps/albedo/src/albedo/daemon/migrations/transcript_kinds.gleam)
 records what each older user row is, in `transcript.row_kind`. It is the only
 place that reads the frames earlier daemons wrote for notes, notices, letters
 and skill activations. Readers ask the row's kind and never match the text. A
@@ -126,15 +126,15 @@ writes to the same file. The read runs in a process of its own so the bound can
 kill it, and the check returns once that process has exited.
 
 The check reads files that a store closed just before it, as
-[`migration_test`](../test/harness/migration_test.gleam) does. `store.close`
-returns once each of its connections is closed. The last of them moves the log
-into the database and removes the `-shm` file and then the `-wal` file. A check
-that ran between the two removals would find a log with commits but no index,
-and refuse the home.
+[`migration_test`](../apps/albedo/test/albedo/harness/migration_test.gleam)
+does. `store.close` returns once each of its connections is closed. The last of
+them moves the log into the database and removes the `-shm` file and then the
+`-wal` file. A check that ran between the two removals would find a log with
+commits but no index, and refuse the home.
 
-[`migration_test`](../test/harness/migration_test.gleam) checks that the three
-files are byte-identical after the check, for a stopped home and for one whose
-record is only in the log.
+[`migration_test`](../apps/albedo/test/albedo/harness/migration_test.gleam)
+checks that the three files are byte-identical after the check, for a stopped
+home and for one whose record is only in the log.
 
 When a name is unknown, the daemon prints this line to `daemon.log` and halts
 with status 78 through `lifecycle.refuse_storage`:
@@ -181,8 +181,8 @@ Anything the newer build wrote after the copy is lost.
    useful.
 2. Give the migration a name that is unique across the daemon. Prefix an
    extension's migration with the extension's name.
-   [`migration_names_test`](../test/daemon/migration_names_test.gleam) checks
-   uniqueness.
+   [`migration_names_test`](../apps/albedo/test/albedo/daemon/migration_names_test.gleam)
+   checks uniqueness.
 3. Put a core migration in `migrations.steps` with its compatibility. Declare an
    extension migration as `extension.SchemaMigration` or
    `extension.DataMigration`, each with a name and compatibility. See
@@ -193,9 +193,9 @@ Anything the newer build wrote after the copy is lost.
 Never rename a migration or reuse a name. Once a home records a name, every
 later build must know it. When you remove a breaking migration's declaration,
 move its name to `retired` in
-[migrations.gleam](../src/albedo/daemon/migrations.gleam). This covers a core
-step, an extension migration, and every breaking migration of an extension that
-is removed whole. `retired` is the one list for every owner.
+[migrations.gleam](../apps/albedo/src/albedo/daemon/migrations.gleam). This
+covers a core step, an extension migration, and every breaking migration of an
+extension that is removed whole. `retired` is the one list for every owner.
 
 ### Homes from before the record
 
@@ -230,12 +230,12 @@ refusal protects only rollbacks to builds that include it.
 
 Two older rewrites run inside table initialisers and are not recorded. Every
 build with the check includes both.
-[`mail_kinds`](../src/albedo/daemon/migrations/mail_kinds.gleam) copies the mail
-table and rewrites event kinds. The webhooks `filed` upgrade in
-[the webhook ledger](../packages/albedo_ext_webhooks/src/albedo_ext_webhooks/ledger.gleam)
+[`mail_kinds`](../apps/albedo/src/albedo/daemon/migrations/mail_kinds.gleam)
+copies the mail table and rewrites event kinds. The webhooks `filed` upgrade in
+[the webhook ledger](../extensions/webhooks/src/albedo_ext_webhooks/ledger.gleam)
 posts inbox letters for deliveries that waited from before the inbox.
 
-[`downgrade_test.py`](../test/e2e/downgrade_test.py) opens a home this checkout
+[`downgrade_test.py`](../e2e/downgrade_test.py) opens a home this checkout
 upgraded with the [reference build](testing.md#mixed-version-moves). It also
 starts this checkout on a home that records an unknown breaking migration and
 checks the CLI's message and that the database is unchanged.
@@ -248,7 +248,7 @@ composite key, the index prefix must contain all child columns. An
 
 Deletion looks up referencing child rows. Without an index, that lookup scans
 the child table for each deleted parent row and can block the store writer.
-[`test_every_foreign_key_column_is_indexed`](../test/e2e/session_delete_test.py)
+[`test_every_foreign_key_column_is_indexed`](../e2e/session_delete_test.py)
 checks this invariant across the schema. Preserve it when adding or changing
 extension tables as well as core tables.
 
@@ -273,12 +273,12 @@ result with `let _ =`, since Gleam treats the call as pure.
 
 | Term and where it is stored                 | Decoder                                                                                                                  | Persisted layouts                                                                                                                                    | Constructors from other modules, loaded first                                                                                                           | Fixture families                                  |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `turn.Submission`, an inbox row's `payload` | [`turn.decode`](../src/albedo/daemon/turn.gleam)                                                                         | The record with 7, 8, 9 or 10 fields: before title text, attached files, and a skill load                                                            | `albedo_model` (images), `letter` (mail kinds, stop reasons, input forms), `operations` (attached files), `sdk/skills/catalog` (skill loads and scopes) | `submission`                                      |
-| An operation's saved display                | [`operations.decode_display`](../src/albedo/daemon/operations.gleam)                                                     | `{display, ...}` with 5 fields and one image as an option, or 5, 6 or 7 fields with an image list                                                    | None: `operations` names every tag it holds                                                                                                             | `display`                                         |
+| `turn.Submission`, an inbox row's `payload` | [`turn.decode`](../apps/albedo/src/albedo/daemon/turn.gleam)                                                             | The record with 7, 8, 9 or 10 fields: before title text, attached files, and a skill load                                                            | `albedo_model` (images), `letter` (mail kinds, stop reasons, input forms), `operations` (attached files), `sdk/skills/catalog` (skill loads and scopes) | `submission`                                      |
+| An operation's saved display                | [`operations.decode_display`](../apps/albedo/src/albedo/daemon/operations.gleam)                                         | `{display, ...}` with 5 fields and one image as an option, or 5, 6 or 7 fields with an image list                                                    | None: `operations` names every tag it holds                                                                                                             | `display`                                         |
 | Transcript rows and image fit rows          | [`transcript_codec`](../packages/albedo_sdk/src/albedo_sdk/transcript_codec.gleam) `unpack`, `unpack_fit`, `unpack_list` | Version 1, `{1, Row}`. A user image row holds a list of images, or one before messages held several; a tool output holds 2 fields before tool images | `image_codec` (packed images, `{stored_data, Hash, Size}`)                                                                                              | `transcript`, `transcript-fit`, `transcript-list` |
-| Kernel cell results and traces              | [`cell_codec`](../src/albedo/harness/kernel/cell_codec.gleam) `unpack`, `unpack_trace`                                   | Version 1. An outcome holds 9 fields, 8 before timing, or 6 before images; an error is `busy`, `lost`, `{invalid, _}` or `{unavailable, _}`          | `image_codec` (packed images). `cell_codec` names the outcome, status and error tags itself                                                             | `cell`, `cell-trace`                              |
-| The MCP catalogue, `mcp_catalogues`         | [`catalogue.saved`](../packages/albedo_ext_mcp/src/albedo_ext_mcp/catalogue.gleam)                                       | Version 2: atom-keyed maps, whose atoms the decoder creates first                                                                                    | None                                                                                                                                                    | `mcp`                                             |
-| Memory import receipts                      | [`files.decode_receipt`](../packages/albedo_ext_memory/src/albedo_ext_memory/files.gleam)                                | Version 1: `{done, Sources}` or `{pending, Sources, Before, After}`                                                                                  | None                                                                                                                                                    | `memory`                                          |
+| Kernel cell results and traces              | [`cell_codec`](../apps/albedo/src/albedo/harness/kernel/cell_codec.gleam) `unpack`, `unpack_trace`                       | Version 1. An outcome holds 9 fields, 8 before timing, or 6 before images; an error is `busy`, `lost`, `{invalid, _}` or `{unavailable, _}`          | `image_codec` (packed images). `cell_codec` names the outcome, status and error tags itself                                                             | `cell`, `cell-trace`                              |
+| The MCP catalogue, `mcp_catalogues`         | [`catalogue.saved`](../extensions/mcp/src/albedo_ext_mcp/catalogue.gleam)                                                | Version 2: atom-keyed maps, whose atoms the decoder creates first                                                                                    | None                                                                                                                                                    | `mcp`                                             |
+| Memory import receipts                      | [`files.decode_receipt`](../extensions/memory/src/albedo_ext_memory/files.gleam)                                         | Version 1: `{done, Sources}` or `{pending, Sources, Before, After}`                                                                                  | None                                                                                                                                                    | `memory`                                          |
 | The models.dev index beside the catalog     | [`catalog_cache.catalog`](../packages/albedo_models_dev/src/albedo_models_dev/catalog_cache.gleam)                       | Version 4, `{4, Revision, Index, Providers}`, and version 3, which kept the index and providers in a map                                             | None: tuples, binaries and the atoms `null`, `index` and `providers`                                                                                    | `models-index`                                    |
 
 Three other decoders read terms with no constructor that a move could rename, so
@@ -288,16 +288,16 @@ they have no fixtures:
   reads the settings recovery record, version 1, `{Tag, 1, Files}`. It creates
   the tag atom from the journal's name before it decodes, and the files are a
   map of binaries.
-- [`active_output_store`](../src/albedo/daemon/active_output_store.gleam) reads
-  its byte total, an integer, and each segment's metadata, a map whose keys are
-  atoms the store itself names. It decodes a segment's owner process only after
-  it checks the segment belongs to this VM.
-- [`extension_cache`](../src/albedo/harness/extension_cache.gleam) reads
-  `.extensions.etf` without `safe`. It holds function captures, which only the
-  build that wrote them can run. It is keyed on a digest of every application in
-  that build, the SDK's and other packages' included, which the seal writes to
-  `.extensions-key`, so any other build, or a build whose packages changed,
-  discards it.
+- [`active_output_store`](../apps/albedo/src/albedo/daemon/active_output_store.gleam)
+  reads its byte total, an integer, and each segment's metadata, a map whose
+  keys are atoms the store itself names. It decodes a segment's owner process
+  only after it checks the segment belongs to this VM.
+- [`extension_cache`](../apps/albedo/src/albedo/harness/extension_cache.gleam)
+  reads `.extensions.etf` without `safe`. It holds function captures, which only
+  the build that wrote them can run. It is keyed on a digest of every
+  application in that build, the SDK's and other packages' included, which the
+  seal writes to `.extensions-key`, so any other build, or a build whose
+  packages changed, discards it.
 
 Other external-term values are hashed, never decoded: the compaction,
 capability, skill, instruction, catalog and MCP server fingerprints, the
@@ -306,24 +306,25 @@ stable. Port messages that `kernel/native` and `signal_helper` read, and the
 certificates `trust` reads, are not stored.
 
 [persisted_terms_test.py](../test/harness/persisted_terms_test.py) decodes each
-fixture under [test/fixtures/persisted-terms](../test/fixtures/persisted-terms)
+fixture under
+[apps/albedo/test/fixtures/persisted-terms](../apps/albedo/test/fixtures/persisted-terms)
 as the first thing a fresh VM does, with no boot list and no daemon, and
 compares the result with what the same build decoded once every module was
 loaded. Funs, such as a stored image's reader, compare as equal. The fixtures
 were recorded on `main` before any module moved, by
-[record_persisted_terms.gleam](../test/manual/record_persisted_terms.gleam) and
-the test's `--record`. Do not re-record them after a move or rename: a failure
-there is the incompatibility the test exists to catch. When a move renames a
-decoder's module, update the decoder's name in the test. When a new persisted
-layout or term appears, record its fixture on a build from before any rename
-that affects it, and add a row above.
+[record_persisted_terms.gleam](../apps/albedo/test/albedo/manual/record_persisted_terms.gleam)
+and the test's `--record`. Do not re-record them after a move or rename: a
+failure there is the incompatibility the test exists to catch. When a move
+renames a decoder's module, update the decoder's name in the test. When a new
+persisted layout or term appears, record its fixture on a build from before any
+rename that affects it, and add a row above.
 
 ## Migration test inventory
 
-[test/e2e/migrations_test.py](../test/e2e/migrations_test.py) exercises startup
-with older data. Keep an upgrade scenario while its old format remains
-supported. A fresh database does not exercise that path. The normal test gate is
-described in [test execution](testing.md).
+[e2e/migrations_test.py](../e2e/migrations_test.py) exercises startup with older
+data. Keep an upgrade scenario while its old format remains supported. A fresh
+database does not exercise that path. The normal test gate is described in
+[test execution](testing.md).
 
 ## Related pages
 

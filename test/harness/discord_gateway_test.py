@@ -20,10 +20,10 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "test" / "e2e"))
+sys.path.insert(0, str(ROOT / "e2e"))
 from discord_fake_support import FakeDiscord  # noqa: E402
 
-BOT = ROOT / "priv" / "python" / "albedo_discord.py"
+BOT = ROOT / "python" / "albedo_discord.py"
 ALICE = {"id": "100000000000000001", "username": "alice", "global_name": "Alice"}
 OTHER_BOT = {"id": "100000000000000002", "username": "otherbot", "bot": True}
 

@@ -5,13 +5,13 @@ repos:
         name: gleam format
         entry: gleam format
         language: system
-        files: ^(src|test)/.*\.gleam$
+        files: ^(apps|packages|extensions|tools)/.*\.gleam$
       - id: gleam-lint
         name: Gleam lint
         entry: test/gleam-lint.sh
         language: system
         pass_filenames: false
-        files: ^((src|test)/.*\.gleam$|tools/lint/.*|gleam\.toml$|test/gleam-lint\.sh$|nix/.*\.nix$|flake\.(nix|lock)$)
+        files: ^((apps|packages|extensions|tools)/.*\.gleam$|tools/lint/.*|apps/albedo/gleam\.toml$|test/gleam-lint\.sh$|nix/.*\.nix$|flake\.(nix|lock)$)
   - repo: local
     hooks:
       - id: treefmt
@@ -23,9 +23,9 @@ repos:
     hooks:
       - id: ruff-check
         pass_filenames: false
-        files: ^((priv/python|test)/.*\.py$|pyproject\.toml$)
+        files: ^((python|test|e2e|perf)/.*\.py$|pyproject\.toml$)
       - id: ruff-format
-        files: ^(priv/python|test)/.*\.py$
+        files: ^(python|test|e2e|perf)/.*\.py$
   - repo: local
     hooks:
       - id: ty
@@ -34,4 +34,4 @@ repos:
         language: python
         additional_dependencies: [ty==0.0.85]
         pass_filenames: false
-        files: ^((priv/python|test)/.*\.py$|pyproject\.toml$)
+        files: ^((python|test|e2e|perf)/.*\.py$|pyproject\.toml$)

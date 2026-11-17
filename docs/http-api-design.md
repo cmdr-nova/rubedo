@@ -49,8 +49,8 @@ from the [existing verification evidence](#verification).
 This table is a navigation guide, not an exhaustive route or method inventory.
 The `paths` section of [OpenAPI](openapi.yaml) defines supported operations,
 including routes not shown here.
-[`server.gleam`](../src/albedo/daemon/server.gleam) dispatches core requests.
-Extensions dispatch their own services.
+[`server.gleam`](../apps/albedo/src/albedo/daemon/server.gleam) dispatches core
+requests. Extensions dispatch their own services.
 
 | Resource family                                                                    | Behavior in this guide                                                                               |
 | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
@@ -132,8 +132,9 @@ The SDK [`http_api.gleam`](../packages/albedo_sdk/src/albedo_sdk/http_api.gleam)
 owns the response limit, request decoding, and paging tokens. It decodes with
 [`albedo_json`](../packages/albedo_json/src/albedo_json.gleam), which refuses
 duplicate keys and trailing content. The daemon
-[`http_api.gleam`](../src/albedo/daemon/http_api.gleam) owns request body
-limits. [`http_coding.gleam`](../src/albedo/daemon/http_coding.gleam) owns
+[`http_api.gleam`](../apps/albedo/src/albedo/daemon/http_api.gleam) owns request
+body limits.
+[`http_coding.gleam`](../apps/albedo/src/albedo/daemon/http_coding.gleam) owns
 content-coding negotiation.
 
 JSON uses UTF-8, `snake_case` field names, and tagged objects for variants. IDs
@@ -348,9 +349,8 @@ and explicitly reload them. Global services use new desired settings on
 subsequent requests.
 
 The exact group and mutation envelopes remain in OpenAPI. The
-[settings tests](../test/e2e/settings_test.py) exercise conditional edits,
-secret retention and removal, candidate validation failure, and persistence
-failure.
+[settings tests](../e2e/settings_test.py) exercise conditional edits, secret
+retention and removal, candidate validation failure, and persistence failure.
 
 ### Usage totals
 
@@ -389,9 +389,9 @@ approved cleanup remain explicit local operations under the ownership lock.
 
 ### Durable history
 
-[`http_history.gleam`](../src/albedo/daemon/http_history.gleam) and
-[`http_transcript.gleam`](../src/albedo/daemon/http_transcript.gleam) own
-history projections and content paging.
+[`http_history.gleam`](../apps/albedo/src/albedo/daemon/http_history.gleam) and
+[`http_transcript.gleam`](../apps/albedo/src/albedo/daemon/http_transcript.gleam)
+own history projections and content paging.
 
 `GET /sessions/{session_id}/history` accepts `view=entries|checkpoints`, default
 entries, and one of `before`, `after`, or `next`. Positions are durable
@@ -685,14 +685,14 @@ requirements.
 
 These are examples of checked behavior, not an exhaustive coverage claim:
 
-| Behavior                                                                                                                 | Evidence                                                                                                                               |
-| ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| An ordinary HTTP consumer creates a session, admits input, reconnects, and reads history.                                | [`http_consumer_test.py`](../test/e2e/http_consumer_test.py).                                                                          |
-| Identified input keeps its intent, queue decision, and delivery state across retries and restart.                        | [`operations_test.py`](../test/e2e/operations_test.py) and [`operations_lifecycle_test.py`](../test/e2e/operations_lifecycle_test.py). |
-| Old actor cursors reset, replay retains order, and stalled readers cannot retain unbounded queues.                       | [`stream_replay_test.py`](../test/e2e/stream_replay_test.py) and [`stream_pressure_test.py`](../test/e2e/stream_pressure_test.py).     |
-| Unicode preview offsets and interleaved tool identities stay consistent with durable arguments.                          | [`tool_progress_test.py`](../test/e2e/tool_progress_test.py).                                                                          |
-| Conditional settings edits preserve secrets, and a blocked committed recovery reports failure until recovery can finish. | [`settings_test.py`](../test/e2e/settings_test.py). This does not establish coverage of every storage crash point.                     |
-| Shell command retries and side-question continuation preserve identity without replaying external effects.               | [`shell_commands_test.py`](../test/e2e/shell_commands_test.py) and [`side_questions_test.py`](../test/e2e/side_questions_test.py).     |
+| Behavior                                                                                                                 | Evidence                                                                                                                     |
+| ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| An ordinary HTTP consumer creates a session, admits input, reconnects, and reads history.                                | [`http_consumer_test.py`](../e2e/http_consumer_test.py).                                                                     |
+| Identified input keeps its intent, queue decision, and delivery state across retries and restart.                        | [`operations_test.py`](../e2e/operations_test.py) and [`operations_lifecycle_test.py`](../e2e/operations_lifecycle_test.py). |
+| Old actor cursors reset, replay retains order, and stalled readers cannot retain unbounded queues.                       | [`stream_replay_test.py`](../e2e/stream_replay_test.py) and [`stream_pressure_test.py`](../e2e/stream_pressure_test.py).     |
+| Unicode preview offsets and interleaved tool identities stay consistent with durable arguments.                          | [`tool_progress_test.py`](../e2e/tool_progress_test.py).                                                                     |
+| Conditional settings edits preserve secrets, and a blocked committed recovery reports failure until recovery can finish. | [`settings_test.py`](../e2e/settings_test.py). This does not establish coverage of every storage crash point.                |
+| Shell command retries and side-question continuation preserve identity without replaying external effects.               | [`shell_commands_test.py`](../e2e/shell_commands_test.py) and [`side_questions_test.py`](../e2e/side_questions_test.py).     |
 
 Controlled [session stream tests](../cli/internal/daemon/session_stream_test.go)
 cover malformed batches and callback failure before cursor commit. The

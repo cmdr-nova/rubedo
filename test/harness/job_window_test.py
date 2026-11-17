@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "priv" / "python"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 from albedo_capture import PREVIEW, RETAIN, Capture  # noqa: E402
 from albedo_output import read_window  # noqa: E402
 

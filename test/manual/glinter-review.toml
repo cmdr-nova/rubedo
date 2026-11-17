@@ -1,6 +1,6 @@
 # Manual review prompts, including the focused checks.
 [tools.glinter]
-include = ["src/", "test/"]
+include = ["apps/albedo/src/", "apps/albedo/test/", "packages/", "extensions/"]
 stats = true
 
 [tools.glinter.rules]

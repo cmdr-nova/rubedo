@@ -34,7 +34,7 @@ def applications() -> Path:
     # The gate's sealed snapshot when there is one: `gleam test` may be
     # rebuilding build/dev while this runs.
     snapshot = os.environ.get("ALBEDO_TEST_DAEMON")
-    return Path(snapshot).parent if snapshot else ROOT / "build/dev/erlang"
+    return Path(snapshot).parent if snapshot else ROOT / "apps/albedo/build/dev/erlang"
 
 
 class ExtensionCacheSealTest(unittest.TestCase):

@@ -9,8 +9,8 @@ func isAlbedoRoot(dir string) bool {
 	if dir == "" {
 		return false
 	}
-	if _, err := os.Stat(filepath.Join(dir, "gleam.toml")); err == nil {
-		if _, err := os.Stat(filepath.Join(dir, "src", "albedo.gleam")); err == nil {
+	if _, err := os.Stat(filepath.Join(dir, "apps", "albedo", "gleam.toml")); err == nil {
+		if _, err := os.Stat(filepath.Join(dir, "apps", "albedo", "src", "albedo.gleam")); err == nil {
 			return true
 		}
 	}

@@ -5,6 +5,10 @@ Python end-to-end scenarios affected by the change and runs Go end-to-end tests
 for CLI changes. `./test.sh --full` runs all end-to-end scenarios and the web
 check. Manual tests under `test/manual` are opt-in.
 
+Run repository scripts from the repository root inside `nix develop`. Run the
+daemon's `gleam test` from `apps/albedo`, or use
+`nix develop -c sh -c 'cd apps/albedo && gleam test'` from the root.
+
 ## Gate and resource limits
 
 [test/quick.sh](../test/quick.sh) runs formatting, type, lint, generated-code,
@@ -16,13 +20,13 @@ the changed paths or `--full`. See [test.sh](../test.sh) for that selection and
 [Gleam lint](gleam-lint.md) for lint profiles.
 
 The snapcompact tests in `gleam test` render frames through `albedo-render`. The
-daemon looks for it in `priv/bin`, then on `PATH`. The gate installs it with
-[native/render/install.sh](../native/render/install.sh) before its suites. When
-`gleam test` runs alone and finds no renderer, its entry point,
-[test/albedo_test.gleam](../test/albedo_test.gleam), runs that script first. The
-script needs `cargo` from `nix develop`. Run it again after changing
-`native/render`, because `gleam test` does not rebuild a renderer that is
-already installed.
+daemon looks for it in `apps/albedo/priv/bin`, then on `PATH`. The gate installs
+it with [native/render/install.sh](../native/render/install.sh) before its
+suites. When `gleam test` runs alone and finds no renderer, its entry point,
+[apps/albedo/test/albedo_test.gleam](../apps/albedo/test/albedo_test.gleam),
+runs that script first. The script needs `cargo` from `nix develop`. Run it
+again after changing `native/render`, because `gleam test` does not rebuild a
+renderer that is already installed.
 
 [test/resources.py](../test/resources.py) calculates concurrency limits from CPU
 and available memory. It reserves one quarter of memory and gives half of the
@@ -63,17 +67,17 @@ those failures. A passing run prints these lines, each from the named test:
 - `listener was killed`, `listener did not start: port taken`, and
   `giving the listener up` come from
   `a_bounded_listener_stops_after_its_failed_restarts_test` in
-  [listener_test](../test/daemon/listener_test.gleam).
+  [listener_test](../apps/albedo/test/albedo/daemon/listener_test.gleam).
 - `kernel_cleanup_failed` with `plugin cleanup did not finish within 1.5 s`
   comes from `hard_timeout_requires_explicit_reset_test` in
-  [runtime_test](../test/harness/runtime_test.gleam). Its cell holds the
-  kernel's event loop, so plugin cleanup cannot start.
+  [runtime_test](../apps/albedo/test/albedo/harness/runtime_test.gleam). Its
+  cell holds the kernel's event loop, so plugin cleanup cannot start.
 - `owner_lost` with `kernel ownership cleanup was not confirmed` comes from
   tests that end a kernel's owner: `owner_loss_*` in
-  [owner_supervision_test](../test/harness/owner_supervision_test.gleam) and
-  `runtime_killed_with_a_queued_reload_result_retires_the_kernel_test` in
-  [runtime_ownership_test](../test/harness/runtime_ownership_test.gleam). Only
-  the owner can forget the kernel's record. The last test also prints
+  [owner_supervision_test](../apps/albedo/test/albedo/harness/owner_supervision_test.gleam)
+  and `runtime_killed_with_a_queued_reload_result_retires_the_kernel_test` in
+  [runtime_ownership_test](../apps/albedo/test/albedo/harness/runtime_ownership_test.gleam).
+  Only the owner can forget the kernel's record. The last test also prints
   `reload for a stopped runtime:` with either that reason or
   `kernel lost before its processes could be supervised`, depending on whether
   the driver handles the stop or the owner's death first.
@@ -89,7 +93,7 @@ before treating it as expected.
 
 ## Fixture teardown
 
-[test/e2e/harness.py](../test/e2e/harness.py) owns test daemons and fixtures.
+[e2e/harness.py](../e2e/harness.py) owns test daemons and fixtures.
 `peer_daemon(name, prepare=None)` starts a separate daemon for a test.
 `finish_test` cleans up peers and registered resources. Use the shared harness
 for daemon scenarios. See [storage migrations](migrations.md) for upgrade
@@ -107,11 +111,11 @@ still running in another checkout.
 
 ## Mixed-version moves
 
-[`move_versions_test.py`](../test/e2e/move_versions_test.py) runs this
-checkout's daemon beside an older reference daemon. Both run as peer daemons.
-Moves are real ones, over the loopback ssh that `move_test.py` uses. Each source
-session has a transcript, kernel cells, a memory note, a work item, a vent, a
-delivered webhook letter, a schedule, and a workspace link.
+[`move_versions_test.py`](../e2e/move_versions_test.py) runs this checkout's
+daemon beside an older reference daemon. Both run as peer daemons. Moves are
+real ones, over the loopback ssh that `move_test.py` uses. Each source session
+has a transcript, kernel cells, a memory note, a work item, a vent, a delivered
+webhook letter, a schedule, and a workspace link.
 
 - A move from the reference to this daemon is the supported path. The scenario
   finishes the checklist, then checks the carried data and runs a cell and a
@@ -144,43 +148,43 @@ host, or when the reference falls back past a transfer protocol change.
 
 1. Set `REFERENCE` to the full commit hash.
 2. Run
-   `nix develop -c python3 test/e2e/run.py move_versions_test.py downgrade_test.py`.
+   `nix develop -c python3 e2e/run.py move_versions_test.py downgrade_test.py`.
 3. Report a failure of the supported move as an incompatibility between the two
    builds. Do not loosen an assertion to make it pass.
 
-[`reference_support.py`](../test/e2e/reference_support.py) builds the reference
-on first use. Its `run_reference` points a test daemon's next boot at the
-reference daemon and CLI. [`downgrade_test.py`](../test/e2e/downgrade_test.py)
-uses it to restart a home this checkout upgraded on the reference build, and
-checks that the reference reads a session this checkout wrote. A rollback across
-a breaking migration is not supported, so bump the pin past each new breaking
-migration. See [downgrades](migrations.md#downgrades).
+[`reference_support.py`](../e2e/reference_support.py) builds the reference on
+first use. Its `run_reference` points a test daemon's next boot at the reference
+daemon and CLI. [`downgrade_test.py`](../e2e/downgrade_test.py) uses it to
+restart a home this checkout upgraded on the reference build, and checks that
+the reference reads a session this checkout wrote. A rollback across a breaking
+migration is not supported, so bump the pin past each new breaking migration.
+See [downgrades](migrations.md#downgrades).
 
-[`areas.toml`](../test/e2e/areas.toml) selects the file for changes to transfer
-code, adapters, migrations, and the core tables in `conversation.gleam` and
+[`areas.toml`](../e2e/areas.toml) selects the file for changes to transfer code,
+adapters, migrations, and the core tables in `conversation.gleam` and
 `mail.gleam`. A schema change in another owner reaches it only through
 `./test.sh --full`. Run it directly after adding a column or table that a
 transfer carries.
 
 ## Offline Antigravity scenarios
 
-[`antigravity_test.py`](../test/e2e/antigravity_test.py) drives the real adapter
+[`antigravity_test.py`](../e2e/antigravity_test.py) drives the real adapter
 through a private copy of the runner's sealed daemon. The
-[fixture](../test/e2e/antigravity_support.py) replaces the
+[fixture](../e2e/antigravity_support.py) replaces the
 [`albedo_http`](workspace-packages.md) client's `destination` function and the
 buffered client's `exchange`, its only call into httpc, in that copy and reseals
 it before boot. The fixture refuses a build in which another function of
 `albedo_http/buffered` calls httpc. Production endpoints and profile settings
 remain unchanged.
 
-The [route guard](../test/e2e/albedo_antigravity_offline.erl) accepts only the
-exact inference URL, the dummy bearer token, and the fixture's marked home. The
+The [route guard](../e2e/albedo_antigravity_offline.erl) accepts only the exact
+inference URL, the dummy bearer token, and the fixture's marked home. The
 compiled destination is a numeric route on the loopback fake provider. Other
 streaming destinations and non-streaming provider HTTP calls are refused. The
 [safety probe](../test/harness/antigravity_offline_test.py) checks refusals
 before socket acquisition, including malformed headers.
 
-Run `nix develop -c python3 test/e2e/run.py antigravity_test.py` for adapter
+Run `nix develop -c python3 e2e/run.py antigravity_test.py` for adapter
 scenarios. They cover tool execution, title-request separation, usage, restart
 replay, cancellation, and conditional signature fallback. Fixture signatures
 check preservation, not Google's cryptographic validation. OAuth, Google TLS,

@@ -11,7 +11,7 @@ import gleam/string
 
 /// The directories under the project root that hold one Gleam project per
 /// subdirectory, each with a `gleam.toml`.
-pub const workspaces = ["packages"]
+pub const workspaces = ["apps", "packages", "extensions"]
 
 /// The module that installs every extension. It is the only core module that
 /// may import an extension's top module, and it calls their constructors.
@@ -75,7 +75,13 @@ pub fn package_of(path: String) -> Result(#(String, String), Nil) {
   case string.split(path, "/") {
     [workspace, name, _, ..] ->
       case list.contains(workspaces, workspace) {
-        True -> Ok(#(workspace <> "/" <> name, name))
+        True ->
+          Ok(
+            #(workspace <> "/" <> name, case workspace {
+              "extensions" -> extension_package <> name
+              _ -> name
+            }),
+          )
         False -> Error(Nil)
       }
     _ -> Error(Nil)

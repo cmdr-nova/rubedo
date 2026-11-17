@@ -1,0 +1,16 @@
+name = "albedo_ext_notes"
+version = "0.1.0"
+description = "The notes extension: notes the model keeps for itself at each compaction"
+# The albedo repository's licence; see robot-docs/workspace-packages.md.
+licences = ["AGPL-3.0-only"]
+gleam = ">= 1.19.0"
+target = "erlang"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+sqlight = ">= 1.2.0 and < 2.0.0"
+albedo_model = { path = "../../packages/albedo_model" }
+albedo_sdk = { path = "../../packages/albedo_sdk" }
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

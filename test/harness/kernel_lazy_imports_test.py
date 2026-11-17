@@ -16,7 +16,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-PYTHON = ROOT / "priv/python"
+PYTHON = ROOT / "python"
 
 # Boot as a spare does, with every plugin module a session might load, leave
 # sys.path as albedo_cells.main does, then import every submodule of each

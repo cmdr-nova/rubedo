@@ -145,7 +145,7 @@ func shotSkillConversation() []HistoryEntry {
 		{Kind: EntryUser, Speaker: "You", Text: "/research how other daemons stream zstd", Skill: &daemon.SkillLoad{Name: "research", Scope: "built-in", Source: "/nix/store/albedo/priv/skills/research/SKILL.md"}, Timestamp: 1},
 		{Kind: EntryTool, ToolName: "python", ToolTitle: "load the gleam design skill and read the encoder", ToolArgs: map[string]any{"code": "# load the gleam design skill and read the encoder\nprint(1)"}, ToolResult: `{"status":"ok","output":"ok"}`, ToolTrace: &daemon.ToolTrace{Activities: []daemon.ToolActivity{
 			skill("gleam-design", "workspace"),
-			{Kind: "read", Target: "/Users/dawn/proj/albedo/src/albedo/daemon/http_api.gleam"},
+			{Kind: "read", Target: "/Users/dawn/proj/albedo/apps/albedo/src/albedo/daemon/http_api.gleam"},
 		}}, Timestamp: 2},
 		{Kind: EntryAssistant, Speaker: "albedo", Text: "both stream through `zstd:flush` after each event; the encoder already does.", Timestamp: 3},
 		{Kind: EntryTurnEnd, Mood: moodDone, ElapsedMs: 21000, Tools: 1, TokensPerSecond: 58, Timestamp: 4},

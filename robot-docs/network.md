@@ -4,9 +4,9 @@ The `network` settings section sends outbound connections directly or through a
 named proxy, for everything or per service.
 [`sdk/network`](../packages/albedo_sdk/src/albedo_sdk/network.gleam) declares
 the section, parses its values, and resolves a service's route.
-[`core_settings`](../src/albedo/daemon/core_settings.gleam) registers it beside
-the daemon's other sections, so `/config` lists it under Tools. This is separate
-from the inbound [OpenAI-compatible proxy](proxy.md).
+[`core_settings`](../apps/albedo/src/albedo/daemon/core_settings.gleam)
+registers it beside the daemon's other sections, so `/config` lists it under
+Tools. This is separate from the inbound [OpenAI-compatible proxy](proxy.md).
 
 ## Configure routes
 
@@ -72,10 +72,10 @@ runs under a service's route; a spawned worker keeps its caller's route through
 [parallel map](../packages/albedo_process/src/albedo_process/parallel.gleam)
 takes in `map_carrying`. `connection_options()` turns the current route, with
 albedo's trusted roots, into the options a connection opens with. The roots are
-the host's: core's [trust policy](../src/albedo/harness/trust.gleam) keeps the
-OS store without the roots albedo blocks, and the host lends them through
-[host resources](runtime.md#host-resources), which `connection_options` reads
-each time a connection opens;
+the host's: core's [trust policy](../apps/albedo/src/albedo/harness/trust.gleam)
+keeps the OS store without the roots albedo blocks, and the host lends them
+through [host resources](runtime.md#host-resources), which `connection_options`
+reads each time a connection opens;
 [`sdk/http`](../packages/albedo_sdk/src/albedo_sdk/http.gleam), MCP's HTTP
 transport, and Codex image generation pass it. `transport()` adds the provider
 budget cap to those options for the stream pump
@@ -98,7 +98,7 @@ polls and sign-in exchanges the same way. The client's
 negotiates the tunnel before destination TLS, and pool keys distinguish routes.
 The Discord helper and Colab's SSH bridge get the route as
 `ALBEDO_OUTBOUND_PROXY`, read by
-[`albedo_plugins.proxy`](../priv/python/albedo_plugins/proxy.py).
+[`albedo_plugins.proxy`](../python/albedo_plugins/proxy.py).
 
 ## Related pages
 

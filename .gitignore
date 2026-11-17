@@ -1,8 +1,9 @@
 /result
 *.beam
-!test/fixtures/build-digest/ebin/**/*.beam
+!apps/albedo/test/fixtures/build-digest/ebin/**/*.beam
 *.ez
 /build
+/apps/albedo/build
 /docs/api-reference.html
 erl_crash.dump
 
@@ -17,9 +18,9 @@ __pycache__/
 
 # no trailing slash: mbx leaves a symlink here
 /native/render/target
-/priv/bin/*
-!/priv/bin/albedo-build
-!/priv/bin/albedo-daemon
+/apps/albedo/priv/bin/*
+!/apps/albedo/priv/bin/albedo-build
+!/apps/albedo/priv/bin/albedo-daemon
 /cli/bin/albedo
 
 /.direnv

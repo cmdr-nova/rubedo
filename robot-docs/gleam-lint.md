@@ -1,11 +1,12 @@
 # Gleam lint
 
 [test/gleam-lint.sh](../test/gleam-lint.sh) runs `albedo-lint`, the project's
-glinter wrapper. The default profile in [gleam.toml](../gleam.toml) includes
-`src/`, `test/`, and the [workspace packages](workspace-packages.md) under
-`packages/`, excluding each package's `build/`, and promotes warnings to errors.
-glinter's rules apply to packages. The project rules below find code by module
-path, in albedo's `src/` and in each package's `src/`, as
+glinter wrapper. The default profile in [gleam.toml](../apps/albedo/gleam.toml)
+includes `apps/albedo/src/`, `apps/albedo/test/`, and the
+[workspace packages](workspace-packages.md) under `packages/` and `extensions/`,
+excluding each package's `build/`, and promotes warnings to errors. glinter's
+rules apply to packages. The project rules below find code by module path, in
+albedo's `src/` and in each package's `src/`, as
 [code in workspace packages](#code-in-workspace-packages) describes.
 [test/quick.sh](../test/quick.sh) runs it as part of the commit gate.
 
@@ -56,15 +57,15 @@ Owners, edges, and scopes are module paths, never file paths, so a module that
 moves into a package with its name kept stays covered and keeps its exemptions.
 A rename changes a module path, and the step that renames a module updates the
 lint's module paths with it. The rule tests in
-[package_rules_test.gleam](../tools/lint/test/package_rules_test.gleam) write
-fixtures where the SDK and extensions live: the SDK in its package, and an
+[package_rules_test.gleam](../tools/lint/test/albedo_lint/package_rules_test.gleam)
+write fixtures where the SDK and extensions live: the SDK in its package, and an
 extension package under its package module name. They check that each forbidden
 core import, binding, registration, raw store use, table, clock read, text cut,
 text decision, and token estimate is still refused there, that the real SDK's
 capability table loads from the package, and that the index finds the extensions
 already in packages, with their tables, constructors and declared capabilities,
 in the checkout.
-[capability_rules_test.gleam](../tools/lint/test/capability_rules_test.gleam)
+[capability_rules_test.gleam](../tools/lint/test/albedo_lint/capability_rules_test.gleam)
 checks an undeclared capability read in an extension package the same way.
 
 The capability table is found by the module path `albedo_sdk/capability`. When
@@ -85,8 +86,8 @@ The index keeps its facts in `persistent_term`, and a rule holds an `Index`
 handle that reads them in place. Build it with `index.scoped`, which releases
 the facts when its body returns, and do not keep the handle past that body.
 glinter's own syntax-tree copies remain, so the lint's peak memory grows with
-the source tree. Measure a change with
-`/usr/bin/time -v albedo-lint --project .` before and after it.
+the source tree. Measure a change with `/usr/bin/time -v test/gleam-lint.sh`
+before and after it.
 
 ## Text and token rules
 
@@ -157,6 +158,12 @@ file cannot hide an extension violation. When multiple extensions share the same
 source, the rules check each owner and deduplicate equivalent diagnostics.
 
 ## Package bindings
+
+The index discovers projects under `apps/`, `packages/`, and `extensions/`. The
+daemon application `apps/albedo` retains its host bindings and remains outside
+the package-native binding and package-registration rules. Its core
+extension-import checks still apply. Moving the app does not grant those host
+bindings to libraries or extensions.
 
 [`albedo_package_external`](../tools/lint/src/albedo_lint/rules/package_external.gleam)
 enforces the [package binding rule](workspace-packages.md#dependency-direction).
@@ -267,8 +274,8 @@ reads a computed table name or the table after `ON` in a trigger or index.
 
 Neither rule has a baseline: every extension module is checked. Fix a finding in
 the code rather than exempting it. The rule tests in
-[storage_rules_test.gleam](../tools/lint/test/storage_rules_test.gleam) parse
-fixtures for both rules.
+[storage_rules_test.gleam](../tools/lint/test/albedo_lint/storage_rules_test.gleam)
+parse fixtures for both rules.
 
 ## Extension capability rule
 
@@ -314,8 +321,8 @@ update of an `Extension`, an `Extension` pattern, or a `.plugins` or
 `.initialise` field access therefore shares every read. That keeps a wrapper
 such as `extension.Extension(..bundled, plugins: [..., ..bundled.plugins])`
 passing in a directory whose extensions declare the same capabilities. The
-[extension registry](../src/albedo/harness/extensions.gleam) must not move
-plugins at all: the rule flags each move there.
+[extension registry](../apps/albedo/src/albedo/harness/extensions.gleam) must
+not move plugins at all: the rule flags each move there.
 
 Code another extension directory reaches, such as a callback another extension
 installs, runs under the installing extension's `uses`, not under this
@@ -424,7 +431,7 @@ plugin move in the extension registry. A read in a directory with no constructor
 is a finding too. It has no baseline. The rule tests also check that the real
 SDK table parses, names every capability, resolves every context, and covers
 every context callback. The rule tests in
-[capability_rules_test.gleam](../tools/lint/test/capability_rules_test.gleam)
+[capability_rules_test.gleam](../tools/lint/test/albedo_lint/capability_rules_test.gleam)
 parse fixtures for each case.
 
 ## Process-wide registration checks
@@ -494,7 +501,7 @@ behavior. Do not find a process by enumerating registered names. Pass a
 capability or opaque handle in a context instead. Test probes under `test/` are
 outside these checks and may enumerate names to inspect a running daemon. The
 rule tests in
-[process_registration_test.gleam](../tools/lint/test/process_registration_test.gleam)
+[process_registration_test.gleam](../tools/lint/test/albedo_lint/process_registration_test.gleam)
 run both checks on fixtures.
 
 ## Related pages

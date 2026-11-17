@@ -8,8 +8,8 @@
     treefmt.config.settings.global.excludes = [
       "vendor/**"
       "cli/third_party/**"
-      "priv/linguist/**"
-      "test/fixtures/build-digest/**"
+      "apps/albedo/priv/linguist/**"
+      "apps/albedo/test/fixtures/build-digest/**"
     ];
     treefmt.config.settings.formatter.go-mod = {
       command = pkgs.writeShellApplication {

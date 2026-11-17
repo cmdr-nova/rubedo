@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check, test, or re-lock the workspace packages under packages/.
+"""Check, test, or re-lock the workspace packages under packages/ and extensions/.
 
 See robot-docs/workspace-packages.md#checks. Each package builds on its own
 manifest in its own build/ directory, as its Nix derivation does.
@@ -60,10 +60,11 @@ import time
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKSPACE = ROOT / "packages"
+WORKSPACES = (ROOT / "packages", ROOT / "extensions")
+APP = ROOT / "apps" / "albedo"
 VENDOR = ROOT / "vendor"
 CACHE = ROOT / "build" / "package-artefacts"
-REGISTRY = ROOT / "src" / "albedo" / "harness" / "extensions.gleam"
+REGISTRY = APP / "src" / "albedo" / "harness" / "extensions.gleam"
 EXTENSION_PREFIX = "albedo_ext_"
 # Dependency artefacts are only ever reused by `gleam build` and `gleam test`,
 # which compile dependencies for the dev mode of the Erlang target.
@@ -212,10 +213,14 @@ class Workspace:
     @classmethod
     def load(cls) -> Workspace:
         packages = {}
-        for config in sorted(WORKSPACE.glob("*/gleam.toml")):
+        for config in sorted(
+            config
+            for directory in WORKSPACES
+            for config in directory.glob("*/gleam.toml")
+        ):
             project = load_project(config.parent)
             packages[project.name] = project
-        return cls(load_project(ROOT), packages)
+        return cls(load_project(APP), packages)
 
     def project_at(self, directory: Path) -> Project:
         if directory not in self.path_projects:
@@ -331,7 +336,10 @@ def check_package(
     where = rel(package.dir)
     hint = f"run `test/packages.sh sync {package.name}`"
     before = len(errors)
-    if package.dir.name != package.name:
+    if package.dir.name != package.name and not (
+        package.dir.parent == ROOT / "extensions"
+        and package.name == EXTENSION_PREFIX + package.dir.name
+    ):
         errors.append(f"{where}/gleam.toml: names the package {package.name}")
     if package.manifest is None:
         errors.append(f"{where}: has no manifest.toml; {hint}")
@@ -370,7 +378,9 @@ def check_package(
         theirs = root.get(name)
         if entry.get("source") == "local":
             if theirs is not None and theirs.get("source") == "local":
-                if (ROOT / theirs["path"]).resolve() != closure.paths.get(name):
+                if (workspace.root.dir / theirs["path"]).resolve() != closure.paths.get(
+                    name
+                ):
                     errors.append(
                         f"{where}: takes {name} from {rel(closure.paths[name])}, albedo from {theirs['path']}"
                     )
@@ -398,7 +408,10 @@ def check_direction(workspace: Workspace, errors: list[str]) -> None:
         for table in ("dependencies", "dev-dependencies", "dev_dependencies"):
             for requirement in package.requirements(table):
                 name = requirement.name
-                if name == workspace.root.name or requirement.path == ROOT:
+                if (
+                    name == workspace.root.name
+                    or requirement.path == workspace.root.dir
+                ):
                     errors.append(f"{where}: depends on albedo, which no package may")
                     continue
                 if name.startswith(EXTENSION_PREFIX):
@@ -413,7 +426,7 @@ def check_direction(workspace: Workspace, errors: list[str]) -> None:
                     and not requirement.path.is_relative_to(VENDOR)
                 ):
                     errors.append(
-                        f"{where}: {name} is a path dependency outside packages/ and vendor/"
+                        f"{where}: {name} is a path dependency outside packages/, extensions/, and vendor/"
                     )
     root_paths = {r.name: r.path for r in workspace.root.requirements("dependencies")}
     registry = REGISTRY.read_text() if REGISTRY.exists() else ""
@@ -917,13 +930,25 @@ def sync(workspace: Workspace, names: list[str]) -> None:
     resolves the rest, so a package that newly requires something albedo
     already locks, as albedo_sqlite does esqlite, keeps albedo's version.
     """
-    text = (ROOT / "manifest.toml").read_text()
+    text = (workspace.root.dir / "manifest.toml").read_text()
     packages, _, _ = text.partition("[requirements]")
     for name in names:
         package = workspace.packages[name]
         print(f"re-locking {name} from the root manifest")
         assert workspace.root.manifest is not None
-        requirements = dict(workspace.root.manifest["requirements"])
+        requirements = {
+            dependency: (
+                {
+                    **spec,
+                    "path": os.path.relpath(
+                        workspace.root.dir / spec["path"], package.dir
+                    ),
+                }
+                if "path" in spec
+                else spec
+            )
+            for dependency, spec in workspace.root.manifest["requirements"].items()
+        }
         for table in ("dependencies", "dev-dependencies", "dev_dependencies"):
             for dependency, spec in package.config.get(table, {}).items():
                 requirements[dependency] = (
@@ -936,7 +961,18 @@ def sync(workspace: Workspace, names: list[str]) -> None:
             for dependency, spec in sorted(requirements.items())
         ]
         (package.dir / "manifest.toml").write_text(
-            packages + "[requirements]\n" + "\n".join(lines) + "\n"
+            re.sub(
+                r'path = "([^"]+)"',
+                lambda match: (
+                    'path = "'
+                    + os.path.relpath(workspace.root.dir / match[1], package.dir)
+                    + '"'
+                ),
+                packages,
+            )
+            + "[requirements]\n"
+            + "\n".join(lines)
+            + "\n"
         )
         for fingerprint in (package.dir / "build" / "packages").glob(
             "*.config_fingerprint"

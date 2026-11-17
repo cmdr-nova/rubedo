@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.join(ROOT, "priv", "python"))
+sys.path.insert(0, os.path.join(ROOT, "python"))
 
 import albedo_helper_lifetime  # noqa: E402
 import albedo_proc  # noqa: E402

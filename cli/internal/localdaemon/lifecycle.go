@@ -245,7 +245,7 @@ func LocalCommand(ctx context.Context, options LocalOptions, args ...string) (*e
 		if _, err := exec.LookPath("gleam"); err != nil {
 			return nil, fmt.Errorf("source daemon requires gleam: %w", err)
 		}
-		executable = filepath.Join(root, "priv", "bin", "albedo-daemon")
+		executable = filepath.Join(root, "apps", "albedo", "priv", "bin", "albedo-daemon")
 	}
 	executable, err := resolveDaemonExecutable(executable)
 	if err != nil {

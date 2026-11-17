@@ -25,17 +25,17 @@ Every strategy sizes through `Context.sizing` (`compaction.Sizing`); none turns
 lengths into tokens itself. A request's size is the provider's count when its
 route has a count endpoint (`Upstream.count`), else the reported input and
 output of the request it continues plus an estimate of what came after, else an
-estimate of the whole request. [The loop](../src/albedo/harness/loop.gleam)
-keeps how many inputs the measured request carried and their input chain, and a
-request continues it only while it starts with the same inputs. Rows are priced
-from the reported usage of the calls that wrote and first sent them
-(`requests.row_costs`), else estimated.
-[`size`](../packages/albedo_model/src/albedo_model/size.gleam) is the one module
-that estimates: a crude length measure times a correction each response teaches
-for its route and model, priced high until a route has reported three times and
-held within one to four times the crude measure. Each observation's `size` says
-how much of it was counted, reported or estimated, with the correction the
-estimate used (see [the context inspector](context.md)).
+estimate of the whole request.
+[The loop](../apps/albedo/src/albedo/harness/loop.gleam) keeps how many inputs
+the measured request carried and their input chain, and a request continues it
+only while it starts with the same inputs. Rows are priced from the reported
+usage of the calls that wrote and first sent them (`requests.row_costs`), else
+estimated. [`size`](../packages/albedo_model/src/albedo_model/size.gleam) is the
+one module that estimates: a crude length measure times a correction each
+response teaches for its route and model, priced high until a route has reported
+three times and held within one to four times the crude measure. Each
+observation's `size` says how much of it was counted, reported or estimated,
+with the correction the estimate used (see [the context inspector](context.md)).
 
 Each strategy's observation names where it compacts as `trigger_tokens`, in the
 same measure as the observation size's `tokens`. For `rolling`, `snapcompact`
@@ -54,17 +54,18 @@ the trusted part of a request's size: what providers measured, and estimates
 once their correction has settled from reported usage. A request sized only by a
 provisional estimate, such as the first after an upgrade, never folds, and its
 observation says so. A request that still overflows comes back as a
-`ContextTooLong` refusal, and [`loop`](../src/albedo/harness/loop.gleam) forces
-one compaction and resends it.
+`ContextTooLong` refusal, and
+[`loop`](../apps/albedo/src/albedo/harness/loop.gleam) forces one compaction and
+resends it.
 
 ## Strategies
 
 The `/compact` command can retain the active strategy or switch to
 `snapcompact`, `rolling`, `coding-lcm`, or `persistent-agent`. The command
 describes an idle session and preserves the transcript. See
-[`commands/extension.gleam`](../packages/albedo_ext_commands/src/albedo_ext_commands/extension.gleam).
+[`commands/extension.gleam`](../extensions/commands/src/albedo_ext_commands/extension.gleam).
 
-[`snapcompact`](../packages/albedo_ext_snapcompact/src/albedo_ext_snapcompact/extension.gleam)
+[`snapcompact`](../extensions/snapcompact/src/albedo_ext_snapcompact/extension.gleam)
 can represent earlier conversation as rendered frames or serialized text, with a
 verbatim tail. Its memory extension exposes `transcript.grep` and
 `transcript.read` to retrieve transcript rows. Its defaults are an 80% trigger,
@@ -93,7 +94,7 @@ Input names sort in chunk order. `sdk/renderer` finds the binary, sets the
 The other strategies have their own state and configuration in
 [`rolling`](../packages/albedo_rolling/src/albedo_rolling.gleam),
 [`coding-lcm`](../packages/albedo_lcm/src/albedo_lcm.gleam), and
-[`persistent-agent`](../packages/albedo_ext_persistent_agent/src/albedo_ext_persistent_agent/extension.gleam).
+[`persistent-agent`](../extensions/persistent_agent/src/albedo_ext_persistent_agent/extension.gleam).
 Their implementation, rather than snapcompact's defaults, determines their
 behavior. When the model reads no images, snapcompact runs rolling's strategy as
 its text fallback, and that strategy keeps its summary in rolling's table under
@@ -101,8 +102,8 @@ rolling's storage handle. See
 [shared library tables](extensions.md#shared-library-tables).
 
 `coding-lcm` and `persistent-agent` share the LCM summary graph. The
-[`lcm-memory`](../packages/albedo_ext_lcm/src/albedo_ext_lcm/memory.gleam)
-extension follows forks and rewinds for that graph through a
+[`lcm-memory`](../extensions/lcm/src/albedo_ext_lcm/memory.gleam) extension
+follows forks and rewinds for that graph through a
 [`FollowPlugin`](plugins.md#daemon-contributions), whichever strategy is active.
 A fork copies the nodes whose whole source span it keeps. A rewind drops the
 nodes that reach past the cut, and their complete children become the frontier
@@ -124,7 +125,7 @@ trusted sizes only: measured ones, and estimates once their correction has
 settled from reported usage. Memories written before sizes were linked, priced
 with a provisional correction, never start a consolidation by themselves. A pass
 sizes the whole frontier, the batches it takes, and once the memories it leaves.
-[`consolidation.plan`](../packages/albedo_ext_persistent_agent/src/albedo_ext_persistent_agent/consolidation.gleam)
+[`consolidation.plan`](../extensions/persistent_agent/src/albedo_ext_persistent_agent/consolidation.gleam)
 picks the batches oldest first: four consecutive memories of one level merge
 into one a level up, and adjacent pairs merge only when no such group is left.
 It counts each batch as saving half of itself and stops once that covers the
@@ -187,20 +188,19 @@ Compaction exposes progress stages and updates through `ProgressUpdate`.
 Consumers must handle failure as well as progress. A compacted request is a
 projection, not a replacement for the durable transcript.
 
-The
-[notes layer](../packages/albedo_ext_notes/src/albedo_ext_notes/extension.gleam)
-can rewrite notes when newly evicted history extends beyond its saved cut. A
+The [notes layer](../extensions/notes/src/albedo_ext_notes/extension.gleam) can
+rewrite notes when newly evicted history extends beyond its saved cut. A
 summarizer failure keeps the previous notes and adds a failure observation.
 Configuration, storage reads, or saving rewritten notes can still fail
 preparation after the strategy commits.
 
 ## Image retention
 
-[`images.elide_evicted`](../src/albedo/daemon/images.gleam) can replace evicted
-tool-output images with a marker while retaining their text. Unreferenced
-payloads are then released. User uploads are excluded from that cleanup. The
-same module implements age-based tool-image expiry, and runs the payload reads
-and inserts that
+[`images.elide_evicted`](../apps/albedo/src/albedo/daemon/images.gleam) can
+replace evicted tool-output images with a marker while retaining their text.
+Unreferenced payloads are then released. User uploads are excluded from that
+cleanup. The same module implements age-based tool-image expiry, and runs the
+payload reads and inserts that
 [`sdk/images`](../packages/albedo_sdk/src/albedo_sdk/images.gleam) exposes
 ([core table operations](extensions.md#core-table-operations)). A transcript row
 or a saved summary does not guarantee continued access to an image payload.

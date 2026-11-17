@@ -16,12 +16,12 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "priv" / "python"))
+sys.path.insert(0, str(ROOT / "python"))
 import albedo_capture  # noqa: E402
 from albedo_capture import PREVIEW, RETAIN, Capture  # noqa: E402
 from albedo_output import JobOutput, read_window  # noqa: E402
 
-EBIN = ROOT / "build/dev/erlang/albedo/ebin"
+EBIN = ROOT / "apps/albedo/build/dev/erlang/albedo/ebin"
 
 
 class Ended(JobOutput):

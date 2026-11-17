@@ -149,7 +149,7 @@ const enclosing = (src: string, offset: number): string => {
 
 const pull = (min: number) => {
   const blocks: string[] = [];
-  for (const file of sources(join(root, 'src')).sort()) {
+  for (const file of sources(join(root, 'apps/albedo/src')).sort()) {
     const rel = relative(root, file);
     const text = readFileSync(file, 'utf8');
     const picked = units(text)
@@ -163,7 +163,7 @@ const pull = (min: number) => {
       );
     }
   }
-  const header = `# prompts pulled from src/**/*.gleam. Edit the text under each ${MARK.trim()} header, keep the header lines, then \`bun scripts/prompts.ts push\`.\n# a block is refused if its source string changed since the pull (use --force to override).\n\n`;
+  const header = `# prompts pulled from apps/albedo/src/**/*.gleam. Edit the text under each ${MARK.trim()} header, keep the header lines, then \`bun scripts/prompts.ts push\`.\n# a block is refused if its source string changed since the pull (use --force to override).\n\n`;
   writeFileSync(out, header + blocks.join('\n'));
   console.log(`wrote ${blocks.length} prompts to ${relative(root, out)}`);
 };

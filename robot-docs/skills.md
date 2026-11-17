@@ -3,7 +3,7 @@
 The skills extension discovers instruction files and exposes a session snapshot
 as context, commands, and Python routes. It requires the `commands` extension.
 See
-[skills extension](../packages/albedo_ext_skills/src/albedo_ext_skills/extension.gleam).
+[skills extension](../extensions/skills/src/albedo_ext_skills/extension.gleam).
 
 The skills catalog is part of the SDK. It is the type behind the per-session
 `skills` configuration, which the daemon handles beside `instructions` and
@@ -22,13 +22,13 @@ the extension and the daemon's input catalog.
 scans workspace, user, and built-in sources. It reads the workspace's project
 skills from the directory its `readable` argument answers. The extension passes
 its preparation's `project_files`, which the host answers with core's
-[`project_files.readable`](../src/albedo/harness/project_files.gleam): a remote
-workspace's mirror. If that mirror is unavailable, it skips project skills and
-records a diagnostic. Session preparation filters discovered skills through the
-preparation's capability `preferences`, read only when it discovered a skill,
-and keeps a snapshot for that session. The snapshot supplies
+[`project_files.readable`](../apps/albedo/src/albedo/harness/project_files.gleam):
+a remote workspace's mirror. If that mirror is unavailable, it skips project
+skills and records a diagnostic. Session preparation filters discovered skills
+through the preparation's capability `preferences`, read only when it discovered
+a skill, and keeps a snapshot for that session. The snapshot supplies
 `<available_skills>` metadata and commands. See
-[extension.gleam](../packages/albedo_ext_skills/src/albedo_ext_skills/extension.gleam).
+[extension.gleam](../extensions/skills/src/albedo_ext_skills/extension.gleam).
 
 The native scanner checks immediate child directories under these roots in
 order:
@@ -37,7 +37,7 @@ order:
 2. `<workspace>/.agents/skills`
 3. `$HOME/.albedo/skills`
 4. `$HOME/.agents/skills`
-5. The installation's `priv/skills`
+5. The installation's `apps/albedo/priv/skills`
 
 Each candidate needs a regular `SKILL.md`. Its declared name must match the
 installed directory name. Earlier valid candidates take precedence over later
@@ -68,7 +68,7 @@ well-formed metadata fields are ignored.
 `await skills.resources(name)` lists resource names.
 `await skills.read(name, resource="SKILL.md", offset=0, limit=16384)` reads a
 bounded page with `content`, `next_offset`, and `truncated`. Failures raise
-`SkillsError`. See [skills.py](../priv/python/albedo_plugins/skills.py) and
+`SkillsError`. See [skills.py](../python/albedo_plugins/skills.py) and
 [catalog.gleam](../packages/albedo_sdk/src/albedo_sdk/skills/catalog.gleam).
 
 The resource reader accepts at most 65,536 bytes per page and rejects resources
@@ -85,21 +85,22 @@ Each cataloged skill has a slash command. A reserved command name uses
 command invocation returns activation data. See `command_name` in
 [catalog.gleam](../packages/albedo_sdk/src/albedo_sdk/skills/catalog.gleam) and
 `skill_command` in
-[extension.gleam](../packages/albedo_ext_skills/src/albedo_ext_skills/extension.gleam).
+[extension.gleam](../extensions/skills/src/albedo_ext_skills/extension.gleam).
 
 ## Trust and execution
 
-The built-in [image generation skill](../priv/skills/imagegen/SKILL.md)
-describes the [imagegen binding](imagegen.md) and links its prompting guidance,
-source attribution, and license. Discovering or reading it does not enable a
-driver or establish that an account is signed in.
+The built-in
+[image generation skill](../apps/albedo/priv/skills/imagegen/SKILL.md) describes
+the [imagegen binding](imagegen.md) and links its prompting guidance, source
+attribution, and license. Discovering or reading it does not enable a driver or
+establish that an account is signed in.
 
 Reading or activating a skill does not run its scripts, import modules, fetch
 links, or grant tools. `allowed-tools` metadata is descriptive. Resolve relative
 paths from the installed skill directory. The extension attempts to record
 loads, but a recording failure does not prevent a load. See `instructions`,
 `record`, and `skill_command` in
-[extension.gleam](../packages/albedo_ext_skills/src/albedo_ext_skills/extension.gleam)
+[extension.gleam](../extensions/skills/src/albedo_ext_skills/extension.gleam)
 and the activation preamble in
 [catalog.gleam](../packages/albedo_sdk/src/albedo_sdk/skills/catalog.gleam).
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Check, test, or re-lock every workspace package: each directory under
-# packages/ with a gleam.toml (robot-docs/workspace-packages.md#checks).
+# packages/ or extensions/ with a gleam.toml (robot-docs/workspace-packages.md#checks).
 #   check  static checks, a format check, and builds that fail on any warning
 #   test   the tests of each package that has a test/ directory
 #   sync   re-lock refused manifests from the root manifest

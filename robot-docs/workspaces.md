@@ -9,11 +9,11 @@ separate checkouts that can supply a workspace.
 A location is the SDK's value
 ([`sdk/location`](../packages/albedo_sdk/src/albedo_sdk/location.gleam)), and
 every check that reads a disk or a host is core's
-([`locations`](../src/albedo/harness/locations.gleam)). `location.parse` accepts
-local strings beginning with `/` or `~`, and remote locations of the form
-`[user@]host:/absolute/path`. Bracketed IPv6 addresses are supported. Remote
-paths are normalized lexically. This does not resolve filesystem links. User and
-host names must begin with a letter or digit.
+([`locations`](../apps/albedo/src/albedo/harness/locations.gleam)).
+`location.parse` accepts local strings beginning with `/` or `~`, and remote
+locations of the form `[user@]host:/absolute/path`. Bracketed IPv6 addresses are
+supported. Remote paths are normalized lexically. This does not resolve
+filesystem links. User and host names must begin with a letter or digit.
 
 `locations.workspace` validates an existing local directory when a session is
 created or moved. It resolves remote `~` through SSH, but accepts an absolute
@@ -46,12 +46,12 @@ can include the other members. Linking and unlinking are separate from creating
 a [worktree](worktrees.md).
 
 The links extension owns membership changes and session notifications. See its
-[service](../packages/albedo_ext_links/src/albedo_ext_links/service.gleam) and
-[ledger](../packages/albedo_ext_links/src/albedo_ext_links/ledger.gleam). Group
-reads also include managed worktrees of each origin, as `links.members` shows.
-Which worktree a workspace is and what was made from an origin are core's
-records, so every group read takes the `worktree.Origins` its caller's context
-carries (`origins` on `host.Context`, `Preparation`, `Daemon`, and a sidebar's
+[service](../extensions/links/src/albedo_ext_links/service.gleam) and
+[ledger](../extensions/links/src/albedo_ext_links/ledger.gleam). Group reads
+also include managed worktrees of each origin, as `links.members` shows. Which
+worktree a workspace is and what was made from an origin are core's records, so
+every group read takes the `worktree.Origins` its caller's context carries
+(`origins` on `host.Context`, `Preparation`, `Daemon`, and a sidebar's
 `extension.Sidebar`), which core's `worktree.origins` answers on the caller's
 connection. A failed read, as before the table exists, answers as if no worktree
 contained the workspace. The ledger declares `workspace_links` with its revision
@@ -76,29 +76,33 @@ itself reads no memory.
 
 ## Moving a session
 
-[`session_workspace`](../src/albedo/daemon/session_workspace.gleam) records
-workspace changes and tracks their application to family members. A session
-configuration change and its application are distinct outcomes. The
-[session configuration owner](../src/albedo/daemon/session_configuration.gleam)
-and [session workspace owner](../src/albedo/daemon/session_workspace.gleam)
+[`session_workspace`](../apps/albedo/src/albedo/daemon/session_workspace.gleam)
+records workspace changes and tracks their application to family members. A
+session configuration change and its application are distinct outcomes. The
+[session configuration owner](../apps/albedo/src/albedo/daemon/session_configuration.gleam)
+and
+[session workspace owner](../apps/albedo/src/albedo/daemon/session_workspace.gleam)
 govern the persisted state.
 
 Moving a session between daemons is a separate transfer.
-[`transfers`](../src/albedo/daemon/transfers.gleam) owns export and import, and
-[`http_transfers`](../src/albedo/daemon/http_transfers.gleam) defines the HTTP
-routes. [`transfer/codec`](../src/albedo/transfer/codec.gleam) owns the segment
-format and streams rows through SQLite statements prepared on the caller's
-connection. Its module comment defines the cell encoding. Keep segments
+[`transfers`](../apps/albedo/src/albedo/daemon/transfers.gleam) owns export and
+import, and
+[`http_transfers`](../apps/albedo/src/albedo/daemon/http_transfers.gleam)
+defines the HTTP routes.
+[`transfer/codec`](../apps/albedo/src/albedo/transfer/codec.gleam) owns the
+segment format and streams rows through SQLite statements prepared on the
+caller's connection. Its module comment defines the cell encoding. Keep segments
 byte-identical across changes. The golden case in
-[`transfer_codec_test.erl`](../test/harness/transfer_codec_test.erl) pins the
-bytes and digest of a known export. Transfer adapters declare which extension
-data travels. See
+[`transfer_codec_test.erl`](../apps/albedo/test/albedo/harness/transfer_codec_test.erl)
+pins the bytes and digest of a known export. Transfer adapters declare which
+extension data travels. See
 [carry rows when a session moves](../docs/extensions.md#carry-rows-when-a-session-moves)
 for an adapter's tables, shifts, and activation. A transfer is not ongoing
 synchronization between the daemons. After a move, extensions reach the
 session's new daemon through `host.Context.ask_moved`, and refuse arrivals for
 it through `extension.Daemon.tell_refused` and `hook_gone`. These callbacks keep
-relay and refusal behavior with [`moves`](../src/albedo/daemon/moves.gleam).
+relay and refusal behavior with
+[`moves`](../apps/albedo/src/albedo/daemon/moves.gleam).
 
 Each owner keeps its stored states as a type with one codec for the stored and
 HTTP spelling. `transfers` owns `TransferState` and `TransferRole`, and `moves`
@@ -135,14 +139,14 @@ source keeps the session, its bindings stay armed, and it still takes input.
 
 The preflight asks the target before a move starts, through
 `POST /transfers/check`
-([`transfers.check`](../src/albedo/daemon/transfers.gleam)). The source sends
-`transfers.shape`: every table the export would list, with its version and this
-daemon's columns, without rows. It also sends one file entry for each owner that
-carries files and no tables, such as memory, when that owner has files to send.
-The target runs the same `known` checks and nothing else. It reads table
-columns, and writes no receipt or directory, runs no expiry, and checks no
-space. The check knows which extensions are quarantined, so the source reads a
-missing extension or table from it as `transfer_target_older`
+([`transfers.check`](../apps/albedo/src/albedo/daemon/transfers.gleam)). The
+source sends `transfers.shape`: every table the export would list, with its
+version and this daemon's columns, without rows. It also sends one file entry
+for each owner that carries files and no tables, such as memory, when that owner
+has files to send. The target runs the same `known` checks and nothing else. It
+reads table columns, and writes no receipt or directory, runs no expiry, and
+checks no space. The check knows which extensions are quarantined, so the source
+reads a missing extension or table from it as `transfer_target_older`
 (`relays.checked`), and `transfer_extension_unavailable` stays as it is. Either
 makes the preflight unavailable with that `code` and the target's detail. A
 target from before the route answers 404 or 405. The preflight then offers the
@@ -170,13 +174,13 @@ Keep older-to-newer moves working:
 - Settle rows imported from an older daemon in the adapter's `activate`, as
   webhooks does.
 
-[`move_versions_test.py`](../test/e2e/move_versions_test.py) moves a session
-from a pinned older build to this checkout, and checks that the reverse move is
-refused cleanly. [`move_test.py`](../test/e2e/move_test.py) checks that the
-preflight refuses a target of this build that lacks a column, and writes and
-expires nothing there.
-[`transfer_check_test.gleam`](../test/daemon/transfer_check_test.gleam) covers
-each refusal code, including a quarantined extension. See
+[`move_versions_test.py`](../e2e/move_versions_test.py) moves a session from a
+pinned older build to this checkout, and checks that the reverse move is refused
+cleanly. [`move_test.py`](../e2e/move_test.py) checks that the preflight refuses
+a target of this build that lacks a column, and writes and expires nothing
+there.
+[`transfer_check_test.gleam`](../apps/albedo/test/albedo/daemon/transfer_check_test.gleam)
+covers each refusal code, including a quarantined extension. See
 [mixed-version moves](testing.md#mixed-version-moves).
 
 Starting an older daemon on a whole home that a newer one upgraded is a
@@ -184,10 +188,11 @@ different case. See [downgrades](migrations.md#downgrades).
 
 ## Browsing
 
-[`folders.directory`](../src/albedo/daemon/folders.gleam) returns a directory
-listing for the folder picker. The same module owns file reads and existence
-checks. Remote locations use the location and SSH handling in that module, so an
-unavailable host is a distinct failure from a missing local directory.
+[`folders.directory`](../apps/albedo/src/albedo/daemon/folders.gleam) returns a
+directory listing for the folder picker. The same module owns file reads and
+existence checks. Remote locations use the location and SSH handling in that
+module, so an unavailable host is a distinct failure from a missing local
+directory.
 
 ## Related pages
 

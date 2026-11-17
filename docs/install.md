@@ -37,7 +37,7 @@ There are no prebuilt packages yet, so this builds from source. You need:
 ```sh
 git clone https://tangled.org/okami.mom/albedo
 cd albedo
-gleam build
+(cd apps/albedo && gleam build)
 go -C cli install -ldflags "-X main.buildRoot=$(pwd)" ./cmd/albedo
 albedo
 ```

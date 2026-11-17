@@ -183,19 +183,22 @@ content digest of the code tree the daemon runs (sha256 over the sorted relative
 paths and bytes of every regular file under the application's `ebin/` and
 `priv/` trees, symlinks followed. The CLI hashes its candidate build with the
 same recipe, pinned across both implementations by the fixture in
-[build-digest fixtures](../test/fixtures/build-digest)). It is a local discovery
-file, not an API compatibility contract. Discovery checks the recorded PID
-against the authenticated `/server` response when the daemon reports one.
+[build-digest fixtures](../apps/albedo/test/fixtures/build-digest)). It is a
+local discovery file, not an API compatibility contract. Discovery checks the
+recorded PID against the authenticated `/server` response when the daemon
+reports one.
 
-The shared [`priv/bin/albedo-daemon`](../priv/bin/albedo-daemon) bootstrap
-installs VM defaults before Erlang starts. Source, test snapshots, and packaged
-startup use that bootstrap. Deliberate `ALBEDO_HOME`, `ALBEDO_TOKEN`,
+The shared
+[`apps/albedo/priv/bin/albedo-daemon`](../apps/albedo/priv/bin/albedo-daemon)
+bootstrap installs VM defaults before Erlang starts. Source, test snapshots, and
+packaged startup use that bootstrap. Deliberate `ALBEDO_HOME`, `ALBEDO_TOKEN`,
 `ALBEDO_BUILD`, and `ERL_FLAGS` overrides remain available. Operator VM flags
 follow the defaults and take precedence. The local launcher filters provider
 overrides so saved daemon configuration remains the source of provider settings.
 From a source checkout the bootstrap first builds through
-[`priv/bin/albedo-build`](../priv/bin/albedo-build), which rebuilds albedo's
-application when it still holds a module that has since moved into a
+[`apps/albedo/priv/bin/albedo-build`](../apps/albedo/priv/bin/albedo-build),
+which rebuilds albedo's application when it still holds a module that has since
+moved into a
 [workspace package](../robot-docs/workspace-packages.md#how-albedo-consumes-a-package).
 
 The bootstrap also starts the daemon at a lower CPU priority, raising its

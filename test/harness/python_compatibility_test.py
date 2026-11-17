@@ -17,7 +17,7 @@ class PythonCompatibilityTest(unittest.TestCase):
         config = json.loads((ROOT / "pyrightconfig.json").read_text())
         major, minor = config["pythonVersion"].split(".")
         version = (int(major), int(minor))
-        for path in sorted((ROOT / "priv" / "python").rglob("*.py")):
+        for path in sorted((ROOT / "python").rglob("*.py")):
             with self.subTest(path=str(path.relative_to(ROOT))):
                 ast.parse(path.read_text(), filename=str(path), feature_version=version)
 

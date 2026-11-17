@@ -247,7 +247,7 @@ func repoRoot() (string, error) {
 		return "", errors.New("cannot locate the e2e source file")
 	}
 	for dir := filepath.Dir(file); ; dir = filepath.Dir(dir) {
-		if _, err := os.Stat(filepath.Join(dir, "gleam.toml")); err == nil {
+		if _, err := os.Stat(filepath.Join(dir, "apps", "albedo", "gleam.toml")); err == nil {
 			return dir, nil
 		}
 		if parent := filepath.Dir(dir); parent == dir {

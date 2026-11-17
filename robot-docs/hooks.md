@@ -14,8 +14,8 @@ Python call refused before execution raises without that follow-up report.
 `Stopping` carries the reply and the number of times hooks have held the turn
 open. See
 [`hook.Event` and `hook.Call`](../packages/albedo_sdk/src/albedo_sdk/hook.gleam),
-[the model loop](../src/albedo/harness/loop.gleam), and
-[Python reporting](../priv/python/albedo_plugins/hook.py).
+[the model loop](../apps/albedo/src/albedo/harness/loop.gleam), and
+[Python reporting](../python/albedo_plugins/hook.py).
 
 ## Hook context
 
@@ -27,12 +27,12 @@ needs `Preparation.letters`. The host asks both kinds the same way. Its
 session whose turn asks, the workspace that session loaded, and the hook's own
 extension's storage handle, bound to that session and limited to the extension's
 declared capabilities.
-[`composition.hooks`](../src/albedo/harness/extension/composition.gleam) builds
-the context with `extension.hook_context` each time it reads the hooks, for the
-turn's session or for the session of a kernel's report. Read the handle, the
-session, and the workspace from the context. Do not capture a handle when the
-hook is prepared: the composition is copied between processes, and a captured
-handle is copied with it. See
+[`composition.hooks`](../apps/albedo/src/albedo/harness/extension/composition.gleam)
+builds the context with `extension.hook_context` each time it reads the hooks,
+for the turn's session or for the session of a kernel's report. Read the handle,
+the session, and the workspace from the context. Do not capture a handle when
+the hook is prepared: the composition is copied between processes, and a
+captured handle is copied with it. See
 [extension storage](extensions.md#extension-storage).
 
 ## Combining verdicts
@@ -40,36 +40,35 @@ handle is copied with it. See
 A `Verdict` can block, replace call arguments, add context or notes, or halt the
 turn. [`hook.ask`](../packages/albedo_sdk/src/albedo_sdk/hook.gleam) calls every
 hook in order.
-[`composition.hooks`](../src/albedo/harness/extension/composition.gleam) alone
-defines that order: extensions in composition order, the harness base first and
-then the selection in registry order. Within one extension its `HookPlugin`
-hooks come in plugin order, before its managed contribution's hook. Whether a
-hook is static or managed never moves it past another extension's hook. Do not
-reorder hooks elsewhere. The first block, argument replacement, and halt each
-win in the final verdict. Each hook's replacement updates the event passed to
-the next hook, even if an earlier replacement already won. Context and notes
-accumulate. A crashed hook adds a note and otherwise proceeds.
+[`composition.hooks`](../apps/albedo/src/albedo/harness/extension/composition.gleam)
+alone defines that order: extensions in composition order, the harness base
+first and then the selection in registry order. Within one extension its
+`HookPlugin` hooks come in plugin order, before its managed contribution's hook.
+Whether a hook is static or managed never moves it past another extension's
+hook. Do not reorder hooks elsewhere. The first block, argument replacement, and
+halt each win in the final verdict. Each hook's replacement updates the event
+passed to the next hook, even if an earlier replacement already won. Context and
+notes accumulate. A crashed hook adds a note and otherwise proceeds.
 
 `hook.route` handles kernel inner-call reports and returns a halt as a refusal.
 Outer notes are published to the user by
-[the model loop](../src/albedo/harness/loop.gleam).
-[Python reporting](../priv/python/albedo_plugins/hook.py) prints inner notes and
+[the model loop](../apps/albedo/src/albedo/harness/loop.gleam).
+[Python reporting](../python/albedo_plugins/hook.py) prints inner notes and
 context into cell output, making both model-visible.
 
 Synchronous host reporting has a 30-second wait in
-[`host_now`](../priv/python/albedo_cells.py). Asynchronous reporting waits on
-its host reply without that deadline. Ordinary reporting errors fail open. Inner
+[`host_now`](../python/albedo_cells.py). Asynchronous reporting waits on its
+host reply without that deadline. Ordinary reporting errors fail open. Inner
 output is capped at 65,536 Python string characters, not bytes.
 
 ## Command hooks
 
-The
-[hooks extension](../packages/albedo_ext_hooks/src/albedo_ext_hooks/extension.gleam)
+The [hooks extension](../extensions/hooks/src/albedo_ext_hooks/extension.gleam)
 reads `$ALBEDO_HOME/hooks.json` and maps events to `UserPromptSubmit`,
 `PreToolUse`, `PostToolUse`, and `Stop`. Inner `run`, `files.edit`, and
 `files.write` calls are named `Bash`, `Edit`, and `Write` for matchers.
 
-[`albedo_hook_command.py`](../priv/python/albedo_hook_command.py) runs matching
+[`albedo_hook_command.py`](../python/albedo_hook_command.py) runs matching
 command hooks with JSON on stdin. The default timeout is 600 seconds. Exit
 status 2 blocks. Other failures and invalid output fail open with a note.
 Commands run in separate process groups, which the helper kills after completion
@@ -79,7 +78,7 @@ boundary.
 
 Commands use the session workspace when it exists as a directory, otherwise the
 helper's inherited working directory. The
-[hooks extension](../packages/albedo_ext_hooks/src/albedo_ext_hooks/extension.gleam)
+[hooks extension](../extensions/hooks/src/albedo_ext_hooks/extension.gleam)
 stops waiting for the entire helper after 660 seconds. The
 [SDK helper owner](../packages/albedo_sdk/src/albedo_sdk/helper.gleam) sends
 cancellation when that wait expires or the calling turn dies, then waits up to

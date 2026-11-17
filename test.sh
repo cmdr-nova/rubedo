@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The gate before a commit. ./test.sh runs every check but only the e2e tests
-# the change touches (test/e2e/e2e_select.py picks them, and Go e2e only for a
+# the change touches (e2e/e2e_select.py picks them, and Go e2e only for a
 # cli/ change, the web check only for a web/ change); ./test.sh --full runs everything, which CI does after a push to
 # main.
 #
@@ -104,7 +104,7 @@ changed() {
   fi
 }
 
-suite "gleam test" gleam test
+suite "gleam test" sh -c 'cd apps/albedo && gleam test'
 suite "workspace packages" test/packages.sh test
 suite "lint rules" tools/lint/test.sh
 suite "python harness" python3 test/python_test_runner.py --jobs "$ALBEDO_TEST_HARNESS_JOBS" test/harness/*_test.py
@@ -117,7 +117,7 @@ go_parallel="$ALBEDO_TEST_GO_JOBS"
 if $full; then
   suite "web check" npm --prefix web run check
   suite "go e2e" go -C cli test -count=1 -parallel="$go_parallel" ./test/e2e
-  suite "python e2e" python3 test/e2e/run.py
+  suite "python e2e" python3 e2e/run.py
 else
   if changed cli/; then
     suite "go e2e" go -C cli test -count=1 -parallel="$go_parallel" ./test/e2e
@@ -125,8 +125,8 @@ else
   if changed web/; then
     suite "web check" npm --prefix web run check
   fi
-  mapfile -t selected < <(python3 test/e2e/e2e_select.py --print-reasons)
-  suite "python e2e" python3 test/e2e/run.py "${selected[@]}"
+  mapfile -t selected < <(python3 e2e/e2e_select.py --print-reasons)
+  suite "python e2e" python3 e2e/run.py "${selected[@]}"
 fi
 settle
 # Kernels a suite detached get their grace period to leave; anything from this

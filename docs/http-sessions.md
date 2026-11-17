@@ -9,7 +9,7 @@ and pagination.
 
 `SessionSummary` and `Session` in [OpenAPI](openapi.yaml) define the
 representations.
-[`http_session_resource.gleam`](../src/albedo/daemon/http_session_resource.gleam)
+[`http_session_resource.gleam`](../apps/albedo/src/albedo/daemon/http_session_resource.gleam)
 projects session reads. [Session ownership](../robot-docs/sessions.md) describes
 the actor behind them.
 
@@ -87,9 +87,9 @@ page.
 | `side_question` | Continue a captured [side-question exchange](#side-questions) in an independent session.      |
 | `acp`           | Create an editor-owned session with its initial [MCP overlay](#acp-sessions-and-attachments). |
 
-[`session/creation.gleam`](../src/albedo/daemon/session/creation.gleam) owns
-canonical intent. OpenAPI defines the required fields of each variant. Do not
-infer the union from the ordinary new, fork, and child flows alone.
+[`session/creation.gleam`](../apps/albedo/src/albedo/daemon/session/creation.gleam)
+owns canonical intent. OpenAPI defines the required fields of each variant. Do
+not infer the union from the ordinary new, fork, and child flows alone.
 
 The daemon resolves defaults once at first admission. Child creation, family
 membership, creation decision, and initial input admission commit together. A
@@ -243,8 +243,8 @@ has no automatic replay after transport loss.
 
 ## Input admission and outcomes
 
-[`operations.gleam`](../src/albedo/daemon/operations.gleam) owns durable
-admission, delivery, retention, and cancellation.
+[`operations.gleam`](../apps/albedo/src/albedo/daemon/operations.gleam) owns
+durable admission, delivery, retention, and cancellation.
 
 `PUT /sessions/{session_id}/inputs/{input_id}` uses a client UUIDv7. The body
 follows the `InputRequest` union in [OpenAPI](openapi.yaml). Ordinary inputs can
@@ -270,11 +270,12 @@ A message can also carry generic `files`, each a name and base64 data. A message
 with only files needs no text. Files require a local workspace, because the
 daemon saves them on its own host. A remote workspace rejects them with
 `attachment_workspace_unsupported`, and its images keep working.
-[`uploads.check`](../src/albedo/daemon/uploads.gleam) checks the workspace, each
-name, decoding, and the decoded total before preparation saves any paste or
-file. [`uploads.expand`](../src/albedo/daemon/uploads.gleam) then saves each
-file under `$ALBEDO_HOME/pastes/<session>/`. The saved name combines the input
-ID and a content hash, with a short alphanumeric extension retained when
+[`uploads.check`](../apps/albedo/src/albedo/daemon/uploads.gleam) checks the
+workspace, each name, decoding, and the decoded total before preparation saves
+any paste or file.
+[`uploads.expand`](../apps/albedo/src/albedo/daemon/uploads.gleam) then saves
+each file under `$ALBEDO_HOME/pastes/<session>/`. The saved name combines the
+input ID and a content hash, with a short alphanumeric extension retained when
 present. The uploaded filename is never a path component. The model's text gains
 a system note with each quoted filename and saved path. History keeps the text
 as sent. The user entry's `files` lists each file's name and decoded size in
@@ -393,8 +394,9 @@ the captured run. Live status reports `interrupting` until the run ends.
 
 ## Human shell commands
 
-[`http_shell_commands.gleam`](../src/albedo/daemon/http_shell_commands.gleam)
-adapts the [shell-command owner](../src/albedo/daemon/shell_commands.gleam).
+[`http_shell_commands.gleam`](../apps/albedo/src/albedo/daemon/http_shell_commands.gleam)
+adapts the
+[shell-command owner](../apps/albedo/src/albedo/daemon/shell_commands.gleam).
 
 The shell resource is separate from inputs and never starts a model turn.
 `PUT /sessions/{session_id}/shell-commands/{command_id}` accepts
@@ -434,8 +436,9 @@ binding pages retained output for that session.
 
 ## Side questions
 
-[`http_side_questions.gleam`](../src/albedo/daemon/http_side_questions.gleam)
-adapts the [side-question owner](../src/albedo/daemon/side_question.gleam).
+[`http_side_questions.gleam`](../apps/albedo/src/albedo/daemon/http_side_questions.gleam)
+adapts the
+[side-question owner](../apps/albedo/src/albedo/daemon/side_question.gleam).
 
 Capability `side_questions: 2` provides
 `PUT /sessions/{session_id}/side-questions/{question_id}` with `{question}`,

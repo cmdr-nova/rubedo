@@ -2008,9 +2008,9 @@
                     <div class="lbl">you</div>
                     <div class="txt">
                       read-only, don't edit anything: which gleam modules in
-                      src/albedo are the largest, by lines? show the top 10 by
-                      subsystem and tell me which one is most worth splitting,
-                      and why.
+                      apps/albedo/src/albedo are the largest, by lines? show the
+                      top 10 by subsystem and tell me which one is most worth
+                      splitting, and why.
                     </div>
                   </div>
                   <div class="blk think">
@@ -2018,7 +2018,7 @@
                       <summary class="lbl">thinking</summary>
                       <div class="txt">
                         I want to count the lines across the gleam files in
-                        src/albedo using a quick Python script.
+                        apps/albedo/src/albedo using a quick Python script.
                       </div>
                     </details>
                     <details class="cell">
@@ -2032,7 +2032,7 @@
                       <div class="body">
                         <pre><span class="k">import</span> os
 <span class="k">from</span> pathlib <span class="k">import</span> Path
-root<span class="o">=</span>Path<span class="o">(</span><span class="s">"/Users/regent/Developer/albedo/src/albedo"</span><span class="o">)</span>
+root<span class="o">=</span>Path<span class="o">(</span><span class="s">"/Users/regent/Developer/albedo/apps/albedo/src/albedo"</span><span class="o">)</span>
 rows<span class="o">=[]</span>
 <span class="k">for</span> p <span class="k">in</span> root<span class="o">.</span>rglob<span class="o">(</span><span class="s">"*.gleam"</span><span class="o">):</span>
     n<span class="o">=</span>sum<span class="o">(</span><span class="n">1</span> <span class="k">for</span> _ <span class="k">in</span> open<span class="o">(</span>p<span class="o">,</span>encoding<span class="o">=</span><span class="s">"utf-8"</span><span class="o">,</span>errors<span class="o">=</span><span class="s">"replace"</span><span class="o">))</span>
@@ -2072,10 +2072,12 @@ rows<span class="o">.</span>sort<span class="o">(</span>reverse<span class="o">=
                     <details class="trace">
                       <summary>
                         <span class="tw">▸</span
-                        ><span>read src/albedo/ +63</span>
+                        ><span>read apps/albedo/src/albedo/ +63</span>
                       </summary>
                       <div class="rows">
-                        <div><span class="tk">list</span>src/albedo/</div>
+                        <div>
+                          <span class="tk">list</span>apps/albedo/src/albedo/
+                        </div>
                         <div>
                           <span class="tk">read</span>text_scalars.gleam
                         </div>
@@ -2439,8 +2441,8 @@ import albedo/daemon/transcript</pre>
                   <div class="blk ans">
                     <p>
                       I counted lines in all 270 <code>.gleam</code> files under
-                      <code>src/albedo</code> (87,917 lines in total) and didn't
-                      change anything.
+                      <code>apps/albedo/src/albedo</code> (87,917 lines in
+                      total) and didn't change anything.
                     </p>
                     <p><strong>Top 10 modules, by subsystem</strong></p>
                     <table>
@@ -3024,7 +3026,7 @@ z <span class="o">=</span> zipfile<span class="o">.</span>ZipFile<span class="o"
                   </div>
                   <div class="chips">
                     <span style="left: 26.33%; top: 4px"
-                      >read src/albedo/ +63</span
+                      >read apps/albedo/src/albedo/ +63</span
                     ><span style="left: 41.15%; top: 19px">read 2 files</span
                     ><span style="left: 55.53%; top: 4px">read 2 files</span
                     ><span style="left: 65.71%; top: 19px">print(…)</span>
@@ -3210,32 +3212,32 @@ z <span class="o">=</span> zipfile<span class="o">.</span>ZipFile<span class="o"
           {
             "at": 1.3,
             "t": "type",
-            "text": "read-only, don't edit anything: which gleam modules in src/albedo are the largest, by lines? show the top 10 by subsystem and tell me which one is most worth splitting, and why.",
+            "text": "read-only, don't edit anything: which gleam modules in apps/albedo/src/albedo are the largest, by lines? show the top 10 by subsystem and tell me which one is most worth splitting, and why.",
             "end": 6.0
           },
           {
             "at": 6.7,
             "t": "user",
-            "text": "read-only, don't edit anything: which gleam modules in src/albedo are the largest, by lines? show the top 10 by subsystem and tell me which one is most worth splitting, and why."
+            "text": "read-only, don't edit anything: which gleam modules in apps/albedo/src/albedo are the largest, by lines? show the top 10 by subsystem and tell me which one is most worth splitting, and why."
           },
           {
             "at": 9.5,
             "t": "think",
-            "text": "I want to count the lines across the gleam files in src/albedo using a quick Python script.",
+            "text": "I want to count the lines across the gleam files in apps/albedo/src/albedo using a quick Python script.",
             "end": 11.6
           },
           {
             "at": 11.9,
             "t": "cell",
-            "code": "<span class=\"k\">import<\/span> os\n<span class=\"k\">from<\/span> pathlib <span class=\"k\">import<\/span> Path\nroot<span class=\"o\">=<\/span>Path<span class=\"o\">(<\/span><span class=\"s\">\"/Users/regent/Developer/albedo/src/albedo\"<\/span><span class=\"o\">)<\/span>\nrows<span class=\"o\">=[]<\/span>\n<span class=\"k\">for<\/span> p <span class=\"k\">in<\/span> root<span class=\"o\">.<\/span>rglob<span class=\"o\">(<\/span><span class=\"s\">\"*.gleam\"<\/span><span class=\"o\">):<\/span>\n    n<span class=\"o\">=<\/span>sum<span class=\"o\">(<\/span><span class=\"n\">1<\/span> <span class=\"k\">for<\/span> _ <span class=\"k\">in<\/span> open<span class=\"o\">(<\/span>p<span class=\"o\">,<\/span>encoding<span class=\"o\">=<\/span><span class=\"s\">\"utf-8\"<\/span><span class=\"o\">,<\/span>errors<span class=\"o\">=<\/span><span class=\"s\">\"replace\"<\/span><span class=\"o\">))<\/span>\n    rows<span class=\"o\">.<\/span>append<span class=\"o\">((<\/span>n<span class=\"o\">,<\/span>str<span class=\"o\">(<\/span>p<span class=\"o\">.<\/span>relative_to<span class=\"o\">(<\/span>root<span class=\"o\">))))<\/span>\nrows<span class=\"o\">.<\/span>sort<span class=\"o\">(<\/span>reverse<span class=\"o\">=<\/span><span class=\"k\">True<\/span><span class=\"o\">)<\/span>\n<span class=\"k\">print<\/span><span class=\"o\">(<\/span>len<span class=\"o\">(<\/span>rows<span class=\"o\">),<\/span> sum<span class=\"o\">(<\/span>r<span class=\"o\">[<\/span><span class=\"n\">0<\/span><span class=\"o\">]<\/span> <span class=\"k\">for<\/span> r <span class=\"k\">in<\/span> rows<span class=\"o\">))<\/span>\n<span class=\"k\">for<\/span> n<span class=\"o\">,<\/span>p <span class=\"k\">in<\/span> rows<span class=\"o\">[:<\/span><span class=\"n\">25<\/span><span class=\"o\">]:<\/span> <span class=\"k\">print<\/span><span class=\"o\">(<\/span>n<span class=\"o\">,<\/span>p<span class=\"o\">)<\/span>",
+            "code": "<span class=\"k\">import<\/span> os\n<span class=\"k\">from<\/span> pathlib <span class=\"k\">import<\/span> Path\nroot<span class=\"o\">=<\/span>Path<span class=\"o\">(<\/span><span class=\"s\">\"/Users/regent/Developer/albedo/apps/albedo/src/albedo\"<\/span><span class=\"o\">)<\/span>\nrows<span class=\"o\">=[]<\/span>\n<span class=\"k\">for<\/span> p <span class=\"k\">in<\/span> root<span class=\"o\">.<\/span>rglob<span class=\"o\">(<\/span><span class=\"s\">\"*.gleam\"<\/span><span class=\"o\">):<\/span>\n    n<span class=\"o\">=<\/span>sum<span class=\"o\">(<\/span><span class=\"n\">1<\/span> <span class=\"k\">for<\/span> _ <span class=\"k\">in<\/span> open<span class=\"o\">(<\/span>p<span class=\"o\">,<\/span>encoding<span class=\"o\">=<\/span><span class=\"s\">\"utf-8\"<\/span><span class=\"o\">,<\/span>errors<span class=\"o\">=<\/span><span class=\"s\">\"replace\"<\/span><span class=\"o\">))<\/span>\n    rows<span class=\"o\">.<\/span>append<span class=\"o\">((<\/span>n<span class=\"o\">,<\/span>str<span class=\"o\">(<\/span>p<span class=\"o\">.<\/span>relative_to<span class=\"o\">(<\/span>root<span class=\"o\">))))<\/span>\nrows<span class=\"o\">.<\/span>sort<span class=\"o\">(<\/span>reverse<span class=\"o\">=<\/span><span class=\"k\">True<\/span><span class=\"o\">)<\/span>\n<span class=\"k\">print<\/span><span class=\"o\">(<\/span>len<span class=\"o\">(<\/span>rows<span class=\"o\">),<\/span> sum<span class=\"o\">(<\/span>r<span class=\"o\">[<\/span><span class=\"n\">0<\/span><span class=\"o\">]<\/span> <span class=\"k\">for<\/span> r <span class=\"k\">in<\/span> rows<span class=\"o\">))<\/span>\n<span class=\"k\">for<\/span> n<span class=\"o\">,<\/span>p <span class=\"k\">in<\/span> rows<span class=\"o\">[:<\/span><span class=\"n\">25<\/span><span class=\"o\">]:<\/span> <span class=\"k\">print<\/span><span class=\"o\">(<\/span>n<span class=\"o\">,<\/span>p<span class=\"o\">)<\/span>",
             "out": "270 87917\n3939 daemon/session.gleam\n2655 daemon/conversation.gleam\n1803 daemon/http_sessions.gleam\n1573 harness/runtime.gleam\n1382 daemon/registry.gleam\n1338 harness/loop.gleam\n1117 daemon/server.gleam\n1038 harness/extension.gleam\n1029 harness/extensions/snapcompact/extension.gleam\n1023 harness/extensions/webhooks/ledger.gleam\n947 harness/compaction.gleam\n946 harness/extensions/lcm/extension.gleam\n930 daemon/quota.gleam\n928 harness/extensions/python/kernel.gleam\n922 daemon/http_api.gleam\n901 daemon/operations.gleam\n872 harness/extensions/artifacts/ledger.gleam\n846 harness/extensions/proxy/chat.gleam\n831 daemon/requests.gleam\n829 harness/extensions/discord/ledger.gleam\n795 daemon/folders.gleam\n792 daemon/http_transcript.gleam\n775 daemon/http_resources.gleam\n708 daemon/family.gleam\n706 harness/extensions/discord/ingest.gleam",
             "label": "import os · 10 lines · 26 lines out",
             "done": 12.51,
             "cache": "39k/39k cached (4%)",
             "trace": {
-              "summary": "read src/albedo/ +63",
+              "summary": "read apps/albedo/src/albedo/ +63",
               "rows": [
-                ["list", "src/albedo/"],
+                ["list", "apps/albedo/src/albedo/"],
                 ["read", "text_scalars.gleam"],
                 ["read", "clock.gleam"],
                 ["read", "openai_api.gleam"],
@@ -3372,7 +3374,7 @@ z <span class="o">=</span> zipfile<span class="o">.</span>ZipFile<span class="o"
           {
             "at": 32.6,
             "t": "answer",
-            "html": "<p>I counted lines in all 270 <code>.gleam<\/code> files under <code>src/albedo<\/code> (87,917 lines in total) and didn't change anything.<\/p>\n<p><strong>Top 10 modules, by subsystem<\/strong><\/p>\n<table><thead><tr><th>subsystem<\/th><th>module<\/th><th>lines<\/th><\/tr><\/thead><tbody><tr><td>daemon<\/td><td><code>daemon/session.gleam<\/code><\/td><td>3,939<\/td><\/tr><tr><td><\/td><td><code>daemon/conversation.gleam<\/code><\/td><td>2,655<\/td><\/tr><tr><td><\/td><td><code>daemon/http_sessions.gleam<\/code><\/td><td>1,803<\/td><\/tr><tr><td><\/td><td><code>daemon/registry.gleam<\/code><\/td><td>1,382<\/td><\/tr><tr><td><\/td><td><code>daemon/server.gleam<\/code><\/td><td>1,117<\/td><\/tr><tr><td>harness core<\/td><td><code>harness/runtime.gleam<\/code><\/td><td>1,573<\/td><\/tr><tr><td><\/td><td><code>harness/loop.gleam<\/code><\/td><td>1,338<\/td><\/tr><tr><td><\/td><td><code>harness/extension.gleam<\/code><\/td><td>1,038<\/td><\/tr><tr><td>extensions<\/td><td><code>extensions/snapcompact/extension.gleam<\/code><\/td><td>1,029<\/td><\/tr><tr><td><\/td><td><code>extensions/webhooks/ledger.gleam<\/code><\/td><td>1,023<\/td><\/tr><\/tbody><\/table>\n<p>By whole directory, <code>daemon/<\/code> has 34.8k lines in 79 files, and <code>harness/<\/code> itself has 10.7k in 33. The largest extensions are discord (3.4k), python (3.1k) and <code>openai_api<\/code> (2.9k).<\/p>\n<p><strong>The one most worth splitting: <code>daemon/session.gleam<\/code><\/strong><\/p>\n<ul><li><strong>It's big and the size is in one place.<\/strong> It's about 50% larger than the next file, with 141 functions, 52 imports and 15 types. One function, <code>handle<\/code>, is 954 lines (lines 1200–2154). It's the actor's message loop, matching 69 <code>Message<\/code> variants inline.<\/li><li><strong>It mixes several jobs.<\/strong> The variants group into clear clusters:<ul><li>turn lifecycle: <code>Submit<\/code>, <code>Finished<\/code>, <code>Commit<\/code>, <code>CommitFits<\/code>, <code>DrainSteering<\/code>, <code>StartQueued<\/code>, <code>AdmitOperation<\/code><\/li><li>progress streaming: the five <code>ToolProgress*<\/code> messages, <code>ProgressFlush<\/code>, <code>PublishOutput<\/code>, <code>AgentProgress<\/code><\/li><li>compaction and summaries: <code>Compact<\/code>, <code>StartSummary<\/code>, <code>ReportCompacting<\/code>, <code>RewindHistory<\/code>, <code>EvictHistory<\/code><\/li><li>kernel: <code>KernelOpened<\/code>, <code>UpgradeKernel<\/code>, <code>UpgradeCompletion<\/code>, <code>KernelJobs<\/code>, <code>StopJob<\/code><\/li><li>settings changes: <code>ChangeModel<\/code>, <code>ChangeEffort<\/code>, <code>ChangeCompactAt<\/code>, <code>ChangeWorkspace<\/code><\/li><li>shutdown: <code>Close<\/code>, <code>Unload<\/code>, <code>CloseForDeletion<\/code>, <code>ClaimDeletion<\/code><\/li><\/ul><p>The functions below <code>handle<\/code> follow the same lines: <code>finish_turn<\/code> (124), <code>prepare_turn_pipeline<\/code> (60), <code>compact<\/code> (77), <code>select_strategy<\/code> (58), <code>start_summary<\/code> (60), <code>kernel_opened<\/code> (78), <code>command_op<\/code> (104).<\/p><\/li><li><strong>The codebase already splits it this way.<\/strong> There are 18 sibling modules: <code>session_run<\/code>, <code>session_submission<\/code>, <code>session_history<\/code>, <code>session_configure<\/code>, <code>session_deletion<\/code> and others. So splitting further means moving more clusters into that existing pattern, not inventing a new structure.<\/li><li><strong>It changes the most, so it costs the most.<\/strong> Nearly every daemon feature touches it, which makes it the likeliest file to cause merge conflicts between sessions working in the checkout at the same time. It's also the hardest to read.<\/li><\/ul>\n<p>The natural first cuts are a turn module (<code>finish_turn<\/code>, <code>prepare_turn_pipeline<\/code>, the commit/fit handling), a compaction module (<code>compact<\/code>, <code>select_strategy<\/code>, <code>start_summary<\/code>, rewind/evict), and a tool-progress module. <code>handle<\/code> would then just route each variant to a function. These should be plain functions that take and return <code>State<\/code>, not new actors, so the session actor stays the only owner of its state. Only <code>handle<\/code> would get shorter; the 69 variants stay as they are.<\/p>\n<p><strong>Runner-up: <code>daemon/conversation.gleam<\/code>.<\/strong> It's the SQLite store layer, with 62 public functions. Its longest function, <code>read_range<\/code>, is 206 lines, and <code>commit_with_letters<\/code> and <code>move_rows_in<\/code> are around 100 each. It's more cohesive (it's all persistence), so splitting it pays off less. Trimming <code>read_range<\/code> would help more than splitting the file.<\/p>\n<p><code>http_sessions.gleam<\/code> (1.8k) is probably just a long list of HTTP routes, which is wide rather than tangled, so I'd leave it until last. I haven't read it to confirm. (｡•̀ᴗ-)✧<\/p>",
+            "html": "<p>I counted lines in all 270 <code>.gleam<\/code> files under <code>apps/albedo/src/albedo<\/code> (87,917 lines in total) and didn't change anything.<\/p>\n<p><strong>Top 10 modules, by subsystem<\/strong><\/p>\n<table><thead><tr><th>subsystem<\/th><th>module<\/th><th>lines<\/th><\/tr><\/thead><tbody><tr><td>daemon<\/td><td><code>daemon/session.gleam<\/code><\/td><td>3,939<\/td><\/tr><tr><td><\/td><td><code>daemon/conversation.gleam<\/code><\/td><td>2,655<\/td><\/tr><tr><td><\/td><td><code>daemon/http_sessions.gleam<\/code><\/td><td>1,803<\/td><\/tr><tr><td><\/td><td><code>daemon/registry.gleam<\/code><\/td><td>1,382<\/td><\/tr><tr><td><\/td><td><code>daemon/server.gleam<\/code><\/td><td>1,117<\/td><\/tr><tr><td>harness core<\/td><td><code>harness/runtime.gleam<\/code><\/td><td>1,573<\/td><\/tr><tr><td><\/td><td><code>harness/loop.gleam<\/code><\/td><td>1,338<\/td><\/tr><tr><td><\/td><td><code>harness/extension.gleam<\/code><\/td><td>1,038<\/td><\/tr><tr><td>extensions<\/td><td><code>extensions/snapcompact/extension.gleam<\/code><\/td><td>1,029<\/td><\/tr><tr><td><\/td><td><code>extensions/webhooks/ledger.gleam<\/code><\/td><td>1,023<\/td><\/tr><\/tbody><\/table>\n<p>By whole directory, <code>daemon/<\/code> has 34.8k lines in 79 files, and <code>harness/<\/code> itself has 10.7k in 33. The largest extensions are discord (3.4k), python (3.1k) and <code>openai_api<\/code> (2.9k).<\/p>\n<p><strong>The one most worth splitting: <code>daemon/session.gleam<\/code><\/strong><\/p>\n<ul><li><strong>It's big and the size is in one place.<\/strong> It's about 50% larger than the next file, with 141 functions, 52 imports and 15 types. One function, <code>handle<\/code>, is 954 lines (lines 1200–2154). It's the actor's message loop, matching 69 <code>Message<\/code> variants inline.<\/li><li><strong>It mixes several jobs.<\/strong> The variants group into clear clusters:<ul><li>turn lifecycle: <code>Submit<\/code>, <code>Finished<\/code>, <code>Commit<\/code>, <code>CommitFits<\/code>, <code>DrainSteering<\/code>, <code>StartQueued<\/code>, <code>AdmitOperation<\/code><\/li><li>progress streaming: the five <code>ToolProgress*<\/code> messages, <code>ProgressFlush<\/code>, <code>PublishOutput<\/code>, <code>AgentProgress<\/code><\/li><li>compaction and summaries: <code>Compact<\/code>, <code>StartSummary<\/code>, <code>ReportCompacting<\/code>, <code>RewindHistory<\/code>, <code>EvictHistory<\/code><\/li><li>kernel: <code>KernelOpened<\/code>, <code>UpgradeKernel<\/code>, <code>UpgradeCompletion<\/code>, <code>KernelJobs<\/code>, <code>StopJob<\/code><\/li><li>settings changes: <code>ChangeModel<\/code>, <code>ChangeEffort<\/code>, <code>ChangeCompactAt<\/code>, <code>ChangeWorkspace<\/code><\/li><li>shutdown: <code>Close<\/code>, <code>Unload<\/code>, <code>CloseForDeletion<\/code>, <code>ClaimDeletion<\/code><\/li><\/ul><p>The functions below <code>handle<\/code> follow the same lines: <code>finish_turn<\/code> (124), <code>prepare_turn_pipeline<\/code> (60), <code>compact<\/code> (77), <code>select_strategy<\/code> (58), <code>start_summary<\/code> (60), <code>kernel_opened<\/code> (78), <code>command_op<\/code> (104).<\/p><\/li><li><strong>The codebase already splits it this way.<\/strong> There are 18 sibling modules: <code>session_run<\/code>, <code>session_submission<\/code>, <code>session_history<\/code>, <code>session_configure<\/code>, <code>session_deletion<\/code> and others. So splitting further means moving more clusters into that existing pattern, not inventing a new structure.<\/li><li><strong>It changes the most, so it costs the most.<\/strong> Nearly every daemon feature touches it, which makes it the likeliest file to cause merge conflicts between sessions working in the checkout at the same time. It's also the hardest to read.<\/li><\/ul>\n<p>The natural first cuts are a turn module (<code>finish_turn<\/code>, <code>prepare_turn_pipeline<\/code>, the commit/fit handling), a compaction module (<code>compact<\/code>, <code>select_strategy<\/code>, <code>start_summary<\/code>, rewind/evict), and a tool-progress module. <code>handle<\/code> would then just route each variant to a function. These should be plain functions that take and return <code>State<\/code>, not new actors, so the session actor stays the only owner of its state. Only <code>handle<\/code> would get shorter; the 69 variants stay as they are.<\/p>\n<p><strong>Runner-up: <code>daemon/conversation.gleam<\/code>.<\/strong> It's the SQLite store layer, with 62 public functions. Its longest function, <code>read_range<\/code>, is 206 lines, and <code>commit_with_letters<\/code> and <code>move_rows_in<\/code> are around 100 each. It's more cohesive (it's all persistence), so splitting it pays off less. Trimming <code>read_range<\/code> would help more than splitting the file.<\/p>\n<p><code>http_sessions.gleam<\/code> (1.8k) is probably just a long list of HTTP routes, which is wide rather than tangled, so I'd leave it until last. I haven't read it to confirm. (｡•̀ᴗ-)✧<\/p>",
             "end": 44.6
           },
           {
@@ -3600,7 +3602,15 @@ z <span class="o">=</span> zipfile<span class="o">.</span>ZipFile<span class="o"
           0.0009,
           5.2,
         ],
-        ['survey', '52s', 'sizing up src/albedo', 1.9, -0.3, 0.0007, 3.3],
+        [
+          'survey',
+          '52s',
+          'sizing up apps/albedo/src/albedo',
+          1.9,
+          -0.3,
+          0.0007,
+          3.3,
+        ],
       ].map(([n, u, st, r, tilt, w, a]) => ({
         n,
         u,
@@ -4346,7 +4356,7 @@ z <span class="o">=</span> zipfile<span class="o">.</span>ZipFile<span class="o"
             [30.1, 45.2],
           ],
           tools: [
-            [11.9, 12.5, 'read src/albedo/ +63'],
+            [11.9, 12.5, 'read apps/albedo/src/albedo/ +63'],
             [18.6, 19.2, 'read 2 files'],
             [25.1, 25.6, 'read 2 files'],
             [29.7, 30.1, 'print(…)'],

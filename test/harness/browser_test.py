@@ -16,7 +16,7 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "priv" / "python"))
+sys.path.insert(0, str(ROOT / "python"))
 
 from albedo_plugins.browser import spawn, render, one  # noqa: E402
 from albedo_plugins.browser.errors import NotActionable  # noqa: E402

@@ -3,27 +3,24 @@
 # albedo-lint is glinter plus albedo's rules from tools/lint.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-project="$root"
-scratch=""
-trap 'if [[ -n "$scratch" ]]; then rm -rf "$scratch"; fi' EXIT
-profile=""
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+project="$scratch"
+profile="$root/apps/albedo/gleam.toml"
 case "${1:-}" in
 --review)
-  profile="glinter-review.toml"
+  profile="$root/test/manual/glinter-review.toml"
   shift
   ;;
 --all)
-  profile="glinter-all.toml"
+  profile="$root/test/manual/glinter-all.toml"
   shift
   ;;
 esac
-if [[ -n $profile ]]; then
-  scratch="$(mktemp -d)"
-  project="$scratch"
-  cp "$root/test/manual/$profile" "$project/gleam.toml"
-  ln -s "$root/src" "$project/src"
-  ln -s "$root/test" "$project/test"
-fi
+cp "$profile" "$project/gleam.toml"
+for directory in apps packages extensions vendor; do
+  ln -s "$root/$directory" "$project/$directory"
+done
 # A dev shell reused after tools/lint changed carries the old rules, so the
 # tree being checked builds its own linter when nix can.
 lint=albedo-lint

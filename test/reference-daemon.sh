@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the reference daemon and CLI that mixed-version scenarios run beside
-# this checkout's (test/e2e/move_versions_test.py), then print the directory
+# this checkout's (e2e/move_versions_test.py), then print the directory
 # holding them: `daemon/albedo-daemon` (a launcher for ALBEDO_DAEMON) and
 # `albedo` (the CLI for ALBEDO_TEST_CLI).
 #
@@ -42,7 +42,7 @@ fi
 git -C "$root" archive "$REFERENCE" | tar -x -C "$out/src"
 "$out/src/test/snapshot-daemon.sh" "$out/daemon" >/dev/null
 go -C "$out/src/cli" build -o "$out/albedo" ./cmd/albedo >&2
-# The sources stay: the launcher runs their priv/bin/albedo-daemon. Their
+# The sources stay: the launcher runs their apps/albedo/priv/bin/albedo-daemon. Their
 # build tree is only an intermediate.
 rm -rf "$out/src/build"
 touch "$out/built"

@@ -9,7 +9,7 @@ owns the command policy, the port I/O and the stdout cap it is given, over the
 shared port binding in
 [`albedo_ports.gleam`](../packages/albedo_ports/src/albedo_ports.gleam), which
 owns the timeout kill. The daemon quota component consumes the report in
-[`quota.gleam`](../src/albedo/daemon/quota.gleam).
+[`quota.gleam`](../apps/albedo/src/albedo/daemon/quota.gleam).
 
 ## Rounds and errors
 
@@ -42,7 +42,7 @@ Local commands and change listings use the same `command_environment` and
 `kill`.
 
 The executable resolves through `ALBEDO_USAGE_CORE` when set, otherwise
-`priv/bin/usage` and then PATH. The priv directory comes from
+`apps/albedo/priv/bin/usage` and then PATH. The priv directory comes from
 [`priv.directory`](../packages/albedo_sdk/src/albedo_sdk/priv.gleam), which the
 daemon installs at boot as a [host resource](runtime.md#host-resources). An
 invalid override does not fall back to the bundled binary. Envelope and response

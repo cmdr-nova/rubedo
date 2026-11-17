@@ -90,7 +90,7 @@ def main():
     )
     args = parser.parse_args()
     if sys.platform != "darwin":
-        parser.error("macOS only; Linux reads /proc/<pid>/io (test/perf)")
+        parser.error("macOS only; Linux reads /proc/<pid>/io (perf)")
     libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
     daemon = json.loads((args.home / "daemon.json").read_text())["pid"]
     if written(libproc, daemon) is None:

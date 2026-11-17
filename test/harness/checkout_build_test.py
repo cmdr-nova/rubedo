@@ -49,7 +49,9 @@ class CheckoutBuildTest(unittest.TestCase):
         launchers = self.checkout / "priv" / "bin"
         launchers.mkdir(parents=True)
         for name in ("albedo-build", "albedo-daemon"):
-            shutil.copy2(ROOT / "priv" / "bin" / name, launchers / name)
+            shutil.copy2(
+                ROOT / "apps" / "albedo" / "priv" / "bin" / name, launchers / name
+            )
         tools = self.checkout.parent / "tools"
         tools.mkdir()
         (tools / "gleam").write_text(GLEAM)

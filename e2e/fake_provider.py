@@ -1,0 +1,446 @@
+"""A scripted fake model provider for real-daemon tests.
+
+A provider's script receives each decoded request and returns ``text(...)``,
+``python(...)``, ``error(...)``, or a custom ``Reply``; ``Provider(catalog=...)``
+also serves a models catalog. The path a request arrives on names its format,
+as it does on a real server: ``/chat/completions``, ``/messages`` (Anthropic
+Messages), ``/models/<id>:streamGenerateContent`` (Gemini), and OpenAI
+Responses on any other path. A ``Reply`` is written in that format, so one
+script serves every route an adapter picks. ``Reply(events=...)`` sends its
+events as given, for anything a ``Reply`` cannot say: a second tool call, an
+error or a cut inside the stream, a provider's own fields. Every provider is a
+route on one shared local server. The e2e harness uses it through ``harness``;
+run on its own it serves one script for a private daemon (a manual check, a UI
+review)::
+
+    python3 e2e/fake_provider.py script.py [--port N]
+
+``script.py`` defines ``script(request)`` and may define ``catalog``. The base
+URL printed is what the daemon's provider ``baseUrl`` takes. Antigravity Cloud
+Code Assist envelopes are also supported. Bedrock binary streams and Mistral
+thinking chunks are unsupported.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass, field, replace
+import argparse
+import http.server
+import importlib.util
+import itertools
+import json
+import re
+import threading
+import time
+from typing import Literal
+
+from provider_events import (
+    antigravity_events,
+    chat_events,
+    gemini_events,
+    messages_events,
+    responses_events,
+)
+
+# Gemini names the model in the path. Cloud Code Assist's
+# `/v1internal:streamGenerateContent` has no model segment and is not this
+# format: its chunks are wrapped in a service envelope.
+GEMINI_PATH = re.compile(r"/models/([^/:]+):streamGenerateContent$")
+EVENTS = {
+    "antigravity": antigravity_events,
+    "chat": chat_events,
+    "responses": responses_events,
+    "messages": messages_events,
+    "gemini": gemini_events,
+}
+# What a reply reports when a script says nothing of usage: not a measurement
+# of anything. `Provider(usage="proportional")` reports measured sizes instead.
+FLAT_USAGE = {"input_tokens": 10, "output_tokens": 20}
+
+# A provider's tokenizer reads English and code at about this many bytes a
+# token; the proportional usage uses it for both the request and the reply.
+BYTES_PER_TOKEN = 3.5
+
+# Chat Completions ends on this sentinel. Scripted Responses streams have
+# always carried it too. Messages and Gemini streams have no sentinel, and
+# Gemini's reducer reads every payload as a chunk.
+DONE_FORMATS = {"chat", "responses"}
+
+
+def gemini_model(path: str) -> str | None:
+    """The model a Gemini path names, or None on any other path."""
+    match = GEMINI_PATH.search(path.partition("?")[0])
+    return match.group(1) if match else None
+
+
+def wire_format(
+    path: str,
+) -> Literal["chat", "messages", "gemini", "responses", "antigravity"]:
+    """The stream format of the endpoint a request reached."""
+    route, _, query = path.partition("?")
+    if (
+        re.fullmatch(r"/t/[0-9]+/v1internal:streamGenerateContent", route)
+        and query == "alt=sse"
+    ):
+        return "antigravity"
+    if route.endswith("chat/completions"):
+        return "chat"
+    if route.endswith("/messages"):
+        return "messages"
+    if gemini_model(path):
+        return "gemini"
+    return "responses"
+
+
+@dataclass
+class Reply:
+    """A scripted assistant response and optional transport behavior."""
+
+    kind: str
+    value: str = ""
+    status: int = 200
+    reasoning: str | None = None
+    usage: dict | None = field(default_factory=lambda: dict(FLAT_USAGE))
+    delay: float = 0
+    # hang sends the response headers and then nothing; silent sends nothing.
+    hang: bool = False
+    silent: bool = False
+    tool_name: str = "python"
+    timeout_ms: int | None = None
+    tool_arguments: dict | None = None
+    call_id: str | None = None
+    events: Iterable[dict] | None = None
+    error_body: dict | None = None
+
+
+def text(
+    value: str,
+    *,
+    reasoning: str | None = None,
+    usage: dict | None = None,
+    delay: float = 0,
+    hang: bool = False,
+) -> Reply:
+    return Reply(
+        "text",
+        value,
+        reasoning=reasoning,
+        usage=usage or dict(FLAT_USAGE),
+        delay=delay,
+        hang=hang,
+    )
+
+
+def python(
+    code: str,
+    *,
+    reasoning: str | None = None,
+    tool_name: str = "python",
+    timeout_ms: int | None = None,
+) -> Reply:
+    return Reply(
+        "python",
+        code,
+        reasoning=reasoning,
+        tool_name=tool_name,
+        timeout_ms=timeout_ms,
+    )
+
+
+def error(status: int, body: str = "fixture error") -> Reply:
+    return Reply("error", body, status=status)
+
+
+def proportional_usage(request_bytes: int, reply: Reply) -> dict:
+    """The usage a provider would report for a request of `request_bytes` and
+    the text, reasoning and tool arguments `reply` writes. A reply that sends
+    its own events reports whatever they carry, so it is left as it is."""
+    written = len(reply.value.encode()) + len((reply.reasoning or "").encode())
+    if reply.tool_arguments is not None:
+        written += len(json.dumps(reply.tool_arguments).encode())
+    return {
+        "input_tokens": max(1, round(request_bytes / BYTES_PER_TOKEN)),
+        "output_tokens": max(1, round(written / BYTES_PER_TOKEN)),
+    }
+
+
+def quota_error() -> Reply:
+    """A 429 for a spent quota, worded as OpenAI-compatible APIs send it."""
+    message = (
+        "You exceeded your current quota, please check your plan and billing details."
+    )
+    return Reply(
+        "error",
+        message,
+        status=429,
+        error_body={
+            "error": {
+                "message": message,
+                "type": "insufficient_quota",
+                "code": "insufficient_quota",
+            }
+        },
+    )
+
+
+# Guards the provider registry and the shared provider server.
+_config_lock = threading.RLock()
+
+
+_providers = {}
+_provider_ids = itertools.count(1)
+_server = None
+
+
+def _provider_server(port: int = 0):
+    global _server
+    if _server is None:
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                pass
+
+            def do_GET(self):
+                if provider := self.provider():
+                    provider._get(self)
+
+            def do_POST(self):
+                if provider := self.provider():
+                    provider._post(self)
+
+            def provider(self):
+                with _config_lock:
+                    provider = _providers.get(self.path.split("/", 3)[2])
+                if provider is None:
+                    self.send_error(404)
+                return provider
+
+        class Server(http.server.ThreadingHTTPServer):
+            request_queue_size = 128
+
+        _server = Server(("127.0.0.1", port), Handler)
+        _server.daemon_threads = True
+        threading.Thread(target=_server.serve_forever, daemon=True).start()
+    return _server
+
+
+def count_path(path):
+    """Whether `path` asks a provider's count endpoint rather than a model."""
+    return (
+        path.endswith("/responses/input_tokens")
+        or path.endswith("/messages/count_tokens")
+        or path.endswith(":countTokens")
+    )
+
+
+def title_input(request):
+    """Recognize the title task envelope without matching its instruction prose."""
+    if request.get("tools"):
+        return None
+    inputs = request.get("messages", request.get("input", request.get("contents", [])))
+    for item in inputs:
+        if item.get("role") != "user":
+            continue
+        content = item.get("content", item.get("parts", ""))
+        if isinstance(content, list):
+            content = "".join(part.get("text", "") for part in content)
+        try:
+            value = json.loads(content)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(value, dict) and value.get("task") == "session_title":
+            if (
+                set(value) != {"task", "message"}
+                or not isinstance(value["message"], str)
+                or request.get("tools")
+            ):
+                raise AssertionError("invalid title request")
+            return value
+    return None
+
+
+class Provider:
+    """Threaded fake provider that records requests and emits protocol SSE."""
+
+    def __init__(
+        self,
+        script,
+        *,
+        chunk_size: int = 20,
+        catalog=None,
+        port: int = 0,
+        count=None,
+        usage: Literal["flat", "proportional"] = "flat",
+    ):
+        self.catalog = catalog
+        self.script = script
+        # "flat" leaves a reply that names no usage at 10 in / 20 out, whatever
+        # it answers. "proportional" reports the sizes a provider would: input
+        # from the request's bytes and output from the reply's. A reply that
+        # names its own usage, or sends its own events, keeps what it says.
+        self.usage = usage
+        # Answers a count endpoint with the input tokens of the request it is
+        # given; None leaves the count paths at 404, as a gateway answers.
+        self.count = count
+        self.counts: list[dict] = []
+        self.chunk_size = chunk_size
+        self.requests: list[dict] = []
+        self.title_requests: list[dict] = []
+        self.title_script = lambda request: error(
+            400, "title generation not configured"
+        )
+        self._lock = threading.Lock()
+        self._closed = threading.Event()
+        self.route = str(next(_provider_ids))
+        with _config_lock:
+            _providers[self.route] = self
+            self.server = _provider_server(port)
+        self.url = f"http://127.0.0.1:{self.server.server_port}/t/{self.route}"
+
+    def _count(owner, self, request):
+        with owner._lock:
+            owner.counts.append({"path": self.path, "request": request})
+        if owner.count is None:
+            self.send_error(404)
+            return
+        tokens = owner.count(request)
+        field = "totalTokens" if self.path.endswith(":countTokens") else "input_tokens"
+        payload = json.dumps({field: tokens}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def _get(owner, self):
+        payload = json.dumps(owner.catalog).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def _post(owner, self):
+        raw = self.rfile.read(int(self.headers["Content-Length"]))
+        request = json.loads(raw)
+        if count_path(self.path):
+            owner._count(self, request)
+            return
+        wire = wire_format(self.path)
+        record = {
+            "path": self.path,
+            "authorization": self.headers.get("Authorization"),
+            "headers": {key.lower(): value for key, value in self.headers.items()},
+            "model": gemini_model(self.path) or request.get("model"),
+            "request": request,
+        }
+        title = title_input(
+            request.get("request", {}) if wire == "antigravity" else request
+        )
+        with owner._lock:
+            recorded = owner.title_requests if title is not None else owner.requests
+            recorded.append(record)
+            index = len(recorded) - 1
+        reply = (
+            owner.title_script(request) if title is not None else owner.script(request)
+        )
+        if isinstance(reply, (list, tuple)):
+            reply = reply[min(index, len(reply) - 1)]
+        if owner.usage == "proportional" and reply.usage == FLAT_USAGE:
+            reply = replace(reply, usage=proportional_usage(len(raw), reply))
+        if reply.silent:
+            owner._closed.wait(60)
+            return
+        if reply.kind == "error":
+            payload = json.dumps(
+                reply.error_body
+                if reply.error_body is not None
+                else {"error": {"message": reply.value}}
+            ).encode()
+            self.send_response(reply.status)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+
+        def emit(value):
+            if reply.delay:
+                time.sleep(reply.delay)
+            # Anthropic names each event, and repeats the name as its type.
+            named = wire == "messages" and "type" in value
+            name = f"event: {value['type']}\n" if named else ""
+            self.wfile.write((name + "data: " + json.dumps(value) + "\n\n").encode())
+            self.wfile.flush()
+
+        try:
+            if reply.hang:
+                owner._closed.wait(60)
+                return
+            events = reply.events
+            if events is None:
+                call_id = reply.call_id or f"fixture-call-{index + 1}"
+                arguments = json.dumps(
+                    reply.tool_arguments
+                    if reply.tool_arguments is not None
+                    else {
+                        "code": reply.value,
+                        "timeout_ms": reply.timeout_ms or 60000,
+                    }
+                )
+                events = EVENTS[wire](reply, arguments, call_id, owner.chunk_size)
+            for event in events:
+                emit(event)
+            if wire in DONE_FORMATS:
+                self.wfile.write(b"data: [DONE]\n\n")
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def close(self):
+        # The runner releases routes after stopping this test's sessions.
+        pass
+
+    def release(self):
+        self._closed.set()
+        with _config_lock:
+            _providers.pop(self.route, None)
+        with self._lock:
+            self.requests.clear()
+            self.script = lambda _: text("fixture closed")
+
+
+def close():
+    """Stop the shared server and forget every provider."""
+    global _server
+    if _server is not None:
+        _server.shutdown()
+        _server.server_close()
+        _server = None
+    with _config_lock:
+        _providers.clear()
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Serve a scripted fake model provider."
+    )
+    parser.add_argument(
+        "script", help="a Python file defining script(request) and, optionally, catalog"
+    )
+    parser.add_argument("--port", type=int, default=0)
+    arguments = parser.parse_args()
+    spec = importlib.util.spec_from_file_location("provider_script", arguments.script)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    provider = Provider(
+        module.script, catalog=getattr(module, "catalog", None), port=arguments.port
+    )
+    print(provider.url, flush=True)
+    threading.Event().wait()
+
+
+if __name__ == "__main__":
+    main()

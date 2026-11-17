@@ -1,0 +1,34 @@
+//// Entry point for the parser-rule suites. Each suite owns a temporary fixture.
+
+import albedo_lint/capability_rules_test
+import albedo_lint/extension_boundary_test
+import albedo_lint/package_rules_test
+import albedo_lint/process_registration_test
+import albedo_lint/storage_rules_test
+import albedo_lint/text_decisions_test
+import albedo_lint/token_estimates_test
+
+import argv
+import gleam/int
+import simplifile
+
+/// Run every rule suite with an isolated temporary fixture.
+pub fn main() -> Nil {
+  let root = case argv.load().arguments {
+    [directory] -> directory
+    _ -> "/tmp/albedo-lint-" <> int.to_string(system_time())
+  }
+  let assert Ok(_) = simplifile.create_directory_all(root)
+  extension_boundary_test.run(root <> "/extension_boundary_test")
+  package_rules_test.run(root <> "/package_rules_test")
+  process_registration_test.run(root <> "/process_registration_test")
+  storage_rules_test.run(root <> "/storage_rules_test")
+  capability_rules_test.run(root <> "/capability_rules_test")
+  text_decisions_test.run(root <> "/text_decisions_test")
+  token_estimates_test.run(root <> "/token_estimates_test")
+  let assert Ok(_) = simplifile.delete(root)
+  Nil
+}
+
+@external(erlang, "erlang", "system_time")
+fn system_time() -> Int

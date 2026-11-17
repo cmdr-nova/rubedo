@@ -1,0 +1,23 @@
+name = "albedo_ext_vertex"
+version = "0.1.0"
+description = "The vertex extension: Gemini models on Google Vertex AI with Application Default Credentials"
+# The albedo repository's licence; see robot-docs/workspace-packages.md.
+licences = ["AGPL-3.0-only"]
+gleam = ">= 1.19.0"
+target = "erlang"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+gleam_json = ">= 3.1.0 and < 4.0.0"
+albedo_clock = { path = "../../packages/albedo_clock" }
+albedo_env = { path = "../../packages/albedo_env" }
+albedo_file = { path = "../../packages/albedo_file" }
+albedo_gemini = { path = "../../packages/albedo_gemini" }
+albedo_http = { path = "../../packages/albedo_http" }
+albedo_jwt = { path = "../../packages/albedo_jwt" }
+albedo_model = { path = "../../packages/albedo_model" }
+albedo_openai = { path = "../../packages/albedo_openai" }
+albedo_sdk = { path = "../../packages/albedo_sdk" }
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

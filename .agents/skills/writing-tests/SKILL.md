@@ -1,6 +1,6 @@
 ---
 name: writing-tests
-description: Decide what test to write, keep, or delete in albedo. Use when adding tests for a change, reviewing test coverage, or pruning the suite. Default to an end-to-end scenario through the real daemon on the shared harness in test/e2e; write a unit test only for a cross-cutting invariant or bug-prone logic that E2E cannot reach.
+description: Decide what test to write, keep, or delete in albedo. Use when adding tests for a change, reviewing test coverage, or pruning the suite. Default to an end-to-end scenario through the real daemon on the shared harness in e2e; write a unit test only for a cross-cutting invariant or bug-prone logic that E2E cannot reach.
 ---
 
 # Writing tests
@@ -15,10 +15,10 @@ E2E suite would miss.
 1. **E2E scenario (default).** If the behaviour can be seen from outside the
    daemon (a turn, a tool call, the Python namespace, history, events, agents
    and mail, extensions, MCP, webhooks, compaction, restart, or teardown), add a
-   test method to `test/e2e/<area>_test.py` using `test/e2e/harness.py`. Script
-   the provider's replies, drive the daemon, and assert on what a user or the
-   model would observe. Read the harness module docstring for its API. Don't
-   copy its plumbing into your test.
+   test method to `e2e/<area>_test.py` using `e2e/harness.py`. Script the
+   provider's replies, drive the daemon, and assert on what a user or the model
+   would observe. Read the harness module docstring for its API. Don't copy its
+   plumbing into your test.
 2. **Invariant unit test.** Write one for a whole-system rule that no single run
    exercises. The model is exposed to an API, so it must be documented. A
    registry must be complete. Two lists that must agree actually agree.
@@ -33,11 +33,11 @@ scenario rather than keep or write a unit test.
 
 ## An invariant checked end to end
 
-`test/e2e/api_docs_test.py` is the example to follow. A whole-system rule can
-often be checked on the real daemon rather than in a unit test. That test
-enables every installed extension. It reads the model's real Python namespace
-from a cell and the text the model was given from the provider request. It then
-fails for each public call the model is never told about. That rule spans every
+`e2e/api_docs_test.py` is the example to follow. A whole-system rule can often
+be checked on the real daemon rather than in a unit test. That test enables
+every installed extension. It reads the model's real Python namespace from a
+cell and the text the model was given from the provider request. It then fails
+for each public call the model is never told about. That rule spans every
 plugin, and a normal run can't notice when it breaks. The bug has actually
 happened before (`files.write`, `cells.last_id`, and bash's `timeout` were all
 real but undocumented). It keeps no list of plugins or of instruction files, so
@@ -73,16 +73,16 @@ under test and says why it exists in its docstring.
   server whose address goes into the daemon's settings comes from
   `daemon_resource(name, make)`, so every test on that daemon uses the same one;
   reset what it records in `setUp`. Never boot a daemon yourself; the runner
-  (`test/e2e/run.py`) hands them out. Every test may run beside any other,
-  exclusive or not, so keep fixture state such as gates and scripted replies on
-  the test instance, never in module globals.
+  (`e2e/run.py`) hands them out. Every test may run beside any other, exclusive
+  or not, so keep fixture state such as gates and scripted replies on the test
+  instance, never in module globals.
 - One area per E2E file, and one behaviour per test method, with a name that
   states the behaviour.
 - No live network or credentials. Anything that needs them belongs in
   `test/manual`, which is opt-in.
 - Every check that must pass is listed in `test.sh`. Add new suites there.
   `./test.sh` runs only the e2e files a change touches, matched by name or by
-  `test/e2e/areas.toml`, so name an e2e file after its area, and run the
-  affected suite and report real results before calling the work done.
+  `e2e/areas.toml`, so name an e2e file after its area, and run the affected
+  suite and report real results before calling the work done.
 - When you delete a test module, also delete the test-only support modules only
   it used, such as `test/**/albedo_*_test_support.erl` and fake servers.

@@ -12,7 +12,7 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "priv" / "python"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 import albedo_api  # noqa: E402
 import albedo_capture  # noqa: E402
 import albedo_cells  # noqa: E402

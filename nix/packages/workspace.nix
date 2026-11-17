@@ -29,7 +29,7 @@
   readToml = file: builtins.fromTOML (builtins.readFile file);
   rootHex =
     lib.listToAttrs (map (p: lib.nameValuePair p.name p)
-      (lib.filter (p: p.source == "hex") (readToml (workspace.repo + "/manifest.toml")).packages));
+      (lib.filter (p: p.source == "hex") (readToml (workspace.repo + "/apps/albedo/manifest.toml")).packages));
   # The directory under build/dev/erlang a locked package compiles into.
   appDir = p: p.otp_app or p.name;
   sameAsRoot = p: rootHex ? ${p.name} && rootHex.${p.name}.version == p.version && rootHex.${p.name}.outer_checksum == p.outer_checksum;
@@ -148,7 +148,7 @@
           ]
           ++ lib.concatMap (p: workspace.compiled (dir + "/${p.path}")) local);
       };
-      sourceRoot = "source/packages/${name}";
+      sourceRoot = "source/${relative dir}";
       inherit nativeBuildInputs;
       buildPhase = ''
         runHook preBuild

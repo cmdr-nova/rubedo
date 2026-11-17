@@ -39,9 +39,9 @@ environment:
 # toolchain.
 cache:
   - key: gleam-build
-    hash: [manifest.toml, gleam.toml, flake.lock]
+    hash: [apps/albedo/manifest.toml, apps/albedo/gleam.toml, flake.lock]
     when: always
-    paths: [build]
+    paths: [apps/albedo/build, build]
   - key: go
     hash: [cli/go.sum, cli/tools/apigen/go.sum, flake.lock]
     fallback: true

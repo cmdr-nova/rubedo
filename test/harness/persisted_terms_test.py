@@ -9,8 +9,8 @@ invalid. Each fixture here is decoded first thing in a fresh VM, then
 compared with what the same build decoded with every module loaded
 (robot-docs/migrations.md, "Persisted terms").
 
-The fixtures under test/fixtures/persisted-terms were recorded before any
-module moved, by test/manual/record_persisted_terms.gleam and this file's
+The fixtures under apps/albedo/test/fixtures/persisted-terms were recorded before any
+module moved, by apps/albedo/test/albedo/manual/record_persisted_terms.gleam and this file's
 `--record`. Do not re-record them to make a rename pass: a changed
 constructor name, field order, or arity must fail here.
 """
@@ -27,7 +27,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURES = ROOT / "test/fixtures/persisted-terms"
+FIXTURES = ROOT / "apps/albedo/test/fixtures/persisted-terms"
 
 READ = "fun(_) -> {error, nil} end"
 
@@ -80,7 +80,7 @@ def ebins() -> list[str]:
     # The gate's sealed snapshot when there is one: `gleam test` may be
     # rebuilding build/dev while this runs.
     snapshot = os.environ.get("ALBEDO_TEST_DAEMON")
-    root = Path(snapshot).parent if snapshot else ROOT / "build/dev/erlang"
+    root = Path(snapshot).parent if snapshot else ROOT / "apps/albedo/build/dev/erlang"
     found = sorted(str(path) for path in root.glob("*/ebin"))
     if not found:
         raise RuntimeError(f"no compiled applications under {root}")

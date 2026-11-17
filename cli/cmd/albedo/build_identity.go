@@ -25,7 +25,7 @@ func selectedBuild(projectRoot string) daemon.BuildIdentity {
 		identity.Build, _ = filepath.EvalSymlinks(candidate)
 	}
 	if candidate == "" && projectRoot != "" {
-		candidate = filepath.Join(projectRoot, "priv", "bin", "albedo-daemon")
+		candidate = filepath.Join(projectRoot, "apps", "albedo", "priv", "bin", "albedo-daemon")
 	}
 	if resolved, err := filepath.EvalSymlinks(candidate); err == nil {
 		if appDir := appDir(resolved); appDir != "" {
@@ -40,8 +40,8 @@ func selectedBuild(projectRoot string) daemon.BuildIdentity {
 // wrapper at <package>/bin/albedo-daemon with its code at
 // <package>/lib/albedo/albedo, a bootstrap inside an application directory at
 // <app>/priv/bin/albedo-daemon, and a source checkout bootstrap at
-// <root>/priv/bin/albedo-daemon whose code gleam builds under
-// <root>/build/dev/erlang/albedo. Anything else, such as a test snapshot
+// <root>/apps/albedo/priv/bin/albedo-daemon whose code gleam builds under
+// <root>/apps/albedo/build/dev/erlang/albedo. Anything else, such as a test snapshot
 // launcher, stays unrecognized and compares by label alone.
 func appDir(executable string) string {
 	packaged := filepath.Join(filepath.Dir(executable), "..", "lib", "albedo", "albedo")
@@ -73,10 +73,10 @@ func hasEbin(dir string) bool {
 
 // digestTree reads a sealed build identity or hashes a mutable tree the way
 // the daemon hashes its own running tree (build_digest in
-// src/albedo/daemon/build_identity.gleam): sha256 over the sorted relative
+// apps/albedo/src/albedo/daemon/build_identity.gleam): sha256 over the sorted relative
 // paths and bytes of every regular file under ebin/ and priv/, symlinks
 // followed. An unreadable path fails the whole digest, the call the daemon's
-// walker makes too, and the shared fixture in test/fixtures/build-digest pins
+// walker makes too, and the shared fixture in apps/albedo/test/fixtures/build-digest pins
 // both implementations to one constant.
 func digestTree(appDir string) string {
 	if file, err := os.Open(filepath.Join(appDir, ".build-digest")); err == nil {

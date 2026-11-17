@@ -13,7 +13,7 @@ import tracemalloc
 from typing import cast
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "priv" / "python"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 import albedo_state  # noqa: E402
 from albedo_capture import PREVIEW, RETAIN, Capture  # noqa: E402
 

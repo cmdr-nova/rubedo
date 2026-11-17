@@ -25,8 +25,7 @@ rather than a separately versioned package.
 
 ## The worked example: a session checklist
 
-The
-[checklist extension](../packages/albedo_ext_checklist/src/albedo_ext_checklist)
+The [checklist extension](../extensions/checklist/src/albedo_ext_checklist)
 keeps a per-session checklist. It is installed but not enabled by default. It
 makes one of each common contribution:
 
@@ -44,25 +43,25 @@ library, `gleam_json` and `sqlight`, it imports only the SDK, its own modules,
 and the `albedo_bytes` package, and its `gleam.toml` declares each of them. It
 passes every lint rule without an exception. Its files are:
 
-| File                                                                                            | Owns                                                     |
-| ----------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| [`extension.gleam`](../packages/albedo_ext_checklist/src/albedo_ext_checklist/extension.gleam)  | The declaration, the route, the command, and the hook    |
-| [`ledger.gleam`](../packages/albedo_ext_checklist/src/albedo_ext_checklist/ledger.gleam)        | The table, its schema, and every query                   |
-| [`transfer.gleam`](../packages/albedo_ext_checklist/src/albedo_ext_checklist/transfer.gleam)    | The transfer adapter                                     |
-| [`gleam.toml`](../packages/albedo_ext_checklist/gleam.toml)                                     | The package and the packages it imports                  |
-| [`albedo_ext_checklist.gleam`](../packages/albedo_ext_checklist/src/albedo_ext_checklist.gleam) | The top module, which exports the constructor            |
-| [`checklist.py`](../priv/python/albedo_plugins/checklist.py)                                    | The model's Python binding                               |
-| [`checklist_test.py`](../test/e2e/checklist_test.py)                                            | One daemon scenario for each contribution                |
-| [`extensions.gleam`](../src/albedo/harness/extensions.gleam)                                    | The registration, outside the extension's directory      |
-| [`shelves.gleam`](../src/albedo/harness/extension/shelves.gleam)                                | The shelf and line clients show, outside the directory   |
-| [`api_docs_test.py`](../test/e2e/api_docs_test.py)                                              | The check that the model is told about every Python call |
+| File                                                                                   | Owns                                                     |
+| -------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| [`extension.gleam`](../extensions/checklist/src/albedo_ext_checklist/extension.gleam)  | The declaration, the route, the command, and the hook    |
+| [`ledger.gleam`](../extensions/checklist/src/albedo_ext_checklist/ledger.gleam)        | The table, its schema, and every query                   |
+| [`transfer.gleam`](../extensions/checklist/src/albedo_ext_checklist/transfer.gleam)    | The transfer adapter                                     |
+| [`gleam.toml`](../extensions/checklist/gleam.toml)                                     | The package and the packages it imports                  |
+| [`albedo_ext_checklist.gleam`](../extensions/checklist/src/albedo_ext_checklist.gleam) | The top module, which exports the constructor            |
+| [`checklist.py`](../python/albedo_plugins/checklist.py)                                | The model's Python binding                               |
+| [`checklist_test.py`](../e2e/checklist_test.py)                                        | One daemon scenario for each contribution                |
+| [`extensions.gleam`](../apps/albedo/src/albedo/harness/extensions.gleam)               | The registration, outside the extension's directory      |
+| [`shelves.gleam`](../apps/albedo/src/albedo/harness/extension/shelves.gleam)           | The shelf and line clients show, outside the directory   |
+| [`api_docs_test.py`](../e2e/api_docs_test.py)                                          | The check that the model is told about every Python call |
 
 Read those files beside the sections below. The sections follow the order you
 would write them in.
 
 ## Declare the extension
 
-Create the package `packages/albedo_ext_<name>/` as
+Create the package `extensions/<name>/` as
 [add a package](../robot-docs/workspace-packages.md#add-a-package) describes. It
 depends on `albedo_sdk` and on the other packages and libraries it imports,
 never on another extension. Write the constructor in
@@ -118,7 +117,7 @@ there are no tables. An extension whose tables refer to the inbox's calls
 `setup.inbox.initialise(setup.storage)` first, and declares `Inbox`.
 
 The checklist's
-[`ledger.initialise`](../packages/albedo_ext_checklist/src/albedo_ext_checklist/ledger.gleam)
+[`ledger.initialise`](../extensions/checklist/src/albedo_ext_checklist/ledger.gleam)
 creates `checklist_items` and an index on `(session, done, id)`. Index every
 column a delete or a per-session read filters on. Session deletion runs the
 cleaner on the shared writer, where a full table scan holds up every other
@@ -168,15 +167,15 @@ daemon that lacks a breaking one refuses the home. See
 A Python binding is a module the kernel loads into every session that enables
 the extension. It has two halves.
 
-1. Write the module as `priv/python/albedo_plugins/<module>.py`. The kernel
-   imports `albedo_plugins.<module>` for each name in a `ToolPlugin`'s
-   `python_modules`, then calls its `setup(api)`. `setup` returns a dict of the
-   names it adds to the model's namespace. The
-   [checklist module](../priv/python/albedo_plugins/checklist.py) returns
+1. Write the module as `python/albedo_plugins/<module>.py`. The kernel imports
+   `albedo_plugins.<module>` for each name in a `ToolPlugin`'s `python_modules`,
+   then calls its `setup(api)`. `setup` returns a dict of the names it adds to
+   the model's namespace. The
+   [checklist module](../python/albedo_plugins/checklist.py) returns
    `{"checklist": Checklist()}`. Each method calls
    `await host("checklist.add", {"text": text})`, where `host` is `api.host`.
-   [`albedo_api.load_plugins`](../priv/python/albedo_api.py) refuses a name
-   another module already bound.
+   [`albedo_api.load_plugins`](../python/albedo_api.py) refuses a name another
+   module already bound.
 2. Serve the calls with a host route, a `#(namespace, handler)` pair in the same
    `ToolPlugin`. A call whose method starts with `namespace.` reaches the
    handler, with a `host.Context`, the method, and the arguments as a `Dynamic`.
@@ -196,10 +195,10 @@ workspace reads `context.workspace`. See
 
 Tell the model about every call in the `ToolPlugin`'s instructions. Name each
 one with its binding, as `checklist.add(text)`, and name the error class `setup`
-returns. [`api_docs_test.py`](../test/e2e/api_docs_test.py) enables every
-installed extension on a real daemon. It fails for each public call in the
-kernel's namespace that the provider request never names, and for each shipped
-module with a `setup` that no extension loaded. It needs no list of plugins.
+returns. [`api_docs_test.py`](../e2e/api_docs_test.py) enables every installed
+extension on a real daemon. It fails for each public call in the kernel's
+namespace that the provider request never names, and for each shipped module
+with a `setup` that no extension loaded. It needs no list of plugins.
 
 A route or module name that another enabled extension already contributes makes
 your extension inactive for the session, with a warning. Choose names after the
@@ -364,7 +363,7 @@ rolls back the deletion.
 Export the constructor from the package's top module,
 `src/albedo_ext_<name>.gleam`. Name the package as a path dependency in albedo's
 `gleam.toml`, import the top module in
-[`src/albedo/harness/extensions.gleam`](../src/albedo/harness/extensions.gleam),
+[`apps/albedo/src/albedo/harness/extensions.gleam`](../apps/albedo/src/albedo/harness/extensions.gleam),
 and add its constructor to the first list in `declared()`. Add its name to the
 second list, `default_enabled`, only if every session should have it. The
 checklist is installed but not enabled by default: its hook changes how every
@@ -372,30 +371,30 @@ turn ends. A person enables it per session through `/extensions`, or for every
 session in the global defaults.
 
 Clients show each built-in extension on a shelf with a one-line summary from
-[`shelves.gleam`](../src/albedo/harness/extension/shelves.gleam). An extension
-without an entry lands on a shelf guessed from its plugins, which for most
-features is `reach`. Add an entry for a built-in feature.
+[`shelves.gleam`](../apps/albedo/src/albedo/harness/extension/shelves.gleam). An
+extension without an entry lands on a shelf guessed from its plugins, which for
+most features is `reach`. Add an entry for a built-in feature.
 
 Compile, lint, and check the package:
 
 ```sh
-nix develop -c gleam check
+nix develop -c sh -c 'cd apps/albedo && gleam check'
 nix develop -c test/gleam-lint.sh
 nix develop -c test/packages.sh check albedo_ext_<name>
 ```
 
 ## Test it through the daemon
 
-[`checklist_test.py`](../test/e2e/checklist_test.py) drives each contribution
-through the real daemon with a scripted provider: a cell that calls the binding,
-the command as a session input, the hook's single hold, a move to a peer daemon
+[`checklist_test.py`](../e2e/checklist_test.py) drives each contribution through
+the real daemon with a scripted provider: a cell that calls the binding, the
+command as a session input, the hook's single hold, a move to a peer daemon
 whose own items already use the moved ids, and deletion. The scripted model
 answers each user message with a Python cell chosen by a marker in the message.
 Enable the extension for a test's session with
 `app.patch_session(session, {"selection": {"extensions": {"checklist": True}}})`.
 
-The [shared harness](../test/e2e/harness.py) supplies the daemons. Run a file
-from the repository root with a compiled snapshot and CLI:
+The [shared harness](../e2e/harness.py) supplies the daemons. Run a file from
+the repository root with a compiled snapshot and CLI:
 
 ```sh
 nix develop
@@ -403,7 +402,7 @@ scratch=$(mktemp -d /tmp/albedo-checklist.XXXXXX)
 ALBEDO_TEST_DAEMON=$(test/snapshot-daemon.sh "$scratch/daemon")
 export ALBEDO_TEST_DAEMON ALBEDO_NO_BROWSER=1
 go -C cli build -o bin/albedo ./cmd/albedo
-python3 test/e2e/run.py checklist_test.py
+python3 e2e/run.py checklist_test.py
 test/reap-daemons.sh "$scratch"
 exit
 ```
@@ -483,11 +482,11 @@ observations use the
 [typed SDK APIs](../robot-docs/extensions.md#session-data-and-effects).
 
 Declare routes that need only context values in `ToolPlugin`. Follow the
-[checklist route](../packages/albedo_ext_checklist/src/albedo_ext_checklist/extension.gleam),
+[checklist route](../extensions/checklist/src/albedo_ext_checklist/extension.gleam),
 which passes `context.storage` and `context.session` to its handler, and the
-[work route](../packages/albedo_ext_work/src/albedo_ext_work/extension.gleam),
-which also passes `context.workspace`. Use this loaded workspace instead of
-querying session settings or reading the process working directory. See the
+[work route](../extensions/work/src/albedo_ext_work/extension.gleam), which also
+passes `context.workspace`. Use this loaded workspace instead of querying
+session settings or reading the process working directory. See the
 [context snapshot contract](../robot-docs/plugins.md#host-route-context).
 
 Resolve providers from the supplied context. Do not capture the installation
@@ -510,17 +509,16 @@ encoding the page. See
 [client declaration checks](../robot-docs/plugins.md#client-declarations).
 
 Follow the
-[work declaration](../packages/albedo_ext_work/src/albedo_ext_work/extension.gleam)
-and its
-[page actions](../packages/albedo_ext_work/src/albedo_ext_work/service.gleam).
-Keep model host routes separate from HTTP operations. Read
+[work declaration](../extensions/work/src/albedo_ext_work/extension.gleam) and
+its [page actions](../extensions/work/src/albedo_ext_work/service.gleam). Keep
+model host routes separate from HTTP operations. Read
 [client API ownership](client-api.md) for transport, recovery, and authorization
 boundaries.
 
 ## Prepare session contributions
 
 Follow the
-[schedule extension](../packages/albedo_ext_schedule/src/albedo_ext_schedule/extension.gleam)
+[schedule extension](../extensions/schedule/src/albedo_ext_schedule/extension.gleam)
 for a managed contribution that builds a command from the supplied store and
 session ID. Start from `extension.empty()` and fill the contribution fields you
 need.
@@ -565,14 +563,14 @@ observes work must send the event to its owner and return `hook.proceed`
 promptly.
 
 For calls inside Python cells, use
-[`albedo_plugins.hook`](../priv/python/albedo_plugins/hook.py). Use
+[`albedo_plugins.hook`](../python/albedo_plugins/hook.py). Use
 `reported(name, fields)` when method parameters map to hook arguments, or
 `around(name, arguments, run)` for an asynchronous callback. Execute with the
 rewritten arguments, not the original arguments. Use `before` and `after` when
 completion must be reported separately.
 
 For command-hook configuration, inspect the parser in
-[`albedo_hook_command.py`](../priv/python/albedo_hook_command.py). The
+[`albedo_hook_command.py`](../python/albedo_hook_command.py). The
 [hook reference](../robot-docs/hooks.md#command-hooks) describes command
 execution and failure behavior. Command hooks are not a fail-closed security
 boundary.
@@ -591,8 +589,8 @@ Choose a body limit for the service's operations. Implement
 `service.dispatch(daemon, path, request)` with a
 `Result(Response(mist.ResponseData), http_api.Failure)` return value. Keep route
 matching, query and body decoding, and domain error mapping there. Follow the
-[work service](../packages/albedo_ext_work/src/albedo_ext_work/service.gleam)
-and reuse the decoders in
+[work service](../extensions/work/src/albedo_ext_work/service.gleam) and reuse
+the decoders in
 [`albedo_sdk/http_api`](../packages/albedo_sdk/src/albedo_sdk/http_api.gleam).
 
 Read the [HTTP service contract](../robot-docs/plugins.md#http-services) for

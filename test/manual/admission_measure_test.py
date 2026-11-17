@@ -1,6 +1,6 @@
 """Opt-in mixed runtime admission measurement through the shared daemon harness.
 
-Run with test/e2e/run.py and this file's absolute path. JSONL samples go to
+Run with e2e/run.py and this file's absolute path. JSONL samples go to
 ALBEDO_ADMISSION_REPORT (default /tmp/albedo-admission-measure.jsonl).
 """
 
@@ -32,7 +32,9 @@ class AdmissionMeasurementTests(unittest.TestCase):
         with Albedo(provider, prepare=prepare) as app:
             sessions = [app.session() for _ in range(24)]
             probe = Inspection(
-                app, ROOT / "test/manual/albedo_admission_measure_probe.erl"
+                app,
+                ROOT
+                / "apps/albedo/test/albedo/manual/albedo_admission_measure_probe.erl",
             )
             ids = ",".join(f'<<"{session}">>' for session in sessions)
             result = probe.evaluate(

@@ -17,8 +17,8 @@
       ../../cli/cmd
       ../../cli/internal
       ../../cli/third_party
-      ../../test/fixtures/build-digest
-      ../../test/fixtures/search
+      ../../apps/albedo/test/fixtures/build-digest
+      ../../apps/albedo/test/fixtures/search
     ];
   };
 in

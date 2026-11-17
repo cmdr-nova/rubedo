@@ -10,8 +10,8 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-PYTHON = ROOT / "priv/python"
-NATIVE = ROOT / "src/albedo/harness/kernel"
+PYTHON = ROOT / "python"
+NATIVE = ROOT / "apps/albedo/src/albedo/harness/kernel"
 
 # These operations belong to remote.py, not the daemon's port owner.
 REMOTE_REQUESTS = {"invoke", "introspect", "release"}
@@ -89,7 +89,7 @@ def daemon_frames() -> tuple[set[str], set[str]]:
     produced = set(re.findall(r'#\("type", json.string\("([a-z_]+)"\)\)', driver))
     produced |= set(re.findall(r'^\s*\w+ -> "([a-z_]+)"$', frame, re.M))
     produced |= set(re.findall(r'\\"type\\":\\"([a-z_]+)\\"', driver))
-    gleam = (ROOT / "src/albedo/harness/kernel.gleam").read_text()
+    gleam = (ROOT / "apps/albedo/src/albedo/harness/kernel.gleam").read_text()
     produced |= set(re.findall(r'#\("type", json.string\("([a-z_]+)"\)\)', gleam))
     produced |= set(re.findall(r'state\(kernel, "([a-z_]+)"', gleam))
     return produced, consumed

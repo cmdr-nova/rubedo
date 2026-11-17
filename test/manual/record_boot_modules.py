@@ -3,7 +3,7 @@ text turn loads after that, for the daemon's background code warm.
 
 Run with nix develop -c python3 test/manual/record_boot_modules.py. Uses a private
 fake-provider daemon, no credentials or Python kernel; writes
-priv/ready-modules.txt and priv/boot-modules.txt.
+apps/albedo/priv/ready-modules.txt and apps/albedo/priv/boot-modules.txt.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import subprocess
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "test/e2e"))
+sys.path.insert(0, str(ROOT / "e2e"))
 import harness  # noqa: E402
 from harness import Albedo, Daemon, Provider, text  # noqa: E402
 from inspect_support import Inspection  # noqa: E402
@@ -66,8 +66,12 @@ def record(protocol):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=ROOT / "priv/boot-modules.txt")
-    parser.add_argument("--ready", type=Path, default=ROOT / "priv/ready-modules.txt")
+    parser.add_argument(
+        "--output", type=Path, default=ROOT / "apps/albedo/priv/boot-modules.txt"
+    )
+    parser.add_argument(
+        "--ready", type=Path, default=ROOT / "apps/albedo/priv/ready-modules.txt"
+    )
     args = parser.parse_args()
     harness.snapshot_daemon()
     chat_ready, chat_turn = record("chat_completions")

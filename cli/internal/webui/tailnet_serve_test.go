@@ -7,7 +7,7 @@ import (
 
 // parseServeRoot decides whether --tailnet-https may take tailscale's https
 // root, so a misread entry would replace someone else's config or publish
-// albedo through Funnel. test/e2e/web_test.py drives the claim end to end.
+// albedo through Funnel. e2e/web_test.py drives the claim end to end.
 func TestParseServeRoot(t *testing.T) {
 	const ours = `"albedo.example.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:4317"}}}`
 	for _, test := range []struct {

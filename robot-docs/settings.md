@@ -7,16 +7,16 @@ session state.
 
 ## HTTP resources
 
-[`daemon/settings.gleam`](../src/albedo/daemon/settings.gleam) defines the
-groups `providers`, `mcp`, `extensions`, `extension_settings`, `capabilities`,
-`models`, and `ui`, and implements `observe_group` and `patch_group`. A patch
-holds the settings lock while it checks `If-Match`, builds a candidate of the
-saved documents, and validates it. It then publishes the changed documents with
-the group's next revision. A group's ETag covers its value and that revision.
-Conditional patches require `If-Match`. A missing precondition returns
-`428 precondition_required`, and a stale one returns `412 precondition_failed`.
-The `mcp` group checks servers through the installed `McpServersPlugin`. See
-[MCP](mcp.md#configure-servers).
+[`daemon/settings.gleam`](../apps/albedo/src/albedo/daemon/settings.gleam)
+defines the groups `providers`, `mcp`, `extensions`, `extension_settings`,
+`capabilities`, `models`, and `ui`, and implements `observe_group` and
+`patch_group`. A patch holds the settings lock while it checks `If-Match`,
+builds a candidate of the saved documents, and validates it. It then publishes
+the changed documents with the group's next revision. A group's ETag covers its
+value and that revision. Conditional patches require `If-Match`. A missing
+precondition returns `428 precondition_required`, and a stale one returns
+`412 precondition_failed`. The `mcp` group checks servers through the installed
+`McpServersPlugin`. See [MCP](mcp.md#configure-servers).
 
 Saved documents and patches stay native JSON terms. Each patch value is checked
 where the candidate uses it, in a fixed order, so a patch with several faults
@@ -40,8 +40,8 @@ fall into these classes:
 
 ## Provider and extension settings
 
-[`settings.projection`](../src/albedo/harness/settings/projection.gleam) builds
-read projections, including secret-presence information.
+[`settings.projection`](../apps/albedo/src/albedo/harness/settings/projection.gleam)
+builds read projections, including secret-presence information.
 [`settings.declared`](../packages/albedo_sdk/src/albedo_sdk/settings/declared.gleam)
 handles declared extension settings. A declared field takes a whole number,
 text, a limit, or a map of names to text (`settings.map`), where unset reads as
@@ -90,23 +90,23 @@ documents keep their specialized owners and validation. See
 [persistence and recovery](#persistence-and-recovery) for the publication
 boundary and recovery limits.
 
-[`web_search/order.gleam`](../packages/albedo_ext_web_search/src/albedo_ext_web_search/order.gleam)
+[`web_search/order.gleam`](../extensions/web_search/src/albedo_ext_web_search/order.gleam)
 uses a pure update to save provider order and exclusions. It merges a caller's
 visible selection into the fresh saved values, retaining hidden provider slots
 and exclusions.
-[`selection.gleam`](../src/albedo/harness/extension/selection.gleam) also uses
-this API for global enablement, compaction strategy replacement, and raised
-context caps.
+[`selection.gleam`](../apps/albedo/src/albedo/harness/extension/selection.gleam)
+also uses this API for global enablement, compaction strategy replacement, and
+raised context caps.
 
 ## Session configuration and catalog
 
-[`session_configuration`](../src/albedo/daemon/session_configuration.gleam) owns
-persisted session preferences and selections.
-[`session_configure`](../src/albedo/daemon/session_configure.gleam) handles
-model and effort changes and validates the request before applying it. The
-command and HTTP paths use these owners. Settings groups that change composition
-are `extensions`, `mcp`, and `capabilities`, as defined by
-[`settings.composes`](../src/albedo/daemon/settings.gleam).
+[`session_configuration`](../apps/albedo/src/albedo/daemon/session_configuration.gleam)
+owns persisted session preferences and selections.
+[`session_configure`](../apps/albedo/src/albedo/daemon/session_configure.gleam)
+handles model and effort changes and validates the request before applying it.
+The command and HTTP paths use these owners. Settings groups that change
+composition are `extensions`, `mcp`, and `capabilities`, as defined by
+[`settings.composes`](../apps/albedo/src/albedo/daemon/settings.gleam).
 
 The saved session effort records intent: `inherit`, `default`, or an explicit
 level. A model change preserves that choice. An unsupported explicit level is

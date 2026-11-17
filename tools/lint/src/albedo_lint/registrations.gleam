@@ -50,8 +50,7 @@ pub type Allowed {
 
 const sdk = "packages/albedo_sdk/src/albedo_sdk/"
 
-const discord_manager =
-  "packages/albedo_ext_discord/src/albedo_ext_discord/manager.gleam"
+const discord_manager = "extensions/discord/src/albedo_ext_discord/manager.gleam"
 
 const clock = "packages/albedo_clock/src/albedo_clock.gleam"
 
@@ -271,7 +270,12 @@ pub fn in_scope(path: String) -> Bool {
     Ok(module) ->
       layout.is_sdk_module(module)
       || result.is_ok(layout.extension_of(path))
-      || result.is_ok(layout.package_of(path))
+      || {
+        case layout.package_of(path) {
+          Ok(#("apps/albedo", _)) | Error(Nil) -> False
+          Ok(_) -> True
+        }
+      }
     Error(Nil) -> False
   }
 }

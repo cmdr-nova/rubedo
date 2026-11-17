@@ -27,8 +27,8 @@ the list layout.
 
 Keep matcher behavior consistent with the
 [web matcher](../web/src/lib/format.ts) and the
-[shared search cases](../test/fixtures/search/cases.json). Change both clients
-when changing matching rules.
+[shared search cases](../apps/albedo/test/fixtures/search/cases.json). Change
+both clients when changing matching rules.
 
 ## Keep requests within their screen generation
 

@@ -18,9 +18,9 @@ func write(t *testing.T, path, content string) {
 }
 
 // The daemon hashes its own running tree with the same recipe; the shared
-// fixture in test/fixtures/build-digest pins both implementations together.
+// fixture in apps/albedo/test/fixtures/build-digest pins both implementations together.
 func TestDigestTreeMatchesTheSharedFixture(t *testing.T) {
-	fixture := filepath.Join("..", "..", "..", "test", "fixtures", "build-digest")
+	fixture := filepath.Join("..", "..", "..", "apps", "albedo", "test", "fixtures", "build-digest")
 	const want = "a8f2d0de5c26845d69d69f9a98111ab795b83d4ab24e6f18068b57145c13fe42"
 	if got := digestTree(fixture); got != want {
 		t.Fatalf("digestTree(fixture) = %q, want %q", got, want)
@@ -80,10 +80,10 @@ func TestAppDirRecognizesTheKnownLayouts(t *testing.T) {
 	}
 
 	checkout := filepath.Join(root, "checkout")
-	write(t, filepath.Join(checkout, "priv", "bin", "albedo-daemon"), "#!/bin/sh\n")
-	dev := filepath.Join(checkout, "build", "dev", "erlang", "albedo")
+	write(t, filepath.Join(checkout, "apps", "albedo", "priv", "bin", "albedo-daemon"), "#!/bin/sh\n")
+	dev := filepath.Join(checkout, "apps", "albedo", "build", "dev", "erlang", "albedo")
 	write(t, filepath.Join(dev, "ebin", "m.beam"), "beam")
-	if got := appDir(filepath.Join(checkout, "priv", "bin", "albedo-daemon")); got != dev {
+	if got := appDir(filepath.Join(checkout, "apps", "albedo", "priv", "bin", "albedo-daemon")); got != dev {
 		t.Fatalf("checkout bootstrap: appDir = %q", got)
 	}
 
@@ -99,8 +99,8 @@ func TestAppDirRecognizesTheKnownLayouts(t *testing.T) {
 
 func TestSelectedBuildLabelsAndDigestsTheCandidate(t *testing.T) {
 	checkout := t.TempDir()
-	write(t, filepath.Join(checkout, "priv", "bin", "albedo-daemon"), "#!/bin/sh\n")
-	write(t, filepath.Join(checkout, "build", "dev", "erlang", "albedo", "ebin", "m.beam"), "beam")
+	write(t, filepath.Join(checkout, "apps", "albedo", "priv", "bin", "albedo-daemon"), "#!/bin/sh\n")
+	write(t, filepath.Join(checkout, "apps", "albedo", "build", "dev", "erlang", "albedo", "ebin", "m.beam"), "beam")
 	t.Setenv("ALBEDO_BUILD", "")
 	t.Setenv("ALBEDO_DAEMON", "")
 
@@ -108,7 +108,7 @@ func TestSelectedBuildLabelsAndDigestsTheCandidate(t *testing.T) {
 	if identity.Build != "" {
 		t.Fatalf("unlabeled candidate carried a label: %q", identity.Build)
 	}
-	if want := digestTree(filepath.Join(checkout, "build", "dev", "erlang", "albedo")); identity.Digest != want {
+	if want := digestTree(filepath.Join(checkout, "apps", "albedo", "build", "dev", "erlang", "albedo")); identity.Digest != want {
 		t.Fatalf("candidate digest = %q, want the derived tree's %q", identity.Digest, want)
 	}
 

@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-HELPER = ROOT / "priv/python/albedo_pty.py"
+HELPER = ROOT / "python/albedo_pty.py"
 FLOOD = b"yes PTY_PROTOCOL | head -n 50000; echo DONE_$((1+1))\r"
 
 

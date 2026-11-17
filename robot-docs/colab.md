@@ -1,7 +1,6 @@
 # Colab
 
-The
-[Colab extension](../packages/albedo_ext_colab/src/albedo_ext_colab/extension.gleam)
+The [Colab extension](../extensions/colab/src/albedo_ext_colab/extension.gleam)
 depends on `remote`. It provides account login and the kernel's `colab` binding.
 See [the kernel](kernel.md) for execution context.
 
@@ -10,14 +9,14 @@ See [the kernel](kernel.md) for execution context.
 The extension's `colab.account` route calls `accounts.signed_in` and returns an
 access token and email to the kernel. The kernel does not need to read
 `creds.json`, but it does receive the token.
-[accounts.gleam](../packages/albedo_ext_colab/src/albedo_ext_colab/accounts.gleam)
-owns account selection and token handling.
+[accounts.gleam](../extensions/colab/src/albedo_ext_colab/accounts.gleam) owns
+account selection and token handling.
 
 ## Runtimes and connections
 
-[The Python plugin](../priv/python/albedo_plugins/colab.py) provides
-`instances`, `status`, `launch`, `stop`, and `connect`. `connect` fetches a
-current runtime listing, finds an SSH public key, registers an alias, and calls
+[The Python plugin](../python/albedo_plugins/colab.py) provides `instances`,
+`status`, `launch`, `stop`, and `connect`. `connect` fetches a current runtime
+listing, finds an SSH public key, registers an alias, and calls
 `remote.connect`. Its websocket proxy URL and public key reach the bridge
 through environment variables. The alias disables SSH host key checking for that
 connection.

@@ -16,7 +16,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 # Albedo's own sources and each workspace package's, where the SDK lives.
-SOURCES = [ROOT / "src", *sorted(ROOT.glob("packages/*/src"))]
+SOURCES = [
+    ROOT / "apps/albedo/src",
+    *sorted(ROOT.glob("packages/*/src")),
+    *sorted(ROOT.glob("extensions/*/src")),
+]
 
 
 def gleam_sources() -> list[Path]:
@@ -130,7 +134,7 @@ def schemas() -> dict[str, Schema]:
             pairs = _PAIR.findall(source[match.end() : end])
             added.setdefault(match.group(1), []).extend(pairs)
         dynamic = len(_CREATE_ANY.findall(sql)) - len(_CREATE.findall(sql))
-        if dynamic and relative != "src/albedo/daemon/operations.gleam":
+        if dynamic and relative != "apps/albedo/src/albedo/daemon/operations.gleam":
             raise AssertionError(f"{relative} builds a table name at runtime")
     result = {}
     for name, (columns, source, line) in created.items():

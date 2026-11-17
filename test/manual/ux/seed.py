@@ -62,8 +62,8 @@ def daemon_env(home: Path, daemon: str, parent: int) -> dict[str, str]:
 def fake_model_argv() -> tuple[list[str], dict[str, str]]:
     """fake_provider.py on replies.py: its argv after the interpreter, and its extra env."""
     return (
-        [str(ROOT / "test/e2e/fake_provider.py"), str(HERE / "replies.py")],
-        {"PYTHONPATH": f"{ROOT / 'test/e2e'}:{HERE}"},
+        [str(ROOT / "e2e/fake_provider.py"), str(HERE / "replies.py")],
+        {"PYTHONPATH": f"{ROOT / 'e2e'}:{HERE}"},
     )
 
 

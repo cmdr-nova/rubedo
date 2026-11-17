@@ -78,5 +78,11 @@ pub fn rule(index: Index) -> rule.Rule {
 /// package is never core: the SDK, the libraries and the extensions are
 /// packages, which declare what they import.
 fn is_core(path: String) -> Bool {
-  layout.is_source(path) && result.is_error(layout.package_of(path))
+  layout.is_source(path)
+  && {
+    case layout.package_of(path) {
+      Error(Nil) | Ok(#("apps/albedo", "albedo")) -> True
+      _ -> False
+    }
+  }
 }

@@ -1,8 +1,8 @@
 # Provider requests
 
 The daemon records provider attempts separately from the conversation
-transcript. [`requests.gleam`](../src/albedo/daemon/requests.gleam) owns the row
-schema, prefix hashing, recording, and queries.
+transcript. [`requests.gleam`](../apps/albedo/src/albedo/daemon/requests.gleam)
+owns the row schema, prefix hashing, recording, and queries.
 [`sdk/request_history`](../packages/albedo_sdk/src/albedo_sdk/request_history.gleam)
 owns the `Prefix` value type and the selection of a session's latest completed
 turn. These records support usage and cache analysis. They do not store request
@@ -16,7 +16,7 @@ contain reported usage, cost, stream observations, and response identifiers.
 Kinds include turn, summarizer, background, title, and side calls. `outcome`
 bounds HTTP and provider error details to 2,000 text scalars before adding a
 truncation marker. See
-[`Call`, `outcome`, and `record`](../src/albedo/daemon/requests.gleam).
+[`Call`, `outcome`, and `record`](../apps/albedo/src/albedo/daemon/requests.gleam).
 
 `record` returns a result, so a storage failure can prevent a row from being
 recorded. A row starts with a null transcript sequence. `attach_in` can attach
@@ -25,37 +25,37 @@ in the same store operation as the insert. Missing cost adds nothing.
 
 ## Prefix identity
 
-[`prefix`](../src/albedo/daemon/requests.gleam) hashes the instructions and tool
-definitions as the request head. It records the projected input count and, when
-projection replaces history, the count replaced and a hash of the replacement.
-`direct_prefix` describes calls outside session projection without a replacement
-identity. These hashes help compare requests without storing their bodies. They
-do not prove a provider cache hit.
+[`prefix`](../apps/albedo/src/albedo/daemon/requests.gleam) hashes the
+instructions and tool definitions as the request head. It records the projected
+input count and, when projection replaces history, the count replaced and a hash
+of the replacement. `direct_prefix` describes calls outside session projection
+without a replacement identity. These hashes help compare requests without
+storing their bodies. They do not prove a provider cache hit.
 
 ## Reading requests and usage
 
-[`page`](../src/albedo/daemon/requests.gleam) reads session rows with an ID
-cursor and time filter. `requests.last_turn` reads the latest completed turn row
-whose transcript sequence is attached, with the background calls that repeated
-its prefix. It selects that turn through the same statement as the narrower
-`request_history.last_turn` that extensions use, which reads it through core's
-`Requests` operations
+[`page`](../apps/albedo/src/albedo/daemon/requests.gleam) reads session rows
+with an ID cursor and time filter. `requests.last_turn` reads the latest
+completed turn row whose transcript sequence is attached, with the background
+calls that repeated its prefix. It selects that turn through the same statement
+as the narrower `request_history.last_turn` that extensions use, which reads it
+through core's `Requests` operations
 ([core table operations](extensions.md#core-table-operations)). The
-[session HTTP handler](../src/albedo/daemon/http_sessions.gleam) exposes the
-request listing. The
-[usage-hours migration](../src/albedo/daemon/migrations/usage_hours.gleam)
+[session HTTP handler](../apps/albedo/src/albedo/daemon/http_sessions.gleam)
+exposes the request listing. The
+[usage-hours migration](../apps/albedo/src/albedo/daemon/migrations/usage_hours.gleam)
 defines an insert trigger that aggregates calls, errors, and token counts by
 hour, profile, provider, account, model, and kind. See [quota](quota.md) for
 separately polled provider readings.
 
 ## Usage totals
 
-[`usage_hours.summary`](../src/albedo/daemon/usage_hours.gleam) reads hourly
-aggregates into day totals and per-profile, provider, account, and model
-summaries. It reports when its model or account lists are truncated. Day totals
-include all matching aggregate rows, including rows omitted from those lists.
-These are totals of recorded usage, not an independent measurement of provider
-billing.
+[`usage_hours.summary`](../apps/albedo/src/albedo/daemon/usage_hours.gleam)
+reads hourly aggregates into day totals and per-profile, provider, account, and
+model summaries. It reports when its model or account lists are truncated. Day
+totals include all matching aggregate rows, including rows omitted from those
+lists. These are totals of recorded usage, not an independent measurement of
+provider billing.
 
 ## Token counts
 
@@ -84,7 +84,7 @@ nothing, and each says why where its upstream is built.
 ## Image generation
 
 The
-[Codex image driver](../packages/albedo_ext_codex/src/albedo_ext_codex/imagegen.gleam)
+[Codex image driver](../extensions/codex/src/albedo_ext_codex/imagegen.gleam)
 does not record its calls through `requests.record`. Image generation is
 therefore absent from these request listings, recorded spend, and usage totals.
 Missing image usage does not establish that a call consumed no quota or incurred
@@ -115,10 +115,10 @@ traffic take
 [`network_context.connection_options`](../packages/albedo_sdk/src/albedo_sdk/network_context.gleam),
 directly or inside its `transport`, the calling process's
 [outbound route](network.md) with the roots albedo's
-[trust policy](../src/albedo/harness/trust.gleam) keeps, which the host lends
-through [host resources](runtime.md#host-resources). Do not open albedo's
-outbound connections with `albedo_http.options()`, which connects directly and
-trusts OTP's store unfiltered.
+[trust policy](../apps/albedo/src/albedo/harness/trust.gleam) keeps, which the
+host lends through [host resources](runtime.md#host-resources). Do not open
+albedo's outbound connections with `albedo_http.options()`, which connects
+directly and trusts OTP's store unfiltered.
 
 The
 [connection coordinator](../packages/albedo_http/src/albedo_http/connect.gleam)
@@ -142,9 +142,9 @@ rule as a typed `Invalid`. The
 [native adapter](../packages/albedo_http/src/albedo_http_ffi.erl) keeps only the
 receive that waits on one socket and the walk over untyped body iodata. The
 client's `destination` function returns the request URL unchanged. The offline
-Antigravity fixture in
-[`antigravity_support`](../test/e2e/antigravity_support.py) replaces it in the
-compiled module of a private build to route requests to a local server.
+Antigravity fixture in [`antigravity_support`](../e2e/antigravity_support.py)
+replaces it in the compiled module of a private build to route requests to a
+local server.
 
 Albedo builds its two kinds of part on that interface. A stored image's payload
 is a deferred part of its known base64 size, which
@@ -199,15 +199,15 @@ routes and trusted roots.
 ## Antigravity metadata
 
 The
-[Antigravity wire encoder](../packages/albedo_ext_antigravity/src/albedo_ext_antigravity/wire.gleam)
+[Antigravity wire encoder](../extensions/antigravity/src/albedo_ext_antigravity/wire.gleam)
 derives each session's cascade UUID from the Albedo session ID. Each session is
 its own root cascade, including forks and child sessions. The cascade UUID also
 starts the agent envelope's `requestId`. The
-[provider adapter](../packages/albedo_ext_antigravity/src/albedo_ext_antigravity/extension.gleam)
+[provider adapter](../extensions/antigravity/src/albedo_ext_antigravity/extension.gleam)
 keeps that envelope ID across a signature-only resend.
 
 The
-[counter owner](../packages/albedo_ext_antigravity/src/albedo_ext_antigravity/counter.gleam)
+[counter owner](../extensions/antigravity/src/albedo_ext_antigravity/counter.gleam)
 stores a random trajectory UUID and the next request index in
 `antigravity_request_state`, which Antigravity declares as its table.
 `ModelContext.storage` and `web_search.Query.storage` supply Antigravity's
@@ -220,7 +220,7 @@ and exhaustion prevent that send rather than resetting the counter. Losing the
 store stops the caller through the existing store failure boundary.
 
 The row survives restarts and history projection. Session deletion removes it.
-[Transfers exclude it](../packages/albedo_ext_antigravity/src/albedo_ext_antigravity/transfer.gleam)
+[Transfers exclude it](../extensions/antigravity/src/albedo_ext_antigravity/transfer.gleam)
 because the source can still send after export. A target with no local row
 starts a new trajectory at zero; an existing local row resumes its own
 trajectory and index. Cascade and session IDs stay unchanged across the move.
@@ -236,7 +236,7 @@ client's hash seed is unknown; Albedo uses its own session identity rather than
 a shared constant from a capture. Counter semantics are Albedo's explicit
 reservation policy, not a recovered native retry protocol.
 
-[Session naming](../src/albedo/daemon/session_naming.gleam) sets
+[Session naming](../apps/albedo/src/albedo/daemon/session_naming.gleam) sets
 [`Options.purpose`](../packages/albedo_model/src/albedo_model.gleam) to
 `SessionTitle`. Antigravity encodes it as `requestType: checkpoint` with a fresh
 `checkpoint/<uuid>` request ID and omits agent lifecycle labels. Other requests
@@ -244,12 +244,12 @@ default to `agent`. Purpose does not select a model or change instructions,
 tools, or input. It is not a generic JSON request field for other providers.
 
 The
-[identity module](../packages/albedo_ext_antigravity/src/albedo_ext_antigravity/identity.gleam)
+[identity module](../extensions/antigravity/src/albedo_ext_antigravity/identity.gleam)
 uses the hub user-agent family and the reference darwin/arm64 platform. The
 fallback release is 2.32.1, paired with build 1021296516. Only that release gets
 a `cl` field. Other cached or overridden versions omit it rather than claiming
 an unrelated build.
-[Model discovery](../packages/albedo_ext_antigravity/src/albedo_ext_antigravity/discovery.gleam)
+[Model discovery](../extensions/antigravity/src/albedo_ext_antigravity/discovery.gleam)
 still refreshes the version from the public updater manifest.
 `ALBEDO_ANTIGRAVITY_VERSION` overrides the inference and sign-in version, not
 discovery's manifest version.
@@ -262,11 +262,11 @@ when changing this metadata.
 ## Mistral wire projection
 
 The
-[Mistral wire module](../packages/albedo_ext_mistral/src/albedo_ext_mistral/wire.gleam)
+[Mistral wire module](../extensions/mistral/src/albedo_ext_mistral/wire.gleam)
 normalizes streamed thinking parts, projects replay for the current reasoning
 effort, and maps tool IDs before using the shared Chat Completions codec. It
 leaves stored replay unchanged. The
-[sign-in module](../packages/albedo_ext_mistral/src/albedo_ext_mistral/sign_in.gleam)
+[sign-in module](../extensions/mistral/src/albedo_ext_mistral/sign_in.gleam)
 builds the browser sign-in's requests and PKCE pair, checks that returned URLs
 stay under the console, builds the stored key account, and runs the status poll.
 See [sign-in ownership](auth.md#sign-in) for deadlines, input wakes, and
@@ -274,14 +274,14 @@ cancellation.
 
 ## Claude image uploads
 
-[`claude/files`](../packages/albedo_ext_claude/src/albedo_ext_claude/files.gleam)
-owns Files API multipart requests, response IDs and expiration, and inline
-fallback. It uses SDK HTTP requests and four linked concurrent workers. A reader
-or upload failure leaves that image inline while successful uploads remain
-reusable. Stopping the caller stops its workers. A stopped batch does not
-publish partial cache state. The provider extension still supplies the account
-identity, credential header, and approved endpoint. Uploads do not choose
-another credential destination.
+[`claude/files`](../extensions/claude/src/albedo_ext_claude/files.gleam) owns
+Files API multipart requests, response IDs and expiration, and inline fallback.
+It uses SDK HTTP requests and four linked concurrent workers. A reader or upload
+failure leaves that image inline while successful uploads remain reusable.
+Stopping the caller stops its workers. A stopped batch does not publish partial
+cache state. The provider extension still supplies the account identity,
+credential header, and approved endpoint. Uploads do not choose another
+credential destination.
 
 The persistent `claude-files.json` format remains an account object containing
 content keys and entries with `id`, `bytes`, and optional millisecond

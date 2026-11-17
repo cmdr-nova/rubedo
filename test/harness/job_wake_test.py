@@ -14,7 +14,7 @@ from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-KERNEL = ROOT / "priv" / "python" / "albedo_kernel.py"
+KERNEL = ROOT / "python" / "albedo_kernel.py"
 
 sys.path.insert(0, str(ROOT / "test"))
 import scratch  # noqa: E402

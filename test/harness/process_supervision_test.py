@@ -11,7 +11,7 @@ import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.join(ROOT, "priv", "python"))
+sys.path.insert(0, os.path.join(ROOT, "python"))
 
 import albedo_api  # noqa: E402
 import albedo_cells  # noqa: E402
@@ -310,7 +310,7 @@ class SupervisionTest(unittest.TestCase):
         import signal
         import subprocess
 
-        helper = os.path.join(ROOT, "priv", "python", "albedo_signal.py")
+        helper = os.path.join(ROOT, "python", "albedo_signal.py")
         code = (
             f"import sys; sys.path.insert(0, {os.path.dirname(helper)!r})\n"
             "import ctypes, runpy, signal, albedo_proc\n"

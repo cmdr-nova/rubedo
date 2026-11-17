@@ -1,0 +1,20 @@
+name = "albedo_ext_persistent_agent"
+version = "0.1.0"
+description = "The persistent_agent extension: first-person memory for an agent that lives across days"
+# The albedo repository's licence; see robot-docs/workspace-packages.md.
+licences = ["AGPL-3.0-only"]
+gleam = ">= 1.19.0"
+target = "erlang"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+sqlight = ">= 1.2.0 and < 2.0.0"
+albedo_bytes = { path = "../../packages/albedo_bytes" }
+albedo_clock = { path = "../../packages/albedo_clock" }
+albedo_lcm = { path = "../../packages/albedo_lcm" }
+albedo_model = { path = "../../packages/albedo_model" }
+albedo_process = { path = "../../packages/albedo_process" }
+albedo_sdk = { path = "../../packages/albedo_sdk" }
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

@@ -2,7 +2,7 @@
 [tools.glinter]
 stats = true
 warnings_as_errors = true
-include = ["src/", "test/"]
+include = ["apps/albedo/src/", "apps/albedo/test/", "packages/", "extensions/"]
 
 [tools.glinter.rules]
 avoid_panic = "error"

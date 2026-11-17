@@ -1,7 +1,7 @@
 # Context inspector
 
 The context inspector describes a prepared model request.
-[`context_snapshot.from_request`](../src/albedo/daemon/context_snapshot.gleam)
+[`context_snapshot.from_request`](../apps/albedo/src/albedo/daemon/context_snapshot.gleam)
 builds sections for present instructions, conversation history, and encoded tool
 schemas. The snapshot identifies the provider, model, protocol, and available
 compaction observation. See [compaction](compaction.md) for how a strategy
@@ -15,14 +15,15 @@ encoding. Section metadata includes item and byte counts. History inspection
 renders user text, assistant text, and tool output, but replaces images with
 metadata and opaque provider replay items with a marker. The inspector does not
 expose those payloads. See
-[`inspection_entry` and `input_omission`](../src/albedo/daemon/context_snapshot.gleam).
+[`inspection_entry` and `input_omission`](../apps/albedo/src/albedo/daemon/context_snapshot.gleam).
 
 A snapshot can be pending before a request has been prepared. A ready snapshot
 has an identity, section previews, and compaction information. Usage metadata
 can update the snapshot.
-[`session_run.gleam`](../src/albedo/daemon/session_run.gleam) captures the
-prepared request, and [`session.gleam`](../src/albedo/daemon/session.gleam)
-reads and can rebuild the snapshot.
+[`session_run.gleam`](../apps/albedo/src/albedo/daemon/session_run.gleam)
+captures the prepared request, and
+[`session.gleam`](../apps/albedo/src/albedo/daemon/session.gleam) reads and can
+rebuild the snapshot.
 
 The compaction information carries the request's `size`, a
 [`size.Total`](../packages/albedo_model/src/albedo_model/size.gleam) the
@@ -35,17 +36,17 @@ from text.
 ## Local API
 
 The session request handler in
-[`http_sessions.gleam`](../src/albedo/daemon/http_sessions.gleam) supports
-`summary` and `section` views. A section request requires `snapshot_id`,
-`section_id`, and `page`. A changed snapshot returns HTTP 410 with
-`context_changed`. An unknown section or page returns HTTP 404 with
+[`http_sessions.gleam`](../apps/albedo/src/albedo/daemon/http_sessions.gleam)
+supports `summary` and `section` views. A section request requires
+`snapshot_id`, `section_id`, and `page`. A changed snapshot returns HTTP 410
+with `context_changed`. An unknown section or page returns HTTP 404 with
 `context_section_unknown`. Request-list pagination parameters are rejected for
 these views.
 
-[`context_snapshot.page`](../src/albedo/daemon/context_snapshot.gleam) numbers
-pages from zero and caps each page at 8,000 Unicode scalars. A pending snapshot
-cannot provide a page. The terminal inspector consumes this interface in
-[`context_inspector.go`](../cli/internal/tui/context_inspector.go).
+[`context_snapshot.page`](../apps/albedo/src/albedo/daemon/context_snapshot.gleam)
+numbers pages from zero and caps each page at 8,000 Unicode scalars. A pending
+snapshot cannot provide a page. The terminal inspector consumes this interface
+in [`context_inspector.go`](../cli/internal/tui/context_inspector.go).
 
 ## Related pages
 

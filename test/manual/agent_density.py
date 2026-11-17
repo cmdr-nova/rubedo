@@ -24,7 +24,7 @@ import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "test/e2e"))
+sys.path.insert(0, str(ROOT / "e2e"))
 import harness  # noqa: E402
 from harness import Albedo, Daemon, Provider, python, text  # noqa: E402
 from inspect_support import Inspection  # noqa: E402

@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "priv" / "python"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 import albedo_ssh  # noqa: E402
 
 SCRIPT = "cat; echo to-stdout; echo to-stderr >&2; exit 3"
