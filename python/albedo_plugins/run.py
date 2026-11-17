@@ -24,7 +24,7 @@ from albedo_output import JobOutput, plain, read_window
 
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Generator, Mapping
-from typing import NoReturn, TypedDict, TypeVar, cast
+from typing import NoReturn, NotRequired, TypedDict, TypeVar, cast
 from albedo_api import (
     OUTPUT_PREVIEW,
     Host,
@@ -336,6 +336,7 @@ class PendingText:
 
 class _SavedJob(TypedDict):
     id: str
+    cell: NotRequired[str | None]
     argv: list[str]
     command: str
     exit_code: int | None
@@ -765,6 +766,7 @@ class Job(JobOutput):
             return None
         return {
             "id": self.id,
+            "cell": self.cell,
             "argv": self.argv,
             "command": self.command,
             "exit_code": self.exit_code,
@@ -786,6 +788,7 @@ class Job(JobOutput):
         job.source, job.feed, job.outlet = None, None, Outlet()
         job.outlet.close()
         job.id, job.capture = str(saved["id"]), capture
+        job.cell = saved.get("cell")
         job.argv, job.command = (
             list(saved["argv"]),
             str(saved["command"]),
