@@ -340,6 +340,35 @@ class ActivationTests(unittest.TestCase):
         self.assertEqual(calls_on(self.target), target_calls + 1)
         self.assertEqual(calls_on(self.app.daemon), source_calls)
 
+    def test_activation_preserves_the_targets_existing_inbox_order(self):
+        # An attached-only row stays queued without waking the session.
+        # A prepended row can have position zero and a later timestamp.
+        path = self.target.home / "albedo.sqlite"
+        with closing(sqlite3.connect(path)) as db, db:
+            db.executemany(
+                "INSERT INTO mail(id,recipient,sender_name,kind,body,created_at,"
+                "position,deliver) VALUES(?,?,'test','note',?,?,?,'attach')",
+                [
+                    ("earlier", self.neighbour, "earlier", 10, 1),
+                    ("prepended", self.neighbour, "prepended", 20, 0),
+                ],
+            )
+
+        def queue_ids():
+            queue = answer(
+                self.target, "GET", f"/extensions/mail/sessions/{self.neighbour}/queue"
+            )
+            return [item["id"] for item in queue["items"]]
+
+        self.assertEqual(queue_ids(), ["prepended", "earlier"])
+        session = self.app.session(name="unrelated transfer")
+        self.app.prompt(session, "history to transfer").close()
+        self.app.idle(session)
+        transfer, _, _ = self.moved(session)
+        self.activate(transfer)
+        self.assertIsNone(self.until(transfer, {"active"})["error"])
+        self.assertEqual(queue_ids(), ["prepended", "earlier"])
+
     def test_moved_rows_still_link_to_the_calls_that_produced_and_sent_them(self):
         session = self.app.session(name="links transfer")
         self.app.prompt(session, "a call made on the source").close()

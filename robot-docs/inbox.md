@@ -354,7 +354,9 @@ it was read; the copy splits it into `event` or `note` and its delivery. It
 keeps the `mail_remote` rows that cascade from the old table.
 [`pending_inputs_inbox`](../apps/albedo/src/albedo/storage/migrations/pending_inputs_inbox.gleam)
 moves inputs from the retired `pending_inputs` table into the inbox at startup,
-and again when a transfer from an older daemon activates. See
+and again for imported sessions when a transfer activates. Mail imported from a
+daemon that already assigned queue positions keeps those positions unless the
+same session also carries legacy pending inputs. See
 [storage migrations](migrations.md).
 
 ## Related pages

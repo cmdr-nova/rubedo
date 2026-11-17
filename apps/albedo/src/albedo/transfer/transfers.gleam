@@ -1689,7 +1689,18 @@ fn install(
   transact(ledger, id, Installing, fn(db, current) {
     // A daemon from before the inbox held every input sent its waiting
     // inputs in their old table.
-    use _ <- result.try(pending_inputs_inbox.move_in(db))
+    let unpositioned_mail =
+      list.any(current.manifest.entries, fn(entry) {
+        entry.kind == Rows
+        && entry.segment.owner == "core"
+        && entry.segment.name == "mail"
+        && !list.contains(entry.segment.columns, "position")
+      })
+    use _ <- result.try(pending_inputs_inbox.move_imported(
+      db,
+      current.manifest.sessions,
+      unpositioned_mail,
+    ))
     use _ <- result.try(store.run(
       db,
       // The transcript insert trigger counted every imported row on top of
