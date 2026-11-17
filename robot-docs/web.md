@@ -294,6 +294,16 @@ starts on the DOM renderer. Each WebGL terminal holds its own glyph atlas and
 canvas, so many open terminals cost more memory than they do on the DOM
 renderer.
 
+A canvas scaled with its window is a stretched bitmap, so a terminal on the
+board undoes the zoom it is drawn at, `zoomOf` its window: its box is that many
+times larger and scaled back down, and its font that many times bigger. Its text
+is then drawn at screen resolution, and pointer events land on the right cells:
+xterm divides a pointer's offset on screen by its unscaled cell size. The font
+follows 150 ms after the zoom stops changing, so a pinch stretches the old
+bitmap and rebuilds the glyph atlas once. This relies on the window's body being
+scaled with a transform: a CSS-zoomed ancestor changes the device-pixel size
+xterm reads for its canvas, and the text blurs.
+
 ## Moving a session
 
 `/cd` to another host's folder opens the

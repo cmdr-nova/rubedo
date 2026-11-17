@@ -41,6 +41,7 @@
     terminalId={data.terminalId}
     cwd={data.cwd}
     sessionId={data.sessionId}
+    windowId={id}
     onready={(found) => {
       ready = found;
       if (data.terminalId)

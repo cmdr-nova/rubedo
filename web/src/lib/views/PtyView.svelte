@@ -5,6 +5,7 @@
   import { WebLinksAddon } from '@xterm/addon-web-links';
   import { WebglAddon } from '@xterm/addon-webgl';
   import '@xterm/xterm/css/xterm.css';
+  import { boards } from '../boards.svelte';
   import { PtyClient, type TerminalReady } from '../terminals.svelte';
   import { prefs } from '../prefs.svelte';
   import { option } from '../keys';
@@ -14,15 +15,35 @@
     terminalId,
     cwd = '',
     sessionId = '',
+    windowId,
     onready,
     onexit,
   }: {
     terminalId: string;
     cwd?: string;
     sessionId?: string;
+    /** The board window it is drawn in, whose zoom it undoes. */
+    windowId?: string;
     onready?: (ready: TerminalReady) => void;
     onexit?: (code: number) => void;
   } = $props();
+
+  const FONT_SIZE = 13;
+  /** How long the zoom holds still before the text is drawn at it. */
+  const SETTLE = 150;
+
+  // A zoomed canvas is a stretched bitmap, so the terminal is drawn at the
+  // zoom it is shown at, in a box that many times larger scaled back down.
+  // Mid-pinch the old bitmap stretches; once the zoom holds still the font
+  // follows, and the glyph atlas is drawn again once per gesture.
+  const zoom = $derived((windowId && boards.board?.zoomOf(windowId)) || 1);
+  // svelte-ignore state_referenced_locally
+  let drawn = $state(zoom);
+  $effect(() => {
+    const next = zoom;
+    const timer = setTimeout(() => (drawn = next), SETTLE);
+    return () => clearTimeout(timer);
+  });
 
   let container = $state<HTMLElement>();
   let term: Terminal | null = null;
@@ -135,7 +156,7 @@
       fontFamily:
         prefs.fonts.code ||
         'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-      fontSize: 13,
+      fontSize: FONT_SIZE * drawn,
       lineHeight: 1.35,
       allowTransparency: true,
       drawBoldTextInBrightColors: true,
@@ -226,6 +247,13 @@
     error = client.error;
   });
 
+  $effect(() => {
+    const size = FONT_SIZE * drawn;
+    if (!term || term.options.fontSize === size) return;
+    term.options.fontSize = size;
+    fitTerminal();
+  });
+
   // Follow theme changes
   $effect(() => {
     prefs.resolved;
@@ -238,7 +266,14 @@
 </script>
 
 <div class="pty-view holds-wheel">
-  <div class="terminal-container" bind:this={container}></div>
+  <div class="terminal-container">
+    <div
+      class="screen"
+      bind:this={container}
+      style:--zoom={drawn}
+      style:transform={drawn === 1 ? undefined : `scale(${1 / drawn})`}
+    ></div>
+  </div>
 
   {#if error}
     <div class="error-banner">
@@ -295,10 +330,19 @@
     overflow: hidden;
   }
 
+  .screen {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: calc(100% * var(--zoom));
+    height: calc(100% * var(--zoom));
+    transform-origin: 0 0;
+  }
+
   :global(.terminal-container .xterm) {
     position: absolute;
     inset: 0;
-    padding: 8px 12px;
+    padding: calc(8px * var(--zoom)) calc(12px * var(--zoom));
   }
 
   :global(.pty-view .xterm .xterm-viewport) {
