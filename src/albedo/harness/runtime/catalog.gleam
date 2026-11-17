@@ -8,12 +8,14 @@ import albedo/harness/extension/selection
 import albedo/harness/instruction_files
 import albedo/harness/project_files
 import albedo/harness/settings/composition
+import albedo/harness/worktree
 import albedo_bytes/digest
 import albedo_bytes/term_codec
 import albedo_protect
 import albedo_sdk/capabilities
 import albedo_sdk/extension
 import albedo_sdk/follow
+import albedo_sdk/links
 import albedo_sdk/settings_store
 import albedo_sdk/skills/catalog as skills
 import albedo_sdk/skills/files as skill_files
@@ -117,7 +119,8 @@ fn failed(result: Result(a, String)) -> Result(a, Failure) {
 
 pub type Inputs {
   /// `saved` keys the stored choices and settings alone; `key` adds the
-  /// contents of every discovered source file.
+  /// contents of every discovered source file and the session workspace's
+  /// link group.
   Inputs(key: String, basis: String, saved: String)
 }
 
@@ -129,6 +132,7 @@ pub fn inputs(
   id: String,
 ) -> Result(Inputs, Failure) {
   use choices <- result.try(saved_choices(inventory, id))
+  use group <- result.try(link_group(inventory, choices.0))
   use saved <- result.try(native_saved(home) |> failed)
   use sources <- result.try(
     walk_sources(
@@ -140,7 +144,7 @@ pub fn inputs(
     |> failed,
   )
   Ok(Inputs(
-    fingerprint(string.inspect(#(choices, sources.0))),
+    fingerprint(string.inspect(#(choices, group, sources.0))),
     sources.1,
     fingerprint(string.inspect(#(choices, saved))),
   ))
@@ -156,6 +160,23 @@ pub fn saved_key(
   use choices <- result.try(saved_choices(inventory, id))
   use saved <- result.try(native_saved(home) |> failed)
   Ok(fingerprint(string.inspect(#(choices, saved))))
+}
+
+/// The workspaces linked with `workspace`, with their worktrees, as
+/// extensions read the group while they prepare (memory's snapshot holds
+/// each member's memory). A link made while a session prepares usually
+/// changes the key between `preparation.build_cached`'s two reads, so the
+/// recheck refuses the composition that read the old group. One made after
+/// the second read, or undone between the two, is not seen
+/// (robot-docs/runtime.md, "Preparation and kernels").
+fn link_group(
+  inventory: Inventory,
+  workspace: String,
+) -> Result(List(String), Failure) {
+  store.snapshot(inventory.ledger, fn(db) {
+    Ok(links.members(db, worktree.origins(), workspace))
+  })
+  |> failed
 }
 
 fn saved_choices(

@@ -674,19 +674,22 @@ pub fn extension_summaries(
   )
 }
 
-/// The `LinkedSummaryPlugin`s active in the session's loaded composition,
-/// for the host to run outside the runtime actor; none when no composition
-/// is loaded for it.
+/// The `LinkedSummaryPlugin`s active in each named session's loaded
+/// composition, for the host to run outside the runtime actor: none for a
+/// session with no composition loaded. One read for every session, so a
+/// link change takes one observation slot whatever its size. Waits at most
+/// `timeout` ms.
 pub fn linked_summaries(
   runtime: Runtime,
-  id: String,
-) -> Result(List(fn(List(String)) -> String), String) {
+  ids: List(String),
+  timeout: Int,
+) -> Result(List(#(String, List(fn(List(String)) -> String))), String) {
   call(
     runtime,
     admission.Observation,
     "",
-    runtime_state.LinkedSummaries(id, _),
-    10_000,
+    runtime_state.LinkedSummaries(ids, _),
+    timeout,
     Error,
   )
 }
@@ -1648,22 +1651,20 @@ fn serve(
       )
       continue(state)
     }
-    runtime_state.LinkedSummaries(id, reply) -> {
-      let composed = case
-        dict.get(state.sessions, id),
-        dict.get(state.compositions, id)
-      {
-        Ok(session), _ -> Ok(session.composition)
-        _, Ok(cached) -> Ok(cached.composition)
-        _, _ -> Error(Nil)
-      }
-      process.send(
-        reply,
-        Ok(case composed {
-          Ok(composed) -> selection.linked_summaries(composed)
-          Error(Nil) -> []
-        }),
-      )
+    runtime_state.LinkedSummaries(ids, reply) -> {
+      let found =
+        list.map(ids, fn(id) {
+          let composed = case
+            dict.get(state.sessions, id),
+            dict.get(state.compositions, id)
+          {
+            Ok(session), _ -> [session.composition]
+            _, Ok(cached) -> [cached.composition]
+            _, _ -> []
+          }
+          #(id, list.flat_map(composed, selection.linked_summaries))
+        })
+      process.send(reply, Ok(found))
       continue(state)
     }
     runtime_state.Peek(id, cwd, reply) ->

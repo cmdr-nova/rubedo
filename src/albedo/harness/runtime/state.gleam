@@ -485,9 +485,10 @@ pub type Message {
   /// A reported application outcome; worker death uses the same settlement.
   ReloadFinished(String, Reference, ReloadApplication, ReloadOutcome)
   Summaries(String, Subject(Result(List(extension.Summary), String)))
+  /// The `LinkedSummaryPlugin`s of each named session's loaded composition.
   LinkedSummaries(
-    String,
-    Subject(Result(List(fn(List(String)) -> String), String)),
+    List(String),
+    Subject(Result(List(#(String, List(fn(List(String)) -> String))), String)),
   )
   ObserveComposition(
     String,

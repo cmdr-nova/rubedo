@@ -40,6 +40,26 @@ linked groups read. `preparation.build_cached` builds the `worktrees` capability
 over the selection's providers and every declared extension's followers, and the
 kernel's routes get one over the composed extensions' providers.
 
+[`preparation.build_cached`](../src/albedo/harness/runtime/preparation.gleam)
+keys the session's inputs before it composes and again after, with
+[`catalog.inputs`](../src/albedo/harness/runtime/catalog.gleam): the saved
+choices and settings, the skill and instruction files, and the link group of the
+session's workspace, which extensions such as memory read while they prepare.
+When the two keys differ, the preparation closes the composition in its worker
+and fails with "composition inputs changed during preparation", so waiters for
+it get that error, and the session's next preparation reads the inputs as they
+are then. The runtime does not prepare it again by itself, so a run of changes
+cannot keep an open waiting: each preparation is one attempt.
+
+The recheck compares the inputs at two instants, so it catches most changes
+during a preparation, not all. A change after the second read but before the
+runtime publishes the composition, or one undone between the two reads, such as
+a link and an unlink, leaves the composition published with what it read. A
+composition already published is not refreshed when an input changes either.
+Either way the session reads the inputs as they are at its next open or reload;
+see [linked workspaces](workspaces.md#linked-workspaces) for how a link change
+reaches a loaded session.
+
 `prepared` extracts the kernel-free composition, instructions, and context from
 an open session. The runtime can inspect commands from a prepared composition
 without opening a kernel. The [session actor](sessions.md) decides when to

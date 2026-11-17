@@ -26,6 +26,7 @@ import albedo/daemon/http_transfers
 import albedo/daemon/http_wire
 import albedo/daemon/inspection
 import albedo/daemon/lifecycle
+import albedo/daemon/linked_summaries
 import albedo/daemon/listener
 import albedo/daemon/mail
 import albedo/daemon/moves
@@ -46,9 +47,7 @@ import albedo/harness/runtime
 import albedo/harness/worktree
 import albedo_clock
 import albedo_env
-import albedo_env/log
 import albedo_process/within
-import albedo_protect
 import albedo_sdk/credentials
 import albedo_sdk/extension
 import albedo_sdk/http_api as sdk_http_api
@@ -742,44 +741,11 @@ fn daemon(
     jobs.capability(config.home),
     locations.capability(),
     worktree.origins(),
-    fn(session, joined) { linked_summaries(host, session, joined) },
+    fn(recipients) {
+      linked_summaries.answer(host, recipients, linked_summaries.deadline_ms)
+    },
     extension.unscoped(runtime.ledger(host)),
   )
-}
-
-/// What `session`'s active extensions tell it about the workspaces that
-/// joined its link group (`extension.Daemon.linked_summaries`). The plugins
-/// run here, outside the runtime actor. A crash leaves its contribution out,
-/// and an unanswered runtime read leaves them all out: the note still goes.
-fn linked_summaries(
-  host: runtime.Runtime,
-  session: String,
-  joined: List(String),
-) -> List(String) {
-  case runtime.linked_summaries(host, session) {
-    Error(reason) -> {
-      log.warning(
-        "linked summaries for session " <> session <> " unavailable: " <> reason,
-      )
-      []
-    }
-    Ok(summaries) ->
-      list.filter_map(summaries, fn(summary) {
-        case albedo_protect.attempt(fn() { summary(joined) }) {
-          Ok("") -> Error(Nil)
-          Ok(text) -> Ok(text)
-          Error(reason) -> {
-            log.warning(
-              "a linked summary for session "
-              <> session
-              <> " crashed: "
-              <> reason,
-            )
-            Error(Nil)
-          }
-        }
-      })
-  }
 }
 
 fn daemon_route(

@@ -6,6 +6,7 @@ import albedo_sdk/http_api as api
 import albedo_sdk/input
 import albedo_sdk/location
 import albedo_web/etag
+import gleam/dict
 import gleam/dynamic/decode
 import gleam/http.{Delete, Get, Post}
 import gleam/http/request
@@ -273,13 +274,15 @@ fn joined(members: List(String), others: List(String)) -> List(Note) {
 }
 
 /// The note `session` reads: the change, then what its active extensions
-/// say about the workspaces that joined.
-fn told(daemon: extension.Daemon, session: String, note: Note) -> String {
-  let added = case note.joined {
-    [] -> []
-    joined -> daemon.linked_summaries(session, joined)
-  }
-  list.fold(added, note.text, fn(text, summary) { text <> " " <> summary })
+/// say about the workspaces that joined (`summaries`, by session).
+fn told(
+  summaries: dict.Dict(String, List(String)),
+  session: String,
+  note: Note,
+) -> String {
+  dict.get(summaries, session)
+  |> result.unwrap([])
+  |> list.fold(note.text, fn(text, summary) { text <> " " <> summary })
 }
 
 fn change(
@@ -298,6 +301,22 @@ fn change(
       list.find(notes, fn(note) { note.workspace == info.cwd })
       |> result.map(fn(note) { #(info.id, note) })
     })
+  // One host call answers every recipient within its deadline, so a slow
+  // summary for one session holds back no other session's note.
+  let summaries =
+    targets
+    |> list.filter_map(fn(target) {
+      case { target.1 }.joined {
+        [] -> Error(Nil)
+        joined -> Ok(extension.LinkedRecipient(target.0, joined))
+      }
+    })
+    |> fn(recipients) {
+      case recipients {
+        [] -> dict.new()
+        _ -> daemon.linked_summaries(recipients)
+      }
+    }
   let #(outcomes, _) =
     list.fold(targets, #([], 0), fn(state, target) {
       let outcome =
@@ -308,7 +327,7 @@ fn change(
             "links",
             "workspace links changed",
             "<system-note>"
-              <> told(daemon, target.0, target.1)
+              <> told(summaries, target.0, target.1)
               <> "</system-note>",
           ),
         )

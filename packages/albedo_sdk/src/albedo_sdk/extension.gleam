@@ -942,19 +942,31 @@ pub type Daemon {
     hosts: hosts.Hosts,
     /// The worktree origins linked workspace groups read (`sdk/links`).
     origins: worktree.Origins,
-    /// What the session named first hears about the workspaces that just
-    /// joined its link group, from each `LinkedSummaryPlugin` active in its
-    /// loaded composition, in registry order. A session with no composition
-    /// loaded here hears nothing, since the composition it prepares reads the
-    /// group as it is then. So does one whose contributing extension is
-    /// disabled, or quarantined because it failed to load or prepare. A
-    /// contribution that crashes is left out and logged, and an empty one is
-    /// dropped.
-    linked_summaries: fn(String, List(String)) -> List(String),
+    /// What each recipient hears about the workspaces that just joined its
+    /// link group, by session: the `LinkedSummaryPlugin`s active in its loaded
+    /// composition, in registry order. The host reads every recipient's
+    /// plugins in one runtime call, then runs every plugin side by side under
+    /// a guardian, so a plugin that crashes, or whose linked process dies,
+    /// costs only its own answer. It collects answers for a few seconds
+    /// after the read and then stops the plugins still running; that is a
+    /// collection deadline, not a bound on the whole call. A plugin that fails
+    /// or misses it is left out and logged, and an empty answer is dropped. A
+    /// recipient hears nothing from an extension disabled there, or
+    /// quarantined because it failed to load or prepare, and nothing at all
+    /// when it has no composition loaded, whose next preparation reads the new
+    /// group, or when the runtime read is refused or times out. A recipient
+    /// missing from the answer hears nothing.
+    linked_summaries: fn(List(LinkedRecipient)) -> Dict(String, List(String)),
     /// The store scoped to the extension whose service handles the request.
     /// `service` sets it before calling the handler.
     storage: storage.Storage,
   )
+}
+
+/// A session the links extension tells that `joined` joined its
+/// workspace's link group (`Daemon.linked_summaries`).
+pub type LinkedRecipient {
+  LinkedRecipient(session: String, joined: List(String))
 }
 
 pub type Extension {
@@ -1352,9 +1364,9 @@ pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
         capability.Sessions,
         daemon.linked_summaries,
       )
-      fn(_, _) {
+      fn(_) {
         let _ = refusal()
-        []
+        dict.new()
       }
     },
   )

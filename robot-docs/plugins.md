@@ -170,15 +170,32 @@ that just joined its workspace's [link group](workspaces.md#linked-workspaces).
 Its `summary` takes those workspaces and answers text that stands on its own
 after the links note's sentence, or `""` for nothing. Memory contributes the
 memory the session's next snapshot will hold for them. The links extension does
-not call it: it asks the host through `Daemon.linked_summaries` for each session
-it tells, under the `Sessions`
-[capability](extensions.md#extension-capabilities). The host runs the plugins of
-the extensions active in that session's loaded composition, in registry order,
-outside the runtime actor. A disabled or quarantined extension adds nothing, and
-neither does any extension of a session with no composition loaded, whose next
-preparation reads the group as it is then. A summary that crashes is left out
-and logged, and an unanswered runtime read leaves them all out; the note is
-posted either way.
+not call it: it asks the host once for every session it tells, through
+`Daemon.linked_summaries` and under the `Sessions`
+[capability](extensions.md#extension-capabilities), then posts each note. The
+host's [`linked_summaries`](../src/albedo/daemon/linked_summaries.gleam) reads
+every recipient's plugins in one runtime observation, from the extensions active
+in each loaded composition, in registry order. It then runs every plugin of
+every recipient side by side, outside the runtime actor, under one guardian
+process per call. The guardian traps exits and starts each plugin on a helper
+linked to itself, so a plugin that crashes, or whose linked child or port dies
+and takes it down, costs only its own answer; the caller only monitors the
+guardian. The caller collects answers for two seconds and then kills the
+guardian, whose helpers die with it, and a guardian whose caller stops kills
+itself and its helpers. The two seconds bound how long the caller waits for
+answers once the runtime has said which plugins apply, not the whole call:
+reading the plugins and starting the guardian come on top, and a busy scheduler
+stretches all of it. A plugin that fails or misses the deadline is left out and
+logged, and the notes are posted whatever the plugins did. A disabled or
+quarantined extension adds nothing. Neither does any extension of a session with
+no composition loaded, nor of any recipient when the runtime refuses or times
+out the read, for instance when its observation slots are full. Such a session
+learns of the joined workspaces from a composition prepared after the link. A
+preparation running when the link commits is usually refused rather than
+published, as [preparation and kernels](runtime.md#preparation-and-kernels)
+describes, but one can still publish the group it read, and a composition
+already loaded keeps its snapshot; both read the new group at the session's next
+open or reload.
 
 `SchedulePlugin` contributes a `due` callback, given the extension's storage
 handle, that returns the scheduled prompts due at a given time as

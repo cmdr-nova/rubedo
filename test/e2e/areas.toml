@@ -225,6 +225,7 @@
   "prompt_test.py",
   "worktrees_test.py",
 ]
+"src/albedo/daemon/linked_summaries.gleam" = ["links_test.py", "memory_test.py"]
 "src/albedo/harness/extensions/links/**" = ["links_test.py", "memory_test.py"]
 "src/albedo/harness/extensions/memory/**" = ["memory_test.py", "links_test.py"]
 "src/albedo/harness/extensions/agents/**" = [

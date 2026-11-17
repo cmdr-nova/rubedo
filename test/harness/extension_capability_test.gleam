@@ -287,7 +287,7 @@ fn daemon(ledger: store.Store) -> extension.Daemon {
     jobs.capability("/tmp"),
     locations.capability(),
     worktree.origins(),
-    fn(_, _) { ["linked"] },
+    fn(_) { dict.from_list([#("s", ["linked"])]) },
     extension.unscoped(ledger),
   )
 }
