@@ -785,13 +785,11 @@
   function holdAt(block: Element, share: number) {
     if (!scroller) return;
     const rect = block.getBoundingClientRect();
-    scrollTo(
-      scroller.scrollTop +
-        (rect.top +
-          share * rect.height -
-          scroller.getBoundingClientRect().top) /
-          zoom(),
-    );
+    const by =
+      (rect.top + share * rect.height - scroller.getBoundingClientRect().top) /
+      zoom();
+    // Any write ends a smooth scroll under way, even one to where it already is.
+    if (Math.abs(by) >= 0.5) scrollTo(scroller.scrollTop + by);
   }
 
   // The thread is watched as well as the view: maths, diagrams and images
