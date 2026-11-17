@@ -65,6 +65,14 @@ def whole_characters(data: bytes) -> int:
     return len(data)
 
 
+def continuation_bytes(data: bytes) -> int:
+    """Count the leading UTF-8 continuation bytes that a page can skip."""
+    skip = 0
+    while skip < min(3, len(data)) and data[skip] & 0xC0 == 0x80:
+        skip += 1
+    return skip
+
+
 def read_window(
     capture: OutputCapture, offset: int | None, limit: int, finished: bool
 ) -> tuple[int, int, str]:
@@ -91,9 +99,7 @@ def read_window(
             raise LookupError(str(error)) from error
     if offset is None:
         # A page that opens inside a character starts at the next one.
-        skip = 0
-        while skip < min(3, len(data)) and data[skip] & 0xC0 == 0x80:
-            skip += 1
+        skip = continuation_bytes(data)
         start, data = start + skip, data[skip:]
     if not (finished and start + len(data) == seen):
         data = data[: whole_characters(data)]

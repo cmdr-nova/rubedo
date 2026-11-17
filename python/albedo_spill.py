@@ -16,7 +16,7 @@ import sys
 import tempfile
 import types
 from collections.abc import Iterator, Sized
-from typing import Any, BinaryIO, cast
+from typing import BinaryIO, Protocol, TypeGuard, cast
 
 import albedo_api
 import albedo_capture
@@ -62,6 +62,13 @@ def _measure(value: object) -> int:
 
 def mebibytes(size: int) -> str:
     return albedo_memory.mebibytes(size)
+
+
+class _SpillCodec(Protocol):
+    """The shared state codec may use dill to reopen older spills."""
+
+    def load(self, file: BinaryIO) -> object: ...
+    def dump(self, value: object, file: BinaryIO) -> None: ...
 
 
 class Paged:
@@ -110,7 +117,9 @@ class Paged:
                 f"{self.path} is gone (spill files are kept for 14 days)"
             ) from None
 
-    def read(self, offset: int = 0, limit: int = albedo_api.OUTPUT_PREVIEW) -> Any:
+    def read(
+        self, offset: int = 0, limit: int = albedo_api.OUTPUT_PREVIEW
+    ) -> albedo_api.Text:
         """A page of at most `limit` bytes from byte `offset`, cut on
         characters; advance by the bytes the page used (`len(page.encode())`)."""
         self._require_text()
@@ -120,19 +129,15 @@ class Paged:
                 " page with offset="
             )
         data = self._bytes(offset, limit)
-        skip = 0
-        while (
-            skip < min(3, len(data))
-            and offset + skip < self.size
-            and data[skip] & 0xC0 == 0x80
-        ):
-            skip += 1  # a page that opens inside a character starts at the next
+        skip = albedo_output.continuation_bytes(
+            data[: max(0, min(3, self.size - offset))]
+        )
         data = data[skip:]
         if offset + skip + len(data) < self.size:
             data = data[: albedo_output.whole_characters(data)]
         return albedo_api.Text(data.decode("utf-8", errors="replace"))
 
-    def head(self, n: int = 4000, *, lines: int | None = None) -> Any:
+    def head(self, n: int = 4000, *, lines: int | None = None) -> albedo_api.Text:
         self._require_text()
         data = self._bytes(0, albedo_api.OUTPUT_PREVIEW)
         return albedo_api.excerpt(
@@ -143,7 +148,7 @@ class Paged:
             clipped=self.size > len(data),
         )
 
-    def tail(self, n: int = 4000, *, lines: int | None = None) -> Any:
+    def tail(self, n: int = 4000, *, lines: int | None = None) -> albedo_api.Text:
         self._require_text()
         start = max(0, self.size - albedo_api.OUTPUT_PREVIEW)
         data = self._bytes(start, albedo_api.OUTPUT_PREVIEW)
@@ -155,7 +160,7 @@ class Paged:
             clipped=start > 0,
         )
 
-    def __iter__(self) -> Iterator[Any]:
+    def __iter__(self) -> Iterator[str]:
         self._require_text()
         if self.kind == "bytes":
             raise TypeError("bytes on disk have no lines; page them with .read()")
@@ -163,7 +168,7 @@ class Paged:
             for line in file:
                 yield line.rstrip("\n") if self.kind == "lines" else line
 
-    def load(self) -> Any:
+    def load(self) -> object:
         """The value, whole. Refused when it is past the memory cap."""
         if self.size > albedo_memory.LIMIT:
             raise MemoryError(
@@ -173,7 +178,7 @@ class Paged:
             )
         if self.kind == "pickle":
             with open(self.path, "rb") as file:
-                return cast("Any", albedo_state.engine()[0]).load(file)
+                return cast(_SpillCodec, albedo_state.engine()[0]).load(file)
         with open(self.path, "rb") as file:
             data = file.read()
         if self.kind == "bytes":
@@ -197,7 +202,7 @@ def _write_text(file: BinaryIO, text: str) -> None:
         _ = file.write(text[start : start + WRITE_CHUNK].encode("utf-8"))
 
 
-def _is_lines(value: object) -> bool:
+def _is_lines(value: object) -> TypeGuard[list[str] | tuple[str, ...]]:
     return (
         isinstance(value, (list, tuple))
         and bool(value)
@@ -214,11 +219,12 @@ def move(name: str, value: object) -> Paged | None:
     if albedo_capture.SPILL_DIR is None:
         return None
     length = len(value) if isinstance(value, Sized) else None
+    lines = value if _is_lines(value) else None
     if isinstance(value, str):
         kind, suffix, container = "text", ".txt", ""
     elif isinstance(value, (bytes, bytearray)):
         kind, suffix, container = "bytes", ".bin", ""
-    elif _is_lines(value):
+    elif lines is not None:
         kind, suffix, container = "lines", ".txt", type(value).__name__
     else:
         kind, suffix, container = "pickle", ".pkl", type(value).__name__
@@ -232,12 +238,11 @@ def move(name: str, value: object) -> Paged | None:
                 _write_text(file, value)
             elif isinstance(value, (bytes, bytearray)):
                 _ = file.write(value)
-            elif kind == "lines":
-                lines = cast("list[str]", value)
+            elif lines is not None:
                 for start in range(0, len(lines), 100_000):
                     _write_text(file, "\n".join(lines[start : start + 100_000]) + "\n")
             else:
-                cast("Any", albedo_state.engine()[0]).dump(value, file)
+                cast(_SpillCodec, albedo_state.engine()[0]).dump(value, file)
         return Paged(path, kind, os.path.getsize(path), length, container)
     except BaseException:
         try:

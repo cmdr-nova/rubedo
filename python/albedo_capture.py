@@ -132,10 +132,10 @@ class Capture:
         """Append `data` to the spill file, opening it with everything before
         it on the first write past the spill threshold. Unbuffered, so a backgrounded
         cell's file reads live. A file that will not open leaves `spill` unset."""
-        if self._spill_file is None:
-            if self.spill is not None or self.spilled or SPILL_DIR is None:
-                return  # closed, full, refused, or failed
-            try:
+        try:
+            if self._spill_file is None:
+                if self.spill is not None or self.spilled or SPILL_DIR is None:
+                    return  # closed, full, refused, or failed
                 fd, path = self._new_spill_file()
                 self._spill_file = os.fdopen(fd, "wb", buffering=0)
                 self.spill = path
@@ -144,12 +144,6 @@ class Capture:
                 self.spilled = self._spill_file.write(prefix)
                 if self.spilled != len(prefix):
                     raise OSError("incomplete output spill write")
-            except OSError:
-                self.end_spill()
-                self.spilled = -1  # do not retry after losing bytes
-                self.spill = None
-                return
-        try:
             piece = data[: SPILL_LIMIT - self.spilled]
             written = self._spill_file.write(piece)
             self.spilled += written
@@ -158,7 +152,7 @@ class Capture:
         except OSError:
             self.end_spill()
             self.spill = None  # a file missing its end is not offered
-            self.spilled = -1
+            self.spilled = -1  # do not retry after losing bytes
             return
         if self.spilled >= SPILL_LIMIT:
             self.end_spill()
@@ -246,14 +240,15 @@ class Capture:
         if limit <= 0 or offset >= self.seen:
             return b""
         end = min(offset + limit, self.seen)
+        size = end - offset
         if end <= len(self.data):
             return bytes(self.data[offset:end])
         if self.spill is None or end > self.spilled:
             raise ValueError("requested output was not retained")
         with open(self.spill, "rb") as file:
             file.seek(offset)
-            data = file.read(end - offset)
-        if len(data) != end - offset:
+            data = file.read(size)
+        if len(data) != size:
             raise OSError(f"output spill file is incomplete: {self.spill}")
         return data
 
