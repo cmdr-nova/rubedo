@@ -87,6 +87,19 @@ CHATS = [
     ),
     ("tools and file edits", "beta", ["run a tool", "edit the files", "hi"]),
     ("a failing turn", "beta", ["this will fail"]),
+    (
+        "a huge chat",
+        "beta",
+        [
+            "long please",
+            "show me some code",
+            "a table please",
+            "run a tool",
+            "edit the files",
+            "think about where this goes",
+        ]
+        * 10,
+    ),
     *(
         (f"short {n}", "alpha" if i % 2 else "beta", ["hi"])
         for i, n in enumerate(["one", "two", "three", "four", "five"])
