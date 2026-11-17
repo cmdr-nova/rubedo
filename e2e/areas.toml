@@ -292,6 +292,9 @@
   "side_questions_test.py",
 ]
 "apps/albedo/src/albedo/http/http_terminals.gleam" = ["terminals_test.py"]
+"apps/albedo/src/albedo/http/http_transcript.gleam" = [
+  "history_content_test.py",
+]
 "apps/albedo/src/albedo/http/webhook_intake.gleam" = [
   "webhooks_test.py",
   "move_checklist_test.py",

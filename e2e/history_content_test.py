@@ -1,10 +1,13 @@
 """Durable transcript content, checkpoint forks, and retained execution traces."""
 
+import base64
 import json
 import re
+import struct
 import sqlite3
 import urllib.error
 import urllib.parse
+import zlib
 
 from harness import Albedo, Provider, Reply, exclusive, operation_id, python, text
 
@@ -667,3 +670,152 @@ class HistoryContentTests(IntegrationScenario):
                 turn2_stdout,
                 r"\[row #1 · \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\]\\n\[user\]\\npre-upgrade prompt",
             )
+
+    def test_history_image_edge_resizes_larger_images_and_rejects_invalid_values(self):
+        def make_png(width, height):
+            def chunk(kind, data):
+                body = kind + data
+                return (
+                    struct.pack(">I", len(data))
+                    + body
+                    + struct.pack(">I", zlib.crc32(body))
+                )
+
+            rows = b"".join(b"\x00" + b"\x60\x90\xc0" * width for _ in range(height))
+            return (
+                b"\x89PNG\r\n\x1a\n"
+                + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(rows))
+                + chunk(b"IEND", b"")
+            )
+
+        def png_size(data):
+            self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"))
+            return struct.unpack(">II", data[16:24])
+
+        self.provider.script = lambda _: text("received")
+        app = self.app_for("responses")
+        session = app.session()
+        big_png = make_png(1024, 512)
+        small_png = make_png(120, 60)
+        with app.api(
+            f"/sessions/{session}/inputs/{operation_id()}",
+            {
+                "kind": "message",
+                "text": "check both sizes",
+                "images": [
+                    {
+                        "mime_type": "image/png",
+                        "data": base64.b64encode(big_png).decode(),
+                    },
+                    {
+                        "mime_type": "image/png",
+                        "data": base64.b64encode(small_png).decode(),
+                    },
+                ],
+            },
+            method="PUT",
+        ) as resp:
+            self.assertEqual(resp.status, 202)
+        app.idle(session, timeout=90)
+
+        user_entry = next(
+            entry for entry in self.history(app, session) if entry["kind"] == "user"
+        )
+        urls = [
+            part["image"]["reference"]["url"]
+            for part in user_entry["content"]
+            if part["kind"] == "image"
+        ]
+        self.assertEqual(len(urls), 2)
+        big_url, small_url = urls
+
+        with app.api(big_url) as resp:
+            self.assertEqual(resp.headers["cache-control"], "no-store")
+            self.assertEqual(resp.headers["content-type"], "image/png")
+            self.assertEqual(resp.read(), big_png)
+
+        with app.api(f"{big_url}?edge=256") as resp:
+            self.assertEqual(resp.headers["cache-control"], "no-store")
+            self.assertEqual(resp.headers["content-type"], "image/png")
+            fitted_256 = resp.read()
+        self.assertEqual(png_size(fitted_256), (256, 128))
+        self.assertLess(len(fitted_256), len(big_png))
+
+        with app.api(f"{big_url}?edge=256") as resp:
+            self.assertEqual(resp.read(), fitted_256)
+
+        with app.api(f"{big_url}?edge=512") as resp:
+            self.assertEqual(png_size(resp.read()), (512, 256))
+
+        with app.api(f"{small_url}?edge=256") as resp:
+            self.assertEqual(resp.read(), small_png)
+
+        for bad_query in ("?edge=300", "?edge=abc", "?edge=", "?unknown=1"):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                app.api(f"{big_url}{bad_query}")
+            self.assertEqual(ctx.exception.code, 400)
+
+    @exclusive
+    def test_history_image_edge_thumbnail_persists_across_daemon_restart(self):
+        def make_png(width, height):
+            def chunk(kind, data):
+                body = kind + data
+                return (
+                    struct.pack(">I", len(data))
+                    + body
+                    + struct.pack(">I", zlib.crc32(body))
+                )
+
+            rows = b"".join(b"\x00" + b"\x40\x80\xc0" * width for _ in range(height))
+            return (
+                b"\x89PNG\r\n\x1a\n"
+                + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(rows))
+                + chunk(b"IEND", b"")
+            )
+
+        provider = Provider(lambda _: text("ok"))
+        self.addCleanup(provider.close)
+        with Albedo(provider, protocol="responses") as app:
+            session = app.session()
+            big_png = make_png(1024, 512)
+            with app.api(
+                f"/sessions/{session}/inputs/{operation_id()}",
+                {
+                    "kind": "message",
+                    "text": "persist thumb",
+                    "images": [
+                        {
+                            "mime_type": "image/png",
+                            "data": base64.b64encode(big_png).decode(),
+                        }
+                    ],
+                },
+                method="PUT",
+            ) as resp:
+                self.assertEqual(resp.status, 202)
+            app.idle(session, timeout=90)
+
+            user_entry = next(
+                entry for entry in self.history(app, session) if entry["kind"] == "user"
+            )
+            url = next(
+                part["image"]["reference"]["url"]
+                for part in user_entry["content"]
+                if part["kind"] == "image"
+            )
+            with app.api(f"{url}?edge=256") as resp:
+                fitted = resp.read()
+            self.assertEqual(struct.unpack(">II", fitted[16:24]), (256, 128))
+
+            with sqlite3.connect(app.home / "albedo.sqlite") as db:
+                rows = db.execute(
+                    "SELECT edge, mime_type, data FROM image_thumbnails"
+                ).fetchall()
+            self.assertEqual(rows, [(256, "image/png", fitted)])
+
+            app.restart()
+            with app.api(f"{url}?edge=256") as resp:
+                after_restart = resp.read()
+            self.assertEqual(after_restart, fitted)

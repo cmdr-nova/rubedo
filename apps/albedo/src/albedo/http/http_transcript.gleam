@@ -8,11 +8,13 @@ import albedo/http/http_api
 import albedo/http/http_history
 import albedo/refusal.{type Refusal}
 import albedo/session/session_lookup
+import albedo/storage/images as stored_images
 import albedo_bytes/scalars
 import albedo_model as types
 import albedo_sdk/history
 import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/images
+import albedo_sdk/renderer
 import albedo_sdk/store
 import albedo_web/etag
 import gleam/bytes_tree
@@ -697,7 +699,66 @@ fn part_text(part: http_history.Part) -> Result(String, String) {
   }
 }
 
-/// One image field's decoded bytes with its own MIME type.
+fn edge_parameter(
+  fields: List(#(String, String)),
+) -> Result(Option(Int), sdk_http_api.Failure) {
+  case list.key_find(fields, "edge") {
+    Error(_) -> Ok(None)
+    Ok("256") -> Ok(Some(256))
+    Ok("512") -> Ok(Some(512))
+    Ok("1024") -> Ok(Some(1024))
+    Ok(_) -> Error(sdk_http_api.invalid("edge must be 256, 512, or 1024"))
+  }
+}
+
+fn fitted_image(
+  ledger: store.Store,
+  image: types.Image,
+  bytes: BitArray,
+  requested_edge: Option(Int),
+) -> #(String, BitArray) {
+  let #(mime, width, height, _) = types.image_meta(image)
+  case requested_edge {
+    Some(edge) ->
+      case int.max(width, height) > edge {
+        False -> #(mime, bytes)
+        True ->
+          case types.image_data(image) {
+            types.StoredData(hash:, ..) ->
+              case stored_images.thumbnail(ledger, hash, edge) {
+                Ok(Some(cached)) -> cached
+                Ok(None) | Error(_) ->
+                  case renderer.fit_bytes(bytes, edge) {
+                    Ok(#(fitted_mime, fitted_bytes, _, _, _)) -> {
+                      let _ =
+                        stored_images.save_thumbnail(
+                          ledger,
+                          hash,
+                          edge,
+                          fitted_mime,
+                          fitted_bytes,
+                        )
+                      #(fitted_mime, fitted_bytes)
+                    }
+                    Error(_) -> #(mime, bytes)
+                  }
+              }
+            types.InlineData(_) ->
+              case renderer.fit_bytes(bytes, edge) {
+                Ok(#(fitted_mime, fitted_bytes, _, _, _)) -> #(
+                  fitted_mime,
+                  fitted_bytes,
+                )
+                Error(_) -> #(mime, bytes)
+              }
+          }
+      }
+    None -> #(mime, bytes)
+  }
+}
+
+/// One image field's decoded bytes with its own MIME type, optionally fitted to
+/// an `edge` bound (256, 512, or 1024 px) when larger.
 pub fn image(
   storage: Result(store.Store, Refusal),
   id: String,
@@ -706,7 +767,8 @@ pub fn image(
   req: request.Request(BitArray),
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
-    use _ <- result.try(sdk_http_api.parameters(req, []))
+    use fields <- result.try(sdk_http_api.parameters(req, ["edge"]))
+    use edge <- result.try(edge_parameter(fields))
     use ledger <- result.try(storage |> result.map_error(refusal.failure))
     use entry <- result.try(history_entry(ledger, id, entry_id))
     use image <- result.try(
@@ -730,11 +792,12 @@ pub fn image(
         "entry image is unavailable",
       )),
     )
+    let #(mime, body) = fitted_image(ledger, image, bytes, edge)
     Ok(
       response.new(200)
-      |> response.set_header("content-type", types.image_meta(image).0)
+      |> response.set_header("content-type", mime)
       |> response.set_header("cache-control", "no-store")
-      |> response.set_body(mist.Bytes(bytes_tree.from_bit_array(bytes))),
+      |> response.set_body(mist.Bytes(bytes_tree.from_bit_array(body))),
     )
   }
   http_api.answer(outcome)

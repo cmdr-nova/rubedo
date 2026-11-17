@@ -86,12 +86,23 @@ pub fn fit(
   data: String,
   edge: Int,
 ) -> Result(#(String, String, Int, Int, Int), String) {
+  use bytes <- result.try(
+    bit_array.base64_decode(data)
+    |> result.replace_error("the image could not be fitted"),
+  )
+  use #(kind, image, width, height, size) <- result.map(fit_bytes(bytes, edge))
+  #(kind, bit_array.base64_encode(image, True), width, height, size)
+}
+
+/// `bytes`, an image payload, scaled so neither edge passes `edge`, as its
+/// MIME type, decoded bytes, width, height, and byte size.
+pub fn fit_bytes(
+  bytes: BitArray,
+  edge: Int,
+) -> Result(#(String, BitArray, Int, Int, Int), String) {
   let crashed = "the image could not be fitted"
   use scratch <- in_scratch("albedo-fit-", crashed)
   let input = join(scratch, "in")
-  use bytes <- result.try(
-    bit_array.base64_decode(data) |> result.replace_error(crashed),
-  )
   use Nil <- result.try(case write_bytes(input, bytes) == ok() {
     True -> Ok(Nil)
     False -> Error(crashed)
@@ -103,13 +114,7 @@ pub fn fit(
     Image(path:, width:, height:) ->
       case read_file(path) {
         Ok(image) ->
-          Ok(#(
-            mime(path),
-            bit_array.base64_encode(image, True),
-            width,
-            height,
-            bit_array.byte_size(image),
-          ))
+          Ok(#(mime(path), image, width, height, bit_array.byte_size(image)))
         Error(_) -> Error(crashed)
       }
     _ -> Error("unparseable renderer output")

@@ -979,7 +979,7 @@ export interface paths {
         };
         /**
          * Read one image field as its own bytes
-         * @description Image references in history point here. The body is the stored image itself, not base64, and is never content-coded.
+         * @description Image references in history point here. The body is the stored image itself, not base64, and is never content-coded. When `edge` is given and either dimension exceeds it, the response is scaled down so its longer edge equals `edge`; smaller images are returned untouched.
          */
         get: operations["getHistoryImage"];
         put?: never;
@@ -8929,7 +8929,10 @@ export interface operations {
     };
     getHistoryImage: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Optional longer-edge pixel bound for thumbnail previews. Images already within this bound are returned unchanged. */
+                edge?: 256 | 512 | 1024;
+            };
             header?: never;
             path: {
                 session_id: components["schemas"]["ID"];

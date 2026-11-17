@@ -2,6 +2,7 @@
 import albedo/history/conversation
 import albedo/runtime
 import albedo/session/family
+import albedo/storage/images as stored_images
 import albedo/storage/migrations/image_store
 import albedo_clock
 import albedo_model as types
@@ -14,7 +15,7 @@ import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/dynamic/decode
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleeunit/should
 import sqlight
 
@@ -258,5 +259,46 @@ pub fn fingerprints_ignore_where_a_payload_lives_test() -> Nil {
   |> should.equal(fingerprint(#("source", inline)))
   image_codec.legacy_fingerprint(#("source", stored))
   |> should.equal(Ok(old_fingerprint("source", "look", png)))
+  cleanup(path)
+}
+
+pub fn thumbnails_store_by_hash_and_edge_and_release_with_parent_image_test() -> Nil {
+  let #(path, ledger) = ledger()
+  let assert Ok(_) = family.initialise(ledger)
+  let assert Ok(_) = conversation.create(ledger, session("s"))
+  let assert Ok(_) =
+    conversation.commit(
+      ledger,
+      "s",
+      [types.UserImage("look", [test_image()])],
+      session_info.Idle,
+    )
+  let assert [types.UserImage(_, [image])] = loaded(ledger, "s")
+  let assert types.StoredData(hash, _, _) = types.image_data(image)
+
+  stored_images.thumbnail(ledger, hash, 256) |> should.equal(Ok(None))
+  let thumb = <<"thumb-256":utf8>>
+  stored_images.save_thumbnail(ledger, hash, 256, "image/png", thumb)
+  |> should.equal(Ok(Nil))
+  stored_images.thumbnail(ledger, hash, 256)
+  |> should.equal(Ok(Some(#("image/png", thumb))))
+  stored_images.thumbnail(ledger, hash, 512) |> should.equal(Ok(None))
+
+  let assert Ok(snap) = conversation.capture(ledger, "s")
+  let assert Ok(claim) =
+    family.claim_deletion(
+      ledger,
+      family.DeletionRequest(
+        "s",
+        snap.configuration.revision,
+        snap.family.revision,
+        False,
+      ),
+      "delete-s",
+      albedo_clock.monotonic_ms() + 5000,
+    )
+  let assert Ok(_) = conversation.delete_claimed(ledger, "s", claim, [])
+  count(ledger, "SELECT count(*) FROM images") |> should.equal(0)
+  count(ledger, "SELECT count(*) FROM image_thumbnails") |> should.equal(0)
   cleanup(path)
 }

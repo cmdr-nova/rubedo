@@ -5157,6 +5157,12 @@ type GetHistoryContentParams struct {
 	Next *Next `form:"next,omitempty" json:"next,omitempty"`
 }
 
+// GetHistoryImageParams defines parameters for GetHistoryImage.
+type GetHistoryImageParams struct {
+	// Edge Optional longer-edge pixel bound for thumbnail previews. Images already within this bound are returned unchanged.
+	Edge *int64 `form:"edge,omitempty" json:"edge,omitempty"`
+}
+
 // PutInputParams defines parameters for PutInput.
 type PutInputParams struct {
 	// AlbedoAttachmentToken Required for kind acp creation and for input or scoped cancellation in an ACP session. Also authorizes compaction and scoped execution configuration patches by an ACP attachment holder. Ordinary creation ignores this header. Input, scoped cancellation, compaction for ACP sessions, and configuration patches parse and reject malformed supplied values. Not part of the durable intent.
@@ -6748,10 +6754,10 @@ type ClientInterface interface {
 
 	// GetHistoryImage Read one image field as its own bytes
 	//
-	// Image references in history point here. The body is the stored image itself, not base64, and is never content-coded.
+	// Image references in history point here. The body is the stored image itself, not base64, and is never content-coded. When `edge` is given and either dimension exceeds it, the response is scaled down so its longer edge equals `edge`; smaller images are returned untouched.
 	//
 	// Corresponds with GET /sessions/{session_id}/history/{entry_id}/{field} (the `GetHistoryImage` operationId).
-	GetHistoryImage(ctx context.Context, sessionID ID, entryID ID, field string, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetHistoryImage(ctx context.Context, sessionID ID, entryID ID, field string, params *GetHistoryImageParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetInput Read a durable input outcome
 	//
@@ -9976,11 +9982,11 @@ func (c *Client) GetHistoryContent(ctx context.Context, sessionID ID, entryID ID
 
 // GetHistoryImage Read one image field as its own bytes
 //
-// Image references in history point here. The body is the stored image itself, not base64, and is never content-coded.
+// Image references in history point here. The body is the stored image itself, not base64, and is never content-coded. When `edge` is given and either dimension exceeds it, the response is scaled down so its longer edge equals `edge`; smaller images are returned untouched.
 //
 // Corresponds with GET /sessions/{session_id}/history/{entry_id}/{field} (the `GetHistoryImage` operationId).
-func (c *Client) GetHistoryImage(ctx context.Context, sessionID ID, entryID ID, field string, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetHistoryImageRequest(c.Server, sessionID, entryID, field)
+func (c *Client) GetHistoryImage(ctx context.Context, sessionID ID, entryID ID, field string, params *GetHistoryImageParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetHistoryImageRequest(c.Server, sessionID, entryID, field, params)
 	if err != nil {
 		return nil, err
 	}
@@ -17459,7 +17465,7 @@ func NewGetHistoryContentRequest(server string, sessionID ID, entryID ID, params
 }
 
 // NewGetHistoryImageRequest constructs an http.Request for the GetHistoryImage method
-func NewGetHistoryImageRequest(server string, sessionID ID, entryID ID, field string) (*http.Request, error) {
+func NewGetHistoryImageRequest(server string, sessionID ID, entryID ID, field string, params *GetHistoryImageParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -17496,6 +17502,33 @@ func NewGetHistoryImageRequest(server string, sessionID ID, entryID ID, field st
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Edge != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "edge", *params.Edge, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)

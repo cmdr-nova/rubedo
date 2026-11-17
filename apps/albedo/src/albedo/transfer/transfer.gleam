@@ -157,6 +157,10 @@ pub fn adapter() -> transfer.Adapter {
           "daemon-wide markers of upgrades this home applied",
         ),
         transfer.Excluded(
+          "image_thumbnails",
+          "derived thumbnail variants rebuilt on demand from images",
+        ),
+        transfer.Excluded(
           "breaking_migrations",
           "upgrades this home ran that older daemons cannot read; the target records its own",
         ),

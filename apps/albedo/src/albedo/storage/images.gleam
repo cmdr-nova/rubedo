@@ -17,14 +17,14 @@ import albedo_sdk/transcript_codec
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/list
-import gleam/option.{type Option, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import sqlight
 
 /// The partial index holds only legacy TEXT payloads, so the boot-time
 /// conversion check reads an empty index instead of every image row.
 pub const schema =
-  "CREATE TABLE IF NOT EXISTS images(hash TEXT PRIMARY KEY,data BLOB NOT NULL); CREATE INDEX IF NOT EXISTS images_text_data ON images(hash) WHERE typeof(data)='text'; CREATE TABLE IF NOT EXISTS migrations(name TEXT PRIMARY KEY,applied_at INTEGER NOT NULL);"
+  "CREATE TABLE IF NOT EXISTS images(hash TEXT PRIMARY KEY,data BLOB NOT NULL); CREATE INDEX IF NOT EXISTS images_text_data ON images(hash) WHERE typeof(data)='text'; CREATE TABLE IF NOT EXISTS image_thumbnails(hash TEXT NOT NULL REFERENCES images(hash) ON DELETE CASCADE,edge INTEGER NOT NULL,mime_type TEXT NOT NULL,data BLOB NOT NULL,PRIMARY KEY(hash,edge)); CREATE TABLE IF NOT EXISTS migrations(name TEXT PRIMARY KEY,applied_at INTEGER NOT NULL);"
 
 /// The reads and writes `core_store.tables` gathers for `sdk/images`.
 pub fn operations() -> core_tables.Images {
@@ -58,6 +58,52 @@ fn payload(
         |> option.map(core_tables.Bytes)
       })
   }
+}
+
+/// A cached fitted thumbnail for `(hash, edge)`, when one has been stored.
+pub fn thumbnail(
+  ledger: store.Store,
+  hash: String,
+  edge: Int,
+) -> Result(Option(#(String, BitArray)), String) {
+  store.snapshot(ledger, fn(db) {
+    store.rows(
+      db,
+      "SELECT mime_type, data FROM image_thumbnails WHERE hash=? AND edge=?",
+      [sqlight.text(hash), sqlight.int(edge)],
+      {
+        use mime_type <- decode.field(0, decode.string)
+        use data <- decode.field(1, decode.bit_array)
+        decode.success(#(mime_type, data))
+      },
+    )
+    |> result.map(fn(found) {
+      case found {
+        [entry, ..] -> Some(entry)
+        [] -> None
+      }
+    })
+  })
+}
+
+/// Stores a derived thumbnail for `(hash, edge)`, keeping any existing row.
+pub fn save_thumbnail(
+  ledger: store.Store,
+  hash: String,
+  edge: Int,
+  mime_type: String,
+  data: BitArray,
+) -> Result(Nil, String) {
+  store.write(
+    ledger,
+    "INSERT OR IGNORE INTO image_thumbnails(hash,edge,mime_type,data) VALUES(?,?,?,?)",
+    [
+      sqlight.text(hash),
+      sqlight.int(edge),
+      sqlight.text(mime_type),
+      sqlight.blob(data),
+    ],
+  )
 }
 
 /// Live writes and the legacy transcript migration share this insertion.
@@ -128,6 +174,11 @@ pub fn release(
   candidates
   |> list.filter(fn(hash) { !list.contains(named, hash) })
   |> list.try_each(fn(hash) {
+    use _ <- result.try(
+      store.run(db, "DELETE FROM image_thumbnails WHERE hash=?", [
+        sqlight.text(hash),
+      ]),
+    )
     store.run(db, "DELETE FROM images WHERE hash=?", [sqlight.text(hash)])
   })
 }
