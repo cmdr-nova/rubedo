@@ -38,7 +38,8 @@ function docs() {
         (_, file) =>
           sources.some((source) => file.startsWith(source)) && rebuild(server),
       );
-      // Like the static host: a folder's address without its slash redirects to the folder.
+      // A folder's address without its slash redirects to the folder. The static host serves the
+      // page at both addresses instead, which is why the docs carry absolute addresses.
       server.middlewares.use((request, response, next) => {
         const path = request.url.split('?')[0];
         if (

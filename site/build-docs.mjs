@@ -22,6 +22,10 @@ const root = dirname(site);
 const source = join(root, 'docs');
 const out = join(site, 'docs');
 const repo = 'https://tangled.org/okami.mom/albedo/blob/main';
+// Where the docs are served. The host answers /docs as well as /docs/, and a relative address
+// resolves differently under each, so every address the pages carry starts here.
+const base = '/docs/';
+const address = (name) => (name === 'index.html' ? base : base + name);
 
 // The sidebar, in order. A page in docs/ missing here fails the build, so none is dropped silently.
 const pages = [
@@ -49,12 +53,24 @@ const pages = [
   { file: 'extensions.md', group: 'contribute', label: 'write an extension' },
   { file: 'extension-api.md', group: 'contribute', label: 'extension api' },
   { file: 'client-api.md', group: 'api', label: 'client api' },
+  { file: 'http-api-workflows.md', group: 'api', label: 'http workflows' },
   { file: 'http-api-design.md', group: 'api', label: 'http api design' },
   { file: 'http-sessions.md', group: 'api', label: 'http sessions' },
   { file: 'http-streams.md', group: 'api', label: 'http streams' },
   { file: 'http-extensions.md', group: 'api', label: 'http extensions' },
   { file: 'http-api-architecture.md', group: 'api', label: 'api architecture' },
   { file: 'contributing-api.md', group: 'api', label: 'change the api' },
+  { file: 'api-client.gen.md', group: 'api', label: 'client reference' },
+  {
+    file: 'api-extension.gen.md',
+    group: 'api',
+    label: 'extension reference',
+  },
+  {
+    file: 'api-internal-transfer.gen.md',
+    group: 'api',
+    label: 'transfer reference',
+  },
 ].map((page) => ({
   ...page,
   out: page.out ?? page.file.replace(/\.md$/, '.html'),
@@ -79,8 +95,9 @@ function siteHref(href) {
   const [path, hash] = href.split('#');
   if (/^[a-z]+:|^#/.test(href) || !path) return href;
   const page = pages.find((p) => p.file === path);
-  if (page) return page.out + (hash ? `#${hash}` : '');
-  if (path === 'api-reference.html' || path === 'openapi.yaml') return href;
+  if (page) return address(page.out) + (hash ? `#${hash}` : '');
+  if (path === 'api-reference.html' || path === 'openapi.yaml')
+    return base + href;
   return `${repo}/${join('docs', path)}${hash ? `#${hash}` : ''}`;
 }
 
@@ -140,10 +157,10 @@ function render(markdown) {
         const png = readFileSync(join(source, href));
         const size = `width="${png.readUInt32BE(16)}" height="${png.readUInt32BE(20)}"`;
         const lit = themed
-          ? `<source srcset="${escape(light)}" media="(prefers-color-scheme: light)">`
+          ? `<source srcset="${escape(base + light)}" media="(prefers-color-scheme: light)">`
           : '';
         // The picture is a link to itself, so a wide screenshot can be read at full size.
-        return `<a class="shot" href="${escape(href)}"><picture>${lit}<img src="${escape(href)}" alt="${escape(text)}" ${size} loading="lazy"></picture></a>`;
+        return `<a class="shot" href="${escape(base + href)}"><picture>${lit}<img src="${escape(base + href)}" alt="${escape(text)}" ${size} loading="lazy"></picture></a>`;
       },
       link({ href, title: linkTitle, tokens }) {
         const target = siteHref(href);
@@ -180,7 +197,7 @@ function render(markdown) {
 function nav(current) {
   const groups = [...new Set(pages.map((page) => page.group))];
   const link = (page) =>
-    `<a href="${page.out}"${page === current ? ' aria-current="page"' : ''}>${page.label}</a>`;
+    `<a href="${address(page.out)}"${page === current ? ' aria-current="page"' : ''}>${page.label}</a>`;
   const site = groups
     .map(
       (group) =>
@@ -192,10 +209,10 @@ function nav(current) {
     )
     .join('\n');
   return {
-    site: `${site}<a href="${reference.out}">${reference.label} <i>↗</i></a>`,
+    site: `${site}<a href="${address(reference.out)}">${reference.label} <i>↗</i></a>`,
     line:
       pages.map(link).join('') +
-      `<a href="${reference.out}">${reference.label}</a>`,
+      `<a href="${address(reference.out)}">${reference.label}</a>`,
   };
 }
 
@@ -218,7 +235,9 @@ function pager(index) {
   const [previous, next] = [pages[index - 1], pages[index + 1]];
   if (!previous && !next) return '';
   const part = (word, page) =>
-    page ? `<span>${word}</span> <a href="${page.out}">${page.label}</a> ` : '';
+    page
+      ? `<span>${word}</span> <a href="${address(page.out)}">${page.label}</a> `
+      : '';
   return `<p class="pager" data-pagefind-ignore>${part('Previous', previous)}${part('Next', next)}</p>`;
 }
 
@@ -227,7 +246,7 @@ const search = `(()=>{const field=document.querySelector('.search input'),articl
 const words=(n,one,many)=>n+' '+(n===1?one:many);
 async function show(query){query=query.trim();if(query===shown)return;shown=query;history.replaceState(null,'',query?'?q='+encodeURIComponent(query):location.pathname);
 if(!query){article.classList.remove('searching');return}
-engine??=await import('./pagefind/pagefind.js');const result=await engine.debouncedSearch(query,{},120);if(!result||query!==shown)return;
+engine??=await import('${base}pagefind/pagefind.js');const result=await engine.debouncedSearch(query,{},120);if(!result||query!==shown)return;
 const pages=await Promise.all(result.results.slice(0,8).map((r)=>r.data()));
 found.innerHTML='<p class="count">'+(pages.length?words(result.results.length,'page','pages')+' mention '+query.replace(/[&<>]/g,''):'Nothing mentions '+query.replace(/[&<>]/g,'')+'.')+'</p>'+pages.map((page)=>'<div class="hit"><a class="title" href="'+page.url+'">'+page.meta.title+'</a>'+(page.sub_results.length?page.sub_results.slice(0,3).map((s)=>'<a class="part" href="'+s.url+'">'+(s.title===page.meta.title?'':'<span>'+s.title+'</span>')+s.excerpt+'</a>').join(''):'<p class="part">'+page.excerpt+'</p>')+'</div>').join('');
 article.classList.add('searching')}
@@ -256,11 +275,11 @@ function page(entry, index) {
 <meta name="theme-color" content="#1c1e2a">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="docs.css">
+<link rel="stylesheet" href="${base}docs.css">
 <script>document.documentElement.classList.add('js')</script>
 </head><body>
 <div class="page">
-<header class="top"><p class="mark"><a href="../">albedo</a> <a href="index.html">docs</a></p><nav class="navline">${links.line}</nav><label class="search"><input type="search" placeholder="search" aria-label="search the docs" autocomplete="off" spellcheck="false"><kbd>/</kbd></label></header>
+<header class="top"><p class="mark"><a href="/">albedo</a> <a href="${base}">docs</a></p><nav class="navline">${links.line}</nav><label class="search"><input type="search" placeholder="search" aria-label="search the docs" autocomplete="off" spellcheck="false"><kbd>/</kbd></label></header>
 <nav class="site" aria-label="docs">${links.site}</nav>
 <article data-pagefind-body>
 <div class="results" aria-live="polite" data-pagefind-ignore></div>
@@ -270,7 +289,7 @@ ${contents.aside}
 </div>
 <script>${spy}</script>
 <script>${search}</script>
-<script src="docs-lake.js" defer></script>
+<script src="${base}docs-lake.js" defer></script>
 </body></html>
 `;
 }
