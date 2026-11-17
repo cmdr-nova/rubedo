@@ -19,7 +19,7 @@ import albedo_proc
 
 from . import hooks, paths
 from .errors import LaunchError
-from .transport import positive
+from .transport import DEFAULT_MAX_MESSAGE_BYTES, positive
 
 if TYPE_CHECKING:
     from .session import Browser
@@ -455,7 +455,7 @@ async def spawn(
     args: Sequence[str] = (),
     sandbox: bool = True,
     timeout: float = 20,
-    max_message_bytes: int = 16 * 1024 * 1024,
+    max_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES,
 ) -> Browser:
     """Start a dedicated Chrome/Chromium and return a connected, process-owning Browser.
 
@@ -547,7 +547,12 @@ async def spawn(
         ) from exc
 
 
+def owns_resources() -> bool:
+    return bool(_LIVE)
+
+
 async def cleanup_all() -> None:
-    tasks = [chrome.stop() for chrome in list(_LIVE)]
-    if tasks:
-        await asyncio.gather(*tasks, return_exceptions=True)
+    if _LIVE:
+        await asyncio.gather(
+            *(chrome.stop() for chrome in _LIVE), return_exceptions=True
+        )

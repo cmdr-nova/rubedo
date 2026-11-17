@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import SupportsIndex
-
 import asyncio
 import base64
 import contextlib
@@ -12,11 +10,11 @@ import math
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, TYPE_CHECKING
+from typing import Any, Never, SupportsIndex, TYPE_CHECKING, Unpack
 
 from albedo_plugins.hook import reported
 
@@ -42,8 +40,8 @@ from .observation import (
     attributes_from_node,
     find,
 )
-from .events import EventScope
-from .recovery import PageCDPSession
+from .events import EventOptions, EventScope
+from .recovery import PageCDPSession, RecoverySetting
 
 if TYPE_CHECKING:
     from .session import Browser
@@ -54,6 +52,34 @@ from .transport import CDPSession, JSON, positive
 CALIBRATION = 4
 FLOOR = 3
 CALIBRATION_STEP = 0.2
+
+
+# CDP uses the key name as its code for these keys, including Space.
+_KEY_DEFINITIONS = {
+    "Enter": (13, "\r"),
+    "Tab": (9, ""),
+    "Escape": (27, ""),
+    "Backspace": (8, ""),
+    "Delete": (46, ""),
+    "ArrowLeft": (37, ""),
+    "ArrowUp": (38, ""),
+    "ArrowRight": (39, ""),
+    "ArrowDown": (40, ""),
+    "Home": (36, ""),
+    "End": (35, ""),
+    "PageUp": (33, ""),
+    "PageDown": (34, ""),
+    "Space": (32, " "),
+}
+
+
+def _key_definition(key: str) -> tuple[int, str]:
+    definition = _KEY_DEFINITIONS.get(key)
+    if definition is None:
+        raise ValueError(
+            "Unsupported key; use named keys or raw Input.dispatchKeyEvent for chords"
+        )
+    return definition
 
 
 def now() -> str:
@@ -79,7 +105,7 @@ class Page:
         self._snapshots: OrderedDict[str, dict[str, Reference]] = OrderedDict()
         self._lock = asyncio.Lock()
         self._settings_lock = asyncio.Lock()
-        self._settings: dict[str, JSON] = {}
+        self._settings: dict[str, RecoverySetting] = {}
         self._recovering = False
         self._destroyed = False
         self.last_recovery: JSON | None = None
@@ -243,7 +269,7 @@ class Page:
         )
 
     @property
-    def recovery_settings(self) -> list[JSON]:
+    def recovery_settings(self) -> list[RecoverySetting]:
         """Copy of acknowledged, replayable root-page settings; not browser state."""
         return copy.deepcopy(list(self._settings.values()))
 
@@ -466,7 +492,7 @@ class Page:
         """Serializable reconnect data; no sockets, headers or actionable references."""
         return {"endpoint": self.browser.endpoint, "target_id": self.target_id}
 
-    def events(self, method: str, **options: Any) -> EventScope:
+    def events(self, method: str, **options: Unpack[EventOptions]) -> EventScope:
         """Root-target events only; for OOPIFs use frame_cdp() with EventScope."""
         return EventScope(self.cdp, method, **options)
 
@@ -491,7 +517,7 @@ class Page:
                 tree = (await state.cdp.send("Page.getFrameTree"))["frameTree"]
             except ProtocolError:
                 continue
-            stack = [(tree, None)]
+            stack: list[tuple[JSON, str | None]] = [(tree, None)]
             while stack:
                 entry, parent = stack.pop()
                 f = entry["frame"]
@@ -646,9 +672,11 @@ class Page:
         return result.get("value")
 
     @asynccontextmanager
-    async def _resolved(self, ref: str | Node):
+    async def _resolved(
+        self, ref: str | Node
+    ) -> AsyncGenerator[tuple[str, Reference, FrameSession, str, JSON], None]:
         key, record, state = self._ref(ref)
-        object_id = None
+        object_id: str | None = None
         try:
             try:
                 node = (
@@ -700,14 +728,16 @@ class Page:
                 ) from exc
             yield key, record, state, object_id, status
         finally:
-            if object_id and not self.browser._connection.closed:
+            if object_id and not state.cdp.connection.closed:
                 with contextlib.suppress(BrowserError):
                     await state.cdp.send(
                         "Runtime.releaseObject", {"objectId": object_id}, timeout=2
                     )
 
     @asynccontextmanager
-    async def _action(self, action: str, ref: str | Node | None = None):
+    async def _action(
+        self, action: str, ref: str | Node | None = None
+    ) -> AsyncGenerator[JSON, None]:
         async with self._lock:
             self._check()
             receipt: JSON = {
@@ -1343,31 +1373,11 @@ class Page:
         return copy.deepcopy(receipt)
 
     async def _key(self, cdp: CDPSession, key: str) -> None:
-        special = {
-            "Enter": ("Enter", 13, "\r"),
-            "Tab": ("Tab", 9, ""),
-            "Escape": ("Escape", 27, ""),
-            "Backspace": ("Backspace", 8, ""),
-            "Delete": ("Delete", 46, ""),
-            "ArrowLeft": ("ArrowLeft", 37, ""),
-            "ArrowUp": ("ArrowUp", 38, ""),
-            "ArrowRight": ("ArrowRight", 39, ""),
-            "ArrowDown": ("ArrowDown", 40, ""),
-            "Home": ("Home", 36, ""),
-            "End": ("End", 35, ""),
-            "PageUp": ("PageUp", 33, ""),
-            "PageDown": ("PageDown", 34, ""),
-            "Space": ("Space", 32, " "),
-        }
-        if key not in special:
-            raise ValueError(
-                "Unsupported key; use named keys or raw Input.dispatchKeyEvent for chords"
-            )
-        code, vk, text = special[key]
+        virtual_key, text = _key_definition(key)
         params = {
             "key": " " if key == "Space" else key,
-            "code": code,
-            "windowsVirtualKeyCode": vk,
+            "code": key,
+            "windowsVirtualKeyCode": virtual_key,
         }
         try:
             await cdp.send(
@@ -1383,25 +1393,7 @@ class Page:
     async def press(
         self, key: str, *, ref: str | Node | None = None, count: int = 1
     ) -> JSON:
-        if key not in {
-            "Enter",
-            "Tab",
-            "Escape",
-            "Backspace",
-            "Delete",
-            "ArrowLeft",
-            "ArrowUp",
-            "ArrowRight",
-            "ArrowDown",
-            "Home",
-            "End",
-            "PageUp",
-            "PageDown",
-            "Space",
-        }:
-            raise ValueError(
-                "Unsupported key; use named keys or raw Input.dispatchKeyEvent for chords"
-            )
+        _key_definition(key)
         if (
             isinstance(count, bool)
             or not isinstance(count, int)
@@ -1587,7 +1579,7 @@ class Page:
         await self._stop_tasks()
         self.browser._pages.pop(self.target_id, None)
 
-    def __reduce_ex__(self, protocol: SupportsIndex, /) -> Any:
+    def __reduce_ex__(self, protocol: SupportsIndex, /) -> Never:
         raise TypeError(
             "Live pages cannot be saved; save page.descriptor() and ordinary observations."
         )

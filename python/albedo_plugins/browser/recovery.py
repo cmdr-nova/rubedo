@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 
 from .errors import ConnectionLost
 from .transport import CDPSession, JSON
@@ -36,6 +36,11 @@ SETTINGS = {
 MAX_SETTINGS_BYTES = 256 * 1024
 
 
+class RecoverySetting(TypedDict):
+    method: str
+    params: JSON
+
+
 class PageCDPSession(CDPSession):
     """Raw CDP plus retention of the documented root-page emulation setters.
 
@@ -54,7 +59,8 @@ class PageCDPSession(CDPSession):
             raise ConnectionLost(
                 "This CDP session was replaced; use page.cdp after reattachment."
             )
-        if method not in SETTINGS:
+        key = SETTINGS.get(method)
+        if key is None:
             return await super().send(method, params, timeout=timeout)
         # Serialize configuration and reattachment, so a late acknowledgement
         # cannot overwrite a newer intended setting. Copy before the first await.
@@ -64,7 +70,6 @@ class PageCDPSession(CDPSession):
             if self is not self.page.cdp:
                 raise ConnectionLost("This CDP session was replaced; use page.cdp.")
             candidate = dict(self.page._settings)
-            key = SETTINGS[method]
             candidate.pop(key, None)
             candidate[key] = {"method": method, "params": payload}
             if (

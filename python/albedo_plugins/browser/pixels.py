@@ -33,7 +33,7 @@ def decode(png: bytes) -> tuple[int, int, int, bytes]:
         raise ValueError("only 8-bit, non-interlaced, non-palette PNGs decode here")
     at, data = 8, bytearray()
     while at + 8 <= len(png):
-        size, chunk = struct.unpack(">I4s", png[at : at + 8])
+        size, chunk = struct.unpack_from(">I4s", png, at)
         if chunk == b"IDAT":
             data += png[at + 8 : at + 8 + size]
         at += 12 + size
@@ -76,7 +76,7 @@ def blocks(png: bytes) -> list[tuple[float, ...]]:
     width, height, step, pixels = decode(png)
     colours = 3 if step >= 3 else 1
     stride = width * step
-    means = []
+    means: list[tuple[float, ...]] = []
     for top in range(0, height, BLOCK):
         rows = range(top, min(top + BLOCK, height))
         for left in range(0, width, BLOCK):

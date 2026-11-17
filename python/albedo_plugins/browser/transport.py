@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from typing import SupportsIndex
-
 import asyncio
 import copy
 import json
 import math
 from collections.abc import Callable
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Never, SupportsIndex
 
 from albedo_plugins.ws import ConnectionClosed, SimpleWebSocketClient
 
@@ -23,6 +22,15 @@ from .errors import (
 )
 
 JSON = dict[str, Any]
+DEFAULT_MAX_MESSAGE_BYTES = 16 * 1024 * 1024
+DEFAULT_EVENT_CAPACITY = 256
+DEFAULT_EVENT_MAX_BYTES = 2 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class _PendingCommand:
+    session_id: str | None
+    reply: asyncio.Future[JSON]
 
 
 def positive(value: float, name: str) -> float:
@@ -123,7 +131,7 @@ class Subscription:
                 result.append(params)
         return result
 
-    def __reduce_ex__(self, protocol: SupportsIndex, /) -> Any:
+    def __reduce_ex__(self, protocol: SupportsIndex, /) -> Never:
         raise TypeError(
             "Live event subscriptions cannot be saved; drain them to ordinary data."
         )
@@ -135,16 +143,15 @@ class Connection:
         socket: SimpleWebSocketClient,
         *,
         timeout: float,
-        max_message_bytes: int = 16 * 1024 * 1024,
+        max_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES,
     ) -> None:
         self.socket = socket
         self.max_message_bytes = max_message_bytes
         self._detached_sessions: set[str] = set()
         self.timeout = positive(timeout, "timeout")
         self._next_id = 0
-        self._pending: dict[int, asyncio.Future[JSON]] = {}
+        self._pending: dict[int, _PendingCommand] = {}
         self._subscriptions: set[Subscription] = set()
-        self._pending_sessions: dict[int, str | None] = {}
         self._closed: ConnectionLost | None = None
         self.on_event: Callable[[str, JSON, str | None], None] | None = None
         self._reader = asyncio.create_task(self._read(), name="browser-cdp-reader")
@@ -156,7 +163,7 @@ class Connection:
         *,
         timeout: float = 15,
         headers: dict[str, str] | None = None,
-        max_message_bytes: int = 16 * 1024 * 1024,
+        max_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES,
     ) -> Connection:
         positive(timeout, "timeout")
         if max_message_bytes < 1024:
@@ -183,8 +190,8 @@ class Connection:
         method: str,
         session_id: str | None,
         *,
-        capacity: int = 256,
-        max_bytes: int = 2 * 1024 * 1024,
+        capacity: int = DEFAULT_EVENT_CAPACITY,
+        max_bytes: int = DEFAULT_EVENT_MAX_BYTES,
     ) -> Subscription:
         if self._closed is not None:
             raise self._closed
@@ -221,13 +228,12 @@ class Connection:
             raise ValueError("At most 256 in-flight CDP commands per connection")
         self._next_id += 1
         request_id = self._next_id
-        request = {"id": request_id, "method": method, "params": params or {}}
+        request: JSON = {"id": request_id, "method": method, "params": params or {}}
         if session_id is not None:
             request["sessionId"] = session_id
         encoded = json.dumps(request, allow_nan=False)
         future: asyncio.Future[JSON] = asyncio.get_running_loop().create_future()
-        self._pending[request_id] = future
-        self._pending_sessions[request_id] = session_id
+        self._pending[request_id] = _PendingCommand(session_id, future)
         sent = False
         try:
             async with asyncio.timeout(duration):
@@ -256,7 +262,6 @@ class Connection:
             ) from exc
         finally:
             self._pending.pop(request_id, None)
-            self._pending_sessions.pop(request_id, None)
             if not future.done():
                 future.cancel()
             elif not future.cancelled():
@@ -269,11 +274,9 @@ class Connection:
         error = ConnectionLost(
             "Target session detached; use await page.reattach().", session_id=session_id
         )
-        for request_id, sid in tuple(self._pending_sessions.items()):
-            if sid == session_id:
-                future = self._pending.get(request_id)
-                if future is not None and not future.done():
-                    future.set_exception(error)
+        for command in self._pending.values():
+            if command.session_id == session_id and not command.reply.done():
+                command.reply.set_exception(error)
         for sub in tuple(self._subscriptions):
             if sub.session_id == session_id:
                 sub._fail(error)
@@ -282,9 +285,9 @@ class Connection:
         if self._closed is not None:
             return
         self._closed = error
-        for future in self._pending.values():
-            if not future.done():
-                future.set_exception(error)
+        for command in self._pending.values():
+            if not command.reply.done():
+                command.reply.set_exception(error)
         for sub in tuple(self._subscriptions):
             sub._fail(error)
 
@@ -295,9 +298,9 @@ class Connection:
                 if not isinstance(message, dict):
                     raise ValueError("CDP message is not an object")
                 if "id" in message:
-                    future = self._pending.get(message["id"])
-                    if future is not None and not future.done():
-                        future.set_result(message)
+                    command = self._pending.get(message["id"])
+                    if command is not None and not command.reply.done():
+                        command.reply.set_result(message)
                     continue
                 method = message.get("method", "")
                 params = message.get("params", {})
@@ -342,7 +345,7 @@ class Connection:
             self._reader.cancel()
             await asyncio.gather(self._reader, return_exceptions=True)
 
-    def __reduce_ex__(self, protocol: SupportsIndex, /) -> Any:
+    def __reduce_ex__(self, protocol: SupportsIndex, /) -> Never:
         raise TypeError(
             "A live CDP connection cannot be saved; save a reconnect descriptor."
         )

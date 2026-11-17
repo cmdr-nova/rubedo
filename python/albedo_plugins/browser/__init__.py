@@ -15,9 +15,10 @@ from __future__ import annotations
 
 import importlib
 import sys
+from types import ModuleType
+from typing import TYPE_CHECKING
 
 import albedo_trace
-from typing import TYPE_CHECKING
 
 from . import hooks
 from .errors import (
@@ -42,10 +43,11 @@ from .errors import (
 if TYPE_CHECKING:
     from albedo_api import PythonApi
 
+    from .events import EventScope
     from .launch import spawn
     from .observation import Node, Observation, find, one, render
     from .page import Page
-    from .session import Browser, EventScope, connect
+    from .session import Browser, connect
     from .transport import CDPSession, Subscription
 
 # Where each name that loads on first use lives.
@@ -54,7 +56,7 @@ _LAZY = {
     "cleanup_all": "launch",
     "connect": "session",
     "Browser": "session",
-    "EventScope": "session",
+    "EventScope": "events",
     "Page": "page",
     "Observation": "observation",
     "Node": "observation",
@@ -126,16 +128,20 @@ browser = BrowserApi()
 sys.modules["browser"] = sys.modules[__name__]
 
 
+def _loaded_launch() -> ModuleType | None:
+    return sys.modules.get(f"{__name__}.launch")
+
+
 async def _cleanup() -> None:
     """End the browsers this kernel launched, if it ever launched one."""
-    launch = sys.modules.get(f"{__name__}.launch")
+    launch = _loaded_launch()
     if launch is not None:
         await launch.cleanup_all()
 
 
 def owns_resources() -> bool:
-    launch = sys.modules.get(f"{__name__}.launch")
-    return launch is not None and bool(launch._LIVE)
+    launch = _loaded_launch()
+    return launch is not None and launch.owns_resources()
 
 
 def setup(api: PythonApi) -> dict[str, object]:

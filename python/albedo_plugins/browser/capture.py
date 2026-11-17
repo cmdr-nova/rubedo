@@ -52,7 +52,7 @@ async def capture_frames(
     limits: CaptureLimits,
 ) -> CapturedFrames:
     warnings: list[JSON] = []
-    dom_by_session = {}
+    dom_by_session: dict[str, dict[int, dict[str, str]]] = {}
     refs: dict[str, Reference] = {}
     rows: list[Node] = []
     for frame in frames:

@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 
 class BrowserError(Exception):
     kind = "browser_error"
 
-    def __init__(self, message: str, **details: Any) -> None:
+    def __init__(self, message: str, **details: object) -> None:
         super().__init__(message)
         self.details = details
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, object]:
         return {"kind": self.kind, "message": str(self), **self.details}
 
 

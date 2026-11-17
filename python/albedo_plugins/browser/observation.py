@@ -56,7 +56,7 @@ IDENTITY_ATTRIBUTES = (
 
 def attributes_from_snapshot(data: dict[str, Any]) -> dict[int, dict[str, str]]:
     strings = data.get("strings", [])
-    result = {}
+    result: dict[int, dict[str, str]] = {}
     for document in data.get("documents", []):
         nodes = document.get("nodes", {})
         for backend_id, attrs in zip(
@@ -90,7 +90,9 @@ def walk_ax(
     """Reorder Chrome's breadth-first response into reading order, keeping context."""
     by_id = {n["nodeId"]: n for n in nodes}
     roots = [n for n in nodes if n.get("parentId") not in by_id]
-    stack = [(n, None, 0) for n in reversed(roots)]
+    stack: list[tuple[dict[str, Any], str | None, int]] = [
+        (node, None, 0) for node in reversed(roots)
+    ]
     seen = set()
     result = []
     while stack:
@@ -120,7 +122,7 @@ def find(
     text: str | None = None,
     frame_id: str | None = None,
     exact: bool = True,
-    **fields: Any,
+    **fields: object,
 ) -> list[Node]:
     """Pure selection. Exact names are case-sensitive; text is a substring filter."""
     result = []
@@ -171,7 +173,7 @@ def render(observation: Observation, *, max_chars: int = 8000) -> str:
     if max_chars < 128:
         raise ValueError("max_chars must be at least 128")
 
-    def quote(value: Any) -> str:
+    def quote(value: object) -> str:
         return json.dumps(value, ensure_ascii=False)
 
     lines = [f"Snapshot {observation['snapshot_id']} | {quote(observation['url'])}"]

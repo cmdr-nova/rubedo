@@ -2,20 +2,17 @@
 
 from __future__ import annotations
 
-from typing import SupportsIndex
-
 import asyncio
+import json
 import os
 from pathlib import Path
-from typing import Any, TYPE_CHECKING
+from typing import Never, SupportsIndex, TYPE_CHECKING, Unpack
 from urllib.parse import urlsplit, urlunsplit
 
-import json
-
 from .errors import BrowserError, ConnectionLost, TargetGone, UnsupportedOperation
-from .events import EventScope
+from .events import EventOptions, EventScope
 from .page import Page
-from .transport import CDPSession, Connection, JSON, positive
+from .transport import CDPSession, Connection, DEFAULT_MAX_MESSAGE_BYTES, JSON, positive
 
 
 if TYPE_CHECKING:
@@ -199,7 +196,7 @@ class Browser:
         )
         self._contexts.discard(context_id)
 
-    def events(self, method: str, **options: Any) -> EventScope:
+    def events(self, method: str, **options: Unpack[EventOptions]) -> EventScope:
         return EventScope(self.cdp, method, **options)
 
     async def disconnect(self) -> None:
@@ -297,10 +294,10 @@ class Browser:
     async def __aenter__(self) -> Browser:
         return self
 
-    async def __aexit__(self, *exc: Any) -> None:
+    async def __aexit__(self, *exc: object) -> None:
         await self.close()
 
-    def __reduce_ex__(self, protocol: SupportsIndex, /) -> Any:
+    def __reduce_ex__(self, protocol: SupportsIndex, /) -> Never:
         raise TypeError(
             "Live browsers cannot be saved; save endpoint and page.descriptor()."
         )
@@ -311,7 +308,7 @@ async def connect(
     *,
     timeout: float = 15,
     headers: dict[str, str] | None = None,
-    max_message_bytes: int = 16 * 1024 * 1024,
+    max_message_bytes: int = DEFAULT_MAX_MESSAGE_BYTES,
 ) -> Browser:
     """Attach to a browser-level CDP endpoint; do not launch or own its process.
 
