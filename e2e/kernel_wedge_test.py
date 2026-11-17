@@ -33,16 +33,15 @@ from harness import (
     text,
 )
 
-# Records this kernel's pid and that of a job it holds, then blocks in libc
-# with the GIL held: no Python thread can run, so neither the deadline timer
-# nor an interrupt reaches the cell, and the probe goes unanswered.
-ASLEEP = (
+# Finish setup before timing the native sleep. Imports and job startup can
+# otherwise occupy the probe window or outlast the background notice timer.
+ASLEEP_SETUP = (
     "import asyncio, ctypes, os, pathlib\n"
+    "_native_sleep = ctypes.PyDLL(None).sleep\n"
     "hold = run('sleep', '120')\n"
     "while hold.process is None:\n"
     "    await asyncio.sleep(0.01)\n"
-    "pathlib.Path({marker!r}).write_text(f'{{os.getpid()}} {{hold.process.pid}}')\n"
-    "ctypes.PyDLL(None).sleep(600)"
+    "pathlib.Path({marker!r}).write_text(f'{{os.getpid()}} {{hold.process.pid}}')"
 )
 
 # Records the pid, then backtracks forever in the regex engine, which holds
@@ -170,12 +169,21 @@ class KernelWedgeTests(Wedges):
         self.assertEqual(first["status"], "ok", first)
         self.saved()  # the resting release wrote the namespace to disk
         marker = self.app.workspace / "asleep"
-
-        # The deadline outlasts the verdict; on the test clock it is 3 s away.
-        result, _ = self.cell(ASLEEP.format(marker=str(marker)), timeout_ms=60_000)
-
+        setup, _ = self.cell(ASLEEP_SETUP.format(marker=str(marker)))
+        self.assertIn(setup["status"], ("ok", "backgrounded"), setup)
         kernel, job = pids(marker)
         self.addCleanup(end, kernel, job)
+        if setup["status"] == "backgrounded":
+            harness.wait_until(self.wakes, 20, "fixture setup never finished")
+            self.assertIn("status=ok", self.wakes()[-1])
+            self.app.idle(self.session)
+        wakes_before = len(self.wakes())
+
+        # No imports or process startup in the measured cell. libc holds the
+        # GIL, so neither the deadline timer nor an interrupt can reach it.
+        # The deadline outlasts the verdict; on the test clock it is 3 s away.
+        result, _ = self.cell("_native_sleep(600)", timeout_ms=60_000)
+
         # Asleep in libc with the GIL: told to the model, not ended on that.
         self.assertEqual(result["status"], "backgrounded", result)
         self.assertIn("using no CPU", result["output"])
@@ -184,7 +192,11 @@ class KernelWedgeTests(Wedges):
         self.assertIn("asleep", self.log())
         self.assertNotIn("kernel_wedged", self.log())
         # At the deadline the owner interrupts, and ends what will not stop.
-        harness.wait_until(self.wakes, 20, "the deadline never woke the session")
+        harness.wait_until(
+            lambda: len(self.wakes()) > wakes_before,
+            20,
+            "the deadline never woke the session",
+        )
         wake = self.wakes()[-1]
         self.assertIn("status=interrupted", wake)
         self.assertIn("ran past its deadline of 60 s", wake)
