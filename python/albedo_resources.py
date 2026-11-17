@@ -138,10 +138,9 @@ def _jobs(owner: dict, own_jobs: dict[str, int]) -> dict[str, dict]:
     return jobs
 
 
-def _left_group(rows: list[Row], pgid: int) -> bool:
+def _left_group(members: list[Row], groups: dict[int, int], pgid: int) -> bool:
     """Whether a member of the group has a parent in another one."""
-    groups = {row.pid: row.pgid for row in rows}
-    return any(row.pgid == pgid and groups.get(row.ppid, pgid) != pgid for row in rows)
+    return any(groups.get(row.ppid, pgid) != pgid for row in members)
 
 
 def attribute(
@@ -158,6 +157,12 @@ def attribute(
     owner_of: dict[int, tuple[str, str | None]] = {}
     by_session = {owner["id"]: owner for owner in owners}
     excluded: set[int] = set()
+    groups = {row.pid: row.pgid for row in rows}
+    members_by_group: dict[int, list[Row]] = {}
+    children: dict[int, list[Row]] = {}
+    for row in rows:
+        members_by_group.setdefault(row.pgid, []).append(row)
+        children.setdefault(row.ppid, []).append(row)
     for owner in owners:
         if locality(owner["cwd"]) != own_locality:
             continue
@@ -166,19 +171,16 @@ def attribute(
             owner, own_jobs if owner["id"] == own_id else {}
         ).items():
             pgid = group["pgid"]
-            if _left_group(rows, pgid):
+            members = members_by_group.get(pgid, [])
+            if _left_group(members, groups, pgid):
                 excluded |= albedo_proc.adopted(
                     albedo_proc.Group(pgid, group.get("leader"))
                 )
-            for row in rows:
-                if row.pgid == pgid:
-                    owner_of.setdefault(row.pid, (owner["id"], job))
+            for row in members:
+                owner_of.setdefault(row.pid, (owner["id"], job))
         for row in rows:
             if row.pgid == kernel.get("pgid") or row.pid == kernel.get("pid"):
                 owner_of.setdefault(row.pid, (owner["id"], None))
-    children: dict[int, list[Row]] = {}
-    for row in rows:
-        children.setdefault(row.ppid, []).append(row)
     for pid in excluded:
         owner_of.pop(pid, None)
     queue = list(owner_of)
