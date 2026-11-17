@@ -55,6 +55,8 @@ def record(home: str) -> tuple[int, str] | str:
         return f"no albedo daemon has run here ({path} is missing)"
     except (OSError, ValueError) as error:
         return f"{path} is unreadable: {error}"
+    if not isinstance(data, dict):
+        return f"{path} names no daemon port and token"
     port, token = data.get("port"), data.get("token")
     if not isinstance(port, int) or not isinstance(token, str):
         return f"{path} names no daemon port and token"
