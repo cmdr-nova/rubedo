@@ -47,6 +47,40 @@
   });
 
   let container = $state<HTMLElement>();
+
+  // A bitmap at a fraction of a pixel is sampled between pixels and its text
+  // blurs, and a canvas's pan and zoom put windows anywhere. Once a gesture
+  // settles, the screen is nudged onto the pixel grid; a whole pixel more or
+  // less is still on it, so the nudge stays under one.
+  let nudge = $state({ x: 0, y: 0 });
+  function snap() {
+    const bitmap = container?.querySelector('canvas');
+    if (!bitmap) return;
+    const { left, top } = bitmap.getBoundingClientRect();
+    const ratio = devicePixelRatio;
+    const along = (from: number, at: number) => {
+      const off = from * zoom * ratio + Math.round(at * ratio) - at * ratio;
+      return (off - Math.round(off)) / ratio / zoom;
+    };
+    nudge = { x: along(nudge.x, left), y: along(nudge.y, top) };
+  }
+  $effect(() => {
+    void drawn;
+    void getBoard()?.viewport;
+    let timer = setTimeout(snap, SETTLE);
+    const later = () => {
+      clearTimeout(timer);
+      timer = setTimeout(snap, SETTLE);
+    };
+    const settles = ['pointerup', 'keyup', 'wheel', 'resize'];
+    for (const type of settles)
+      addEventListener(type, later, { passive: true });
+    return () => {
+      clearTimeout(timer);
+      for (const type of settles) removeEventListener(type, later);
+    };
+  });
+
   let term: Terminal | null = null;
   let fitAddon: FitAddon | null = null;
   let client: PtyClient | null = null;
@@ -272,7 +306,9 @@
       class="screen"
       bind:this={container}
       style:--zoom={drawn}
-      style:transform={drawn === 1 ? undefined : `scale(${1 / drawn})`}
+      style:transform={drawn === 1 && !nudge.x && !nudge.y
+        ? undefined
+        : `translate(${nudge.x}px, ${nudge.y}px) scale(${1 / drawn})`}
     ></div>
   </div>
 

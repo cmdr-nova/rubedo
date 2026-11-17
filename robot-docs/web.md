@@ -352,6 +352,11 @@ bitmap and rebuilds the glyph atlas once. This relies on the window's body being
 scaled with a transform: a CSS-zoomed ancestor changes the device-pixel size
 xterm reads for its canvas, and the text blurs.
 
+A bitmap at a fraction of a pixel is sampled between pixels and blurs too, and a
+canvas's pan and zoom leave windows at any position. 150 ms after a pointer,
+key, wheel or resize event, or a change of the canvas's view, the terminal
+nudges its box by under a device pixel so its canvas starts on the pixel grid.
+
 ## Moving a session
 
 `/cd` to another host's folder opens the
