@@ -134,6 +134,8 @@ interface Saved {
   collapseTraces: boolean;
   /** Whether a busy session's face animates rather than holding still. */
   animateFaces: boolean;
+  /** Whether a focused terminal's cursor blinks. */
+  blinkCursor: boolean;
   palettes: Record<Mode, Palette>;
   fonts: Fonts;
   text: Text;
@@ -245,6 +247,7 @@ function load(): Saved {
     wrapCode: false,
     collapseTraces: false,
     animateFaces: true,
+    blinkCursor: true,
     palettes: { ...DEFAULTS },
     fonts: { ui: '', code: '' },
     text: { ...TEXT_DEFAULTS },
@@ -272,6 +275,7 @@ function load(): Saved {
         wrapCode: saved.wrapCode === true,
         collapseTraces: saved.collapseTraces === true,
         animateFaces: saved.animateFaces !== false,
+        blinkCursor: saved.blinkCursor !== false,
         palettes: {
           light: readPalette(saved.palettes?.light, 'light'),
           dark: readPalette(saved.palettes?.dark, 'dark'),
@@ -323,6 +327,7 @@ class Prefs {
   wrapCode = $state(this.#saved.wrapCode);
   collapseTraces = $state(this.#saved.collapseTraces);
   animateFaces = $state(this.#saved.animateFaces);
+  blinkCursor = $state(this.#saved.blinkCursor);
   palettes = $state<Record<Mode, Palette>>(this.#saved.palettes);
   fonts = $state<Fonts>(this.#saved.fonts);
   text = $state<Text>(this.#saved.text);
@@ -375,6 +380,7 @@ class Prefs {
           wrapCode: this.wrapCode,
           collapseTraces: this.collapseTraces,
           animateFaces: this.animateFaces,
+          blinkCursor: this.blinkCursor,
           palettes: this.palettes,
           fonts: this.fonts,
           text: this.text,

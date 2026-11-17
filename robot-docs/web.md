@@ -284,6 +284,10 @@ Giving the face its own compositing layer does not help. The `animateFaces`
 browser preference ("animate session faces") holds every face on its first frame
 and stops the clock.
 
+The `blinkCursor` preference ("blink terminal cursor") is xterm's `cursorBlink`
+in [`PtyView.svelte`](../web/src/lib/views/PtyView.svelte), read when a terminal
+opens.
+
 ## Terminals
 
 The browser's terminal views attach over the WebSocket route in

@@ -549,6 +549,21 @@
           bind:checked={prefs.animateFaces}
         />
       </label>
+      <label class="toggle">
+        <span>
+          <span class="label">blink terminal cursor</span>
+          <span class="note"
+            >a focused terminal's cursor blinks. turn this off for a steady one
+            in terminals opened after.</span
+          >
+        </span>
+        <input
+          type="checkbox"
+          role="switch"
+          aria-label="blink terminal cursor"
+          bind:checked={prefs.blinkCursor}
+        />
+      </label>
     </div>
   {/if}
   {#if section === 'layout'}

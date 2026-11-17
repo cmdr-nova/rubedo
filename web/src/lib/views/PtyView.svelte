@@ -150,7 +150,7 @@
     client = new PtyClient(terminalId, { cwd, sessionId, cols: 80, rows: 24 });
 
     const terminal = new Terminal({
-      cursorBlink: true,
+      cursorBlink: prefs.blinkCursor,
       cursorStyle: 'bar',
       cursorWidth: 2,
       fontFamily:
