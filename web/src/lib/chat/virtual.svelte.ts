@@ -1,7 +1,6 @@
 import { untrack } from 'svelte';
 import {
   Virtualizer,
-  elementScroll,
   observeElementOffset,
   observeElementRect,
   type VirtualItem,
@@ -15,7 +14,15 @@ type Options = Omit<
   | 'observeElementRect'
   | 'observeElementOffset'
   | 'onChange'
-> & { scroller: HTMLElement | undefined };
+> & {
+  scroller: HTMLElement | undefined;
+  /** The rows' parent: each row carries `data-index`. */
+  list: HTMLElement | undefined;
+  /** Writes `scrollTop` and passes it to `syncScroll`. The virtualizer scrolls through it too. */
+  scrollTo: (top: number) => void;
+  /** Runs once the drawn rows have committed and been measured, before the page paints. */
+  onUpdate: () => void;
+};
 
 /**
  * A TanStack virtualizer read through runes. `options` is read again
@@ -26,16 +33,25 @@ type Options = Omit<
 export class VirtualList {
   readonly virtualizer: Virtualizer<HTMLElement, HTMLElement>;
   #version = $state(0);
+  #reportOffset: ((offset: number, isScrolling: boolean) => void) | null = null;
 
   constructor(options: () => Options) {
     const settings = (): VirtualizerOptions<HTMLElement, HTMLElement> => {
-      const { scroller, ...rest } = options();
+      const { scroller, list, scrollTo, onUpdate, ...rest } = options();
       return {
         ...rest,
         getScrollElement: () => scroller ?? null,
-        scrollToFn: elementScroll,
+        scrollToFn: (offset, { adjustments = 0 }) =>
+          scrollTo(offset + adjustments),
         observeElementRect,
-        observeElementOffset,
+        observeElementOffset: (instance, cb) => {
+          this.#reportOffset = cb;
+          const stop = observeElementOffset(instance, cb);
+          return () => {
+            this.#reportOffset = null;
+            stop?.();
+          };
+        },
         onChange: () => this.#version++,
       };
     };
@@ -45,11 +61,18 @@ export class VirtualList {
       untrack(() => this.#version++);
     });
     $effect(() => this.virtualizer._didMount());
-    // After the DOM updates: takes the scroll element and applies the scroll
-    // a change of rows held back for it.
+    // After the DOM updates: takes the scroll element, applies the scroll a
+    // change of rows held back for it and measures the rows drawn, all of
+    // them at once.
     $effect(() => {
       void this.#version;
       this.virtualizer._willUpdate();
+      untrack(() => {
+        const { list, onUpdate } = options();
+        for (const row of list?.children ?? [])
+          this.measure(row as HTMLElement);
+        onUpdate();
+      });
     });
   }
 
@@ -63,7 +86,7 @@ export class VirtualList {
     return this.virtualizer.getTotalSize();
   }
 
-  /** Attach to each row, which carries `data-index`, to measure it as it draws and resizes. */
+  /** Measures a drawn row, which carries `data-index`. */
   measure = (row: HTMLElement) => {
     this.virtualizer.measureElement(row);
     // tanstack skips measuring a new row while the reader scrolls and waits for
@@ -72,4 +95,9 @@ export class VirtualList {
     if (row.isConnected)
       this.virtualizer.resizeItem(Number(row.dataset.index), row.offsetHeight);
   };
+
+  /** Keeps the virtualizer's scroll offset in step with a direct `scrollTop` write. */
+  syncScroll(offset: number) {
+    this.#reportOffset?.(offset, this.virtualizer.isScrolling);
+  }
 }

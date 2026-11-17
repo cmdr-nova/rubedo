@@ -183,6 +183,8 @@ interface Turn {
   id: string | null;
   /** The turn's first history position, where a review starts reading. */
   from: number;
+  /** Whether a turn with this id began earlier, before a shell command split it. */
+  resumed: boolean;
   start: number;
   last: number;
   tools: number;
@@ -1419,6 +1421,7 @@ export class Transcript {
     const liveShells = new Map(
       this.shellCommands.map((command) => [command.id, command]),
     );
+    const begun = new Set<string | null>();
     let noteAt = 0;
     const notes = this.#notes;
     const flushNotes = (beforePosition: number) => {
@@ -1468,6 +1471,7 @@ export class Transcript {
         turn = {
           id: entry.turn_id,
           from: entry.position,
+          resumed: begun.has(entry.turn_id),
           start: at(entry),
           last: at(entry),
           tools: 0,
@@ -1477,6 +1481,7 @@ export class Transcript {
           removed: 0,
           text: '',
         };
+        begun.add(entry.turn_id);
       }
       flushNotes(entry.position);
       turn.last = Math.max(turn.last, at(entry));
@@ -1612,7 +1617,7 @@ export class Transcript {
     };
     ending.push({
       kind: 'end',
-      key: `end:${turn.id}:${turn.from}`,
+      key: turn.resumed ? `end:${turn.id}:${turn.from}` : `end:${turn.id}`,
       turnId: turn.id,
       from: turn.from,
       mood: outcome(false, false, elapsedMs),
@@ -1707,10 +1712,21 @@ export class Transcript {
     return kept;
   }
 
-  /** `#keep` for groups: a work group whose steps are all the same objects stays the same group. */
+  /**
+   * `#keep` for groups: a work group whose steps are all the same objects
+   * stays the same group. A page that starts mid-turn names its first work
+   * group after its first step, and the group keeps that name once the page
+   * before it arrives.
+   */
   #keepGroups(groups: Group[]): Group[] {
     const shown = new Map<string, Group>();
     const kept = groups.map((group) => {
+      if (group.kind === 'work' && !this.#shownGroups.has(group.key)) {
+        const first = group.steps.find((step) =>
+          this.#shownGroups.has(`work:from:${step.key}`),
+        );
+        if (first) group.key = `work:from:${first.key}`;
+      }
       const earlier = this.#shownGroups.get(group.key);
       const same =
         group.kind === 'work' &&
@@ -1763,7 +1779,7 @@ function group(blocks: Block[], collapse: boolean): Group[] {
       else
         groups.push({
           kind: 'work',
-          key: last ? `work:${last.key}` : 'work:root',
+          key: last ? `work:${last.key}` : `work:from:${block.key}`,
           steps: [block],
         });
     } else groups.push(block);

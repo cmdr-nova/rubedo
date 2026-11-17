@@ -1057,3 +1057,35 @@ test('history and commit notifications can arrive independently for identical re
     transcript.detach();
   }
 });
+
+test('a page split mid-turn keeps its first rows when the earlier half arrives', async () => {
+  api.reset([]);
+  api.answerHistory(async (at) =>
+    at?.before
+      ? {
+          items: [
+            message('user', 1, 1, 'prompt', 'turn-one'),
+            message('thinking', 2, 2, 'earlier thought', 'turn-one'),
+          ],
+          older: null,
+        }
+      : {
+          items: [
+            message('thinking', 3, 3, 'later thought', 'turn-one'),
+            message('assistant', 4, 4, 'answer', 'turn-one'),
+            message('user', 5, 5, 'next prompt', 'turn-two'),
+          ],
+          older: 3,
+        },
+  );
+  const transcript = new Transcript('session');
+  await transcript.load();
+  const keys = transcript.groups.map((row) => row.key);
+  await transcript.loadOlder();
+  assert.deepEqual(
+    transcript.groups.map((row) => row.key),
+    ['entry-1', ...keys],
+  );
+  assert.equal(transcript.groups[1].steps.length, 2);
+  transcript.detach();
+});

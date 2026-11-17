@@ -551,6 +551,7 @@
     }
     return {
       scroller,
+      list,
       count: groups.length,
       getItemKey: (index) => groups[index].key,
       estimateSize: (index) => estimate(groups[index]),
@@ -561,6 +562,20 @@
       followOnAppend: true,
       scrollEndThreshold: 40,
       useAnimationFrameWithResizeObserver: true,
+      scrollTo,
+      // Rows drawn or dropped above the reader move what they read: held again
+      // before the page paints, not a frame later when the thread's size is seen.
+      // A scroll since the place was read (its event not yet handled) wins.
+      onUpdate: () => {
+        if (
+          pinned ||
+          !scroller ||
+          !reading?.block.isConnected ||
+          scroller.scrollTop !== reading.top
+        )
+          return;
+        holdAt(reading.block, reading.share);
+      },
       rangeExtractor: (range) => {
         const drawn = defaultRangeExtractor(range);
         if (!keep.length) return drawn;
@@ -579,24 +594,6 @@
   const drawn = $derived(
     rows.items.filter((item) => item.index < transcript.groups.length),
   );
-
-  // Rows drawn or dropped above the reader move what they read: held again
-  // before the page paints, not a frame later when the thread's size is seen.
-  // A scroll since the place was read (its event not yet handled) wins.
-  $effect(() => {
-    void drawn;
-    untrack(() => {
-      if (
-        pinned ||
-        !scroller ||
-        !reading?.block.isConnected ||
-        scroller.scrollTop !== reading.top
-      )
-        return;
-      holdAt(reading.block, reading.share);
-      reading.top = scroller.scrollTop;
-    });
-  });
 
   /** Room above a drawn row for the rows before it that are not drawn. */
   function skipped(items: VirtualItem[], at: number): number {
@@ -643,14 +640,25 @@
 
   /** Scrolls row `index` into view and waits until it is drawn and the scroll has stopped moving. */
   async function settleOn(index: number) {
+    // The list scrolls through `scrollTo`, which the chat takes for its own
+    // scroll. Nothing may hold against it, and the place is read where it lands.
+    pinned = false;
+    reading = null;
     rows.virtualizer.scrollToIndex(index, { align: 'center' });
     let last = NaN;
     for (let frame = 0; frame < 60; frame++) {
       await new Promise(requestAnimationFrame);
       const at = scroller?.scrollTop;
-      if (at === last && drawn.some((item) => item.index === index)) return;
+      if (at === last && drawn.some((item) => item.index === index)) break;
       last = at ?? NaN;
     }
+    if (!scroller) return;
+    pinned =
+      scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+    if (!pinned) {
+      mark();
+      leftAt ??= end;
+    } else leftAt = null;
   }
 
   // What the agent makes while the chat is open opens as it arrives: beside
@@ -855,7 +863,6 @@
       if (pinned) return scrollTo(view.scrollHeight);
       if (!reading?.block.isConnected) return;
       holdAt(reading.block, reading.share);
-      reading.top = view.scrollTop;
     });
     observer.observe(view);
     observer.observe(thread);
@@ -885,8 +892,11 @@
    */
   function scrollTo(top: number) {
     if (!scroller) return;
+    const before = scroller.scrollTop;
     scroller.scrollTop = top;
     autoScrollTop = scroller.scrollTop;
+    if (reading?.top === before) reading.top = autoScrollTop;
+    rows.syncScroll(autoScrollTop);
   }
 
   // On a phone the composer floats over the thread, which scrolls on under it;
@@ -1464,7 +1474,6 @@
             data-index={item.index}
             data-key={item.key}
             style:margin-top="{skipped(drawn, at)}px"
-            {@attach rows.measure}
           >
             {#if group.kind === 'user'}
               {@const unseen =
