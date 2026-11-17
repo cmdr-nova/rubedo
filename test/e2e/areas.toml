@@ -180,7 +180,28 @@
   "kernel_admission_test.py",
   "session_actor_test.py",
 ]
-"src/albedo/harness/worktree.gleam" = ["worktrees_test.py"]
+# The worktree contract and the host's worktree service behind the worktrees
+# capability, with the origin reads linked groups take.
+"src/albedo/harness/sdk/worktree.gleam" = [
+  "worktrees_test.py",
+  "agents_test.py",
+  "links_test.py",
+  "work_test.py",
+  "memory_test.py",
+]
+"src/albedo/harness/worktree.gleam" = [
+  "worktrees_test.py",
+  "agents_test.py",
+  "links_test.py",
+  "work_test.py",
+  "memory_test.py",
+]
+# The host's runner for git, jj and ssh -G.
+"src/albedo/harness/local_run.gleam" = ["worktrees_test.py", "folders_test.py"]
+"src/albedo/harness/sdk/local_command.gleam" = [
+  "worktrees_test.py",
+  "folders_test.py",
+]
 "src/albedo/harness/extensions/worktrees/**" = ["worktrees_test.py"]
 "src/albedo/harness/extensions/jj/**" = ["worktrees_test.py"]
 "src/albedo/harness/extensions/git/**" = ["worktrees_test.py"]
@@ -191,6 +212,9 @@
   "context_test.py",
   "prompt_test.py",
   "worktrees_test.py",
+  "links_test.py",
+  "memory_test.py",
+  "work_test.py",
 ]
 "src/albedo/harness/extensions/work/**" = [
   "integration_test.py",
@@ -198,6 +222,8 @@
   "prompt_test.py",
   "worktrees_test.py",
 ]
+"src/albedo/harness/extensions/links/**" = ["links_test.py", "memory_test.py"]
+"src/albedo/harness/extensions/memory/**" = ["memory_test.py", "links_test.py"]
 "src/albedo/harness/extensions/agents/**" = [
   "agents_test.py",
   "worktrees_test.py",

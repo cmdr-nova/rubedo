@@ -20,6 +20,8 @@ import albedo/harness/sdk/selection
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo/harness/sdk/worktree as sdk_worktree
+import albedo/harness/worktree
 import albedo_model as types
 import albedo_protect
 import gleam/bool
@@ -61,7 +63,9 @@ pub opaque type Composition {
 /// extension can. An extension that fails, crashes, or collides with another
 /// is left out with a warning; the session composes without it. `harness`
 /// is the base (`base.contribution()`); the runtime builds it once and passes
-/// the shared value, so a session holds no copy of its own.
+/// the shared value, so a session holds no copy of its own. A preparation
+/// reaches the host's worktree service through `worktrees`, which the caller
+/// builds over the selection's providers (`worktree.capability`).
 pub fn compose(
   harness: extension.Extension,
   selected: List(extension.Extension),
@@ -70,13 +74,22 @@ pub fn compose(
   session: String,
   workspace: String,
   selection: selection.Selection,
+  worktrees: sdk_worktree.Worktrees,
 ) -> Composition {
   let empty = Composition(selected, [], [], [], [], ledger, selection)
   let composed =
     list.fold([harness, ..selected], empty, fn(composed, candidate) {
       let #(static, load_failures) = split(loaded(candidate, workspace))
       let #(managed, prepare_failures) = case load_failures {
-        [] -> split(prepare([candidate], owner, ledger, session, workspace))
+        [] ->
+          split(prepare(
+            [candidate],
+            owner,
+            ledger,
+            session,
+            workspace,
+            worktrees,
+          ))
         _ -> #([], [])
       }
       let failures = list.append(load_failures, prepare_failures)
@@ -560,6 +573,7 @@ pub fn prepare(
   ledger: store.Store,
   session: String,
   workspace: String,
+  worktrees: sdk_worktree.Worktrees,
 ) -> List(Result(extension.Prepared, extension.Prepared)) {
   list.flat_map(installed, fn(candidate) {
     let name = candidate.name
@@ -586,6 +600,8 @@ pub fn prepare(
             ))
           },
           locations.capability(),
+          worktrees,
+          worktree.origins(),
           extension.session_storage_of(candidate, ledger, session),
         ),
         candidate,

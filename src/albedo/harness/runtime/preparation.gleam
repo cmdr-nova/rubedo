@@ -17,6 +17,7 @@ import albedo/harness/sdk/command
 import albedo/harness/sdk/context_block
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/settings
+import albedo/harness/worktree
 import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference.{type Reference}
@@ -66,6 +67,10 @@ pub fn build_cached(
       id,
       cwd,
       selection.capability(inventory.installed, inventory.defaults),
+      worktree.capability(
+        extension.worktree_providers(selected),
+        inventory.followers,
+      ),
     )
   // A session opening on its own composes around whatever is broken, but an
   // extension the caller just asked for, and one a change must not break,

@@ -2,7 +2,6 @@
 
 import albedo/harness/sdk/command
 import albedo/harness/sdk/family
-import albedo/harness/sdk/follow
 import albedo/harness/sdk/imagegen
 import albedo/harness/sdk/input
 import albedo/harness/sdk/kernel
@@ -11,7 +10,7 @@ import albedo/harness/sdk/mail
 import albedo/harness/sdk/session_control
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/web_search
-import albedo/harness/worktree
+import albedo/harness/sdk/worktree
 import gleam/dynamic.{type Dynamic}
 import gleam/json.{type Json}
 import gleam/option.{type Option}
@@ -25,11 +24,11 @@ pub type Context {
     session: String,
     workspace: String,
     searches: List(web_search.Provider),
-    worktrees: List(worktree.Provider),
+    /// The host's worktree service over this session's enabled providers
+    /// (`sdk/worktree.Worktrees`). Its `remove` runs every declared
+    /// extension's followers.
+    worktrees: worktree.Worktrees,
     imagegens: List(imagegen.Provider),
-    /// Every declared extension's followers, quarantined ones included, for
-    /// routes that change what they follow, such as removing a worktree.
-    followers: List(follow.Follower),
     /// Publish progress for this session without starting a turn.
     progress: fn(String) -> Nil,
     /// Read bounded shell output belonging to this session.
@@ -58,6 +57,8 @@ pub type Context {
     /// Where every session's kernel and job processes run, as the daemon
     /// recorded them. Pass this context's `storage` to its `recorded`.
     kernel_resources: kernel.Resources,
+    /// The worktree origins linked workspace groups read (`sdk/links`).
+    origins: worktree.Origins,
     /// The store scoped to the extension whose route runs. The host builds
     /// one context per composition, and the composition gives each
     /// extension's routes their own handle before they run.

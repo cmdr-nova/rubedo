@@ -194,8 +194,11 @@ pub fn load(files: List(#(String, String))) -> Result(Table, String) {
         |> list.filter(layout.within(_, sdk))
         |> list.filter_map(parse)
         |> list.sort(fn(a, b) { string.compare(a.source, b.source) })
-      // The project modules whose types the SDK's public arguments name,
-      // such as `harness/worktree`, hand extension code contexts too.
+      // A module outside the SDK whose types the SDK's public arguments name
+      // would hand extension code contexts too. The SDK names no core module
+      // since its host services moved behind capabilities, so this finds
+      // only workspace packages' modules, which carry no context, but it
+      // keeps following any such reference.
       let modules =
         list.append(modules, list.filter_map(referenced(modules), parse))
       let #(contexts, modules) = contexts_of(fields, modules, parse)

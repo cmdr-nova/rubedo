@@ -6,6 +6,7 @@ import albedo/harness/kernel as python
 import albedo/harness/sdk/rpc as harness_rpc
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo/harness/worktree
 import gleam/result
 
 pub fn local(
@@ -20,7 +21,8 @@ pub fn local(
     ledger,
     cwd,
     fn(method, args) {
-      rpc.handle(scope, cwd, method, args) |> harness_rpc.reply
+      rpc.handle(scope, worktree.origins(), cwd, method, args)
+      |> harness_rpc.reply
     },
     ["run", "work"],
   )

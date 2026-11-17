@@ -66,7 +66,11 @@ pub fn extension() -> extension.Extension {
             ..extension.empty(),
             context: context(
               preparation.hosts,
-              links.explicit_group(preparation.storage, preparation.workspace),
+              links.explicit_group(
+                preparation.storage,
+                preparation.origins,
+                preparation.workspace,
+              ),
             ),
           ),
         )

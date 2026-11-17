@@ -63,9 +63,14 @@ pub type Capability {
   /// `Daemon.models` and `Daemon.efforts`: the catalogs' model ids and a
   /// profile's reasoning efforts.
   Models
-  /// `searches`, `worktrees`, `imagegens`, and `followers` on `host.Context`,
-  /// and `Daemon.searches`: other extensions' providers.
+  /// `searches` and `imagegens` on `host.Context`, and `Daemon.searches`:
+  /// other extensions' providers.
   Providers
+  /// `worktrees` on `host.Context` and `Preparation`: create, find, and
+  /// remove worktrees through the host's service over the session's enabled
+  /// providers (`sdk/worktree.Worktrees`). A worktree names the session that
+  /// works in it, so the field needs `Sessions` too.
+  Worktrees
   /// `invalidate` on `Startup` and `Daemon`: announce changes to clients.
   Invalidate
   /// `Preparation.editor_overlay`: resolve the session's editor MCP overlay.
@@ -99,9 +104,10 @@ pub const fields = [
   #("host.Context", "ask_moved", Remote),
   #("host.Context", "read_shell_output", ShellOutput),
   #("host.Context", "searches", Providers),
-  #("host.Context", "worktrees", Providers),
   #("host.Context", "imagegens", Providers),
-  #("host.Context", "followers", Providers),
+  #("host.Context", "worktrees", Worktrees),
+  // A worktree names the session that works in it.
+  #("host.Context", "worktrees", Sessions),
   #("host.Context", "kernel_resources", KernelResources),
   // `recorded` answers every session's kernels, so it also needs Sessions.
   #("host.Context", "kernel_resources", Sessions),
@@ -123,6 +129,8 @@ pub const fields = [
   #("extension.Preparation", "editor_overlay", EditorOverlay),
   #("extension.Preparation", "intake_port", Intake),
   #("extension.Preparation", "hosts", Hosts),
+  #("extension.Preparation", "worktrees", Worktrees),
+  #("extension.Preparation", "worktrees", Sessions),
   #("extension.Startup", "inbox", Inbox),
   #("extension.Startup", "invalidate", Invalidate),
   #("extension.Startup", "selection", Selection),
@@ -154,6 +162,8 @@ pub const functions = [
   #("albedo/harness/sdk/family", "resolve", Sessions),
   #("albedo/harness/sdk/family", "locate", Sessions),
   #("albedo/harness/sdk/family", "remote", Sessions),
+  // Core's worktree service, which extensions call through the `worktrees`
+  // capability's record with their own handle.
   #("albedo/harness/worktree", "get", Sessions),
   #("albedo/harness/worktree", "for_session", Sessions),
   #("albedo/harness/worktree", "for_workspace", Sessions),
@@ -316,6 +326,7 @@ pub fn name(capability: Capability) -> String {
     Upstream -> "upstream"
     Models -> "models"
     Providers -> "providers"
+    Worktrees -> "worktrees"
     Invalidate -> "invalidate"
     EditorOverlay -> "editor_overlay"
     Selection -> "selection"

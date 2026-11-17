@@ -5,7 +5,6 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/page
 import albedo/harness/sdk/skills/catalog
-import albedo/harness/sdk/storage
 import gleam/http.{Get}
 import gleam/http/request
 import gleam/http/response
@@ -44,12 +43,8 @@ pub fn dispatch(
 
 /// The skills the session loaded, first loaded first, each with where it
 /// was found.
-pub fn sidebar(
-  handle: storage.Storage,
-  session: String,
-  _workspace: String,
-) -> Result(page.Glance, String) {
-  use items <- result.try(loads.list(handle, session))
+pub fn sidebar(sidebar: extension.Sidebar) -> Result(page.Glance, String) {
+  use items <- result.try(loads.list(sidebar.storage, sidebar.session))
   Ok(page.Glance(
     "skills",
     list.map(items, fn(item) {

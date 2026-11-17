@@ -90,14 +90,18 @@ and other declared dependency imports, including
 Extensions import nothing from `albedo/daemon/`. Storage is the scoped
 [`sdk/storage`](../src/albedo/harness/sdk/storage.gleam) handle described in
 [extension storage](#extension-storage), and the HTTP contract is
-[`sdk/http_api`](../src/albedo/harness/sdk/http_api.gleam). The allowed harness
-domain import is `worktree`, under `albedo/harness/`. A workspace location is
-the SDK's [`sdk/location`](../src/albedo/harness/sdk/location.gleam) value, and
-an extension reaches the hosts workspaces live on through the `hosts`
+[`sdk/http_api`](../src/albedo/harness/sdk/http_api.gleam). No other harness
+module is open to extensions. A workspace location is the SDK's
+[`sdk/location`](../src/albedo/harness/sdk/location.gleam) value, and an
+extension reaches the hosts workspaces live on through the `hosts`
 [capability](#extension-capabilities), which core's `locations` and `ssh` serve.
-A preparation reads its session's project files, instruction files, and
-capability preferences through `extension.Preparation`'s `project_files`,
-`instructions`, and `preferences`, which core's
+The worktree contract is
+[`sdk/worktree`](../src/albedo/harness/sdk/worktree.gleam), and an extension
+reaches the host's worktree service through the `worktrees` capability, which
+core's [`worktree`](../src/albedo/harness/worktree.gleam) serves. A preparation
+reads its session's project files, instruction files, and capability preferences
+through `extension.Preparation`'s `project_files`, `instructions`, and
+`preferences`, which core's
 [`project_files`](../src/albedo/harness/project_files.gleam),
 [`instruction_files`](../src/albedo/harness/instruction_files.gleam), and
 [`capability_preferences`](../src/albedo/harness/capability_preferences.gleam)
@@ -275,6 +279,11 @@ The SDK also provides these helpers.
 - [`sdk/hosts`](../src/albedo/harness/sdk/hosts.gleam): What a host's probe
   observed, why a host is not ready (`Failure`), and the `Hosts` record of the
   `hosts` capability. Core's `ssh` and `locations` run every operation.
+- [`sdk/worktree`](../src/albedo/harness/sdk/worktree.gleam): The worktree
+  contract: the provider a version-control extension contributes, the `Worktree`
+  record, the `Worktrees` record of the `worktrees` capability, the `Origins`
+  reads linked groups take, and helpers for providers. See
+  [worktrees](worktrees.md).
 - [`sdk/capabilities`](../src/albedo/harness/sdk/capabilities.gleam): Skill,
   instruction, and MCP preferences, their validation, and the precedence where a
   session's choice overrides the global default. The host loads them: core's
@@ -282,7 +291,8 @@ The SDK also provides these helpers.
   reads `capabilities.json` and the session's saved choices, and a preparing
   extension reads its session's through `Preparation.preferences`.
 - [`sdk/links`](../src/albedo/harness/sdk/links.gleam): Linked workspace groups.
-  See [linked workspaces](workspaces.md#linked-workspaces).
+  Each read takes the `worktree.Origins` the caller's context carries. See
+  [linked workspaces](workspaces.md#linked-workspaces).
 - [`sdk/skills/catalog`](../src/albedo/harness/sdk/skills/catalog.gleam): The
   Agent Skills catalog behind each session's `skills` configuration, with its
   scanner, frontmatter policy, and prompt mentions. `scan_at` reads project
@@ -305,8 +315,9 @@ Six lint rules enforce the layer boundaries in the commit and review profiles:
 
 - `albedo_extension_daemon_import` flags any `albedo/daemon/` import from an
   extension. Use SDK helpers or supplied callbacks instead.
-- `albedo_extension_harness_import` flags harness imports outside the SDK,
-  extension directories, and the domain allow-list above. Use an SDK contract.
+- `albedo_extension_harness_import` flags harness imports outside the SDK, and
+  extension directories. It has no allow-list. Use an SDK contract or a
+  capability.
 - `albedo_extension_external` flags `@external(erlang, M, _)` unless `M` has an
   `.erl` file within the same extension directory, including its subdirectories.
   OTP modules also violate this rule. Call an SDK Gleam helper instead of its
@@ -609,13 +620,14 @@ capabilities. `extension.storage_of` builds it. The contexts an extension
 receives carry the handle in a `storage` field, and none carries the raw store:
 `Setup`, `Startup`, `Daemon`, `Preparation`, `ModelContext`, the tool `Context`,
 `host.Context`, `hook.Context`, `compaction.Context`, `web_search.Query`,
-`transfer.BindingsContext`, and `transfer.Activation`. Callbacks that touch the
-store receive the handle too: `GlancePlugin`, `SchedulePlugin`, `DataMigration`,
-`FoldPlugin`, and `extension.storage_initialise`. No plugin variant hands an
-extension the raw store. Callbacks that receive a connection, such as
-`CleanPlugin`, `SchemaMigration`, `FollowPlugin`, and `Due.advance`, need no
-handle. The transfer adapter's `disarm`, `occurrences`, and `refuse` take the
-handle, and its `activate` reads it from its `transfer.Activation`.
+`transfer.BindingsContext`, `transfer.Activation`, and the `extension.Sidebar` a
+`GlancePlugin` reads with. Callbacks that touch the store receive the handle
+too: `SchedulePlugin`, `DataMigration`, `FoldPlugin`, and
+`extension.storage_initialise`. No plugin variant hands an extension the raw
+store. Callbacks that receive a connection, such as `CleanPlugin`,
+`SchemaMigration`, `FollowPlugin`, and `Due.advance`, need no handle. The
+transfer adapter's `disarm`, `occurrences`, and `refuse` take the handle, and
+its `activate` reads it from its `transfer.Activation`.
 
 When the host builds one context before it knows which extension receives it, it
 fills `storage` with `extension.unscoped`, which names no extension and no
@@ -773,27 +785,28 @@ directory and its [`tables`](#extension-storage): `editor-mcp` passes
 Set `uses` only in the constructor. A record update such as
 `extension.Extension(..bundled, plugins: ...)` keeps its record's declaration.
 
-| Capability        | Context fields                                                                                 |
-| ----------------- | ---------------------------------------------------------------------------------------------- |
-| `Inbox`           | `inbox` on `Setup`, `Startup`, `Daemon`, `host.Context`, and `transfer.Activation`             |
-| `Mail`            | `letters` on `Preparation` and `host.Context`, and `host.Context.send_mail`                    |
-| `SessionControl`  | `control` on `Daemon` and `host.Context`                                                       |
-| `SessionState`    | `session_state` on `Daemon` and `host.Context`                                                 |
-| `Sessions`        | `Daemon.sessions`                                                                              |
-| `History`         | none: the SDK reads of another session's history                                               |
-| `Correspondence`  | none: the SDK reads and changes of another session's letters                                   |
-| `Remote`          | `host.Context.correspondents` and `ask_moved`, and `Daemon.tell_refused` and `hook_gone`       |
-| `Intake`          | `intake_port` on `Daemon` and `Preparation`, and `transfer.BindingsContext.intake_url`         |
-| `ShellOutput`     | `host.Context.read_shell_output`                                                               |
-| `Upstream`        | `Daemon.upstream`                                                                              |
-| `Models`          | `Daemon.models` and `Daemon.efforts`                                                           |
-| `Providers`       | `searches`, `worktrees`, `imagegens`, and `followers` on `host.Context`, and `Daemon.searches` |
-| `Invalidate`      | `invalidate` on `Startup` and `Daemon`                                                         |
-| `EditorOverlay`   | `Preparation.editor_overlay`                                                                   |
-| `Selection`       | `selection` on `command.Invocation` and `Startup`                                              |
-| `KernelJobs`      | `Daemon.kernel_jobs`                                                                           |
-| `KernelResources` | `host.Context.kernel_resources`                                                                |
-| `Hosts`           | `hosts` on `Daemon` and `Preparation`                                                          |
+| Capability        | Context fields                                                                           |
+| ----------------- | ---------------------------------------------------------------------------------------- |
+| `Inbox`           | `inbox` on `Setup`, `Startup`, `Daemon`, `host.Context`, and `transfer.Activation`       |
+| `Mail`            | `letters` on `Preparation` and `host.Context`, and `host.Context.send_mail`              |
+| `SessionControl`  | `control` on `Daemon` and `host.Context`                                                 |
+| `SessionState`    | `session_state` on `Daemon` and `host.Context`                                           |
+| `Sessions`        | `Daemon.sessions`                                                                        |
+| `History`         | none: the SDK reads of another session's history                                         |
+| `Correspondence`  | none: the SDK reads and changes of another session's letters                             |
+| `Remote`          | `host.Context.correspondents` and `ask_moved`, and `Daemon.tell_refused` and `hook_gone` |
+| `Intake`          | `intake_port` on `Daemon` and `Preparation`, and `transfer.BindingsContext.intake_url`   |
+| `ShellOutput`     | `host.Context.read_shell_output`                                                         |
+| `Upstream`        | `Daemon.upstream`                                                                        |
+| `Models`          | `Daemon.models` and `Daemon.efforts`                                                     |
+| `Providers`       | `searches` and `imagegens` on `host.Context`, and `Daemon.searches`                      |
+| `Worktrees`       | `worktrees` on `host.Context` and `Preparation`, with `Sessions`                         |
+| `Invalidate`      | `invalidate` on `Startup` and `Daemon`                                                   |
+| `EditorOverlay`   | `Preparation.editor_overlay`                                                             |
+| `Selection`       | `selection` on `command.Invocation` and `Startup`                                        |
+| `KernelJobs`      | `Daemon.kernel_jobs`                                                                     |
+| `KernelResources` | `host.Context.kernel_resources`                                                          |
+| `Hosts`           | `hosts` on `Daemon` and `Preparation`                                                    |
 
 `capability.fields` in
 [`sdk/capability`](../src/albedo/harness/sdk/capability.gleam) holds this table.
@@ -805,10 +818,12 @@ calls extension code with a context.
 
 Every other field is plain data that the host always passes: session IDs, the
 workspace, the daemon home, the storage handle, the preparation owner, the tool
-context's kernel and image limits, and `host.Context.progress`, which is bound
-to the calling session. `ModelContext`, `compaction.Context`,
-`web_search.Query`, and `hook.Context` carry no capability. A command's
-`command.Invocation` carries one, `selection`.
+context's kernel and image limits, `host.Context.progress`, which is bound to
+the calling session, the worktree `origins` on `host.Context`, `Preparation`,
+`Daemon`, and `extension.Sidebar`, and a preparation's `preferences`,
+`project_files`, and `instructions`, which read the session's own data.
+`ModelContext`, `compaction.Context`, `web_search.Query`, and `hook.Context`
+carry no capability. A command's `command.Invocation` carries one, `selection`.
 
 The host gates capabilities where it scopes `storage`. `composition.compose`
 gates each extension's routes, `extension.scoped_commands` each call's
@@ -827,8 +842,11 @@ same type:
   `raised_caps` answer an empty list, and its `enabled_by_default` answers
   `False`. `invalidate` and `tell_refused` do nothing. `hook_gone` answers the
   refusal text as its description, and `intake_url` answers `None`.
-- The four provider lists on `host.Context` have no failing path, so a denied
+- The two provider lists on `host.Context` have no failing path, so a denied
   `Providers` passes them empty.
+- A denied `worktrees`, for want of `Worktrees` or `Sessions`, answers every
+  operation with the refusal, and `for_session` and `running_occupant` with
+  `None`.
 - A denied `hosts` observes every host as `unreachable` with the refusal as its
   detail, and its `exists` and `workspace` answer the refusal.
 
@@ -850,8 +868,10 @@ the ID of a session other than one its caller passed in needs it:
   and `sessions.find`;
 - a related session's ID: `family.get`, which names the parent, and
   `family.started_by`;
-- the session a worktree records or runs: `worktree.get`, `for_session`,
-  `for_workspace`, `list`, `remove`, and `running_occupant`.
+- the session a worktree records or runs: core's `worktree.get`, `for_session`,
+  `for_workspace`, `list`, `remove`, and `running_occupant`. Extensions call
+  them through the `worktrees` capability with their own handle, so the field
+  needs `Sessions` as well as `Worktrees`.
 
 `sessions.occupied` answers no ID, but it tells whether any session works in a
 workspace, so it needs `Sessions` too. `family.set_role` and
@@ -943,16 +963,16 @@ one, where it scopes `storage`: the tool `Context` and `host.Context` in
 `extension.scoped`, `Preparation` in `composition.prepare`, `compaction.Context`
 in `extension.compaction` and `notes`, `ModelContext` for each provider,
 `web_search.Query` in `extension.searches`, `hook.Context` in
-`composition.hooks`, `FoldPlugin` folds, and the `GlancePlugin` read.
-`extension.session_storage_of` builds such a handle. `Setup`, `Startup`,
-`Daemon`, `transfer.BindingsContext`, `transfer.Activation`, `SchedulePlugin`,
-and `DataMigration` handles are bound to no session, so a service or a startup
-worker reads no session's history without `History`, and no session's letters
-without `Correspondence`. The host cannot bind a handle to a session that only
-an extension's own tables name, such as the session that owns a webhook or a
-Discord bot. A service that reaches the letters of such sessions declares
-`Correspondence`. `storage.as_owner` keeps the caller's bound session and checks
-the session a feature call names. Only the host calls `storage.bind`.
+`composition.hooks`, `FoldPlugin` folds, and the `extension.Sidebar` of a
+`GlancePlugin` read. `extension.session_storage_of` builds such a handle.
+`Setup`, `Startup`, `Daemon`, `transfer.BindingsContext`, `transfer.Activation`,
+`SchedulePlugin`, and `DataMigration` handles are bound to no session, so a
+service or a startup worker reads no session's history without `History`, and no
+session's letters without `Correspondence`. The host cannot bind a handle to a
+session that only an extension's own tables name, such as the session that owns
+a webhook or a Discord bot. A service that reaches the letters of such sessions
+declares `Correspondence`. `storage.as_owner` keeps the caller's bound session
+and checks the session a feature call names. Only the host calls `storage.bind`.
 
 Family facts, such as `family.role`, `family.closed`, `family.owns`, and
 `family.name_of`, stay plain: they address a session but do not read its

@@ -1,5 +1,6 @@
 import albedo/harness/sdk/links
 import albedo/harness/sdk/storage
+import albedo/harness/sdk/worktree.{type Origins}
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -165,19 +166,21 @@ fn rows(
 
 fn scope(
   db: sqlight.Connection,
+  origins: Origins,
   cwd: String,
 ) -> Result(#(String, List(sqlight.Value)), Error) {
-  let group = links.members(db, cwd)
+  let group = links.members(db, origins, cwd)
   let marks = list.map(group, fn(_) { "?" }) |> string.join(",")
   Ok(#("cwd IN (" <> marks <> ")", list.map(group, sqlight.text)))
 }
 
 fn find(
   db: sqlight.Connection,
+  origins: Origins,
   cwd: String,
   id: Int,
 ) -> Result(List(Item), Error) {
-  use #(within, group) <- result.try(scope(db, cwd))
+  use #(within, group) <- result.try(scope(db, origins, cwd))
   rows(
     db,
     "SELECT " <> columns <> " FROM work WHERE " <> within <> " AND id=?",
@@ -196,6 +199,7 @@ fn one_or_conflict(items: List(Item)) -> Result(Item, Error) {
 /// Keyset pagination. No unbounded ledger dumps into a model context.
 pub fn list(
   store: storage.Storage,
+  origins: Origins,
   cwd: String,
   after: Int,
   limit: Int,
@@ -205,7 +209,7 @@ pub fn list(
     True -> Error(Invalid("after >= 0 and 1 <= limit <= 200 required"))
     False ->
       storage.query(store, fn(db) {
-        use #(within, group) <- result.try(scope(db, cwd))
+        use #(within, group) <- result.try(scope(db, origins, cwd))
         rows(
           db,
           "SELECT "
@@ -221,25 +225,28 @@ pub fn list(
 
 pub fn get(
   store: storage.Storage,
+  origins: Origins,
   cwd: String,
   id: Int,
 ) -> Result(Item, Error) {
   use _ <- result.try(valid_cwd(cwd))
-  storage.query(store, find(_, cwd, id)) |> result.try(one)
+  storage.query(store, find(_, origins, cwd, id)) |> result.try(one)
 }
 
 pub fn create(
   store: storage.Storage,
+  origins: Origins,
   cwd: String,
   title: String,
   notes: String,
   parent: Option(Int),
 ) -> Result(Item, Error) {
-  create_assigned(store, cwd, title, notes, parent, None, None)
+  create_assigned(store, origins, cwd, title, notes, parent, None, None)
 }
 
 pub fn create_assigned(
   store: storage.Storage,
+  origins: Origins,
   cwd: String,
   title: String,
   notes: String,
@@ -253,7 +260,9 @@ pub fn create_assigned(
     use _ <- result.try(case parent {
       None -> Ok(Nil)
       Some(parent_id) ->
-        find(db, cwd, parent_id) |> result.try(one) |> result.replace(Nil)
+        find(db, origins, cwd, parent_id)
+        |> result.try(one)
+        |> result.replace(Nil)
     })
     rows(
       db,
@@ -274,13 +283,14 @@ pub fn create_assigned(
 
 pub fn update(
   store: storage.Storage,
+  origins: Origins,
   cwd: String,
   item: Item,
 ) -> Result(Item, Error) {
   use _ <- result.try(valid_cwd(cwd))
   use _ <- result.try(validate(item.title, item.notes, item.session, item.run))
   storage.query(store, fn(db) {
-    use existing <- result.try(find(db, cwd, item.id))
+    use existing <- result.try(find(db, origins, cwd, item.id))
     case existing {
       [] -> Error(NotFound)
       [current, ..] if current.parent != item.parent ->
@@ -313,13 +323,14 @@ pub fn update(
 /// stays: its sub-items would lose their parent.
 pub fn delete(
   store: storage.Storage,
+  origins: Origins,
   cwd: String,
   id: Int,
   revision: Int,
 ) -> Result(Item, Error) {
   use _ <- result.try(valid_cwd(cwd))
   storage.query(store, fn(db) {
-    use existing <- result.try(find(db, cwd, id))
+    use existing <- result.try(find(db, origins, cwd, id))
     use children <- result.try(
       rows(db, "SELECT " <> columns <> " FROM work WHERE parent=? LIMIT 1", [
         sqlight.int(id),
@@ -392,11 +403,12 @@ pub fn initialise(store: storage.Storage) -> Result(Nil, String) {
 /// The sidebar reads only the twelve active records it can display.
 pub fn active(
   store: storage.Storage,
+  origins: Origins,
   cwd: String,
 ) -> Result(List(Item), Error) {
   use _ <- result.try(valid_cwd(cwd))
   storage.snapshot(store, fn(db) {
-    use #(within, group) <- result.try(scope(db, cwd))
+    use #(within, group) <- result.try(scope(db, origins, cwd))
     rows(
       db,
       "SELECT "

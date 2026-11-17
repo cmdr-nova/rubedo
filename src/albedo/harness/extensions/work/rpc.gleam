@@ -3,6 +3,7 @@
 import albedo/harness/extensions/work/ledger as work
 import albedo/harness/sdk/rpc
 import albedo/harness/sdk/storage
+import albedo/harness/sdk/worktree.{type Origins}
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json
@@ -11,6 +12,7 @@ import gleam/result
 
 pub fn handle(
   store: storage.Storage,
+  origins: Origins,
   cwd: String,
   method: String,
   args: dynamic.Dynamic,
@@ -18,7 +20,7 @@ pub fn handle(
   rpc.serve(
     method,
     args,
-    fn(method, args) { dispatch(store, cwd, method, args) },
+    fn(method, args) { dispatch(store, origins, cwd, method, args) },
     describe,
   )
 }
@@ -48,6 +50,7 @@ fn id_decoder() -> decode.Decoder(Int) {
 
 fn dispatch(
   store: storage.Storage,
+  origins: Origins,
   cwd: String,
   method: String,
   args: dynamic.Dynamic,
@@ -60,12 +63,12 @@ fn dispatch(
         decode.success(#(after, limit))
       }
       use #(after, limit) <- result.try(parse(args, decoder))
-      work.list(store, cwd, after, limit)
+      work.list(store, origins, cwd, after, limit)
       |> result.map(json.array(_, work.to_json))
     }
     "work.get" -> {
       use id <- result.try(parse(args, id_decoder()))
-      work.get(store, cwd, id) |> result.map(work.to_json)
+      work.get(store, origins, cwd, id) |> result.map(work.to_json)
     }
     "work.create" -> {
       let decoder = {
@@ -79,11 +82,12 @@ fn dispatch(
         decode.success(#(title, notes, parent))
       }
       use #(title, notes, parent) <- result.try(parse(args, decoder))
-      work.create(store, cwd, title, notes, parent) |> result.map(work.to_json)
+      work.create(store, origins, cwd, title, notes, parent)
+      |> result.map(work.to_json)
     }
     "work.update" -> {
       use id <- result.try(parse(args, id_decoder()))
-      use current <- result.try(work.get(store, cwd, id))
+      use current <- result.try(work.get(store, origins, cwd, id))
       let decoder = {
         use revision <- decode.field("revision", decode.int)
         use title <- decode.optional_field(
@@ -120,6 +124,7 @@ fn dispatch(
       use status <- result.try(work.parse_status(status))
       work.update(
         store,
+        origins,
         cwd,
         work.Item(
           ..current,
@@ -141,7 +146,7 @@ fn dispatch(
           decode.success(#(id, revision))
         }),
       )
-      work.delete(store, cwd, id, revision) |> result.map(work.to_json)
+      work.delete(store, origins, cwd, id, revision) |> result.map(work.to_json)
     }
     _ -> Error(work.Invalid("unknown host operation"))
   }

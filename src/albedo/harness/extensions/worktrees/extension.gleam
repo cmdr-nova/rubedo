@@ -2,13 +2,12 @@ import albedo/harness/extensions/worktrees/transfer
 import albedo/harness/sdk/capability
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/family
-import albedo/harness/sdk/follow
 import albedo/harness/sdk/host
 import albedo/harness/sdk/location
 import albedo/harness/sdk/rpc
 import albedo/harness/sdk/sessions
 import albedo/harness/sdk/storage
-import albedo/harness/worktree
+import albedo/harness/sdk/worktree.{type Worktrees}
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -28,7 +27,6 @@ pub fn extension() -> extension.Extension {
           handle(
             context.storage,
             context.worktrees,
-            context.followers,
             context.session,
             method,
             args,
@@ -36,17 +34,23 @@ pub fn extension() -> extension.Extension {
         }),
       ]),
       extension.ManagedPlugin(fn(preparation) {
-        let extension.Preparation(storage:, session:, workspace:, ..) =
-          preparation
-        Ok(case worktree.for_session(storage, session, workspace) {
+        let extension.Preparation(
+          storage:,
+          session:,
+          workspace:,
+          worktrees:,
+          ..,
+        ) = preparation
+        Ok(case worktrees.for_session(storage, session, workspace) {
           Some(wt) ->
             extension.Managed(..extension.empty(), context: context(wt))
           None -> extension.empty()
         })
       }),
-      extension.CleanPlugin(worktree.forget_session),
     ],
-    extension.storage_initialise(fn(scope) { worktree.initialise(scope) }),
+    // The host owns the worktrees table and clears a deleted session's
+    // worktrees itself (core's harness/worktree).
+    extension.no_initialise,
     tables: [],
     uses:,
   )
@@ -71,8 +75,7 @@ fn context(wt: worktree.Worktree) -> String {
 
 fn handle(
   db: storage.Storage,
-  providers: List(worktree.Provider),
-  followers: List(follow.Follower),
+  worktrees: Worktrees,
   session: String,
   method: String,
   args: decode.Dynamic,
@@ -80,17 +83,14 @@ fn handle(
   rpc.serve(
     method,
     args,
-    fn(method, args) {
-      dispatch(db, providers, followers, session, method, args)
-    },
+    fn(method, args) { dispatch(db, worktrees, session, method, args) },
     fn(message) { #("worktree", message) },
   )
 }
 
 fn dispatch(
   db: storage.Storage,
-  providers: List(worktree.Provider),
-  followers: List(follow.Follower),
+  worktrees: Worktrees,
   session: String,
   method: String,
   args: decode.Dynamic,
@@ -110,16 +110,16 @@ fn dispatch(
         "worktrees.create takes optional name, revision, branch, kind, and cwd strings",
       ))
       use origin <- result.try(effective_cwd(db, session, cwd))
-      use chosen <- result.try(select_providers(providers, kind))
-      worktree.create(
+      worktrees.create(
         db,
-        chosen,
-        origin,
-        name,
-        revision,
-        branch,
-        Some(session),
-        None,
+        worktree.Request(
+          origin:,
+          name:,
+          revision:,
+          branch:,
+          kind:,
+          created_by: Some(session),
+        ),
       )
       |> result.map(worktree.to_json)
     }
@@ -134,7 +134,7 @@ fn dispatch(
         "worktrees.get takes a target string and an optional cwd",
       ))
       use origin <- result.try(effective_cwd(db, session, cwd))
-      worktree.get(db, providers, origin, target)
+      worktrees.get(db, origin, target)
       |> result.map(worktree.to_json)
     }
     "worktrees.list" -> {
@@ -150,7 +150,7 @@ fn dispatch(
         "worktrees.list takes optional cwd, repo, all, and to",
       ))
       use origin <- result.try(effective_cwd(db, session, cwd))
-      use found <- result.try(worktree.list(db, providers, origin, repo, all))
+      use found <- result.try(worktrees.list(db, origin, repo, all))
       use kept <- result.map(of_session(db, session, to, found))
       listed(db, kept)
     }
@@ -166,28 +166,10 @@ fn dispatch(
         "worktrees.remove takes a target string, an optional force bool, and an optional cwd",
       ))
       use origin <- result.try(effective_cwd(db, session, cwd))
-      worktree.remove(db, providers, followers, origin, target, force)
+      worktrees.remove(db, origin, target, force)
       |> result.map(json.bool)
     }
     _ -> Error("unknown host operation")
-  }
-}
-
-fn select_providers(
-  providers: List(worktree.Provider),
-  kind: Option(String),
-) -> Result(List(worktree.Provider), String) {
-  case kind |> option.map(string.trim) {
-    Some(wanted) if wanted != "" ->
-      case
-        list.filter(providers, fn(provider) {
-          string.lowercase(provider.kind) == string.lowercase(wanted)
-        })
-      {
-        [] -> Error("no enabled worktree provider for kind: " <> wanted)
-        chosen -> Ok(chosen)
-      }
-    _ -> Ok(providers)
   }
 }
 
@@ -278,7 +260,7 @@ fn listed(db: storage.Storage, found: List(worktree.Worktree)) -> json.Json {
   ])
 }
 
-/// The host capabilities this extension uses: it uses the worktree providers
-/// and their followers, and it lists worktrees with the sessions working in
-/// them and resolves a session filter by family name.
-pub const uses = [capability.Providers, capability.Sessions]
+/// The host capabilities this extension uses: it creates, finds and removes
+/// worktrees through the host's worktree service, and it lists worktrees with
+/// the sessions working in them and resolves a session filter by family name.
+pub const uses = [capability.Sessions, capability.Worktrees]

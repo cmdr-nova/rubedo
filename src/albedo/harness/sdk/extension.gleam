@@ -36,7 +36,7 @@ import albedo/harness/sdk/store
 import albedo/harness/sdk/transfer
 import albedo/harness/sdk/usage_feed
 import albedo/harness/sdk/web_search
-import albedo/harness/worktree
+import albedo/harness/sdk/worktree
 import albedo_clock
 import albedo_http/route
 import albedo_model as types
@@ -248,7 +248,24 @@ pub type Preparation {
     /// session opening must not wait on a host, so ask `exists` with a wait
     /// of 0 here.
     hosts: hosts.Hosts,
+    /// The host's worktree service over this session's enabled providers
+    /// (`sdk/worktree.Worktrees`).
+    worktrees: worktree.Worktrees,
+    /// The worktree origins linked workspace groups read (`sdk/links`).
+    origins: worktree.Origins,
     /// The store scoped to the extension that prepares.
+    storage: storage.Storage,
+  )
+}
+
+/// What a `GlancePlugin`'s `read` receives: the session whose sidebar it
+/// reads, its workspace, and this extension's storage handle bound to it.
+pub type Sidebar {
+  Sidebar(
+    session: String,
+    workspace: String,
+    /// The worktree origins linked workspace groups read (`sdk/links`).
+    origins: worktree.Origins,
     storage: storage.Storage,
   )
 }
@@ -690,10 +707,10 @@ pub type Plugin {
   /// default selection is checked again with the returned plugins in place.
   StartupPlugin(start: fn(Startup) -> Result(List(Started), String))
   /// A bounded read-only sidebar, independent of command invocation. `read`
-  /// receives this extension's storage handle, bound to the session it
-  /// reads for.
+  /// receives the session it reads for and this extension's storage handle,
+  /// bound to that session (`Sidebar`).
   GlancePlugin(
-    read: fn(storage.Storage, String, String) -> Result(page.Glance, String),
+    read: fn(Sidebar) -> Result(page.Glance, String),
     resource_url: fn(String, String) -> String,
   )
   /// Human client bindings for this extension's actual command catalog.
@@ -890,6 +907,8 @@ pub type Daemon {
     kernel_jobs: kernel.Jobs,
     /// The hosts workspaces live on, reached over ssh (`sdk/hosts`).
     hosts: hosts.Hosts,
+    /// The worktree origins linked workspace groups read (`sdk/links`).
+    origins: worktree.Origins,
     /// The store scoped to the extension whose service handles the request.
     /// `service` sets it before calling the handler.
     storage: storage.Storage,
@@ -1164,16 +1183,9 @@ pub fn gate_host(context: host.Context, extension: Extension) -> host.Context {
       True -> context.searches
       False -> []
     },
-    worktrees: case providers {
-      True -> context.worktrees
-      False -> []
-    },
+    worktrees: gated_worktrees(extension, context.worktrees),
     imagegens: case providers {
       True -> context.imagegens
-      False -> []
-    },
-    followers: case providers {
-      True -> context.followers
       False -> []
     },
     read_shell_output: {
@@ -1314,7 +1326,42 @@ pub fn gate_preparation(
     },
     intake_port: gated_port(extension, preparation.intake_port),
     hosts: gated_hosts(extension, preparation.hosts),
+    worktrees: gated_worktrees(extension, preparation.worktrees),
   )
+}
+
+/// `worktrees` unless `extension` declares both `Worktrees` and `Sessions`,
+/// as `capability.fields` lists: a worktree names the session that works in
+/// it. Otherwise every operation answers the refusal, and the reads that
+/// answer an `Option` answer `None`.
+fn gated_worktrees(
+  extension: Extension,
+  worktrees: worktree.Worktrees,
+) -> worktree.Worktrees {
+  let refused = fn(refusal: fn() -> String) {
+    worktree.Worktrees(
+      create: fn(_, _) { Error(refusal()) },
+      create_for_agent: fn(_, _, _, _) { Error(refusal()) },
+      attach_session: fn(_, _, _) { Error(refusal()) },
+      get: fn(_, _, _) { Error(refusal()) },
+      for_session: fn(_, _, _) {
+        let _ = refusal()
+        None
+      },
+      list: fn(_, _, _, _) { Error(refusal()) },
+      remove: fn(_, _, _, _) { Error(refusal()) },
+      running_occupant: fn(_, _) {
+        let _ = refusal()
+        None
+      },
+    )
+  }
+  let sessions = {
+    use refusal <- gate(extension, capability.Sessions, worktrees)
+    refused(refusal)
+  }
+  use refusal <- gate(extension, capability.Worktrees, sessions)
+  refused(refusal)
 }
 
 /// `reach` unless `extension` declares `Hosts`: then a host observes as
@@ -2545,7 +2592,9 @@ pub fn searches(installed: List(Extension)) -> List(web_search.Provider) {
 
 /// Collect worktree providers in the supplied extension order.
 /// The caller supplies the applicable enabled selection.
-pub fn worktrees(installed: List(Extension)) -> List(worktree.Provider) {
+pub fn worktree_providers(
+  installed: List(Extension),
+) -> List(worktree.Provider) {
   plugin_values(installed, fn(_, plugin) {
     case plugin {
       WorktreePlugin(provider) -> Ok(provider)

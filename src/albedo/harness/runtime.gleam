@@ -34,6 +34,7 @@ import albedo/harness/sdk/settings
 import albedo/harness/sdk/startup
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo/harness/worktree
 import albedo/shared
 import albedo_clock
 import albedo_env
@@ -404,10 +405,14 @@ pub fn migrate(
   extension.migrate(installed(runtime), runtime.ledger, backup)
 }
 
-/// The kernel's cleanup for a deleted session, then every installed
-/// extension's.
+/// The kernel's and the worktree service's cleanup for a deleted session,
+/// then every installed extension's.
 pub fn cleaners(runtime: Runtime) -> List(extension.Cleaner) {
-  [link.forget_session, ..extension.cleaners(installed(runtime))]
+  [
+    link.forget_session,
+    worktree.forget_session,
+    ..extension.cleaners(installed(runtime))
+  ]
 }
 
 pub fn open_session(

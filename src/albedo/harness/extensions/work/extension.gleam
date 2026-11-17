@@ -86,7 +86,13 @@ pub fn extension() -> harness_extension.Extension {
         ["work"],
         [
           #("work", fn(context: host.Context, method, args) {
-            rpc.handle(context.storage, context.workspace, method, args)
+            rpc.handle(
+              context.storage,
+              context.origins,
+              context.workspace,
+              method,
+              args,
+            )
           }),
         ],
       ),

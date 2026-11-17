@@ -21,6 +21,7 @@ import albedo/harness/sdk/hook
 import albedo/harness/sdk/host
 import albedo/harness/sdk/rpc
 import albedo/harness/sdk/store
+import albedo/harness/worktree
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process
@@ -78,9 +79,11 @@ pub fn kernel_routes(
       id,
       workspace,
       extension.searches(composition.extensions(composed)),
-      extension.worktrees(composition.extensions(composed)),
+      worktree.capability(
+        extension.worktree_providers(composition.extensions(composed)),
+        followers,
+      ),
       extension.imagegens(composition.extensions(composed)),
-      followers,
       fn(text) { bus.progress(id, text) },
       fn(command, offset, limit) {
         shell_commands.output(owner, id, command, offset, limit)
@@ -99,6 +102,7 @@ pub fn kernel_routes(
       command_state.context(id),
       session_control.call,
       kernel_resources.capability(),
+      worktree.origins(),
       extension.unscoped(owner),
     )
   fn(method, args) { rpc.handle(routes, context, method, args) }

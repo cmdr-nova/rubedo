@@ -149,6 +149,7 @@ albedo@harness@sdk@store
 albedo@harness@sdk@transfer
 albedo@harness@sdk@usage_feed
 albedo@harness@sdk@web_search
+albedo@harness@sdk@worktree
 albedo@harness@settings@projection
 albedo@harness@worktree
 albedo@shared

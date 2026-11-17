@@ -113,7 +113,7 @@ fn reporting(
           )
           report(
             "providers",
-            Ok(case context.followers {
+            Ok(case context.searches {
               [] -> "none"
               _ -> "some"
             }),
@@ -185,6 +185,7 @@ pub fn the_host_denies_capabilities_an_extension_does_not_declare_test() -> Nil 
       "s",
       "/tmp",
       selection.capability([], []),
+      worktree.capability([], []),
     )
   let #(stage, overlay) = heard(seen)
   stage |> should.equal("open overlay")
@@ -202,10 +203,9 @@ pub fn the_host_denies_capabilities_an_extension_does_not_declare_test() -> Nil 
       mail.letters(),
       "s",
       "/tmp",
+      [coerce(1)],
+      worktree.capability([], [follower()]),
       [],
-      [],
-      [],
-      [follower()],
       fn(_) { Nil },
       fn(_, _, _) { Error("no shell output") },
       fn(_, _, _) { Error("no mail") },
@@ -214,6 +214,7 @@ pub fn the_host_denies_capabilities_an_extension_does_not_declare_test() -> Nil 
       command.Context(fn(_) { Ok(json.null()) }, "s"),
       fn(_) { Ok(session_control.RunningState(True)) },
       resources.capability(),
+      worktree.origins(),
       extension.unscoped(ledger),
     )
   let assert Ok(#(_, open)) = find_route(composition.routes(composed), "open")
@@ -283,6 +284,7 @@ fn daemon(ledger: store.Store) -> extension.Daemon {
     fn() { Error(Nil) },
     jobs.capability("/tmp"),
     locations.capability(),
+    worktree.origins(),
     extension.unscoped(ledger),
   )
 }
@@ -353,9 +355,8 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
       "s",
       "/tmp",
       [coerce(1)],
-      [coerce(2)],
+      worktree.capability([], [follower()]),
       [coerce(3)],
-      [follower()],
       fn(_) { Nil },
       fn(_, _, _) { Error("shell") },
       fn(_, _, _) { Error("mail") },
@@ -364,6 +365,7 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
       command.Context(fn(_) { Ok(json.null()) }, "s"),
       fn(_) { Ok(session_control.RunningState(True)) },
       resources.capability(),
+      worktree.origins(),
       scope,
     )
   let daemon = daemon(ledger)
@@ -379,6 +381,8 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
       fn() { Ok("/tmp") },
       fn(_) { Ok(#("", [])) },
       locations.capability(),
+      worktree.capability([], []),
+      worktree.origins(),
       scope,
     )
   let startup =
@@ -404,9 +408,9 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
       "host.Context",
       [
         "inbox", "letters", "session", "workspace", "searches", "worktrees",
-        "imagegens", "followers", "progress", "read_shell_output", "send_mail",
-        "ask_moved", "correspondents", "session_state", "control",
-        "kernel_resources", "storage",
+        "imagegens", "progress", "read_shell_output", "send_mail", "ask_moved",
+        "correspondents", "session_state", "control", "kernel_resources",
+        "origins", "storage",
       ],
       record_values(host_context),
       fn(fixture) { record_values(extension.gate_host(host_context, fixture)) },
@@ -416,7 +420,7 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
       [
         "home", "inbox", "upstream", "models", "efforts", "sessions", "searches",
         "invalidate", "tell_refused", "hook_gone", "session_state", "control",
-        "intake_port", "kernel_jobs", "hosts", "storage",
+        "intake_port", "kernel_jobs", "hosts", "origins", "storage",
       ],
       record_values(daemon),
       fn(fixture) { record_values(extension.gate_daemon(daemon, fixture)) },
@@ -426,7 +430,7 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
       [
         "owner", "letters", "session", "workspace", "editor_overlay",
         "intake_port", "preferences", "project_files", "instructions", "hosts",
-        "storage",
+        "worktrees", "origins", "storage",
       ],
       record_values(preparation),
       fn(fixture) {
@@ -1380,6 +1384,7 @@ pub fn the_host_binds_a_routes_handle_to_its_session_test() -> Nil {
       "own",
       "/tmp",
       selection.capability([], []),
+      worktree.capability([], []),
     )
   let context =
     host.Context(
@@ -1388,8 +1393,7 @@ pub fn the_host_binds_a_routes_handle_to_its_session_test() -> Nil {
       "own",
       "/tmp",
       [],
-      [],
-      [],
+      worktree.capability([], []),
       [],
       fn(_) { Nil },
       fn(_, _, _) { Error("no shell output") },
@@ -1399,6 +1403,7 @@ pub fn the_host_binds_a_routes_handle_to_its_session_test() -> Nil {
       command.Context(fn(_) { Ok(json.null()) }, "s"),
       fn(_) { Ok(session_control.RunningState(True)) },
       resources.capability(),
+      worktree.origins(),
       extension.unscoped(ledger),
     )
   let assert Ok(#(_, route)) =

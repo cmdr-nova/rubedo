@@ -50,7 +50,7 @@ pub fn main() {
       }
     })
   let assert Ok(table) = capability_table.load(real)
-  let assert 19 = list.length(table.names)
+  let assert 20 = list.length(table.names)
   let entries =
     list.flatten([table.fields, table.functions, table.session_functions])
   let assert True =
@@ -970,6 +970,37 @@ pub fn main() {
       "extension.ManagedPlugin(fn(preparation) { preparation.hosts.workspace(\"/\") Ok(extension.empty()) })",
       "uses:",
     ),
+    0,
+  )
+  // The worktree service is a capability on a route's `host.Context` and on
+  // a preparation, and a worktree names the session in it, so it needs
+  // `Sessions` as well as `Worktrees`. Its origins are plain.
+  check(
+    root,
+    "alpha/extension.gleam",
+    sdk
+      <> "pub fn plugin() { extension.ToolPlugin(\"\", [], [], [#(\"alpha\", fn(context, method, args) { context.worktrees.get(context.storage, \"/\", \"x\") })]) }",
+    2,
+  )
+  check(
+    root,
+    "alpha/extension.gleam",
+    sdk
+      <> declare
+      <> "pub const uses = [capability.Sessions, capability.Worktrees]\n"
+      <> build(
+      "alpha",
+      "alpha",
+      "extension.ManagedPlugin(fn(preparation) { preparation.worktrees.for_session(preparation.storage, \"s\", \"/\") Ok(extension.empty()) })",
+      "uses:",
+    ),
+    0,
+  )
+  check(
+    root,
+    "alpha/extension.gleam",
+    sdk
+      <> "pub fn plugin() { extension.ManagedPlugin(fn(preparation) { preparation.origins Ok(extension.empty()) }) }",
     0,
   )
   // A session's own preferences, project files and instructions are plain.

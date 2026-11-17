@@ -9,6 +9,7 @@ import albedo/harness/sdk/oauth_flows
 import albedo/harness/sdk/session_control as agents
 import albedo/harness/sdk/session_identity as identity
 import albedo/harness/sdk/session_info
+import albedo/harness/worktree
 import albedo_bytes/ids
 
 import albedo/harness/sdk/startup
@@ -647,6 +648,7 @@ pub fn prepare_storage(
     use _ <- result.try(quota.initialise(ledger))
     use _ <- result.try(mail.initialise(ledger))
     use _ <- result.try(families.initialise(storage.host(ledger)))
+    use _ <- result.try(worktree.initialise(storage.host(ledger)))
     use _ <- result.try(transfers.initialise(ledger))
     moves.initialise(ledger)
   }

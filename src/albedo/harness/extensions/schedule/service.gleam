@@ -4,7 +4,6 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/history as conversation
 import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/page
-import albedo/harness/sdk/storage
 import albedo_clock
 import gleam/dynamic/decode
 import gleam/http.{Delete, Get, Patch, Post}
@@ -270,12 +269,8 @@ fn change(daemon: extension.Daemon, item: ledger.Job) -> json.Json {
 
 /// The session's next 12 jobs for the chat sidebar, soonest first, each led
 /// by its timing: `in 4m`, `every 1h`, or `heartbeat 10m`.
-pub fn sidebar(
-  storage: storage.Storage,
-  session: String,
-  _workspace: String,
-) -> Result(page.Glance, String) {
-  use jobs <- result.try(ledger.list(storage, session, 12))
+pub fn sidebar(sidebar: extension.Sidebar) -> Result(page.Glance, String) {
+  use jobs <- result.try(ledger.list(sidebar.storage, sidebar.session, 12))
   let now = albedo_clock.system_seconds()
   Ok(page.Glance(
     "scheduled",

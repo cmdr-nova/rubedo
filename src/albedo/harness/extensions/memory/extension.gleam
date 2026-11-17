@@ -44,13 +44,15 @@ pub fn extension() -> extension.Extension {
         [],
       ),
       extension.ManagedPlugin(fn(preparation) {
-        let scope = preparation.storage
-        let own = links.origin(scope, preparation.workspace)
-        use context <- result.try(load(links.group(scope, own)))
+        let extension.Preparation(storage: scope, origins:, workspace:, ..) =
+          preparation
+        let own = links.origin(scope, origins, workspace)
+        use context <- result.try(load(links.group(scope, origins, own)))
         Ok(
           extension.Managed(..extension.empty(), context: context, routes: [
             #("memory", fn(context: host.Context, method, args) {
-              handle(own, links.group(context.storage, own), method, args)
+              let group = links.group(context.storage, context.origins, own)
+              handle(own, group, method, args)
             }),
           ]),
         )

@@ -23,6 +23,7 @@ import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/tool
+import albedo/harness/worktree
 import albedo_model as types
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -458,6 +459,7 @@ pub fn a_failed_bundle_removes_all_capabilities_and_dependents_test() -> Nil {
       "s",
       "/tmp",
       selection.capability([], []),
+      worktree.capability([], []),
     )
   composition.tools(composed)
   |> list.map(fn(tool) { tool.definition.name })
@@ -507,6 +509,7 @@ pub fn context_failure_never_prepares_the_rest_of_the_bundle_test() -> Nil {
       "s",
       "/tmp",
       selection.capability([], []),
+      worktree.capability([], []),
     )
   composition.extensions(composed) |> should.equal([])
   process.receive(prepared, 0) |> should.equal(Error(Nil))
@@ -560,6 +563,7 @@ pub fn registry_order_resolves_whole_bundle_collisions_test() -> Nil {
       "s",
       "/tmp",
       selection.capability([], []),
+      worktree.capability([], []),
     )
   composition.tools(composed)
   |> list.map(fn(tool) { tool.definition.name })
@@ -594,6 +598,7 @@ pub fn only_a_shared_python_module_may_come_from_two_extensions_test() -> Nil {
       "s",
       "/tmp",
       selection.capability([], []),
+      worktree.capability([], []),
     )
   composition.extensions(composed)
   |> list.map(fn(item) { item.name })
@@ -933,6 +938,7 @@ pub fn a_later_owned_prepare_failure_terminates_the_first_resource_test() -> Nil
       "s",
       "/tmp",
       selection.capability([], []),
+      worktree.capability([], []),
     )
   let assert Ok(resource) = process.receive(allocated, 1000)
   resource_down(resource) |> should.be_true
@@ -968,6 +974,7 @@ pub fn a_later_adoption_refusal_terminates_earlier_adopted_resources_test() -> N
       "s",
       "/tmp",
       selection.capability([], []),
+      worktree.capability([], []),
     )
   let assert Ok(first) = process.receive(allocated, 1000)
   let assert Ok(last) = process.receive(allocated, 1000)
@@ -1000,6 +1007,7 @@ pub fn collision_and_dependency_rejections_never_adopt_resources_test() -> Nil {
       "s",
       "/tmp",
       selection.capability([], []),
+      worktree.capability([], []),
     )
   let assert Ok(collision) = process.receive(allocated, 1000)
   let assert Ok(dependent) = process.receive(allocated, 1000)
@@ -1047,6 +1055,7 @@ pub fn preparer_death_during_second_plugin_terminates_accumulated_resource_test(
           "s",
           "/tmp",
           selection.capability([], []),
+          worktree.capability([], []),
         )
       Nil
     })

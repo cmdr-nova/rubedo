@@ -159,7 +159,8 @@ the changes your extension keeps nothing for. Core reads the list with
   [`history.remove_tail`](../src/albedo/daemon/history.gleam).
 - `WorktreeRemoved` follows worktree removal, after the checkout is deleted and
   before its record is. See
-  [`worktree.remove`](../src/albedo/harness/worktree.gleam).
+  [`worktree.remove`](../src/albedo/harness/worktree.gleam), which extensions
+  reach through the `worktrees` capability.
 
 `lcm-memory` follows forks and truncations for the LCM graph. `work` follows
 worktree removal for the work ledger.

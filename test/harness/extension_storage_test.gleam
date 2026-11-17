@@ -31,6 +31,7 @@ import albedo/harness/sdk/hook
 import albedo/harness/sdk/host
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo/harness/worktree
 import albedo_model as types
 import gleam/dict
 import gleam/dynamic
@@ -127,6 +128,7 @@ pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
       "s",
       "/tmp",
       selection.capability([], []),
+      worktree.capability([], []),
     )
   heard(seen) |> should.equal(#("alpha prepare", "alpha", ["alpha_items"]))
   heard(seen) |> should.equal(#("beta prepare", "beta", ["beta_items"]))
@@ -139,8 +141,7 @@ pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
       "s",
       "/tmp",
       [],
-      [],
-      [],
+      worktree.capability([], []),
       [],
       fn(_) { Nil },
       fn(_, _, _) { Error("no shell output") },
@@ -150,6 +151,7 @@ pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
       command_state.context("s"),
       session_control.call,
       resources.capability(),
+      worktree.origins(),
       extension.unscoped(ledger),
     )
   list.each(["alpha", "beta"], fn(name) {
@@ -397,6 +399,7 @@ pub fn commands_see_their_own_extensions_handle_bound_to_the_caller_test() -> Ni
       "s",
       "/tmp",
       selection.capability([], []),
+      worktree.capability([], []),
     )
   let expected = [
     #("alpha", fn(session) {
@@ -509,6 +512,7 @@ pub fn hooks_see_their_own_extensions_handle_bound_to_the_caller_test() -> Nil {
       "s",
       "/tmp",
       selection.capability([], []),
+      worktree.capability([], []),
     )
   list.each(["s", "t"], fn(session) {
     hook.ask(
@@ -586,6 +590,7 @@ pub fn hooks_are_asked_in_extension_order_static_or_managed_test() -> Nil {
         "s",
         "/tmp",
         selection.capability([], []),
+        worktree.capability([], []),
       )
     let hooks = composition.hooks(composed, "s", "/tmp")
     list.map(hooks, fn(item) { item.0 }) |> should.equal(["first", "second"])

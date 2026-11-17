@@ -1,83 +1,120 @@
+//// The host's worktree service (`sdk/worktree` is the contract): the
+//// `worktrees` table, where checkouts go under albedo's home, how they are
+//// named, which enabled provider claims a directory, which session occupies
+//// a worktree, and removal with every extension following it. Providers
+//// run their commands through `local_run`, which this module hands them.
+////
+//// Extensions reach it through the `worktrees` capability `capability`
+//// builds per composition, and linked workspace groups read worktree
+//// origins through `origins`. Session discovery stays here, with the
+//// `daemon/bus` edge that says which sessions are running.
+
 import albedo/daemon/bus
 import albedo/harness/local_run
 import albedo/harness/sdk/follow
-import albedo/harness/sdk/local_command
 import albedo/harness/sdk/location
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo/harness/sdk/worktree.{
+  type Provider, type Repo, type VcsEntry, type Worktree, CreateSpec, Repo,
+  Worktree,
+} as contract
 import albedo_bytes/digest
 import albedo_bytes/scalars
 import albedo_clock
-import albedo_file
 import gleam/bit_array
 import gleam/bool
-import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/erlang/atom
-import gleam/erlang/charlist.{type Charlist}
 import gleam/int
-import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import sqlight
 
-pub type Repo {
-  Repo(
-    kind: String,
-    /// main checkout, never a secondary worktree dir.
-    root: String,
-    checkout: String,
-    subdir: String,
+/// The `worktrees` capability over `providers`, the session's enabled
+/// worktree providers in registry order. `remove` runs `followers`, every
+/// declared extension's, quarantined ones included.
+pub fn capability(
+  providers: List(Provider),
+  followers: List(follow.Follower),
+) -> contract.Worktrees {
+  contract.Worktrees(
+    create: fn(ledger, request: contract.Request) {
+      use chosen <- result.try(select_providers(providers, request.kind))
+      create(
+        ledger,
+        chosen,
+        request.origin,
+        request.name,
+        request.revision,
+        request.branch,
+        request.created_by,
+        None,
+      )
+    },
+    create_for_agent: fn(ledger, origin, agent, created_by) {
+      create_for_agent(ledger, providers, origin, agent, created_by)
+    },
+    attach_session:,
+    get: fn(ledger, cwd, target) { get(ledger, providers, cwd, target) },
+    for_session:,
+    list: fn(ledger, cwd, repo, all) { list(ledger, providers, cwd, repo, all) },
+    remove: fn(ledger, cwd, target, force) {
+      remove(ledger, providers, followers, cwd, target, force)
+    },
+    running_occupant:,
   )
 }
 
-pub type VcsEntry {
-  VcsEntry(
-    name: String,
-    /// git records the path, jj leaves it None.
-    path: Option(String),
-    revision: Option(String),
-    branch: Option(String),
-  )
+/// The providers of `kind`, matched without case, or every one when no
+/// kind is given.
+fn select_providers(
+  providers: List(Provider),
+  kind: Option(String),
+) -> Result(List(Provider), String) {
+  case kind |> option.map(string.trim) {
+    Some(wanted) if wanted != "" ->
+      case
+        list.filter(providers, fn(provider) {
+          string.lowercase(provider.kind) == string.lowercase(wanted)
+        })
+      {
+        [] -> Error("no enabled worktree provider for kind: " <> wanted)
+        chosen -> Ok(chosen)
+      }
+    _ -> Ok(providers)
+  }
 }
 
-pub type CreateSpec {
-  CreateSpec(
-    path: String,
-    name: String,
-    revision: Option(String),
-    branch: Option(String),
-  )
+/// The worktree origin reads linked workspace groups take (`sdk/links`). A
+/// read that fails, as before the table exists, answers as if no worktree
+/// contained the workspace.
+pub fn origins() -> contract.Origins {
+  contract.Origins(origin: origin_in, made_from: made_from_in)
 }
 
-pub type Provider {
-  Provider(
-    kind: String,
-    detect: fn(String) -> Option(Repo),
-    create: fn(Repo, CreateSpec) ->
-      Result(#(Option(String), Option(String)), String),
-    list: fn(Repo) -> Result(List(VcsEntry), String),
-    remove: fn(Repo, String, String, Bool) -> Result(Nil, String),
+fn origin_in(db: sqlight.Connection, workspace: String) -> String {
+  store.rows(
+    db,
+    "SELECT origin FROM worktrees WHERE workspace=?1 OR path=?1 OR instr(?1, path || '/') = 1 LIMIT 1",
+    [sqlight.text(workspace)],
+    decode.field(0, decode.string, decode.success),
   )
+  |> result.unwrap([])
+  |> list.first
+  |> result.unwrap(workspace)
 }
 
-pub type Worktree {
-  Worktree(
-    id: String,
-    name: String,
-    path: String,
-    workspace: String,
-    repo: String,
-    origin: String,
-    kind: String,
-    revision: Option(String),
-    branch: Option(String),
-    session: Option(String),
-    exists: Bool,
+fn made_from_in(db: sqlight.Connection, origin: String) -> List(String) {
+  store.rows(
+    db,
+    "SELECT workspace FROM worktrees WHERE origin=?1 ORDER BY created_at, id",
+    [sqlight.text(origin)],
+    decode.field(0, decode.string, decode.success),
   )
+  |> result.unwrap([])
 }
 
 const schema =
@@ -178,11 +215,11 @@ fn trim_dashes(text: String) -> String {
 }
 
 pub fn base_dir() -> String {
-  join_path(settings.home(), "wt")
+  contract.join_path(settings.home(), "wt")
 }
 
 pub fn worktree_path(repo_root: String, name: String) -> String {
-  join_path(join_path(base_dir(), repo_slug(repo_root)), name)
+  contract.join_path(contract.join_path(base_dir(), repo_slug(repo_root)), name)
 }
 
 pub fn worktree_id(repo_root: String, name: String) -> String {
@@ -195,7 +232,7 @@ pub fn detect(
 ) -> Result(#(Provider, Repo), String) {
   let normalized = location.normalise_absolute_path(dir)
   list.find_map(providers, fn(provider) {
-    case provider.detect(normalized) {
+    case provider.detect(local_run.run, normalized) {
       Some(repo) -> Ok(#(provider, repo))
       None -> Error(Nil)
     }
@@ -230,9 +267,11 @@ pub fn create(
   let id = worktree_id(repo.root, chosen_name)
   let workspace = case repo.subdir {
     "" -> path
-    sub -> join_path(path, sub)
+    sub -> contract.join_path(path, sub)
   }
-  use _ <- result.try(ensure_dir(join_path(base_dir(), repo_slug(repo.root))))
+  use _ <- result.try(
+    contract.ensure_dir(contract.join_path(base_dir(), repo_slug(repo.root))),
+  )
   let spec =
     CreateSpec(
       path: path,
@@ -240,7 +279,11 @@ pub fn create(
       revision: revision,
       branch: branch,
     )
-  use #(resolved_rev, resolved_branch) <- result.try(provider.create(repo, spec))
+  use #(resolved_rev, resolved_branch) <- result.try(provider.create(
+    local_run.run,
+    repo,
+    spec,
+  ))
   let wt =
     Worktree(
       id: id,
@@ -253,13 +296,13 @@ pub fn create(
       revision: option.or(resolved_rev, revision),
       branch: option.or(resolved_branch, branch),
       session: session,
-      exists: is_dir(path),
+      exists: contract.is_dir(path),
     )
   case record(ledger, wt, created_by) {
     Ok(Nil) -> Ok(wt)
     Error(err) -> {
-      let _ = provider.remove(repo, chosen_name, path, True)
-      let _ = delete_tree(path)
+      let _ = provider.remove(local_run.run, repo, chosen_name, path, True)
+      let _ = contract.delete_tree(path)
       Error(err)
     }
   }
@@ -455,11 +498,17 @@ pub fn remove(
     wt.path == wt.repo,
     Error("cannot remove the main repository checkout: " <> wt.repo),
   )
-  let on_disk = is_dir(wt.path)
+  let on_disk = contract.is_dir(wt.path)
   use _ <- result.try(case list.find(providers, fn(p) { p.kind == wt.kind }) {
     Ok(p) ->
       case
-        p.remove(Repo(wt.kind, wt.repo, wt.repo, ""), wt.name, wt.path, force)
+        p.remove(
+          local_run.run,
+          Repo(wt.kind, wt.repo, wt.repo, ""),
+          wt.name,
+          wt.path,
+          force,
+        )
       {
         Error(err) if !force && on_disk -> Error(err)
         _ -> Ok(Nil)
@@ -467,7 +516,7 @@ pub fn remove(
     Error(_) -> Ok(Nil)
   })
   // jj forget leaves the directory on disk.
-  use _ <- result.try(delete_tree(wt.path))
+  use _ <- result.try(contract.delete_tree(wt.path))
   use _ <- result.try(
     storage.query(ledger, fn(db) {
       store.transaction(db, fn() {
@@ -537,22 +586,6 @@ fn sessions_in(
   }
 }
 
-pub fn to_json(wt: Worktree) -> Json {
-  json.object([
-    #("id", json.string(wt.id)),
-    #("name", json.string(wt.name)),
-    #("path", json.string(wt.path)),
-    #("workspace", json.string(wt.workspace)),
-    #("repo", json.string(wt.repo)),
-    #("origin", json.string(wt.origin)),
-    #("kind", json.string(wt.kind)),
-    #("revision", json.nullable(wt.revision, json.string)),
-    #("branch", json.nullable(wt.branch, json.string)),
-    #("session", json.nullable(wt.session, json.string)),
-    #("exists", json.bool(wt.exists)),
-  ])
-}
-
 const columns = "id,name,path,workspace,repo,origin,kind,revision,branch,session"
 
 fn normalise(path: String) -> String {
@@ -606,7 +639,7 @@ fn row_decoder() -> decode.Decoder(Worktree) {
     revision: revision,
     branch: branch,
     session: session,
-    exists: is_dir(path),
+    exists: contract.is_dir(path),
   ))
 }
 
@@ -661,7 +694,10 @@ fn choose_name(
       use validated <- result.try(valid_name(raw))
       let exists =
         Error("worktree '" <> validated <> "' already exists in " <> repo_root)
-      use <- bool.guard(is_dir(worktree_path(repo_root, validated)), exists)
+      use <- bool.guard(
+        contract.is_dir(worktree_path(repo_root, validated)),
+        exists,
+      )
       case
         first_row(ledger, "WHERE repo=? AND name=?", [
           sqlight.text(repo_root),
@@ -720,7 +756,7 @@ fn list_for_repo(
       sqlight.text(repo.root),
     ]),
   )
-  let entries = provider.list(repo) |> result.unwrap([])
+  let entries = provider.list(local_run.run, repo) |> result.unwrap([])
   let merged = list.map(recorded, merge_vcs(_, entries))
   let known = list.map(merged, fn(wt) { wt.name })
   let extra =
@@ -730,7 +766,7 @@ fn list_for_repo(
         entry.name == "default"
           || entry.path == Some(repo.root)
           || list.contains(known, entry.name)
-          || !is_dir(path),
+          || !contract.is_dir(path),
         Error(Nil),
       )
       Ok(Worktree(
@@ -775,172 +811,14 @@ fn merge_vcs(wt: Worktree, entries: List(VcsEntry)) -> Worktree {
 fn refresh_one(providers: List(Provider), wt: Worktree) -> Worktree {
   case wt.exists, list.find(providers, fn(p) { p.kind == wt.kind }) {
     True, Ok(provider) ->
-      provider.list(Repo(wt.kind, wt.repo, wt.repo, ""))
+      provider.list(local_run.run, Repo(wt.kind, wt.repo, wt.repo, ""))
       |> result.unwrap([])
       |> merge_vcs(wt, _)
     _, _ -> wt
   }
 }
 
-pub fn join_path(base: String, child: String) -> String {
-  case base, child {
-    _, "" -> base
-    "/", _ -> "/" <> string.trim_start(child)
-    _, _ -> string.trim_end(base) <> "/" <> child
-  }
-}
-
-pub fn relative_subdir(checkout_root: String, dir: String) -> String {
-  let root = location.normalise_absolute_path(checkout_root)
-  let target = location.normalise_absolute_path(dir)
-  case target == root {
-    True -> ""
-    False ->
-      case root {
-        "/" -> scalars.drop(target, 1)
-        _ ->
-          case string.starts_with(target, root <> "/") {
-            True -> scalars.drop(target, scalars.length(root) + 1)
-            False -> ""
-          }
-      }
-  }
-}
-
-pub fn parent_dir(dir: String) -> Option(String) {
-  case dir, list.reverse(string.split(dir, "/")) {
-    "/", _ -> None
-    _, [_, ""] -> Some("/")
-    _, [_, ..rest] -> Some(rest |> list.reverse |> string.join("/"))
-    _, [] -> None
-  }
-}
-
-pub fn find_checkout(
-  dir: String,
-  marker_exists: fn(String) -> Bool,
-) -> Option(String) {
-  case marker_exists(dir), parent_dir(dir) {
-    True, _ -> Some(dir)
-    False, Some(parent) -> find_checkout(parent, marker_exists)
-    False, None -> None
-  }
-}
-
-pub fn present(value: Option(String)) -> Option(String) {
-  case option.map(value, string.trim) {
-    Some("") -> None
-    other -> other
-  }
-}
-
-pub fn strip_suffix(text: String, suffix: String) -> Option(String) {
-  case string.ends_with(text, suffix) {
-    True ->
-      Some(scalars.take(text, scalars.length(text) - scalars.length(suffix)))
-    False -> None
-  }
-}
-
-/// Commands run here may print a lot. Output past this many bytes is dropped.
-const output_cap = 1_048_576
-
-/// Stdout and stderr of `program` once it exits 0 within `timeout_ms`, else
-/// why not: its trimmed output, or its exit status when it printed nothing.
-pub fn exec(
-  program: String,
-  args: List(String),
-  cwd: String,
-  timeout_ms: Int,
-) -> Result(String, String) {
-  case
-    local_run.run(local_command.Command(
-      program:,
-      args:,
-      cwd:,
-      timeout_ms:,
-      merge_stderr: True,
-      cap: output_cap,
-    ))
-  {
-    Error(Nil) -> Error(program <> " is not installed or not on PATH")
-    Ok(local_command.Exited(0, output)) -> Ok(output)
-    Ok(local_command.Exited(status, output)) ->
-      case string.trim(output) {
-        "" -> Error("exited with status " <> int.to_string(status))
-        trimmed -> Error(trimmed)
-      }
-    Ok(local_command.TimedOut) -> Error("command timed out")
-    Ok(local_command.Failed(reason)) -> Error(reason)
-  }
-}
-
-@external(erlang, "filelib", "is_dir")
-pub fn is_dir(path: String) -> Bool
-
-@external(erlang, "filelib", "is_regular")
-pub fn is_file(path: String) -> Bool
-
-/// A file's contents when it reads and is UTF-8 text.
-pub fn read_file(path: String) -> Result(String, Nil) {
-  use bytes <- result.try(albedo_file.read(path))
-  bit_array.to_string(bytes)
-}
-
-/// Create `dir` and every missing parent.
-pub fn ensure_dir(dir: String) -> Result(Nil, String) {
-  file_result(ensure_parent(filename_join(dir, "x")))
-  |> result.map_error(format_error)
-}
-
-/// Delete `dir` and everything under it. Nothing there already is success.
-pub fn delete_tree(dir: String) -> Result(Nil, String) {
-  case exists(dir) {
-    False -> Ok(Nil)
-    True ->
-      case file_result(del_dir_r(dir)) {
-        Ok(Nil) -> Ok(Nil)
-        Error(reason) ->
-          case reason == atom.to_dynamic(atom.create("enoent")) {
-            True -> Ok(Nil)
-            False -> Error(format_error(reason))
-          }
-      }
-  }
-}
-
 /// Lowercase hex SHA-256 of `text`.
-pub fn sha256_hex(text: String) -> String {
+fn sha256_hex(text: String) -> String {
   digest.hex(digest.sha256(bit_array.from_string(text)))
 }
-
-/// OTP's `ok`, or the reason of its `{error, Reason}`.
-fn file_result(answer: Dynamic) -> Result(Nil, Dynamic) {
-  case answer == atom.to_dynamic(atom.create("ok")) {
-    True -> Ok(Nil)
-    False -> Error(element(2, answer))
-  }
-}
-
-fn format_error(reason: Dynamic) -> String {
-  charlist.to_string(file_format_error(reason))
-}
-
-@external(erlang, "erlang", "element")
-fn element(index: Int, tuple: Dynamic) -> Dynamic
-
-@external(erlang, "filename", "join")
-fn filename_join(directory: String, name: String) -> String
-
-@external(erlang, "filelib", "ensure_dir")
-fn ensure_parent(path: String) -> Dynamic
-
-/// A file or directory.
-@external(erlang, "filelib", "is_file")
-fn exists(path: String) -> Bool
-
-@external(erlang, "file", "del_dir_r")
-fn del_dir_r(path: String) -> Dynamic
-
-@external(erlang, "file", "format_error")
-fn file_format_error(reason: Dynamic) -> Charlist

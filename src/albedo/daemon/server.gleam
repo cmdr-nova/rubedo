@@ -51,6 +51,7 @@ import albedo/harness/sdk/oauth_flows
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/startup
 import albedo/harness/sdk/usage_feed
+import albedo/harness/worktree
 import albedo_clock
 import albedo_env
 import albedo_process/within
@@ -737,6 +738,7 @@ fn daemon(
     webhook_intake.port,
     jobs.capability(config.home),
     locations.capability(),
+    worktree.origins(),
     extension.unscoped(runtime.ledger(host)),
   )
 }

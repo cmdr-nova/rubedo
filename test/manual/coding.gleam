@@ -7,6 +7,7 @@ import albedo/harness/host_install
 import albedo/harness/runtime
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/storage
+import albedo/harness/worktree
 import albedo_model as types
 import albedo_model/cost
 import albedo_openai as openai
@@ -66,6 +67,7 @@ pub fn main() -> Nil {
       let ledger =
         work.list(
           storage.new(runtime.ledger(host), "work", work.tables),
+          worktree.origins(),
           workspace,
           0,
           50,

@@ -1,6 +1,7 @@
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/local_command.{type Runner}
 import albedo/harness/sdk/location
-import albedo/harness/worktree
+import albedo/harness/sdk/worktree
 import albedo_bytes/scalars
 import gleam/bool
 import gleam/list
@@ -32,7 +33,7 @@ pub fn provider() -> worktree.Provider {
   )
 }
 
-fn detect(dir: String) -> Option(worktree.Repo) {
+fn detect(run: Runner, dir: String) -> Option(worktree.Repo) {
   let start = location.normalise_absolute_path(dir)
   use checkout <- option.map(
     worktree.find_checkout(start, fn(dir) {
@@ -42,14 +43,18 @@ fn detect(dir: String) -> Option(worktree.Repo) {
   )
   worktree.Repo(
     kind: "git",
-    root: main_root(checkout),
+    root: main_root(run, checkout),
     checkout: checkout,
     subdir: worktree.relative_subdir(checkout, start),
   )
 }
 
-fn main_root(checkout: String) -> String {
-  git(["rev-parse", "--path-format=absolute", "--git-common-dir"], checkout)
+fn main_root(run: Runner, checkout: String) -> String {
+  git(
+    run,
+    ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    checkout,
+  )
   |> result.map(string.trim)
   |> result.try(fn(common) {
     worktree.strip_suffix(common, git_suffix) |> option.to_result("")
@@ -57,11 +62,12 @@ fn main_root(checkout: String) -> String {
   |> result.unwrap(checkout)
 }
 
-fn git(args: List(String), cwd: String) -> Result(String, String) {
-  worktree.exec("git", ["--no-optional-locks", ..args], cwd, 10_000)
+fn git(run: Runner, args: List(String), cwd: String) -> Result(String, String) {
+  worktree.exec(run, "git", ["--no-optional-locks", ..args], cwd, 10_000)
 }
 
 fn create(
+  run: Runner,
   repo: worktree.Repo,
   spec: worktree.CreateSpec,
 ) -> Result(#(Option(String), Option(String)), String) {
@@ -74,6 +80,7 @@ fn create(
     Some(name), [] ->
       case
         git(
+          run,
           ["show-ref", "--verify", "--quiet", "refs/heads/" <> name],
           repo.checkout,
         )
@@ -84,16 +91,17 @@ fn create(
     Some(name), _ -> ["worktree", "add", "-b", name, spec.path, ..revision]
     None, _ -> ["worktree", "add", "--detach", spec.path, ..revision]
   }
-  use _ <- result.try(worktree.exec("git", args, repo.checkout, 30_000))
+  use _ <- result.try(worktree.exec(run, "git", args, repo.checkout, 30_000))
   let head =
-    git(["rev-parse", "--short", "HEAD"], spec.path) |> option.from_result
+    git(run, ["rev-parse", "--short", "HEAD"], spec.path) |> option.from_result
   Ok(#(worktree.present(head), branch))
 }
 
 fn list_worktrees(
+  run: Runner,
   repo: worktree.Repo,
 ) -> Result(List(worktree.VcsEntry), String) {
-  git(["worktree", "list", "--porcelain", "-z"], repo.root)
+  git(run, ["worktree", "list", "--porcelain", "-z"], repo.root)
   |> result.map(fn(output) {
     string.split(output, "\u{0}")
     |> split_blocks([], [])
@@ -154,6 +162,7 @@ fn entry(
 }
 
 fn remove(
+  run: Runner,
   repo: worktree.Repo,
   _name: String,
   path: String,
@@ -161,23 +170,24 @@ fn remove(
 ) -> Result(Nil, String) {
   use <- bool.guard(
     !worktree.is_dir(path),
-    git(["worktree", "prune"], repo.root) |> result.replace(Nil),
+    git(run, ["worktree", "prune"], repo.root) |> result.replace(Nil),
   )
   use _ <- result.try(case force {
     True -> Ok(Nil)
-    False -> guard_detached_commits(path)
+    False -> guard_detached_commits(run, path)
   })
   let args = case force {
     True -> ["worktree", "remove", "--force", path]
     False -> ["worktree", "remove", path]
   }
-  worktree.exec("git", args, repo.root, 15_000) |> result.replace(Nil)
+  worktree.exec(run, "git", args, repo.root, 15_000) |> result.replace(Nil)
 }
 
 /// git worktree remove silently drops commits that only a detached HEAD points at.
-fn guard_detached_commits(path: String) -> Result(Nil, String) {
+fn guard_detached_commits(run: Runner, path: String) -> Result(Nil, String) {
   let contained =
     git(
+      run,
       [
         "for-each-ref",
         "--contains",

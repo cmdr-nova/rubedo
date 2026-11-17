@@ -4,9 +4,15 @@
 //// so nothing is ever merged and unlinking loses nothing. A member whose
 //// folder is gone stays until someone removes it. robot-docs/workspaces.md
 //// has the rules.
+////
+//// A group also covers the worktrees made from its members. Which worktree a
+//// workspace is, and what was made from an origin, are the host's records:
+//// every read here takes the `worktree.Origins` its caller's context
+//// carries, and runs them on the same connection.
 
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo/harness/sdk/worktree.{type Origins}
 import gleam/dynamic/decode
 import gleam/list
 import gleam/result
@@ -22,21 +28,35 @@ pub fn apply(db: sqlight.Connection) -> Result(Nil, String) {
   )
 }
 
-pub fn members(db: sqlight.Connection, workspace: String) -> List(String) {
-  let base = explicit_members(db, workspace)
-  let worktrees = worktree_members(db, base)
+/// Every workspace in `workspace`'s group: the origin of its worktree, or
+/// itself, the workspaces linked with that, `workspace`, and the worktrees
+/// made from each.
+pub fn members(
+  db: sqlight.Connection,
+  origins: Origins,
+  workspace: String,
+) -> List(String) {
+  let base = explicit_members(db, origins, workspace)
+  let worktrees = list.flat_map(base, origins.made_from(db, _))
   list.unique(list.flatten([base, [workspace], worktrees]))
 }
 
+/// The origin of `workspace`'s worktree, or itself, and the workspaces
+/// linked with that, without worktrees.
 pub fn explicit_group(
   ledger: storage.Storage,
+  origins: Origins,
   workspace: String,
 ) -> List(String) {
-  storage.query(ledger, explicit_members(_, workspace))
+  storage.query(ledger, explicit_members(_, origins, workspace))
 }
 
-fn explicit_members(db: sqlight.Connection, workspace: String) -> List(String) {
-  let root = origin_of(db, workspace)
+fn explicit_members(
+  db: sqlight.Connection,
+  origins: Origins,
+  workspace: String,
+) -> List(String) {
+  let root = origins.origin(db, workspace)
   let linked =
     store.rows(
       db,
@@ -48,37 +68,21 @@ fn explicit_members(db: sqlight.Connection, workspace: String) -> List(String) {
   [root, ..linked]
 }
 
-pub fn origin(ledger: storage.Storage, workspace: String) -> String {
-  storage.query(ledger, origin_of(_, workspace))
+/// The workspace the worktree containing `workspace` was made from, or
+/// `workspace` itself.
+pub fn origin(
+  ledger: storage.Storage,
+  origins: Origins,
+  workspace: String,
+) -> String {
+  storage.query(ledger, origins.origin(_, workspace))
 }
 
-fn origin_of(db: sqlight.Connection, workspace: String) -> String {
-  store.rows(
-    db,
-    "SELECT origin FROM worktrees WHERE workspace=?1 OR path=?1 OR instr(?1, path || '/') = 1 LIMIT 1",
-    [sqlight.text(workspace)],
-    decode.field(0, decode.string, decode.success),
-  )
-  |> result.unwrap([])
-  |> list.first
-  |> result.unwrap(workspace)
-}
-
-fn worktree_members(
-  db: sqlight.Connection,
-  origins: List(String),
+/// `members` through `ledger`.
+pub fn group(
+  ledger: storage.Storage,
+  origins: Origins,
+  workspace: String,
 ) -> List(String) {
-  list.flat_map(origins, fn(origin) {
-    store.rows(
-      db,
-      "SELECT workspace FROM worktrees WHERE origin=?1 ORDER BY created_at, id",
-      [sqlight.text(origin)],
-      decode.field(0, decode.string, decode.success),
-    )
-    |> result.unwrap([])
-  })
-}
-
-pub fn group(ledger: storage.Storage, workspace: String) -> List(String) {
-  storage.query(ledger, members(_, workspace))
+  storage.query(ledger, members(_, origins, workspace))
 }

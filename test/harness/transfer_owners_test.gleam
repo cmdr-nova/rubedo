@@ -32,6 +32,7 @@ import albedo/harness/sdk/store
 import albedo/harness/sdk/tool
 import albedo/harness/sdk/transcript_codec
 import albedo/harness/sdk/transfer
+import albedo/harness/worktree
 import albedo/transfer/codec
 import albedo_model as types
 import gleam/dict
@@ -303,13 +304,28 @@ pub fn work_items_keep_their_parent_in_the_destination_test() -> Nil {
   let #(target_host, target) = ledger([initialise], [])
   list.each(["one", "two", "three"], fn(title) {
     let assert Ok(_) =
-      work.create(work_storage(target), destination, title, "", None)
+      work.create(
+        work_storage(target),
+        worktree.origins(),
+        destination,
+        title,
+        "",
+        None,
+      )
   })
   let assert Ok(parent) =
-    work.create(work_storage(source), source_workspace, "parent", "", None)
+    work.create(
+      work_storage(source),
+      worktree.origins(),
+      source_workspace,
+      "parent",
+      "",
+      None,
+    )
   let assert Ok(_) =
     work.create(
       work_storage(source),
+      worktree.origins(),
       source_workspace,
       "child",
       "",
@@ -318,13 +334,13 @@ pub fn work_items_keep_their_parent_in_the_destination_test() -> Nil {
   carry(source, target, [work_transfer.adapter()], ["work"])
 
   let target = work_storage(target)
-  let assert Ok(child) = work.get(target, destination, 52)
+  let assert Ok(child) = work.get(target, worktree.origins(), destination, 52)
   child.title |> should.equal("child")
   child.parent |> should.equal(Some(51))
   child.workspace |> should.equal(destination)
-  let assert Ok(parent) = work.get(target, destination, 51)
+  let assert Ok(parent) = work.get(target, worktree.origins(), destination, 51)
   parent.title |> should.equal("parent")
-  let assert Ok(resident) = work.get(target, destination, 1)
+  let assert Ok(resident) = work.get(target, worktree.origins(), destination, 1)
   resident.title |> should.equal("one")
   runtime.stop(source_host)
   runtime.stop(target_host)

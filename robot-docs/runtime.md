@@ -29,6 +29,17 @@ starting a replacement. A dead bridge handle does not prove the detached Python
 process has stopped. The runtime drops that stale handle before attempting
 reattachment, so callers can save the surviving namespace before cleanup.
 
+Composing a session prepares each selected extension's managed contributions
+with an `extension.Preparation` that
+[`composition.prepare`](../src/albedo/harness/extension/composition.gleam)
+builds and gates per extension. Besides the session and its storage handle, it
+carries the host services the runtime injects: the session's capability
+preferences, project files, and instructions, the `hosts` and `worktrees`
+[capabilities](extensions.md#extension-capabilities), and the worktree origins
+linked groups read. `preparation.build_cached` builds the `worktrees` capability
+over the selection's providers and every declared extension's followers, and the
+kernel's routes get one over the composed extensions' providers.
+
 `prepared` extracts the kernel-free composition, instructions, and context from
 an open session. The runtime can inspect commands from a prepared composition
 without opening a kernel. The [session actor](sessions.md) decides when to

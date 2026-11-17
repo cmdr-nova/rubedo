@@ -121,9 +121,11 @@ The fifth checks imports of extension modules, and bindings to extension-owned
 Erlang modules, from core and SDK modules. The sixth checks daemon imports and
 bindings to daemon Erlang modules from SDK modules. The
 [SDK import contract](extensions.md#sdk-imports-and-native-bindings) owns the
-allow-lists and replacement guidance. All six are errors in the default and
-review profiles. Cross-extension imports are permitted only through the explicit
-public feature modules listed in that contract.
+replacement guidance. `albedo_extension_harness_import` has no allow-list: an
+extension imports no harness module outside the SDK and the extension
+directories. All six are errors in the default and review profiles.
+Cross-extension imports are permitted only through the explicit public feature
+modules listed in that contract.
 
 A [workspace package](workspace-packages.md) is a declared dependency, so no
 import rule flags an extension's import of its Gleam API.
@@ -306,39 +308,39 @@ reads what the rule knows about the SDK from the SDK's source, so the rule and
 the host gate read one table. It parses
 [`sdk/capability`](../src/albedo/harness/sdk/capability.gleam) for the
 `Capability` constructors and the `fields`, `functions`, and `session_functions`
-constants. It parses every module under `albedo/harness/sdk/`, each project
-module that defines a type a public SDK argument names, such as
-`harness/worktree`, and each context's module. It finds each by module path,
-wherever its source lives, and [stops the lint](#code-in-workspace-packages)
-when the capabilities are missing. The context types are the types `fields`
-names, such as `host.Context`, `extension.Daemon`, and
-`transfer.BindingsContext`, resolved to the module that defines each, together
-with `storage.Storage` and every public record among those modules with a field
-that holds one, such as `hook.Context`, `command.Invocation`, and
-`compaction.Context`. A context without a capability field is still a context,
-so a field added to it later is gated where its callbacks already are. A public
-constructor or function argument whose type is a function, or an `Option` of
-one, taking a context first is a callback position. One whose type is a list of
-`#(namespace, handler)` tuples, whose handler takes a context first, is a route
-list. Type aliases, such as `host.Route`, are expanded, and a public alias for
-one route tuple marks a function that returns routes. A generic SDK type an
-argument instantiates has its type parameters bound, so the fields of
-`command.Command`, which `CommandPlugin` instantiates with `command.Invocation`,
-are callback positions receiving it. A new plugin variant or SDK function with a
-context callback is covered without editing the lint. The rule tests load the
-real SDK and fail when an argument passes a context to a function in a shape the
-table cannot follow, such as a context that is not the first parameter, directly
-or through a generic type's bound parameter. An optional callback written
-`Some(fn(context, ..) { .. })` binds its first parameter as a bare one does. A
-read is a field access on a variable known to hold one of those contexts, a
-record pattern of one that names a capability field, or a reference to a
-`functions` or `session_functions` entry, called, captured, or passed as a
-value, under any module alias or imported unqualified. A `session_functions`
-read may read the session its handle is bound to, so it is optional: it uses a
-declaration, but its absence is a finding only when the call's first argument is
-the `storage` field of a variable holding a context whose type has no `session`
-field. The table lists those contexts as `sessionless`, read from the context
-types.
+constants. It parses every module under `albedo/harness/sdk/`, each module
+outside the SDK that defines a type a public SDK argument names, and each
+context's module. The SDK names no core module, so the second set holds only
+workspace packages' modules. It finds each by module path, wherever its source
+lives, and [stops the lint](#code-in-workspace-packages) when the capabilities
+are missing. The context types are the types `fields` names, such as
+`host.Context`, `extension.Daemon`, and `transfer.BindingsContext`, resolved to
+the module that defines each, together with `storage.Storage` and every public
+record among those modules with a field that holds one, such as `hook.Context`,
+`command.Invocation`, and `compaction.Context`. A context without a capability
+field is still a context, so a field added to it later is gated where its
+callbacks already are. A public constructor or function argument whose type is a
+function, or an `Option` of one, taking a context first is a callback position.
+One whose type is a list of `#(namespace, handler)` tuples, whose handler takes
+a context first, is a route list. Type aliases, such as `host.Route`, are
+expanded, and a public alias for one route tuple marks a function that returns
+routes. A generic SDK type an argument instantiates has its type parameters
+bound, so the fields of `command.Command`, which `CommandPlugin` instantiates
+with `command.Invocation`, are callback positions receiving it. A new plugin
+variant or SDK function with a context callback is covered without editing the
+lint. The rule tests load the real SDK and fail when an argument passes a
+context to a function in a shape the table cannot follow, such as a context that
+is not the first parameter, directly or through a generic type's bound
+parameter. An optional callback written `Some(fn(context, ..) { .. })` binds its
+first parameter as a bare one does. A read is a field access on a variable known
+to hold one of those contexts, a record pattern of one that names a capability
+field, or a reference to a `functions` or `session_functions` entry, called,
+captured, or passed as a value, under any module alias or imported unqualified.
+A `session_functions` read may read the session its handle is bound to, so it is
+optional: it uses a declaration, but its absence is a finding only when the
+call's first argument is the `storage` field of a variable holding a context
+whose type has no `session` field. The table lists those contexts as
+`sessionless`, read from the context types.
 
 Some `session_functions` entries name a field of an SDK record the host builds,
 not a function, such as the `input.Inbox` field `waiting` or the `mail.Letters`

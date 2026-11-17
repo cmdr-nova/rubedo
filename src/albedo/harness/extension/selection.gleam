@@ -14,6 +14,7 @@ import albedo/harness/sdk/selection as sdk_selection
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo/harness/worktree
 import albedo_protect
 import gleam/dict
 import gleam/dynamic/decode
@@ -546,11 +547,12 @@ pub fn glances(
             Ok(#(
               item.name,
               fn(ledger, session, workspace) {
-                read(
-                  extension.session_storage_of(item, ledger, session),
-                  session,
-                  workspace,
-                )
+                read(extension.Sidebar(
+                  session:,
+                  workspace:,
+                  origins: worktree.origins(),
+                  storage: extension.session_storage_of(item, ledger, session),
+                ))
               },
               resource_url,
             ))

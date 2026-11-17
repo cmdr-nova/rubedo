@@ -5,11 +5,13 @@ import albedo/harness/extensions/git/extension as git
 import albedo/harness/extensions/jj/extension as jj
 import albedo/harness/extensions/work/extension as work_extension
 import albedo/harness/extensions/work/ledger as work
+import albedo/harness/local_run
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo/harness/sdk/worktree as contract
 import albedo/harness/worktree
 import gleam/list
 import gleam/option.{None, Some}
@@ -27,21 +29,22 @@ fn new_ledger() -> store.Store {
 }
 
 fn run(program: String, args: List(String), cwd: String) -> String {
-  let assert Ok(output) = worktree.exec(program, args, cwd, 30_000)
+  let assert Ok(output) =
+    contract.exec(local_run.run, program, args, cwd, 30_000)
   output
 }
 
 fn scratch(name: String) -> String {
-  let dir = worktree.join_path(settings.home(), "vcs-" <> name)
-  let _ = worktree.delete_tree(dir)
-  let assert Ok(Nil) = worktree.ensure_dir(dir)
+  let dir = contract.join_path(settings.home(), "vcs-" <> name)
+  let _ = contract.delete_tree(dir)
+  let assert Ok(Nil) = contract.ensure_dir(dir)
   dir
 }
 
 fn populate(repo: String) -> Nil {
-  let nested = worktree.join_path(repo, "sub")
+  let nested = contract.join_path(repo, "sub")
   run("mkdir", ["-p", nested], repo)
-  run("touch", [worktree.join_path(nested, "keep")], repo)
+  run("touch", [contract.join_path(nested, "keep")], repo)
   Nil
 }
 
@@ -66,10 +69,10 @@ fn jj_repo(name: String) -> String {
   repo
 }
 
-fn lifecycle(provider: worktree.Provider, repo: String, branch: String) -> Nil {
+fn lifecycle(provider: contract.Provider, repo: String, branch: String) -> Nil {
   let providers = [provider]
   let ledger = new_ledger()
-  let sub = worktree.join_path(repo, "sub")
+  let sub = contract.join_path(repo, "sub")
 
   let assert Ok(first) =
     worktree.create(
@@ -85,12 +88,12 @@ fn lifecycle(provider: worktree.Provider, repo: String, branch: String) -> Nil {
   assert first.kind == provider.kind
   let root = first.repo
   assert first.path == worktree.worktree_path(root, "one")
-  assert first.workspace == worktree.join_path(first.path, "sub")
+  assert first.workspace == contract.join_path(first.path, "sub")
   assert first.exists
-  assert worktree.is_dir(first.workspace)
+  assert contract.is_dir(first.workspace)
   assert first.branch == Some(branch)
 
-  let assert Some(found) = provider.detect(first.workspace)
+  let assert Some(found) = provider.detect(local_run.run, first.workspace)
   assert found.root == first.repo
   assert found.checkout == first.path
   assert found.subdir == "sub"
@@ -109,7 +112,7 @@ fn lifecycle(provider: worktree.Provider, repo: String, branch: String) -> Nil {
   assert second.repo == root
   assert second.path == worktree.worktree_path(root, "two")
   assert second.origin == first.origin
-  assert second.origin == worktree.join_path(repo, "sub")
+  assert second.origin == contract.join_path(repo, "sub")
   assert !string.starts_with(second.path, first.path <> "/")
 
   let assert Ok(listed) =
@@ -122,7 +125,7 @@ fn lifecycle(provider: worktree.Provider, repo: String, branch: String) -> Nil {
     worktree.get(storage.host(ledger), providers, repo, "one")
   assert got.id == first.id
 
-  run("touch", [worktree.join_path(first.workspace, "dirty")], first.path)
+  run("touch", [contract.join_path(first.workspace, "dirty")], first.path)
   let assert Error(_) =
     worktree.remove(
       storage.host(ledger),
@@ -132,7 +135,7 @@ fn lifecycle(provider: worktree.Provider, repo: String, branch: String) -> Nil {
       "one",
       False,
     )
-  assert worktree.is_dir(first.path)
+  assert contract.is_dir(first.path)
   let assert Ok(True) =
     worktree.remove(
       storage.host(ledger),
@@ -142,7 +145,7 @@ fn lifecycle(provider: worktree.Provider, repo: String, branch: String) -> Nil {
       "one",
       True,
     )
-  assert !worktree.is_dir(first.path)
+  assert !contract.is_dir(first.path)
   let assert Ok(after) =
     worktree.list(storage.host(ledger), providers, repo, None, False)
   let remaining = list.map(after, fn(wt) { wt.name })
@@ -157,7 +160,7 @@ fn lifecycle(provider: worktree.Provider, repo: String, branch: String) -> Nil {
       "two",
       True,
     )
-  assert !worktree.is_dir(second.path)
+  assert !contract.is_dir(second.path)
   Nil
 }
 
@@ -166,7 +169,7 @@ pub fn git_worktrees_are_siblings_with_a_canonical_root_test() -> Nil {
 }
 
 fn with_jj(f: fn() -> Nil) -> Nil {
-  case worktree.exec("jj", ["--version"], ".", 5000) {
+  case contract.exec(local_run.run, "jj", ["--version"], ".", 5000) {
     Ok(_) -> f()
     Error(_) -> Nil
   }
@@ -186,9 +189,9 @@ pub fn a_colocated_repo_is_seen_by_both_providers_test() -> Nil {
       ["git", "init", "--colocate", "--no-pager", "--color=never"],
       repo,
     )
-    let nested = worktree.join_path(repo, "sub")
-    let assert Some(from_jj) = jj.provider().detect(nested)
-    let assert Some(from_git) = git.provider().detect(nested)
+    let nested = contract.join_path(repo, "sub")
+    let assert Some(from_jj) = jj.provider().detect(local_run.run, nested)
+    let assert Some(from_git) = git.provider().detect(local_run.run, nested)
     assert from_jj.root == from_git.root
     assert from_jj.subdir == "sub"
     assert from_git.subdir == "sub"
@@ -197,12 +200,12 @@ pub fn a_colocated_repo_is_seen_by_both_providers_test() -> Nil {
 
 pub fn a_plain_directory_is_not_a_repository_test() -> Nil {
   let dir = scratch("plain")
-  assert jj.provider().detect(dir) == None
-  assert git.provider().detect(dir) == None
+  assert jj.provider().detect(local_run.run, dir) == None
+  assert git.provider().detect(local_run.run, dir) == None
 }
 
 fn home_link(name: String) -> String {
-  let link = worktree.join_path(settings.home(), "link-" <> name)
+  let link = contract.join_path(settings.home(), "link-" <> name)
   run("rm", ["-rf", link], settings.home())
   link
 }
@@ -275,7 +278,7 @@ pub fn git_remove_protects_detached_commits_test() -> Nil {
       "det",
       False,
     )
-  assert worktree.is_dir(wt.path)
+  assert contract.is_dir(wt.path)
   let assert Ok(True) =
     worktree.remove(
       storage.host(ledger),
@@ -285,7 +288,7 @@ pub fn git_remove_protects_detached_commits_test() -> Nil {
       "det",
       True,
     )
-  assert !worktree.is_dir(wt.path)
+  assert !contract.is_dir(wt.path)
   Nil
 }
 

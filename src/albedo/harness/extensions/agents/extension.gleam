@@ -10,7 +10,6 @@ import albedo/harness/extensions/agents/sessions
 import albedo/harness/sdk/capability
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/family
-import albedo/harness/sdk/follow
 import albedo/harness/sdk/helper
 import albedo/harness/sdk/history as conversation
 import albedo/harness/sdk/hook
@@ -24,7 +23,7 @@ import albedo/harness/sdk/session_control as agents
 import albedo/harness/sdk/session_identity as identity
 import albedo/harness/sdk/sessions as session_facts
 import albedo/harness/sdk/storage
-import albedo/harness/worktree
+import albedo/harness/sdk/worktree.{type Worktrees}
 import albedo_bytes/scalars
 import albedo_json
 import gleam/dynamic
@@ -53,7 +52,6 @@ pub fn extension() -> extension.Extension {
             context.inbox,
             context.letters,
             context.worktrees,
-            context.followers,
             context.session,
             context.progress,
             context.ask_moved,
@@ -82,13 +80,20 @@ type AskMoved =
 fn prepare(
   preparation: extension.Preparation,
 ) -> Result(Option(extension.Owned), String) {
-  let extension.Preparation(storage: db, letters:, session:, workspace:, ..) =
-    preparation
+  let extension.Preparation(
+    storage: db,
+    letters:,
+    session:,
+    workspace:,
+    worktrees:,
+    ..,
+  ) = preparation
   let context = case family.get(db, session) {
-    Ok(Some(member)) -> doctrine(db, member, workspace)
+    Ok(Some(member)) -> doctrine(db, worktrees, member, workspace)
     _ ->
       case family.started_by(db, session) {
-        Ok(Some(starter)) -> peer_doctrine(db, session, starter, workspace)
+        Ok(Some(starter)) ->
+          peer_doctrine(db, worktrees, session, starter, workspace)
         _ -> ""
       }
   }
@@ -106,10 +111,11 @@ fn prepare(
 
 fn worktree_note(
   db: storage.Storage,
+  worktrees: Worktrees,
   session: String,
   workspace: String,
 ) -> String {
-  case worktree.for_session(db, session, workspace) {
+  case worktrees.for_session(db, session, workspace) {
     Some(wt) ->
       " You are running in isolated "
       <> wt.kind
@@ -138,6 +144,7 @@ fn session_at(db: storage.Storage, cwd: String) -> Bool {
 
 fn doctrine(
   db: storage.Storage,
+  worktrees: Worktrees,
   member: identity.Member,
   workspace: String,
 ) -> String {
@@ -148,11 +155,12 @@ fn doctrine(
   <> "\", depth "
   <> string.inspect(member.depth)
   <> ". Your task arrived as <mail kind=\"task\">. When it is done, send your result with await mail.submit(\"parent\", result) — a short summary, with paths to anything large. To ask your parent a question or request clarification, use await mail.request(\"parent\", question). If a verifier command is set and you are blocked, report it with await mail.submit(\"parent\", blocker, blocker=True). If your turn ends before you send a reply, you will get one reminder, and if the next turn also ends without a reply, your last message is forwarded to your parent marked unreviewed. For longer work, you can post await agents.progress(\"...\") occasionally; it updates the agents view without interrupting anyone. Mail from other agents is from peers rather than the user."
-  <> worktree_note(db, member.session, workspace)
+  <> worktree_note(db, worktrees, member.session, workspace)
 }
 
 fn peer_doctrine(
   db: storage.Storage,
+  worktrees: Worktrees,
   session: String,
   starter: String,
   workspace: String,
@@ -166,7 +174,7 @@ fn peer_doctrine(
   <> "). Its tasks arrive as <mail kind=\"request\">. When one is done, answer with await mail.submit(\""
   <> starter
   <> "\", result) — a short summary, with paths to anything large. If your turn ends before you answer, you will get one reminder, and if the next turn also ends without an answer, your last message is forwarded to it marked unreviewed. Mail from other agents is from peers rather than the user."
-  <> worktree_note(db, session, workspace)
+  <> worktree_note(db, worktrees, session, workspace)
 }
 
 /// Keeps a child's turn going when it owes a reply or its parent's verifier
@@ -277,8 +285,7 @@ fn handle(
   db: storage.Storage,
   inbox: input.Inbox,
   letters: mail.Letters,
-  worktrees: List(worktree.Provider),
-  followers: List(follow.Follower),
+  worktrees: Worktrees,
   session: String,
   progress: fn(String) -> Nil,
   ask_moved: AskMoved,
@@ -297,7 +304,6 @@ fn handle(
         inbox,
         letters,
         worktrees,
-        followers,
         session,
         progress,
         ask_moved,
@@ -369,8 +375,7 @@ fn worktree_arg(args: dynamic.Dynamic) -> Result(WorktreeRequest, String) {
 
 fn with_worktree(
   db: storage.Storage,
-  worktrees: List(worktree.Provider),
-  followers: List(follow.Follower),
+  worktrees: Worktrees,
   args: dynamic.Dynamic,
   name: String,
   caller: String,
@@ -390,12 +395,12 @@ fn with_worktree(
   use wt <- result.try(case request {
     NoWorktree -> Ok(None)
     AutoWorktree ->
-      worktree.create_for_agent(db, worktrees, base, name, caller)
+      worktrees.create_for_agent(db, base, name, caller)
       |> result.map(Some)
     ExistingWorktree(id) ->
-      worktree.get(db, worktrees, base, id)
+      worktrees.get(db, base, id)
       |> result.try(fn(wt) {
-        case worktree.running_occupant(db, wt) {
+        case worktrees.running_occupant(db, wt) {
           Some(occupant) ->
             Error(
               "worktree "
@@ -411,7 +416,7 @@ fn with_worktree(
   case start(option.map(wt, fn(w) { w.workspace }) |> option.unwrap(cwd)) {
     Ok(#(value, session)) -> {
       use _ <- result.try(case wt {
-        Some(w) -> worktree.attach_session(db, w.id, session)
+        Some(w) -> worktrees.attach_session(db, w.id, session)
         None -> Ok(Nil)
       })
       Ok(value)
@@ -422,8 +427,7 @@ fn with_worktree(
           case session_at(db, w.workspace) {
             True -> Nil
             False -> {
-              let _ =
-                worktree.remove(db, worktrees, followers, base, w.id, True)
+              let _ = worktrees.remove(db, base, w.id, True)
               Nil
             }
           }
@@ -460,8 +464,7 @@ fn dispatch(
   db: storage.Storage,
   inbox: input.Inbox,
   letters: mail.Letters,
-  worktrees: List(worktree.Provider),
-  followers: List(follow.Follower),
+  worktrees: Worktrees,
   session: String,
   progress: fn(String) -> Nil,
   ask_moved: AskMoved,
@@ -480,7 +483,7 @@ fn dispatch(
         |> result.unwrap("")
       Ok(
         json.object(
-          list.append(handle_fields(db, session, me), [
+          list.append(handle_fields(db, worktrees, session, me), [
             #("provider", json.string(provider)),
           ]),
         ),
@@ -503,7 +506,7 @@ fn dispatch(
         )
         |> result.unwrap("")
       use started <- result.try(
-        with_worktree(db, worktrees, followers, args, name, session, fn(dir) {
+        with_worktree(db, worktrees, args, name, session, fn(dir) {
           agents.start(
             control,
             agents.Peer(session, task, name, model, dir, role, effort),
@@ -511,7 +514,7 @@ fn dispatch(
           |> result.map(fn(info) { #(info, info.id) })
         }),
       )
-      Ok(handle_json(db, started.id, None))
+      Ok(handle_json(db, worktrees, started.id, None))
     }
     "agents.spawn" -> {
       use task <- result.try(service.text(args, "task"))
@@ -543,7 +546,7 @@ fn dispatch(
         family.valid_name(name) |> result.map_error(family.name_text),
       )
       use member <- result.try(
-        with_worktree(db, worktrees, followers, args, name, session, fn(dir) {
+        with_worktree(db, worktrees, args, name, session, fn(dir) {
           agents.spawn(
             control,
             agents.Child(
@@ -560,7 +563,7 @@ fn dispatch(
           |> result.map(fn(member) { #(member, member.session) })
         }),
       )
-      Ok(handle_json(db, member.session, Some(member)))
+      Ok(handle_json(db, worktrees, member.session, Some(member)))
     }
     "agents.get" -> {
       use to <- result.try(service.text(args, "to"))
@@ -573,7 +576,7 @@ fn dispatch(
       case destination {
         identity.Here(address) -> {
           use member <- result.try(family.get(db, address.session))
-          Ok(status_json(db, control, address.session, member))
+          Ok(status_json(db, worktrees, control, address.session, member))
         }
         // Its handle names it; every call on it is refused (`elsewhere`).
         identity.There(address, _, _) ->
@@ -591,7 +594,7 @@ fn dispatch(
     }
     "agents.children" -> {
       use members <- result.try(family.children(db, session))
-      Ok(json.array(members, member_status(db, control, _)))
+      Ok(json.array(members, member_status(db, worktrees, control, _)))
     }
     "agents.siblings" ->
       case family.get(db, session) {
@@ -599,7 +602,7 @@ fn dispatch(
           use members <- result.try(family.children(db, me.parent))
           members
           |> list.filter(fn(member) { member.session != session })
-          |> json.array(member_status(db, control, _))
+          |> json.array(member_status(db, worktrees, control, _))
           |> Ok
         }
         _ -> Ok(json.array([], json.string))
@@ -675,7 +678,7 @@ fn dispatch(
         int.max(offset, 0),
         int.clamp(limit, 1, 100),
       ))
-      json.array(found, found_json(db, control, letters, _))
+      json.array(found, found_json(db, worktrees, control, letters, _))
       |> Ok
     }
     "agents.resources" -> {
@@ -864,14 +867,16 @@ fn parent_json(db: storage.Storage, id: String, depth: Int) -> json.Json {
 
 fn handle_json(
   db: storage.Storage,
+  worktrees: Worktrees,
   session: String,
   member: Option(identity.Member),
 ) -> json.Json {
-  json.object(handle_fields(db, session, member))
+  json.object(handle_fields(db, worktrees, session, member))
 }
 
 fn handle_fields(
   db: storage.Storage,
+  worktrees: Worktrees,
   session: String,
   member: Option(identity.Member),
 ) -> List(#(String, json.Json)) {
@@ -897,7 +902,7 @@ fn handle_fields(
     ),
     #(
       "worktree",
-      json.nullable(worktree.for_session(db, session, cwd), worktree.to_json),
+      json.nullable(worktrees.for_session(db, session, cwd), worktree.to_json),
     ),
   ]
 }
@@ -905,22 +910,24 @@ fn handle_fields(
 /// A handle with its live state; a root is never closed.
 fn status_json(
   db: storage.Storage,
+  worktrees: Worktrees,
   control: agents.Control,
   session: String,
   member: Option(identity.Member),
 ) -> json.Json {
-  json.object(status_fields(db, control, session, member))
+  json.object(status_fields(db, worktrees, control, session, member))
 }
 
 fn status_fields(
   db: storage.Storage,
+  worktrees: Worktrees,
   control: agents.Control,
   session: String,
   member: Option(identity.Member),
 ) -> List(#(String, json.Json)) {
   let running = agents.running(control, session)
   let closed = family.closed(db, session) |> result.unwrap(False)
-  list.append(handle_fields(db, session, member), [
+  list.append(handle_fields(db, worktrees, session, member), [
     #("running", json.bool(running)),
     #("closed", json.bool(closed)),
   ])
@@ -930,6 +937,7 @@ fn status_fields(
 /// model, when it last answered (unix seconds), and why a query matched it.
 fn found_json(
   db: storage.Storage,
+  worktrees: Worktrees,
   control: agents.Control,
   letters: mail.Letters,
   found: sessions.Found,
@@ -937,7 +945,7 @@ fn found_json(
   let info = found.info
   let member = family.get(db, info.id) |> result.unwrap(None)
   json.object(list.append(
-    status_fields(db, control, info.id, member),
+    status_fields(db, worktrees, control, info.id, member),
     list.append(
       [
         #("role", json.string(family.role(db, info.id) |> result.unwrap(""))),
@@ -992,14 +1000,16 @@ fn snapshot_fields(
 
 fn member_status(
   db: storage.Storage,
+  worktrees: Worktrees,
   control: agents.Control,
   member: identity.Member,
 ) -> json.Json {
-  status_json(db, control, member.session, Some(member))
+  status_json(db, worktrees, control, member.session, Some(member))
 }
 
 /// The host capabilities this extension uses: it spawns and controls sessions,
-/// posts and reads their mail, gives children worktrees, and reaches sessions
+/// posts and reads their mail, gives children worktrees through the host's
+/// worktree service, and reaches sessions
 /// that moved to another daemon. It lists every session and a session's
 /// children, reads and searches other sessions' messages, and reads where
 /// every session's kernel and jobs run.
@@ -1009,8 +1019,8 @@ pub const uses = [
   capability.Inbox,
   capability.KernelResources,
   capability.Mail,
-  capability.Providers,
   capability.Remote,
   capability.SessionControl,
   capability.Sessions,
+  capability.Worktrees,
 ]

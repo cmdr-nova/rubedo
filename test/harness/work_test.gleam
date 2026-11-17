@@ -4,6 +4,7 @@
 import albedo/harness/extensions/work/ledger as work
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo/harness/worktree
 import gleam/erlang/process
 import gleam/option.{None}
 
@@ -11,20 +12,31 @@ pub fn only_one_concurrent_edit_wins_test() -> Nil {
   let assert Ok(ledger) = store.start(":memory:", "")
   let scope = storage.new(ledger, "work", work.tables)
   let assert Ok(_) = work.initialise(scope)
-  let assert Ok(item) = work.create(scope, "/cwd", "original", "", None)
+  let assert Ok(item) =
+    work.create(scope, worktree.origins(), "/cwd", "original", "", None)
   let reply = process.new_subject()
   let _ =
     process.spawn_unlinked(fn() {
       process.send(
         reply,
-        work.update(scope, "/cwd", work.Item(..item, title: "human")),
+        work.update(
+          scope,
+          worktree.origins(),
+          "/cwd",
+          work.Item(..item, title: "human"),
+        ),
       )
     })
   let _ =
     process.spawn_unlinked(fn() {
       process.send(
         reply,
-        work.update(scope, "/cwd", work.Item(..item, title: "agent")),
+        work.update(
+          scope,
+          worktree.origins(),
+          "/cwd",
+          work.Item(..item, title: "agent"),
+        ),
       )
     })
   let assert Ok(a) = process.receive(reply, 5000)
