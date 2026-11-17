@@ -288,15 +288,25 @@
     gap: 8px;
   }
   .skeleton {
+    position: relative;
+    overflow: hidden;
     height: 58px;
     border-radius: 10px;
-    background: linear-gradient(90deg, var(--well), var(--field), var(--well));
-    background-size: 200% 100%;
+    background: var(--well);
+  }
+  .skeleton::after {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, var(--field), transparent);
+    content: '';
     animation: shimmer 1.4s ease-in-out infinite;
   }
   @keyframes shimmer {
+    from {
+      transform: translateX(-100%);
+    }
     to {
-      background-position: -200% 0;
+      transform: translateX(100%);
     }
   }
   button {
@@ -333,7 +343,7 @@
     white-space: nowrap;
   }
   @media (prefers-reduced-motion: reduce) {
-    .skeleton {
+    .skeleton::after {
       animation: none;
     }
   }

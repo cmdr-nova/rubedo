@@ -2722,25 +2722,24 @@
     padding: 28px 18px 28px calc(var(--gutter) + 14px);
   }
   .ghost {
+    position: relative;
+    overflow: hidden;
     width: calc(var(--size) * 100%);
     height: 14px;
+    background: var(--line);
+    border-radius: 4px;
+  }
+  .ghost::after {
+    position: absolute;
+    inset: 0;
     background: linear-gradient(
       90deg,
-      var(--line) 0%,
+      transparent 0%,
       color-mix(in oklab, var(--text) 14%, transparent) 50%,
-      var(--line) 100%
+      transparent 100%
     );
-    background-size: 200% 100%;
-    border-radius: 4px;
-    animation: shimmer-ghost 1.4s linear var(--delay) infinite;
-  }
-  @keyframes shimmer-ghost {
-    from {
-      background-position: 100% 0;
-    }
-    to {
-      background-position: -100% 0;
-    }
+    content: '';
+    animation: shimmer 1.4s linear var(--delay) infinite;
   }
 
   /* Off screen, nothing animates. */
@@ -2755,7 +2754,7 @@
     .call.open::after,
     .call.enter,
     .job.running::after,
-    .ghost,
+    .ghost::after,
     .link,
     .tip {
       animation: none;
