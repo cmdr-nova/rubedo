@@ -132,6 +132,12 @@ Recovery: `no-automatic-replay`.
 
 Recovery: `no-automatic-replay`.
 
+## getACPPlan
+
+`GET /sessions/{session_id}/acp-plan`
+
+Recovery: `safe-read`.
+
 ## getActiveOutputContent
 
 `GET /sessions/{session_id}/active-output/{content_id}`

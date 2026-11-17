@@ -12,10 +12,11 @@ from pathlib import Path
 
 
 class DaemonProxy:
-    def __init__(self, daemon):
+    def __init__(self, daemon, *, capture_attachment=False):
         self._lock = threading.Lock()
         self._fault = None
         self.requests = []
+        self.attachments = {}
         self.failed = 0
         self._home = tempfile.TemporaryDirectory(prefix="acp-proxy-")
         proxy = self
@@ -28,6 +29,12 @@ class DaemonProxy:
                 body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
                 with proxy._lock:
                     proxy.requests.append((self.command, self.path))
+                    if (
+                        capture_attachment
+                        and self.command == "PUT"
+                        and (token := self.headers.get("Albedo-Attachment-Token"))
+                    ):
+                        proxy.attachments[self.path] = token
                     fault = proxy._fault
                     fail = False
                     if fault and (self.command, self.path) == tuple(fault[:2]):

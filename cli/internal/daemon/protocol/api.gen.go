@@ -137,6 +137,16 @@ type ACPOutputBoundary struct {
 	UTF8Bytes int64 `json:"utf8_bytes"`
 }
 
+// ACPPlan defines model for ACPPlan.
+type ACPPlan struct {
+	Items []struct {
+		CreatedAt string `json:"created_at"`
+		Done      bool   `json:"done"`
+		ID        int64  `json:"id"`
+		Text      string `json:"text"`
+	} `json:"items"`
+}
+
 // ACPPromptBlock defines model for ACPPromptBlock.
 type ACPPromptBlock = json.RawMessage
 
@@ -6660,6 +6670,13 @@ type ClientInterface interface {
 	// Corresponds with POST /sessions/{session_id}/acp-attachment/renew (the `RenewACPSession` operationId).
 	RenewACPSession(ctx context.Context, sessionID ID, params *RenewACPSessionParams, body RenewACPSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetACPPlan Read an ACP session's retained checklist
+	//
+	// Returns the full retained checklist in creation order. Open items map to pending plan entries and checked items map to completed entries. The session must have been created over ACP.
+	//
+	// Corresponds with GET /sessions/{session_id}/acp-plan (the `GetACPPlan` operationId).
+	GetACPPlan(ctx context.Context, sessionID ID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetActiveOutputContent Read unfinished output at a captured snapshot cutoff
 	//
 	// Pages contain at most 262144 UTF-8 bytes and remain within the captured cutoff. Preserve the required snapshot query when following next.
@@ -9678,6 +9695,23 @@ func (c *Client) RenewACPSessionWithBody(ctx context.Context, sessionID ID, para
 // Corresponds with POST /sessions/{session_id}/acp-attachment/renew (the `RenewACPSession` operationId).
 func (c *Client) RenewACPSession(ctx context.Context, sessionID ID, params *RenewACPSessionParams, body RenewACPSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRenewACPSessionRequest(c.Server, sessionID, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetACPPlan Read an ACP session's retained checklist
+//
+// Returns the full retained checklist in creation order. Open items map to pending plan entries and checked items map to completed entries. The session must have been created over ACP.
+//
+// Corresponds with GET /sessions/{session_id}/acp-plan (the `GetACPPlan` operationId).
+func (c *Client) GetACPPlan(ctx context.Context, sessionID ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetACPPlanRequest(c.Server, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -16421,6 +16455,40 @@ func NewRenewACPSessionRequestWithBody(server string, sessionID ID, params *Rene
 
 		req.Header.Set("Albedo-Attachment-Token", headerParam0)
 
+	}
+
+	return req, nil
+}
+
+// NewGetACPPlanRequest constructs an http.Request for the GetACPPlan method
+func NewGetACPPlanRequest(server string, sessionID ID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/sessions/%s/acp-plan", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
 	}
 
 	return req, nil

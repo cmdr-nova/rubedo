@@ -21,16 +21,15 @@ type ACPConnection struct {
 }
 
 type ACPSettings struct {
-	SkillCommands []daemon.SessionCommand
-	Models        []string
-	Model         string
-	Efforts       map[string][]string
-	Effort        string
-	Windows       map[string][]int
-	Window        *int
-	Strategies    []string
-	Strategy      string
-	// Notes explain missing entries from provider or command catalogues.
+	Models     []string
+	Model      string
+	Efforts    map[string][]string
+	Effort     string
+	Windows    map[string][]int
+	Window     *int
+	Strategies []string
+	Strategy   string
+	// Notes explain missing entries from provider catalogues.
 	Notes []string
 }
 
@@ -94,16 +93,6 @@ func (a *ACPConnection) Refresh(ctx context.Context, session string, settings AC
 	}
 	a.scopeModel(ctx, session, info.Provider, info.Model, &settings)
 	a.readSelection(ctx, session, &settings)
-	commands, err := daemon.ListSessionCommands(ctx, a.connection, session)
-	if err != nil {
-		settings.Notes = append(settings.Notes, "Could not list session skill commands: "+err.Error())
-	} else {
-		for _, cmd := range commands {
-			if cmd.SkillName != "" {
-				settings.SkillCommands = append(settings.SkillCommands, cmd)
-			}
-		}
-	}
 	return settings, nil
 }
 

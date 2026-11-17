@@ -344,6 +344,7 @@ pub type Message {
   ChangeEffort(String, Subject(Result(json.Json, String)))
   ReadCompactAt(Subject(Result(json.Json, String)))
   ChangeCompactAt(Option(Int), Subject(Result(json.Json, String)))
+  ExtensionChanged(String, Subject(Nil))
   ReadName(Subject(Result(json.Json, String)))
   AskSideQuestion(
     String,
@@ -2446,6 +2447,12 @@ fn handle(
       )
     }
 
+    ExtensionChanged(url, reply) ->
+      answer(
+        session_state.invalidate(state, view.StaleExtension, url),
+        reply,
+        Nil,
+      )
     ReadName(reply) -> answer(state, reply, session_naming.read(state))
     AskSideQuestion(id, question, reply) -> ask_side(state, id, question, reply)
     SideQuestionFinished(id, outcome) -> finish_side(state, id, outcome)
@@ -3958,6 +3965,10 @@ fn command_op(
     command.EffortSelect(level) ->
       actor.call(session, 5000, ChangeEffort(level, _))
       |> result.map_error(command.Other)
+    command.ExtensionChanged(url) -> {
+      actor.call(session, 5000, ExtensionChanged(url, _))
+      Ok(json.null())
+    }
     command.NameGet ->
       actor.call(session, 5000, ReadName)
       |> result.map_error(command.Other)
@@ -6330,6 +6341,7 @@ fn read_only(message: Message) -> Bool {
     | ReadEffort(_)
     | ReadFast(_)
     | ReadCompactAt(_)
+    | ExtensionChanged(..)
     | ReadName(_)
     | Read(_, _)
     | ReadContext(_)

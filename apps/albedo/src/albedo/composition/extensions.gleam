@@ -49,6 +49,8 @@ import albedo_ext_webhooks
 import albedo_ext_work
 import albedo_ext_worktrees
 import albedo_sdk/extension
+import albedo_sdk/store
+import gleam/json
 
 pub type Config {
   Config(extensions: List(extension.Extension), default_enabled: List(String))
@@ -142,4 +144,21 @@ pub fn declared() -> Config {
       "editor-mcp", "anthropic-api",
     ],
   )
+}
+
+/// The ACP plan reads retained checklist rows even if the session later
+/// disables the extension. A host without the extension has no checklist.
+pub fn acp_plan(
+  installed: List(extension.Extension),
+  ledger: store.Store,
+  session: String,
+) -> Result(List(json.Json), String) {
+  case extension.named(installed, "checklist") {
+    Ok(owner) ->
+      albedo_ext_checklist.plan(
+        extension.session_storage_of(owner, ledger, session),
+        session,
+      )
+    Error(_) -> Ok([])
+  }
 }

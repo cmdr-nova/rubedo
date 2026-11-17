@@ -352,7 +352,8 @@ fn real_extension_packages() -> Nil {
   let assert Ok("checklist") =
     dict.get(index.table_owners(indexed), "checklist_items")
   let assert ["checklist_items"] = index.declared_by(indexed, "checklist")
-  let assert [#(_, Ok(["Inbox"]))] = index.extensions_in(indexed, "checklist")
+  let assert [#(_, Ok(["Inbox", "SessionState"]))] =
+    index.extensions_in(indexed, "checklist")
   let assert [#(_, Ok(["Sessions", "Worktrees"]))] =
     index.extensions_in(indexed, "worktrees")
   let assert [#(_, Ok([]))] = index.extensions_in(indexed, "git")

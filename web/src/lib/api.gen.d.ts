@@ -846,6 +846,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/acp-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read an ACP session's retained checklist
+         * @description Returns the full retained checklist in creation order. Open items map to pending plan entries and checked items map to completed entries. The session must have been created over ACP.
+         */
+        get: operations["getACPPlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/acp-attachment": {
         parameters: {
             query?: never;
@@ -4323,6 +4343,15 @@ export interface components {
             turn_id: components["schemas"]["ID"];
             /** @description The exclusive acp_prompt input of this turn, which session/cancel targets. Null for a turn started by system work (mail, schedule), which stays observable and busy but is never interrupted by the adapter. */
             acp_input_id: components["schemas"]["ID"] | null;
+        };
+        ACPPlan: {
+            items: {
+                /** Format: int64 */
+                id: number;
+                text: string;
+                done: boolean;
+                created_at: string;
+            }[];
         };
         ACPAttachment: {
             session_id: components["schemas"]["ID"];
@@ -8721,6 +8750,32 @@ export interface operations {
             406: components["responses"]["Problem406"];
             413: components["responses"]["Problem413"];
             415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getACPPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current checklist, including an empty list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ACPPlan"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            409: components["responses"]["Problem409"];
             503: components["responses"]["Problem503"];
         };
     };

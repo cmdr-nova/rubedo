@@ -23,6 +23,7 @@ type streamFunc func(context.Context, func(daemon.StreamEvent) error, func()) er
 type session struct {
 	sessionState
 	reconciler
+	resources         sessionResources
 	bufferFailure     error
 	ctx               context.Context
 	client            *daemon.ChatClient
@@ -85,6 +86,7 @@ func newSession(a *adapter, attachment protocol.ACPAttachment) *session {
 func (s *session) start() {
 	ready := make(chan struct{})
 	s.ready = ready
+	s.refreshResources(allResources)
 	subscribed := sync.OnceFunc(func() { close(ready) })
 	go func() {
 		err := s.watch(s.ctx, func(event daemon.StreamEvent) error {
@@ -198,14 +200,6 @@ func (s *session) compact(a *activity) {
 	defer s.mu.Unlock()
 	enabled := s.compactionEnabled
 	s.runEffects(s.sessionState.completeCompact(a, result, err, s.id, enabled))
-}
-
-func (s *session) advertiseCommands(skills []daemon.SessionCommand) {
-	commands := []command{{Name: compactCommand, Description: "Compact this session's context and keep a summary"}}
-	for _, skill := range skills {
-		commands = append(commands, command{Name: strings.TrimPrefix(skill.Name, "/"), Description: skill.Description, Input: &commandInput{Hint: "instructions"}})
-	}
-	s.update(commandsUpdate{Kind: updateCommands, Commands: commands})
 }
 
 func (s *session) usageLocked(info *daemon.Usage) {
@@ -350,6 +344,7 @@ func (s *session) observe(event daemon.StreamEvent) {
 	defer s.limitReconciliation()
 	if event.Type == daemon.EventReset {
 		if s.reconcileReset(event.Snapshot) {
+			s.refreshResources(allResources)
 			return
 		}
 		s.fail("The session stream reset; resume required")
@@ -359,6 +354,10 @@ func (s *session) observe(event daemon.StreamEvent) {
 		s.cursor.Sequence = event.Sequence
 	}
 	if event.SnapshotOrigin {
+		return
+	}
+	if event.Type == daemon.EventInvalidate && event.Invalidation != nil {
+		s.invalidateResources(*event.Invalidation)
 		return
 	}
 	if event.Type == daemon.EventUsage {

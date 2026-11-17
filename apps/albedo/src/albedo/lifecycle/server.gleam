@@ -885,6 +885,7 @@ fn daemon_route(
       http_sessions.edit(config, registry, id, input_id, req)
     Post, ["sessions", id, "interrupt"] ->
       http_sessions.interrupt(registry, id, req)
+    Get, ["sessions", id, "acp-plan"] -> http_acp.plan(registry, id, req)
     Put, ["sessions", id, "acp-attachment"] ->
       http_acp.attach(config, registry, id, req)
     Delete, ["sessions", id, "acp-attachment"] ->

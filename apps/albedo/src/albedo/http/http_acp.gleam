@@ -7,6 +7,7 @@
 import albedo/acp/acp
 import albedo/acp/acp_attachments
 import albedo/acp/acp_session
+import albedo/composition/extensions
 import albedo/http/http_api
 import albedo/http/http_wire
 import albedo/refusal
@@ -123,6 +124,38 @@ pub fn guard_input(
       }
     Some(_), _, _ -> Error(owned())
   }
+}
+
+/// A full, read-only snapshot of the checklist ACP exposes as its plan.
+pub fn plan(
+  registry: Subject(Message),
+  id: String,
+  req: request.Request(a),
+) -> response.Response(mist.ResponseData) {
+  let outcome = {
+    use _ <- result.try(sdk_http_api.parameters(req, []))
+    use host <- result.try(
+      registry.host(registry) |> result.map_error(refusal.failure),
+    )
+    let ledger = runtime.ledger(host)
+    use marker <- result.try(
+      history.acp_marker(storage.host(ledger), id)
+      |> result.map_error(refusal.unavailable),
+    )
+    use _ <- result.try(case marker {
+      Some(_) -> Ok(Nil)
+      None -> Error(not_acp())
+    })
+    use entries <- result.try(
+      extensions.acp_plan(runtime.installed(host), ledger, id)
+      |> result.map_error(refusal.unavailable),
+    )
+    Ok(sdk_http_api.reply(
+      200,
+      json.object([#("items", json.preprocessed_array(entries))]),
+    ))
+  }
+  http_api.answer(outcome)
 }
 
 /// The `acp` member of a session representation, present only for ACP

@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,6 +67,10 @@ func (b *setupBackend) History(ctx context.Context, _ string, _ daemon.ACPHistor
 func TestBlockedLoadAllowsOtherSessionsAndOrdersReplacement(t *testing.T) {
 	s, wire := testSession(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/events") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(200)
 		w.(http.Flusher).Flush()
@@ -139,7 +144,7 @@ func TestBlockedLoadAllowsOtherSessionsAndOrdersReplacement(t *testing.T) {
 		t.Fatal("stale replacement installed")
 	}
 	<-a.writer.flush()
-	responses, commands := 0, 0
+	responses := 0
 	for len(wire.written) > 0 {
 		var message map[string]any
 		if err := json.Unmarshal(<-wire.written, &message); err != nil {
@@ -147,16 +152,10 @@ func TestBlockedLoadAllowsOtherSessionsAndOrdersReplacement(t *testing.T) {
 		}
 		if _, ok := message["id"]; ok {
 			responses++
-			continue
-		}
-		params, _ := message["params"].(map[string]any)
-		update, _ := params["update"].(map[string]any)
-		if update["sessionUpdate"] == "available_commands_update" {
-			commands++
 		}
 	}
-	if responses != 6 || commands != 5 {
-		t.Fatalf("responses: %d, command advertisements: %d", responses, commands)
+	if responses != 6 {
+		t.Fatalf("responses: %d", responses)
 	}
 }
 

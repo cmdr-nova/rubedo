@@ -84,10 +84,9 @@ A compaction becomes one `compaction_update`, `completed` with the summary or
 `failed` with the error, and only when the client advertised
 `clientCapabilities.session.compaction`. Its id combines the daemon generation
 and stream sequence, so a restarted actor does not reuse a boundary, while a
-replayed row uses its durable entry. Each attach advertises eligible session
-skill commands and a `compact` command. A leading skill slash command activates
-the skill with the remaining prompt as its arguments. Ordinary ACP text supports
-the same `$name` skill mentions as native chat. Resource link metadata does not
+replayed row uses its durable entry. A leading skill slash command activates the
+skill with the remaining prompt as its arguments. Ordinary ACP text supports the
+same `$name` skill mentions as native chat. Resource link metadata does not
 trigger mentions. See [skills](skills.md). For compaction, a `/compact` prompt
 invokes compaction only when it is the entire prompt in one exact text block. A
 command that arrives during a turn waits for it like a queued prompt. Its 195 s
@@ -112,6 +111,31 @@ image returns a parameter error and leaves the session usable. History displays
 the image type and optional URI without the base64 data. The submission identity
 includes the ordered blocks, payloads, and metadata, so an altered payload
 cannot reuse an accepted input ID.
+
+## Session snapshots
+
+After a successful new, resume, or load response, the adapter sends the
+session's current title, available commands, and plan. A load replays transcript
+output first and reads the current snapshots after replay. For live changes, the
+adapter rereads the resource named by a matching session-stream invalidation.
+One worker per attachment serializes the reads, coalesces pending invalidations,
+and sends a replacement only when its visible value changes. If a read fails,
+the adapter logs the failure and keeps the last value. The local `compact`
+command is still offered if the first command read fails. See
+[`resources.go`](../cli/internal/acp/resources.go).
+
+- `available_commands_update` contains eligible skill commands and `compact`. A
+  catalog reload can add, remove, or change a command. See [skills](skills.md).
+- `session_info_update` carries the daemon's effective display title, with
+  `null` for no title. Changes can arrive while the session is idle. See
+  [generated titles](sessions.md#generated-titles).
+- `plan` contains the retained checklist in creation order. Open items are
+  `pending`, checked items are `completed`, and all entries have `medium`
+  priority. An empty checklist sends an empty entries array. Each update
+  replaces the whole plan. The daemon serves the snapshot through
+  [`GET /sessions/{session_id}/acp-plan`](../docs/openapi.yaml). The
+  [checklist extension](../extensions/checklist/README.md) announces the change
+  after a successful checklist write.
 
 ## Ownership and recovery
 

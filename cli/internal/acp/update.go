@@ -10,6 +10,8 @@ const (
 	updateToolStatus   updateKind = "tool_call_update"
 	updateConfigChange updateKind = "config_option_update"
 	updateCommands     updateKind = "available_commands_update"
+	updatePlan         updateKind = "plan"
+	updateSessionInfo  updateKind = "session_info_update"
 	updateUsage        updateKind = "usage_update"
 	updateCompaction   updateKind = "compaction_update"
 )
@@ -79,6 +81,22 @@ type sessionList struct {
 type commandsUpdate struct {
 	Kind     updateKind `json:"sessionUpdate"`
 	Commands []command  `json:"availableCommands"`
+}
+
+type planEntry struct {
+	Content  string `json:"content"`
+	Priority string `json:"priority"`
+	Status   string `json:"status"`
+}
+
+type planUpdate struct {
+	Kind    updateKind  `json:"sessionUpdate"`
+	Entries []planEntry `json:"entries"`
+}
+
+type sessionInfoUpdate struct {
+	Title *string    `json:"title"`
+	Kind  updateKind `json:"sessionUpdate"`
 }
 
 type cost struct {

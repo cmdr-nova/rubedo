@@ -104,6 +104,8 @@ pub type StateOp {
   /// Refetch every enabled model catalog's own list, answering which ones
   /// reloaded and why the rest kept their previous list.
   ReloadCatalogs
+  /// Announce a committed change to an extension resource on this session's stream.
+  ExtensionChanged(url: String)
   /// Project the first `limit` inputs waiting in the session's inbox, in the
   /// order they will be read, and how many wait in all, outside the actor;
   /// the callback is pure.
@@ -170,6 +172,7 @@ pub fn other_session_needs(op: StateOp) -> Option(Capability) {
     | Submit(..)
     | Refresh
     | ReloadCatalogs
+    | ExtensionChanged(..)
     | QuietTurn
     | KernelReport
     | KernelUpgrade
@@ -199,6 +202,7 @@ pub fn operation_name(op: StateOp) -> String {
     Submit(..) -> "Submit"
     Refresh -> "Refresh"
     ReloadCatalogs -> "ReloadCatalogs"
+    ExtensionChanged(..) -> "ExtensionChanged"
     QueueRead(..) -> "QueueRead"
     QueueDrop(..) -> "QueueDrop"
     QueueArrange(..) -> "QueueArrange"

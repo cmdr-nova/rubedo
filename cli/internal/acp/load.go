@@ -227,5 +227,6 @@ func (s *session) drainBufferedLocked() error {
 	for _, event := range s.buffered {
 		s.observe(event)
 	}
+	s.refreshResources(0)
 	return nil
 }

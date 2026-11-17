@@ -300,11 +300,10 @@ func (a *adapter) setup(message request) {
 	}
 	a.mu.Lock()
 	current.compactionEnabled = a.capabilities.compaction
-	current.start()
 	a.sessions[attachment.SessionID] = current
-	a.mu.Unlock()
 	if message.Method == methodLoad {
-		current.advertiseCommands(settings.SkillCommands)
+		current.start()
+		a.mu.Unlock()
 		if err := current.load(message); err != nil {
 			a.discard(current)
 			a.respond(message.ID, nil, err)
@@ -316,7 +315,8 @@ func (a *adapter) setup(message request) {
 		result.SessionID = attachment.SessionID
 	}
 	a.respond(message.ID, result, nil)
-	current.advertiseCommands(settings.SkillCommands)
+	current.start()
+	a.mu.Unlock()
 }
 
 func setupFailed(backend Backend, prior *session, id string) {

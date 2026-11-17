@@ -16,3 +16,7 @@ See [the extensions reference](../../robot-docs/extensions.md).
 
 [Write an extension](../../docs/extensions.md) uses this component as its worked
 example.
+
+ACP reads the retained checklist through the
+[session plan snapshot](../../robot-docs/acp.md#session-snapshots). Successful
+checklist writes invalidate that snapshot on the calling session's stream.

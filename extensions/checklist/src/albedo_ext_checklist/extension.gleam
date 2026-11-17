@@ -37,7 +37,7 @@ pub fn extension() -> extension.Extension {
       // until the kernel loads the module or calls the route.
       extension.ToolPlugin(instructions, [], ["checklist"], [
         #("checklist", fn(context: host.Context, method, arguments) {
-          route(context.storage, context.session, method, arguments)
+          route(context, method, arguments)
         }),
       ]),
       extension.CommandPlugin([add_command()]),
@@ -53,26 +53,46 @@ pub fn extension() -> extension.Extension {
   )
 }
 
-/// The host capabilities this extension uses: an import's activation posts
-/// the moved session a note through the inbox it receives.
-pub const uses = [capability.Inbox]
+/// Transfer activation posts a note. Checklist writes invalidate the ACP plan.
+pub const uses = [capability.Inbox, capability.SessionState]
 
 const instructions =
   "This session has a checklist that outlives compaction. Use it for things you must not forget before you finish: a follow-up the person asked for, a check you postponed, a file to revisit. await checklist.add(text) adds an open item and returns it with its id; await checklist.items() lists the items, open ones first; await checklist.check(id) checks one off once it is done, and only the 50 most recently checked items are kept. Before you end a turn with items still open you are shown them once: check off what is done, and say why anything else stays open. The person can add an item with /checklist."
 
 /// The kernel's `checklist.*` calls, for the calling session only.
 fn route(
-  store: storage.Storage,
-  session: String,
+  context: host.Context,
   method: String,
   arguments: dynamic.Dynamic,
 ) -> Result(json.Json, #(String, String)) {
   rpc.serve(
     method,
     arguments,
-    fn(method, arguments) { dispatch(store, session, method, arguments) },
+    fn(method, arguments) {
+      use answer <- result.map(dispatch(
+        context.storage,
+        context.session,
+        method,
+        arguments,
+      ))
+      case method {
+        "checklist.add" | "checklist.check" -> {
+          let _ =
+            context.session_state.state(
+              command.ExtensionChanged(plan_url(context.session)),
+            )
+          Nil
+        }
+        _ -> Nil
+      }
+      answer
+    },
     describe,
   )
+}
+
+pub fn plan_url(session: String) -> String {
+  "/sessions/" <> session <> "/acp-plan"
 }
 
 fn dispatch(
