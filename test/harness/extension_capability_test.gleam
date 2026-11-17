@@ -287,6 +287,7 @@ fn daemon(ledger: store.Store) -> extension.Daemon {
     jobs.capability("/tmp"),
     locations.capability(),
     worktree.origins(),
+    fn(_, _) { ["linked"] },
     extension.unscoped(ledger),
   )
 }
@@ -423,7 +424,8 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
       [
         "home", "inbox", "upstream", "models", "efforts", "sessions", "searches",
         "invalidate", "tell_refused", "hook_gone", "session_state", "control",
-        "intake_port", "kernel_jobs", "hosts", "origins", "storage",
+        "intake_port", "kernel_jobs", "hosts", "origins", "linked_summaries",
+        "storage",
       ],
       record_values(daemon),
       fn(fixture) { record_values(extension.gate_daemon(daemon, fixture)) },

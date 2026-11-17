@@ -674,6 +674,23 @@ pub fn extension_summaries(
   )
 }
 
+/// The `LinkedSummaryPlugin`s active in the session's loaded composition,
+/// for the host to run outside the runtime actor; none when no composition
+/// is loaded for it.
+pub fn linked_summaries(
+  runtime: Runtime,
+  id: String,
+) -> Result(List(fn(List(String)) -> String), String) {
+  call(
+    runtime,
+    admission.Observation,
+    "",
+    runtime_state.LinkedSummaries(id, _),
+    10_000,
+    Error,
+  )
+}
+
 /// Queue a reset before any later open sent by the same session process.
 /// Its reply is consumed off-actor; an expired wait never repeats the reset.
 pub fn reset_session_async(runtime: Runtime, id: String) -> Nil {
@@ -1159,6 +1176,10 @@ fn refuse(
       process.send(reply, Error(reason))
       True
     }
+    runtime_state.LinkedSummaries(_, reply) -> {
+      process.send(reply, Error(reason))
+      True
+    }
     _ -> False
   }
 }
@@ -1624,6 +1645,24 @@ fn serve(
           id,
           composed,
         ),
+      )
+      continue(state)
+    }
+    runtime_state.LinkedSummaries(id, reply) -> {
+      let composed = case
+        dict.get(state.sessions, id),
+        dict.get(state.compositions, id)
+      {
+        Ok(session), _ -> Ok(session.composition)
+        _, Ok(cached) -> Ok(cached.composition)
+        _, _ -> Error(Nil)
+      }
+      process.send(
+        reply,
+        Ok(case composed {
+          Ok(composed) -> selection.linked_summaries(composed)
+          Error(Nil) -> []
+        }),
       )
       continue(state)
     }

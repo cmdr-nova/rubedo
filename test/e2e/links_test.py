@@ -69,6 +69,26 @@ class LinkTests(unittest.TestCase):
         ) as response:
             return json.load(response)
 
+    def next_request(self, session):
+        """The input and instructions of the session's next model request."""
+        self.app.prompt(session, "hi").close()
+        self.app.idle(session)
+        request = self.provider.requests[-1]["request"]
+        return json.dumps(request["input"]), request["instructions"]
+
+    def select(self, session, extensions):
+        route = f"/sessions/{session}?view=configuration"
+        with self.app.api(route) as response:
+            json.load(response)
+            etag = response.headers["ETag"]
+        with self.app.api(
+            route,
+            {"selection": {"extensions": extensions}},
+            method="PATCH",
+            headers={"If-Match": etag},
+        ) as response:
+            return json.load(response)
+
     def memory_file(self, workspace):
         slug = re.sub(r"[^A-Za-z0-9]", "-", str(workspace))
         return self.app.home / "memories" / slug / "memory.md"
@@ -168,34 +188,52 @@ class LinkTests(unittest.TestCase):
             [{"state": "queued", "code": None, "detail": None}] * 3,
         )
 
-        def next_request(session):
-            self.app.prompt(session, "hi").close()
-            self.app.idle(session)
-            request = self.provider.requests[-1]["request"]
-            return json.dumps(request["input"]), request["instructions"]
-
         # Sessions in this workspace opened before the link: the laptop's
         # memory arrives in the note, not in a rebuilt prompt.
         for session in (here, beside):
-            told, instructions = next_request(session)
+            told, instructions = self.next_request(session)
             self.assertIn("linked this workspace with " + str(laptop), told)
             self.assertIn("the cache key is the prefix hash", told)
             self.assertNotIn("<memory.md>", told)
             self.assertNotIn("the cache key", instructions)
-        told, _ = next_request(on_laptop)
+        told, _ = self.next_request(on_laptop)
         self.assertIn("linked this workspace with " + str(server), told)
         # A session created after the link starts with the linked memory.
         unopened = self.app.session(server)
-        told, _ = next_request(unopened)
+        told, _ = self.next_request(unopened)
         self.assertNotIn("linked this workspace", told)
         self.assertIn("<memory.md>", told)
         self.assertIn("the cache key is the prefix hash", told)
 
         self.unlink(server, laptop)
-        told, _ = next_request(on_laptop)
+        told, _ = self.next_request(on_laptop)
         self.assertIn("unlinked this workspace from " + str(server), told)
-        told, _ = next_request(beside)
+        told, _ = self.next_request(beside)
         self.assertIn("The user unlinked " + str(laptop), told)
+
+    def test_the_memory_in_a_link_note_follows_each_session_s_own_extensions(self):
+        laptop, server = self.app.root / "notebook", self.app.root / "tower"
+        laptop.mkdir()
+        server.mkdir()
+        self.cell(
+            self.app.session(laptop),
+            "memory.append('the cache key is the prefix hash')",
+        )
+        reading, quiet = self.app.session(server), self.app.session(server)
+        self.cell(reading, "1")
+        self.select(quiet, {"memory": False})
+        self.cell(quiet, "1")
+
+        self.merge(server, laptop)
+
+        # Each recipient hears from the extensions active in it: the one
+        # without memory is told of the link, but not what memory holds.
+        told, _ = self.next_request(reading)
+        self.assertIn("linked this workspace with " + str(laptop), told)
+        self.assertIn("the cache key is the prefix hash", told)
+        told, _ = self.next_request(quiet)
+        self.assertIn("linked this workspace with " + str(laptop), told)
+        self.assertNotIn("the cache key", told)
 
     def test_a_link_is_refused_for_this_workspace_and_missing_folders(self):
         workspace = self.app.root / "alone"

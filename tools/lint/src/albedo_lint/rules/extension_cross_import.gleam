@@ -13,7 +13,6 @@ pub const public_modules = [
   "albedo/harness/extensions/lcm/core",
   "albedo/harness/extensions/lcm/graph",
   "albedo/harness/extensions/rolling/strategy",
-  "albedo/harness/extensions/memory/linked",
 ]
 
 pub fn rule(index: Index) -> rule.Rule {

@@ -216,7 +216,7 @@ pub fn main() {
     root,
     extension_cross_import.rule,
     "alpha/imports.gleam",
-    "import albedo/harness/extensions/models/catalogue\nimport albedo/harness/extensions/lcm/core\nimport albedo/harness/extensions/lcm/graph\nimport albedo/harness/extensions/rolling/strategy\nimport albedo/harness/extensions/memory/linked",
+    "import albedo/harness/extensions/models/catalogue\nimport albedo/harness/extensions/lcm/core\nimport albedo/harness/extensions/lcm/graph\nimport albedo/harness/extensions/rolling/strategy",
     0,
   )
   check(

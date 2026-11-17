@@ -165,6 +165,21 @@ with `runtime.followers`.
 `lcm-memory` follows forks and truncations for the LCM graph. `work` follows
 worktree removal for the work ledger.
 
+`LinkedSummaryPlugin` tells a session what an extension knows about workspaces
+that just joined its workspace's [link group](workspaces.md#linked-workspaces).
+Its `summary` takes those workspaces and answers text that stands on its own
+after the links note's sentence, or `""` for nothing. Memory contributes the
+memory the session's next snapshot will hold for them. The links extension does
+not call it: it asks the host through `Daemon.linked_summaries` for each session
+it tells, under the `Sessions`
+[capability](extensions.md#extension-capabilities). The host runs the plugins of
+the extensions active in that session's loaded composition, in registry order,
+outside the runtime actor. A disabled or quarantined extension adds nothing, and
+neither does any extension of a session with no composition loaded, whose next
+preparation reads the group as it is then. A summary that crashes is left out
+and logged, and an unanswered runtime read leaves them all out; the note is
+posted either way.
+
 `SchedulePlugin` contributes a `due` callback, given the extension's storage
 handle, that returns the scheduled prompts due at a given time as
 [`extension.Due`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam) values.

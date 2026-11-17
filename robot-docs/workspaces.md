@@ -58,6 +58,14 @@ contained the workspace. The ledger declares `workspace_links` with its revision
 tables, because the extension's initialiser creates it through `links.apply` and
 its ledger writes it.
 
+A change to a group posts a note to every session on this daemon in a member
+workspace. The note for a join names the workspaces that joined, and the host
+adds what each recipient's own active extensions say about them through
+`Daemon.linked_summaries` ([plugins](plugins.md#daemon-contributions)). A
+session with memory active hears the memory its next snapshot will hold for
+them; a session without memory, or whose memory is quarantined, hears only the
+change. Links itself reads no memory.
+
 ## Moving a session
 
 [`session_workspace`](../src/albedo/daemon/session_workspace.gleam) records

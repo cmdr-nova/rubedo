@@ -1,6 +1,5 @@
 import albedo/harness/extensions/links/ledger
 import albedo/harness/extensions/links/presence
-import albedo/harness/extensions/memory/linked
 import albedo_sdk/client_api
 import albedo_sdk/extension
 import albedo_sdk/http_api as api
@@ -192,18 +191,20 @@ pub fn dispatch(
       )
       let rest = list.filter(changed.0.members, fn(value) { value != member })
       let notes = [
-        #(
+        Note(
           member,
           "The user unlinked this workspace from "
             <> string.join(rest, ", ")
             <> ": memory and the work ledger cover only this workspace again. Nothing was deleted.",
+          [],
         ),
         ..list.map(rest, fn(value) {
-          #(
+          Note(
             value,
             "The user unlinked "
               <> member
               <> " from this workspace's group: its memory and work items are no longer read here. Nothing was deleted.",
+            [],
           )
         })
       ]
@@ -256,37 +257,46 @@ fn resource(
   )
 }
 
-fn joined(
-  members: List(String),
-  others: List(String),
-) -> List(#(String, String)) {
-  let memory = linked.summary(others)
+/// What the sessions in `workspace` are told about a change to its group.
+/// `joined` names the workspaces that joined it, which the host asks each
+/// recipient's active extensions to describe (`Daemon.linked_summaries`).
+type Note {
+  Note(workspace: String, text: String, joined: List(String))
+}
+
+fn joined(members: List(String), others: List(String)) -> List(Note) {
   let text =
     "The user linked this workspace with "
     <> string.join(others, ", ")
     <> ": memory and the work ledger now also read their notes and items. What you write stays in this workspace."
-    <> case memory {
-      "" -> ""
-      _ -> " Their memory, as a new session's snapshot holds it:\n" <> memory
-    }
-  list.map(members, fn(member) { #(member, text) })
+  list.map(members, fn(member) { Note(member, text, others) })
+}
+
+/// The note `session` reads: the change, then what its active extensions
+/// say about the workspaces that joined.
+fn told(daemon: extension.Daemon, session: String, note: Note) -> String {
+  let added = case note.joined {
+    [] -> []
+    joined -> daemon.linked_summaries(session, joined)
+  }
+  list.fold(added, note.text, fn(text, summary) { text <> " " <> summary })
 }
 
 fn change(
   daemon: extension.Daemon,
   group: ledger.Group,
-  notes: List(#(String, String)),
+  notes: List(Note),
 ) -> json.Json {
   let members =
     list.take(group.members, 200)
     |> api.bounded_items(100_000, 0, json.string)
     |> list.map(fn(item) { item.0 })
-  daemon.invalidate(list.map(notes, fn(note) { url(note.0) }), [], True)
+  daemon.invalidate(list.map(notes, fn(note) { url(note.workspace) }), [], True)
   let targets =
     daemon.sessions()
     |> list.filter_map(fn(info) {
-      list.key_find(notes, info.cwd)
-      |> result.map(fn(text) { #(info.id, text) })
+      list.find(notes, fn(note) { note.workspace == info.cwd })
+      |> result.map(fn(note) { #(info.id, note) })
     })
   let #(outcomes, _) =
     list.fold(targets, #([], 0), fn(state, target) {
@@ -297,7 +307,9 @@ fn change(
             target.0,
             "links",
             "workspace links changed",
-            "<system-note>" <> target.1 <> "</system-note>",
+            "<system-note>"
+              <> told(daemon, target.0, target.1)
+              <> "</system-note>",
           ),
         )
       let outcome =

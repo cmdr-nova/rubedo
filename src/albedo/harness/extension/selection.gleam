@@ -527,6 +527,25 @@ pub type Glance {
   Glance(extension: String, value: page.Glance, url: String)
 }
 
+/// The `LinkedSummaryPlugin`s of the extensions active in `composed`, in
+/// registry order. An extension that failed to load or prepare contributes
+/// none, as it contributes no other callable plugin.
+pub fn linked_summaries(
+  composed: composition.Composition,
+) -> List(fn(List(String)) -> String) {
+  let failed = composition.inactive(composed) |> list.map(fn(item) { item.0 })
+  composition.extensions(composed)
+  |> list.filter(fn(item) { !list.contains(failed, item.name) })
+  |> list.flat_map(fn(item) {
+    list.filter_map(item.plugins, fn(plugin) {
+      case plugin {
+        extension.LinkedSummaryPlugin(summary) -> Ok(summary)
+        _ -> Error(Nil)
+      }
+    })
+  })
+}
+
 /// Read declared glances only for working loaded extensions. A failed owner
 /// read fails the observation; an empty sidebar remains an observed value.
 pub fn glances(
@@ -655,6 +674,7 @@ pub fn summaries(
             extension.McpServersPlugin(_) -> "mcp_servers"
             extension.EditorMcpPlugin(_) -> "editor_mcp"
             extension.FeaturePlugin(_) -> "feature"
+            extension.LinkedSummaryPlugin(_) -> "linked_summary"
           }
         }),
         None,

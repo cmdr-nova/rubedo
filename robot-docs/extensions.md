@@ -825,8 +825,7 @@ data, such as `initialise`.
   handle runs under it, including those `lcm/core` calls. `coding-lcm` and
   `persistent-agent` declare it.
 - [`models/catalogue`](../src/albedo/harness/extensions/models/catalogue.gleam)
-  and [`memory/linked`](../src/albedo/harness/extensions/memory/linked.gleam)
-  touch no tables, so they declare no owner.
+  touches no tables, so it declares no owner.
 
 Pass a feature function the handle from your context. Do not build a handle for
 the owner, and do not reach the owner's tables through the raw store. A new
@@ -1276,8 +1275,11 @@ not enable that extension or substitute for selection of a provider:
   compaction graph shared with persistent-agent. LCM remains its table owner.
 - [`rolling/strategy`](../src/albedo/harness/extensions/rolling/strategy.gleam)
   owns the rolling strategy used by snapcompact's fallback.
-- [`memory/linked`](../src/albedo/harness/extensions/memory/linked.gleam)
-  exposes the memory operation used when linking workspaces.
+
+Links tells sessions about a workspace that joined their group without reading
+memory: memory contributes a `LinkedSummaryPlugin`, which the host runs for each
+recipient whose composition has memory active
+([daemon contributions](plugins.md#daemon-contributions)).
 
 The exact public module list lives in
 [`extension_cross_import`](../tools/lint/src/albedo_lint/rules/extension_cross_import.gleam).

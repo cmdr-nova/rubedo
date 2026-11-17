@@ -31,7 +31,9 @@ pub type Capability {
   /// `session_state` on `Daemon` and `host.Context`: run state operations on
   /// a session through its actor.
   SessionState
-  /// `Daemon.sessions`: list every session's metadata.
+  /// `Daemon.sessions`: list every session's metadata. `Daemon.linked_summaries`:
+  /// what a session's active extensions tell it about workspaces that joined
+  /// its link group.
   Sessions
   /// No context field: the `session_functions`, which read a session's
   /// stored history by its ID, read a session other than the one their
@@ -116,6 +118,7 @@ pub const fields = [
   #("extension.Daemon", "models", Models),
   #("extension.Daemon", "efforts", Models),
   #("extension.Daemon", "sessions", Sessions),
+  #("extension.Daemon", "linked_summaries", Sessions),
   #("extension.Daemon", "searches", Providers),
   #("extension.Daemon", "invalidate", Invalidate),
   #("extension.Daemon", "tell_refused", Remote),

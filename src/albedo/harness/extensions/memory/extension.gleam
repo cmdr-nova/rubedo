@@ -43,6 +43,9 @@ pub fn extension() -> extension.Extension {
         ["memory"],
         [],
       ),
+      // A session in a workspace whose link group grew hears what its next
+      // snapshot will hold for the workspaces that joined.
+      extension.LinkedSummaryPlugin(linked_summary),
       extension.ManagedPlugin(fn(preparation) {
         let extension.Preparation(storage: scope, origins:, workspace:, ..) =
           preparation
@@ -62,6 +65,13 @@ pub fn extension() -> extension.Extension {
     tables: [],
     uses: [],
   )
+}
+
+fn linked_summary(workspaces: List(String)) -> String {
+  case files.linked(workspaces) {
+    "" -> ""
+    memory -> "Their memory, as a new session's snapshot holds it:\n" <> memory
+  }
 }
 
 fn handle(

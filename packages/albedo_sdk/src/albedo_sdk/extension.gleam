@@ -787,6 +787,13 @@ pub type Plugin {
     probe: fn(List(editor_mcp.McpServer), String) ->
       Result(editor_mcp.Catalogues, String),
   )
+  /// What this extension tells a session about workspaces that just joined
+  /// its workspace's link group, given those workspaces (`sdk/links`). The
+  /// host asks only the extensions active in the recipient session's loaded
+  /// composition, through `Daemon.linked_summaries`, so a session hears from
+  /// an extension only while that extension runs there. The text stands on
+  /// its own after the note's sentence; `""` adds nothing.
+  LinkedSummaryPlugin(summary: fn(List(String)) -> String)
 }
 
 /// What a provider extension decides about a model on one of its saved
@@ -935,6 +942,15 @@ pub type Daemon {
     hosts: hosts.Hosts,
     /// The worktree origins linked workspace groups read (`sdk/links`).
     origins: worktree.Origins,
+    /// What the session named first hears about the workspaces that just
+    /// joined its link group, from each `LinkedSummaryPlugin` active in its
+    /// loaded composition, in registry order. A session with no composition
+    /// loaded here hears nothing, since the composition it prepares reads the
+    /// group as it is then. So does one whose contributing extension is
+    /// disabled, or quarantined because it failed to load or prepare. A
+    /// contribution that crashes is left out and logged, and an empty one is
+    /// dropped.
+    linked_summaries: fn(String, List(String)) -> List(String),
     /// The store scoped to the extension whose service handles the request.
     /// `service` sets it before calling the handler.
     storage: storage.Storage,
@@ -1254,8 +1270,8 @@ pub fn gate_host(context: host.Context, extension: Extension) -> host.Context {
 }
 
 /// `daemon` with every capability `extension` does not declare replaced by
-/// a denying stand-in. `models`, `efforts`, and `sessions` answer an empty
-/// list, `invalidate` and `tell_refused` do nothing, and `hook_gone`
+/// a denying stand-in. `models`, `efforts`, `sessions`, and
+/// `linked_summaries` answer an empty list, `invalidate` and `tell_refused` do nothing, and `hook_gone`
 /// answers the refusal as its description; each logs the refusal.
 pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
   Daemon(
@@ -1330,6 +1346,17 @@ pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
       )
     },
     hosts: gated_hosts(extension, daemon.hosts),
+    linked_summaries: {
+      use refusal <- gate(
+        extension,
+        capability.Sessions,
+        daemon.linked_summaries,
+      )
+      fn(_, _) {
+        let _ = refusal()
+        []
+      }
+    },
   )
 }
 
