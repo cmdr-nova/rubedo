@@ -1,6 +1,35 @@
 # Documentation
 
-Start with the [project README](../README.md) for installation and usage.
+Start with the [project README](../README.md) for installation and basic usage.
+
+## Use Albedo
+
+- [Install](install.md): with Nix or from source, then the first run.
+- [Web client](web.md): open the canvas in a browser and reach it from your
+  other devices.
+- [Discord](discord.md): connect a Discord bot, configure channels and mentions,
+  and manage DM requests.
+- [Webhooks](webhooks.md): accept signed HTTP webhooks, verify signatures, and
+  rotate secrets.
+- [Skills and instructions](skills.md): write `SKILL.md` skills, load
+  `AGENTS.md` instructions, and invoke `/skill` commands.
+- [MCP servers](mcp.md): configure stdio and HTTP MCP servers, environment
+  references, and OAuth.
+- [Agents, worktrees, and workflows](agents-and-worktrees.md): have agents work
+  in parallel, isolate `jj` and `git` checkouts, share `/work`, and schedule
+  prompts.
+- [Artifacts](artifacts.md): build versioned interactive HTML apps beside chat.
+- [Remote kernels](remote-kernels.md): run an agent's commands and files on
+  another machine over SSH while Albedo stays on yours.
+- [Remote, Colab, browser, and desktop](tools-and-environments.md): work on SSH
+  hosts, Colab GPUs, web pages, and desktop apps.
+
+## Operate the daemon
+
+- [Daemon attachment and local startup](daemon-lifecycle.md): discovery,
+  startup, restart, and login services.
+- [Manage Albedo with home-manager](home-manager.md): declarative installation
+  and user services.
 
 ## Contribute to Albedo
 
@@ -15,13 +44,6 @@ Start with the [project README](../README.md) for installation and usage.
   routes, and resource ownership.
 - [Extension API reference](extension-api.md): public SDK function documentation
   and the generated signature and type reference.
-
-## Operate the daemon
-
-- [Daemon attachment and local startup](daemon-lifecycle.md): discovery,
-  startup, restart, and login services.
-- [Manage Albedo with home-manager](home-manager.md): declarative installation
-  and user services.
 
 ## Develop API clients
 
