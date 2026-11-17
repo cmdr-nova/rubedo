@@ -747,10 +747,10 @@ async def start(
         for file in ("config.json", "creds.json"):
             path = ui.home / file
             path.write_text(path.read_text().replace(old, url.group(0)))
-        web = tools.run(CLI, "web", "--no-open", "--port", "0", env=env, timeout=86400)
+        # it exits once the server is up; reading it keeps its end from waking the session
+        web = tools.run(CLI, "web", "--no-open", "--port", "0", env=env, timeout=180)
         ui.jobs.append(web)
-        line = await web.wait_for(re.compile(r"https?://"), timeout=180)
-        link = re.search(r"https?://\S+", line)
+        link = re.search(r"https?://\S+", await web.text(check=True))
         assert link
         ui.url = link.group(0)
         ui.browser = await tools.browser.spawn()
