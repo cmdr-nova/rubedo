@@ -83,6 +83,35 @@
 "src/albedo/harness/extensions/artifacts/**" = ["artifacts_test.py"]
 "src/albedo/harness/extensions/skills/**" = ["skills_test.py"]
 "src/albedo/harness/sdk/skills/**" = ["skills_test.py"]
+# What a preparation reads of its session through the host: capability
+# preferences, project files (a remote workspace's mirror) and instruction
+# files, which the skills, MCP and instructions extensions use.
+"src/albedo/harness/capability_preferences.gleam" = [
+  "catalog_test.py",
+  "skills_test.py",
+  "mcp_test.py",
+  "extensions_test.py",
+]
+"src/albedo/harness/sdk/capabilities.gleam" = [
+  "catalog_test.py",
+  "skills_test.py",
+  "mcp_test.py",
+  "extensions_test.py",
+]
+"src/albedo/harness/project_files.gleam" = [
+  "skills_test.py",
+  "remote_kernels_test.py",
+  "catalog_test.py",
+]
+"src/albedo/harness/instruction_files.gleam" = [
+  "catalog_test.py",
+  "extensions_test.py",
+  "remote_kernels_test.py",
+]
+"src/albedo/harness/extensions/instructions/**" = [
+  "catalog_test.py",
+  "extensions_test.py",
+]
 
 "src/albedo/harness/sdk/image_codec.gleam" = [
   "imagegen_test.py",

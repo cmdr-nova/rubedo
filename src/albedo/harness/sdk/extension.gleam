@@ -230,6 +230,18 @@ pub type Preparation {
     /// (`sdk/capabilities`). Call it only when there is something to choose
     /// among, so an empty selection reads and validates nothing.
     preferences: fn() -> Result(capabilities.Preferences, String),
+    /// The directory to read this session's project files from, or why
+    /// there is none right now, such as a host out of reach. A local
+    /// workspace is read in place. A remote one is read from the daemon's
+    /// mirror of it, which the host refreshes from the workspace's host when
+    /// it is a few seconds old.
+    project_files: fn() -> Result(String, String),
+    /// The instruction files this session loads, rendered as model context,
+    /// and warnings about files it skipped. The argument is the user's home,
+    /// whose `.agents` and `.albedo` hold the global files. The host finds
+    /// the files in the workspace's project files, that home, and albedo's
+    /// built-in ones, and keeps those the session's preferences select.
+    instructions: fn(String) -> Result(#(String, List(String)), String),
     /// The store scoped to the extension that prepares.
     storage: storage.Storage,
   )

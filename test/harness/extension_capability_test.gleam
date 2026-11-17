@@ -374,6 +374,8 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
       fn() { Ok(None) },
       fn() { Ok(1) },
       fn() { Ok(capabilities.unscoped()) },
+      fn() { Ok("/tmp") },
+      fn(_) { Ok(#("", [])) },
       scope,
     )
   let startup =
@@ -420,7 +422,7 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
       "extension.Preparation",
       [
         "owner", "letters", "session", "workspace", "editor_overlay",
-        "intake_port", "preferences", "storage",
+        "intake_port", "preferences", "project_files", "instructions", "storage",
       ],
       record_values(preparation),
       fn(fixture) {

@@ -91,10 +91,16 @@ Extensions import nothing from `albedo/daemon/`. Storage is the scoped
 [`sdk/storage`](../src/albedo/harness/sdk/storage.gleam) handle described in
 [extension storage](#extension-storage), and the HTTP contract is
 [`sdk/http_api`](../src/albedo/harness/sdk/http_api.gleam). The allowed harness
-domain imports are `location`, `ssh`, `worktree`, `project_files`, and
-`instruction_files`, each under `albedo/harness/`. The skills catalog is part of
-the SDK, under [`sdk/skills/`](../src/albedo/harness/sdk/skills). Every kernel
-module is private to core, including
+domain imports are `location`, `ssh`, and `worktree`, each under
+`albedo/harness/`. A preparation reads its session's project files, instruction
+files, and capability preferences through `extension.Preparation`'s
+`project_files`, `instructions`, and `preferences`, which core's
+[`project_files`](../src/albedo/harness/project_files.gleam),
+[`instruction_files`](../src/albedo/harness/instruction_files.gleam), and
+[`capability_preferences`](../src/albedo/harness/capability_preferences.gleam)
+answer. They are the session's own data, not capabilities. The skills catalog is
+part of the SDK, under [`sdk/skills/`](../src/albedo/harness/sdk/skills). Every
+kernel module is private to core, including
 [`albedo/harness/kernel`](../src/albedo/harness/kernel.gleam),
 [`kernel/journal`](../src/albedo/harness/kernel/journal.gleam),
 [`kernel/jobs`](../src/albedo/harness/kernel/jobs.gleam),

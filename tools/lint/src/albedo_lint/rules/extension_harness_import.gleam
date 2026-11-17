@@ -10,13 +10,14 @@ import glinter/rule
 // (`kernel/base`) are core's: every session composes them, so no extension
 // drives cells. Extensions take the kernel's types from `sdk/kernel` and read
 // its job book and processes through the `kernel_jobs` and `kernel_resources`
-// capabilities, and the saved selection through `selection`.
+// capabilities, and the saved selection through `selection`. A preparation
+// reads its session's project files, instructions and capability preferences
+// through `extension.Preparation`, which core's `project_files`,
+// `instruction_files` and `capability_preferences` fill.
 const allowed = [
   "albedo/harness/location",
   "albedo/harness/ssh",
   "albedo/harness/worktree",
-  "albedo/harness/project_files",
-  "albedo/harness/instruction_files",
 ]
 
 pub fn rule(index: Index) -> rule.Rule {

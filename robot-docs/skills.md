@@ -18,12 +18,14 @@ extension and the daemon's input catalog.
 
 [`catalog.scan_at`](../src/albedo/harness/sdk/skills/catalog.gleam) scans
 workspace, user, and built-in sources. It reads the workspace's project skills
-from the directory its `readable` argument answers. The extension passes
-[`project_files.readable`](../src/albedo/harness/project_files.gleam), which
-answers a remote workspace's mirror. If that mirror is unavailable, it skips
-project skills and records a diagnostic. Session preparation filters discovered
-skills through capability preferences and keeps a snapshot for that session. The
-snapshot supplies `<available_skills>` metadata and commands. See
+from the directory its `readable` argument answers. The extension passes its
+preparation's `project_files`, which the host answers with core's
+[`project_files.readable`](../src/albedo/harness/project_files.gleam): a remote
+workspace's mirror. If that mirror is unavailable, it skips project skills and
+records a diagnostic. Session preparation filters discovered skills through the
+preparation's capability `preferences`, read only when it discovered a skill,
+and keeps a snapshot for that session. The snapshot supplies
+`<available_skills>` metadata and commands. See
 [extension.gleam](../src/albedo/harness/extensions/skills/extension.gleam).
 
 The native scanner checks immediate child directories under these roots in

@@ -20,9 +20,12 @@ the extension's [storage handle](extensions.md#extension-storage) in `storage`,
 the daemon's `letters`, session ID, and workspace, plus an `editor_overlay`
 callback that resolves the session's ACP editor overlay without allocating a
 client, an `intake_port` callback that reads the webhook intake's current port,
-and a `preferences` callback that loads the session's
+a `preferences` callback that loads the session's
 [capability preferences](extensions.md#sdk-imports-and-native-bindings), which
-the host reads from `capabilities.json` and the session's saved choices.
+the host reads from `capabilities.json` and the session's saved choices, a
+`project_files` callback that answers the directory to read the workspace's
+project files from (a remote workspace's mirror, refreshed when stale), and an
+`instructions` callback that loads the instruction files the session selects.
 `OwnedManagedPlugin` is for resources that must survive handoff safely, which
 the owner adopts. A `ManagedPlugin` adopts nothing through the owner. The agents
 extension uses an owned contribution for a hook that reads `letters`, and the
@@ -32,11 +35,12 @@ so it reads its history without a capability (see
 [extension capabilities](extensions.md#extension-capabilities)). `letters`,
 `editor_overlay`, and `intake_port` are
 [capabilities](extensions.md#extension-capabilities): the host denies each one
-the preparing extension does not declare in `uses`. `preferences` is the
-session's own data, so every preparing extension gets it. `CommandPlugin`
-contributes session commands. `HookPlugin` contributes a static
-[hook](hooks.md), asked with the same `hook.Context` as a managed contribution's
-hook, so a hook that needs nothing prepared does not need a `ManagedPlugin`. See
+the preparing extension does not declare in `uses`. `preferences`,
+`project_files`, and `instructions` are the session's own data, so every
+preparing extension gets them. `CommandPlugin` contributes session commands.
+`HookPlugin` contributes a static [hook](hooks.md), asked with the same
+`hook.Context` as a managed contribution's hook, so a hook that needs nothing
+prepared does not need a `ManagedPlugin`. See
 [extension.gleam](../src/albedo/harness/sdk/extension.gleam).
 
 [`composition.gleam`](../src/albedo/harness/extension/composition.gleam)

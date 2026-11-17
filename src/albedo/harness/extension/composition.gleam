@@ -7,8 +7,10 @@ import albedo/daemon/acp_overlay
 import albedo/daemon/mail
 import albedo/daemon/webhook_intake
 import albedo/harness/capability_preferences
+import albedo/harness/instruction_files
 import albedo/harness/kernel/base
 import albedo/harness/kernel/tool as cell_tool
+import albedo/harness/project_files
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension
@@ -574,6 +576,13 @@ pub fn prepare(
               settings.home(),
               option.Some(#(storage.host(ledger), session)),
             )
+          },
+          fn() { project_files.readable(workspace) },
+          fn(home) {
+            instruction_files.load_selected(workspace, home, #(
+              storage.host(ledger),
+              session,
+            ))
           },
           extension.session_storage_of(candidate, ledger, session),
         ),

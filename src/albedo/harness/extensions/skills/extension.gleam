@@ -10,7 +10,6 @@ import albedo/harness/extensions/skills/loads
 import albedo/harness/extensions/skills/rpc
 import albedo/harness/extensions/skills/service
 import albedo/harness/extensions/skills/transfer
-import albedo/harness/project_files
 import albedo/harness/sdk/capabilities
 import albedo/harness/sdk/command
 import albedo/harness/sdk/extension as harness_extension
@@ -67,12 +66,14 @@ fn prepare(
   home: fn() -> String,
   preparation: harness_extension.Preparation,
 ) -> Result(harness_extension.Managed, String) {
-  use discovered <- result.try(catalog.scan_at(
-    preparation.workspace,
-    home(),
-    catalog.native_builtin(),
-    readable: project_files.readable,
-  ))
+  use discovered <- result.try(
+    catalog.scan_at(
+      preparation.workspace,
+      home(),
+      catalog.native_builtin(),
+      readable: fn(_) { preparation.project_files() },
+    ),
+  )
   // An empty catalog chooses among nothing, so it reads no preferences.
   use preferences <- result.try(case discovered.skills {
     [] -> Ok(capabilities.unscoped())
