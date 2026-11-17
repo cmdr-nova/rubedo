@@ -54,9 +54,14 @@ func configResult(options []option) configOptionsResult {
 	return configOptionsResult{Options: options}
 }
 
+type commandInput struct {
+	Hint string `json:"hint"`
+}
+
 type command struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
+	Input       *commandInput `json:"input,omitempty"`
+	Name        string        `json:"name"`
+	Description string        `json:"description"`
 }
 
 type sessionSummary struct {

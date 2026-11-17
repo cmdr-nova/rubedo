@@ -304,7 +304,7 @@ func (a *adapter) setup(message request) {
 	a.sessions[attachment.SessionID] = current
 	a.mu.Unlock()
 	if message.Method == methodLoad {
-		current.advertiseCommands()
+		current.advertiseCommands(settings.SkillCommands)
 		if err := current.load(message); err != nil {
 			a.discard(current)
 			a.respond(message.ID, nil, err)
@@ -316,7 +316,7 @@ func (a *adapter) setup(message request) {
 		result.SessionID = attachment.SessionID
 	}
 	a.respond(message.ID, result, nil)
-	current.advertiseCommands()
+	current.advertiseCommands(settings.SkillCommands)
 }
 
 func setupFailed(backend Backend, prior *session, id string) {

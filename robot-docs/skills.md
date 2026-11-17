@@ -81,8 +81,10 @@ encoding and total size. See `read_resource` in
 [files.gleam](../packages/albedo_sdk/src/albedo_sdk/skills/files.gleam).
 
 Each cataloged skill has a slash command. A reserved command name uses
-`/skill:<name>`. A user invocation submits an activation as a turn. A model
-command invocation returns activation data. See `command_name` in
+`/skill:<name>`. A user invocation submits an activation as a turn. The
+[ACP adapter](acp.md) advertises these commands to editors and accepts skill
+mentions in prompt text. A model command invocation returns activation data. See
+`command_name` in
 [catalog.gleam](../packages/albedo_sdk/src/albedo_sdk/skills/catalog.gleam) and
 `skill_command` in
 [extension.gleam](../extensions/skills/src/albedo_ext_skills/extension.gleam).

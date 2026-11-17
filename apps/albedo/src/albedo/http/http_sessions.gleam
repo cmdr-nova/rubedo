@@ -779,6 +779,39 @@ fn expand_skill_mentions(
   }
 }
 
+/// Only a leading editor text block can invoke a slash command. Rendered
+/// resource links following the command remain part of its arguments.
+fn acp_skill_activation(
+  worker: session.Session,
+  blocks: List(acp.Block),
+  display: String,
+) -> Result(Option(skills.Activation), String) {
+  case blocks {
+    [acp.TextBlock(text: "/" <> _, ..), ..] -> {
+      use #(commands, context) <- result.try(session.commands(worker))
+      let invocation =
+        list.find_map(commands, fn(item) {
+          use activate <- result.try(option.to_result(
+            item.skill_activation,
+            Nil,
+          ))
+          let rest = string.remove_prefix(display, item.name)
+          let arguments = string.trim_start(rest)
+          case rest != display && { rest == "" || arguments != rest } {
+            True -> Ok(#(activate, arguments))
+            False -> Error(Nil)
+          }
+        })
+      case invocation {
+        Ok(#(activate, arguments)) ->
+          activate(context, arguments) |> result.map(Some)
+        Error(Nil) -> Ok(None)
+      }
+    }
+    _ -> Ok(None)
+  }
+}
+
 pub fn input(
   config: Config,
   registry: Subject(Message),
@@ -967,26 +1000,39 @@ fn prepare_input(
     }
     http_api.ContinueInput(_) -> Ok(session.continuation(client, input_id))
     http_api.AcpPromptInput(blocks) -> {
-      let text = acp.render(blocks)
+      let display = acp.render(blocks)
+      let user_text =
+        blocks
+        |> list.filter_map(fn(block) {
+          case block {
+            acp.TextBlock(text:, ..) -> Ok(text)
+            _ -> Error(Nil)
+          }
+        })
+        |> string.join("\n")
+      use activation <- result.try(
+        acp_skill_activation(worker, blocks, display)
+        |> refusal.storage,
+      )
+      use expanded <- result.try(
+        case activation {
+          Some(skill) -> Ok(skills.activation_prompt(skill))
+          None ->
+            expand_skill_mentions(worker, mentions.names(user_text), display)
+        }
+        |> refusal.storage,
+      )
       Ok(turn.Submission(
-        text,
-        text,
+        display,
+        expanded,
         client,
         turn.Acp,
         [],
         Some(input_id),
         Some(input_id),
-        Some(string.join(
-          list.filter_map(blocks, fn(block) {
-            case block {
-              acp.TextBlock(text:, ..) -> Ok(text)
-              _ -> Error(Nil)
-            }
-          }),
-          "\n",
-        )),
+        Some(user_text),
         [],
-        None,
+        option.map(activation, skills.activation_loaded),
       ))
     }
     http_api.SkillInput(candidate_id, revision, arguments, _) -> {

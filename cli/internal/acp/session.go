@@ -200,14 +200,12 @@ func (s *session) compact(a *activity) {
 	s.runEffects(s.sessionState.completeCompact(a, result, err, s.id, enabled))
 }
 
-func (s *session) advertiseCommands() {
-	s.update(commandsUpdate{
-		Kind: updateCommands,
-		Commands: []command{{
-			Name:        compactCommand,
-			Description: "Compact this session's context and keep a summary",
-		}},
-	})
+func (s *session) advertiseCommands(skills []daemon.SessionCommand) {
+	commands := []command{{Name: compactCommand, Description: "Compact this session's context and keep a summary"}}
+	for _, skill := range skills {
+		commands = append(commands, command{Name: strings.TrimPrefix(skill.Name, "/"), Description: skill.Description, Input: &commandInput{Hint: "instructions"}})
+	}
+	s.update(commandsUpdate{Kind: updateCommands, Commands: commands})
 }
 
 func (s *session) usageLocked(info *daemon.Usage) {

@@ -120,6 +120,7 @@ pub type Resources {
 const reserved_commands = [
   "a",
   "agents",
+  "compact",
   "context",
   "exit",
   "extensions",

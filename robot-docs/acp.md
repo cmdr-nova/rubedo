@@ -82,10 +82,14 @@ A compaction becomes one `compaction_update`, `completed` with the summary or
 `failed` with the error, and only when the client advertised
 `clientCapabilities.session.compaction`. Its id combines the daemon generation
 and stream sequence, so a restarted actor does not reuse a boundary, while a
-replayed row uses its durable entry. Each attach advertises a `compact` command;
-a `/compact` prompt is not sent to the model, a command that arrives during a
-turn waits for it like a queued prompt, and the command's 195 s deadline
-outlasts the daemon's action so the daemon's verdict reaches the editor.
+replayed row uses its durable entry. Each attach advertises eligible session
+skill commands and a `compact` command. A leading skill slash command activates
+the skill with the remaining prompt as its arguments. Ordinary ACP text supports
+the same `$name` skill mentions as native chat. Resource link metadata does not
+trigger mentions. See [skills](skills.md). For compaction, a `/compact` prompt
+is not sent to the model, a command that arrives during a turn waits for it like
+a queued prompt, and the command's 195 s deadline outlasts the daemon's action
+so the daemon's verdict reaches the editor.
 
 ## Ownership and recovery
 

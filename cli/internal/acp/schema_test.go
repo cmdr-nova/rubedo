@@ -50,7 +50,7 @@ func TestPinnedSchema(t *testing.T) {
 	}
 	s.update(progressedTool("running"))
 	s.compacted(daemon.StreamEvent{Type: daemon.EventCompacted, Sequence: 4, Summary: "kept context"})
-	s.advertiseCommands()
+	s.advertiseCommands([]daemon.SessionCommand{{Name: "/research", Description: "Research a topic"}})
 	s.observation = buffering
 	if err := s.load(request{ID: json.RawMessage("2")}); err != nil {
 		t.Fatal(err)

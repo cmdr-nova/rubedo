@@ -469,6 +469,43 @@ class AcpWireTests(AcpCase):
 class AcpCreationTests(AcpSessionCase):
     """Validation of session/new: nothing is created when the request is refused."""
 
+    def test_session_skill_commands_and_mentions(self):
+        name = "compact"
+        slash = "skill:compact"
+        directory = self.workspace / ".agents" / "skills" / name
+        directory.mkdir(parents=True)
+        marker = "ACP_SKILL_INSTRUCTIONS"
+        (directory / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: example\n---\n{marker}\n"
+        )
+        client = self.connect()
+        self.initialize(client)
+        session = self.new_session(client)
+        client.wait_for(
+            lambda: any(
+                c["name"] == slash
+                for update in client.updates(session)
+                for c in update.get("availableCommands", [])
+            ),
+            timeout=15,
+            message="the session skill",
+        )
+        for message, active in [
+            (f"/{slash}\ncheck the prefix", True),
+            (f"/{slash}-other", False),
+            (f"use ${name}", True),
+            (f"use `${name}`", False),
+        ]:
+            before = len(self.provider.requests)
+            self.assertEqual(
+                self.stop_reason(self.prompt(client, session, text_block(message))),
+                "end_turn",
+            )
+            submitted = latest_user(self.provider.requests[before]["request"])
+            self.assertEqual(marker in submitted, active, message)
+            if message.startswith(f"/{slash}\n"):
+                self.assertIn("check the prefix", submitted)
+
     def test_relative_cwd_is_rejected_before_any_session_exists(self):
         client = self.connect()
         self.initialize(client)
