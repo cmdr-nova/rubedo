@@ -42,15 +42,23 @@ func (a *adapter) decodeMCPServers(raw []json.RawMessage) ([]protocol.ACPMCPServ
 			return nil, problem(-32602, "mcp_overlay_conflict", fmt.Sprintf("Duplicate editor MCP server %q", name))
 		}
 		names[name] = true
+		var transport string
 		if kind, present := fields["type"]; present {
-			var transport string
 			if json.Unmarshal(kind, &transport) != nil || (transport != "http" && transport != "sse") {
 				return nil, invalidParams(fmt.Sprintf("MCP server %q has an unrecognized type", name))
 			}
-			a.note("skipping MCP server %q: unsupported %s transport", name, transport)
-			continue
 		}
-		server, refusal := decodeStdio(name, fields)
+		var server protocol.ACPMCPServer
+		var refusal *rpcError
+		switch transport {
+		case "sse":
+			a.note("skipping MCP server %q: unsupported sse transport", name)
+			continue
+		case "http":
+			server, refusal = decodeHTTP(name, fields)
+		default:
+			server, refusal = decodeStdio(name, fields)
+		}
 		if refusal != nil {
 			return nil, refusal
 		}
@@ -91,6 +99,30 @@ func decodeStdio(name string, fields map[string]json.RawMessage) (protocol.ACPMC
 		}
 		seen[pair.Name] = true
 		server.Env = append(server.Env, protocol.ACPEnvVariable{Name: pair.Name, Value: *pair.Value})
+	}
+	return server, nil
+}
+
+func decodeHTTP(name string, fields map[string]json.RawMessage) (protocol.ACPMCPServer, *rpcError) {
+	server := protocol.ACPMCPServer{Name: name, Type: "http", Headers: []protocol.ACPHTTPHeader{}}
+	invalid := func(reason string) (protocol.ACPMCPServer, *rpcError) {
+		return protocol.ACPMCPServer{}, invalidParams(fmt.Sprintf("MCP server %q: %s", name, reason))
+	}
+	if json.Unmarshal(fields["url"], &server.URL) != nil || server.URL == "" {
+		return invalid("url must be a non-empty string")
+	}
+	var headers []struct {
+		Value *string `json:"value"`
+		Name  string  `json:"name"`
+	}
+	if json.Unmarshal(fields["headers"], &headers) != nil {
+		return invalid("headers must contain string name/value pairs")
+	}
+	for i, pair := range headers {
+		if pair.Name == "" || pair.Value == nil {
+			return invalid(fmt.Sprintf("headers[%d] requires a non-empty name and a string value", i))
+		}
+		server.Headers = append(server.Headers, protocol.ACPHTTPHeader{Name: pair.Name, Value: *pair.Value})
 	}
 	return server, nil
 }

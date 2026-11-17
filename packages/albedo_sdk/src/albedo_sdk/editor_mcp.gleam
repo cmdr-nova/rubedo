@@ -1,5 +1,5 @@
-//// Editor-supplied stdio MCP configuration and revision-bound catalogue access.
-//// Environment values are literal secrets and must remain in memory.
+//// Editor-supplied MCP configuration and revision-bound catalogue access.
+//// Environment and header values are literal secrets and must remain in memory.
 
 import gleam/option.{type Option}
 
@@ -7,8 +7,11 @@ pub type EnvVariable {
   EnvVariable(name: String, value: String)
 }
 
-/// A stdio MCP server an editor asks the session to use. `env` values are
-/// literal secrets: they live in daemon memory only.
+pub type Header {
+  Header(name: String, value: String)
+}
+
+/// A server an editor asks the session to use.
 pub type McpServer {
   McpServer(
     name: String,
@@ -16,6 +19,7 @@ pub type McpServer {
     args: List(String),
     env: List(EnvVariable),
   )
+  HttpServer(name: String, url: String, headers: List(Header))
 }
 
 /// Each tuple is a server name, configuration fingerprint and encoded catalogue.

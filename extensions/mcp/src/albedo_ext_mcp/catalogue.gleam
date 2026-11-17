@@ -184,7 +184,11 @@ fn tool_operations(
   timeout: Int,
   config: Dynamic,
 ) -> Result(List(Operation), Nil) {
-  let http = text(field(config, "type", dynamic.nil())) == "http"
+  let http =
+    list.contains(
+      ["http", "editor_http"],
+      text(field(config, "type", dynamic.nil())),
+    )
   use operations <- result.try(
     list.try_fold(tools, [], fn(operations, tool) {
       use _ <- result.try(case is_object(tool) {

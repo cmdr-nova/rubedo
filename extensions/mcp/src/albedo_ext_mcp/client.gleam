@@ -17,7 +17,6 @@ import albedo_http/route
 import albedo_ports
 import albedo_ports/subprocess
 import albedo_process/actor_call
-import albedo_sdk/http as service_http
 import albedo_sdk/network
 import albedo_sdk/network_context
 import gleam/bit_array
@@ -1434,13 +1433,15 @@ fn shut(state: State, failure: StartError) -> Nil {
     Pipe(port, ..), _ -> close_port(port)
     Web(url, headers, auth, Some(session), _), era -> {
       let _ =
-        service_http.request(
+        buffered.send(
+          network_context.connection_options(),
           "DELETE",
           url,
           post_headers(headers, Some(session), era, [])
             |> bearer(current_token(auth)),
           None,
           buffered.Timeouts(delete_ms, delete_ms),
+          follow_redirects: False,
         )
       Nil
     }

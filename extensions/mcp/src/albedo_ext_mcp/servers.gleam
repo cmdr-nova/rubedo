@@ -229,7 +229,7 @@ pub fn transport(
   let get = fn(key, default) { dict.get(fields, key) |> result.unwrap(default) }
   let kind = text(get("type", term.json_null()))
   case kind {
-    Ok("http") -> {
+    Ok(kind) if kind == "http" || kind == "editor_http" -> {
       use url <- result.try(text(get("url", term.json_null())))
       use <- check(url != "" && url_allowed(url))
       use headers <- result.try(http_headers(fields, secrets))
@@ -238,7 +238,7 @@ pub fn transport(
           string.lowercase(header.0) == "authorization"
         })
       Ok(
-        client.Http(url, headers, case authorised {
+        client.Http(url, headers, case authorised || kind == "editor_http" {
           True -> None
           False -> Some(oauth.auth(settings.home(), name, url))
         }),
@@ -525,8 +525,7 @@ pub fn configured_candidates(
   Ok(#(candidates, retry))
 }
 
-/// An editor's stdio servers from its JSON list, each run in `workspace`
-/// with its literal `env` values passed as secrets.
+/// An editor's servers with literal credentials in the secrets record.
 pub fn overlay_candidates(
   servers: String,
   workspace: String,
@@ -534,29 +533,73 @@ pub fn overlay_candidates(
   let variable = {
     use name <- decode.field("name", decode.string)
     use value <- decode.field("value", decode.string)
-    decode.success(#(dynamic.string(name), dynamic.string(value)))
+    decode.success(#(name, value))
+  }
+  let stdio = {
+    use command <- decode.field("command", decode.string)
+    use arguments <- decode.field("args", decode.list(decode.dynamic))
+    use environment <- decode.field("env", decode.list(variable))
+    let config =
+      properties([
+        #("type", dynamic.string("stdio")),
+        #("command", dynamic.string(command)),
+        #("args", dynamic.list(arguments)),
+        #("cwd", dynamic.string(workspace)),
+      ])
+    decode.success(#(config, properties([#("env", literals(environment))])))
+  }
+  let http = {
+    use url <- decode.field("url", decode.string)
+    use headers <- decode.field("headers", decode.list(variable))
+    let config =
+      properties([
+        #("type", dynamic.string("editor_http")),
+        #("url", dynamic.string(url)),
+      ])
+    let normalized =
+      list.map(headers, fn(header) { #(string.lowercase(header.0), header.1) })
+    let candidate = #(config, properties([#("headers", literals(normalized))]))
+    case url_allowed(url) && list.all(headers, valid_editor_header) {
+      True -> decode.success(candidate)
+      False -> decode.failure(candidate, "editor MCP HTTP configuration")
+    }
   }
   let candidate = {
     use name <- decode.field("name", decode.string)
-    use command <- decode.field("command", decode.string)
-    use arguments <- decode.field("args", decode.list(decode.dynamic))
-    use environment <- decode.field("env", decode.list(decode.dynamic))
-    let literal =
-      list.filter_map(environment, fn(entry) {
-        decode.run(entry, variable) |> result.replace_error(Nil)
-      })
-      |> dict.from_list
-      |> dict.to_list
-      |> dynamic.properties
-    let config =
-      dynamic.properties([
-        #(dynamic.string("type"), dynamic.string("stdio")),
-        #(dynamic.string("command"), dynamic.string(command)),
-        #(dynamic.string("args"), dynamic.list(arguments)),
-        #(dynamic.string("cwd"), dynamic.string(workspace)),
-      ])
-    let secrets = dynamic.properties([#(dynamic.string("env"), literal)])
+    use #(config, secrets) <- decode.then(decode.one_of(stdio, or: [http]))
     decode.success(#(name, config, secrets))
   }
   json.parse(servers, decode.list(candidate)) |> result.replace_error(Nil)
+}
+
+fn literals(pairs: List(#(String, String))) -> Dynamic {
+  pairs
+  |> list.map(fn(pair) { #(pair.0, dynamic.string(pair.1)) })
+  |> properties
+}
+
+fn properties(pairs: List(#(String, Dynamic))) -> Dynamic {
+  pairs
+  |> list.map(fn(pair) { #(dynamic.string(pair.0), pair.1) })
+  |> dict.from_list
+  |> dict.to_list
+  |> dynamic.properties
+}
+
+fn valid_editor_header(header: #(String, String)) -> Bool {
+  let #(name, value) = header
+  let lower = string.lowercase(name)
+  valid_header(name)
+  && !list.contains(
+    [
+      "accept", "connection", "content-length", "content-type", "expect", "host",
+      "keep-alive", "last-event-id", "proxy-authorization", "proxy-connection",
+      "te", "trailer", "transfer-encoding", "upgrade",
+    ],
+    lower,
+  )
+  && !string.starts_with(lower, "mcp-")
+  && all_bytes(bit_array.from_string(value), fn(byte) {
+    byte == 9 || byte >= 32 && byte != 127
+  })
 }

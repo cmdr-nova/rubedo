@@ -21,6 +21,7 @@ from urllib.parse import quote
 
 from acp_fault_support import DaemonProxy
 from acp_support import AcpClient
+from fake_mcp_http_server import Server as HttpMcpServer
 from provider_events import responses_events
 from harness import (
     Albedo,
@@ -381,7 +382,7 @@ class AcpWireTests(AcpCase):
             <= capabilities["sessionCapabilities"].keys()
         )
         self.assertFalse(any(capabilities["promptCapabilities"].values()))
-        self.assertFalse(any(capabilities["mcpCapabilities"].values()))
+        self.assertEqual(capabilities["mcpCapabilities"], {"http": True, "sse": False})
         self.assertEqual(initialized["authMethods"], [])
         # The adapter exits before close returns, and it answers initialize
         # without contacting the daemon, so nothing can start after this.
@@ -534,18 +535,32 @@ class AcpCreationTests(AcpSessionCase):
             self.app.api(
                 route, patch, method="PATCH", headers={"If-Match": etag}
             ).close()
+        remote = HttpMcpServer(get=False).start()
+        self.addCleanup(remote.stop)
+        canary = "acp-http-literal-credential"
+        query = "acp-http-private-query"
+        headers = [
+            {"name": "Authorization", "value": "Bearer " + canary},
+            {"name": "X-Fake-Literal", "value": "${ALBEDO_MCP_TOKEN}"},
+        ]
         servers = [
             {
                 "type": "http",
                 "name": "remote",
-                "url": "https://example.invalid/mcp",
+                "url": remote.url + "?token=" + query,
+                "headers": headers,
+            },
+            {
+                "type": "http",
+                "name": "shared",
+                "url": "invalid-shadowed-url",
                 "headers": [],
             },
             {
-                "name": "shared",
-                "command": "/nonexistent/shadowed",
-                "args": [],
-                "env": [],
+                "type": "sse",
+                "name": "legacy",
+                "url": remote.url,
+                "headers": [],
             },
             {
                 "name": "editor",
@@ -557,27 +572,93 @@ class AcpCreationTests(AcpSessionCase):
         client = self.connect()
         self.initialize(client)
         session = self.new_session(client, servers=servers)
+
+        def call(editor, token, *, expired=False):
+            first_request = len(self.provider.requests) + 1
+            self.script = lambda request: (
+                mcp_call("remote/echo", message="hello")
+                if len(self.provider.requests) == first_request
+                else text("done")
+            )
+            first = len(remote.seen)
+            self.assertEqual(
+                self.stop_reason(self.prompt(editor, session, text_block("hello"))),
+                "end_turn",
+            )
+            calls = [
+                request
+                for request in remote.seen[first:]
+                if (request["message"] or {}).get("method") == "tools/call"
+            ]
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0]["authorization"], "Bearer " + token)
+            self.assertEqual(calls[0]["literal"], "${ALBEDO_MCP_TOKEN}")
+            self.assertEqual(calls[0]["path"], "/mcp?token=" + query)
+            if expired:
+                self.assertIn(
+                    "MCP request failed",
+                    json.dumps(self.provider.requests[-1]["request"]),
+                )
+
+        def resume(editor, method):
+            self.result(
+                editor.request(
+                    method,
+                    {
+                        "cwd": str(self.workspace),
+                        "sessionId": session,
+                        "mcpServers": servers,
+                    },
+                )
+            )
+
+        def initializations():
+            return sum(
+                (request["message"] or {}).get("method") == "initialize"
+                for request in remote.seen
+            )
+
+        call(client, canary)
+        operations = mcp_operations(self.provider.requests[0]["request"])
+        self.assertIn("shared/echo", operations)
+        self.assertIn("editor/echo", operations)
+        self.assertIn("remote/echo", operations)
+        self.assertNotIn("legacy/echo", operations)
+
+        opened = initializations()
         client.close()
         self.wait_detached(session)
         reopened = self.connect()
         self.initialize(reopened)
-        self.result(
-            reopened.request(
-                "session/load",
-                {
-                    "cwd": str(self.workspace),
-                    "sessionId": session,
-                    "mcpServers": servers,
-                },
+        headers.reverse()
+        headers[1]["name"] = "authorization"
+        resume(reopened, "session/load")
+        self.assertEqual(initializations(), opened)
+        call(reopened, canary)
+
+        rotated = "acp-http-rotated-credential"
+        headers[1]["value"] = "Bearer " + rotated
+        resume(reopened, "session/resume")
+        self.assertGreater(initializations(), opened)
+        call(reopened, rotated)
+        opened = initializations()
+        remote.expire_next_call.set()
+        call(reopened, rotated, expired=True)
+        call(reopened, rotated)
+        self.assertGreater(initializations(), opened)
+        self.app.idle(session)
+        self.assertIn("unsupported sse transport", client.stderr())
+        self.assertTrue(
+            any(
+                request["verb"] == "DELETE"
+                and request["authorization"] == "Bearer " + canary
+                for request in remote.seen
             )
         )
-        self.assertEqual(
-            self.stop_reason(self.prompt(reopened, session, text_block("hello"))),
-            "end_turn",
-        )
-        operations = mcp_operations(self.provider.requests[0]["request"])
-        self.assertIn("shared/echo", operations)
-        self.assertIn("editor/echo", operations)
+        for private in (canary, rotated, query):
+            self.assertEqual(stored_with(self.app.home, private), [])
+            self.assertNotIn(private, client.stderr() + reopened.stderr())
+            self.assertNotIn(private, json.dumps(self.provider.requests))
 
 
 @exclusive_class

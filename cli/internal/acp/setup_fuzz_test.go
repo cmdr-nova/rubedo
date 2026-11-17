@@ -12,7 +12,7 @@ import (
 )
 
 // Each byte chooses a server name and a wire variant. The model records the
-// expected stdio subsequence and the first entry that should reject setup.
+// expected supported subsequence and the first entry that should reject setup.
 func FuzzEditorMCPServers(f *testing.F) {
 	f.Add([]byte{0, 9, 18, 24})
 	f.Add([]byte{1, 0})
@@ -37,11 +37,17 @@ func FuzzEditorMCPServers(f *testing.F) {
 			switch choice % 8 {
 			case 0:
 				want = append(want, server)
-			case 1, 2:
-				kind := []string{"http", "sse"}[choice%8-1]
-				wire = map[string]any{"name": name, "type": kind, "url": secret, "headers": []any{map[string]string{"name": "Authorization", "value": secret}}}
+			case 1:
+				server = protocol.ACPMCPServer{
+					Name: name, Type: "http", URL: "http://127.0.0.1/mcp",
+					Headers: []protocol.ACPHTTPHeader{{Name: "Authorization", Value: secret}},
+				}
+				wire = map[string]any{"name": name, "type": server.Type, "url": server.URL, "headers": server.Headers}
+				want = append(want, server)
+			case 2:
+				wire = map[string]any{"name": name, "type": "sse", "url": secret}
 				if badName == "" && !seen[name] {
-					skipped = append(skipped, fmt.Sprintf("%q", name), kind)
+					skipped = append(skipped, fmt.Sprintf("%q", name), "sse")
 				}
 			case 3:
 				field = "command"

@@ -58,23 +58,38 @@ type ACPEnvVariable struct {
 	Value string `json:"value"`
 }
 
+// ACPHTTPHeader defines model for ACPHTTPHeader.
+type ACPHTTPHeader struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
 // ACPLease defines model for ACPLease.
 type ACPLease struct {
 	HeartbeatMs int64 `json:"heartbeat_ms"`
 	LeaseMs     int64 `json:"lease_ms"`
 }
 
-// ACPMCPServer Editor-supplied stdio MCP server. command is an absolute executable run without a shell in the session workspace; env values are literal secrets held only in daemon memory.
+// ACPMCPServer Editor-supplied stdio or Streamable HTTP MCP server. The daemon runs stdio commands in the session workspace. HTTP uses literal headers. The daemon holds endpoints and credentials in memory.
 type ACPMCPServer struct {
-	Args    []string `json:"args"`
-	Command string   `json:"command"`
+	Args []string `json:"args,omitzero"`
 
-	// Env Names must be unique; duplicates are rejected.
-	Env  []ACPEnvVariable `json:"env"`
-	Name string           `json:"name"`
+	// Command Absolute executable path.
+	Command string `json:"command,omitempty"`
+
+	// Env Names must be unique.
+	Env []ACPEnvVariable `json:"env,omitzero"`
+
+	// Headers Header names must be unique, ignoring case.
+	Headers []ACPHTTPHeader `json:"headers,omitzero"`
+	Name    string          `json:"name"`
+	Type    string          `json:"type,omitempty"`
+
+	// URL HTTP or HTTPS endpoint with no userinfo or fragment.
+	URL string `json:"url,omitempty"`
 }
 
-// ACPMCPServerIdentity Durable stand-in for an overlay server. The fingerprint is a keyed digest of command, args and env; literal values are never stored.
+// ACPMCPServerIdentity Durable stand-in for an overlay server. The fingerprint is a keyed digest of the transport configuration. The receipt contains only names and fingerprints.
 type ACPMCPServerIdentity struct {
 	Fingerprint string `json:"fingerprint"`
 	Name        string `json:"name"`

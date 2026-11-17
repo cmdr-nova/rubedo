@@ -166,6 +166,15 @@ precedence when an editor forwards a server with the same name. See
 [extension.gleam](../extensions/mcp/src/albedo_ext_mcp/extension.gleam), and
 [ACP](acp.md).
 
+The editor can forward a stdio executable or a Streamable HTTP endpoint. HTTP
+uses the configured MCP outbound route and requires an HTTP or HTTPS URL with a
+host and without userinfo or a fragment. Header values are literal. The
+transport owns framing, routing, and MCP protocol headers. Only credentials
+supplied by the editor go on the request. The editor overlay uses no daemon
+OAuth or configured credential lookup. The same definition drives candidate
+probing, session calls, and reconnection. The client sends session cleanup
+requests to the original endpoint without following redirects.
+
 The shared server configuration types live in
 [`sdk/editor_mcp`](../packages/albedo_sdk/src/albedo_sdk/editor_mcp.gleam).
 `prepare_editor` calls `Preparation.editor_overlay`, which the host binds to

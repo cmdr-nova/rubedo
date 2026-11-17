@@ -13328,30 +13328,78 @@ components:
     ACPMCPServer:
       type: object
       description:
-        Editor-supplied stdio MCP server. command is an absolute executable run
-        without a shell in the session workspace; env values are literal secrets
-        held only in daemon memory.
+        Editor-supplied stdio or Streamable HTTP MCP server. The daemon runs
+        stdio commands in the session workspace. HTTP uses literal headers. The
+        daemon holds endpoints and credentials in memory.
       properties:
         name:
           type: string
           pattern: ^[A-Za-z0-9_-]{1,64}$
         command:
           type: string
+          description: Absolute executable path.
           minLength: 1
           maxLength: 4096
+          x-go-type-skip-optional-pointer: true
         args:
           type: array
           items:
             type: string
             maxLength: 32768
           maxItems: 256
+          x-omitempty: false
+          x-omitzero: true
         env:
           type: array
-          description: Names must be unique; duplicates are rejected.
+          description: Names must be unique.
           items:
             $ref: '#/components/schemas/ACPEnvVariable'
           maxItems: 128
-      required: [name, command, args, env]
+          x-omitempty: false
+          x-omitzero: true
+        type:
+          const: http
+          x-go-type-skip-optional-pointer: true
+        url:
+          type: string
+          description: HTTP or HTTPS endpoint with no userinfo or fragment.
+          minLength: 1
+          maxLength: 4096
+          x-go-type-skip-optional-pointer: true
+        headers:
+          type: array
+          description: Header names must be unique, ignoring case.
+          items:
+            $ref: '#/components/schemas/ACPHTTPHeader'
+          maxItems: 128
+          x-omitempty: false
+          x-omitzero: true
+      required: [name]
+      oneOf:
+        - required: [command, args, env]
+          not:
+            anyOf:
+              - required: [type]
+              - required: [url]
+              - required: [headers]
+        - required: [type, url, headers]
+          not:
+            anyOf:
+              - required: [command]
+              - required: [args]
+              - required: [env]
+      additionalProperties: false
+    ACPHTTPHeader:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        value:
+          type: string
+          maxLength: 32768
+      required: [name, value]
       additionalProperties: false
     ACPEnvVariable:
       type: object
@@ -13368,7 +13416,8 @@ components:
       type: object
       description:
         Durable stand-in for an overlay server. The fingerprint is a keyed
-        digest of command, args and env; literal values are never stored.
+        digest of the transport configuration. The receipt contains only names
+        and fingerprints.
       properties:
         name:
           type: string

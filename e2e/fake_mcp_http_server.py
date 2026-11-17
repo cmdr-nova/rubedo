@@ -60,6 +60,7 @@ class Server(ThreadingHTTPServer):
         self.streams = 0
         self.replay = {}
         self.stopping = False
+        self.expire_next_call = threading.Event()
 
     @property
     def capabilities(self) -> dict:
@@ -113,6 +114,7 @@ class Handler(BaseHTTPRequestHandler):
         self.mcp_server.seen.append(
             {
                 "verb": self.command,
+                "path": self.path,
                 "session": self.headers.get("mcp-session-id"),
                 "version": self.headers.get("mcp-protocol-version"),
                 "token": self.headers.get("x-fake-token"),
@@ -260,6 +262,9 @@ class Handler(BaseHTTPRequestHandler):
                 },
                 session=SESSION,
             )
+        if method == "tools/call" and self.mcp_server.expire_next_call.is_set():
+            self.mcp_server.expire_next_call.clear()
+            return self.empty(404)
         if self.headers.get("mcp-session-id") != SESSION:
             # What session-based SDK servers answer before initialize.
             return self.json(

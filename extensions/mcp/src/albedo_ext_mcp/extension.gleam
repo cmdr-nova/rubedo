@@ -260,22 +260,30 @@ fn open_editor(
 
 fn encode_editor(servers: List(editor_mcp.McpServer)) -> String {
   json.array(servers, fn(server) {
-    json.object([
-      #("name", json.string(server.name)),
-      #("command", json.string(server.command)),
-      #("args", json.array(server.args, json.string)),
-      #(
-        "env",
-        json.array(server.env, fn(variable) {
-          json.object([
-            #("name", json.string(variable.name)),
-            #("value", json.string(variable.value)),
-          ])
-        }),
-      ),
-    ])
+    let fields = case server {
+      editor_mcp.McpServer(_, command, args, env) -> [
+        #("command", json.string(command)),
+        #("args", json.array(args, json.string)),
+        #(
+          "env",
+          json.array(env, fn(pair) { encode_pair(pair.name, pair.value) }),
+        ),
+      ]
+      editor_mcp.HttpServer(_, url, headers) -> [
+        #("url", json.string(url)),
+        #(
+          "headers",
+          json.array(headers, fn(pair) { encode_pair(pair.name, pair.value) }),
+        ),
+      ]
+    }
+    json.object([#("name", json.string(server.name)), ..fields])
   })
   |> json.to_string
+}
+
+fn encode_pair(name: String, value: String) -> json.Json {
+  json.object([#("name", json.string(name)), #("value", json.string(value))])
 }
 
 /// The table the configured MCP extension keeps. The editor extension

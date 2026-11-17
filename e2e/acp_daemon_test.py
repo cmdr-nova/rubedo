@@ -669,6 +669,63 @@ class AcpOverlayValidationTest(unittest.TestCase):
             "session_not_found",
         )
 
+    def test_invalid_http_overlay_leaves_no_session_or_credentials(self):
+        editor = AcpClient(self.app)
+        private = "invalid-http-overlay-secret"
+        server = {
+            "name": "remote",
+            "type": "http",
+            "url": "http://127.0.0.1:1/mcp",
+            "headers": [],
+        }
+        cases = [
+            (
+                {
+                    "headers": [
+                        {"name": "Authorization", "value": private},
+                        {"name": "authorization", "value": private},
+                    ]
+                },
+                400,
+                "invalid_request",
+            ),
+            (
+                {"url": f"http://user:{private}@127.0.0.1:1/mcp"},
+                409,
+                "mcp_overlay_failed",
+            ),
+            (
+                {
+                    "headers": [
+                        {"name": "X-Test", "value": private + "\r\nX-Extra: nope"}
+                    ]
+                },
+                409,
+                "mcp_overlay_failed",
+            ),
+            (
+                {"headers": [{"name": "Content-Length", "value": "0"}]},
+                409,
+                "mcp_overlay_failed",
+            ),
+        ]
+        for patch, status, code in cases:
+            with self.subTest(fields=list(patch), status=status):
+                session_id = operation_id()
+                refused(
+                    self,
+                    lambda: editor.create(session_id, servers=[{**server, **patch}]),
+                    status,
+                    code,
+                )
+                refused(
+                    self,
+                    lambda: session_read(self.app, session_id),
+                    404,
+                    "session_not_found",
+                )
+        self.assertEqual(stored_with(self.app.home, private), [])
+
     def test_command_must_be_absolute(self):
         editor = AcpClient(self.app)
         relative = {**fake_server(), "command": "python3"}

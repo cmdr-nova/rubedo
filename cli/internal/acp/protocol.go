@@ -125,7 +125,7 @@ func initialize(version string) initializeResult {
 		AgentCapabilities: agentCapabilities{
 			LoadSession:        true,
 			PromptCapabilities: promptCapabilities{},
-			MCPCapabilities:    mcpCapabilities{},
+			MCPCapabilities:    mcpCapabilities{HTTP: true},
 			SessionCapabilities: sessionCapabilities{
 				Resume: capability{},
 				List:   capability{},

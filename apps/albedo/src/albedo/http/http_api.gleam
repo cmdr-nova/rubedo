@@ -585,43 +585,73 @@ pub fn require_attachment_token(
 
 fn mcp_servers() -> decode.Decoder(List(editor_mcp.McpServer)) {
   use servers <- decode.then(
-    decode.list(
-      sdk_http_api.object(["name", "command", "args", "env"], {
-        use name <- decode.field("name", mcp_name())
-        use command <- decode.field(
-          "command",
-          sdk_http_api.bounded_string(4096, True),
-        )
-        use args <- decode.field(
-          "args",
-          decode.list(sdk_http_api.bounded_string(32_768, False)),
-        )
-        use env <- decode.field(
-          "env",
-          decode.list(
-            sdk_http_api.object(["name", "value"], {
-              use name <- decode.field("name", env_name())
-              use value <- decode.field(
-                "value",
-                sdk_http_api.bounded_string(32_768, False),
-              )
-              decode.success(editor_mcp.EnvVariable(name, value))
-            }),
-          ),
-        )
-        decode.success(editor_mcp.McpServer(name, command, args, env))
-      }),
-    ),
+    decode.list(decode.one_of(mcp_stdio(), or: [mcp_http()])),
   )
-  case
-    list.length(servers) <= 32
-    && list.all(servers, fn(server) {
-      list.length(server.args) <= 256 && list.length(server.env) <= 128
-    })
-  {
+  case list.length(servers) <= 32 {
     True -> decode.success(servers)
     False -> decode.failure(servers, "bounded MCP servers")
   }
+}
+
+fn mcp_stdio() -> decode.Decoder(editor_mcp.McpServer) {
+  sdk_http_api.object(["name", "command", "args", "env"], {
+    use name <- decode.field("name", mcp_name())
+    use command <- decode.field(
+      "command",
+      sdk_http_api.bounded_string(4096, True),
+    )
+    use args <- decode.field(
+      "args",
+      decode.list(sdk_http_api.bounded_string(32_768, False)),
+    )
+    use env <- decode.field(
+      "env",
+      decode.list(
+        sdk_http_api.object(["name", "value"], {
+          use name <- decode.field("name", env_name())
+          use value <- decode.field(
+            "value",
+            sdk_http_api.bounded_string(32_768, False),
+          )
+          decode.success(editor_mcp.EnvVariable(name, value))
+        }),
+      ),
+    )
+    let server = editor_mcp.McpServer(name, command, args, env)
+    case list.length(args) <= 256 && list.length(env) <= 128 {
+      True -> decode.success(server)
+      False -> decode.failure(server, "bounded MCP stdio server")
+    }
+  })
+}
+
+fn mcp_http() -> decode.Decoder(editor_mcp.McpServer) {
+  sdk_http_api.object(["name", "type", "url", "headers"], {
+    use name <- decode.field("name", mcp_name())
+    use kind <- decode.field("type", decode.string)
+    use url <- decode.field("url", sdk_http_api.bounded_string(4096, True))
+    use headers <- decode.field(
+      "headers",
+      decode.list(
+        sdk_http_api.object(["name", "value"], {
+          use name <- decode.field(
+            "name",
+            sdk_http_api.bounded_string(128, True),
+          )
+          use value <- decode.field(
+            "value",
+            sdk_http_api.bounded_string(32_768, False),
+          )
+          decode.success(editor_mcp.Header(name, value))
+        }),
+      ),
+    )
+    let server = editor_mcp.HttpServer(name, url, headers)
+    case kind == "http" && list.length(headers) <= 128 {
+      True -> decode.success(server)
+      False -> decode.failure(server, "bounded MCP HTTP server")
+    }
+  })
 }
 
 fn mcp_name() -> decode.Decoder(String) {

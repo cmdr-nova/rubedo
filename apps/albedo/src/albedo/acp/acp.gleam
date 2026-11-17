@@ -1,5 +1,5 @@
 //// Values an ACP editor connection supplies: its attachment token, its
-//// prompt blocks, and its stdio MCP servers. Decoding belongs to http_api;
+//// prompt blocks, and its MCP servers. Decoding belongs to http_api;
 //// this module owns their validation, durable identity, and the text the
 //// model reads. See robot-docs/acp.md.
 
@@ -203,25 +203,37 @@ pub fn resolve_servers(
   )
   let servers =
     list.filter(servers, fn(server) { !list.contains(configured, server.name) })
-  use _ <- result.try(
-    list.try_each(servers, fn(server) {
-      use _ <- result.try(case string.starts_with(server.command, "/") {
+  use _ <- result.try(list.try_each(servers, validate_server))
+  Ok(servers)
+}
+
+fn validate_server(server: McpServer) -> Result(Nil, Rejection) {
+  case server {
+    editor_mcp.HttpServer(name, _, headers) ->
+      case
+        unique(list.map(headers, fn(header) { string.lowercase(header.name) }))
+      {
+        True -> Ok(Nil)
+        False ->
+          Error(Invalid("MCP server " <> name <> " repeats an HTTP header"))
+      }
+    editor_mcp.McpServer(name, command, _, env) -> {
+      use _ <- result.try(case string.starts_with(command, "/") {
         True -> Ok(Nil)
         False ->
           Error(Invalid(
-            "MCP server " <> server.name <> " needs an absolute command path",
+            "MCP server " <> name <> " needs an absolute command path",
           ))
       })
-      case unique(list.map(server.env, fn(variable) { variable.name })) {
+      case unique(list.map(env, fn(variable) { variable.name })) {
         True -> Ok(Nil)
         False ->
           Error(Invalid(
-            "MCP server " <> server.name <> " repeats an environment variable",
+            "MCP server " <> name <> " repeats an environment variable",
           ))
       }
-    }),
-  )
-  Ok(servers)
+    }
+  }
 }
 
 fn unique(names: List(String)) -> Bool {
@@ -245,31 +257,45 @@ pub fn identities(
   )
 }
 
-/// The fingerprinted encoding: command, args in order, env sorted by name.
+/// Keep the stdio encoding stable for existing durable receipts.
 fn canonical(server: McpServer) -> String {
-  json.object([
-    #("command", json.string(server.command)),
-    #("args", json.array(server.args, json.string)),
-    #(
-      "env",
-      json.array(
-        list.sort(server.env, fn(left, right) {
-          string.compare(left.name, right.name)
-        }),
-        fn(variable) {
-          json.preprocessed_array([
-            json.string(variable.name),
-            json.string(variable.value),
-          ])
-        },
-      ),
-    ),
-  ])
+  case server {
+    editor_mcp.McpServer(_, command, args, env) ->
+      json.object([
+        #("command", json.string(command)),
+        #("args", json.array(args, json.string)),
+        #(
+          "env",
+          canonical_pairs(list.map(env, fn(pair) { #(pair.name, pair.value) })),
+        ),
+      ])
+    editor_mcp.HttpServer(_, url, headers) ->
+      json.object([
+        #("type", json.string("http")),
+        #("url", json.string(url)),
+        #(
+          "headers",
+          canonical_pairs(
+            list.map(headers, fn(pair) {
+              #(string.lowercase(pair.name), pair.value)
+            }),
+          ),
+        ),
+      ])
+  }
   |> json.to_string
 }
 
+fn canonical_pairs(pairs: List(#(String, String))) -> json.Json {
+  pairs
+  |> list.sort(fn(left, right) { string.compare(left.0, right.0) })
+  |> json.array(fn(pair) {
+    json.preprocessed_array([json.string(pair.0), json.string(pair.1)])
+  })
+}
+
 /// Overlays are identical when they hold the same servers by name, whatever
-/// the order of servers or env entries.
+/// the order of servers, environment variables, or headers.
 pub fn same_overlay(left: List(McpServer), right: List(McpServer)) -> Bool {
   let keyed = fn(servers: List(McpServer)) {
     list.map(servers, fn(server) { #(server.name, canonical(server)) })

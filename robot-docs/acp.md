@@ -20,7 +20,8 @@ starts, so two of them cannot overtake each other, and `session/close` and
 adapter pins ACP schema v1.32.0 in
 [`testdata`](../cli/internal/acp/testdata/acp-schema-v1.32.0.json) and
 advertises `loadSession` plus the `resume`, `list`, `close`, and `delete`
-session capabilities, and no prompt or MCP capabilities.
+session capabilities. It advertises MCP HTTP support and no extra prompt
+capabilities.
 
 ## Session lifecycle
 
@@ -109,22 +110,25 @@ own session through the compaction route. A client without a token still gets
 
 ## MCP overlays
 
-The Go adapter forwards stdio MCP servers. It skips unsupported HTTP and SSE
-servers and writes a diagnostic for each one.
+The Go adapter forwards stdio and Streamable HTTP MCP servers on `session/new`,
+`session/load`, and `session/resume`. It skips legacy SSE servers with a
+diagnostic. Streamable HTTP can carry SSE responses.
 
 On create and reattach, the daemon rejects duplicate editor names, then drops
 editor servers whose names appear in the installed `McpServersPlugin` settings.
-Only the remaining servers need absolute command paths and unique environment
-variable names per server. The daemon compares, probes, fingerprints, and stores
-this effective overlay. If all names are configured, the editor overlay is
-empty. [`http_acp`](../apps/albedo/src/albedo/http/http_acp.gleam) starts
-candidates with the installed `EditorMcpPlugin`. Both answer while their
-extensions are disabled. Without an `McpServersPlugin`, no names are reserved.
-Without an `EditorMcpPlugin`, a non-empty overlay fails with
-`409 mcp_overlay_failed`. See
+The remaining stdio servers need absolute command paths and unique environment
+variable names. The remaining HTTP servers need case-insensitively unique header
+names and an endpoint accepted by the MCP extension. The daemon compares,
+probes, fingerprints, and stores this effective overlay. If all names are
+configured, the editor overlay is empty.
+[`http_acp`](../apps/albedo/src/albedo/http/http_acp.gleam) starts candidates
+with the installed `EditorMcpPlugin`. Both answer while their extensions are
+disabled. Without an `McpServersPlugin`, no names are reserved. Without an
+`EditorMcpPlugin`, a non-empty overlay fails with `409 mcp_overlay_failed`. See
 [plugins](plugins.md#mcp-settings-and-editor-probes). The daemon stores keyed
-fingerprints of server configuration, while the live overlay is held by the
-attachment actor.
+fingerprints of server configuration, while the attachment actor holds the live
+overlay. For HTTP, the endpoint and literal header values affect the
+fingerprint. Header order and name casing are immaterial.
 
 [`acp_session.publish`](../apps/albedo/src/albedo/acp/acp_session.gleam)
 publishes at an idle session boundary and restores the previous durable

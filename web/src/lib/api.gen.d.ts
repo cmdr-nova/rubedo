@@ -4265,19 +4265,30 @@ export interface components {
         };
         /** @description 32 random bytes, canonical unpadded base64url (the last character carries no stray bits). */
         AttachmentToken: string;
-        /** @description Editor-supplied stdio MCP server. command is an absolute executable run without a shell in the session workspace; env values are literal secrets held only in daemon memory. */
+        /** @description Editor-supplied stdio or Streamable HTTP MCP server. The daemon runs stdio commands in the session workspace. HTTP uses literal headers. The daemon holds endpoints and credentials in memory. */
         ACPMCPServer: {
             name: string;
-            command: string;
-            args: string[];
-            /** @description Names must be unique; duplicates are rejected. */
-            env: components["schemas"]["ACPEnvVariable"][];
+            /** @description Absolute executable path. */
+            command?: string;
+            args?: string[];
+            /** @description Names must be unique. */
+            env?: components["schemas"]["ACPEnvVariable"][];
+            /** @constant */
+            type?: "http";
+            /** @description HTTP or HTTPS endpoint with no userinfo or fragment. */
+            url?: string;
+            /** @description Header names must be unique, ignoring case. */
+            headers?: components["schemas"]["ACPHTTPHeader"][];
+        } & (unknown | unknown);
+        ACPHTTPHeader: {
+            name: string;
+            value: string;
         };
         ACPEnvVariable: {
             name: string;
             value: string;
         };
-        /** @description Durable stand-in for an overlay server. The fingerprint is a keyed digest of command, args and env; literal values are never stored. */
+        /** @description Durable stand-in for an overlay server. The fingerprint is a keyed digest of the transport configuration. The receipt contains only names and fingerprints. */
         ACPMCPServerIdentity: {
             name: string;
             fingerprint: string;
