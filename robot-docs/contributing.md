@@ -3,16 +3,6 @@
 These project rules guide implementation changes. The linked feature pages
 describe current behavior and its limits.
 
-> **Restart the daemon after a change confined to a workspace package.** The
-> build digest that tells the CLI a checkout was rebuilt covers only the
-> `albedo` application, not the libraries under `packages/` or the extensions
-> under `extensions/`. After an edit only to a package, the CLI keeps the
-> running daemon and its old package code. Run `albedo daemon --stop` and then
-> `albedo daemon` under the same environment before testing the change by hand.
-> The gate and the end-to-end harness start their own daemons from a fresh
-> build, so they are not affected. See
-> [how albedo consumes a package](workspace-packages.md#how-albedo-consumes-a-package).
-
 ## Choose the owning layer
 
 Core modules under `apps/albedo/src/albedo` are grouped by subsystem. The
@@ -85,8 +75,9 @@ module that calls it. Packages are [layered](workspace-packages.md#layers): a
 package depends only on layers below its own, and nothing but albedo depends on
 an extension package. Run `test/packages.sh check` after changing a package or
 its `gleam.toml`, and re-lock a refused manifest with `test/packages.sh sync`,
-never by hand. Restart the daemon after a change confined to a package, as the
-note at the top of this page says.
+never by hand. Rebuild before attaching a CLI to test package changes. The
+[build identity](../docs/daemon-lifecycle.md#build-identity) covers every
+runtime application.
 
 Keep a `package.nix` beside every first-party `gleam.toml`. Call the shared
 `mkGleamPackage` helper and keep package overrides colocated. Discovery imports

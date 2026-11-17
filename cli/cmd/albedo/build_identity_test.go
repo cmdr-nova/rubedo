@@ -21,16 +21,24 @@ func write(t *testing.T, path, content string) {
 // fixture in apps/albedo/test/fixtures/build-digest pins both implementations together.
 func TestDigestTreeMatchesTheSharedFixture(t *testing.T) {
 	fixture := filepath.Join("..", "..", "..", "apps", "albedo", "test", "fixtures", "build-digest")
-	const want = "a8f2d0de5c26845d69d69f9a98111ab795b83d4ab24e6f18068b57145c13fe42"
-	if got := digestTree(fixture); got != want {
-		t.Fatalf("digestTree(fixture) = %q, want %q", got, want)
+	expected, err := os.ReadFile(filepath.Join(fixture, "expected.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.SplitSeq(strings.TrimSpace(string(expected)), "\n") {
+		fields := strings.Fields(line)
+		t.Run(fields[0], func(t *testing.T) {
+			if got := digestTree(filepath.Join(fixture, fields[0], "albedo")); got != fields[1] {
+				t.Fatalf("digest = %q, want %q", got, fields[1])
+			}
+		})
 	}
 }
 
 // An unreadable path must fail the whole digest rather than hash a subset the
 // daemon would hash differently.
 func TestDigestTreeFailsClosedOnUnreadablePaths(t *testing.T) {
-	root := t.TempDir()
+	root := filepath.Join(t.TempDir(), "albedo")
 	write(t, filepath.Join(root, "ebin", "readable.beam"), "readable")
 	sealed := filepath.Join(root, "ebin", "sealed.beam")
 	write(t, sealed, "sealed")
@@ -44,11 +52,15 @@ func TestDigestTreeFailsClosedOnUnreadablePaths(t *testing.T) {
 }
 
 func TestDigestTreeUsesOnlyValidSealedIdentities(t *testing.T) {
-	root := t.TempDir()
+	root := filepath.Join(t.TempDir(), "albedo")
 	beam := filepath.Join(root, "ebin", "module.beam")
 	write(t, beam, "original beam")
 	want := digestTree(root)
-	sidecar := filepath.Join(root, ".build-digest")
+	write(t, filepath.Join(root, ".build-digest"), strings.Repeat("0", 64)+"\n")
+	if got := digestTree(root); got != want {
+		t.Fatalf("old seal accepted: %q", got)
+	}
+	sidecar := filepath.Join(root, ".build-digest-v2")
 	write(t, sidecar, want+"\n")
 	write(t, beam, "a mutable copy must discard its seal")
 	if got := digestTree(root); got != want {
@@ -63,7 +75,7 @@ func TestDigestTreeUsesOnlyValidSealedIdentities(t *testing.T) {
 }
 
 func TestAppDirRecognizesTheKnownLayouts(t *testing.T) {
-	root := t.TempDir()
+	root := filepath.Join(t.TempDir(), "albedo")
 
 	packaged := filepath.Join(root, "pkg")
 	write(t, filepath.Join(packaged, "bin", "albedo-daemon"), "#!/bin/sh\n")

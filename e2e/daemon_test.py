@@ -180,7 +180,7 @@ def delayed_request(app, method, path, body, headers):
 class DaemonTest(unittest.TestCase):
     def test_server_reports_the_sealed_build_identity(self):
         assert harness._executable is not None
-        stamp = Path(harness._executable).parent / "albedo" / ".build-digest"
+        stamp = Path(harness._executable).parent / "albedo" / ".build-digest-v2"
         expected = stamp.read_text().strip()
         self.assertRegex(expected, r"^[0-9a-f]{64}$")
         with Albedo() as app:
@@ -990,7 +990,7 @@ class DaemonTest(unittest.TestCase):
             albedo.mkdir()
             for entry in ("ebin", "priv"):
                 (albedo / entry).symlink_to((source / "albedo" / entry).resolve())
-            for sidecar in (".build-digest", ".extensions-key"):
+            for sidecar in (".build-digest-v2", ".extensions-key"):
                 shutil.copy(source / "albedo" / sidecar, albedo / sidecar)
             subprocess.run(
                 [

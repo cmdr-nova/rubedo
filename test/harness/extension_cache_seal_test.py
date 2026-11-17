@@ -3,8 +3,7 @@
 The cache holds the installed extensions' declarations, and their functions
 name the code of the module that made each one by checksum. Most of them are
 the SDK's, which lives in the albedo_sdk application, not albedo's. A change
-to albedo_sdk alone leaves albedo's build digest as it was, so a cache keyed on
-that digest would be decoded into functions the changed code no longer has.
+to albedo_sdk alone changes the build identity and cache key together.
 The seal keys the cache on every application, and a cache an earlier seal left
 behind is not read. Only a sealed tree shows this: a daemon scenario boots a
 build that was sealed once.
@@ -83,7 +82,7 @@ class ExtensionCacheSealTest(unittest.TestCase):
             " {ok, nil} = 'albedo@lifecycle@build_identity':seal_build("
             f"<<{json.dumps(str(self.albedo))}/utf8>>),"
         )
-        return (self.albedo / ".build-digest").read_text()
+        return (self.albedo / ".build-digest-v2").read_text()
 
     def test_a_sealed_build_boots_from_its_cache_and_its_functions_run(self):
         self.seal()
@@ -117,7 +116,7 @@ class ExtensionCacheSealTest(unittest.TestCase):
         app = self.out / "albedo_sdk" / "ebin" / "albedo_sdk.app"
         app.write_text(app.read_text() + "%% rebuilt\n")
         resealed, rekeyed = self.seal()
-        self.assertEqual(resealed, digest)
+        self.assertNotEqual(resealed, digest)
         self.assertNotEqual(rekeyed, key)
         # A cache the earlier seal wrote, left beside the new key.
         (self.albedo / ".extensions.etf").write_bytes(stale)
@@ -128,14 +127,19 @@ class ExtensionCacheSealTest(unittest.TestCase):
         )
 
     def test_a_seal_that_writes_no_cache_removes_the_old_one(self):
-        digest, _ = self.seal()
+        self.seal()
         # An application whose files cannot be read, so the seal cannot key
         # a cache. Albedo's own application still reads.
         unreadable = self.out / "unreadable" / "ebin" / "unreadable.beam"
         unreadable.parent.mkdir(parents=True)
         unreadable.write_bytes(b"")
         unreadable.chmod(0)
-        self.assertEqual(self.seal_digest(), digest)
+        self.vm(
+            "{ok, _} = application:ensure_all_started(crypto),"
+            " {error, <<\"unreadable_build\">>} = 'albedo@lifecycle@build_identity':seal_build("
+            f"<<{json.dumps(str(self.albedo))}/utf8>>),"
+        )
+        self.assertFalse((self.albedo / ".build-digest-v2").exists())
         self.assertFalse((self.albedo / ".extensions.etf").exists())
         self.assertFalse((self.albedo / ".extensions-key").exists())
 

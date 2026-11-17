@@ -179,14 +179,9 @@ The daemon owns its home directory and token: by default it uses `~/.albedo` and
 generates a random token. It publishes `daemon.json` atomically with mode `0600`
 inside the private home directory. The record contains the endpoint, PID,
 protocol, token, and optional build identity: an `ALBEDO_BUILD` label plus a
-content digest of the code tree the daemon runs (sha256 over the sorted relative
-paths and bytes of every regular file under the application's `ebin/` and
-`priv/` trees, symlinks followed. The CLI hashes its candidate build with the
-same recipe, pinned across both implementations by the fixture in
-[build-digest fixtures](../apps/albedo/test/fixtures/build-digest)). It is a
-local discovery file, not an API compatibility contract. Discovery checks the
-recorded PID against the authenticated `/server` response when the daemon
-reports one.
+content [build identity](#build-identity). It is a local discovery file, not an
+API compatibility contract. Discovery checks the recorded PID against the
+authenticated `/server` response when the daemon reports one.
 
 The shared
 [`apps/albedo/priv/bin/albedo-daemon`](../apps/albedo/priv/bin/albedo-daemon)
@@ -210,6 +205,63 @@ priority without lowering it again. `run()` jobs add their own niceness on top.
 Cancellation ends discovery, lock acquisition, startup waits, shutdown waits,
 and the restart prompt. It does not kill a detached daemon that has already
 started. A client disconnect cannot stop a daemon shared by other clients.
+
+## Build identity
+
+[`build_identity`](../apps/albedo/src/albedo/lifecycle/build_identity.gleam)
+owns the digest recipe, shared with the
+[CLI candidate reader](../cli/cmd/albedo/build_identity.go). Both hash compiled
+runtime output, not source files. A package edit becomes visible after rebuild.
+
+The output is the directory containing the `albedo` application and its sibling
+applications. Discovery selects every immediate child with an `ebin` directory,
+matching the shipment and snapshot launchers' `*/ebin` code paths. This includes
+workspace packages, extensions, and third-party dependencies. Development output
+also includes compiled test applications. OTP's installed runtime outside this
+output and arbitrary extra code paths supplied through `ERL_FLAGS` are outside
+this identity. The `ALBEDO_BUILD` label remains available for launcher identity.
+
+Each application's `ebin` and optional `priv` trees contribute every regular
+file. This includes application metadata, Python files, native helpers, and
+other assets. Symlinks are followed, including directory links and external
+helper targets, but their logical relative paths are hashed. Paths use `/`,
+start with the output application name, and sort by UTF-8 bytes. SHA-256
+consumes each path's bytes followed immediately by that file's bytes, in that
+order, without separators, timestamps, permissions, or absolute paths. The
+shared [fixtures](../apps/albedo/test/fixtures/build-digest) pin this recipe in
+Go and Gleam with package changes, additions, deletions, and linked helper
+assets.
+
+Missing optional roots contribute nothing. Entries without an `ebin` directory
+are not applications. An absent albedo `ebin`, empty application discovery,
+unreadable path or file, or broken link within a tree returns an unknown
+identity, never a digest of a readable subset. Special files are ignored.
+Traversal fails beyond 256 directory levels, which also bounds directory-link
+cycles. Builders must provide readable, stable trees without cycles while
+hashing.
+
+Builders write `.build-digest-v2` beside albedo's `ebin` after all application
+contents and helper fixups are final. The seal contains exactly 64 lowercase
+hexadecimal digits and a newline. Readers ignore old `.build-digest` files and
+malformed seals, then hash the output. A valid seal is trusted builder output,
+not authentication or a check for later tampering. Never retain a seal or
+extension-cache sidecars when changing a sealed tree. Source `albedo-build`
+removes them before compiling. `seal_build` removes old sidecars, calculates the
+application digest once, writes the extension cache with that key, and publishes
+the seal last. Sidecars are outside `ebin` and `priv` and do not hash
+themselves. Nix seals after fixup, release packaging after helper installation
+and Python bytecode compilation, and test snapshots after copying all
+applications.
+
+The daemon captures its identity once before moving code paths into
+`code-cache`, including an unknown identity if hashing fails. It keeps that boot
+identity for its lifetime. Standbys accept only the versioned seal and retain
+their captured identity through handover. The CLI uses the same seal validation
+and recipe. Older running daemons still report their old root-only digest, so an
+updated CLI sees a difference and uses the existing restart confirmation. This
+does not change service ownership, ACP attachment, nonterminal attachment, or
+restart recovery. Restart interrupts active work and preserves saved sessions
+through the existing recovery flow.
 
 ## Client development
 

@@ -951,6 +951,8 @@ pub fn main() -> Nil {
       lifecycle.refuse_home(home)
     Error(error) -> panic as error.message
   }
+  // Capture the shipment identity before code paths move into the home cache.
+  let _ = startup.measure("build digest", build_identity.build_digest)
   startup.measure("preserve code", fn() { boot_code.prepare(home) })
   let installed = startup.measure("extension declarations", extensions.defaults)
   // Before anything opens storage: a home a newer build upgraded past what
@@ -977,7 +979,6 @@ pub fn main() -> Nil {
   // Before readiness, so a client that sees the daemon can already inspect it.
   inspection.start(home)
   watch_stalls()
-  let _ = startup.measure("build digest", build_identity.build_digest)
   let assert Ok(_) =
     startup.measure("publish readiness", fn() {
       lifecycle.ready(home, port, webhook_port, token)

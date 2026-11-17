@@ -26,7 +26,7 @@ def snapshot():
 
 
 def snapshot_digest():
-    return (snapshot() / "albedo" / ".build-digest").read_text().strip()
+    return (snapshot() / "albedo" / ".build-digest-v2").read_text().strip()
 
 
 class Standbys:
@@ -210,7 +210,7 @@ def other_build(out):
     for entry in ("ebin", "priv"):
         (albedo / entry).symlink_to((source / "albedo" / entry).resolve())
     digest = "f" * 64
-    (albedo / ".build-digest").write_text(digest + "\n")
+    (albedo / ".build-digest-v2").write_text(digest + "\n")
     launcher = out / "albedo-daemon"
     launcher.write_text(
         "#!/bin/sh\n"

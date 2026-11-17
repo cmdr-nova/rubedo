@@ -1,5 +1,6 @@
 """CLI attachment and startup must preserve an independently owned real daemon."""
 
+import hashlib
 import json
 import os
 import pty
@@ -13,6 +14,7 @@ import termios
 import time
 import unittest
 
+from build_identity_support import PackageBuild
 from inspect_support import Inspection
 from harness import Albedo, Provider, alive, exclusive, operation_id, python, text
 
@@ -307,6 +309,70 @@ class LifecycleTest(unittest.TestCase):
             self.assertNotEqual(app.connection["pid"], previous["pid"])
             self.assertNotEqual(app.connection["token"], previous["token"])
 
+    def test_package_rebuild_offers_upgrade_and_unchanged_build_keeps_sessions(self):
+        builds = []
+
+        def prepare(app):
+            builds.append(PackageBuild(app))
+
+        with Albedo(prepare=prepare) as app:
+            build = builds[0]
+            previous = dict(app.connection)
+            session = app.session()
+            app.prompt(session, "keep this session through the package upgrade").close()
+            app.idle(session)
+            history = app.history(session)["items"]
+            expression = "io:put_chars(Call('albedo_bytes@build_probe', value, []))"
+            self.assertEqual(Inspection(app).evaluate(expression), "before")
+            # A terminal would prompt for an unknown identity. With the same
+            # complete identity it exits without waiting for an answer.
+            unchanged = TerminalCommand(app, "daemon")
+            self.assertEqual(unchanged.process.wait(timeout=20), 0)
+            os.close(unchanged.master)
+            self.assertEqual(
+                json.loads((app.home / "daemon.json").read_text()), previous
+            )
+            root_files = {
+                str(path.relative_to(build.output)): hashlib.sha256(
+                    path.read_bytes()
+                ).hexdigest()
+                for path in (build.output / "albedo").rglob("*")
+                if path.is_file()
+            }
+            build.rebuild("after")
+            self.assertEqual(
+                root_files,
+                {
+                    str(path.relative_to(build.output)): hashlib.sha256(
+                        path.read_bytes()
+                    ).hexdigest()
+                    for path in (build.output / "albedo").rglob("*")
+                    if path.is_file()
+                },
+            )
+            self.assertEqual(Inspection(app).evaluate(expression), "before")
+            self.assertEqual(
+                json.load(app.api("/server"))["digest"], previous["digest"]
+            )
+            terminal = TerminalCommand(app, "daemon")
+            terminal.prompt()
+            self.assertEqual(terminal.answer("y"), 0)
+            app.daemon._refresh()
+            self.assertNotEqual(app.connection["pid"], previous["pid"])
+            self.assertNotEqual(app.connection["digest"], previous["digest"])
+            self.assertFalse(alive(previous["pid"]))
+            self.assertEqual(Inspection(app).evaluate(expression), "after")
+            self.assertEqual(app.history(session)["items"], history)
+            app.prompt(session, "continue after upgrade").close()
+            app.idle(session)
+            unchanged = TerminalCommand(app, "daemon")
+            self.assertEqual(unchanged.process.wait(timeout=20), 0)
+            os.close(unchanged.master)
+            self.assertEqual(
+                json.loads((app.home / "daemon.json").read_text())["pid"],
+                app.connection["pid"],
+            )
+
     def test_restart_confirmation_cannot_replace_a_newer_daemon(self):
         with Albedo() as app:
             terminal = TerminalCommand(app, "daemon")
@@ -323,6 +389,10 @@ class LifecycleTest(unittest.TestCase):
         self,
     ):
         fixture = {}
+        builds = []
+
+        def prepare(app):
+            builds.append(PackageBuild(app))
 
         def script(request):
             messages = request["messages"]
@@ -343,7 +413,7 @@ class LifecycleTest(unittest.TestCase):
 
         provider = Provider(script)
         self.addCleanup(provider.close)
-        with Albedo(provider) as app:
+        with Albedo(provider, prepare=prepare) as app:
             fixture["effect"] = app.workspace / "effect"
             session = app.session()
             operation = operation_id()
@@ -365,6 +435,7 @@ class LifecycleTest(unittest.TestCase):
                 == "running"
             )
             previous = dict(app.connection)
+            builds[0].rebuild("after")
             terminal = TerminalCommand(app, "daemon")
             terminal.prompt()
             self.assertEqual(terminal.answer("y"), 0)

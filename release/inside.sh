@@ -128,7 +128,7 @@ tar -xzf "$(fetch "$RG_URL")" -C /tmp && cp /tmp/ripgrep-*/rg "$tree/bin/rg"
   "$py" "$tree/lib/albedo/albedo/priv/python" >/dev/null || true
 ALBEDO_BUILD_APP="$tree/lib/albedo/albedo" erl +S 2:2 -pa "$tree"/lib/albedo/*/ebin -noshell \
   -eval 'application:ensure_all_started(crypto), {ok, nil} = albedo@lifecycle@build_identity:seal_build(unicode:characters_to_binary(os:getenv("ALBEDO_BUILD_APP"))), halt().'
-test -s "$tree/lib/albedo/albedo/.build-digest"
+test -s "$tree/lib/albedo/albedo/.build-digest-v2"
 
 # --- every bundled ELF may need only glibc, or a library the tree itself ships
 bundled_libs="$(find "$tree" -name '*.so*' -printf '%f\n' | sort -u)"

@@ -1,14 +1,24 @@
-//// The daemon and the CLI hash a build with one recipe. The shared fixture
-//// in test/fixtures/build-digest pins both implementations to the same
-//// constant, so a drift on either side fails here and in
-//// cli/internal/daemon/build_identity_test.go.
+//// Cross-language identity fixtures catch a CLI that keeps a daemon after
+//// package changes. Each case keeps albedo identical and changes only a
+//// dependency's code, presence, or helper asset (also reached through a link).
 
 import albedo/lifecycle/build_identity
+import albedo_file
+import gleam/bit_array
+import gleam/list
+import gleam/string
 import gleeunit/should
 
 pub fn tree_digest_matches_the_shared_fixture_test() -> Nil {
-  build_identity.tree_digest("test/fixtures/build-digest")
-  |> should.equal(
-    "a8f2d0de5c26845d69d69f9a98111ab795b83d4ab24e6f18068b57145c13fe42",
-  )
+  let root = "test/fixtures/build-digest/"
+  let assert Ok(bytes) = albedo_file.read(root <> "expected.txt")
+  let assert Ok(expected) = bit_array.to_string(bytes)
+  expected
+  |> string.trim
+  |> string.split("\n")
+  |> list.each(fn(line) {
+    let assert [name, digest] = string.split(line, " ")
+    build_identity.tree_digest(root <> name <> "/albedo")
+    |> should.equal(digest)
+  })
 }

@@ -61,7 +61,7 @@ func sealedDigest(executable string) string {
 	}
 	dir := filepath.Dir(resolved)
 	for _, app := range []string{filepath.Join(dir, "..", "lib", "albedo", "albedo"), filepath.Join(dir, "albedo"), filepath.Dir(filepath.Dir(dir))} {
-		data, err := os.ReadFile(filepath.Join(app, ".build-digest"))
+		data, err := os.ReadFile(filepath.Join(app, ".build-digest-v2"))
 		if err == nil && len(data) == 65 && data[64] == '\n' && strings.Trim(string(data[:64]), "0123456789abcdef") == "" {
 			return string(data[:64])
 		}

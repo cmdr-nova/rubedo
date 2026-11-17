@@ -588,30 +588,19 @@ atom, so a module renamed as it moves into a package must be renamed there too.
 [test/manual/record_boot_modules.py](../test/manual/record_boot_modules.py)
 records every loaded module whatever its application.
 
-The [build digest](../apps/albedo/src/albedo/lifecycle/build_identity.gleam)
-hashes only the `albedo` application's `ebin` and `priv`. A change confined to a
-workspace package leaves a source checkout's digest unchanged, so the CLI does
-not see a rebuilt checkout as a different build, and keeps the running daemon
-with the old package code until it is restarted explicitly. A differing
-`ALBEDO_BUILD` label does not help: equal nonempty digests decide sameness. Nix
-builds are not affected in practice, because the digest also covers files that
-embed the daemon's store path, which changes when a package does. Restart the
-daemon after changing only a package until the digest covers every workspace
-application. Since the clock, protect, byte, environment, process, port, file
-and JSON helpers, the HTTP clients, the SSE parser, the OAuth and JWT pieces,
-the SQLite pool and checkpointer, image headers, negotiation, the settings
-journal, the model types, the stream reducer and pump, the OpenAI-compatible,
-Anthropic and Google wires, the whole SDK, the shared extension libraries, and
-the extensions that moved into packages, a change to any of them falls in this
-gap too.
+The [build identity](../docs/daemon-lifecycle.md#build-identity) covers every
+application in the compiled runtime output, including workspace libraries,
+extensions, and third-party dependencies. Rebuild after a package edit. The CLI
+then offers the existing restart flow when the running daemon has older code. An
+unchanged build keeps the daemon and its sessions warm.
 
-A sealed build's extension cache is keyed apart from the build digest. It holds
-functions of the SDK's and other packages' modules, so `seal_build` keys it on
-`applications_digest`, the `ebin` and `priv` trees of every application in the
-sealed output, and writes that key to `.extensions-key` beside albedo's
-`.build-digest`, after the cache. A cache whose key does not match is not read,
-so a seal after a change confined to a package never boots from the cache an
-earlier seal left. The daemon reads the cache after
+A sealed build's extension cache uses the same digest as the build identity. It
+holds functions of the SDK's and other packages' modules, so `seal_build` keys
+it on `applications_digest`, the `ebin` and `priv` trees of every application in
+the sealed output, and writes that key to `.extensions-key` beside albedo's
+`.build-digest-v2`, after the cache. A cache whose key does not match is not
+read, so a seal after a change confined to a package never boots from the cache
+an earlier seal left. The daemon reads the cache after
 [`boot_code`](../apps/albedo/src/albedo/lifecycle/boot_code.gleam) points the
 code path at its copies under `code-cache`, so the copy of albedo's application
 carries the cache and its key with its beams. A build in a pinned Nix store path

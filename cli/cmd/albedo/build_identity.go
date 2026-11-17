@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 
 	"albedo/cli/internal/daemon"
 )
@@ -74,12 +75,12 @@ func hasEbin(dir string) bool {
 // digestTree reads a sealed build identity or hashes a mutable tree the way
 // the daemon hashes its own running tree (build_digest in
 // apps/albedo/src/albedo/lifecycle/build_identity.gleam): sha256 over the sorted relative
-// paths and bytes of every regular file under ebin/ and priv/, symlinks
+// paths and bytes of every regular file under each sibling app's ebin/ and priv/, symlinks
 // followed. An unreadable path fails the whole digest, the call the daemon's
 // walker makes too, and the shared fixture in apps/albedo/test/fixtures/build-digest pins
 // both implementations to one constant.
 func digestTree(appDir string) string {
-	if file, err := os.Open(filepath.Join(appDir, ".build-digest")); err == nil {
+	if file, err := os.Open(filepath.Join(appDir, ".build-digest-v2")); err == nil {
 		data, err := io.ReadAll(io.LimitReader(file, 66))
 		file.Close()
 		if err == nil && len(data) == 65 && data[64] == '\n' {
@@ -89,11 +90,20 @@ func digestTree(appDir string) string {
 			}
 		}
 	}
+	if !hasEbin(appDir) {
+		return ""
+	}
+	output := filepath.Dir(appDir)
+	entries, err := os.ReadDir(output)
+	if err != nil {
+		return ""
+	}
 	var paths []string
-	for _, sub := range []string{"ebin", "priv"} {
-		root := filepath.Join(appDir, sub)
-		info, err := os.Stat(root)
-		if errors.Is(err, fs.ErrNotExist) {
+	applications := 0
+	for _, entry := range entries {
+		app := filepath.Join(output, entry.Name())
+		info, err := os.Stat(filepath.Join(app, "ebin"))
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			continue
 		}
 		if err != nil {
@@ -102,10 +112,27 @@ func digestTree(appDir string) string {
 		if !info.IsDir() {
 			continue
 		}
-		paths, err = appendTreePaths(paths, root, sub)
-		if err != nil {
-			return ""
+		applications++
+		for _, sub := range []string{"ebin", "priv"} {
+			root := filepath.Join(app, sub)
+			info, err := os.Stat(root)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return ""
+			}
+			if !info.IsDir() {
+				continue
+			}
+			paths, err = appendTreePaths(paths, root, entry.Name()+"/"+sub, 0)
+			if err != nil {
+				return ""
+			}
 		}
+	}
+	if applications == 0 {
+		return ""
 	}
 	sort.Strings(paths)
 	hasher := sha256.New()
@@ -114,7 +141,7 @@ func digestTree(appDir string) string {
 	buf := make([]byte, 32*1024)
 	for _, rel := range paths {
 		hasher.Write([]byte(rel))
-		file, err := os.Open(filepath.Join(appDir, rel))
+		file, err := os.Open(filepath.Join(output, rel))
 		if err != nil {
 			return ""
 		}
@@ -127,7 +154,10 @@ func digestTree(appDir string) string {
 	return hex.EncodeToString(hasher.Sum(nil))
 }
 
-func appendTreePaths(paths []string, dir, rel string) ([]string, error) {
+func appendTreePaths(paths []string, dir, rel string, depth int) ([]string, error) {
+	if depth > 256 {
+		return nil, errors.New("build tree exceeds 256 directory levels")
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -141,7 +171,7 @@ func appendTreePaths(paths []string, dir, rel string) ([]string, error) {
 		}
 		switch {
 		case info.IsDir():
-			if paths, err = appendTreePaths(paths, child, childRel); err != nil {
+			if paths, err = appendTreePaths(paths, child, childRel, depth+1); err != nil {
 				return nil, err
 			}
 		case info.Mode().IsRegular():

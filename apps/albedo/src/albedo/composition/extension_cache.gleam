@@ -2,8 +2,8 @@
 //// of calling every extension's constructor on boot. Functions in the term
 //// refer to the sealed beams by module, index, and checksum, in albedo's
 //// application and in the workspace packages beside it, such as the SDK.
-//// So the cache is keyed on every application in the build, not on albedo's
-//// build digest alone, and is only read beside the key its seal wrote.
+//// The cache and build identity share the digest of every application.
+//// The cache is only read beside the matching key its seal wrote.
 
 import albedo_bytes/term_codec
 import albedo_env
