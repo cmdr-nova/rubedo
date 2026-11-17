@@ -290,8 +290,9 @@ class Connection:
 
     async def _read(self) -> None:
         try:
-            async for raw in self.socket:
-                message = json.loads(raw)
+            while True:
+                raw = await self.socket.recv_bytes()
+                message = json.loads(raw.decode("utf-8", errors="replace"))
                 if not isinstance(message, dict):
                     raise ValueError("CDP message is not an object")
                 if "id" in message:
