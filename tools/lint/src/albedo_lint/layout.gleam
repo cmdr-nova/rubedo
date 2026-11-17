@@ -21,6 +21,10 @@ pub const registry = "albedo/harness/extensions"
 /// still live in albedo or kept their names when they moved.
 const extensions = "albedo/harness/extensions/"
 
+/// The SDK's modules, as a module path prefix. They keep these names when
+/// they move into a workspace package.
+pub const sdk = "albedo/harness/sdk/"
+
 /// The name prefix of an extension package, `albedo_ext_<directory>`, and of
 /// its modules once they take the package's name.
 pub const extension_package = "albedo_ext_"
@@ -99,6 +103,14 @@ pub fn extension_of_module(module: String) -> Result(String, Nil) {
         False -> Error(Nil)
       }
     }
+  }
+}
+
+/// Whether `path` is the source of an SDK module, wherever it lives.
+pub fn is_sdk(path: String) -> Bool {
+  case module_of(path) {
+    Ok(module) -> within(module, sdk)
+    Error(Nil) -> False
   }
 }
 

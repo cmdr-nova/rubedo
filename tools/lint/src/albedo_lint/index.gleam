@@ -36,6 +36,9 @@ type Facts {
     paths: Dict(String, List(String)),
     /// Each table created inside one extension to that extension's name.
     table_owners: Dict(String, String),
+    /// The tables core creates: those a first-party source outside the SDK
+    /// and every extension creates.
+    core_tables: Set(String),
     /// Erlang module names to their owning extension.
     native_owners: Dict(String, String),
     /// Erlang modules whose source lives under `src/albedo/daemon`.
@@ -141,6 +144,7 @@ fn build(root: String) -> Index {
         ])
       }),
       table_owners: owned_tables(files),
+      core_tables: core_tables(files),
       native_owners: owned_natives(prefix),
       daemon_natives: daemon_natives(prefix),
       declared: declarations(files, "tables"),
@@ -224,6 +228,12 @@ pub fn is_daemon_native(index: Index, native: String) -> Bool {
 /// Each table created inside one extension to that extension's name.
 pub fn table_owners(index: Index) -> Dict(String, String) {
   facts(index).table_owners
+}
+
+/// The tables core creates, which SDK code reaches only through core's
+/// operations (`sdk/core_tables`).
+pub fn core_tables_of(index: Index) -> Set(String) {
+  facts(index).core_tables
 }
 
 /// A parsed module in an extension directory: its directory, its module
@@ -601,8 +611,26 @@ fn owned_tables(files: List(#(String, String))) -> Dict(String, String) {
   |> dict.from_list
 }
 
+fn core_tables(files: List(#(String, String))) -> Set(String) {
+  list.flat_map(files, fn(file) {
+    case
+      layout.is_source(file.0)
+      && !layout.is_sdk(file.0)
+      && result.is_error(layout.extension_of(file.0))
+    {
+      True -> created_tables(file.1)
+      False -> []
+    }
+  })
+  |> set.from_list
+}
+
+/// The tables a source's `CREATE TABLE` and `CREATE VIRTUAL TABLE`
+/// statements name.
 fn created_tables(source: String) -> List(String) {
-  let lowered = string.lowercase(source)
+  let lowered =
+    string.lowercase(source)
+    |> string.replace("create virtual table ", "create table ")
   case string.split(lowered, "create table ") {
     [] -> []
     [_, ..after] ->

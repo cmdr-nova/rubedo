@@ -323,6 +323,54 @@ pub fn main() {
     0,
   )
 
+  // SQL in an SDK module names no table core creates, to read it or to
+  // write it, a virtual table included: it calls core's operations instead.
+  let core = #(
+    "src/albedo/daemon/ledger.gleam",
+    "const schema = \"CREATE TABLE IF NOT EXISTS core_rows(id); CREATE VIRTUAL TABLE core_text USING fts5(t)\"",
+  )
+  check_with(
+    root,
+    table_ownership.rule,
+    [core],
+    "src/albedo/harness/sdk/rows.gleam",
+    "pub fn read(db) { store.rows(db, \"SELECT * FROM core_rows JOIN core_text ON 1\", [], d) }",
+    2,
+  )
+  check_with(
+    root,
+    table_ownership.rule,
+    [core],
+    "src/albedo/harness/sdk/rows.gleam",
+    "import albedo/harness/sdk/store.{add_columns as grow}\npub fn clean(db, s) { store.forget_session(db, [\"core_rows\"], s) }\npub fn g(db) { grow(db, \"core_rows\", []) }\npub fn set(db) { store.run(db, \"UPDATE core_rows SET a = 1\", []) }",
+    3,
+  )
+  // The check follows the SDK's module names into a workspace package.
+  check_with(
+    root,
+    table_ownership.rule,
+    [core, #("packages/albedo_sdk/gleam.toml", "name = \"albedo_sdk\"\n")],
+    "packages/albedo_sdk/src/albedo/harness/sdk/rows.gleam",
+    "pub fn read(db) { store.rows(db, \"SELECT * FROM core_rows\", [], d) }",
+    1,
+  )
+  // The SDK's own tables, tables only a test creates, and a core table's
+  // name in text that is not SQL stay open to it.
+  check_with(
+    root,
+    table_ownership.rule,
+    [
+      core,
+      #(
+        "test/daemon/rows_test.gleam",
+        "const schema = \"CREATE TABLE test_rows(id)\"",
+      ),
+    ],
+    "src/albedo/harness/sdk/rows.gleam",
+    "const schema = \"CREATE TABLE IF NOT EXISTS sdk_rows(id)\"\npub fn read(db) { store.rows(db, \"SELECT * FROM sdk_rows JOIN test_rows ON 1\", [], d) }\npub fn name() { \"core_rows\" }",
+    0,
+  )
+
   check(
     root,
     extension_raw_store.rule,

@@ -107,6 +107,15 @@ Extension authors normally construct `Extension` and `Plugin` values instead of
 installing or composing them manually. The reference includes these public
 functions and identifies their role.
 
+The SDK functions that read or change core's tables, such as `sdk/history`,
+`sdk/sessions`, `sdk/family`, `sdk/mail`, `sdk/images`, `sdk/request_history`,
+and `transfer.occurred_in`, take your storage handle and check its capabilities.
+Core runs their statements: the records in
+[`sdk/core_tables`](../src/albedo/harness/sdk/core_tables.gleam) are the
+contract it implements, and `storage.core` is for the host and the SDK only.
+Call the SDK functions, not those records. See
+[core table operations](../robot-docs/extensions.md#core-table-operations).
+
 ## Maintain the reference
 
 When adding a public SDK function, document its purpose, argument meanings that

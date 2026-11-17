@@ -207,6 +207,14 @@ that names one, to read it or to write it. Read a core table through a typed
 core or SDK operation that takes the extension's handle
 ([extension storage](extensions.md#extension-storage)).
 
+SQL in an SDK module names no core table either. A core table is one a
+`CREATE TABLE` or `CREATE VIRTUAL TABLE` makes in first-party source outside the
+SDK and every extension; a table only a test creates is not one. The rule finds
+SDK modules by module path (`layout.sdk`), so the check follows them into a
+workspace package. The SDK reaches core's tables through the operations core
+injects ([core table operations](extensions.md#core-table-operations)). Its own
+tables, such as `session_extensions` and `breaking_migrations`, stay open to it.
+
 `tables` lists only tables the extension creates, so declaring a core table
 there cannot make extension SQL name it. The rule flags each `tables` entry that
 no `CREATE TABLE` in a module under the extension's directory makes. Extensions

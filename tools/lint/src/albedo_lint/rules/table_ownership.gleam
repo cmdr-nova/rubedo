@@ -6,6 +6,13 @@
 //// in a `pub const tables` list, plus SQLite's own schema tables and
 //// table-valued functions. It names no core table: an extension reads and
 //// changes those through typed core and SDK operations.
+////
+//// SQL in an SDK module names no core table either, the tables a source
+//// outside the SDK and every extension creates. Core keeps their schema and
+//// runs every statement on them, and the SDK calls the operations it
+//// injects (`sdk/core_tables`; robot-docs/extensions.md, "Core table
+//// operations"). The SDK's own tables, such as `session_extensions`, stay
+//// open to it.
 
 import albedo_lint/index.{type Index}
 import albedo_lint/layout
@@ -15,6 +22,7 @@ import gleam/dict
 import gleam/list
 import gleam/option
 import gleam/result
+import gleam/set
 import gleam/string
 import glinter/rule
 
@@ -48,6 +56,7 @@ pub fn rule(index: Index) -> rule.Rule {
           }),
           declared(index, path, module, source),
           owned(index, path, module),
+          core_in_sdk(index, path, module, source),
         ])
       })
       |> list.unique
@@ -121,6 +130,30 @@ fn declared(
           location: reference.location,
         )
       })
+  }
+}
+
+/// Errors for the core tables an SDK module's SQL names.
+fn core_in_sdk(
+  index: Index,
+  path: String,
+  module: glance.Module,
+  source: String,
+) -> List(rule.RuleError) {
+  case layout.is_sdk(path) {
+    False -> []
+    True -> {
+      let core = index.core_tables_of(index)
+      references(module, source)
+      |> list.filter(fn(reference) { set.contains(core, reference.table) })
+      |> list.map(fn(reference) {
+        rule.error(
+          message: reference.table <> " is a core table",
+          details: "Core keeps the schema of its tables and runs every statement on them. Add an operation to the area's record in sdk/core_tables, implement it next to the table's schema, and call it through storage.core (robot-docs/extensions.md, \"Core table operations\").",
+          location: reference.location,
+        )
+      })
+    }
   }
 }
 

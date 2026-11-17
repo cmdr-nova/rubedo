@@ -423,6 +423,34 @@
 ]
 # Core's operations on its own tables, which the SDK's reads call
 # (robot-docs/extensions.md, "Core table operations").
+"src/albedo/harness/sdk/core_tables.gleam" = [
+  "retrieval_test.py",
+  "context_test.py",
+  "compaction_test.py",
+  "persistent_agent_test.py",
+  "lcm_preparation_test.py",
+  "agents_test.py",
+  "agents_python_test.py",
+  "imagegen_test.py",
+  "webhooks_test.py",
+  "discord_test.py",
+  "move_test.py",
+  "transfer_activation_test.py",
+]
+"src/albedo/daemon/core_store.gleam" = [
+  "retrieval_test.py",
+  "context_test.py",
+  "compaction_test.py",
+  "persistent_agent_test.py",
+  "lcm_preparation_test.py",
+  "agents_test.py",
+  "agents_python_test.py",
+  "imagegen_test.py",
+  "webhooks_test.py",
+  "discord_test.py",
+  "move_test.py",
+  "transfer_activation_test.py",
+]
 "src/albedo/daemon/transcript_rows.gleam" = [
   "retrieval_test.py",
   "context_test.py",

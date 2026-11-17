@@ -695,7 +695,8 @@ extension code:
   including one it creates. SQLite's `sqlite_` schema tables, `pragma_`
   functions, `json_each`, and `json_tree` are exempt. Core tables are not
   exempt: read them through the typed operations above. The rule also flags a
-  `tables` entry the extension does not create.
+  `tables` entry the extension does not create, and SQL in an SDK module that
+  names a core table ([core table operations](#core-table-operations)).
 
 ### Core table operations
 
@@ -756,8 +757,12 @@ their results and errors.
 
 To read or change a core table from the SDK, add an operation to the area's
 record and implement it next to the table's schema. Do not add SQL on a core
-table to an SDK module. A test that starts a store passes `core_store.tables()`,
-so a test of these SDK functions runs where core is available.
+table to an SDK module: the `albedo_table_ownership` lint rule flags it
+([Gleam lint](gleam-lint.md#extension-storage-rules)). SQL in the SDK on the
+SDK's own tables, such as `session_extensions`, `breaking_migrations`, and
+`workspace_links`, stays there, as does an extension's SQL on its own tables
+through `storage`. A test that starts a store passes `core_store.tables()`, so a
+test of these SDK functions runs where core is available.
 
 ### Migrations
 
