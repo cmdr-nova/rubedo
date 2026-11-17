@@ -220,14 +220,8 @@ class Trace:
                     "path": path[:1000],
                     "kind": "diff",
                     "diff": diff[:DETAIL_LIMIT],
-                    "added": sum(
-                        line.startswith("+") and not line.startswith("+++")
-                        for line in lines
-                    ),
-                    "removed": sum(
-                        line.startswith("-") and not line.startswith("---")
-                        for line in lines
-                    ),
+                    "added": sum(line.startswith("+") for line in lines[2:]),
+                    "removed": sum(line.startswith("-") for line in lines[2:]),
                 }
                 if self.snapshots and not budget_spent:
                     size = len((old_text or "").encode("utf-8")) + len(
