@@ -93,8 +93,12 @@ def read_window(
     if start >= kept:
         data = tail[start - kept : end - kept]
     else:
+        retained = capture.retained
+        prefix_end = kept if kept <= retained < end else end
         try:
-            data = capture.read_bytes(start, end - start)
+            data = (
+                capture.read_bytes(start, prefix_end - start) + tail[: end - prefix_end]
+            )
         except ValueError as error:
             raise LookupError(str(error)) from error
     if offset is None:

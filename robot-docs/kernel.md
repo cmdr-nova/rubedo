@@ -218,6 +218,10 @@ preview as complete output. The job and capture implementations are in
 [run.py](../python/albedo_plugins/run.py) and
 [albedo_capture.py](../python/albedo_capture.py).
 
+The [live output reader](../python/albedo_output.py) can page across a retained
+prefix and the recent tail when they touch or overlap. A request that crosses a
+gap between them fails because part of the page is unavailable.
+
 [`kernel/jobs`](../apps/albedo/src/albedo/kernel/jobs.gleam) owns live and saved
 job observations, and its `capability` is the `kernel_jobs` record the run
 extension's service reads them through. A failed live read falls back to the
