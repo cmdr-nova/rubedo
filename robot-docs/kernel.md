@@ -136,6 +136,9 @@ it. [kernel_lazy_imports_test.py](../test/harness/kernel_lazy_imports_test.py)
 imports every plugin module, then each plugin package's submodules after that
 switch.
 
+The shared WebSocket client counts data fragments toward the message size limit.
+Close, ping, and pong frames have a separate 125-byte payload limit.
+
 ## Execution and results
 
 [`kernel.execute` and `execute_saved`](../apps/albedo/src/albedo/kernel.gleam)

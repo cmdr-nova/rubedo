@@ -200,7 +200,12 @@ class SimpleWebSocketClient:
                 ext = await self.reader.readexactly(8)
                 payload_len = struct.unpack("!Q", ext)[0]
 
-            total_len += payload_len
+            if opcode in (CLOSE, PING, PONG):
+                if payload_len > 125:
+                    await self.close(1002, "Control frame exceeds size limit")
+                    raise ConnectionClosed(1002, "Control frame exceeds size limit")
+            else:
+                total_len += payload_len
             if total_len > self.max_message_bytes:
                 await self.close(1009, "Message exceeds size limit")
                 exc = ConnectionClosed(
