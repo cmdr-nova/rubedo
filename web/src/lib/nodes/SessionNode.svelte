@@ -41,8 +41,13 @@
   });
 </script>
 
-<!-- View openers stay in the title bar unless bars are compact; model and context live by Send unless the composer is compact. -->
 {#snippet chips(under: boolean)}
+  {#if under !== raised && !rests}{@render context(under)}{/if}
+  {#if under !== raised && session && docked('model')}
+    <span class="chip-slot nodrag" data-chip="model">
+      <ModelPicker {session} down={!under} />
+    </span>
+  {/if}
   {#if under === prefs.compactBars && docked('artifacts')}
     <span class="chip-slot nodrag" data-chip="artifacts">
       <ArtifactsButton
@@ -112,12 +117,6 @@
         /></svg
       >
     </button>
-  {/if}
-  {#if under !== raised && !rests}{@render context(under)}{/if}
-  {#if under !== raised && session && docked('model')}
-    <span class="chip-slot nodrag" data-chip="model">
-      <ModelPicker {session} down={!under} />
-    </span>
   {/if}
 {/snippet}
 {#snippet context(under: boolean)}

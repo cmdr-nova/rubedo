@@ -942,7 +942,7 @@
     align-items: center;
     gap: 4px;
     height: 26px;
-    padding: 0 8px;
+    padding: 0 7px;
     color: var(--text);
     font: inherit;
     font-size: calc(11.5px * var(--ui-scale));

@@ -8,6 +8,7 @@
     modelName,
     profileOverride,
   } from '../modelEffort';
+  import { prefs } from '../prefs.svelte';
   import { settingsRevisions } from '../settings/revisions.svelte';
   import EffortBar from '../EffortBar.svelte';
   import { busy } from '../live.svelte';
@@ -449,6 +450,7 @@
   <span
     class="picker nodrag"
     class:down
+    class:ids={prefs.modelNames === 'ids'}
     class:open
     class:hovered={hoveredPill && !open}
     bind:this={picker}
@@ -473,6 +475,9 @@
         >{/if}
       {#if problem}<span class="error-mark" aria-hidden="true">!</span>{/if}
     </button>
+    <span class="link" aria-hidden="true"
+      >{prefs.modelNames === 'ids' ? ':' : '·'}</span
+    >
     <EffortBar
       efforts={knownEfforts}
       value={shownEffort}
@@ -508,9 +513,26 @@
     min-width: 0;
   }
 
+  .link {
+    color: var(--muted);
+    font-size: calc(12px * var(--ui-scale));
+  }
+  .picker :global(.word) {
+    padding-right: 7px;
+    padding-left: 3px;
+  }
   .picker.down {
     background: var(--well);
     border-radius: 8px;
+  }
+  .picker.ids .model-chip {
+    padding-right: 0;
+  }
+  .picker.ids :global(.word) {
+    padding-left: 0;
+  }
+  .picker.ids .link {
+    color: var(--text);
   }
   .queue-state {
     margin-left: 6px;
@@ -531,7 +553,7 @@
     gap: 5px;
     height: 26px;
     max-width: 100%;
-    padding: 0 9px;
+    padding: 0 3px 0 7px;
     overflow: hidden;
     color: var(--text);
     font: inherit;

@@ -70,7 +70,6 @@
     placeholder?: string;
     /** How many notes go with the next message besides the draft; with any, an empty draft can be sent. */
     attached?: number;
-    /** Chips in a row under the field, after the picture button (the full-screen chat's model, jobs and terminal). */
     tools?: Snippet;
     glance?: Snippet;
     rests?: boolean;
@@ -941,6 +940,11 @@
   />
 
   <div class="actions">
+    {#if glance}<span class="glance">{@render glance()}</span>{/if}
+    {#if tools}<span class="tools" bind:clientWidth={toolsWidth}
+        ><Fold room={toolsWidth} up label="Chat tools">{@render tools()}</Fold
+        ></span
+      >{/if}
     <button
       type="button"
       class="tool"
@@ -999,11 +1003,6 @@
         >
       </button>
     {/if}
-    {#if tools}<span class="tools" bind:clientWidth={toolsWidth}
-        ><Fold room={toolsWidth} up label="Chat tools">{@render tools()}</Fold
-        ></span
-      >{/if}
-    {#if glance}<span class="glance">{@render glance()}</span>{/if}
     {#if busy && onstop}
       <button
         type="button"
@@ -1447,7 +1446,7 @@
     cursor: default;
   }
   /* With tools: the field takes the whole width and the buttons sit in a row
-     under it, the chips after the picture and send at the far end. */
+     under it, the chips at the start and the picture and Send at the end. */
   .composer.stacked {
     padding: 10px 8px 8px 14px;
     border-radius: 14px;
@@ -1470,7 +1469,6 @@
     display: flex;
     flex: 1;
     align-items: center;
-    justify-content: flex-end;
     gap: 4px;
     min-width: 0;
     opacity: 1;
@@ -1484,21 +1482,20 @@
   }
   .composer.resting {
     display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+    grid-template-areas: 'glance editor tool stop send';
     align-items: center;
     gap: 4px;
+    padding: 5px 6px;
   }
   .composer.compact.resting {
-    grid-template-columns: 44px minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    grid-template-areas: 'editor tool stop send';
     padding: 6px;
     border-radius: 30px;
   }
-  /* A window's resting composer: the picture, one line, the glance and Send. */
-  .composer.resting:not(.compact) {
-    grid-template-columns: auto minmax(0, 1fr) auto auto auto;
-    padding: 5px 6px;
-  }
   .resting .editor {
-    grid-area: 1 / 2;
+    grid-area: editor;
     min-width: 0;
     min-height: 24px;
     max-height: 24px;
@@ -1506,6 +1503,9 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .compact.resting .editor {
+    padding-left: 10px;
   }
   .resting .actions {
     display: contents;
@@ -1522,26 +1522,20 @@
     border-radius: 50%;
   }
   .resting .tool {
-    grid-area: 1 / 1;
+    grid-area: tool;
   }
-  .compact.resting .stop {
-    grid-area: 1 / 3;
+  .resting .stop {
+    grid-area: stop;
   }
-  .compact.resting .send {
-    grid-area: 1 / 4;
+  .resting .send {
+    grid-area: send;
   }
   .glance {
     display: inline-flex;
     flex: none;
   }
   .resting .glance {
-    grid-area: 1 / 3;
-  }
-  .resting:not(.compact) .stop {
-    grid-area: 1 / 4;
-  }
-  .resting:not(.compact) .send {
-    grid-area: 1 / 5;
+    grid-area: glance;
   }
   .hint {
     display: block;

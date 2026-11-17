@@ -1813,6 +1813,7 @@
 {/snippet}
 
 {#snippet tools()}
+  {@render runLine()}
   <ArtifactsButton
     {sessionId}
     busy={running}
@@ -1843,7 +1844,6 @@
       /></svg
     >
   </button>
-  {@render runLine()}
 {/snippet}
 
 <style>

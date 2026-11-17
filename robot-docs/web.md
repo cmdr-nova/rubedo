@@ -63,17 +63,19 @@ editor. Other files appear as removable cards with a name and size.
 [`Composer.svelte`](../web/src/lib/chat/Composer.svelte) and
 [`Chat.svelte`](../web/src/lib/chat/Chat.svelte) own this presentation.
 
-On phones, an empty unfocused composer shows one row with the attachment button,
-message field, and Send or Stop controls. Focusing the field expands it to show
-model and reasoning controls. Drafts, attachments, pending reads, notices, and
-edits keep it expanded. Moving focus into its toolbar or picker does not
+On phones, an empty unfocused composer shows one row with the message field, the
+attachment button, and Send or Stop controls. Focusing the field expands it to
+show model and reasoning controls. Drafts, attachments, pending reads, notices,
+and edits keep it expanded. Moving focus into its toolbar or picker does not
 collapse it. Desktop composers keep their existing layout, unless the browser
 preferences turn on both compact title bars and the compact composer: then a
 window's composer rests the same way at any width, with the context meter still
-beside Send. The composer uses the user-message bubble color instead of a
+in sight. The composer uses the user-message bubble color instead of a
 persistent outline. Controls in a composer use text and icons without pill
 backgrounds, including the view openers compact title bars move there. In a
-title bar, the same controls sit on chips.
+title bar, the same controls sit on chips. Every composer keeps the same places:
+context, model and view openers at the start of its row, and the attachment,
+pop-out and Send at the end, resting or not.
 
 [`attachments.ts`](../web/src/lib/chat/attachments.ts) reads files and checks
 the browser limits in `attachmentProblem`: ten images, ten other files, and 20
