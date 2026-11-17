@@ -57,13 +57,8 @@ pub fn main() {
   check(root, "packages/albedo_model/src/albedo_model/size.gleam", source, 0)
   check(root, "src/albedo/harness/size.gleam", source, 2)
   check(root, "src/albedo_sdk/compaction.gleam", source, 2)
-  check(root, "src/albedo/harness/extensions/lcm/core.gleam", source, 2)
-  check(
-    root,
-    "src/albedo/harness/extensions/persistent_agent/extension.gleam",
-    source,
-    2,
-  )
+  check(root, "src/albedo_ext_lcm/core.gleam", source, 2)
+  check(root, "src/albedo_ext_persistent_agent/extension.gleam", source, 2)
   check(root, "test/harness/size_test.gleam", source, 0)
   check(root, "src/albedo/harness/loop.gleam", source, 2)
 }

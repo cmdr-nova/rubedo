@@ -17,9 +17,6 @@ pub const workspaces = ["packages"]
 /// may import an extension's top module, and it calls their constructors.
 pub const registry = "albedo/harness/extensions"
 
-/// The module path prefix kept by extensions when they moved into packages.
-const extensions = "albedo/harness/extensions/"
-
 /// The SDK package's top module. Its other modules sit under it, as
 /// `albedo_sdk/<name>`.
 pub const sdk = "albedo_sdk"
@@ -101,23 +98,13 @@ pub fn extension_of(path: String) -> Result(String, Nil) {
   }
 }
 
-/// The extension a module belongs to by its name: `<name>` for a module
-/// under `albedo/harness/extensions/<name>/`, and for `albedo_ext_<name>` and
-/// the modules under it.
+/// The extension a module belongs to by its name: `<name>` for
+/// `albedo_ext_<name>` and the modules under it.
 pub fn extension_of_module(module: String) -> Result(String, Nil) {
-  case string.split_once(module, extensions) {
-    Ok(#("", rest)) ->
-      case string.split(rest, "/") {
-        [name, _, ..] -> Ok(name)
-        _ -> Error(Nil)
-      }
-    _ -> {
-      let top = string.split(module, "/") |> list.first |> result.unwrap("")
-      case string.starts_with(top, extension_package) {
-        True -> Ok(string.drop_start(top, string.length(extension_package)))
-        False -> Error(Nil)
-      }
-    }
+  let top = string.split(module, "/") |> list.first |> result.unwrap("")
+  case string.starts_with(top, extension_package) {
+    True -> Ok(string.drop_start(top, string.length(extension_package)))
+    False -> Error(Nil)
   }
 }
 

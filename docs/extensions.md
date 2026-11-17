@@ -66,8 +66,8 @@ Create the package `packages/albedo_ext_<name>/` as
 [add a package](../robot-docs/workspace-packages.md#add-a-package) describes. It
 depends on `albedo_sdk` and on the other packages and libraries it imports,
 never on another extension. Write the constructor in
-`src/albedo/harness/extensions/<name>/extension.gleam` under the package. An
-extension belongs to that one directory. Its constructor returns an
+`src/albedo_ext_<name>/extension.gleam` under the package. An extension belongs
+to that one directory. Its constructor returns an
 [`extension.Extension`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam):
 
 ```gleam

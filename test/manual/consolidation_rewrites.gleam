@@ -5,7 +5,7 @@
 //// writing exactly its target. Run with
 //// `gleam run -m manual/consolidation_rewrites`.
 
-import albedo/harness/extensions/persistent_agent/consolidation
+import albedo_ext_persistent_agent/consolidation
 import albedo_model/size
 import gleam/dict.{type Dict}
 import gleam/int

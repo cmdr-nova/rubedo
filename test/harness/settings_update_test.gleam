@@ -3,8 +3,8 @@
 
 import albedo/daemon/core_store
 import albedo/harness/extension/selection
-import albedo/harness/extensions/rolling/extension as rolling_extension
-import albedo/harness/extensions/snapcompact/extension as snapcompact
+import albedo_ext_rolling/extension as rolling_extension
+import albedo_ext_snapcompact/extension as snapcompact
 import albedo_sdk/settings
 import albedo_sdk/store
 import gleam/dict

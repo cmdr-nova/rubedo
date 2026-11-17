@@ -13,7 +13,7 @@ import gleam/string
 import glinter/rule
 import simplifile
 
-const extension = "src/albedo/harness/extensions/alpha/"
+const extension = "packages/albedo_ext_alpha/src/albedo_ext_alpha/"
 
 const package = "packages/beta/"
 
@@ -24,6 +24,11 @@ pub fn main() {
 }
 
 fn gleam_rule(root: String) {
+  write(
+    root,
+    "packages/albedo_ext_alpha/gleam.toml",
+    "name = \"albedo_ext_alpha\"\n",
+  )
   let allowed = [
     Allowed(extension <> "cache.gleam", "persistent_term:get", Cache, "test"),
     Allowed(
@@ -165,6 +170,11 @@ fn gleam(
 }
 
 fn erlang_check(root: String) {
+  write(
+    root,
+    "packages/albedo_ext_alpha/gleam.toml",
+    "name = \"albedo_ext_alpha\"\n",
+  )
   // The SDK is a workspace package, so its natives are read there.
   let sdk = "packages/albedo_sdk/src/albedo_sdk/"
   write(root, "packages/albedo_sdk/gleam.toml", "name = \"albedo_sdk\"\n")
@@ -277,7 +287,6 @@ start() ->
   let assert True =
     findings
     == [
-      Unreviewed(package <> "src/beta_ffi.erl", 2, "erlang:register"),
       Unreviewed(calls, 3, "erlang:register"),
       Unreviewed(calls, 4, "erlang:whereis"),
       Unreviewed(calls, 5, "erlang:unregister"),
@@ -301,6 +310,7 @@ start() ->
       Unreviewed(calls, 24, "erlang:registered"),
       Unreviewed(calls, 25, "gen_server:start_link"),
       Unreviewed(extension <> "proc.erl", 4, "erlang:register"),
+      Unreviewed(package <> "src/beta_ffi.erl", 2, "erlang:register"),
       Stale(Allowed(sdk <> "reviewed.erl", "persistent_term:put", Cache, "test")),
     ]
   let assert True =

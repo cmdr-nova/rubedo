@@ -2,8 +2,8 @@
 //// or impossible to drive reliably through the shared E2E daemon.
 
 import albedo/harness/extensions
-import albedo/harness/extensions/rolling/extension as rolling_extension
 import albedo/harness/runtime
+import albedo_ext_rolling/extension as rolling_extension
 import albedo_model as types
 import albedo_model/size
 import albedo_rolling as rolling

@@ -159,7 +159,7 @@ class ClockTests(unittest.TestCase):
 
 class TableOwnershipTests(unittest.TestCase):
     OWNER = (
-        "src/albedo/harness/extensions/alpha/ledger.gleam",
+        "src/albedo_ext_alpha/ledger.gleam",
         'pub const tables = ["cells"]\n'
         'pub const schema = "CREATE TABLE IF NOT EXISTS cells (id TEXT);"\n'
         'pub const read = "SELECT id FROM cells"\n',

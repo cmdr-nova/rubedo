@@ -9,11 +9,11 @@ import albedo_sdk/store
 import albedo/daemon/conversation
 import albedo/daemon/history
 import albedo/harness/extensions
-import albedo/harness/extensions/lcm/extension as lcm_extension
-import albedo/harness/extensions/lcm/memory
-import albedo/harness/extensions/rolling/extension as rolling_extension
 import albedo/harness/kernel/python_tool
 import albedo/harness/runtime
+import albedo_ext_lcm/extension as lcm_extension
+import albedo_ext_lcm/memory
+import albedo_ext_rolling/extension as rolling_extension
 import albedo_lcm as lcm
 import albedo_lcm/graph
 import albedo_model as types

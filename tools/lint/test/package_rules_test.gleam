@@ -1,10 +1,7 @@
-//// The lint follows code into workspace packages. Each check writes a fixture
-//// where code will live after it moves (plan steps D1 and E2-E9): the SDK in a
-//// package under its `albedo_sdk/` names, an extension package that keeps its
-//// `albedo/harness/extensions/<dir>/` names, and one renamed to
-//// `albedo_ext_<dir>/`. The forbidden operation must still be refused there,
+//// The lint follows code into workspace packages. Fixtures use the SDK and
+//// extension package module names. Forbidden operations must be refused there,
 //// and `albedo_package_external` must bind a package to its own Erlang and
-//// OTP. A rule keyed to a fixed path would pass these silently.
+//// OTP. A rule keyed to a fixed source path would pass these silently.
 
 import albedo_lint/capability_table
 import albedo_lint/index
@@ -28,9 +25,6 @@ import gleam/list
 import gleam/string
 import glinter/rule
 import simplifile
-
-/// An extension package whose modules kept their names.
-const kept = "packages/albedo_ext_demo/src/albedo/harness/extensions/demo/"
 
 /// An extension package whose modules took the package's name.
 const renamed = "packages/albedo_ext_demo/src/albedo_ext_demo/"
@@ -103,7 +97,6 @@ fn layout_names_modules() -> Nil {
   let assert Error(Nil) = layout.module_of("packages/p/test/a_test.gleam")
   let assert Error(Nil) = layout.module_of("test/a_test.gleam")
   let assert Error(Nil) = layout.module_of("elsewhere/p/src/a.gleam")
-  let assert Ok("demo") = layout.extension_of(kept <> "feature.gleam")
   let assert Ok("demo") = layout.extension_of(renamed <> "feature.gleam")
   let assert Ok("demo") =
     layout.extension_of("packages/albedo_ext_demo/src/albedo_ext_demo.gleam")
@@ -181,7 +174,7 @@ fn package_bindings(root: String) -> Nil {
 }
 
 fn moved_extensions(root: String) -> Nil {
-  list.each([kept, renamed], fn(directory) {
+  list.each([renamed], fn(directory) {
     check(
       root,
       extension_raw_store.rule,
@@ -195,8 +188,8 @@ fn moved_extensions(root: String) -> Nil {
     root,
     core_extension_import.rule,
     "src/albedo/daemon/reach.gleam",
-    "import albedo_ext_demo\nimport albedo_ext_demo/feature\nimport albedo/harness/extensions/demo/feature",
-    3,
+    "import albedo_ext_demo\nimport albedo_ext_demo/feature",
+    2,
   )
   check(
     root,
@@ -209,8 +202,8 @@ fn moved_extensions(root: String) -> Nil {
     root,
     core_extension_import.rule,
     "src/albedo/harness/extensions.gleam",
-    "import albedo_ext_demo/feature\nimport albedo/harness/extensions/demo/feature",
-    2,
+    "import albedo_ext_demo/feature",
+    1,
   )
   check(
     root,
@@ -254,10 +247,10 @@ fn moved_extension_rules(root: String) -> Nil {
   )
   write(
     root,
-    "packages/albedo_ext_beta/src/albedo/harness/extensions/beta/schema.gleam",
+    "packages/albedo_ext_beta/src/albedo_ext_beta/schema.gleam",
     "pub const schema = \"CREATE TABLE IF NOT EXISTS beta_things(id)\"\npub const tables = [\"beta_things\"]",
   )
-  list.each([kept, renamed], fn(directory) {
+  list.each([renamed], fn(directory) {
     // The package declares its tables where the index reads them.
     write(
       root,
@@ -339,8 +332,7 @@ fn moved_extension_rules(root: String) -> Nil {
     simplifile.delete(root <> "/src/albedo/daemon/schema.gleam")
   let assert Ok(_) =
     simplifile.delete(
-      root
-      <> "/packages/albedo_ext_beta/src/albedo/harness/extensions/beta/schema.gleam",
+      root <> "/packages/albedo_ext_beta/src/albedo_ext_beta/schema.gleam",
     )
   Nil
 }

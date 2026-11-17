@@ -223,7 +223,7 @@ pub fn main() {
   )
   list.each(
     [
-      "packages/albedo_ext_alpha/src/albedo/harness/extensions/alpha/",
+      "packages/albedo_ext_alpha/src/albedo_ext_alpha/",
       "packages/albedo_ext_alpha/src/albedo_ext_alpha/",
     ],
     fn(directory) {
@@ -481,9 +481,9 @@ pub fn main() {
   check_with(
     root,
     [
-      #("src/albedo/harness/extensions/alpha/service.gleam", reads_inbox),
+      #("src/albedo_ext_alpha/service.gleam", reads_inbox),
     ],
-    "src/albedo/harness/extensions/alpha/extension.gleam",
+    "src/albedo_ext_alpha/extension.gleam",
     sdk
       <> declare
       <> "pub const uses = [capability.Inbox]\npub fn build() { extension.Extension(\"alpha\", \"\", [], [], extension.no_initialise, tables: [], uses: []) }",
@@ -492,9 +492,9 @@ pub fn main() {
   check_with(
     root,
     [
-      #("src/albedo/harness/extensions/alpha/service.gleam", reads_inbox),
+      #("src/albedo_ext_alpha/service.gleam", reads_inbox),
     ],
-    "src/albedo/harness/extensions/alpha/extension.gleam",
+    "src/albedo_ext_alpha/extension.gleam",
     sdk
       <> declare
       <> "pub const uses = [capability.Inbox]\npub fn build() { #(extension.Extension(\"alpha\", \"\", [], [], extension.no_initialise, tables: [], uses:), extension.Extension(\"beta\", \"\", [], [], extension.no_initialise, tables: [], uses: uses)) }",
@@ -504,14 +504,14 @@ pub fn main() {
     root,
     [
       #(
-        "src/albedo/harness/extensions/alpha/declared.gleam",
+        "src/albedo_ext_alpha/declared.gleam",
         declare <> "pub const uses = [capability.Inbox]",
       ),
-      #("src/albedo/harness/extensions/alpha/service.gleam", reads_inbox),
+      #("src/albedo_ext_alpha/service.gleam", reads_inbox),
     ],
-    "src/albedo/harness/extensions/alpha/extension.gleam",
+    "src/albedo_ext_alpha/extension.gleam",
     sdk
-      <> "import albedo/harness/extensions/alpha/declared\npub fn build() { extension.Extension(\"alpha\", \"\", [], [], extension.no_initialise, tables: [], uses: declared.uses) }",
+      <> "import albedo_ext_alpha/declared\npub fn build() { extension.Extension(\"alpha\", \"\", [], [], extension.no_initialise, tables: [], uses: declared.uses) }",
     0,
   )
   check(
@@ -554,14 +554,14 @@ pub fn main() {
     root,
     [
       #(
-        "src/albedo/harness/extensions/alpha/extension.gleam",
+        "src/albedo_ext_alpha/extension.gleam",
         sdk
           <> declare
           <> "pub const uses = [capability.Inbox]\n"
           <> build("alpha", "alpha", "", "uses:"),
       ),
     ],
-    "src/albedo/harness/extensions/alpha/service.gleam",
+    "src/albedo_ext_alpha/service.gleam",
     sdk <> "pub fn post(daemon: extension.Daemon) { daemon.inbox }",
     0,
   )
@@ -569,7 +569,7 @@ pub fn main() {
     root,
     [
       #(
-        "src/albedo/harness/extensions/alpha/extension.gleam",
+        "src/albedo_ext_alpha/extension.gleam",
         sdk
           <> declare
           <> "pub const uses = [capability.Inbox]\n"
@@ -577,7 +577,7 @@ pub fn main() {
           <> build("beta", "beta", "", "uses: []"),
       ),
     ],
-    "src/albedo/harness/extensions/alpha/service.gleam",
+    "src/albedo_ext_alpha/service.gleam",
     sdk <> "pub fn post(daemon: extension.Daemon) { daemon.inbox }",
     1,
   )
@@ -639,10 +639,10 @@ pub fn main() {
       #(
         "src/albedo_ext_alpha.gleam",
         sdk
-          <> "import albedo/harness/extensions/alpha/extension as alpha\npub fn alpha() -> extension.Extension { alpha.alpha() }\npub fn beta() -> extension.Extension { alpha.beta() }\n",
+          <> "import albedo_ext_alpha/extension as alpha\npub fn alpha() -> extension.Extension { alpha.alpha() }\npub fn beta() -> extension.Extension { alpha.beta() }\n",
       ),
     ],
-    "src/albedo/harness/extensions/alpha/extension.gleam",
+    "src/albedo_ext_alpha/extension.gleam",
     sdk
       <> declare
       <> "pub const uses = [capability.Inbox]\npub const editor_uses = [capability.EditorOverlay]\n"
@@ -721,11 +721,11 @@ pub fn main() {
     root,
     [
       #(
-        "src/albedo/harness/extensions/alpha/other.gleam",
-        "import albedo/harness/extensions/alpha/extension as alpha\npub fn go() { alpha.post }",
+        "src/albedo_ext_alpha/other.gleam",
+        "import albedo_ext_alpha/extension as alpha\npub fn go() { alpha.post }",
       ),
     ],
-    "src/albedo/harness/extensions/alpha/extension.gleam",
+    "src/albedo_ext_alpha/extension.gleam",
     public,
     1,
   )
@@ -775,7 +775,7 @@ pub fn main() {
     root,
     "src/albedo/harness/extensions.gleam",
     sdk
-      <> "import albedo/harness/extensions/alpha/extension as alpha\npub fn installed() { [extension.Extension(..alpha.beta(), plugins: alpha.alpha().plugins)] }",
+      <> "import albedo_ext_alpha/extension as alpha\npub fn installed() { [extension.Extension(..alpha.beta(), plugins: alpha.alpha().plugins)] }",
     2,
   )
 
@@ -785,10 +785,10 @@ pub fn main() {
     sdk
     <> "pub fn prepare(preparation: extension.Preparation) { preparation.editor_overlay() }\n"
   let owner = #(
-    "src/albedo/harness/extensions/alpha/extension.gleam",
+    "src/albedo_ext_alpha/extension.gleam",
     sdk
       <> declare
-      <> "import albedo/harness/extensions/alpha/catalogue\npub const uses = [capability.EditorOverlay]\n"
+      <> "import albedo_ext_alpha/catalogue\npub const uses = [capability.EditorOverlay]\n"
       <> build(
       "alpha",
       "alpha",
@@ -797,9 +797,9 @@ pub fn main() {
     ),
   )
   let installer = #(
-    "src/albedo/harness/extensions/beta/extension.gleam",
+    "src/albedo_ext_beta/extension.gleam",
     sdk
-      <> "import albedo/harness/extensions/alpha/catalogue\n"
+      <> "import albedo_ext_alpha/catalogue\n"
       <> build(
       "beta",
       "beta",
@@ -807,17 +807,11 @@ pub fn main() {
       "uses: []",
     ),
   )
-  check_with(
-    root,
-    [owner],
-    "src/albedo/harness/extensions/alpha/catalogue.gleam",
-    feature,
-    0,
-  )
+  check_with(root, [owner], "src/albedo_ext_alpha/catalogue.gleam", feature, 0)
   check_with(
     root,
     [owner, installer],
-    "src/albedo/harness/extensions/alpha/catalogue.gleam",
+    "src/albedo_ext_alpha/catalogue.gleam",
     feature,
     1,
   )
@@ -828,11 +822,11 @@ pub fn main() {
       owner,
       installer,
       #(
-        "src/albedo/harness/extensions/alpha/catalogue.gleam",
-        "import albedo/harness/extensions/alpha/overlay\npub fn prepare(preparation) { overlay.read(preparation) }",
+        "src/albedo_ext_alpha/catalogue.gleam",
+        "import albedo_ext_alpha/overlay\npub fn prepare(preparation) { overlay.read(preparation) }",
       ),
     ],
-    "src/albedo/harness/extensions/alpha/overlay.gleam",
+    "src/albedo_ext_alpha/overlay.gleam",
     sdk
       <> "pub fn read(preparation: extension.Preparation) { preparation.editor_overlay() }",
     1,
@@ -1156,7 +1150,7 @@ fn check_with(
 }
 
 fn check(root: String, relative: String, source: String, count: Int) {
-  check_at(root, "src/albedo/harness/extensions/" <> relative, source, count)
+  check_at(root, "src/albedo_ext_" <> relative, source, count)
 }
 
 /// Check a source written at a path relative to the fixture root, then

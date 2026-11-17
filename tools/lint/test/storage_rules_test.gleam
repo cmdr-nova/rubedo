@@ -173,7 +173,7 @@ pub fn main() {
   let assert [#("x", Write), #("y", Read)] =
     sql.statement_uses("INSERT INTO 'x' SELECT * FROM 'y' JOIN 'main'.'y' ON 1")
 
-  let alpha = root <> "/src/albedo/harness/extensions/alpha"
+  let alpha = root <> "/src/albedo_ext_alpha"
   let assert Ok(_) = simplifile.create_directory_all(alpha)
   let assert Ok(_) =
     simplifile.write(
@@ -293,7 +293,7 @@ pub fn main() {
     root,
     table_ownership.rule,
     [],
-    "src/albedo/harness/extensions/delta/extension.gleam",
+    "src/albedo_ext_delta/extension.gleam",
     "pub const tables = [\"sessions\"]",
     1,
   )
@@ -301,7 +301,7 @@ pub fn main() {
     root,
     table_ownership.rule,
     [schema_of("alpha", "alpha_items")],
-    "src/albedo/harness/extensions/delta/extension.gleam",
+    "src/albedo_ext_delta/extension.gleam",
     "pub const tables = [\"alpha_items\"]",
     1,
   )
@@ -311,7 +311,7 @@ pub fn main() {
     root,
     table_ownership.rule,
     [schema_of("delta", "delta_items")],
-    "src/albedo/harness/extensions/delta/extension.gleam",
+    "src/albedo_ext_delta/extension.gleam",
     "pub const tables = [\"delta_items\"]",
     0,
   )
@@ -574,8 +574,8 @@ pub fn main() {
   check_with(
     root,
     table_ownership.rule,
-    [#("src/albedo/harness/extensions/gamma/copy.gleam", shared)],
-    "src/albedo/harness/extensions/alpha/copy.gleam",
+    [#("src/albedo_ext_gamma/copy.gleam", shared)],
+    "src/albedo_ext_alpha/copy.gleam",
     shared,
     1,
   )
@@ -584,15 +584,15 @@ pub fn main() {
   check_with(
     root,
     table_ownership.rule,
-    [#("src/albedo/harness/extensions/alpha/twin.gleam", ghost)],
-    "src/albedo/harness/extensions/alpha/copy.gleam",
+    [#("src/albedo_ext_alpha/twin.gleam", ghost)],
+    "src/albedo_ext_alpha/copy.gleam",
     ghost,
     1,
   )
   // Another extension's created table, however it is quoted, and not when
   // only a string literal mentions it.
   let schema = #(
-    "src/albedo/harness/extensions/alpha/schema.gleam",
+    "src/albedo_ext_alpha/schema.gleam",
     "pub const schema = \"CREATE TABLE IF NOT EXISTS alpha_items(id)\"",
   )
   check_with(
@@ -650,7 +650,7 @@ pub fn main() {
     root,
     table_ownership.rule,
     [library],
-    "src/albedo/harness/extensions/rolling/extension.gleam",
+    "src/albedo_ext_rolling/extension.gleam",
     clean,
     0,
   )
@@ -658,7 +658,7 @@ pub fn main() {
     root,
     table_ownership.rule,
     [library],
-    "src/albedo/harness/extensions/snapcompact/extension.gleam",
+    "src/albedo_ext_snapcompact/extension.gleam",
     "pub fn read(db) { storage.rows(db, \"SELECT * FROM rolling_compaction_state\", [], d) }",
     2,
   )
@@ -675,7 +675,7 @@ pub fn main() {
 /// A module of `extension` whose schema creates `table`.
 fn schema_of(extension: String, table: String) -> #(String, String) {
   #(
-    "src/albedo/harness/extensions/" <> extension <> "/schema.gleam",
+    "src/albedo_ext_" <> extension <> "/schema.gleam",
     "pub const schema = \"CREATE TABLE IF NOT EXISTS " <> table <> "(id)\"",
   )
 }
@@ -714,13 +714,7 @@ fn check(
   source: String,
   count: Int,
 ) {
-  check_at(
-    root,
-    make_rule,
-    "src/albedo/harness/extensions/" <> relative,
-    source,
-    count,
-  )
+  check_at(root, make_rule, "src/albedo_ext_" <> relative, source, count)
 }
 
 /// Check a source written at a path relative to the fixture root.

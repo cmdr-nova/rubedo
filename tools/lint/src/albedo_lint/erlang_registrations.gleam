@@ -1,6 +1,6 @@
 //// The Erlang half of the process-wide registration check. glinter reads only
 //// Gleam, so this scans the `.erl` and `.hrl` files under the extensions in
-//// albedo's `src/` and each workspace package's `src/`, the SDK's included,
+//// each workspace package's `src/`, the SDK's included,
 //// for calls to the facilities in `albedo_lint/registrations`.
 //// It is a text scan. Comments, strings, and character literals are blanked
 //// first so they cannot match. A quoted atom reads as its name. `ets:new`
@@ -37,15 +37,12 @@ pub fn check(root: String, entries: List(Allowed)) -> List(Finding) {
     index.workspace_packages(prefix)
     |> list.map(fn(package) { package <> "/src" })
   let found =
-    list.flat_map(
-      ["src/albedo/harness/extensions", ..package_sources],
-      fn(directory) {
-        case simplifile.get_files(prefix <> directory) {
-          Ok(files) -> files
-          Error(_) -> []
-        }
-      },
-    )
+    list.flat_map(package_sources, fn(directory) {
+      case simplifile.get_files(prefix <> directory) {
+        Ok(files) -> files
+        Error(_) -> []
+      }
+    })
     |> list.filter(erlang_file)
     |> list.sort(string.compare)
     |> list.flat_map(fn(file) {

@@ -1,7 +1,7 @@
 //// Installation and lifecycle hooks for the rolling compaction strategy.
 
-import albedo/harness/extensions/rolling/migrations/observation
-import albedo/harness/extensions/rolling/transfer
+import albedo_ext_rolling/migrations/observation
+import albedo_ext_rolling/transfer
 import albedo_rolling as rolling
 import albedo_sdk/compaction
 import albedo_sdk/extension

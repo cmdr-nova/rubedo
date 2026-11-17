@@ -11,8 +11,8 @@ type skillMention struct {
 }
 
 // skillMentionAt finds the $name the cursor is in or just after, where the
-// daemon would read it as a skill mention (src/albedo/harness/extensions/
-// skills/mentions.gleam). Offsets count runes.
+// daemon would read it as a skill mention. See
+// packages/albedo_sdk/src/albedo_sdk/skills/mentions.gleam. Offsets count runes.
 func skillMentionAt(input string, cursor int) (skillMention, bool) {
 	chars := []rune(input)
 	cursor = max(0, min(cursor, len(chars)))

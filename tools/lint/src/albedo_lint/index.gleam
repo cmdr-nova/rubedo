@@ -344,10 +344,7 @@ fn outside_reached(
         layout.is_source(file.0)
         && !layout.is_registry(file.0)
         && layout.extension_of(file.0) == Error(Nil)
-        && {
-          string.contains(file.1, "albedo/harness/extensions/")
-          || string.contains(file.1, layout.extension_package)
-        }
+        && string.contains(file.1, layout.extension_package)
       {
         True ->
           case glance.module(file.1) {

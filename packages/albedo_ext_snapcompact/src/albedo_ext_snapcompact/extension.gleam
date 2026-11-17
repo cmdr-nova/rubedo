@@ -7,10 +7,10 @@
 
 import albedo_clock
 
-import albedo/harness/extensions/snapcompact/transcript
-import albedo/harness/extensions/snapcompact/transfer
 import albedo_bytes/digest
 import albedo_bytes/scalars
+import albedo_ext_snapcompact/transcript
+import albedo_ext_snapcompact/transfer
 import albedo_file
 import albedo_model as types
 import albedo_model/size

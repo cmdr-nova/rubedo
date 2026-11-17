@@ -2,8 +2,8 @@
 //// extension registry (`albedo/harness/extensions`) installs, and the
 //// registry imports only this module.
 
-import albedo/harness/extensions/lcm/extension as lcm
-import albedo/harness/extensions/lcm/memory as lcm_memory
+import albedo_ext_lcm/extension as lcm
+import albedo_ext_lcm/memory as lcm_memory
 import albedo_sdk/extension
 
 pub fn extension() -> extension.Extension {

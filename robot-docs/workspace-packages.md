@@ -345,13 +345,11 @@ such as
 [`albedo_ext_checklist`](../packages/albedo_ext_checklist/src/albedo_ext_checklist.gleam),
 exports the constructors the registry installs.
 
-The tool, provider and feature extensions use their package's module prefix: the
-source `packages/albedo_ext_checklist/src/albedo_ext_checklist/ledger.gleam`
-defines `albedo_ext_checklist/ledger`, compiled as
-`albedo_ext_checklist@ledger`. The compaction extensions still use
-`albedo/harness/extensions/<dir>/`. Each rename updates the boot and ready
-lists, probes and lint paths, while preserving constructor tags, field order,
-arity and preloads. Run the
+Every extension uses its package's module prefix: the source
+`packages/albedo_ext_checklist/src/albedo_ext_checklist/ledger.gleam` defines
+`albedo_ext_checklist/ledger`, compiled as `albedo_ext_checklist@ledger`. Each
+rename updates the boot and ready lists, probes and lint paths, while preserving
+constructor tags, field order, arity and preloads. Run the
 [persisted-term checks](migrations.md#persisted-terms) without re-recording
 fixtures. An extension's Erlang binding is the exception: it sits at the top of
 its package's `src/` and takes the package's name, as memory's
@@ -399,11 +397,10 @@ Two packages implement AWS protocols for the Bedrock extension.
 
 Albedo depends on packages. A package never imports albedo. The compiler
 enforces this: a path dependency compiles with only its own declared
-dependencies, so an import of a root-owned module fails to build. Extension
-modules that kept their `albedo/harness/extensions/...` names still belong to
-their packages. Gleam warns when a package imports a package it reaches only
-through another one, and the package check builds with warnings as errors, so
-each package declares every package it imports.
+dependencies, so an import of a root-owned module fails to build. Gleam warns
+when a package imports a package it reaches only through another one, and the
+package check builds with warnings as errors, so each package declares every
+package it imports.
 
 ### Layers
 

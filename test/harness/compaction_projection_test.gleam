@@ -8,11 +8,11 @@ import albedo_sdk/session_info
 
 import albedo/daemon/conversation
 import albedo/harness/extensions
-import albedo/harness/extensions/lcm/extension as lcm_extension
-import albedo/harness/extensions/lcm/memory
-import albedo/harness/extensions/rolling/extension as rolling_extension
-import albedo/harness/extensions/snapcompact/extension as snapcompact
 import albedo/harness/runtime
+import albedo_ext_lcm/extension as lcm_extension
+import albedo_ext_lcm/memory
+import albedo_ext_rolling/extension as rolling_extension
+import albedo_ext_snapcompact/extension as snapcompact
 import albedo_lcm as lcm
 import albedo_model as types
 import albedo_rolling as rolling

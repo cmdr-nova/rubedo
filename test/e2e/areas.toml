@@ -56,7 +56,7 @@
   "move_versions_test.py",
 ]
 # What a transfer carries, and the reference build moves are checked against.
-"packages/albedo_ext_*/src/albedo/harness/extensions/*/transfer.gleam" = [
+"packages/albedo_ext_*/src/albedo_ext_*/transfer.gleam" = [
   "transfer_test.py",
   "transfer_activation_test.py",
   "move_test.py",
@@ -371,17 +371,17 @@
   "compaction_test.py",
 ]
 "packages/albedo_models_dev/**" = ["model_catalogs_test.py", "daemon_test.py"]
-"packages/albedo_ext_lcm/src/albedo/harness/extensions/lcm/**" = [
+"packages/albedo_ext_lcm/src/albedo_ext_lcm/**" = [
   "compaction_progress_test.py",
   "lcm_preparation_test.py",
 ]
-"packages/albedo_ext_rolling/src/albedo/harness/extensions/rolling/**" = [
+"packages/albedo_ext_rolling/src/albedo_ext_rolling/**" = [
   "compaction_progress_test.py",
 ]
 "packages/albedo_ext_notes/src/albedo_ext_notes/**" = [
   "compaction_progress_test.py",
 ]
-"packages/albedo_ext_persistent_agent/src/albedo/harness/extensions/persistent_agent/**" = [
+"packages/albedo_ext_persistent_agent/src/albedo_ext_persistent_agent/**" = [
   "persistent_agent_test.py",
   "compaction_progress_test.py",
 ]
@@ -1240,7 +1240,7 @@
 # An extension package that kept its modules' names, which the harness rule
 # above covered before it moved, and the rest of the package: its manifest,
 # its configuration and its unit tests.
-"packages/albedo_ext_*/src/albedo/harness/**" = [
+"packages/albedo_ext_*/src/albedo_ext_*/**" = [
   "integration_test.py",
   "context_test.py",
   "prompt_test.py",

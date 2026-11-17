@@ -14,13 +14,11 @@ import simplifile
 pub fn main() {
   let assert [root] = argv.load().arguments
   let directory =
-    root
-    <> "/packages/albedo_ext_alpha/src/albedo/harness/extensions/alpha/nested"
+    root <> "/packages/albedo_ext_alpha/src/albedo_ext_alpha/nested"
   let assert Ok(_) = simplifile.create_directory_all(directory)
   let assert Ok(_) =
     simplifile.write(directory <> "/alpha_native.erl", "-module(alpha_native).")
-  let other =
-    root <> "/packages/albedo_ext_beta/src/albedo/harness/extensions/beta"
+  let other = root <> "/packages/albedo_ext_beta/src/albedo_ext_beta"
   let assert Ok(_) = simplifile.create_directory_all(other)
   let assert Ok(_) =
     simplifile.write(other <> "/beta_native.erl", "-module(beta_native).")
@@ -86,14 +84,14 @@ pub fn main() {
     root,
     core_extension_import.rule,
     "src/albedo/daemon/forms.gleam",
-    "import albedo/harness/extensions/beta/helper as aliased\nimport albedo/harness/extensions/beta/types.{type Thing, make}\nimport albedo/harness/extensions/beta/multi.{\n  type Other,\n  build,\n}",
+    "import albedo_ext_beta/helper as aliased\nimport albedo_ext_beta/types.{type Thing, make}\nimport albedo_ext_beta/multi.{\n  type Other,\n  build,\n}",
     3,
   )
   check_at(
     root,
     core_extension_import.rule,
     "src/albedo/harness/extensions_index.gleam",
-    "import albedo/harness/extensions/beta/helper",
+    "import albedo_ext_beta/helper",
     1,
   )
   let assert Ok(_) =
@@ -131,7 +129,7 @@ pub fn main() {
     root,
     core_extension_import.rule,
     "alpha/core.gleam",
-    "import albedo/harness/extensions/beta/extension",
+    "import albedo_ext_beta/extension",
     0,
   )
   check(
@@ -193,7 +191,7 @@ pub fn main() {
     1,
   )
   let source =
-    "import albedo/daemon/mail as mailbox\nimport albedo/harness/runtime/catalog.{type Catalog}\nimport albedo/harness/extensions/beta/helper\n@external(erlang, \"alpha_native\", \"run\")\npub fn run() -> Nil"
+    "import albedo/daemon/mail as mailbox\nimport albedo/harness/runtime/catalog.{type Catalog}\nimport albedo_ext_beta/helper\n@external(erlang, \"alpha_native\", \"run\")\npub fn run() -> Nil"
   let assert Ok(_) = simplifile.create_directory_all(root <> "/test")
   let assert Ok(_) = simplifile.write(root <> "/test/copy.gleam", source)
   let assert Ok(_) = simplifile.write(other <> "/copy.gleam", source)
@@ -210,7 +208,7 @@ fn check(
   check_at(
     root,
     make_rule,
-    "packages/albedo_ext_alpha/src/albedo/harness/extensions/" <> relative,
+    "packages/albedo_ext_alpha/src/albedo_ext_" <> relative,
     source,
     count,
   )

@@ -16,13 +16,13 @@ import albedo/daemon/session_control
 import albedo/harness/extension/composition
 import albedo/harness/extension/selection
 import albedo/harness/extensions
-import albedo/harness/extensions/lcm/memory as lcm_memory
-import albedo/harness/extensions/persistent_agent/extension as persistent_agent
-import albedo/harness/extensions/snapcompact/extension as snapcompact
 import albedo/harness/kernel/base
 import albedo/harness/kernel/resources
 import albedo/harness/runtime
 import albedo/harness/worktree
+import albedo_ext_lcm/memory as lcm_memory
+import albedo_ext_persistent_agent/extension as persistent_agent
+import albedo_ext_snapcompact/extension as snapcompact
 import albedo_lcm/graph
 import albedo_model as types
 import albedo_rolling as rolling

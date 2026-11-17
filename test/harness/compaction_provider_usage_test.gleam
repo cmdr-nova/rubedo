@@ -2,8 +2,8 @@
 //// requires the optional native renderer. Projecting tests the decision itself.
 
 import albedo/harness/extensions
-import albedo/harness/extensions/snapcompact/extension as snapcompact
 import albedo/harness/runtime
+import albedo_ext_snapcompact/extension as snapcompact
 import albedo_model as types
 import albedo_model/size
 import albedo_sdk/compaction

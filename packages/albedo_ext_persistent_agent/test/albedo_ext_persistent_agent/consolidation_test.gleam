@@ -2,7 +2,7 @@
 //// folds and levels, and in what a merge is asked to write, which a fake
 //// provider run reaches only a few steps of.
 
-import albedo/harness/extensions/persistent_agent/consolidation.{
+import albedo_ext_persistent_agent/consolidation.{
   Done, Groups, Half, Memory, Merge, Pairs, Quarter, Sized, Third,
 }
 import albedo_model/size

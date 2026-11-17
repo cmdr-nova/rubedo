@@ -82,9 +82,7 @@ daemon exposes them through its settings resources. See
 ## SDK imports and native bindings
 
 An extension belongs to the module path `albedo_ext_<dir>/` and its top module,
-`albedo_ext_<dir>`, which exports every constructor the directory builds. During
-the rename, remaining packages keep the module path
-`albedo/harness/extensions/<dir>/`. The
+`albedo_ext_<dir>`, which exports every constructor the directory builds. The
 [registry](../src/albedo/harness/extensions.gleam) imports only these top
 modules. Every extension is the workspace package `albedo_ext_<dir>`, which
 keeps both under its `src/`, such as

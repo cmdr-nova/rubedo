@@ -43,13 +43,12 @@ so `packages/albedo_sdk/src/albedo_sdk/capability.gleam` defines
 `albedo_sdk/capability`. Tests define no module and are not source. The SDK's
 modules are `albedo_sdk` and `albedo_sdk/...`; `layout.is_sdk_module` decides,
 and rules ask it rather than match a prefix. An extension is the one a module
-path names under `albedo/harness/extensions/<dir>/`, or `albedo_ext_<dir>` and
-the modules under it, and every source of the package `albedo_ext_<dir>`, its
-Erlang included, belongs to `<dir>`. A shared extension library is one of
-`layout.libraries`, such as `albedo_lcm`, with the modules under it; it belongs
-to no extension, and `layout.library_tables` names the extension directory that
-owns its tables. The extension registry is the module
-`albedo/harness/extensions`.
+path names under `albedo_ext_<dir>`, including its top module, and every source
+of the package `albedo_ext_<dir>`, its Erlang included, belongs to `<dir>`. A
+shared extension library is one of `layout.libraries`, such as `albedo_lcm`,
+with the modules under it; it belongs to no extension, and
+`layout.library_tables` names the extension directory that owns its tables. The
+extension registry is the module `albedo/harness/extensions`.
 
 Rules, the [lint index](../tools/lint/src/albedo_lint/index.gleam), and the
 [capability table](#extension-capability-rule) decide through these functions.
@@ -59,9 +58,9 @@ A rename changes a module path, and the step that renames a module updates the
 lint's module paths with it. The rule tests in
 [package_rules_test.gleam](../tools/lint/test/package_rules_test.gleam) write
 fixtures where the SDK and extensions live: the SDK in its package, and an
-extension package under both module namings. They check that each forbidden core
-import, binding, registration, raw store use, table, clock read, text cut, text
-decision, and token estimate is still refused there, that the real SDK's
+extension package under its package module name. They check that each forbidden
+core import, binding, registration, raw store use, table, clock read, text cut,
+text decision, and token estimate is still refused there, that the real SDK's
 capability table loads from the package, and that the index finds the extensions
 already in packages, with their tables, constructors and declared capabilities,
 in the checkout.

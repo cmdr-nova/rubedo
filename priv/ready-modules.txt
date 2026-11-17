@@ -55,11 +55,6 @@ albedo@harness@extension@composition
 albedo@harness@extension@selection
 albedo@harness@extension_cache
 albedo@harness@extensions
-albedo@harness@extensions@lcm@extension
-albedo@harness@extensions@persistent_agent@extension
-albedo@harness@extensions@persistent_agent@failures
-albedo@harness@extensions@rolling@migrations@observation
-albedo@harness@extensions@snapcompact@extension
 albedo@harness@host_install
 albedo@harness@kernel
 albedo@harness@kernel@base
@@ -101,6 +96,7 @@ albedo_ext_discord@transfer
 albedo_ext_exa@extension
 albedo_ext_imagegen@calls
 albedo_ext_imagegen@extension
+albedo_ext_lcm@extension
 albedo_ext_links@ledger
 albedo_ext_mail@extension
 albedo_ext_mcp@extension
@@ -115,10 +111,14 @@ albedo_ext_paperclips@migrations@revision
 albedo_ext_paperclips@migrations@scope
 albedo_ext_paperclips@migrations@title
 albedo_ext_perplexity@search
+albedo_ext_persistent_agent@extension
+albedo_ext_persistent_agent@failures
 albedo_ext_remote@extension
+albedo_ext_rolling@migrations@observation
 albedo_ext_schedule@ledger
 albedo_ext_schedule@migrations@revision
 albedo_ext_skills@loads
+albedo_ext_snapcompact@extension
 albedo_ext_warm@extension
 albedo_ext_webhooks@extension
 albedo_ext_webhooks@ledger
