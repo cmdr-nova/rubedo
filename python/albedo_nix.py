@@ -38,7 +38,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, NoReturn, NotRequired, TypedDict, cast
 from urllib.parse import quote
 
 # the first line albedo_shims.NIX writes after its shebang, in every generation
@@ -89,8 +89,28 @@ REFUSED = (
     "or set ALBEDO_PLAIN_NIX=1 to copy anyway."
 )
 
-# what a dev shell does to an environment: "set", "prepend", and "unset"
-Change = dict[str, Any]
+
+class Change(TypedDict):
+    """What a dev shell does to an environment."""
+
+    set: dict[str, str]
+    prepend: dict[str, str]
+    unset: list[str]
+
+
+class FlagTable(TypedDict):
+    flags: dict[str, int]
+    short: dict[str, str]
+    args: list[str]
+    commands: dict[str, FlagTable]
+
+
+class _ShellRecord(TypedDict):
+    ref: str
+    delta: Change
+    profile: str
+    format: str
+    created: NotRequired[float]
 
 
 class NixError(RuntimeError):
@@ -186,19 +206,19 @@ def _home() -> Path:
 # ---- reading a command line ----
 
 
-def flag_table(nix: str) -> dict[str, Any]:
+def flag_table(nix: str) -> FlagTable:
     """nix's commands and the arity of each flag, from `nix __dump-cli`,
     kept per nix binary."""
     binary = os.path.realpath(nix)
     cache = _home() / "cache" / "nix-cli"
     entry = cache / (hashlib.sha256(binary.encode()).hexdigest()[:32] + ".json")
     try:
-        return json.loads(entry.read_text())
+        return cast(FlagTable, json.loads(entry.read_text()))
     except (OSError, ValueError):
         pass
     dump = json.loads(_step([binary, "__dump-cli"], None, "nix __dump-cli"))["args"]
 
-    def node(command: dict[str, Any]) -> dict[str, Any]:
+    def node(command: dict[str, Any]) -> FlagTable:
         flags = command.get("flags", {})
         return {
             "flags": {name: flag.get("arity") or 0 for name, flag in flags.items()},
@@ -245,7 +265,7 @@ class Command:
         return self.named[-1] + 1 if self.named else 0
 
 
-def read(words: list[str], table: dict[str, Any]) -> Command:
+def read(words: list[str], table: FlagTable) -> Command:
     """The command `words` (nix's arguments) spell, or Unreadable."""
     node, path, named = table, [], []
     positional: list[int] = []
@@ -513,7 +533,7 @@ def delta(
 
 def applied(change: Change, base: dict[str, str]) -> dict[str, str]:
     """`base` as the dev shell leaves it."""
-    unset = set(change.get("unset", ()))
+    unset = set(change.get("unset", []))
     environment = {name: value for name, value in base.items() if name not in unset}
     environment.update(change.get("set", {}))
     for name, prefix in change.get("prepend", {}).items():
@@ -587,10 +607,10 @@ def _cache() -> Path:
     return _home() / "cache" / "nix-develop"
 
 
-def _cached(key: str, ttl: float | None) -> dict[str, Any] | None:
+def _cached(key: str, ttl: float | None) -> _ShellRecord | None:
     entry = _cache() / f"{key}.json"
     try:
-        record = json.loads(entry.read_text())
+        record = cast(_ShellRecord, json.loads(entry.read_text()))
     except (OSError, ValueError):
         return None
     if record.get("format") != FORMAT:
@@ -603,7 +623,7 @@ def _cached(key: str, ttl: float | None) -> dict[str, Any] | None:
     return record
 
 
-def _keep(key: str, record: dict[str, Any]) -> None:
+def _keep(key: str, record: _ShellRecord) -> None:
     """Store a shell, then drop the least recently used past CACHE_LIMIT."""
     cache = _cache()
     temporary = cache / f".{key}.{os.getpid()}"
@@ -641,34 +661,34 @@ def dev_shell(nix: str, installable: str, cwd: Path) -> Change | None:
     with (_cache() / f"{key}.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         record = _cached(key, ttl)  # built while this one waited
-        if record is None:
-            arguments = [installable]
-            if flake is not None:
-                ref = flake_ref(flake)
-                arguments = [ref + hash_ + attribute]
-                if flake.copied:
-                    arguments += [
-                        "--output-lock-file",
-                        str(flake.directory / "flake.lock"),
-                    ]
-            print(
-                f"{NOTE} building the dev shell for {where or installable}; "
-                "later runs reuse it until its nix files change",
-                file=sys.stderr,
-            )
-            change = capture(nix, arguments, _cache() / key, where)
-            record = {
-                "ref": arguments[0],
-                "delta": change,
-                "profile": key,
-                "format": FORMAT,
-            }
-            _keep(key, record)
-            # nix may have written the lock file it locked, a shell file too
-            if flake is not None and (written := _key(flake, attribute)) != key:
-                _keep(written, record)
-            return change
-    return record["delta"]
+        if record is not None:
+            return record["delta"]
+        arguments = [installable]
+        if flake is not None:
+            ref = flake_ref(flake)
+            arguments = [ref + hash_ + attribute]
+            if flake.copied:
+                arguments += [
+                    "--output-lock-file",
+                    str(flake.directory / "flake.lock"),
+                ]
+        print(
+            f"{NOTE} building the dev shell for {where or installable}; "
+            "later runs reuse it until its nix files change",
+            file=sys.stderr,
+        )
+        change = capture(nix, arguments, _cache() / key, where)
+        captured: _ShellRecord = {
+            "ref": arguments[0],
+            "delta": change,
+            "profile": key,
+            "format": FORMAT,
+        }
+        _keep(key, captured)
+        # nix may have written the lock file it locked, a shell file too
+        if flake is not None and (written := _key(flake, attribute)) != key:
+            _keep(written, captured)
+        return change
 
 
 # ---- the shim ----

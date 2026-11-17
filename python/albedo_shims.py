@@ -26,6 +26,7 @@ from __future__ import annotations
 import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 CARGO = r"""#!/bin/sh
@@ -93,10 +94,18 @@ def _directory(needs: str) -> Path:
         directory.mkdir(parents=True, exist_ok=True)
         shim = directory / name
         if not shim.is_file() or shim.read_text() != script:
-            temporary = directory / f".{name}.{os.getpid()}"
-            temporary.write_text(script)
-            temporary.chmod(0o755)
-            temporary.replace(shim)
+            temporary: Path | None = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    mode="w", prefix=f".{name}.", dir=directory, delete=False
+                ) as file:
+                    temporary = Path(file.name)
+                    file.write(script)
+                    os.fchmod(file.fileno(), 0o755)
+                temporary.replace(shim)
+            finally:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
         _written.add(directory)
     return directory
 

@@ -35,6 +35,14 @@ _direnv: str | None = None
 _loaded = False
 
 
+def _decode_export(stdout: str) -> dict[str, object]:
+    try:
+        change: object = json.loads(stdout)
+    except json.JSONDecodeError:
+        return {}
+    return change if isinstance(change, dict) else {}
+
+
 def refresh() -> None:
     """Load, reload or unload the .envrc for the kernel's folder, printing what
     direnv says when something changed. Never raises: a job started without
@@ -65,7 +73,8 @@ def refresh() -> None:
         print(f"direnv: could not run {_direnv}: {error}")
         return
     stderr = COLOUR.sub("", done.stderr)
-    blocked = any(BLOCKED.fullmatch(line.strip()) for line in stderr.splitlines())
+    lines = stderr.splitlines()
+    blocked = any(BLOCKED.fullmatch(line.strip()) for line in lines)
     if blocked and _loaded:
         # A changed .envrc is blocked, but direnv's JSON still describes the
         # old environment. Ask direnv to leave it from a directory with no
@@ -80,25 +89,22 @@ def refresh() -> None:
                     text=True,
                     timeout=TIMEOUT,
                 )
-            change = json.loads(unload.stdout) if unload.stdout.strip() else {}
-        except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+            change = _decode_export(unload.stdout)
+        except (OSError, subprocess.TimeoutExpired):
             change = {}
     else:
-        try:
-            change = json.loads(done.stdout) if done.stdout.strip() else {}
-        except json.JSONDecodeError:
-            change = {}
-    for name, value in change.items() if isinstance(change, dict) else ():
+        change = _decode_export(done.stdout)
+    for name, value in change.items():
         if value is None:
             os.environ.pop(name, None)
         elif isinstance(value, str):
             os.environ[name] = value
     _loaded = "DIRENV_DIR" in os.environ
-    for line in stderr.splitlines():
-        blocked = BLOCKED.fullmatch(line.strip())
-        if blocked:
+    for line in lines:
+        match = BLOCKED.fullmatch(line.strip())
+        if match:
             # the person allows it, not the model
-            line = f"direnv: {blocked[1]} is not allowed, so jobs start without it until the person allows it"
+            line = f"direnv: {match[1]} is not allowed, so jobs start without it until the person allows it"
         if line.strip():
             print(line)
 
