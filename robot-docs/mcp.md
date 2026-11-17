@@ -160,8 +160,9 @@ through the bundle's API and these seams, not through process internals.
 ## Editor servers over ACP
 
 `editor-mcp` obtains the editor's session overlay and uses `editor_mcp` routes.
-Its overlay and catalogues live in daemon memory. The editor cannot reuse a
-configured server name. See `editor_extension` and `prepare_editor` in
+Its overlay and catalogues live in daemon memory. Daemon settings take
+precedence when an editor forwards a server with the same name. See
+`editor_extension` and `prepare_editor` in
 [extension.gleam](../extensions/mcp/src/albedo_ext_mcp/extension.gleam), and
 [ACP](acp.md).
 

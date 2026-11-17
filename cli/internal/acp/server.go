@@ -1,3 +1,4 @@
+// Package acp serves editor requests over the Agent Client Protocol.
 package acp
 
 import (
@@ -55,8 +56,8 @@ type adapter struct {
 	connect         Connector
 	sessions        map[string]*session
 	attachmentTails map[string]chan struct{}
-	token           string
 	watch           streamFunc
+	token           string
 	workers         sync.WaitGroup
 	setupMu         sync.Mutex
 	mu              sync.Mutex
@@ -252,7 +253,7 @@ func (a *adapter) setup(message request) {
 		a.respond(message.ID, nil, refusal)
 		return
 	}
-	servers, refusal := decodeMCPServers(params.mcpServers)
+	servers, refusal := a.decodeMCPServers(params.mcpServers)
 	if refusal != nil {
 		a.respond(message.ID, nil, refusal)
 		return

@@ -190,12 +190,19 @@ pub type Rejection {
   Conflict(String)
 }
 
-/// Overlay names are unique, commands absolute, env names unique per server,
-/// and no name may shadow a server configured for every session.
-pub fn validate(
+/// Reject duplicate editor names before dropping servers supplied by daemon settings.
+pub fn resolve_servers(
   servers: List(McpServer),
   configured: List(String),
-) -> Result(Nil, Rejection) {
+) -> Result(List(McpServer), Rejection) {
+  use _ <- result.try(
+    case unique(list.map(servers, fn(server) { server.name })) {
+      True -> Ok(Nil)
+      False -> Error(Conflict("two MCP servers share a name"))
+    },
+  )
+  let servers =
+    list.filter(servers, fn(server) { !list.contains(configured, server.name) })
   use _ <- result.try(
     list.try_each(servers, fn(server) {
       use _ <- result.try(case string.starts_with(server.command, "/") {
@@ -214,13 +221,7 @@ pub fn validate(
       }
     }),
   )
-  let names = list.map(servers, fn(server) { server.name })
-  case unique(names), list.find(names, list.contains(configured, _)) {
-    False, _ -> Error(Conflict("two MCP servers share a name"))
-    True, Ok(name) ->
-      Error(Conflict("MCP server " <> name <> " is already configured"))
-    True, Error(_) -> Ok(Nil)
-  }
+  Ok(servers)
 }
 
 fn unique(names: List(String)) -> Bool {

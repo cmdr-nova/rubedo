@@ -481,26 +481,66 @@ class AcpCreationTests(AcpSessionCase):
         )
         self.assertEqual(self.session_ids(), before)
 
-    def test_non_stdio_mcp_servers_are_rejected_before_any_session_exists(self):
+    def test_mixed_editor_servers_survive_reopen(self):
+        configured = {
+            "transport": "stdio",
+            "command": sys.executable,
+            "arguments": [str(SERVER)],
+        }
+        for group, patch in (
+            ("mcp", {"definitions": {"shared": configured}}),
+            ("extensions", {"defaults": {"mcp": True}}),
+        ):
+            route = f"/settings/{group}"
+            with self.app.api(route) as response:
+                etag = response.headers["ETag"]
+            self.app.api(
+                route, patch, method="PATCH", headers={"If-Match": etag}
+            ).close()
+        servers = [
+            {
+                "type": "http",
+                "name": "remote",
+                "url": "https://example.invalid/mcp",
+                "headers": [],
+            },
+            {
+                "name": "shared",
+                "command": "/nonexistent/shadowed",
+                "args": [],
+                "env": [],
+            },
+            {
+                "name": "editor",
+                "command": sys.executable,
+                "args": [str(SERVER)],
+                "env": [],
+            },
+        ]
         client = self.connect()
         self.initialize(client)
-        before = self.session_ids()
-        for kind in ("http", "sse"):
-            with self.subTest(kind=kind):
-                server = {
-                    "type": kind,
-                    "name": "remote",
-                    "url": "https://example.invalid/mcp",
-                    "headers": [],
-                }
-                self.assertError(
-                    client.request(
-                        "session/new",
-                        {"cwd": str(self.workspace), "mcpServers": [server]},
-                    ),
-                    -32602,
-                )
-        self.assertEqual(self.session_ids(), before)
+        session = self.new_session(client, servers=servers)
+        client.close()
+        self.wait_detached(session)
+        reopened = self.connect()
+        self.initialize(reopened)
+        self.result(
+            reopened.request(
+                "session/load",
+                {
+                    "cwd": str(self.workspace),
+                    "sessionId": session,
+                    "mcpServers": servers,
+                },
+            )
+        )
+        self.assertEqual(
+            self.stop_reason(self.prompt(reopened, session, text_block("hello"))),
+            "end_turn",
+        )
+        operations = mcp_operations(self.provider.requests[0]["request"])
+        self.assertIn("shared/echo", operations)
+        self.assertIn("editor/echo", operations)
 
 
 @exclusive_class

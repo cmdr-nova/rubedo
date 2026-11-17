@@ -2,6 +2,7 @@ package acp
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 
 	"albedo/cli/internal/daemon/protocol"
@@ -28,23 +29,68 @@ func parseSetup(message request) (setupParams, *rpcError) {
 	return setupParams{cwd: raw.Cwd, sessionID: raw.SessionID, mcpServers: raw.MCPServers}, nil
 }
 
-func decodeMCPServers(raw []json.RawMessage) ([]protocol.ACPMCPServer, *rpcError) {
+func (a *adapter) decodeMCPServers(raw []json.RawMessage) ([]protocol.ACPMCPServer, *rpcError) {
 	servers := make([]protocol.ACPMCPServer, 0, len(raw))
-	for _, item := range raw {
+	names := make(map[string]bool, len(raw))
+	for i, item := range raw {
 		var fields map[string]json.RawMessage
-		var server protocol.ACPMCPServer
-		if json.Unmarshal(item, &fields) != nil || fields["type"] != nil ||
-			json.Unmarshal(item, &server) != nil || server.Name == "" ||
-			!filepath.IsAbs(server.Command) || fields["args"] == nil || fields["env"] == nil {
-			return nil, invalidParams("Only valid stdio MCP servers are supported")
+		var name string
+		if json.Unmarshal(item, &fields) != nil || json.Unmarshal(fields["name"], &name) != nil || name == "" {
+			return nil, invalidParams(fmt.Sprintf("mcpServers[%d].name must be a non-empty string", i))
 		}
-		if server.Args == nil {
-			server.Args = []string{}
+		if names[name] {
+			return nil, problem(-32602, "mcp_overlay_conflict", fmt.Sprintf("Duplicate editor MCP server %q", name))
 		}
-		if server.Env == nil {
-			server.Env = []protocol.ACPEnvVariable{}
+		names[name] = true
+		if kind, present := fields["type"]; present {
+			var transport string
+			if json.Unmarshal(kind, &transport) != nil || (transport != "http" && transport != "sse") {
+				return nil, invalidParams(fmt.Sprintf("MCP server %q has an unrecognized type", name))
+			}
+			a.note("skipping MCP server %q: unsupported %s transport", name, transport)
+			continue
+		}
+		server, refusal := decodeStdio(name, fields)
+		if refusal != nil {
+			return nil, refusal
 		}
 		servers = append(servers, server)
 	}
 	return servers, nil
+}
+
+func decodeStdio(name string, fields map[string]json.RawMessage) (protocol.ACPMCPServer, *rpcError) {
+	server := protocol.ACPMCPServer{Name: name, Args: []string{}, Env: []protocol.ACPEnvVariable{}}
+	invalid := func(reason string) (protocol.ACPMCPServer, *rpcError) {
+		return protocol.ACPMCPServer{}, invalidParams(fmt.Sprintf("MCP server %q: %s", name, reason))
+	}
+	if json.Unmarshal(fields["command"], &server.Command) != nil || !filepath.IsAbs(server.Command) {
+		return invalid("command must be an absolute path")
+	}
+	var args []*string
+	if json.Unmarshal(fields["args"], &args) != nil {
+		return invalid("args must be an array of strings")
+	}
+	for i, arg := range args {
+		if arg == nil {
+			return invalid(fmt.Sprintf("args[%d] must be a string", i))
+		}
+		server.Args = append(server.Args, *arg)
+	}
+	var env []struct {
+		Value *string `json:"value"`
+		Name  string  `json:"name"`
+	}
+	if json.Unmarshal(fields["env"], &env) != nil {
+		return invalid("env must contain string name/value pairs")
+	}
+	seen := make(map[string]bool, len(env))
+	for i, pair := range env {
+		if pair.Name == "" || pair.Value == nil || seen[pair.Name] {
+			return invalid(fmt.Sprintf("env[%d] requires a unique non-empty name and a string value", i))
+		}
+		seen[pair.Name] = true
+		server.Env = append(server.Env, protocol.ACPEnvVariable{Name: pair.Name, Value: *pair.Value})
+	}
+	return server, nil
 }

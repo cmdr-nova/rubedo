@@ -105,15 +105,19 @@ own session through the compaction route. A client without a token still gets
 
 ## MCP overlays
 
-The editor can supply MCP servers as a session overlay.
-[`acp.validate`](../apps/albedo/src/albedo/acp/acp.gleam) requires absolute
-command paths, unique server names, and unique environment variable names per
-server. Overlay names cannot shadow globally configured server names.
-[`http_acp.validate_and_probe_overlay`](../apps/albedo/src/albedo/http/http_acp.gleam)
-reads those names from the installed `McpServersPlugin` and starts candidates
-with the installed `EditorMcpPlugin`. Both answer while their extensions are
-disabled. Without an `McpServersPlugin`, no names are reserved. Without an
-`EditorMcpPlugin`, a non-empty overlay fails with `409 mcp_overlay_failed`. See
+The Go adapter forwards stdio MCP servers. It skips unsupported HTTP and SSE
+servers and writes a diagnostic for each one.
+
+On create and reattach, the daemon rejects duplicate editor names, then drops
+editor servers whose names appear in the installed `McpServersPlugin` settings.
+Only the remaining servers need absolute command paths and unique environment
+variable names per server. The daemon compares, probes, fingerprints, and stores
+this effective overlay. If all names are configured, the editor overlay is
+empty. [`http_acp`](../apps/albedo/src/albedo/http/http_acp.gleam) starts
+candidates with the installed `EditorMcpPlugin`. Both answer while their
+extensions are disabled. Without an `McpServersPlugin`, no names are reserved.
+Without an `EditorMcpPlugin`, a non-empty overlay fails with
+`409 mcp_overlay_failed`. See
 [plugins](plugins.md#mcp-settings-and-editor-probes). The daemon stores keyed
 fingerprints of server configuration, while the live overlay is held by the
 attachment actor.

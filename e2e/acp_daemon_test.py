@@ -616,9 +616,29 @@ class AcpOverlayValidationTest(unittest.TestCase):
         )
         self.patch_settings("mcp", {"definitions": {"shared": configured}})
         editor = AcpClient(self.app)
+        marker = self.app.workspace / "shadowed-command-started"
+        shadowed = {
+            **fake_server("shared"),
+            "args": [
+                "-c",
+                "import pathlib, sys; pathlib.Path(sys.argv[1]).touch()",
+                str(marker),
+            ],
+        }
+        session, _ = editor.create(servers=[shadowed, fake_server()])
+        editor.create(session, servers=[fake_server()])
+        editor.attach(session, servers=[shadowed])
+        self.app.restart(crash=True)
+        editor.attach(session, servers=[shadowed])
+        with sqlite3.connect(self.app.home / "albedo.sqlite") as db:
+            (identities,) = db.execute(
+                "SELECT acp_overlay_identities FROM sessions WHERE id = ?", (session,)
+            ).fetchone()
+        self.assertEqual(json.loads(identities), [])
+        self.assertFalse(marker.exists())
         refused(
             self,
-            lambda: editor.create(servers=[fake_server("shared")]),
+            lambda: editor.attach(session, servers=[shadowed, shadowed]),
             409,
             "mcp_overlay_conflict",
         )

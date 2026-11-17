@@ -230,15 +230,11 @@ fn overlay_failed(detail: String) -> sdk_http_api.Failure {
   sdk_http_api.Failure(409, "mcp_overlay_failed", detail)
 }
 
-/// Validate a candidate overlay and start every server once. Nothing is
-/// published; a failure leaves the session as it was. The installed MCP
-/// extensions name the configured servers and start the candidates, whether
-/// or not they are enabled.
-pub fn validate_and_probe_overlay(
+/// Resolve the editor servers against the installed MCP settings contribution.
+pub fn resolve_servers(
   installed: List(extension.Extension),
   servers: List(editor_mcp.McpServer),
-  workspace: String,
-) -> Result(acp_attachments.Catalogues, sdk_http_api.Failure) {
+) -> Result(List(editor_mcp.McpServer), sdk_http_api.Failure) {
   use configured <- result.try(
     case extension.mcp_servers(installed) {
       Some(configured) -> configured.names()
@@ -246,16 +242,22 @@ pub fn validate_and_probe_overlay(
     }
     |> result.map_error(sdk_http_api.Failure(503, "daemon_unavailable", _)),
   )
-  use _ <- result.try(
-    acp.validate(servers, configured)
-    |> result.map_error(fn(rejection) {
-      case rejection {
-        acp.Invalid(detail) -> sdk_http_api.invalid(detail)
-        acp.Conflict(detail) ->
-          sdk_http_api.Failure(409, "mcp_overlay_conflict", detail)
-      }
-    }),
-  )
+  acp.resolve_servers(servers, configured)
+  |> result.map_error(fn(rejection) {
+    case rejection {
+      acp.Invalid(detail) -> sdk_http_api.invalid(detail)
+      acp.Conflict(detail) ->
+        sdk_http_api.Failure(409, "mcp_overlay_conflict", detail)
+    }
+  })
+}
+
+/// Start each effective server once before publishing the overlay.
+pub fn probe_overlay(
+  installed: List(extension.Extension),
+  servers: List(editor_mcp.McpServer),
+  workspace: String,
+) -> Result(acp_attachments.Catalogues, sdk_http_api.Failure) {
   case servers {
     [] -> Ok([])
     _ ->
@@ -321,22 +323,20 @@ pub fn attach(
         False -> Ok(Nil)
       },
     )
+    let extensions = runtime.installed(host)
+    use servers <- result.try(resolve_servers(extensions, attach.servers))
     // A missing overlay (lost in a restart) counts as a change, so the
     // editor's servers come back with this attach.
     let changed = case installed {
-      Some(overlay) -> !acp.same_overlay(overlay.servers, attach.servers)
-      None -> identities != "[]" || attach.servers != []
+      Some(overlay) -> !acp.same_overlay(overlay.servers, servers)
+      None -> identities != "[]" || servers != []
     }
     use catalogues <- result.try(case changed {
       False -> Ok([])
       True ->
         case capture.status.run_id, capture.status.phase {
           None, session_activity.Idle ->
-            validate_and_probe_overlay(
-              runtime.installed(host),
-              attach.servers,
-              info.cwd,
-            )
+            probe_overlay(extensions, servers, info.cwd)
           _, _ ->
             Error(sdk_http_api.Failure(
               409,
@@ -348,7 +348,7 @@ pub fn attach(
     use candidate <- result.try(case changed {
       False -> Ok(None)
       True ->
-        acp_session.candidate(config.home, attach.servers, catalogues)
+        acp_session.candidate(config.home, servers, catalogues)
         |> result.map(Some)
         |> result.map_error(refusal.unavailable)
     })

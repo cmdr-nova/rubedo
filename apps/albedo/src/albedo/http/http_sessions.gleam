@@ -338,6 +338,7 @@ fn acp_creation(
   case submitted {
     session_creation.AcpSession(workspace, servers, _) -> {
       use digest <- result.try(http_api.require_attachment_token(req))
+      use servers <- result.try(http_acp.resolve_servers(installed, servers))
       use identities <- result.try(
         acp.identities(config.home, servers)
         |> result.map_error(sdk_http_api.Failure(503, "daemon_unavailable", _)),
@@ -353,11 +354,7 @@ fn acp_creation(
         Some(_) ->
           case locations.workspace(workspace) {
             Ok(at) ->
-              http_acp.validate_and_probe_overlay(
-                installed,
-                servers,
-                location.to_string(at),
-              )
+              http_acp.probe_overlay(installed, servers, location.to_string(at))
             // The registry reports the workspace failure.
             Error(_) -> Ok([])
           }
