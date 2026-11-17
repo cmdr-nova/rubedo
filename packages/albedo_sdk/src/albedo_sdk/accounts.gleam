@@ -1,10 +1,10 @@
 //// Account pools: their order, session affinity, and recorded rate limits.
 //// `order` is pure. `arrange` captures time and session affinity around it.
 
-import albedo/harness/sdk/credential_store
-import albedo/harness/sdk/settings_store
 import albedo_clock
 import albedo_process/registry.{type Registry}
+import albedo_sdk/credential_store
+import albedo_sdk/settings_store
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

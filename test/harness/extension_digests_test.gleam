@@ -10,7 +10,7 @@
 import albedo/harness/extensions/antigravity/wire as antigravity_wire
 import albedo/harness/extensions/proxy/extension as proxy
 import albedo/harness/extensions/webhooks/ledger as webhooks
-import albedo/harness/sdk/credentials
+import albedo_sdk/credentials
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/string

@@ -16,12 +16,12 @@ import albedo/harness/extensions/bedrock/profiles
 import albedo/harness/extensions/bedrock/reasoning
 import albedo/harness/extensions/bedrock/wire
 import albedo/harness/extensions/models/catalogue as models
-import albedo/harness/sdk/profiles as configuration
-import albedo/harness/sdk/settings
 import albedo_clock
 import albedo_env
 import albedo_model as types
 import albedo_sdk/extension
+import albedo_sdk/profiles as configuration
+import albedo_sdk/settings
 import aws_sigv4
 import gleam/bool
 import gleam/dynamic/decode

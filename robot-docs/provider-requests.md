@@ -3,7 +3,7 @@
 The daemon records provider attempts separately from the conversation
 transcript. [`requests.gleam`](../src/albedo/daemon/requests.gleam) owns the row
 schema, prefix hashing, recording, and queries.
-[`sdk/request_history`](../packages/albedo_sdk/src/albedo/harness/sdk/request_history.gleam)
+[`sdk/request_history`](../packages/albedo_sdk/src/albedo_sdk/request_history.gleam)
 owns the `Prefix` value type and the selection of a session's latest completed
 turn. These records support usage and cache analysis. They do not store request
 bodies.

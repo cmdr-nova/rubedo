@@ -6,12 +6,12 @@ import albedo/harness/extensions/antigravity/family.{
   type Family, Claude, Gemini, GptOss,
 }
 import albedo/harness/extensions/models/catalogue as models
-import albedo/harness/sdk/key_environment.{type KeyEnvironment}
-import albedo/harness/sdk/settings
 import albedo_bytes/scalars
 import albedo_file
 import albedo_model as types
 import albedo_sdk/extension
+import albedo_sdk/key_environment.{type KeyEnvironment}
+import albedo_sdk/settings
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/int

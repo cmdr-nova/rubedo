@@ -1,6 +1,6 @@
 import albedo/harness/sdk/network
-import albedo/harness/sdk/settings
 import albedo_http/route.{HttpConnect, Proxy, Socks5, Socks5h}
+import albedo_sdk/settings
 import gleam/dynamic
 import gleam/list
 import gleam/result

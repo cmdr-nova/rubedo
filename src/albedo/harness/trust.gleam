@@ -9,11 +9,11 @@
 //// clients read `cacerts` only through the host resources
 //// (`sdk/host_resources.trusted_roots`), which `host_install` fills.
 
-import albedo/harness/sdk/settings
 import albedo_bytes/digest
 import albedo_bytes/term_codec
 import albedo_env
 import albedo_protect
+import albedo_sdk/settings
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

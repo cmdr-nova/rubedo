@@ -13,8 +13,8 @@
 import albedo/harness/sdk/cached_fetch
 import albedo/harness/sdk/layered_table
 import albedo/harness/sdk/priv
-import albedo/harness/sdk/profiles as configuration
-import albedo/harness/sdk/settings
+import albedo_sdk/profiles as configuration
+import albedo_sdk/settings
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

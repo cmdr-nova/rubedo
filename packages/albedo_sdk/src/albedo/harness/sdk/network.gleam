@@ -4,11 +4,11 @@
 //// the streaming transport's `route.Route`; this module owns only the policy
 //// that picks one.
 
-import albedo/harness/sdk/profiles
-import albedo/harness/sdk/settings
 import albedo_http/route.{
   type Route, Direct, HttpConnect, Proxy, Socks5, Socks5h,
 }
+import albedo_sdk/profiles
+import albedo_sdk/settings
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/json

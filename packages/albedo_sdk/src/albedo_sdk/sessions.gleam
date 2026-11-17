@@ -14,8 +14,8 @@
 //// sessions the caller did not name, so they need `Sessions`
 //// (`capability.functions`).
 
-import albedo/harness/sdk/core_tables
-import albedo/harness/sdk/session_info
+import albedo_sdk/core_tables
+import albedo_sdk/session_info
 import albedo_sdk/storage
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -24,7 +24,7 @@ import gleam/set.{type Set}
 import sqlight
 
 /// This module's path, as `capability.functions` names it.
-const module = "albedo/harness/sdk/sessions"
+const module = "albedo_sdk/sessions"
 
 /// What a session is called: the name someone gave it (`""` for none), its
 /// family name when it is a child, and its title. Each caller chooses its

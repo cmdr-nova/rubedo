@@ -16,12 +16,12 @@ import albedo/harness/kernel/link
 import albedo/harness/kernel/resources as kernel_resources
 import albedo/harness/runtime/admission
 import albedo/harness/runtime/state as runtime_state
-import albedo/harness/sdk/store
 import albedo/harness/worktree
 import albedo_sdk/extension
 import albedo_sdk/hook
 import albedo_sdk/host
 import albedo_sdk/rpc
+import albedo_sdk/store
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process

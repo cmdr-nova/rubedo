@@ -4,10 +4,10 @@
 //// or file holds, and lands only when the section's owner accepts its whole
 //// resulting section.
 
-import albedo/harness/sdk/settings.{
+import albedo_sdk/settings.{
   type Declaration, type Field, Capped, Choices, Pairs, Text, Whole,
 }
-import albedo/harness/sdk/settings_store
+import albedo_sdk/settings_store
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

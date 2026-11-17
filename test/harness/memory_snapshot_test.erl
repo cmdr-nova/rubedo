@@ -107,7 +107,7 @@ fixture(Fun) ->
         <<"snapshot-test-host:/missing/",
             (integer_to_binary(erlang:unique_integer([positive])))/binary>>,
     Slug = re:replace(W, <<"[^A-Za-z0-9]">>, <<"-">>, [global, unicode, {return, binary}]),
-    Root = filename:join(['albedo@harness@sdk@settings':home(), <<"memories">>, Slug]),
+    Root = filename:join(['albedo_sdk@settings':home(), <<"memories">>, Slug]),
     try
         Fun(W, Root)
     after

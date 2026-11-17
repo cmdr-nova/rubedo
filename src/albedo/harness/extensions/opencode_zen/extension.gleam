@@ -12,10 +12,10 @@ import albedo/harness/extensions/opencode_zen/accounts
 import albedo/harness/extensions/opencode_zen/catalog
 import albedo/harness/extensions/opencode_zen/client
 import albedo/harness/extensions/opencode_zen/wire
-import albedo/harness/sdk/rotation
 import albedo_model as types
 import albedo_openai
 import albedo_sdk/extension
+import albedo_sdk/rotation
 import gleam/int
 import gleam/option.{type Option, None, Some}
 import gleam/result

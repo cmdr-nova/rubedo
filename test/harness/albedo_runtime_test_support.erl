@@ -74,7 +74,7 @@ settled_memory(Kernel, Deadline) ->
 %% A catalog worker waiting on the real ledger must not own the runtime loop.
 catalog_does_not_block(Runtime, Home, Id) ->
     Store = 'albedo@harness@runtime':ledger(Runtime),
-    Owner = 'albedo@harness@sdk@store':owner(Store),
+    Owner = 'albedo_sdk@store':owner(Store),
     erlang:suspend_process(Owner),
     Parent = self(),
     Worker = spawn_link(fun() ->
@@ -108,7 +108,7 @@ catalog_does_not_block(Runtime, Home, Id) ->
 %% discovery is held. Its eventual response must observe that newer ownership.
 catalog_forget_while_blocked(Runtime, Home, Id) ->
     Store = 'albedo@harness@runtime':ledger(Runtime),
-    Owner = 'albedo@harness@sdk@store':owner(Store),
+    Owner = 'albedo_sdk@store':owner(Store),
     erlang:suspend_process(Owner),
     Parent = self(),
     Worker = spawn_link(fun() ->

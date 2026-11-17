@@ -4,12 +4,12 @@ import albedo/harness/extensions/codex/accounts
 import albedo/harness/extensions/codex/catalog
 import albedo/harness/extensions/codex/extension as codex
 import albedo/harness/extensions/codex/wire as codex_wire
-import albedo/harness/sdk/credentials as credential_sdk
-import albedo/harness/sdk/rotation
 import albedo_clock
 import albedo_model as types
 import albedo_openai
+import albedo_sdk/credentials as credential_sdk
 import albedo_sdk/extension
+import albedo_sdk/rotation
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/erlang/process

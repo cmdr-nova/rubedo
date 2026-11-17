@@ -2,15 +2,15 @@
 //// process monitors that the external E2E API cannot control.
 
 import albedo/daemon/core_store
-import albedo/harness/sdk/session_info
+import albedo_sdk/session_info
 
 import albedo/daemon/conversation
 import albedo/daemon/events
 import albedo/daemon/session_run
 import albedo/daemon/turn
-import albedo/harness/sdk/store
 import albedo_model as types
 import albedo_sdk/extension
+import albedo_sdk/store
 import gleam/erlang/process.{type Subject}
 import gleam/list
 import gleam/option.{None}

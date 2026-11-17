@@ -1,7 +1,7 @@
 //// One bounded maintenance worker per registry. Session owners decide releases.
 
 import albedo/daemon/host_memory
-import albedo/harness/sdk/session_info
+import albedo_sdk/session_info
 
 import albedo/daemon/active_output_store
 import albedo/daemon/conversation
@@ -16,9 +16,9 @@ import albedo/daemon/state_expiry
 import albedo/daemon/transcript_text
 import albedo/harness/kernel as python
 import albedo/harness/runtime
-import albedo/harness/sdk/store
 import albedo_clock
 import albedo_process/actor_call
+import albedo_sdk/store
 import gleam/int
 import gleam/io
 import gleam/list

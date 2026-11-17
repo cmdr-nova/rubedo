@@ -4,9 +4,9 @@
 //// that no caller treats specially travel as `Unavailable`.
 
 import albedo/harness/sdk/location
-import albedo/harness/sdk/profiles
 import albedo_bytes/scalars
 import albedo_sdk/http_api as sdk_http_api
+import albedo_sdk/profiles
 import gleam/int
 import gleam/result
 

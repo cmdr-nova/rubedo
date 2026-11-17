@@ -3,8 +3,8 @@
 //// the provider's private builders. E2E checks the saved sign-in and lookup timing.
 
 import albedo/harness/extensions/opencode_go/accounts
-import albedo/harness/sdk/credentials
 import albedo_clock
+import albedo_sdk/credentials
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode

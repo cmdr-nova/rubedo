@@ -7,7 +7,7 @@ import albedo/daemon/core_store
 import albedo/harness/kernel/driver
 import albedo/harness/kernel/frame as kernel_frame
 import albedo/harness/kernel/link
-import albedo/harness/sdk/store
+import albedo_sdk/store
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

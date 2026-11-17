@@ -8,11 +8,11 @@
 //// record a limit against one, and how to stream on one. `sdk/accounts`
 //// holds the ordering and limit bookkeeping those usually share.
 
-import albedo/harness/sdk/accounts
 import albedo_bytes/digest
 import albedo_bytes/scalars
 import albedo_model as types
 import albedo_openai
+import albedo_sdk/accounts
 import albedo_sdk/extension
 import gleam/bit_array
 import gleam/erlang/process

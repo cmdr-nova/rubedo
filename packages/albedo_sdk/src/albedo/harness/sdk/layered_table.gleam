@@ -7,9 +7,9 @@
 //// only when a layer's revision or report changes. Both caches live in
 //// persistent terms, so a lookup costs one stat per layer.
 
-import albedo/harness/sdk/settings_store
 import albedo_file/info as file_info
 import albedo_protect
+import albedo_sdk/settings_store
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom

@@ -4,8 +4,8 @@
 //// together and recovers after a crash. Hold `with_lock` across a read and the
 //// commit that depends on it.
 
-import albedo/harness/sdk/credential_store
-import albedo/harness/sdk/settings_store
+import albedo_sdk/credential_store
+import albedo_sdk/settings_store
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

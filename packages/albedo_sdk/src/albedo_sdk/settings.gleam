@@ -4,11 +4,11 @@
 //// them; `load` reads a section nothing declares. Credentials never appear
 //// in decoder diagnostics.
 
-import albedo/harness/sdk/credential_store
-import albedo/harness/sdk/settings_store
 import albedo_env
 import albedo_json
 import albedo_protect
+import albedo_sdk/credential_store
+import albedo_sdk/settings_store
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

@@ -13,16 +13,16 @@
 //// errors exactly as the feed reported them, never anything derived. Phase 2
 //// derives what it needs from these rows.
 
-import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
-import albedo/harness/sdk/profiles as configuration
-import albedo/harness/sdk/settings
-import albedo/harness/sdk/store
 import albedo/harness/sdk/usage_feed.{type Limit, type Report, type Target}
 import albedo_clock
 import albedo_process
 import albedo_protect
+import albedo_sdk/key_environment.{type KeyEnvironment}
+import albedo_sdk/profiles as configuration
+import albedo_sdk/settings
+import albedo_sdk/store
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/erlang/atom

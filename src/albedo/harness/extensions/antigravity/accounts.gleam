@@ -4,17 +4,17 @@
 import albedo/harness/extensions/antigravity/errors
 import albedo/harness/extensions/antigravity/family
 import albedo/harness/extensions/antigravity/identity as client
-import albedo/harness/sdk/credential_store
-import albedo/harness/sdk/credentials
-import albedo/harness/sdk/google_oauth
-import albedo/harness/sdk/oauth
-import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/usage_feed
 import albedo_bytes/text as native_text
 import albedo_clock
 import albedo_gemini/refusal as gemini_refusal
 import albedo_model as types
 import albedo_protect
+import albedo_sdk/credential_store
+import albedo_sdk/credentials
+import albedo_sdk/google_oauth
+import albedo_sdk/oauth
+import albedo_sdk/settings_store
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

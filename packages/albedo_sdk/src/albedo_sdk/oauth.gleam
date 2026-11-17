@@ -3,11 +3,11 @@
 //// callback listener, the race with a pasted code, and sign-in commits.
 //// `auth_accounts` owns account storage and public descriptors.
 
-import albedo/harness/sdk/accounts
 import albedo/harness/sdk/http
 import albedo_clock
 import albedo_http/buffered
 import albedo_oauth/device
+import albedo_sdk/accounts
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

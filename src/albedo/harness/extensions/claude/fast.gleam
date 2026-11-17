@@ -1,8 +1,8 @@
 //// Anthropic Fast-mode model compatibility. This is not account entitlement
 //// verification: Anthropic exposes no corresponding Models API capability.
 
-import albedo/harness/sdk/profiles as configuration
 import albedo_sdk/extension
+import albedo_sdk/profiles as configuration
 import gleam/dynamic/decode
 import gleam/option.{type Option, None, Some}
 

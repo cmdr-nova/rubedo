@@ -5,7 +5,7 @@
 
 import albedo/daemon/core_store
 import albedo/daemon/mail
-import albedo/harness/sdk/store
+import albedo_sdk/store
 import gleam/dynamic/decode
 import gleam/list
 import gleeunit/should

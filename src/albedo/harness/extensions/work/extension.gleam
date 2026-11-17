@@ -1,12 +1,12 @@
 import albedo/harness/extensions/work/ledger as work
 import albedo/harness/extensions/work/migrations/cwd
 import albedo/harness/extensions/work/rpc
-import albedo/harness/sdk/migration
 import albedo_sdk/client_api
 import albedo_sdk/command.{Argument}
 import albedo_sdk/extension as harness_extension
 import albedo_sdk/follow
 import albedo_sdk/host
+import albedo_sdk/migration
 import albedo_sdk/service as http_service
 import albedo_sdk/storage
 import gleam/http

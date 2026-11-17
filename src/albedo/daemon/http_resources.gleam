@@ -17,13 +17,13 @@ import albedo/harness/extension/selection
 import albedo/harness/runtime
 import albedo/harness/sdk/cache_ttl
 import albedo/harness/sdk/location
-import albedo/harness/sdk/profiles as configuration
 import albedo/harness/ssh
 import albedo_clock
 import albedo_model as types
 import albedo_process/within
 import albedo_sdk/extension
 import albedo_sdk/http_api as sdk_http_api
+import albedo_sdk/profiles as configuration
 import albedo_sdk/storage
 import albedo_web/etag
 import gleam/bytes_tree

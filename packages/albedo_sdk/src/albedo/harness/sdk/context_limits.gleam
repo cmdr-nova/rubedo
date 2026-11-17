@@ -11,8 +11,8 @@
 import albedo/harness/sdk/cache_ttl
 import albedo/harness/sdk/layered_table
 import albedo/harness/sdk/priv
-import albedo/harness/sdk/settings
 import albedo_bytes/scalars
+import albedo_sdk/settings
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

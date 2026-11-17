@@ -5,9 +5,9 @@
 //// (`operations`); `sdk/family` checks a caller's capabilities before it
 //// calls them and resolves addresses over them.
 
-import albedo/harness/sdk/core_tables
-import albedo/harness/sdk/family as families
 import albedo_clock
+import albedo_sdk/core_tables
+import albedo_sdk/family as families
 import albedo_sdk/session_identity.{
   type Address, type Stub, Address, Member, Stub,
 } as identity
@@ -15,8 +15,8 @@ import albedo_sdk/session_identity.{
 import albedo/daemon/operations
 import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/usage
-import albedo/harness/sdk/settings
-import albedo/harness/sdk/store
+import albedo_sdk/settings
+import albedo_sdk/store
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{type Option, None, Some}

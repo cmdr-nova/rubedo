@@ -1,7 +1,7 @@
 //// Validate editable session changes without preparing or reloading a kernel.
 
 import albedo/daemon/events as view
-import albedo/harness/sdk/session_info
+import albedo_sdk/session_info
 
 import albedo/daemon/bus
 import albedo/daemon/conversation
@@ -17,12 +17,12 @@ import albedo/harness/kernel/base
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/sdk/context_limits
-import albedo/harness/sdk/profiles as configuration
-import albedo/harness/sdk/settings_store
-import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo_model as types
 import albedo_sdk/extension
+import albedo_sdk/profiles as configuration
+import albedo_sdk/settings_store
+import albedo_sdk/store
 import gleam/dict
 import gleam/list
 import gleam/option.{None, Some}

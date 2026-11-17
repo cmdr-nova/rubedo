@@ -1,4 +1,4 @@
-import albedo/harness/sdk/session_info
+import albedo_sdk/session_info
 
 // What a Claude request's longest-lived cache marks hold is never reported
 // by a call that reads them whole: the fade finds it in the request ledger,
@@ -10,8 +10,8 @@ import albedo/daemon/stream_trace
 import albedo/harness/cache_fade.{Fade, Step}
 import albedo/harness/runtime
 import albedo/harness/sdk/cache_ttl
-import albedo/harness/sdk/request_history
 import albedo_model as types
+import albedo_sdk/request_history
 import gleam/option.{type Option, None, Some}
 import gleeunit/should
 

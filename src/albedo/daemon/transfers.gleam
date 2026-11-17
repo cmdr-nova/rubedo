@@ -6,18 +6,18 @@
 //// one `transfers` row per role. Each owner declares its tables and files
 //// (`sdk/transfer`); this module never names an extension's table.
 
-import albedo/harness/sdk/session_info
+import albedo_sdk/session_info
 
 import albedo/daemon/mail
 import albedo/daemon/migrations/pending_inputs_inbox
 import albedo/daemon/transfer_files
 import albedo/harness/kernel/journal
-import albedo/harness/sdk/core_tables
-import albedo/harness/sdk/store
 import albedo/transfer/codec
 import albedo_clock
 import albedo_protect
+import albedo_sdk/core_tables
 import albedo_sdk/extension
+import albedo_sdk/store
 import albedo_sdk/transfer.{type Adapter, type Occurrence, type Segment}
 import gleam/bit_array
 import gleam/bool

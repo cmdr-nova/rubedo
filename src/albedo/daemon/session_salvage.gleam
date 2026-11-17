@@ -3,7 +3,7 @@
 //// and a note saying where and why it stopped. All of it is committed, so the
 //// transcript keeps what happened and the model can go on from it.
 
-import albedo/harness/sdk/session_info
+import albedo_sdk/session_info
 
 import albedo/daemon/active_output
 import albedo/daemon/active_output_store
@@ -14,10 +14,10 @@ import albedo/daemon/tool_progress
 import albedo/daemon/turn
 import albedo/harness/runtime
 import albedo/harness/sdk/projection
-import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo_bytes/scalars
 import albedo_model as types
+import albedo_sdk/store
 import gleam/int
 import gleam/io
 import gleam/json

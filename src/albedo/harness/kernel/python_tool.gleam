@@ -7,10 +7,10 @@ import albedo/harness/kernel as python
 import albedo/harness/kernel/cell_status
 import albedo/harness/kernel/journal
 import albedo/harness/kernel/tool as cell_tool
-import albedo/harness/sdk/history as conversation
 import albedo/harness/sdk/python_repair
 import albedo_model as types
 import albedo_sdk/extension
+import albedo_sdk/history as conversation
 import albedo_sdk/host
 import gleam/dynamic/decode
 import gleam/int

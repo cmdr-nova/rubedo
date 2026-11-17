@@ -406,9 +406,9 @@ that each scenario fails when its contribution is removed. Follow the
 ## Read settings
 
 An extension reads its own section of `extensions.json` through
-[`sdk/settings`](../packages/albedo_sdk/src/albedo/harness/sdk/settings.gleam).
-Declare the section once, register it with `SettingsPlugin`, and load it when a
-callback runs:
+[`sdk/settings`](../packages/albedo_sdk/src/albedo_sdk/settings.gleam). Declare
+the section once, register it with `SettingsPlugin`, and load it when a callback
+runs:
 
 ```gleam
 fn configuration() -> settings.Section(String) {

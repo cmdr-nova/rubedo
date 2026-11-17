@@ -1,7 +1,7 @@
 //// Durable prefix forks and rewinds. These operations never start a session
 //// actor; a rewind runs inside the actor of the session it cuts.
 
-import albedo/harness/sdk/session_info
+import albedo_sdk/session_info
 
 import albedo/daemon/conversation
 import albedo/daemon/images
@@ -12,11 +12,11 @@ import albedo/daemon/session_rows
 import albedo/daemon/shell_commands
 import albedo/daemon/usage
 import albedo/harness/sdk/message_content as events
-import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/harness/sdk/transcript_codec
 import albedo_model as types
 import albedo_sdk/follow
+import albedo_sdk/store
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list

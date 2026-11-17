@@ -5,8 +5,8 @@ import albedo_file
 
 import albedo/harness/kernel as python
 import albedo/harness/sdk/images
-import albedo/harness/sdk/store
 import albedo_sdk/storage as handle
+import albedo_sdk/store
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{None, Some}

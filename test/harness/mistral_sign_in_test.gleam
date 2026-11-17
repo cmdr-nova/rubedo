@@ -2,7 +2,7 @@
 //// Queued input wakes make failure sequences deterministic without timer races.
 
 import albedo/harness/extensions/mistral/sign_in
-import albedo/harness/sdk/oauth
+import albedo_sdk/oauth
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode

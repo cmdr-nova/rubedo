@@ -11,8 +11,8 @@ import albedo/daemon/migrations/transcript_classes
 import albedo/daemon/migrations/transcript_kinds
 import albedo/daemon/migrations/usage_hours
 import albedo/daemon/transcript_text
-import albedo/harness/sdk/migration.{type Compatibility, Additive, Breaking}
-import albedo/harness/sdk/store
+import albedo_sdk/migration.{type Compatibility, Additive, Breaking}
+import albedo_sdk/store
 import gleam/list
 import gleam/result
 

@@ -2,19 +2,19 @@
 //// sparse keyset query counts, or how many source and node rows were decoded.
 
 import albedo/daemon/family as core_family
-import albedo/harness/sdk/session_info
+import albedo_sdk/session_info
 
 import albedo/daemon/conversation
 import albedo/daemon/transcript_text
 import albedo/harness/extensions/agents/sessions
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/runtime
-import albedo/harness/sdk/history
-import albedo/harness/sdk/search
-import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript_codec
 import albedo_model as types
+import albedo_sdk/history
+import albedo_sdk/search
 import albedo_sdk/storage
+import albedo_sdk/store
 import albedo_sdk/tool
 import gleam/dynamic/decode
 import gleam/erlang/process

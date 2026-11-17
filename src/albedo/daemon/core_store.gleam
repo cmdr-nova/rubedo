@@ -9,7 +9,7 @@ import albedo/daemon/requests
 import albedo/daemon/session_rows
 import albedo/daemon/transcript_rows
 import albedo/daemon/transfers
-import albedo/harness/sdk/core_tables
+import albedo_sdk/core_tables
 
 /// The operations every store the daemon starts carries.
 pub fn tables() -> core_tables.Tables {

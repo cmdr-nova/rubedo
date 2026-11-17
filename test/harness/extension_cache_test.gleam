@@ -3,8 +3,8 @@
 //// a sign-in starts, not when the cache was written.
 
 import albedo/harness/extensions
-import albedo/harness/sdk/oauth
 import albedo_sdk/extension
+import albedo_sdk/oauth
 import gleam/list
 import gleam/result
 

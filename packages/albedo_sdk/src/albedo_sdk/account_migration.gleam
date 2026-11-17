@@ -11,13 +11,13 @@
 //// the settings store reads, so every field this does not touch is written
 //// back byte for byte.
 
-import albedo/harness/sdk/credential_store.{type Object}
-import albedo/harness/sdk/key_accounts
-import albedo/harness/sdk/profiles
-import albedo/harness/sdk/settings_store
 import albedo_bytes/digest
 import albedo_env
 import albedo_file/info as file_info
+import albedo_sdk/credential_store.{type Object}
+import albedo_sdk/key_accounts
+import albedo_sdk/profiles
+import albedo_sdk/settings_store
 import gleam/crypto
 import gleam/dict
 import gleam/dynamic.{type Dynamic}

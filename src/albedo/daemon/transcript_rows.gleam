@@ -5,12 +5,12 @@
 //// their schema and migrations; `sdk/history` and `sdk/search` check a
 //// caller's capabilities before they call these.
 
-import albedo/harness/sdk/core_tables.{type Hits, type Window, Hits}
-import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript.{
   type Snapshot, type SourceStats, Snapshot, SourceStats,
 }
 import albedo/harness/sdk/transcript_codec.{type SourceRow}
+import albedo_sdk/core_tables.{type Hits, type Window, Hits}
+import albedo_sdk/store
 import gleam/dynamic/decode
 import gleam/int
 import gleam/list

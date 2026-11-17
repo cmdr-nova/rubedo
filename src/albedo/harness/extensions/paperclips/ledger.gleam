@@ -5,7 +5,7 @@
 //// workspace that filed it, plus the reply the user answered it with and,
 //// when a model closed it, the note on what fixed it and the session that did.
 
-import albedo/harness/sdk/sessions as session_facts
+import albedo_sdk/sessions as session_facts
 import albedo_sdk/storage
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode

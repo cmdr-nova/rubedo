@@ -21,7 +21,7 @@ sequence. The waiting-input upgrade moves inputs from the retired
 sessions' saved `extra-low` effort to `minimal`, the name
 [`types.Effort`](../packages/albedo_model/src/albedo_model.gleam) gives
 Antigravity's lowest tier;
-[account migration](../packages/albedo_sdk/src/albedo/harness/sdk/account_migration.gleam)
+[account migration](../packages/albedo_sdk/src/albedo_sdk/account_migration.gleam)
 renames a profile's at each startup. The transcript text upgrade creates the
 [text index](agent-sessions.md#messages-and-resources) with every row waiting
 for it. Startup prints `migration <name>: <rows> rows` for each core, kernel,
@@ -63,7 +63,7 @@ A daemon refuses to start on a home that a newer build upgraded with a breaking
 migration this build does not know. Additive changes never block a rollback.
 
 Every migration declares a
-[`migration.Compatibility`](../packages/albedo_sdk/src/albedo/harness/sdk/migration.gleam):
+[`migration.Compatibility`](../packages/albedo_sdk/src/albedo_sdk/migration.gleam):
 
 - `Additive`: a build without the migration still reads the home correctly. A
   new table or index, a nullable or defaulted column, or a backfill of one of

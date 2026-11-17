@@ -60,8 +60,8 @@ moving_membership() ->
     Registry = 'gleam@erlang@process':named_subject(Name),
     {ok, Runtime} = 'albedo@daemon@registry':host(Registry),
     Ledger = 'albedo@harness@runtime':ledger(Runtime),
-    {ok, nil} = 'albedo@harness@sdk@store':query(Ledger, fun(Db) ->
-        'albedo@harness@sdk@store':exec(Db, <<
+    {ok, nil} = 'albedo_sdk@store':query(Ledger, fun(Db) ->
+        'albedo_sdk@store':exec(Db, <<
             "WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM numbers WHERE n<205) "
             "INSERT INTO sessions(id,cwd,model,protocol,created_at,activity_at) "
             "SELECT printf('membership-%03d',n),'/membership','test','chat',1,1000-n FROM numbers"
@@ -74,8 +74,8 @@ moving_membership() ->
         {ok, {page, _, {some, Cursor}, _}} = 'albedo@daemon@session_collection':page(
             Ledger, Filter, none, 200
         ),
-        {ok, nil} = 'albedo@harness@sdk@store':query(Ledger, fun(Db) ->
-            'albedo@harness@sdk@store':exec(
+        {ok, nil} = 'albedo_sdk@store':query(Ledger, fun(Db) ->
+            'albedo_sdk@store':exec(
                 Db, <<"UPDATE sessions SET activity_at=2000,opens=1 WHERE id='membership-205'">>
             )
         end),
@@ -92,7 +92,7 @@ moving_membership() ->
             frequent_count => length(FrequentMembers)
         })
     after
-        {ok, nil} = 'albedo@harness@sdk@store':query(Ledger, fun(Db) ->
-            'albedo@harness@sdk@store':exec(Db, <<"DELETE FROM sessions WHERE cwd='/membership'">>)
+        {ok, nil} = 'albedo_sdk@store':query(Ledger, fun(Db) ->
+            'albedo_sdk@store':exec(Db, <<"DELETE FROM sessions WHERE cwd='/membership'">>)
         end)
     end.

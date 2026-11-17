@@ -14,7 +14,7 @@ hold_json() ->
     Lane = albedo_sqlite@readers:owner(Captures),
     Caller = self(),
     spawn(fun() ->
-        'albedo@harness@sdk@store':snapshot(Ledger, fun(_) ->
+        'albedo_sdk@store':snapshot(Ledger, fun(_) ->
             Caller ! held,
             Closed = monitor(process, Lane),
             receive

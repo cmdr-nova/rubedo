@@ -6,8 +6,8 @@ import albedo/daemon/conversation
 import albedo/daemon/family
 import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/session_lookup
-import albedo/harness/sdk/session_info
-import albedo/harness/sdk/store
+import albedo_sdk/session_info
+import albedo_sdk/store
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json

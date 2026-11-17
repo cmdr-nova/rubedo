@@ -44,7 +44,7 @@ pub fn main() {
     root,
     extension_daemon_import.rule,
     "alpha/imports.gleam",
-    "import albedo/harness/sdk/store\nimport albedo_sdk/http_api\nimport albedo/daemon/http_api",
+    "import albedo_sdk/store\nimport albedo_sdk/http_api\nimport albedo/daemon/http_api",
     1,
   )
   check(
@@ -187,7 +187,7 @@ pub fn main() {
   check_at(
     root,
     core_extension_import.rule,
-    "src/albedo/harness/sdk/oauth.gleam",
+    "src/albedo_sdk/oauth.gleam",
     "@external(erlang, \"albedo_antigravity\", \"heal\")\nfn heal() -> Nil",
     1,
   )

@@ -236,8 +236,7 @@ them: `quota_sources`, `profile_model`, and `key_environment`.
 
 ## Persisted extension settings
 
-Use
-[`settings.Section`](../packages/albedo_sdk/src/albedo/harness/sdk/settings.gleam)
+Use [`settings.Section`](../packages/albedo_sdk/src/albedo_sdk/settings.gleam)
 for a typed section decoder and validation.
 `settings.update(section, encode, change)` performs a locked read-modify-write
 of that section without extension-owned native code. Follow the

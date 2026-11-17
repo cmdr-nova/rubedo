@@ -7,10 +7,10 @@ import albedo/harness/extensions/models/catalog.{
 import albedo/harness/extensions/models/catalog_cache
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
-import albedo/harness/sdk/settings
 import albedo_model as types
 import albedo_protect
 import albedo_sdk/extension
+import albedo_sdk/settings
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic/decode

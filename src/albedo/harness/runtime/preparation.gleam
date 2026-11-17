@@ -13,11 +13,11 @@ import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/runtime/kernels
 import albedo/harness/runtime/observation
 import albedo/harness/runtime/state as runtime_state
-import albedo/harness/sdk/settings
 import albedo/harness/worktree
 import albedo_sdk/command
 import albedo_sdk/context_block
 import albedo_sdk/extension
+import albedo_sdk/settings
 import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference.{type Reference}

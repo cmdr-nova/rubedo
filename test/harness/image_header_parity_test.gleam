@@ -6,9 +6,9 @@
 
 import albedo/daemon/core_store
 import albedo/harness/kernel as python
-import albedo/harness/sdk/store
 import albedo_image
 import albedo_model as types
+import albedo_sdk/store
 import gleam/int
 import gleam/json
 import gleam/list

@@ -1,10 +1,10 @@
 //// Mistral's bound-profile and plain-profile key selection policies.
 
-import albedo/harness/sdk/credentials
-import albedo/harness/sdk/key_accounts
-import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo_env
 import albedo_openai/catalog
+import albedo_sdk/credentials
+import albedo_sdk/key_accounts
+import albedo_sdk/key_environment.{type KeyEnvironment}
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{None, Some}

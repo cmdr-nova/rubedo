@@ -5,12 +5,12 @@ import albedo/harness/extensions/mcp/servers
 import albedo/harness/extensions/mcp/sign_in
 import albedo/harness/extensions/mcp/transfer
 import albedo/harness/extensions/mcp/watcher
-import albedo/harness/sdk/settings
 import albedo_model as types
 import albedo_sdk/capability
 import albedo_sdk/editor_mcp
 import albedo_sdk/extension
 import albedo_sdk/rpc
+import albedo_sdk/settings
 import albedo_sdk/storage
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

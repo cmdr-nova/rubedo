@@ -2,17 +2,17 @@
 //// Selection remembers only for model requests; listing uses discovery access.
 
 import albedo/harness/extensions/github_copilot/wire
-import albedo/harness/sdk/credentials
 import albedo/harness/sdk/http
-import albedo/harness/sdk/key_environment.{type KeyEnvironment}
-import albedo/harness/sdk/oauth
-import albedo/harness/sdk/rotation
 import albedo_clock
 import albedo_env
 import albedo_http/buffered
 import albedo_model as types
 import albedo_openai/catalog as model_catalog
 import albedo_process/memo
+import albedo_sdk/credentials
+import albedo_sdk/key_environment.{type KeyEnvironment}
+import albedo_sdk/oauth
+import albedo_sdk/rotation
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

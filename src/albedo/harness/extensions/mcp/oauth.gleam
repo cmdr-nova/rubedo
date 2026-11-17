@@ -14,8 +14,6 @@
 
 import albedo/harness/extensions/mcp/client
 import albedo/harness/sdk/http
-import albedo/harness/sdk/oauth
-import albedo/harness/sdk/settings_documents
 import albedo_bytes/scalars
 import albedo_bytes/term
 import albedo_bytes/text as patterns
@@ -24,6 +22,8 @@ import albedo_file
 import albedo_http/buffered
 import albedo_model as types
 import albedo_protect
+import albedo_sdk/oauth
+import albedo_sdk/settings_documents
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

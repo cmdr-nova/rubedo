@@ -6,12 +6,12 @@ import albedo/harness/runtime
 import albedo/harness/sdk/image
 import albedo/harness/sdk/image_codec
 import albedo/harness/sdk/images
-import albedo/harness/sdk/session_info
-import albedo/harness/sdk/store
 import albedo_clock
 import albedo_model as types
 import albedo_sdk/compaction
+import albedo_sdk/session_info
 import albedo_sdk/storage
+import albedo_sdk/store
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{None}

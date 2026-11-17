@@ -2,12 +2,12 @@
 //// Saved profiles preserve omitted Messages mode and explicit API selection.
 
 import albedo/daemon/settings
-import albedo/harness/sdk/key_environment
-import albedo/harness/sdk/profiles as configuration
-import albedo/harness/sdk/settings_store
 import albedo/harness/settings/projection
 import albedo_env
 import albedo_model as types
+import albedo_sdk/key_environment
+import albedo_sdk/profiles as configuration
+import albedo_sdk/settings_store
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

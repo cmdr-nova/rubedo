@@ -3,13 +3,8 @@
 import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/extensions/openai/accounts
 import albedo/harness/extensions/openai/fast
-import albedo/harness/sdk/key_accounts
-import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/model_lists
 import albedo/harness/sdk/network_context
-import albedo/harness/sdk/profiles as configuration
-import albedo/harness/sdk/rotation
-import albedo/harness/sdk/settings
 import albedo/harness/sdk/token_count
 import albedo/harness/sdk/usage_feed
 import albedo_bytes/digest
@@ -24,6 +19,11 @@ import albedo_openai/count
 import albedo_openai/request as wire
 import albedo_openai/stream as reducer
 import albedo_sdk/extension
+import albedo_sdk/key_accounts
+import albedo_sdk/key_environment.{type KeyEnvironment}
+import albedo_sdk/profiles as configuration
+import albedo_sdk/rotation
+import albedo_sdk/settings
 import gleam/bool
 import gleam/dict
 import gleam/dynamic/decode

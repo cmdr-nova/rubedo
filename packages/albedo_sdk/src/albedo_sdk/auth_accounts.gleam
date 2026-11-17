@@ -5,18 +5,18 @@
 //// Projections are native JSON objects encoded by the native JSON codec, so
 //// the wire bytes match the stored terms field for field.
 
-import albedo/harness/sdk/credential_store.{type Object}
-import albedo/harness/sdk/key_accounts
-import albedo/harness/sdk/key_environment.{type KeyEnvironment}
-import albedo/harness/sdk/oauth.{type Account, type Login}
-import albedo/harness/sdk/profiles
-import albedo/harness/sdk/rotation
-import albedo/harness/sdk/settings_store
 import albedo_bytes/digest
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_json
 import albedo_protect
+import albedo_sdk/credential_store.{type Object}
+import albedo_sdk/key_accounts
+import albedo_sdk/key_environment.{type KeyEnvironment}
+import albedo_sdk/oauth.{type Account, type Login}
+import albedo_sdk/profiles
+import albedo_sdk/rotation
+import albedo_sdk/settings_store
 import gleam/bit_array
 import gleam/crypto
 import gleam/dict.{type Dict}

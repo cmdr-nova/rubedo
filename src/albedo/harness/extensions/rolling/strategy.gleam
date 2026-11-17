@@ -2,10 +2,10 @@
 //// Durable transcripts are inputs only: this module stores projection state separately.
 
 import albedo/harness/sdk/image_codec
-import albedo/harness/sdk/settings
 import albedo_model as types
 import albedo_model/size
 import albedo_sdk/compaction
+import albedo_sdk/settings
 import albedo_sdk/storage
 import albedo_sdk/tool
 import gleam/dynamic/decode

@@ -1,9 +1,9 @@
 //// Provider profile decoding, validation, and named reads shared by the daemon
 //// and provider extensions. The settings store owns persistence and locking.
 
-import albedo/harness/sdk/credential_store
-import albedo/harness/sdk/settings_store
 import albedo_model as types
+import albedo_sdk/credential_store
+import albedo_sdk/settings_store
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

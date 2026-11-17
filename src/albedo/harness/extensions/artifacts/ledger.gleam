@@ -4,9 +4,9 @@
 //// never deleted with their session; an artifact goes only when someone
 //// deletes it from the gallery.
 
-import albedo/harness/sdk/sessions as session_facts
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_sdk/sessions as session_facts
 import albedo_sdk/storage
 import gleam/bit_array
 import gleam/bool

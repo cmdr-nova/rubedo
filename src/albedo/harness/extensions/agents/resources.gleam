@@ -3,8 +3,8 @@
 //// kernel samples the process table and does the attribution
 //// (`albedo_resources.py`); the daemon only knows who owns what.
 
-import albedo/harness/sdk/sessions
 import albedo_sdk/kernel.{type RecordedKernel}
+import albedo_sdk/sessions
 import albedo_sdk/storage
 import gleam/dict.{type Dict}
 import gleam/json

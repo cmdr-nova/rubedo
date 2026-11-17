@@ -46,7 +46,7 @@ sends. A token response must name the `bearer` type, case-insensitively, or
 leave `token_type` out; any other value, including one that is not a string,
 refuses the token. Refreshes of one server are single-flight within the daemon.
 Record updates hold the settings lock through
-[`sdk/settings_documents`](../packages/albedo_sdk/src/albedo/harness/sdk/settings_documents.gleam).
+[`sdk/settings_documents`](../packages/albedo_sdk/src/albedo_sdk/settings_documents.gleam).
 
 ## Tools and lifecycle
 

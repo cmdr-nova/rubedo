@@ -80,18 +80,18 @@ keep an inbox in process-wide state, and do not build another one in an
 extension.
 
 A producer that shows where its posts stand reads them through
-[`sdk/mail`](../packages/albedo_sdk/src/albedo/harness/sdk/mail.gleam), not
-through SQL on `mail`: `statuses_in` reads letters by ID, which is a `Once` key,
-`queued_in` reads the letters still waiting for some sessions, and
-`undelivered_in` and `delivered_in` page the letters filed under one grouping by
-whether they were delivered. A filed letter keeps its grouping as its key, the
-column a `Latest` key uses, so filing adds no column a transfer would carry;
-partial indexes on the key hold the delivered and the undelivered ones apart.
-Choose a grouping no `Latest` key of the recipient can equal, such as a prefixed
-id. `file_in` files letters a producer posted before it filed them, and leaves a
-letter that has a key alone. All run on the caller's connection and need the
-`Inbox` capability. Their statements run in core's
-[`mail`](../src/albedo/daemon/mail.gleam), next to the inbox's schema
+[`sdk/mail`](../packages/albedo_sdk/src/albedo_sdk/mail.gleam), not through SQL
+on `mail`: `statuses_in` reads letters by ID, which is a `Once` key, `queued_in`
+reads the letters still waiting for some sessions, and `undelivered_in` and
+`delivered_in` page the letters filed under one grouping by whether they were
+delivered. A filed letter keeps its grouping as its key, the column a `Latest`
+key uses, so filing adds no column a transfer would carry; partial indexes on
+the key hold the delivered and the undelivered ones apart. Choose a grouping no
+`Latest` key of the recipient can equal, such as a prefixed id. `file_in` files
+letters a producer posted before it filed them, and leaves a letter that has a
+key alone. All run on the caller's connection and need the `Inbox` capability.
+Their statements run in core's [`mail`](../src/albedo/daemon/mail.gleam), next
+to the inbox's schema
 ([core table operations](extensions.md#core-table-operations)): `sdk/mail`
 checks the capabilities and the session rule, and `file_in` checks the
 recipients of the letters it found before it files them, in the caller's
@@ -106,11 +106,10 @@ Letters between agents go through `host.Context.send_mail`, which
 [`kernels.gleam`](../src/albedo/harness/runtime/kernels.gleam) binds to the
 calling session and [`forwarding.send`](../src/albedo/daemon/forwarding.gleam).
 It resolves the address, forwards to another daemon when needed, and posts the
-letter. The
-[`mail.Letters`](../packages/albedo_sdk/src/albedo/harness/sdk/mail.gleam) in a
-context reads which requests a session owes and has open, under the same session
-rule. The session itself stores two inputs: a person's input, in the transaction
-that records its operation receipt (`inbox.insert`, see
+letter. The [`mail.Letters`](../packages/albedo_sdk/src/albedo_sdk/mail.gleam)
+in a context reads which requests a session owes and has open, under the same
+session rule. The session itself stores two inputs: a person's input, in the
+transaction that records its operation receipt (`inbox.insert`, see
 [operations](operations.md)), and the restart notice, at the front of the queue
 (`inbox.post_first`).
 
@@ -189,7 +188,7 @@ reads a person's input and the daemon's notes.
 1. A producer posts the row, in its own transaction when it has records to
    commit with it.
 2. Once that transaction commits, the session is told
-   ([`store.after_commit`](../packages/albedo_sdk/src/albedo/harness/sdk/store.gleam),
+   ([`store.after_commit`](../packages/albedo_sdk/src/albedo_sdk/store.gleam),
    `mail.put`). A running session registered `mail.register` when it started; it
    rereads its inbox, publishes the queue change, and starts a turn when it
    rests and a waiting row starts one. A running turn reads the row at its next

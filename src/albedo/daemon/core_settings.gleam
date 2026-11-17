@@ -5,8 +5,8 @@
 import albedo/daemon/family
 import albedo/harness/repetition
 import albedo/harness/sdk/network
-import albedo/harness/sdk/settings
 import albedo_sdk/extension
+import albedo_sdk/settings
 import albedo_sdk/settings/declared
 import gleam/list
 

@@ -2,14 +2,14 @@
 
 import albedo_sdk/letter as mail_value
 
-import albedo/harness/sdk/mail
-import albedo/harness/sdk/session_info
-import albedo/harness/sdk/sessions
 import albedo_bytes/digest
 import albedo_bytes/ids
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_sdk/input
+import albedo_sdk/mail
+import albedo_sdk/session_info
+import albedo_sdk/sessions
 import albedo_sdk/storage
 import albedo_sdk/transfer
 import albedo_sdk/webhook_address as webhook_intake

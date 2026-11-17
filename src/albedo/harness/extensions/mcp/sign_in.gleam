@@ -6,7 +6,7 @@
 import albedo/harness/extensions/mcp/oauth as mcp_oauth
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
-import albedo/harness/sdk/oauth
+import albedo_sdk/oauth
 import gleam/dynamic.{type Dynamic}
 import gleam/option.{type Option, None, Some}
 import gleam/result

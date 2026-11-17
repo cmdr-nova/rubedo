@@ -3,9 +3,9 @@
 
 import albedo/daemon/core_store
 import albedo/harness/extensions/work/ledger as work
-import albedo/harness/sdk/store
 import albedo/harness/worktree
 import albedo_sdk/storage
+import albedo_sdk/store
 import gleam/erlang/process
 import gleam/option.{None}
 

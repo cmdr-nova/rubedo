@@ -13,17 +13,17 @@ import albedo/harness/extensions/antigravity/search as antigravity_search
 import albedo/harness/extensions/antigravity/stream
 import albedo/harness/extensions/antigravity/transfer
 import albedo/harness/extensions/antigravity/wire
-import albedo/harness/sdk/credentials
-import albedo/harness/sdk/google_oauth
-import albedo/harness/sdk/key_environment
 import albedo/harness/sdk/network_context
-import albedo/harness/sdk/oauth
-import albedo/harness/sdk/rotation
-import albedo/harness/sdk/settings
 import albedo_clock
 import albedo_model as types
 import albedo_openai
+import albedo_sdk/credentials
 import albedo_sdk/extension
+import albedo_sdk/google_oauth
+import albedo_sdk/key_environment
+import albedo_sdk/oauth
+import albedo_sdk/rotation
+import albedo_sdk/settings
 import albedo_sdk/storage
 import albedo_sdk/web_search
 import gleam/dict.{type Dict}

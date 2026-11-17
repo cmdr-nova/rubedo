@@ -5,11 +5,11 @@
 import albedo/daemon/conversation
 import albedo/harness/kernel/result_view as python_view
 import albedo/harness/runtime
-import albedo/harness/sdk/history
-import albedo/harness/sdk/session_info
 import albedo/harness/sdk/transcript
 import albedo_clock
 import albedo_model as types
+import albedo_sdk/history
+import albedo_sdk/session_info
 import albedo_sdk/storage
 import albedo_sdk/tool
 import gleam/json

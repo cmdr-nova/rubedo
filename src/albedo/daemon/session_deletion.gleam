@@ -12,7 +12,7 @@ import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/session
 import albedo/daemon/shell_commands
 import albedo/harness/runtime
-import albedo/harness/sdk/store
+import albedo_sdk/store
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/list

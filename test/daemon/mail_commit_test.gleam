@@ -3,11 +3,11 @@ import albedo/daemon/conversation
 import albedo/daemon/family
 import albedo/daemon/mail
 import albedo/harness/runtime
-import albedo/harness/sdk/session_info
-import albedo/harness/sdk/settings
-import albedo/harness/sdk/store
 import albedo_model as types
 import albedo_sdk/letter as mail_value
+import albedo_sdk/session_info
+import albedo_sdk/settings
+import albedo_sdk/store
 import gleam/dynamic/decode
 import gleam/option.{None, Some}
 import gleeunit/should

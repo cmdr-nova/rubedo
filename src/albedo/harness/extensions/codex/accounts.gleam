@@ -1,16 +1,16 @@
 //// ChatGPT subscription policy. The shared credential SDK owns guarded storage.
 
-import albedo/harness/sdk/credential_store
-import albedo/harness/sdk/credentials
 import albedo/harness/sdk/http
-import albedo/harness/sdk/oauth
-import albedo/harness/sdk/rotation
-import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/usage_feed
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_http/buffered
 import albedo_model as types
+import albedo_sdk/credential_store
+import albedo_sdk/credentials
+import albedo_sdk/oauth
+import albedo_sdk/rotation
+import albedo_sdk/settings_store
 import gleam/bit_array
 import gleam/bool
 import gleam/dict

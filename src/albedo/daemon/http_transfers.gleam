@@ -7,9 +7,9 @@ import albedo/daemon/registry
 import albedo/daemon/transfer as core_transfer
 import albedo/daemon/transfers
 import albedo/harness/runtime
-import albedo/harness/sdk/profiles as configuration
 import albedo_model as types
 import albedo_sdk/http_api as sdk_http_api
+import albedo_sdk/profiles as configuration
 import albedo_sdk/transfer
 import gleam/bit_array
 import gleam/bytes_tree

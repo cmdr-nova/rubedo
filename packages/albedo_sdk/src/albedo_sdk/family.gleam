@@ -10,8 +10,8 @@
 //// (`core_tables.Family`). This module checks the caller's capabilities and
 //// resolves addresses over those reads.
 
-import albedo/harness/sdk/core_tables
 import albedo_bytes/scalars
+import albedo_sdk/core_tables
 import albedo_sdk/session_identity.{Address, Here, There} as identity
 import albedo_sdk/storage
 import gleam/list
@@ -21,7 +21,7 @@ import gleam/string
 import sqlight
 
 /// This module's path, as `capability.functions` names it.
-const module = "albedo/harness/sdk/family"
+const module = "albedo_sdk/family"
 
 fn rows(db: storage.Storage) -> core_tables.Family {
   storage.core(db).family

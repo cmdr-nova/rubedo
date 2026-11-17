@@ -3,10 +3,10 @@
 import albedo/harness/extensions/rolling/migrations/observation
 import albedo/harness/extensions/rolling/strategy as rolling
 import albedo/harness/extensions/rolling/transfer
-import albedo/harness/sdk/migration
-import albedo/harness/sdk/settings
 import albedo_sdk/compaction
 import albedo_sdk/extension
+import albedo_sdk/migration
+import albedo_sdk/settings
 import albedo_sdk/storage
 
 fn bundle(strategy: compaction.Strategy) -> extension.Extension {

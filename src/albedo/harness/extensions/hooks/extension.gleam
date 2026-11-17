@@ -4,10 +4,10 @@
 //// their merged verdict. See robot-docs/hooks.md.
 
 import albedo/harness/sdk/helper
-import albedo/harness/sdk/settings
 import albedo_file
 import albedo_sdk/extension
 import albedo_sdk/hook
+import albedo_sdk/settings
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/int

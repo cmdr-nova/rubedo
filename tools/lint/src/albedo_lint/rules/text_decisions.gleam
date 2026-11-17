@@ -43,7 +43,7 @@ pub const edges = [
   ),
   #("albedo/harness/extensions/perplexity/wire", "Perplexity refusal bodies"),
   // SQLite error text: sqlight gives a missing table no code of its own.
-  #("albedo/harness/sdk/store", "SQLite error messages"),
+  #("albedo_sdk/store", "SQLite error messages"),
   // gleam_erlang reports a failed process.call only as panic text.
   #("albedo/daemon/request_guard", "gleam_erlang call panics"),
 ]

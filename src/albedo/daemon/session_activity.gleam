@@ -1,6 +1,6 @@
 //// One bounded live tail per session actor, shared by every subscriber.
 
-import albedo/harness/sdk/session_info
+import albedo_sdk/session_info
 
 import albedo_bytes/scalars
 

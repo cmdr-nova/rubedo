@@ -8,14 +8,14 @@ import albedo/daemon/refusal
 import albedo/harness/extension/composition
 import albedo/harness/kernel/base
 import albedo/harness/sdk/context_limits
-import albedo/harness/sdk/settings
-import albedo/harness/sdk/store
 import albedo/harness/worktree
 import albedo_protect
 import albedo_sdk/extension
 import albedo_sdk/page
 import albedo_sdk/selection as sdk_selection
+import albedo_sdk/settings
 import albedo_sdk/storage
+import albedo_sdk/store
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/int

@@ -8,18 +8,18 @@ import albedo/harness/extensions/codex/wire as codex_wire
 import albedo/harness/extensions/openai/extension as openai
 import albedo/harness/extensions/opencode_go/extension as opencode_go
 import albedo/harness/extensions/opencode_go/wire as opencode_go_wire
-import albedo/harness/sdk/accounts
-import albedo/harness/sdk/auth_accounts
-import albedo/harness/sdk/credentials
-import albedo/harness/sdk/key_accounts
-import albedo/harness/sdk/key_environment
-import albedo/harness/sdk/rotation
 import albedo_clock
 import albedo_gemini/stream as gemini_stream
 import albedo_model as types
 import albedo_model/refusal
 import albedo_openai
 import albedo_openai/opencode as gateway
+import albedo_sdk/accounts
+import albedo_sdk/auth_accounts
+import albedo_sdk/credentials
+import albedo_sdk/key_accounts
+import albedo_sdk/key_environment
+import albedo_sdk/rotation
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process

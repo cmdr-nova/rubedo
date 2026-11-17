@@ -76,7 +76,7 @@
   "move_versions_test.py",
 ]
 # The breaking-migration record and the startup refusal that reads it.
-"packages/albedo_sdk/src/albedo/harness/sdk/migration.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/migration.gleam" = [
   "downgrade_test.py",
   "migrations_test.py",
 ]
@@ -428,7 +428,7 @@
 ]
 # Core's operations on its own tables, which the SDK's reads call
 # (robot-docs/extensions.md, "Core table operations").
-"packages/albedo_sdk/src/albedo/harness/sdk/core_tables.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/core_tables.gleam" = [
   "retrieval_test.py",
   "context_test.py",
   "compaction_test.py",
@@ -545,7 +545,7 @@
   "accounts_test.py",
   "provider_protocols_test.py",
 ]
-"packages/albedo_sdk/src/albedo/harness/sdk/*env*" = [
+"packages/albedo_sdk/src/albedo_sdk/key_environment.gleam" = [
   "proxy_test.py",
   "github_copilot_test.py",
   "mistral_test.py",
@@ -563,7 +563,7 @@
   "bedrock_effort_catalog_test.py",
   "key_endpoints_test.py",
 ]
-"packages/albedo_sdk/src/albedo/harness/sdk/credentials.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/credentials.gleam" = [
   "credentials_test.py",
   "accounts_test.py",
   "github_copilot_test.py",
@@ -573,7 +573,7 @@
   "provider_protocols_test.py",
   "model_catalogs_test.py",
 ]
-"packages/albedo_sdk/src/albedo/harness/sdk/oauth.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/oauth.gleam" = [
   "github_copilot_test.py",
   "opencode_go_login_test.py",
   "mistral_test.py",
@@ -644,18 +644,18 @@
   "mistral_test.py",
   "key_endpoints_test.py",
 ]
-"packages/albedo_sdk/src/albedo/harness/sdk/auth_accounts.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/auth_accounts.gleam" = [
   "account_rotation_test.py",
   "accounts_test.py",
 ]
-"packages/albedo_sdk/src/albedo/harness/sdk/key_accounts.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/key_accounts.gleam" = [
   "anthropic_api_test.py",
   "key_endpoints_test.py",
   "account_rotation_test.py",
   "fast_mode_test.py",
   "perplexity_test.py",
 ]
-"packages/albedo_sdk/src/albedo/harness/sdk/credential_store.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/credential_store.gleam" = [
   "anthropic_api_test.py",
   "key_endpoints_test.py",
   "account_rotation_test.py",
@@ -678,13 +678,13 @@
 "packages/albedo_process/src/albedo_process/pinned.gleam" = [
   "model_catalogs_test.py",
 ]
-"packages/albedo_sdk/src/albedo/harness/sdk/account_migration.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/account_migration.gleam" = [
   "anthropic_api_test.py",
   "key_endpoints_test.py",
   "account_migration_test.py",
 ]
 # The settings store's reads, raising API and group commits.
-"packages/albedo_sdk/src/albedo/harness/sdk/settings_store.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/settings_store.gleam" = [
   "settings_test.py",
   "account_migration_test.py",
   "credentials_test.py",
@@ -899,7 +899,7 @@
   "antigravity_test.py",
   "bedrock_effort_catalog_test.py",
 ]
-"packages/albedo_sdk/src/albedo/harness/sdk/profiles.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/profiles.gleam" = [
   "anthropic_api_test.py",
   "settings_test.py",
   "profile_rename_test.py",
@@ -909,7 +909,7 @@
   "key_endpoints_test.py",
   "accounts_test.py",
 ]
-"packages/albedo_sdk/src/albedo/harness/sdk/history.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/history.gleam" = [
   "context_test.py",
   "compaction_test.py",
   "compaction_provider_usage_test.py",
@@ -981,7 +981,7 @@
   "imagegen_test.py",
   "kernel_state_test.py",
 ]
-"packages/albedo_sdk/src/albedo/harness/sdk/session_info.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/session_info.gleam" = [
   "context_test.py",
   "compaction_test.py",
   "compaction_provider_usage_test.py",
@@ -1026,7 +1026,7 @@
   "persistent_agent_test.py",
   "shell_commands_test.py",
 ]
-"packages/albedo_sdk/src/albedo/harness/sdk/mail.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/mail.gleam" = [
   "agents_test.py",
   "agents_python_test.py",
   "agents_swarm_test.py",
@@ -1042,7 +1042,7 @@
   "persistent_agent_test.py",
   "shell_commands_test.py",
 ]
-"packages/albedo_sdk/src/albedo/harness/sdk/family.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/family.gleam" = [
   "agents_test.py",
   "agents_python_test.py",
   "agents_swarm_test.py",
@@ -1090,7 +1090,7 @@
   "persistent_agent_test.py",
   "shell_commands_test.py",
 ]
-"packages/albedo_sdk/src/albedo/harness/sdk/request_history.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/request_history.gleam" = [
   "agents_test.py",
   "agents_python_test.py",
   "agents_swarm_test.py",

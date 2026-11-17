@@ -6,13 +6,13 @@
 import albedo/harness/extensions/mcp/client
 import albedo/harness/extensions/mcp/oauth
 import albedo/harness/sdk/priv
-import albedo/harness/sdk/settings
 import albedo_bytes/digest
 import albedo_bytes/term
 import albedo_bytes/term_codec
 import albedo_env
 import albedo_file
 import albedo_ports/subprocess
+import albedo_sdk/settings
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

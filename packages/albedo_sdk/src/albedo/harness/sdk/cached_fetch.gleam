@@ -9,12 +9,12 @@
 //// anything is committed. `after` runs once the cache file has been replaced,
 //// for the caller's own derived state.
 
-import albedo/harness/sdk/credential_store
 import albedo/harness/sdk/http
 import albedo/harness/sdk/network_context
 import albedo_file
 import albedo_http/buffered
 import albedo_process/once
+import albedo_sdk/credential_store
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom

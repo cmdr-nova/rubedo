@@ -11,15 +11,15 @@ import albedo/harness/extensions/perplexity/accounts
 import albedo/harness/extensions/perplexity/fast
 import albedo/harness/extensions/perplexity/search
 import albedo/harness/extensions/perplexity/wire
-import albedo/harness/sdk/key_accounts
-import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/model_lists
-import albedo/harness/sdk/rotation
-import albedo/harness/sdk/settings
 import albedo_model as types
 import albedo_openai
 import albedo_openai/catalog as model_catalog
 import albedo_sdk/extension
+import albedo_sdk/key_accounts
+import albedo_sdk/key_environment.{type KeyEnvironment}
+import albedo_sdk/rotation
+import albedo_sdk/settings
 import albedo_sdk/web_search
 import gleam/bool
 import gleam/int

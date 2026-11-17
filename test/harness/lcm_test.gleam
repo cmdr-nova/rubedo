@@ -2,9 +2,9 @@
 //// Fixed graph ranges force fork boundaries that provider compaction cannot pin.
 
 import albedo/daemon/family as core_family
-import albedo/harness/sdk/session_info
-import albedo/harness/sdk/store
+import albedo_sdk/session_info
 import albedo_sdk/storage
+import albedo_sdk/store
 
 import albedo/daemon/conversation
 import albedo/daemon/history

@@ -2,7 +2,7 @@
 //// changing Python's arguments: `$ALBEDO_HOME/bin/albedo-ROLE` is a symbolic
 //// link to the interpreter, and the child is started through it.
 
-import albedo/harness/sdk/settings
+import albedo_sdk/settings
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
 import gleam/int

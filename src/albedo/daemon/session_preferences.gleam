@@ -4,8 +4,8 @@
 import albedo/daemon/session_configuration
 import albedo/harness/capability_catalog
 import albedo/harness/runtime/catalog as session_catalog
-import albedo/harness/sdk/settings_store
-import albedo/harness/sdk/store
+import albedo_sdk/settings_store
+import albedo_sdk/store
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

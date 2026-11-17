@@ -7,10 +7,10 @@
 import albedo_clock
 
 import albedo/harness/extensions/discord/refs
-import albedo/harness/sdk/mail
-import albedo/harness/sdk/sessions
 import albedo_bytes/scalars
 import albedo_sdk/input
+import albedo_sdk/mail
+import albedo_sdk/sessions
 import albedo_sdk/storage
 import gleam/bit_array
 import gleam/dynamic/decode

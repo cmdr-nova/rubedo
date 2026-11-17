@@ -363,7 +363,7 @@ fn renamed_helpers(module: glance.Module) -> dict.Dict(String, String) {
 }
 
 /// The modules whose `forget_session` and `add_columns` name tables.
-const helper_modules = ["albedo_sdk/storage", "albedo/harness/sdk/store"]
+const helper_modules = ["albedo_sdk/storage", "albedo_sdk/store"]
 
 /// The text of a string or `<>` chain, with `?` for each part that is not a
 /// literal; an error when no part is a literal. A part naming one of the

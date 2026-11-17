@@ -50,7 +50,7 @@ gate(Kind, Path, Parent) ->
     Ref = make_ref(),
     Ledger = ledger(),
     Callback = fun(Db) ->
-        {ok, nil} = 'albedo@harness@sdk@store':exec(Db, <<"SELECT COUNT(*) FROM sessions">>),
+        {ok, nil} = 'albedo_sdk@store':exec(Db, <<"SELECT COUNT(*) FROM sessions">>),
         Gate ! {entered, self()},
         receive
             {release, Ref} -> nil
@@ -88,31 +88,31 @@ gate(Kind, Path, Parent) ->
     file:delete(Path).
 
 run(readers, Ledger, Callback) ->
-    'albedo@harness@sdk@store':snapshot(Ledger, Callback);
+    'albedo_sdk@store':snapshot(Ledger, Callback);
 run(snapshot, Ledger, Callback) ->
-    'albedo@harness@sdk@store':snapshot(Ledger, Callback);
+    'albedo_sdk@store':snapshot(Ledger, Callback);
 run(writer, Ledger, Callback) ->
-    'albedo@harness@sdk@store':query(Ledger, fun(Db) ->
-        {ok, nil} = 'albedo@harness@sdk@store':exec(Db, <<"BEGIN IMMEDIATE">>),
-        {ok, nil} = 'albedo@harness@sdk@store':exec(
+    'albedo_sdk@store':query(Ledger, fun(Db) ->
+        {ok, nil} = 'albedo_sdk@store':exec(Db, <<"BEGIN IMMEDIATE">>),
+        {ok, nil} = 'albedo_sdk@store':exec(
             Db, <<"UPDATE sessions SET title='uncommitted storage gate'">>
         ),
         Callback(Db),
-        {ok, nil} = 'albedo@harness@sdk@store':exec(Db, <<"ROLLBACK">>)
+        {ok, nil} = 'albedo_sdk@store':exec(Db, <<"ROLLBACK">>)
     end).
 
 %% Measure cache growth after schema loading, not the writer's fixture allocation.
 reader_cache_growth() ->
     Ledger = ledger(),
-    {ok, nil} = 'albedo@harness@sdk@store':query(Ledger, fun(Db) ->
-        'albedo@harness@sdk@store':exec(
+    {ok, nil} = 'albedo_sdk@store':query(Ledger, fun(Db) ->
+        'albedo_sdk@store':exec(
             Db,
             <<"CREATE TABLE storage_cache_fixture(payload BLOB); WITH RECURSIVE ids(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM ids WHERE x<100000) INSERT INTO storage_cache_fixture SELECT zeroblob(128) FROM ids;">>
         )
     end),
     [
         begin
-            {ok, _} = 'albedo@harness@sdk@store':snapshot(Ledger, fun(Db) ->
+            {ok, _} = 'albedo_sdk@store':snapshot(Ledger, fun(Db) ->
                 sqlight_ffi:query(<<"SELECT name FROM sqlite_schema">>, Db, [])
             end)
         end
@@ -121,7 +121,7 @@ reader_cache_growth() ->
     #{pagecache_overflow := #{used := Before}} = esqlite3:status(),
     [
         begin
-            {ok, [{12800000}]} = 'albedo@harness@sdk@store':snapshot(Ledger, fun(Db) ->
+            {ok, [{12800000}]} = 'albedo_sdk@store':snapshot(Ledger, fun(Db) ->
                 sqlight_ffi:query(
                     <<"SELECT SUM(length(payload)) FROM storage_cache_fixture">>, Db, []
                 )
@@ -169,7 +169,7 @@ await_kernel(Kernel, Deadline) ->
      || Pid <- processes(),
         proc_lib:get_label(Pid) =:= {albedo_kernel, Kernel},
         {current_stacktrace, Stack} <- [process_info(Pid, current_stacktrace)],
-        lists:any(fun({Module, _, _, _}) -> Module =:= 'albedo@harness@sdk@store' end, Stack)
+        lists:any(fun({Module, _, _, _}) -> Module =:= 'albedo_sdk@store' end, Stack)
     ],
     case Waiting of
         [_] ->
@@ -187,7 +187,7 @@ await_kernel(Kernel, Deadline) ->
 %% held writer.
 queued(Pattern, Count) ->
     await_queued(
-        'albedo@harness@sdk@store':owner(ledger()),
+        'albedo_sdk@store':owner(ledger()),
         Pattern,
         Count,
         erlang:monotonic_time(millisecond) + 10000
@@ -219,13 +219,13 @@ await_queued(Writer, Pattern, Count, Deadline) ->
 %% Leave enough frames for the next tiny commit to cross SQLite's default
 %% auto-checkpoint threshold, preserving the product's connection setting.
 fill_wal() ->
-    'albedo@harness@sdk@store':query(ledger(), fun(Db) ->
+    'albedo_sdk@store':query(ledger(), fun(Db) ->
         {ok, [{Automatic}]} = sqlight_ffi:query(<<"PRAGMA wal_autocheckpoint">>, Db, []),
-        {ok, nil} = 'albedo@harness@sdk@store':exec(
+        {ok, nil} = 'albedo_sdk@store':exec(
             Db,
             <<"PRAGMA wal_autocheckpoint=0; CREATE TABLE storage_sync_fixture(payload BLOB); INSERT INTO storage_sync_fixture VALUES(zeroblob(5000000));">>
         ),
-        {ok, nil} = 'albedo@harness@sdk@store':exec(
+        {ok, nil} = 'albedo_sdk@store':exec(
             Db, iolist_to_binary([<<"PRAGMA wal_autocheckpoint=">>, integer_to_binary(Automatic)])
         ),
         <<"filled">>
@@ -234,7 +234,7 @@ fill_wal() ->
 tiny_write(Path) ->
     Ledger = ledger(),
     spawn(fun() ->
-        {ok, nil} = 'albedo@harness@sdk@store':write(
+        {ok, nil} = 'albedo_sdk@store':write(
             Ledger,
             <<"INSERT INTO storage_sync_fixture VALUES(zeroblob(1))">>,
             []
@@ -244,7 +244,7 @@ tiny_write(Path) ->
     <<"started">>.
 
 wal_path() ->
-    'albedo@harness@sdk@store':snapshot(ledger(), fun(Db) ->
+    'albedo_sdk@store':snapshot(ledger(), fun(Db) ->
         {ok, [{Path}]} = sqlight_ffi:query(
             <<"SELECT file FROM pragma_database_list WHERE name='main'">>, Db, []
         ),
@@ -252,7 +252,7 @@ wal_path() ->
     end).
 
 grow_wal() ->
-    {ok, nil} = 'albedo@harness@sdk@store':write(
+    {ok, nil} = 'albedo_sdk@store':write(
         ledger(),
         <<"INSERT INTO storage_sync_fixture VALUES(zeroblob(5000000))">>,
         []
@@ -260,7 +260,7 @@ grow_wal() ->
     <<"grew">>.
 
 pulse() ->
-    {ok, nil} = 'albedo@harness@sdk@store':write(
+    {ok, nil} = 'albedo_sdk@store':write(
         ledger(),
         <<"INSERT INTO storage_sync_fixture VALUES(zeroblob(1))">>,
         []

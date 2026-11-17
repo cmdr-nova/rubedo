@@ -3,7 +3,7 @@
 //// every statement on them (`core_tables.Requests`); these reads check the
 //// caller's session rule first.
 
-import albedo/harness/sdk/core_tables
+import albedo_sdk/core_tables
 import albedo_sdk/storage
 import gleam/dict.{type Dict}
 import gleam/option.{type Option}
@@ -64,7 +64,7 @@ fn permitted(
 ) -> Result(Nil, String) {
   storage.permit_session(
     ledger,
-    "albedo/harness/sdk/request_history",
+    "albedo_sdk/request_history",
     function,
     session,
   )

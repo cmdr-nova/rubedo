@@ -1,10 +1,10 @@
 //// Shared Google token renewal. The SDK rereads and merges under its lock;
 //// each product supplies its own account decoder, identity and required fields.
 
-import albedo/harness/sdk/credentials
 import albedo/harness/sdk/http
 import albedo_clock
 import albedo_http/buffered
+import albedo_sdk/credentials
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json

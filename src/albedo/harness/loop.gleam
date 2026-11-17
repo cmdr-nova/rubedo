@@ -1,9 +1,9 @@
 //// Model → tools → model. The session owns cancellation and durable commits.
 
 import albedo/harness/kernel/tool as cell_tool
-import albedo/harness/sdk/session_info
 import albedo_env/log
 import albedo_protect
+import albedo_sdk/session_info
 
 import albedo/daemon/conversation
 import albedo/daemon/events as view
@@ -22,7 +22,6 @@ import albedo/harness/sdk/cache_ttl
 import albedo/harness/sdk/message_content
 import albedo/harness/sdk/projection
 import albedo/harness/sdk/python_repair
-import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo_bytes/scalars
 import albedo_clock
@@ -35,6 +34,7 @@ import albedo_sdk/extension
 import albedo_sdk/hook
 import albedo_sdk/note
 import albedo_sdk/storage
+import albedo_sdk/store
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}

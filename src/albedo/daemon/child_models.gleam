@@ -11,9 +11,9 @@ import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/session_provider
 import albedo/harness/runtime
 import albedo/harness/sdk/model_lists
-import albedo/harness/sdk/profiles as configuration
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_sdk/profiles as configuration
 import gleam/dict
 import gleam/erlang/process
 import gleam/int

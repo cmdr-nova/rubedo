@@ -8,10 +8,10 @@
 //// (`core_tables.Transcript`); this module checks the caller's capabilities
 //// and pages, decodes, and matches.
 
-import albedo/harness/sdk/core_tables
-import albedo/harness/sdk/history
 import albedo_bytes/scalars
 import albedo_sdk/compaction
+import albedo_sdk/core_tables
+import albedo_sdk/history
 import albedo_sdk/storage
 import albedo_sdk/tool
 import gleam/bool
@@ -77,11 +77,7 @@ pub fn candidates(
   ledger: storage.Storage,
   needle: String,
 ) -> Result(Option(Set(String)), String) {
-  use _ <- result.try(storage.permit(
-    ledger,
-    "albedo/harness/sdk/search",
-    "candidates",
-  ))
+  use _ <- result.try(storage.permit(ledger, "albedo_sdk/search", "candidates"))
   case list.unique(trigrams(string.to_utf_codepoints(needle))) {
     [] -> Ok(None)
     trigrams ->
@@ -396,5 +392,5 @@ fn permitted(
   function: String,
   session: String,
 ) -> Result(Nil, String) {
-  storage.permit_session(ledger, "albedo/harness/sdk/search", function, session)
+  storage.permit_session(ledger, "albedo_sdk/search", function, session)
 }

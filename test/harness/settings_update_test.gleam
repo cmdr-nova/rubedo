@@ -5,8 +5,8 @@ import albedo/daemon/core_store
 import albedo/harness/extension/selection
 import albedo/harness/extensions/rolling/extension as rolling_extension
 import albedo/harness/extensions/snapcompact/extension as snapcompact
-import albedo/harness/sdk/settings
-import albedo/harness/sdk/store
+import albedo_sdk/settings
+import albedo_sdk/store
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/process

@@ -1,11 +1,11 @@
 //// Perplexity model-account selection and endpoint policy.
 
-import albedo/harness/sdk/credentials
-import albedo/harness/sdk/key_accounts
-import albedo/harness/sdk/key_environment.{type KeyEnvironment}
-import albedo/harness/sdk/profiles as configuration
 import albedo_env
 import albedo_openai/catalog
+import albedo_sdk/credentials
+import albedo_sdk/key_accounts
+import albedo_sdk/key_environment.{type KeyEnvironment}
+import albedo_sdk/profiles as configuration
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{None, Some}

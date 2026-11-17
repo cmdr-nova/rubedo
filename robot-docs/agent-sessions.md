@@ -106,8 +106,8 @@ schema, and the statements on them belong to
 [`daemon/family`](../src/albedo/daemon/family.gleam), which the daemon
 initialises at startup. The reads and writes extensions use, with their
 capability checks, are in
-[`sdk/family`](../packages/albedo_sdk/src/albedo/harness/sdk/family.gleam),
-which calls core's operations
+[`sdk/family`](../packages/albedo_sdk/src/albedo_sdk/family.gleam), which calls
+core's operations
 ([core table operations](extensions.md#core-table-operations)). Remote lookups
 check the family's own `family_remote` stubs first. Correspondents, sessions on
 another daemon that wrote to the caller, come from mail storage, so the daemon

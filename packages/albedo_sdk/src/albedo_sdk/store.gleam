@@ -4,11 +4,11 @@
 //// host started it with (`sdk/core_tables`), so every handle on it reaches
 //// them.
 
-import albedo/harness/sdk/core_tables
 import albedo_clock
 import albedo_process
 import albedo_process/actor_call
 import albedo_protect
+import albedo_sdk/core_tables
 import albedo_sqlite
 import albedo_sqlite/checkpoint
 import albedo_sqlite/readers

@@ -4,10 +4,10 @@ import albedo/daemon/acp
 import albedo/daemon/acp_attachments
 import albedo/daemon/conversation
 import albedo/daemon/refusal.{type Refusal}
-import albedo/harness/sdk/history
-import albedo/harness/sdk/store
 import albedo_sdk/editor_mcp
+import albedo_sdk/history
 import albedo_sdk/storage
+import albedo_sdk/store
 import gleam/json
 import gleam/option.{type Option, None, Some}
 import gleam/result

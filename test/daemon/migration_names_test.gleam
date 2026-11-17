@@ -4,7 +4,7 @@
 import albedo/daemon/migrations
 import albedo/daemon/registry
 import albedo/harness/extensions
-import albedo/harness/sdk/migration
+import albedo_sdk/migration
 import albedo_sqlite
 import gleam/list
 import gleeunit/should

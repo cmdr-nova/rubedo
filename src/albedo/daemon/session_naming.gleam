@@ -1,7 +1,7 @@
 //// Who named a session, the model's own choice, and bounded title inference.
 
-import albedo/harness/sdk/session_info
 import albedo_bytes/ids
+import albedo_sdk/session_info
 
 import albedo/daemon/bus
 import albedo/daemon/conversation
@@ -16,17 +16,17 @@ import albedo/daemon/session_state.{type State, State, TitleJob}
 import albedo/daemon/turn
 import albedo/harness/loop
 import albedo/harness/runtime
-import albedo/harness/sdk/history
 import albedo/harness/sdk/message_content
-import albedo/harness/sdk/profiles as configuration
-import albedo/harness/sdk/store
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_model as types
 import albedo_openai
 import albedo_protect
 import albedo_sdk/command
+import albedo_sdk/history
+import albedo_sdk/profiles as configuration
 import albedo_sdk/storage
+import albedo_sdk/store
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int

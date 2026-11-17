@@ -1,7 +1,7 @@
 //// Mark sessions with existing history as having used their initial title attempt.
 
-import albedo/harness/sdk/store
 import albedo_clock
+import albedo_sdk/store
 import gleam/dynamic/decode
 import gleam/result
 import sqlight

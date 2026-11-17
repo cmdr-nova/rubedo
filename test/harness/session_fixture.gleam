@@ -1,7 +1,7 @@
 //// Native session facts needed by a component runtime's composition capture.
 
 import albedo/daemon/family as core_family
-import albedo/harness/sdk/session_info
+import albedo_sdk/session_info
 
 import albedo/daemon/conversation
 import albedo/harness/runtime

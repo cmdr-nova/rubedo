@@ -3,10 +3,10 @@
 import albedo/harness/extensions/work/ledger as work
 import albedo/harness/extensions/work/rpc
 import albedo/harness/kernel as python
-import albedo/harness/sdk/store
 import albedo/harness/worktree
 import albedo_sdk/rpc as harness_rpc
 import albedo_sdk/storage
+import albedo_sdk/store
 import gleam/result
 
 pub fn local(

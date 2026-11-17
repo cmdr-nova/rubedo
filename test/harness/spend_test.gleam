@@ -1,4 +1,4 @@
-import albedo/harness/sdk/session_info
+import albedo_sdk/session_info
 
 // A session's spend is the total of its request rows, per statement, and it
 // belongs to the session rather than to a call or to a model: it must survive
@@ -10,8 +10,8 @@ import albedo/daemon/requests
 import albedo/daemon/stream_trace
 import albedo/daemon/usage
 import albedo/harness/runtime
-import albedo/harness/sdk/request_history
 import albedo_model as types
+import albedo_sdk/request_history
 import gleam/option.{type Option, None, Some}
 import gleeunit/should
 

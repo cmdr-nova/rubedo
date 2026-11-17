@@ -17,10 +17,10 @@ import albedo/daemon/turn
 import albedo/harness/capability_catalog
 import albedo/harness/extension/selection
 import albedo/harness/runtime
-import albedo/harness/sdk/history
-import albedo/harness/sdk/store
+import albedo_sdk/history
 import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/storage
+import albedo_sdk/store
 import gleam/dict
 import gleam/int
 import gleam/json

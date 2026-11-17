@@ -3,7 +3,7 @@
 //// never tried). A provider the order leaves out follows the named ones, in
 //// registry order.
 
-import albedo/harness/sdk/settings
+import albedo_sdk/settings
 import albedo_sdk/web_search
 import gleam/dynamic/decode
 import gleam/json

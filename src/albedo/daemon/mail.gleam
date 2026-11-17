@@ -17,21 +17,21 @@
 import albedo/daemon/bus
 import albedo/daemon/migrations/mail_kinds
 import albedo/daemon/usage
-import albedo/harness/sdk/core_tables
-import albedo/harness/sdk/family
-import albedo/harness/sdk/mail as sdk_mail
-import albedo/harness/sdk/session_info
-import albedo/harness/sdk/store
 import albedo_bytes/ids
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_process/registry.{type Registry}
+import albedo_sdk/core_tables
+import albedo_sdk/family
 import albedo_sdk/input
 import albedo_sdk/letter.{
   Answer, Event, Input, Job, Letter, Message, Note, Receipt, Stopped, Webhook,
 } as mail_value
+import albedo_sdk/mail as sdk_mail
 import albedo_sdk/session_identity as identity
+import albedo_sdk/session_info
 import albedo_sdk/storage
+import albedo_sdk/store
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -474,7 +474,7 @@ pub fn letters() -> sdk_mail.Letters {
 /// `capability.session_functions` names.
 const input_module = "albedo_sdk/input"
 
-const mail_module = "albedo/harness/sdk/mail"
+const mail_module = "albedo_sdk/mail"
 
 /// Ok when `handle` may reach the letters of each of `sessions` through the
 /// field `function` of `module`.

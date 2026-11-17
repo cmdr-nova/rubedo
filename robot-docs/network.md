@@ -92,8 +92,8 @@ one service.
 [`extension`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam) routes
 model provider requests, streams, catalogs, and search by extension id.
 [Quota](quota.md) and
-[`oauth_flows`](../packages/albedo_sdk/src/albedo/harness/sdk/oauth_flows.gleam)
-route polls and sign-in exchanges the same way. The client's
+[`oauth_flows`](../packages/albedo_sdk/src/albedo_sdk/oauth_flows.gleam) route
+polls and sign-in exchanges the same way. The client's
 [connection coordinator](../packages/albedo_http/src/albedo_http/connect.gleam)
 negotiates the tunnel before destination TLS, and pool keys distinguish routes.
 The Discord helper and Colab's SSH bridge get the route as

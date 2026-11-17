@@ -203,6 +203,12 @@ One package holds the contracts extensions build on.
     `settings/declared`, `letter`, `session_identity`, `input`, `queue`,
     `notice`, `note`, `selection`, `session_control`, `client_api`, `http_api`,
     `editor_mcp`, `kernel`, `hosts`, `context_block` and `webhook_address`.
+  - Storage, settings and accounts: `store`, `migration`, `core_tables`,
+    `settings`, `settings_documents`, `settings_store`, `credential_store`,
+    `credentials`, `account_migration`, `profiles`, `accounts`, `key_accounts`,
+    `key_environment`, `auth_accounts`, `rotation`, `oauth`, `oauth_flows`,
+    `google_oauth`, `session_info`, `sessions`, `family`, `history`, `search`,
+    `mail` and `request_history`.
 
   The other modules keep their `albedo/harness/sdk/` names until their group is
   renamed. They are the one exception to the rule that a package's modules live
@@ -211,11 +217,11 @@ One package holds the contracts extensions build on.
   that belongs there.
 
 The SDK keeps albedo's network policy and its own parts. For a device sign-in,
-[`oauth.device_start`](../packages/albedo_sdk/src/albedo/harness/sdk/oauth.gleam)
-passes a `send` through `sdk/http`, so the route applies, and a `wait` that
-reports progress and wakes on submitted input, and words each failure;
-[`oauth_flows`](../packages/albedo_sdk/src/albedo/harness/sdk/oauth_flows.gleam)
-passes the listener albedo's pages. For outbound HTTP, `sdk/network` resolves a
+[`oauth.device_start`](../packages/albedo_sdk/src/albedo_sdk/oauth.gleam) passes
+a `send` through `sdk/http`, so the route applies, and a `wait` that reports
+progress and wakes on submitted input, and words each failure;
+[`oauth_flows`](../packages/albedo_sdk/src/albedo_sdk/oauth_flows.gleam) passes
+the listener albedo's pages. For outbound HTTP, `sdk/network` resolves a
 service's route from settings, and
 [`network_context.connection_options`](../packages/albedo_sdk/src/albedo/harness/sdk/network_context.gleam)
 passes the current route and the trusted roots the host lends through
@@ -228,16 +234,16 @@ deferred part, and Claude's billing digest a digest part; see
 [provider requests](provider-requests.md#transport).
 
 The other packages leave albedo's contracts to the SDK as well.
-[`sdk/store`](../packages/albedo_sdk/src/albedo/harness/sdk/store.gleam) owns
-the writer, the schema and the store's lifecycle, and starts `albedo_sqlite`'s
-pools and checkpointer.
+[`sdk/store`](../packages/albedo_sdk/src/albedo_sdk/store.gleam) owns the
+writer, the schema and the store's lifecycle, and starts `albedo_sqlite`'s pools
+and checkpointer.
 [`sdk/image`](../packages/albedo_sdk/src/albedo/harness/sdk/image.gleam) applies
 the provider image limit to `albedo_image` and builds the request's
 `albedo_model.Image`.
 [`sdk/http_api`](../packages/albedo_sdk/src/albedo_sdk/http_api.gleam) decides
 which representations a route offers and answers its problems, preconditions,
 revision validators and paging tokens.
-[`sdk/settings_store`](../packages/albedo_sdk/src/albedo/harness/sdk/settings_store.gleam)
+[`sdk/settings_store`](../packages/albedo_sdk/src/albedo_sdk/settings_store.gleam)
 holds the home's lock and passes `albedo_file/journal` its publishable
 documents, limits and JSON-object check, and words each failure.
 

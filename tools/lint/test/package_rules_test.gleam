@@ -196,7 +196,7 @@ fn moved_extensions(root: String) -> Nil {
       root,
       extension_raw_store.rule,
       directory <> "store_use.gleam",
-      "import albedo/harness/sdk/store",
+      "import albedo_sdk/store",
       1,
     )
     check(
@@ -286,11 +286,13 @@ fn moved_sdk(root: String) -> Nil {
       1,
     )
   })
-  // `albedo/harness/sdk/store` reads SQLite's error text once, so its edge
-  // holds in the package and no other SDK module shares it.
+  // `albedo_sdk/store` reads SQLite's error text once, so its edge holds in
+  // the package, no other SDK module shares it, and the name it had before
+  // the rename has none.
   let decides =
     "import gleam/string\npub fn a(error: String) { string.contains(error, \"x\") }"
-  check(root, text_decisions.rule, unrenamed_sdk <> "store.gleam", decides, 0)
+  check(root, text_decisions.rule, sdk <> "store.gleam", decides, 0)
+  check(root, text_decisions.rule, unrenamed_sdk <> "store.gleam", decides, 1)
   check(root, text_decisions.rule, sdk <> "storage.gleam", decides, 1)
 }
 

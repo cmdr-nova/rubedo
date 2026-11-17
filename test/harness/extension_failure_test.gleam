@@ -8,7 +8,7 @@
 import albedo/daemon/core_store
 import albedo/daemon/family as core_family
 import albedo/harness/extension/selection
-import albedo/harness/sdk/session_info
+import albedo_sdk/session_info
 
 import albedo/daemon/conversation
 import albedo/daemon/mail
@@ -17,14 +17,14 @@ import albedo/harness/extensions
 import albedo/harness/kernel/base
 import albedo/harness/kernel/python_tool
 import albedo/harness/runtime
-import albedo/harness/sdk/settings
-import albedo/harness/sdk/store
 import albedo/harness/worktree
 import albedo_model as types
 import albedo_sdk/client_api
 import albedo_sdk/command
 import albedo_sdk/extension
+import albedo_sdk/settings
 import albedo_sdk/storage
+import albedo_sdk/store
 import albedo_sdk/tool
 import gleam/dynamic/decode
 import gleam/erlang/process

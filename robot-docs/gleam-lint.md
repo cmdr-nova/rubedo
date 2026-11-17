@@ -185,7 +185,7 @@ profile.
 
 [`albedo_extension_raw_store`](../tools/lint/src/albedo_lint/rules/extension_raw_store.gleam)
 reads modules under `src/albedo/harness/extensions`. It flags an import of
-`albedo/harness/sdk/store`. It also flags the host-only functions of
+`albedo_sdk/store`. It also flags the host-only functions of
 `albedo_sdk/storage`: `new`, `host`, `grant`, `declare`, `bind`, `ledger`, which
 returns the shared store, and `core`, which returns the operations over core's
 tables. It flags the SDK readers that take a raw connection and read a session's

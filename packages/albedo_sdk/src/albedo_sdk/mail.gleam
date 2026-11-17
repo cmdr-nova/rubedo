@@ -21,8 +21,8 @@
 //// `file_in` checks the recipients it found before it files, on the
 //// caller's connection inside its transaction.
 
-import albedo/harness/sdk/core_tables
 import albedo_bytes/ids
+import albedo_sdk/core_tables
 import albedo_sdk/storage
 import gleam/json
 import gleam/list
@@ -57,7 +57,7 @@ pub fn new_id() -> String {
 }
 
 /// This module's path, as `capability.functions` names it.
-const module = "albedo/harness/sdk/mail"
+const module = "albedo_sdk/mail"
 
 /// Where one letter in the daemon's inbox stands: who it is for, when it
 /// was stored, when it was delivered or dropped, how many deliveries were

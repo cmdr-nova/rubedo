@@ -184,7 +184,7 @@ its own actor deadlocks. See [commands](commands.md) and
 [`session.gleam`](../src/albedo/daemon/session.gleam).
 
 Use
-[`store.read` or `snapshot`](../packages/albedo_sdk/src/albedo/harness/sdk/store.gleam)
+[`store.read` or `snapshot`](../packages/albedo_sdk/src/albedo_sdk/store.gleam)
 for pure observations. Keep mutations and read-modify-write work on the writer
 through `query`. Use `query_then` when an actor must remain responsive while a
 write commits. Publish the result after commit, not after enqueueing.
@@ -214,7 +214,7 @@ runtime's failed-stop fencing and result acknowledgment protocol. See the
 Register `stop_before_close` for resources that read the store on their own
 schedule. The stop callback runs on the writer and must not call the store. Keep
 resource shutdown within the store's lifecycle. See
-[`store.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/store.gleam).
+[`store.gleam`](../packages/albedo_sdk/src/albedo_sdk/store.gleam).
 
 `store.close` returns once every connection of the store is closed, so the next
 open or the [startup check](migrations.md#refusal) finds the database's files

@@ -4,13 +4,13 @@
 //// `sdk/sessions` and `sdk/history` check a caller's capabilities before
 //// they call these.
 
-import albedo/harness/sdk/core_tables
-import albedo/harness/sdk/session_info.{
+import albedo_model as types
+import albedo_sdk/core_tables
+import albedo_sdk/session_info.{
   type ContextUse, type Info, type Names, type Standing, type Summary,
   ContextUse, Info, Names, Standing, Summary,
 }
-import albedo/harness/sdk/store
-import albedo_model as types
+import albedo_sdk/store
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list

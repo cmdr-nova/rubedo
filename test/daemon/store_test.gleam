@@ -5,7 +5,7 @@
 //// with queued runs and registrations, which HTTP cannot arrange.
 
 import albedo/daemon/core_store
-import albedo/harness/sdk/store
+import albedo_sdk/store
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/erlang/process

@@ -4,8 +4,8 @@
 
 import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/usage
-import albedo/harness/sdk/store
 import albedo_sdk/http_api
+import albedo_sdk/store
 import albedo_web/etag
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

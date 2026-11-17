@@ -3,7 +3,7 @@
 import albedo/daemon/disk
 import albedo/daemon/server
 import albedo/harness/kernel/cell_storage
-import albedo/harness/sdk/store
+import albedo_sdk/store
 import albedo_sqlite
 import gleam/dict
 import gleam/dynamic.{type Dynamic}

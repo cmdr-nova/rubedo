@@ -19,11 +19,11 @@ import albedo/harness/extension/selection
 import albedo/harness/loop
 import albedo/harness/runtime
 import albedo/harness/runtime/admission
-import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo_clock
 import albedo_model as types
 import albedo_sdk/queue
+import albedo_sdk/store
 import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/int

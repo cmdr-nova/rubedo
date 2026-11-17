@@ -43,7 +43,7 @@ ask(Request) ->
 init(Caller) ->
     true = register(?NAME, self()),
     Store = ledger(),
-    Writer = {element(2, Store), 'albedo@harness@sdk@store':owner(Store)},
+    Writer = {element(2, Store), 'albedo_sdk@store':owner(Store)},
     Gate = enter(gate(Writer)),
     Caller ! {started, self()},
     serve(Writer, Gate).

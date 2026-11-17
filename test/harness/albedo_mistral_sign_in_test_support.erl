@@ -154,9 +154,9 @@ cancellation() ->
                 end,
                 none},
         Id = albedo_oauth_test_support:identity(),
-        {ok, Flows} = 'albedo@harness@sdk@oauth_flows':start(),
+        {ok, Flows} = 'albedo_sdk@oauth_flows':start(),
         try
-            {ok, _} = 'albedo@harness@sdk@oauth_flows':start_identified(
+            {ok, _} = 'albedo_sdk@oauth_flows':start_identified(
                 Flows,
                 Home,
                 Id,
@@ -171,7 +171,7 @@ cancellation() ->
                 after 5000 -> error(no_poll_wait)
                 end,
             Monitor = monitor(process, Worker),
-            {ok, Cancelled} = 'albedo@harness@sdk@oauth_flows':cancel_identified(
+            {ok, Cancelled} = 'albedo_sdk@oauth_flows':cancel_identified(
                 Flows, Home, Id, [Login]
             ),
             #{<<"state">> := <<"cancelled">>} = json:decode(Cancelled),
@@ -179,7 +179,7 @@ cancellation() ->
                 {'DOWN', Monitor, process, Worker, _} -> ok
             after 5000 -> error(worker_survived)
             end,
-            [] = 'albedo@harness@sdk@auth_accounts':accounts(Home, Login),
+            [] = 'albedo_sdk@auth_accounts':accounts(Home, Login),
             [{<<"POST">>, <<"/api/vibe/sign-in">>, _}] = requests(Server),
             nil
         after

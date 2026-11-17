@@ -41,9 +41,9 @@ Delivery can fail, including when the inbox is full.
 A delivery's letter holds its state: whether it was delivered, how often the
 inbox tried, and why it waits. `accept` posts it as `input.Filed` under the
 delivery's id, filed under the hook. The ledger reads letters through
-[`sdk/mail`](../packages/albedo_sdk/src/albedo/harness/sdk/mail.gleam). Its
-service, upgrade, and import run with handles bound to no session and reach the
-letters of every hook's session, so webhooks declares `Correspondence`
+[`sdk/mail`](../packages/albedo_sdk/src/albedo_sdk/mail.gleam). Its service,
+upgrade, and import run with handles bound to no session and reach the letters
+of every hook's session, so webhooks declares `Correspondence`
 ([extension capabilities](extensions.md#extension-capabilities)). A delivery is
 pending until its letter is delivered. A dropped letter was never delivered, so
 its delivery stays pending, as receipts have always shown it. A delivery from

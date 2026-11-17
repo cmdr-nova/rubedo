@@ -3,9 +3,9 @@
 
 import albedo/daemon/disk
 import albedo/harness/kernel/cell_storage
-import albedo/harness/sdk/store
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_sdk/store
 import gleam/bool
 import gleam/dict
 import gleam/dynamic/decode

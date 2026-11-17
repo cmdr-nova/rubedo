@@ -2,10 +2,10 @@
 
 import albedo/harness/extensions/lcm/core
 import albedo/harness/extensions/lcm/graph
-import albedo/harness/sdk/migration
-import albedo/harness/sdk/settings
 import albedo_sdk/compaction
 import albedo_sdk/extension as harness_extension
+import albedo_sdk/migration
+import albedo_sdk/settings
 import albedo_sdk/storage
 import gleam/result
 

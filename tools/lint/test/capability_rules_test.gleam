@@ -55,7 +55,7 @@ pub fn main() {
     })
   let assert True =
     list.contains(table.functions, #(
-      "albedo/harness/sdk/history",
+      "albedo_sdk/history",
       "sessions",
       "Sessions",
     ))
@@ -188,7 +188,7 @@ pub fn main() {
   check(
     root,
     "alpha/sessions.gleam",
-    "import albedo/harness/sdk/history as conversation\npub fn go(db) { conversation.sessions(db, \"\") }",
+    "import albedo_sdk/history as conversation\npub fn go(db) { conversation.sessions(db, \"\") }",
     1,
   )
   check(
@@ -196,20 +196,20 @@ pub fn main() {
     "alpha/sessions.gleam",
     sdk
       <> declare
-      <> "import albedo/harness/sdk/history as conversation\npub const uses = [capability.Sessions]\npub fn go(db) { conversation.sessions(db, \"\") }\n"
+      <> "import albedo_sdk/history as conversation\npub const uses = [capability.Sessions]\npub fn go(db) { conversation.sessions(db, \"\") }\n"
       <> build("alpha", "alpha", "", "uses:"),
     0,
   )
   check(
     root,
     "alpha/sessions.gleam",
-    "import albedo/harness/sdk/family\npub fn go(db, ids) { list.map(ids, family.children(db, _)) }",
+    "import albedo_sdk/family\npub fn go(db, ids) { list.map(ids, family.children(db, _)) }",
     1,
   )
   check(
     root,
     "alpha/sessions.gleam",
-    "import albedo/harness/sdk/family\npub fn go(db, id) { family.role(db, id) }",
+    "import albedo_sdk/family\npub fn go(db, id) { family.role(db, id) }",
     0,
   )
   // A lookup that answers another session's ID is a Sessions read too,
@@ -217,7 +217,7 @@ pub fn main() {
   check(
     root,
     "alpha/sessions.gleam",
-    "import albedo/harness/sdk/family\npub fn go(db, id) { family.resolve(db, id, \"scout\") }",
+    "import albedo_sdk/family\npub fn go(db, id) { family.resolve(db, id, \"scout\") }",
     1,
   )
   check(
@@ -234,14 +234,14 @@ pub fn main() {
     root,
     "alpha/history.gleam",
     host
-      <> "import albedo/harness/sdk/history\npub fn go(context: host.Context, id) { history.get(context.storage, id) }",
+      <> "import albedo_sdk/history\npub fn go(context: host.Context, id) { history.get(context.storage, id) }",
     0,
   )
   check(
     root,
     "alpha/history.gleam",
     sdk
-      <> "import albedo/harness/sdk/history\npub fn go(daemon: extension.Daemon, id) { history.get(daemon.storage, id) }",
+      <> "import albedo_sdk/history\npub fn go(daemon: extension.Daemon, id) { history.get(daemon.storage, id) }",
     1,
   )
   // A history read still uses a History declaration.
@@ -260,7 +260,7 @@ pub fn main() {
     "alpha/history.gleam",
     sdk
       <> declare
-      <> "import albedo/harness/sdk/search\npub const uses = [capability.Sessions]\npub fn go(db) { search.fold(db, search.Beyond(\"\", \"\"), \"x\", 0, fn(_, _) { True }, fn(a, _) { a }) }\n"
+      <> "import albedo_sdk/search\npub const uses = [capability.Sessions]\npub fn go(db) { search.fold(db, search.Beyond(\"\", \"\"), \"x\", 0, fn(_, _) { True }, fn(a, _) { a }) }\n"
       <> build("alpha", "alpha", "", "uses:"),
     1,
   )
@@ -273,7 +273,7 @@ pub fn main() {
   let inbox_uses = fn(uses, body) {
     sdk
     <> declare
-    <> "import albedo_sdk/input\nimport albedo/harness/sdk/mail\nimport albedo_sdk/command\n"
+    <> "import albedo_sdk/input\nimport albedo_sdk/mail\nimport albedo_sdk/command\n"
     <> host
     <> "pub const uses = ["
     <> uses

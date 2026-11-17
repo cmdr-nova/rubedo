@@ -4,7 +4,7 @@
 //// target's offsets or seed rows below them, so it cannot show that a
 //// shifted id or transcript sequence still resolves where its owner looks.
 
-import albedo/harness/sdk/session_info
+import albedo_sdk/session_info
 
 import albedo/daemon/conversation
 import albedo/daemon/transfer as core_transfer
@@ -24,15 +24,15 @@ import albedo/harness/extensions/work/ledger as work
 import albedo/harness/extensions/work/transfer as work_transfer
 import albedo/harness/kernel/journal as cells
 import albedo/harness/runtime
-import albedo/harness/sdk/history
-import albedo/harness/sdk/settings
-import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript_codec
 import albedo/harness/worktree
 import albedo/transfer/codec
 import albedo_model as types
 import albedo_sdk/extension
+import albedo_sdk/history
+import albedo_sdk/settings
 import albedo_sdk/storage
+import albedo_sdk/store
 import albedo_sdk/tool
 import albedo_sdk/transfer
 import gleam/dict

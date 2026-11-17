@@ -5,8 +5,8 @@ import albedo/daemon/acp
 import albedo/daemon/acp_attachments as attachments
 import albedo/daemon/core_store
 import albedo/daemon/family
-import albedo/harness/sdk/store
 import albedo_sdk/editor_mcp
+import albedo_sdk/store
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic

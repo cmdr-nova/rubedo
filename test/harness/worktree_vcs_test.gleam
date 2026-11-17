@@ -7,13 +7,13 @@ import albedo/harness/extensions/jj/extension as jj
 import albedo/harness/extensions/work/extension as work_extension
 import albedo/harness/extensions/work/ledger as work
 import albedo/harness/local_run
-import albedo/harness/sdk/settings
-import albedo/harness/sdk/store
 import albedo/harness/sdk/worktree as contract
 import albedo/harness/worktree
 import albedo_sdk/extension
 import albedo_sdk/follow
+import albedo_sdk/settings
 import albedo_sdk/storage
+import albedo_sdk/store
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string

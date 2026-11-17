@@ -12,15 +12,15 @@ import albedo/daemon/usage
 import albedo/harness/loop
 import albedo/harness/repetition
 import albedo/harness/runtime
-import albedo/harness/sdk/accounts
-import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo_bytes/ids
 import albedo_model as types
 import albedo_process
 import albedo_process/actor_call.{CalleeDown, TimedOut}
+import albedo_sdk/accounts
 import albedo_sdk/compaction
 import albedo_sdk/extension
+import albedo_sdk/store
 import gleam/erlang/process.{type Subject}
 import gleam/list
 import gleam/option.{type Option, None, Some}

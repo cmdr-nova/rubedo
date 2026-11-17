@@ -6,7 +6,7 @@
 import albedo/daemon/core_store
 import albedo/harness/extensions/discord/ingest
 import albedo/harness/extensions/discord/refs
-import albedo/harness/sdk/store
+import albedo_sdk/store
 import gleam/option.{None, Some}
 import gleam/result
 import gleam/string

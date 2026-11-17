@@ -1,9 +1,9 @@
 //// Snapshot marking must be conditional on the credential actually used.
 //// Provider requests cannot reliably isolate a stale snapshot from its write.
 
-import albedo/harness/sdk/key_accounts
-import albedo/harness/sdk/key_environment
 import albedo_model as types
+import albedo_sdk/key_accounts
+import albedo_sdk/key_environment
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list

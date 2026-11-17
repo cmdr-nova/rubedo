@@ -11,10 +11,10 @@
 //// reasons: `enoent` and other POSIX atoms, `invalid` for content that is not
 //// the expected JSON, and `busy` when the settings lock stays held.
 
-import albedo/harness/sdk/settings_store
 import albedo_clock
 import albedo_file
 import albedo_json
+import albedo_sdk/settings_store
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

@@ -1,16 +1,16 @@
 //// Credential data recovery and its startup notification.
 
-import albedo/harness/sdk/account_migration
-import albedo/harness/sdk/accounts
-import albedo/harness/sdk/credential_store.{type Object}
-import albedo/harness/sdk/key_accounts
-import albedo/harness/sdk/key_environment.{type KeyEnvironment}
-import albedo/harness/sdk/rotation
-import albedo/harness/sdk/settings_store
 import albedo_bytes/digest
 import albedo_bytes/scalars
 import albedo_env
 import albedo_protect
+import albedo_sdk/account_migration
+import albedo_sdk/accounts
+import albedo_sdk/credential_store.{type Object}
+import albedo_sdk/key_accounts
+import albedo_sdk/key_environment.{type KeyEnvironment}
+import albedo_sdk/rotation
+import albedo_sdk/settings_store
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

@@ -1,9 +1,8 @@
 //// Shared ceremony for read-only retrieval tools: one place for the JSON
 //// argument schema, the decode-and-usage wrapper, and the transcript text
 //// rendering and paging every such tool repeats. Searching lives in
-//// `albedo/harness/sdk/search`.
+//// `albedo_sdk/search`.
 
-import albedo/harness/sdk/history
 import albedo/harness/sdk/message_content
 import albedo/harness/sdk/transcript
 import albedo_bytes/scalars
@@ -11,6 +10,7 @@ import albedo_clock
 import albedo_model as types
 import albedo_sdk/compaction
 import albedo_sdk/extension
+import albedo_sdk/history
 import albedo_sdk/storage
 import gleam/dict
 import gleam/dynamic/decode

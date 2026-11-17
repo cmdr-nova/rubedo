@@ -8,9 +8,9 @@ import albedo/daemon/http_api
 import albedo/daemon/refusal
 import albedo/daemon/registry
 import albedo/harness/runtime
-import albedo/harness/sdk/store
 import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/session_identity as identity
+import albedo_sdk/store
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}

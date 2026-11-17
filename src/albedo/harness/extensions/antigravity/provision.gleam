@@ -2,10 +2,10 @@
 //// polls the provider operation with the existing one-second/30-second budget.
 
 import albedo/harness/extensions/antigravity/errors
-import albedo/harness/sdk/credentials
 import albedo/harness/sdk/http
 import albedo_clock
 import albedo_http/buffered
+import albedo_sdk/credentials
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/erlang/process

@@ -48,6 +48,8 @@ pub type Allowed {
   Allowed(path: String, target: String, reason: Reason, why: String)
 }
 
+const sdk = "packages/albedo_sdk/src/albedo_sdk/"
+
 /// The SDK's unrenamed modules (robot-docs/workspace-packages.md, "Current
 /// packages").
 const unrenamed_sdk = "packages/albedo_sdk/src/albedo/harness/sdk/"
@@ -74,28 +76,28 @@ const http_pool = "packages/albedo_http/src/albedo_http/pool.gleam"
 /// Reviewed uses that hand out no daemon or extension behavior.
 pub const reviewed = [
   Allowed(
-    unrenamed_sdk
+    sdk
     <> "accounts.gleam",
     "albedo_process/registry.register",
     Cache,
     "rate-limit expiry times for accounts outside creds.json",
   ),
   Allowed(
-    unrenamed_sdk
+    sdk
     <> "accounts.gleam",
     "albedo_process/registry.lookup",
     Cache,
     "rate-limit expiry times for accounts outside creds.json",
   ),
   Allowed(
-    unrenamed_sdk
+    sdk
     <> "credential_store.gleam",
     "persistent_term:put",
     Cache,
     "names of the files startup migrated, read back by clients",
   ),
   Allowed(
-    unrenamed_sdk
+    sdk
     <> "credential_store.gleam",
     "persistent_term:get",
     Cache,

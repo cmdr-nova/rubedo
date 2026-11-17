@@ -13,10 +13,9 @@ lock, and the bounded bus own the state below. HTTP handlers call these owners
 and project their results.
 
 The runtime passes a generic
-[`store.Store`](../packages/albedo_sdk/src/albedo/harness/sdk/store.gleam)
-handle named `ledger`. An extension owns the schema it initializes through that
-handle. A generic store handle does not transfer domain ownership to the HTTP
-adapter.
+[`store.Store`](../packages/albedo_sdk/src/albedo_sdk/store.gleam) handle named
+`ledger`. An extension owns the schema it initializes through that handle. A
+generic store handle does not transfer domain ownership to the HTTP adapter.
 
 | State                                                  | Implementation owner                                                                                                                                                                  | Commit or lifetime boundary                                                                                                                                                      |
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -26,8 +25,8 @@ adapter.
 | Session configuration and workspace intent             | [`session_configuration.gleam`](../src/albedo/daemon/session_configuration.gleam)                                                                                                     | Desired state commits before runtime changes. A process that already stopped cannot be restored by rolling back a database write.                                                |
 | Session watch                                          | [Session actor](../src/albedo/daemon/session.gleam) and [`http_session_stream.gleam`](../src/albedo/daemon/http_session_stream.gleam)                                                 | A captured cursor belongs to one actor generation and its durable high-water mark.                                                                                               |
 | Collection watch                                       | [`bus.gleam`](../src/albedo/daemon/bus.gleam) and [`http_events.gleam`](../src/albedo/daemon/http_events.gleam)                                                                       | The bus bounds admission before subscriber mailboxes.                                                                                                                            |
-| Settings and credentials                               | [`sdk/settings_store`](../packages/albedo_sdk/src/albedo/harness/sdk/settings_store.gleam) and [settings adapter](../src/albedo/daemon/settings.gleam)                                | The home lock coordinates participating readers and durable publication. Runtime application is separate.                                                                        |
-| Provider login                                         | [`oauth_flows.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/oauth_flows.gleam)                                                                                                | Live listeners belong to the sign-in service, which the daemon passes to its handlers. Admission and terminal records are durable, but a restart does not recreate the listener. |
+| Settings and credentials                               | [`sdk/settings_store`](../packages/albedo_sdk/src/albedo_sdk/settings_store.gleam) and [settings adapter](../src/albedo/daemon/settings.gleam)                                        | The home lock coordinates participating readers and durable publication. Runtime application is separate.                                                                        |
+| Provider login                                         | [`oauth_flows.gleam`](../packages/albedo_sdk/src/albedo_sdk/oauth_flows.gleam)                                                                                                        | Live listeners belong to the sign-in service, which the daemon passes to its handlers. Admission and terminal records are durable, but a restart does not recreate the listener. |
 | Prepared context                                       | [`context_snapshot.gleam`](../src/albedo/daemon/context_snapshot.gleam)                                                                                                               | Only the latest immutable prepared snapshot is retained. Observation does not prepare a request.                                                                                 |
 | Extension data                                         | [Owning extension](../robot-docs/extensions.md#boundaries-to-preserve)                                                                                                                | Each extension owns its validation, permissions, migrations, and deletion behavior.                                                                                              |
 
@@ -54,7 +53,7 @@ committed recovery before reading destination files. Replacement is sequential,
 so external filesystem readers do not receive an atomic snapshot across files.
 See [persisted settings](../robot-docs/settings.md#persistence-and-recovery).
 
-[`sdk/settings_store`](../packages/albedo_sdk/src/albedo/harness/sdk/settings_store.gleam)
+[`sdk/settings_store`](../packages/albedo_sdk/src/albedo_sdk/settings_store.gleam)
 owns the recovery sequence:
 
 1. Under the home lock, the owner recovers a prior committed replacement before

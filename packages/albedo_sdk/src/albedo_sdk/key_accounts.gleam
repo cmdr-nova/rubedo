@@ -1,18 +1,18 @@
 //// Typed snapshots of profile-bound key credentials. Rotation remains owned by
 //// rotation.Pool; snapshots only select and record the account actually used.
 
-import albedo/harness/sdk/accounts
-import albedo/harness/sdk/credential_store
-import albedo/harness/sdk/key_environment.{type KeyEnvironment}
-import albedo/harness/sdk/profiles
-import albedo/harness/sdk/rotation
-import albedo/harness/sdk/settings_store
 import albedo/harness/sdk/token_count
 import albedo_clock
 import albedo_env
 import albedo_model as types
 import albedo_openai
+import albedo_sdk/accounts
+import albedo_sdk/credential_store
 import albedo_sdk/extension
+import albedo_sdk/key_environment.{type KeyEnvironment}
+import albedo_sdk/profiles
+import albedo_sdk/rotation
+import albedo_sdk/settings_store
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}

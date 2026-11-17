@@ -11,18 +11,18 @@ import albedo/harness/extensions/mistral/accounts
 import albedo/harness/extensions/mistral/sign_in
 import albedo/harness/extensions/mistral/wire
 import albedo/harness/extensions/models/catalogue as models
-import albedo/harness/sdk/credentials
-import albedo/harness/sdk/key_accounts
-import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/model_lists
-import albedo/harness/sdk/oauth
-import albedo/harness/sdk/rotation
-import albedo/harness/sdk/settings
 import albedo/harness/sdk/token_count
 import albedo_model as types
 import albedo_openai
 import albedo_openai/count
+import albedo_sdk/credentials
 import albedo_sdk/extension
+import albedo_sdk/key_accounts
+import albedo_sdk/key_environment.{type KeyEnvironment}
+import albedo_sdk/oauth
+import albedo_sdk/rotation
+import albedo_sdk/settings
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

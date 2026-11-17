@@ -1,6 +1,6 @@
 //// Existing session and transcript column additions, before session recovery.
 
-import albedo/harness/sdk/store
+import albedo_sdk/store
 import gleam/result
 import sqlight
 

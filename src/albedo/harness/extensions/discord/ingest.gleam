@@ -5,11 +5,11 @@
 
 import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/refs
-import albedo/harness/sdk/mail
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_sdk/input
 import albedo_sdk/letter as mail_value
+import albedo_sdk/mail
 import albedo_sdk/storage
 import albedo_sdk/transfer
 import gleam/bool

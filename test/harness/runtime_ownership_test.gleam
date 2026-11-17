@@ -15,10 +15,10 @@ import albedo/harness/runtime/admission
 import albedo/harness/runtime/boot
 import albedo/harness/runtime/kernels
 import albedo/harness/runtime/state as runtime_state
-import albedo/harness/sdk/store
 import albedo_protect
 import albedo_sdk/extension
 import albedo_sdk/storage
+import albedo_sdk/store
 import albedo_sdk/tool
 import albedo_sdk/worker
 import gleam/dict

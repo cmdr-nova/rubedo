@@ -342,7 +342,7 @@ pub fn main() {
     table_ownership.rule,
     [core],
     "src/albedo/harness/sdk/rows.gleam",
-    "import albedo/harness/sdk/store.{add_columns as grow}\npub fn clean(db, s) { store.forget_session(db, [\"core_rows\"], s) }\npub fn g(db) { grow(db, \"core_rows\", []) }\npub fn set(db) { store.run(db, \"UPDATE core_rows SET a = 1\", []) }",
+    "import albedo_sdk/store.{add_columns as grow}\npub fn clean(db, s) { store.forget_session(db, [\"core_rows\"], s) }\npub fn g(db) { grow(db, \"core_rows\", []) }\npub fn set(db) { store.run(db, \"UPDATE core_rows SET a = 1\", []) }",
     3,
   )
   // Core's schema is found however it is spelled: a quoted name, a line
@@ -407,7 +407,7 @@ pub fn main() {
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo/harness/sdk/store\npub fn go(s: store.Store) { s }",
+    "import albedo_sdk/store\npub fn go(s: store.Store) { s }",
     1,
   )
   check(
@@ -458,14 +458,14 @@ pub fn main() {
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo/harness/kernel/journal.{session_hashes}\nimport albedo/harness/sdk/request_history\npub fn go(db, s) { #(session_hashes, request_history.last_turn(s, \"b\")) }",
+    "import albedo/harness/kernel/journal.{session_hashes}\nimport albedo_sdk/request_history\npub fn go(db, s) { #(session_hashes, request_history.last_turn(s, \"b\")) }",
     1,
   )
   check(
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo/harness/sdk/history\nimport albedo/harness/kernel/journal\npub fn go(db, s) { #(journal.session_hashes(db, \"b\"), history.get(s, \"b\")) }",
+    "import albedo_sdk/history\nimport albedo/harness/kernel/journal\npub fn go(db, s) { #(journal.session_hashes(db, \"b\"), history.get(s, \"b\")) }",
     1,
   )
   // Only the host binds a handle to a session: rebinding one would let it
@@ -531,8 +531,8 @@ pub fn main() {
   check_at(
     root,
     extension_raw_store.rule,
-    "src/albedo/harness/sdk/history.gleam",
-    "import albedo/harness/sdk/store\nimport albedo_sdk/storage\npub fn go(s) { storage.new(s, \"\", []) }",
+    "src/albedo_sdk/history.gleam",
+    "import albedo_sdk/store\nimport albedo_sdk/storage\npub fn go(s) { storage.new(s, \"\", []) }",
     0,
   )
   // There is no baseline: every extension module is checked, nested ones
@@ -542,7 +542,7 @@ pub fn main() {
     root,
     extension_raw_store.rule,
     "alpha/migrations/revision.gleam",
-    "import albedo/harness/sdk/store\npub fn go(db) { store.add_columns(db, \"alpha_items\", []) }",
+    "import albedo_sdk/store\npub fn go(db) { store.add_columns(db, \"alpha_items\", []) }",
     1,
   )
   check(

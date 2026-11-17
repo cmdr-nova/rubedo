@@ -7,14 +7,14 @@ import albedo/harness/extension/selection
 import albedo/harness/kernel as python
 import albedo/harness/runtime/admission
 import albedo/harness/runtime/catalog as session_catalog
-import albedo/harness/sdk/key_environment.{type KeyEnvironment}
-import albedo/harness/sdk/store
 import albedo/shared.{type Shared}
 import albedo_sdk/client_api
 import albedo_sdk/command
 import albedo_sdk/context_block.{type ContextBlock}
 import albedo_sdk/extension
 import albedo_sdk/follow
+import albedo_sdk/key_environment.{type KeyEnvironment}
+import albedo_sdk/store
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference.{type Reference}

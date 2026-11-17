@@ -1,9 +1,9 @@
 import albedo/harness/extensions/schedule/ledger
 import albedo/harness/extensions/schedule/migrations/revision
-import albedo/harness/sdk/migration
 import albedo_sdk/client_api
 import albedo_sdk/command.{Argument, Command, Data}
 import albedo_sdk/extension
+import albedo_sdk/migration
 import albedo_sdk/page
 import albedo_sdk/service as http_service
 import albedo_sdk/storage

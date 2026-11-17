@@ -53,8 +53,8 @@ fixed options or a name in the map field it names as `from`. Its `rows` run on
 every read of the group, so keep them cheap.
 
 Provider validation belongs to
-[SDK profile decoding](../packages/albedo_sdk/src/albedo/harness/sdk/profiles.gleam).
-A saved profile without an `extension` field belongs to
+[SDK profile decoding](../packages/albedo_sdk/src/albedo_sdk/profiles.gleam). A
+saved profile without an `extension` field belongs to
 `profiles.default_extension()`, because profiles saved before the field existed
 were OpenAI-compatible. Read a profile's extension with that default instead of
 naming the extension again. Do not assume every provider setting is a secret or
@@ -62,7 +62,7 @@ that a presence indicator returns the credential value.
 
 ## Typed extension updates
 
-[`settings.update`](../packages/albedo_sdk/src/albedo/harness/sdk/settings.gleam)
+[`settings.update`](../packages/albedo_sdk/src/albedo_sdk/settings.gleam)
 changes one `extensions.json` section using its existing `Section(a)`, an
 encoder `fn(a) -> List(settings.Edit)`, and a callback
 `fn(a) -> Result(a, String)`. Use `load_section` to read the same declaration. A
@@ -113,7 +113,7 @@ provider resolution, and legacy null behavior.
 
 ## Persistence and recovery
 
-[`sdk/settings_store`](../packages/albedo_sdk/src/albedo/harness/sdk/settings_store.gleam)
+[`sdk/settings_store`](../packages/albedo_sdk/src/albedo_sdk/settings_store.gleam)
 uses a home lock and a durable `.settings-recovery` record for grouped changes.
 Lock holders recover a committed record before reading or writing settings.
 Recovery publishes destination files sequentially, then removes the record.

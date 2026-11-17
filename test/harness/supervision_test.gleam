@@ -4,7 +4,7 @@
 import albedo/daemon/core_store
 import albedo/harness/kernel as python
 import albedo/harness/kernel/cell_status
-import albedo/harness/sdk/store
+import albedo_sdk/store
 import gleam/int
 import gleeunit/should
 import harness/kernel_fixture

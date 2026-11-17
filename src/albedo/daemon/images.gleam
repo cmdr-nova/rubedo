@@ -9,11 +9,11 @@
 
 import albedo/harness/kernel/cell_codec
 import albedo/harness/kernel/cell_storage
-import albedo/harness/sdk/core_tables
 import albedo/harness/sdk/image_codec
-import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript_codec
 import albedo_model as types
+import albedo_sdk/core_tables
+import albedo_sdk/store
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/list

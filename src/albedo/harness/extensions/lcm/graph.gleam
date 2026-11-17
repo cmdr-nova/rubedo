@@ -1,9 +1,9 @@
 //// Derived summary tree. The transcript remains the authority for every leaf.
 
-import albedo/harness/sdk/history
 import albedo_clock
 import albedo_sdk/compaction
 import albedo_sdk/follow
+import albedo_sdk/history
 import albedo_sdk/storage
 import gleam/bool
 import gleam/dict.{type Dict}

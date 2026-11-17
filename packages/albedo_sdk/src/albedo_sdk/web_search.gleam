@@ -3,11 +3,11 @@
 //// through them in the user's order.
 
 import albedo/harness/sdk/network_context
-import albedo/harness/sdk/settings
 import albedo_bytes/scalars
 import albedo_model as types
 import albedo_model_stream
 import albedo_openai
+import albedo_sdk/settings
 import albedo_sdk/storage
 import gleam/dynamic/decode
 import gleam/erlang/process

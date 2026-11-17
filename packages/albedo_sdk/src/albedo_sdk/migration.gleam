@@ -7,8 +7,8 @@
 //// opens storage and refuses a home that lists a breaking migration it does
 //// not know (robot-docs/migrations.md, "Downgrades").
 
-import albedo/harness/sdk/store
 import albedo_file
+import albedo_sdk/store
 import albedo_sqlite
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

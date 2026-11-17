@@ -5,8 +5,8 @@
 //// build, so the index never claims a row's text that it does not hold.
 
 import albedo/daemon/conversation
-import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript_codec as codec
+import albedo_sdk/store
 import albedo_sdk/tool
 import gleam/dynamic/decode
 import gleam/io

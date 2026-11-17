@@ -7,10 +7,10 @@ import albedo/harness/extension/composition
 import albedo/harness/extension/selection
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/runtime/state as runtime_state
-import albedo/harness/sdk/settings
 import albedo/shared
 import albedo_protect
 import albedo_sdk/extension
+import albedo_sdk/settings
 import gleam/dict
 import gleam/list
 import gleam/option.{type Option, None, Some}

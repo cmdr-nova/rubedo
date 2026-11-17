@@ -1,7 +1,7 @@
 //// Which profiles wrote each session's rows, so a profile rename finds every
 //// session with rows from it without reading the transcript.
 
-import albedo/harness/sdk/store
+import albedo_sdk/store
 import gleam/dynamic/decode
 import gleam/result
 

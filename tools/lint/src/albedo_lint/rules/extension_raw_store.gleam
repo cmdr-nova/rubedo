@@ -25,7 +25,7 @@ import gleam/result
 import gleam/string
 import glinter/rule
 
-const store = "albedo/harness/sdk/store"
+const store = "albedo_sdk/store"
 
 const storage = "albedo_sdk/storage"
 

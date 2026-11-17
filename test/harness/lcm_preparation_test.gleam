@@ -2,7 +2,7 @@
 //// A long archived prefix must not be decoded by an ordinary preparation.
 
 import albedo/daemon/family as core_family
-import albedo/harness/sdk/session_info
+import albedo_sdk/session_info
 
 import albedo/daemon/conversation
 import albedo/harness/extensions
@@ -11,10 +11,10 @@ import albedo/harness/extensions/lcm/extension as lcm_extension
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/lcm/memory
 import albedo/harness/runtime
-import albedo/harness/sdk/store
 import albedo_model as types
 import albedo_sdk/compaction
 import albedo_sdk/storage
+import albedo_sdk/store
 import gleam/erlang/process
 import gleam/list
 import gleam/option.{None, Some}

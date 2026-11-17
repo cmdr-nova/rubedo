@@ -6,7 +6,7 @@
 
 import albedo/daemon/requests
 import albedo/harness/runtime
-import albedo/harness/sdk/store
+import albedo_sdk/store
 import gleam/dict
 import gleam/dynamic/decode
 import harness/session_fixture

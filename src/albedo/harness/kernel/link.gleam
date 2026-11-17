@@ -15,9 +15,9 @@
 //// daemon's.
 
 import albedo/harness/kernel/supervision
-import albedo/harness/sdk/settings
-import albedo/harness/sdk/store
 import albedo_clock
+import albedo_sdk/settings
+import albedo_sdk/store
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}

@@ -103,7 +103,7 @@ class ExtensionCacheSealTest(unittest.TestCase):
             " end, Local),"
             # Each settings check the SDK's settings.declaration made runs.
             " Checks = [F || F <- Local,"
-            "   erlang:fun_info(F, module) =:= {module, 'albedo@harness@sdk@settings'},"
+            "   erlang:fun_info(F, module) =:= {module, 'albedo_sdk@settings'},"
             "   erlang:fun_info(F, name) =:= {name, '-declaration/1-anonymous-0-'}],"
             " true = Checks =/= [],"
             " true = lists:all(fun(F) -> case F(#{}) of"

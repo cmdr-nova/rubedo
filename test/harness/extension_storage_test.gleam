@@ -24,7 +24,6 @@ import albedo/harness/extensions/snapcompact/extension as snapcompact
 import albedo/harness/kernel/base
 import albedo/harness/kernel/resources
 import albedo/harness/runtime
-import albedo/harness/sdk/store
 import albedo/harness/worktree
 import albedo_model as types
 import albedo_sdk/capability
@@ -34,6 +33,7 @@ import albedo_sdk/extension
 import albedo_sdk/hook
 import albedo_sdk/host
 import albedo_sdk/storage
+import albedo_sdk/store
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -312,11 +312,11 @@ fn saw_handle(handle: storage.Storage) -> Saw {
   Saw(
     storage.extension(handle),
     storage.tables(handle),
-    storage.permit(handle, "albedo/harness/sdk/history", "sessions")
+    storage.permit(handle, "albedo_sdk/history", "sessions")
       |> result.is_ok,
-    storage.permit_session(handle, "albedo/harness/sdk/history", "get", "s")
+    storage.permit_session(handle, "albedo_sdk/history", "get", "s")
       |> result.is_ok,
-    storage.permit_session(handle, "albedo/harness/sdk/history", "get", "t")
+    storage.permit_session(handle, "albedo_sdk/history", "get", "t")
       |> result.is_ok,
   )
 }

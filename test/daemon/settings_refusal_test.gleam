@@ -3,9 +3,9 @@
 //// reports. Each case runs on its own disposable home, with no daemon.
 
 import albedo/daemon/settings
-import albedo/harness/sdk/key_environment
 import albedo_env
 import albedo_sdk/extension
+import albedo_sdk/key_environment
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

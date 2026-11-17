@@ -1,5 +1,5 @@
-import albedo/harness/sdk/sessions
 import albedo_clock
+import albedo_sdk/sessions
 import albedo_sdk/storage
 import gleam/bool
 import gleam/dynamic/decode

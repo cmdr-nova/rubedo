@@ -49,7 +49,7 @@ read() ->
     {ok, Bytes} = file:read_file(path()),
     Bytes.
 
-path() -> filename:join('albedo@harness@sdk@settings':home(), <<"extensions.json">>).
+path() -> filename:join('albedo_sdk@settings':home(), <<"extensions.json">>).
 
 %% Hold the first update until the mutex owner has queued the second writer.
 %% Only this disposable VM traces the lock's queue boundary.

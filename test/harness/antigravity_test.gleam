@@ -5,10 +5,10 @@ import albedo/harness/extensions/antigravity/catalog
 import albedo/harness/extensions/antigravity/extension as antigravity
 import albedo/harness/extensions/antigravity/stream
 import albedo/harness/extensions/antigravity/wire
-import albedo/harness/sdk/auth_accounts
 import albedo_model as types
 import albedo_model_stream.{type Reducer}
 import albedo_openai
+import albedo_sdk/auth_accounts
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/int

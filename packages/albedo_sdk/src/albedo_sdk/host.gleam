@@ -1,13 +1,13 @@
 //// Dependencies captured from the active composition for one kernel's RPC routes.
 
-import albedo/harness/sdk/family
-import albedo/harness/sdk/mail
 import albedo/harness/sdk/worktree
 import albedo_sdk/command
+import albedo_sdk/family
 import albedo_sdk/imagegen
 import albedo_sdk/input
 import albedo_sdk/kernel
 import albedo_sdk/letter
+import albedo_sdk/mail
 import albedo_sdk/session_control
 import albedo_sdk/storage
 import albedo_sdk/web_search

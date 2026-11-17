@@ -6,9 +6,9 @@
 //// still speaks the older protocol: it sends no key, keeps the key the daemon
 //// answers, withdraws by `ids`, and asks which of those still wait.
 
-import albedo/harness/sdk/mail
 import albedo_sdk/input
 import albedo_sdk/letter
+import albedo_sdk/mail
 import albedo_sdk/storage
 import gleam/dynamic/decode
 import gleam/json

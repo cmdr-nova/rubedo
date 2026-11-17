@@ -12,8 +12,6 @@
 import albedo/daemon/bus
 import albedo/harness/local_run
 import albedo/harness/sdk/location
-import albedo/harness/sdk/settings
-import albedo/harness/sdk/store
 import albedo/harness/sdk/worktree.{
   type Provider, type Repo, type VcsEntry, type Worktree, CreateSpec, Repo,
   Worktree,
@@ -22,7 +20,9 @@ import albedo_bytes/digest
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_sdk/follow
+import albedo_sdk/settings
 import albedo_sdk/storage
+import albedo_sdk/store
 import gleam/bit_array
 import gleam/bool
 import gleam/dynamic/decode

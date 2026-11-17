@@ -2,7 +2,7 @@
 //// few rows instead of the whole request ledger, and deleting a session does
 //// not take its past use out of the totals.
 
-import albedo/harness/sdk/store
+import albedo_sdk/store
 import gleam/dynamic/decode
 import gleam/result
 import sqlight

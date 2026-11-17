@@ -2,8 +2,8 @@
 
 import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/session_rows
-import albedo/harness/sdk/history
-import albedo/harness/sdk/session_info.{type Info}
+import albedo_sdk/history
+import albedo_sdk/session_info.{type Info}
 import albedo_sdk/storage
 import gleam/option
 import gleam/result

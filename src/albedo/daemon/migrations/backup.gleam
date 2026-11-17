@@ -2,9 +2,9 @@
 //// copies taken before breaking migrations.
 
 import albedo/daemon/disk
-import albedo/harness/sdk/migration
-import albedo/harness/sdk/store
 import albedo_file
+import albedo_sdk/migration
+import albedo_sdk/store
 import gleam/list
 import gleam/result
 import gleam/string

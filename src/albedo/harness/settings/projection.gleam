@@ -2,11 +2,11 @@
 //// Values not validated by the original reader remain raw until encoding.
 
 import albedo/harness/sdk/cache_ttl
-import albedo/harness/sdk/profiles as configuration
-import albedo/harness/sdk/settings_store
 import albedo_clock
 import albedo_model as types
+import albedo_sdk/profiles as configuration
 import albedo_sdk/settings/declared
+import albedo_sdk/settings_store
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

@@ -12,19 +12,19 @@
 //// is `503 settings_unavailable`.
 
 import albedo/harness/sdk/capabilities
-import albedo/harness/sdk/credential_store
-import albedo/harness/sdk/key_accounts
-import albedo/harness/sdk/key_environment.{type KeyEnvironment}
-import albedo/harness/sdk/oauth
-import albedo/harness/sdk/profiles
-import albedo/harness/sdk/rotation
-import albedo/harness/sdk/settings_store
 import albedo/harness/settings/projection
 import albedo_json
 import albedo_model as types
 import albedo_protect
+import albedo_sdk/credential_store
 import albedo_sdk/extension
+import albedo_sdk/key_accounts
+import albedo_sdk/key_environment.{type KeyEnvironment}
+import albedo_sdk/oauth
+import albedo_sdk/profiles
+import albedo_sdk/rotation
 import albedo_sdk/settings/declared
+import albedo_sdk/settings_store
 import albedo_web/etag
 import gleam/bit_array
 import gleam/bool

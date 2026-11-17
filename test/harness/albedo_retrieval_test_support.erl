@@ -11,11 +11,11 @@ measure(Owner, Run) ->
 measure_locked(Owner, Run) ->
     Processes = lists:usort([self(), Owner]),
     Patterns = [
-        {'albedo@harness@sdk@search', pages, 3},
-        {'albedo@harness@sdk@history', read_input, 2},
+        {'albedo_sdk@search', pages, 3},
+        {'albedo_sdk@history', read_input, 2},
         {'albedo@harness@sdk@transcript_codec', sourced_entry, 3}
     ],
-    Rows = {'albedo@harness@sdk@store', rows, 4},
+    Rows = {'albedo_sdk@store', rows, 4},
     lists:foreach(fun({Module, _, _}) -> {module, Module} = code:ensure_loaded(Module) end, [
         Rows | Patterns
     ]),
@@ -59,7 +59,7 @@ collect(State, Finish) ->
     end.
 
 event(
-    {trace, _, call, {'albedo@harness@sdk@search', pages, [_, _, Acc]}},
+    {trace, _, call, {'albedo_sdk@search', pages, [_, _, Acc]}},
     {counts, Pages, Decoded, Sources, Nodes, Kept, Queries}
 ) ->
     Size =
@@ -69,7 +69,7 @@ event(
         end,
     {counts, Pages + 1, Decoded, Sources, Nodes, max(Kept, Size), Queries};
 event(
-    {trace, _, call, {'albedo@harness@sdk@history', read_input, _}},
+    {trace, _, call, {'albedo_sdk@history', read_input, _}},
     {counts, Pages, Decoded, Sources, Nodes, Kept, Queries}
 ) ->
     {counts, Pages, Decoded + 1, Sources, Nodes, Kept, Queries};
@@ -79,7 +79,7 @@ event(
 ) ->
     {counts, Pages, Decoded, Sources + 1, Nodes, Kept, Queries};
 event(
-    {trace, Pid, call, {'albedo@harness@sdk@store', rows, [_, Sql, _, _]}},
+    {trace, Pid, call, {'albedo_sdk@store', rows, [_, Sql, _, _]}},
     {counts, Pages, Decoded, Sources, Nodes, Kept, Queries}
 ) ->
     IsNodes =
@@ -90,7 +90,7 @@ event(
         end,
     {counts, Pages, Decoded, Sources, Nodes, Kept, Queries#{Pid => IsNodes}};
 event(
-    {trace, Pid, return_from, {'albedo@harness@sdk@store', rows, 4}, Result},
+    {trace, Pid, return_from, {'albedo_sdk@store', rows, 4}, Result},
     {counts, Pages, Decoded, Sources, Nodes, Kept, Queries}
 ) ->
     Count =

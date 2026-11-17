@@ -8,14 +8,14 @@ import albedo/daemon/core_store
 import albedo/harness/extensions/bedrock/aws_profile
 import albedo/harness/extensions/bedrock/extension
 import albedo/harness/extensions/bedrock/wire
-import albedo/harness/sdk/key_environment
-import albedo/harness/sdk/store
 import albedo_anthropic/stream as messages_stream
 import albedo_model as types
 import albedo_model/cost
 import albedo_model_stream.{type Reducer}
 import albedo_openai
 import albedo_sdk/extension as harness_extension
+import albedo_sdk/key_environment
+import albedo_sdk/store
 import aws_sigv4
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

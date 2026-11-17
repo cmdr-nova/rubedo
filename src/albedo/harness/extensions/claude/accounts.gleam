@@ -1,7 +1,6 @@
 //// Claude subscription credentials. Persistence and account bindings belong to
 //// credentials; the token protocol and freshness policy belong here.
 
-import albedo/harness/sdk/credentials
 import albedo/harness/sdk/http
 import albedo/harness/sdk/usage_feed
 import albedo_bytes/digest
@@ -9,6 +8,7 @@ import albedo_bytes/ids
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_http/buffered
+import albedo_sdk/credentials
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

@@ -18,7 +18,7 @@ reused_upstream_lanes() ->
     ]),
     {ok, {_, Port}} = inet:sockname(Listen),
     URL = iolist_to_binary(io_lib:format("http://127.0.0.1:~B/v1", [Port])),
-    {ok, Ledger} = 'albedo@harness@sdk@store':start(
+    {ok, Ledger} = 'albedo_sdk@store':start(
         <<":memory:">>, <<>>, 'albedo@daemon@core_store':tables()
     ),
     Parent = self(),
@@ -44,7 +44,7 @@ reused_upstream_lanes() ->
                 Context =
                     {model_context, unicode:characters_to_binary(Home), <<"zen-lanes-session">>,
                         Profile, <<"opencode-zen">>, Resolved, chat_completions, none, false, none,
-                        'albedo@harness@sdk@key_environment':empty(),
+                        'albedo_sdk@key_environment':empty(),
                         'albedo_sdk@extension':unscoped(Ledger)},
                 {ok, Upstream} = 'albedo_sdk@extension':upstream(
                     ['albedo@harness@extensions@opencode_zen@extension':extension()], Context
@@ -86,7 +86,7 @@ reused_upstream_lanes() ->
         ),
         true
     after
-        'albedo@harness@sdk@store':close(Ledger),
+        'albedo_sdk@store':close(Ledger),
         unlink(Server),
         exit(Server, shutdown),
         gen_tcp:close(Listen),

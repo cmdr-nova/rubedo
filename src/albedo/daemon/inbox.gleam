@@ -7,11 +7,11 @@
 import albedo/daemon/mail
 import albedo/daemon/turn.{type Submission, Submission}
 import albedo/daemon/usage
-import albedo/harness/sdk/store
 import albedo_bytes/scalars
 import albedo_model as types
 import albedo_sdk/letter.{type Letter, Letter} as mail_value
 import albedo_sdk/queue
+import albedo_sdk/store
 import gleam/bool
 import gleam/dict
 import gleam/list

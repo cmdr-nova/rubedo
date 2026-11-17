@@ -1,6 +1,6 @@
 //// Provider selection, reasoning effort, and on-demand upstream binding.
 
-import albedo/harness/sdk/session_info
+import albedo_sdk/session_info
 
 import albedo/daemon/conversation
 import albedo/daemon/refusal.{type Refusal}
@@ -9,9 +9,9 @@ import albedo/daemon/session_history
 import albedo/daemon/session_state
 import albedo/harness/extension/selection
 import albedo/harness/runtime
-import albedo/harness/sdk/profiles as configuration
 import albedo_model as albedo_types
 import albedo_sdk/extension
+import albedo_sdk/profiles as configuration
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/int

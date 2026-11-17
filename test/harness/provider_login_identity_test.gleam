@@ -4,7 +4,7 @@
 import albedo/harness/extensions/antigravity/accounts as antigravity
 import albedo/harness/extensions/claude/accounts as claude
 import albedo/harness/extensions/opencode_go/accounts as go
-import albedo/harness/sdk/credentials
+import albedo_sdk/credentials
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json

@@ -1,6 +1,6 @@
 //// Device flow request bodies, pinned to the bytes the native encoder sent.
 
-import albedo/harness/sdk/oauth
+import albedo_sdk/oauth
 import gleam/json
 
 pub fn form_bodies_percent_encode_reserved_bytes_test() -> Nil {

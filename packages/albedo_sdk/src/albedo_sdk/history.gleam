@@ -6,13 +6,13 @@
 //// and session rule first, and keeps every read of one answer in the
 //// snapshot it shared before.
 
-import albedo/harness/sdk/core_tables
 import albedo/harness/sdk/image_fit
 import albedo/harness/sdk/images
-import albedo/harness/sdk/session_info
 import albedo/harness/sdk/transcript.{Continue, ImageBefore, ImageFound, Stop}
 import albedo/harness/sdk/transcript_codec
 import albedo_model as types
+import albedo_sdk/core_tables
+import albedo_sdk/session_info
 import albedo_sdk/storage
 import gleam/bool
 import gleam/int
@@ -68,11 +68,7 @@ pub fn sessions(
   open_only: Bool,
   top_level_only: Bool,
 ) -> Result(List(#(Info, String)), String) {
-  use _ <- result.try(storage.permit(
-    ledger,
-    "albedo/harness/sdk/history",
-    "sessions",
-  ))
+  use _ <- result.try(storage.permit(ledger, "albedo_sdk/history", "sessions"))
   storage.reading(ledger, sessions_of(ledger).listing(
     _,
     workspace,
@@ -467,10 +463,5 @@ fn permitted(
   function: String,
   session: String,
 ) -> Result(Nil, String) {
-  storage.permit_session(
-    ledger,
-    "albedo/harness/sdk/history",
-    function,
-    session,
-  )
+  storage.permit_session(ledger, "albedo_sdk/history", function, session)
 }

@@ -1,8 +1,8 @@
 //// Colab selects its selected account, then the first. It never establishes
 //// model-session affinity and shares Google's locked renewal with Antigravity.
 
-import albedo/harness/sdk/credentials
-import albedo/harness/sdk/google_oauth
+import albedo_sdk/credentials
+import albedo_sdk/google_oauth
 import gleam/dynamic/decode
 import gleam/list
 import gleam/result

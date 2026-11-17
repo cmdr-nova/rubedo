@@ -7,8 +7,8 @@ import albedo/harness/kernel/link
 import albedo/harness/runtime/kernels
 import albedo/harness/runtime/preparation
 import albedo/harness/runtime/state as runtime_state
-import albedo/harness/sdk/store
 import albedo_protect
+import albedo_sdk/store
 import gleam/dict
 import gleam/erlang/process
 import gleam/erlang/reference.{type Reference}
