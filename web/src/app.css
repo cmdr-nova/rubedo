@@ -124,6 +124,20 @@
      The canvas follows the chrome unless the settings give it its own size. */
   --ui-scale: 1;
   --canvas-scale: var(--ui-scale);
+  /* The type scale: every font size is one of these times --ui-scale or
+     --canvas-scale, and every weight one of three. Each size and weight of
+     a system font is an instance the browser keeps, about 1 MB on macOS. */
+  --type-2xs: 10px;
+  --type-xs: 11px;
+  --type-sm: 12px;
+  --type-md: 13px;
+  --type-lg: 14px;
+  --type-xl: 16px;
+  --type-2xl: 20px;
+  --type-3xl: 24px;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-strong: 600;
   --sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   /* Faces read softest in a rounded Japanese face where there is one. */
