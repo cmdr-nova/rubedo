@@ -3,7 +3,7 @@
 A kernel snapshot carries serializable namespace values and selected kernel
 state into a replacement. It is separate from the conversation projection
 described in [compaction](compaction.md).
-[`kernel.snapshot` and `kernel.restore`](../apps/albedo/src/albedo/harness/kernel.gleam)
+[`kernel.snapshot` and `kernel.restore`](../apps/albedo/src/albedo/kernel.gleam)
 take a path and timeout and return a `Saved` report. A busy kernel answers
 `Busy`. A missing state file returns an `Invalid` error.
 
@@ -44,7 +44,7 @@ integrity check. The kernel refuses a snapshot while cells are active or queued.
 
 Idle resting sessions also checkpoint their kernel namespace in the background
 `checkpoint_idle_ms` (2 s) after a turn settles (`CheckpointKernel` in
-[`session.gleam`](../apps/albedo/src/albedo/daemon/session.gleam)), reusing the
+[`session.gleam`](../apps/albedo/src/albedo/session.gleam)), reusing the
 unchanged snapshot check above. While a checkpoint is in flight
 (`checkpointing`), new turns, `AcquireKernel`, and releases park behind it so
 the driver never rejects a cell with `Busy`. Note that this writes the state
@@ -62,22 +62,23 @@ another 200 KB of private memory.
 
 ## State expiry
 
-[`state_expiry.expired`](../apps/albedo/src/albedo/daemon/state_expiry.gleam)
+[`state_expiry.expired`](../apps/albedo/src/albedo/storage/state_expiry.gleam)
 selects sessions whose last assistant activity has passed retention, with no
 observed live kernel or running session. A missing activity timestamp does not
-qualify. [`server.main`](../apps/albedo/src/albedo/daemon/server.gleam)
+qualify. [`server.main`](../apps/albedo/src/albedo/lifecycle/server.gleam)
 configures retention through `ALBEDO_STATE_EXPIRY_SECONDS`.
 
-[`maintenance.expire`](../apps/albedo/src/albedo/daemon/maintenance.gleam)
+[`maintenance.expire`](../apps/albedo/src/albedo/lifecycle/maintenance.gleam)
 protects captured owners whose status observation failed. An uncertain
 observation must not authorize deletion. Loaded sessions delete their own
 expired state through
-[`session.expire_state`](../apps/albedo/src/albedo/daemon/session.gleam). Keep
-that decision inside the session actor, where kernel boots start. The actor
-rechecks for a kernel or work that uses one because the sweep's earlier report
-can become stale.
+[`session.expire_state`](../apps/albedo/src/albedo/session.gleam). Keep that
+decision inside the session actor, where kernel boots start. The actor rechecks
+for a kernel or work that uses one because the sweep's earlier report can become
+stale.
 
-The [state file reclaimer](../apps/albedo/src/albedo/daemon/maintenance.gleam)
+The
+[state file reclaimer](../apps/albedo/src/albedo/lifecycle/maintenance.gleam)
 handles expired unloaded sessions and a separate orphan policy. Orphans are
 state files for IDs absent from the known-session list, with a file modification
 time at least one day old. This policy is distinct from session activity
@@ -86,12 +87,12 @@ retention. Successful state-file deletion also removes its jobs sidecar.
 ## Saved pastes and uploads
 
 Long pastes and uploaded chat files live under `$ALBEDO_HOME/pastes/<session>/`.
-[`maintenance.prune_pastes`](../apps/albedo/src/albedo/daemon/maintenance.gleam)
+[`maintenance.prune_pastes`](../apps/albedo/src/albedo/lifecycle/maintenance.gleam)
 runs during the same expiry sweep and uses the same
 `ALBEDO_STATE_EXPIRY_SECONDS` retention.
-[`pastes.prune`](../apps/albedo/src/albedo/daemon/pastes.gleam) deletes each
-regular file whose modification time is older than the retention, then removes
-empty session folders.
+[`pastes.prune`](../apps/albedo/src/albedo/attachments/pastes.gleam) deletes
+each regular file whose modification time is older than the retention, then
+removes empty session folders.
 
 This policy uses file age, not session activity. An active conversation does not
 keep an old upload. A transcript can still name a file that has been deleted, so

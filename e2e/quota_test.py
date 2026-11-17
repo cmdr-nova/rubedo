@@ -34,7 +34,7 @@ def milliseconds(timestamp):
 
 # The busy cadence must stay distinguishable from the ordinary one, and the
 # first failure backoff waits 2x the ordinary cadence, which sets the length.
-# How the backoff grows and where it stops is apps/albedo/test/albedo/daemon/quota_test.gleam.
+# How the backoff grows and where it stops is apps/albedo/test/albedo/accounts/quota_test.gleam.
 POLL_SECONDS = 2
 BUSY_SECONDS = 1
 

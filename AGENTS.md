@@ -156,13 +156,28 @@ reasoning. Do not write that body for them.
 
 ## Find the implementation
 
-- [apps/albedo/src/albedo/daemon](apps/albedo/src/albedo/daemon): session
-  coordination, durable storage, HTTP adapters, settings, migrations, and
-  observation.
-- [apps/albedo/src/albedo/harness](apps/albedo/src/albedo/harness): the model
-  loop, plugin contracts, composition, runtime, and provider integration.
-  [extensions.gleam](apps/albedo/src/albedo/harness/extensions.gleam) owns the
-  installed and default extension lists.
+- [apps/albedo/src/albedo/session](apps/albedo/src/albedo/session) and
+  [session.gleam](apps/albedo/src/albedo/session.gleam): session coordination,
+  admission, turns, and saved session intent.
+- [runtime](apps/albedo/src/albedo/runtime),
+  [composition](apps/albedo/src/albedo/composition), and
+  [model_loop](apps/albedo/src/albedo/model_loop): runtime scheduling, extension
+  preparation, and model/tool execution.
+  [extensions.gleam](apps/albedo/src/albedo/composition/extensions.gleam) owns
+  the installed and default extension lists.
+- [kernel](apps/albedo/src/albedo/kernel): Python processes, cells, jobs, and
+  recovery.
+- [storage](apps/albedo/src/albedo/storage),
+  [history](apps/albedo/src/albedo/history), and
+  [transfer](apps/albedo/src/albedo/transfer): core tables and migrations,
+  transcript operations, and moves between daemons.
+- [http](apps/albedo/src/albedo/http),
+  [lifecycle](apps/albedo/src/albedo/lifecycle), and
+  [observation](apps/albedo/src/albedo/observation): HTTP adapters, daemon
+  startup and shutdown, and live observations.
+- [workspace](apps/albedo/src/albedo/workspace) and
+  [settings](apps/albedo/src/albedo/settings): host workspace services and
+  persisted configuration. See the wiki for related subsystem owners.
 - [cli/internal](cli/internal): command wiring, application workflows, daemon
   transport, ACP, the web server, and the TUI.
 - [web/src](web/src): the browser client.

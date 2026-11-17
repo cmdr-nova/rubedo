@@ -1,0 +1,2951 @@
+//// An embeddable extension runtime with a shared ledger and session-owned Python kernels.
+
+import albedo/composition/composition
+import albedo/composition/extensions
+import albedo/composition/selection
+import albedo/kernel as python
+import albedo/kernel/base
+import albedo/kernel/journal
+import albedo/kernel/link
+import albedo/kernel/tool as cell_tool
+import albedo/observation/bus
+import albedo/runtime/admission
+import albedo/runtime/boot
+import albedo/runtime/catalog as session_catalog
+import albedo/runtime/kernels
+import albedo/runtime/preparation
+import albedo/runtime/reload
+import albedo/runtime/requests
+import albedo/runtime/shared
+import albedo/runtime/state as runtime_state
+import albedo/runtime/upgrade
+import albedo/session/session_configuration
+import albedo/settings/core_settings
+import albedo/storage/core_store
+import albedo/storage/mail
+import albedo/workspace/worktree
+import albedo_clock
+import albedo_env
+import albedo_model as types
+import albedo_model/size
+import albedo_process
+import albedo_protect
+import albedo_sdk/command
+import albedo_sdk/compaction
+import albedo_sdk/context_block
+import albedo_sdk/extension
+import albedo_sdk/follow
+import albedo_sdk/hook
+import albedo_sdk/key_environment.{type KeyEnvironment}
+import albedo_sdk/oauth
+import albedo_sdk/profiles as configuration
+import albedo_sdk/settings
+import albedo_sdk/startup
+import albedo_sdk/storage
+import albedo_sdk/store
+import gleam/dict
+import gleam/dynamic/decode
+import gleam/erlang/process.{type Subject}
+import gleam/erlang/reference
+import gleam/int
+import gleam/io
+import gleam/json
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/otp/actor
+import gleam/result
+import gleam/string
+
+/// The handle every caller holds; see `runtime/state`.
+pub type Runtime =
+  runtime_state.Runtime
+
+/// A session's composition without a kernel; see `runtime/state`.
+pub type Prepared =
+  runtime_state.Prepared
+
+/// A named extension context block, rendered only at request construction.
+pub type ContextBlock =
+  context_block.ContextBlock
+
+/// One session's kernel and prepared composition; see `runtime/state`.
+pub type Session =
+  runtime_state.Session
+
+pub type Origin =
+  runtime_state.Origin
+
+pub type KernelUpgrade =
+  runtime_state.KernelUpgrade
+
+pub type CompositionObservation =
+  runtime_state.CompositionObservation
+
+pub type LoadedObservation =
+  runtime_state.LoadedObservation
+
+pub type CatalogObservation =
+  runtime_state.CatalogObservation
+
+pub fn upgrade_async(
+  runtime: Runtime,
+  id: String,
+  answer: fn(Result(KernelUpgrade, String)) -> Nil,
+) -> Nil {
+  let _ =
+    submit(
+      runtime,
+      admission.Preparation,
+      id,
+      runtime_state.Upgrade(id, _),
+      answer,
+      Error,
+    )
+  Nil
+}
+
+fn submit(
+  runtime: Runtime,
+  class: admission.Class,
+  id: String,
+  message: fn(fn(a) -> Nil) -> runtime_state.Message,
+  answer: fn(a) -> Nil,
+  failed: fn(String) -> a,
+) -> Result(admission.Ticket, admission.Refusal) {
+  let outcome =
+    admission.submit(
+      runtime.admission,
+      class,
+      id,
+      fn(ticket) {
+        message(fn(value) { admission.complete(ticket, fn() { answer(value) }) })
+      },
+      fn(reason) { answer(failed(reason)) },
+    )
+  case outcome {
+    Ok(_) -> outcome
+    Error(refusal) -> {
+      answer(failed(refusal_reason(refusal)))
+      outcome
+    }
+  }
+}
+
+fn call(
+  runtime: Runtime,
+  class: admission.Class,
+  id: String,
+  message: fn(Subject(a)) -> runtime_state.Message,
+  timeout: Int,
+  failed: fn(String) -> a,
+) -> a {
+  admission.call(runtime.admission, class, id, message, timeout, failed)
+}
+
+pub fn observe_composition(
+  runtime: Runtime,
+  home: String,
+  id: String,
+) -> Result(CompositionObservation, session_catalog.Failure) {
+  call(
+    runtime,
+    admission.Observation,
+    "",
+    runtime_state.ObserveComposition(home, id, _),
+    runtime_state.observe_call_ms,
+    fn(reason) { Error(session_catalog.Failed(reason)) },
+  )
+}
+
+/// One bounded read of the runtime actor, or why it could not answer.
+fn ask(
+  runtime: Runtime,
+  timeout: Int,
+  message: fn(Subject(Result(a, String))) -> runtime_state.Message,
+  what: String,
+) -> Result(a, String) {
+  let _ = what
+  call(runtime, admission.Observation, "", message, timeout, Error)
+}
+
+/// Sessions with an actual prepared composition; observing this set does not
+/// prepare another session or attach its kernel.
+pub fn loaded_sessions(runtime: Runtime) -> List(String) {
+  call(runtime, admission.Observation, "", runtime_state.LoadedIDs, 5000, fn(_) {
+    []
+  })
+}
+
+/// Every kernel the runtime holds, by session, whether or not a session actor
+/// has claimed it.
+pub fn held_kernels(runtime: Runtime) -> List(#(String, Session)) {
+  call(
+    runtime,
+    admission.Observation,
+    "",
+    runtime_state.HeldKernels,
+    5000,
+    fn(reason) { panic as reason },
+  )
+}
+
+/// Desired discovery and retained commands are independent observations. A
+/// failed desired read cannot erase the composition the owner actually loaded.
+pub fn observe_catalog(
+  runtime: Runtime,
+  home: String,
+  id: String,
+) -> Result(CatalogObservation, session_catalog.Failure) {
+  call(
+    runtime,
+    admission.Observation,
+    "",
+    runtime_state.ObserveCatalog(home, id, _),
+    runtime_state.observe_call_ms,
+    fn(reason) { Error(session_catalog.Failed(reason)) },
+  )
+}
+
+/// Observe retained loaded state even when desired discovery is unreadable.
+pub fn observe_loaded(
+  runtime: Runtime,
+  id: String,
+  waiting timeout: Int,
+) -> Result(LoadedObservation, String) {
+  ask(
+    runtime,
+    timeout,
+    runtime_state.ObserveLoaded(id, _),
+    "loaded observation",
+  )
+}
+
+pub fn start(database: String) -> Result(Runtime, actor.StartError) {
+  start_with_config(
+    database,
+    startup.measure("extension declarations", extensions.defaults),
+  )
+}
+
+pub fn start_with_extensions(
+  database: String,
+  installed: List(extension.Extension),
+) -> Result(Runtime, actor.StartError) {
+  start_with_config(
+    database,
+    extensions.Config(
+      installed,
+      list.map(installed, fn(extension) { extension.name }),
+    ),
+  )
+}
+
+pub fn start_with_config(
+  database: String,
+  config: extensions.Config,
+) -> Result(Runtime, actor.StartError) {
+  let installed = config.extensions
+  let default_enabled = config.default_enabled
+  // Extension setup includes schema creation and may wait on a busy disk.
+  // Keep startup finite, but allow slow machines enough time to finish.
+  actor.new_with_initialiser(60_000, fn(subject) {
+    albedo_process.label("albedo_runtime", database)
+    use ledger <- result.try(
+      startup.measure("open connections", fn() {
+        store.start(
+          database,
+          "PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000;",
+          core_store.tables(),
+        )
+      })
+      |> result.map_error(fn(error) {
+        "could not open storage: " <> string.inspect(error)
+      }),
+    )
+    // A failed setup still owns the ledger: close it before the error escapes.
+    use _ <- result.try(
+      startup.measure("kernel storage", fn() { prepare_kernel_storage(ledger) })
+      |> result.map_error(fn(error) {
+        store.close(ledger)
+        error
+      }),
+    )
+    use installation <- result.try(
+      startup.measure("extensions", fn() {
+        extension.install(
+          installed,
+          default_enabled,
+          [base.name, ..core_settings.names()],
+          extension.Startup(
+            mail.inbox(),
+            bus.invalidate,
+            selection.capability(installed, default_enabled),
+            extension.unscoped(ledger),
+          ),
+        )
+      })
+      |> result.map_error(fn(error) {
+        store.close(ledger)
+        error
+      }),
+    )
+    let #(installed, quarantined) = installation
+    list.each(quarantined, fn(failure) {
+      io.println_error(
+        "extension " <> failure.name <> " is quarantined: " <> failure.reason,
+      )
+    })
+    let harness = base.contribution()
+    let installed =
+      shared.publish(runtime_state.Installed(
+        harness,
+        installed,
+        default_enabled,
+        quarantined,
+        extension.followers(config.extensions),
+        extension.schedules(config.extensions),
+        extension.key_environment(config.extensions),
+        selection.preload_modules(harness, installed, default_enabled),
+      ))
+    let admission =
+      admission.start(
+        subject,
+        runtime_state.Submitted,
+        runtime_state.CancelSubmitted,
+      )
+    process.send(subject, runtime_state.FillSpares)
+    Ok(
+      actor.initialised(runtime_state.State(
+        ledger: ledger,
+        sessions: dict.new(),
+        compositions: dict.new(),
+        desired: dict.new(),
+        installed: installed,
+        self: subject,
+        admission: admission,
+        current: None,
+        requests: dict.new(),
+        cancelled: [],
+        withdrawn: [],
+        discarded: [],
+        booting: dict.new(),
+        waiting: [],
+        observing: 0,
+        spares: [],
+        spare_target: spare_target(),
+        // Monotonic time may be negative: no demand is "until now".
+        spare_demand: albedo_clock.monotonic_ms(),
+        warming: dict.new(),
+        retired_spares: [],
+        unconfirmed_spares: 0,
+        spare_retry: False,
+        spare_timer: None,
+        stopping: dict.new(),
+        failed_stops: dict.new(),
+        shutdown: None,
+        closing: False,
+        shutdown_waiters: [],
+        preparing: dict.new(),
+        commands: dict.new(),
+        detaching: False,
+        deferred: dict.new(),
+        working: dict.new(),
+      ))
+      // Admitted workers are monitored; their exits arrive beside messages.
+      |> actor.selecting(
+        process.new_selector()
+        |> process.select(subject)
+        |> process.select_specific_monitor(
+          process.monitor(admission.owner(admission)),
+          fn(_) { runtime_state.AdmissionStopped },
+        )
+        |> process.select_monitors(runtime_state.WorkerExited),
+      )
+      |> actor.returning(runtime_state.Runtime(
+        subject,
+        ledger,
+        installed,
+        admission,
+      )),
+    )
+  })
+  |> actor.on_message(handle)
+  |> actor.start
+  |> result.map(fn(started) { started.data })
+}
+
+pub fn ledger(runtime: Runtime) -> store.Store {
+  runtime.ledger
+}
+
+/// The kernel's tables, whichever extensions are installed or enabled: every
+/// session runs a kernel. The cell journal comes first, then the links that
+/// reach detached kernels; then kernels a previous daemon left in this home's
+/// run directories are recorded again. A failed reconciliation is reported
+/// and leaves those kernels unrecorded; it does not stop the daemon.
+fn prepare_kernel_storage(ledger: store.Store) -> Result(Nil, String) {
+  use _ <- result.try(
+    store.initialise(ledger, fn() {
+      use _ <- result.try(journal.initialise(storage.host(ledger)))
+      store.query(ledger, link.apply)
+    }),
+  )
+  case albedo_protect.guarded(fn() { link.reconcile(ledger) }) {
+    Ok(Nil) -> Nil
+    Error(reason) ->
+      io.println_error("kernel identity reconciliation: " <> reason)
+  }
+  Ok(Nil)
+}
+
+/// Apply installed extensions' data upgrades after core storage is ready, before
+/// opening sessions. Embedding hosts supply their own pre-upgrade backup path.
+pub fn migrate(
+  runtime: Runtime,
+  backup: String,
+) -> Result(List(#(String, Int)), String) {
+  extension.migrate(installed(runtime), runtime.ledger, backup)
+}
+
+/// The kernel's and the worktree service's cleanup for a deleted session,
+/// then every installed extension's.
+pub fn cleaners(runtime: Runtime) -> List(extension.Cleaner) {
+  [
+    link.forget_session,
+    worktree.forget_session,
+    ..extension.cleaners(installed(runtime))
+  ]
+}
+
+pub fn open_session(
+  runtime: Runtime,
+  id: String,
+  cwd: String,
+) -> Result(Session, python.Error) {
+  use id <- result.try(kernels.checked_id(id))
+  call(
+    runtime,
+    admission.Preparation,
+    id,
+    fn(reply) { runtime_state.Open(id, cwd, process.send(reply, _)) },
+    180_000,
+    fn(reason) { Error(python.Unavailable(reason)) },
+  )
+}
+
+/// Ask for a session's kernel; `answer` runs once it is ready or has failed.
+/// Kernels boot a few at a time outside this actor, so asking never blocks.
+pub fn open_session_async(
+  runtime: Runtime,
+  id: String,
+  cwd: String,
+  answer: fn(Result(Session, python.Error)) -> Nil,
+) -> Nil {
+  case kernels.checked_id(id) {
+    Ok(id) -> {
+      let _ =
+        submit(
+          runtime,
+          admission.Preparation,
+          id,
+          runtime_state.Open(id, cwd, _),
+          answer,
+          fn(reason) { Error(python.Unavailable(reason)) },
+        )
+      Nil
+    }
+    Error(invalid) -> answer(Error(invalid))
+  }
+}
+
+/// The session's composition for `cwd`, prepared without booting a kernel;
+/// `answer` runs once it is ready or has failed.
+pub fn prepare_session_async(
+  runtime: Runtime,
+  id: String,
+  cwd: String,
+  answer: fn(Result(Prepared, python.Error)) -> Nil,
+) -> Nil {
+  case kernels.checked_id(id) {
+    Ok(id) -> {
+      let _ = prepare_session_request(runtime, id, cwd, answer)
+      Nil
+    }
+    Error(invalid) -> answer(Error(invalid))
+  }
+}
+
+/// Return the cancellation handle for the same preparation used by async callers.
+pub fn prepare_session_request(
+  runtime: Runtime,
+  id: String,
+  cwd: String,
+  answer: fn(Result(Prepared, python.Error)) -> Nil,
+) -> Result(admission.Ticket, admission.Refusal) {
+  case kernels.checked_id(id) {
+    Error(invalid) -> {
+      answer(Error(invalid))
+      Error(admission.InvalidRequest)
+    }
+    Ok(id) ->
+      submit(
+        runtime,
+        admission.Preparation,
+        id,
+        runtime_state.Prepare(id, cwd, _),
+        answer,
+        fn(reason) { Error(python.Unavailable(reason)) },
+      )
+  }
+}
+
+pub fn cancel_request_ticket(ticket: admission.Ticket) -> Nil {
+  admission.cancel(ticket)
+}
+
+/// A cancellable kernel request for actors that own parked work.
+pub fn open_session_request(
+  runtime: Runtime,
+  id: String,
+  cwd: String,
+  answer: fn(Result(Session, python.Error)) -> Nil,
+) -> Result(admission.Ticket, admission.Refusal) {
+  case kernels.checked_id(id) {
+    Error(invalid) -> {
+      answer(Error(invalid))
+      Error(admission.InvalidRequest)
+    }
+    Ok(id) ->
+      submit(
+        runtime,
+        admission.Preparation,
+        id,
+        runtime_state.Open(id, cwd, _),
+        answer,
+        fn(reason) { Error(python.Unavailable(reason)) },
+      )
+  }
+}
+
+pub fn prepare_session(
+  runtime: Runtime,
+  id: String,
+  cwd: String,
+) -> Result(Prepared, python.Error) {
+  use id <- result.try(kernels.checked_id(id))
+  call(
+    runtime,
+    admission.Preparation,
+    id,
+    fn(reply) { runtime_state.Prepare(id, cwd, process.send(reply, _)) },
+    60_000,
+    fn(reason) { Error(python.Unavailable(reason)) },
+  )
+}
+
+/// The kernel-free part of a session.
+pub fn prepared(session: Session) -> Prepared {
+  runtime_state.Prepared(
+    session.id,
+    session.cwd,
+    session.owner,
+    session.composition,
+    session.instructions,
+    session.context,
+  )
+}
+
+/// Save a desired extension choice and apply it to an idle session.
+pub fn reload_extension(
+  runtime: Runtime,
+  id: String,
+  cwd: String,
+  name: String,
+  enabled: Bool,
+) -> Result(Session, String) {
+  use replaced <- result.try(change_extension(
+    runtime,
+    id,
+    cwd,
+    selection.SetSession(name, enabled),
+  ))
+  case replaced {
+    Some(session) -> Ok(session)
+    None ->
+      open_session(runtime, id, cwd)
+      |> result.map_error(string.inspect)
+  }
+}
+
+/// Save and apply a choice. Callers owning a live session use `apply_change`
+/// so failures also update their kernel handle.
+pub fn change_extension(
+  runtime: Runtime,
+  id: String,
+  cwd: String,
+  change: selection.Change,
+) -> Result(Option(Session), String) {
+  application_result(apply_change(runtime, id, cwd, change))
+}
+
+/// Prepare the saved composition before replacing the running one. A live
+/// kernel keeps its namespace through a route rebind or native state carry;
+/// a parked session remains parked. Preparation and kernel work run outside
+/// the runtime owner, while opens and further reloads wait for this decision.
+pub fn reload_desired(
+  runtime: Runtime,
+  id: String,
+  cwd: String,
+) -> Result(Option(Session), String) {
+  application_result(apply_desired(runtime, id, cwd))
+}
+
+pub fn apply_change(
+  runtime: Runtime,
+  id: String,
+  cwd: String,
+  change: selection.Change,
+) -> runtime_state.Application {
+  call(
+    runtime,
+    admission.Preparation,
+    id,
+    runtime_state.Reload(id, cwd, change, _),
+    180_000,
+    runtime_state.ApplyFailed(None, _),
+  )
+}
+
+pub fn apply_desired(
+  runtime: Runtime,
+  id: String,
+  cwd: String,
+) -> runtime_state.Application {
+  call(
+    runtime,
+    admission.Preparation,
+    id,
+    runtime_state.ReloadDesired(id, cwd, _),
+    180_000,
+    runtime_state.ApplyFailed(None, _),
+  )
+}
+
+fn application_result(
+  outcome: runtime_state.Application,
+) -> Result(Option(Session), String) {
+  case outcome {
+    runtime_state.Applied(session, _, _) -> Ok(session)
+    runtime_state.ApplyFailed(_, reason) -> Error(reason)
+  }
+}
+
+/// The currently loaded prompt, without preparing or applying saved choices.
+pub fn peek_prompt(
+  runtime: Runtime,
+  id: String,
+) -> Option(#(String, List(ContextBlock))) {
+  call(
+    runtime,
+    admission.Observation,
+    "",
+    runtime_state.PeekPrompt(id, _),
+    10_000,
+    fn(reason) { panic as reason },
+  )
+}
+
+/// Extension context blocks included in this session's system instructions.
+pub fn context(prepared: Prepared) -> List(ContextBlock) {
+  prepared.context
+}
+
+pub fn extension_summaries(
+  runtime: Runtime,
+  id: String,
+) -> Result(List(extension.Summary), String) {
+  call(
+    runtime,
+    admission.Observation,
+    "",
+    runtime_state.Summaries(id, _),
+    10_000,
+    Error,
+  )
+}
+
+/// The `LinkedSummaryPlugin`s active in each named session's loaded
+/// composition, for the host to run outside the runtime actor: none for a
+/// session with no composition loaded. One read for every session, so a
+/// link change takes one observation slot whatever its size. Waits at most
+/// `timeout` ms.
+pub fn linked_summaries(
+  runtime: Runtime,
+  ids: List(String),
+  timeout: Int,
+) -> Result(List(#(String, List(fn(List(String)) -> String))), String) {
+  call(
+    runtime,
+    admission.Observation,
+    "",
+    runtime_state.LinkedSummaries(ids, _),
+    timeout,
+    Error,
+  )
+}
+
+/// Queue a reset before any later open sent by the same session process.
+/// Its reply is consumed off-actor; an expired wait never repeats the reset.
+pub fn reset_session_async(runtime: Runtime, id: String) -> Nil {
+  admission.required(runtime.admission, id, admission.Reset, fn() {
+    runtime_state.RequiredReset(id)
+  })
+}
+
+/// Queue a restart before any later open sent by the same session process:
+/// it stops the kernel the runtime holds for the session, or else the one
+/// recorded for it, and keeps the composition. `answer` runs in the runtime
+/// with the stop's outcome.
+pub fn restart_session_async(
+  runtime: Runtime,
+  id: String,
+  answer: fn(Result(Nil, String)) -> Nil,
+) -> Nil {
+  let _ =
+    submit(
+      runtime,
+      admission.Lifecycle,
+      id,
+      runtime_state.Restart(id, _),
+      answer,
+      Error,
+    )
+  Nil
+}
+
+/// Queue a forget without waiting for kernel shutdown.
+pub fn forget_session_async(runtime: Runtime, id: String) -> Nil {
+  admission.required(runtime.admission, id, admission.Forget, fn() {
+    runtime_state.RequiredForget(id)
+  })
+}
+
+/// Drop the kernel but keep its prepared composition.
+pub fn reset_session(runtime: Runtime, id: String) -> Nil {
+  call(
+    runtime,
+    admission.Lifecycle,
+    id,
+    runtime_state.Reset(id, _),
+    10_000,
+    fn(reason) {
+      reset_session_async(runtime, id)
+      panic as reason
+    },
+  )
+}
+
+/// Drop the session's kernel and its prepared composition together.
+pub fn forget_session(runtime: Runtime, id: String) -> Nil {
+  call(
+    runtime,
+    admission.Lifecycle,
+    id,
+    runtime_state.Forget(id, _),
+    10_000,
+    fn(reason) {
+      forget_session_async(runtime, id)
+      panic as reason
+    },
+  )
+}
+
+/// Remove runtime state only after supervising the actual recorded processes.
+pub fn delete_session(runtime: Runtime, id: String) -> Result(Nil, String) {
+  call(
+    runtime,
+    admission.Lifecycle,
+    id,
+    runtime_state.Delete(id, _),
+    30_000,
+    Error,
+  )
+}
+
+/// This session's materialized commands and their state context, served from
+/// the prepared composition without opening a kernel.
+pub fn peek_commands(
+  runtime: Runtime,
+  id: String,
+  cwd: String,
+) -> Result(#(List(command.Command(command.Context)), command.Context), String) {
+  call(
+    runtime,
+    admission.Preparation,
+    id,
+    runtime_state.Peek(id, cwd, _),
+    15_000,
+    Error,
+  )
+}
+
+/// Command reads reserve capacity before allocating their completion relay.
+pub fn peek_commands_async(
+  runtime: Runtime,
+  id: String,
+  cwd: String,
+  answer: fn(
+    Result(#(List(command.Command(command.Context)), command.Context), String),
+  ) -> Nil,
+) -> Nil {
+  case
+    admission.submit_subject(
+      runtime.admission,
+      admission.Preparation,
+      id,
+      runtime_state.Peek(id, cwd, _),
+      15_000,
+      answer,
+      fn(reason) { answer(Error(reason)) },
+    )
+  {
+    Ok(_) -> Nil
+    Error(refusal) -> answer(Error(refusal_reason(refusal)))
+  }
+}
+
+fn refusal_reason(refusal: admission.Refusal) -> String {
+  case refusal {
+    admission.Overloaded -> "runtime admission is full"
+    admission.PayloadTooLarge ->
+      "runtime request exceeds the admission payload budget"
+    admission.OwnerStopped -> "runtime owner is unavailable"
+    admission.InvalidRequest -> "invalid runtime session request"
+  }
+}
+
+pub fn stop(runtime: Runtime) -> Nil {
+  call(runtime, admission.Control, "", runtime_state.Stop, 10_000, fn(reason) {
+    panic as reason
+  })
+  shared.release(runtime.installed)
+}
+
+/// From now on, closing a session or stopping the runtime lets its kernel go
+/// instead of ending it: a daemon shutting down calls this first, so the
+/// kernels keep their namespaces and jobs for the next daemon.
+pub fn detach_kernels(runtime: Runtime) -> Nil {
+  call(runtime, admission.Control, "", runtime_state.Detach, 10_000, fn(reason) {
+    panic as reason
+  })
+}
+
+/// Attach every recorded kernel again, one at a time in the background, so
+/// a restarted daemon hears their late results and job wakes without waiting
+/// for each session to need its kernel. A kernel that is gone is forgotten.
+/// `awaited` hears each session whose kernel came back running a job that
+/// will wake it, one not started as a service.
+pub fn resume_kernels(runtime: Runtime, awaited: fn(String) -> Nil) -> Nil {
+  let ledger = runtime.ledger
+  let recovered =
+    admission.background(runtime.admission, fn() {
+      list.each(python.recorded(ledger), fn(entry) {
+        let #(id, cwd) = entry
+        call(
+          runtime,
+          admission.Preparation,
+          id,
+          runtime_state.Reattach(id, cwd, _),
+          60_000,
+          fn(_) { Nil },
+        )
+        case awaiting_jobs(runtime, id) {
+          True -> awaited(id)
+          False -> Nil
+        }
+      })
+    })
+  case recovered {
+    Ok(_) -> Nil
+    Error(refusal) -> io.println_error(refusal_reason(refusal))
+  }
+  Nil
+}
+
+/// Reattach only a recorded kernel, without starting a replacement. A caller
+/// reads held_kernels afterward to distinguish a live kernel from a dead record.
+pub fn reattach_session(runtime: Runtime, id: String, cwd: String) -> Nil {
+  call(
+    runtime,
+    admission.Preparation,
+    id,
+    runtime_state.Reattach(id, cwd, _),
+    60_000,
+    fn(reason) { panic as reason },
+  )
+}
+
+/// Whether the kernel held for session `id` runs a job that will wake it,
+/// one not started as a service. False when no kernel is held or it cannot
+/// say. Answers without the session's actor, so any session may ask it of
+/// another.
+pub fn awaiting_jobs(runtime: Runtime, id: String) -> Bool {
+  case observe_loaded(runtime, id, waiting: 5000) {
+    Ok(runtime_state.LoadedObservation(kernel: Some(observed), ..)) ->
+      python.awaits_jobs(observed)
+    _ -> False
+  }
+}
+
+pub fn origin(session: Session) -> Origin {
+  session.origin
+}
+
+pub fn kernel_observation(session: Session) -> Result(python.Observation, Nil) {
+  python.observation(session.kernel)
+}
+
+pub fn alive(session: Session) -> Bool {
+  python.alive(session.kernel)
+}
+
+pub fn interrupt(session: Session) -> Nil {
+  python.interrupt(session.kernel)
+}
+
+pub fn warnings(session: Session) -> List(String) {
+  composition.warnings(session.composition)
+}
+
+pub fn prepared_warnings(prepared: Prepared) -> List(String) {
+  composition.warnings(prepared.composition)
+}
+
+pub fn kernel_pid(session: Session) -> Result(Int, Nil) {
+  python.os_pid(session.kernel)
+}
+
+/// Background jobs whose groups the kernel still owns, local or remote. A
+/// released kernel would kill them, so the idle sweep keeps kernels with
+/// live jobs alive.
+pub fn job_count(session: Session) -> Int {
+  python.job_count(session.kernel)
+}
+
+/// Stop one background job by id.
+pub fn stop_job(session: Session, id: String) -> Result(Nil, python.StopError) {
+  python.stop_job(session.kernel, id)
+}
+
+pub fn save_state(
+  session: Session,
+  path: String,
+  timeout_ms: Int,
+) -> Result(python.Saved, python.Error) {
+  python.snapshot(session.kernel, path, timeout_ms)
+}
+
+pub fn load_state(
+  session: Session,
+  path: String,
+  timeout_ms: Int,
+) -> Result(python.Saved, python.Error) {
+  python.restore(session.kernel, path, timeout_ms)
+}
+
+pub type Execution {
+  Execution(cell_id: String, result: Result(python.Outcome, python.Error))
+}
+
+pub fn execute(
+  runtime: Runtime,
+  session: Session,
+  code: String,
+  timeout_ms: Int,
+) -> Result(Execution, String) {
+  use _ <- result.try(owned_by(runtime, session.owner))
+  use id <- result.try(journal.begin(
+    storage.host(runtime.ledger),
+    session.id,
+    code,
+  ))
+  let outcome =
+    python.execute_saved(
+      session.kernel,
+      id,
+      code,
+      timeout_ms,
+      types.any_images,
+      False,
+      False,
+    )
+    |> result.map(fn(ran) { ran.0 })
+  use _ <- result.try(journal.settle(
+    storage.host(runtime.ledger),
+    id,
+    outcome,
+    [],
+    None,
+  ))
+  Ok(Execution(id, outcome))
+}
+
+pub fn cell(runtime: Runtime, id: String) -> Result(journal.Cell, String) {
+  journal.get(storage.host(runtime.ledger), id)
+}
+
+fn owned_by(runtime: Runtime, owner: store.Store) -> Result(Nil, String) {
+  case owner == runtime.ledger {
+    True -> Ok(Nil)
+    False -> Error("session belongs to another runtime")
+  }
+}
+
+fn continue(state: runtime_state.State) -> actor.Next(runtime_state.State, a) {
+  admission.retain_resources(
+    state.admission,
+    list.append(dict.keys(state.compositions), dict.keys(state.sessions))
+      |> list.append(dict.keys(state.booting))
+      |> list.append(dict.keys(state.stopping))
+      |> list.append(dict.keys(state.failed_stops))
+      |> list.append(
+        dict.values(state.working)
+        |> list.filter_map(fn(work) {
+          work.request
+          |> option.to_result(Nil)
+          |> result.try(runtime_state.work_session)
+        }),
+      ),
+  )
+  case state.shutdown {
+    Some(reply) if !state.closing ->
+      case
+        dict.size(state.booting) == 0
+        && dict.size(state.stopping) == 0
+        && state.observing == 0
+        && dict.size(state.warming) == 0
+      {
+        True ->
+          actor.continue(
+            runtime_state.State(..boot.shutdown(state, reply), closing: True),
+          )
+        False -> actor.continue(state)
+      }
+    _ -> actor.continue(state)
+  }
+}
+
+fn handle(
+  state: runtime_state.State,
+  message: runtime_state.Message,
+) -> actor.Next(runtime_state.State, a) {
+  let state =
+    runtime_state.State(
+      ..state,
+      current: None,
+      requests: dict.filter(state.requests, fn(ticket, _) {
+        admission.retained(ticket)
+      }),
+      withdrawn: list.filter(state.withdrawn, admission.retained),
+    )
+  let state =
+    list.fold(dict.keys(state.requests), state, fn(state, ticket) {
+      case admission.live(ticket) || list.contains(state.withdrawn, ticket) {
+        True -> state
+        False -> requests.cancel(state, ticket)
+      }
+    })
+  case message {
+    runtime_state.Submitted(ticket, request) ->
+      case
+        admission.live(ticket)
+        || dict.has_key(state.requests, ticket)
+        && requests.preserves_intent(request)
+      {
+        True ->
+          handle_request(
+            runtime_state.State(
+              ..state,
+              current: Some(ticket),
+              requests: dict.insert(state.requests, ticket, request),
+            ),
+            request,
+          )
+        False -> {
+          admission.release(ticket)
+          continue(state)
+        }
+      }
+    runtime_state.CancelSubmitted(ticket) ->
+      continue(requests.cancel(state, ticket) |> boot.boot_next)
+    _ -> handle_request(state, message)
+  }
+}
+
+fn handle_request(
+  state: runtime_state.State,
+  message: runtime_state.Message,
+) -> actor.Next(runtime_state.State, a) {
+  let unavailable = case state.shutdown {
+    Some(_) -> Some("runtime is shutting down")
+    None ->
+      case message {
+        runtime_state.Open(id, ..)
+        | runtime_state.Upgrade(id, ..)
+        | runtime_state.Reattach(id, ..)
+        | runtime_state.Reload(id, ..)
+        | runtime_state.ReloadDesired(id, ..) ->
+          runtime_state.stop_failure(state, id)
+          |> option.map(fn(reason) {
+            "previous kernel stop is unconfirmed: " <> reason
+          })
+        _ -> None
+      }
+  }
+  case unavailable {
+    Some(reason) ->
+      case refuse(state, message, reason) {
+        True -> continue(state)
+        False -> dispatch(state, message)
+      }
+    None -> dispatch(state, message)
+  }
+}
+
+fn refuse(
+  state: runtime_state.State,
+  message: runtime_state.Message,
+  reason: String,
+) -> Bool {
+  case message {
+    runtime_state.Open(_, _, answer) -> {
+      answer(Error(python.Unavailable(reason)))
+      True
+    }
+    runtime_state.Upgrade(_, answer) -> {
+      answer(Error(reason))
+      True
+    }
+    runtime_state.Reload(id, _, _, reply)
+    | runtime_state.ReloadDesired(id, _, reply) -> {
+      process.send(
+        reply,
+        runtime_state.ApplyFailed(
+          dict.get(state.sessions, id) |> option.from_result,
+          reason,
+        ),
+      )
+      True
+    }
+    runtime_state.Reattach(_, _, reply)
+    | runtime_state.Reset(_, reply)
+    | runtime_state.Forget(_, reply) -> {
+      process.send(reply, Nil)
+      True
+    }
+    runtime_state.Restart(_, answer) -> {
+      answer(Error(reason))
+      True
+    }
+    runtime_state.Delete(_, reply) -> {
+      process.send(reply, Error(reason))
+      True
+    }
+    runtime_state.WhenPressed(answer) -> {
+      answer(False)
+      True
+    }
+    runtime_state.Peek(_, _, reply) -> {
+      process.send(reply, Error(reason))
+      True
+    }
+    runtime_state.Prepare(_, _, answer) -> {
+      answer(Error(python.Unavailable(reason)))
+      True
+    }
+    runtime_state.ObserveComposition(_, _, reply) -> {
+      process.send(reply, Error(session_catalog.Failed(reason)))
+      True
+    }
+    runtime_state.ObserveCatalog(_, _, reply) -> {
+      process.send(reply, Error(session_catalog.Failed(reason)))
+      True
+    }
+    runtime_state.ObserveLoaded(_, reply) -> {
+      process.send(reply, Error(reason))
+      True
+    }
+    runtime_state.Summaries(_, reply) -> {
+      process.send(reply, Error(reason))
+      True
+    }
+    runtime_state.LinkedSummaries(_, reply) -> {
+      process.send(reply, Error(reason))
+      True
+    }
+    _ -> False
+  }
+}
+
+fn dispatch(
+  state: runtime_state.State,
+  message: runtime_state.Message,
+) -> actor.Next(runtime_state.State, a) {
+  case settling(state, message) {
+    Some(id) ->
+      continue(
+        runtime_state.defer(state, id, case state.current {
+          Some(ticket) -> runtime_state.Submitted(ticket, message)
+          None -> message
+        }),
+      )
+    None -> serve(state, message)
+  }
+}
+
+/// The session a composition change targets while its kernel is booting,
+/// attaching, or being swapped: the change waits for it (see `deferred`).
+fn settling(
+  state: runtime_state.State,
+  message: runtime_state.Message,
+) -> Option(String) {
+  case message {
+    runtime_state.RequiredReset(id)
+    | runtime_state.RequiredForget(id)
+    | runtime_state.Open(id, ..)
+    | runtime_state.Upgrade(id, ..)
+    | runtime_state.Peek(id, ..)
+    | runtime_state.Prepare(id, ..)
+    | runtime_state.Reattach(id, ..)
+    | runtime_state.Reset(id, ..)
+    | runtime_state.Restart(id, ..)
+    | runtime_state.Forget(id, ..)
+    | runtime_state.Delete(id, ..) ->
+      case
+        runtime_state.discarding(state, id)
+        || dict.has_key(state.stopping, id)
+        || dict.has_key(state.deferred, id)
+        || case message {
+          runtime_state.RequiredReset(..)
+          | runtime_state.RequiredForget(..)
+          | runtime_state.Reset(..)
+          | runtime_state.Restart(..)
+          | runtime_state.Forget(..)
+          | runtime_state.Delete(..) -> dict.has_key(state.booting, id)
+          _ -> False
+        }
+      {
+        True -> Some(id)
+        False -> None
+      }
+    runtime_state.Reload(id, ..) | runtime_state.ReloadDesired(id, ..) ->
+      case
+        dict.has_key(state.booting, id)
+        || dict.has_key(state.stopping, id)
+        || dict.has_key(state.deferred, id)
+      {
+        True -> Some(id)
+        False -> None
+      }
+    _ -> None
+  }
+}
+
+fn serve(
+  state: runtime_state.State,
+  message: runtime_state.Message,
+) -> actor.Next(runtime_state.State, a) {
+  case message {
+    runtime_state.FillSpares ->
+      continue(boot.boot_next(runtime_state.State(..state, spare_retry: False)))
+    runtime_state.SpareReady(ticket, result) ->
+      continue(boot.spare_ready(state, ticket, result) |> boot.boot_next)
+    runtime_state.SpareAbandoned(ticket) ->
+      continue(boot.spare_abandoned(state, ticket) |> boot.boot_next)
+    runtime_state.SpareStopped(ticket, spare, outcome) -> {
+      case outcome {
+        Error(reason) -> io.println_error("spare stop: " <> reason)
+        Ok(_) -> Nil
+      }
+      continue(
+        runtime_state.State(
+          ..state,
+          warming: dict.delete(state.warming, ticket),
+          retired_spares: case outcome {
+            Error(_) -> [spare, ..state.retired_spares]
+            Ok(_) -> state.retired_spares
+          },
+        )
+        |> boot.boot_next,
+      )
+    }
+    runtime_state.SpareAvailable(reply) -> {
+      process.send(reply, list.any(state.spares, python.spare_current))
+      continue(boot.boot_next(state))
+    }
+    runtime_state.WhenPressed(answer) -> {
+      answer(boot.pressed(state))
+      continue(state)
+    }
+    runtime_state.WantSpares -> {
+      case state.current {
+        Some(ticket) -> admission.complete(ticket, fn() { Nil })
+        None -> Nil
+      }
+      continue(boot.want_spares(state) |> boot.boot_next)
+    }
+    runtime_state.SparesQuiet ->
+      continue(boot.spares_quiet(state) |> boot.boot_next)
+    runtime_state.Open(id, cwd, answer) ->
+      case dict.get(state.sessions, id), dict.get(state.booting, id) {
+        Ok(session), _ ->
+          case session.cwd == cwd, python.alive(session.kernel) {
+            False, _ -> {
+              answer(
+                Error(python.Invalid(
+                  "session workspace differs; reset explicitly to change it",
+                )),
+              )
+              continue(state)
+            }
+            _, False -> {
+              answer(Error(python.Lost))
+              continue(state)
+            }
+            True, True ->
+              case runtime_state.upgradable(session) {
+                True ->
+                  continue(
+                    upgrade.start_upgrade(state, id, session, answer)
+                    |> boot.boot_next,
+                  )
+                False -> {
+                  answer(Ok(session))
+                  continue(runtime_state.holding(
+                    state,
+                    id,
+                    runtime_state.handed_out(session),
+                  ))
+                }
+              }
+          }
+        // Already on its way: wait with everyone else.
+        Error(_), Ok(runtime_state.Booting(generation, waiters)) -> {
+          runtime_state.bind_current(state, id, generation)
+          continue(
+            runtime_state.State(
+              ..state,
+              booting: dict.insert(
+                state.booting,
+                id,
+                runtime_state.Booting(generation, [
+                  runtime_state.waiter(state, answer),
+                  ..waiters
+                ]),
+              ),
+            ),
+          )
+        }
+        Error(_), Error(_) -> {
+          let generation = reference.new()
+          let state =
+            runtime_state.admit(state, id, generation, [
+              runtime_state.waiter(state, answer),
+            ])
+          let state = case dict.get(state.compositions, id) {
+            Ok(cached) if cached.cwd == cwd ->
+              runtime_state.State(
+                ..state,
+                waiting: list.append(state.waiting, [
+                  runtime_state.BootKernel(id, generation, cached),
+                ]),
+              )
+            _ ->
+              preparation.prepare(
+                state,
+                id,
+                cwd,
+                generation,
+                runtime_state.CommandsOrOpen,
+              )
+          }
+          continue(boot.boot_next(state))
+        }
+      }
+    runtime_state.Composed(id, generation, prepared) ->
+      continue(
+        preparation.composed(state, id, generation, prepared) |> boot.boot_next,
+      )
+    runtime_state.Booted(id, generation, result) ->
+      continue(
+        preparation.booted(state, id, generation, result) |> boot.boot_next,
+      )
+    runtime_state.Upgrade(id, answer) ->
+      continue(
+        upgrade.start_kernel_upgrade(boot.invalidate_spares(state), id, answer)
+        |> boot.boot_next,
+      )
+    runtime_state.UpgradedKernel(id, generation, previous, outcome, answer) ->
+      continue(
+        upgrade.kernel_upgraded(
+          state,
+          id,
+          generation,
+          previous,
+          outcome,
+          answer,
+        )
+        |> boot.boot_next,
+      )
+    runtime_state.Reload(id, cwd, change, reply) ->
+      continue(
+        reload.reload(boot.invalidate_spares(state), id, cwd, change, reply)
+        |> boot.boot_next,
+      )
+    runtime_state.ReloadDesired(id, cwd, reply) ->
+      continue(
+        reload.start_desired_reload(
+          boot.invalidate_spares(state),
+          id,
+          cwd,
+          reply,
+        )
+        |> boot.boot_next,
+      )
+    runtime_state.Recomposed(id, generation, previous, outcome, reply) ->
+      continue(
+        reload.recomposed(state, id, generation, previous, outcome, reply)
+        |> boot.boot_next,
+      )
+    runtime_state.ReloadFinished(id, generation, application, outcome) ->
+      continue(
+        reload.settle(state, id, generation, application, outcome)
+        |> boot.boot_next,
+      )
+    runtime_state.ObserveComposition(home, id, reply) ->
+      continue(
+        runtime_state.State(
+          ..state,
+          waiting: list.append(state.waiting, [
+            runtime_state.Observe(
+              id,
+              home,
+              runtime_state.CompositionReply(reply),
+              2,
+              state.current,
+            ),
+          ]),
+        )
+        |> boot.boot_next,
+      )
+    runtime_state.ObserveCatalog(home, id, reply) ->
+      continue(
+        runtime_state.State(
+          ..state,
+          waiting: list.append(state.waiting, [
+            runtime_state.Observe(
+              id,
+              home,
+              runtime_state.CatalogReply(reply),
+              2,
+              state.current,
+            ),
+          ]),
+        )
+        |> boot.boot_next,
+      )
+    runtime_state.Observed(
+      id,
+      home,
+      retries,
+      captured,
+      discovered,
+      reply,
+      observed,
+    ) -> {
+      let wanted = case requests.observation_ticket(state, reply) {
+        Some(ticket) -> admission.live(ticket)
+        None -> True
+      }
+      case wanted {
+        False ->
+          continue(
+            runtime_state.State(..state, observing: state.observing - 1)
+            |> boot.boot_next,
+          )
+        True -> {
+          let failure = case
+            dict.get(state.compositions, id) |> option.from_result
+          {
+            current if current != captured ->
+              Some(session_catalog.Superseded(session_catalog.LoadedComposition))
+            _ ->
+              case discovered {
+                Error(reason) -> Some(reason)
+                Ok(_) -> None
+              }
+          }
+          let state =
+            runtime_state.State(..state, observing: state.observing - 1)
+          // An ordinary reload may settle between capture and completion. Retry
+          // fresh work through admission; never publish the superseded result.
+          let stale = case failure {
+            Some(session_catalog.Superseded(_)) -> True
+            _ -> False
+          }
+          case stale && retries > 0 {
+            True ->
+              continue(
+                runtime_state.State(
+                  ..state,
+                  waiting: list.append(state.waiting, [
+                    runtime_state.Observe(
+                      id,
+                      home,
+                      reply,
+                      retries - 1,
+                      requests.observation_ticket(state, reply),
+                    ),
+                  ]),
+                )
+                |> boot.boot_next,
+              )
+            False -> {
+              let state = case failure, discovered {
+                None, Ok(value) ->
+                  runtime_state.State(
+                    ..state,
+                    desired: dict.insert(state.desired, id, value),
+                  )
+                _, _ -> state
+              }
+              case reply, observed {
+                runtime_state.CompositionReply(reply),
+                  runtime_state.CompositionResult(value)
+                ->
+                  process.send(reply, case failure {
+                    Some(reason) -> Error(reason)
+                    None -> value
+                  })
+                runtime_state.CatalogReply(reply),
+                  runtime_state.CatalogResult(value)
+                ->
+                  process.send(reply, case failure {
+                    Some(session_catalog.Superseded(
+                      session_catalog.LoadedComposition,
+                    ))
+                    | Some(session_catalog.SessionMissing) ->
+                      Error(option.unwrap(
+                        failure,
+                        session_catalog.SessionMissing,
+                      ))
+                    // A desired-read failure must retain available loaded commands.
+                    Some(reason) ->
+                      case value {
+                        Ok(value) ->
+                          Ok(
+                            runtime_state.CatalogObservation(
+                              ..value,
+                              discovery: Error(reason),
+                            ),
+                          )
+                        Error(_) -> Error(reason)
+                      }
+                    None -> value
+                  })
+                _, _ -> Nil
+              }
+              continue(boot.boot_next(state))
+            }
+          }
+        }
+      }
+    }
+    runtime_state.ObserveLoaded(id, reply) -> {
+      let observed = {
+        let revision =
+          dict.get(state.compositions, id)
+          |> option.from_result
+          |> option.then(fn(cached) { cached.loaded_revision })
+        use #(kernel, lost) <- result.try(case dict.get(state.sessions, id) {
+          Error(_) -> Ok(#(None, False))
+          Ok(current) ->
+            case python.observation(current.kernel) {
+              Ok(observed) -> Ok(#(Some(observed), False))
+              Error(_) ->
+                case python.alive(current.kernel) {
+                  False -> Ok(#(None, True))
+                  True -> Error("loaded kernel observation is unavailable")
+                }
+            }
+        })
+        use recorded <- result.try(case kernel {
+          Some(_) -> Ok(None)
+          None -> link.lookup(state.ledger, id)
+        })
+        let phase = case
+          dict.has_key(state.booting, id),
+          kernel,
+          lost,
+          recorded
+        {
+          True, _, _, _ -> runtime_state.KernelBooting
+          False, Some(observed), _, _ ->
+            case observed.linked {
+              True -> runtime_state.KernelAttached
+              False -> runtime_state.KernelReattaching
+            }
+          False, None, True, _ -> runtime_state.KernelLost
+          False, None, False, Some(_) -> runtime_state.KernelLost
+          False, None, False, None -> runtime_state.NoKernel
+        }
+        Ok(runtime_state.LoadedObservation(
+          revision,
+          kernel,
+          phase,
+          option.map(recorded, fn(record) { record.kernel }),
+        ))
+      }
+      process.send(reply, observed)
+      continue(state)
+    }
+    runtime_state.LoadedIDs(reply) -> {
+      process.send(reply, dict.keys(state.compositions))
+      continue(state)
+    }
+    runtime_state.HeldKernels(reply) -> {
+      process.send(reply, dict.to_list(state.sessions))
+      continue(state)
+    }
+    runtime_state.PeekPrompt(id, reply) -> {
+      process.send(
+        reply,
+        dict.get(state.compositions, id)
+          |> result.map(fn(cached) {
+            Some(#(cached.instructions, cached.context))
+          })
+          |> result.unwrap(None),
+      )
+      continue(state)
+    }
+    runtime_state.Summaries(id, reply) -> {
+      let installed = shared.read(state.installed)
+      let composed = case
+        dict.get(state.sessions, id),
+        dict.get(state.compositions, id)
+      {
+        Ok(session), _ -> Some(session.composition)
+        _, Ok(cached) -> Some(cached.composition)
+        _, _ -> None
+      }
+      process.send(
+        reply,
+        selection.summaries(
+          state.ledger,
+          installed.extensions,
+          installed.quarantined,
+          installed.default_enabled,
+          id,
+          composed,
+        ),
+      )
+      continue(state)
+    }
+    runtime_state.LinkedSummaries(ids, reply) -> {
+      let found =
+        list.map(ids, fn(id) {
+          let composed = case
+            dict.get(state.sessions, id),
+            dict.get(state.compositions, id)
+          {
+            Ok(session), _ -> [session.composition]
+            _, Ok(cached) -> [cached.composition]
+            _, _ -> []
+          }
+          #(id, list.flat_map(composed, selection.linked_summaries))
+        })
+      process.send(reply, Ok(found))
+      continue(state)
+    }
+    runtime_state.Peek(id, cwd, reply) ->
+      continue(preparation.peek(state, id, cwd, reply) |> boot.boot_next)
+    runtime_state.Prepare(id, cwd, answer) ->
+      continue(
+        preparation.prepare_only(state, id, cwd, answer) |> boot.boot_next,
+      )
+    runtime_state.RequiredReset(id) | runtime_state.RequiredForget(id) -> {
+      let assert Some(ticket) = state.current
+      let action = case message {
+        runtime_state.RequiredReset(_) -> runtime_state.ResetOwned(ticket)
+        _ -> runtime_state.ForgetOwned(ticket)
+      }
+      continue(kernels.begin_stop(state, id, action) |> boot.boot_next)
+    }
+    runtime_state.Reset(id, reply) ->
+      continue(
+        kernels.begin_stop(state, id, runtime_state.ResetKernel(reply))
+        |> boot.boot_next,
+      )
+    runtime_state.Restart(id, answer) ->
+      continue(
+        kernels.begin_stop(state, id, runtime_state.RestartKernel(answer))
+        |> boot.boot_next,
+      )
+    runtime_state.Forget(id, reply) ->
+      continue(
+        kernels.begin_stop(state, id, runtime_state.ForgetKernel(reply))
+        |> boot.boot_next,
+      )
+    runtime_state.Delete(id, reply) ->
+      continue(
+        kernels.begin_stop(state, id, runtime_state.DeleteKernel(reply))
+        |> boot.boot_next,
+      )
+    runtime_state.Stopped(id, generation, outcome) ->
+      continue(
+        kernels.stopped(state, id, generation, outcome) |> boot.boot_next,
+      )
+    runtime_state.Stop(reply) ->
+      case state.shutdown {
+        None ->
+          continue(
+            runtime_state.State(..state, shutdown: Some(reply))
+            |> boot.boot_next,
+          )
+        Some(_) ->
+          continue(
+            runtime_state.State(..state, shutdown_waiters: [
+              reply,
+              ..state.shutdown_waiters
+            ]),
+          )
+      }
+    runtime_state.ShutdownComplete(reply, outcome) -> {
+      case outcome {
+        Error(reason) -> io.println_error("runtime stop: " <> reason)
+        Ok(_) -> Nil
+      }
+      process.send(reply, Nil)
+      list.each(state.shutdown_waiters, process.send(_, Nil))
+      actor.stop()
+    }
+    runtime_state.Detach(reply) -> {
+      process.send(reply, Nil)
+      continue(runtime_state.State(..state, detaching: True) |> boot.boot_next)
+    }
+    runtime_state.Reattach(id, cwd, reply) ->
+      continue(boot.reattach(state, id, cwd, reply) |> boot.boot_next)
+    runtime_state.Reattached(id, generation, cached, result, reply) ->
+      continue(
+        boot.reattached(state, id, generation, cached, result, reply)
+        |> boot.boot_next,
+      )
+    // The worker waits for `settled` so whatever its result carries always
+    // has an owner: the runtime once handled, else the worker's own release.
+    runtime_state.Finished(ticket, result, settled) ->
+      case boot.finish(state, ticket, result) {
+        Ok(state) -> {
+          let next = serve(state, result)
+          process.send(settled, Nil)
+          next
+        }
+        Error(Nil) -> {
+          process.send(settled, Nil)
+          continue(state)
+        }
+      }
+    runtime_state.WorkerExited(down) ->
+      case boot.exited(state, down) {
+        Ok(#(state, abandoned)) -> serve(state, abandoned)
+        Error(Nil) -> continue(state)
+      }
+    runtime_state.AdmissionSnapshot(reply) -> {
+      process.send(reply, admission.snapshot(state.admission))
+      continue(state)
+    }
+    runtime_state.AdmissionStopped ->
+      actor.stop_abnormal("runtime admission owner stopped")
+    runtime_state.Submitted(..) | runtime_state.CancelSubmitted(..) ->
+      handle(state, message)
+    runtime_state.PreparationAbandoned(request) ->
+      continue(boot.preparation_abandoned(state, request) |> boot.boot_next)
+    runtime_state.BootAbandoned(id, generation, spare, reason) ->
+      continue(
+        boot.boot_abandoned(state, id, generation, spare, reason)
+        |> boot.boot_next,
+      )
+    runtime_state.Abandoned(request, reason) ->
+      continue(boot.abandoned(state, request, reason) |> boot.boot_next)
+  }
+}
+
+pub fn tools(prepared: Prepared) -> List(types.Tool) {
+  composition.definitions(prepared.composition)
+}
+
+fn tool_call(
+  runtime: Runtime,
+  session: Session,
+  call: types.ToolCall,
+  images: types.ImageLimits,
+) -> Result(#(extension.Tool, extension.Context), Nil) {
+  composition.tool(session.composition, call.name)
+  |> result.map(fn(tool) {
+    #(
+      tool,
+      extension.Context(
+        session.id,
+        session.kernel,
+        call.id,
+        session.cwd,
+        images,
+        extension.unscoped(runtime.ledger),
+      ),
+    )
+  })
+}
+
+/// Runs `call`; `images` are what the provider its result goes to accepts.
+pub fn invoke(
+  runtime: Runtime,
+  session: Session,
+  call: types.ToolCall,
+  images: types.ImageLimits,
+) -> Result(#(types.Input, Bool), String) {
+  use _ <- result.try(owned_by(runtime, session.owner))
+  case tool_call(runtime, session, call, images) {
+    Error(_) ->
+      Ok(#(
+        refusal(
+          call,
+          "no such tool; every capability is exposed through the python kernel, so call it inside a python cell",
+        ),
+        True,
+      ))
+    Ok(#(tool, context)) ->
+      case extension.invoke(tool, context, call.arguments) {
+        Ok(output) ->
+          Ok(#(
+            types.ToolOutput(call.id, output.text, output.images),
+            output.failed,
+          ))
+        // A refusal is this call's answer; only `Fatal` ends the turn.
+        Error(extension.Refused(message)) -> Ok(#(refusal(call, message), True))
+        Error(extension.Fatal(message)) -> Error(message)
+      }
+  }
+}
+
+/// `call` as the python cell it stands for when it names a kernel binding
+/// (`files.find`, `web_search`) and no tool: models trained on native tools
+/// call the bindings directly. Any other call comes back unchanged.
+pub fn as_cell(prepared: Prepared, call: types.ToolCall) -> types.ToolCall {
+  let declared = fn(name) {
+    composition.definitions(prepared.composition)
+    |> list.any(fn(tool) { tool.name == name })
+  }
+  case !declared(call.name) && declared(cell_tool.name) && binding(call.name) {
+    False -> call
+    True -> {
+      let code = json.object([#("code", json.string(binding_cell(call)))])
+      types.ToolCall(
+        ..call,
+        name: cell_tool.name,
+        arguments: json.to_string(code),
+      )
+    }
+  }
+}
+
+/// A dotted Python name of at most three ASCII identifiers.
+fn binding(name: String) -> Bool {
+  let parts = string.split(name, ".")
+  list.length(parts) <= 3 && list.all(parts, identifier)
+}
+
+fn identifier(part: String) -> Bool {
+  case list.map(string.to_utf_codepoints(part), string.utf_codepoint_to_int) {
+    [] -> False
+    [first, ..] as codes ->
+      { first < 0x30 || first > 0x39 } && list.all(codes, identifier_code)
+  }
+}
+
+fn identifier_code(code: Int) -> Bool {
+  code == 0x5f
+  || { code >= 0x30 && code <= 0x39 }
+  || { code >= 0x41 && code <= 0x5a }
+  || { code >= 0x61 && code <= 0x7a }
+}
+
+/// Calls the binding with the call's JSON arguments as keywords and awaits
+/// what it returns when that is awaitable. A JSON string is a Python literal.
+fn binding_cell(call: types.ToolCall) -> String {
+  let arguments = case string.trim(call.arguments) {
+    "" -> "{}"
+    arguments -> arguments
+  }
+  "__albedo_value = "
+  <> call.name
+  <> "(**__import__('json').loads("
+  <> json.to_string(json.string(arguments))
+  <> "))\n"
+  <> "(await __albedo_value) if __import__('inspect').isawaitable(__albedo_value)"
+  <> " else __albedo_value"
+}
+
+/// One refused call's answer, in the JSON shape tools report errors in.
+fn refusal(call: types.ToolCall, message: String) -> types.Input {
+  types.ToolOutput(
+    call.id,
+    json.to_string(json.object([#("error", json.string(message))])),
+    [],
+  )
+}
+
+/// The answers for the calls a crash cut off, in order. The kernel's claims
+/// share one deadline, which bounds how long the turn's opening waits.
+pub fn recover_all(
+  runtime: Runtime,
+  session: Session,
+  calls: List(types.ToolCall),
+  images: types.ImageLimits,
+) -> List(#(types.Input, Bool)) {
+  case calls {
+    [] -> []
+    _ -> {
+      python.open_claims(session.kernel)
+      list.map(calls, recover(runtime, session, _, images))
+    }
+  }
+}
+
+fn recover(
+  runtime: Runtime,
+  session: Session,
+  call: types.ToolCall,
+  images: types.ImageLimits,
+) -> #(types.Input, Bool) {
+  let saved = case tool_call(runtime, session, call, images) {
+    Ok(#(tool, context)) -> extension.recover(tool, context)
+    Error(_) -> None
+  }
+  case saved {
+    Some(output) -> #(
+      types.ToolOutput(call.id, output.text, output.images),
+      output.failed,
+    )
+    None -> #(
+      types.ToolOutput(
+        call.id,
+        "execution interrupted; outcome unknown. Inspect effects before any retry.",
+        [],
+      ),
+      True,
+    )
+  }
+}
+
+pub fn instructions(prepared: Prepared) -> String {
+  prepared.instructions
+}
+
+/// Asks every hook this session composed about one step of its turn.
+pub fn hook(prepared: Prepared, event: hook.Event) -> hook.Answer {
+  hook.ask(
+    composition.hooks(prepared.composition, prepared.id, prepared.cwd),
+    event,
+  )
+}
+
+/// Tells every extension this session composed about one of its events.
+pub fn observe(
+  prepared: Prepared,
+  handle: extension.Session,
+  event: extension.SessionEvent,
+) -> Nil {
+  list.each(composition.observers(prepared.composition), fn(observe) {
+    observe(handle, event)
+  })
+}
+
+pub fn compaction_name(prepared: Prepared) -> Option(String) {
+  extension.compaction(composition.extensions(prepared.composition))
+  |> option.map(fn(strategy) { strategy.name })
+}
+
+/// Compaction sees only durable conversation. Extension context belongs to the
+/// system instructions, not the request history or durable transcript.
+pub fn prepare_history_with(
+  runtime: Runtime,
+  prepared: Prepared,
+  model: String,
+  instructions: String,
+  summarize: fn(compaction.SummaryRequest) ->
+    Result(compaction.Summary, compaction.SummaryError),
+  history: List(types.Input),
+) -> Result(List(types.Input), String) {
+  prepare_view_scoped(
+    runtime,
+    prepared,
+    model,
+    model,
+    None,
+    instructions,
+    summarize,
+    history,
+    False,
+    types.any_images,
+    fn(_) { Nil },
+    compaction.unprojected,
+    fn() { False },
+    None,
+  )
+  |> result.map(fn(prepared) { prepared.inputs })
+}
+
+/// Whether the provider's catalog, or models.dev behind it, says the model
+/// takes no images. A model no catalog describes is given the benefit of the
+/// doubt, as it was before any catalog knew of it.
+fn reads_text_only(info: Option(extension.ModelInfo)) -> Bool {
+  case info {
+    Some(info) ->
+      info.input_modalities != []
+      && !list.contains(info.input_modalities, "image")
+    None -> False
+  }
+}
+
+/// The model's catalogued output ceiling, or `extension.output_fallback`
+/// without one, filled into every request that names no limit, so no wire
+/// falls back to a default of its own; `extension.output_limit` clamps it to
+/// the room the window leaves.
+fn with_output_ceiling(
+  upstream: extension.Upstream,
+  info: Option(extension.ModelInfo),
+) -> extension.Upstream {
+  case upstream.output {
+    extension.NoCeiling -> {
+      let window = option.then(info, selection.raised_window)
+      let #(tokens, output) = case info {
+        Some(extension.ModelInfo(max_output_tokens: Some(tokens), ..) as info) -> #(
+          tokens,
+          extension.ModelCeiling(tokens, window, catalogued(info)),
+        )
+        _ -> #(extension.output_fallback, extension.FallbackCeiling(window))
+      }
+      extension.Upstream(
+        ..upstream,
+        output:,
+        stream: fn(request: types.Request, on_event) {
+          let options =
+            types.Options(
+              ..request.options,
+              output_room: extension.output_room(
+                window,
+                request,
+                upstream.endpoint,
+              ),
+            )
+          let request = case request.max_output_tokens {
+            None ->
+              types.Request(
+                ..request,
+                max_output_tokens: Some(
+                  extension.output_limit(
+                    tokens,
+                    window,
+                    request,
+                    upstream.endpoint,
+                  ).tokens,
+                ),
+                options:,
+              )
+            Some(_) -> types.Request(..request, options:)
+          }
+          upstream.stream(request, on_event)
+        },
+      )
+    }
+    _ -> upstream
+  }
+}
+
+/// Where a catalogued fact came from, as `/context` names it.
+fn catalogued(info: extension.ModelInfo) -> String {
+  case info.provider {
+    "" -> info.source
+    provider -> provider <> " " <> info.source
+  }
+}
+
+/// Only a catalog answer becomes a capacity; an unknown model stays unknown.
+fn model_info(
+  prepared: Prepared,
+  model: String,
+  endpoint: Option(String),
+) -> Option(extension.ModelInfo) {
+  extension.model_info(
+    composition.extensions(prepared.composition),
+    model,
+    endpoint,
+  )
+}
+
+/// The extensions enabled with no session override: what services run with.
+pub fn global(runtime: Runtime) -> Result(List(extension.Extension), String) {
+  let installed = shared.read(runtime.installed)
+  let selected =
+    selection.select(
+      installed.extensions,
+      selection.resolved_defaults(
+        installed.extensions,
+        installed.default_enabled,
+      ),
+      [],
+    )
+  use _ <- result.try(selection.validate_selection(selected))
+  Ok(selected)
+}
+
+/// The extensions a session runs: its saved selection over the installed set.
+fn enabled_for(
+  runtime: Runtime,
+  session: String,
+) -> Result(List(extension.Extension), String) {
+  let installed = shared.read(runtime.installed)
+  selection.enabled(
+    runtime.ledger,
+    installed.extensions,
+    installed.default_enabled,
+    session,
+  )
+}
+
+/// Immutable declarations are safe to inspect under a settings owner lock;
+/// they do not call the composition actor or read mutable configuration.
+pub fn installed(runtime: Runtime) -> List(extension.Extension) {
+  shared.read(runtime.installed).extensions
+}
+
+/// The harness base every composition puts ahead of its selection.
+pub fn base(runtime: Runtime) -> extension.Extension {
+  shared.read(runtime.installed).base
+}
+
+/// The key environment lookups of every declared extension, quarantined ones
+/// included. Pass it to every reader of key accounts: environment discovery
+/// asks nothing else for the variables a catalog names.
+pub fn key_environment(runtime: Runtime) -> KeyEnvironment {
+  shared.read(runtime.installed).keys
+}
+
+pub fn quarantined(runtime: Runtime) -> List(extension.Quarantined) {
+  shared.read(runtime.installed).quarantined
+}
+
+/// The history and workspace followers of every declared extension,
+/// quarantined ones included, in registry order.
+pub fn followers(runtime: Runtime) -> List(follow.Follower) {
+  shared.read(runtime.installed).followers
+}
+
+/// The due-schedule readers of every declared extension, quarantined ones
+/// included, in registry order.
+pub fn schedules(
+  runtime: Runtime,
+) -> List(fn(store.Store, Int) -> Result(List(extension.Due), String)) {
+  shared.read(runtime.installed).schedules
+}
+
+pub fn base_defaults(runtime: Runtime) -> List(String) {
+  shared.read(runtime.installed).default_enabled
+}
+
+/// Refetch the model catalogs this session enables and every saved profile's
+/// model list, on the caller's process.
+pub fn reload_catalogs(
+  runtime: Runtime,
+  id: String,
+) -> Result(List(#(String, Result(Nil, String))), String) {
+  use enabled <- result.map(enabled_for(runtime, id))
+  let home = settings.home()
+  let profiles =
+    configuration.providers(home)
+    |> result.unwrap([])
+    |> list.map(fn(profile) {
+      let endpoint =
+        configuration.settings(
+          home,
+          profile.name,
+          decode.optional_field("baseUrl", "", decode.string, decode.success),
+        )
+        |> result.unwrap("")
+        |> extension.clean_endpoint
+      #(profile.extension, endpoint)
+    })
+  extension.reload_catalogs(enabled, profiles, key_environment(runtime))
+}
+
+pub fn logins(runtime: Runtime) -> List(oauth.Login) {
+  extension.logins(installed(runtime))
+}
+
+pub fn model_names(
+  runtime: Runtime,
+  provider: String,
+  endpoint: Option(String),
+) -> List(String) {
+  extension.provider_model_names(
+    installed(runtime),
+    provider,
+    endpoint,
+    key_environment(runtime),
+  )
+}
+
+/// Whether `model_names` answers without waiting on a first fetch.
+pub fn model_names_ready(
+  runtime: Runtime,
+  provider: String,
+  endpoint: Option(String),
+) -> Bool {
+  extension.provider_model_names_ready(
+    installed(runtime),
+    provider,
+    endpoint,
+    key_environment(runtime),
+  )
+}
+
+/// One model a provider lists, with what the catalog knows about it.
+pub type ListedModel {
+  ListedModel(
+    id: String,
+    info: Option(extension.ModelInfo),
+    efforts: List(types.Effort),
+  )
+}
+
+pub fn listed_models(
+  runtime: Runtime,
+  provider: String,
+  endpoint: Option(String),
+) -> List(ListedModel) {
+  let enabled = global(runtime) |> result.unwrap([])
+  model_names(runtime, provider, endpoint)
+  |> list.map(fn(id) {
+    let info = extension.provider_model_info(enabled, provider, id, endpoint)
+    let efforts =
+      info
+      |> option.map(fn(i) { i.efforts })
+      |> option.unwrap([])
+    ListedModel(id, info, efforts)
+  })
+}
+
+/// The reasoning efforts the catalog publishes for a model the extension
+/// named `provider` serves at `endpoint`.
+pub fn model_efforts(
+  runtime: Runtime,
+  provider: String,
+  model: String,
+  endpoint: Option(String),
+) -> List(types.Effort) {
+  global(runtime)
+  |> result.unwrap([])
+  |> extension.provider_model_info(provider, model, endpoint)
+  |> option.map(fn(info) { info.efforts })
+  |> option.unwrap([])
+}
+
+/// Provider/account-specific fast capability, without preparing a session kernel.
+pub fn fast_mode(
+  runtime: Runtime,
+  session: String,
+  home: String,
+  profile: String,
+  provider: String,
+  model: String,
+  protocol: types.Protocol,
+  effort: Option(String),
+) -> extension.FastMode {
+  case
+    resolve_effort(runtime, home, profile, provider, model, effort),
+    enabled_for(runtime, session)
+  {
+    Error(error), _ -> extension.FastUnknown(effort_error_text(error))
+    _, Error(error) -> extension.FastUnknown(error)
+    Ok(effort), Ok(selected) ->
+      extension.fast_mode(
+        selected,
+        extension.ModelContext(
+          home,
+          session,
+          profile,
+          provider,
+          model,
+          protocol,
+          effort,
+          False,
+          None,
+          key_environment(runtime),
+          extension.unscoped(ledger(runtime)),
+        ),
+      )
+  }
+}
+
+/// Resolve one account/bearer capability snapshot for a whole model-list request.
+/// Missing metadata is None (unknown), not an unsupported model.
+pub fn cyber_catalog(
+  runtime: Runtime,
+  session: String,
+  home: String,
+  profile: String,
+  provider: String,
+  protocol: types.Protocol,
+) -> Result(List(#(String, Option(Bool))), String) {
+  use selected <- result.try(enabled_for(runtime, session))
+  extension.cyber_catalog(
+    selected,
+    extension.ModelContext(
+      home,
+      session,
+      profile,
+      provider,
+      "",
+      protocol,
+      None,
+      False,
+      None,
+      key_environment(runtime),
+      extension.unscoped(ledger(runtime)),
+    ),
+  )
+}
+
+/// Check account-specific Blue advertisement without starting a kernel.
+pub fn cyber_access(
+  runtime: Runtime,
+  session: String,
+  home: String,
+  profile: String,
+  provider: String,
+  model: String,
+  protocol: types.Protocol,
+) -> Result(Bool, String) {
+  use selected <- result.try(enabled_for(runtime, session))
+  extension.cyber_access(
+    selected,
+    extension.ModelContext(
+      home,
+      session,
+      profile,
+      provider,
+      model,
+      protocol,
+      None,
+      False,
+      None,
+      key_environment(runtime),
+      extension.unscoped(ledger(runtime)),
+    ),
+  )
+}
+
+pub fn profile_efforts(
+  runtime: Runtime,
+  home: String,
+  profile: String,
+  provider: String,
+  model: String,
+) -> List(types.Effort) {
+  case profile_effort_override(runtime, home, profile, model) {
+    Some(efforts) -> efforts
+    None -> {
+      let endpoint =
+        configuration.settings(home, profile, {
+          use url <- decode.optional_field("baseUrl", "", decode.string)
+          decode.success(url)
+        })
+        |> result.unwrap("")
+        |> extension.clean_endpoint
+      model_efforts(runtime, provider, model, endpoint)
+    }
+  }
+}
+
+fn profile_extension(home: String, profile: String) -> String {
+  configuration.settings(
+    home,
+    profile,
+    decode.optional_field(
+      "extension",
+      configuration.default_extension(),
+      decode.string,
+      decode.success,
+    ),
+  )
+  |> result.unwrap(configuration.default_extension())
+}
+
+/// The efforts the installed extension a saved profile names allows for
+/// `model` on that profile, enabled or not, in place of the catalog's.
+/// `None` keeps the catalog's list, as do provider-only catalog queries.
+pub fn profile_effort_override(
+  runtime: Runtime,
+  home: String,
+  provider: String,
+  model: String,
+) -> option.Option(List(types.Effort)) {
+  installed(runtime)
+  |> extension.profile_model(profile_extension(home, provider))
+  |> option.then(fn(rules) { rules.efforts(home, provider, model) })
+}
+
+/// Why saved reasoning intent cannot be resolved.
+pub type EffortError {
+  /// The profile's saved effort is not one this model takes.
+  SavedEffortUnsupported
+  /// The choice names no reasoning effort.
+  EffortUnknown(String)
+  EffortProfile(configuration.Failure)
+}
+
+pub fn effort_error_text(error: EffortError) -> String {
+  case error {
+    SavedEffortUnsupported ->
+      "saved profile effort is unsupported by this model"
+    EffortUnknown(level) -> "unsupported reasoning effort: " <> level
+    EffortProfile(failure) -> configuration.explain(failure)
+  }
+}
+
+/// Resolve saved reasoning intent at the provider boundary: a saved level
+/// becomes the effort requests ask for. Null retains legacy omission; reserved
+/// choices never reach a provider encoder.
+pub fn resolve_effort(
+  runtime: Runtime,
+  home: String,
+  profile: String,
+  provider: String,
+  model: String,
+  choice: Option(String),
+) -> Result(Option(types.Effort), EffortError) {
+  use configured <- result.try(case profile {
+    "" -> Ok(None)
+    _ ->
+      configuration.named(home, profile)
+      |> result.map(fn(p) { p.effort })
+      |> result.map_error(EffortProfile)
+  })
+  use _ <- result.try(case choice, configured {
+    Some("inherit"), Some(level) if level != "default" && level != "inherit" -> {
+      let efforts = profile_efforts(runtime, home, profile, provider, model)
+      case types.parse_effort(level) |> result.map(list.contains(efforts, _)) {
+        Ok(True) -> Ok(Nil)
+        _ -> Error(SavedEffortUnsupported)
+      }
+    }
+    _, _ -> Ok(Nil)
+  })
+  let choice = case choice {
+    Some("inherit") ->
+      case configured {
+        Some("inherit") | None -> Some("default")
+        value -> value
+      }
+    value -> value
+  }
+  case choice {
+    Some("default") -> {
+      let endpoint = case profile {
+        "" -> None
+        _ ->
+          configuration.settings(home, profile, {
+            use url <- decode.optional_field("baseUrl", "", decode.string)
+            decode.success(url)
+          })
+          |> result.unwrap("")
+          |> extension.clean_endpoint
+      }
+      let info =
+        global(runtime)
+        |> result.unwrap([])
+        |> extension.provider_model_info(provider, model, endpoint)
+      let default =
+        option.then(info, fn(info) {
+          option.then(info.default_effort, fn(level) {
+            case
+              info.default_effort_source == "albedo"
+              || list.contains(info.efforts, level)
+            {
+              True -> Some(level)
+              False -> None
+            }
+          })
+        })
+      Ok(default)
+    }
+    // Codex historically encoded null as medium. Keep old saved sessions stable.
+    None if provider == "codex" -> Ok(Some(types.Medium))
+    None -> Ok(None)
+    Some(level) ->
+      types.parse_effort(level)
+      |> result.map(Some)
+      |> result.replace_error(EffortUnknown(level))
+  }
+}
+
+pub type UpstreamError {
+  Profile(configuration.Failure)
+  FastUnavailable(String)
+  FastUnknown(String)
+  Other(String)
+}
+
+pub fn upstream_error_text(error: UpstreamError) -> String {
+  case error {
+    Profile(failure) -> configuration.explain(failure)
+    FastUnavailable(reason) -> "fast mode unavailable: " <> reason
+    FastUnknown(reason) -> "cannot verify fast mode: " <> reason
+    Other(reason) -> reason
+  }
+}
+
+pub fn upstream(
+  runtime: Runtime,
+  session: String,
+  home: String,
+  profile: String,
+  provider: String,
+  model: String,
+  protocol: types.Protocol,
+  effort: Option(String),
+  fast: Bool,
+  cyber_access: Option(String),
+) -> Result(extension.Upstream, UpstreamError) {
+  use edge <- result.try(case profile {
+    "" -> Ok(None)
+    _ ->
+      configuration.named(home, profile)
+      |> result.map(fn(profile) { profile.image_edge })
+      |> result.map_error(Profile)
+  })
+  use effort <- result.try(
+    resolve_effort(runtime, home, profile, provider, model, effort)
+    |> result.map_error(fn(error) {
+      case error {
+        SavedEffortUnsupported | EffortUnknown(_) ->
+          Other(effort_error_text(error))
+        EffortProfile(failure) -> Profile(failure)
+      }
+    }),
+  )
+  use selected <- result.try(
+    enabled_for(runtime, session) |> result.map_error(Other),
+  )
+  let context =
+    extension.ModelContext(
+      home,
+      session,
+      profile,
+      provider,
+      model,
+      protocol,
+      effort,
+      fast,
+      cyber_access,
+      key_environment(runtime),
+      extension.unscoped(ledger(runtime)),
+    )
+  use _ <- result.try(case fast {
+    False -> Ok(Nil)
+    True ->
+      case extension.fast_mode(selected, context) {
+        extension.FastAvailable(_, _) -> Ok(Nil)
+        extension.FastUnavailable(reason) -> Error(FastUnavailable(reason))
+        extension.FastUnknown(reason) -> Error(FastUnknown(reason))
+      }
+  })
+  use _ <- result.try(case cyber_access {
+    None -> Ok(Nil)
+    Some("daybreak_blue") -> Ok(Nil)
+    Some(_) -> Error(Other("unsupported cyber_access"))
+  })
+  use upstream <- result.map(
+    extension.upstream(selected, context) |> result.map_error(Other),
+  )
+  let upstream = extension.Upstream(..upstream, resolved_effort: effort)
+  let info =
+    extension.model_info(
+      selected,
+      model,
+      extension.clean_endpoint(upstream.endpoint),
+    )
+  let upstream = with_output_ceiling(upstream, info)
+  let upstream = case reads_text_only(info) {
+    True ->
+      extension.Upstream(
+        ..upstream,
+        images: types.ImageLimits(..upstream.images, max_images: Some(0)),
+      )
+    False -> upstream
+  }
+  case edge {
+    None -> upstream
+    Some(edge) ->
+      extension.Upstream(
+        ..upstream,
+        images: types.ImageLimits(
+          ..upstream.images,
+          max_edge: int.min(edge, upstream.images.max_edge),
+        ),
+      )
+  }
+}
+
+fn capacity(info: Option(extension.ModelInfo)) -> Option(compaction.Capacity) {
+  use info <- option.then(info)
+  use tokens <- option.map(selection.window(info))
+  let source = catalogued(info)
+  let raised = selection.raised_window(info)
+  let source = case raised == info.context_tokens {
+    True -> source
+    False -> source <> "; cap raised"
+  }
+  let source = case Some(tokens) == raised {
+    True -> source
+    False -> source <> "; compact-at"
+  }
+  compaction.Capacity(tokens, source)
+}
+
+fn reader(info: Option(extension.ModelInfo)) -> Option(compaction.Reader) {
+  option.map(info, fn(info) {
+    compaction.Reader(info.provider, info.input_modalities)
+  })
+}
+
+/// Run the active strategy now, independent of its automatic threshold.
+pub fn compact_history_scoped(
+  runtime: Runtime,
+  prepared: Prepared,
+  model: String,
+  source: String,
+  endpoint: Option(String),
+  instructions: String,
+  summarize: fn(compaction.SummaryRequest) ->
+    Result(compaction.Summary, compaction.SummaryError),
+  history: List(types.Input),
+) -> Result(List(types.Input), String) {
+  prepare_view_scoped(
+    runtime,
+    prepared,
+    model,
+    source,
+    endpoint,
+    instructions,
+    summarize,
+    history,
+    True,
+    types.any_images,
+    fn(_) { Nil },
+    compaction.unprojected,
+    fn() { False },
+    None,
+  )
+  |> result.map(fn(prepared) { prepared.inputs })
+}
+
+/// Prepare one provider request and its strategy-neutral inspection facts.
+pub fn prepare_view_scoped(
+  runtime: Runtime,
+  prepared: Prepared,
+  model: String,
+  source: String,
+  endpoint: Option(String),
+  instructions: String,
+  summarize: fn(compaction.SummaryRequest) ->
+    Result(compaction.Summary, compaction.SummaryError),
+  history: List(types.Input),
+  force: Bool,
+  images: types.ImageLimits,
+  compacting: fn(compaction.ProgressUpdate) -> Nil,
+  project: compaction.Project,
+  replayable: fn() -> Bool,
+  sizing: Option(compaction.Sizing),
+) -> Result(compaction.Prepared, String) {
+  view_scoped(
+    runtime,
+    prepared,
+    model,
+    source,
+    endpoint,
+    instructions,
+    summarize,
+    history,
+    force,
+    images,
+    compacting,
+    project,
+    replayable,
+    sizing,
+    compaction.prepare,
+  )
+}
+
+/// The request the active strategy's saved state makes of `history`, the
+/// way `prepare_view_scoped` would send it, except that it never compacts:
+/// it writes nothing and calls no model. `sizing` is None for a caller with
+/// no provider numbers, whose sizes are then all estimated.
+pub fn project_view_scoped(
+  runtime: Runtime,
+  prepared: Prepared,
+  model: String,
+  source: String,
+  endpoint: Option(String),
+  instructions: String,
+  history: List(types.Input),
+  images: types.ImageLimits,
+  sizing: Option(compaction.Sizing),
+) -> Result(compaction.Prepared, String) {
+  view_scoped(
+    runtime,
+    prepared,
+    model,
+    source,
+    endpoint,
+    instructions,
+    fn(_) { Error(compaction.Failed("a projection never summarizes")) },
+    history,
+    False,
+    images,
+    fn(_) { Nil },
+    compaction.unprojected,
+    fn() { False },
+    sizing,
+    compaction.project,
+  )
+}
+
+fn view_scoped(
+  runtime: Runtime,
+  prepared: Prepared,
+  model: String,
+  source: String,
+  endpoint: Option(String),
+  instructions: String,
+  summarize: fn(compaction.SummaryRequest) ->
+    Result(compaction.Summary, compaction.SummaryError),
+  history: List(types.Input),
+  force: Bool,
+  images: types.ImageLimits,
+  compacting: fn(compaction.ProgressUpdate) -> Nil,
+  project: compaction.Project,
+  replayable: fn() -> Bool,
+  sizing: Option(compaction.Sizing),
+  view: fn(
+    compaction.Strategy,
+    List(compaction.Notes),
+    compaction.Context,
+    List(types.Input),
+  ) -> Result(compaction.Prepared, String),
+) -> Result(compaction.Prepared, String) {
+  use _ <- result.try(owned_by(runtime, prepared.owner))
+  let enabled = composition.extensions(prepared.composition)
+  let info = model_info(prepared, model, endpoint)
+  use window <- result.try(session_configuration.context_window(
+    runtime.ledger,
+    prepared.id,
+  ))
+  case extension.compaction(enabled) {
+    None if force -> Error("no compaction strategy is enabled")
+    None -> Ok(compaction.Prepared(history, None, False, 0))
+    Some(strategy) -> {
+      let context =
+        compaction.Context(
+          prepared.id,
+          model,
+          source,
+          capacity(info),
+          window,
+          force,
+          summarize,
+          compaction.compose_prior(
+            list.filter(extension.folds(enabled), fn(folds) {
+              !list.contains(folds.owners, strategy.name)
+            }),
+            runtime.ledger,
+            prepared.id,
+            project,
+          ),
+          reader(info),
+          images,
+          compacting,
+          project,
+          replayable,
+          None,
+          extension.unscoped(runtime.ledger),
+          option.lazy_unwrap(sizing, fn() {
+            compaction.estimated_sizing(
+              size.Route(option.unwrap(endpoint, ""), model),
+              instructions,
+              tools(prepared),
+            )
+          }),
+        )
+      let layers = case strategy.notes {
+        True -> extension.notes(enabled)
+        False -> []
+      }
+      // A strategy that raises fails the turn the way one returning an error
+      // does, naming itself, rather than killing the turn's process.
+      albedo_protect.guarded(fn() { view(strategy, layers, context, history) })
+      |> result.map_error(fn(error) {
+        "compaction " <> strategy.name <> ": " <> error
+      })
+    }
+  }
+}
+
+pub fn inventory(host: Runtime) -> session_catalog.Inventory {
+  session_catalog.Inventory(
+    ledger(host),
+    base(host),
+    installed(host),
+    quarantined(host),
+    base_defaults(host),
+    followers(host),
+  )
+}
+
+/// Loaded sessions whose composition is behind their desired one. They are
+/// observed a few at a time: observation runs on the owner's worker slots, so
+/// a wider window would only queue calls until their timeouts ran out.
+pub fn needs_reload(
+  host: Runtime,
+  home: String,
+) -> Result(List(String), String) {
+  loaded_sessions(host)
+  |> list.sized_chunk(runtime_state.boot_slots - 1)
+  |> list.try_fold([], fn(ids, window) {
+    use observed <- result.try(observe_window(host, home, window))
+    Ok(list.append(observed, ids))
+  })
+}
+
+/// The ids in `window` that need a reload, observed concurrently.
+fn observe_window(
+  host: Runtime,
+  home: String,
+  window: List(String),
+) -> Result(List(String), String) {
+  let answers = process.new_subject()
+  let tickets =
+    list.map(window, fn(id) {
+      let answer = fn(outcome) { process.send(answers, #(id, outcome)) }
+      let reserved =
+        admission.submit_subject(
+          host.admission,
+          admission.Observation,
+          id,
+          runtime_state.ObserveComposition(home, id, _),
+          runtime_state.observe_call_ms,
+          answer,
+          fn(reason) { answer(Error(session_catalog.Failed(reason))) },
+        )
+      case reserved {
+        Ok(_) -> reserved
+        Error(refusal) -> {
+          answer(Error(session_catalog.Failed(refusal_reason(refusal))))
+          reserved
+        }
+      }
+    })
+  let outcome =
+    list.try_fold(window, [], fn(ids, _) {
+      case process.receive(answers, runtime_state.observe_timeout_ms) {
+        Error(Nil) -> Error("runtime composition observation is unavailable")
+        Ok(#(_, Error(session_catalog.SessionMissing))) -> Ok(ids)
+        Ok(#(_, Error(failure))) -> Error(session_catalog.failure_text(failure))
+        Ok(#(id, Ok(observed))) ->
+          Ok(case observed.needs_reload {
+            True -> [id, ..ids]
+            False -> ids
+          })
+      }
+    })
+  case outcome {
+    Error(_) ->
+      list.filter_map(tickets, fn(ticket) { ticket })
+      |> list.each(admission.cancel)
+    Ok(_) -> Nil
+  }
+  outcome
+}
+
+/// A last-known spare check, not a reservation. A racing open may drain the pool.
+pub fn spare_available(runtime: Runtime) -> Bool {
+  call(
+    runtime,
+    admission.Observation,
+    "",
+    runtime_state.SpareAvailable,
+    1000,
+    fn(_) { False },
+  )
+}
+
+/// Whether kernels should be released now (live ones are near the memory
+/// budget), answered through `answer` without waiting for the runtime.
+pub fn when_pressed(runtime: Runtime, answer: fn(Bool) -> Nil) -> Nil {
+  let _ =
+    submit(
+      runtime,
+      admission.Observation,
+      "",
+      fn(reply) { runtime_state.WhenPressed(reply) },
+      answer,
+      fn(_) { False },
+    )
+  Nil
+}
+
+/// A released session is waking: keep spares warm for the wakes that follow.
+pub fn want_spares(runtime: Runtime) -> Nil {
+  admission.notice(runtime.admission, fn() { runtime_state.WantSpares })
+}
+
+fn spare_target() -> Int {
+  albedo_env.lookup("ALBEDO_KERNEL_SPARES")
+  |> option.unwrap("")
+  |> int.parse
+  |> result.map(int.clamp(_, 0, 32))
+  |> result.unwrap(2)
+}
+
+/// Published live-cell and job count. Unknown observations retain the kernel.
+pub fn live_work(session: Session) -> Result(Int, Nil) {
+  python.live_work(session.kernel)
+}
+
+/// Whether the kernel reports holding more than its memory cap.
+pub fn bloated(session: Session) -> Bool {
+  python.bloated(session.kernel)
+}
+
+/// Compact reservation counters, read through the bounded observation lane.
+pub fn admission_snapshot(runtime: Runtime) -> String {
+  call(
+    runtime,
+    admission.Observation,
+    "",
+    runtime_state.AdmissionSnapshot,
+    5000,
+    fn(reason) {
+      json.to_string(json.object([#("error", json.string(reason))]))
+    },
+  )
+}

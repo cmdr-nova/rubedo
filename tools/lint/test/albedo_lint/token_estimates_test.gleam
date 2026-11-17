@@ -13,7 +13,7 @@ import gleam/string
 import glinter/rule
 import simplifile
 
-const daemon = "src/albedo/daemon/fixture.gleam"
+const daemon = "src/albedo/session/fixture.gleam"
 
 pub fn main() {
   let assert [root] = argv.load().arguments
@@ -61,12 +61,12 @@ pub fn run(root: String) {
   // Only the owner is exempt, and only `src` is checked.
   let source = "pub fn estimate_text(t: String) { string.byte_size(t) / 4 }"
   check(root, "packages/albedo_model/src/albedo_model/size.gleam", source, 0)
-  check(root, "src/albedo/harness/size.gleam", source, 2)
+  check(root, "src/albedo/composition/size.gleam", source, 2)
   check(root, "src/albedo_sdk/compaction.gleam", source, 2)
   check(root, "src/albedo_ext_lcm/core.gleam", source, 2)
   check(root, "src/albedo_ext_persistent_agent/extension.gleam", source, 2)
-  check(root, "apps/albedo/test/albedo/harness/size_test.gleam", source, 0)
-  check(root, "src/albedo/harness/loop.gleam", source, 2)
+  check(root, "apps/albedo/test/albedo/composition/size_test.gleam", source, 0)
+  check(root, "src/albedo/model_loop/loop.gleam", source, 2)
 }
 
 fn check(root: String, path: String, source: String, count: Int) {

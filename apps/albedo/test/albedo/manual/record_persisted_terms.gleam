@@ -10,11 +10,11 @@
 //// (robot-docs/migrations.md, "Persisted terms"); the fixtures are not
 //// re-recorded after a rename, which is what lets them catch one.
 
-import albedo/daemon/operations
-import albedo/daemon/turn
-import albedo/harness/kernel as python
-import albedo/harness/kernel/cell_codec
-import albedo/harness/kernel/cell_status
+import albedo/kernel as python
+import albedo/kernel/cell_codec
+import albedo/kernel/cell_status
+import albedo/session/turn
+import albedo/storage/operations
 import albedo_bytes/term_codec
 import albedo_ext_mcp/catalogue
 import albedo_ext_memory/files as memory_files

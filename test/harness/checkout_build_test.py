@@ -89,7 +89,7 @@ class CheckoutBuildTest(unittest.TestCase):
         self.assertTrue(self.beam("albedo_http", "albedo_http").exists())
 
     def test_a_build_with_no_shared_module_is_left_as_it_is(self):
-        kept = self.beam("albedo", "albedo@daemon@server")
+        kept = self.beam("albedo", "albedo@lifecycle@server")
         result = self.run_launcher("albedo-build")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(kept.exists())

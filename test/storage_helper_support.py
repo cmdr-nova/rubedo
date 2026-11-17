@@ -19,7 +19,7 @@ def maintenance_command(home, executable=None, *, operation=None, gate=""):
         "-pa",
         *(str(package) for package in packages),
         "-eval",
-        "albedo@@main:run(albedo@harness@storage_maintenance_support)",
+        "albedo@@main:run(albedo@storage@storage_maintenance_support)",
         "-noshell",
         "-extra",
         operation,

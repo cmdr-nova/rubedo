@@ -21,7 +21,7 @@ observes daemon events and renews each session lease.
 
 ## Ownership and recovery
 
-[`acp_attachments.gleam`](../apps/albedo/src/albedo/daemon/acp_attachments.gleam)
+[`acp_attachments.gleam`](../apps/albedo/src/albedo/acp/acp_attachments.gleam)
 owns writer attachments and overlays in a daemon-lifetime actor. The normal
 lease is 20 seconds and heartbeat interval is 5 seconds, before test time
 scaling. Attachments and overlays are not durable across a daemon or attachment
@@ -31,7 +31,7 @@ The session actor checks the attachment token when authorizing ACP cancellation.
 A missing or lost attachment returns `attachment_lost`. An enabled overlay that
 must be restored returns `overlay_reattach_required`. A failed reload can return
 `overlay_installed_reload_failed`. See
-[`acp_session.gleam`](../apps/albedo/src/albedo/daemon/acp_session.gleam).
+[`acp_session.gleam`](../apps/albedo/src/albedo/acp/acp_session.gleam).
 
 ## Models and history
 
@@ -45,10 +45,10 @@ observation uncertain.
 ## MCP overlays
 
 The editor can supply MCP servers as a session overlay.
-[`acp.validate`](../apps/albedo/src/albedo/daemon/acp.gleam) requires absolute
+[`acp.validate`](../apps/albedo/src/albedo/acp/acp.gleam) requires absolute
 command paths, unique server names, and unique environment variable names per
 server. Overlay names cannot shadow globally configured server names.
-[`http_acp.validate_and_probe_overlay`](../apps/albedo/src/albedo/daemon/http_acp.gleam)
+[`http_acp.validate_and_probe_overlay`](../apps/albedo/src/albedo/http/http_acp.gleam)
 reads those names from the installed `McpServersPlugin` and starts candidates
 with the installed `EditorMcpPlugin`. Both answer while their extensions are
 disabled. Without an `McpServersPlugin`, no names are reserved. Without an
@@ -57,18 +57,18 @@ disabled. Without an `McpServersPlugin`, no names are reserved. Without an
 fingerprints of server configuration, while the live overlay is held by the
 attachment actor.
 
-[`acp_session.publish`](../apps/albedo/src/albedo/daemon/acp_session.gleam)
+[`acp_session.publish`](../apps/albedo/src/albedo/acp/acp_session.gleam)
 publishes at an idle session boundary and restores the previous durable
 requirement if publication fails. A session that requires an absent overlay must
 reattach before using it. Overlay contents and credentials are runtime
 configuration and must be handled accordingly.
 
 Session preparation reaches the overlay through
-[`acp_overlay.resolve`](../apps/albedo/src/albedo/daemon/acp_overlay.gleam),
-which the composition binds to `extension.Preparation.editor_overlay`. It reads
-the ACP marker first and returns `None` for a session without one, so ordinary
-turns do not load `acp_session`. Its catalogue lookup and save callbacks keep
-the revision it captured. See [MCP](mcp.md#editor-servers-over-acp).
+[`acp_overlay.resolve`](../apps/albedo/src/albedo/acp/acp_overlay.gleam), which
+the composition binds to `extension.Preparation.editor_overlay`. It reads the
+ACP marker first and returns `None` for a session without one, so ordinary turns
+do not load `acp_session`. Its catalogue lookup and save callbacks keep the
+revision it captured. See [MCP](mcp.md#editor-servers-over-acp).
 
 ## Related pages
 

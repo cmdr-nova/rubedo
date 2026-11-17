@@ -68,9 +68,9 @@ class HostResourcesTest(unittest.TestCase):
         # install in one VM, as the sealing VM and the daemon would.
         self.run_vm(
             "{ok, _} = application:ensure_all_started(crypto),"
-            " Before = 'albedo@harness@extensions':declared(),"
-            " nil = 'albedo@harness@host_install':install(),"
-            " After = 'albedo@harness@extensions':declared(),"
+            " Before = 'albedo@composition@extensions':declared(),"
+            " nil = 'albedo@lifecycle@host_install':install(),"
+            " After = 'albedo@composition@extensions':declared(),"
             " true = Before =:= After,"
             " {some, Assets} = 'albedo_sdk@host_resources':assets(),"
             " {ok, Assets} = 'albedo_sdk@priv':directory(),"

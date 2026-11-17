@@ -2,7 +2,7 @@
 //// ALBEDO_BENCH_URL, ALBEDO_BENCH_MODEL, ALBEDO_BENCH_KEY are environment variables.
 //// Makes at most three requests per protocol; stops a protocol on its first error.
 
-import albedo/harness/host_install
+import albedo/lifecycle/host_install
 import albedo_model as types
 import albedo_model/cost
 import albedo_openai as openai

@@ -4,7 +4,7 @@
 
 host() ->
     [Name] = [N || N <- registered(), lists:prefix("albedo_registry", atom_to_list(N))],
-    {ok, Runtime} = 'albedo@daemon@registry':host('gleam@erlang@process':named_subject(Name)),
+    {ok, Runtime} = 'albedo@session@registry':host('gleam@erlang@process':named_subject(Name)),
     Runtime.
 
 %% Every session resets (a kernel stop) and opens again at the same moment.
@@ -13,8 +13,8 @@ mass_json(Ids, Cwd) ->
     Parent = self(),
     [
         spawn(fun() ->
-            'albedo@harness@runtime':reset_session(Runtime, Id),
-            Parent ! {opened, Id, 'albedo@harness@runtime':open_session(Runtime, Id, Cwd)}
+            'albedo@runtime':reset_session(Runtime, Id),
+            Parent ! {opened, Id, 'albedo@runtime':open_session(Runtime, Id, Cwd)}
         end)
      || Id <- Ids
     ],

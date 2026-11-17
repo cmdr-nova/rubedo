@@ -3,20 +3,20 @@
 -export([burst_json/2]).
 host() ->
     [Name] = [N || N <- registered(), lists:prefix("albedo_registry", atom_to_list(N))],
-    {ok, Host} = 'albedo@daemon@registry':host('gleam@erlang@process':named_subject(Name)),
+    {ok, Host} = 'albedo@session@registry':host('gleam@erlang@process':named_subject(Name)),
     Host.
 burst_json(Ids, Cwd) ->
     Host = host(),
     Parent = self(),
     Jobs = lists:append([
         [
-            {open, fun() -> 'albedo@harness@runtime':open_session(Host, Id, Cwd) end},
+            {open, fun() -> 'albedo@runtime':open_session(Host, Id, Cwd) end},
             {observe, fun() ->
-                'albedo@harness@runtime':observe_composition(
+                'albedo@runtime':observe_composition(
                     Host, 'albedo_sdk@settings':home(), Id
                 )
             end},
-            {reset, fun() -> 'albedo@harness@runtime':reset_session(Host, Id) end}
+            {reset, fun() -> 'albedo@runtime':reset_session(Host, Id) end}
         ]
      || Id <- Ids
     ]),

@@ -59,17 +59,17 @@ class TextScalarsTests(unittest.TestCase):
     def test_every_way_to_call_a_grapheme_function_is_found(self):
         found = lint(
             {
-                "src/albedo/daemon/a.gleam": module(
+                "src/albedo/session/a.gleam": module(
                     "pub fn a(t: String) -> Int {\n  string.length(t)\n}"
                 ),
-                "src/albedo/daemon/b.gleam": module(
+                "src/albedo/session/b.gleam": module(
                     "pub fn b(t: String) -> String {\n  t |> string.slice(0, 5)\n}"
                 ),
-                "src/albedo/daemon/c.gleam": module(
+                "src/albedo/session/c.gleam": module(
                     "pub fn c(t: List(String)) -> List(Int) {\n  list.map(t, string.length)\n}",
                     "import gleam/list\nimport gleam/string\n",
                 ),
-                "src/albedo/daemon/d.gleam": module(
+                "src/albedo/session/d.gleam": module(
                     "pub fn d(t: String) -> String {\n  s.drop_end(t, 1)\n}",
                     "import gleam/string as s\n",
                 ),
@@ -82,10 +82,10 @@ class TextScalarsTests(unittest.TestCase):
                 if rule == "albedo_text_scalars"
             ),
             [
-                ("src/albedo/daemon/a.gleam", 4),
-                ("src/albedo/daemon/b.gleam", 4),
-                ("src/albedo/daemon/c.gleam", 5),
-                ("src/albedo/daemon/d.gleam", 4),
+                ("src/albedo/session/a.gleam", 4),
+                ("src/albedo/session/b.gleam", 4),
+                ("src/albedo/session/c.gleam", 5),
+                ("src/albedo/session/d.gleam", 4),
             ],
         )
 
@@ -120,7 +120,7 @@ class TextScalarsTests(unittest.TestCase):
                 "test/harness/x_test.gleam": module(
                     "pub fn x(t: String) -> Int {\n  string.length(t)\n}"
                 ),
-                "src/albedo/daemon/e.gleam": module(
+                "src/albedo/session/e.gleam": module(
                     "pub fn e(t: String) -> String {\n  string.trim(t) <> string.uppercase(t)\n}"
                 ),
             }
@@ -138,10 +138,10 @@ class ClockTests(unittest.TestCase):
                 "packages/albedo_ports/gleam.toml": 'name = "albedo_ports"\n',
                 "packages/albedo_ports/src/albedo_ports.gleam": '@external(erlang, "erlang", "monotonic_time")\n'
                 "fn monotonic(unit: Int) -> Int\n",
-                "src/albedo/daemon/f.gleam": '@external(erlang, "os", "system_time")\n'
+                "src/albedo/session/f.gleam": '@external(erlang, "os", "system_time")\n'
                 "fn now(unit: Int) -> Int\n",
-                "src/albedo/daemon/g.gleam": "import gleam/time/timestamp\n\n" + CLEAN,
-                "src/albedo/daemon/h.gleam": '@external(erlang, "erlang", "binary_to_list")\n'
+                "src/albedo/session/g.gleam": "import gleam/time/timestamp\n\n" + CLEAN,
+                "src/albedo/session/h.gleam": '@external(erlang, "erlang", "binary_to_list")\n'
                 "fn chars(text: String) -> List(Int)\n",
             }
         )
@@ -151,8 +151,8 @@ class ClockTests(unittest.TestCase):
             ),
             [
                 ("packages/albedo_ports/src/albedo_ports.gleam", 2),
-                ("src/albedo/daemon/f.gleam", 2),
-                ("src/albedo/daemon/g.gleam", 1),
+                ("src/albedo/session/f.gleam", 2),
+                ("src/albedo/session/g.gleam", 1),
             ],
         )
 
@@ -169,7 +169,7 @@ class TableOwnershipTests(unittest.TestCase):
         found = lint(
             {
                 self.OWNER[0]: self.OWNER[1],
-                "src/albedo/daemon/storage.gleam": 'pub const q = "SELECT id FROM cells"\n',
+                "src/albedo/session/storage.gleam": 'pub const q = "SELECT id FROM cells"\n',
                 "src/albedo_ext_mail/ledger.gleam": 'pub const q = "DELETE FROM\n  cells WHERE id = ?"\n',
             }
         )
@@ -182,7 +182,7 @@ class TableOwnershipTests(unittest.TestCase):
             # The mail module names another extension's table, which it also
             # does not declare.
             [
-                ("src/albedo/daemon/storage.gleam", 1),
+                ("src/albedo/session/storage.gleam", 1),
                 ("src/albedo_ext_mail/ledger.gleam", 1),
                 ("src/albedo_ext_mail/ledger.gleam", 1),
             ],
@@ -192,7 +192,7 @@ class TableOwnershipTests(unittest.TestCase):
         found = lint(
             {
                 self.OWNER[0]: self.OWNER[1],
-                "src/albedo/daemon/other.gleam": 'pub const q = "SELECT id FROM cells_archive JOIN sessions"\n',
+                "src/albedo/session/other.gleam": 'pub const q = "SELECT id FROM cells_archive JOIN sessions"\n',
                 "test/harness/t_test.gleam": 'pub const q = "SELECT id FROM cells"\n',
             }
         )

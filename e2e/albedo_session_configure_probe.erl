@@ -8,7 +8,7 @@ model(Id, Model, Provider, Effort) ->
 effort(Id, Level) -> answer(call(Id, {effort_select, Level})).
 
 call(Id, Op) ->
-    {context, State, _Session} = 'albedo@daemon@command_state':context(Id),
+    {context, State, _Session} = 'albedo@session@command_state':context(Id),
     State(Op).
 
 optional(null) -> none;

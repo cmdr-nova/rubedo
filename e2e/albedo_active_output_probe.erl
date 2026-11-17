@@ -2,7 +2,7 @@
 -export([stats/1, expire/2, sweep/1]).
 
 stats(Id) ->
-    {some, Subject} = 'albedo@daemon@session':live(Id),
+    {some, Subject} = 'albedo@session':live(Id),
     {ok, Owner} = 'gleam@erlang@process':subject_owner(Subject),
     erlang:garbage_collect(Owner),
     Info = process_info(Owner, [memory, binary, reductions, message_queue_len]),
@@ -22,5 +22,5 @@ expire(Home, Id) ->
     <<"true">>.
 
 sweep(Home) ->
-    'albedo@daemon@active_output_store':maintenance(Home),
+    'albedo@storage@active_output_store':maintenance(Home),
     <<"true">>.

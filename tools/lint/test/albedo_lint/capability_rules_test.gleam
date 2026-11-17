@@ -258,7 +258,7 @@ pub fn run(root: String) {
   check(
     root,
     "alpha/sessions.gleam",
-    "import albedo/harness/worktree\npub fn go(db) { worktree.list(db, [], \"\", None, True) }",
+    "import albedo/workspace/worktree\npub fn go(db) { worktree.list(db, [], \"\", None, True) }",
     1,
   )
 
@@ -774,7 +774,7 @@ pub fn run(root: String) {
   // `.plugins` read are each a move.
   check_at(
     root,
-    "src/albedo/harness/extensions.gleam",
+    "src/albedo/composition/extensions.gleam",
     sdk
       <> "import albedo_ext_alpha/extension as alpha\npub fn installed() { [extension.Extension(..alpha.beta(), plugins: alpha.alpha().plugins)] }",
     2,
@@ -1129,7 +1129,7 @@ pub fn run(root: String) {
   // Core code is not an extension.
   check_at(
     root,
-    "src/albedo/daemon/routes.gleam",
+    "src/albedo/session/routes.gleam",
     host <> "pub fn go(context: host.Context) { context.control }",
     0,
   )

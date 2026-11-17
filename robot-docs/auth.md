@@ -117,7 +117,7 @@ Environment discovery reads the variables that the profile's account IDs name.
 OpenCode Go and Mistral also name their own variables. Other key stores ask a
 [`key_environment.KeyEnvironment`](../packages/albedo_sdk/src/albedo_sdk/key_environment.gleam)
 that the caller passes in. The
-[runtime](../apps/albedo/src/albedo/harness/runtime.gleam) composes one from the
+[runtime](../apps/albedo/src/albedo/runtime.gleam) composes one from the
 `KeyEnvironmentPlugin` lookups of every declared extension, quarantined ones
 included, and `runtime.key_environment` returns it. The models extension
 contributes the variables its cached models.dev catalog names for the endpoint
@@ -316,9 +316,9 @@ Provider extensions own their token exchanges and account projection.
 [`oauth_flows.gleam`](../packages/albedo_sdk/src/albedo_sdk/oauth_flows.gleam)
 runs sign-ins. Its `Service` is an opaque handle to one owner process. The
 daemon starts it in
-[`server.main`](../apps/albedo/src/albedo/daemon/server.gleam), linked to the
+[`server.main`](../apps/albedo/src/albedo/lifecycle/server.gleam), linked to the
 daemon, and passes it in `registry.Config.oauth`.
-[`http_auth`](../apps/albedo/src/albedo/daemon/http_auth.gleam) is its only
+[`http_auth`](../apps/albedo/src/albedo/http/http_auth.gleam) is its only
 caller. It calls `start_identified`, `get_identified`, `input_identified`, and
 `cancel_identified` with that handle. Nothing finds the owner by name. Pass the
 handle to any new caller instead of starting a second service, which would not
@@ -422,7 +422,7 @@ during waits and HTTP calls. Keep provider polling policy in the extension
 rather than adding another lifecycle owner.
 
 A `LoginResolverPlugin` names sign-ins at request time and supplies `keep`.
-[`http_auth`](../apps/albedo/src/albedo/daemon/http_auth.gleam) resolves these
+[`http_auth`](../apps/albedo/src/albedo/http/http_auth.gleam) resolves these
 through the installed extensions, enabled or not, and passes `keep` to
 `oauth_flows.start_identified`. The sign-in service then calls `keep` under the
 settings lock instead of storing a provider account. The sign-in's public id is

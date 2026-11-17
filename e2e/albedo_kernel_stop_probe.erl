@@ -4,7 +4,7 @@
 
 host() ->
     [Name] = [N || N <- registered(), lists:prefix("albedo_registry", atom_to_list(N))],
-    {ok, Runtime} = 'albedo@daemon@registry':host('gleam@erlang@process':named_subject(Name)),
+    {ok, Runtime} = 'albedo@session@registry':host('gleam@erlang@process':named_subject(Name)),
     Runtime.
 
 run_json(Id, Other, Cwd, KernelId, Action) ->
@@ -16,21 +16,21 @@ run_json(Id, Other, Cwd, KernelId, Action) ->
         spawn(fun() -> Parent ! {deleted, stop(Runtime, Id, Action)} end),
         queued(Kernel, erlang:monotonic_time(millisecond) + 5000),
         Start = erlang:monotonic_time(millisecond),
-        Observed = 'albedo@harness@runtime':observe_loaded(Runtime, Other, 1000),
+        Observed = 'albedo@runtime':observe_loaded(Runtime, Other, 1000),
         ReadMs = erlang:monotonic_time(millisecond) - Start,
         spawn(fun() ->
-            Parent ! {other, 'albedo@harness@runtime':open_session(Runtime, Other, Cwd)}
+            Parent ! {other, 'albedo@runtime':open_session(Runtime, Other, Cwd)}
         end),
         OtherReady =
             receive
                 {other, {ok, _}} -> true
             after 4000 -> false
             end,
-        'albedo@harness@runtime':open_session_async(Runtime, Id, Cwd, fun(Value) ->
+        'albedo@runtime':open_session_async(Runtime, Id, Cwd, fun(Value) ->
             Parent ! {replacement, Value}
         end),
         %% A later observation is a barrier: the actor has processed the open.
-        _ = 'albedo@harness@runtime':observe_loaded(Runtime, Other, 1000),
+        _ = 'albedo@runtime':observe_loaded(Runtime, Other, 1000),
         Blocked =
             receive
                 {replacement, _} -> false
@@ -45,7 +45,7 @@ run_json(Id, Other, Cwd, KernelId, Action) ->
         Replaced =
             receive
                 {replacement, {ok, New}} ->
-                    not is_process_alive(Kernel) andalso 'albedo@harness@runtime':alive(New)
+                    not is_process_alive(Kernel) andalso 'albedo@runtime':alive(New)
             after 15000 -> false
             end,
         json:encode(#{
@@ -87,9 +87,9 @@ queued(Kernel, Deadline) ->
             end
     end.
 
-stop(Runtime, Id, delete) -> 'albedo@harness@runtime':delete_session(Runtime, Id);
-stop(Runtime, Id, reset) -> 'albedo@harness@runtime':reset_session(Runtime, Id);
-stop(Runtime, Id, forget) -> 'albedo@harness@runtime':forget_session(Runtime, Id).
+stop(Runtime, Id, delete) -> 'albedo@runtime':delete_session(Runtime, Id);
+stop(Runtime, Id, reset) -> 'albedo@runtime':reset_session(Runtime, Id);
+stop(Runtime, Id, forget) -> 'albedo@runtime':forget_session(Runtime, Id).
 
 failure_json(Id, KernelId, Cwd) ->
     Runtime = host(),
@@ -105,9 +105,9 @@ failure_json(Id, KernelId, Cwd) ->
                 {failed, {error, Reason}} -> is_binary(Reason)
             after 5000 -> false
             end,
-        Held = 'albedo@harness@runtime':held_kernels(Runtime),
+        Held = 'albedo@runtime':held_kernels(Runtime),
         Refused =
-            case 'albedo@harness@runtime':open_session(Runtime, Id, Cwd) of
+            case 'albedo@runtime':open_session(Runtime, Id, Cwd) of
                 {error, _} -> true;
                 _ -> false
             end,
@@ -136,24 +136,24 @@ failure_json(Id, KernelId, Cwd) ->
 boot_fifo_json(Id, Cwd) ->
     Runtime = host(),
     Parent = self(),
-    Store = 'albedo@harness@runtime':ledger(Runtime),
+    Store = 'albedo@runtime':ledger(Runtime),
     Writer = 'albedo_sdk@store':owner(Store),
     true = erlang:suspend_process(Writer),
     try
-        'albedo@harness@runtime':open_session_async(Runtime, Id, Cwd, fun(Value) ->
+        'albedo@runtime':open_session_async(Runtime, Id, Cwd, fun(Value) ->
             Parent ! {first, Value}
         end),
-        _ = 'albedo@harness@runtime':loaded_sessions(Runtime),
+        _ = 'albedo@runtime':loaded_sessions(Runtime),
         spawn(fun() ->
             Expired =
                 try
-                    'albedo@harness@runtime':reset_session(Runtime, Id),
+                    'albedo@runtime':reset_session(Runtime, Id),
                     false
                 catch
                     error:_ -> true
                 end,
             Caller = self(),
-            'albedo@harness@runtime':open_session_async(Runtime, Id, Cwd, fun(Value) ->
+            'albedo@runtime':open_session_async(Runtime, Id, Cwd, fun(Value) ->
                 Parent ! {after_reset, Value},
                 Caller ! boot_finished
             end),
@@ -168,7 +168,7 @@ boot_fifo_json(Id, Cwd) ->
                 {reset_expired, Value} -> Value
             after 12000 -> error(reset_did_not_expire)
             end,
-        _ = 'albedo@harness@runtime':loaded_sessions(Runtime),
+        _ = 'albedo@runtime':loaded_sessions(Runtime),
         true = erlang:resume_process(Writer),
         First =
             receive
@@ -182,8 +182,8 @@ boot_fifo_json(Id, Cwd) ->
             end,
         json:encode(#{
             expired => Expired,
-            old_stopped => not 'albedo@harness@runtime':alive(First),
-            replacement_alive => 'albedo@harness@runtime':alive(Next)
+            old_stopped => not 'albedo@runtime':alive(First),
+            replacement_alive => 'albedo@runtime':alive(Next)
         })
     after
         try

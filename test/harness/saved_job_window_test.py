@@ -35,7 +35,7 @@ def erlang_windows(cases: list[dict]) -> list[object]:
     script = (
         f'{{ok, B}} = file:read_file("{file.name}"), '
         "Opt = fun(null) -> none; (V) -> {some, V} end, "
-        "Out = [case 'albedo@harness@kernel@job_window':read("
+        "Out = [case 'albedo@kernel@job_window':read("
         'Opt(maps:get(<<"spill">>, C)), maps:get(<<"spilled">>, C), maps:get(<<"seen">>, C), '
         'Opt(case maps:get(<<"tail">>, C) of null -> null; T -> base64:decode(T) end), '
         'Opt(maps:get(<<"offset">>, C)), maps:get(<<"limit">>, C)) of '
@@ -65,7 +65,7 @@ class SavedJobWindowTest(unittest.TestCase):
     def setUp(self):
         if (
             shutil.which("erl") is None
-            or not (EBIN / "albedo@harness@kernel@job_window.beam").exists()
+            or not (EBIN / "albedo@kernel@job_window.beam").exists()
         ):
             self.skipTest("needs erl and a built daemon")
         self.spills = tempfile.mkdtemp(prefix="saved-window-")

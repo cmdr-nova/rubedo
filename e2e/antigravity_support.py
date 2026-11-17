@@ -146,7 +146,7 @@ def prepare(app: Albedo, provider: Provider) -> None:
             *map(str, snapshot.glob("*/ebin")),
             "-noshell",
             "-eval",
-            'application:ensure_all_started(crypto), {ok, nil} = albedo@daemon@build_identity:seal_build(unicode:characters_to_binary(os:getenv("ALBEDO_BUILD_APP"))), halt().',
+            'application:ensure_all_started(crypto), {ok, nil} = albedo@lifecycle@build_identity:seal_build(unicode:characters_to_binary(os:getenv("ALBEDO_BUILD_APP"))), halt().',
         ],
         check=True,
         capture_output=True,

@@ -11,7 +11,7 @@ agents service. Pass that value to the typed functions, such as `spawn` and
 `stop`, and do not build `Op` values. Do not keep it in process-wide state.
 
 The daemon's session registry installs the coordinator's handler in
-[`daemon/session_control`](../apps/albedo/src/albedo/daemon/session_control.gleam)
+[`session/session_control`](../apps/albedo/src/albedo/session/session_control.gleam)
 when it starts, and the host binds `session_control.call` into both contexts. A
 call runs in the caller's process, outside every actor. Before the handler is
 installed it answers `agents are unavailable`. A handler that crashes mid-call
@@ -64,7 +64,7 @@ without changing activity order. See the
 [`agents/sessions.gleam`](../extensions/agents/src/albedo_ext_agents/sessions.gleam).
 
 A query reads the messages only of sessions that may hold it. The
-[text index](../apps/albedo/src/albedo/daemon/transcript_text.gleam) keeps the
+[text index](../apps/albedo/src/albedo/storage/transcript_text.gleam) keeps the
 trigrams of each row's text, lowercased, in an FTS5 table that stores no text
 and no positions. `search.candidates` asks it for the rows holding every trigram
 of the query and adds the rows it has not read yet, which wait in
@@ -99,10 +99,10 @@ or replace a verifier whose condition is no longer relevant.
 
 The `subagents` settings section defaults to 12 open children per parent and
 three generations below a root. `-1` removes either cap. The declarations are in
-[`family.limits_section`](../apps/albedo/src/albedo/daemon/family.gleam), and
+[`family.limits_section`](../apps/albedo/src/albedo/session/family.gleam), and
 `family.link_in` enforces them when it records a child. The family tables, their
 schema, and the statements on them belong to
-[`daemon/family`](../apps/albedo/src/albedo/daemon/family.gleam), which the
+[`session/family`](../apps/albedo/src/albedo/session/family.gleam), which the
 daemon initialises at startup. The reads and writes extensions use, with their
 capability checks, are in
 [`sdk/family`](../packages/albedo_sdk/src/albedo_sdk/family.gleam), which calls
@@ -111,7 +111,7 @@ core's operations
 check the family's own `family_remote` stubs first. Correspondents, sessions on
 another daemon that wrote to the caller, come from mail storage, so the daemon
 supplies that lookup as `family.Correspondents`
-([`family.correspondents`](../apps/albedo/src/albedo/daemon/family.gleam)). Use
+([`family.correspondents`](../apps/albedo/src/albedo/session/family.gleam)). Use
 mail by session ID to reach another session rather than adding nesting solely
 for communication.
 
@@ -138,8 +138,8 @@ stop. The session saves its namespace before shutdown and keeps the transcript,
 files, and worktree. Saving or shutdown failures raise an error while the family
 member remains closed. A timeout can leave cleanup pending. Repeat close to
 reconcile cleanup, including recorded kernels with no session worker. See
-[`registry.run_agent_plan`](../apps/albedo/src/albedo/daemon/registry.gleam) and
-[`session.close_agent`](../apps/albedo/src/albedo/daemon/session.gleam).
+[`registry.run_agent_plan`](../apps/albedo/src/albedo/session/registry.gleam)
+and [`session.close_agent`](../apps/albedo/src/albedo/session.gleam).
 
 ## Related pages
 

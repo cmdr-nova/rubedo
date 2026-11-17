@@ -4,7 +4,7 @@ The `network` settings section sends outbound connections directly or through a
 named proxy, for everything or per service.
 [`sdk/network`](../packages/albedo_sdk/src/albedo_sdk/network.gleam) declares
 the section, parses its values, and resolves a service's route.
-[`core_settings`](../apps/albedo/src/albedo/daemon/core_settings.gleam)
+[`core_settings`](../apps/albedo/src/albedo/settings/core_settings.gleam)
 registers it beside the daemon's other sections, so `/config` lists it under
 Tools. This is separate from the inbound [OpenAI-compatible proxy](proxy.md).
 
@@ -72,7 +72,7 @@ runs under a service's route; a spawned worker keeps its caller's route through
 [parallel map](../packages/albedo_process/src/albedo_process/parallel.gleam)
 takes in `map_carrying`. `connection_options()` turns the current route, with
 albedo's trusted roots, into the options a connection opens with. The roots are
-the host's: core's [trust policy](../apps/albedo/src/albedo/harness/trust.gleam)
+the host's: core's [trust policy](../apps/albedo/src/albedo/network/trust.gleam)
 keeps the OS store without the roots albedo blocks, and the host lends them
 through [host resources](runtime.md#host-resources), which `connection_options`
 reads each time a connection opens;

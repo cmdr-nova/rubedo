@@ -130,7 +130,7 @@ fn gleam_rule(root: String) {
   gleam(
     root,
     allowed,
-    "src/albedo/daemon/names.gleam",
+    "src/albedo/session/names.gleam",
     "import gleam/erlang/process\n@external(erlang, \"global\", \"register_name\")\nfn a() -> Nil\npub fn b(n) { process.named_subject(n) }",
     0,
   )
@@ -259,7 +259,7 @@ start() ->
   // Out of scope: daemon natives may register names.
   write(
     root,
-    "src/albedo/daemon/daemon_native.erl",
+    "src/albedo/session/daemon_native.erl",
     "-module(daemon_native).\nstart() -> register(x, self()).\n",
   )
   // A workspace package's natives are in scope; what its build/ holds is not.

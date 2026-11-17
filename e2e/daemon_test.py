@@ -896,7 +896,7 @@ class DaemonTest(unittest.TestCase):
         def prepare(app):
             app.env.update(ALBEDO_INSPECT="1")
 
-        modules = "['albedo@daemon@acp_session', 'albedo@daemon@http_acp']"
+        modules = "['albedo@acp@acp_session', 'albedo@http@http_acp']"
         with Albedo(prepare=prepare) as app:
             inspection = Inspection(app)
             unknown = json.loads(

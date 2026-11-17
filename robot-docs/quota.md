@@ -3,13 +3,13 @@
 The daemon polls supported accounts for provider-reported quota readings. These
 readings are separate from the token usage recorded for
 [provider requests](provider-requests.md).
-[`quota.gleam`](../apps/albedo/src/albedo/daemon/quota.gleam) owns discovery,
+[`quota.gleam`](../apps/albedo/src/albedo/accounts/quota.gleam) owns discovery,
 scheduling, storage, and queries.
 
 ## Accounts
 
 Provider extensions supply the accounts through `QuotaPlugin` sources. The
-[daemon server](../apps/albedo/src/albedo/daemon/server.gleam) passes every
+[daemon server](../apps/albedo/src/albedo/lifecycle/server.gleam) passes every
 installed source to the poller, enabled or not, with the runtime's key
 environment. The poller hands that value to each source so key profiles find
 environment keys. `enumerate` collects each source's sign-in accounts first. It
@@ -17,7 +17,7 @@ then asks the source of the extension each saved profile names for that
 profile's target. A target includes a provider, a non-secret account label, and
 credentials for the fetch. Discovery and individual polls run outside the poller
 actor. See
-[`enumerate` and `start_due`](../apps/albedo/src/albedo/daemon/quota.gleam),
+[`enumerate` and `start_due`](../apps/albedo/src/albedo/accounts/quota.gleam),
 [provider contributions](plugins.md#provider-account-and-profile-contributions),
 and [authentication](auth.md).
 
@@ -41,7 +41,7 @@ A successful report uses the busy interval if a limit is at least 80 percent
 used or resets within the next 15 minutes. Failed polls use exponential backoff
 based on the ordinary interval, with the exponent capped at six and the wait
 capped at one hour. See
-[`load_settings`, `wait_seconds`, and `is_busy`](../apps/albedo/src/albedo/daemon/quota.gleam).
+[`load_settings`, `wait_seconds`, and `is_busy`](../apps/albedo/src/albedo/accounts/quota.gleam).
 
 ## Readings
 
@@ -57,16 +57,16 @@ prune expired marks and remove integer legacy global marks. The
 owns reconciliation; the native adapter retains matching, locking, storage
 layout, and unknown fields. An omitted meter keeps its live mark. The recorded
 reading is the provider report, not an independently measured balance. See
-[`run` and `record`](../apps/albedo/src/albedo/daemon/quota.gleam).
+[`run` and `record`](../apps/albedo/src/albedo/accounts/quota.gleam).
 
 ## Reading them back
 
-[`latest`](../apps/albedo/src/albedo/daemon/quota.gleam) returns the latest row
-for each account, provider, and limit. It suppresses an empty-limit error row
-after a newer real limit reading for that account and provider. `history`
+[`latest`](../apps/albedo/src/albedo/accounts/quota.gleam) returns the latest
+row for each account, provider, and limit. It suppresses an empty-limit error
+row after a newer real limit reading for that account and provider. `history`
 returns newest-first rows with an ID cursor and can filter a provider, account,
 and limit trail. The
-[daemon server](../apps/albedo/src/albedo/daemon/server.gleam) exposes these
+[daemon server](../apps/albedo/src/albedo/lifecycle/server.gleam) exposes these
 queries through its HTTP API.
 
 ## Related pages

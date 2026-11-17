@@ -11,10 +11,10 @@ registers host calls and managed context. The work splits in two:
   the `worktrees` [capability](extensions.md#extension-capabilities), the
   `Origins` reads linked groups take, and path, file, and command helpers for
   providers.
-- Core's [`worktree`](../apps/albedo/src/albedo/harness/worktree.gleam) is the
+- Core's [`worktree`](../apps/albedo/src/albedo/workspace/worktree.gleam) is the
   host's service: the `worktrees` table, placement and naming, provider
   detection, occupancy, and removal with its followers. It builds the capability
-  and the origin reads. It keeps the edge to `daemon/bus` that tells which
+  and the origin reads. It keeps the edge to `observation/bus` that tells which
   session is running.
 
 | Function                                                                                 | Owner                                                                                                                  |
@@ -44,12 +44,12 @@ A `worktree.Provider` detects a repository and implements creation, listing, and
 removal for its version-control system. Each callback receives the
 [`local_command.Runner`](../packages/albedo_sdk/src/albedo_sdk/local_command.gleam)
 it runs git or jj through, which the host supplies from
-[`local_run`](../apps/albedo/src/albedo/harness/local_run.gleam), so a provider
-starts no process itself. `worktree.detect` selects a matching enabled provider.
-`worktree.create` creates the checkout and records it. If recording fails, it
-attempts to remove the checkout. A capability `Request` may name a provider
-`kind`, which the host matches without case. See
-[`worktree.gleam`](../apps/albedo/src/albedo/harness/worktree.gleam) and the
+[`local_run`](../apps/albedo/src/albedo/workspace/local_run.gleam), so a
+provider starts no process itself. `worktree.detect` selects a matching enabled
+provider. `worktree.create` creates the checkout and records it. If recording
+fails, it attempts to remove the checkout. A capability `Request` may name a
+provider `kind`, which the host matches without case. See
+[`worktree.gleam`](../apps/albedo/src/albedo/workspace/worktree.gleam) and the
 [extension dispatch](../extensions/worktrees/src/albedo_ext_worktrees/extension.gleam).
 
 ## The worktrees capability
@@ -79,7 +79,7 @@ deletes the checkout, then runs every declared extension's `WorktreeRemoved`
 record. The capability binds those followers. The work extension's follower
 moves work-ledger entries to the origin checkout. Closing an agent does not
 automatically delete its worktree. See
-[`remove`](../apps/albedo/src/albedo/harness/worktree.gleam) and the
+[`remove`](../apps/albedo/src/albedo/workspace/worktree.gleam) and the
 [extension instructions](../extensions/worktrees/src/albedo_ext_worktrees/extension.gleam).
 
 ## Agents

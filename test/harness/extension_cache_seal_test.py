@@ -80,7 +80,7 @@ class ExtensionCacheSealTest(unittest.TestCase):
     def seal_digest(self) -> str:
         self.vm(
             "{ok, _} = application:ensure_all_started(crypto),"
-            " {ok, nil} = 'albedo@daemon@build_identity':seal_build("
+            " {ok, nil} = 'albedo@lifecycle@build_identity':seal_build("
             f"<<{json.dumps(str(self.albedo))}/utf8>>),"
         )
         return (self.albedo / ".build-digest").read_text()
@@ -88,11 +88,11 @@ class ExtensionCacheSealTest(unittest.TestCase):
     def test_a_sealed_build_boots_from_its_cache_and_its_functions_run(self):
         self.seal()
         self.vm(
-            FUNCTIONS + " {ok, Cached} = 'albedo@harness@extension_cache':load(),"
-            " Cached = 'albedo@harness@extensions':defaults(),"
+            FUNCTIONS + " {ok, Cached} = 'albedo@composition@extension_cache':load(),"
+            " Cached = 'albedo@composition@extensions':defaults(),"
             # The same declarations the constructors make now, functions and
             # all, so each names code this build has.
-            " Cached = 'albedo@harness@extensions':declared(),"
+            " Cached = 'albedo@composition@extensions':declared(),"
             " Local = [F || F <- Walk(Cached),"
             "   erlang:fun_info(F, type) =:= {type, local}],"
             " true = lists:all(fun(F) ->"
@@ -122,9 +122,9 @@ class ExtensionCacheSealTest(unittest.TestCase):
         # A cache the earlier seal wrote, left beside the new key.
         (self.albedo / ".extensions.etf").write_bytes(stale)
         self.vm(
-            "{error, nil} = 'albedo@harness@extension_cache':load(),"
-            " Declared = 'albedo@harness@extensions':declared(),"
-            " Declared = 'albedo@harness@extensions':defaults(),"
+            "{error, nil} = 'albedo@composition@extension_cache':load(),"
+            " Declared = 'albedo@composition@extensions':declared(),"
+            " Declared = 'albedo@composition@extensions':defaults(),"
         )
 
     def test_a_seal_that_writes_no_cache_removes_the_old_one(self):

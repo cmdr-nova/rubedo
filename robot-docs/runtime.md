@@ -6,11 +6,11 @@ compositions, and Python kernels used by the daemon. The daemon's
 
 ## Startup and ownership
 
-[`runtime.start_with_config`](../apps/albedo/src/albedo/harness/runtime.gleam)
-opens the store, creates the [kernel's tables](kernel.md#ownership), installs
-extensions, and starts the runtime actor. The initializer has a 60-second
-deadline. If installation fails, it closes the store. Extensions that fail
-installation can be quarantined. The runtime records and reports them.
+[`runtime.start_with_config`](../apps/albedo/src/albedo/runtime.gleam) opens the
+store, creates the [kernel's tables](kernel.md#ownership), installs extensions,
+and starts the runtime actor. The initializer has a 60-second deadline. If
+installation fails, it closes the store. Extensions that fail installation can
+be quarantined. The runtime records and reports them.
 
 A runtime session belongs to the store that created it. `execute` and `invoke`
 reject a session owned by another runtime. The runtime exposes installed and
@@ -18,7 +18,7 @@ quarantined extensions and the underlying ledger through its public functions.
 
 ## Preparation and kernels
 
-[`runtime.prepare_session_async`](../apps/albedo/src/albedo/harness/runtime.gleam)
+[`runtime.prepare_session_async`](../apps/albedo/src/albedo/runtime.gleam)
 prepares a session composition without starting a kernel. `open_session_async`
 requests a kernel and calls its answer function when startup succeeds or fails.
 The synchronous `open_session` waits up to 180 seconds and returns
@@ -31,7 +31,7 @@ reattachment, so callers can save the surviving namespace before cleanup.
 
 Composing a session prepares each selected extension's managed contributions
 with an `extension.Preparation` that
-[`composition.prepare`](../apps/albedo/src/albedo/harness/extension/composition.gleam)
+[`composition.prepare`](../apps/albedo/src/albedo/composition/composition.gleam)
 builds and gates per extension. Besides the session and its storage handle, it
 carries the host services the runtime injects: the session's capability
 preferences, project files, and instructions, the `hosts` and `worktrees`
@@ -40,16 +40,16 @@ linked groups read. `preparation.build_cached` builds the `worktrees` capability
 over the selection's providers and every declared extension's followers, and the
 kernel's routes get one over the composed extensions' providers.
 
-[`preparation.build_cached`](../apps/albedo/src/albedo/harness/runtime/preparation.gleam)
+[`preparation.build_cached`](../apps/albedo/src/albedo/runtime/preparation.gleam)
 keys the session's inputs before it composes and again after, with
-[`catalog.inputs`](../apps/albedo/src/albedo/harness/runtime/catalog.gleam): the
-saved choices and settings, the skill and instruction files, and the link group
-of the session's workspace, which extensions such as memory read while they
-prepare. When the two keys differ, the preparation closes the composition in its
-worker and fails with "composition inputs changed during preparation", so
-waiters for it get that error, and the session's next preparation reads the
-inputs as they are then. The runtime does not prepare it again by itself, so a
-run of changes cannot keep an open waiting: each preparation is one attempt.
+[`catalog.inputs`](../apps/albedo/src/albedo/runtime/catalog.gleam): the saved
+choices and settings, the skill and instruction files, and the link group of the
+session's workspace, which extensions such as memory read while they prepare.
+When the two keys differ, the preparation closes the composition in its worker
+and fails with "composition inputs changed during preparation", so waiters for
+it get that error, and the session's next preparation reads the inputs as they
+are then. The runtime does not prepare it again by itself, so a run of changes
+cannot keep an open waiting: each preparation is one attempt.
 
 The recheck compares the inputs at two instants, so it catches most changes
 during a preparation, not all. A change after the second read but before the
@@ -67,12 +67,12 @@ request and release a kernel.
 
 ## Admission and worker lifetime
 
-[`runtime/admission`](../apps/albedo/src/albedo/harness/runtime/admission.gleam)
+[`runtime/admission`](../apps/albedo/src/albedo/runtime/admission.gleam)
 reserves producer storage before forwarding requests to the runtime mailbox. It
 owns the row transitions, the owner process, and the reply relays. Producers
 change ETS rows only by comparing and swapping the whole row, so admission takes
 no lock and adds no process hop. Its
-[thin bindings](../apps/albedo/src/albedo/harness/runtime/albedo_runtime_admission.erl)
+[thin bindings](../apps/albedo/src/albedo/runtime/albedo_runtime_admission.erl)
 catch the `badarg` of a table that died with its owner and measure a capture's
 heap and backing binaries. Keep new policy in the Gleam module. Each runtime has
 separate lanes for preparation, observation, lifecycle waiters, and control
@@ -111,9 +111,9 @@ retain their preparation/kernel ticket and tag replies with a local generation,
 so a late reply cannot settle a newer turn's request. See
 [session cancellation](sessions.md#submissions-and-cancellation).
 
-[`runtime/boot`](../apps/albedo/src/albedo/harness/runtime/boot.gleam) still
-schedules preparation and observation across four workers. Each class leaves one
-slot for the other. Kernel stops have two separate worker slots; spare stops use
+[`runtime/boot`](../apps/albedo/src/albedo/runtime/boot.gleam) still schedules
+preparation and observation across four workers. Each class leaves one slot for
+the other. Kernel stops have two separate worker slots; spare stops use
 preparation slots. The scheduler preserves the oldest eligible request within
 each class. Monitored `Work` tickets count active workers, including obsolete
 generations. Results require acknowledgment, and worker exits run the existing
@@ -151,9 +151,9 @@ unbounded cleanup queue. Spare demand notifications coalesce, and quiet timers
 replace their predecessor. A spare reserved by a boot worker is retired if that
 worker dies.
 
-[`runtime/kernels`](../apps/albedo/src/albedo/harness/runtime/kernels.gleam)
-retains every pending stop generation for a session. A successful stop clears
-only failures it undertook to reconcile. An unrelated late success cannot clear
+[`runtime/kernels`](../apps/albedo/src/albedo/runtime/kernels.gleam) retains
+every pending stop generation for a session. A successful stop clears only
+failures it undertook to reconcile. An unrelated late success cannot clear
 another generation's failure fence. Cleanup failures keep concrete retry
 callbacks when no published owner retains the resource. These are
 runtime-lifetime records, not durable job survival. Extension preparation still
@@ -163,10 +163,10 @@ and [admission measurements](perf.md#runtime-admission-measurements).
 
 ## Execution and tools
 
-[`runtime.execute`](../apps/albedo/src/albedo/harness/runtime.gleam) begins a
-journal cell, executes saved Python code with the supplied timeout, and settles
-the cell with its outcome. A journal failure is returned separately from the
-Python outcome.
+[`runtime.execute`](../apps/albedo/src/albedo/runtime.gleam) begins a journal
+cell, executes saved Python code with the supplied timeout, and settles the cell
+with its outcome. A journal failure is returned separately from the Python
+outcome.
 
 `runtime.invoke` finds a tool in the session composition. An unknown tool or an
 extension refusal becomes a failed tool output. An extension `Fatal` error ends
@@ -175,8 +175,8 @@ the invocation with an error. Image limits are passed to the tool context.
 
 ## Lifecycle
 
-[`runtime.delete_session`](../apps/albedo/src/albedo/harness/runtime.gleam) asks
-the runtime owner to delete a session and returns an error if the owner stops or
+[`runtime.delete_session`](../apps/albedo/src/albedo/runtime.gleam) asks the
+runtime owner to delete a session and returns an error if the owner stops or
 does not confirm within 30 seconds. The module also exposes asynchronous reset
 and forget operations, kernel detach and resume operations, and extension reload
 operations. These are distinct from deleting the daemon's durable session
@@ -184,9 +184,9 @@ record. See [sessions](sessions.md).
 
 ## Extension reload ownership
 
-[`reload.gleam`](../apps/albedo/src/albedo/harness/runtime/reload.gleam)
-prepares and adopts a candidate composition before applying it to the kernel.
-The runtime retains the candidate, previous session, and reply recipient in a
+[`reload.gleam`](../apps/albedo/src/albedo/runtime/reload.gleam) prepares and
+adopts a candidate composition before applying it to the kernel. The runtime
+retains the candidate, previous session, and reply recipient in a
 `ReloadApplication` through its queued or monitored work. The worker borrows
 these handles and closes neither composition.
 
@@ -206,15 +206,15 @@ unconfirmed stop keeps the session fenced.
 A result for an obsolete generation queues its resources for retirement rather
 than publishing them. If the runtime dies before acknowledging a result, the
 reporting worker cleans up the orphaned application. Keep slow kernel cleanup in
-[`kernels.reconcile` and `retire`](../apps/albedo/src/albedo/harness/runtime/kernels.gleam)
+[`kernels.reconcile` and `retire`](../apps/albedo/src/albedo/runtime/kernels.gleam)
 so the actor stays responsive.
 
 The existing `Origin` and `handed_out` contract in
-[`state.gleam`](../apps/albedo/src/albedo/harness/runtime/state.gleam) governs
+[`state.gleam`](../apps/albedo/src/albedo/runtime/state.gleam) governs
 first-handoff namespace notices. Settlement preserves that origin for the caller
 and retains the handed-out session for later opens. Notice publication remains
 in
-[`session_namespace.adopt`](../apps/albedo/src/albedo/daemon/session_namespace.gleam).
+[`session_namespace.adopt`](../apps/albedo/src/albedo/session/session_namespace.gleam).
 
 ## Clocks
 
@@ -250,11 +250,11 @@ script, the process label (`albedo-<label>`), variables added to the policy's
 environment, and port settings. The calling process owns the port. A launch that
 fails answers `LaunchFailed` with its reason, such as
 `python3 not found on PATH`.
-[`host_install`](../apps/albedo/src/albedo/harness/host_install.gleam) builds
+[`host_install`](../apps/albedo/src/albedo/lifecycle/host_install.gleam) builds
 the record, resolving a checkout's priv link to its target once, and installs it
 with `albedo_process/pinned`. The record captures only that directory; each
 launch reads the environment when it runs. `trusted_roots` is core's
-[`trust.cacerts`](../apps/albedo/src/albedo/harness/trust.gleam): OTP's store
+[`trust.cacerts`](../apps/albedo/src/albedo/network/trust.gleam): OTP's store
 without the roots albedo blocks. The trust policy stays in core, with the
 blocked roots, the bundle albedo's environment names, and the filtered PEM it
 writes under its home for the programs it starts.

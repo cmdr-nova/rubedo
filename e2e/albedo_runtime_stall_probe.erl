@@ -32,12 +32,12 @@ resume_json() ->
     json:encode(#{resumed => true}).
 
 start(Id, Kind, Path) ->
-    {some, Session} = 'albedo@daemon@session':live(Id),
+    {some, Session} = 'albedo@session':live(Id),
     spawn(fun() ->
         Outcome =
             case Kind of
                 capture ->
-                    'albedo@daemon@session':capture(Session);
+                    'albedo@session':capture(Session);
                 release ->
                     'gleam@otp@actor':call(
                         Session, 40000, fun(Reply) -> {release, Reply, false} end
@@ -61,7 +61,7 @@ start(Id, Kind, Path) ->
     <<"started">>.
 
 summary_json(Id) ->
-    {some, Session} = 'albedo@daemon@session':live(Id),
+    {some, Session} = 'albedo@session':live(Id),
     {ok, _} = albedo_process@actor_call:try_call(
         Session,
         1000,
@@ -70,7 +70,7 @@ summary_json(Id) ->
     json:encode(#{responsive => true}).
 
 announce(Id) ->
-    {some, Session} = 'albedo@daemon@session':live(Id),
+    {some, Session} = 'albedo@session':live(Id),
     'gleam@erlang@process':send(Session, kernel_jobs),
     <<"announced">>.
 
@@ -96,8 +96,8 @@ wait_capture() ->
                         ) andalso
                             lists:any(
                                 fun({M, _, _, _}) ->
-                                    M =:= 'albedo@daemon@session' orelse
-                                        M =:= 'albedo@harness@runtime'
+                                    M =:= 'albedo@session' orelse
+                                        M =:= 'albedo@runtime'
                                 end,
                                 Stack
                             );
@@ -134,7 +134,7 @@ tagged(_, _) ->
     false.
 
 capture_lock_order(Id, Path) ->
-    {some, Session} = 'albedo@daemon@session':live(Id),
+    {some, Session} = 'albedo@session':live(Id),
     {ok, Owner} = 'gleam@erlang@process':subject_owner(Session),
     Captures = [
         begin

@@ -21,7 +21,7 @@ import gleam/list
 import gleam/result
 import gleam/string
 
-/// The kernel's cell tool, `albedo/harness/kernel/tool.name`, whose calls
+/// The kernel's cell tool, `albedo/kernel/tool.name`, whose calls
 /// the repair reads.
 pub const tool = "python"
 

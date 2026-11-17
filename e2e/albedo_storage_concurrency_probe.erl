@@ -150,13 +150,13 @@ ledger() ->
         lists:prefix("albedo_registry", atom_to_list(Candidate))
     ],
     Registry = 'gleam@erlang@process':named_subject(Name),
-    {ok, Runtime} = 'albedo@daemon@registry':host(Registry),
-    'albedo@harness@runtime':ledger(Runtime).
+    {ok, Runtime} = 'albedo@session@registry':host(Registry),
+    'albedo@runtime':ledger(Runtime).
 
 %% Exercise the maintenance read that must not block later capture/status reads.
 idle_report(Id) ->
-    {some, Session} = 'albedo@daemon@session':live(Id),
-    _ = 'albedo@daemon@session':report(Session),
+    {some, Session} = 'albedo@session':live(Id),
+    _ = 'albedo@session':report(Session),
     <<"reported">>.
 
 %% Wait for the real port owner to enter its durable host-call claim.

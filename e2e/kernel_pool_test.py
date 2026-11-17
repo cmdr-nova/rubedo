@@ -130,7 +130,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
                 return False
             return (
                 self.inspect_runtime(
-                    "io:write(Call('albedo@harness@runtime', spare_available, [Runtime]))"
+                    "io:write(Call('albedo@runtime', spare_available, [Runtime]))"
                 )
                 == "true"
             )
@@ -143,7 +143,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
             "Names = Call(erlang, registered, []), "
             '[Name] = [N || N <- Names, lists:prefix("albedo_registry", atom_to_list(N))], '
             "Subject = Call('gleam@erlang@process', named_subject, [Name]), "
-            "{ok, Runtime} = Call('albedo@daemon@registry', host, [Subject]), "
+            "{ok, Runtime} = Call('albedo@session@registry', host, [Subject]), "
             + expression
         )
 
@@ -374,7 +374,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         self.ready()
         self.inspect_runtime(
             "Call(albedo_clock, set_scale, [12]), "
-            "Call('albedo@harness@runtime', want_spares, [Runtime])"
+            "Call('albedo@runtime', want_spares, [Runtime])"
         )
         wait_until(
             lambda: not self.spare_pids(), 20, "ready spares outlived the quiet minute"

@@ -3,7 +3,7 @@
 -export([restart/1]).
 
 restart(Id) ->
-    {some, Session} = 'albedo@daemon@session':live(Id),
+    {some, Session} = 'albedo@session':live(Id),
     {ok, Pid} = 'gleam@erlang@process':subject_owner(Session),
     Monitor = monitor(process, Pid),
     exit(Pid, kill),

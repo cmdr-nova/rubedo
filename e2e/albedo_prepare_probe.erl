@@ -4,13 +4,13 @@
 
 host() ->
     [Name] = [N || N <- registered(), lists:prefix("albedo_registry", atom_to_list(N))],
-    {ok, Runtime} = 'albedo@daemon@registry':host('gleam@erlang@process':named_subject(Name)),
+    {ok, Runtime} = 'albedo@session@registry':host('gleam@erlang@process':named_subject(Name)),
     Runtime.
 
 prepare_json(Id, Cwd) ->
     Runtime = host(),
     Parent = self(),
-    'albedo@harness@runtime':prepare_session_async(
+    'albedo@runtime':prepare_session_async(
         Runtime,
         Id,
         Cwd,
@@ -21,10 +21,10 @@ prepare_json(Id, Cwd) ->
             {prepared, {ok, P}} -> {ok, P}
         after 15000 -> error(prepare_timeout)
         end,
-    Tools = 'albedo@harness@runtime':tools(Prepared),
-    Held = lists:keymember(Id, 1, 'albedo@harness@runtime':held_kernels(Runtime)),
+    Tools = 'albedo@runtime':tools(Prepared),
+    Held = lists:keymember(Id, 1, 'albedo@runtime':held_kernels(Runtime)),
     json:encode(#{
         tools => length(Tools),
         kernel_held => Held,
-        instructions => byte_size('albedo@harness@runtime':instructions(Prepared)) > 0
+        instructions => byte_size('albedo@runtime':instructions(Prepared)) > 0
     }).

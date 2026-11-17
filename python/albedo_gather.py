@@ -4,7 +4,7 @@
 
 reads one JSON request line on stdin and prints one JSON snapshot. The daemon
 interprets the snapshot with the same code it uses on its own disk
-(albedo/daemon/folders.gleam, albedo/harness/vcs.gleam), so this side only
+(albedo/workspace/folders.gleam, albedo/workspace/vcs.gleam), so this side only
 collects: directory entries, which repository markers exist, the vcs
 commands the daemon planned, file sizes, and project files. Everything comes
 back in one ssh round trip per question.

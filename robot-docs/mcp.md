@@ -29,10 +29,10 @@ it is built.
 [`secrets.gleam`](../extensions/mcp/src/albedo_ext_mcp/secrets.gleam) reads a
 server's `creds.json` entry. It refuses a `creds.json` that is not a regular
 file, is larger than 1 MiB, or grants group or other permissions.
-[`daemon/settings.gleam`](../apps/albedo/src/albedo/daemon/settings.gleam) calls
-`validate` for each changed server and `check` when `validate_connection` is
-true. It calls `signed_out` when a patch sets `oauth` to null. These checks run
-while `mcp` is disabled. If no installed extension contributes the plugin, a
+[`settings/settings.gleam`](../apps/albedo/src/albedo/settings/settings.gleam)
+calls `validate` for each changed server and `check` when `validate_connection`
+is true. It calls `signed_out` when a patch sets `oauth` to null. These checks
+run while `mcp` is disabled. If no installed extension contributes the plugin, a
 patch that saves a server fails with `503 mcp_unavailable`. Removing a server
 still works.
 
@@ -153,7 +153,7 @@ connector also ends its linked workers.
 
 `endpoint.Seams` names the discovery, client transfer, and connector start
 points that the
-[ownership tests](../apps/albedo/test/albedo/harness/mcp_ownership_test.gleam)
+[ownership tests](../apps/albedo/test/albedo/composition/mcp_ownership_test.gleam)
 hold or fail. Production passes `endpoint.seams()`. Drive new lifecycle tests
 through the bundle's API and these seams, not through process internals.
 
@@ -168,7 +168,7 @@ configured server name. See `editor_extension` and `prepare_editor` in
 The shared server configuration types live in
 [`sdk/editor_mcp`](../packages/albedo_sdk/src/albedo_sdk/editor_mcp.gleam).
 `prepare_editor` calls `Preparation.editor_overlay`, which the host binds to
-[`acp_overlay.resolve`](../apps/albedo/src/albedo/daemon/acp_overlay.gleam). It
+[`acp_overlay.resolve`](../apps/albedo/src/albedo/acp/acp_overlay.gleam). It
 authorizes the marker and captures catalogue lookup and save operations for that
 revision. The attachment owner rejects a save after the overlay changes. Keep
 this captured capability through preparation rather than looking up a newer

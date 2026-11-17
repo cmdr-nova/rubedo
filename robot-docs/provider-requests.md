@@ -1,7 +1,7 @@
 # Provider requests
 
 The daemon records provider attempts separately from the conversation
-transcript. [`requests.gleam`](../apps/albedo/src/albedo/daemon/requests.gleam)
+transcript. [`requests.gleam`](../apps/albedo/src/albedo/storage/requests.gleam)
 owns the row schema, prefix hashing, recording, and queries.
 [`sdk/request_history`](../packages/albedo_sdk/src/albedo_sdk/request_history.gleam)
 owns the `Prefix` value type and the selection of a session's latest completed
@@ -16,7 +16,7 @@ contain reported usage, cost, stream observations, and response identifiers.
 Kinds include turn, summarizer, background, title, and side calls. `outcome`
 bounds HTTP and provider error details to 2,000 text scalars before adding a
 truncation marker. See
-[`Call`, `outcome`, and `record`](../apps/albedo/src/albedo/daemon/requests.gleam).
+[`Call`, `outcome`, and `record`](../apps/albedo/src/albedo/storage/requests.gleam).
 
 `record` returns a result, so a storage failure can prevent a row from being
 recorded. A row starts with a null transcript sequence. `attach_in` can attach
@@ -25,7 +25,7 @@ in the same store operation as the insert. Missing cost adds nothing.
 
 ## Prefix identity
 
-[`prefix`](../apps/albedo/src/albedo/daemon/requests.gleam) hashes the
+[`prefix`](../apps/albedo/src/albedo/storage/requests.gleam) hashes the
 instructions and tool definitions as the request head. It records the projected
 input count and, when projection replaces history, the count replaced and a hash
 of the replacement. `direct_prefix` describes calls outside session projection
@@ -34,28 +34,28 @@ storing their bodies. They do not prove a provider cache hit.
 
 ## Reading requests and usage
 
-[`page`](../apps/albedo/src/albedo/daemon/requests.gleam) reads session rows
+[`page`](../apps/albedo/src/albedo/storage/requests.gleam) reads session rows
 with an ID cursor and time filter. `requests.last_turn` reads the latest
 completed turn row whose transcript sequence is attached, with the background
 calls that repeated its prefix. It selects that turn through the same statement
 as the narrower `request_history.last_turn` that extensions use, which reads it
 through core's `Requests` operations
 ([core table operations](extensions.md#core-table-operations)). The
-[session HTTP handler](../apps/albedo/src/albedo/daemon/http_sessions.gleam)
+[session HTTP handler](../apps/albedo/src/albedo/http/http_sessions.gleam)
 exposes the request listing. The
-[usage-hours migration](../apps/albedo/src/albedo/daemon/migrations/usage_hours.gleam)
+[usage-hours migration](../apps/albedo/src/albedo/storage/migrations/usage_hours.gleam)
 defines an insert trigger that aggregates calls, errors, and token counts by
 hour, profile, provider, account, model, and kind. See [quota](quota.md) for
 separately polled provider readings.
 
 ## Usage totals
 
-[`usage_hours.summary`](../apps/albedo/src/albedo/daemon/usage_hours.gleam)
-reads hourly aggregates into day totals and per-profile, provider, account, and
-model summaries. It reports when its model or account lists are truncated. Day
-totals include all matching aggregate rows, including rows omitted from those
-lists. These are totals of recorded usage, not an independent measurement of
-provider billing.
+[`usage_hours.summary`](../apps/albedo/src/albedo/usage/usage_hours.gleam) reads
+hourly aggregates into day totals and per-profile, provider, account, and model
+summaries. It reports when its model or account lists are truncated. Day totals
+include all matching aggregate rows, including rows omitted from those lists.
+These are totals of recorded usage, not an independent measurement of provider
+billing.
 
 ## Token counts
 
@@ -115,7 +115,7 @@ traffic take
 [`network_context.connection_options`](../packages/albedo_sdk/src/albedo_sdk/network_context.gleam),
 directly or inside its `transport`, the calling process's
 [outbound route](network.md) with the roots albedo's
-[trust policy](../apps/albedo/src/albedo/harness/trust.gleam) keeps, which the
+[trust policy](../apps/albedo/src/albedo/network/trust.gleam) keeps, which the
 host lends through [host resources](runtime.md#host-resources). Do not open
 albedo's outbound connections with `albedo_http.options()`, which connects
 directly and trusts OTP's store unfiltered.
@@ -236,7 +236,7 @@ client's hash seed is unknown; Albedo uses its own session identity rather than
 a shared constant from a capture. Counter semantics are Albedo's explicit
 reservation policy, not a recovered native retry protocol.
 
-[Session naming](../apps/albedo/src/albedo/daemon/session_naming.gleam) sets
+[Session naming](../apps/albedo/src/albedo/session/session_naming.gleam) sets
 [`Options.purpose`](../packages/albedo_model/src/albedo_model.gleam) to
 `SessionTitle`. Antigravity encodes it as `requestType: checkpoint` with a fresh
 `checkpoint/<uuid>` request ID and omits agent lifecycle labels. Other requests

@@ -81,7 +81,7 @@ class ContextRetentionTest(unittest.TestCase):
             inspection = Inspection(
                 app,
                 ROOT
-                / "apps/albedo/test/albedo/daemon/albedo_context_snapshot_probe.erl",
+                / "apps/albedo/test/albedo/observation/albedo_context_snapshot_probe.erl",
             )
             measured = inspection.call_json(
                 "actor_json", f"[<<{json.dumps(session)}>>]"

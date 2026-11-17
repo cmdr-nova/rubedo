@@ -49,8 +49,8 @@ from the [existing verification evidence](#verification).
 This table is a navigation guide, not an exhaustive route or method inventory.
 The `paths` section of [OpenAPI](openapi.yaml) defines supported operations,
 including routes not shown here.
-[`server.gleam`](../apps/albedo/src/albedo/daemon/server.gleam) dispatches core
-requests. Extensions dispatch their own services.
+[`server.gleam`](../apps/albedo/src/albedo/lifecycle/server.gleam) dispatches
+core requests. Extensions dispatch their own services.
 
 | Resource family                                                                    | Behavior in this guide                                                                               |
 | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
@@ -132,9 +132,9 @@ The SDK [`http_api.gleam`](../packages/albedo_sdk/src/albedo_sdk/http_api.gleam)
 owns the response limit, request decoding, and paging tokens. It decodes with
 [`albedo_json`](../packages/albedo_json/src/albedo_json.gleam), which refuses
 duplicate keys and trailing content. The daemon
-[`http_api.gleam`](../apps/albedo/src/albedo/daemon/http_api.gleam) owns request
+[`http_api.gleam`](../apps/albedo/src/albedo/http/http_api.gleam) owns request
 body limits.
-[`http_coding.gleam`](../apps/albedo/src/albedo/daemon/http_coding.gleam) owns
+[`http_coding.gleam`](../apps/albedo/src/albedo/http/http_coding.gleam) owns
 content-coding negotiation.
 
 JSON uses UTF-8, `snake_case` field names, and tagged objects for variants. IDs
@@ -389,8 +389,8 @@ approved cleanup remain explicit local operations under the ownership lock.
 
 ### Durable history
 
-[`http_history.gleam`](../apps/albedo/src/albedo/daemon/http_history.gleam) and
-[`http_transcript.gleam`](../apps/albedo/src/albedo/daemon/http_transcript.gleam)
+[`http_history.gleam`](../apps/albedo/src/albedo/http/http_history.gleam) and
+[`http_transcript.gleam`](../apps/albedo/src/albedo/http/http_transcript.gleam)
 own history projections and content paging.
 
 `GET /sessions/{session_id}/history` accepts `view=entries|checkpoints`, default

@@ -1742,7 +1742,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         )
         probe = Inspection(self.app)
         (self.app.home / "kernels" / f"{child}.state").unlink(missing_ok=True)
-        lookup = f"Call('albedo@daemon@session', live, [<<\"{child}\">>])"
+        lookup = f"Call('albedo@session', live, [<<\"{child}\">>])"
         probe.evaluate(
             f"{{some, {{subject, Pid, _}}}} = {lookup}, "
             "true = Call(erlang, exit, [Pid, kill])"

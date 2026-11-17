@@ -1,6 +1,6 @@
 //// The `selection` capability: the daemon's saved extension selection as
 //// an extension may read and change it. The host builds it from the core
-//// selection (`albedo/harness/extension/selection`), which owns
+//// selection (`albedo/composition/selection`), which owns
 //// `extensions.json` and each session's choices; an extension never reads
 //// those itself.
 

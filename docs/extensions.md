@@ -52,8 +52,8 @@ passes every lint rule without an exception. Its files are:
 | [`albedo_ext_checklist.gleam`](../extensions/checklist/src/albedo_ext_checklist.gleam) | The top module, which exports the constructor            |
 | [`checklist.py`](../python/albedo_plugins/checklist.py)                                | The model's Python binding                               |
 | [`checklist_test.py`](../e2e/checklist_test.py)                                        | One daemon scenario for each contribution                |
-| [`extensions.gleam`](../apps/albedo/src/albedo/harness/extensions.gleam)               | The registration, outside the extension's directory      |
-| [`shelves.gleam`](../apps/albedo/src/albedo/harness/extension/shelves.gleam)           | The shelf and line clients show, outside the directory   |
+| [`extensions.gleam`](../apps/albedo/src/albedo/composition/extensions.gleam)           | The registration, outside the extension's directory      |
+| [`shelves.gleam`](../apps/albedo/src/albedo/composition/shelves.gleam)                 | The shelf and line clients show, outside the directory   |
 | [`api_docs_test.py`](../e2e/api_docs_test.py)                                          | The check that the model is told about every Python call |
 
 Read those files beside the sections below. The sections follow the order you
@@ -363,7 +363,7 @@ rolls back the deletion.
 Export the constructor from the package's top module,
 `src/albedo_ext_<name>.gleam`. Name the package as a path dependency in albedo's
 `gleam.toml`, import the top module in
-[`apps/albedo/src/albedo/harness/extensions.gleam`](../apps/albedo/src/albedo/harness/extensions.gleam),
+[`apps/albedo/src/albedo/composition/extensions.gleam`](../apps/albedo/src/albedo/composition/extensions.gleam),
 and add its constructor to the first list in `declared()`. Add its name to the
 second list, `default_enabled`, only if every session should have it. The
 checklist is installed but not enabled by default: its hook changes how every
@@ -371,7 +371,7 @@ turn ends. A person enables it per session through `/extensions`, or for every
 session in the global defaults.
 
 Clients show each built-in extension on a shelf with a one-line summary from
-[`shelves.gleam`](../apps/albedo/src/albedo/harness/extension/shelves.gleam). An
+[`shelves.gleam`](../apps/albedo/src/albedo/composition/shelves.gleam). An
 extension without an entry lands on a shelf guessed from its plugins, which for
 most features is `reach`. Add an entry for a built-in feature.
 

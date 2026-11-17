@@ -32,7 +32,7 @@ and the
 [extension types](../packages/albedo_sdk/src/albedo_sdk/extension.gleam).
 
 The daemon builds every `Context`.
-[`command_state`](../apps/albedo/src/albedo/daemon/command_state.gleam) keeps
+[`command_state`](../apps/albedo/src/albedo/session/command_state.gleam) keeps
 each session actor's state closure by session ID. `command_state.context`
 serializes a state call through that actor. State calls return
 `command.StateError`: a missing actor is `SessionUnavailable`, a missing job is

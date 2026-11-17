@@ -49,7 +49,7 @@ of the package `albedo_ext_<dir>`, its Erlang included, belongs to `<dir>`. A
 shared extension library is one of `layout.libraries`, such as `albedo_lcm`,
 with the modules under it; it belongs to no extension, and
 `layout.library_tables` names the extension directory that owns its tables. The
-extension registry is the module `albedo/harness/extensions`.
+extension registry is the module `albedo/composition/extensions`.
 
 Rules, the [lint index](../tools/lint/src/albedo_lint/index.gleam), and the
 [capability table](#extension-capability-rule) decide through these functions.
@@ -201,7 +201,7 @@ returns the operations over core's tables. It flags the SDK readers that take a
 raw connection and read a session's stored data, which its `host_readers`
 constant lists: the kernel's `journal.traces_in` and `session_hashes`. The SDK
 has none left: its readers of core's tables take the handle, and core's own raw
-readers live in `albedo/daemon`, which extension code cannot import. No
+readers live in core `albedo/*` modules, which extension code cannot import. No
 capability check covers a connection. It finds them all qualified under any
 alias, imported unqualified, or referenced as a value. It flags `owned_by` from
 that module outside a shared library, the only code that declares the owner of
@@ -321,8 +321,8 @@ update of an `Extension`, an `Extension` pattern, or a `.plugins` or
 `.initialise` field access therefore shares every read. That keeps a wrapper
 such as `extension.Extension(..bundled, plugins: [..., ..bundled.plugins])`
 passing in a directory whose extensions declare the same capabilities. The
-[extension registry](../apps/albedo/src/albedo/harness/extensions.gleam) must
-not move plugins at all: the rule flags each move there.
+[extension registry](../apps/albedo/src/albedo/composition/extensions.gleam)
+must not move plugins at all: the rule flags each move there.
 
 Code another extension directory reaches, such as a callback another extension
 installs, runs under the installing extension's `uses`, not under this

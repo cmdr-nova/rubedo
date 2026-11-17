@@ -124,7 +124,7 @@ class SessionStatusPushTests(unittest.TestCase):
             probe = Inspection(app)
             expression = (
                 "io:put_chars(Call(erlang, apply, [fun() -> "
-                "{some, {subject, Pid, _}} = 'albedo@daemon@session':live("
+                "{some, {subject, Pid, _}} = 'albedo@session':live("
                 + "<<"
                 + json.dumps(session)
                 + ">>"

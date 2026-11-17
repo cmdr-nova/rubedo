@@ -7,7 +7,7 @@ session state.
 
 ## HTTP resources
 
-[`daemon/settings.gleam`](../apps/albedo/src/albedo/daemon/settings.gleam)
+[`settings/settings.gleam`](../apps/albedo/src/albedo/settings/settings.gleam)
 defines the groups `providers`, `mcp`, `extensions`, `extension_settings`,
 `capabilities`, `models`, and `ui`, and implements `observe_group` and
 `patch_group`. A patch holds the settings lock while it checks `If-Match`,
@@ -40,7 +40,7 @@ fall into these classes:
 
 ## Provider and extension settings
 
-[`settings.projection`](../apps/albedo/src/albedo/harness/settings/projection.gleam)
+[`settings.projection`](../apps/albedo/src/albedo/settings/projection.gleam)
 builds read projections, including secret-presence information.
 [`settings.declared`](../packages/albedo_sdk/src/albedo_sdk/settings/declared.gleam)
 handles declared extension settings. A declared field takes a whole number,
@@ -94,19 +94,19 @@ boundary and recovery limits.
 uses a pure update to save provider order and exclusions. It merges a caller's
 visible selection into the fresh saved values, retaining hidden provider slots
 and exclusions.
-[`selection.gleam`](../apps/albedo/src/albedo/harness/extension/selection.gleam)
-also uses this API for global enablement, compaction strategy replacement, and
-raised context caps.
+[`selection.gleam`](../apps/albedo/src/albedo/composition/selection.gleam) also
+uses this API for global enablement, compaction strategy replacement, and raised
+context caps.
 
 ## Session configuration and catalog
 
-[`session_configuration`](../apps/albedo/src/albedo/daemon/session_configuration.gleam)
+[`session_configuration`](../apps/albedo/src/albedo/session/session_configuration.gleam)
 owns persisted session preferences and selections.
-[`session_configure`](../apps/albedo/src/albedo/daemon/session_configure.gleam)
+[`session_configure`](../apps/albedo/src/albedo/session/session_configure.gleam)
 handles model and effort changes and validates the request before applying it.
 The command and HTTP paths use these owners. Settings groups that change
 composition are `extensions`, `mcp`, and `capabilities`, as defined by
-[`settings.composes`](../apps/albedo/src/albedo/daemon/settings.gleam).
+[`settings.composes`](../apps/albedo/src/albedo/settings/settings.gleam).
 
 The saved session effort records intent: `inherit`, `default`, or an explicit
 level. A model change preserves that choice. An unsupported explicit level is

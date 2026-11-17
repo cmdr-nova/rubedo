@@ -1,6 +1,6 @@
 //// Short local commands such as git, jj and `ssh -G`: what a caller asks to
 //// run, how the run ended, and how a run's output is collected. Running one
-//// is the host's: its runner (`albedo/harness/local_run`) finds the program
+//// is the host's: its runner (`albedo/workspace/local_run`) finds the program
 //// on `PATH`, starts it with the usage feed's environment allowlist in the
 //// directory it is about, and collects its output with `collect`. Code that
 //// runs commands receives the host's `Runner`. Callers decide what each

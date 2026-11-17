@@ -9,5 +9,5 @@ with_runtime(Host, Run) ->
     try
         Run()
     after
-        'albedo@harness@runtime':stop(Host)
+        'albedo@runtime':stop(Host)
     end.

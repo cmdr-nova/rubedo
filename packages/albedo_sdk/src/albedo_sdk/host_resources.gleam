@@ -7,7 +7,7 @@
 //// reaches.
 ////
 //// The host builds the record and installs it once per VM before anything
-//// reads it (`albedo/harness/host_install`), and the record never changes
+//// reads it (`albedo/lifecycle/host_install`), and the record never changes
 //// after that. It is pinned for the VM's life rather than captured, so the
 //// declarations sealed in the extension cache never hold it. Every reader
 //// asks for it when it runs. Before an install, `assets` answers `None` and

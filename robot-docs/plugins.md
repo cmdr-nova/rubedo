@@ -43,7 +43,7 @@ preparing extension gets them. `CommandPlugin` contributes session commands.
 prepared does not need a `ManagedPlugin`. See
 [extension.gleam](../packages/albedo_sdk/src/albedo_sdk/extension.gleam).
 
-[`composition.gleam`](../apps/albedo/src/albedo/harness/extension/composition.gleam)
+[`composition.gleam`](../apps/albedo/src/albedo/composition/composition.gleam)
 collects these contributions in registry order. Managed contributions can
 observe session events, provide a hook that needs what preparation supplies, and
 define adoption and close callbacks. Observers run inside the session actor and
@@ -72,15 +72,15 @@ to core changes that take them, such as `worktree.remove`. Its `progress`,
 its `session_state` command context. The `commands` route runs commands with
 that context, and the harness base's `cells.no_reply` ends the turn quietly
 through it. `send_mail` sends an agent letter from the session through
-[`forwarding.send`](../apps/albedo/src/albedo/daemon/forwarding.gleam).
+[`forwarding.send`](../apps/albedo/src/albedo/transfer/forwarding.gleam).
 `ask_moved` relays a call to the daemon a session moved to through
-[`moves.ask_moved`](../apps/albedo/src/albedo/daemon/moves.gleam).
+[`moves.ask_moved`](../apps/albedo/src/albedo/transfer/moves.gleam).
 `correspondents` finds a session on another daemon that wrote to a caller, from
 the daemon's mail tables. Pass it to `family.locate` and `family.remote`.
 `control` is the daemon's session coordinator for the typed
 [`sdk/session_control`](../packages/albedo_sdk/src/albedo_sdk/session_control.gleam)
 functions. See [agents](agent-sessions.md).
-[`kernels.kernel_routes`](../apps/albedo/src/albedo/harness/runtime/kernels.gleam)
+[`kernels.kernel_routes`](../apps/albedo/src/albedo/runtime/kernels.gleam)
 builds it from the same loaded `Cached` snapshot as the route composition.
 Reloads replace the callback for later calls. Calls already running keep their
 captured context, including the old workspace while a family move is deferred.
@@ -133,7 +133,7 @@ extensions when a session is deleted, including extensions that are disabled.
 clients after it commits a change. The callback returns the plugins that reach
 what it started, described below. `extension.install` quarantines an extension
 named after a settings section that the daemon passes as reserved, which
-[`core_settings.names`](../apps/albedo/src/albedo/daemon/core_settings.gleam)
+[`core_settings.names`](../apps/albedo/src/albedo/settings/core_settings.gleam)
 lists. `FeaturePlugin` names the owner of a
 [shared library](extensions.md#shared-extension-libraries) the extension calls.
 It contributes nothing to a session. The host grants the extension's storage
@@ -155,12 +155,12 @@ with `runtime.followers`.
 
 - `Forked` follows a fork or a rewind's archive copy, after the prefix is
   copied. See
-  [`history.fork_in`](../apps/albedo/src/albedo/daemon/history.gleam).
+  [`history.fork_in`](../apps/albedo/src/albedo/history/history.gleam).
 - `Truncated` follows a rewind, after the transcript tail is deleted. See
-  [`history.remove_tail`](../apps/albedo/src/albedo/daemon/history.gleam).
+  [`history.remove_tail`](../apps/albedo/src/albedo/history/history.gleam).
 - `WorktreeRemoved` follows worktree removal, after the checkout is deleted and
   before its record is. See
-  [`worktree.remove`](../apps/albedo/src/albedo/harness/worktree.gleam), which
+  [`worktree.remove`](../apps/albedo/src/albedo/workspace/worktree.gleam), which
   extensions reach through the `worktrees` capability.
 
 `lcm-memory` follows forks and truncations for the LCM graph. `work` follows
@@ -175,7 +175,7 @@ not call it: it asks the host once for every session it tells, through
 `Daemon.linked_summaries` and under the `Sessions`
 [capability](extensions.md#extension-capabilities), then posts each note. The
 host's
-[`linked_summaries`](../apps/albedo/src/albedo/daemon/linked_summaries.gleam)
+[`linked_summaries`](../apps/albedo/src/albedo/workspace/linked_summaries.gleam)
 reads every recipient's plugins in one runtime observation, from the extensions
 active in each loaded composition, in registry order. It then runs every plugin
 of every recipient side by side, outside the runtime actor, under one guardian
@@ -257,12 +257,12 @@ behavior.
   switch whose projected history the profile cannot replay. See
   [model efforts](models.md#profile-effort-and-replay-rules).
 - `KeyEnvironmentPlugin` names the environment variables that may hold an API
-  key for an endpoint. The
-  [runtime](../apps/albedo/src/albedo/harness/runtime.gleam) composes every
-  declared lookup into one `key_environment.KeyEnvironment`. It passes that
-  value in `ModelContext.keys`, as the third argument of `ModelCatalog.list`,
-  and to quota sources. Key account readers take it as an argument instead of
-  reading shared state. See [typed key accounts](auth.md#typed-key-accounts).
+  key for an endpoint. The [runtime](../apps/albedo/src/albedo/runtime.gleam)
+  composes every declared lookup into one `key_environment.KeyEnvironment`. It
+  passes that value in `ModelContext.keys`, as the third argument of
+  `ModelCatalog.list`, and to quota sources. Key account readers take it as an
+  argument instead of reading shared state. See
+  [typed key accounts](auth.md#typed-key-accounts).
 
 Helpers in
 [extension.gleam](../packages/albedo_sdk/src/albedo_sdk/extension.gleam) collect
@@ -299,7 +299,7 @@ registry order wins. See [MCP](mcp.md#configure-servers) and
 
 `ServicePlugin` serves routes below `/extensions/<name>/` while the extension is
 enabled globally. Session selection does not control these routes. The
-[daemon ingress](../apps/albedo/src/albedo/daemon/server.gleam) applies the
+[daemon ingress](../apps/albedo/src/albedo/lifecycle/server.gleam) applies the
 service's admission policy before calling its handler. After a successful
 feature write, use the supplied `Daemon.invalidate` callback to notify clients.
 A route that acts on a session its path names, such as the
@@ -333,7 +333,7 @@ ranks Accept headers with
 [`albedo_web/accept`](../packages/albedo_web/src/albedo_web/accept.gleam); a
 content validator is `albedo_web/etag.strong`, and a timestamp
 `albedo_clock.format_rfc3339`. The daemon's
-[HTTP adapter](../apps/albedo/src/albedo/daemon/http_api.gleam) imports these
+[HTTP adapter](../apps/albedo/src/albedo/http/http_api.gleam) imports these
 definitions and keeps session creation, input admission, ACP attachment, and
 daemon failure codes. Extensions import the SDK module, never the daemon
 adapter.
@@ -362,11 +362,11 @@ initializer runs. A malformed command quarantines its extension with the command
 and field in the error. Installation behavior is owned by
 [`extension.install`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam).
 After preparation,
-[composition](../apps/albedo/src/albedo/harness/extension/composition.gleam)
-requires each client binding to name a command contributed by the same
-extension. A missing command makes that extension inactive for the session,
-closes its prepared contributions, and reports the extension and command names.
-Commands prepared by managed plugins are checked at this stage.
+[composition](../apps/albedo/src/albedo/composition/composition.gleam) requires
+each client binding to name a command contributed by the same extension. A
+missing command makes that extension inactive for the session, closes its
+prepared contributions, and reports the extension and command names. Commands
+prepared by managed plugins are checked at this stage.
 
 Build page actions with `client_api.actions`, which returns validated `Actions`
 or an error naming the action. `Page` requires this validated value. JSON

@@ -14,8 +14,8 @@ import unittest
 from harness import Albedo, Provider, ROOT, alive, exclusive_class, python, text
 from inspect_support import Inspection
 
-CONVERSATION = "'albedo@daemon@conversation'"
-CELLS = "'albedo@harness@kernel@journal'"
+CONVERSATION = "'albedo@history@conversation'"
+CELLS = "'albedo@kernel@journal'"
 
 
 @exclusive_class

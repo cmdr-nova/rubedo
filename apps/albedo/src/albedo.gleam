@@ -1,7 +1,7 @@
-import albedo/daemon/server as daemon
-import albedo/daemon/standby_handover
-import albedo/daemon/storage_cli
-import albedo/harness/host_install
+import albedo/lifecycle/host_install
+import albedo/lifecycle/server as daemon
+import albedo/lifecycle/standby_handover
+import albedo/storage/storage_cli
 import albedo_clock
 import albedo_env
 import gleam/int

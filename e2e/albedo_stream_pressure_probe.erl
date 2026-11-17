@@ -117,7 +117,9 @@ publish(Ids, Start, Count, Size) ->
     lists:foreach(
         fun(Index) ->
             Id = lists:nth(1 + ((Index - 1) rem length(Ids)), Ids),
-            'albedo@daemon@bus_queues':publish(iolist_to_binary(activity_event(Id, Index, Size)))
+            'albedo@observation@bus_queues':publish(
+                iolist_to_binary(activity_event(Id, Index, Size))
+            )
         end,
         lists:seq(Start, Start + Count - 1)
     ),
@@ -185,7 +187,7 @@ burst_json(Ids, Count, Size) ->
         Peak = lists:foldl(
             fun(_, Acc) ->
                 [Id | _] = Ids,
-                'albedo@daemon@bus_queues':publish(iolist_to_binary(burst_event(Id, Size))),
+                'albedo@observation@bus_queues':publish(iolist_to_binary(burst_event(Id, Size))),
                 maps:merge_with(fun(_, A, B) -> max(A, B) end, Acc, measure())
             end,
             measure(),
@@ -217,7 +219,7 @@ removed(Left) ->
     end.
 
 session_state(Id) ->
-    {some, Session} = 'albedo@daemon@session':live(Id),
+    {some, Session} = 'albedo@session':live(Id),
     {ok, Owner} = 'gleam@erlang@process':subject_owner(Session),
     sys:get_state(Owner).
 
@@ -228,7 +230,7 @@ wakes(_) -> 0.
 
 session_sample(Id) ->
     State = session_state(Id),
-    Watchers = 'albedo@daemon@session_diagnostics':watcher_owners(State),
+    Watchers = 'albedo@session@session_diagnostics':watcher_owners(State),
     Samples = [
         case process_info(Watcher, messages) of
             undefined -> #{wakes => 0, blocked => 0};
@@ -245,7 +247,7 @@ session_sample(Id) ->
     ),
     Peak#{
         watchers => length(Watchers),
-        sequence => 'albedo@daemon@session_diagnostics':sequence(State)
+        sequence => 'albedo@session@session_diagnostics':sequence(State)
     }.
 
 %% A stalled watcher blocks its stream owner only until the socket's one-second
@@ -259,7 +261,7 @@ session_sample(Id) ->
 %% caller's 40 s inspection timeout.
 session_pressure_json(Id, ClientPort, ReadyPath) ->
     process_flag(priority, high),
-    Watchers = 'albedo@daemon@session_diagnostics':watcher_owners(session_state(Id)),
+    Watchers = 'albedo@session@session_diagnostics':watcher_owners(session_state(Id)),
     [Stalled] = [Watcher || Watcher <- Watchers, lists:member(ClientPort, peer_ports(Watcher))],
     ok = file:write_file(ReadyPath, <<"sampling">>),
     Deadline = erlang:monotonic_time(millisecond) + 30000,
@@ -272,7 +274,7 @@ session_pressure(Id, Stalled, Deadline, Peak) ->
             {messages, Messages} -> #{wakes => wakes(Messages), blocked => blocked(Stalled)}
         end,
     Next = maps:merge_with(fun(_, A, B) -> max(A, B) end, Peak, Sample),
-    Complete = maps:get(blocked, Next) > 0 andalso not 'albedo@daemon@bus':is_running(Id),
+    Complete = maps:get(blocked, Next) > 0 andalso not 'albedo@observation@bus':is_running(Id),
     case Complete orelse erlang:monotonic_time(millisecond) >= Deadline of
         true ->
             Next;
@@ -305,22 +307,22 @@ session_removed(Id, Left) ->
 %% bounded value rather than copying the worker's full durable argument state.
 progress_json(Id) ->
     State = session_state(Id),
-    Projection = 'albedo@daemon@session_diagnostics':progress(State),
+    Projection = 'albedo@session@session_diagnostics':progress(State),
     json:encode(#{
         projection_bytes => bytes(Projection),
         projection_size => erlang:external_size(Projection),
-        watchers => length('albedo@daemon@session_diagnostics':watcher_owners(State))
+        watchers => length('albedo@session@session_diagnostics':watcher_owners(State))
     }).
 
 %% sys calls acknowledge suspension/resumption of the real session owner.
 suspend_session_json(Id) ->
-    {some, Session} = 'albedo@daemon@session':live(Id),
+    {some, Session} = 'albedo@session':live(Id),
     {ok, Owner} = 'gleam@erlang@process':subject_owner(Session),
     ok = sys:suspend(Owner),
     json:encode(#{suspended => true}).
 
 resume_session_json(Id) ->
-    {some, Session} = 'albedo@daemon@session':live(Id),
+    {some, Session} = 'albedo@session':live(Id),
     {ok, Owner} = 'gleam@erlang@process':subject_owner(Session),
     ok = sys:resume(Owner),
     json:encode(#{resumed => true}).
@@ -328,7 +330,7 @@ resume_session_json(Id) ->
 %% The ready file acknowledges the monitor before the HTTP client cancels.
 worker_exit_json(Id, RunId, ReadyPath) ->
     State = session_state(Id),
-    {some, Worker} = 'albedo@daemon@session_diagnostics':worker(State, RunId),
+    {some, Worker} = 'albedo@session@session_diagnostics':worker(State, RunId),
     Monitor = monitor(process, Worker),
     true = is_process_alive(Worker),
     ok = file:write_file(ReadyPath, <<"monitor_ready">>),
@@ -350,9 +352,9 @@ worker_exit_json(Id, RunId, ReadyPath) ->
 %% its death. Calls are traced at the worker boundary, without reading registry
 %% state or assuming where its maintenance field is stored.
 maintenance_json(Id) ->
-    {some, Session} = 'albedo@daemon@session':live(Id),
+    {some, Session} = 'albedo@session':live(Id),
     {ok, Owner} = 'gleam@erlang@process':subject_owner(Session),
-    Module = 'albedo@daemon@maintenance',
+    Module = 'albedo@lifecycle@maintenance',
     {module, Module} = code:ensure_loaded(Module),
     %% The registry admits one maintenance worker at a time, so the probe
     %% observes the run slot empty before it suspends anything: a worker

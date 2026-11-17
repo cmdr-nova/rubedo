@@ -53,14 +53,14 @@ pub fn run(root: String) {
   check_at(
     root,
     core_extension_import.rule,
-    "src/albedo/daemon/quota.gleam",
+    "src/albedo/accounts/quota.gleam",
     "import albedo_ext_codex/accounts\nimport albedo_ext_openai/extension",
     2,
   )
   check_at(
     root,
     core_extension_import.rule,
-    "src/albedo/daemon/mail.gleam",
+    "src/albedo/storage/mail.gleam",
     "import albedo_ext_mcp/extension\nimport albedo_sdk/http",
     1,
   )
@@ -74,7 +74,7 @@ pub fn run(root: String) {
   check_at(
     root,
     core_extension_import.rule,
-    "src/albedo/harness/extensions.gleam",
+    "src/albedo/composition/extensions.gleam",
     "import albedo_ext_run/extension",
     1,
   )
@@ -88,14 +88,14 @@ pub fn run(root: String) {
   check_at(
     root,
     core_extension_import.rule,
-    "src/albedo/daemon/forms.gleam",
+    "src/albedo/session/forms.gleam",
     "import albedo_ext_beta/helper as aliased\nimport albedo_ext_beta/types.{type Thing, make}\nimport albedo_ext_beta/multi.{\n  type Other,\n  build,\n}",
     3,
   )
   check_at(
     root,
     core_extension_import.rule,
-    "src/albedo/harness/extensions_index.gleam",
+    "src/albedo/composition/extensions_index.gleam",
     "import albedo_ext_beta/helper",
     1,
   )
@@ -112,14 +112,14 @@ pub fn run(root: String) {
   check_at(
     root,
     core_extension_import.rule,
-    "src/albedo/daemon/quota.gleam",
+    "src/albedo/accounts/quota.gleam",
     "@external(erlang, \"albedo_antigravity\", \"heal\")\nfn heal() -> Nil\n@external(erlang, \"sdk_native\", \"run\")\nfn run() -> Nil",
     1,
   )
   check_at(
     root,
     core_extension_import.rule,
-    "src/albedo/daemon/quota.gleam",
+    "src/albedo/accounts/quota.gleam",
     "@external(erlang, \"alpha_native\", \"run\")\nfn run() -> Nil",
     1,
   )
@@ -196,7 +196,7 @@ pub fn run(root: String) {
     1,
   )
   let source =
-    "import albedo/daemon/mail as mailbox\nimport albedo/harness/runtime/catalog.{type Catalog}\nimport albedo_ext_beta/helper\n@external(erlang, \"alpha_native\", \"run\")\npub fn run() -> Nil"
+    "import albedo/storage/mail as mailbox\nimport albedo/runtime/catalog.{type Catalog}\nimport albedo_ext_beta/helper\n@external(erlang, \"alpha_native\", \"run\")\npub fn run() -> Nil"
   let assert Ok(_) = simplifile.create_directory_all(root <> "/test")
   let assert Ok(_) = simplifile.write(root <> "/test/copy.gleam", source)
   let assert Ok(_) = simplifile.write(other <> "/copy.gleam", source)

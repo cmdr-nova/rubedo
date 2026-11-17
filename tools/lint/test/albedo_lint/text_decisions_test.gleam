@@ -13,7 +13,7 @@ import gleam/string
 import glinter/rule
 import simplifile
 
-const daemon = "src/albedo/daemon/fixture.gleam"
+const daemon = "src/albedo/session/fixture.gleam"
 
 const strings = "import gleam/string\n"
 

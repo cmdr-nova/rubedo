@@ -1,0 +1,3881 @@
+//// The process that owns one kernel: its connection, sequencing, job
+//// ownership, liveness probes, and checked cleanup.
+////
+//// The kernel runs detached, in its own session, listening on a unix socket
+//// in its run directory (`albedo_link.py`). A local kernel is reached
+//// through a relay process (`launch.relay`) that speaks as a port would. A
+//// remote kernel, or one whose socket path is too long to connect to, is
+//// reached through a bridge port (`albedo_bridge.py`) that copies the same
+//// 4-byte-framed messages. Either can die, here or over ssh, without the
+//// kernel or its jobs noticing. Every frame after the attach handshake is
+//// wrapped as `{seq, ack, frame}` (`wire.gleam`): what this side sends is
+//// persisted through the session link until the kernel acknowledges it, and
+//// a reattach resends the rest. A kernel frame already seen is dropped.
+////
+//// The kernel owns the process group of every job it starts. The driver
+//// records the groups the kernel reports, so it can still end them when the
+//// kernel cannot (`supervision.gleam`).
+////
+//// While the kernel has work, the driver probes it with `{"ping": n}`,
+//// which the link's reader thread answers whenever it can take the GIL.
+//// Unanswered pings are explained by the process itself to the log and to
+//// a waiting model (`wedge.gleam`). What ends such a kernel is a cell's
+//// deadline, which the driver keeps for backgrounded cells too, or the idle
+//// limit for a kernel asleep or stopped with nothing bounding it
+//// (robot-docs/kernel.md, "Unresponsive kernels").
+////
+//// A driver is addressed by its pid. Callers send `Request`s on the subject
+//// `requests` names, and the driver's own timers and workers send `Tick`s.
+//// The last observation it published is in a protected ETS table other
+//// processes read without waiting for the driver.
+
+import albedo/kernel/cell_status.{type CellStatus}
+import albedo/kernel/cell_title
+import albedo/kernel/environment as child_environment
+import albedo/kernel/frame as kernel_frame
+import albedo/kernel/launch
+import albedo/kernel/link
+import albedo/kernel/native
+import albedo/kernel/process_probe
+import albedo/kernel/python_tree
+import albedo/kernel/recovery
+import albedo/kernel/spare.{type Spare}
+import albedo/kernel/supervision.{
+  type Proc, type Remote, type Supervised, Remote,
+}
+import albedo/kernel/wedge
+import albedo/kernel/wire
+import albedo_bytes/scalars
+import albedo_bytes/term_codec
+import albedo_clock
+import albedo_json
+import albedo_process
+import albedo_process/registry.{type Registry}
+import albedo_protect
+import albedo_sdk/kernel.{type Job, Job} as sdk_kernel
+import gleam/bit_array
+import gleam/bool
+import gleam/bytes_tree
+import gleam/dict.{type Dict}
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/erlang/atom.{type Atom}
+import gleam/erlang/charlist.{type Charlist}
+import gleam/erlang/port.{type Port}
+import gleam/erlang/process.{type Monitor, type Pid, type Subject, type Timer}
+import gleam/erlang/reference.{type Reference}
+import gleam/float
+import gleam/int
+import gleam/json.{type Json}
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
+import gleam/set
+import gleam/string
+import gleam/string_tree.{type StringTree}
+
+const protocol = 1
+
+/// Bridge, kernel and plugins, end to end. A kernel that exits fails at once
+/// (exit status), and the bridge itself fails one that dies before it binds.
+/// This only bounds a live one, which a busy machine can slow well past 10 s.
+const startup_timeout_ms = 120_000
+
+/// Must exceed the kernel's own cleanup deadline.
+const shutdown_grace_ms = 2000
+
+/// A kernel that ignored shutdown gets less patience.
+const escalate_term_ms = 200
+
+const escalate_kill_ms = 500
+
+/// A kernel frame is acknowledged within this.
+const ack_delay_ms = 100
+
+/// The bridge's exit status when no kernel is there.
+const gone_status = 3
+
+/// In the run directory (`albedo_link.SOCKET`).
+const socket_name = "kernel.sock"
+
+/// Bytes a unix socket path may take, with its NUL.
+const sun_path = 104
+
+/// A remote bridge's exit status when the workspace is no folder.
+const no_folder = 4
+
+/// ssh's own.
+const ssh_failed = 255
+
+/// Give up waiting for remote job stop confirmation.
+const remote_stop_timeout_ms = 15_000
+
+/// Give up waiting for the kernel to answer a job list or read.
+const ask_timeout_ms = 10_000
+
+/// A cell claim holds the opening of a turn, so a kernel too slow to answer
+/// (native code holding its GIL) leaves the call to the stand-in instead.
+const claim_timeout_ms = 1000
+
+const reattach_max_ms = 2000
+
+/// Bytes of kernel.log a failed boot reports.
+const log_tail_bytes = 2000
+
+/// Between pings, and the wait for each answer.
+const probe_ms = 5000
+
+/// Unanswered pings before the process is judged.
+const probe_misses_bound = 3
+
+/// Past a backgrounded cell's deadline before the driver interrupts it.
+const backstop_grace_ms = 10_000
+
+/// Past that interrupt before the kernel is ended.
+const backstop_kill_ms = 2000
+
+/// The largest packet the driver reads.
+const max_frame = 8_388_608
+
+/// A kernel driver, addressed by its pid.
+pub type Kernel =
+  sdk_kernel.Kernel
+
+pub type Error {
+  Unavailable(String)
+  Busy
+  Lost
+  Invalid(String)
+  /// The cell outlived its deadline while the kernel was out of reach. It
+  /// keeps running there, and its result is journaled when the kernel is
+  /// back.
+  Detached
+}
+
+/// Why a kernel should give way to a current one.
+pub type Stale {
+  /// It runs another python bundle than the daemon's.
+  Bundle
+  /// It booted with another module set than its session has now.
+  Modules
+  /// It speaks another session protocol. Only its frozen frames still work.
+  Protocol
+}
+
+pub type Observation {
+  Observation(
+    instance_id: String,
+    build: Option(String),
+    linked: Bool,
+    stale: Option(Stale),
+    live_job_count: Int,
+    job_ids: List(String),
+    running_jobs: List(Job),
+    /// Awaited remote jobs the remote plugin counted but did not list, which
+    /// leaves them out of `running_jobs`.
+    awaited_remote_jobs: Int,
+    /// Connected after a restart, but the kernel has not said hello: it is
+    /// running something that holds it (not stopped, not gone).
+    busy: Bool,
+  )
+}
+
+/// Everything the driver needs to start a kernel (`fresh`) or attach to the
+/// one a record names.
+pub type Boot {
+  Boot(
+    owner: Pid,
+    python: String,
+    bridge: String,
+    cwd: String,
+    host: fn(String, Dynamic) -> String,
+    modules: String,
+    link: link.Link,
+    run_dir: String,
+    kernel: String,
+    token: String,
+    grace: Int,
+    out_seq: Int,
+    owned: String,
+    fresh: Bool,
+    remote: Option(Remote),
+    spare: Option(Spare),
+  )
+}
+
+// ---- state ----
+
+/// How the driver reaches its kernel: a bridge port, or a relay process
+/// that speaks as one.
+pub type Conn {
+  Bridge(Port)
+  Relay(Pid)
+}
+
+/// The cell someone waits for.
+pub type Active {
+  Active(
+    reply: Subject(Result(String, Error)),
+    tag: Reference,
+    timer: Timer,
+    caller: Monitor,
+    id: String,
+  )
+}
+
+/// A cell the driver sent and the kernel has not answered.
+pub type Started {
+  Started(
+    timeout: Int,
+    at: Int,
+    summary: String,
+    durable: Bool,
+    started_at: Int,
+    title: String,
+  )
+}
+
+/// A cell answered as backgrounded, still kept to its deadline here.
+pub type Running {
+  Running(
+    timeout: Int,
+    at: Int,
+    started_at: Int,
+    summary: String,
+    title: String,
+    durable: Bool,
+    synthesized: Bool,
+    timer: Reference,
+  )
+}
+
+pub type StopError {
+  JobNotFound
+  StopFailed(String)
+}
+
+pub type StopWaiter {
+  StopWaiter(
+    reply: Subject(Result(Nil, StopError)),
+    tag: Reference,
+    timer: Timer,
+    caller: Monitor,
+  )
+}
+
+pub type Asker {
+  Asker(reply: Subject(Result(String, String)), timer: Timer)
+}
+
+pub type BackgroundCell {
+  BackgroundCell(id: String, command: String, started_at: Int)
+}
+
+/// A job the remote plugin reported. It runs over ssh, so it owns no group
+/// on this machine and has no pid here.
+pub type RemoteJob {
+  RemoteJob(
+    id: String,
+    command: String,
+    service: Bool,
+    cell: Option(String),
+    started: Int,
+  )
+}
+
+/// The protected table holding the driver's last published facts.
+pub type Table
+
+/// One driver's state. Test supports under test/harness build it with
+/// `detached` and drive the loop with `serve`.
+pub type State {
+  State(
+    conn: Option(Conn),
+    host: fn(String, Dynamic) -> String,
+    link: link.Link,
+    owner: Pid,
+    active: Option(Active),
+    events: List(String),
+    groups: Dict(String, Proc),
+    external: Int,
+    awaited_external: Int,
+    external_jobs: List(RemoteJob),
+    cells: Int,
+    target: Option(Proc),
+    python: String,
+    bridge: String,
+    cwd: String,
+    remote: Option(Remote),
+    spare: Option(Spare),
+    modules: String,
+    run_dir: String,
+    kernel: String,
+    token: String,
+    table: Option(Table),
+    grace: Int,
+    in_seq: Int,
+    acked: Int,
+    kack: Int,
+    kdropped: Int,
+    out: Int,
+    calls: Dict(String, Bool),
+    stopping: Dict(String, List(StopWaiter)),
+    asking: Dict(String, Asker),
+    /// The bundle the bridge announced, or the relay hashed.
+    bundle: Option(String),
+    /// The bundle the kernel's hello names.
+    kernel_bundle: Option(String),
+    retries: Int,
+    reattach: Option(Reference),
+    flush_armed: Bool,
+    give_up: Option(Int),
+    stale: Option(Stale),
+    started: Dict(String, Started),
+    running: Dict(String, Running),
+    background_cells: List(BackgroundCell),
+    probe_armed: Bool,
+    probe_seq: Int,
+    probe_outstanding: Option(Int),
+    probe_misses: Int,
+    probe_cpu: wedge.Window,
+    unresponsive: Option(wedge.Verdict),
+    greeted: Bool,
+    hello_by: Int,
+    busy: Bool,
+    quiescent: Bool,
+    bloated: Bool,
+    exited: Bool,
+    lost: Bool,
+    claims_by: Int,
+  )
+}
+
+/// The least state a driver needs: detached from its kernel, nothing
+/// running.
+pub fn detached(
+  owner: Pid,
+  link: link.Link,
+  host: fn(String, Dynamic) -> String,
+  kernel: String,
+) -> State {
+  State(
+    conn: None,
+    host:,
+    link:,
+    owner:,
+    active: None,
+    events: [],
+    groups: dict.new(),
+    external: 0,
+    awaited_external: 0,
+    external_jobs: [],
+    cells: 0,
+    target: None,
+    python: "",
+    bridge: "",
+    cwd: "",
+    remote: None,
+    spare: None,
+    modules: "",
+    run_dir: "",
+    kernel:,
+    token: "",
+    table: None,
+    grace: 0,
+    in_seq: 0,
+    acked: 0,
+    kack: 0,
+    kdropped: 0,
+    out: 0,
+    calls: dict.new(),
+    stopping: dict.new(),
+    asking: dict.new(),
+    bundle: None,
+    kernel_bundle: None,
+    retries: 0,
+    reattach: None,
+    flush_armed: False,
+    give_up: None,
+    stale: None,
+    started: dict.new(),
+    running: dict.new(),
+    background_cells: [],
+    probe_armed: False,
+    probe_seq: 0,
+    probe_outstanding: None,
+    probe_misses: 0,
+    probe_cpu: None,
+    unresponsive: None,
+    greeted: False,
+    hello_by: 0,
+    busy: False,
+    quiescent: False,
+    bloated: False,
+    exited: False,
+    lost: False,
+    claims_by: 0,
+  )
+}
+
+// ---- messages ----
+
+/// What callers ask a driver.
+pub type Request {
+  Execute(
+    reply: Subject(Result(String, Error)),
+    id: String,
+    data: String,
+    timeout: Int,
+    save: Option(String),
+  )
+  OsPid(reply: Subject(Result(Int, Nil)))
+  JobCount(reply: Subject(Int))
+  Observe(reply: Subject(Observation))
+  StopJob(reply: Subject(Result(Nil, StopError)), id: String)
+  OpenClaims(reply: Subject(Nil))
+  Ask(
+    reply: Subject(Result(String, String)),
+    kind: kernel_frame.AskKind,
+    fields: List(#(String, Json)),
+    within: Within,
+  )
+  Rebind(reply: Subject(Nil), host: fn(String, Dynamic) -> String)
+  Events(reply: Subject(List(String)))
+  GetStale(reply: Subject(Option(Stale)))
+  MarkStale(reply: Subject(Nil), reason: Stale)
+  StopJobs(reply: Subject(Result(List(String), String)))
+  Stop(reply: Subject(Result(Nil, String)))
+  Detach(reply: Subject(Nil))
+  Interrupt
+}
+
+/// How long an ask may wait: the deadline the last `open_claims` set, or a
+/// budget.
+pub type Within {
+  Claims
+  Within(Int)
+}
+
+/// What the driver's timers, workers, and launcher send it.
+pub type Tick {
+  CellDeadline(Reference)
+  CellKill(Reference)
+  ProbeTick
+  Backstop(id: String, token: Reference)
+  BackstopKill(id: String, token: Reference)
+  ReattachTimer(Reference)
+  HelloTimeout(Conn)
+  FlushAck
+  HostReply(id: String, reply: String)
+  AskTimeout(String)
+  StopTimeout(id: String, tag: Reference)
+  /// A zygote fork's identity, recorded before adoption can fail.
+  LaunchIdentity(fields: Dynamic, reply: Subject(Nil))
+}
+
+/// The subject callers address a driver by.
+pub fn requests(kernel: Kernel) -> Subject(Request) {
+  process.unsafely_create_subject(
+    kernel,
+    atom.to_dynamic(atom.create("albedo_kernel")),
+  )
+}
+
+/// The subject the driver's own timers and workers write to.
+pub fn ticks(kernel: Kernel) -> Subject(Tick) {
+  process.unsafely_create_subject(
+    kernel,
+    atom.to_dynamic(atom.create("albedo_kernel_tick")),
+  )
+}
+
+type Message {
+  FromCaller(Request)
+  FromTimer(Tick)
+  FromKernel(native.Event)
+  Down(process.Down)
+  Ignored
+}
+
+/// Owner events in the daemon log, printed as Erlang terms.
+type LogEvent {
+  KernelUnreachableAtAttach(kernel: String, reason: Trouble)
+  KernelBusyAtAttach(kernel: String)
+  KernelStartupFailed(kernel: String, error: Error)
+  KernelRefusedAttach(reason: Dynamic)
+  KernelUnreachable(kernel: String, orphan: Result(Result(Nil, String), Nil))
+  BridgeFailed(reason: String)
+  KernelSkew(kernel: String, found: Stale, protocol: Dynamic, bundle: Dynamic)
+  KernelAnsweringAgain(
+    kernel: String,
+    verdict: wedge.Verdict,
+    detail: ProbeDetail,
+  )
+  KernelUnresponsive(
+    kernel: String,
+    verdict: wedge.Verdict,
+    detail: ProbeDetail,
+  )
+  KernelWedged(kernel: String, why: Why, detail: ProbeDetail)
+  KernelRestart(kernel: String, cause: Cause)
+  JobCleanupFailed(id: String, cleanup: Dynamic)
+  KernelCleanupFailed(failures: Dynamic)
+  KernelLink(reason: String)
+  OwnerLost(String)
+  Escalated(String)
+  Wedged(String)
+  Restart(String)
+  StartupReaped(String)
+}
+
+type Trouble {
+  InvalidHandshake
+  Refused
+  ExitStatus(Int)
+  StartupTimeout
+  Stopped
+}
+
+type Cause {
+  MemoryCap
+}
+
+/// Why a kernel was ended past what bounded it.
+type Why {
+  Idle(wedge.Verdict)
+  Deadline(String)
+}
+
+type ProbeDetail {
+  ProbeDetail(
+    misses: Int,
+    silent_ms: Int,
+    cpu_ms: Option(Int),
+    cells: Int,
+    running: List(String),
+  )
+}
+
+// ---- callers ----
+
+/// Starts a driver for `boot` and waits until its kernel is ready, reachable
+/// later, or failed.
+pub fn start(boot: Boot) -> Result(Kernel, Error) {
+  let reply = process.new_subject()
+  let pid = process.spawn_unlinked(fn() { boot_driver(boot, reply) })
+  let monitor = process.monitor(pid)
+  let selector =
+    process.new_selector()
+    |> process.select(reply)
+    |> process.select_specific_monitor(monitor, fn(_) { Error(Lost) })
+  let result = process.selector_receive_forever(selector)
+  process.demonitor_process(monitor)
+  result
+}
+
+fn call(
+  kernel: Kernel,
+  make: fn(Subject(reply)) -> Request,
+) -> Result(reply, Nil) {
+  let reply = process.new_subject()
+  let monitor = process.monitor(kernel)
+  process.send(requests(kernel), make(reply))
+  let selector =
+    process.new_selector()
+    |> process.select_map(reply, Ok)
+    |> process.select_specific_monitor(monitor, fn(_) { Error(Nil) })
+  let result = process.selector_receive_forever(selector)
+  process.demonitor_process(monitor)
+  result
+}
+
+/// `save` is the source to save the cell with the frame that executes it.
+pub fn execute(
+  kernel: Kernel,
+  id: String,
+  data: String,
+  timeout: Int,
+  save: Option(String),
+) -> Result(String, Error) {
+  case call(kernel, Execute(_, id, data, timeout, save)) {
+    Ok(result) -> result
+    Error(Nil) -> Error(Lost)
+  }
+}
+
+/// Last published live cells and jobs. Unknown never means idle.
+pub fn live_work(kernel: Kernel) -> Result(Int, Nil) {
+  case published(kernel) {
+    Ok(facts) -> facts.live_work
+    Error(Nil) -> Error(Nil)
+  }
+}
+
+/// Whether the kernel holds more than its memory cap: the session recycles
+/// such a kernel when it rests, even where the pool would keep it resident.
+pub fn bloated(kernel: Kernel) -> Bool {
+  case published(kernel) {
+    Ok(facts) -> facts.bloated
+    Error(Nil) -> False
+  }
+}
+
+/// Background jobs whose groups are still owned, plus running cells. Zero
+/// when the kernel cannot answer.
+pub fn job_count(kernel: Kernel) -> Int {
+  case published(kernel) {
+    Ok(facts) -> facts.job_count
+    Error(Nil) -> call(kernel, JobCount) |> result.unwrap(0)
+  }
+}
+
+pub fn stop_job(kernel: Kernel, id: String) -> Result(Nil, StopError) {
+  case call(kernel, StopJob(_, id)) {
+    Ok(result) -> result
+    Error(Nil) -> Error(StopFailed("lost"))
+  }
+}
+
+/// The kernel's job book as the kernel's own JSON reply.
+pub fn job_list(kernel: Kernel) -> Result(String, String) {
+  ask(kernel, kernel_frame.JobList, [], Within(ask_timeout_ms))
+}
+
+/// One page of a job's output. `offset` is None for the page that ends it.
+pub fn job_read(
+  kernel: Kernel,
+  id: String,
+  offset: Option(Int),
+  limit: Int,
+) -> Result(String, String) {
+  let fields = [#("job", json.string(id)), #("limit", json.int(limit))]
+  let fields = case offset {
+    None -> fields
+    Some(at) -> [#("offset", json.int(at)), ..fields]
+  }
+  ask(kernel, kernel_frame.JobRead, fields, Within(ask_timeout_ms))
+}
+
+/// Starts the deadline every `cell_claim` until the next call shares, so one
+/// recovery waits at most a second however many calls it answers.
+pub fn open_claims(kernel: Kernel) -> Nil {
+  let _ = call(kernel, OpenClaims)
+  Nil
+}
+
+/// A cell whose call a restart lost: the kernel's done frame for it, after
+/// backgrounding it if it still runs, as the kernel's own JSON reply.
+pub fn cell_claim(kernel: Kernel, id: String) -> Result(String, String) {
+  ask(kernel, kernel_frame.CellClaim, [#("cell", json.string(id))], Claims)
+}
+
+fn ask(
+  kernel: Kernel,
+  kind: kernel_frame.AskKind,
+  fields: List(#(String, Json)),
+  within: Within,
+) -> Result(String, String) {
+  case call(kernel, Ask(_, kind, fields, within)) {
+    Ok(result) -> result
+    Error(Nil) -> Error("lost")
+  }
+}
+
+/// Drains up to 100 background completion notifications.
+pub fn events(kernel: Kernel) -> List(String) {
+  call(kernel, Events) |> result.unwrap([])
+}
+
+pub fn interrupt(kernel: Kernel) -> Nil {
+  process.send(requests(kernel), Interrupt)
+}
+
+/// Ends the kernel and every process group it owns. An error names what
+/// survived.
+pub fn stop(kernel: Kernel) -> Result(Nil, String) {
+  case call(kernel, Stop) {
+    Ok(result) -> result
+    Error(Nil) -> Error("kernel lost before its processes could be supervised")
+  }
+}
+
+/// Supervises the recorded identities directly, without attaching, staging a
+/// bundle, executing a host call, or starting a replacement namespace.
+pub fn stop_jobs(kernel: Kernel) -> Result(List(String), String) {
+  case call(kernel, StopJobs) {
+    Ok(result) -> result
+    Error(Nil) -> Error("lost")
+  }
+}
+
+/// Lets go of the kernel without ending it: the connection closes, the
+/// kernel keeps its namespace and jobs, and a later attach picks it up.
+pub fn detach(kernel: Kernel) -> Nil {
+  let _ = call(kernel, Detach)
+  Nil
+}
+
+/// Registers a closure to run when this kernel's job facts change. The
+/// driver sees every job frame, so a watching client learns a job started or
+/// ended without observing the kernel on a timer. The closure notifies. It
+/// never reads the kernel back.
+pub fn watch(kernel: Kernel, notify: fn() -> Nil) -> Nil {
+  registry.register(watchers(), kernel, notify)
+}
+
+/// A kernel handle the session dropped: nothing will publish its facts again.
+pub fn unwatch(kernel: Kernel) -> Nil {
+  registry.forget(watchers(), kernel)
+}
+
+pub fn alive(kernel: Kernel) -> Bool {
+  process.is_alive(kernel)
+}
+
+/// Why the kernel should be swapped, or None while it is current.
+pub fn stale(kernel: Kernel) -> Option(Stale) {
+  call(kernel, GetStale) |> result.unwrap(None)
+}
+
+/// The daemon found a reason the kernel no longer fits.
+pub fn mark_stale(kernel: Kernel, reason: Stale) -> Nil {
+  let _ = call(kernel, MarkStale(_, reason))
+  Nil
+}
+
+/// Last complete observation, even while the driver persists a host call.
+pub fn observation(kernel: Kernel) -> Result(Observation, Nil) {
+  case published(kernel) {
+    Ok(facts) -> Ok(facts.observation)
+    Error(Nil) -> {
+      let reply = process.new_subject()
+      let monitor = process.monitor(kernel)
+      process.send(requests(kernel), Observe(reply))
+      let selector =
+        process.new_selector()
+        |> process.select_map(reply, Ok)
+        |> process.select_specific_monitor(monitor, fn(_) { Error(Nil) })
+      let result =
+        process.selector_receive(selector, 1000) |> result.unwrap(Error(Nil))
+      process.demonitor_process(monitor)
+      result
+    }
+  }
+}
+
+/// The kernel's own process id, as it declared it. A remote kernel's pid
+/// means nothing to this machine.
+pub fn os_pid(kernel: Kernel) -> Result(Int, Nil) {
+  let found = case published(kernel) {
+    Ok(facts) -> facts.os_pid
+    Error(Nil) -> call(kernel, OsPid) |> result.unwrap(Error(Nil))
+  }
+  case found {
+    Ok(pid) if pid > 1 -> Ok(pid)
+    _ -> Error(Nil)
+  }
+}
+
+/// Swaps the live host RPC closure. A host call already in flight finishes
+/// on the closure it captured.
+pub fn rebind(
+  kernel: Kernel,
+  host: fn(String, Dynamic) -> String,
+) -> Result(Nil, Error) {
+  case call(kernel, Rebind(_, host)) {
+    Ok(Nil) -> Ok(Nil)
+    Error(Nil) -> Error(Lost)
+  }
+}
+
+/// Supervises a recorded kernel and its groups directly, then removes its
+/// run directory.
+pub fn stop_recorded(
+  record: link.Record,
+  remote: Option(Remote),
+) -> Result(Nil, String) {
+  let #(target, groups) = supervision.owned(record.owned)
+  case target {
+    None -> Error("recorded kernel has no verified process identity")
+    Some(target) -> {
+      let targets = [
+        supervision.target_spec("kernel", target),
+        ..supervision.job_specs(groups)
+      ]
+      case
+        supervision.verdict(supervision.supervise(
+          remote,
+          targets,
+          supervision.term_ms,
+          supervision.kill_ms,
+        ))
+      {
+        Ok(Nil) -> {
+          supervision.remove_run_dir(remote, record.run_dir)
+          Ok(Nil)
+        }
+        Error(reason) -> Error(reason)
+      }
+    }
+  }
+}
+
+pub fn start_spare(owner: Pid, modules: List(String)) -> Result(Spare, Error) {
+  spare.start(owner, modules, cleanup_spare) |> result.map_error(Unavailable)
+}
+
+pub fn stop_spare(spare: Spare) -> Result(Nil, String) {
+  spare.stop(spare)
+}
+
+pub fn spare_current(spare: Spare) -> Bool {
+  spare.current(spare)
+}
+
+/// Checked signals and process identity, with the kernel's stop authority.
+fn cleanup_spare(fields: Dynamic) -> Result(Nil, String) {
+  supervision.verdict(supervision.supervise(
+    None,
+    [supervision.target_spec("spare", supervision.target_of(fields))],
+    supervision.term_ms,
+    supervision.kill_ms,
+  ))
+}
+
+// ---- published facts ----
+
+type Published {
+  Published(
+    observation: Observation,
+    os_pid: Result(Int, Nil),
+    job_count: Int,
+    live_work: Result(Int, Nil),
+    bloated: Bool,
+  )
+}
+
+type Key {
+  Facts
+}
+
+fn table_key() -> Atom {
+  atom.create("albedo_kernel_observation_table")
+}
+
+/// The driver's last published facts, read from its table without asking it.
+fn published(kernel: Kernel) -> Result(Published, Nil) {
+  let key = table_key()
+  let entry =
+    process_info(kernel, #(atom.create("dictionary"), key))
+    |> term_codec.tuple
+  case entry {
+    Ok([_, table]) ->
+      case
+        albedo_protect.attempt(fn() { ets_lookup(unsafe_table(table), Facts) })
+      {
+        Ok([#(_, facts)]) -> Ok(facts)
+        _ -> Error(Nil)
+      }
+    _ -> Error(Nil)
+  }
+}
+
+fn publish_observation(state: State) -> State {
+  case state.table {
+    None -> Nil
+    Some(table) -> {
+      let count = job_count_value(state)
+      let _ =
+        ets_insert(table, #(
+          Facts,
+          Published(
+            observation: observation_value(state),
+            os_pid: os_pid_value(state),
+            job_count: count,
+            live_work: case state.quiescent {
+              True -> Ok(count)
+              False -> Error(Nil)
+            },
+            bloated: state.bloated,
+          ),
+        ))
+      Nil
+    }
+  }
+  state
+}
+
+/// Creates the driver's table, which other processes find through its
+/// process dictionary.
+fn own_table() -> Table {
+  let table =
+    ets_new(atom.create("albedo_kernel_observation_cache"), [
+      atom.create("set"),
+      atom.create("protected"),
+    ])
+  let _ = put(table_key(), table)
+  table
+}
+
+fn os_pid_value(state: State) -> Result(Int, Nil) {
+  case state.remote, state.target {
+    None, Some(supervision.Proc(pid: Some(pid), ..)) -> Ok(pid)
+    _, _ -> Error(Nil)
+  }
+}
+
+fn job_count_value(state: State) -> Int {
+  dict.size(state.groups) + state.external + state.cells
+}
+
+fn observation_value(state: State) -> Observation {
+  let background = background_cells(state)
+  let background_ids =
+    list.map(background, fn(cell) { cell.id }) |> set.from_list
+  let in_background = fn(cell: Option(String)) {
+    case cell {
+      Some(id) -> set.contains(background_ids, id)
+      None -> False
+    }
+  }
+  let child =
+    list.count(dict.values(state.groups), fn(group) {
+      in_background(group.cell)
+    })
+    + list.count(state.external_jobs, fn(job) { in_background(job.cell) })
+  let count =
+    list.length(background)
+    + dict.size(state.groups)
+    + int.max(list.length(state.external_jobs), state.external)
+    - child
+  let job_ids =
+    dict.keys(state.groups) |> list.sort(string.compare) |> list.take(200)
+  let unlisted =
+    int.max(
+      0,
+      state.awaited_external
+        - list.count(state.external_jobs, fn(job) { !job.service }),
+    )
+  Observation(
+    instance_id: state.kernel,
+    build: state.kernel_bundle,
+    linked: option.is_some(state.conn) && !state.busy,
+    stale: state.stale,
+    live_job_count: count,
+    job_ids:,
+    running_jobs: job_summaries(background, in_background, state),
+    awaited_remote_jobs: unlisted,
+    busy: state.busy,
+  )
+}
+
+/// Backgrounded cells first, then local job groups and remote jobs by id.
+fn job_summaries(
+  background: List(BackgroundCell),
+  in_background: fn(Option(String)) -> Bool,
+  state: State,
+) -> List(Job) {
+  let cells =
+    list.map(background, fn(cell) {
+      Job(
+        cell.id,
+        None,
+        scalars.take(cell.command, 4096),
+        False,
+        "cell",
+        None,
+        cell.started_at,
+      )
+    })
+  let parent = fn(cell: Option(String)) {
+    case in_background(cell) {
+      True -> cell
+      False -> None
+    }
+  }
+  let local =
+    dict.to_list(state.groups)
+    |> list.map(fn(entry) {
+      let #(id, group) = entry
+      let pid = case group.pid {
+        Some(pid) if pid > 0 -> Some(pid)
+        _ -> None
+      }
+      Job(
+        id,
+        pid,
+        scalars.take(group.command, 4096),
+        group.service,
+        "command",
+        parent(group.cell),
+        option.unwrap(group.started, 0),
+      )
+    })
+  let remote =
+    list.map(state.external_jobs, fn(job) {
+      Job(
+        job.id,
+        None,
+        scalars.take(job.command, 4096),
+        job.service,
+        "command",
+        parent(job.cell),
+        job.started,
+      )
+    })
+  let jobs =
+    list.append(local, remote)
+    |> list.sort(fn(a, b) { string.compare(a.id, b.id) })
+  list.append(cells, jobs) |> list.take(100)
+}
+
+/// The kernel's backgrounded cells sorted by id, then the cells kept to
+/// their deadline here that the kernel did not list.
+fn background_cells(state: State) -> List(BackgroundCell) {
+  let from_kernel =
+    list.sort(state.background_cells, fn(a, b) { string.compare(a.id, b.id) })
+  let seen = list.map(from_kernel, fn(cell) { cell.id }) |> set.from_list
+  let kept =
+    dict.to_list(state.running)
+    |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
+    |> list.filter(fn(entry) { !set.contains(seen, entry.0) })
+    |> list.map(fn(entry) {
+      let #(id, cell) = entry
+      BackgroundCell(
+        id,
+        case cell.title {
+          "" -> "python cell"
+          title -> title
+        },
+        cell.started_at,
+      )
+    })
+  list.append(from_kernel, kept)
+}
+
+/// A watching session publishes the kernel's facts, so it is told here
+/// rather than observing on a timer. Comparing the facts keeps a frame that
+/// changed nothing about them from waking it.
+fn notice(before: State, after: State) -> State {
+  case facts(before) == facts(after) {
+    True -> after
+    False -> {
+      let published = publish_observation(after)
+      registry.call(watchers(), process.self(), missing: Nil, crashed: Nil)
+      published
+    }
+  }
+}
+
+fn facts(state: State) -> Dynamic {
+  to_dynamic(#(
+    option.is_some(state.conn),
+    state.kernel_bundle,
+    state.stale,
+    state.groups,
+    #(state.external, state.awaited_external, state.external_jobs, state.cells),
+    state.background_cells,
+    dict.keys(state.running) |> list.sort(string.compare),
+    #(state.quiescent, state.bloated, state.target, state.busy),
+  ))
+}
+
+// ---- startup ----
+
+type Mode {
+  StartMode
+  AttachMode
+}
+
+fn boot_driver(boot: Boot, reply: Subject(Result(Kernel, Error))) -> Nil {
+  albedo_process.label("albedo_kernel", boot.kernel)
+  process.trap_exits(True)
+  let _ = process.monitor(boot.owner)
+  // What the record says the kernel owned, so a kernel found dead at this
+  // attach still has its groups ended.
+  let #(target, groups) = supervision.owned(boot.owned)
+  let state =
+    State(
+      ..detached(boot.owner, boot.link, boot.host, boot.kernel),
+      groups:,
+      target:,
+      python: boot.python,
+      bridge: boot.bridge,
+      cwd: boot.cwd,
+      remote: boot.remote,
+      spare: boot.spare,
+      modules: boot.modules,
+      run_dir: boot.run_dir,
+      token: boot.token,
+      table: Some(own_table()),
+      grace: boot.grace,
+      out: boot.out_seq,
+    )
+  let mode = case boot.fresh {
+    True -> StartMode
+    False -> AttachMode
+  }
+  case open_bridge(state, mode) {
+    Ok(opened) ->
+      startup(
+        opened,
+        mode,
+        reply,
+        albedo_clock.monotonic_ms() + startup_timeout_ms,
+      )
+    Error(reason) -> process.send(reply, Error(Unavailable(reason)))
+  }
+}
+
+/// A bridge that starts the kernel, or one that attaches to the running
+/// one. The attach frame goes first either way: the token, what we have
+/// seen, and how long the kernel may outlive a dropped connection. A remote
+/// kernel's bridge is the same argv run over ssh, so a dropped ssh
+/// connection is just a bridge that exited. A local kernel gets a relay.
+fn open_bridge(state: State, mode: Mode) -> Result(State, String) {
+  let socket_fits =
+    string.byte_size(state.run_dir) + string.byte_size("/" <> socket_name)
+    < sun_path
+  case state.remote {
+    None if socket_fits -> Ok(open_relay(state, mode))
+    _ -> {
+      let #(args, cd) = case mode {
+        StartMode -> #(["start", state.run_dir, state.modules], state.cwd)
+        AttachMode -> #(["attach", state.run_dir], "/")
+      }
+      // A remote bridge's command line is fixed (albedo_ssh.py builds and
+      // quotes it). Its arguments and folder go as the first frame instead.
+      let #(executable, argv, directory, environment, first) = case
+        state.remote
+      {
+        None -> #(
+          native.python(state.python, "bridge"),
+          ["-u", state.bridge, ..args],
+          cd,
+          child_environment.clean(),
+          [],
+        )
+        Some(Remote(commands, _)) -> {
+          let spec = case mode {
+            StartMode -> [
+              #("argv", json.array(args, json.string)),
+              #("cwd", json.string(cd)),
+            ]
+            AttachMode -> [#("argv", json.array(args, json.string))]
+          }
+          let #(ssh, ssh_args, ssh_environment) =
+            supervision.ssh_command(commands, commands.bridge)
+          #(ssh, ssh_args, "/", ssh_environment, [
+            json.object([#("bridge", json.object(spec))]) |> json.to_string,
+          ])
+        }
+      }
+      native.open(executable, [
+        native.Binary,
+        native.Packet(4),
+        native.UseStdio,
+        native.ExitStatus,
+        native.Hide,
+        native.Args(argv),
+        native.Cd(directory),
+        native.Env(environment),
+      ])
+      |> result.map(fn(port) { handshake(state, Bridge(port), first) })
+    }
+  }
+}
+
+/// The relay announces nothing, so the bundle a bridge would have announced
+/// is read here, from the tree the kernel starts from.
+fn open_relay(state: State, mode: Mode) -> State {
+  let cold = case mode {
+    StartMode -> {
+      ensure_run_dir(state.run_dir)
+      Some(launch.Cold(
+        state.python,
+        [
+          "-u",
+          native.join(native.dirname(state.bridge), "albedo_kernel.py"),
+          "--run",
+          state.run_dir,
+          state.modules,
+        ],
+        state.cwd,
+        state.token,
+      ))
+    }
+    AttachMode -> None
+  }
+  let socket = state.run_dir <> "/" <> socket_name
+  let owner = process.self()
+  let spec = spare.Spec(state.cwd, state.run_dir, state.modules, state.token)
+  let fallback = !python_tree.primary(state.bridge)
+  let chosen = state.spare
+  let kernel = state.kernel
+  let relay =
+    process.spawn_unlinked(fn() {
+      albedo_process.label("albedo_relay", kernel)
+      launch.relay(owner, socket, fn() {
+        case cold {
+          None -> 0
+          Some(cold) -> warm_launch(fallback, chosen, spec, cold, owner)
+        }
+      })
+    })
+  handshake(
+    State(..state, bundle: python_tree.digest(native.dirname(state.bridge))),
+    Relay(relay),
+    [],
+  )
+}
+
+fn warm_launch(
+  fallback: Bool,
+  chosen: Option(Spare),
+  spec: spare.Spec,
+  cold: launch.Cold,
+  owner: Pid,
+) -> Int {
+  launch.start(
+    fallback,
+    chosen,
+    fn() {
+      spare.fork(spec, cleanup_spare, fn(fields) {
+        remember_launch(owner, fields)
+      })
+    },
+    fn(chosen) { spare.adopt(chosen, spec) },
+    fn() { launch.cold(cold) },
+  )
+}
+
+/// The driver records a direct fork before adoption can fail. A failed
+/// launch then uses the existing checked cleanup and durable reconciliation.
+fn remember_launch(owner: Pid, fields: Dynamic) -> Result(Nil, Nil) {
+  let monitor = process.monitor(owner)
+  let reply = process.new_subject()
+  process.send(ticks(owner), LaunchIdentity(fields, reply))
+  let selector =
+    process.new_selector()
+    |> process.select_map(reply, fn(_) { Ok(Nil) })
+    |> process.select_specific_monitor(monitor, fn(_) { Error(Nil) })
+  let result = process.selector_receive_forever(selector)
+  process.demonitor_process(monitor)
+  result
+}
+
+/// The kernel chdirs into its run directory before anything else, so the
+/// daemon makes it rather than trusting the entry script to: a replaced or
+/// older entry script skips that step.
+fn ensure_run_dir(run_dir: String) -> Nil {
+  let assert True = native.ok(native.ensure_dir(native.join(run_dir, "x")))
+    as "kernel run directory could not be made"
+  let _ = native.change_mode(run_dir, 0o700)
+  Nil
+}
+
+fn handshake(state: State, conn: Conn, first: List(String)) -> State {
+  let attach =
+    json.object([
+      #(
+        "attach",
+        json.object([
+          #("kernel", json.string(state.kernel)),
+          #("token", json.string(state.token)),
+          #("ack", json.int(state.in_seq)),
+          #("grace", json.int(state.grace)),
+        ]),
+      ),
+    ])
+    |> json.to_string
+  list.each(list.append(first, [attach]), fn(frame) {
+    conn_send(conn, bytes_tree.from_string(frame))
+  })
+  State(
+    ..state,
+    conn: Some(conn),
+    acked: state.in_seq,
+    greeted: False,
+    hello_by: albedo_clock.monotonic_ms()
+      + albedo_clock.delay_ms(reattach_max_ms),
+  )
+}
+
+/// A fresh local kernel that reached ready on the bundle its relay hashed
+/// has its tree saved for fallback boots.
+fn keep_good(state: State) -> Nil {
+  case state.remote, state.bundle, state.kernel_bundle {
+    None, Some(bundle), Some(declared) if bundle == declared ->
+      python_tree.keep(state.bridge, bundle)
+    _, _, _ -> Nil
+  }
+}
+
+type Startup {
+  StartTick(Tick)
+  StartKernel(native.Event)
+  StartDown
+}
+
+/// Plugin setup can call the host or start a job before the ready
+/// handshake. Admission and ownership stay responsive through the same
+/// absolute boot deadline.
+fn startup(
+  state: State,
+  mode: Mode,
+  reply: Subject(Result(Kernel, Error)),
+  deadline: Int,
+) -> Nil {
+  let after =
+    int.max(
+      1,
+      hello_deadline(state, mode, deadline) - albedo_clock.monotonic_ms(),
+    )
+  let selector =
+    process.new_selector()
+    |> process.select_map(ticks(process.self()), StartTick)
+    |> select_conn(state.conn, StartKernel)
+    |> process.select_monitors(fn(_) { StartDown })
+  let attach = mode == AttachMode
+  let remote = option.is_some(state.remote)
+  case process.selector_receive(selector, after) {
+    Ok(StartTick(LaunchIdentity(fields, identity))) -> {
+      let target = supervision.target_of(fields)
+      link_record(state, identity_fields(target, None))
+      process.send(identity, Nil)
+      startup(State(..state, target: Some(target)), mode, reply, deadline)
+    }
+    Ok(StartTick(HostReply(id, answer))) ->
+      startup(host_reply(id, answer, state), mode, reply, deadline)
+    Ok(StartTick(FlushAck)) -> startup(flush_ack(state), mode, reply, deadline)
+    Ok(StartTick(_)) -> startup(state, mode, reply, deadline)
+    Ok(StartKernel(native.Data(data))) ->
+      case bit_array.byte_size(data) <= max_frame {
+        True -> startup_frame(data, state, mode, reply, deadline)
+        False -> bad_handshake(state, attach, reply)
+      }
+    Ok(StartKernel(native.Eol(_))) | Ok(StartKernel(native.NoEol(_))) ->
+      bad_handshake(state, attach, reply)
+    Ok(StartKernel(native.Exited(status))) -> {
+      let state = State(..state, conn: None)
+      case status {
+        _ if attach && status == gone_status ->
+          case gone(state) {
+            True -> startup_fail(state, reply, Lost)
+            False -> unreachable(state, reply, Refused)
+          }
+        // Only "no kernel there" or a refusal proves a recorded kernel gone.
+        // Any other end of an attach (ssh down, a socket that refuses us for
+        // another reason, a timeout) is a connection that dropped: the
+        // kernel stays ours and is attached again in the background.
+        _ if attach -> unreachable(state, reply, ExitStatus(status))
+        _ if status == no_folder && remote ->
+          startup_fail(
+            state,
+            reply,
+            Unavailable(state.cwd <> " is not a folder there"),
+          )
+        _ if status == ssh_failed && remote ->
+          startup_fail(
+            state,
+            reply,
+            Unavailable("ssh to the kernel's host failed"),
+          )
+        _ -> startup_fail(state, reply, Unavailable("python exited at startup"))
+      }
+    }
+    Ok(StartKernel(_)) -> startup(state, mode, reply, deadline)
+    Ok(StartDown) if attach -> {
+      // The daemon is stopping: let the kernel be, as a detach would.
+      conn_close(state.conn)
+      process.send(
+        reply,
+        Error(Unavailable("kernel owner stopped during attach")),
+      )
+    }
+    Ok(StartDown) -> startup_fail(state, reply, Lost)
+    Error(Nil) ->
+      case mode {
+        AttachMode if !state.greeted && !remote ->
+          no_hello_at_attach(state, reply)
+        AttachMode -> unreachable(state, reply, StartupTimeout)
+        StartMode ->
+          startup_fail(state, reply, Unavailable("python startup timed out"))
+      }
+  }
+}
+
+fn bad_handshake(
+  state: State,
+  attach: Bool,
+  reply: Subject(Result(Kernel, Error)),
+) -> Nil {
+  case attach {
+    True -> unreachable(state, reply, InvalidHandshake)
+    False -> startup_fail(state, reply, Unavailable("invalid kernel handshake"))
+  }
+}
+
+fn startup_frame(
+  data: BitArray,
+  state: State,
+  mode: Mode,
+  reply: Subject(Result(Kernel, Error)),
+  deadline: Int,
+) -> Nil {
+  case read_wire(data, state) {
+    WFrame(frame, next) ->
+      case frame.kind {
+        kernel_frame.Ready -> {
+          let next =
+            State(..next, target: Some(supervision.target_of(frame.body)))
+          case mode, next.stale {
+            // A kernel booted now from the current bundle can only be stale
+            // when this daemon and that bundle disagree: swapping it would
+            // boot another just like it, forever.
+            StartMode, Some(stale) ->
+              startup_fail(next, reply, Unavailable(out_of_step(stale)))
+            StartMode, None -> {
+              keep_good(next)
+              started(next, reply)
+            }
+            AttachMode, _ -> started(next, reply)
+          }
+        }
+        kernel_frame.StartupError ->
+          case decode.run(frame.body, decode.at(["message"], decode.string)) {
+            Ok(message) -> startup_fail(next, reply, Unavailable(message))
+            Error(_) ->
+              startup(handle_frame(frame, next), mode, reply, deadline)
+          }
+        _ -> startup(handle_frame(frame, next), mode, reply, deadline)
+      }
+    WHello(greeting, next) -> {
+      let next = hello(greeting, next)
+      let ready =
+        decode.run(greeting, decode.at(["ready"], decode.bool)) == Ok(True)
+      case ready && mode == AttachMode {
+        True -> started(next, reply)
+        False -> startup(next, mode, reply, deadline)
+      }
+    }
+    WRefused(_, next) -> startup_fail(next, reply, Lost)
+    WSkip(next) | WPong(_, next) -> startup(next, mode, reply, deadline)
+    WInvalid -> bad_handshake(state, mode == AttachMode, reply)
+  }
+}
+
+fn out_of_step(stale: Stale) -> String {
+  case stale {
+    Protocol ->
+      "the python kernel speaks another protocol than this daemon: albedo's python bundle and daemon are out of step; reinstall or rebuild albedo"
+    _ ->
+      "the python kernel reports another bundle than its bridge: albedo's python files changed while it booted, or are out of step; try again"
+  }
+}
+
+fn started(state: State, reply: Subject(Result(Kernel, Error))) -> Nil {
+  let state = publish_observation(state)
+  process.send(reply, Ok(process.self()))
+  serve(state)
+}
+
+/// A kernel on record that did not answer this attach and was not proved
+/// gone: the session gets it at once, reattaching, and the attach goes on in
+/// the background.
+fn unreachable(
+  state: State,
+  reply: Subject(Result(Kernel, Error)),
+  reason: Trouble,
+) -> Nil {
+  conn_close(state.conn)
+  native.log(KernelUnreachableAtAttach(state.kernel, reason))
+  started(lost_at(reattach_later(State(..state, conn: None))), reply)
+}
+
+/// A local kernel that accepted the attach but sent no hello: one whose
+/// process is gone is gone, a stopped one is unreachable, and a busy one is
+/// handed to the session as is, its hello still awaited on this connection.
+fn no_hello_at_attach(
+  state: State,
+  reply: Subject(Result(Kernel, Error)),
+) -> Nil {
+  case recovery.no_hello(held_up(state)) {
+    recovery.ConfirmLoss -> startup_fail(state, reply, Lost)
+    recovery.RetryConnection -> unreachable(state, reply, Stopped)
+    recovery.AwaitHello -> {
+      native.log(KernelBusyAtAttach(state.kernel))
+      started(await_hello(State(..state, busy: True)), reply)
+    }
+  }
+}
+
+fn startup_fail(
+  state: State,
+  reply: Subject(Result(Kernel, Error)),
+  error: Error,
+) -> Nil {
+  let reported = with_log_tail(state, error)
+  native.log(KernelStartupFailed(state.kernel, reported))
+  reap_start(State(..state, lost: error == Lost))
+  process.send(reply, Error(reported))
+}
+
+/// A local kernel's stderr goes to kernel.log until its own capture starts,
+/// so a traceback at startup is there and nowhere else.
+fn read_log(state: State) -> Result(String, Nil) {
+  case state.remote {
+    Some(_) -> Error(Nil)
+    None ->
+      case read_file(native.join(state.run_dir, "kernel.log")) {
+        Ok(log) if log != <<>> -> Ok(log_tail(log))
+        _ -> Error(Nil)
+      }
+  }
+}
+
+fn with_log_tail(state: State, error: Error) -> Error {
+  case error {
+    Unavailable(message) ->
+      case read_log(state) {
+        Ok(tail) -> Unavailable(message <> ": " <> tail)
+        Error(Nil) -> error
+      }
+    _ -> error
+  }
+}
+
+/// The line of kernel.log that says why the kernel died, when it says.
+fn death_note(state: State) -> Option(String) {
+  case read_log(state) {
+    Error(Nil) -> None
+    Ok(tail) -> {
+      let lines =
+        lines(tail) |> list.map(string.trim) |> list.filter(fn(l) { l != "" })
+      let fatal =
+        list.filter(lines, fn(line) {
+          string.contains(line, "Fatal Python error:")
+          || string.contains(line, "received SIG")
+        })
+      case list.last(fatal), list.last(lines) {
+        Ok(line), _ | Error(Nil), Ok(line) -> Some(scalars.take(line, 200))
+        Error(Nil), Error(Nil) -> None
+      }
+    }
+  }
+}
+
+/// Lines split at `\n`. Callers trim them, which drops a `\r` too.
+fn lines(text: String) -> List(String) {
+  string.split(text, "\n")
+}
+
+/// The last lines of the log that fit in the tail's bytes, as valid text.
+fn log_tail(log: BitArray) -> String {
+  let size = bit_array.byte_size(log)
+  let tail = case size > log_tail_bytes {
+    True -> {
+      let cut =
+        bit_array.slice(log, size - log_tail_bytes, log_tail_bytes)
+        |> result.unwrap(<<>>)
+      case split_once(cut, <<"\n">>) {
+        [_, rest] -> rest
+        _ -> cut
+      }
+    }
+    False -> log
+  }
+  case bit_array.to_string(tail) {
+    Ok(text) -> string.trim(text)
+    Error(Nil) -> "(kernel.log is not text)"
+  }
+}
+
+// ---- the loop ----
+
+/// Runs the driver loop in the calling process. Test supports start a
+/// driver this way with a hand-built state.
+pub fn serve(state: State) -> Nil {
+  case state.table {
+    Some(_) -> loop(state)
+    None -> loop(State(..state, table: Some(own_table())))
+  }
+}
+
+fn select_conn(
+  selector: process.Selector(message),
+  conn: Option(Conn),
+  mapping: fn(native.Event) -> message,
+) -> process.Selector(message) {
+  case conn {
+    Some(conn) -> native.select(selector, conn_dynamic(conn), mapping)
+    None -> selector
+  }
+}
+
+fn loop(state: State) -> Nil {
+  let state = arm_probe(state)
+  let selector =
+    process.new_selector()
+    |> process.select_map(requests(process.self()), FromCaller)
+    |> process.select_map(ticks(process.self()), FromTimer)
+    |> select_conn(state.conn, FromKernel)
+    |> process.select_monitors(Down)
+    |> process.select_other(fn(_) { Ignored })
+  case process.selector_receive(selector, albedo_clock.delay_ms(100)) {
+    Ok(FromCaller(request)) -> requested(request, state)
+    Ok(FromTimer(tick)) -> ticked(tick, state)
+    Ok(FromKernel(event)) -> kernel_event(event, state)
+    Ok(Down(down)) -> caller_down(down, state)
+    Ok(Ignored) -> loop(state)
+    Error(Nil) -> {
+      // Drop frame decoding and host-call garbage after a quiet burst.
+      let _ = native.hibernate()
+      loop(state)
+    }
+  }
+}
+
+fn requested(request: Request, state: State) -> Nil {
+  case request {
+    Execute(reply, id, data, timeout, save) ->
+      case state.active {
+        Some(_) -> {
+          process.send(reply, Error(Busy))
+          loop(state)
+        }
+        None -> {
+          let cell = option.map(save, fn(source) { #(id, source) })
+          case send_encoded(data, state, cell) {
+            Ok(sent) -> {
+              let tag = reference.new()
+              let timer =
+                albedo_clock.send_after(
+                  ticks(process.self()),
+                  timeout,
+                  CellDeadline(tag),
+                )
+              let caller = monitor_subject(reply)
+              let sent =
+                State(
+                  ..sent,
+                  active: Some(Active(reply, tag, timer, caller, id)),
+                )
+              loop(starting(id, data, timeout, sent))
+            }
+            Error(#(reason, kept)) -> {
+              process.send(reply, Error(Unavailable(persistence_error(reason))))
+              loop(kept)
+            }
+          }
+        }
+      }
+    OsPid(reply) -> {
+      process.send(reply, os_pid_value(state))
+      loop(state)
+    }
+    JobCount(reply) -> {
+      process.send(reply, job_count_value(state))
+      loop(state)
+    }
+    Observe(reply) -> {
+      process.send(reply, observation_value(state))
+      loop(state)
+    }
+    StopJob(reply, id) -> stop_one_job(reply, id, state)
+    Ask(reply, _, _, _) if state.conn == None -> {
+      process.send(reply, Error("kernel is unreachable"))
+      loop(state)
+    }
+    OpenClaims(reply) -> {
+      process.send(reply, Nil)
+      loop(
+        State(
+          ..state,
+          claims_by: albedo_clock.monotonic_ms() + claim_timeout_ms,
+        ),
+      )
+    }
+    Ask(reply, kind, fields, Claims) -> {
+      case recovery.claim_wait(state.claims_by, albedo_clock.monotonic_ms()) {
+        Ok(left) ->
+          process.send(
+            requests(process.self()),
+            Ask(reply, kind, fields, Within(left)),
+          )
+        Error(Nil) ->
+          process.send(reply, Error("the recovery's claim deadline passed"))
+      }
+      loop(state)
+    }
+    Ask(reply, kind, fields, Within(timeout)) -> {
+      // The caller is not monitored: a dead caller only costs a reply
+      // nobody reads.
+      let rid = "ask-" <> int.to_string(native.unique())
+      let frame =
+        json.object([
+          #("type", json.string(kernel_frame.ask_name(kind))),
+          #("id", json.string(rid)),
+          ..fields
+        ])
+      case send(frame, state) {
+        Ok(sent) -> {
+          let timer =
+            albedo_clock.send_after(
+              ticks(process.self()),
+              timeout,
+              AskTimeout(rid),
+            )
+          loop(
+            State(
+              ..sent,
+              asking: dict.insert(sent.asking, rid, Asker(reply, timer)),
+            ),
+          )
+        }
+        Error(#(reason, kept)) -> {
+          process.send(reply, Error(persistence_error(reason)))
+          loop(kept)
+        }
+      }
+    }
+    Rebind(reply, host) -> {
+      process.send(reply, Nil)
+      loop(State(..state, host:))
+    }
+    Events(reply) -> {
+      process.send(reply, list.reverse(state.events))
+      loop(State(..state, events: []))
+    }
+    GetStale(reply) -> {
+      process.send(reply, state.stale)
+      loop(state)
+    }
+    MarkStale(reply, reason) -> {
+      let next = case state.stale {
+        None -> publish_observation(State(..state, stale: Some(reason)))
+        Some(_) -> state
+      }
+      process.send(reply, Nil)
+      loop(next)
+    }
+    StopJobs(reply) ->
+      case shutdown_state(state, supervision.term_ms, supervision.kill_ms) {
+        #(Ok(Nil), _, jobs) ->
+          process.send(
+            reply,
+            Ok(dict.keys(jobs) |> list.sort(string.compare) |> list.take(200)),
+          )
+        #(Error(reason), retained, _) -> {
+          process.send(reply, Error(reason))
+          loop(notice(state, retained))
+        }
+      }
+    Stop(reply) ->
+      case shutdown_state(state, supervision.term_ms, supervision.kill_ms) {
+        #(Ok(Nil), _, _) -> process.send(reply, Ok(Nil))
+        #(Error(reason), retained, _) -> {
+          process.send(reply, Error(reason))
+          loop(notice(state, retained))
+        }
+      }
+    Detach(reply) -> {
+      conn_close(state.conn)
+      process.send(reply, Nil)
+    }
+    Interrupt -> loop(interrupt_active(state, "cancelled"))
+  }
+}
+
+fn stop_one_job(
+  reply: Subject(Result(Nil, StopError)),
+  id: String,
+  state: State,
+) -> Nil {
+  case dict.get(state.groups, id) {
+    Ok(group) -> {
+      let answer =
+        supervision.verdict(supervision.supervise(
+          state.remote,
+          [supervision.target_spec("job " <> id, group)],
+          supervision.term_ms,
+          supervision.kill_ms,
+        ))
+      process.send(reply, result.map_error(answer, StopFailed))
+      loop(state)
+    }
+    Error(Nil) -> {
+      let known =
+        list.append(
+          list.map(state.external_jobs, fn(job) { job.id }),
+          list.map(background_cells(state), fn(cell) { cell.id }),
+        )
+      case list.contains(known, id), state.conn {
+        False, _ -> {
+          process.send(reply, Error(JobNotFound))
+          loop(state)
+        }
+        True, None -> {
+          process.send(reply, Error(StopFailed("kernel is unreachable")))
+          loop(state)
+        }
+        True, Some(_) ->
+          case
+            send(
+              json.object([
+                #("type", json.string("job_stop")),
+                #("id", json.string(id)),
+              ]),
+              state,
+            )
+          {
+            Ok(sent) -> {
+              let tag = reference.new()
+              let timer =
+                albedo_clock.send_after(
+                  ticks(process.self()),
+                  remote_stop_timeout_ms,
+                  StopTimeout(id, tag),
+                )
+              let waiter = StopWaiter(reply, tag, timer, monitor_subject(reply))
+              let waiters = dict.get(sent.stopping, id) |> result.unwrap([])
+              loop(
+                State(
+                  ..sent,
+                  stopping: dict.insert(sent.stopping, id, [waiter, ..waiters]),
+                ),
+              )
+            }
+            Error(#(reason, kept)) -> {
+              process.send(reply, Error(StopFailed(persistence_error(reason))))
+              loop(kept)
+            }
+          }
+      }
+    }
+  }
+}
+
+fn ticked(tick: Tick, state: State) -> Nil {
+  let unreachable_now = state.conn == None || state.busy
+  case tick {
+    CellDeadline(tag) ->
+      case state.active {
+        Some(active) if active.tag == tag && unreachable_now ->
+          // Nobody can hear the cell right now. It keeps running. The
+          // interrupt waits in the outbox (or the busy kernel's socket) and
+          // its result is journaled when it arrives.
+          loop(answer_detached(interrupt_active(state, "deadline")))
+        Some(active) if active.tag == tag ->
+          loop(interrupt_active(state, "deadline"))
+        _ -> loop(state)
+      }
+    CellKill(tag) ->
+      case state.active {
+        Some(active) if active.tag == tag && unreachable_now ->
+          loop(answer_detached(state))
+        // The kernel could not even answer a probe: the caller is told why,
+        // and what to expect, rather than that the kernel is lost.
+        Some(active) if active.tag == tag && state.unresponsive != None ->
+          wedged(Deadline(active.id), state)
+        Some(active) if active.tag == tag -> {
+          // A forced stop loses the execution. Its groups are supervised
+          // before the caller is answered, so the kernel is gone by then.
+          process.demonitor_process(active.caller)
+          report(Escalated, shutdown(state, escalate_term_ms, escalate_kill_ms))
+          process.send(active.reply, Error(Lost))
+        }
+        _ -> loop(state)
+      }
+    ProbeTick ->
+      case probe_tick(State(..state, probe_armed: False)) {
+        Over -> Nil
+        Continued(next) -> loop(notice(state, next))
+      }
+    Backstop(id, token) -> loop(backstop(id, token, state))
+    BackstopKill(id, token) ->
+      case dict.get(state.running, id) {
+        Ok(cell) if cell.timer == token -> wedged(Deadline(id), state)
+        // It ended between the interrupt and now, or went to the background
+        // again since: nothing to do.
+        _ -> loop(state)
+      }
+    ReattachTimer(token) ->
+      case
+        recovery.accepts_timer(
+          recovery.ReattachTimer(state.reattach, state.conn != None),
+          token,
+        )
+      {
+        True -> reattach(State(..state, reattach: None))
+        False -> loop(state)
+      }
+    HelloTimeout(conn) ->
+      case state.conn == Some(conn) && !state.greeted {
+        True -> no_hello(state)
+        False -> loop(state)
+      }
+    FlushAck -> loop(flush_ack(state))
+    HostReply(id, answer) -> loop(host_reply(id, answer, state))
+    AskTimeout(rid) ->
+      case dict.get(state.asking, rid) {
+        Error(Nil) -> loop(state)
+        Ok(asker) -> {
+          process.send(asker.reply, Error("the kernel did not answer in time"))
+          loop(State(..state, asking: dict.delete(state.asking, rid)))
+        }
+      }
+    StopTimeout(id, tag) -> {
+      let waiters = dict.get(state.stopping, id) |> result.unwrap([])
+      case list.partition(waiters, fn(waiter) { waiter.tag == tag }) {
+        #([waiter], remaining) -> {
+          process.demonitor_process(waiter.caller)
+          process.send(
+            waiter.reply,
+            Error(StopFailed("remote job stop was not confirmed after 15s")),
+          )
+          let stopping = case remaining {
+            [] -> dict.delete(state.stopping, id)
+            _ -> dict.insert(state.stopping, id, remaining)
+          }
+          loop(State(..state, stopping:))
+        }
+        _ -> loop(state)
+      }
+    }
+    // A launch that reports after startup has nobody to record it.
+    LaunchIdentity(_, _) -> loop(state)
+  }
+}
+
+fn kernel_event(event: native.Event, state: State) -> Nil {
+  case event {
+    native.Data(data) ->
+      case bit_array.byte_size(data) <= max_frame {
+        False -> abandon(state)
+        True ->
+          case read_wire(data, state) {
+            WFrame(frame, next) ->
+              case restarts(frame) {
+                True -> restart(frame, next)
+                False -> loop(notice(next, handle_frame(frame, next)))
+              }
+            WHello(greeting, next) -> loop(notice(next, hello(greeting, next)))
+            WPong(seq, next) -> loop(probe_answered(seq, next))
+            WRefused(reason, next) -> {
+              native.log(KernelRefusedAttach(reason))
+              abandon(next)
+            }
+            WSkip(next) -> loop(next)
+            WInvalid -> abandon(state)
+          }
+      }
+    native.Eol(_) | native.NoEol(_) -> abandon(state)
+    native.Exited(status) -> bridge_lost(state, status == gone_status)
+    native.Closed | native.Other(_) -> loop(state)
+  }
+}
+
+fn caller_down(down: process.Down, state: State) -> Nil {
+  case state.active {
+    Some(active) if active.caller == down.monitor ->
+      loop(interrupt_active(state, "cancelled"))
+    _ ->
+      case remove_stop_caller(down.monitor, state) {
+        Ok(next) -> loop(next)
+        // The owner, or anything else this driver watched: let the kernel
+        // and its jobs go.
+        Error(Nil) -> abandon(state)
+      }
+  }
+}
+
+// ---- connection loss and reattach ----
+
+/// The connection went away. "Gone" from the bridge says the kernel is gone
+/// too. Anything else is a dropped connection, and the kernel is attached
+/// again.
+fn bridge_lost(state: State, gone_reported: Bool) -> Nil {
+  case gone_reported && gone(state) {
+    True ->
+      abandon(notice(
+        state,
+        State(..state, conn: None, exited: True, lost: True),
+      ))
+    False -> {
+      let lost =
+        lost_at(reattach_later(State(..state, conn: None, busy: False)))
+      loop(notice(state, lost))
+    }
+  }
+}
+
+/// Arms the one reattach timer. Only the message carrying the latest token
+/// is acted on, so a timer armed for an earlier loss cannot spend a later
+/// try.
+fn reattach_later(state: State) -> State {
+  let token = reference.new()
+  let _ =
+    albedo_clock.send_after(
+      ticks(process.self()),
+      backoff(state),
+      ReattachTimer(token),
+    )
+  State(..state, reattach: Some(token))
+}
+
+fn place(state: State) -> recovery.Place {
+  case state.remote {
+    None -> recovery.Local
+    Some(_) -> recovery.Remote
+  }
+}
+
+/// Remote grace starts once. Later connection failures cannot extend it.
+fn lost_at(state: State) -> State {
+  State(
+    ..state,
+    give_up: recovery.lost_at(
+      place(state),
+      state.give_up,
+      state.grace,
+      albedo_clock.monotonic_ms(),
+    ),
+  )
+}
+
+fn backoff(state: State) -> Int {
+  recovery.backoff(place(state), state.retries)
+}
+
+fn reattach(state: State) -> Nil {
+  case
+    recovery.reattach(
+      place(state),
+      state.retries,
+      state.give_up,
+      albedo_clock.monotonic_ms(),
+    )
+  {
+    recovery.Expire -> expire(state)
+    recovery.Orphan -> {
+      native.log(KernelUnreachable(state.kernel, link_orphan(state)))
+      let _ = release(state)
+      Nil
+    }
+    recovery.AttachAgain -> attach_again(state)
+  }
+}
+
+/// A remote kernel unreachable for longer than its grace has exited by
+/// itself and reaped its own jobs: forget it without reaching for the host.
+fn expire(state: State) -> Nil {
+  let _ = link_forget(release(state))
+  Nil
+}
+
+/// Stops owning the kernel without touching it: a waiting cell hears it is
+/// lost.
+fn release(state: State) -> State {
+  case state.active {
+    Some(active) -> {
+      let _ = process.cancel_timer(active.timer)
+      process.demonitor_process(active.caller)
+      process.send(active.reply, Error(Lost))
+    }
+    None -> Nil
+  }
+  state
+}
+
+fn attach_again(state: State) -> Nil {
+  let tried = State(..state, retries: state.retries + 1)
+  case open_bridge(state, AttachMode) {
+    Ok(opened) ->
+      loop(notice(state, await_hello(State(..opened, retries: tried.retries))))
+    Error(reason) -> {
+      native.log(BridgeFailed(reason))
+      loop(reattach_later(tried))
+    }
+  }
+}
+
+/// No hello on an open local connection. A kernel whose process is gone is
+/// let go as one the bridge found gone. A stopped one counts as a failed
+/// try, so its tries run out. A busy one (a long call holding the GIL, say)
+/// is waited for on this connection without spending tries, since ending it
+/// would lose its computation.
+fn no_hello(state: State) -> Nil {
+  case recovery.no_hello(held_up(state)) {
+    recovery.ConfirmLoss -> {
+      conn_close(state.conn)
+      bridge_lost(state, True)
+    }
+    recovery.RetryConnection -> {
+      conn_close(state.conn)
+      bridge_lost(state, False)
+    }
+    recovery.AwaitHello ->
+      loop(notice(state, await_hello(State(..state, busy: True))))
+  }
+}
+
+fn local_pid(state: State) -> Option(Int) {
+  case state.target {
+    Some(supervision.Proc(pid: Some(pid), ..)) if pid > 1 -> Some(pid)
+    _ -> None
+  }
+}
+
+/// Whether "no kernel there" is proof. A local kernel whose process is
+/// still there is not gone: macOS refuses a connect once a kernel that
+/// stopped accepting has a full backlog, which Linux does not refuse.
+fn gone(state: State) -> Bool {
+  case state.remote, local_pid(state) {
+    None, Some(pid) ->
+      recovery.confirmed_gone(recovery.Local, process_probe.exists(pid))
+    _, _ -> True
+  }
+}
+
+/// What the recorded process is doing: gone, stopped, or busy (anything
+/// else, including a state that could not be read).
+fn held_up(state: State) -> recovery.Reachability {
+  case local_pid(state) {
+    Some(pid) -> process_probe.reachability(pid)
+    None -> recovery.Busy
+  }
+}
+
+/// A local kernel greets at once. One that does not is looked at again
+/// after the longest backoff. A remote attach waits on ssh.
+fn await_hello(state: State) -> State {
+  case state.remote, state.conn {
+    None, Some(conn) -> {
+      let _ =
+        albedo_clock.send_after(
+          ticks(process.self()),
+          reattach_max_ms,
+          HelloTimeout(conn),
+        )
+      state
+    }
+    _, _ -> state
+  }
+}
+
+fn hello_deadline(state: State, mode: Mode, deadline: Int) -> Int {
+  recovery.hello_deadline(
+    place(state),
+    mode == AttachMode && !state.greeted,
+    state.hello_by,
+    deadline,
+  )
+}
+
+// ---- the wire ----
+
+type Wired {
+  WFrame(kernel_frame.Frame, State)
+  WHello(Dynamic, State)
+  WPong(Int, State)
+  WRefused(Dynamic, State)
+  WSkip(State)
+  WInvalid
+}
+
+/// One message from the connection, decoded and unwrapped (`wire.gleam`).
+fn read_wire(data: BitArray, state: State) -> Wired {
+  case wire.decode(data) {
+    wire.Framed(seq, ack, frame) -> {
+      let next = acknowledged(ack, state)
+      case seq > next.in_seq {
+        True ->
+          WFrame(
+            kernel_frame.read(frame),
+            schedule_ack(State(..next, in_seq: seq)),
+          )
+        False -> WSkip(schedule_ack(next))
+      }
+    }
+    wire.Acked(ack) -> WSkip(acknowledged(ack, state))
+    wire.Pong(seq) -> WPong(seq, state)
+    wire.Hello(greeting) -> WHello(greeting, state)
+    wire.BridgeBundle(bundle) ->
+      WSkip(
+        State(
+          ..state,
+          bundle: decode.run(bundle, decode.string) |> option.from_result,
+        ),
+      )
+    wire.Refused(reason) -> WRefused(reason, state)
+    wire.Invalid -> WInvalid
+  }
+}
+
+/// The kernel has everything up to `ack`. The next frame the outbox saves
+/// drops those from it in the same commit. Until then they would only be
+/// resent, and the kernel drops frames it has seen.
+fn acknowledged(ack: Option(Int), state: State) -> State {
+  case ack {
+    Some(ack) if ack > state.kack -> State(..state, kack: ack)
+    _ -> state
+  }
+}
+
+fn schedule_ack(state: State) -> State {
+  case state.flush_armed {
+    True -> state
+    False -> {
+      let _ =
+        albedo_clock.send_after(ticks(process.self()), ack_delay_ms, FlushAck)
+      State(..state, flush_armed: True)
+    }
+  }
+}
+
+fn flush_ack(state: State) -> State {
+  case state.in_seq > state.acked {
+    True -> {
+      write(state, string_tree.from_string(wire.ack_frame(state.in_seq)))
+      State(..state, acked: state.in_seq, flush_armed: False)
+    }
+    False -> State(..state, flush_armed: False)
+  }
+}
+
+/// A (re)attach answered: drop what the kernel already has, resend the
+/// rest, and take its word for its identity and the jobs it still owns.
+fn hello(greeting: Dynamic, state: State) -> State {
+  // A kernel that greets can run Python: a probe it owed is forgiven.
+  let greeted =
+    probe_reset(
+      State(
+        ..state,
+        retries: 0,
+        give_up: None,
+        greeted: True,
+        busy: False,
+        kernel_bundle: field_string(greeting, "bundle"),
+      ),
+    )
+  let acked = skew(greeting, acknowledged(wire.ack_of(greeting), greeted))
+  // Replies to replayable calls are never saved, so the stored last seq can
+  // lag what the kernel has seen. Numbering on from it would make the
+  // kernel drop the next frames as repeats.
+  let state = State(..acked, out: int.max(acked.out, acked.kack))
+  case state.stale {
+    // Frames written for another protocol mean nothing to this kernel: they
+    // are dropped, not replayed, and the kernel is swapped out.
+    Some(Protocol) -> {
+      let _ = link_ack(state, state.out)
+      Nil
+    }
+    _ ->
+      list.each(link_pending(state), fn(pending) {
+        case pending.0 > state.kack {
+          True -> write_envelope(state, pending.0, pending.1)
+          False -> Nil
+        }
+      })
+  }
+  let target = supervision.target_of(greeting)
+  let epoch =
+    decode.run(greeting, decode.at(["epoch"], decode.int)) |> result.unwrap(0)
+  link_record(state, identity_fields(target, Some(epoch)))
+  let jobs =
+    decode.run(greeting, decode.at(["jobs"], decode.list(decode.dynamic)))
+    |> result.unwrap([])
+    |> list.filter(is_map)
+  let tracked =
+    list.fold(
+      jobs,
+      State(
+        ..state,
+        target: Some(target),
+        quiescent: field_true(greeting, "quiescent"),
+        bloated: field_true(greeting, "bloated"),
+      ),
+      fn(acc, job) { track(kernel_frame.read(job), acc) },
+    )
+  let cells = case decode.run(greeting, decode.at(["cells"], decode.int)) {
+    Ok(cells) if cells >= 0 -> cells
+    _ -> 0
+  }
+  let background =
+    parse_background_cells(field_dynamic(greeting, "background_cells"))
+  let counted = fn(name) {
+    case field_dynamic(greeting, name) {
+      None -> Ok(0)
+      Some(value) ->
+        case decode.run(value, decode.int) {
+          Ok(count) if count >= 0 -> Ok(count)
+          _ -> Error(Nil)
+        }
+    }
+  }
+  // A kernel from before awaited counts says none of its remote jobs wake
+  // it.
+  case counted("external"), counted("awaited_external") {
+    Ok(external), Ok(awaited) ->
+      State(
+        ..tracked,
+        external:,
+        awaited_external: awaited,
+        external_jobs: remote_jobs(field_dynamic(greeting, "external_jobs")),
+        cells:,
+        background_cells: background,
+      )
+    _, _ -> State(..tracked, cells:, background_cells: background)
+  }
+}
+
+/// The identity fields a link record keeps.
+fn identity_fields(target: Proc, epoch: Option(Int)) -> Dynamic {
+  let fields =
+    [
+      #("pid", option.map(target.pid, dynamic.int)),
+      #("pgid", option.map(target.pgid, dynamic.int)),
+      #("leader", option.map(target.leader, dynamic.string)),
+      #("epoch", option.map(epoch, dynamic.int)),
+    ]
+    |> list.filter_map(fn(field) {
+      case field.1 {
+        Some(value) -> Ok(#(dynamic.string(field.0), value))
+        None -> Error(Nil)
+      }
+    })
+  dynamic.properties(fields)
+}
+
+/// A kernel speaking another protocol, or running another bundle than the
+/// bridge that reached it, is stale: the session swaps it at its next idle
+/// moment. A protocol difference outranks a bundle one.
+fn skew(greeting: Dynamic, state: State) -> State {
+  let declared_protocol =
+    decode.run(greeting, decode.at(["protocol"], decode.int))
+  let found = case declared_protocol, field_string(greeting, "bundle") {
+    Ok(declared), _ if declared != protocol -> Some(Protocol)
+    Error(_), _ -> Some(Protocol)
+    _, bundle if bundle != state.bundle -> Some(Bundle)
+    _, _ -> None
+  }
+  case found {
+    None -> state
+    Some(found) -> {
+      native.log(KernelSkew(
+        state.kernel,
+        found,
+        field_dynamic(greeting, "protocol") |> option.unwrap(none_atom()),
+        field_dynamic(greeting, "bundle") |> option.unwrap(none_atom()),
+      ))
+      State(..state, stale: case state.stale {
+        Some(Protocol) -> Some(Protocol)
+        _ -> Some(found)
+      })
+    }
+  }
+}
+
+// ---- kernel frames ----
+
+/// One kernel frame. Test supports drive this directly.
+pub fn handle_frame(received: kernel_frame.Frame, state: State) -> State {
+  let frame = received.body
+  case received.kind, received.id, state.active {
+    kernel_frame.Done(status), Some(id), Some(active) if active.id == id -> {
+      let _ = process.cancel_timer(active.timer)
+      process.demonitor_process(active.caller)
+      process.send(active.reply, Ok(encode_dynamic(frame)))
+      ended(id, status, State(..state, active: None))
+    }
+    kernel_frame.Done(status), Some(id), _
+      if id != "snapshot" && id != "restore"
+    -> {
+      // A result nobody waits for any more: the caller gave up while the
+      // kernel was out of reach, or was answered here while the kernel could
+      // not say anything. Journal it, so the retained cell shows what
+      // happened. A cell backgrounded here also gets the wake the kernel
+      // sends for its own.
+      let wake = case dict.get(state.running, id), status {
+        Ok(Running(synthesized: True, summary:, ..)), Some(status)
+          if status != cell_status.Backgrounded
+        -> [
+          Ended(
+            id,
+            status,
+            decode.run(frame, decode.at(["duration"], number()))
+              |> result.unwrap(0.0),
+            summary,
+            "",
+          ),
+        ]
+        _, _ -> []
+      }
+      let host = state.host
+      process.spawn_unlinked(fn() {
+        let _ =
+          host_call(
+            host,
+            "cells.finish",
+            dynamic.properties([
+              #(dynamic.string("id"), dynamic.string(id)),
+              #(dynamic.string("outcome"), frame),
+            ]),
+          )
+        announce(host, wake)
+      })
+      ended(id, status, state)
+    }
+    kernel_frame.JobStop, Some(id), _ ->
+      case dict.get(state.stopping, id) {
+        Error(Nil) -> state
+        Ok(waiters) -> {
+          let answer = case
+            decode.run(frame, decode.at(["ok"], decode.bool)),
+            decode.run(frame, decode.at(["code"], decode.string))
+          {
+            Ok(True), _ -> Ok(Nil)
+            _, Ok("not_found") -> Error(JobNotFound)
+            _, _ ->
+              case field_dynamic(frame, "error") {
+                None -> Error(StopFailed("could not stop remote job"))
+                Some(error) ->
+                  case decode.run(error, decode.string) {
+                    Ok(text) -> Error(StopFailed(text))
+                    Error(_) -> Error(StopFailed(native.term_text(error)))
+                  }
+              }
+          }
+          list.each(waiters, fn(waiter) {
+            let _ = process.cancel_timer(waiter.timer)
+            process.demonitor_process(waiter.caller)
+            process.send(waiter.reply, answer)
+          })
+          State(..state, stopping: dict.delete(state.stopping, id))
+        }
+      }
+    kernel_frame.Answer(ask), Some(rid), _ ->
+      case dict.get(state.asking, rid) {
+        // Answered after its deadline. The turn took the stand-in, so a
+        // result the claim carries goes to the journal, as an unclaimed
+        // done would.
+        Error(Nil) -> {
+          case ask, recovery.late_claim(frame) {
+            kernel_frame.CellClaim, Some(#(cell, done)) -> {
+              let host = state.host
+              process.spawn_unlinked(fn() {
+                host_call(
+                  host,
+                  "cells.finish",
+                  dynamic.properties([
+                    #(dynamic.string("id"), dynamic.string(cell)),
+                    #(dynamic.string("outcome"), done),
+                  ]),
+                )
+              })
+              Nil
+            }
+            _, _ -> Nil
+          }
+          state
+        }
+        Ok(asker) -> {
+          let _ = process.cancel_timer(asker.timer)
+          let answer =
+            maps_without([dynamic.string("type"), dynamic.string("id")], frame)
+          process.send(asker.reply, Ok(encode_dynamic(answer)))
+          State(..state, asking: dict.delete(state.asking, rid))
+        }
+      }
+    kernel_frame.Call, Some(id), _ -> {
+      let state = finished_call(frame, state)
+      let replayable = field_string(frame, "method") == Some("cells.started")
+      case dict.has_key(state.calls, id), replayable {
+        // Already running here: its reply reaches the kernel through the
+        // outbox.
+        True, _ -> state
+        // It answers a resend the way it answered the first: run it again.
+        False, True -> handle_call(id, frame, True, state)
+        False, False ->
+          case link_call(state, id) {
+            link.Answered -> state
+            link.Unknown ->
+              host_reply(
+                id,
+                host_error(
+                  "unknown",
+                  "albedo restarted while this call ran; its outcome is unknown",
+                ),
+                state,
+              )
+            link.Unavailable ->
+              host_reply(
+                id,
+                host_error(
+                  "unavailable",
+                  "the kernel ledger is unavailable; could not verify call state",
+                ),
+                state,
+              )
+            link.Fresh -> handle_call(id, frame, False, state)
+          }
+      }
+    }
+    kernel_frame.Job, _, _ -> journal(frame, track(received, state))
+    kernel_frame.Cells, _, _ ->
+      case decode.run(frame, decode.at(["live"], decode.int)) {
+        Ok(live) if live >= 0 -> {
+          // No live cell means every backgrounded one ended, however it
+          // reported it.
+          let #(running, background) = case live {
+            0 -> #(dict.new(), [])
+            _ -> #(
+              state.running,
+              parse_background_cells(field_dynamic(frame, "background_cells")),
+            )
+          }
+          State(
+            ..state,
+            cells: live,
+            running:,
+            background_cells: background,
+            quiescent: field_true(frame, "quiescent"),
+            bloated: field_true(frame, "bloated"),
+          )
+        }
+        _ -> track(received, state)
+      }
+    kernel_frame.Jobs, _, _ ->
+      case decode.run(frame, decode.at(["live"], decode.int)) {
+        Ok(live) if live >= 0 ->
+          case field_dynamic(frame, "awaited") {
+            None ->
+              State(
+                ..state,
+                external: live,
+                awaited_external: 0,
+                external_jobs: remote_jobs(field_dynamic(frame, "items")),
+              )
+            Some(value) ->
+              case decode.run(value, decode.int) {
+                Ok(awaited) if awaited >= 0 ->
+                  State(
+                    ..state,
+                    external: live,
+                    awaited_external: awaited,
+                    external_jobs: remote_jobs(field_dynamic(frame, "items")),
+                  )
+                _ -> State(..state, external: live)
+              }
+          }
+        _ -> track(received, state)
+      }
+    kernel_frame.Trace, _, _ -> journal(frame, state)
+    _, _, _ -> track(received, state)
+  }
+}
+
+/// Runs one fresh host call off the driver. A replayable one carries its
+/// call id to the host, which answers a resent call the way it answered the
+/// first.
+fn handle_call(
+  id: String,
+  frame: Dynamic,
+  replayable: Bool,
+  state: State,
+) -> State {
+  case field_string(frame, "method"), field_dynamic(frame, "args") {
+    Some(method), Some(args) -> {
+      let parent = ticks(process.self())
+      let sent = case replayable && is_map(args) {
+        True -> maps_put(dynamic.string("call"), dynamic.string(id), args)
+        False -> args
+      }
+      let host = state.host
+      // Work requests never block interrupt or timeout handling.
+      process.spawn_unlinked(fn() {
+        process.send(parent, HostReply(id, host_call(host, method, sent)))
+      })
+      State(..state, calls: dict.insert(state.calls, id, replayable))
+    }
+    _, _ -> host_reply(id, host_error("invalid", "invalid host request"), state)
+  }
+}
+
+/// Answers a host call through the outbox. Test supports drive this
+/// directly.
+pub fn host_reply(id: String, reply: String, state: State) -> State {
+  let seq = state.out + 1
+  let frame =
+    "{\"type\":\"reply\",\"id\":"
+    <> json.to_string(json.string(id))
+    <> ",\"value\":"
+    <> reply
+    <> "}"
+  let persisted = case dict.get(state.calls, id) {
+    // Lost with the daemon, it is answered again when the kernel resends.
+    Ok(True) -> Ok(Nil)
+    _ -> link_reply(state, id, seq, frame)
+  }
+  case persisted {
+    Ok(Nil) -> {
+      write_envelope(state, seq, frame)
+      State(
+        ..state,
+        calls: dict.delete(state.calls, id),
+        out: seq,
+        acked: state.in_seq,
+        kdropped: state.kack,
+      )
+    }
+    Error(_) -> State(..state, calls: dict.delete(state.calls, id))
+  }
+}
+
+/// One host call's reply, with the fixed fallback when the host fails.
+fn host_call(
+  host: fn(String, Dynamic) -> String,
+  method: String,
+  args: Dynamic,
+) -> String {
+  case albedo_protect.attempt(fn() { host(method, args) }) {
+    Ok(answer) -> answer
+    Error(_) -> host_error("unavailable", "runtime unavailable")
+  }
+}
+
+/// A failed host reply, as `sdk/rpc.reply` writes one. The driver sits below
+/// the SDK, so it cannot call that.
+fn host_error(code: String, message: String) -> String {
+  json.object([
+    #("ok", json.bool(False)),
+    #("code", json.string(code)),
+    #("message", json.string(message)),
+  ])
+  |> json.to_string
+}
+
+/// Job ownership bookkeeping shared by the loop and the startup and shutdown
+/// drains: a started job's group is recorded, and a job proven gone releases
+/// its group.
+fn track(received: kernel_frame.Frame, state: State) -> State {
+  let frame = received.body
+  case received.kind, received.id {
+    kernel_frame.JobStart, Some(id) ->
+      case decode.run(frame, decode.at(["pgid"], decode.int)) {
+        Ok(pgid) if pgid > 1 -> {
+          let group =
+            supervision.Proc(
+              ..supervision.group_of(frame),
+              started: Some(albedo_clock.system_ms()),
+            )
+          owns(state, dict.insert(state.groups, id, group))
+        }
+        _ -> state
+      }
+    // A job keeps its entry while its group survives, so cleanup failures
+    // stay owned.
+    kernel_frame.Job, Some(id) ->
+      case field_dynamic(frame, "cleanup") {
+        None -> state
+        Some(cleanup) ->
+          case decode.run(cleanup, decode.at(["gone"], decode.bool)) {
+            Ok(True) -> owns(state, dict.delete(state.groups, id))
+            _ -> {
+              native.log(JobCleanupFailed(id, cleanup))
+              state
+            }
+          }
+      }
+    kernel_frame.Cleanup, _ ->
+      case field_dynamic(frame, "failures") {
+        Some(failures) -> {
+          native.log(KernelCleanupFailed(failures))
+          state
+        }
+        None -> state
+      }
+    _, _ -> state
+  }
+}
+
+/// The groups are recorded as they change, so a daemon that finds the
+/// kernel dead after a restart can still end them.
+fn owns(state: State, groups: Dict(String, Proc)) -> State {
+  case groups == state.groups {
+    True -> state
+    False -> {
+      link_own(state, supervision.groups_json(groups))
+      State(..state, groups:)
+    }
+  }
+}
+
+/// The newest 100 job and trace frames, what `events` hands out.
+fn journal(frame: Dynamic, state: State) -> State {
+  State(
+    ..state,
+    events: list.take([encode_dynamic(frame), ..state.events], 100),
+  )
+}
+
+/// Sequences, persists, and (when attached) writes one frame.
+fn send(message: Json, state: State) -> Result(State, #(String, State)) {
+  send_encoded(json.to_string(message), state, None)
+}
+
+fn send_encoded(
+  frame: String,
+  state: State,
+  cell: Option(#(String, String)),
+) -> Result(State, #(String, State)) {
+  let seq = state.out + 1
+  case link_persist(state, seq, frame, cell) {
+    Ok(Nil) -> {
+      write_envelope(state, seq, frame)
+      Ok(State(..state, out: seq, acked: state.in_seq, kdropped: state.kack))
+    }
+    Error(reason) -> Error(#(reason, state))
+  }
+}
+
+fn send_best_effort(message: Json, state: State) -> State {
+  case send(message, state) {
+    Ok(sent) -> sent
+    Error(#(_, kept)) -> kept
+  }
+}
+
+fn write_envelope(state: State, seq: Int, frame: String) -> Nil {
+  write(state, wire.envelope(seq, state.in_seq, frame))
+}
+
+fn write(state: State, data: StringTree) -> Nil {
+  case state.conn {
+    None -> Nil
+    Some(conn) -> conn_send(conn, bytes_tree.from_string_tree(data))
+  }
+}
+
+fn interrupt_active(state: State, reason: String) -> State {
+  case state.active {
+    None -> state
+    Some(active) -> {
+      let _ =
+        albedo_clock.send_after(
+          ticks(process.self()),
+          2000,
+          CellKill(active.tag),
+        )
+      send_best_effort(
+        json.object([
+          #("type", json.string("interrupt")),
+          #("id", json.string(active.id)),
+          #("reason", json.string(reason)),
+        ]),
+        state,
+      )
+    }
+  }
+}
+
+fn answer_detached(state: State) -> State {
+  case state.active {
+    Some(active) -> {
+      let _ = process.cancel_timer(active.timer)
+      process.demonitor_process(active.caller)
+      process.send(active.reply, Error(Detached))
+      State(..state, active: None)
+    }
+    None -> state
+  }
+}
+
+// ---- liveness probes, and the kernels they find wedged ----
+// (robot-docs/kernel.md, "Unresponsive kernels")
+
+/// What the driver remembers of a cell it sent: its deadline, when it went,
+/// its first line for the displays the kernel would have written, and
+/// whether the kernel journals it.
+fn starting(id: String, data: String, timeout: Int, state: State) -> State {
+  let command = {
+    use code <- decode.field("code", decode.string)
+    use durable <- decode.optional_field("durable", False, durable_flag())
+    decode.success(#(code, durable))
+  }
+  case json.parse(data, command) {
+    Ok(#(code, durable)) ->
+      State(
+        ..state,
+        started: dict.insert(
+          state.started,
+          id,
+          Started(
+            timeout:,
+            at: albedo_clock.monotonic_ms(),
+            summary: first_line(code),
+            durable:,
+            started_at: albedo_clock.system_ms(),
+            title: cell_title.first_line(code),
+          ),
+        ),
+      )
+    // A snapshot or restore: no cell to background or journal.
+    Error(_) -> state
+  }
+}
+
+fn durable_flag() -> decode.Decoder(Bool) {
+  decode.one_of(decode.bool, [decode.success(False)])
+}
+
+/// The cell's first line that is not blank or a comment
+/// (`albedo_cells.first_line`).
+fn first_line(code: String) -> String {
+  case
+    lines(code)
+    |> list.map(string.trim)
+    |> list.find(fn(line) { line != "" && !string.starts_with(line, "#") })
+  {
+    Ok(line) -> scalars.take(line, 200)
+    Error(Nil) -> "python cell"
+  }
+}
+
+/// A cell answered as backgrounded runs on, with its deadline kept here.
+/// Any other result ends the driver's interest in it.
+fn ended(id: String, status: Option(CellStatus), state: State) -> State {
+  case status {
+    Some(cell_status.Backgrounded) ->
+      case dict.get(state.started, id) {
+        Ok(entry) -> backgrounded(id, entry, False, state)
+        Error(Nil) -> state
+      }
+    _ ->
+      State(
+        ..state,
+        started: dict.delete(state.started, id),
+        running: dict.delete(state.running, id),
+      )
+  }
+}
+
+/// A journaled cell's end is the `cells.finish` call the kernel makes here.
+fn finished_call(frame: Dynamic, state: State) -> State {
+  case
+    field_string(frame, "method"),
+    decode.run(frame, decode.at(["args", "id"], decode.string))
+  {
+    Some("cells.finish"), Ok(id) ->
+      State(..state, running: dict.delete(state.running, id))
+    _, _ -> state
+  }
+}
+
+/// The kernel's own deadline timer is a thread, which native code holding
+/// the interpreter keeps from running, so a backgrounded cell keeps its
+/// deadline here as well: past it, and a grace in which the kernel's own
+/// interrupt would have landed, the driver interrupts the cell itself, and
+/// ends the kernel if the cell still runs after that. The deadline is wall
+/// time, as the kernel's is, and only the grace runs on the test clock, so a
+/// healthy kernel always ends the cell first. A cell backgrounded here
+/// because the kernel could not say so is the driver's alone: its timer is
+/// known to be held, so there is no grace, and its deadline runs on the
+/// test clock as a waiting cell's does.
+fn backgrounded(
+  id: String,
+  entry: Started,
+  synthesized: Bool,
+  state: State,
+) -> State {
+  let left = int.max(0, entry.at + entry.timeout - albedo_clock.monotonic_ms())
+  let due = case synthesized {
+    True -> albedo_clock.delay_ms(left)
+    False -> left + albedo_clock.delay_ms(backstop_grace_ms)
+  }
+  let token = reference.new()
+  let _ = process.send_after(ticks(process.self()), due, Backstop(id, token))
+  State(
+    ..state,
+    running: dict.insert(
+      state.running,
+      id,
+      Running(
+        timeout: entry.timeout,
+        at: entry.at,
+        started_at: entry.started_at,
+        summary: entry.summary,
+        title: entry.title,
+        durable: entry.durable,
+        synthesized:,
+        timer: token,
+      ),
+    ),
+    started: dict.delete(state.started, id),
+  )
+}
+
+/// Acts only on the timer the cell was last backgrounded with.
+fn backstop(id: String, token: Reference, state: State) -> State {
+  case dict.get(state.running, id), state.conn {
+    Ok(cell), None if cell.timer == token -> {
+      // Out of reach: the kernel keeps running it. Look again once attached.
+      let _ =
+        albedo_clock.send_after(
+          ticks(process.self()),
+          reattach_max_ms,
+          Backstop(id, token),
+        )
+      state
+    }
+    Ok(cell), Some(_) if cell.timer == token -> {
+      let _ =
+        albedo_clock.send_after(
+          ticks(process.self()),
+          backstop_kill_ms,
+          BackstopKill(id, token),
+        )
+      send_best_effort(
+        json.object([
+          #("type", json.string("interrupt")),
+          #("id", json.string(id)),
+          #("reason", json.string("deadline")),
+        ]),
+        state,
+      )
+    }
+    _, _ -> state
+  }
+}
+
+/// Whether the kernel has work the probe should watch: a cell someone waits
+/// for, cells it reported live, backgrounded cells kept to their deadline,
+/// or a hello still owed since the daemon restarted.
+fn watched(state: State) -> Bool {
+  option.is_some(state.active)
+  || state.cells > 0
+  || !dict.is_empty(state.running)
+  || state.busy
+}
+
+/// One probe timer at a time, only while attached with watched work. It is
+/// armed on the way into every receive, so no path has to remember it. An
+/// idle attached kernel costs nothing.
+fn arm_probe(state: State) -> State {
+  case state.probe_armed, state.conn {
+    False, Some(_) ->
+      case watched(state) {
+        True -> {
+          let _ =
+            albedo_clock.send_after(ticks(process.self()), probe_ms, ProbeTick)
+          State(..state, probe_armed: True)
+        }
+        False -> state
+      }
+    _, _ -> state
+  }
+}
+
+type Probed {
+  Continued(State)
+  /// The kernel was ended, and the driver with it.
+  Over
+}
+
+/// A tick: with no ping out, send one. With one unanswered, count a miss
+/// and, past the bound, read the process to say why.
+fn probe_tick(state: State) -> Probed {
+  case state.conn, watched(state), state.probe_outstanding {
+    None, _, _ | _, False, _ -> Continued(probe_reset(state))
+    _, True, None -> Continued(probe_send(state))
+    _, True, Some(_) -> probe_missed(state)
+  }
+}
+
+fn probe_reset(state: State) -> State {
+  State(..state, probe_outstanding: None, probe_misses: 0, probe_cpu: None)
+}
+
+/// Not sequenced or persisted: a probe means nothing after a reattach.
+fn probe_send(state: State) -> State {
+  let seq = state.probe_seq + 1
+  write(state, string_tree.from_string(wire.ping(seq)))
+  State(..state, probe_seq: seq, probe_outstanding: Some(seq))
+}
+
+/// The kernel answered: it can run Python, whatever its cell is doing.
+fn probe_answered(seq: Int, state: State) -> State {
+  case state.probe_outstanding == Some(seq) {
+    False -> state
+    True -> {
+      case state.unresponsive {
+        Some(verdict) ->
+          native.log(KernelAnsweringAgain(
+            state.kernel,
+            verdict,
+            probe_detail(state),
+          ))
+        None -> Nil
+      }
+      probe_reset(State(..state, unresponsive: None))
+    }
+  }
+}
+
+fn probe_missed(state: State) -> Probed {
+  let misses = state.probe_misses + 1
+  let now = albedo_clock.monotonic_ms()
+  let sample = sample(state)
+  let first = wedge.window(state.probe_cpu, sample, now)
+  let state = State(..state, probe_misses: misses, probe_cpu: first)
+  case misses >= probe_misses_bound {
+    True ->
+      judged(
+        wedge.classify(option.is_some(state.remote), sample, first, now),
+        state,
+      )
+    False -> Continued(state)
+  }
+}
+
+/// A verdict informs and a deadline ends. Native code holding the
+/// interpreter may still return, and ending it would lose the namespace, so
+/// nothing is ended on the verdict alone. A kernel nothing bounds that is
+/// asleep or stopped is given the idle limit, as an orphan is. The verdict
+/// is said once in the log, and to a waiting caller whose cell has run past
+/// the background threshold, since the kernel's own background reply cannot
+/// get out.
+fn judged(verdict: wedge.Verdict, state: State) -> Probed {
+  case verdict {
+    // The relay reports the closed socket in a moment.
+    wedge.Gone -> Continued(state)
+    _ -> {
+      case state.unresponsive {
+        None ->
+          native.log(KernelUnresponsive(
+            state.kernel,
+            verdict,
+            probe_detail(state),
+          ))
+        Some(_) -> Nil
+      }
+      let state = State(..state, unresponsive: Some(verdict))
+      case wedge.idle(verdict, unbounded(state), silent_ms(state)) {
+        True -> {
+          wedged(Idle(verdict), state)
+          Over
+        }
+        False -> Continued(synthesize_background(verdict, state))
+      }
+    }
+  }
+}
+
+fn unbounded(state: State) -> Bool {
+  state.active == None && dict.is_empty(state.running)
+}
+
+fn silent_ms(state: State) -> Int {
+  wedge.silent_ms(state.probe_cpu, albedo_clock.monotonic_ms())
+}
+
+fn synthesize_background(verdict: wedge.Verdict, state: State) -> State {
+  case state.active {
+    Some(active) -> {
+      let now = albedo_clock.monotonic_ms()
+      let threshold = wedge.background_threshold_ms()
+      case dict.get(state.started, active.id) {
+        Ok(entry) if now - entry.at >= threshold -> {
+          let _ = process.cancel_timer(active.timer)
+          process.demonitor_process(active.caller)
+          let note =
+            wedge.unresponsive_note(
+              verdict,
+              active.id,
+              entry.timeout,
+              silent_ms(state),
+            )
+          process.send(
+            active.reply,
+            Ok(done_json(
+              active.id,
+              cell_status.Backgrounded,
+              seconds(now - entry.at),
+              note,
+            )),
+          )
+          backgrounded(active.id, entry, True, State(..state, active: None))
+        }
+        _ -> state
+      }
+    }
+    None -> state
+  }
+}
+
+/// Ends a kernel past what bounded it: say so to whoever waits, journal the
+/// cells backgrounded here and wake the session for them, and end it with
+/// its jobs. The driver exits. The session's next open boots a fresh
+/// kernel, which restores the namespace last saved to disk.
+fn wedged(why: Why, state: State) -> Nil {
+  native.log(KernelWedged(state.kernel, why, probe_detail(state)))
+  let note = wedged_note(why, state)
+  let state = answer_wedged(note, state)
+  journal_wedged(note, state)
+  // A shutdown frame cannot be read by it: straight to the signal ladder.
+  conn_close(state.conn)
+  report(
+    Wedged,
+    shutdown(State(..state, conn: None), escalate_term_ms, escalate_kill_ms),
+  )
+}
+
+/// Whether a done frame asks for a new kernel.
+fn restarts(frame: kernel_frame.Frame) -> Bool {
+  case frame.kind {
+    kernel_frame.Done(_) ->
+      decode.run(frame.body, decode.at(["restart"], decode.bool)) == Ok(True)
+    _ -> False
+  }
+}
+
+/// A cell's threads kept the kernel past its memory cap after the cap
+/// interrupted it (`albedo_cells.stop_threads`), and its done frame asks for
+/// a new kernel. The kernel and its jobs end first and the caller hears the
+/// result after, so the session's next cell finds this driver gone and
+/// boots a fresh kernel.
+fn restart(frame: kernel_frame.Frame, state: State) -> Nil {
+  let done = maps_without([dynamic.string("restart")], frame.body)
+  case frame.id, state.active {
+    Some(id), Some(active) if active.id == id -> {
+      native.log(KernelRestart(state.kernel, MemoryCap))
+      let _ = process.cancel_timer(active.timer)
+      process.demonitor_process(active.caller)
+      report(
+        Restart,
+        shutdown(
+          State(..state, active: None),
+          supervision.term_ms,
+          supervision.kill_ms,
+        ),
+      )
+      process.send(active.reply, Ok(encode_dynamic(done)))
+    }
+    _, _ ->
+      loop(notice(
+        state,
+        handle_frame(kernel_frame.Frame(..frame, body: done), state),
+      ))
+  }
+}
+
+fn answer_wedged(note: String, state: State) -> State {
+  case state.active {
+    Some(active) -> {
+      let _ = process.cancel_timer(active.timer)
+      process.demonitor_process(active.caller)
+      let ran = case dict.get(state.started, active.id) {
+        Ok(entry) -> seconds(albedo_clock.monotonic_ms() - entry.at)
+        Error(Nil) -> 0.0
+      }
+      process.send(
+        active.reply,
+        Ok(done_json(active.id, cell_status.Interrupted, ran, note)),
+      )
+      State(..state, active: None)
+    }
+    None -> state
+  }
+}
+
+/// A cell ended here, as the wake names it.
+type Ended {
+  Ended(
+    id: String,
+    status: CellStatus,
+    ran: Float,
+    summary: String,
+    why: String,
+  )
+}
+
+/// Backgrounded cells get their result in the journal and then the wake the
+/// kernel would have sent, off the driver: the host may answer slowly, and
+/// the kernel's end need not wait for it.
+fn journal_wedged(note: String, state: State) -> Nil {
+  case dict.is_empty(state.running) {
+    True -> Nil
+    False -> {
+      let now = albedo_clock.monotonic_ms()
+      let cells =
+        dict.to_list(state.running)
+        |> list.map(fn(entry) {
+          let #(id, cell) = entry
+          Ended(
+            id,
+            cell_status.Interrupted,
+            seconds(now - cell.at),
+            cell.summary,
+            note,
+          )
+        })
+      let host = state.host
+      process.spawn_unlinked(fn() {
+        list.each(cells, fn(cell) {
+          host_call(
+            host,
+            "cells.finish",
+            dynamic.properties([
+              #(dynamic.string("id"), dynamic.string(cell.id)),
+              #(
+                dynamic.string("outcome"),
+                done_map(cell.id, cell.status, cell.ran, note),
+              ),
+            ]),
+          )
+        })
+        announce(host, cells)
+      })
+      Nil
+    }
+  }
+}
+
+/// The wake `albedo_cells.announce_cells` sends, for cells ended here. A
+/// busy session is asked again every two seconds, as the kernel asks.
+fn announce(host: fn(String, Dynamic) -> String, cells: List(Ended)) -> Nil {
+  case cells {
+    [] -> Nil
+    _ -> announce_tries(host, cells, 150)
+  }
+}
+
+fn announce_tries(
+  host: fn(String, Dynamic) -> String,
+  cells: List(Ended),
+  tries: Int,
+) -> Nil {
+  use <- bool.guard(tries <= 0, Nil)
+  let display =
+    list.map(cells, fn(cell) {
+      "cell finished (status="
+      <> cell_status.wire_name(cell.status)
+      <> ", ran "
+      <> one_decimal(cell.ran)
+      <> "s): "
+      <> cell.summary
+    })
+    |> string.join("\n")
+  let listed =
+    list.map(cells, fn(cell) {
+      cell.id
+      <> ": status="
+      <> cell_status.wire_name(cell.status)
+      <> ", ran "
+      <> one_decimal(cell.ran)
+      <> "s"
+      <> case cell.why {
+        "" -> ""
+        why -> " " <> why
+      }
+    })
+    |> string.join("; ")
+  let args =
+    dynamic.properties([
+      #(dynamic.string("display"), dynamic.string(display)),
+      #(
+        dynamic.string("text"),
+        dynamic.string(
+          "<system-note>background python cells finished: "
+          <> listed
+          <> ". output.read(id) reads the output and await cells.info(id) reads the status; "
+          <> "if nothing else is needed, reply briefly, or await no_reply() to end the turn without a reply.</system-note>",
+        ),
+      ),
+    ])
+  let busy = {
+    use ok <- decode.field("ok", decode.bool)
+    use code <- decode.field("code", decode.string)
+    decode.success(!ok && code == "busy")
+  }
+  case json.parse(host_call(host, "cells.completed", args), busy) {
+    Ok(True) -> {
+      process.sleep(2000)
+      announce_tries(host, cells, tries - 1)
+    }
+    _ -> Nil
+  }
+}
+
+fn done_map(
+  id: String,
+  status: CellStatus,
+  ran: Float,
+  note: String,
+) -> Dynamic {
+  dynamic.properties([
+    #(dynamic.string("type"), dynamic.string("done")),
+    #(dynamic.string("id"), dynamic.string(id)),
+    #(dynamic.string("status"), dynamic.string(cell_status.wire_name(status))),
+    #(dynamic.string("duration"), dynamic.float(ran)),
+    #(dynamic.string("output"), dynamic.string(note)),
+    #(dynamic.string("value"), dynamic.string("")),
+    #(dynamic.string("truncated"), dynamic.bool(False)),
+    #(dynamic.string("images"), dynamic.list([])),
+  ])
+}
+
+/// The done frame the driver answers for a cell the kernel could not.
+fn done_json(
+  id: String,
+  status: CellStatus,
+  ran: Float,
+  note: String,
+) -> String {
+  encode_dynamic(done_map(id, status, ran, note))
+}
+
+fn seconds(milliseconds: Int) -> Float {
+  int.to_float(milliseconds) /. 1000.0
+}
+
+fn probe_detail(state: State) -> ProbeDetail {
+  ProbeDetail(
+    misses: state.probe_misses,
+    silent_ms: silent_ms(state),
+    cpu_ms: wedge.cpu_used(state.probe_cpu, sample(state)),
+    cells: state.cells,
+    running: dict.keys(state.running),
+  )
+}
+
+fn wedged_note(why: Why, state: State) -> String {
+  case why {
+    Idle(verdict) -> wedge.idle_note(verdict, silent_ms(state))
+    Deadline(id) -> {
+      let timeout = case
+        dict.get(state.running, id),
+        dict.get(state.started, id)
+      {
+        Ok(cell), _ -> Some(cell.timeout)
+        _, Ok(entry) -> Some(entry.timeout)
+        _, _ -> None
+      }
+      wedge.deadline_note(id, timeout, state.unresponsive)
+    }
+  }
+}
+
+/// A local kernel's process, from /proc on Linux and ps elsewhere.
+fn sample(state: State) -> process_probe.Sample {
+  case state.remote, local_pid(state) {
+    None, Some(pid) -> process_probe.sample(pid)
+    _, _ -> process_probe.Unsampled
+  }
+}
+
+fn remove_stop_caller(caller: Monitor, state: State) -> Result(State, Nil) {
+  let #(stopping, found) =
+    dict.fold(state.stopping, #(dict.new(), False), fn(acc, id, waiters) {
+      let #(kept, found) = acc
+      let #(removed, keep) =
+        list.partition(waiters, fn(waiter) { waiter.caller == caller })
+      list.each(removed, fn(waiter) {
+        let _ = process.cancel_timer(waiter.timer)
+        Nil
+      })
+      let kept = case keep {
+        [] -> kept
+        _ -> dict.insert(kept, id, keep)
+      }
+      #(kept, found || removed != [])
+    })
+  case found {
+    True -> Ok(State(..state, stopping:))
+    False -> Error(Nil)
+  }
+}
+
+// ---- the session link ----
+// The durable outbox and host-call ledger. Call claims and outbound frame and
+// reply persistence propagate failures, so callers never execute or transmit
+// under a false durable-write assumption.
+
+/// Runs a link callback while its store's owner lives. A callback that
+/// raises is logged and counts as unavailable.
+fn guarded(state: State, run: fn() -> a) -> Result(a, Nil) {
+  case process.is_alive(state.owner) {
+    False -> Error(Nil)
+    True ->
+      case albedo_protect.attempt(run) {
+        Ok(value) -> Ok(value)
+        Error(reason) -> {
+          native.log(KernelLink(reason))
+          Error(Nil)
+        }
+      }
+  }
+}
+
+fn link_persist(
+  state: State,
+  seq: Int,
+  frame: String,
+  cell: Option(#(String, String)),
+) -> Result(Nil, String) {
+  persisted(
+    guarded(state, fn() {
+      state.link.persist(seq, frame, undropped(state), cell)
+    }),
+  )
+}
+
+fn link_reply(
+  state: State,
+  id: String,
+  seq: Int,
+  frame: String,
+) -> Result(Nil, String) {
+  persisted(
+    guarded(state, fn() { state.link.reply(id, seq, frame, undropped(state)) }),
+  )
+}
+
+fn persisted(outcome: Result(Result(Nil, String), Nil)) -> Result(Nil, String) {
+  case outcome {
+    Ok(result) -> result
+    Error(Nil) -> Error("kernel ledger is unavailable")
+  }
+}
+
+fn persistence_error(reason: String) -> String {
+  case reason {
+    "" -> "kernel ledger persistence failed"
+    _ -> "kernel ledger persistence failed: " <> reason
+  }
+}
+
+fn link_ack(state: State, upto: Int) -> Result(Nil, Nil) {
+  guarded(state, fn() { state.link.ack(upto) })
+}
+
+fn link_pending(state: State) -> List(#(Int, String)) {
+  guarded(state, state.link.pending) |> result.unwrap([])
+}
+
+fn link_call(state: State, id: String) -> link.CallState {
+  guarded(state, fn() { state.link.call(id) })
+  |> result.unwrap(link.Unavailable)
+}
+
+fn link_record(state: State, fields: Dynamic) -> Nil {
+  let _ = guarded(state, fn() { state.link.record(fields) })
+  Nil
+}
+
+fn link_forget(state: State) -> Result(Result(Nil, String), Nil) {
+  guarded(state, state.link.forget)
+}
+
+fn link_own(state: State, groups: String) -> Nil {
+  let _ = guarded(state, fn() { state.link.own(groups) })
+  Nil
+}
+
+fn link_orphan(state: State) -> Result(Result(Nil, String), Nil) {
+  guarded(state, state.link.orphan)
+}
+
+fn link_lose(state: State, reason: Option(String)) -> Nil {
+  let _ = guarded(state, fn() { state.link.lose(reason) })
+  Nil
+}
+
+/// The acknowledgment the outbox has not applied yet, or 0.
+fn undropped(state: State) -> Int {
+  case state.kack > state.kdropped {
+    True -> state.kack
+    False -> 0
+  }
+}
+
+// ---- shutdown ----
+
+/// Asks the kernel to clean up, waits, then ends whatever it left behind.
+/// The job groups live in their own sessions, so the kernel's death never
+/// reaps them.
+fn shutdown(state: State, term: Int, kill: Int) -> Result(Nil, String) {
+  shutdown_state(state, term, kill).0
+}
+
+fn shutdown_state(
+  state: State,
+  term: Int,
+  kill: Int,
+) -> #(Result(Nil, String), State, Dict(String, Proc)) {
+  let asked = case state.conn {
+    None -> state
+    Some(_) -> request_shutdown(state)
+  }
+  let jobs = asked.groups
+  let #(settled, shutdown_jobs) = case asked.exited || asked.conn == None {
+    True -> #(asked, jobs)
+    False ->
+      await_exit(asked, albedo_clock.monotonic_ms() + shutdown_grace_ms, jobs)
+  }
+  // The leader exiting does not prove its group empty: plain subprocesses
+  // from a cell inherit the kernel group and can outlive it.
+  let kernel = case settled.target {
+    None -> []
+    Some(target) -> [supervision.target_spec("kernel", target)]
+  }
+  let targets = list.append(kernel, supervision.job_specs(settled.groups))
+  let supervised = supervision.supervise(settled.remote, targets, term, kill)
+  let result =
+    reap_finish(
+      record_lost(settled, supervised),
+      supervision.verdict(supervised),
+    )
+  #(result, State(..settled, conn: None), shutdown_jobs)
+}
+
+/// The shutdown request goes out even when the link cannot record it, as
+/// when the owner whose store holds the link is gone. The kernel ends either
+/// way and nothing replays a frame to it afterwards; unsent, its cleanup
+/// callbacks never run and the stop waits out its whole grace for an exit
+/// nobody asked for.
+fn request_shutdown(state: State) -> State {
+  let frame = json.to_string(json.object([#("type", json.string("shutdown"))]))
+  case send_encoded(frame, state, None) {
+    Ok(sent) -> sent
+    Error(#(_, kept)) -> {
+      let seq = kept.out + 1
+      write_envelope(kept, seq, frame)
+      State(..kept, out: seq)
+    }
+  }
+}
+
+fn abandon(state: State) -> Nil {
+  report(OwnerLost, shutdown(state, supervision.term_ms, supervision.kill_ms))
+}
+
+/// Keeps accepting ownership transfers while shutdown is in flight: a job
+/// may finish spawning after the shutdown request was sent.
+fn await_exit(
+  state: State,
+  deadline: Int,
+  jobs: Dict(String, Proc),
+) -> #(State, Dict(String, Proc)) {
+  let known = dict.merge(jobs, state.groups)
+  let now = albedo_clock.monotonic_ms()
+  case now >= deadline {
+    True -> #(state, known)
+    False -> {
+      let selector =
+        process.new_selector() |> select_conn(state.conn, fn(event) { event })
+      case process.selector_receive(selector, int.min(50, deadline - now)) {
+        Ok(native.Exited(_)) -> #(State(..state, conn: None), known)
+        Ok(native.Data(data)) ->
+          case read_wire(data, state) {
+            WFrame(frame, next) ->
+              await_exit(track(frame, next), deadline, known)
+            WHello(_, next)
+            | WPong(_, next)
+            | WRefused(_, next)
+            | WSkip(next) -> await_exit(next, deadline, known)
+            WInvalid -> await_exit(state, deadline, known)
+          }
+        _ -> await_exit(state, deadline, known)
+      }
+    }
+  }
+}
+
+/// A boot that failed before the kernel declared itself ends the bridge and
+/// removes the run directory, which a kernel that did start notices and
+/// leaves. One that did declare itself is supervised like any shutdown.
+fn reap_start(state: State) -> Nil {
+  // The bridge is always this machine's process, even when it is an ssh
+  // client and the kernel runs elsewhere.
+  let bridge = case state.conn {
+    Some(Bridge(port)) ->
+      case native.os_pid(port) {
+        Some(pid) -> [supervision.Target("bridge", Some(pid), None, None)]
+        None -> []
+      }
+    _ -> []
+  }
+  let kernel = case state.target {
+    None -> []
+    Some(target) -> [supervision.target_spec("kernel", target)]
+  }
+  let local =
+    supervision.verdict(supervision.supervise(
+      None,
+      bridge,
+      supervision.term_ms,
+      supervision.kill_ms,
+    ))
+  let supervised =
+    supervision.supervise(
+      state.remote,
+      list.append(kernel, supervision.job_specs(state.groups)),
+      supervision.term_ms,
+      supervision.kill_ms,
+    )
+  let owned = supervision.verdict(supervised)
+  let result = case local {
+    Ok(Nil) -> owned
+    _ -> local
+  }
+  report(StartupReaped, reap_finish(record_lost(state, supervised), result))
+}
+
+/// A kernel found gone keeps, in the link, the jobs that ended with it. A
+/// group the stop had to signal was still running when the kernel died.
+/// Test supports drive this directly.
+pub fn record_lost(state: State, supervised: Supervised) -> State {
+  case state.lost, supervised {
+    True, supervision.Answered(verdicts) -> {
+      let signaled =
+        list.filter_map(verdicts, fn(verdict) {
+          let shape = {
+            use label <- decode.field("label", decode.string)
+            use signals <- decode.field("signals", decode.list(decode.dynamic))
+            decode.success(#(label, signals))
+          }
+          case decode.run(verdict, shape) {
+            Ok(#("job " <> id, [_, ..])) ->
+              dict.get(state.groups, id)
+              |> result.map(fn(group) { #(id, group) })
+            _ -> Error(Nil)
+          }
+        })
+        |> dict.from_list
+      let state = owns(state, signaled)
+      link_lose(state, death_note(state))
+      state
+    }
+    True, _ -> {
+      link_lose(state, death_note(state))
+      state
+    }
+    False, _ -> state
+  }
+}
+
+/// The kernel is gone for good: its durable link and run directory go too.
+fn reap_finish(
+  state: State,
+  result: Result(Nil, String),
+) -> Result(Nil, String) {
+  conn_close(state.conn)
+  case result {
+    Ok(Nil) ->
+      case link_forget(state) {
+        Ok(Ok(Nil)) -> {
+          supervision.remove_run_dir(state.remote, state.run_dir)
+          Ok(Nil)
+        }
+        Ok(Error(reason)) ->
+          Error("kernel ownership cleanup failed: " <> reason)
+        Error(Nil) -> Error("kernel ownership cleanup was not confirmed")
+      }
+    _ -> result
+  }
+}
+
+/// A failure with no caller to answer goes to the log. A clean outcome is
+/// silent.
+fn report(event: fn(String) -> LogEvent, outcome: Result(Nil, String)) -> Nil {
+  case outcome {
+    Ok(Nil) -> Nil
+    Error(reason) -> native.log(event(reason))
+  }
+}
+
+// ---- connections ----
+
+fn conn_dynamic(conn: Conn) -> Dynamic {
+  case conn {
+    Bridge(port) -> native.port_to_dynamic(port)
+    Relay(pid) -> to_dynamic(pid)
+  }
+}
+
+fn conn_send(conn: Conn, data: bytes_tree.BytesTree) -> Nil {
+  case conn {
+    Bridge(port) -> native.command(port, data)
+    Relay(relay) ->
+      process.send(launch.commands(relay, process.self()), launch.Command(data))
+  }
+}
+
+fn conn_close(conn: Option(Conn)) -> Nil {
+  case conn {
+    None -> Nil
+    Some(Bridge(port)) -> native.close(port)
+    Some(Relay(relay)) ->
+      process.send(launch.commands(relay, process.self()), launch.Close)
+  }
+}
+
+fn monitor_subject(reply: Subject(a)) -> Monitor {
+  case process.subject_owner(reply) {
+    Ok(pid) -> process.monitor(pid)
+    Error(Nil) -> process.monitor(process.self())
+  }
+}
+
+// ---- decoding helpers ----
+
+fn field_dynamic(value: Dynamic, name: String) -> Option(Dynamic) {
+  decode.run(value, decode.at([name], decode.dynamic)) |> option.from_result
+}
+
+fn field_string(value: Dynamic, name: String) -> Option(String) {
+  decode.run(value, decode.at([name], decode.string)) |> option.from_result
+}
+
+fn field_true(value: Dynamic, name: String) -> Bool {
+  decode.run(value, decode.at([name], decode.bool)) == Ok(True)
+}
+
+fn number() -> decode.Decoder(Float) {
+  decode.one_of(decode.float, [decode.map(decode.int, int.to_float)])
+}
+
+fn parse_background_cells(items: Option(Dynamic)) -> List(BackgroundCell) {
+  let cell = {
+    use id <- decode.field("id", decode.string)
+    use command <- decode.field("command", decode.string)
+    use started_at <- decode.optional_field("started_at", 0, start_time())
+    decode.success(BackgroundCell(id, command, started_at))
+  }
+  listed(items, cell)
+}
+
+/// The remote jobs a "jobs" frame or a hello lists.
+fn remote_jobs(items: Option(Dynamic)) -> List(RemoteJob) {
+  let job = {
+    use id <- decode.field("id", decode.string)
+    use command <- decode.field("command", decode.string)
+    use service <- decode.optional_field(
+      "service",
+      False,
+      decode.one_of(decode.bool, [decode.success(False)]),
+    )
+    use cell <- decode.optional_field(
+      "cell",
+      None,
+      decode.one_of(decode.map(decode.string, Some), [decode.success(None)]),
+    )
+    use started <- decode.optional_field("started", 0, start_time())
+    decode.success(RemoteJob(id, command, service, cell, started))
+  }
+  listed(items, job)
+}
+
+/// The items of a list that decode, the others dropped.
+fn listed(items: Option(Dynamic), item: decode.Decoder(a)) -> List(a) {
+  case items {
+    None -> []
+    Some(items) ->
+      decode.run(items, decode.list(decode.dynamic))
+      |> result.unwrap([])
+      |> list.filter_map(fn(value) {
+        decode.run(value, item) |> result.replace_error(Nil)
+      })
+  }
+}
+
+fn start_time() -> decode.Decoder(Int) {
+  decode.one_of(
+    decode.int
+      |> decode.then(fn(value) {
+        case value >= 0 {
+          True -> decode.success(value)
+          False -> decode.success(0)
+        }
+      }),
+    [decode.success(0)],
+  )
+}
+
+fn none_atom() -> Dynamic {
+  atom.to_dynamic(atom.create("none"))
+}
+
+fn one_decimal(value: Float) -> String {
+  case
+    bit_array.to_string(
+      characters_to_binary(
+        io_lib_format(charlist.from_string("~.1f"), [
+          to_dynamic(value),
+        ]),
+      ),
+    )
+  {
+    Ok(text) -> text
+    Error(Nil) -> float.to_string(value)
+  }
+}
+
+/// A decoded frame back to JSON text.
+fn encode_dynamic(value: Dynamic) -> String {
+  albedo_json.encode(value)
+}
+
+fn split_once(data: BitArray, pattern: BitArray) -> List(BitArray) {
+  binary_split(data, pattern)
+}
+
+/// The table `albedo_kernel_watch`, from kernel to the closure that tells
+/// its watching session the kernel's facts changed.
+fn watchers() -> Registry(Pid, fn() -> Nil) {
+  registry.new(atom.create("albedo_kernel_watch"))
+}
+
+@external(erlang, "gleam_stdlib", "identity")
+fn to_dynamic(value: a) -> Dynamic
+
+@external(erlang, "gleam_stdlib", "identity")
+fn unsafe_table(value: Dynamic) -> Table
+
+@external(erlang, "erlang", "is_map")
+fn is_map(value: Dynamic) -> Bool
+
+@external(erlang, "maps", "without")
+fn maps_without(keys: List(Dynamic), map: Dynamic) -> Dynamic
+
+@external(erlang, "maps", "put")
+fn maps_put(key: Dynamic, value: Dynamic, map: Dynamic) -> Dynamic
+
+@external(erlang, "unicode", "characters_to_binary")
+fn characters_to_binary(data: Dynamic) -> BitArray
+
+@external(erlang, "io_lib", "format")
+fn io_lib_format(format: Charlist, args: List(Dynamic)) -> Dynamic
+
+@external(erlang, "binary", "split")
+fn binary_split(data: BitArray, pattern: BitArray) -> List(BitArray)
+
+@external(erlang, "file", "read_file")
+fn read_file(path: String) -> Result(BitArray, Dynamic)
+
+@external(erlang, "erlang", "process_info")
+fn process_info(pid: Pid, item: #(Atom, Atom)) -> Dynamic
+
+@external(erlang, "erlang", "put")
+fn put(key: Atom, value: Table) -> Dynamic
+
+@external(erlang, "ets", "new")
+fn ets_new(name: Atom, options: List(Atom)) -> Table
+
+@external(erlang, "ets", "insert")
+fn ets_insert(table: Table, entry: #(Key, Published)) -> Bool
+
+@external(erlang, "ets", "lookup")
+fn ets_lookup(table: Table, key: Key) -> List(#(Key, Published))

@@ -335,7 +335,7 @@ pub fn run(root: String) {
   check_at(
     root,
     table_ownership.rule,
-    "src/albedo/daemon/reads.gleam",
+    "src/albedo/session/reads.gleam",
     "pub fn read(db) { store.rows(db, \"SELECT * FROM sessions\", [], d) }",
     0,
   )
@@ -343,7 +343,7 @@ pub fn run(root: String) {
   // SQL in an SDK module names no table core creates, to read it or to
   // write it, a virtual table included: it calls core's operations instead.
   let core = #(
-    "src/albedo/daemon/ledger.gleam",
+    "src/albedo/session/ledger.gleam",
     "const schema = \"CREATE TABLE IF NOT EXISTS core_rows(id); CREATE VIRTUAL TABLE core_text USING fts5(t)\"",
   )
   check_with(
@@ -365,7 +365,7 @@ pub fn run(root: String) {
   // Core's schema is found however it is spelled: a quoted name, a line
   // break after TABLE, a schema prefix, or a TEMP table.
   let spelled = #(
-    "src/albedo/daemon/spelled.gleam",
+    "src/albedo/session/spelled.gleam",
     "const a = \"CREATE TABLE \\\"quoted_rows\\\"(id)\"\nconst b = \"create table\nbroken_rows (id)\"\nconst c = \"CREATE TEMP TABLE IF NOT EXISTS main.prefixed_rows(id)\"",
   )
   check_with(
@@ -468,21 +468,21 @@ pub fn run(root: String) {
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo/harness/kernel/journal as cells\npub fn go(s, db) { storage.snapshot(s, fn(db) { cells.traces_in(db, [\"b/cell\"]) }) }",
+    "import albedo/kernel/journal as cells\npub fn go(s, db) { storage.snapshot(s, fn(db) { cells.traces_in(db, [\"b/cell\"]) }) }",
     1,
   )
   check(
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo/harness/kernel/journal.{session_hashes}\nimport albedo_sdk/request_history\npub fn go(db, s) { #(session_hashes, request_history.last_turn(s, \"b\")) }",
+    "import albedo/kernel/journal.{session_hashes}\nimport albedo_sdk/request_history\npub fn go(db, s) { #(session_hashes, request_history.last_turn(s, \"b\")) }",
     1,
   )
   check(
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo_sdk/history\nimport albedo/harness/kernel/journal\npub fn go(db, s) { #(journal.session_hashes(db, \"b\"), history.get(s, \"b\")) }",
+    "import albedo_sdk/history\nimport albedo/kernel/journal\npub fn go(db, s) { #(journal.session_hashes(db, \"b\"), history.get(s, \"b\")) }",
     1,
   )
   // Only the host binds a handle to a session: rebinding one would let it
@@ -605,7 +605,7 @@ pub fn run(root: String) {
     root,
     table_ownership.rule,
     [schema],
-    "src/albedo/daemon/reads.gleam",
+    "src/albedo/session/reads.gleam",
     "pub fn read(db) { store.rows(db, \"SELECT * FROM sessions, [alpha_items]\", [], d) }",
     1,
   )
@@ -613,7 +613,7 @@ pub fn run(root: String) {
     root,
     table_ownership.rule,
     [schema],
-    "src/albedo/daemon/reads.gleam",
+    "src/albedo/session/reads.gleam",
     "pub fn read(db) { store.rows(db, \"SELECT 'from alpha_items' FROM sessions -- join alpha_items\", [], d) }",
     0,
   )

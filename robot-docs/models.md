@@ -62,8 +62,8 @@ metadata.
 
 [`ModelInfo`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam) carries an
 optional `display_name` separately from the request's model ID. The
-[model resource](../apps/albedo/src/albedo/daemon/http_resources.gleam) returns
-it as `label`, falling back to the ID for absent or blank names. Names are
+[model resource](../apps/albedo/src/albedo/http/http_resources.gleam) returns it
+as `label`, falling back to the ID for absent or blank names. Names are
 presentation only; clients send the original ID when selecting or invoking a
 model.
 
@@ -81,7 +81,7 @@ supported reasoning levels and the optional `default_effort` separately, both as
 own edge and leaves out a name albedo has no level for; Antigravity's
 `extra-low` tier is `minimal`. An ordered list of supported levels does not
 establish a provider default. The
-[model resource](../apps/albedo/src/albedo/daemon/http_resources.gleam) exposes
+[model resource](../apps/albedo/src/albedo/http/http_resources.gleam) exposes
 both facts to clients. A null default means that Albedo does not know the level.
 
 The [Codex catalog](../extensions/codex/src/albedo_ext_codex/catalog.gleam)
@@ -91,8 +91,8 @@ Old caches without the field remain readable. The model's `ModelInfo` does not
 use it; see the Albedo default below. Other catalogs can leave the default
 unknown rather than guess from the model name or effort order.
 
-The [runtime resolver](../apps/albedo/src/albedo/harness/runtime.gleam) converts
-saved reasoning choices before constructing the provider context:
+The [runtime resolver](../apps/albedo/src/albedo/runtime.gleam) converts saved
+reasoning choices before constructing the provider context:
 
 - `inherit` follows the profile's explicit effort when configured. Otherwise it
   follows the model default.
@@ -178,10 +178,10 @@ A provider extension can override catalog facts for its own saved profiles
 through `ProfileModelPlugin`. Core asks the installed extension that the profile
 names, enabled or not:
 
-- [`runtime.profile_effort_override`](../apps/albedo/src/albedo/harness/runtime.gleam)
+- [`runtime.profile_effort_override`](../apps/albedo/src/albedo/runtime.gleam)
   uses its `efforts` in place of the catalog's list. The model resource and
   session effort validation both read it.
-- [`session_configure`](../apps/albedo/src/albedo/daemon/session_configure.gleam)
+- [`session_configure`](../apps/albedo/src/albedo/session/session_configure.gleam)
   calls its `replay` with the latest projected history before it queues or
   applies a model switch.
 

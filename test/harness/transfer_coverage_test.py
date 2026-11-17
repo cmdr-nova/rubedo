@@ -134,7 +134,7 @@ def schemas() -> dict[str, Schema]:
             pairs = _PAIR.findall(source[match.end() : end])
             added.setdefault(match.group(1), []).extend(pairs)
         dynamic = len(_CREATE_ANY.findall(sql)) - len(_CREATE.findall(sql))
-        if dynamic and relative != "apps/albedo/src/albedo/daemon/operations.gleam":
+        if dynamic and relative != "apps/albedo/src/albedo/storage/operations.gleam":
             raise AssertionError(f"{relative} builds a table name at runtime")
     result = {}
     for name, (columns, source, line) in created.items():

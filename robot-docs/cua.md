@@ -23,7 +23,7 @@ captures an observation and attaches any screenshot returned by the driver.
 `render`, `find`, and `one` inspect its elements. `await win.zoom(...)` requests
 a cropped image. Tool-output images can be elided from later contexts. See
 [`Observation` and `Window`](../python/albedo_plugins/cua.py) and the
-[image sweep](../apps/albedo/src/albedo/daemon/images.gleam).
+[image sweep](../apps/albedo/src/albedo/storage/images.gleam).
 
 ## Actions and permissions
 

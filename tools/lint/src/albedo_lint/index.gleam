@@ -30,7 +30,7 @@ pub opaque type Index {
 type Facts {
   Facts(
     /// A module's source text to its path under the project, such as
-    /// `apps/albedo/src/albedo/shared.gleam` or
+    /// `apps/albedo/src/albedo/runtime/shared.gleam` or
     /// `packages/albedo_clock/src/albedo_clock.gleam`. glinter hands a module
     /// rule the source and not the path.
     paths: Dict(String, List(String)),
@@ -733,7 +733,7 @@ fn owned_natives(prefix: String) -> Dict(String, String) {
   |> dict.from_list
 }
 
-/// The Erlang modules whose source is under `albedo/daemon/`.
+/// The native module name from its source filename, independent of subsystem.
 fn erlang_name(path: String) -> String {
   string.split(path, "/")
   |> list.last

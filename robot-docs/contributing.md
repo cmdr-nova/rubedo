@@ -15,6 +15,17 @@ describe current behavior and its limits.
 
 ## Choose the owning layer
 
+Core modules under `apps/albedo/src/albedo` are grouped by subsystem. The
+[repository map](../AGENTS.md#find-the-implementation) names their owners. Keep
+session coordination in `session`, transcript operations in `history`, and table
+operations and migrations in `storage`. `runtime` schedules preparation and
+kernel work, `composition` builds extension selections, and `model_loop` runs
+model/tool steps. `http` adapts those services to requests; `lifecycle` owns
+daemon boot, standby, and build identity. Workspace host services live in
+`workspace`. Tests under `apps/albedo/test/albedo` follow these owners.
+Integration tests that compose extracted extensions stay in the application's
+`composition` tests.
+
 Add capabilities through typed [plugins](plugins.md). Keep HTTP admission and
 wire encoding in daemon adapters, composition and kernel lifecycle in the
 [runtime](runtime.md), and feature state with its owning extension. The
@@ -48,7 +59,7 @@ parse it again to add fields. See
 [`command.StateOp`](../packages/albedo_sdk/src/albedo_sdk/command.gleam).
 
 Carry a refusal as a typed value from the place that decides it. Daemon
-operations return a [`Refusal`](../apps/albedo/src/albedo/daemon/refusal.gleam)
+operations return a [`Refusal`](../apps/albedo/src/albedo/refusal.gleam)
 variant, and `refusal.failure` is the only place that chooses its HTTP status,
 problem code and sentence. A storage or dependency failure that no caller treats
 specially travels as `Unavailable`. Do not branch on the text of an error, and
@@ -60,8 +71,8 @@ module that decodes outside text once, such as a provider wire, is listed in the
 rule's `edges` with the reason.
 
 Keep unfinished-output projection policy in
-[`active_output.gleam`](../apps/albedo/src/albedo/daemon/active_output.gleam).
-Its spill [store](../apps/albedo/src/albedo/daemon/active_output_store.gleam)
+[`active_output.gleam`](../apps/albedo/src/albedo/observation/active_output.gleam).
+Its spill [store](../apps/albedo/src/albedo/storage/active_output_store.gleam)
 owns file operations. Do not reconstruct output by replaying events when a typed
 projection is available.
 
@@ -114,14 +125,14 @@ Take a token estimate from
 `albedo_token_estimates` [lint](gleam-lint.md#text-and-token-rules) refuses a
 length divided by 3 or 4, and an `estimate_*` function, anywhere else.
 
-Use [`shared`](../apps/albedo/src/albedo/shared.gleam) for long-lived immutable
-values shared across processes. Release a handle at the end of its owner's
-lifetime. Do not turn changing provider caches into repeatedly replaced compound
-persistent terms. Use
+Use [`shared`](../apps/albedo/src/albedo/runtime/shared.gleam) for long-lived
+immutable values shared across processes. Release a handle at the end of its
+owner's lifetime. Do not turn changing provider caches into repeatedly replaced
+compound persistent terms. Use
 [`albedo_process/memo`](../packages/albedo_process/src/albedo_process/memo.gleam)
 for changing per-key caches with expiry. Capture compact arguments in stored
 callbacks rather than the whole actor state.
-[`session_namespace.watch_kernel`](../apps/albedo/src/albedo/daemon/session_namespace.gleam)
+[`session_namespace.watch_kernel`](../apps/albedo/src/albedo/session/session_namespace.gleam)
 demonstrates that pattern.
 
 Use
@@ -144,10 +155,9 @@ local folder read after thirty seconds.
 
 ## Preserve extension lifecycle boundaries
 
-Do not make core depend on extension internals. Daemon, harness, and SDK modules
-reach extension behavior through plugin contracts in the active composition. The
-kernel runtime under
-[`albedo/harness/kernel`](../apps/albedo/src/albedo/harness/kernel) is
+Do not make core depend on extension internals. Core and SDK modules reach
+extension behavior through plugin contracts in the active composition. The
+kernel runtime under [`albedo/kernel`](../apps/albedo/src/albedo/kernel) is
 core-owned, and the skills catalog under
 [`albedo_sdk/skills/`](../packages/albedo_sdk/src/albedo_sdk/skills) is
 SDK-owned. Extensions import only the parts the
@@ -155,9 +165,9 @@ SDK-owned. Extensions import only the parts the
 
 Keep discovery read-only. A catalog read must not boot Python, allocate managed
 resources, execute commands, or contact providers.
-[`runtime/catalog.gleam`](../apps/albedo/src/albedo/harness/runtime/catalog.gleam)
-owns discovery, and
-[`runtime/preparation.gleam`](../apps/albedo/src/albedo/harness/runtime/preparation.gleam)
+[`runtime/catalog.gleam`](../apps/albedo/src/albedo/runtime/catalog.gleam) owns
+discovery, and
+[`runtime/preparation.gleam`](../apps/albedo/src/albedo/runtime/preparation.gleam)
 owns preparation work.
 
 Distinguish installed extensions, saved selection, and loaded composition. Use
@@ -170,7 +180,7 @@ when a resource must survive handoff. A resource must establish its lifecycle
 monitors before reporting readiness, and adoption must finish before
 publication. Make close callbacks idempotent.
 [`sdk/worker.gleam`](../packages/albedo_sdk/src/albedo_sdk/worker.gleam) and
-[`composition.adopt`](../apps/albedo/src/albedo/harness/extension/composition.gleam)
+[`composition.adopt`](../apps/albedo/src/albedo/composition/composition.gleam)
 implement these contracts. Legacy managed callbacks do not acquire them
 automatically.
 
@@ -188,7 +198,7 @@ owner that closes each resource, and the state retained after failure.
 Keep lifecycle waits and slow work outside session actors. Command handlers must
 run outside the actor whose state operations they call. A handler that waits on
 its own actor deadlocks. See [commands](commands.md) and
-[`session.gleam`](../apps/albedo/src/albedo/daemon/session.gleam).
+[`session.gleam`](../apps/albedo/src/albedo/session.gleam).
 
 Use
 [`store.read` or `snapshot`](../packages/albedo_sdk/src/albedo_sdk/store.gleam)

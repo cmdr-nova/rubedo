@@ -56,7 +56,7 @@ not schedule another ping. See
 and [provider requests](provider-requests.md).
 
 The worker keeps its captured call in memory.
-[`session_last_call.gleam`](../apps/albedo/src/albedo/daemon/session_last_call.gleam)
+[`session_last_call.gleam`](../apps/albedo/src/albedo/session/session_last_call.gleam)
 rebuilds a candidate after restart and checks its identity before restoration. A
 changed request can therefore prevent restoration rather than warming a
 different prefix.

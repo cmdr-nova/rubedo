@@ -763,7 +763,7 @@ class AcpOverlayTest(unittest.TestCase):
         # tools must remain fenced until an identical reattach repairs them.
         Inspection(self.app).evaluate(
             "Call(erlang, apply, [fun() -> "
-            "{some, {subject, Pid, _}} = 'albedo@daemon@session':live(<<"
+            "{some, {subject, Pid, _}} = 'albedo@session':live(<<"
             + json.dumps(session)
             + ">>), Ref = monitor(process, Pid), exit(Pid, kill), "
             "receive {'DOWN', Ref, process, Pid, _} -> ok after 5000 -> error(actor_alive) end end, []])"

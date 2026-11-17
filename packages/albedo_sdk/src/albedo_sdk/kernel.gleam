@@ -3,7 +3,7 @@
 //// jobs a `command.KernelJobs` projects, the job book and recorded processes
 //// the host reads for them, and the `kernel_jobs` and `kernel_resources`
 //// capabilities that carry those reads. The kernel runtime under
-//// `albedo/harness/kernel` owns the driver behind the handle and stays
+//// `albedo/kernel` owns the driver behind the handle and stays
 //// private to core (robot-docs/extensions.md, "SDK imports and native
 //// bindings").
 

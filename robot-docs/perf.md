@@ -72,7 +72,7 @@ ALBEDO_ADMISSION_REPORT=/tmp/admission.jsonl nix develop -c python3 e2e/run.py "
 ALBEDO_ADMISSION_REPORT=/tmp/admission-stress.jsonl nix develop -c python3 test/manual/stress.py python3 e2e/run.py "$PWD/test/manual/admission_measure_test.py"
 ```
 
-[`runtime/measurement`](../apps/albedo/src/albedo/harness/runtime/measurement.gleam)
+[`runtime/measurement`](../apps/albedo/src/albedo/runtime/measurement.gleam)
 enables JSONL samples only when `ALBEDO_ADMISSION_MEASURE` names an output file.
 The fixture sets this on its private harness daemon. Samples include per-class
 queue wait and service duration, oldest queued age, active workers, runtime and

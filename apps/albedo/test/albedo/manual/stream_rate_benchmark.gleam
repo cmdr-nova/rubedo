@@ -15,7 +15,7 @@
 //// runs one protocol, ALBEDO_BENCH_TOOLS=P streams P percent of the deltas as tool
 //// call arguments, and ALBEDO_BENCH_MSACC=1 prints microstate accounting.
 
-import albedo/harness/host_install
+import albedo/lifecycle/host_install
 import albedo_anthropic/stream as anthropic
 import albedo_ext_antigravity/catalog
 import albedo_ext_antigravity/stream as antigravity

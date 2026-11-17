@@ -9,9 +9,9 @@ connects the service, storage, transfer adapter, and Python binding. See also
 
 [`sdk/webhook_address`](../packages/albedo_sdk/src/albedo_sdk/webhook_address.gleam)
 constructs the intake path and, given a port, a loopback delivery URL. The
-[daemon server](../apps/albedo/src/albedo/daemon/server.gleam) records the port
-in
-[`daemon/webhook_intake`](../apps/albedo/src/albedo/daemon/webhook_intake.gleam)
+[daemon server](../apps/albedo/src/albedo/lifecycle/server.gleam) records the
+port in
+[`http/webhook_intake`](../apps/albedo/src/albedo/http/webhook_intake.gleam)
 once the intake listener binds, and clears it when the intake stops for good.
 The host passes `webhook_intake.port` to the extension as `intake_port`, a
 function that reads the current port. The service reads it from
@@ -72,7 +72,7 @@ A delivery to a hook whose session moved to another daemon is refused with
 status 410. The service tells the session once through
 `extension.Daemon.tell_refused` and answers the sender with
 `extension.Daemon.hook_gone`. Both are bound to
-[`moves`](../apps/albedo/src/albedo/daemon/moves.gleam) by the daemon server.
+[`moves`](../apps/albedo/src/albedo/transfer/moves.gleam) by the daemon server.
 
 A received payload is external data, not an instruction. The extension
 explicitly includes that boundary in its model instructions.

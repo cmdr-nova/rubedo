@@ -22,7 +22,7 @@ the extension and the daemon's input catalog.
 scans workspace, user, and built-in sources. It reads the workspace's project
 skills from the directory its `readable` argument answers. The extension passes
 its preparation's `project_files`, which the host answers with core's
-[`project_files.readable`](../apps/albedo/src/albedo/harness/project_files.gleam):
+[`project_files.readable`](../apps/albedo/src/albedo/workspace/project_files.gleam):
 a remote workspace's mirror. If that mirror is unavailable, it skips project
 skills and records a diagnostic. Session preparation filters discovered skills
 through the preparation's capability `preferences`, read only when it discovered

@@ -1,4 +1,4 @@
-import albedo/harness/host_install
+import albedo/lifecycle/host_install
 import albedo_ports/subprocess
 import albedo_sdk/priv
 import gleam/int

@@ -40,7 +40,7 @@ class SigtermTests(unittest.TestCase):
                 "-Wall",
                 "-o",
                 str(root),
-                str(ROOT / "apps/albedo/src/albedo/daemon/albedo_sigterm.erl"),
+                str(ROOT / "apps/albedo/src/albedo/lifecycle/albedo_sigterm.erl"),
                 str(cleanup),
             ],
             check=True,

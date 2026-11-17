@@ -6,10 +6,10 @@ This reference describes session replay and collection invalidations.
 
 ## Session watch
 
-[`http_session_stream.gleam`](../apps/albedo/src/albedo/daemon/http_session_stream.gleam)
+[`http_session_stream.gleam`](../apps/albedo/src/albedo/http/http_session_stream.gleam)
 owns HTTP attachment. The
-[session actor](../apps/albedo/src/albedo/daemon/session.gleam) captures live
-state and replay position.
+[session actor](../apps/albedo/src/albedo/session.gleam) captures live state and
+replay position.
 
 `GET /sessions/{session_id}` with `Accept: text/event-stream` watches one
 session. Initial attachment omits `after_generation` and `after_seq`. Reconnect
@@ -175,9 +175,9 @@ required. There is no legacy client reconstruction.
 
 ## Collection watch and overload
 
-[`http_events.gleam`](../apps/albedo/src/albedo/daemon/http_events.gleam)
+[`http_events.gleam`](../apps/albedo/src/albedo/http/http_events.gleam)
 subscribes through the bounded
-[bus](../apps/albedo/src/albedo/daemon/bus.gleam).
+[bus](../apps/albedo/src/albedo/observation/bus.gleam).
 
 `GET /sessions` with `Accept: text/event-stream` uses the same scope filters as
 the JSON collection, excluding pagination and sort. It sends invalidations, not

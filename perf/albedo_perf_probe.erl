@@ -245,11 +245,11 @@ kernels() -> json:encode(held()).
 
 held() ->
     [Name] = [N || N <- registered(), lists:prefix("albedo_registry", atom_to_list(N))],
-    {ok, Runtime} = 'albedo@daemon@registry':host('gleam@erlang@process':named_subject(Name)),
+    {ok, Runtime} = 'albedo@session@registry':host('gleam@erlang@process':named_subject(Name)),
     maps:from_list([
         {Id, Pid}
-     || {Id, Kernel} <- 'albedo@harness@runtime':held_kernels(Runtime),
-        {ok, Pid} <- ['albedo@harness@runtime':kernel_pid(Kernel)]
+     || {Id, Kernel} <- 'albedo@runtime':held_kernels(Runtime),
+        {ok, Pid} <- ['albedo@runtime':kernel_pid(Kernel)]
     ]).
 
 owned(Owner) ->

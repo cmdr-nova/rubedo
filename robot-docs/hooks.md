@@ -14,7 +14,7 @@ Python call refused before execution raises without that follow-up report.
 `Stopping` carries the reply and the number of times hooks have held the turn
 open. See
 [`hook.Event` and `hook.Call`](../packages/albedo_sdk/src/albedo_sdk/hook.gleam),
-[the model loop](../apps/albedo/src/albedo/harness/loop.gleam), and
+[the model loop](../apps/albedo/src/albedo/model_loop/loop.gleam), and
 [Python reporting](../python/albedo_plugins/hook.py).
 
 ## Hook context
@@ -27,7 +27,7 @@ needs `Preparation.letters`. The host asks both kinds the same way. Its
 session whose turn asks, the workspace that session loaded, and the hook's own
 extension's storage handle, bound to that session and limited to the extension's
 declared capabilities.
-[`composition.hooks`](../apps/albedo/src/albedo/harness/extension/composition.gleam)
+[`composition.hooks`](../apps/albedo/src/albedo/composition/composition.gleam)
 builds the context with `extension.hook_context` each time it reads the hooks,
 for the turn's session or for the session of a kernel's report. Read the handle,
 the session, and the workspace from the context. Do not capture a handle when
@@ -40,7 +40,7 @@ captured handle is copied with it. See
 A `Verdict` can block, replace call arguments, add context or notes, or halt the
 turn. [`hook.ask`](../packages/albedo_sdk/src/albedo_sdk/hook.gleam) calls every
 hook in order.
-[`composition.hooks`](../apps/albedo/src/albedo/harness/extension/composition.gleam)
+[`composition.hooks`](../apps/albedo/src/albedo/composition/composition.gleam)
 alone defines that order: extensions in composition order, the harness base
 first and then the selection in registry order. Within one extension its
 `HookPlugin` hooks come in plugin order, before its managed contribution's hook.
@@ -52,7 +52,7 @@ notes accumulate. A crashed hook adds a note and otherwise proceeds.
 
 `hook.route` handles kernel inner-call reports and returns a halt as a refusal.
 Outer notes are published to the user by
-[the model loop](../apps/albedo/src/albedo/harness/loop.gleam).
+[the model loop](../apps/albedo/src/albedo/model_loop/loop.gleam).
 [Python reporting](../python/albedo_plugins/hook.py) prints inner notes and
 context into cell output, making both model-visible.
 

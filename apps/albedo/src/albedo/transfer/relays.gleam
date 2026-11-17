@@ -1,0 +1,435 @@
+//// The connection a source daemon keeps to a target daemon: one ssh to the
+//// host running `albedo_transfer_relay.py` from the staged bundle, which
+//// forwards framed HTTP calls to the loopback daemon there with its own
+//// token. Every ssh shares the host's ControlMaster, so a second relay to
+//// the same host costs no new sign-in. Moves (`transfer/moves.gleam`) and
+//// forwarded mail (`transfer/forwarding.gleam`) both talk through it.
+
+import albedo/transfer/transfers.{type Refusal, Refusal}
+import albedo/workspace/ssh
+import albedo_clock
+import albedo_ports
+import albedo_sdk/hosts
+import albedo_sdk/location
+import albedo_sdk/transfer
+import gleam/bit_array
+import gleam/bytes_tree
+import gleam/dynamic/decode
+import gleam/erlang/port.{type Port}
+import gleam/int
+import gleam/json
+import gleam/option.{type Option, None, Some}
+import gleam/order
+import gleam/result
+
+/// `host:/abs` as a remote location: the ssh target and the location.
+pub fn remote(target: String) -> Result(#(String, location.Location), Refusal) {
+  let invalid = Refusal("invalid_request", "target must be host:/absolute/path")
+  use parsed <- result.try(
+    location.parse(target) |> result.map_error(Refusal("invalid_request", _)),
+  )
+  case parsed, location.ssh_target(parsed) {
+    location.Remote(..), Ok(ssh_target) -> Ok(#(ssh_target, parsed))
+    _, _ -> Error(invalid)
+  }
+}
+
+/// The host of a move's `host:/abs` target.
+pub fn target_host(target: String) -> String {
+  remote(target)
+  |> result.map(fn(found) { host_name(found.1) })
+  |> result.unwrap(target)
+}
+
+pub fn host_name(target: location.Location) -> String {
+  case target {
+    location.Remote(_, host, _) -> host
+    location.Local(path) -> path
+  }
+}
+
+pub type Relay {
+  Relay(port: Port, home: String)
+}
+
+/// Why a step did not finish: the target out of reach (tried again for as
+/// long as it takes), a step that failed in a way a retry may fix (tried a
+/// few times), or a refusal that ends the move.
+pub type Trouble {
+  Transport(String)
+  Flaky(String)
+  Refused(Refusal)
+}
+
+pub const call_ms = 120_000
+
+/// The relay to the daemon a `host:/abs` target names, checked to speak this
+/// daemon's transfer protocol.
+pub fn reach(
+  target: String,
+  ssh_ms: Int,
+  relay_ms: Int,
+) -> Result(Relay, Trouble) {
+  use #(ssh_target, parsed) <- result.try(
+    remote(target) |> result.map_error(Refused),
+  )
+  let host = host_name(parsed)
+  use relay <- result.try(connect(
+    ssh_target,
+    host,
+    ssh_ms,
+    relay_ms,
+    unobserved,
+  ))
+  let checked = {
+    use theirs <- result.try(target_protocol(relay, call_ms))
+    compatible(host, theirs) |> result.map_error(Refused)
+  }
+  case checked {
+    Ok(_) -> Ok(relay)
+    Error(trouble) -> {
+      close(relay.port)
+      Error(trouble)
+    }
+  }
+}
+
+/// What a trouble says, for a person.
+pub fn describe(trouble: Trouble) -> String {
+  case trouble {
+    Transport(why) | Flaky(why) -> why
+    Refused(refusal) -> refusal.detail
+  }
+}
+
+/// The `waiting` of a connect nobody watches.
+pub fn unobserved(_reason: String) -> Nil {
+  Nil
+}
+
+/// The relay to the daemon on `host`, telling `waiting` what it waits on
+/// before each step. A host that can't run albedo's python is refused; one
+/// out of reach or needing a sign-in is tried again.
+pub fn connect(
+  ssh_target: String,
+  host: String,
+  ssh_ms: Int,
+  relay_ms: Int,
+  waiting: fn(String) -> Nil,
+) -> Result(Relay, Trouble) {
+  waiting("connecting to " <> host <> " over ssh")
+  use found <- result.try(
+    ssh.ready(ssh_target, ssh_ms)
+    |> result.map_error(fn(failure) {
+      case failure {
+        hosts.Unsupported(_) ->
+          Refused(Refusal("host_unsupported", hosts.describe(host, failure)))
+        _ -> Transport(hosts.describe(host, failure))
+      }
+    }),
+  )
+  let commands = found.commands
+  waiting("starting the relay to the albedo daemon on " <> host)
+  use #(port, hello) <- result.try(
+    open(commands.argv, commands.relay, commands.auth_sock, relay_ms)
+    |> result.map_error(fn(why) {
+      Transport("can't reach the albedo daemon on " <> host <> ": " <> why)
+    }),
+  )
+  let greeting = {
+    use error <- decode.optional_field(
+      "error",
+      None,
+      decode.optional(decode.string),
+    )
+    use home <- decode.optional_field(
+      "home",
+      None,
+      decode.optional(decode.string),
+    )
+    decode.success(#(error, home))
+  }
+  case
+    bit_array.to_string(hello)
+    |> result.try(fn(text) {
+      json.parse(text, greeting) |> result.replace_error(Nil)
+    })
+  {
+    Ok(#(None, Some(home))) -> Ok(Relay(port, home))
+    Ok(#(Some(error), _)) -> {
+      close(port)
+      Error(Transport("no albedo daemon on " <> host <> ": " <> error))
+    }
+    _ -> {
+      close(port)
+      Error(Transport("the relay on " <> host <> " answered badly"))
+    }
+  }
+}
+
+/// One HTTP call on the target: its status and body.
+pub fn call(
+  relay: Relay,
+  method: String,
+  path: String,
+  content_type: String,
+  body: BitArray,
+  timeout_ms: Int,
+) -> Result(#(Int, BitArray), Trouble) {
+  let header =
+    json.object([
+      #("method", json.string(method)),
+      #("path", json.string(path)),
+      #("content_type", json.string(content_type)),
+      #("timeout", json.int(timeout_ms / 1000)),
+    ])
+    |> json.to_string
+    |> bit_array.from_string
+  use #(answer, bytes) <- result.try(
+    relay_call(relay.port, header, body, timeout_ms)
+    |> result.map_error(Transport),
+  )
+  let decoder = {
+    use status <- decode.optional_field("status", 0, decode.int)
+    use error <- decode.optional_field("error", "", decode.string)
+    decode.success(#(status, error))
+  }
+  case
+    bit_array.to_string(answer)
+    |> result.try(fn(text) {
+      json.parse(text, decoder) |> result.replace_error(Nil)
+    })
+  {
+    Ok(#(status, _)) if status > 0 -> Ok(#(status, bytes))
+    Ok(#(_, error)) -> Error(Transport(error))
+    Error(_) -> Error(Transport("the relay answered badly"))
+  }
+}
+
+/// A call answering JSON: decoded on 2xx, a refusal on 4xx, and a 5xx (the
+/// target stopping, its storage busy) is tried again.
+pub fn call_json(
+  relay: Relay,
+  method: String,
+  path: String,
+  body: String,
+  decoder: decode.Decoder(a),
+) -> Result(a, Trouble) {
+  call_json_within(relay, method, path, body, decoder, call_ms)
+}
+
+pub fn call_json_within(
+  relay: Relay,
+  method: String,
+  path: String,
+  body: String,
+  decoder: decode.Decoder(a),
+  timeout_ms: Int,
+) -> Result(a, Trouble) {
+  let content_type = case body {
+    "" -> ""
+    _ -> "application/json"
+  }
+  use answer <- result.try(call(
+    relay,
+    method,
+    path,
+    content_type,
+    bit_array.from_string(body),
+    timeout_ms,
+  ))
+  answered(answer, decoder)
+}
+
+pub fn answered(
+  answer: #(Int, BitArray),
+  decoder: decode.Decoder(a),
+) -> Result(a, Trouble) {
+  let #(status, bytes) = answer
+  let text = bit_array.to_string(bytes) |> result.unwrap("")
+  case status >= 200 && status < 300 {
+    True ->
+      json.parse(text, decoder)
+      |> result.replace_error(Flaky("the target answered badly"))
+    False -> {
+      let refusal = refusal_of(answer)
+      case status >= 500 {
+        True -> Error(Flaky("the target failed: " <> refusal.detail))
+        False -> Error(Refused(refusal))
+      }
+    }
+  }
+}
+
+/// The refusal an answer that is not 2xx carries: its code and detail, or
+/// `target_error` and the body when it carries none.
+fn refusal_of(answer: #(Int, BitArray)) -> Refusal {
+  let text = bit_array.to_string(answer.1) |> result.unwrap("")
+  let problem = {
+    use code <- decode.optional_field("code", "target_error", decode.string)
+    use detail <- decode.optional_field("detail", text, decode.string)
+    decode.success(Refusal(code, detail))
+  }
+  json.parse(text, problem) |> result.unwrap(Refusal("target_error", text))
+}
+
+/// A target's refusal at staging, keeping its words. A table version or a
+/// column it lacks is `transfer_target_older`: moves go only from an older
+/// daemon to a newer one (robot-docs/workspaces.md). A missing extension or
+/// table stays `transfer_unsupported`: a daemon from before
+/// `transfer_extension_unavailable` answers it for an extension that failed
+/// to load there too.
+pub fn staged(refusal: Refusal) -> Refusal {
+  case refusal.code {
+    "transfer_version" -> Refusal("transfer_target_older", refusal.detail)
+    _ -> refusal
+  }
+}
+
+/// A target's answer to `POST /transfers/check`, keeping its words. That
+/// route names an extension that failed to load there
+/// (`transfer_extension_unavailable`), so a missing extension, table, column
+/// or version is `transfer_target_older`.
+pub fn checked(refusal: Refusal) -> Refusal {
+  case refusal.code {
+    "transfer_version" | "transfer_unsupported" ->
+      Refusal("transfer_target_older", refusal.detail)
+    _ -> refusal
+  }
+}
+
+/// The transfer protocol the target's daemon speaks; 0 for a daemon from
+/// before moves, which has no such route.
+pub fn target_protocol(relay: Relay, timeout_ms: Int) -> Result(Int, Trouble) {
+  use answer <- result.try(call(
+    relay,
+    "GET",
+    "/transfers/protocol",
+    "",
+    <<>>,
+    timeout_ms,
+  ))
+  case answer.0 {
+    404 -> Ok(0)
+    _ -> answered(answer, decode.field("protocol", decode.int, decode.success))
+  }
+}
+
+/// Refuses a target whose protocol is not this daemon's, naming both and
+/// which side to update.
+pub fn compatible(host: String, theirs: Int) -> Result(Nil, Refusal) {
+  let ours = transfer.protocol
+  let refuse = fn(side) {
+    Error(Refusal(
+      "transfer_protocol",
+      host
+        <> " runs transfer protocol "
+        <> int.to_string(theirs)
+        <> ", this daemon "
+        <> int.to_string(ours)
+        <> "; update albedo on "
+        <> side,
+    ))
+  }
+  case int.compare(theirs, ours) {
+    order.Eq -> Ok(Nil)
+    order.Lt -> refuse(host)
+    order.Gt -> refuse("this machine")
+  }
+}
+
+pub const backoff_limit_ms = 30_000
+
+/// The wait before retry `attempt` (from 0): 1 s doubling to 30 s.
+pub fn backoff(attempt: Int) -> Int {
+  int.min(
+    backoff_limit_ms,
+    1000 * int.bitwise_shift_left(1, int.min(attempt, 5)),
+  )
+}
+
+// The ssh port a move's driver talks to the target daemon through. It runs
+// albedo_transfer_relay.py on the target. Every frame on it is 4-byte
+// length-prefixed: the relay's hello first, then two frames per call each
+// way (a JSON header, then the raw body).
+
+/// Starts the relay (`argv` ends with the target) and waits for its hello.
+fn open(
+  argv: List(String),
+  command: String,
+  auth_sock: Option(String),
+  timeout_ms: Int,
+) -> Result(#(Port, BitArray), String) {
+  use port <- result.try(
+    ssh.open_remote(argv, command, auth_sock, [
+      albedo_ports.Binary,
+      albedo_ports.Packet(4),
+      albedo_ports.ExitStatus,
+      albedo_ports.UseStdio,
+      albedo_ports.Hide,
+    ]),
+  )
+  case frame(port, albedo_clock.monotonic_ms() + timeout_ms) {
+    Ok(hello) -> Ok(#(port, hello))
+    Error(why) -> {
+      close(port)
+      Error(why)
+    }
+  }
+}
+
+/// One call: the header and body out, the answer's header and body back.
+fn relay_call(
+  port: Port,
+  header: BitArray,
+  body: BitArray,
+  timeout_ms: Int,
+) -> Result(#(BitArray, BitArray), String) {
+  let sent =
+    albedo_ports.send(port, bytes_tree.from_bit_array(header))
+    |> result.try(fn(_) {
+      albedo_ports.send(port, bytes_tree.from_bit_array(body))
+    })
+  case sent {
+    Error(_) -> Error("the connection to the target is closed")
+    Ok(Nil) -> {
+      let deadline = albedo_clock.monotonic_ms() + timeout_ms
+      let answer = {
+        use answer <- result.try(frame(port, deadline))
+        use bytes <- result.map(frame(port, deadline))
+        #(answer, bytes)
+      }
+      case answer {
+        Ok(_) -> answer
+        Error(_) -> {
+          close(port)
+          answer
+        }
+      }
+    }
+  }
+}
+
+/// Closes the relay's port and drops what it already sent, its exit status
+/// included, so none of it stays in the caller's mailbox.
+pub fn close(port: Port) -> Nil {
+  albedo_ports.close(port)
+  flush(port)
+}
+
+fn flush(port: Port) -> Nil {
+  case albedo_ports.next(port, 0) {
+    Ok(_) -> flush(port)
+    Error(Nil) -> Nil
+  }
+}
+
+fn frame(port: Port, deadline: Int) -> Result(BitArray, String) {
+  case albedo_ports.next(port, albedo_ports.remaining(deadline)) {
+    Ok(albedo_ports.Data(data)) -> Ok(data)
+    Ok(albedo_ports.Exited(status)) ->
+      Error("ssh exited with status " <> int.to_string(status))
+    Ok(_) -> frame(port, deadline)
+    Error(Nil) -> Error("the target stopped answering")
+  }
+}

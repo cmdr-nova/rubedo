@@ -111,9 +111,11 @@ fn layout_names_modules() -> Nil {
   let assert Error(Nil) = layout.extension_of(sdk <> "store.gleam")
   let assert True = layout.is_sdk(sdk <> "settings/declared.gleam")
   let assert False = layout.is_sdk("src/albedo_sdkx/store.gleam")
-  let assert False = layout.is_sdk("src/albedo/harness/worktree.gleam")
+  let assert False = layout.is_sdk("src/albedo/workspace/worktree.gleam")
   let assert True =
-    layout.is_registry("packages/albedo/src/albedo/harness/extensions.gleam")
+    layout.is_registry(
+      "packages/albedo/src/albedo/composition/extensions.gleam",
+    )
   Nil
 }
 
@@ -158,7 +160,7 @@ fn package_bindings(root: String) -> Nil {
   check(
     root,
     package_external.rule,
-    "src/albedo/daemon/binding.gleam",
+    "src/albedo/session/binding.gleam",
     bind("albedo_other_ffi"),
     0,
   )
@@ -189,28 +191,28 @@ fn moved_extensions(root: String) -> Nil {
   check(
     root,
     core_extension_import.rule,
-    "src/albedo/daemon/reach.gleam",
+    "src/albedo/session/reach.gleam",
     "import albedo_ext_demo\nimport albedo_ext_demo/feature",
     2,
   )
   check(
     root,
     core_extension_import.rule,
-    "src/albedo/harness/extensions.gleam",
+    "src/albedo/composition/extensions.gleam",
     "import albedo_ext_demo",
     0,
   )
   check(
     root,
     core_extension_import.rule,
-    "src/albedo/harness/extensions.gleam",
+    "src/albedo/composition/extensions.gleam",
     "import albedo_ext_demo/feature",
     1,
   )
   check(
     root,
     core_extension_import.rule,
-    "src/albedo/harness/extensions.gleam",
+    "src/albedo/composition/extensions.gleam",
     "@external(erlang, \"albedo_ext_demo_ffi\", \"f\")\npub fn f() -> Nil\n",
     1,
   )
@@ -224,7 +226,7 @@ fn moved_extensions(root: String) -> Nil {
   check(
     root,
     core_extension_import.rule,
-    "src/albedo/daemon/reach.gleam",
+    "src/albedo/session/reach.gleam",
     "@external(erlang, \"albedo_ext_demo_ffi\", \"f\")\npub fn f() -> Nil\n",
     1,
   )
@@ -240,7 +242,7 @@ fn moved_extension_rules(root: String) -> Nil {
   write(root, "extensions/beta/gleam.toml", "name = \"albedo_ext_beta\"\n")
   write(
     root,
-    "src/albedo/daemon/schema.gleam",
+    "src/albedo/session/schema.gleam",
     "pub const schema = \"CREATE TABLE IF NOT EXISTS sessions(id)\"",
   )
   write(
@@ -327,7 +329,7 @@ fn moved_extension_rules(root: String) -> Nil {
     )
   })
   let assert Ok(_) =
-    simplifile.delete(root <> "/src/albedo/daemon/schema.gleam")
+    simplifile.delete(root <> "/src/albedo/session/schema.gleam")
   let assert Ok(_) =
     simplifile.delete(
       root <> "/extensions/beta/src/albedo_ext_beta/schema.gleam",
@@ -368,7 +370,7 @@ fn real_extension_packages() -> Nil {
 fn moved_sdk(root: String) -> Nil {
   write(
     root,
-    "src/albedo/daemon/albedo_daemon_native.erl",
+    "src/albedo/session/albedo_daemon_native.erl",
     "-module(albedo_daemon_native).",
   )
   check(

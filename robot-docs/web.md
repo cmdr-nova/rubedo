@@ -238,11 +238,11 @@ its wire shapes.
 ## Terminals
 
 The browser's terminal views attach over the WebSocket route in
-[`http_terminals.gleam`](../apps/albedo/src/albedo/daemon/http_terminals.gleam).
+[`http_terminals.gleam`](../apps/albedo/src/albedo/http/http_terminals.gleam).
 The socket attaches from its first message, not from Mist's `on_init`. Mist
 closes a socket whose `on_init` takes over 500 ms, and starting a terminal waits
 for its PTY helper, which a loaded host can take longer than that to launch. The
-[terminal manager](../apps/albedo/src/albedo/daemon/terminals.gleam) is one
+[terminal manager](../apps/albedo/src/albedo/commands/terminals.gleam) is one
 registered process that maps terminal ids to workers and allows at most 32
 terminals. Each worker owns a `python/albedo_pty.py` port. It keeps the last 256
 KiB of output for reattachment. It serves attach, resize, input, signal and stop

@@ -51,7 +51,7 @@ on the daemon's filesystem. Images stay in the existing image store; fetching
 one creates no extracted file or additional image-store entry. User-upload bytes
 remain separate from provider-sized image fits and tool screenshots. The
 transcript reader in
-[conversation.gleam](../apps/albedo/src/albedo/daemon/conversation.gleam) owns
+[conversation.gleam](../apps/albedo/src/albedo/history/conversation.gleam) owns
 the selection, and the files extension exposes it through its existing host
 routes. The default search pages row identities through an upload-candidate
 index, then reads one payload at a time. The candidate tag also covers legacy

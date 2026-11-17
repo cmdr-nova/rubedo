@@ -26,16 +26,17 @@ lengths into tokens itself. A request's size is the provider's count when its
 route has a count endpoint (`Upstream.count`), else the reported input and
 output of the request it continues plus an estimate of what came after, else an
 estimate of the whole request.
-[The loop](../apps/albedo/src/albedo/harness/loop.gleam) keeps how many inputs
-the measured request carried and their input chain, and a request continues it
-only while it starts with the same inputs. Rows are priced from the reported
-usage of the calls that wrote and first sent them (`requests.row_costs`), else
-estimated. [`size`](../packages/albedo_model/src/albedo_model/size.gleam) is the
-one module that estimates: a crude length measure times a correction each
-response teaches for its route and model, priced high until a route has reported
-three times and held within one to four times the crude measure. Each
-observation's `size` says how much of it was counted, reported or estimated,
-with the correction the estimate used (see [the context inspector](context.md)).
+[The loop](../apps/albedo/src/albedo/model_loop/loop.gleam) keeps how many
+inputs the measured request carried and their input chain, and a request
+continues it only while it starts with the same inputs. Rows are priced from the
+reported usage of the calls that wrote and first sent them
+(`requests.row_costs`), else estimated.
+[`size`](../packages/albedo_model/src/albedo_model/size.gleam) is the one module
+that estimates: a crude length measure times a correction each response teaches
+for its route and model, priced high until a route has reported three times and
+held within one to four times the crude measure. Each observation's `size` says
+how much of it was counted, reported or estimated, with the correction the
+estimate used (see [the context inspector](context.md)).
 
 Each strategy's observation names where it compacts as `trigger_tokens`, in the
 same measure as the observation size's `tokens`. For `rolling`, `snapcompact`
@@ -55,8 +56,8 @@ once their correction has settled from reported usage. A request sized only by a
 provisional estimate, such as the first after an upgrade, never folds, and its
 observation says so. A request that still overflows comes back as a
 `ContextTooLong` refusal, and
-[`loop`](../apps/albedo/src/albedo/harness/loop.gleam) forces one compaction and
-resends it.
+[`loop`](../apps/albedo/src/albedo/model_loop/loop.gleam) forces one compaction
+and resends it.
 
 ## Strategies
 
@@ -196,7 +197,7 @@ preparation after the strategy commits.
 
 ## Image retention
 
-[`images.elide_evicted`](../apps/albedo/src/albedo/daemon/images.gleam) can
+[`images.elide_evicted`](../apps/albedo/src/albedo/storage/images.gleam) can
 replace evicted tool-output images with a marker while retaining their text.
 Unreferenced payloads are then released. User uploads are excluded from that
 cleanup. The same module implements age-based tool-image expiry, and runs the

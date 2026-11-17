@@ -145,5 +145,5 @@ ledger() ->
         lists:prefix("albedo_registry", atom_to_list(Candidate))
     ],
     Registry = 'gleam@erlang@process':named_subject(Name),
-    {ok, Runtime} = 'albedo@daemon@registry':host(Registry),
-    'albedo@harness@runtime':ledger(Runtime).
+    {ok, Runtime} = 'albedo@session@registry':host(Registry),
+    'albedo@runtime':ledger(Runtime).

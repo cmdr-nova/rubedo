@@ -351,7 +351,7 @@ their names and schemas did not change when the code moved, and runs its SQL
 under that extension's handle
 ([shared library tables](extensions.md#shared-library-tables)). The LCM and
 rolling strategies need a store with core's tables, so their unit tests stay in
-`apps/albedo/test/albedo/harness/`.
+`apps/albedo/test/albedo/`, grouped by the subsystem they exercise.
 
 Every extension is a workspace package, named `albedo_ext_<dir>` for its
 directory, 49 in all. The tools are `browser`, `checklist`, `colab`, `cua`,
@@ -364,8 +364,8 @@ directory, 49 in all. The tools are `browser`, `checklist`, `colab`, `cua`,
 `warm`, `web_search`, `webhooks` and `work`. The compaction extensions are
 `lcm`, `persistent_agent`, `rolling` and `snapcompact`. Of the extension code,
 albedo's `src/` keeps only the
-[extension registry](../apps/albedo/src/albedo/harness/extensions.gleam). Each
-package depends on `albedo_sdk` and on the general packages, provider wire
+[extension registry](../apps/albedo/src/albedo/composition/extensions.gleam).
+Each package depends on `albedo_sdk` and on the general packages, provider wire
 packages, shared libraries and Hex packages its modules import, and on no other
 extension; see [extensions](extensions.md#sdk-imports-and-native-bindings). Its
 top module, such as
@@ -443,7 +443,7 @@ lowest first:
    library, never on another extension.
 4. Albedo itself, the application in `apps/albedo`: the daemon, the kernel, the
    runtime, and the
-   [extension registry](../apps/albedo/src/albedo/harness/extensions.gleam),
+   [extension registry](../apps/albedo/src/albedo/composition/extensions.gleam),
    which installs every extension. It may depend on every package. The registry
    imports each extension through its top module `albedo_ext_<dir>`, the module
    an extension package is named after, which exports the directory's
@@ -471,8 +471,8 @@ direction:
 - a cycle among workspace packages;
 - an extension package that albedo's `gleam.toml` does not name as a path
   dependency, or that the
-  [extension registry](../apps/albedo/src/albedo/harness/extensions.gleam) does
-  not import.
+  [extension registry](../apps/albedo/src/albedo/composition/extensions.gleam)
+  does not import.
 
 The other direction rules are lint rules.
 [`albedo_package_external`](gleam-lint.md#package-bindings) keeps a package's
@@ -569,9 +569,9 @@ recompiles it when its source changes.
 
 The erlang-shipment, the test snapshot from
 [test/snapshot-daemon.sh](../test/snapshot-daemon.sh), and the code-path
-snapshot in [`boot_code`](../apps/albedo/src/albedo/daemon/boot_code.gleam) each
-take every application on the code path. A package's application ships and loads
-with no extra step.
+snapshot in [`boot_code`](../apps/albedo/src/albedo/lifecycle/boot_code.gleam)
+each take every application on the code path. A package's application ships and
+loads with no extra step.
 
 A package's modules keep their own names on the VM. The module `aws_sigv4` is
 the atom `aws_sigv4`, and `albedo_bytes/scalars` is `albedo_bytes@scalars`, not
@@ -588,8 +588,8 @@ atom, so a module renamed as it moves into a package must be renamed there too.
 [test/manual/record_boot_modules.py](../test/manual/record_boot_modules.py)
 records every loaded module whatever its application.
 
-The [build digest](../apps/albedo/src/albedo/daemon/build_identity.gleam) hashes
-only the `albedo` application's `ebin` and `priv`. A change confined to a
+The [build digest](../apps/albedo/src/albedo/lifecycle/build_identity.gleam)
+hashes only the `albedo` application's `ebin` and `priv`. A change confined to a
 workspace package leaves a source checkout's digest unchanged, so the CLI does
 not see a rebuilt checkout as a different build, and keeps the running daemon
 with the old package code until it is restarted explicitly. A differing
@@ -612,8 +612,8 @@ sealed output, and writes that key to `.extensions-key` beside albedo's
 `.build-digest`, after the cache. A cache whose key does not match is not read,
 so a seal after a change confined to a package never boots from the cache an
 earlier seal left. The daemon reads the cache after
-[`boot_code`](../apps/albedo/src/albedo/daemon/boot_code.gleam) points the code
-path at its copies under `code-cache`, so the copy of albedo's application
+[`boot_code`](../apps/albedo/src/albedo/lifecycle/boot_code.gleam) points the
+code path at its copies under `code-cache`, so the copy of albedo's application
 carries the cache and its key with its beams. A build in a pinned Nix store path
 is not copied and reads them in place. See
 [persisted terms](migrations.md#persisted-terms).

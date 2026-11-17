@@ -67,16 +67,16 @@ those failures. A passing run prints these lines, each from the named test:
 - `listener was killed`, `listener did not start: port taken`, and
   `giving the listener up` come from
   `a_bounded_listener_stops_after_its_failed_restarts_test` in
-  [listener_test](../apps/albedo/test/albedo/daemon/listener_test.gleam).
+  [listener_test](../apps/albedo/test/albedo/http/listener_test.gleam).
 - `kernel_cleanup_failed` with `plugin cleanup did not finish within 1.5 s`
   comes from `hard_timeout_requires_explicit_reset_test` in
-  [runtime_test](../apps/albedo/test/albedo/harness/runtime_test.gleam). Its
+  [runtime_test](../apps/albedo/test/albedo/runtime/runtime_test.gleam). Its
   cell holds the kernel's event loop, so plugin cleanup cannot start.
 - `owner_lost` with `kernel ownership cleanup was not confirmed` comes from
   tests that end a kernel's owner: `owner_loss_*` in
-  [owner_supervision_test](../apps/albedo/test/albedo/harness/owner_supervision_test.gleam)
+  [owner_supervision_test](../apps/albedo/test/albedo/kernel/owner_supervision_test.gleam)
   and `runtime_killed_with_a_queued_reload_result_retires_the_kernel_test` in
-  [runtime_ownership_test](../apps/albedo/test/albedo/harness/runtime_ownership_test.gleam).
+  [runtime_ownership_test](../apps/albedo/test/albedo/runtime/runtime_ownership_test.gleam).
   Only the owner can forget the kernel's record. The last test also prints
   `reload for a stopped runtime:` with either that reason or
   `kernel lost before its processes could be supervised`, depending on whether

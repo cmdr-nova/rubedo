@@ -11,15 +11,15 @@
 %% starved, so these run first and alone: each passes under machine load by
 %% itself, and failed only against the rest of the suite.
 -define(TIMED, [
-    'albedo@daemon@listener_test',
-    'albedo@harness@runtime_test',
-    'albedo@openai_api@stream_http_test',
+    'albedo@http@listener_test',
+    'albedo@runtime@runtime_test',
+    'albedo@composition@stream_http_test',
     %% Writes a sealed extension cache, which swaps HOME, PATH and TMPDIR.
-    'albedo@harness@extension_cache_test',
-    'albedo@harness@github_copilot_sign_in_test',
-    'albedo@harness@opencode_go_sign_in_test',
+    'albedo@composition@extension_cache_test',
+    'albedo@composition@github_copilot_sign_in_test',
+    'albedo@composition@opencode_go_sign_in_test',
     %% Counts the VM's atoms, which other suites may create meanwhile.
-    'albedo@harness@oauth_test'
+    'albedo@accounts@oauth_test'
 ]).
 
 main() ->
