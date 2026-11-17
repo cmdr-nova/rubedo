@@ -173,7 +173,7 @@ func fileTargetAt(plain string, col int, workspace string) (FileTarget, bool) {
 		if !ok {
 			continue
 		}
-		if span[0] <= at && at <= span[1] {
+		if span[0] <= at && at < span[1] {
 			return target, true
 		}
 		found = append(found, target)
