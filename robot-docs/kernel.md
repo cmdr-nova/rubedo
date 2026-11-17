@@ -137,7 +137,9 @@ imports every plugin module, then each plugin package's submodules after that
 switch.
 
 The shared WebSocket client counts data fragments toward the message size limit.
-Close, ping, and pong frames have a separate 125-byte payload limit.
+Close, ping, and pong frames have a separate 125-byte payload limit. The HTTP
+upgrade can read header lines up to at least 64 KiB, even when the message limit
+is smaller.
 
 ## Execution and results
 

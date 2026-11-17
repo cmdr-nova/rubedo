@@ -22,6 +22,7 @@ import urllib.parse
 from albedo_plugins import proxy as albedo_proxy
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+HTTP_READ_LIMIT = 64 * 1024
 TEXT, BINARY, CLOSE, PING, PONG, CONTINUATION = 0x1, 0x2, 0x8, 0x9, 0xA, 0x0
 
 
@@ -100,7 +101,7 @@ class SimpleWebSocketClient:
                 proxy,
                 tls=parsed.scheme == "wss",
                 timeout=timeout,
-                limit=max_message_bytes,
+                limit=max(HTTP_READ_LIMIT, max_message_bytes),
             )
             key = base64.b64encode(os.urandom(16)).decode("ascii")
             path = parsed.path or "/"
