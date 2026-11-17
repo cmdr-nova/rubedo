@@ -88,9 +88,19 @@ pub type JobRecord {
   )
 }
 
-/// A page of a job's output: the bytes it spans and the text they hold.
+/// The longest cell source `JobPage` carries, in Unicode scalars.
+pub const max_job_source = 16_384
+
+/// A page of a job's output: the bytes it spans, the text they hold, and
+/// a backgrounded cell's bounded source.
 pub type JobPage {
-  JobPage(job: JobRecord, offset: Int, next_offset: Int, text: String)
+  JobPage(
+    job: JobRecord,
+    offset: Int,
+    next_offset: Int,
+    text: String,
+    source: Option(String),
+  )
 }
 
 /// Why a job book read failed.
@@ -124,6 +134,7 @@ pub fn page_json(page: JobPage) -> json.Json {
     #("offset", json.int(page.offset)),
     #("next_offset", json.int(page.next_offset)),
     #("text", json.string(page.text)),
+    #("source", json.nullable(page.source, json.string)),
   ])
 }
 

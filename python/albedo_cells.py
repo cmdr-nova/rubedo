@@ -54,6 +54,7 @@ CLEANUP_DEADLINE = (
     1.5  # seconds: plugins must finish cleanup inside the supervisor's patience
 )
 LIMITS = {"cell": 16, "job": 64, "native": 1}  # retained captures per kind
+MAX_JOB_SOURCE = 16_384
 CELL: contextvars.ContextVar[Capture | None] = contextvars.ContextVar(
     "cell", default=None
 )
@@ -1983,7 +1984,7 @@ async def serve_job_stop(job_id: str) -> None:
 
 
 def cell_job_record(entry: dict[str, object]) -> dict[str, object]:
-    return {k: v for k, v in entry.items() if k != "capture"} | {
+    return {k: v for k, v in entry.items() if k not in ("capture", "source")} | {
         "bytes": cast(Capture, entry["capture"]).seen
     }
 
@@ -2008,6 +2009,7 @@ def record_backgrounded(capture: Capture, code: str, started_at: int) -> None:
         BACKGROUNDED[capture.id] = {
             "id": capture.id,
             "command": title or "python cell",
+            "source": code[:MAX_JOB_SOURCE],
             "state": "running",
             "exit_code": None,
             "timed_out": False,
@@ -2056,6 +2058,7 @@ async def view_background_cells(msg: dict[str, object]) -> dict[str, object] | N
         "offset": s,
         "next_offset": n,
         "text": t,
+        "source": e.get("source"),
     }
 
 
@@ -2066,10 +2069,12 @@ def save_backgrounded_jobs(path: str) -> list[dict[str, object]]:
     for e in entries:
         if p := cast(Capture, e["capture"]).persist():
             rec, tail = cell_job_record(e), p.get("tail")
-            saved.append(rec)
+            source = e.get("source")
+            saved.append({**rec, "source": source} if isinstance(source, str) else rec)
             jobs.append(
                 {
                     **rec,
+                    **({"source": source} if isinstance(source, str) else {}),
                     "spill": p["spill"],
                     "spilled": p["spilled"],
                     "tail": base64.b64encode(tail).decode()

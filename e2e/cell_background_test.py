@@ -38,6 +38,8 @@ class CellBackgroundTests(unittest.TestCase):
         self.with_job = False
         self.stop_job_on_release = False
         self.cell_title = ""
+        self.cell_padding = ""
+        self.cell_code = None
         self.cell_id = None
 
         def script(request):
@@ -71,8 +73,11 @@ class CellBackgroundTests(unittest.TestCase):
                     code = "held = run('sleep', '30')\n" + code
                 if self.cell_title:
                     code = f"# {self.cell_title}\n" + code
+                if self.cell_padding:
+                    code = code + f"\n# {self.cell_padding}"
                 if self.synchronous:
                     code = "import threading\nprint('before detach')\nthreading.Event().wait(10)\nprint('after detach')"
+                self.cell_code = code
                 if self.deadline:
                     return Reply(
                         "python", tool_arguments={"code": code, "timeout_ms": 1800}
@@ -292,6 +297,7 @@ class CellBackgroundTests(unittest.TestCase):
         by_id = {item["id"]: item for item in recent}
         self.assertEqual(by_id[self.cell_id]["kind"], "cell")
         self.assertEqual(by_id[self.cell_id]["state"], "running")
+        self.assertNotIn("source", by_id[self.cell_id])
         self.assertEqual(by_id[children[0]["id"]]["parent_id"], self.cell_id)
 
         # reading output through /jobs/{id}/output must not suppress the wake
@@ -302,6 +308,14 @@ class CellBackgroundTests(unittest.TestCase):
         )
         self.assertIn("before detach", page["text"])
         self.assertEqual(page["job"]["kind"], "cell")
+        self.assertEqual(page["source"], self.cell_code)
+
+        child_page = json.loads(
+            self.app.api(
+                f"/extensions/run/sessions/{session}/jobs/{children[0]['id']}/output"
+            ).read()
+        )
+        self.assertIsNone(child_page["source"])
 
         self.prompt(session, "release cell")
         wait_for(lambda: self.wakes())
@@ -319,6 +333,25 @@ class CellBackgroundTests(unittest.TestCase):
         self.assertEqual(finished[self.cell_id]["state"], "exited")
         self.assertEqual(finished[self.cell_id]["exit_code"], 0)
         self.assertEqual(finished[children[0]["id"]]["parent_id"], self.cell_id)
+        finished_page = json.loads(
+            self.app.api(
+                f"/extensions/run/sessions/{session}/jobs/{self.cell_id}/output"
+            ).read()
+        )
+        self.assertEqual(finished_page["source"], self.cell_code)
+
+    def test_background_cell_source_on_output_page_is_bounded(self):
+        self.cell_title = "long quiet cell"
+        self.cell_padding = "x" * 20_000
+        session = self.start()
+        page = json.loads(
+            self.app.api(
+                f"/extensions/run/sessions/{session}/jobs/{self.cell_id}/output"
+            ).read()
+        )
+        assert self.cell_code is not None
+        self.assertEqual(page["source"], self.cell_code[:16_384])
+        self.assertEqual(len(page["source"]), 16_384)
 
     def test_stopping_a_background_cell_promotes_its_surviving_child(self):
         self.with_job = True

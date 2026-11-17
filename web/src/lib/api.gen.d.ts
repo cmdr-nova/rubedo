@@ -3971,6 +3971,8 @@ export interface components {
             /** @description Byte to continue from; equal to `offset` when there is nothing more yet. */
             next_offset: components["schemas"]["Counter"];
             text: string;
+            /** @description Full cell source when `job.kind` is `cell`, bounded to 16384 characters. */
+            source: string | null;
         };
         /**
          * @example {

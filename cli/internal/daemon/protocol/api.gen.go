@@ -1831,6 +1831,9 @@ type JobOutputPage struct {
 
 	// Offset Byte the page starts at.
 	Offset Counter `json:"offset"`
+
+	// Source Full cell source when `job.kind` is `cell`, bounded to 16384 characters.
+	Source *string `json:"source" nullable:"true"`
 	Text   string  `json:"text"`
 }
 

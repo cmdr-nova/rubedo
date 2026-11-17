@@ -12707,7 +12707,15 @@ components:
         text:
           type: string
           maxLength: 65536
-      required: [job, offset, next_offset, text]
+        source:
+          anyOf:
+            - type: string
+              maxLength: 16384
+            - type: 'null'
+          description:
+            Full cell source when `job.kind` is `cell`, bounded to 16384
+            characters.
+      required: [job, offset, next_offset, text, source]
       additionalProperties: false
     JobStop:
       type: object

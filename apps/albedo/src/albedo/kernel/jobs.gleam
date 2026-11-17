@@ -8,6 +8,7 @@
 import albedo/kernel.{type Kernel}
 import albedo/kernel/driver
 import albedo/kernel/job_window
+import albedo_bytes/scalars
 import albedo_sdk/kernel.{
   type JobFailure, type JobPage, type JobRecord, Exited, JobPage, JobRecord,
   NoSuchJob, OutputLost, Rejected, Running, Unavailable,
@@ -84,7 +85,12 @@ fn read(
     use offset <- decode.field("offset", decode.int)
     use next_offset <- decode.field("next_offset", decode.int)
     use text <- decode.field("text", decode.string)
-    decode.success(JobPage(job, offset, next_offset, text))
+    use source <- decode.optional_field(
+      "source",
+      None,
+      decode.optional(decode.string),
+    )
+    decode.success(JobPage(job, offset, next_offset, text, bound_source(source)))
   })
 }
 
@@ -153,9 +159,14 @@ fn saved_read(
       limit,
     )
   {
-    Ok(#(start, end, text)) -> Ok(JobPage(job.record, start, end, text))
+    Ok(#(start, end, text)) ->
+      Ok(JobPage(job.record, start, end, text, job.source))
     Error(_) -> Error(OutputLost("requested output was not retained"))
   }
+}
+
+fn bound_source(source: Option(String)) -> Option(String) {
+  option.map(source, scalars.take(_, sdk_kernel.max_job_source))
 }
 
 type Saved {
@@ -164,6 +175,7 @@ type Saved {
     spill: Option(String),
     spilled: Int,
     tail: Option(BitArray),
+    source: Option(String),
   )
 }
 
@@ -181,6 +193,11 @@ fn saved(home: String, session: String) -> Result(List(Saved), JobFailure) {
     use spill <- decode.field("spill", decode.optional(decode.string))
     use spilled <- decode.field("spilled", decode.int)
     use tail <- decode.field("tail", decode.optional(decode.string))
+    use source <- decode.optional_field(
+      "source",
+      None,
+      decode.optional(decode.string),
+    )
     decode.success(Saved(
       record,
       spill,
@@ -188,6 +205,7 @@ fn saved(home: String, session: String) -> Result(List(Saved), JobFailure) {
       option.then(tail, fn(text) {
         bit_array.base64_decode(text) |> option.from_result
       }),
+      bound_source(source),
     ))
   }
   json.parse(

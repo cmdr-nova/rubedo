@@ -220,10 +220,11 @@ recorded kernel-process attribution to the agents extension as the
 Cells that outlast the foreground timeout (`status=backgrounded`) also appear in
 the job observation (`running_jobs`, `/jobs`, and `/jobs/recent`) with
 `kind: "cell"` and their title comment or first line, expose their live output
-through the job-output route without withdrawing their completion notice, and
-can be stopped through the job-stop route. Live `run` jobs started inside a
-still-running backgrounded cell carry `parent_id` naming that cell and promote
-to top-level if they outlive it. `live_job_count` counts top-level items.
+and bounded source (`source`, up to 16,384 characters) through the job-output
+route without withdrawing their completion notice, and can be stopped through
+the job-stop route. Live `run` jobs started inside a still-running backgrounded
+cell carry `parent_id` naming that cell and promote to top-level if they outlive
+it. `live_job_count` counts top-level items.
 
 ## Unresponsive kernels
 
