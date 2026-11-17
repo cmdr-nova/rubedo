@@ -1,0 +1,49 @@
+# Count what the web client does at idle and while scrolling up a chat, against budgets.
+when:
+  - event: ['push', 'pull_request']
+    branch: ['main']
+  - event: ['manual']
+
+engine: microvm
+image: nixos-large
+
+environment:
+  # The runner's only cache is its local proxy (127.0.0.1:10500). When it cuts a
+  # download short ("Transferred a partial file", "Requested range was not
+  # delivered"), Nix moves on to the next cache instead of failing the build.
+  NIX_CONFIG: |
+    experimental-features = nix-command flakes
+    extra-substituters = https://cache.nixos.org
+    extra-trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
+  # The seed and review daemons sync SQLite on every commit. Their scratch lives in RAM.
+  TMPDIR: '/dev/shm'
+  ALBEDO_TEST_TMP: '/dev/shm/albedo-tests'
+  ALBEDO_UX: '/dev/shm/albedo-ux'
+  ALBEDO_NO_BROWSER: '1'
+  # Caches live outside the checkout so treefmt and gleam never walk them.
+  GOCACHE: '/workspace/.cache/go-build'
+  GOMODCACHE: '/workspace/.cache/go-mod'
+  npm_config_cache: '/workspace/.cache/npm'
+
+cache:
+  - key: gleam-build
+    hash: [apps/albedo/manifest.toml, apps/albedo/gleam.toml, flake.lock]
+    when: always
+    paths: [apps/albedo/build, build]
+  - key: go
+    hash: [cli/go.sum, cli/tools/apigen/go.sum, flake.lock]
+    fallback: true
+    when: always
+    paths: [/workspace/.cache/go-build, /workspace/.cache/go-mod]
+  - key: npm
+    hash: [web/package-lock.json, flake.lock]
+    fallback: true
+    when: always
+    paths: [/workspace/.cache/npm]
+
+# The dev shell puts chrome-headless-shell on PATH. Nothing downloads a browser.
+steps:
+  - name: seed review home and check web performance budgets
+    command:
+      nix develop -c python3 test/manual/ux/perf.py check --seed --out
+      /dev/shm/web-perf-check.json
