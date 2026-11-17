@@ -76,13 +76,10 @@ its `gleam.toml`, and re-lock a refused manifest with `test/packages.sh sync`,
 never by hand. Restart the daemon after a change confined to a package, as the
 note at the top of this page says.
 
-The SDK is the package `albedo_sdk`. Its modules are being renamed from
-`albedo/harness/sdk/` to `albedo_sdk/` in groups; until then the unrenamed ones
-are the one exception to the rule that a package's modules live under its name.
-[Current packages](workspace-packages.md#current-packages) lists the groups
-renamed so far. A module moved out of albedo's `src/` with its name kept leaves
-a stale beam in albedo's build directory, so run `gleam clean` once after
-pulling such a move
+The SDK is the package `albedo_sdk`, and its modules are `albedo_sdk/*`
+([current packages](workspace-packages.md#current-packages)). A module moved out
+of albedo's `src/` with its name kept leaves a stale beam in albedo's build
+directory, so run `gleam clean` once after pulling such a move
 ([how albedo consumes a package](workspace-packages.md#how-albedo-consumes-a-package)).
 
 ## Reuse runtime helpers

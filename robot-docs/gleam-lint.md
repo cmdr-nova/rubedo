@@ -41,14 +41,11 @@ knows where albedo's code lives. A source file under albedo's `src/` or under a
 workspace package's `src/` defines the module its path names below that `src/`,
 so `packages/albedo_sdk/src/albedo_sdk/capability.gleam` defines
 `albedo_sdk/capability`. Tests define no module and are not source. The SDK's
-modules are `albedo_sdk/...` and the ones that still have their
-`albedo/harness/sdk/` names
-([current packages](workspace-packages.md#current-packages));
-`layout.is_sdk_module` decides, and rules ask it rather than match a prefix. An
-extension is the one a module path names under
-`albedo/harness/extensions/<dir>/`, or `albedo_ext_<dir>` and the modules under
-it, and every source of the package `albedo_ext_<dir>`, its Erlang included,
-belongs to `<dir>`. The extension registry is the module
+modules are `albedo_sdk` and `albedo_sdk/...`; `layout.is_sdk_module` decides,
+and rules ask it rather than match a prefix. An extension is the one a module
+path names under `albedo/harness/extensions/<dir>/`, or `albedo_ext_<dir>` and
+the modules under it, and every source of the package `albedo_ext_<dir>`, its
+Erlang included, belongs to `<dir>`. The extension registry is the module
 `albedo/harness/extensions`.
 
 Rules, the [lint index](../tools/lint/src/albedo_lint/index.gleam), and the

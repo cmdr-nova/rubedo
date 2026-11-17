@@ -85,8 +85,7 @@ An extension belongs to one directory under `src/albedo/harness/extensions/`.
 Use the SDK's modules for shared extension helpers and contracts, and import
 modules within your own extension for feature behavior. The SDK is the workspace
 package [`albedo_sdk`](workspace-packages.md#current-packages). Its modules are
-`albedo_sdk/*`, except those still named `albedo/harness/sdk/*` until a later
-step renames them. Standard library and other declared dependency imports,
+`albedo_sdk/*`. Standard library and other declared dependency imports,
 including [workspace packages](workspace-packages.md), remain available.
 
 Extensions import nothing from `albedo/daemon/`. Storage is the scoped

@@ -148,13 +148,13 @@ pub fn main() {
     <> "  Plain(late: Late(Int))\n"
     <> "}\n"
   let shaped = [
-    #("packages/albedo_sdk/src/albedo/harness/sdk/zz_shapes.gleam", shapes),
+    #("packages/albedo_sdk/src/albedo_sdk/zz_shapes.gleam", shapes),
     ..real
   ]
   let assert Ok(shaped_table) = capability_table.load(shaped)
   let assert [
-    #("albedo/harness/sdk/zz_shapes", "HookSecond", 0),
-    #("albedo/harness/sdk/zz_shapes", "Late", 0),
+    #("albedo_sdk/zz_shapes", "HookSecond", 0),
+    #("albedo_sdk/zz_shapes", "Late", 0),
   ] =
     capability_table.uncovered(shaped, shaped_table)
     |> list.sort(fn(a, b) { string.compare(a.1, b.1) })

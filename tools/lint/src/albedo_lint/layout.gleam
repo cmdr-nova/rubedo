@@ -25,12 +25,6 @@ const extensions = "albedo/harness/extensions/"
 /// `albedo_sdk/<name>`.
 pub const sdk = "albedo_sdk"
 
-/// The module path prefix of the SDK modules not yet renamed to
-/// `albedo_sdk/<name>`. They kept it when the SDK moved into its package;
-/// later steps rename the rest, and this prefix goes with the last of them
-/// (robot-docs/workspace-packages.md, "Current packages").
-pub const unrenamed_sdk = "albedo/harness/sdk/"
-
 /// The name prefix of an extension package, `albedo_ext_<directory>`, and of
 /// its modules once they take the package's name.
 pub const extension_package = "albedo_ext_"
@@ -120,12 +114,9 @@ pub fn is_sdk(path: String) -> Bool {
   }
 }
 
-/// Whether `module` is one of the SDK's: `albedo_sdk`, a module under it, or
-/// one that still has its `albedo/harness/sdk/` name.
+/// Whether `module` is one of the SDK's: `albedo_sdk` or a module under it.
 pub fn is_sdk_module(module: String) -> Bool {
-  within(module, sdk)
-  || within(module, sdk <> "/")
-  || within(module, unrenamed_sdk)
+  within(module, sdk) || within(module, sdk <> "/")
 }
 
 /// Whether `path` is the extension registry's source, wherever it lives.

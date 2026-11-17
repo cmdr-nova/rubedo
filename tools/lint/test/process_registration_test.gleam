@@ -54,7 +54,7 @@ fn gleam_rule(root: String) {
   gleam(
     root,
     allowed,
-    "src/albedo/harness/sdk/names.gleam",
+    "src/albedo_sdk/names.gleam",
     "import gleam/erlang/process\nimport gleam/otp/actor as otp\nimport gleam/erlang/process.{named} as p\npub fn a(n) { process.named_subject(n) }\npub fn b(n, builder) { builder |> otp.named(n) }\npub fn c(n) { p.register(process.self(), n) }",
     4,
   )

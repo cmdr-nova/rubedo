@@ -333,7 +333,7 @@ pub fn main() {
     root,
     table_ownership.rule,
     [core],
-    "src/albedo/harness/sdk/rows.gleam",
+    "src/albedo_sdk/rows.gleam",
     "pub fn read(db) { store.rows(db, \"SELECT * FROM core_rows JOIN core_text ON 1\", [], d) }",
     2,
   )
@@ -341,7 +341,7 @@ pub fn main() {
     root,
     table_ownership.rule,
     [core],
-    "src/albedo/harness/sdk/rows.gleam",
+    "src/albedo_sdk/rows.gleam",
     "import albedo_sdk/store.{add_columns as grow}\npub fn clean(db, s) { store.forget_session(db, [\"core_rows\"], s) }\npub fn g(db) { grow(db, \"core_rows\", []) }\npub fn set(db) { store.run(db, \"UPDATE core_rows SET a = 1\", []) }",
     3,
   )
@@ -355,7 +355,7 @@ pub fn main() {
     root,
     table_ownership.rule,
     [spelled],
-    "src/albedo/harness/sdk/rows.gleam",
+    "src/albedo_sdk/rows.gleam",
     "pub fn read(db) { store.rows(db, \"SELECT * FROM quoted_rows JOIN broken_rows ON 1 JOIN prefixed_rows ON 1\", [], d) }",
     3,
   )
@@ -364,7 +364,7 @@ pub fn main() {
     root,
     table_ownership.rule,
     [core],
-    "src/albedo/harness/sdk/rows.gleam",
+    "src/albedo_sdk/rows.gleam",
     "const table = \"core_rows\"\npub fn read(db) { store.rows(db, \"SELECT * FROM \" <> table, [], d) }",
     1,
   )
@@ -373,7 +373,7 @@ pub fn main() {
     root,
     table_ownership.rule,
     [core],
-    "src/albedo/harness/sdk/rows.gleam",
+    "src/albedo_sdk/rows.gleam",
     "const table = \"core_rows\"\nconst from = \"FROM \" <> table\npub fn again(db) { store.rows(db, \"SELECT * \" <> from, [], d) }",
     1,
   )
@@ -382,7 +382,7 @@ pub fn main() {
     root,
     table_ownership.rule,
     [core, #("packages/albedo_sdk/gleam.toml", "name = \"albedo_sdk\"\n")],
-    "packages/albedo_sdk/src/albedo/harness/sdk/rows.gleam",
+    "packages/albedo_sdk/src/albedo_sdk/rows.gleam",
     "pub fn read(db) { store.rows(db, \"SELECT * FROM core_rows\", [], d) }",
     1,
   )
@@ -398,7 +398,7 @@ pub fn main() {
         "const schema = \"CREATE TABLE test_rows(id)\"",
       ),
     ],
-    "src/albedo/harness/sdk/rows.gleam",
+    "src/albedo_sdk/rows.gleam",
     "const schema = \"CREATE TABLE IF NOT EXISTS sdk_rows(id)\"\npub fn read(db) { store.rows(db, \"SELECT * FROM sdk_rows JOIN test_rows ON 1\", [], d) }\npub fn name() { \"core_rows\" }",
     0,
   )

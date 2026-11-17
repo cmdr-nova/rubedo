@@ -2,11 +2,10 @@
 
 The public functions in the workspace package
 [`albedo_sdk`](../packages/albedo_sdk/src) are the shared Gleam API for
-extensions. Its modules are `albedo_sdk/...`, except those still named
-`albedo/harness/sdk/...` until a later step renames them. Each function's `///`
-comment describes its behavior beside its signature. Gleam generates the
-function reference, type definitions, and module search from those sources. The
-source comments are canonical; this page does not maintain a second copy of the
+extensions. Its modules are `albedo_sdk/...`. Each function's `///` comment
+describes its behavior beside its signature. Gleam generates the function
+reference, type definitions, and module search from those sources. The source
+comments are canonical; this page does not maintain a second copy of the
 signatures.
 
 [Write an extension](extensions.md) walks through a complete extension.

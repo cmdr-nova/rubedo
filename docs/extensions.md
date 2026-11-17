@@ -568,7 +568,7 @@ boundary.
 ## Expose a JSON service
 
 For a buffered JSON API authenticated with the daemon token, import
-[`harness/sdk/service`](../packages/albedo_sdk/src/albedo_sdk/service.gleam) as
+[`albedo_sdk/service`](../packages/albedo_sdk/src/albedo_sdk/service.gleam) as
 `http_service`. Add its result to the extension's plugin list:
 
 ```gleam
@@ -581,7 +581,7 @@ Choose a body limit for the service's operations. Implement
 matching, query and body decoding, and domain error mapping there. Follow the
 [work service](../src/albedo/harness/extensions/work/service.gleam) and reuse
 the decoders in
-[`harness/sdk/http_api`](../packages/albedo_sdk/src/albedo_sdk/http_api.gleam).
+[`albedo_sdk/http_api`](../packages/albedo_sdk/src/albedo_sdk/http_api.gleam).
 
 Read the [HTTP service contract](../robot-docs/plugins.md#http-services) for
 negotiation and admission behavior. Use `extension.Service` directly when routes

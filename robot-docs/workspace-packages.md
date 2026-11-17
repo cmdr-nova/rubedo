@@ -190,40 +190,12 @@ One package holds the contracts extensions build on.
   core's table operations, installs host resources, or uses albedo's test
   helpers stays in albedo's `test/`.
 
-  The SDK's modules moved into the package with the names they had in albedo,
-  under `albedo/harness/sdk/`, and are renamed to `albedo_sdk/...` in groups,
-  each with the persisted-term checks a rename needs
-  ([persisted terms](migrations.md#persisted-terms)). A rename keeps a module's
-  last name, so `albedo/harness/sdk/extension` became `albedo_sdk/extension`,
-  the atom `albedo_sdk@extension`. Renamed so far:
-
-  - The contracts: `extension`, `host`, `command`, `tool`, `capability`,
-    `storage`, `hook`, `follow`, `page`, `service`, `rpc`, `imagegen`,
-    `web_search`, `worker`, `compaction`, `transfer`, `startup`,
-    `settings/declared`, `letter`, `session_identity`, `input`, `queue`,
-    `notice`, `note`, `selection`, `session_control`, `client_api`, `http_api`,
-    `editor_mcp`, `kernel`, `hosts`, `context_block` and `webhook_address`.
-  - Storage, settings and accounts: `store`, `migration`, `core_tables`,
-    `settings`, `settings_documents`, `settings_store`, `credential_store`,
-    `credentials`, `account_migration`, `profiles`, `accounts`, `key_accounts`,
-    `key_environment`, `auth_accounts`, `rotation`, `oauth`, `oauth_flows`,
-    `google_oauth`, `session_info`, `sessions`, `family`, `history`, `search`,
-    `mail` and `request_history`.
-  - Network and providers: `network`, `network_context`, `http`, `cached_fetch`,
-    `model_lists`, `token_count`, `cache_ttl`, `context_limits` and
-    `layered_table`.
-  - Content and helpers: `transcript`, `transcript_codec`, `image`,
-    `image_codec`, `image_fit`, `images`, `priv`, `helper`, `host_resources`,
-    `python_repair`, `projection`, `message_content`, `renderer`, `usage_feed`,
-    `skills/catalog`, `skills/files`, `skills/frontmatter`, `skills/mentions`,
-    `worktree`, `location`, `local_command`, `links`, `capabilities` and
-    `file_fingerprint`.
-
-  The other modules keep their `albedo/harness/sdk/` names until their group is
-  renamed. They are the one exception to the rule that a package's modules live
-  under its name. The SDK has no top module `albedo_sdk` yet: Gleam warns about
-  a module with no public definitions, so it comes with the first definition
-  that belongs there.
+  The SDK's modules live under its name: `albedo_sdk/<name>`, compiled as the
+  atom `albedo_sdk@<name>`. Renaming one changes that atom, which boot lists,
+  test probes and persisted-term decoders name, so a rename takes the checks in
+  [persisted terms](migrations.md#persisted-terms). The SDK has no top module
+  `albedo_sdk` yet: Gleam warns about a module with no public definitions, so it
+  comes with the first definition that belongs there.
 
 The SDK keeps albedo's network policy and its own parts. For a device sign-in,
 [`oauth.device_start`](../packages/albedo_sdk/src/albedo_sdk/oauth.gleam) passes
@@ -473,9 +445,7 @@ the release. Keep them all under the package's name: a package's Erlang binding
 takes a name such as `albedo_protect_ffi`, since the Gleam module
 `albedo_protect` owns the atom `albedo_protect`, and its registered owners take
 names such as `albedo_process_lock`. The buffered client binds httpc from Gleam
-and adds no Erlang module. The SDK's unrenamed modules are the one exception for
-now, as [its entry above](#current-packages) says.
-[priv/boot-modules.txt](../priv/boot-modules.txt) and
+and adds no Erlang module. [priv/boot-modules.txt](../priv/boot-modules.txt) and
 [priv/ready-modules.txt](../priv/ready-modules.txt) list modules by atom, so a
 module renamed as it moves into a package must be renamed there too.
 [test/manual/record_boot_modules.py](../test/manual/record_boot_modules.py)

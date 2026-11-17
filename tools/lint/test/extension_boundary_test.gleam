@@ -24,7 +24,7 @@ pub fn main() {
   let assert Ok(_) = simplifile.create_directory_all(other)
   let assert Ok(_) =
     simplifile.write(other <> "/beta_native.erl", "-module(beta_native).")
-  let sdk = root <> "/src/albedo/harness/sdk"
+  let sdk = root <> "/src/albedo_sdk"
   let assert Ok(_) = simplifile.create_directory_all(sdk)
   let assert Ok(_) =
     simplifile.write(sdk <> "/sdk_native.erl", "-module(sdk_native).")
