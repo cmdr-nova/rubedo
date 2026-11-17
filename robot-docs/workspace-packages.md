@@ -345,7 +345,7 @@ such as
 [`albedo_ext_checklist`](../packages/albedo_ext_checklist/src/albedo_ext_checklist.gleam),
 exports the constructors the registry installs.
 
-The tool extensions use their package's module prefix: the source
+The tool and provider extensions use their package's module prefix: the source
 `packages/albedo_ext_checklist/src/albedo_ext_checklist/ledger.gleam` defines
 `albedo_ext_checklist/ledger`, compiled as `albedo_ext_checklist@ledger`. The
 remaining batches still use `albedo/harness/extensions/<dir>/`. Each rename
@@ -386,13 +386,13 @@ Two packages implement AWS protocols for the Bedrock extension.
   Version 4 for services other than S3. `sign` takes a `Request`, `Credentials`,
   a region, a service, and the signing time, and returns the headers to send.
   The Bedrock extension signs through
-  [`wire.signed_headers`](../packages/albedo_ext_bedrock/src/albedo/harness/extensions/bedrock/wire.gleam),
+  [`wire.signed_headers`](../packages/albedo_ext_bedrock/src/albedo_ext_bedrock/wire.gleam),
   which adds Bedrock's signed `content-type`.
 - [`aws_event_stream`](../packages/aws_event_stream/src/aws_event_stream.gleam):
   the bounded incremental decoder for `application/vnd.amazon.eventstream`.
   `feed` and `finish` return a typed `FrameError`, and `describe` words it. The
   Bedrock Converse stream decodes through it in
-  [`converse_http.gleam`](../packages/albedo_ext_bedrock/src/albedo/harness/extensions/bedrock/converse_http.gleam).
+  [`converse_http.gleam`](../packages/albedo_ext_bedrock/src/albedo_ext_bedrock/converse_http.gleam).
 
 ## Dependency direction
 

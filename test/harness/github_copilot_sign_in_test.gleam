@@ -1,7 +1,7 @@
 //// Pins credential bytes through the public device-flow callback. The fixture
 //// supplies malformed entitlement fields and lookup failure, not private builders.
 
-import albedo/harness/extensions/github_copilot/accounts
+import albedo_ext_github_copilot/accounts
 import gleam/dict
 import gleam/dynamic
 import gleam/list

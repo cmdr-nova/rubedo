@@ -18,10 +18,10 @@ import albedo/daemon/session_state
 import albedo/daemon/session_switch
 import albedo/daemon/tool_progress
 import albedo/daemon/turn
-import albedo/harness/extensions/bedrock/converse_wire
-import albedo/harness/extensions/bedrock/extension as bedrock
 import albedo/harness/loop
 import albedo/harness/runtime
+import albedo_ext_bedrock/converse_wire
+import albedo_ext_bedrock/extension as bedrock
 import albedo_model as types
 import albedo_sdk/extension
 import albedo_sdk/store

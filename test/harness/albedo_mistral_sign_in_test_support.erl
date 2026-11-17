@@ -135,7 +135,7 @@ cancellation() ->
         Parent = self(),
         Start = fun() ->
             {ok, {Url, Instructions, Complete}} =
-                'albedo@harness@extensions@mistral@sign_in':device_start_at(Base),
+                'albedo_ext_mistral@sign_in':device_start_at(Base),
             {ok,
                 {Url, Instructions, fun(Progress) ->
                     Complete(fun(Text) ->

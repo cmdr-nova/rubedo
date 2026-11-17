@@ -2,7 +2,7 @@
 //// extension registry (`albedo/harness/extensions`) installs, and the
 //// registry imports only this module.
 
-import albedo/harness/extensions/mistral/extension as mistral
+import albedo_ext_mistral/extension as mistral
 import albedo_sdk/extension
 
 pub fn extension() -> extension.Extension {

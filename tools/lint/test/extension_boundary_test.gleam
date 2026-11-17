@@ -51,7 +51,7 @@ pub fn main() {
     root,
     core_extension_import.rule,
     "src/albedo/daemon/quota.gleam",
-    "import albedo/harness/extensions/codex/accounts\nimport albedo/harness/extensions/openai/extension",
+    "import albedo_ext_codex/accounts\nimport albedo_ext_openai/extension",
     2,
   )
   check_at(
@@ -98,13 +98,12 @@ pub fn main() {
   )
   let assert Ok(_) =
     simplifile.create_directory_all(
-      root
-      <> "/packages/albedo_ext_antigravity/src/albedo/harness/extensions/antigravity",
+      root <> "/packages/albedo_ext_antigravity/src/albedo_ext_antigravity",
     )
   let assert Ok(_) =
     simplifile.write(
       root
-        <> "/packages/albedo_ext_antigravity/src/albedo/harness/extensions/antigravity/albedo_antigravity.erl",
+        <> "/packages/albedo_ext_antigravity/src/albedo_ext_antigravity/albedo_antigravity.erl",
       "-module(albedo_antigravity).",
     )
   check_at(

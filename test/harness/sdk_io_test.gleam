@@ -2,7 +2,7 @@
 //// contract are not exposed by provider E2E scenarios. Exercise the public
 //// boundary against a loopback socket and real operating-system commands.
 
-import albedo/harness/extensions/vertex/auth
+import albedo_ext_vertex/auth
 import albedo_http/buffered
 import albedo_ports/subprocess
 import albedo_sdk/http

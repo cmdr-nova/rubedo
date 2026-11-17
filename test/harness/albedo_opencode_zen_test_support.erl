@@ -47,7 +47,7 @@ reused_upstream_lanes() ->
                         'albedo_sdk@key_environment':empty(),
                         'albedo_sdk@extension':unscoped(Ledger)},
                 {ok, Upstream} = 'albedo_sdk@extension':upstream(
-                    ['albedo@harness@extensions@opencode_zen@extension':extension()], Context
+                    ['albedo_ext_opencode_zen@extension':extension()], Context
                 ),
                 Stream = element(4, Upstream),
                 lists:foreach(

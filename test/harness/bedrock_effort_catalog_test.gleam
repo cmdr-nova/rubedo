@@ -3,9 +3,9 @@
 
 import albedo/daemon/core_store
 import albedo/daemon/session_provider
-import albedo/harness/extensions/bedrock/extension as bedrock
-import albedo/harness/extensions/bedrock/reasoning
 import albedo/harness/runtime
+import albedo_ext_bedrock/extension as bedrock
+import albedo_ext_bedrock/reasoning
 import albedo_model as types
 import albedo_sdk/extension as harness
 import albedo_sdk/key_environment

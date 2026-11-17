@@ -26,7 +26,7 @@ These extensions contribute sources today:
   as `anthropic`, `openai-codex`, `google-antigravity`, and `opencode-go`.
 - An OpenCode Go key profile polls the first key it resolves to.
 - An OpenAI-compatible profile polls the feed its endpoint host names. The
-  [OpenAI extension](../packages/albedo_ext_openai/src/albedo/harness/extensions/openai/extension.gleam)
+  [OpenAI extension](../packages/albedo_ext_openai/src/albedo_ext_openai/extension.gleam)
   maps the Hyper, DeepSeek, and Alibaba hosts.
 
 ## Cadence
@@ -47,12 +47,12 @@ capped at one hour. See
 `record` stores one row per reported limit, or an error row with an empty limit
 ID when a report has no limits. Every returned report then runs its source's
 `heal`. Antigravity's
-[`quota_source`](../packages/albedo_ext_antigravity/src/albedo/harness/extensions/antigravity/accounts.gleam)
+[`quota_source`](../packages/albedo_ext_antigravity/src/albedo_ext_antigravity/accounts.gleam)
 heal updates account limit marks, including for reports with an error or no
 limits. Claude's heal marks a sign-in until the latest reset of a window at 100
 percent and never clears a mark; see [rotation](auth.md#rotation). Empty reports
 prune expired marks and remove integer legacy global marks. The
-[account policy](../packages/albedo_ext_antigravity/src/albedo/harness/extensions/antigravity/accounts.gleam)
+[account policy](../packages/albedo_ext_antigravity/src/albedo_ext_antigravity/accounts.gleam)
 owns reconciliation; the native adapter retains matching, locking, storage
 layout, and unknown fields. An omitted meter keeps its live mark. The recorded
 reading is the provider report, not an independently measured balance. See

@@ -5,10 +5,10 @@
 // never real AWS credentials or network.
 
 import albedo/daemon/core_store
-import albedo/harness/extensions/bedrock/aws_profile
-import albedo/harness/extensions/bedrock/extension
-import albedo/harness/extensions/bedrock/wire
 import albedo_anthropic/stream as messages_stream
+import albedo_ext_bedrock/aws_profile
+import albedo_ext_bedrock/extension
+import albedo_ext_bedrock/wire
 import albedo_model as types
 import albedo_model/cost
 import albedo_model_stream.{type Reducer}

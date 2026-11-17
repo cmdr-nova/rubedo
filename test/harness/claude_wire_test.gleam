@@ -1,9 +1,9 @@
 //// The Anthropic native Messages wire shape is not exercised by the E2E fake
 //// provider, so these tests guard exact paid-mode encoding without credentials.
 
-import albedo/harness/extensions/claude/fast
-import albedo/harness/extensions/claude/wire
 import albedo_bytes/digest
+import albedo_ext_claude/fast
+import albedo_ext_claude/wire
 import albedo_file
 import albedo_model as types
 import albedo_openai

@@ -2,7 +2,7 @@
 //// values, including unknown JSON shapes, an unreadable cache must not be
 //// replaced, and Codex's cache moves from a legacy Unicode home.
 
-import albedo/harness/extensions/bedrock/profiles
+import albedo_ext_bedrock/profiles
 import albedo_file
 import gleam/dynamic/decode
 import gleam/json

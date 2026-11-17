@@ -9,8 +9,8 @@
 //// The resolve/stream regression also sends another model on the same upstream,
 //// which a UI model switch that resolves a fresh upstream would miss.
 
-import albedo/harness/extensions/opencode_zen/client
-import albedo/harness/extensions/opencode_zen/wire
+import albedo_ext_opencode_zen/client
+import albedo_ext_opencode_zen/wire
 import albedo_model as types
 import gleam/json
 import gleam/list

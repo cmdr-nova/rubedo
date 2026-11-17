@@ -28,7 +28,7 @@ merges saved profile keys into configuration on read. A nonempty key still in
 ## Custom Anthropic gateways
 
 The
-[`anthropic-api` extension](../packages/albedo_ext_anthropic_api/src/albedo/harness/extensions/anthropic_api/extension.gleam)
+[`anthropic-api` extension](../packages/albedo_ext_anthropic_api/src/albedo_ext_anthropic_api/extension.gleam)
 uses bearer-token key accounts for custom Anthropic Messages gateways. It
 follows the OpenAI-compatible provider's profile selection and rotation rules.
 It does not use Claude Code OAuth, Claude Code identity headers, or the
@@ -49,7 +49,7 @@ model it names (`thinking.claude_id`), and requests still send the alias. It
 never sends the gateway token as `x-api-key`.
 
 The
-[gateway thinking policy](../packages/albedo_ext_anthropic_api/src/albedo/harness/extensions/anthropic_api/thinking.gleam)
+[gateway thinking policy](../packages/albedo_ext_anthropic_api/src/albedo_ext_anthropic_api/thinking.gleam)
 owns mode selection and the efforts advertised by discovery. A catalog effort
 alone does not establish a supported thinking mode.
 
@@ -152,7 +152,7 @@ its noted cooldown. Registry limits remain scoped by store and account identity,
 and affinity remains scoped by store and session.
 
 Perplexity's
-[model account policy](../packages/albedo_ext_perplexity/src/albedo/harness/extensions/perplexity/accounts.gleam)
+[model account policy](../packages/albedo_ext_perplexity/src/albedo_ext_perplexity/accounts.gleam)
 uses the account endpoint, profile endpoint, `PERPLEXITY_BASE_URL`, then the
 default endpoint. Its explicit `PERPLEXITY_API_KEY` fallback retains its
 captured identity and label, with transient limits. Environment values are never
@@ -164,13 +164,13 @@ Follow the shared
 when extending these APIs.
 
 Mistral keeps its plain-profile policy in
-[`mistral/accounts.gleam`](../packages/albedo_ext_mistral/src/albedo/harness/extensions/mistral/accounts.gleam):
+[`mistral/accounts.gleam`](../packages/albedo_ext_mistral/src/albedo_ext_mistral/accounts.gleam):
 only endpoint-compatible saved keys are candidates, selected saved keys take
 precedence, and environment candidates follow. Explicit bindings use the shared
 selection path. Both paths carry the consumed snapshot for labels and limits.
 
 Zen's
-[account policy](../packages/albedo_ext_opencode_zen/src/albedo/harness/extensions/opencode_zen/accounts.gleam)
+[account policy](../packages/albedo_ext_opencode_zen/src/albedo_ext_opencode_zen/accounts.gleam)
 retains its endpoint aliases and environment precedence. It does not join a
 rotating key-account pool; free-lane selection remains request-owned. Malformed
 named profiles are refused rather than falling back to another credential
@@ -189,10 +189,10 @@ read followed by binding is a snapshot, not a transaction across both
 operations.
 
 Login identity projections in
-[`claude/accounts`](../packages/albedo_ext_claude/src/albedo/harness/extensions/claude/accounts.gleam),
-[`antigravity/accounts`](../packages/albedo_ext_antigravity/src/albedo/harness/extensions/antigravity/accounts.gleam),
+[`claude/accounts`](../packages/albedo_ext_claude/src/albedo_ext_claude/accounts.gleam),
+[`antigravity/accounts`](../packages/albedo_ext_antigravity/src/albedo_ext_antigravity/accounts.gleam),
 and
-[`opencode_go/accounts`](../packages/albedo_ext_opencode_go/src/albedo/harness/extensions/opencode_go/accounts.gleam)
+[`opencode_go/accounts`](../packages/albedo_ext_opencode_go/src/albedo_ext_opencode_go/accounts.gleam)
 can display incomplete legacy rows. A non-string refresh value is treated as
 empty for this projection. Claude retains a present account ID or email, and
 Antigravity uses its email or the empty-token fingerprint. OpenCode Go preserves
@@ -232,7 +232,7 @@ account for a failed-authentication reading when its stored access token remains
 usable as an input to the feed.
 
 Antigravity's
-[account policy](../packages/albedo_ext_antigravity/src/albedo/harness/extensions/antigravity/accounts.gleam)
+[account policy](../packages/albedo_ext_antigravity/src/albedo_ext_antigravity/accounts.gleam)
 interprets Google limit responses and reconciles quota readings with cooldowns.
 Malformed details containers or exceptions during Unicode and duration
 conversion return not-a-limit without marking an account. Existing request retry
@@ -242,7 +242,7 @@ gain snapshot replacement protection.
 
 A 403 whose details carry the reason `TOS_VIOLATION` means Google suspended the
 account.
-[`errors.suspension`](../packages/albedo_ext_antigravity/src/albedo/harness/extensions/antigravity/errors.gleam)
+[`errors.suspension`](../packages/albedo_ext_antigravity/src/albedo_ext_antigravity/errors.gleam)
 reads Google's message and an `https` appeal link, the extension shows both
 once, and `accounts.suspend` records a `suspended` object on the saved
 credential. Selection, discovery, quota reads, and limit advice skip suspended
@@ -400,7 +400,7 @@ is labelled with. Existing accounts are never renamed, and a renamed account
 keeps its label when signed in again.
 
 Mistral's
-[sign-in policy](../packages/albedo_ext_mistral/src/albedo/harness/extensions/mistral/sign_in.gleam)
+[sign-in policy](../packages/albedo_ext_mistral/src/albedo_ext_mistral/sign_in.gleam)
 uses the custom `oauth.Device` callback rather than RFC 8628 `DeviceFlow`. It
 validates returned console URLs before polling or exchanging the token, keeps
 the PKCE verifier through exchange, and saves the minted key in the existing

@@ -34,15 +34,15 @@ reader_failure_keeps_success() ->
             fun(Endpoint) ->
                 Good = image(<<"good">>, fun() -> {ok, <<"eA==">>} end),
                 Bad = image(<<"bad">>, fun() -> error(reader_failed) end),
-                nil = 'albedo@harness@extensions@claude@files':ensure(
+                nil = 'albedo_ext_claude@files':ensure(
                     Home,
                     {<<"authorization">>, <<"test">>},
                     <<"account">>,
                     Endpoint,
                     request([Bad, Good])
                 ),
-                {ok, Body} = 'albedo@harness@extensions@claude@files':source(
-                    'albedo@harness@extensions@claude@files':snapshot(Home, <<"account">>),
+                {ok, Body} = 'albedo_ext_claude@files':source(
+                    'albedo_ext_claude@files':snapshot(Home, <<"account">>),
                     element(3, Good)
                 ),
                 #{<<"file_id">> := <<"file_good">>} = json:decode(iolist_to_binary(Body)),
@@ -62,7 +62,7 @@ caller_death_stops_readers() ->
             end
         end,
         Caller = spawn(fun() ->
-            'albedo@harness@extensions@claude@files':ensure(
+            'albedo_ext_claude@files':ensure(
                 Home,
                 {<<"authorization">>, <<"test">>},
                 <<"account">>,
@@ -129,7 +129,7 @@ busy_upload_does_not_block_requests() ->
                 Second = spawn_monitor(fun() ->
                     ensure(Home, Endpoint, []),
                     ensure(Home, Endpoint, [image(<<"cached">>, fun() -> error(cached_read) end)]),
-                    'albedo@harness@extensions@claude@files':ensure(
+                    'albedo_ext_claude@files':ensure(
                         Home,
                         {<<"authorization">>, <<"test">>},
                         <<"other">>,
@@ -141,7 +141,7 @@ busy_upload_does_not_block_requests() ->
                         image(<<"second">>, fun() -> error(busy_reader_started) end)
                     ]),
                     %% A sibling purge must survive the earlier batch's merge.
-                    'albedo@harness@extensions@claude@files':reject(
+                    'albedo_ext_claude@files':reject(
                         Home, <<"other">>, <<"file_id">>
                     )
                 end),
@@ -198,7 +198,7 @@ rejection_fences_late_upload(Mode) ->
                             %% Loss of generation storage cannot recreate an old ticket.
                             albedo_process@memo:remove(
                                 albedo_process@memo:new(
-                                    <<"albedo/harness/extensions/claude/files.generations">>,
+                                    <<"albedo_ext_claude/files.generations">>,
                                     unused
                                 ),
                                 iolist_to_binary(json:encode([Home, <<"account">>]))
@@ -208,7 +208,7 @@ rejection_fences_late_upload(Mode) ->
                                 failed_purge -> ok = file:write_file(Path, <<"unreadable JSON">>);
                                 purge -> ok
                             end,
-                            'albedo@harness@extensions@claude@files':reject(
+                            'albedo_ext_claude@files':reject(
                                 Home, <<"account">>, <<"invalid file_id">>
                             )
                     end
@@ -257,21 +257,21 @@ restart_expiry_and_quarantine() ->
                 {ok, _} = source(Home, <<"malformed_stamp">>)
             end)
         ),
-        nil = 'albedo@harness@extensions@claude@files':reject(
+        nil = 'albedo_ext_claude@files':reject(
             Home, <<"account">>, <<"ordinary validation error">>
         ),
         {ok, _} = source(Home, <<"fresh">>),
         %% A sibling rejection must invalidate a previously read local snapshot.
         joined(
             spawn_monitor(fun() ->
-                'albedo@harness@extensions@claude@files':reject(
+                'albedo_ext_claude@files':reject(
                     Home, <<"account">>, <<"bad file_0 handle">>
                 )
             end)
         ),
         {error, nil} = source(Home, <<"fresh">>),
         #{<<"unknown">> := #{<<"nested">> := [1, true, null]}} = cache(Home),
-        nil = 'albedo@harness@extensions@claude@files':reject(
+        nil = 'albedo_ext_claude@files':reject(
             Home, <<"account">>, <<"bad file_0 handle">>
         ),
         {error, nil} = source(Home, <<"fresh">>),
@@ -335,12 +335,12 @@ upload_limit_keeps_failures_inline() ->
     end).
 
 ensure(Home, Endpoint, Images) ->
-    'albedo@harness@extensions@claude@files':ensure(
+    'albedo_ext_claude@files':ensure(
         Home, {<<"authorization">>, <<"test">>}, <<"account">>, Endpoint, request(Images)
     ).
 source(Home, Key) ->
-    'albedo@harness@extensions@claude@files':source(
-        'albedo@harness@extensions@claude@files':snapshot(Home, <<"account">>),
+    'albedo_ext_claude@files':source(
+        'albedo_ext_claude@files':snapshot(Home, <<"account">>),
         {stored_data, Key, 4, fun() -> error(unexpected_read) end}
     ).
 cache(Home) ->
@@ -524,13 +524,13 @@ projection_snapshot_is_request_scoped() ->
                 }
             })
         ),
-        Snapshot = 'albedo@harness@extensions@claude@files':snapshot(Home, <<"account">>),
+        Snapshot = 'albedo_ext_claude@files':snapshot(Home, <<"account">>),
         ok = file:delete(Path),
         Data = {stored_data, <<"cached">>, 4, fun() -> error(unexpected_read) end},
         %% Projection uses its captured map even after the file disappears.
         lists:foreach(
             fun(_) ->
-                {ok, _} = 'albedo@harness@extensions@claude@files':source(Snapshot, Data)
+                {ok, _} = 'albedo_ext_claude@files':source(Snapshot, Data)
             end,
             lists:seq(1, 100)
         ),

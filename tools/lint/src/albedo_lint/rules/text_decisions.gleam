@@ -29,19 +29,10 @@ pub const edges = [
   #("albedo_anthropic/", "Anthropic Messages wire decoding"),
   #("albedo_gemini/", "Google generateContent wire decoding"),
   // Provider extensions that read their own refusal bodies and finish reasons.
-  #(
-    "albedo/harness/extensions/bedrock/converse_stream",
-    "Bedrock Converse stop reasons",
-  ),
-  #(
-    "albedo/harness/extensions/claude/files",
-    "Anthropic Files API refusal bodies",
-  ),
-  #(
-    "albedo/harness/extensions/opencode_zen/wire",
-    "OpenCode Zen refusal bodies",
-  ),
-  #("albedo/harness/extensions/perplexity/wire", "Perplexity refusal bodies"),
+  #("albedo_ext_bedrock/converse_stream", "Bedrock Converse stop reasons"),
+  #("albedo_ext_claude/files", "Anthropic Files API refusal bodies"),
+  #("albedo_ext_opencode_zen/wire", "OpenCode Zen refusal bodies"),
+  #("albedo_ext_perplexity/wire", "Perplexity refusal bodies"),
   // SQLite error text: sqlight gives a missing table no code of its own.
   #("albedo_sdk/store", "SQLite error messages"),
   // gleam_erlang reports a failed process.call only as panic text.

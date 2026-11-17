@@ -1,7 +1,7 @@
 //// Mistral URL and PKCE invariants, plus scripted protocol transitions.
 //// Queued input wakes make failure sequences deterministic without timer races.
 
-import albedo/harness/extensions/mistral/sign_in
+import albedo_ext_mistral/sign_in
 import albedo_sdk/oauth
 import gleam/dict
 import gleam/dynamic

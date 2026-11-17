@@ -7,7 +7,7 @@ are described in [model authentication](auth.md).
 ## Cache
 
 The
-[models extension](../packages/albedo_ext_models/src/albedo/harness/extensions/models/extension.gleam)
+[models extension](../packages/albedo_ext_models/src/albedo_ext_models/extension.gleam)
 declares the catalog's settings, model catalog and key environment, and the
 shared library
 [`albedo_models_dev`](../packages/albedo_models_dev/src/albedo_models_dev.gleam)
@@ -85,7 +85,7 @@ establish a provider default. The
 to clients. A null default means that Albedo does not know the level.
 
 The
-[Codex catalog](../packages/albedo_ext_codex/src/albedo/harness/extensions/codex/catalog.gleam)
+[Codex catalog](../packages/albedo_ext_codex/src/albedo_ext_codex/catalog.gleam)
 retains the backend's `default_reasoning_level` as `default_effort` in its
 cache. It accepts that default only when it is a supported requestable level.
 Old caches without the field remain readable. The model's `ModelInfo` does not
@@ -187,7 +187,7 @@ names, enabled or not:
   switch.
 
 The
-[Bedrock extension](../packages/albedo_ext_bedrock/src/albedo/harness/extensions/bedrock/extension.gleam)
+[Bedrock extension](../packages/albedo_ext_bedrock/src/albedo_ext_bedrock/extension.gleam)
 is the only contributor. A saved Converse profile answers its verified effort
 controls, and `Some([])` for an unknown model. A Messages profile keeps the
 catalog's efforts. Any other or unreadable `api` value answers `Some([])`. A
@@ -226,7 +226,7 @@ sorted, unique IDs. Providers retain eligibility, credential precedence,
 headers, timeouts, and HTTP status policy.
 
 The generic
-[OpenAI-compatible extension](../packages/albedo_ext_openai/src/albedo/harness/extensions/openai/extension.gleam)
+[OpenAI-compatible extension](../packages/albedo_ext_openai/src/albedo_ext_openai/extension.gleam)
 also keeps the `architecture.input_modalities` each listed model reports (read
 by
 [`catalog.input_modalities`](../packages/albedo_openai/src/albedo_openai/catalog.gleam))
@@ -242,11 +242,11 @@ preserves response headers for conditional catalog requests. Mixed-credential
 catalog reads do not establish model-session affinity.
 
 The
-[GitHub Copilot catalog](../packages/albedo_ext_github_copilot/src/albedo/harness/extensions/github_copilot/catalog.gleam)
+[GitHub Copilot catalog](../packages/albedo_ext_github_copilot/src/albedo_ext_github_copilot/catalog.gleam)
 keeps the `supported_endpoints` of each model its `/models` fetch lists in
 `github-copilot-endpoints-<hash>.json` per API endpoint. Each session's
 connection carries them, and the
-[wire](../packages/albedo_ext_github_copilot/src/albedo/harness/extensions/github_copilot/wire.gleam)
+[wire](../packages/albedo_ext_github_copilot/src/albedo_ext_github_copilot/wire.gleam)
 sends a model to Chat Completions, Responses or Messages by what the list names.
 A model listed on several endpoints keeps the route its family usually takes
 when that is among them. Before a list has been fetched, or for a model it does
@@ -256,7 +256,7 @@ Codex reads `codex-models.json` from the correctly encoded home path. If that
 file is absent, it checks the legacy path that treated UTF-8 bytes as Unicode
 codepoints and validates the cache before copying its bytes to the canonical
 path. An unreadable canonical file does not trigger the fallback. The
-[Codex catalog](../packages/albedo_ext_codex/src/albedo/harness/extensions/codex/catalog.gleam)
+[Codex catalog](../packages/albedo_ext_codex/src/albedo_ext_codex/catalog.gleam)
 owns this migration.
 
 ## Related pages

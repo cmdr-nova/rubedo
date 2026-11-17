@@ -22,7 +22,7 @@ drivers captured for later host calls.
 Driver discovery does not establish that an account is signed in or that the
 upstream service accepts its request. Codex selects credentials in the daemon
 through the existing [account selection](auth.md) interface. Its
-[configuration](../packages/albedo_ext_codex/src/albedo/harness/extensions/codex/imagegen_config.gleam)
+[configuration](../packages/albedo_ext_codex/src/albedo_ext_codex/imagegen_config.gleam)
 owns the image model setting separately from the reasoning model. Its configured
 default is `gpt-image-2`; this is not a model-availability guarantee. The
 production endpoint is fixed to `https://chatgpt.com/backend-api/codex`, and the

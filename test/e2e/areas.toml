@@ -557,7 +557,7 @@
   "persistent_agent_test.py",
   "lcm_preparation_test.py",
 ]
-"packages/albedo_ext_github_copilot/src/albedo/harness/extensions/github_copilot/**" = [
+"packages/albedo_ext_github_copilot/src/albedo_ext_github_copilot/**" = [
   "github_copilot_test.py",
 ]
 "packages/albedo_bytes/src/albedo_bytes/digest.gleam" = [
@@ -658,27 +658,27 @@
 ]
 "src/albedo.gleam" = ["standby_test.py", "daemon_test.py"]
 "packages/albedo_jwt/**" = ["fast_mode_test.py", "provider_protocols_test.py"]
-"packages/albedo_ext_opencode_zen/src/albedo/harness/extensions/opencode_zen/**" = [
+"packages/albedo_ext_opencode_zen/src/albedo_ext_opencode_zen/**" = [
   "integration_test.py",
   "context_test.py",
   "prompt_test.py",
   "key_endpoints_test.py",
   "output_ceiling_test.py",
 ]
-"packages/albedo_ext_opencode_go/src/albedo/harness/extensions/opencode_go/**" = [
+"packages/albedo_ext_opencode_go/src/albedo_ext_opencode_go/**" = [
   "opencode_go_login_test.py",
   "provider_protocols_test.py",
 ]
-"packages/albedo_ext_perplexity/src/albedo/harness/extensions/perplexity/**" = [
+"packages/albedo_ext_perplexity/src/albedo_ext_perplexity/**" = [
   "perplexity_test.py",
   "web_search_test.py",
   "key_endpoints_test.py",
 ]
-"packages/albedo_ext_anthropic_api/src/albedo/harness/extensions/anthropic_api/**" = [
+"packages/albedo_ext_anthropic_api/src/albedo_ext_anthropic_api/**" = [
   "anthropic_api_test.py",
   "key_endpoints_test.py",
 ]
-"packages/albedo_ext_mistral/src/albedo/harness/extensions/mistral/**" = [
+"packages/albedo_ext_mistral/src/albedo_ext_mistral/**" = [
   "mistral_test.py",
   "key_endpoints_test.py",
 ]
@@ -776,7 +776,7 @@
   "mistral_test.py",
   "perplexity_test.py",
 ]
-"packages/albedo_ext_antigravity/src/albedo/harness/extensions/antigravity/**" = [
+"packages/albedo_ext_antigravity/src/albedo_ext_antigravity/**" = [
   "antigravity_test.py",
   "integration_test.py",
   "context_test.py",
@@ -875,10 +875,10 @@
 "packages/albedo_ext_imagegen/src/albedo/harness/extensions/imagegen/**" = [
   "imagegen_test.py",
 ]
-"packages/albedo_ext_codex/src/albedo/harness/extensions/codex/imagegen*.gleam" = [
+"packages/albedo_ext_codex/src/albedo_ext_codex/imagegen*.gleam" = [
   "imagegen_test.py",
 ]
-"packages/albedo_ext_codex/src/albedo/harness/extensions/codex/images.gleam" = [
+"packages/albedo_ext_codex/src/albedo_ext_codex/images.gleam" = [
   "imagegen_test.py",
 ]
 "packages/albedo_sdk/src/albedo_sdk/imagegen.gleam" = ["imagegen_test.py"]

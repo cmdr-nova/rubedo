@@ -2,8 +2,8 @@
 //// serves loopback only, so neither an OpenRouter host nor a Bedrock ARN's
 //// model can be put in front of it.
 
-import albedo/harness/extensions/bedrock/profiles
-import albedo/harness/extensions/openai/extension as openai
+import albedo_ext_bedrock/profiles
+import albedo_ext_openai/extension as openai
 import albedo_sdk/extension
 import gleam/option.{None, Some}
 

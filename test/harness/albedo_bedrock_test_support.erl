@@ -106,4 +106,4 @@ profile_fixtures() ->
         file:del_dir(Dir)
     end.
 
-resolve() -> 'albedo@harness@extensions@bedrock@aws_profile':resolve().
+resolve() -> 'albedo_ext_bedrock@aws_profile':resolve().

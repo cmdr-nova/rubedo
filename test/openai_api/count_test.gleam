@@ -1,7 +1,7 @@
 //// The bodies count endpoints take carry what the model reads and nothing
 //// that only steers generation, which those endpoints refuse.
 
-import albedo/harness/extensions/anthropic_api/wire as anthropic_wire
+import albedo_ext_anthropic_api/wire as anthropic_wire
 import albedo_model as types
 import albedo_openai
 import albedo_openai/count

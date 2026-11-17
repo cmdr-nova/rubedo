@@ -2,8 +2,8 @@
 //// Unicode organization selection and numeric expiry rounding without exporting
 //// the provider's private builders. E2E checks the saved sign-in and lookup timing.
 
-import albedo/harness/extensions/opencode_go/accounts
 import albedo_clock
+import albedo_ext_opencode_go/accounts
 import albedo_sdk/credentials
 import gleam/dict
 import gleam/dynamic

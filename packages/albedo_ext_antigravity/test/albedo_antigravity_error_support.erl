@@ -5,7 +5,7 @@
 is_offered(Id, ModelJson) ->
     case json:decode(ModelJson) of
         Map when is_map(Map) ->
-            case 'albedo@harness@extensions@antigravity@discovery':offered(Id, Map) of
+            case 'albedo_ext_antigravity@discovery':offered(Id, Map) of
                 {some, _} -> true;
                 none -> false
             end;
@@ -41,9 +41,9 @@ discover(Body) ->
     end),
     Base = iolist_to_binary(["http://127.0.0.1:", integer_to_list(Port)]),
     try
-        'albedo@harness@extensions@antigravity@provision':discover(
+        'albedo_ext_antigravity@provision':discover(
             {context, Base, <<"test-token">>, <<>>,
-                'albedo@harness@extensions@antigravity@identity':sign_in_user_agent()},
+                'albedo_ext_antigravity@identity':sign_in_user_agent()},
             fun(_) -> nil end
         )
     after

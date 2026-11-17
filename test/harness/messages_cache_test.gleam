@@ -2,8 +2,8 @@
 // their prompt cache only when the request marks it, and the ledger records
 // what a call asked to cache from `cache_marks` rather than from the body.
 // The fake provider never checks the two agree, so this does.
-import albedo/harness/extensions/github_copilot/wire as copilot
-import albedo/harness/extensions/opencode_go/wire as opencode
+import albedo_ext_github_copilot/wire as copilot
+import albedo_ext_opencode_go/wire as opencode
 import albedo_http/body as request_body
 import albedo_model as types
 import albedo_openai

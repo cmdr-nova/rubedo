@@ -50,7 +50,7 @@ mode(Path) ->
 unreadable_cache(Home) ->
     Path = filename:join(Home, <<"bedrock-inference-profiles.json">>),
     ok = file:make_symlink(Path, Path),
-    'albedo@harness@extensions@bedrock@profiles':save(Home, <<"new">>, <<"model">>),
+    'albedo_ext_bedrock@profiles':save(Home, <<"new">>, <<"model">>),
     {ok, Target} = file:read_link(Path),
     Path = unicode:characters_to_binary(Target),
     nil.
@@ -69,6 +69,6 @@ codex_legacy(Home) ->
     Bytes = <<"{\"clientVersion\":\"fixture\",\"accounts\":{}}">>,
     ok = filelib:ensure_dir(filename:join(Legacy, Name)),
     ok = file:write_file(filename:join(Legacy, Name), Bytes),
-    [] = 'albedo@harness@extensions@codex@catalog':listed(Canonical),
+    [] = 'albedo_ext_codex@catalog':listed(Canonical),
     {ok, Bytes} = file:read_file(filename:join(Canonical, Name)),
     nil.

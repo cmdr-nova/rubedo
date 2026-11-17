@@ -1,8 +1,8 @@
 //// Replay must retain foreign fields and reject protocol or image mismatches.
 //// Direct inputs cover invalid metadata that daemon admission rejects first.
 
-import albedo/harness/extensions/codex/wire as codex_wire
-import albedo/harness/extensions/mistral/wire as mistral_wire
+import albedo_ext_codex/wire as codex_wire
+import albedo_ext_mistral/wire as mistral_wire
 import albedo_openai/opencode as gateway
 
 import albedo_model as types

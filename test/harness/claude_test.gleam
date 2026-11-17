@@ -1,10 +1,10 @@
 // Signed Claude SSE replay, schema unions, billing hashes, and stored-credential enumeration have edge cases absent from the fake E2E provider.
-import albedo/harness/extensions/claude/accounts as claude_accounts
-import albedo/harness/extensions/claude/billing
-import albedo/harness/extensions/claude/wire
 import albedo/harness/loop
 import albedo_anthropic/schema as schemas
 import albedo_anthropic/stream as messages_stream
+import albedo_ext_claude/accounts as claude_accounts
+import albedo_ext_claude/billing
+import albedo_ext_claude/wire
 import albedo_http/body as request_body
 import albedo_model as types
 import albedo_model/cost

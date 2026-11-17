@@ -1,9 +1,9 @@
 //// Legacy rows can be incomplete or malformed, while request decoders require
 //// usable credentials. Pin login fallback semantics without real sign-in.
 
-import albedo/harness/extensions/antigravity/accounts as antigravity
-import albedo/harness/extensions/claude/accounts as claude
-import albedo/harness/extensions/opencode_go/accounts as go
+import albedo_ext_antigravity/accounts as antigravity
+import albedo_ext_claude/accounts as claude
+import albedo_ext_opencode_go/accounts as go
 import albedo_sdk/credentials
 import gleam/dynamic
 import gleam/dynamic/decode
