@@ -25,6 +25,8 @@
   let error = $state('');
   let stopping = $state(false);
   let copied = $state<'command' | 'output' | null>(null);
+  let root = $state<HTMLElement>();
+  let asleep = $state(false);
   let pre = $state<HTMLPreElement>();
   let clipped = $state(false);
   const captured = $derived(new TextEncoder().encode(output).length);
@@ -77,6 +79,14 @@
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
+  });
+  $effect(() => {
+    if (!root || command.status !== 'running') return void (asleep = false);
+    const watcher = new IntersectionObserver(([entry]) => {
+      asleep = !entry.isIntersecting;
+    });
+    watcher.observe(root);
+    return () => watcher.disconnect();
   });
   $effect(() => {
     if (!copied) return;
@@ -150,7 +160,12 @@
   </svg>
 {/snippet}
 
-<section class="shell-entry" aria-label="Shell command">
+<section
+  class="shell-entry"
+  class:asleep
+  bind:this={root}
+  aria-label="Shell command"
+>
   <div class="author">
     <svg
       viewBox="0 0 16 16"
@@ -358,6 +373,9 @@
     border-radius: 50%;
     background: currentColor;
     animation: pulse 1.5s ease-in-out infinite;
+  }
+  .asleep .running-dot {
+    animation-play-state: paused;
   }
   pre {
     margin: 10px 0 0;

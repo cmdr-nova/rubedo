@@ -1604,6 +1604,11 @@
       transform: rotate(360deg);
     }
   }
+  @media (prefers-reduced-motion: reduce) {
+    .spinner {
+      animation: none;
+    }
+  }
   .empty {
     margin: 0;
     padding: 6px 12px;

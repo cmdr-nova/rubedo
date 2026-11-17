@@ -47,7 +47,17 @@
 
   let chosen = $state<boolean | null>(null);
   let element = $state<HTMLElement>();
+  let asleep = $state(false);
   let strip = $state<HTMLElement>();
+
+  $effect(() => {
+    if (!element || !live) return void (asleep = false);
+    const watcher = new IntersectionObserver(([entry]) => {
+      asleep = !entry.isIntersecting;
+    });
+    watcher.observe(element);
+    return () => watcher.disconnect();
+  });
   let seenPictures = 0;
   let followPictures = true;
   let scrollPictures = false;
@@ -219,6 +229,7 @@
 
 <div
   class="work"
+  class:asleep
   bind:this={element}
   data-block={block}
   data-tools={tools.map((tool) => tool.id).join(' ')}
@@ -569,9 +580,17 @@
     border-radius: 50%;
     animation: spin 0.8s linear infinite;
   }
+  .asleep .spinner {
+    animation-play-state: paused;
+  }
   @keyframes spin {
     to {
       transform: rotate(360deg);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spinner {
+      animation: none;
     }
   }
   .thought {

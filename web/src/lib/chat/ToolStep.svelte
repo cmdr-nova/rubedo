@@ -19,6 +19,17 @@
 
   let open = $state(false);
   let loading = $state(false);
+  let root = $state<HTMLElement>();
+  let asleep = $state(false);
+
+  $effect(() => {
+    if (!root || done) return void (asleep = false);
+    const watcher = new IntersectionObserver(([entry]) => {
+      asleep = !entry.isIntersecting;
+    });
+    watcher.observe(root);
+    return () => watcher.disconnect();
+  });
 
   // A step that unmounts under the pointer never gets its pointerleave.
   $effect(() => {
@@ -98,6 +109,8 @@
 <div
   class="tool"
   class:open
+  class:asleep
+  bind:this={root}
   class:failed={result?.failed}
   class:lit={traceLink.entry === entry.id}
   data-entry={entry.id}
@@ -172,9 +185,17 @@
     border-radius: 50%;
     animation: spin 0.8s linear infinite;
   }
+  .asleep .spinner {
+    animation-play-state: paused;
+  }
   @keyframes spin {
     to {
       transform: rotate(360deg);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spinner {
+      animation: none;
     }
   }
   .name {

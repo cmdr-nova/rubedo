@@ -732,7 +732,8 @@
     .viewport,
     .circle,
     .nav,
-    .pager {
+    .pager,
+    .spinner {
       animation: none;
     }
     .closing .scrim,
