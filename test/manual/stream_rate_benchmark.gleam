@@ -17,6 +17,7 @@
 
 import albedo/harness/extensions/antigravity/catalog
 import albedo/harness/extensions/antigravity/stream as antigravity
+import albedo/harness/host_install
 import albedo/harness/sdk/network_context
 import albedo_anthropic/stream as anthropic
 import albedo_gemini/stream as vertex
@@ -59,6 +60,8 @@ type Protocol {
 }
 
 pub fn main() -> Nil {
+  // Trusted roots and assets come from the host, as in albedo.main.
+  host_install.install()
   let origin = env("ALBEDO_BENCH_ORIGIN", "http://127.0.0.1:8765")
   trust(env("ALBEDO_BENCH_CA", ""))
   let only = env("ALBEDO_BENCH_PROTOCOL", "")

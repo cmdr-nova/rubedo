@@ -2,6 +2,7 @@
 //// ALBEDO_BENCH_URL, ALBEDO_BENCH_MODEL, ALBEDO_BENCH_KEY are environment variables.
 //// Makes at most three requests per protocol; stops a protocol on its first error.
 
+import albedo/harness/host_install
 import albedo/harness/sdk/network_context
 import albedo_model as types
 import albedo_model/cost
@@ -34,6 +35,8 @@ fn measure(run: fn() -> a) -> #(a, Metrics)
 fn text(bytes: Int) -> Nil
 
 pub fn main() -> Nil {
+  // Trusted roots and assets come from the host, as in albedo.main.
+  host_install.install()
   let key = env("ALBEDO_BENCH_KEY")
   let url = env("ALBEDO_BENCH_URL")
   let model = env("ALBEDO_BENCH_MODEL")
