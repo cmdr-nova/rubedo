@@ -204,8 +204,9 @@ pub fn runtime_owner(owner: PreparationOwner) -> process.Pid {
   owner.runtime
 }
 
-/// What an `OwnedManagedPlugin` prepares for: one session snapshot in its
-/// workspace, with the owner its resources belong to.
+/// What a `ManagedPlugin` or an `OwnedManagedPlugin` prepares for: one
+/// session snapshot in its workspace, with the owner an owned contribution's
+/// resources belong to.
 pub type Preparation {
   Preparation(
     owner: PreparationOwner,
@@ -259,9 +260,7 @@ pub type Started {
   )
   StartedCommand(commands: List(command.Command(command.Invocation)))
   StartedOwnedManaged(prepare: fn(Preparation) -> Result(Option(Owned), String))
-  StartedManaged(
-    prepare: fn(storage.Storage, String, String) -> Result(Managed, String),
-  )
+  StartedManaged(prepare: fn(Preparation) -> Result(Managed, String))
   StartedService(service: Service)
   StartedTransfer(adapter: transfer.Adapter)
 }
@@ -598,15 +597,16 @@ pub type Plugin {
   /// for adoption; repeated adoption by that runtime succeeds. Some attaches
   /// the lifecycle explicitly; None retains no resource or contribution.
   OwnedManagedPlugin(prepare: fn(Preparation) -> Result(Option(Owned), String))
-  /// Prepares a session snapshot with this extension's storage handle,
-  /// bound to the session, the session ID, and the workspace. Legacy resource allocators have only
-  /// returned-value cleanup: the host closes returned values, and a failing
-  /// callback releases its allocations. Use `OwnedManagedPlugin` for
-  /// resources that must survive preparation handoff safely. `empty()`
-  /// supplies no-op lifecycle callbacks.
-  ManagedPlugin(
-    prepare: fn(storage.Storage, String, String) -> Result(Managed, String),
-  )
+  /// Prepares a session snapshot from the same `Preparation` an
+  /// `OwnedManagedPlugin` receives: the session, its workspace, this
+  /// extension's storage handle bound to the session, and the host's
+  /// services, gated by the extension's `uses`. Its `owner` adopts nothing
+  /// here. Legacy resource allocators have only returned-value cleanup: the
+  /// host closes returned values, and a failing callback releases its
+  /// allocations. Use `OwnedManagedPlugin` for resources that must survive
+  /// preparation handoff safely. `empty()` supplies no-op lifecycle
+  /// callbacks.
+  ManagedPlugin(prepare: fn(Preparation) -> Result(Managed, String))
   /// Session commands shared by the CLI menu and the kernel's `commands` object.
   CommandPlugin(commands: List(command.Command(command.Invocation)))
   /// A static hook, asked as each turn goes; see `hook.Event`. The host

@@ -59,11 +59,14 @@ pub fn extension() -> extension.Extension {
         ),
       ]),
       extension.ServicePlugin(http_service.json(65_536, service.dispatch)),
-      extension.ManagedPlugin(fn(handle, _, workspace) {
+      extension.ManagedPlugin(fn(preparation) {
         Ok(
           extension.Managed(
             ..extension.empty(),
-            context: context(links.explicit_group(handle, workspace)),
+            context: context(links.explicit_group(
+              preparation.storage,
+              preparation.workspace,
+            )),
           ),
         )
       }),

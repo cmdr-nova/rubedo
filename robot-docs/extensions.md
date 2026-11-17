@@ -588,13 +588,12 @@ receives carry the handle in a `storage` field, and none carries the raw store:
 `Setup`, `Startup`, `Daemon`, `Preparation`, `ModelContext`, the tool `Context`,
 `host.Context`, `hook.Context`, `compaction.Context`, `web_search.Query`,
 `transfer.BindingsContext`, and `transfer.Activation`. Callbacks that touch the
-store receive the handle too: `ManagedPlugin` and `StartedManaged`,
-`GlancePlugin`, `SchedulePlugin`, `DataMigration`, `FoldPlugin`, and
-`extension.storage_initialise`. No plugin variant hands an extension the raw
-store. Callbacks that receive a connection, such as `CleanPlugin`,
-`SchemaMigration`, `FollowPlugin`, and `Due.advance`, need no handle. The
-transfer adapter's `disarm`, `occurrences`, and `refuse` take the handle, and
-its `activate` reads it from its `transfer.Activation`.
+store receive the handle too: `GlancePlugin`, `SchedulePlugin`, `DataMigration`,
+`FoldPlugin`, and `extension.storage_initialise`. No plugin variant hands an
+extension the raw store. Callbacks that receive a connection, such as
+`CleanPlugin`, `SchemaMigration`, `FollowPlugin`, and `Due.advance`, need no
+handle. The transfer adapter's `disarm`, `occurrences`, and `refuse` take the
+handle, and its `activate` reads it from its `transfer.Activation`.
 
 When the host builds one context before it knows which extension receives it, it
 fills `storage` with `extension.unscoped`, which names no extension and no
@@ -916,20 +915,19 @@ shows that workspace already.
 
 The host binds a handle to the session of the context or callback that carries
 one, where it scopes `storage`: the tool `Context` and `host.Context` in
-`extension.scoped`, `Preparation` and the `ManagedPlugin` handle in
-`composition.prepare`, `compaction.Context` in `extension.compaction` and
-`notes`, `ModelContext` for each provider, `web_search.Query` in
-`extension.searches`, `hook.Context` in `composition.hooks`, `FoldPlugin` folds,
-and the `GlancePlugin` read. `extension.session_storage_of` builds such a
-handle. `Setup`, `Startup`, `Daemon`, `transfer.BindingsContext`,
-`transfer.Activation`, `SchedulePlugin`, and `DataMigration` handles are bound
-to no session, so a service or a startup worker reads no session's history
-without `History`, and no session's letters without `Correspondence`. The host
-cannot bind a handle to a session that only an extension's own tables name, such
-as the session that owns a webhook or a Discord bot. A service that reaches the
-letters of such sessions declares `Correspondence`. `storage.as_owner` keeps the
-caller's bound session and checks the session a feature call names. Only the
-host calls `storage.bind`.
+`extension.scoped`, `Preparation` in `composition.prepare`, `compaction.Context`
+in `extension.compaction` and `notes`, `ModelContext` for each provider,
+`web_search.Query` in `extension.searches`, `hook.Context` in
+`composition.hooks`, `FoldPlugin` folds, and the `GlancePlugin` read.
+`extension.session_storage_of` builds such a handle. `Setup`, `Startup`,
+`Daemon`, `transfer.BindingsContext`, `transfer.Activation`, `SchedulePlugin`,
+and `DataMigration` handles are bound to no session, so a service or a startup
+worker reads no session's history without `History`, and no session's letters
+without `Correspondence`. The host cannot bind a handle to a session that only
+an extension's own tables name, such as the session that owns a webhook or a
+Discord bot. A service that reaches the letters of such sessions declares
+`Correspondence`. `storage.as_owner` keeps the caller's bound session and checks
+the session a feature call names. Only the host calls `storage.bind`.
 
 Family facts, such as `family.role`, `family.closed`, `family.owns`, and
 `family.name_of`, stay plain: they address a session but do not read its

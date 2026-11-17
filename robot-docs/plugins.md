@@ -14,20 +14,20 @@ complete extension that uses the common contributions.
 
 `ContextPlugin` loads workspace context. `ToolPlugin` declares instructions,
 tools, Python modules, and routes without allocating resources or doing I/O in
-the declaration. `ManagedPlugin` prepares a session contribution from the
-extension's [storage handle](extensions.md#extension-storage), the session ID,
-and the workspace. `OwnedManagedPlugin` receives an `extension.Preparation` for
-resources that must survive handoff safely. It holds the preparation owner, the
-extension's storage handle in `storage`, the daemon's `letters`, session ID, and
-workspace, plus an `editor_overlay` callback that resolves the session's ACP
-editor overlay without allocating a client, and an `intake_port` callback that
-reads the webhook intake's current port. The agents extension uses it for a hook
-that reads `letters`, and the webhooks extension for routes and a command that
-show intake addresses. Both use the empty contribution's callbacks, because a
-`ManagedPlugin` receives only the handle, session ID, and workspace. Both
-handles are bound to the prepared session, so they read its history without a
-capability (see [extension capabilities](extensions.md#extension-capabilities)).
-`letters`, `editor_overlay`, and `intake_port` are
+the declaration. `ManagedPlugin` and `OwnedManagedPlugin` both prepare a session
+contribution from an `extension.Preparation`. It holds the preparation owner,
+the extension's [storage handle](extensions.md#extension-storage) in `storage`,
+the daemon's `letters`, session ID, and workspace, plus an `editor_overlay`
+callback that resolves the session's ACP editor overlay without allocating a
+client, and an `intake_port` callback that reads the webhook intake's current
+port. `OwnedManagedPlugin` is for resources that must survive handoff safely,
+which the owner adopts. A `ManagedPlugin` adopts nothing through the owner. The
+agents extension uses an owned contribution for a hook that reads `letters`, and
+the webhooks extension for routes and a command that show intake addresses. Both
+use the empty contribution's callbacks. The handle is bound to the prepared
+session, so it reads its history without a capability (see
+[extension capabilities](extensions.md#extension-capabilities)). `letters`,
+`editor_overlay`, and `intake_port` are
 [capabilities](extensions.md#extension-capabilities): the host denies each one
 the preparing extension does not declare in `uses`. `CommandPlugin` contributes
 session commands. `HookPlugin` contributes a static [hook](hooks.md), asked with

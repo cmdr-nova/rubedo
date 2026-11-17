@@ -43,8 +43,9 @@ pub fn extension() -> extension.Extension {
         ["memory"],
         [],
       ),
-      extension.ManagedPlugin(fn(scope, _, workspace) {
-        let own = links.origin(scope, workspace)
+      extension.ManagedPlugin(fn(preparation) {
+        let scope = preparation.storage
+        let own = links.origin(scope, preparation.workspace)
         use context <- result.try(load(links.group(scope, own)))
         Ok(
           extension.Managed(..extension.empty(), context: context, routes: [

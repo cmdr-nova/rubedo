@@ -35,8 +35,10 @@ pub fn extension() -> extension.Extension {
           )
         }),
       ]),
-      extension.ManagedPlugin(fn(db, session, workspace) {
-        Ok(case worktree.for_session(db, session, workspace) {
+      extension.ManagedPlugin(fn(preparation) {
+        let extension.Preparation(storage:, session:, workspace:, ..) =
+          preparation
+        Ok(case worktree.for_session(storage, session, workspace) {
           Some(wt) ->
             extension.Managed(..extension.empty(), context: context(wt))
           None -> extension.empty()

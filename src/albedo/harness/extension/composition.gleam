@@ -557,32 +557,27 @@ pub fn prepare(
 ) -> List(Result(extension.Prepared, extension.Prepared)) {
   list.flat_map(installed, fn(candidate) {
     let name = candidate.name
-    let scope = extension.session_storage_of(candidate, ledger, session)
+    let preparation =
+      extension.gate_preparation(
+        extension.Preparation(
+          owner,
+          mail.letters(),
+          session,
+          workspace,
+          fn() { acp_overlay.resolve(ledger, session) },
+          webhook_intake.port,
+          extension.session_storage_of(candidate, ledger, session),
+        ),
+        candidate,
+      )
     list.filter_map(candidate.plugins, fn(plugin) {
       case plugin {
         extension.ManagedPlugin(run) ->
-          Ok(
-            #(name, fn() {
-              run(scope, session, workspace) |> result.map(option.Some)
-            }),
-          )
+          Ok(#(name, fn() { run(preparation) |> result.map(option.Some) }))
         extension.OwnedManagedPlugin(run) ->
           Ok(
             #(name, fn() {
-              use owned <- result.map(
-                run(extension.gate_preparation(
-                  extension.Preparation(
-                    owner,
-                    mail.letters(),
-                    session,
-                    workspace,
-                    fn() { acp_overlay.resolve(ledger, session) },
-                    webhook_intake.port,
-                    scope,
-                  ),
-                  candidate,
-                )),
-              )
+              use owned <- result.map(run(preparation))
               option.map(owned, extension.owned_value)
             }),
           )

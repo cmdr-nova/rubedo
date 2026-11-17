@@ -54,7 +54,7 @@ pub fn extension() -> extension.Extension {
         storage.forget_session(db, ["schedules"], session)
       }),
       extension.SchedulePlugin(due),
-      extension.ManagedPlugin(fn(_, _, _) {
+      extension.ManagedPlugin(fn(_) {
         Ok(extension.Managed(..extension.empty(), commands: [command()]))
       }),
     ],

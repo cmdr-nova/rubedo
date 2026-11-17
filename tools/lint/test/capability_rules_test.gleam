@@ -135,7 +135,11 @@ pub fn main() {
         #("albedo/harness/sdk/extension", "HookPlugin", "hook.Context"),
         // An optional callback: `Managed.hook`.
         #("albedo/harness/sdk/extension", "Managed", "hook.Context"),
-        #("albedo/harness/sdk/extension", "ManagedPlugin", "storage.Storage"),
+        #(
+          "albedo/harness/sdk/extension",
+          "ManagedPlugin",
+          "extension.Preparation",
+        ),
         // A generic constructor, bound where `CommandPlugin` instantiates it.
         #("albedo/harness/sdk/command", "Command", "command.Invocation"),
         #("albedo/harness/sdk/compaction", "Strategy", "compaction.Context"),

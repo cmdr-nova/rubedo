@@ -73,8 +73,8 @@ fn reporting(
           Ok(json.null())
         }),
       ]),
-      extension.ManagedPlugin(fn(scope, _, _) {
-        report("prepare", scope)
+      extension.ManagedPlugin(fn(preparation) {
+        report("prepare", preparation.storage)
         Ok(extension.empty())
       }),
       extension.SchedulePlugin(fn(scope, _) {
@@ -350,7 +350,7 @@ fn commanding(
     name,
     [],
     [
-      extension.ManagedPlugin(fn(_, _, _) {
+      extension.ManagedPlugin(fn(_) {
         Ok(extension.Managed(..extension.empty(), commands: [item]))
       }),
     ],
@@ -464,7 +464,7 @@ fn hooking(
     [
       case managed {
         True ->
-          extension.ManagedPlugin(fn(_, _, _) {
+          extension.ManagedPlugin(fn(_) {
             Ok(extension.Managed(..extension.empty(), hook: Some(ask)))
           })
         False -> extension.HookPlugin(ask)
@@ -546,7 +546,7 @@ fn blocking(name: String, managed: Bool) -> extension.Extension {
     [
       case managed {
         True ->
-          extension.ManagedPlugin(fn(_, _, _) {
+          extension.ManagedPlugin(fn(_) {
             Ok(extension.Managed(..extension.empty(), hook: Some(ask)))
           })
         False -> extension.HookPlugin(ask)

@@ -45,7 +45,8 @@ pub fn contribution() -> extension.Extension {
         }),
         #("user_shell_output", python_tool.read_shell_output),
       ]),
-      extension.ManagedPlugin(fn(_, _, workspace) {
+      extension.ManagedPlugin(fn(preparation) {
+        let workspace = preparation.workspace
         Ok(
           extension.Managed(..extension.empty(), routes: [
             #("session", fn(_, method, args) {

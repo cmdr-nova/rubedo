@@ -54,8 +54,13 @@ fn extension_with(home: fn() -> String) -> harness_extension.Extension {
       // Static, so a spare can preimport the module before any session
       // prepares: a failed preparation leaves the whole extension out.
       harness_extension.ToolPlugin(instructions, [], ["skills"], []),
-      harness_extension.ManagedPlugin(fn(handle, session, workspace) {
-        prepare(home, handle, session, workspace)
+      harness_extension.ManagedPlugin(fn(preparation) {
+        prepare(
+          home,
+          preparation.storage,
+          preparation.session,
+          preparation.workspace,
+        )
       }),
     ],
     harness_extension.storage_initialise(loads.initialise),

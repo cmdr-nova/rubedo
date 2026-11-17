@@ -19,7 +19,8 @@ pub fn extension() -> extension.Extension {
       extension.ToolPlugin(instructions, [], ["artifacts"], []),
       // The prepared workspace records where an artifact was made; the
       // gallery itself is global, and outlives the session.
-      extension.ManagedPlugin(fn(_, _, workspace) {
+      extension.ManagedPlugin(fn(preparation) {
+        let workspace = preparation.workspace
         Ok(
           extension.Managed(..extension.empty(), routes: [
             #("artifacts", fn(context: host.Context, method, args) {
