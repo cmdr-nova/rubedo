@@ -110,7 +110,7 @@ def _split(text: str, plain: str, separator: str) -> list[tuple[str, str]]:
         parts.append((text[start : match.start()], plain[start : match.start()]))
         start = match.end()
     parts.append((text[start:], plain[start:]))
-    return [part for part in parts if part[0].strip()]
+    return parts
 
 
 def _stage(text: str) -> tuple[list[str], dict[str, str]]:
@@ -142,7 +142,11 @@ def translate(script: str) -> str | None:
     cwd, stages = None, None
     try:
         for text, part in _split(script, plain, r"&&|;|\n"):
+            if not text.strip():
+                continue
             piped = [stage for stage, _ in _split(text, part, r"\|")]
+            if any(not stage.strip() for stage in piped):
+                return None
             words = shlex.split(piped[0])
             if words[:1] == ["cd"] and len(words) == 2 and stages is None:
                 cwd = words[1]

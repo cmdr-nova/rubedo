@@ -206,6 +206,10 @@ arguments separately and use `cwd` for the working directory. For captured text,
 `await run("git", "status").text()` waits for completion and checks the exit
 status.
 
+The [shell translator](../python/albedo_shell.py) suggests `run()` calls for
+simple shell commands. It falls back to general `run()` guidance when a pipeline
+has a missing command.
+
 Bind a job before awaiting it when later calls need its handle. Start
 independent jobs before waiting for their results. Read bounded previews with
 `job.tail` or use the output-read interface for larger results. Do not treat a
