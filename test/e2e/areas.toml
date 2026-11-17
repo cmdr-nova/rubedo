@@ -356,9 +356,6 @@
   "compaction_progress_test.py",
   "integration_test.py",
 ]
-# Each extension package's top module hands its constructors to the
-# registry; token matching adds that extension's own scenarios.
-"packages/albedo_ext_*/src/albedo_ext_*.gleam" = ["extensions_test.py"]
 # Shared extension libraries: the LCM graph and strategy, the rolling
 # strategy snapcompact falls back to, and the models.dev catalogue.
 "packages/albedo_lcm/**" = [
@@ -1237,14 +1234,15 @@
   "context_test.py",
   "prompt_test.py",
 ]
-# An extension package that kept its modules' names, which the harness rule
-# above covered before it moved, and the rest of the package: its manifest,
-# its configuration and its unit tests.
+# Extension implementation modules use the shared runtime scenarios when no
+# feature rule above matches.
 "packages/albedo_ext_*/src/albedo_ext_*/**" = [
   "integration_test.py",
   "context_test.py",
   "prompt_test.py",
 ]
+# Top-level constructor modules and package metadata reach this fallback
+# after every implementation rule. fnmatch wildcards also match slashes.
 "packages/albedo_ext_*/**" = ["extensions_test.py"]
 "test/e2e/antigravity*" = ["antigravity_test.py"]
 "test/e2e/albedo_antigravity_offline.erl" = ["antigravity_test.py"]
