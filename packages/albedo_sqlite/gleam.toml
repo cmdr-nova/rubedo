@@ -1,6 +1,6 @@
 name = "albedo_sqlite"
 version = "0.1.0"
-description = "SQLite in WAL mode for one writer: whether a connection is in a transaction, a pool of read-only connections that queues callbacks, and a checkpointer that backfills the WAL apart from commits"
+description = "SQLite in WAL mode for one writer: whether a connection is in a transaction, a close that is complete when it returns, a pool of read-only connections that queues callbacks, and a checkpointer that backfills the WAL apart from commits"
 # The albedo repository's licence; see robot-docs/workspace-packages.md.
 licences = ["AGPL-3.0-only"]
 gleam = ">= 1.19.0"

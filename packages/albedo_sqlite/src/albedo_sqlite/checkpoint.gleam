@@ -7,6 +7,7 @@
 //// process that started it exits.
 
 import albedo_clock
+import albedo_sqlite
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -173,7 +174,7 @@ pub fn start(
       )
     {
       Error(error) -> {
-        let _ = sqlight.close(db)
+        let _ = albedo_sqlite.close(db)
         Error(error.message)
       }
       Ok(_) -> {
@@ -204,13 +205,13 @@ pub fn start(
       }
       Close(reply) -> {
         let _ = backfill(state.db)
-        let _ = sqlight.close(state.db)
+        let _ = albedo_sqlite.close(state.db)
         process.send(reply, Nil)
         actor.stop()
       }
       WriterStopped -> {
         let _ = backfill(state.db)
-        let _ = sqlight.close(state.db)
+        let _ = albedo_sqlite.close(state.db)
         actor.stop()
       }
     }
@@ -304,7 +305,8 @@ pub fn owner(checkpoint: Checkpoint) -> process.Pid {
   pid
 }
 
-/// Backfill what is left, close the connection, and stop.
+/// Backfill what is left, close the connection, and stop. The connection is
+/// closed when this returns.
 pub fn close(checkpoint: Checkpoint) -> Nil {
   let Checkpoint(subject) = checkpoint
   let reply = process.new_subject()

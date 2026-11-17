@@ -5,6 +5,7 @@ import albedo/daemon/migrations
 import albedo/daemon/registry
 import albedo/harness/extensions
 import albedo/harness/sdk/migration
+import albedo_sqlite
 import gleam/list
 import gleeunit/should
 import sqlight
@@ -26,7 +27,7 @@ pub fn a_retired_name_is_known_test() -> Nil {
   let path = temporary_database()
   let assert Ok(db) = sqlight.open(path)
   let assert Ok(_) = migration.record(db, "removed_extension_rewrite")
-  let assert Ok(_) = sqlight.close(db)
+  let assert Ok(_) = albedo_sqlite.close(db)
   migration.unknown(path, registry.known_migrations([], []))
   |> should.equal(Ok(["removed_extension_rewrite"]))
   migration.unknown(

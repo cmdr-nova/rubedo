@@ -5,6 +5,7 @@
 //// exits.
 
 import albedo_process
+import albedo_sqlite
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/list
@@ -168,6 +169,7 @@ pub fn run(pool: Pool, run: fn(sqlight.Connection) -> a) -> Result(a, Nil) {
 }
 
 /// Run the callbacks already queued, then close every connection and stop.
+/// Each connection is closed when this returns.
 /// A callback queued after `close` never runs, and its `run` answers
 /// `Error(Nil)` once the pool stops. The caller waits at most five seconds
 /// and crashes after that.
@@ -200,7 +202,7 @@ fn start_reader(path: String) -> Result(Subject(ReaderMessage), String) {
     case sqlight.exec("PRAGMA query_only=ON; PRAGMA cache_size=-128", db) {
       Ok(_) -> Ok(actor.initialised(db) |> actor.returning(subject))
       Error(error) -> {
-        let _ = sqlight.close(db)
+        let _ = albedo_sqlite.close(db)
         Error(error.message)
       }
     }
@@ -214,7 +216,7 @@ fn start_reader(path: String) -> Result(Subject(ReaderMessage), String) {
         actor.continue(db)
       }
       Stop(reply) -> {
-        let _ = sqlight.close(db)
+        let _ = albedo_sqlite.close(db)
         process.send(reply, Nil)
         actor.stop()
       }

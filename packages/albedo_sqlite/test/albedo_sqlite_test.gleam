@@ -1,7 +1,9 @@
-//// `autocommit` follows a connection into and out of a transaction, the read
-//// pool answers queued reads on read-only connections, and the checkpointer, which a writer's commits never wait on, leaves every
-//// committed frame in the database file when it closes. Each runs against
-//// a real database in a scratch directory the test removes.
+//// `autocommit` follows a connection into and out of a transaction, `close`
+//// is complete when it returns, the read pool answers queued reads on
+//// read-only connections, and the checkpointer, which a writer's commits
+//// never wait on, leaves every committed frame in the database file when it
+//// closes. Each runs against a real database in a scratch directory the test
+//// removes.
 
 import albedo_sqlite
 import albedo_sqlite/checkpoint
@@ -28,8 +30,42 @@ pub fn autocommit_ends_inside_a_transaction_test() -> Nil {
   let assert False = albedo_sqlite.autocommit(connection)
   let assert Ok(Nil) = sqlight.exec("COMMIT", connection)
   let assert True = albedo_sqlite.autocommit(connection)
-  let assert Ok(Nil) = sqlight.close(connection)
+  let assert Ok(Nil) = albedo_sqlite.close(connection)
   Nil
+}
+
+/// esqlite finalizes a statement only when the garbage collector frees it,
+/// and `sqlight.close` leaves a connection with one outstanding open. The
+/// heap here is large enough that the query cannot trigger a collection, so
+/// its statement is still outstanding at the close. The close must still be
+/// the database's last: it moves the log into the file and removes the
+/// `-wal` and `-shm` files before it returns.
+pub fn close_is_complete_with_a_statement_left_to_the_collector_test() -> Nil {
+  use path <- database
+  let min_heap_size = atom.create("min_heap_size")
+  let previous = process_flag(min_heap_size, 1_000_000)
+  let _ = garbage_collect()
+  // Loading a module collects the loading process's garbage, so the first
+  // round, which loads what it calls, may free the statement before the
+  // close. The second round runs with all of it loaded.
+  let _ = query_then_close(path <> ".load")
+  let left = query_then_close(path)
+  let _ = process_flag(min_heap_size, previous)
+  assert left == []
+}
+
+/// Queries a new WAL database at `path`, closes it, and answers which of its
+/// `-wal` and `-shm` files are left.
+fn query_then_close(path: String) -> List(String) {
+  let assert Ok(connection) = sqlight.open(path)
+  let assert Ok(Nil) =
+    sqlight.exec(
+      "PRAGMA journal_mode=WAL; CREATE TABLE items (n INTEGER); INSERT INTO items VALUES (1), (2), (3)",
+      connection,
+    )
+  assert count(connection) == Ok(3)
+  let assert Ok(Nil) = albedo_sqlite.close(connection)
+  list.filter(["-wal", "-shm"], fn(suffix) { is_file(path <> suffix) })
 }
 
 pub fn the_pool_reads_and_refuses_writes_test() -> Nil {
@@ -52,7 +88,7 @@ pub fn the_pool_reads_and_refuses_writes_test() -> Nil {
     })
   readers.close(pool)
   assert readers.run(pool, fn(db) { count(db) }) == Error(Nil)
-  let _ = sqlight.close(writer)
+  let _ = albedo_sqlite.close(writer)
   Nil
 }
 
@@ -71,8 +107,8 @@ pub fn closing_backfills_every_commit_test() -> Nil {
   // An immutable connection reads the database file alone, never the WAL.
   let assert Ok(file) = sqlight.open("file:" <> path <> "?immutable=1")
   assert count(file) == Ok(3)
-  let _ = sqlight.close(file)
-  let _ = sqlight.close(writer)
+  let _ = albedo_sqlite.close(file)
+  let _ = albedo_sqlite.close(writer)
   Nil
 }
 
@@ -102,6 +138,15 @@ fn database(run: fn(String) -> Nil) -> Nil {
   let _ = del_dir_r(home)
   Nil
 }
+
+@external(erlang, "erlang", "process_flag")
+fn process_flag(flag: Atom, value: Int) -> Int
+
+@external(erlang, "erlang", "garbage_collect")
+fn garbage_collect() -> Bool
+
+@external(erlang, "filelib", "is_file")
+fn is_file(path: String) -> Bool
 
 @external(erlang, "erlang", "unique_integer")
 fn unique_integer(modifiers: List(Atom)) -> Int

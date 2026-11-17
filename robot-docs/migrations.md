@@ -119,10 +119,18 @@ times.
 The read is bounded at 30 seconds. A read that takes longer is killed, and the
 check fails.
 
-The read runs in a process of its own, and the check returns once that process
-has exited. `sqlight.close` leaves a connection open until its statements are
-garbage collected. A read-only connection left open makes SQLite refuse the
-daemon's own writes to the same file.
+The read closes its connection with
+[`albedo_sqlite.close`](workspace-packages.md), which is complete when it
+returns. A read-only connection left open makes SQLite refuse the daemon's own
+writes to the same file. The read runs in a process of its own so the bound can
+kill it, and the check returns once that process has exited.
+
+The check reads files that a store closed just before it, as
+[`migration_test`](../test/harness/migration_test.gleam) does. `store.close`
+returns once each of its connections is closed. The last of them moves the log
+into the database and removes the `-shm` file and then the `-wal` file. A check
+that ran between the two removals would find a log with commits but no index,
+and refuse the home.
 
 [`migration_test`](../test/harness/migration_test.gleam) checks that the three
 files are byte-identical after the check, for a stopped home and for one whose

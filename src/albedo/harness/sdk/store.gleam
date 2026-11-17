@@ -78,7 +78,7 @@ pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
     }
     case prepared {
       Error(error) -> {
-        let _ = sqlight.close(db)
+        let _ = albedo_sqlite.close(db)
         Error(error)
       }
       Ok(resources) -> {
@@ -171,7 +171,7 @@ fn close_connections(
     readers.close(connections.readers)
     checkpoint.close(connections.checkpoint)
   })
-  let _ = sqlight.close(db)
+  let _ = albedo_sqlite.close(db)
   process.send(reply, Nil)
   actor.stop()
 }
@@ -366,6 +366,10 @@ pub fn owner(store: Store) -> process.Pid {
   pid
 }
 
+/// Stops the store's users, then closes its read pools, its checkpointer and
+/// its writer, and returns once every connection is closed. A file database
+/// with no other connection is then whole: its last close moved the log into
+/// it and removed the `-wal` and `-shm` files.
 pub fn close(store: Store) -> Nil {
   let Store(subject, _, _) = store
   actor.call(subject, 5000, Close)

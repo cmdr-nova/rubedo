@@ -55,6 +55,7 @@ import albedo/harness/worktree
 import albedo_clock
 import albedo_env
 import albedo_process/within
+import albedo_sqlite
 import gleam/bit_array
 import gleam/bool
 import gleam/bytes_tree
@@ -1020,7 +1021,7 @@ pub fn claim_home(home: String) -> Result(Nil, sqlight.Error) {
   {
     Ok(_) -> Ok(lifecycle.hold(connection))
     Error(error) -> {
-      let _ = sqlight.close(connection)
+      let _ = albedo_sqlite.close(connection)
       Error(error)
     }
   }

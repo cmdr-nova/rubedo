@@ -9,6 +9,7 @@ import albedo/harness/sdk/migration
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo_file
+import albedo_sqlite
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -216,7 +217,7 @@ pub fn the_check_reads_a_crashed_homes_log_without_writing_test() -> Nil {
     let assert Ok(_) = copy(live <> suffix, unindexed <> suffix)
     let assert Ok(_) = copy(live <> suffix, unreadable <> suffix)
   })
-  let _ = sqlight.close(writer)
+  let _ = albedo_sqlite.close(writer)
   cleanup(live)
   let before = files(crashed)
   migration.unknown(crashed, []) |> should.equal(Ok(["from_the_future"]))
@@ -253,7 +254,7 @@ pub fn a_failed_backup_leaves_nothing_test() -> Nil {
   let path = temporary_database()
   let assert Ok(db) = sqlight.open(path)
   let assert Ok(_) = migration.record(db, "already_run")
-  let assert Ok(_) = sqlight.close(db)
+  let assert Ok(_) = albedo_sqlite.close(db)
   let backup = path <> ".backups/albedo-before-breaking-1.sqlite"
   albedo_file.ensure_parent(backup)
   // VACUUM INTO refuses a destination that is not empty.
@@ -308,7 +309,7 @@ pub fn the_check_leaves_a_stopped_home_without_sidecars_test() -> Nil {
       "PRAGMA journal_mode=WAL; CREATE TABLE breaking_migrations(name TEXT PRIMARY KEY,recorded_at INTEGER NOT NULL); INSERT INTO breaking_migrations VALUES('from_the_future',0);",
       writer,
     )
-  let assert Ok(_) = sqlight.close(writer)
+  let assert Ok(_) = albedo_sqlite.close(writer)
   let before = files(path)
   before
   |> list.map(fn(entry) { entry.1 })

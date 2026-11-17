@@ -4,6 +4,7 @@ import albedo/daemon/disk
 import albedo/daemon/server
 import albedo/harness/kernel/cell_storage
 import albedo/harness/sdk/store
+import albedo_sqlite
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -284,7 +285,7 @@ fn with_database(
     }),
   )
   let outcome = run(connection)
-  let _ = sqlight.close(connection)
+  let _ = albedo_sqlite.close(connection)
   outcome
 }
 

@@ -9,6 +9,7 @@
 
 import albedo/harness/sdk/store
 import albedo_file
+import albedo_sqlite
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
@@ -98,7 +99,7 @@ fn read_as_found(
     alone(read_timeout_ms, fn() {
       use db <- result.try(open(database, options))
       let recorded = read_record(db)
-      let _ = sqlight.close(db)
+      let _ = albedo_sqlite.close(db)
       recorded
     })
   case read, attempts > 1 && read_only(database) != Ok(options) {
@@ -141,7 +142,7 @@ pub fn back_up(
         use _ <- result.try(rename(partial, backup))
         store.transaction(db, fn() { list.try_each(pending, record(db, _)) })
       }
-      let _ = sqlight.close(db)
+      let _ = albedo_sqlite.close(db)
       done
     })
   case copied {
@@ -199,11 +200,11 @@ fn open(
 }
 
 /// Runs `use_home` in a process of its own and returns once that process is
-/// gone. Closing a connection with statements not yet garbage collected
-/// leaves it open until they are, and a connection left open makes SQLite
-/// refuse or reorder the daemon's own writes to the same file. A process's
-/// statements go with it.
-/// One that takes longer than `timeout_ms` is killed, and the check fails.
+/// gone. One that takes longer than `timeout_ms` is killed, and the check
+/// fails. A connection left open makes SQLite refuse or reorder the daemon's
+/// own writes to the same file. `use_home` closes its connection with
+/// `albedo_sqlite.close`. A killed process's connection closes when the
+/// process's exit frees it.
 fn alone(
   timeout_ms: Int,
   use_home: fn() -> Result(a, String),

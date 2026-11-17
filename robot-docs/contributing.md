@@ -204,6 +204,15 @@ schedule. The stop callback runs on the writer and must not call the store. Keep
 resource shutdown within the store's lifecycle. See
 [`store.gleam`](../src/albedo/harness/sdk/store.gleam).
 
+`store.close` returns once every connection of the store is closed, so the next
+open or the [startup check](migrations.md#refusal) finds the database's files
+final. Close a SQLite connection you open yourself with
+[`albedo_sqlite.close`](workspace-packages.md), from the process that ran its
+queries. Do not use `sqlight.close`. It leaves a connection open while a
+statement waits for the garbage collector. If that is the database's last
+connection, its close removes the `-shm` and `-wal` files later, while other
+code may be reading them.
+
 For schema changes, preserve the
 [foreign-key indexing rule](migrations.md#foreign-key-indexes). Unindexed child
 lookups can make deletion block the writer.

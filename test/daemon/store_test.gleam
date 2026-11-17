@@ -1,7 +1,8 @@
 //// Snapshot isolation and connection-owner death need gates inside store callbacks.
 //// HTTP tests cannot stop an individual connection owner or interleave snapshot reads,
-//// nor read at the moment a store closes. Shutdown registration ordering needs a
-//// suspended writer with queued runs and registrations, which HTTP cannot arrange.
+//// nor read at the moment a store closes, nor look at its files the moment
+//// `close` returns. Shutdown registration ordering needs a suspended writer
+//// with queued runs and registrations, which HTTP cannot arrange.
 
 import albedo/harness/sdk/store
 import gleam/dynamic
@@ -263,6 +264,35 @@ pub fn file_uri_uses_the_same_database_for_readers_test() -> Nil {
   store.close(database)
   cleanup(path)
 }
+
+/// Each connection runs queries whose statements wait for the garbage
+/// collector, and a connection closed with one outstanding stays open after
+/// `sqlight.close`. `close` returns only once all of them are closed, so the
+/// last close has already moved the log into the database and removed its
+/// `-wal` and `-shm` files. The startup check for breaking migrations reads
+/// those files next and refuses a log with commits but no index.
+pub fn a_closed_store_leaves_only_its_database_file_test() -> Nil {
+  let path = temporary_database()
+  let assert Ok(database) = store.start(path, schema)
+  store.write(database, "INSERT INTO samples VALUES(2)", [])
+  |> should.equal(Ok(Nil))
+  store.query(database, count) |> should.equal(Ok(2))
+  store.snapshot(database, count) |> should.equal(Ok(2))
+  store.read(
+    database,
+    "SELECT COUNT(*) FROM samples",
+    [],
+    decode.field(0, decode.int, decode.success),
+  )
+  |> should.equal(Ok([2]))
+  store.close(database)
+  list.filter(["-wal", "-shm"], fn(suffix) { is_file(path <> suffix) })
+  |> should.equal([])
+  cleanup(path)
+}
+
+@external(erlang, "filelib", "is_file")
+fn is_file(path: String) -> Bool
 
 /// A schema batch spans writer calls; HTTP cannot install synthetic failing DDL.
 pub fn schema_batch_rolls_back_a_failed_owner_and_nested_transaction_test() -> Nil {
