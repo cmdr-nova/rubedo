@@ -33,6 +33,10 @@ sandbox headers and forwards artifact requests separately from authenticated
 Markdown, opening a window on the canvas or in the zen desk / phone dock when a
 live turn produces one (`Transcript.displayed`, `Board.displayShown`).
 
+`renderMarkdown` in [`markdown.ts`](../web/src/lib/markdown.ts) caches renders
+by source. A streamed reply renders each of its prefixes in turn, and the cache
+keeps only the latest.
+
 ## Unread chats
 
 [`notifications.svelte.ts`](../web/src/lib/notifications.svelte.ts) marks pinned

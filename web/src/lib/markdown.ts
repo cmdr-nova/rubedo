@@ -185,12 +185,22 @@ const allowed = {
 
 /**
  * Recent renders by source, most recent last: a chat mounting again (another
- * board, a window reopened) shows the same messages. Bounded by characters,
- * since a streamed reply passes through as thousands of ever longer texts.
+ * board, a window reopened) shows the same messages. Bounded by characters.
+ * A streamed reply passes through as ever longer texts, and only its latest
+ * is kept: `fresh`, the last few texts rendered, holds the one it extends.
  */
 const rendered = new Map<string, string>();
 let renderedSize = 0;
 const RENDERED_CHARS = 4_000_000;
+const fresh: string[] = [];
+const FRESH = 8;
+
+function forget(text: string) {
+  const html = rendered.get(text);
+  if (html === undefined) return;
+  rendered.delete(text);
+  renderedSize -= text.length + html.length;
+}
 
 export function renderMarkdown(text: string): string {
   const known = rendered.get(text);
@@ -203,12 +213,15 @@ export function renderMarkdown(text: string): string {
     marked.parse(text, { async: false }),
     allowed,
   );
+  const extended = fresh.findIndex((earlier) => text.startsWith(earlier));
+  if (extended >= 0) forget(fresh.splice(extended, 1)[0]);
+  fresh.push(text);
+  if (fresh.length > FRESH) fresh.shift();
   rendered.set(text, html);
   renderedSize += text.length + html.length;
-  for (const [oldest, gone] of rendered) {
+  for (const oldest of rendered.keys()) {
     if (renderedSize <= RENDERED_CHARS) break;
-    rendered.delete(oldest);
-    renderedSize -= oldest.length + gone.length;
+    forget(oldest);
   }
   return html;
 }
