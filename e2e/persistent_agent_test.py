@@ -69,7 +69,7 @@ def written(summary):
 
 def unreported(reply):
     """`reply` without the fixture's flat usage; usage a test names stays."""
-    if reply.usage == fake_provider.FLAT_USAGE:
+    if isinstance(reply.usage, fake_provider.DefaultUsage):
         reply.usage = None
     return reply
 

@@ -49,11 +49,11 @@ class FakeProviderUsageTests(unittest.TestCase):
 
     def test_a_reply_that_names_its_usage_keeps_it(self):
         provider = self.provider(
-            text("ok", usage={"input_tokens": 5, "output_tokens": 6}),
+            text("ok", usage={"input_tokens": 10, "output_tokens": 20}),
             usage="proportional",
         )
         usage = ask(provider, {"input": [{"role": "user", "content": "y" * 7000}]})
-        self.assertEqual((usage["input_tokens"], usage["output_tokens"]), (5, 6))
+        self.assertEqual((usage["input_tokens"], usage["output_tokens"]), (10, 20))
 
 
 if __name__ == "__main__":

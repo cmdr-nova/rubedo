@@ -58,6 +58,14 @@ EVENTS = {
 # of anything. `Provider(usage="proportional")` reports measured sizes instead.
 FLAT_USAGE = {"input_tokens": 10, "output_tokens": 20}
 
+
+class DefaultUsage(dict[str, int]):
+    """Flat counts that a proportional provider may replace."""
+
+    def __init__(self) -> None:
+        super().__init__(FLAT_USAGE)
+
+
 # A provider's tokenizer reads English and code at about this many bytes a
 # token; the proportional usage uses it for both the request and the reply.
 BYTES_PER_TOKEN = 3.5
@@ -101,7 +109,7 @@ class Reply:
     value: str = ""
     status: int = 200
     reasoning: str | None = None
-    usage: dict | None = field(default_factory=lambda: dict(FLAT_USAGE))
+    usage: dict | None = field(default_factory=DefaultUsage)
     delay: float = 0
     # hang sends the response headers and then nothing; silent sends nothing.
     hang: bool = False
@@ -126,7 +134,7 @@ def text(
         "text",
         value,
         reasoning=reasoning,
-        usage=usage or dict(FLAT_USAGE),
+        usage=DefaultUsage() if usage is None else usage,
         delay=delay,
         hang=hang,
     )
@@ -345,7 +353,7 @@ class Provider:
         )
         if isinstance(reply, (list, tuple)):
             reply = reply[min(index, len(reply) - 1)]
-        if owner.usage == "proportional" and reply.usage == FLAT_USAGE:
+        if owner.usage == "proportional" and isinstance(reply.usage, DefaultUsage):
             reply = replace(reply, usage=proportional_usage(len(raw), reply))
         if reply.silent:
             owner._closed.wait(60)
