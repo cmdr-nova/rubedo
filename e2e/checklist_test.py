@@ -281,6 +281,40 @@ class ChecklistTests(unittest.TestCase):
         self.assertIn("pack the bags", note)
         self.assertNotIn("book the train", note)
 
+    def test_stopping_hook_after_end_turn_resets_quiet_state_for_next_step(self):
+        session = self.session()
+        self.cells = {"seed": "await checklist.add('open item')"}
+        self.say(session, "seed item")
+
+        calls = []
+        previous = self.provider.script
+
+        def dispatch(request):
+            calls.append(request)
+            last = request["input"][-1]
+            said = json.dumps(last.get("content", ""))
+            if last.get("type") == "function_call_output":
+                if "CHECKED_ITEM" in json.dumps(last):
+                    return text("all checked off")
+                return text("done")
+            if REMINDER in said:
+                return python(
+                    "items = await checklist.items()\n"
+                    "await checklist.check(items[0]['id'])\n"
+                    "print('CHECKED_ITEM')"
+                )
+            return python("await end_turn('nothing to add')")
+
+        self.provider.script = dispatch
+        try:
+            self.say(session, "finish quietly")
+        finally:
+            self.provider.script = previous
+
+        self.assertEqual(len(calls), 3, calls)
+        self.assertIn("CHECKED_ITEM", json.dumps(calls[2]["input"][-1]))
+        self.assertIn("all checked off", json.dumps(self.app.history(session)))
+
     # ---- the move ---------------------------------------------------------
 
     def target(self):

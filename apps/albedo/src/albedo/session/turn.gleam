@@ -239,9 +239,8 @@ pub fn raised(latch: Latch) -> Bool {
   get(latch, 1) == 1
 }
 
-/// End the running turn without user-facing output once its step's tool calls finish,
-/// and let any subsequent empty step end as it is (`quieted`). False when no
-/// turn runs.
+/// End the running turn without user-facing output once this step's tool
+/// calls finish. False when no turn runs.
 pub fn quiet(activity: Activity) -> Bool {
   case activity {
     Running(Run(work: Turn(..), stop:, ..)) -> {
@@ -252,7 +251,14 @@ pub fn quiet(activity: Activity) -> Bool {
   }
 }
 
-/// Whether the session let this worker's turn end without user-facing output.
+/// Clear the quiet slot before continuing onto another step, so a steering
+/// input or `Stopping` hook leaves the next step free to continue or reply.
+pub fn unquiet(latch: Latch) -> Nil {
+  let _ = put(latch, 2, 0)
+  Nil
+}
+
+/// Whether the session let this step end without user-facing output.
 pub fn quieted(latch: Latch) -> Bool {
   get(latch, 2) == 1
 }

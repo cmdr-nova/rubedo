@@ -126,13 +126,16 @@ pub type Loop {
     spent: Int,
     /// Returns the model switch a parent queued; `run` applies it before a request.
     refresh: fn() -> Result(Option(Selection), String),
-    /// Whether this turn may finish without assistant text: an editor prompt,
-    /// or a turn the model ended quietly (`end_turn()`). Asked only when
+    /// Whether this step may finish without assistant text: an editor prompt,
+    /// or a step the model ended quietly (`end_turn()`). Asked only when
     /// a step comes back empty.
     allow_empty_reply: fn() -> Bool,
-    /// Whether `end_turn()` ended this turn during its tool calls, so the loop
-    /// can finish once those calls and any steering/stopping hooks settle.
+    /// Whether `end_turn()` ended this step during its tool calls, so the loop
+    /// checks steering and `Stopping` hooks before finishing or continuing.
     quieted: fn() -> Bool,
+    /// Clears the quiet state when steering or a `Stopping` hook continues
+    /// the turn onto the next step.
+    unquiet: fn() -> Nil,
     /// Whether this turn's steps keep calling the same bindings with nearly
     /// the same code.
     repeats: repetition.Watch,
@@ -705,6 +708,7 @@ fn stop_or_continue(
   case held, steering {
     [], [] -> Ok(Nil)
     _, _ -> {
+      state.unquiet()
       let state = case held {
         [] -> state
         _ -> Loop(..state, held: state.held + 1)

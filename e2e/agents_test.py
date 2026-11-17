@@ -1945,7 +1945,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
             if last.get("role") == "user" and alias in user:
                 return python(f"await no_reply('alias')\nprint({quieted!r})")
             if last.get("role") == "user" and "You owe a reply to" in user:
-                return text("")
+                return python("await end_turn('still quiet')")
             return answer(request)
 
         def heard(needle):
@@ -1978,3 +1978,63 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         # A quiet turn owing a reply answers with its own words, not old ones.
         self.assertIn("(finished without writing anything)", forwarded)
         self.assertNotIn("answered: old words", forwarded)
+
+    def test_steering_mail_after_end_turn_resets_quiet_state_for_next_step(self):
+        sender = self.app.session()
+        recipient = self.app.session()
+        trigger = "start quiet cell " + operation_id()
+        steering = "steering mail after end_turn " + operation_id()
+        step1_out = "STEP1_QUIET " + operation_id()
+        step2_out = "STEP2_NORMAL " + operation_id()
+        final_reply = "STEP2_REPLIED " + operation_id()
+        entered = self.app.root / f"entered-{operation_id()}"
+        release = self.app.root / f"release-{operation_id()}"
+        answer = self.provider.script
+
+        def dispatch(request):
+            last = request["messages"][-1]
+            if last.get("role") == "tool" and step2_out in str(last.get("content")):
+                return text(final_reply)
+            if last.get("role") == "user" and steering in str(last.get("content")):
+                return python(f"print({step2_out!r})")
+            if last.get("role") == "user" and trigger in str(last.get("content")):
+                return python(
+                    "import asyncio, pathlib\n"
+                    "await end_turn('quiet first step')\n"
+                    f"pathlib.Path({str(entered)!r}).write_text('1')\n"
+                    f"while not pathlib.Path({str(release)!r}).exists():\n"
+                    "    await asyncio.sleep(0.02)\n"
+                    f"print({step1_out!r})"
+                )
+            return answer(request)
+
+        self.provider.script = dispatch
+        try:
+            self.send(recipient, trigger)
+            wait_for(lambda: entered.exists())
+            receipt = self.send_mail(sender, recipient, steering)
+            self.assertEqual(receipt["status"], "queued", receipt)
+            release.write_text("go")
+            snapshot = self.app.idle(recipient)
+        finally:
+            self.provider.script = answer
+
+        asked = [
+            record["request"]
+            for record in self.provider.requests
+            if any(
+                item.get("role") == "user" and trigger in str(item.get("content"))
+                for item in record["request"].get("messages", [])
+            )
+        ]
+        self.assertEqual(len(asked), 3, asked)
+        self.assertIn(step2_out, json.dumps(asked[2]["messages"][-1]))
+        history = json.dumps(self.app.history(recipient))
+        self.assertIn(step2_out, history)
+        self.assertIn(final_reply, history)
+        errors = [
+            line["text"]
+            for line in snapshot["activity"]["lines"]
+            if line["kind"] == "error"
+        ]
+        self.assertEqual(errors, [])

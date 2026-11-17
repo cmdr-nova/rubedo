@@ -614,6 +614,7 @@ pub fn start(
         fn() { exclusive || turn.quieted(stop) }
       },
       fn() { turn.quieted(stop) },
+      fn() { turn.unquiet(stop) },
       repetition.new(),
       False,
     )

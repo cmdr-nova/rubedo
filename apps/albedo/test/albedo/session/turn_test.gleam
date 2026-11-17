@@ -69,3 +69,16 @@ pub fn a_turn_shows_compacting_until_its_request_is_prepared_test() -> Nil {
   phase(turn.committed(compacting, "a", session_info.Model))
   |> should.equal(session_activity.Generating)
 }
+
+pub fn unquiet_clears_only_the_quiet_slot_test() -> Nil {
+  turn.quiet(turn.Resting) |> should.be_false
+  let active = running("a")
+  let assert turn.Running(run) = active
+  turn.quieted(run.stop) |> should.be_false
+  turn.quiet(active) |> should.be_true
+  turn.quieted(run.stop) |> should.be_true
+  turn.raised(run.stop) |> should.be_false
+  turn.unquiet(run.stop)
+  turn.quieted(run.stop) |> should.be_false
+  turn.raised(run.stop) |> should.be_false
+}

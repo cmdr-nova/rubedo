@@ -256,12 +256,14 @@ the running turn's quiet slot (`turn.quiet`, through `command.QuietTurn`).
 rename, and `end_turn` falls back to it if an older daemon refuses
 `cells.end_turn` as unknown. When the step's tool calls finish, the turn ends
 without another model request unless steering inputs or a `Stopping` hook hold
-it open (and any subsequent empty step also ends cleanly). The optional `reason`
-stays in the cell and is sent nowhere. Without a running turn the call fails
-with "no turn is running".
+it open. When the turn continues onto another step, its quiet state resets for
+that step, so subsequent steps stay active and must call `end_turn()` again if
+they should also end without user-facing output. The optional `reason` stays in
+the cell and is sent nowhere. Without a running turn the call fails with "no
+turn is running".
 
-- The quiet slot belongs to the run that raised it, so the next turn starts
-  without it.
+- The quiet slot belongs to the step that raised it and resets whenever steering
+  or a `Stopping` hook continues the turn, and each new turn starts without it.
 - It does not excuse a request. The agents extension still reminds a turn that
   owes a requester a reply, and a turn that ends owing one sends each requester
   its last words. Those are read from the rows of the run that ended
