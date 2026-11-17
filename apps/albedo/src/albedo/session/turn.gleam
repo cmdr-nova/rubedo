@@ -555,12 +555,12 @@ pub fn live(activity: Activity, id: String) -> Bool {
 /// `cut_off` names the tools of calls the model was still writing.
 pub fn cancel(activity: Activity, cut_off: List(String)) -> Activity {
   case running(activity) {
-    Some(run) -> {
+    Some(run) if !run.cancelled -> {
       raise(run.stop)
       wake(run.pid)
       Running(Run(..run, cancelled: True, cut_off:))
     }
-    None -> activity
+    Some(_) | None -> activity
   }
 }
 

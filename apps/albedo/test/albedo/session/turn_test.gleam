@@ -82,3 +82,11 @@ pub fn unquiet_clears_only_the_quiet_slot_test() -> Nil {
   turn.quieted(run.stop) |> should.be_false
   turn.raised(run.stop) |> should.be_false
 }
+
+pub fn repeated_interrupt_preserves_the_tools_cut_off_by_the_first_test() -> Nil {
+  let activity = turn.cancel(running("a"), ["python"])
+  // The session clears live tool progress after the first interrupt.
+  let retried = turn.cancel(activity, [])
+  let assert Some(owned) = turn.owner(retried, "a")
+  owned.cut_off |> should.equal(["python"])
+}
