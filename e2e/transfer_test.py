@@ -108,6 +108,37 @@ class TransferTests(unittest.TestCase):
     def ready(self, transfer):
         return ready(self.target, transfer)
 
+    def test_an_empty_exported_chunk_can_be_sent_and_repeated(self):
+        self.cells.clear()
+        session = self.app.session()
+        self.app.prompt(session, "history to transfer").close()
+        self.app.idle(session)
+        transfer = operation_id()
+        manifest_text = self.export(transfer, session)
+        manifest = json.loads(manifest_text)
+        index, segment = find_segment(manifest, "core", "transcript_traces")
+        self.assertEqual(segment["bytes"], 0)
+        self.stage(transfer, manifest_text)
+
+        chunk = request(
+            self.app.daemon,
+            "GET",
+            f"/transfers/{transfer}/export/segments/{index}?offset=0",
+        )
+        self.assertEqual(chunk, b"")
+        for _ in range(2):
+            status = request(
+                self.target,
+                "PUT",
+                f"/transfers/{transfer}/import/segments/{index}?offset=0",
+                chunk,
+                "application/octet-stream",
+            )
+            self.assertEqual(json.loads(status)["state"], "staging")
+
+        self.pump(transfer, manifest)
+        self.assertEqual(self.ready(transfer)["state"], "ready")
+
     def test_staged_import_carries_the_whole_snapshot_and_stays_inactive(self):
         session = self.folded_session()
         transfer = operation_id()

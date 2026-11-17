@@ -91,7 +91,8 @@ and import, and
 the HTTP routes.
 [`transfer/codec`](../apps/albedo/src/albedo/transfer/codec.gleam) owns the
 segment format and streams rows through SQLite statements prepared on the
-caller's connection. Its module comment defines the cell encoding. Keep segments
+caller's connection. Its module comment defines the cell encoding. A zero-byte
+chunk at a valid offset leaves the staged segment unchanged. Keep segments
 byte-identical across changes. The golden case in
 [`transfer_codec_test.erl`](../apps/albedo/test/albedo/transfer/transfer_codec_test.erl)
 pins the bytes and digest of a known export. Transfer adapters declare which

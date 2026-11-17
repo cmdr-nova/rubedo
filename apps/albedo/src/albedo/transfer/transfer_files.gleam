@@ -212,6 +212,7 @@ pub fn append_at(
     _, True, _, _ -> Error("chunk runs past the segment's length")
     _, _, True, _ ->
       Error("chunk leaves a gap; resume at " <> int.to_string(size))
+    _, _, _, True if length == 0 -> Ok(size)
     _, _, _, True -> {
       let assert Ok(input) = open(path, [Read, Raw, Binary])
         as "partial file not readable"
@@ -219,7 +220,6 @@ pub fn append_at(
       let _ = close(input)
       case decode.run(held, ok_bytes()) {
         Ok(found) if found == bytes -> Ok(size)
-        _ if length == 0 -> Ok(size)
         _ -> Error("chunk differs from bytes already received")
       }
     }
