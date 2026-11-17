@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import cast
 
-from albedo_api import Host, PythonApi, nested_record
+from albedo_api import Host, PythonApi, Record, nested_record
 
 
 class Transcript:
@@ -20,30 +20,36 @@ class Transcript:
         offset: int = 0,
         after_seq: int | None = None,
         before_seq: int | None = None,
-    ) -> Any:
+    ) -> Record:
         """Rows containing `pattern`, case-insensitively, oldest first."""
-        return nested_record(
-            await self._host(
-                "transcript.grep",
-                {
-                    "pattern": pattern,
-                    "limit": limit,
-                    "offset": offset,
-                    "after_seq": after_seq,
-                    "before_seq": before_seq,
-                },
-            )
+        return cast(
+            Record,
+            nested_record(
+                await self._host(
+                    "transcript.grep",
+                    {
+                        "pattern": pattern,
+                        "limit": limit,
+                        "offset": offset,
+                        "after_seq": after_seq,
+                        "before_seq": before_seq,
+                    },
+                )
+            ),
         )
 
     async def read(
         self, seq: int, through: int | None = None, offset: int = 0, limit: int = 4000
-    ) -> Any:
+    ) -> Record:
         """A page of rows as text from `seq` on, or through row `through`."""
-        return nested_record(
-            await self._host(
-                "transcript.read",
-                {"seq": seq, "through": through, "offset": offset, "limit": limit},
-            )
+        return cast(
+            Record,
+            nested_record(
+                await self._host(
+                    "transcript.read",
+                    {"seq": seq, "through": through, "offset": offset, "limit": limit},
+                )
+            ),
         )
 
 

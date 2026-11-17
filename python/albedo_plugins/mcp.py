@@ -197,10 +197,9 @@ def _mintable(name: str, taken: set[str]) -> bool:
 def _method(mcp: Mcp, item: Operation) -> Callable[..., Coroutine[Any, Any, Record]]:
     name = cast(str, item["name"])
     schema = cast(dict[str, object], item.get("parameters") or {})
+    properties = cast(dict[str, object], schema.get("properties") or {})
     required = cast(list[str], schema.get("required") or [])
-    names = required + [
-        key for key in cast(dict, schema.get("properties") or {}) if key not in required
-    ]
+    names = required + [key for key in properties if key not in required]
 
     async def call(**arguments: object) -> Record:
         return await mcp.call(name, arguments)

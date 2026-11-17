@@ -403,7 +403,7 @@ class Agents:
         `tree=True` (the default) everything beneath them. Returns the ids of the
         sessions that were running. They keep their sessions and work."""
         stopped = await _act("agents.cancel_all", {"tree": tree})
-        return list(cast(list, stopped))
+        return list(cast(list[str], stopped))
 
     async def set_role(self, text: str, id: str | None = None) -> bool:
         """Set trimmed free-form role metadata on self, a child, or started peer."""

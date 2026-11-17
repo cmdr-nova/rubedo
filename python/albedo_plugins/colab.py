@@ -16,12 +16,12 @@ import secrets
 import shlex
 import urllib.parse
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import albedo_proc
 from albedo_plugins import proxy as albedo_proxy
 import albedo_ssh
-from albedo_api import PythonApi, Record
+from albedo_api import Host, PythonApi, Record
 from albedo_plugins.remote import RemoteError, remote
 
 API_BASE = "https://colab.research.google.com"
@@ -117,21 +117,21 @@ class ColabStatus(Record):
     __repr__ = __str__
 
 
-host_call: Any = None
+host_call: Host | None = None
 HostErrorType: type[Exception] = Exception
 
 
 async def _account() -> dict[str, str]:
     """The signed-in account: `access` token and `email`, refreshed by the daemon."""
     try:
-        return await host_call("colab.account", {})
+        return cast(dict[str, str], await cast(Host, host_call)("colab.account", {}))
     except HostErrorType as error:
         raise ColabError(str(error)) from error
 
 
 async def _route() -> albedo_proxy.Route | None:
     try:
-        return albedo_proxy.Route.parse(await host_call("colab.route", {}))
+        return albedo_proxy.Route.parse(await cast(Host, host_call)("colab.route", {}))
     except (HostErrorType, ValueError) as error:
         raise ColabError(str(error)) from error
 
@@ -153,7 +153,8 @@ def _send(
         with albedo_proxy.urlopen(request, route, timeout) as response:
             return response.status, response.read()
     except urllib.error.HTTPError as error:
-        return error.code, error.read()
+        with error:
+            return error.code, error.read()
     except urllib.error.URLError as error:
         raise ColabError(f"network error connecting to Colab at {url}: {error.reason}")
 

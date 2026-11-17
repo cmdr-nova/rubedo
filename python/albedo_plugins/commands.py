@@ -177,7 +177,7 @@ async def setup(api: PythonApi) -> dict[str, object]:
     answers from the session's captured command list before any turn runs.
     The catalog's method names are unique and mintable by construction; the
     checks below keep a damaged catalog from breaking the kernel."""
-    catalog = cast(list[CommandSummary], await api.host("commands.list", {}))
+    catalog = await Commands(api.host).catalog()
     bindings: dict[str, object] = {}
     for summary in catalog:
         method = summary["method"]

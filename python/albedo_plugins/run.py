@@ -24,7 +24,7 @@ from albedo_output import JobOutput, plain, read_window
 
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Generator, Mapping
-from typing import NoReturn, TypeVar, cast
+from typing import NoReturn, TypedDict, TypeVar, cast
 from albedo_api import (
     OUTPUT_PREVIEW,
     Host,
@@ -334,6 +334,20 @@ class PendingText:
         return "<job output not read yet: await job.text()>"
 
 
+class _SavedJob(TypedDict):
+    id: str
+    argv: list[str]
+    command: str
+    exit_code: int | None
+    timed_out: bool
+    duration: float
+    started: float
+    service: bool
+    traced: bool
+    read: bool
+    output: dict[str, object]
+
+
 class Job(JobOutput):
     """One background program and the process group it owns."""
 
@@ -556,7 +570,7 @@ class Job(JobOutput):
                 self._owe_unread()
         return self
 
-    def poll(self):
+    def poll(self) -> int | None:
         if self.exit_code is not None:
             self._read = True
         return self.exit_code
@@ -738,10 +752,14 @@ class Job(JobOutput):
             f"bytes={self.capture.seen})"
         )
 
-    def _saved(self) -> dict[str, object] | None:
+    def _saved(self) -> _SavedJob | None:
         """A finished job as a later kernel restores it, or None when its
         output cannot be kept."""
-        persist = getattr(self.capture, "persist", None)
+        # Older capture implementations may not support snapshotting.
+        persist = cast(
+            Callable[[], dict[str, object] | None] | None,
+            getattr(self.capture, "persist", None),
+        )
         output = persist() if persist is not None else None
         if output is None or self.duration is None:
             return None
@@ -760,7 +778,7 @@ class Job(JobOutput):
         }
 
     @classmethod
-    def _restored(cls, saved: dict[str, object], capture: OutputCapture) -> Job:
+    def _restored(cls, saved: _SavedJob, capture: OutputCapture) -> Job:
         """A finished job from before the kernel was released: how it ended,
         with its output read back from disk."""
         job = cls.__new__(cls)
@@ -769,14 +787,14 @@ class Job(JobOutput):
         job.outlet.close()
         job.id, job.capture = str(saved["id"]), capture
         job.argv, job.command = (
-            list(cast(list[str], saved["argv"])),
+            list(saved["argv"]),
             str(saved["command"]),
         )
         job.process, job.group, job._hooked = None, None, None
-        job.exit_code = cast("int | None", saved["exit_code"])
+        job.exit_code = saved["exit_code"]
         job.timed_out = bool(saved["timed_out"])
-        job.duration = float(cast(float, saved["duration"]))
-        job.started = loop.time() - (time.time() - float(cast(float, saved["started"])))
+        job.duration = float(saved["duration"])
+        job.started = loop.time() - (time.time() - float(saved["started"]))
         job.termination = albedo_proc.Termination(None, (), True)
         job.ending, job._done, job._remote = None, None, None
         job._awaited, job._waiters, job._starting = True, 0, False
@@ -785,7 +803,12 @@ class Job(JobOutput):
         job.task.set_result(job)
         return job
 
-    def __reduce__(self):
+    def __reduce__(
+        self,
+    ) -> tuple[
+        Callable[[str, str, int | None, bool, float | None], Job | EndedJob],
+        tuple[str, str, int | None, bool, float | None],
+    ]:
         # Saved kernel state keeps a variable holding a job: in this kernel it
         # resolves to the live handle, after a restart to how the job ended.
         return _revive, (
@@ -889,7 +912,7 @@ def trim_retained() -> None:
             del jobs[evicted.id]
 
 
-def save_jobs(path: str) -> list[dict[str, object]]:
+def save_jobs(path: str) -> list[_SavedJob]:
     """The finished jobs, oldest first, and beside the state at `path` the
     listing the daemon serves while no kernel is attached (robot-docs/kernel.md)."""
     book, unsaved = [], []
@@ -903,8 +926,8 @@ def save_jobs(path: str) -> list[dict[str, object]]:
     for saved in book:
         if not saved["traced"]:
             continue
-        job = retained[cast(str, saved["id"])]
-        output = cast(dict[str, object], saved["output"])
+        job = retained[saved["id"]]
+        output = saved["output"]
         tail = output["tail"]
         listing.append(
             job_record(job)
@@ -938,11 +961,11 @@ def save_jobs(path: str) -> list[dict[str, object]]:
 
 def restore_jobs(book: object, captures: Mapping[str, OutputCapture]) -> None:
     missing = []
-    for saved in cast(list[dict[str, object]], book):
-        id = cast(str, saved["id"])
+    for saved in cast(list[_SavedJob], book):
+        id = saved["id"]
         if id in jobs:
             continue
-        output = cast(dict[str, object], saved["output"])
+        output = saved["output"]
         capture = captures.get(id) or albedo_capture.Capture.revive(output)
         spill = output.get("spill")
         if isinstance(spill, str) and not os.path.exists(spill):

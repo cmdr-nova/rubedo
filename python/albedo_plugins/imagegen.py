@@ -14,7 +14,7 @@ from pathlib import Path
 import re
 import stat
 import tempfile
-from typing import cast
+from typing import TypedDict, cast
 import uuid
 
 from albedo_api import Host, PythonApi, Record
@@ -133,6 +133,12 @@ def _destination(output: str | os.PathLike[str] | None) -> Path:
     return path
 
 
+class _ReferencePage(TypedDict):
+    images: list[dict[str, object]]
+    next_after: int
+    has_more: bool
+
+
 class Imagegen:
     def __init__(self, host: Host) -> None:
         self._host = host
@@ -140,7 +146,9 @@ class Imagegen:
     @hook.reported("imagegen.providers", {})
     async def providers(self) -> list[Record]:
         """List only the drivers active in this session's loaded extensions."""
-        providers = cast(list[dict], await self._host("imagegen.providers", {}))
+        providers = cast(
+            list[dict[str, object]], await self._host("imagegen.providers", {})
+        )
         return [Record(provider) for provider in providers]
 
     async def references(self, after: int = 0, limit: int = 50) -> Record:
@@ -152,7 +160,7 @@ class Imagegen:
     async def _references(self, after: int, limit: int) -> Record:
         _check_page(after, limit)
         page = cast(
-            dict,
+            _ReferencePage,
             await self._host("imagegen.references", {"after": after, "limit": limit}),
         )
         return Record(
@@ -221,17 +229,17 @@ class Imagegen:
         destination = _destination(output)
         # Probe writability before consuming quota. The temp file also retains a
         # successful image if final publication fails (e.g. a competing writer).
+        call_id = uuid.uuid4().hex
         descriptor, temporary = tempfile.mkstemp(
             prefix=".imagegen-", suffix=".png", dir=destination.parent
         )
         retained = False
         data: bytes | None = None
-        call_id = uuid.uuid4().hex
         try:
             with os.fdopen(descriptor, "wb") as target:
                 await self._host("imagegen.begin", {"call_id": call_id})
                 reply = cast(
-                    dict,
+                    dict[str, object],
                     await albedo_trace.noted(
                         "imagegen",
                         prompt,
@@ -268,7 +276,6 @@ class Imagegen:
             # never replaces a destination, even if it appeared during generation.
             os.link(temporary, destination)
             os.unlink(temporary)
-            retained = False
             return Record(
                 path=str(destination),
                 mime_type=mime,

@@ -54,7 +54,7 @@ class Discord:
         if not text and not paths:
             raise ValueError("send needs text or files")
         value = cast(
-            dict,
+            dict[str, object],
             await host(
                 "discord.send",
                 {
@@ -80,7 +80,7 @@ class Discord:
             raise ValueError("dm needs text or files")
         return Record(
             cast(
-                dict,
+                dict[str, object],
                 await host("discord.dm", {"user": user, "text": text, "files": paths}),
             )
         )
@@ -110,7 +110,7 @@ class Discord:
 
     async def status(self) -> Record:
         """The bot's name, state, detail, user, owner and invite_url."""
-        return Record(cast(dict, await host("discord.status", {})))
+        return Record(cast(dict[str, object], await host("discord.status", {})))
 
 
 def setup(api: PythonApi) -> dict[str, object]:

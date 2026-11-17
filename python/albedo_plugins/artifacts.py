@@ -14,7 +14,7 @@ import hashlib
 import json
 import os
 import re
-from typing import cast
+from typing import TypedDict, cast
 
 import albedo_trace
 from albedo_api import Host, PythonApi, Record
@@ -42,6 +42,17 @@ class Artifact(Record):
     created_at: int
     updated_at: int
     bytes: int
+
+
+class _ManifestEntry(TypedDict):
+    path: str
+    hash: str
+    size: int
+
+
+class _Manifest(TypedDict):
+    entry: str
+    files: builtins.list[_ManifestEntry]
 
 
 Files = dict[str, "str | bytes | None"]
@@ -90,12 +101,12 @@ def _rooted(files: dict[str, bytes]) -> builtins.list[str]:
     ]
 
 
-async def _upload(files: dict[str, bytes]) -> builtins.list[dict[str, object]]:
-    manifest: builtins.list[dict[str, object]] = [
+async def _upload(files: dict[str, bytes]) -> builtins.list[_ManifestEntry]:
+    manifest: builtins.list[_ManifestEntry] = [
         {"path": path, "hash": hashlib.sha256(data).hexdigest(), "size": len(data)}
         for path, data in files.items()
     ]
-    by_hash = {entry["hash"]: files[cast(str, entry["path"])] for entry in manifest}
+    by_hash = {entry["hash"]: files[entry["path"]] for entry in manifest}
     missing = cast(
         builtins.list[str],
         await host("artifacts.missing", {"hashes": builtins.list(by_hash)}),
@@ -192,7 +203,7 @@ class Artifacts:
             return await _save(
                 {"id": id, "title": title, "entry": entry, "files": manifest}
             )
-        current = cast(dict, await host("artifacts.manifest", {"id": id}))
+        current = cast(_Manifest, await host("artifacts.manifest", {"id": id}))
         kept = {item["path"]: item for item in current["files"]}
         changed: dict[str, bytes] = {}
         if html is not None:
@@ -205,7 +216,7 @@ class Artifacts:
                 changed[path] = _encoded(value)
         self._check(changed, None)
         for item in await _upload(changed):
-            kept[cast(str, item["path"])] = item
+            kept[item["path"]] = item
         return await _save(
             {
                 "id": id,

@@ -32,7 +32,7 @@ class Worktree:
         return await worktrees.remove(self, force=force)
 
 
-def _worktree(raw: dict) -> Worktree:
+def _worktree(raw: dict[str, object]) -> Worktree:
     return Worktree(
         id=str(raw["id"]),
         name=str(raw["name"]),

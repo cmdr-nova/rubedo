@@ -44,7 +44,7 @@ class Mail:
         payload: dict[str, object] = {"to": target.strip(), "body": body}
         if blocker:
             payload["blocker"] = True
-        return Receipt(cast(dict, await host("mail.submit", payload)))
+        return Receipt(cast(dict[str, object], await host("mail.submit", payload)))
 
     @hook.reported("mail.request", {"to": "to", "body": "body"})
     async def request(self, to: object, body: str) -> Receipt:
@@ -57,12 +57,15 @@ class Mail:
         ):
             raise TypeError("mail.request(to, body) takes a target and string body")
         return Receipt(
-            cast(dict, await host("mail.request", {"to": target.strip(), "body": body}))
+            cast(
+                dict[str, object],
+                await host("mail.request", {"to": target.strip(), "body": body}),
+            )
         )
 
     async def open(self) -> Record:
         """Return {owed, awaiting} open request summaries."""
-        return Record(cast(dict, await host("mail.open", {})))
+        return Record(cast(dict[str, object], await host("mail.open", {})))
 
     def read(self, *_: object, **__: object) -> None:
         raise AttributeError(

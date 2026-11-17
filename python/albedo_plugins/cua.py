@@ -906,7 +906,6 @@ class _DriverClient:
         arguments: dict[str, Any] | None = None,
         *,
         timeout: float = CALL_TIMEOUT,
-        raw_envelope: bool = False,
     ) -> tuple[dict[str, Any], Record]:
         args = dict(arguments or {})
 
@@ -948,8 +947,6 @@ class _DriverClient:
                     record = Record({"text": text})
             else:
                 record = Record({})
-        if raw_envelope:
-            return envelope, record
         return envelope, record
 
     async def _stop_process(self) -> None:
@@ -1183,9 +1180,7 @@ class Cua:
             "list_sessions",
         ):
             merged["session"] = _CLIENT.session_name
-        envelope, record = await _CLIENT.call_tool(
-            tool, merged, timeout=timeout, raw_envelope=True
-        )
+        envelope, record = await _CLIENT.call_tool(tool, merged, timeout=timeout)
         _attach_from_result(envelope)
         return record
 
@@ -1387,7 +1382,7 @@ class Cua:
                     out_path.parent.mkdir(parents=True, exist_ok=True)
                     args["screenshot_out_file"] = str(out_path)
             envelope, result = await _CLIENT.call_tool(
-                "get_window_state", args, timeout=timeout, raw_envelope=True
+                "get_window_state", args, timeout=timeout
             )
             if include_screenshot:
                 _attach_from_result(envelope, out_path)
@@ -1423,7 +1418,7 @@ class Cua:
                 out_path.parent.mkdir(parents=True, exist_ok=True)
                 args["screenshot_out_file"] = str(out_path)
             envelope, result = await _CLIENT.call_tool(
-                "get_desktop_state", args, timeout=timeout, raw_envelope=True
+                "get_desktop_state", args, timeout=timeout
             )
             _attach_from_result(envelope, out_path)
             if screenshot_out_file is None and result.get(
@@ -1460,7 +1455,6 @@ class Cua:
                 "session": _CLIENT.session_name,
             },
             timeout=timeout,
-            raw_envelope=True,
         )
         _attach_from_result(envelope)
         return result
@@ -2043,7 +2037,7 @@ class Cua:
         if stable_samples is not None:
             args["stable_samples"] = int(stable_samples)
         envelope, result = await _CLIENT.call_tool(
-            "verify_state", args, timeout=timeout, raw_envelope=True
+            "verify_state", args, timeout=timeout
         )
         if include_screenshot:
             _attach_from_result(envelope)

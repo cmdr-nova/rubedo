@@ -27,20 +27,20 @@ class Work:
         return [
             WorkItem(item)
             for item in cast(
-                builtins.list[dict],
+                builtins.list[dict[str, object]],
                 await host("work.list", {"after": after, "limit": limit}),
             )
         ]
 
     async def get(self, id: int) -> WorkItem:
-        return WorkItem(cast(dict, await host("work.get", {"id": id})))
+        return WorkItem(cast(dict[str, object], await host("work.get", {"id": id})))
 
     async def create(
         self, title: str, notes: str = "", parent: int | None = None
     ) -> WorkItem:
         return WorkItem(
             cast(
-                dict,
+                dict[str, object],
                 await host(
                     "work.create", {"title": title, "notes": notes, "parent": parent}
                 ),
@@ -49,11 +49,11 @@ class Work:
 
     async def update(self, id: int, *, revision: int, **changes: object) -> WorkItem:
         allowed = {"title", "notes", "status", "session", "run"}
-        if changes.keys() - allowed:
-            raise ValueError("unknown work fields: " + repr(changes.keys() - allowed))
+        if unknown := changes.keys() - allowed:
+            raise ValueError("unknown work fields: " + repr(unknown))
         return WorkItem(
             cast(
-                dict,
+                dict[str, object],
                 await host("work.update", {"id": id, "revision": revision, **changes}),
             )
         )
@@ -61,7 +61,10 @@ class Work:
     async def delete(self, id: int, *, revision: int) -> WorkItem:
         """Remove an item at the revision you last read; one with sub-items stays."""
         return WorkItem(
-            cast(dict, await host("work.delete", {"id": id, "revision": revision}))
+            cast(
+                dict[str, object],
+                await host("work.delete", {"id": id, "revision": revision}),
+            )
         )
 
 

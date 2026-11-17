@@ -8,6 +8,7 @@ come back with it; writes always land in this workspace's own.
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import closing
 import re
 import time
 from typing import cast
@@ -63,10 +64,11 @@ class Memory:
         if not term or not 1 <= limit <= 100:
             raise ValueError("term must be nonempty and 1 <= limit <= 100")
         documents, cut = self._documents()
+        folded_term = term.casefold()
         matches = []
         for name, content in documents:
             for number, line in enumerate(content.splitlines(), 1):
-                if term.casefold() in line.casefold():
+                if folded_term in line.casefold():
                     matches.append(f"{name}:{number}: {line[:500]}")
                     if len(matches) == limit:
                         return Rows(matches, truncated=True)
@@ -79,7 +81,7 @@ class Memory:
         import sqlite3  # only search needs it; not worth every kernel's boot
 
         documents, cut = self._documents()
-        with sqlite3.connect(":memory:") as db:
+        with closing(sqlite3.connect(":memory:")) as db, db:
             db.execute(
                 "CREATE VIRTUAL TABLE notes USING fts5(path UNINDEXED, line UNINDEXED, body)"
             )

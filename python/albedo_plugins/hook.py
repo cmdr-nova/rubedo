@@ -61,9 +61,10 @@ class Call:
             print(line)
         if answer.get("block"):
             raise PermissionError(f"blocked by a hook: {answer['block']}")
-        if isinstance(answer.get("arguments"), str):
-            self.call["arguments"] = answer["arguments"]
-            self.arguments = json.loads(str(answer["arguments"]))
+        rewritten = answer.get("arguments")
+        if isinstance(rewritten, str):
+            self.call["arguments"] = rewritten
+            self.arguments = json.loads(rewritten)
         return self
 
     def outcome(self, output: str) -> dict[str, object]:

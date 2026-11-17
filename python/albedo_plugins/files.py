@@ -19,8 +19,8 @@ import tempfile
 from dataclasses import dataclass
 from io import BufferedReader
 from pathlib import Path
-from collections.abc import Awaitable, Callable, Generator
-from typing import Generic, Iterable, Sequence, TypeVar, cast
+from collections.abc import Awaitable, Callable, Generator, Iterator
+from typing import Generic, Iterable, NoReturn, Sequence, TypeVar, cast
 
 from albedo_api import Host, PythonApi, ReadyList, Text
 import albedo_trace
@@ -131,7 +131,7 @@ class Search(Generic[Result]):
 
     __str__ = __repr__
 
-    def __iter__(self):
+    def __iter__(self) -> NoReturn:
         raise self._unawaited()
 
     def __len__(self) -> int:
@@ -194,7 +194,7 @@ def _numbered(number: int, lines: Sequence[str]) -> str:
 class _ReadWindow:
     """Track selected lines, the current line, and the first rejected row."""
 
-    def __init__(self, start_line: int, last_line: int | None, max_chars: int):
+    def __init__(self, start_line: int, last_line: int | None, max_chars: int) -> None:
         self.start_line = start_line
         self.last_line = last_line
         self.max_chars = max_chars
@@ -907,7 +907,7 @@ def _fallback_paths(
     return Rows(found[:max_results], truncated=len(found) > max_results)
 
 
-def _walk(path: Path, hidden: bool, ignored: bool):
+def _walk(path: Path, hidden: bool, ignored: bool) -> Iterator[Path]:
     """Files under `path` as ripgrep would search them without ripgrep: hidden
     names and, unless `ignored`, what each directory's .gitignore and .ignore
     leave out (plain patterns; negations are not supported)."""

@@ -27,7 +27,7 @@ import struct
 import time
 import secrets
 from pathlib import Path
-from collections.abc import Callable
+from collections.abc import Callable, Generator, Iterator
 from typing import Any, NotRequired, TypedDict, cast
 
 from albedo_protocol import RemoteCall, RemoteMessage, parse_remote
@@ -151,7 +151,7 @@ class RemoteCancelled(RemoteError):
 class RemoteExecutionError(RemoteError):
     """A remote tool call raised; its traceback crossed the connection."""
 
-    def __init__(self, ename: str, evalue: str, traceback: list[str]):
+    def __init__(self, ename: str, evalue: str, traceback: list[str]) -> None:
         lines = "\n".join(traceback[-4:])
         super().__init__(f"{ename}: {evalue}" + (f"\n{lines}" if lines else ""))
         self.ename = ename
@@ -453,7 +453,7 @@ class RemoteRef:
             )
         return self._value
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[object]:
         return iter(self._wanted())
 
     def __len__(self) -> int:
@@ -474,7 +474,7 @@ class RemoteRef:
             | (set(dir(self._value)) if self._value is not None else set())
         )
 
-    def __reduce__(self):
+    def __reduce__(self) -> tuple[Callable[[Any], Any], tuple[object]]:
         if self._value is None:
             raise TypeError(
                 "a live remote reference cannot be saved; await or release it first"
@@ -502,7 +502,7 @@ class RemoteRef:
             label=f"{self._label}.{name}" if self._label else name,
         )
 
-    def __await__(self):
+    def __await__(self) -> Generator[object, None, Any]:
         return self._wait().__await__()
 
     async def _wait(self) -> Any:
@@ -565,7 +565,7 @@ class _RemoteCall:
         """Start the call now; the reference it produces settles on first await."""
         return self._connection.start(self, args, kwargs)
 
-    def __await__(self):
+    def __await__(self) -> Generator[object, None, Any]:
         """Awaiting an uncalled method runs it with no arguments, like a property."""
         return self().__await__()
 
@@ -1475,10 +1475,10 @@ class FallbackJob(JobOutput):
             "host": self._connection.host,
         }
 
-    def __await__(self):
+    def __await__(self) -> Generator[object, None, FallbackJob]:
         return self._wait().__await__()
 
-    async def _wait(self) -> "FallbackJob":
+    async def _wait(self) -> FallbackJob:
         """Wait for the command; an await cut short leaves its wake owed."""
         self._waiters += 1
         try:

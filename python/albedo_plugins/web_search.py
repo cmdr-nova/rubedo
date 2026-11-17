@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import cast
+from typing import TypedDict, cast
 
 from albedo_api import Host, PythonApi, Record
 import albedo_trace
@@ -32,6 +32,11 @@ class WebSearch(Record):
         return "\n".join(lines)
 
 
+class _SearchReply(TypedDict):
+    answer: str
+    sources: list[dict[str, object]]
+
+
 host: Host
 
 
@@ -41,7 +46,8 @@ async def web_search(query: str, limit: int = 8) -> WebSearch:
 
     async def search() -> WebSearch:
         found = cast(
-            dict, await host("web_search.search", {"query": query, "limit": limit})
+            _SearchReply,
+            await host("web_search.search", {"query": query, "limit": limit}),
         )
         return WebSearch(
             answer=found["answer"],
