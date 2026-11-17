@@ -1,7 +1,7 @@
 # HTTP API behavior
 
 This guide describes ordering, retries, recovery, and caller obligations for
-daemon protocol 3. [OpenAPI](openapi.yaml) owns exact routes, methods, request
+daemon protocol 4. [OpenAPI](openapi.yaml) owns exact routes, methods, request
 fields, response fields, variants, and limits. Its document-format version is
 separate from the daemon protocol version.
 
@@ -202,10 +202,11 @@ domain owner checks the validator at its commit boundary.
 
 An `ETag` validates the complete selected JSON representation. Configuration has
 a separate representation from volatile session state. Session reads expose the
-URL and validator for `view=configuration`. Settings reads expose the URL and
-validator for each `group`. Editing those representations uses `If-Match`
-without conflicting with unrelated progress or another settings group. Extension
-item reads likewise expose the item's observed URL and validator.
+URL and validator for `/sessions/{session_id}/configuration`. Settings reads
+expose the URL and validator for each literal `/settings/<group>` resource.
+Editing those representations uses `If-Match` without conflicting with unrelated
+progress or another settings group. Extension item reads likewise expose the
+item's observed URL and validator.
 
 `PATCH` and conditional `DELETE` require the observed `If-Match`. Missing
 preconditions return `428`. Stale ones return `412`. Checks and the
@@ -446,25 +447,26 @@ Clients that need one entry's content keep using the single-entry route.
 
 ### Prepared context and request records
 
-`GET /sessions/{session_id}/context` defaults to `view=summary`. It describes
-the latest actual prepared request, never prepares a new one. The summary has
-`state: "pending"|"ready"`, nullable `snapshot_id`, capture time, provider,
-model, protocol, context-window tokens, compaction observations, and sections.
-Each section contains ID, label, kind, source, item count, UTF-8 byte count,
-page count, and bounded preview. Pending state contains a reason.
+`GET /sessions/{session_id}/context` describes the latest actual prepared
+request, never prepares a new one. The summary has `state: "pending"|"ready"`,
+nullable `snapshot_id`, capture time, provider, model, protocol, context-window
+tokens, compaction observations, and sections. Each section contains ID, label,
+kind, source, item count, UTF-8 byte count, page count, and bounded preview.
+Pending state contains a reason.
 
-`view=section` requires `snapshot_id`, `section_id`, and a zero-based `page`. A
-page has `text`, omitted-content explanation, page index, and page count. Text
-has a 32 KiB UTF-8 limit and ends on a character boundary. Only the latest
-snapshot is retained. If it changes during navigation, the old identity returns
-`410 context_changed`. The client refreshes the summary. A page never silently
-comes from another prepared request.
+`GET /sessions/{session_id}/context/{snapshot_id}/sections/{section_id}`
+requires a zero-based `page` query parameter. A page has `text`, omitted-content
+explanation, page index, and page count. Text has a 32 KiB UTF-8 limit and ends
+on a character boundary. Only the latest snapshot is retained. If it changes
+during navigation, the old identity returns `410 context_changed`. The client
+refreshes the summary. A page never silently comes from another prepared
+request.
 
-`view=requests` pages provider request records by durable sequence. It exposes
-attempt identity, attribution, outcome, usage observations, and links to
-transcript positions. Full provider request bodies and credentials are absent.
-Unknown historical identities remain null. Estimated and observed token counts
-have separate fields and sources. See
+`GET /sessions/{session_id}/requests` pages provider request records by durable
+sequence. It exposes attempt identity, attribution, outcome, usage observations,
+and links to transcript positions. Full provider request bodies and credentials
+are absent. Unknown historical identities remain null. Estimated and observed
+token counts have separate fields and sources. See
 [provider request recording](../robot-docs/provider-requests.md).
 
 `GET /models?view=cache-policy` reads the cache-policy table and its layer
@@ -554,15 +556,29 @@ asking the kernel anything. The response waits for the stop and reports the old
 kernel id (null when none ran), the stopped jobs, and the cells that ended. A
 stop that fails answers 503 `kernel_restart_failed`.
 
-`POST /sessions/{session_id}/compaction` accepts an optional `strategy`. It
-requires idle and compacts the model-facing projection without deleting
-transcript history. A supplied strategy first becomes the session override. The
-response reports `selection_applied`, the effective strategy, compaction state,
-before and after counts, and safe failure details. A failed compaction can
-retain a successfully selected strategy. The response preserves that fact. The
-holder of an ACP attachment may compact its own session; a client without a
-token gets `acp_owned`, and a wrong token gets `attachment_lost`. Neither
-runtime action automatically retries an uncertain external effect.
+`PUT /sessions/{session_id}/compactions/{action_id}` accepts immutable
+compaction intent under a current UUIDv7. It requires idle for new work. The
+same ID and intent returns the retained receipt; changed intent returns
+`409 id_conflict`. `GET` on that URL reads the receipt. Acceptance is durable
+before work starts. Connection cancellation does not cancel accepted work.
+Admission allows one active compaction per session and at most 64 across the
+daemon.
+
+Receipts are retained for at least seven days after completion or interruption,
+under the existing operation identity admission window. History does not expire
+with a receipt. A daemon restart or loss of the session owner marks unfinished
+receipts `interrupted`. It does not replay the work. Such a receipt has no
+definite result: strategy selection or compaction effects may already have
+committed. Inspect context and configuration before explicitly starting another
+action with a new ID.
+
+A completed receipt contains the compaction result, including
+`selection_applied`, the effective strategy, and any failure. A failed
+compaction preserves a strategy that was successfully selected. HTTP errors
+describe admission failures; a completed receipt can contain a failed domain
+result. ACP attachment ownership checks still apply to submission. Reload and
+kernel actions keep their synchronous responses and do not replay automatically
+after an uncertain result.
 
 ## Models, workspaces, hosts, and provider login
 

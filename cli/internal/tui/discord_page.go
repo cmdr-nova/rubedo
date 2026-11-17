@@ -2,6 +2,7 @@ package tui
 
 import (
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/daemon/protocol"
 	"cmp"
 	"context"
 	"errors"
@@ -538,7 +539,7 @@ func (m DiscordPageModel) toggleBot(bot daemon.DiscordBot) (DiscordPageModel, te
 	if enabled {
 		note = bot.Name + " is on; it is connecting to Discord."
 	}
-	patch := daemon.DiscordBotPatch{Revision: bot.Revision, Enabled: &enabled}
+	patch := daemon.DiscordBotPatch{Revision: bot.Revision, Enabled: protocol.SetPatch(enabled)}
 	return m.begin(note, true, func(ctx context.Context, conn *daemon.Connection) error {
 		_, err := daemon.EditDiscordBot(ctx, conn, bot.ID, patch)
 		return err

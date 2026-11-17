@@ -54,7 +54,7 @@ class AccountRotationTest(unittest.TestCase):
         return self.read(app, "/auth")["accounts"]
 
     def patch_profile(self, app, **fields):
-        route = "/settings?group=providers"
+        route = "/settings/providers"
         with app.api(route) as response:
             response.read()
             etag = response.headers["ETag"]
@@ -148,7 +148,7 @@ class AccountRotationTest(unittest.TestCase):
         with app.api(f"/auth/accounts/{account_id}", method="DELETE") as response:
             self.assertEqual(response.status, 204)
         self.assertNotIn(account_id, [row["id"] for row in self.accounts(app)])
-        profile = self.read(app, "/settings?group=providers")["profiles"][app.profile]
+        profile = self.read(app, "/settings/providers")["profiles"][app.profile]
         self.assertIsNone(profile["account_id"])
 
     def test_legacy_key_patch_reuses_account_and_null_only_unpins(self):
@@ -220,7 +220,7 @@ class AccountRotationTest(unittest.TestCase):
             [r["authorization"] for r in second_provider.requests],
             ["Bearer second-secret"],
         )
-        rows = self.read(app, f"/sessions/{session}/context?view=requests")["items"]
+        rows = self.read(app, f"/sessions/{session}/requests")["items"]
         self.assertEqual(rows[-1]["outcome"], "completed")
         self.assertEqual(rows[-1]["account_id"], "second")
         accounts = {row["id"]: row for row in self.accounts(app)}
@@ -229,7 +229,7 @@ class AccountRotationTest(unittest.TestCase):
         # A newly saved account is not silently added to the rotation.
         _, third = self.save_key(app, "third-secret", label="third")
         self.assertEqual(third["rotated_by_profiles"], [])
-        profile = self.read(app, "/settings?group=providers")["profiles"][app.profile]
+        profile = self.read(app, "/settings/providers")["profiles"][app.profile]
         self.assertEqual(profile["account_ids"], [first["id"], second["id"]])
 
     def test_plain_key_profile_never_falls_back_to_another_saved_key(self):
@@ -291,7 +291,7 @@ class AccountRotationTest(unittest.TestCase):
         self.assertEqual(
             {row["authorization"] for row in model_requests}, {"Bearer selected-access"}
         )
-        rows = self.read(app, f"/sessions/{session}/context?view=requests")["items"]
+        rows = self.read(app, f"/sessions/{session}/requests")["items"]
         self.assertEqual([row["http_status"] for row in rows], [429, 429, 401])
 
     def test_environment_key_is_visible_used_read_only_and_never_saved(self):
@@ -371,7 +371,7 @@ class AccountRotationTest(unittest.TestCase):
         self.assertEqual(
             self.provider.requests[-1]["authorization"], "Bearer available-secret"
         )
-        rows = self.read(app, f"/sessions/{session}/context?view=requests")["items"]
+        rows = self.read(app, f"/sessions/{session}/requests")["items"]
         self.assertEqual(rows[-1]["outcome"], "completed")
         self.assertEqual(rows[-1]["account_id"], "available")
 
@@ -382,7 +382,7 @@ class AccountRotationTest(unittest.TestCase):
         self.patch_profile(app, account_ids=[first["id"], second["id"]])
         with app.api(f"/auth/accounts/{first['id']}", method="DELETE") as response:
             self.assertEqual(response.status, 204)
-        profile = self.read(app, "/settings?group=providers")["profiles"][app.profile]
+        profile = self.read(app, "/settings/providers")["profiles"][app.profile]
         self.assertEqual(profile["account_ids"], [second["id"]])
         self.turn(app)
         self.assertEqual(
@@ -391,15 +391,15 @@ class AccountRotationTest(unittest.TestCase):
         # The last member signs out too: the list becomes null.
         with app.api(f"/auth/accounts/{second['id']}", method="DELETE") as response:
             self.assertEqual(response.status, 204)
-        profile = self.read(app, "/settings?group=providers")["profiles"][app.profile]
+        profile = self.read(app, "/settings/providers")["profiles"][app.profile]
         self.assertIsNone(profile["account_ids"])
         self.assertIsNone(profile["account_id"])
 
     def test_rotation_is_validated_and_defaults_to_failover(self):
         app = self.app_for()
-        profile = self.read(app, "/settings?group=providers")["profiles"][app.profile]
+        profile = self.read(app, "/settings/providers")["profiles"][app.profile]
         self.assertEqual(profile["rotation"], "failover")
-        route = "/settings?group=providers"
+        route = "/settings/providers"
         with app.api(route) as response:
             response.read()
             etag = response.headers["ETag"]

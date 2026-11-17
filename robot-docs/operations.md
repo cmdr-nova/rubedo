@@ -1,9 +1,9 @@
 # Durable operation admission
 
-Session creation and input admission use identified operations and durable
-receipts. Acceptance records a decision. It does not mean that a turn completed
-or that external tool effects happened exactly once. The request and response
-contract is in [`openapi.yaml`](../docs/openapi.yaml) and
+Session creation, input admission, and compaction use identified operations and
+durable receipts. Acceptance records a decision. It does not mean that a turn
+completed or that external tool effects happened exactly once. The request and
+response contract is in [`openapi.yaml`](../docs/openapi.yaml) and
 [session lifecycle and recovery](../docs/http-sessions.md).
 
 ## Ownership and atomicity
@@ -11,7 +11,7 @@ contract is in [`openapi.yaml`](../docs/openapi.yaml) and
 [`operations.gleam`](../apps/albedo/src/albedo/storage/operations.gleam) owns
 receipt lookup, duplicate checks, pending input, and operation outcomes.
 `check_in` returns an existing matching receipt before checking a new ID. A
-different fingerprint, kind, or target returns `operation_conflict`.
+different fingerprint, kind, or target returns `id_conflict`.
 `admit_pending_then` submits a transaction to the store writer.
 `admit_pending_in` records the receipt and stores the input in the session's
 [inbox](inbox.md) in that transaction. The inbox row carries the whole
@@ -57,4 +57,21 @@ receipt or guessing the session ID's size. See also [sessions](sessions.md).
 - [Change guidance](contributing.md)
 - [Session attachment](sessions.md)
 - [Inbox](inbox.md)
+- [Client commands](commands.md#client-commands)
 - [Provider requests](provider-requests.md)
+
+## Compaction receipts
+
+The session actor admits compaction through
+[`compaction_action.gleam`](../apps/albedo/src/albedo/session/compaction_action.gleam)
+and the existing operations store. Admission records immutable intent before
+starting its worker. Completion records the result before replying. Preparation
+failures preserve a successfully applied strategy. Session initialization and
+daemon startup interrupt orphaned receipts without resuming compaction as input.
+Deleting a session also settles its unfinished compaction receipts.
+
+The
+[HTTP recovery contract](../docs/http-api-design.md#reload-kernel-upgrade-and-compaction)
+owns retention, admission limits, and uncertain-result handling. Reload and
+kernel actions remain synchronous until the compaction receipt pattern has
+proved useful.

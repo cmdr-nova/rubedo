@@ -43,13 +43,13 @@ func GetCachePolicy(ctx context.Context, conn *Connection, query CachePolicyQuer
 	return result, err
 }
 func GetRequestRecords(ctx context.Context, conn *Connection, session, next string, limit int) (RequestRecordPage, error) {
-	params := protocol.GetContextParams{View: new("requests"), Limit: new(int64(min(200, max(1, limit))))}
+	params := protocol.GetSessionRequestsParams{Limit: new(int64(min(200, max(1, limit))))}
 	if next != "" {
 		params.Next = &next
 	}
 	var result protocol.RequestRecordPage
 	err := executeRead(ctx, conn, operation{Capability: "context", Name: "inspect provider requests", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewGetContextRequest(base, session, &params)
+		return protocol.NewGetSessionRequestsRequest(base, session, &params)
 	}, Policy: readRecovery}, func(data []byte) error { return decodeRequired(data, &result) })
 	return result, err
 }

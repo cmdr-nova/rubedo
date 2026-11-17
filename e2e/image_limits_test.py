@@ -228,11 +228,11 @@ print('byte overflow preserved')
                 }
 
                 def switch(name):
-                    with app.api(f"/sessions/{session}?view=configuration") as response:
+                    with app.api(f"/sessions/{session}/configuration") as response:
                         json.load(response)
                         revision = response.headers["ETag"]
                     app.api(
-                        f"/sessions/{session}?view=configuration",
+                        f"/sessions/{session}/configuration",
                         {"provider_profile": name, "model": "fixture-model"},
                         method="PATCH",
                         headers={"If-Match": revision},

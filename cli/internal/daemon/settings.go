@@ -47,7 +47,7 @@ type Settings struct {
 func GetSettings(ctx context.Context, conn *Connection) (Settings, error) {
 	var wire protocol.Settings
 	err := executeRead(ctx, conn, operation{Name: "read shared settings", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewGetSettingsRequest(base, nil)
+		return protocol.NewGetSettingsRequest(base)
 	}, Policy: readRecovery}, func(data []byte) error {
 		return decodeRequired(data, &wire)
 	})
@@ -98,7 +98,24 @@ func patchSettingsGroup(ctx context.Context, conn *Connection, group, etag strin
 		return err
 	}
 	return executeMutation(ctx, conn, operation{Name: "edit " + group + " settings", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewPatchSettingsRequestWithBody(base, &protocol.PatchSettingsParams{Group: group, IfMatch: etag}, "application/merge-patch+json", body)
+		switch group {
+		case "providers":
+			return protocol.NewPatchProviderSettingsRequestWithBody(base, &protocol.PatchProviderSettingsParams{IfMatch: etag}, "application/merge-patch+json", body)
+		case "mcp":
+			return protocol.NewPatchMCPSettingsRequestWithBody(base, &protocol.PatchMCPSettingsParams{IfMatch: etag}, "application/merge-patch+json", body)
+		case "extensions":
+			return protocol.NewPatchExtensionSettingsRequestWithBody(base, &protocol.PatchExtensionSettingsParams{IfMatch: etag}, "application/merge-patch+json", body)
+		case "extension_settings":
+			return protocol.NewPatchDeclaredSettingsRequestWithBody(base, &protocol.PatchDeclaredSettingsParams{IfMatch: etag}, "application/merge-patch+json", body)
+		case "capabilities":
+			return protocol.NewPatchCapabilitySettingsRequestWithBody(base, &protocol.PatchCapabilitySettingsParams{IfMatch: etag}, "application/merge-patch+json", body)
+		case "models":
+			return protocol.NewPatchModelSettingsRequestWithBody(base, &protocol.PatchModelSettingsParams{IfMatch: etag}, "application/merge-patch+json", body)
+		case "ui":
+			return protocol.NewPatchUISettingsRequestWithBody(base, &protocol.PatchUISettingsParams{IfMatch: etag}, "application/merge-patch+json", body)
+		default:
+			return nil, fieldError("settings group")
+		}
 	}, Headers: headers, Body: body, Policy: authRecovery}, []int{200}, func(data []byte, _ int) error {
 		if err := decodeRequired(data, target); err != nil {
 			return err
@@ -122,11 +139,8 @@ func patchSettingsGroup(ctx context.Context, conn *Connection, group, etag strin
 		default:
 			return fieldError("settings group")
 		}
-		request, err := protocol.NewGetSettingsRequest("", &protocol.GetSettingsParams{Group: &group})
-		if err != nil {
-			return err
-		}
-		if savedGroup != group || savedETag == "" || savedURL != request.URL.RequestURI() {
+
+		if savedGroup != group || savedETag == "" || savedURL != "/settings/"+group {
 			return fieldError("settings resource")
 		}
 		return nil
@@ -139,27 +153,26 @@ func SaveAndSelectProvider(ctx context.Context, conn *Connection, name string, p
 	return saveProvider(ctx, conn, name, profile, etag, true)
 }
 func saveProvider(ctx context.Context, conn *Connection, name string, profile config.Settings, etag string, selectDefault bool) error {
-	// Nullable patch fields must be emitted to clear saved overrides. Generated
-	// optional pointers omit nil and would preserve those overrides instead.
-	profilePatch := map[string]any{
-		"extension": profile.Extension, "endpoint": optionalText(profile.BaseURL),
-		"protocol": profile.Protocol, "model": profile.Model, "effort": profile.Effort,
-		"image_edge": profile.ImageEdge, "account_id": profile.AccountID, "account_ids": profile.AccountIDs,
-		"project": profile.Project, "location": profile.Location,
+	profilePatch := protocol.ProviderProfilePatch{
+		Extension: protocol.SetPatch(profile.Extension), Endpoint: nullablePatch(optionalText(profile.BaseURL)),
+		Protocol: protocol.SetPatch(profile.Protocol), Model: protocol.SetPatch(profile.Model), Effort: nullablePatch(profile.Effort),
+		ImageEdge: nullablePatch(int64Pointer(profile.ImageEdge)), AccountID: nullablePatch(profile.AccountID),
+		AccountIDs: nullableSlicePatch(profile.AccountIDs), Project: nullablePatch(profile.Project), Location: nullablePatch(profile.Location),
 	}
 	if profile.API != "" {
-		profilePatch["api"] = profile.API
+		profilePatch.API = protocol.SetPatch(profile.API)
 	}
 	if profile.Rotation != "" {
-		profilePatch["rotation"] = profile.Rotation
+		profilePatch.Rotation = protocol.SetPatch(profile.Rotation)
 	}
 	if profile.APIKey != "" {
-		profilePatch["api_key"] = profile.APIKey
+		profilePatch.APIKey = protocol.SetNullablePatch(profile.APIKey)
 	}
-	body := map[string]any{"profiles": map[string]any{name: profilePatch}}
+	body := protocol.ProviderSettingsPatch{Profiles: protocol.SetPatch(map[string]*protocol.ProviderProfilePatch{name: &profilePatch})}
 	if selectDefault {
-		body["default_profile"] = name
+		body.DefaultProfile = protocol.SetNullablePatch(name)
 	}
+
 	var change protocol.ProviderSettingsChange
 	err := patchSettingsGroup(ctx, conn, "providers", etag, body, &change)
 	return err
@@ -172,9 +185,9 @@ func RenameProvider(ctx context.Context, conn *Connection, from, to, etag string
 	return patchSettingsGroup(ctx, conn, "providers", etag, map[string]any{"renames": map[string]string{from: to}}, &change)
 }
 func DeleteProvider(ctx context.Context, conn *Connection, name string, profiles config.Profiles) error {
-	body := map[string]any{"profiles": map[string]any{name: nil}}
+	body := protocol.ProviderSettingsPatch{Profiles: protocol.SetPatch(map[string]*protocol.ProviderProfilePatch{name: nil})}
 	if profiles.Active == name {
-		body["default_profile"] = nil
+		body.DefaultProfile = protocol.ClearPatch[string]()
 	}
 	var change protocol.ProviderSettingsChange
 	err := patchSettingsGroup(ctx, conn, "providers", profiles.ETag, body, &change)
@@ -197,9 +210,23 @@ func setSelection(ctx context.Context, conn *Connection, session, kind, id, revi
 		}, &change)
 		return ReloadResult{Message: "Saved the global default; reload open sessions to apply it."}, err
 	}
-	body := map[string]any{"selection": map[string]any{kind: map[string]*bool{id: enabled}}}
+	choices := protocol.SetNullablePatch(map[string]*bool{id: enabled})
+	selection := protocol.SelectionPatch{}
+	switch kind {
+	case "extensions":
+		selection.Extensions = choices
+	case "skills":
+		selection.Skills = choices
+	case "instructions":
+		selection.Instructions = choices
+	case "mcp":
+		selection.MCP = choices
+	default:
+		return ReloadResult{}, fieldError("selection kind")
+	}
+	body := protocol.SessionPatch{Selection: protocol.SetPatch(selection)}
 	if kind == "skills" || kind == "instructions" {
-		body["catalog_revision"] = revision
+		body.CatalogRevision = protocol.SetPatch(revision)
 	}
 	_, err := patchSession(ctx, conn, session, etag, body)
 	return ReloadResult{Message: "Saved the session selection; reload the session to apply it."}, err
@@ -331,7 +358,7 @@ func DismissNotice(ctx context.Context, conn *Connection, id string) (UIPreferen
 		var wire protocol.UISettings
 		var etag string
 		err := executeRead(ctx, conn, operation{Name: "read ui settings", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-			return protocol.NewGetSettingsRequest(base, &protocol.GetSettingsParams{Group: new("ui")})
+			return protocol.NewGetUISettingsRequest(base)
 		}, Validator: &etag, Policy: readRecovery}, func(data []byte) error {
 			return decodeRequired(data, &wire)
 		})
@@ -370,13 +397,13 @@ func PatchSessionUI(ctx context.Context, conn *Connection, session string, patch
 		}
 		patch.ETag = current.ETag
 	}
-	body := protocol.SessionPatch{Preferences: &protocol.PreferencePatch{Pinned: patch.Pinned, Archived: patch.Archived}}
+	body := protocol.SessionPatch{Preferences: protocol.SetPatch(protocol.PreferencePatch{Pinned: patchIfPresent(patch.Pinned), Archived: patchIfPresent(patch.Archived)})}
 	updated, err := patchSession(ctx, conn, session, patch.ETag, body)
 	prefs := UIPreferences{SessionETags: map[string]string{session: updated.ETag}}
-	if updated.Pinned {
+	if updated.Value.Preferences.Pinned {
 		prefs.Pinned = []string{session}
 	}
-	if updated.Archived {
+	if updated.Value.Preferences.Archived {
 		prefs.Archived = []string{session}
 	}
 	return prefs, err
@@ -502,7 +529,7 @@ type ExtensionSettings struct {
 func GetExtensionSettings(ctx context.Context, conn *Connection) (ExtensionSettings, error) {
 	var result ExtensionSettings
 	err := executeRead(ctx, conn, operation{Name: "read extension settings", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewGetSettingsRequest(base, &protocol.GetSettingsParams{Group: new("extension_settings")})
+		return protocol.NewGetDeclaredSettingsRequest(base)
 	}, Validator: &result.ETag, Policy: readRecovery}, func(data []byte) error {
 		var wire protocol.DeclaredSettings
 		if err := decodeRequired(data, &wire); err != nil {
@@ -596,4 +623,31 @@ func declaredValue(kind SettingKind, raw json.RawMessage) (SettingValue, error) 
 		return SettingValue{}, err
 	}
 	return SettingValue{Number: &number}, nil
+}
+
+// Pointer adapters make the caller's existing omission or clear intent explicit.
+func patchIfPresent[T any](value *T) protocol.PatchField[T] {
+	if value == nil {
+		return protocol.PatchField[T]{}
+	}
+	return protocol.SetPatch(*value)
+}
+func nullablePatch[T any](value *T) protocol.NullablePatchField[T] {
+	if value == nil {
+		return protocol.ClearPatch[T]()
+	}
+	return protocol.SetNullablePatch(*value)
+}
+func nullableSlicePatch[T any](value []T) protocol.NullablePatchField[[]T] {
+	if value == nil {
+		return protocol.ClearPatch[[]T]()
+	}
+	return protocol.SetNullablePatch(value)
+}
+func int64Pointer(value *int) *int64 {
+	if value == nil {
+		return nil
+	}
+	converted := int64(*value)
+	return &converted
 }

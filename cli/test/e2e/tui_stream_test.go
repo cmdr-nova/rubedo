@@ -49,7 +49,7 @@ func faultSessionStream(t *testing.T, session string, fault string) *streamFault
 	forward.FlushInterval = -1
 	proxy := &streamFaultProxy{reconnected: make(chan struct{}, 1)}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/sessions/"+session && r.Header.Get("Accept") == "text/event-stream" {
+		if r.URL.Path == "/sessions/"+session+"/events" && r.Header.Get("Accept") == "text/event-stream" {
 			proxy.mu.Lock()
 			proxy.cursors = append(proxy.cursors, r.URL.Query().Get("after_seq"))
 			proxy.generations = append(proxy.generations, r.URL.Query().Get("after_generation"))

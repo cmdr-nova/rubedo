@@ -700,7 +700,40 @@ fn binary_part(text: String, start: Int, length: Int) -> String
 fn byte_at(text: String, position: Int) -> Int
 
 pub fn accepts_json(req: request.Request(a)) -> Result(Nil, Failure) {
-  negotiate(req, False) |> result.replace(Nil)
+  accepts_media(req, "application/json")
+}
+
+pub fn accepts_events(req: request.Request(a)) -> Result(Nil, Failure) {
+  accepts_media(req, "text/event-stream")
+}
+
+fn accepts_media(
+  req: request.Request(a),
+  media: String,
+) -> Result(Nil, Failure) {
+  case request.get_header(req, "accept") {
+    Error(_) -> Ok(Nil)
+    Ok(header) -> {
+      let ranges = case string.byte_size(header) <= 8192 {
+        True -> accept.parse(header)
+        False -> Error(Nil)
+      }
+      case ranges {
+        Ok(ranges) ->
+          case accept.media_quality(ranges, media) > 0 {
+            True -> Ok(Nil)
+            False ->
+              Error(Failure(
+                406,
+                "not_acceptable",
+                "Unsupported response media type",
+              ))
+          }
+        Error(_) ->
+          Error(Failure(406, "not_acceptable", "Invalid Accept header"))
+      }
+    }
+  }
 }
 
 pub fn wants_events(req: request.Request(a)) -> Result(Bool, Failure) {

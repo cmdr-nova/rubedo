@@ -336,7 +336,7 @@ class SkillLoadTests(unittest.TestCase):
             return json.load(response)["items"]
 
     def glance(self):
-        with self.app.api(f"/sessions/{self.session}?view=status") as response:
+        with self.app.api(f"/sessions/{self.session}/status") as response:
             glances = json.load(response)["glances"]
         return next(g for g in glances if g["title"] == "skills")
 

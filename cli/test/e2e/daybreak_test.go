@@ -305,7 +305,7 @@ func (g *blueInputGuard) RoundTrip(request *http.Request) (*http.Response, error
 		g.inputs++
 		return &http.Response{StatusCode: 400, Header: http.Header{"Content-Type": []string{"application/problem+json"}}, Body: io.NopCloser(strings.NewReader(`{"type":"about:blank","title":"Blocked","status":400,"code":"fixture_blocked","detail":"fixture blocks inference"}`)), Request: request}, nil
 	}
-	if request.Method == http.MethodPatch && strings.HasPrefix(request.URL.Path, "/sessions/") && request.URL.Query().Get("view") == "configuration" {
+	if request.Method == http.MethodPatch && strings.HasPrefix(request.URL.Path, "/sessions/") && strings.HasSuffix(request.URL.Path, "/configuration") {
 		body, err := io.ReadAll(request.Body)
 		if err != nil {
 			return nil, err

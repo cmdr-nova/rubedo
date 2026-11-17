@@ -49,7 +49,7 @@ func TestPromptFollowsCombinedSubmissionThroughRetryAndCompletion(t *testing.T) 
 			submitted <- id
 			w.WriteHeader(202)
 			_ = json.NewEncoder(w).Encode(testwire.Input("test", id, "message", "pending"))
-		case r.URL.Path == "/sessions/test":
+		case r.URL.Path == "/sessions/test" || r.URL.Path == "/sessions/test/events":
 			w.Header().Set("Content-Type", "text/event-stream")
 			testwire.WriteBatch(w, map[string]any{"generation": testwire.GenerationA, "cursor": 0, "snapshot": testwire.Session("test", testwire.GenerationA, 0), "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}}})
 			w.(http.Flusher).Flush()
@@ -82,7 +82,7 @@ func TestPromptStopsWhenWaitingInputsAreBlocked(t *testing.T) {
 			submitted <- id
 			w.WriteHeader(202)
 			_ = json.NewEncoder(w).Encode(testwire.Input("test", id, "message", "pending"))
-		case r.URL.Path == "/sessions/test":
+		case r.URL.Path == "/sessions/test" || r.URL.Path == "/sessions/test/events":
 			w.Header().Set("Content-Type", "text/event-stream")
 			testwire.WriteBatch(w, map[string]any{"generation": testwire.GenerationA, "cursor": 0, "snapshot": testwire.Session("test", testwire.GenerationA, 0), "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}}})
 			w.(http.Flusher).Flush()
@@ -120,7 +120,7 @@ func TestPromptCancellationReportsSharedWorkAndCleanupFailure(t *testing.T) {
 			defer cancel()
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
-				case r.URL.Path == "/sessions/test":
+				case r.URL.Path == "/sessions/test" || r.URL.Path == "/sessions/test/events":
 					w.Header().Set("Content-Type", "text/event-stream")
 					testwire.WriteBatch(w, map[string]any{"generation": testwire.GenerationA, "cursor": 0, "snapshot": testwire.Session("test", testwire.GenerationA, 0), "events": []any{map[string]any{"type": "reset", "data": map[string]any{"reason": "initial"}}}})
 					w.(http.Flusher).Flush()

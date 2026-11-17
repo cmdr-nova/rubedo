@@ -4,6 +4,7 @@
 package daemon
 
 import (
+	"albedo/cli/internal/daemon/protocol"
 	"io"
 	"net/http"
 	"strings"
@@ -31,7 +32,7 @@ func TestDiscordChangesSendTheirContractShapes(t *testing.T) {
 		}
 	})
 	enabled := false
-	if bot, err := EditDiscordBot(t.Context(), conn, "b1", DiscordBotPatch{Revision: 4, Enabled: &enabled}); err != nil || bot.Username != "albedo-infra" || bot.Invite == "" {
+	if bot, err := EditDiscordBot(t.Context(), conn, "b1", DiscordBotPatch{Revision: 4, Enabled: protocol.SetPatch(enabled)}); err != nil || bot.Username != "albedo-infra" || bot.Invite == "" {
 		t.Fatalf("edit = %+v, %v", bot, err)
 	}
 	if err := DeleteDiscordBot(t.Context(), conn, "b1", 4); err != nil {

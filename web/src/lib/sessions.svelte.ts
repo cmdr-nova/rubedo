@@ -7,6 +7,7 @@ import {
   listSessions,
   type PreferencePatch,
   type Session,
+  type SessionConfiguration,
 } from './api';
 import type { HistoryEntry, Usage } from './context';
 import { followSessions, type StreamEvent } from './stream';
@@ -80,6 +81,24 @@ class Sessions {
       });
     });
     this.#resume();
+  }
+
+  applyConfiguration(saved: SessionConfiguration) {
+    const apply = (session: Session): Session =>
+      session.id === saved.id
+        ? {
+            ...session,
+            provider_profile: saved.provider_profile,
+            model: saved.model,
+            effort: saved.effort,
+            fast: saved.fast,
+            cyber_access: saved.cyber_access,
+            preferences: { ...session.preferences, ...saved.preferences },
+          }
+        : session;
+    this.list = this.list.map(apply);
+    const agent = this.agents.get(saved.id);
+    if (agent) this.agents = new Map(this.agents).set(saved.id, apply(agent));
   }
 
   async refresh() {

@@ -173,7 +173,7 @@ func TestZstdCodingAndRawImages(t *testing.T) {
 		t.Fatalf("image %s: %d %q %q, %d bytes", url, served.StatusCode, served.Header.Get("Content-Type"), served.Header.Get("Content-Encoding"), len(got))
 	}
 
-	stream := rawGet(t, "/sessions/"+id, map[string]string{"Accept": "text/event-stream", "Accept-Encoding": "zstd"})
+	stream := rawGet(t, "/sessions/"+id+"/events", map[string]string{"Accept": "text/event-stream", "Accept-Encoding": "zstd"})
 	if stream.Header.Get("Content-Encoding") != "zstd" {
 		t.Fatal("the session stream was not zstd-coded")
 	}

@@ -99,7 +99,7 @@ class HttpFixture(unittest.TestCase):
         return mcp_operations(requests[0])
 
     def set_mcp(self, enabled):
-        route = f"/sessions/{self.session}?view=configuration"
+        route = f"/sessions/{self.session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
             etag = response.headers["ETag"]

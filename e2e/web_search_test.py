@@ -145,7 +145,7 @@ class WebSearchTests(unittest.TestCase):
         disabled = app.session()
         self.patch(
             app,
-            f"/sessions/{disabled}?view=configuration",
+            f"/sessions/{disabled}/configuration",
             {"selection": {"extensions": {"exa": False}}},
         )
         with app.api(f"/sessions/{disabled}/reload", {"target": "session"}) as response:
@@ -158,7 +158,7 @@ class WebSearchTests(unittest.TestCase):
         self.assertEqual(len(self.exa.requests), 1)
         self.patch(
             app,
-            f"/sessions/{disabled}?view=configuration",
+            f"/sessions/{disabled}/configuration",
             {"selection": {"extensions": {"exa": True}}},
         )
         with app.api(f"/sessions/{disabled}/reload", {"target": "session"}) as response:
@@ -177,7 +177,7 @@ class WebSearchTests(unittest.TestCase):
         document["unrelated-extension"] = {"nested": {"keep": 42}}
         path.write_text(json.dumps(document))
         before = document["web-search"]
-        self.patch(app, "/settings?group=extensions", {"defaults": {"exa": False}})
+        self.patch(app, "/settings/extensions", {"defaults": {"exa": False}})
         self.assertNotIn("exa", [entry["name"] for entry in self.providers(app)[0]])
         self.change(app, "codex", "toggle")
         saved = json.loads((app.home / "extensions.json").read_text())["web-search"]
@@ -188,7 +188,7 @@ class WebSearchTests(unittest.TestCase):
             json.loads(path.read_text())["unrelated-extension"],
             document["unrelated-extension"],
         )
-        self.patch(app, "/settings?group=extensions", {"defaults": {"exa": True}})
+        self.patch(app, "/settings/extensions", {"defaults": {"exa": True}})
         exa = next(entry for entry in self.providers(app)[0] if entry["name"] == "exa")
         self.assertFalse(exa["enabled"])
         self.assertEqual(exa["position"], before["order"].index("exa") + 1)

@@ -16,7 +16,7 @@ import (
 	"albedo/cli/internal/daemon/protocol"
 )
 
-const ProtocolVersion = 3
+const ProtocolVersion = 4
 
 type ServerInfo struct {
 	Capabilities map[string]int64

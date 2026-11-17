@@ -2,7 +2,7 @@
 //// implementations remain trusted calls through the session bridge.
 
 import albedo_sdk/client_api as client
-import gleam/http.{Get, Patch, Post}
+import gleam/http.{Get, Patch, Post, Put}
 import gleam/json
 import gleam/option.{None, Some}
 
@@ -34,13 +34,12 @@ fn configuration_read(slash_name: String) -> client.Command {
     [],
     client.Operation(
       ..client.operation_defaults(
-        "getSession",
+        "getSessionConfiguration",
         Get,
-        "/sessions/{session_id}",
+        "/sessions/{session_id}/configuration",
         200,
       ),
       path: [#("session_id", client.Session("/id"))],
-      query: [#("view", client.Literal(json.string("configuration")))],
       result_schema: object_schema(["id", "model", "effort", "revision"]),
     ),
   )
@@ -58,12 +57,12 @@ fn configuration_edit(
     client.Operation(
       "patchSession",
       Patch,
-      "/sessions/{session_id}",
+      "/sessions/{session_id}/configuration",
       [#("session_id", client.Session("/id"))],
-      [#("view", client.Literal(json.string("configuration")))],
+      [],
       [#("If-Match", client.Session("/configuration_resource/etag"))],
       body,
-      object_schema(["session", "move"]),
+      object_schema(["resource", "application"]),
       Some(200),
     ),
   )
@@ -213,23 +212,25 @@ pub fn commands() -> List(client.Command) {
           [],
           "Omit to use the selected strategy.",
         ),
+        client.Field(
+          ..client.text_field("action_id", False),
+          kind: client.Hidden,
+          description: "Client-owned UUIDv7 retained through receipt recovery.",
+        ),
       ],
       client.Operation(
         ..client.operation_defaults(
-          "compactSession",
-          Post,
-          "/sessions/{session_id}/compaction",
-          200,
+          "putCompaction",
+          Put,
+          "/sessions/{session_id}/compactions/{action_id}",
+          202,
         ),
-        path: [#("session_id", client.Session("/id"))],
+        path: [
+          #("session_id", client.Session("/id")),
+          #("action_id", client.Form("/action_id")),
+        ],
         body: client.form_body(["strategy"]),
-        result_schema: object_schema([
-          "selection_applied",
-          "effective_strategy",
-          "state",
-          "observation",
-          "failure",
-        ]),
+        result_schema: object_schema(["id", "session_id", "state", "result"]),
       ),
     ),
     client.Command(

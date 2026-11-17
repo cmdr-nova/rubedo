@@ -2,6 +2,7 @@ package tui
 
 import (
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/daemon/protocol"
 	"errors"
 	"regexp"
 	"strings"
@@ -95,13 +96,13 @@ func (f *discordForm) patch() (*daemon.DiscordBotPatch, error) {
 	patch := daemon.DiscordBotPatch{Revision: bot.Revision}
 	changed := false
 	if name != bot.Name {
-		patch.Name, changed = &name, true
+		patch.Name, changed = protocol.SetPatch(name), true
 	}
 	if token != "" {
-		patch.Token, changed = &token, true
+		patch.Token, changed = protocol.SetPatch(token), true
 	}
 	if owner != bot.OwnerID {
-		patch.OwnerID, changed = &owner, true
+		patch.OwnerID, changed = protocol.SetPatch(owner), true
 	}
 	if !changed {
 		return nil, nil

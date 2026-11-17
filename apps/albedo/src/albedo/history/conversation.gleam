@@ -510,6 +510,7 @@ pub fn initialise(store: store.Store) -> Result(Nil, String) {
             <> "CREATE TABLE IF NOT EXISTS session_side_questions(session TEXT PRIMARY KEY REFERENCES sessions(id),id TEXT NOT NULL,question TEXT NOT NULL,asked_at INTEGER NOT NULL,dismissed INTEGER NOT NULL DEFAULT 0 CHECK(dismissed IN (0,1)),status TEXT NOT NULL CHECK(status IN ('running','answered','failed','cancelled')),answer TEXT,checkpoint INTEGER,failure TEXT,continuation_status TEXT CHECK(continuation_status IN ('none','continuing','continued')),continuation_session TEXT);"
             <> creation_schema,
         ))
+        use _ <- result.try(operations.recover_compactions_in(db))
         use _ <- result.try(conversation_columns.apply(db))
         use _ <- result.try(store.exec(
           db,

@@ -478,11 +478,11 @@ class MigrationsTest(unittest.TestCase):
                             "SELECT name FROM sqlite_master WHERE name='paperclips_cwd' AND type='index'"
                         ).fetchone()
                     )
-                with app.api(f"/sessions/{session}?view=configuration") as response:
+                with app.api(f"/sessions/{session}/configuration") as response:
                     json.load(response)
                     revision = response.headers["ETag"]
                 app.api(
-                    f"/sessions/{session}?view=configuration",
+                    f"/sessions/{session}/configuration",
                     {"selection": {"extensions": {"work": True, "paperclips": True}}},
                     method="PATCH",
                     headers={"If-Match": revision},
@@ -690,7 +690,7 @@ class MigrationsTest(unittest.TestCase):
                 config_path.write_text(json.dumps(config))
 
             app.restart(prepare=legacy_layout)
-            with app.api(f"/sessions/{session}?view=configuration") as response:
+            with app.api(f"/sessions/{session}/configuration") as response:
                 self.assertEqual(json.load(response)["effort"], "minimal")
             profile = json.loads(config_path.read_text())["providers"]["fixture"]
             self.assertEqual(profile["effort"], "minimal")

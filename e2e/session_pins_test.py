@@ -29,7 +29,7 @@ class SessionPinsTests(unittest.TestCase):
         self.sessions = [self.app.session() for _ in range(3)]
 
     def patch(self, session, preferences, etag=None):
-        route = f"/sessions/{session}?view=configuration"
+        route = f"/sessions/{session}/configuration"
         if etag is None:
             with self.app.api(route) as response:
                 response.read()
@@ -140,7 +140,7 @@ class SessionPinsTests(unittest.TestCase):
         for session in (first, gap, second, third):
             self.patch(session, {"pinned": True})
         self.patch(gap, {"pinned": False})
-        route = f"/sessions/{third}?view=configuration"
+        route = f"/sessions/{third}/configuration"
         with self.app.api(route) as response:
             response.read()
             stale = response.headers["ETag"]
@@ -180,7 +180,7 @@ class SessionPinsTests(unittest.TestCase):
         first, second, _ = self.sessions
         self.patch(first, {"pinned": True})
         self.patch(second, {"pinned": True})
-        route = f"/sessions/{first}?view=configuration"
+        route = f"/sessions/{first}/configuration"
         with self.app.api(route) as response:
             response.read()
             stale = response.headers["ETag"]

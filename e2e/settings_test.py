@@ -58,10 +58,10 @@ class SettingsTest(unittest.TestCase):
             return json.load(response)
 
     def group(self, group):
-        return self.read("/settings?group=" + group)
+        return self.read("/settings/" + group)
 
     def patch(self, group, fields, *, etag=None):
-        route = "/settings?group=" + group
+        route = "/settings/" + group
         if etag is None:
             with self.app.api(route) as response:
                 json.load(response)
@@ -72,7 +72,7 @@ class SettingsTest(unittest.TestCase):
             return json.load(response)
 
     def change(self, fields, session=None):
-        route = f"/sessions/{session or self.session}?view=configuration"
+        route = f"/sessions/{session or self.session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
             etag = response.headers["ETag"]
@@ -185,7 +185,7 @@ class SettingsTest(unittest.TestCase):
     @exclusive
     def test_switching_a_profile_model_does_not_stale_the_cap_validator(self):
         self.patch("providers", {"profiles": {"cap-profile": self.profile()}})
-        with self.app.api("/settings?group=models") as response:
+        with self.app.api("/settings/models") as response:
             json.load(response)
             observed = response.headers["ETag"]
         self.patch("providers", {"profiles": {"cap-profile": {"model": "switched"}}})
@@ -286,7 +286,7 @@ class SettingsTest(unittest.TestCase):
     def test_concurrent_writers_reject_stale_group_and_preserve_independent_groups(
         self,
     ):
-        with self.app.api("/settings?group=ui") as response:
+        with self.app.api("/settings/ui") as response:
             json.load(response)
             etag = response.headers["ETag"]
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -343,7 +343,7 @@ class SettingsTest(unittest.TestCase):
             for row in discovery["candidates"]
             if row["preference_key"] == "compound-config"
         )
-        route = f"/sessions/{self.session}?view=configuration"
+        route = f"/sessions/{self.session}/configuration"
         with self.app.api(route) as response:
             before = json.load(response)
             observed = response.headers["ETag"]
@@ -394,10 +394,11 @@ class SettingsTest(unittest.TestCase):
         with self.app.api(route) as response:
             saved = json.load(response)
             observed = response.headers["ETag"]
-        resource = winner["session"]["configuration_resource"]
+        resource = winner["resource"]
         self.assertEqual(saved, resource["value"])
         self.assertEqual((resource["url"], resource["etag"]), (route, observed))
-        self.assertNotIn("resource", winner)
+        self.assertNotIn("session", winner)
+        self.assertIn("application", winner)
         self.assertTrue(saved["preferences"]["pinned"])
         self.assertTrue(saved["preferences"]["archived"])
         self.assertEqual(saved["model"], model)
@@ -456,7 +457,9 @@ class SettingsTest(unittest.TestCase):
         )
         resource = session["configuration_resource"]
         self.app.api(
-            resource["url"], method="DELETE", headers={"If-Match": resource["etag"]}
+            resource["url"].removesuffix("/configuration"),
+            method="DELETE",
+            headers={"If-Match": resource["etag"]},
         ).close()
         self.assertNotIn(
             self.session,
@@ -488,7 +491,7 @@ class SettingsTest(unittest.TestCase):
         journal = self.app.home / ".settings-recovery"
         journal.write_bytes(record)
         journal.chmod(0o600)
-        for route in ("/server", "/settings?group=ui"):
+        for route in ("/server", "/settings/ui"):
             with (
                 self.subTest(route=route),
                 self.assertRaises(urllib.error.HTTPError) as caught,
@@ -515,7 +518,7 @@ class SettingsTest(unittest.TestCase):
     ):
         extension_file = self.app.home / "extensions.json"
         before_bytes = extension_file.read_bytes()
-        with self.app.api("/settings?group=extensions") as response:
+        with self.app.api("/settings/extensions") as response:
             before_settings = json.load(response)
             before_etag = response.headers["ETag"]
         with self.assertRaises(urllib.error.HTTPError) as conflict:
@@ -525,7 +528,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(conflict.exception.code, 400)
         self.assertEqual(json.load(conflict.exception)["code"], "selection_conflict")
         self.assertEqual(extension_file.read_bytes(), before_bytes)
-        with self.app.api("/settings?group=extensions") as response:
+        with self.app.api("/settings/extensions") as response:
             self.assertEqual(json.load(response), before_settings)
             self.assertEqual(response.headers["ETag"], before_etag)
         for selected, displaced in [
@@ -1053,9 +1056,9 @@ class SettingsTest(unittest.TestCase):
     def test_settings_routes_reject_missing_authentication_and_browser_origins(self):
         for method, path in (
             ("GET", "/settings"),
-            ("PATCH", "/settings?group=providers"),
-            ("PATCH", "/settings?group=ui"),
-            ("PATCH", f"/sessions/{self.session}?view=configuration"),
+            ("PATCH", "/settings/providers"),
+            ("PATCH", "/settings/ui"),
+            ("PATCH", f"/sessions/{self.session}/configuration"),
             ("PUT", f"/sessions/{self.session}/visits/{operation_id()}"),
         ):
             for headers in (
@@ -1145,7 +1148,7 @@ class SettingsTest(unittest.TestCase):
         self.addCleanup(release.set)
         self.app.prompt(self.session, "wait").close()
         self.assertTrue(entered.wait(10))
-        route = f"/sessions/{self.session}?view=configuration"
+        route = f"/sessions/{self.session}/configuration"
         before = self.read(route)
         try:
             with self.assertRaises(urllib.error.HTTPError) as caught:

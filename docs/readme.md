@@ -70,3 +70,9 @@ Run `python3 scripts/api-reference.py` from the repository root, then open
 [generator](../scripts/api-reference.py) embeds the current contract and pins
 the Scalar version. Viewing the page requires JavaScript and access to its CDN.
 The generated HTML is ignored by Git.
+
+- [HTTP workflows](http-api-workflows.md): create, submit, watch, edit, and
+  recover.
+- Generated consumer references: [client](api-client.gen.md),
+  [extension](api-extension.gen.md), and
+  [transfer](api-internal-transfer.gen.md).

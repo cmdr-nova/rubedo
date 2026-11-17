@@ -108,7 +108,7 @@ class StorageConcurrencyTest(unittest.TestCase):
                 )
                 # A slow commit delays the receipt, not the session: on a slow
                 # disk a session waiting here refused everything for 15 s.
-                with app.api(f"/sessions/{session}?view=status") as response:
+                with app.api(f"/sessions/{session}/status") as response:
                     self.assertEqual(response.status, 200)
                 self.assertTrue(prompt.is_alive())
             finally:
@@ -155,7 +155,7 @@ class StorageConcurrencyTest(unittest.TestCase):
                     spawn.join(30)
             self.assertEqual(len(created), 2)
             for session in created:
-                with app.api(f"/sessions/{session}?view=status") as response:
+                with app.api(f"/sessions/{session}/status") as response:
                     self.assertEqual(response.status, 200)
 
     def test_settings_and_event_validation_do_not_wait_on_writer_maintenance(self):
@@ -165,7 +165,7 @@ class StorageConcurrencyTest(unittest.TestCase):
         with Albedo(self.provider, prepare=prepare) as app:
             probe = Inspection(app, ROOT / "e2e/albedo_storage_concurrency_probe.erl")
             app.session()
-            route = "/settings?group=ui"
+            route = "/settings/ui"
             with app.api(route) as response:
                 tools = json.load(response)["tools"]
                 etag = response.headers["ETag"]
@@ -196,7 +196,7 @@ class StorageConcurrencyTest(unittest.TestCase):
 
         with Albedo(self.provider, prepare=prepare) as app:
             probe = Inspection(app, ROOT / "e2e/albedo_storage_concurrency_probe.erl")
-            route = "/settings?group=ui"
+            route = "/settings/ui"
             with app.api(route) as response:
                 tools = json.load(response)["tools"]
                 etag = response.headers["ETag"]
@@ -243,7 +243,7 @@ class StorageConcurrencyTest(unittest.TestCase):
                 )
                 for route in (
                     f"/sessions/{session}?tail=0",
-                    f"/sessions/{session}?view=status",
+                    f"/sessions/{session}/status",
                     "/sessions?scope=roots",
                 ):
                     with app.api(route) as response:
@@ -342,7 +342,7 @@ Path("host-call-completed").write_text("done")
                 # mailbox. Reads still have its last complete kernel facts.
                 for route in (
                     f"/sessions/{session}?tail=0",
-                    f"/sessions/{session}?view=status",
+                    f"/sessions/{session}/status",
                     "/sessions?scope=roots",
                 ):
                     with app.api(route) as response:

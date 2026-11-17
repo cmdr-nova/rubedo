@@ -116,7 +116,8 @@ class PausedOutput:
             text_chars = 0
             try:
                 with app.api(
-                    f"/sessions/{self.session}", headers={"Accept": "text/event-stream"}
+                    f"/sessions/{self.session}/events",
+                    headers={"Accept": "text/event-stream"},
                 ) as stream:
                     for line in stream:
                         if not line.startswith(b"data: "):
@@ -398,11 +399,15 @@ class ActiveOutputFailureTest(unittest.TestCase):
                 f"/sessions/{paused.session}/inputs/{paused.input_id}/cancel", {}
             ).close()
             paused.finish(self)
-            resource = f"/sessions/{paused.session}?view=configuration"
+            resource = f"/sessions/{paused.session}/configuration"
             with app.api(resource) as response:
                 revision = response.getheader("ETag")
                 response.read()
-            app.api(resource, method="DELETE", headers={"If-Match": revision}).close()
+            app.api(
+                resource.removesuffix("/configuration"),
+                method="DELETE",
+                headers={"If-Match": revision},
+            ).close()
             paused.release.set()
             with self.assertRaises(urllib.error.HTTPError) as caught:
                 reference_text(app, reference)

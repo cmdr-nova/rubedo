@@ -65,10 +65,10 @@ class SessionConfigureTest(unittest.TestCase):
             return json.load(response)
 
     def configuration(self):
-        return self.read(f"/sessions/{self.session}?view=configuration")
+        return self.read(f"/sessions/{self.session}/configuration")
 
     def defaults(self):
-        return self.read("/settings?group=providers")
+        return self.read("/settings/providers")
 
     def invoke(self, method, *values):
         arguments = [self.session, *values]
@@ -134,7 +134,7 @@ class SessionConfigureTest(unittest.TestCase):
         self.assertEqual(self.configuration()["effort"], "default")
 
         # HTTP edits share mutation validation, but never remember defaults.
-        route = f"/sessions/{self.session}?view=configuration"
+        route = f"/sessions/{self.session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
             etag = response.headers["ETag"]
@@ -298,7 +298,7 @@ class SessionConfigureTest(unittest.TestCase):
             )
             self.assertEqual(self.configuration(), before)
             self.assertEqual(self.defaults(), defaults)
-            route = f"/sessions/{self.session}?view=configuration"
+            route = f"/sessions/{self.session}/configuration"
             with self.app.api(route) as response:
                 json.load(response)
                 etag = response.headers["ETag"]

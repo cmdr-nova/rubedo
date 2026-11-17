@@ -81,7 +81,7 @@ function startFallback(follow: Follow) {
   const path =
     follow.kind === 'list'
       ? '/sessions?scope=all'
-      : `/sessions/${follow.sessionId}?tail=0`;
+      : `/sessions/${follow.sessionId}/events?tail=0`;
   follow.fallback = sseSubscribe(
     path,
     () => follow.after,

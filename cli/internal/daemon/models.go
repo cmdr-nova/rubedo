@@ -60,41 +60,29 @@ func PatchSessionEffort(ctx context.Context, conn *Connection, id, effort, token
 	if err != nil {
 		return SessionConfiguration{}, err
 	}
-	params := &protocol.PatchSessionParams{View: "configuration", IfMatch: configuration.ETag}
-	if token != "" {
-		params.AlbedoAttachmentToken = &token
-	}
-	body := map[string]any{"effort": effort}
-	err = executeMutation(ctx, conn, operation{Name: "set session effort", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewPatchSessionRequestWithBody(base, protocol.ID(id), params, "application/merge-patch+json", body)
-	}, Body: body, Policy: noRecovery}, []int{200}, func([]byte, int) error { return nil })
+	headers, err := observedHeaders(configuration.ETag)
 	if err != nil {
 		return SessionConfiguration{}, err
 	}
-	return GetSessionConfiguration(ctx, conn, id)
+	if token != "" {
+		headers.Set("Albedo-Attachment-Token", token)
+	}
+	return patchSessionWithHeaders(ctx, conn, id, headers, protocol.SessionPatch{Effort: protocol.SetNullablePatch(effort)})
 }
 
-// PatchSessionContextWindow changes only the session's compaction window; a nil
-// tokens restores the model's own window.
 func PatchSessionContextWindow(ctx context.Context, conn *Connection, id string, tokens *int, token string) (SessionConfiguration, error) {
 	configuration, err := GetSessionConfiguration(ctx, conn, id)
 	if err != nil {
 		return SessionConfiguration{}, err
 	}
-	params := &protocol.PatchSessionParams{View: "configuration", IfMatch: configuration.ETag}
-	if token != "" {
-		params.AlbedoAttachmentToken = &token
-	}
-	// The pointer marshals to null when nil, and a null window is what restores
-	// the model's own.
-	body := map[string]any{"context_window": tokens}
-	err = executeMutation(ctx, conn, operation{Name: "set session context window", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewPatchSessionRequestWithBody(base, protocol.ID(id), params, "application/merge-patch+json", body)
-	}, Body: body, Policy: noRecovery}, []int{200}, func([]byte, int) error { return nil })
+	headers, err := observedHeaders(configuration.ETag)
 	if err != nil {
 		return SessionConfiguration{}, err
 	}
-	return GetSessionConfiguration(ctx, conn, id)
+	if token != "" {
+		headers.Set("Albedo-Attachment-Token", token)
+	}
+	return patchSessionWithHeaders(ctx, conn, id, headers, protocol.SessionPatch{ContextWindow: nullablePatch(int64Pointer(tokens))})
 }
 
 func ListProfileModels(ctx context.Context, conn *Connection, profile config.Settings) ([]Model, error) {
@@ -182,18 +170,18 @@ func listModels(ctx context.Context, conn *Connection, params protocol.ListModel
 }
 
 func SelectModel(ctx context.Context, conn *Connection, id string, request ModelSelectionRequest) (ModelSelection, error) {
-	body := map[string]any{}
+	body := protocol.SessionPatch{}
 	if request.Model != "" {
-		body["model"] = request.Model
+		body.Model = protocol.SetPatch(request.Model)
 	}
 	if request.CyberAccess != nil {
-		body["cyber_access"] = optionalText(*request.CyberAccess)
+		body.CyberAccess = nullablePatch(optionalText(*request.CyberAccess))
 	}
 	if request.Provider != "" {
-		body["provider_profile"] = request.Provider
+		body.ProviderProfile = protocol.SetPatch(request.Provider)
 	}
 	if request.Effort != "" {
-		body["effort"] = request.Effort
+		body.Effort = protocol.SetNullablePatch(request.Effort)
 	}
 	headers, err := observedHeaders(request.ETag)
 	if err != nil {
@@ -203,7 +191,7 @@ func SelectModel(ctx context.Context, conn *Connection, id string, request Model
 		headers.Set("Albedo-Attachment-Token", request.AttachmentToken)
 	}
 	session, err := patchSessionWithHeaders(ctx, conn, id, headers, body)
-	return ModelSelection{Provider: session.Provider, Model: session.Model, Protocol: session.Protocol, Effort: session.Effort, CyberAccess: session.CyberAccess, ETag: session.ETag}, err
+	return ModelSelection{Provider: value(session.Value.ProviderProfile), Model: value(session.Value.Model), Effort: value(session.Value.Effort), CyberAccess: value(session.Value.CyberAccess), ETag: session.ETag}, err
 }
 func ChangeModel(ctx context.Context, conn *Connection, id string, request ModelChangeRequest) (ModelSelection, error) {
 	if request.MakeDefault && request.DefaultETag == "" {
@@ -214,14 +202,14 @@ func ChangeModel(ctx context.Context, conn *Connection, id string, request Model
 		return selection, err
 	}
 	if request.MakeDefault {
-		profileChange := map[string]any{"model": selection.Model}
+		profileChange := protocol.ProviderProfilePatch{Model: protocol.SetPatch(selection.Model)}
 		// Inherit follows the existing profile choice. Saving the model must
 		// not turn that choice into a new reasoning override.
 		if selection.Effort != "inherit" {
-			profileChange["effort"] = optionalText(selection.Effort)
+			profileChange.Effort = nullablePatch(optionalText(selection.Effort))
 		}
 		var change protocol.ProviderSettingsChange
-		saveErr := patchSettingsGroup(ctx, conn, "providers", request.DefaultETag, map[string]any{"profiles": map[string]any{selection.Provider: profileChange}}, &change)
+		saveErr := patchSettingsGroup(ctx, conn, "providers", request.DefaultETag, protocol.ProviderSettingsPatch{Profiles: protocol.SetPatch(map[string]*protocol.ProviderProfilePatch{selection.Provider: &profileChange})}, &change)
 		selection.DefaultETag = change.Resource.ETag
 		if saveErr != nil {
 			return selection, fmt.Errorf("switched session; saving the default model: %w", saveErr)
@@ -276,8 +264,8 @@ func ReadEffort(ctx context.Context, conn *Connection, session Session) (EffortR
 
 // SelectEffort clears the preference when effort is empty.
 func SelectEffort(ctx context.Context, conn *Connection, session Session, effort string) (EffortResult, error) {
-	result, err := patchSession(ctx, conn, session.ID, session.ETag, map[string]any{"effort": optionalText(effort)})
-	return EffortResult{Effort: result.Effort, Message: "Effort saved.", ETag: result.ETag}, err
+	result, err := patchSession(ctx, conn, session.ID, session.ETag, protocol.SessionPatch{Effort: nullablePatch(optionalText(effort))})
+	return EffortResult{Effort: value(result.Value.Effort), Message: "Effort saved.", ETag: result.ETag}, err
 }
 
 // maxContextWindow is the daemon's ceiling on a session window (context_limits.is_window).
@@ -359,7 +347,7 @@ func SelectCompactAt(ctx context.Context, conn *Connection, session Session, raw
 		return CompactAtResult{}, err
 	}
 	if window != nil {
-		return CompactAtResult{ContextWindow: result.ContextWindow, Message: fmt.Sprintf("Context window for this session set to %d tokens.", *window), ETag: result.ETag}, nil
+		return CompactAtResult{ContextWindow: result.Value.ContextWindow, Message: fmt.Sprintf("Context window for this session set to %d tokens.", *window), ETag: result.ETag}, nil
 	}
 	return CompactAtResult{ContextWindow: nil, Message: "Restored the model's default context window for this session.", ETag: result.ETag}, nil
 }

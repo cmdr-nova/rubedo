@@ -208,7 +208,7 @@ class PerplexityTests(unittest.TestCase):
         return account
 
     def pinned(self, app, account):
-        route = "/settings?group=providers"
+        route = "/settings/providers"
         with app.api(route) as response:
             revision = response.headers["ETag"]
         with app.api(
@@ -272,7 +272,7 @@ class PerplexityTests(unittest.TestCase):
 
     def test_unsupported_priority_model_is_rejected_before_an_agent_request(self):
         app, provider = self.start([])
-        settings = "/settings?group=providers"
+        settings = "/settings/providers"
         with app.api(settings) as response:
             revision = response.headers["ETag"]
         with app.api(
@@ -336,7 +336,7 @@ class PerplexityTests(unittest.TestCase):
         app, provider = self.start([text("capped")])
         # Perplexity answers 400 to an anthropic/* request without a cap, so
         # that family gets its model's published maximum instead.
-        route = "/settings?group=providers"
+        route = "/settings/providers"
         with app.api(route) as response:
             revision = response.headers["ETag"]
         with app.api(
@@ -400,14 +400,14 @@ class PerplexityTests(unittest.TestCase):
         self.assertEqual(
             provider.requests[0]["authorization"], "Bearer environment-fixture-key"
         )
-        with app.api(f"/sessions/{session}/context?view=requests") as response:
+        with app.api(f"/sessions/{session}/requests") as response:
             rows = json.load(response)["items"]
         self.assertEqual(rows[-1]["http_status"], 429)
         self.assertEqual(rows[-1]["account_id"], "$PERPLEXITY_API_KEY")
         # The loopback endpoint cannot discover the catalog variable, which is
         # why this request takes the direct fallback. A catalog-endpoint profile
         # makes that same environment account visible in the auth projection.
-        route = "/settings?group=providers"
+        route = "/settings/providers"
         with app.api(route) as response:
             revision = response.headers["ETag"]
         with app.api(

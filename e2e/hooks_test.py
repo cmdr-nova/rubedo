@@ -29,11 +29,11 @@ class HooksTests(unittest.TestCase):
         self.app = Albedo(self.provider, protocol="responses")
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
-        with self.app.api("/settings?group=extensions") as response:
+        with self.app.api("/settings/extensions") as response:
             validator = response.getheader("ETag")
             response.read()
         self.app.api(
-            "/settings?group=extensions",
+            "/settings/extensions",
             {"defaults": {"hooks": True}},
             method="PATCH",
             headers={"If-Match": validator},

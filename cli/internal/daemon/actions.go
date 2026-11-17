@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -105,18 +106,101 @@ func CompactSession(ctx context.Context, conn *Connection, id, strategy string) 
 
 // CompactSessionWithToken lets an ACP attachment holder compact its own session.
 func CompactSessionWithToken(ctx context.Context, conn *Connection, id, strategy, token string) (CompactionResult, error) {
-	body := protocol.CompactionRequest{Strategy: optionalText(strategy)}
-	var w protocol.CompactionResult
-	params := &protocol.CompactSessionParams{}
+	ctx, cancel := context.WithTimeout(ctx, completedActionTimeout)
+	defer cancel()
+	handle, err := NewCompaction(id, strategy, token)
+	if err != nil {
+		return CompactionResult{}, err
+	}
+	receipt, err := SubmitCompaction(ctx, conn, handle)
+	if err != nil {
+		return CompactionResult{}, err
+	}
+	for receipt.State == "running" {
+		timer := time.NewTimer(200 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return CompactionResult{}, uncertainOperation(handle.operation, ctx.Err())
+		case <-timer.C:
+		}
+		receipt, err = ReadCompaction(ctx, conn, handle)
+		if err != nil {
+			return CompactionResult{}, uncertainOperation(handle.operation, err)
+		}
+	}
+	if receipt.State == "interrupted" {
+		return CompactionResult{}, fmt.Errorf("compaction %s was interrupted; inspect context before starting another action", handle.ID())
+	}
+	if receipt.Result == nil {
+		return CompactionResult{}, fieldError("compaction result")
+	}
+	return CompactionResult(*receipt.Result), nil
+}
+
+// NewCompaction freezes an identity and intent that can be retained across an
+// uncertain response. SubmitCompaction may repeat only this same handle.
+func NewCompaction(session, strategy, token string) (*OperationHandle, error) {
+	id, err := operationID()
+	if err != nil {
+		return nil, err
+	}
+	params := &protocol.PutCompactionParams{}
 	if token != "" {
 		params.AlbedoAttachmentToken = &token
 	}
-	err := executeMutation(ctx, conn, operation{Name: "compact session", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewCompactSessionRequestWithBody(base, id, params, "application/json", body)
-	}, Body: body, Policy: noRecovery, Timeout: completedActionTimeout}, []int{200}, func(data []byte, _ int) error {
-		return decodeRequired(data, &w)
+	handle := &OperationHandle{id: id, sessionID: session, kind: "compaction"}
+	handle.operation = operation{Name: "compact session", Body: protocol.CompactionRequest{Strategy: optionalText(strategy)}, Policy: noRecovery, Handle: handle, BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
+		return protocol.NewPutCompactionRequestWithBody(base, session, id, params, "application/json", body)
+	}}
+	return handle, nil
+}
+
+func ReadCompaction(ctx context.Context, conn *Connection, handle *OperationHandle) (protocol.CompactionReceipt, error) {
+	var receipt protocol.CompactionReceipt
+	if handle == nil || handle.kind != "compaction" {
+		return receipt, errors.New("compaction handle required")
+	}
+	err := executeRead(ctx, conn, operation{Name: "read compaction", Policy: readRecovery, BuildRequest: func(base string, _ io.Reader) (*http.Request, error) {
+		return protocol.NewGetCompactionRequest(base, handle.sessionID, handle.id)
+	}}, func(data []byte) error { return decodeCompaction(data, handle, &receipt) })
+	return receipt, err
+}
+
+func decodeCompaction(data []byte, handle *OperationHandle, receipt *protocol.CompactionReceipt) error {
+	if err := decodeRequired(data, receipt); err != nil {
+		return err
+	}
+	if receipt.ID != handle.id || receipt.SessionID != handle.sessionID {
+		return fieldError("compaction identity")
+	}
+	switch receipt.State {
+	case "running", "interrupted":
+		if receipt.Result != nil {
+			return fieldError("compaction result")
+		}
+	case "completed":
+		if receipt.Result == nil {
+			return fieldError("compaction result")
+		}
+	default:
+		return fieldError("compaction state")
+	}
+	return nil
+}
+
+func SubmitCompaction(ctx context.Context, conn *Connection, handle *OperationHandle) (protocol.CompactionReceipt, error) {
+	if handle == nil || handle.kind != "compaction" {
+		return protocol.CompactionReceipt{}, errors.New("compaction handle required")
+	}
+	return executeReceipt(ctx, conn, handle, []int{200, 202}, func(data []byte, _ int) (protocol.CompactionReceipt, error) {
+		var receipt protocol.CompactionReceipt
+		err := decodeCompaction(data, handle, &receipt)
+		return receipt, err
+	}, func(ctx context.Context) (protocol.CompactionReceipt, bool, error) {
+		receipt, err := ReadCompaction(ctx, conn, handle)
+		return receipt, err == nil, err
 	})
-	return CompactionResult(w), err
 }
 
 func (r CompactionResult) Message() string {

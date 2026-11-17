@@ -64,10 +64,8 @@ class SummaryReplayTests(unittest.TestCase):
 
     def compact(self, session):
         before = len(self.provider.requests)
-        with self.app.api(
-            f"/sessions/{session}/compaction", {"strategy": "coding-lcm"}
-        ) as response:
-            self.assertEqual(json.load(response)["state"], "compacted")
+        response = self.app.compact(session, {"strategy": "coding-lcm"})
+        self.assertEqual(response["state"], "compacted")
         return [entry["request"] for entry in self.provider.requests[before:]]
 
     def test_a_cached_request_is_replayed_with_the_summary_asked_at_its_end(self):

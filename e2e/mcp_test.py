@@ -129,7 +129,7 @@ class McpTests(unittest.TestCase):
         )
 
     def select_mcp(self, session, enabled):
-        route = f"/sessions/{session}?view=configuration"
+        route = f"/sessions/{session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
             etag = response.headers["ETag"]
@@ -158,7 +158,7 @@ class McpTests(unittest.TestCase):
     def test_cold_command_and_recorded_recovery_do_not_block_another_session(self):
         other = self.app.session()
         for session, enabled in ((self.session, True), (other, False)):
-            route = f"/sessions/{session}?view=configuration"
+            route = f"/sessions/{session}/configuration"
             with self.app.api(route) as response:
                 json.load(response)
                 etag = response.headers["ETag"]

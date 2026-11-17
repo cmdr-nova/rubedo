@@ -90,7 +90,7 @@ func (c *ChatClient) GetSession(ctx context.Context) (Session, error) {
 func (c *ChatClient) GetSessionStatus(ctx context.Context) (AgentStatus, []PageGlance, error) {
 	var read protocol.SessionStatusRead
 	err := executeRead(ctx, c.conn, operation{Name: "read session status", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewGetSessionRequest(base, c.agentID, &protocol.GetSessionParams{View: new("status")})
+		return protocol.NewGetSessionStatusRequest(base, c.agentID)
 	}, Policy: readRecovery}, func(data []byte) error {
 		if err := decodeRequired(data, &read); err != nil {
 			return err

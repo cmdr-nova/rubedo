@@ -56,7 +56,7 @@ pub fn message_intent(
 pub const retention_ms = 604_800_000
 
 pub const schema =
-  "CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,kind TEXT NOT NULL,target TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('accepted','rejected')),http_status INTEGER NOT NULL,response TEXT NOT NULL,created_at INTEGER NOT NULL,terminal_at INTEGER,delivery TEXT CHECK(delivery IN ('pending','committed','cancelled')),blocking_reason TEXT,committed_seq INTEGER); CREATE INDEX IF NOT EXISTS operations_expiry ON operations(terminal_at) WHERE terminal_at IS NOT NULL; CREATE TABLE IF NOT EXISTS pending_inputs(seq INTEGER PRIMARY KEY AUTOINCREMENT,operation_id TEXT NOT NULL UNIQUE REFERENCES operations(id),session TEXT NOT NULL REFERENCES sessions(id),payload BLOB NOT NULL,accepted_at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS pending_inputs_session ON pending_inputs(session,seq); CREATE TABLE IF NOT EXISTS submission_events(session TEXT NOT NULL REFERENCES sessions(id),seq INTEGER NOT NULL,operation_id TEXT NOT NULL,payload BLOB NOT NULL,UNIQUE(session,operation_id)); CREATE INDEX IF NOT EXISTS submission_events_session ON submission_events(session,seq); CREATE TABLE IF NOT EXISTS continuation_markers(operation_id TEXT NOT NULL,session TEXT NOT NULL REFERENCES sessions(id),seq INTEGER NOT NULL,payload BLOB NOT NULL,UNIQUE(session,operation_id)); CREATE INDEX IF NOT EXISTS continuation_markers_session ON continuation_markers(session,seq);"
+  "CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,kind TEXT NOT NULL,target TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('accepted','rejected')),http_status INTEGER NOT NULL,response TEXT NOT NULL,created_at INTEGER NOT NULL,terminal_at INTEGER,delivery TEXT CHECK(delivery IN ('pending','committed','cancelled')),blocking_reason TEXT,committed_seq INTEGER); CREATE INDEX IF NOT EXISTS operations_expiry ON operations(terminal_at) WHERE terminal_at IS NOT NULL; CREATE INDEX IF NOT EXISTS operations_compactions_active ON operations(target) WHERE kind='compaction' AND terminal_at IS NULL; CREATE TABLE IF NOT EXISTS pending_inputs(seq INTEGER PRIMARY KEY AUTOINCREMENT,operation_id TEXT NOT NULL UNIQUE REFERENCES operations(id),session TEXT NOT NULL REFERENCES sessions(id),payload BLOB NOT NULL,accepted_at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS pending_inputs_session ON pending_inputs(session,seq); CREATE TABLE IF NOT EXISTS submission_events(session TEXT NOT NULL REFERENCES sessions(id),seq INTEGER NOT NULL,operation_id TEXT NOT NULL,payload BLOB NOT NULL,UNIQUE(session,operation_id)); CREATE INDEX IF NOT EXISTS submission_events_session ON submission_events(session,seq); CREATE TABLE IF NOT EXISTS continuation_markers(operation_id TEXT NOT NULL,session TEXT NOT NULL REFERENCES sessions(id),seq INTEGER NOT NULL,payload BLOB NOT NULL,UNIQUE(session,operation_id)); CREATE INDEX IF NOT EXISTS continuation_markers_session ON continuation_markers(session,seq);"
 
 /// What an operation asks of its target.
 pub type Kind {
@@ -1139,6 +1139,7 @@ pub fn finish_deleted_session_in(
   db: sqlight.Connection,
   session: String,
 ) -> Result(Nil, String) {
+  use _ <- result.try(interrupt_compactions_in(db, session))
   use runs <- result.try(store.rows(
     db,
     "SELECT id FROM input_turns WHERE session=? AND state='running'",
@@ -1236,4 +1237,103 @@ pub fn validate_id(id: String, now: Int) -> Result(Nil, Refusal) {
       http_api.IdentityExpired -> refusal.IdExpired
     }
   })
+}
+
+/// Identified compactions use the operation identity and retention rules, but
+/// never enter the input inbox. A receipt with no terminal time owns admission.
+pub fn admit_compaction_in(
+  db: sqlight.Connection,
+  request: Request,
+  response: String,
+) -> Result(#(Receipt, Bool), Refusal) {
+  store.transaction_with(db, refusal.Unavailable, fn() {
+    use previous <- result.try(check_in(db, request))
+    case previous {
+      Some(receipt) -> Ok(#(receipt, False))
+      None -> {
+        use active <- result.try(
+          store.rows(
+            db,
+            "SELECT target FROM operations WHERE kind='compaction' AND terminal_at IS NULL LIMIT 64",
+            [],
+            decode.field(0, decode.string, decode.success),
+          )
+          |> refusal.storage,
+        )
+        use _ <- result.try(
+          case
+            list.length(active) >= 64 || list.contains(active, request.target)
+          {
+            True -> Error(refusal.Busy("compaction admission is full"))
+            False -> Ok(Nil)
+          },
+        )
+        use receipt <- result.try(
+          admit_in(db, request, 202, response, None, fn(db) {
+            store.run(db, "UPDATE operations SET terminal_at=NULL WHERE id=?", [
+              sqlight.text(request.id),
+            ])
+            |> refusal.storage
+          }),
+        )
+        Ok(#(receipt, True))
+      }
+    }
+  })
+}
+
+pub fn finish_compaction_in(
+  db: sqlight.Connection,
+  id: String,
+  response: String,
+) -> Result(Nil, String) {
+  store.run(
+    db,
+    "UPDATE operations SET response=?,http_status=200,terminal_at=? WHERE id=? AND kind='compaction' AND terminal_at IS NULL",
+    [sqlight.text(response), sqlight.int(usage.now()), sqlight.text(id)],
+  )
+}
+
+/// No compaction is replayed after losing its session owner. The result may
+/// include effects committed before death; a new ID is an explicit new action.
+pub fn interrupt_compactions_in(
+  db: sqlight.Connection,
+  session: String,
+) -> Result(Nil, String) {
+  use _ <- result.try(
+    store.run(
+      db,
+      "UPDATE sessions SET stage='interrupted' WHERE id=? AND EXISTS(SELECT 1 FROM operations WHERE target=? AND kind='compaction' AND terminal_at IS NULL)",
+      [sqlight.text(session), sqlight.text(session)],
+    ),
+  )
+
+  store.run(
+    db,
+    "UPDATE operations SET response=json_set(response,'$.state','interrupted'),http_status=200,terminal_at=? WHERE target=? AND kind='compaction' AND terminal_at IS NULL",
+    [sqlight.int(usage.now()), sqlight.text(session)],
+  )
+}
+
+pub fn active_compaction_in(
+  db: sqlight.Connection,
+  session: String,
+) -> Result(Bool, String) {
+  store.rows(
+    db,
+    "SELECT id FROM operations WHERE target=? AND kind='compaction' AND terminal_at IS NULL LIMIT 1",
+    [sqlight.text(session)],
+    decode.field(0, decode.string, decode.success),
+  )
+  |> result.map(fn(rows) { !list.is_empty(rows) })
+}
+
+pub fn recover_compactions_in(db: sqlight.Connection) -> Result(Nil, String) {
+  use sessions <- result.try(store.rows(
+    db,
+    "SELECT DISTINCT target FROM operations WHERE kind='compaction' AND terminal_at IS NULL",
+    [],
+    decode.field(0, decode.string, decode.success),
+  ))
+  list.try_each(sessions, interrupt_compactions_in(db, _))
 }

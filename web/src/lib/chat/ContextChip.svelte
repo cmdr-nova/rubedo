@@ -168,7 +168,7 @@
 
   // Fetch the prepared context summary once per (session, model) once a turn has
   // run (`usage?.model`), rather than on every tool step (`observed_at`), because
-  // `/sessions/{id}/context?view=summary` renders the history section on the daemon.
+  // `/sessions/{id}/context` renders the history section on the daemon.
   let summaryKey: string | null = null;
   function refreshSummary(signal?: AbortSignal) {
     const usedModel = usage?.model ?? shownModel;

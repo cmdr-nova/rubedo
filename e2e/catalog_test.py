@@ -38,12 +38,18 @@ class CatalogTest(unittest.TestCase):
         return self.request(f"/sessions/{self.session}?tail=0")
 
     def change(self, patch, session=None):
-        route = f"/sessions/{session or self.session}?view=configuration"
+        route = f"/sessions/{session or self.session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
             revision = response.headers["ETag"]
+        moving = "workspace" in patch
+        if moving:
+            route = route.removesuffix("/configuration") + "/workspace"
         return self.request(
-            route, patch, method="PATCH", headers={"If-Match": revision}
+            route,
+            patch,
+            method="POST" if moving else "PATCH",
+            headers={"If-Match": revision},
         )
 
     def test_reappearing_skill_replaces_its_missing_candidate_choice(self):
@@ -77,7 +83,7 @@ class CatalogTest(unittest.TestCase):
                 "selection": {"skills": {fresh["id"]: True}},
             }
         )
-        configuration = self.request(f"/sessions/{self.session}?view=configuration")
+        configuration = self.request(f"/sessions/{self.session}/configuration")
         self.assertEqual(configuration["selection"]["skills"], {fresh["id"]: True})
         self.reload()
         command = next(
@@ -92,7 +98,7 @@ class CatalogTest(unittest.TestCase):
             }
         )
         self.assertEqual(
-            self.request(f"/sessions/{self.session}?view=configuration")["selection"][
+            self.request(f"/sessions/{self.session}/configuration")["selection"][
                 "skills"
             ],
             {},
@@ -338,7 +344,7 @@ class CatalogTest(unittest.TestCase):
 
         def assert_stale_without_side_effects():
             before = settings_file.read_bytes() if settings_file.exists() else None
-            configuration = self.request(f"/sessions/{self.session}?view=configuration")
+            configuration = self.request(f"/sessions/{self.session}/configuration")
             with self.assertRaises(urllib.error.HTTPError) as failure:
                 self.change(body)
             self.assertEqual(failure.exception.code, 409)
@@ -347,7 +353,7 @@ class CatalogTest(unittest.TestCase):
                 settings_file.read_bytes() if settings_file.exists() else None, before
             )
             self.assertEqual(
-                self.request(f"/sessions/{self.session}?view=configuration"),
+                self.request(f"/sessions/{self.session}/configuration"),
                 configuration,
             )
             commands = self.commands()

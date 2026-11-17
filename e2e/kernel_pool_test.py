@@ -252,7 +252,7 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         from cua_test import FAKE_DRIVER
 
         self.boot()
-        route = f"/sessions/{self.session}?view=configuration"
+        route = f"/sessions/{self.session}/configuration"
         with self.app.api(route) as response:
             response.read()
             etag = response.headers["ETag"]

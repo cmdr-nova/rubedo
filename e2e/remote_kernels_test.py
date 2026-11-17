@@ -393,11 +393,11 @@ class RemoteKernelTests(unittest.TestCase):
         self.app.idle(session, timeout=60)
 
     def test_remote_calls_reach_the_session_hooks(self):
-        with self.app.api("/settings?group=extensions") as response:
+        with self.app.api("/settings/extensions") as response:
             validator = response.getheader("ETag")
             response.read()
         self.app.api(
-            "/settings?group=extensions",
+            "/settings/extensions",
             {"defaults": {"hooks": True}},
             method="PATCH",
             headers={"If-Match": validator},
@@ -935,16 +935,16 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         self.assertTrue(job_pids)
         remote_pids.update(job_pids)
         elsewhere = Path(tempfile.mkdtemp(prefix="elsewhere-", dir=self.remote_home))
-        with self.app.api(f"/sessions/{session}?view=configuration") as response:
+        with self.app.api(f"/sessions/{session}/configuration") as response:
             response.read()
             revision = response.headers["ETag"]
         self.app.api(
-            f"/sessions/{session}?view=configuration",
+            f"/sessions/{session}/workspace",
             {
                 "workspace": f"fakehost:{elsewhere}",
                 "family_revision": self.app.family_revision(session),
             },
-            method="PATCH",
+            method="POST",
             headers={"If-Match": revision},
         ).close()
         deadline = time.monotonic() + 15

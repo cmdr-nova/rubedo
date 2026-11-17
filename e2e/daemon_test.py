@@ -353,12 +353,14 @@ class DaemonTest(unittest.TestCase):
             app.restart()
             self.assertIn("answer", json.dumps(app.history(healthy)))
             # The set-aside bytes belong to their session and go with it.
-            resource = f"/sessions/{broken}?view=configuration"
+            resource = f"/sessions/{broken}/configuration"
             with app.api(resource) as response:
                 validator = response.getheader("ETag")
                 response.read()
             with app.api(
-                resource, method="DELETE", headers={"If-Match": validator}
+                resource.removesuffix("/configuration"),
+                method="DELETE",
+                headers={"If-Match": validator},
             ) as response:
                 self.assertEqual(json.load(response)["state"], "complete")
             with closing(sqlite3.connect(app.home / "albedo.sqlite")) as db:
@@ -409,7 +411,7 @@ class DaemonTest(unittest.TestCase):
                     ("GET", f"/sessions/{session}?tail=0", None),
                     ("GET", f"/sessions/{session}/history?view=checkpoints", None),
                     ("GET", f"/sessions?parent_id={session}", None),
-                    ("GET", f"/sessions/{session}?view=configuration", None),
+                    ("GET", f"/sessions/{session}/configuration", None),
                 ]
 
             # One kept-alive connection per worker, reopened only when the
@@ -853,7 +855,7 @@ class DaemonTest(unittest.TestCase):
                 "{module,snmp_pdus}",
             )
 
-            route = "/settings?group=ui"
+            route = "/settings/ui"
             with app.api(route) as response:
                 tools = json.load(response)["tools"]
                 etag = response.headers["ETag"]

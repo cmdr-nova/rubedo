@@ -76,7 +76,7 @@ class IntegrationTest(IntegrationScenario):
     def test_deletion_refuses_a_failed_child_lookup(self):
         app = self.app_for("chat_completions")
         session = app.session()
-        with app.api(f"/sessions/{session}?view=configuration") as response:
+        with app.api(f"/sessions/{session}/configuration") as response:
             response.read()
             etag = response.headers["ETag"]
         family = app.family_revision(session)
@@ -86,8 +86,7 @@ class IntegrationTest(IntegrationScenario):
             with self.subTest(scope=scope):
                 with self.assertRaises(urllib.error.HTTPError) as caught:
                     app.api(
-                        f"/sessions/{session}?view=configuration&scope={scope}"
-                        f"&family_revision={family}",
+                        f"/sessions/{session}?scope={scope}&family_revision={family}",
                         method="DELETE",
                         headers={"If-Match": etag},
                     ).close()
@@ -101,8 +100,7 @@ class IntegrationTest(IntegrationScenario):
         with sqlite3.connect(app.home / "albedo.sqlite") as db:
             db.execute("ALTER TABLE unavailable_family RENAME TO session_family")
         with app.api(
-            f"/sessions/{session}?view=configuration&scope=subtree"
-            f"&family_revision={family}",
+            f"/sessions/{session}?scope=subtree&family_revision={family}",
             method="DELETE",
             headers={"If-Match": etag},
         ) as response:

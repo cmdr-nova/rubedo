@@ -39,3 +39,36 @@ test('/model read and edit parsing remain intact', () => {
   assert.deepEqual(parsed, { command: modelEdit, rest: 'gpt-5' });
   assert.deepEqual(commands.form(modelEdit, parsed.rest), { model: 'gpt-5' });
 });
+
+test('declared compaction uses receipt recovery and reports a saved selection on failure', async (t) => {
+  const previous = globalThis.compactSession;
+  t.after(() => {
+    globalThis.compactSession = previous;
+  });
+  let calls = 0;
+  globalThis.compactSession = async (session, strategy) => {
+    calls++;
+    assert.equal(session, 'session');
+    assert.equal(strategy, 'rolling');
+    return {
+      state: 'failed',
+      selection_applied: true,
+      failure: { detail: 'summary failed' },
+    };
+  };
+  const command = {
+    slash_name: '/compact',
+    delivery: 'mutation',
+    arguments: [{ name: 'strategy', type: 'text', required: false }],
+    operation: {
+      operation_id: 'putCompaction',
+      method: 'PUT',
+      path_template: '/sessions/{session_id}/compactions/{action_id}',
+    },
+  };
+  await assert.rejects(
+    commands.invoke('session', command, 'rolling', 'input'),
+    /summary failed.*selection was saved/,
+  );
+  assert.equal(calls, 1);
+});

@@ -175,13 +175,13 @@ class ExtensionTests(unittest.TestCase):
         return self.post(f"/sessions/{self.sid}/reload", {"target": "session"})
 
     def compact(self, strategy=None):
-        return self.post(
-            f"/sessions/{self.sid}/compaction",
+        return self.app.compact(
+            self.sid,
             {"strategy": strategy} if strategy else {},
         )
 
     def change(self, fields, session=None):
-        route = f"/sessions/{session or self.sid}?view=configuration"
+        route = f"/sessions/{session or self.sid}/configuration"
         with self.app.api(route) as response:
             json.load(response)
             etag = response.headers["ETag"]
@@ -201,15 +201,11 @@ class ExtensionTests(unittest.TestCase):
         descriptor = next(row for row in snapshot["sections"] if row["id"] == section)
         chunks = []
         for page in range(descriptor["page_count"]):
-            query = urllib.parse.urlencode(
-                {
-                    "view": "section",
-                    "snapshot_id": snapshot["snapshot_id"],
-                    "section_id": section,
-                    "page": page,
-                }
+            chunks.append(
+                self.get(
+                    f"/sessions/{self.sid}/context/{snapshot['snapshot_id']}/sections/{section}?page={page}"
+                )["text"]
             )
-            chunks.append(self.get(f"/sessions/{self.sid}/context?{query}")["text"])
         return "".join(chunks)
 
     def activate(self, name, *, arguments="", client_id=None):
@@ -543,23 +539,25 @@ class ExtensionTests(unittest.TestCase):
         session = self.app.session()
         requests = self.turn("model probe via python", session, expected=2)
         self.assertIn("MODEL_COMMAND_OK", self.output(requests[-1]))
-        selected = self.change({"model": "switched-model"}, session)["session"]
+        selected = self.change({"model": "switched-model"}, session)["resource"][
+            "value"
+        ]
         self.assertEqual(
             (selected["model"], selected["provider_profile"]),
             ("switched-model", self.app.profile),
         )
-        selected = self.change({"model": "o3-mini"}, session)["session"]
+        selected = self.change({"model": "o3-mini"}, session)["resource"]["value"]
         self.assertEqual(
             (selected["model"], selected["effort"]), ("o3-mini", "inherit")
         )
         with self.assertRaises(urllib.error.HTTPError):
             self.change({"effort": "bogus"}, session)
-        selected = self.change({"effort": "high"}, session)["session"]
+        selected = self.change({"effort": "high"}, session)["resource"]["value"]
         self.assertEqual(selected["effort"], "high")
         self.assertEqual(
-            self.change({"model": "o3-mini", "effort": "low"}, session)["session"][
-                "effort"
-            ],
+            self.change({"model": "o3-mini", "effort": "low"}, session)["resource"][
+                "value"
+            ]["effort"],
             "low",
         )
         for fields in (
@@ -1059,10 +1057,10 @@ class ExtensionTests(unittest.TestCase):
         # A client of an earlier release may still send a choice for it.
         for enabled in (False, True):
             self.change({"selection": {"extensions": {"python": enabled}}}, lists)
-        with self.app.api("/settings?group=extensions") as response:
+        with self.app.api("/settings/extensions") as response:
             etag = response.headers["ETag"]
         self.app.api(
-            "/settings?group=extensions",
+            "/settings/extensions",
             {"defaults": {"python": True}},
             method="PATCH",
             headers={"If-Match": etag},
@@ -1150,7 +1148,7 @@ class ExtensionTests(unittest.TestCase):
         self.assertTrue(self.extensions()["coding-lcm"])
         self.assertFalse(self.extensions()["rolling"])
         self.change({"selection": {"extensions": {"coding-lcm": False}}})
-        configured = self.get(f"/sessions/{self.sid}?view=configuration")
+        configured = self.get(f"/sessions/{self.sid}/configuration")
         self.assertFalse(configured["selection"]["extensions"]["coding-lcm"])
         refused_reload = self.reload()
         self.assertEqual(refused_reload["session"]["state"], "failed")
@@ -1163,7 +1161,7 @@ class ExtensionTests(unittest.TestCase):
         self.assertIn("first turn", self.output(requests[-1]))
         self.change({"selection": {"extensions": {"coding-lcm": True}}})
         self.assertEqual(self.reload()["session"]["state"], "applied")
-        configuration_url = f"/sessions/{self.sid}?view=configuration"
+        configuration_url = f"/sessions/{self.sid}/configuration"
         before_conflict = self.get(configuration_url)
         with self.assertRaises(urllib.error.HTTPError) as conflict:
             self.change(

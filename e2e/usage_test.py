@@ -93,12 +93,14 @@ class UsageSummaryTests(unittest.TestCase):
         return sessions
 
     def delete_session(self, session):
-        resource = f"/sessions/{session}?view=configuration"
+        resource = f"/sessions/{session}/configuration"
         with self.app.api(resource) as response:
             validator = response.getheader("ETag")
             response.read()
         with self.app.api(
-            resource, method="DELETE", headers={"If-Match": validator}
+            resource.removesuffix("/configuration"),
+            method="DELETE",
+            headers={"If-Match": validator},
         ) as response:
             self.assertEqual(json.load(response)["state"], "complete")
 

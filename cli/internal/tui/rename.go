@@ -16,8 +16,8 @@ type SessionRenameMsg struct{ ID, Name, ETag string }
 // sessionRenamedMsg is the daemon's answer to a SessionRenameMsg: the
 // session as it is now listed.
 type sessionRenamedMsg struct {
-	Err     error
-	Session daemon.Session
+	Err           error
+	Configuration daemon.SessionConfiguration
 	SessionRenameMsg
 }
 

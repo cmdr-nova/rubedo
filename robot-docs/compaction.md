@@ -7,6 +7,11 @@ can be elided. The strategy interface and request preparation live in
 The [context inspector](context.md) reports the prepared request and its
 compaction observation.
 
+Explicit HTTP compactions use
+[durable receipts](operations.md#compaction-receipts). Connection loss does not
+cancel accepted work. The receipt preserves a failed result after a strategy was
+applied; interrupted receipts require inspection before new work.
+
 ## Request preparation
 
 A `Strategy` supplies `project` and `compact`. Projection reads saved strategy

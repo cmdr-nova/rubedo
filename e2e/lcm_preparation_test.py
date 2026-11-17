@@ -25,11 +25,8 @@ class LcmPreparationTests(unittest.TestCase):
             for prompt in ("older unit one", "older unit two", "newest tool unit"):
                 app.prompt(session, prompt).close()
                 app.idle(session)
-            with app.api(
-                f"/sessions/{session}/compaction",
-                {"strategy": "coding-lcm"},
-            ) as response:
-                result = json.load(response)
+            response = app.compact(session, {"strategy": "coding-lcm"})
+            result = response
             self.assertEqual(result["state"], "compacted")
             app.idle(session)
             app.prompt(session, "after fold").close()
@@ -101,11 +98,8 @@ class LcmPreparationTests(unittest.TestCase):
             for prompt in ("older unit one", "older unit two", "newest unit"):
                 app.prompt(session, prompt).close()
                 app.idle(session)
-            with app.api(
-                f"/sessions/{session}/compaction",
-                {"strategy": "coding-lcm"},
-            ) as response:
-                self.assertEqual(json.load(response)["state"], "compacted")
+            response = app.compact(session, {"strategy": "coding-lcm"})
+            self.assertEqual(response["state"], "compacted")
             summarizer = next(
                 entry["request"]
                 for entry in provider.requests

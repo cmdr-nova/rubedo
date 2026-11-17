@@ -42,7 +42,7 @@ def instant(timestamp):
 
 class ProviderRequestsTest(unittest.TestCase):
     def rows(self, app, session, query=""):
-        with app.api(f"/sessions/{session}/context?view=requests{query}") as response:
+        with app.api(f"/sessions/{session}/requests?{query.lstrip('&')}") as response:
             return json.load(response)
 
     def test_since_ms_filters_finished_attempts_and_binds_pagination(self):

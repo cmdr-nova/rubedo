@@ -63,7 +63,7 @@ class KernelStopTests(unittest.TestCase):
         session = app.session()
         app.prompt(session, "boot").close()
         app.idle(session)
-        with app.api(f"/sessions/{session}?view=status") as response:
+        with app.api(f"/sessions/{session}/status") as response:
             kernel = json.load(response)["kernel"]
         return session, kernel["instance_id"]
 

@@ -67,6 +67,9 @@ func sessionCommandValue(command protocol.HTTPCommand, commandID string) (Sessio
 	page := command.Delivery == "read" && len(command.Arguments) == 0 && (strings.HasPrefix(command.Operation.PathTemplate, "/extensions/") || command.SlashName == "/ttl" || command.SlashName == "/requests")
 	result.Page = &page
 	for _, field := range command.Arguments {
+		if field.Type == "hidden" {
+			continue
+		}
 		argument := CommandArgument{Name: field.Name, Description: field.Description, Required: field.Required, Type: field.Type, field: field}
 		for _, choice := range field.Choices {
 			argument.Choices = append(argument.Choices, choice.Label)

@@ -135,3 +135,46 @@ func TestSubmissionFreezesContentAndOmissionAcrossLostAcknowledgement(t *testing
 		})
 	}
 }
+
+func TestCompactionRecoversLostAdmissionAndKeepsDomainFailure(t *testing.T) {
+	handle, err := NewCompaction("s", "rolling", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var admissions, lookups atomic.Int64
+	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/sessions/s/compactions/"+handle.ID() {
+			t.Errorf("wrong action identity: %s", r.URL)
+		}
+		if r.Method == http.MethodPut {
+			admissions.Add(1)
+			connection, _, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_ = connection.Close()
+			return
+		}
+		if r.Method != http.MethodGet {
+			t.Errorf("unexpected method %s", r.Method)
+		}
+		lookups.Add(1)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": handle.ID(), "session_id": "s", "state": "completed",
+			"result": map[string]any{"state": "failed", "selection_applied": true,
+				"effective_strategy": "rolling", "observation": nil,
+				"failure": map[string]any{"code": "compaction_failed", "detail": "provider unavailable"}},
+		})
+	})
+	receipt, err := SubmitCompaction(t.Context(), conn, handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !receipt.Terminal() || receipt.Result == nil || !receipt.Result.Failed() || !receipt.Result.SelectionApplied {
+		t.Fatalf("lost partial outcome: %+v", receipt)
+	}
+	if admissions.Load() != 1 || lookups.Load() != 1 {
+		t.Fatalf("action was replayed: puts=%d gets=%d", admissions.Load(), lookups.Load())
+	}
+}

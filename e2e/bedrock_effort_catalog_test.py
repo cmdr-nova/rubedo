@@ -120,7 +120,7 @@ class BedrockEffortCatalogTests(unittest.TestCase):
             return json.load(response)["id"]
 
     def change(self, identity, fields):
-        route = f"/sessions/{identity}?view=configuration"
+        route = f"/sessions/{identity}/configuration"
         with self.app.api(route) as response:
             json.load(response)
             etag = response.headers["ETag"]
@@ -165,7 +165,7 @@ class BedrockEffortCatalogTests(unittest.TestCase):
 
     def test_session_defaults_validation_and_model_changes_match_catalog(self):
         identity = self.session("converse", KNOWN)
-        route = f"/sessions/{identity}?view=configuration"
+        route = f"/sessions/{identity}/configuration"
         self.assertEqual(self.read(route)["effort"], "inherit")
         for effort in ("low", "high", "max"):
             self.change(identity, {"effort": effort})
@@ -188,18 +188,18 @@ class BedrockEffortCatalogTests(unittest.TestCase):
         self.assertEqual(self.read(route)["effort"], "default")
         opaque = self.session("converse", OPAQUE)
         self.assertEqual(
-            self.read(f"/sessions/{opaque}?view=configuration")["effort"], "inherit"
+            self.read(f"/sessions/{opaque}/configuration")["effort"], "inherit"
         )
         for profile in ("messages", "legacy", "other"):
             legacy = self.session(profile, KNOWN)
             self.assertEqual(
-                self.read(f"/sessions/{legacy}?view=configuration")["effort"],
+                self.read(f"/sessions/{legacy}/configuration")["effort"],
                 "inherit",
             )
         self.assertFalse(self.calls.exists(), "local selection must not authenticate")
 
     def test_settings_keep_api_mode_and_invalid_mode_cannot_advertise(self):
-        profiles = self.read("/settings?group=providers")["profiles"]
+        profiles = self.read("/settings/providers")["profiles"]
         self.assertEqual(profiles["converse"]["api"], "converse")
         self.assertEqual(profiles["messages"]["api"], "messages")
         settings = self.app.home / "config.json"

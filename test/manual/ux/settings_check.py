@@ -53,7 +53,7 @@ async def check(ui: kit.Review) -> None:
     async def read(group: str):
         return await ui.js(
             """async (group) => {
-              const r = await fetch('/api/settings?group=' + group);
+              const r = await fetch('/api/settings/' + group);
               if (!r.ok) throw new Error(await r.text());
               return await r.json();
             }""",
@@ -63,7 +63,7 @@ async def check(ui: kit.Review) -> None:
     async def patch(group: str, value: dict) -> None:
         result = await ui.js(
             """async (group, value) => {
-              const url = '/api/settings?group=' + group;
+              const url = '/api/settings/' + group;
               const r = await fetch(url);
               const saved = await fetch(url, {method:'PATCH',
                 headers:{'content-type':'application/merge-patch+json', 'if-match':r.headers.get('etag')},

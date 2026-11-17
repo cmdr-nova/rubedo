@@ -22,15 +22,22 @@ test('a configuration save returns the confirmed embedded value', async (t) => {
     id: 'session',
     preferences: { pinned: true, archived: false },
   };
-  globalThis.fetch = async (_url, options) => {
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, '/api/sessions/session/configuration');
+    requests.push(options.method ?? 'GET');
     if (options.method === 'PATCH') {
       assert.equal(options.headers['if-match'], '"observed"');
       assert.deepEqual(JSON.parse(options.body), {
         preferences: { pinned: true },
       });
       return Response.json({
-        session: { configuration_resource: { etag: '"saved"', value: saved } },
-        move: null,
+        resource: { etag: '"saved"', value: saved },
+        application: {
+          desired_revision: 'desired',
+          loaded_revision: null,
+          needs_reload: true,
+        },
       });
     }
     return Response.json({}, { headers: { etag: '"observed"' } });
@@ -39,4 +46,58 @@ test('a configuration save returns the confirmed embedded value', async (t) => {
     await api.configureSession('session', { preferences: { pinned: true } }),
     saved,
   );
+  assert.deepEqual(requests, ['GET', 'PATCH']);
+});
+
+test('an observed stale edit is neither refreshed nor replayed', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  let requests = 0;
+  globalThis.fetch = async (_url, options) => {
+    requests++;
+    assert.equal(options.method, 'PATCH');
+    assert.equal(options.headers['if-match'], '"stale"');
+    return Response.json(
+      { code: 'precondition_failed', detail: 'changed' },
+      { status: 412 },
+    );
+  };
+  await assert.rejects(
+    api.configureSession('session', { effort: 'high' }, '"stale"'),
+    { status: 412 },
+  );
+  assert.equal(requests, 1);
+});
+
+test('a lost compaction reply recovers the same identity and partial result', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  const calls = [];
+  const result = {
+    state: 'failed',
+    selection_applied: true,
+    effective_strategy: 'rolling',
+    observation: null,
+    failure: { code: 'compaction_failed', detail: 'provider unavailable' },
+  };
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, method: options.method });
+    if (options.method === 'PUT') throw new TypeError('connection closed');
+    return Response.json({
+      id: url.split('/').at(-1),
+      session_id: 'lost-action',
+      state: 'completed',
+      result,
+    });
+  };
+  assert.deepEqual(await api.compactSession('lost-action', 'rolling'), result);
+  assert.deepEqual(
+    calls.map((call) => call.method),
+    ['PUT', 'GET'],
+  );
+  assert.equal(calls[0].url, calls[1].url);
 });

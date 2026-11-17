@@ -37,11 +37,12 @@ from text.
 
 The session request handler in
 [`http_sessions.gleam`](../apps/albedo/src/albedo/http/http_sessions.gleam)
-supports `summary` and `section` views. A section request requires
-`snapshot_id`, `section_id`, and `page`. A changed snapshot returns HTTP 410
-with `context_changed`. An unknown section or page returns HTTP 404 with
-`context_section_unknown`. Request-list pagination parameters are rejected for
-these views.
+serves the summary at `/sessions/{id}/context` and sections at
+`/sessions/{id}/context/{snapshot_id}/sections/{section_id}?page=0`. A section
+request requires its captured snapshot identity and a page. A changed snapshot
+returns HTTP 410 with `context_changed`. An unknown section or page returns HTTP
+404 with `context_section_unknown`. Request-list pagination parameters are
+rejected for these resources.
 
 [`context_snapshot.page`](../apps/albedo/src/albedo/observation/context_snapshot.gleam)
 numbers pages from zero and caps each page at 8,000 Unicode scalars. A pending

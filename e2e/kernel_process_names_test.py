@@ -41,11 +41,15 @@ class ProcessNameTests(ModelCells, unittest.TestCase):
         pid = self.kernel_pid()
         self.assertEqual(process_name(pid), "albedo-kernel")
         print("kernel comm:", process_name(pid))
-        resource = f"/sessions/{self.session}?view=configuration"
+        resource = f"/sessions/{self.session}/configuration"
         with self.app.api(resource) as response:
             validator = response.getheader("ETag")
             response.read()
-        self.app.api(resource, method="DELETE", headers={"If-Match": validator}).close()
+        self.app.api(
+            resource.removesuffix("/configuration"),
+            method="DELETE",
+            headers={"If-Match": validator},
+        ).close()
         listing = subprocess.check_output(["ps", "-axo", "pid=,command="], text=True)
         helpers = [
             int(line.split(None, 1)[0])

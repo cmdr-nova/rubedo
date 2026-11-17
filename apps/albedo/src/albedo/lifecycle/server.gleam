@@ -760,8 +760,23 @@ fn daemon_route(
     Get, ["server"] -> protocol_server(config, registry, instance_id, req)
     Post, ["server", "shutdown"] ->
       protocol_shutdown(registry, instance_id, req)
-    Get, ["settings"] -> http_auth.settings(config, registry, req)
-    Patch, ["settings"] -> http_auth.settings(config, registry, req)
+    Get, ["settings"] -> http_auth.settings(config, "", registry, req)
+    Get, ["settings", "providers"] | Patch, ["settings", "providers"] ->
+      http_auth.settings(config, "providers", registry, req)
+    Get, ["settings", "mcp"] | Patch, ["settings", "mcp"] ->
+      http_auth.settings(config, "mcp", registry, req)
+    Get, ["settings", "extensions"] | Patch, ["settings", "extensions"] ->
+      http_auth.settings(config, "extensions", registry, req)
+    Get, ["settings", "extension_settings"]
+    | Patch, ["settings", "extension_settings"]
+    -> http_auth.settings(config, "extension_settings", registry, req)
+    Get, ["settings", "capabilities"] | Patch, ["settings", "capabilities"] ->
+      http_auth.settings(config, "capabilities", registry, req)
+    Get, ["settings", "models"] | Patch, ["settings", "models"] ->
+      http_auth.settings(config, "models", registry, req)
+    Get, ["settings", "ui"] | Patch, ["settings", "ui"] ->
+      http_auth.settings(config, "ui", registry, req)
+
     Get, ["storage"] -> http_resources.storage(config, registry, req)
     Get, ["usage"] -> http_resources.usage_summary(registry, req)
     Get, ["models"] -> http_resources.models(config, registry, req)
@@ -814,8 +829,33 @@ fn daemon_route(
       http_sessions.fast_mode(registry, id, req)
     Patch, ["sessions", id, "fast-mode"] ->
       http_sessions.fast_mode(registry, id, req)
-    Get, ["sessions", id] -> http_sessions.read(config, registry, id, req, live)
-    Patch, ["sessions", id] -> http_sessions.patch(config, registry, id, req)
+    Get, ["sessions", id] ->
+      http_sessions.read(
+        config,
+        registry,
+        id,
+        req,
+        live,
+        http_sessions.Snapshot,
+      )
+    Patch, ["sessions", id, "configuration"] ->
+      http_sessions.patch(config, registry, id, req, False)
+    Post, ["sessions", id, "workspace"] ->
+      http_sessions.patch(config, registry, id, req, True)
+    Get, ["sessions", id, "configuration"] ->
+      http_sessions.read(
+        config,
+        registry,
+        id,
+        req,
+        live,
+        http_sessions.Configuration,
+      )
+    Get, ["sessions", id, "status"] ->
+      http_sessions.read(config, registry, id, req, live, http_sessions.Status)
+    Get, ["sessions", id, "events"] ->
+      http_sessions.read(config, registry, id, req, live, http_sessions.Events)
+
     Delete, ["sessions", id] -> http_sessions.delete(config, registry, id, req)
     Put, ["sessions", id, "side-questions", question_id] ->
       http_side_questions.put(registry, id, question_id, req)
@@ -892,7 +932,17 @@ fn daemon_route(
         req,
       )
     Get, ["sessions", id, "context"] ->
-      http_sessions.context(config, registry, id, req)
+      http_sessions.context(config, registry, id, req, http_sessions.Summary)
+    Get, ["sessions", id, "requests"] ->
+      http_sessions.context(config, registry, id, req, http_sessions.Requests)
+    Get, ["sessions", id, "context", snapshot_id, "sections", section_id] ->
+      http_sessions.context(
+        config,
+        registry,
+        id,
+        req,
+        http_sessions.Section(snapshot_id, section_id),
+      )
     Get, ["sessions", id, "catalog"] ->
       http_sessions.catalog(config, registry, id, req)
     Get, ["sessions", id, "context-window"] ->
@@ -906,8 +956,9 @@ fn daemon_route(
       http_sessions.upgrade(registry, id, req)
     Post, ["sessions", id, "kernel", "restart"] ->
       http_sessions.restart(registry, id, req)
-    Post, ["sessions", id, "compaction"] ->
-      http_sessions.compaction(registry, id, req)
+    Put, ["sessions", id, "compactions", action_id]
+    | Get, ["sessions", id, "compactions", action_id]
+    -> http_sessions.compaction(registry, id, action_id, req)
     Get, ["auth"] -> http_auth.auth(config, registry, req)
     Put, ["auth", "keys", id] -> http_auth.keys(config, req, id)
     Put, ["auth", "logins", id] -> http_auth.login(config, registry, id, req)
@@ -1048,8 +1099,22 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
     | ["sessions"]
     | ["events"] -> Some("GET")
     ["terminals", _] -> Some("GET, DELETE")
-    ["settings"] -> Some("GET, PATCH")
-    ["sessions", _] -> Some("GET, PUT, PATCH, DELETE")
+    ["settings"] -> Some("GET")
+    ["settings", "providers"]
+    | ["settings", "mcp"]
+    | ["settings", "extensions"]
+    | ["settings", "extension_settings"]
+    | ["settings", "capabilities"]
+    | ["settings", "models"]
+    | ["settings", "ui"] -> Some("GET, PATCH")
+    ["sessions", _] -> Some("GET, PUT, DELETE")
+    ["sessions", _, "configuration"] -> Some("GET, PATCH")
+    ["sessions", _, "workspace"] -> Some("POST")
+    ["sessions", _, "compactions", _] -> Some("GET, PUT")
+    ["sessions", _, "status"]
+    | ["sessions", _, "events"]
+    | ["sessions", _, "requests"]
+    | ["sessions", _, "context", _, "sections", _] -> Some("GET")
     ["sessions", _, "side-questions", _] -> Some("PUT, PATCH")
     ["sessions", _, "side-questions", _, "cancel"] -> Some("POST")
     ["sessions", _, "shell-commands", _] -> Some("GET, PUT")
@@ -1074,8 +1139,7 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
     | ["sessions", _, "inputs", _, "edit"]
     | ["sessions", _, "reload"]
     | ["sessions", _, "kernel", "upgrade"]
-    | ["sessions", _, "kernel", "restart"]
-    | ["sessions", _, "compaction"] -> Some("POST")
+    | ["sessions", _, "kernel", "restart"] -> Some("POST")
     ["auth", "logins", _] -> Some("GET, PUT, PATCH, DELETE")
     ["auth", "accounts", _] -> Some("DELETE")
     _ -> None
@@ -1217,7 +1281,7 @@ fn protocol_server(
     let fields = [
       #("instance_id", json.string(instance_id)),
       #("pid", json.int(lifecycle.os_pid())),
-      #("protocol", json.int(3)),
+      #("protocol", json.int(4)),
       #("api_digest", json.string(api_digest.digest)),
       #("state", json.string("ready")),
       #(

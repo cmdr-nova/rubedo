@@ -29,7 +29,7 @@ class ProviderTimeoutTest(unittest.TestCase):
             session = app.session(name="provider timeout test")
             app.prompt(session, "think hard").close()
             snapshot = app.idle(session, timeout=90)
-            with app.api(f"/sessions/{session}/context?view=requests") as response:
+            with app.api(f"/sessions/{session}/requests") as response:
                 rows = json.load(response)["items"]
         errors = [
             line["text"]

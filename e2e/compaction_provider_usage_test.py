@@ -10,7 +10,7 @@ from harness import Albedo, Provider, Reply, error, exclusive, text
 class CompactionProviderUsageTest(unittest.TestCase):
     def session_with_window(self, app, tokens=50000):
         session = app.session()
-        route = f"/sessions/{session}?view=configuration"
+        route = f"/sessions/{session}/configuration"
         with app.api(route) as response:
             etag = response.headers["ETag"]
         app.api(
@@ -324,8 +324,8 @@ class CompactionProviderUsageTest(unittest.TestCase):
             for prompt in ("older one", "older two", "older three"):
                 app.prompt(session, prompt).close()
                 app.idle(session)
-            with app.api(f"/sessions/{session}/compaction", {}) as response:
-                self.assertEqual(json.load(response)["state"], "compacted")
+            response = app.compact(session, {})
+            self.assertEqual(response["state"], "compacted")
             app.idle(session)
             # Compaction made no call: the footer's counts are the strategy's
             # size, and say so, not a call's own report.
@@ -344,7 +344,7 @@ class CompactionProviderUsageTest(unittest.TestCase):
             size = observations[-1]["size"]
             self.assertIsNone(size["measured"])
             self.assertEqual(size["estimated"]["correction"]["state"], "calibrated")
-            route = f"/sessions/{session}?view=configuration"
+            route = f"/sessions/{session}/configuration"
             with app.api(route) as response:
                 etag = response.headers["ETag"]
             app.api(

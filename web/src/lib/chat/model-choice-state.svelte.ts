@@ -73,8 +73,8 @@ class ModelChoiceLane {
   private async applyChoice(request: PendingChoice) {
     let failure: { code: string | null; message: string } | null = null;
     try {
-      await configureSession(request.sessionId, request.choice);
-      await sessions.refresh();
+      const saved = await configureSession(request.sessionId, request.choice);
+      sessions.applyConfiguration(saved);
     } catch (error) {
       failure = {
         code: error instanceof ApiError ? error.code : null,

@@ -113,8 +113,8 @@ func PatchSessionCompactionStrategy(ctx context.Context, conn *Connection, sessi
 			changes[name] = &disabled
 		}
 	}
-	body := map[string]any{"selection": map[string]any{"extensions": changes}}
-	params := &protocol.PatchSessionParams{View: "configuration", IfMatch: configuration.ETag}
+	body := protocol.SessionPatch{Selection: protocol.SetPatch(protocol.SelectionPatch{Extensions: protocol.SetNullablePatch(changes)})}
+	params := &protocol.PatchSessionParams{IfMatch: configuration.ETag}
 	headers := http.Header{}
 	if token != "" {
 		params.AlbedoAttachmentToken = &token

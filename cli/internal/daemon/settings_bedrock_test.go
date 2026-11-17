@@ -22,7 +22,7 @@ func TestBedrockAPISettingsRoundTrip(t *testing.T) {
 				if r.Method == http.MethodGet && r.URL.Path == "/settings" {
 					groups := map[string]any{}
 					for _, name := range []string{"providers", "mcp", "extensions", "extension_settings", "capabilities", "models", "ui"} {
-						groups[name] = map[string]any{"url": "/settings?group=" + name, "etag": `"` + name + `-1"`}
+						groups[name] = map[string]any{"url": "/settings/" + name, "etag": `"` + name + `-1"`}
 					}
 					_ = json.NewEncoder(w).Encode(map[string]any{
 						"providers":          map[string]any{"default_profile": "aws", "profiles": map[string]any{"aws": profile}},
@@ -36,7 +36,7 @@ func TestBedrockAPISettingsRoundTrip(t *testing.T) {
 					})
 					return
 				}
-				if r.Method != http.MethodPatch || r.URL.String() != "/settings?group=providers" || r.Header.Get("If-Match") != `"providers-1"` {
+				if r.Method != http.MethodPatch || r.URL.String() != "/settings/providers" || r.Header.Get("If-Match") != `"providers-1"` {
 					t.Errorf("wrong provider save: %s %s %v", r.Method, r.URL, r.Header)
 				}
 				var body map[string]any

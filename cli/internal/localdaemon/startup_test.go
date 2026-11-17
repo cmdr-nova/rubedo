@@ -49,7 +49,7 @@ func TestStartupHelperProcess(t *testing.T) {
 		if err != nil {
 			panic(err)
 		}
-		snapshot := fmt.Sprintf(`{"port":%d,"pid":%d,"token":"token","version":3,"build":"verified-build","digest":"verified-digest","instance_id":"instance-a"}`, listener.Addr().(*net.TCPAddr).Port, os.Getpid())
+		snapshot := fmt.Sprintf(`{"port":%d,"pid":%d,"token":"token","version":4,"build":"verified-build","digest":"verified-digest","instance_id":"instance-a"}`, listener.Addr().(*net.TCPAddr).Port, os.Getpid())
 		if err := os.WriteFile(filepath.Join(home, "daemon.json.tmp"), []byte(snapshot), 0600); err != nil {
 			panic(err)
 		}
@@ -138,7 +138,7 @@ func serveOnRecordedPort(home string, mode string) {
 		time.Sleep(startupDelay(time.Second))
 	}
 	ready.Store(true)
-	snapshot := fmt.Sprintf(`{"port":%d,"pid":%d,"token":"token","version":3,"build":"verified-build","digest":"verified-digest","instance_id":"instance-a"}`, old.Port, os.Getpid())
+	snapshot := fmt.Sprintf(`{"port":%d,"pid":%d,"token":"token","version":4,"build":"verified-build","digest":"verified-digest","instance_id":"instance-a"}`, old.Port, os.Getpid())
 	if err := os.WriteFile(filepath.Join(home, "daemon.json.tmp"), []byte(snapshot), 0600); err != nil {
 		panic(err)
 	}
@@ -232,7 +232,7 @@ func TestLaunchWaitsOutADeadDaemonsRecordWhenItsPortIsReused(t *testing.T) {
 			if mode == "reused-port-same-token" {
 				token = "token"
 			}
-			stale := fmt.Sprintf(`{"port":%d,"pid":%d,"token":%q,"version":3,"build":"verified-build","digest":"verified-digest"}`, port, os.Getpid()+1<<20, token)
+			stale := fmt.Sprintf(`{"port":%d,"pid":%d,"token":%q,"version":4,"build":"verified-build","digest":"verified-digest"}`, port, os.Getpid()+1<<20, token)
 			if err = os.WriteFile(filepath.Join(home, "daemon.json"), []byte(stale), 0600); err != nil {
 				t.Fatal(err)
 			}

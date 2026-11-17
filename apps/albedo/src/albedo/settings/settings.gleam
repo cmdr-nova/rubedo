@@ -1437,7 +1437,7 @@ fn validator(
   use etag <- result.try(group_etag(name, value, revisions))
   Ok(
     dict.from_list([
-      #("url", dynamic.string("/settings?group=" <> name)),
+      #("url", dynamic.string("/settings/" <> name)),
       #("etag", dynamic.string(etag)),
     ]),
   )

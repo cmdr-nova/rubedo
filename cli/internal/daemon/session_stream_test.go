@@ -19,7 +19,7 @@ func TestSessionReplayRejectsWholeBatchAndRetainsCursor(t *testing.T) {
 			var requests atomic.Int32
 			callbackCause := errors.New("consumer stopped")
 			conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/sessions/test" || r.Header.Get("Accept") != "text/event-stream" {
+				if r.URL.Path != "/sessions/test/events" || r.Header.Get("Accept") != "text/event-stream" {
 					t.Errorf("wrong subscription %s %s", r.URL, r.Header.Get("Accept"))
 				}
 				w.Header().Set("Content-Type", "text/event-stream")
@@ -35,7 +35,7 @@ func TestSessionReplayRejectsWholeBatchAndRetainsCursor(t *testing.T) {
 					events := []any{canonicalText(2, "uncommitted")}
 					switch failure {
 					case "invalid invalidate":
-						events = append(events, canonicalEvent("invalidate", 3, map[string]any{"kind": "unknown", "url": "/sessions/test"}))
+						events = append(events, canonicalEvent("invalidate", 3, map[string]any{"kind": "unknown", "url": "/sessions/test/events"}))
 						cursor = 3
 					case "gap":
 						events = []any{canonicalText(3, "gap")}

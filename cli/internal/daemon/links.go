@@ -46,7 +46,7 @@ func PrepareLinkMerge(ctx context.Context, conn *Connection, session Session, ot
 	if current.Value.GroupID == other.Value.GroupID {
 		return nil, fmt.Errorf("these workspaces already share a linked group")
 	}
-	params := protocol.MergeLinkGroupsParams{Workspace: current.Value.Workspace, View: "configuration", IfMatch: current.ETag}
+	params := protocol.MergeLinkGroupsParams{Workspace: current.Value.Workspace, IfMatch: current.ETag}
 	request, err := protocol.NewMergeLinkGroupsRequestWithBody("", &params, "application/json", nil)
 	if err != nil {
 		return nil, err

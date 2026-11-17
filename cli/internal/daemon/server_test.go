@@ -18,7 +18,7 @@ import (
 	"albedo/cli/internal/daemon/protocol"
 )
 
-const readyServer = `{"instance_id":"instance-a","protocol":3,"state":"ready","capabilities":{"durable_inputs":1,"session_replay":2,"collection_invalidation":1,"tool_progress":1},"build":"verified-build","digest":"verified-digest","extensions":[],"quota":[],"notices":[]}`
+const readyServer = `{"instance_id":"instance-a","protocol":4,"state":"ready","capabilities":{"durable_inputs":1,"session_replay":2,"collection_invalidation":1,"tool_progress":1},"build":"verified-build","digest":"verified-digest","extensions":[],"quota":[],"notices":[]}`
 
 func TestAttachDoesNotRedirectObservedShutdown(t *testing.T) {
 	for _, test := range []struct {
@@ -343,7 +343,7 @@ func TestOperationSurfacesRefreshFailureWithoutReplaying(t *testing.T) {
 			var operations, rediscoveries atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/server" {
-					_, _ = fmt.Fprint(w, `{"instance_id":"bad","protocol":3,"capabilities":null}`)
+					_, _ = fmt.Fprint(w, `{"instance_id":"bad","protocol":4,"capabilities":null}`)
 					return
 				}
 				operations.Add(1)

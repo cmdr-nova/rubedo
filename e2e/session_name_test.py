@@ -44,7 +44,7 @@ class _NamingCase(unittest.TestCase):
         app.idle(session)
 
     def configuration(self, app, session):
-        with app.api(f"/sessions/{session}?view=configuration") as response:
+        with app.api(f"/sessions/{session}/configuration") as response:
             json.load(response)
             return response.headers["ETag"]
 
@@ -410,9 +410,7 @@ class GeneratedTitleTests(_NamingCase):
                     if not stale:
 
                         def cancelled():
-                            with app.api(
-                                f"/sessions/{session}/context?view=requests"
-                            ) as resp:
+                            with app.api(f"/sessions/{session}/requests") as resp:
                                 return any(
                                     r["kind"] == "title" and r["outcome"] == "failed"
                                     for r in json.load(resp)["items"]
@@ -525,9 +523,9 @@ class GeneratedTitleTests(_NamingCase):
             wait_until(
                 lambda: any(
                     r["kind"] == "title" and r["outcome"] == "failed"
-                    for r in json.load(
-                        app.api(f"/sessions/{session}/context?view=requests")
-                    )["items"]
+                    for r in json.load(app.api(f"/sessions/{session}/requests"))[
+                        "items"
+                    ]
                 ),
                 10,
                 "initial title request did not settle",

@@ -199,11 +199,15 @@ class EventsTest(unittest.TestCase):
                 reject=("left",),
             )
             app.idle(sessions["right"])
-            resource = f"/sessions/{sessions['right']}?view=configuration"
+            resource = f"/sessions/{sessions['right']}/configuration"
             with app.api(resource) as response:
                 validator = response.getheader("ETag")
                 response.read()
-            app.api(resource, method="DELETE", headers={"If-Match": validator}).close()
+            app.api(
+                resource.removesuffix("/configuration"),
+                method="DELETE",
+                headers={"If-Match": validator},
+            ).close()
             self.until(
                 connection,
                 lambda reply: reply == {"key": "right", "end": True},

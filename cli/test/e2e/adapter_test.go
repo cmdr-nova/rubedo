@@ -15,6 +15,7 @@ import (
 
 	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/daemon/protocol"
 	"albedo/cli/internal/tui"
 
 	tea "charm.land/bubbletea/v2"
@@ -409,9 +410,9 @@ func TestAttachedWebhookScreenCreatesConfiguresDisablesAndDeletesHook(t *testing
 			t.Error(err)
 		}
 	})
-	for _, patch := range []daemon.WebhookPatch{
-		{SignatureHeader: new("x-typed-signature"), SignaturePrefix: new("typed=")},
-		{Enabled: new(false)}, {Enabled: new(true)},
+	for index, patch := range []daemon.WebhookPatch{
+		{SignatureHeader: protocol.SetPatch("x-typed-signature"), SignaturePrefix: protocol.SetPatch("typed=")},
+		{Enabled: protocol.SetPatch(false)}, {Enabled: protocol.SetPatch(true)},
 	} {
 		updated, err := daemon.EditWebhook(t.Context(), attached, hook.ID, hook.ETag, patch)
 		if err != nil {
@@ -420,7 +421,7 @@ func TestAttachedWebhookScreenCreatesConfiguresDisablesAndDeletesHook(t *testing
 		if updated.Hook == nil || updated.Hook.ID != hook.ID || updated.Hook.Session != session.ID || updated.Hook.Revision == hook.Revision || updated.Hook.Header != "x-typed-signature" || updated.Hook.Prefix != "typed=" {
 			t.Fatalf("typed edit lost updated configuration: %+v", updated)
 		}
-		if patch.Enabled != nil && updated.Hook.Enabled != *patch.Enabled {
+		if updated.Hook.Enabled != (index != 1) {
 			t.Fatalf("typed edit lost enabled state: %+v", updated)
 		}
 		hook = updated.Hook
@@ -516,5 +517,38 @@ func TestAttachedWebhookScreenCreatesConfiguresDisablesAndDeletesHook(t *testing
 	}
 	if page.Error != "" {
 		t.Fatal(page.Error)
+	}
+}
+
+func TestDeclaredCompactionUsesReceiptWorkflow(t *testing.T) {
+	profile := providerRoute(t, echoReply)
+	t.Parallel()
+	connection := conn(t)
+	session, err := daemon.CreateSession(t.Context(), connection, daemon.CreateSessionRequest{Workspace: t.TempDir(), Provider: profile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commands, err := daemon.ListSessionCommands(t.Context(), connection, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := slices.IndexFunc(commands, func(command daemon.SessionCommand) bool { return command.Name == "/compact" })
+	if index < 0 {
+		t.Fatal("missing compaction command")
+	}
+	command := commands[index]
+	if command.Operation.OperationID != "putCompaction" || len(command.Arguments) != 1 || command.Arguments[0].Name != "strategy" {
+		t.Fatalf("wrong client declaration: %+v", command)
+	}
+	outcome, err := daemon.InvokeDeclaredCommand(t.Context(), connection, session, command, map[string]json.RawMessage{"strategy": json.RawMessage(`"rolling"`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report protocol.CompactionResult
+	if err := json.Unmarshal(outcome.Result, &report); err != nil {
+		t.Fatal(err)
+	}
+	if !report.Failed() || !report.SelectionApplied {
+		t.Fatalf("lost compaction outcome: %+v", report)
 	}
 }

@@ -377,8 +377,8 @@ class GithubCopilotTests(unittest.TestCase):
         self.ask(app, session, "second question")
         provider.script = lambda _: text("older conversation summary")
         before = len(provider.requests)
-        with app.api(f"/sessions/{session}/compaction", {}) as response:
-            self.assertEqual(json.load(response)["state"], "compacted")
+        response = app.compact(session, {})
+        self.assertEqual(response["state"], "compacted")
         self.assertTrue(
             any(
                 message.get("reasoning_text") == thought

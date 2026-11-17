@@ -112,20 +112,19 @@ class SessionDeleteTests(unittest.TestCase):
         return session
 
     def compact(self, session, strategy):
-        with self.app.api(
-            f"/sessions/{session}/compaction",
-            {"strategy": strategy},
-        ) as response:
-            self.assertEqual(json.load(response)["state"], "compacted")
+        response = self.app.compact(session, {"strategy": strategy})
+        self.assertEqual(response["state"], "compacted")
         self.app.idle(session)
 
     def delete_session(self, session):
-        resource = f"/sessions/{session}?view=configuration"
+        resource = f"/sessions/{session}/configuration"
         with self.app.api(resource) as response:
             validator = response.getheader("ETag")
             response.read()
         with self.app.api(
-            resource, method="DELETE", headers={"If-Match": validator}
+            resource.removesuffix("/configuration"),
+            method="DELETE",
+            headers={"If-Match": validator},
         ) as response:
             self.assertEqual(json.load(response)["state"], "complete")
 
@@ -182,7 +181,7 @@ class SessionDeleteTests(unittest.TestCase):
 
         self.provider.script = held
         session = self.app.session()
-        resource = f"/sessions/{session}?view=configuration"
+        resource = f"/sessions/{session}/configuration"
         with self.app.api(resource) as response:
             revision = response.headers["ETag"]
             response.read()
@@ -198,7 +197,11 @@ class SessionDeleteTests(unittest.TestCase):
             revision = response.headers["ETag"]
             response.read()
         with self.assertRaises(urllib.error.HTTPError) as caught:
-            self.app.api(resource, method="DELETE", headers={"If-Match": revision})
+            self.app.api(
+                resource.removesuffix("/configuration"),
+                method="DELETE",
+                headers={"If-Match": revision},
+            )
         self.assertEqual(caught.exception.code, 409)
         release.set()
         self.app.idle(session)
@@ -213,7 +216,11 @@ class SessionDeleteTests(unittest.TestCase):
         ) as response:
             response.read()
         with self.assertRaises(urllib.error.HTTPError) as caught:
-            self.app.api(resource, method="DELETE", headers={"If-Match": revision})
+            self.app.api(
+                resource.removesuffix("/configuration"),
+                method="DELETE",
+                headers={"If-Match": revision},
+            )
         self.assertEqual(caught.exception.code, 412)
         with self.app.api(f"/sessions/{session}") as response:
             self.assertEqual(json.load(response)["name"], "changed before deletion")

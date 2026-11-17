@@ -3,7 +3,6 @@
 import json
 import unittest
 import urllib.error
-from urllib.parse import urlencode
 
 from harness import Albedo, Provider, exclusive, operation_id, python, Reply, text
 
@@ -145,15 +144,12 @@ class ContextTest(unittest.TestCase):
             parts = [
                 self.read(
                     self.route
-                    + "?"
-                    + urlencode(
-                        {
-                            "view": "section",
-                            "snapshot_id": snapshot["snapshot_id"],
-                            "section_id": section["id"],
-                            "page": page,
-                        }
-                    )
+                    + "/"
+                    + snapshot["snapshot_id"]
+                    + "/sections/"
+                    + section["id"]
+                    + "?page="
+                    + str(page)
                 )
                 for page in range(section["page_count"])
             ]
@@ -189,7 +185,7 @@ class ContextTest(unittest.TestCase):
 
         session, response = create(50000)
         response.close()
-        configuration = f"/sessions/{session}?view=configuration"
+        configuration = f"/sessions/{session}/configuration"
         with self.app.api(configuration) as response:
             self.assertEqual(json.load(response)["context_window"], 50000)
             etag = response.headers["ETag"]
@@ -277,11 +273,11 @@ class ContextTest(unittest.TestCase):
             return next(item for item in models if item["id"] == "fixture")
 
         def save(value):
-            with self.app.api("/settings?group=models") as response:
+            with self.app.api("/settings/models") as response:
                 etag = response.headers["ETag"]
                 response.read()
             with self.app.api(
-                "/settings?group=models",
+                "/settings/models",
                 {"compact_at": {fixture()["cap_key"]: value}},
                 method="PATCH",
                 headers={"If-Match": etag},
@@ -355,15 +351,12 @@ class ContextTest(unittest.TestCase):
         for page in range(history["page_count"]):
             part = self.read(
                 self.route
-                + "?"
-                + urlencode(
-                    {
-                        "view": "section",
-                        "snapshot_id": snapshot["snapshot_id"],
-                        "section_id": "history",
-                        "page": page,
-                    }
-                )
+                + "/"
+                + snapshot["snapshot_id"]
+                + "/sections/"
+                + "history"
+                + "?page="
+                + str(page)
             )
             self.assertLessEqual(len(part["text"]), 8000)
             self.assertLessEqual(len(part["text"].encode()), 32000)
@@ -387,7 +380,7 @@ class ContextTest(unittest.TestCase):
             headers={"If-Match": resource["etag"]},
         ) as response:
             changed = json.load(response)
-        self.assertEqual(changed["session"]["model"], "changed-model")
+        self.assertEqual(changed["resource"]["value"]["model"], "changed-model")
         pending = self.read(self.route)
         self.assertEqual(pending["state"], "pending")
         self.assertIsNone(pending["snapshot_id"])
@@ -488,15 +481,12 @@ class ContextReplayTest(unittest.TestCase):
                                 for index in range(section["page_count"]):
                                     with app.api(
                                         route
-                                        + "?"
-                                        + urlencode(
-                                            {
-                                                "view": "section",
-                                                "snapshot_id": summary["snapshot_id"],
-                                                "section_id": section["id"],
-                                                "page": index,
-                                            }
-                                        )
+                                        + "/"
+                                        + summary["snapshot_id"]
+                                        + "/sections/"
+                                        + section["id"]
+                                        + "?page="
+                                        + str(index)
                                     ) as response:
                                         parts.append(json.load(response)["text"])
                                 contents[section["id"]] = "".join(parts)
@@ -514,15 +504,12 @@ class ContextReplayTest(unittest.TestCase):
                         with self.assertRaises(urllib.error.HTTPError) as obsolete:
                             app.api(
                                 route
-                                + "?"
-                                + urlencode(
-                                    {
-                                        "view": "section",
-                                        "snapshot_id": first["snapshot_id"],
-                                        "section_id": first["sections"][0]["id"],
-                                        "page": 0,
-                                    }
-                                )
+                                + "/"
+                                + first["snapshot_id"]
+                                + "/sections/"
+                                + first["sections"][0]["id"]
+                                + "?page="
+                                + str(0)
                             )
                         self.assertEqual(obsolete.exception.code, 410)
                         self.assertEqual(

@@ -836,7 +836,9 @@ class ToolProgressTests(unittest.TestCase):
                 probe.call("session_removed_json", arguments)["watchers"], 0
             )
             before = probe.call("progress_json", arguments)
-            sockets = [unread_stream(app, f"/sessions/{session}") for _ in range(10)]
+            sockets = [
+                unread_stream(app, f"/sessions/{session}/events") for _ in range(10)
+            ]
             for connection in sockets:
                 self.addCleanup(connection.close)
             after = probe.call("progress_json", arguments)

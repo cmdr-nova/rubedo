@@ -129,7 +129,7 @@ class StreamReplayTest(unittest.TestCase):
                 )
             with self.assertRaises(urllib.error.HTTPError) as caught:
                 app.api(
-                    f"/sessions/{session}?after_generation={other_generation}&after_seq={old['cursor']}&tail=2",
+                    f"/sessions/{session}/events?after_generation={other_generation}&after_seq={old['cursor']}&tail=2",
                     headers={"Accept": "text/event-stream"},
                 )
             self.assertEqual(caught.exception.code, 503)

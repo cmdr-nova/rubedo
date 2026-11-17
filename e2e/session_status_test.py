@@ -36,7 +36,7 @@ class Stream:
         )
         self.connection.request(
             "GET",
-            f"/sessions/{session}?tail=0",
+            f"/sessions/{session}/events?tail=0",
             headers={
                 "Authorization": "Bearer " + app.connection["token"],
                 "Accept": "text/event-stream",
@@ -295,7 +295,7 @@ class RuntimeStallTests(unittest.TestCase):
             try:
                 readers = [
                     threading.Thread(target=read, args=(view,))
-                    for view in ("", "?view=status")
+                    for view in ("", "/status")
                 ]
                 for reader in readers:
                     reader.start()
@@ -305,8 +305,8 @@ class RuntimeStallTests(unittest.TestCase):
             for reader in readers:
                 reader.join(30)
             self.assertEqual(reads[""][0], 200, reads[""])
-            self.assertEqual(reads["?view=status"][0], 200, reads["?view=status"])
-            self.assertEqual(reads["?view=status"][1]["kernel"]["state"], "none")
+            self.assertEqual(reads["/status"][0], 200, reads["/status"])
+            self.assertEqual(reads["/status"][1]["kernel"]["state"], "none")
 
 
 if __name__ == "__main__":

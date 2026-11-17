@@ -157,6 +157,7 @@ pub type CompactionReport {
 
 pub type Work {
   Compaction(
+    action_id: Option(String),
     reply: process.Subject(Result(CompactionReport, Refusal)),
     report: CompactionReport,
   )

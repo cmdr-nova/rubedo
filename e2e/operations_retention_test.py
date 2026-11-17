@@ -46,11 +46,11 @@ class OperationRetentionTests(InputScenario):
         self.fail("terminal receipt did not expire")
 
     def delete(self, session):
-        with self.app.api(f"/sessions/{session}?view=configuration") as response:
+        with self.app.api(f"/sessions/{session}/configuration") as response:
             validator = response.getheader("ETag")
             response.read()
         with self.app.api(
-            f"/sessions/{session}?view=configuration",
+            f"/sessions/{session}",
             method="DELETE",
             headers={"If-Match": validator},
         ) as response:

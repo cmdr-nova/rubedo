@@ -37,6 +37,7 @@ import albedo/runtime/catalog as session_catalog
 import albedo/runtime/state as runtime_state
 import albedo/session/child_failure
 import albedo/session/command_state
+import albedo/session/compaction_action
 import albedo/session/family
 import albedo/session/inbox
 import albedo/session/session/creation as session_creation
@@ -182,7 +183,7 @@ pub type Summary {
 
 /// The live facts a watching client keeps current: no configuration, no
 /// history, and no composition read once the stream has published the
-/// sidebars. What `GET /sessions/{id}?view=status` answers.
+/// sidebars. What `GET /sessions/{id}/status` answers.
 pub type StatusRead {
   StatusRead(
     id: String,
@@ -458,7 +459,16 @@ pub type Message {
   )
   /// A background call's worker finished.
   BackgroundFinished(String, Int, Result(compaction.Answer, String))
-  Compact(Option(String), Subject(Result(turn.CompactionReport, Refusal)))
+  Compact(
+    Option(String),
+    Option(String),
+    Subject(Result(turn.CompactionReport, Refusal)),
+  )
+  AdmitCompaction(
+    String,
+    Option(String),
+    Subject(Result(operations.Receipt, Refusal)),
+  )
   ReloadData(Subject(Result(session_extensions.Reloaded, String)))
   /// An extension asks for a refresh and gives its reason; see
   /// `extension.Session`.
@@ -585,15 +595,22 @@ pub fn start(
     albedo_process.label("albedo_session", info.id)
     // The one write a start waits for: registration is ordered with deletion
     // claims on the writer. Orphaned shell commands end in the same turn.
-    use _ <- result.try(
+    use interrupted <- result.try(
       store.query(runtime.ledger(host), fn(db) {
+        use active <- result.try(operations.active_compaction_in(db, info.id))
         use _ <- result.try(
           family.open_in(db, info.id) |> result.map_error(refusal.explain),
         )
         live_register(info.id, self)
-        shell_commands.interrupt_orphans_in(db, info.id)
+        use _ <- result.try(shell_commands.interrupt_orphans_in(db, info.id))
+        use _ <- result.try(operations.interrupt_compactions_in(db, info.id))
+        Ok(active)
       }),
     )
+    let info = case interrupted {
+      True -> session_info.Info(..info, stage: session_info.Interrupted)
+      False -> info
+    }
     // Watched before the read, so a move finishing in between still lands.
     moves.watch(info.id, fn(record) {
       process.send(self, MovedAway(moves.refusal(record).detail))
@@ -2519,19 +2536,55 @@ fn handle(
         False ->
           actor.continue(session_extensions.refresh_requested(state, reason))
       }
-    Compact(strategy, reply) ->
+    AdmitCompaction(id, strategy, reply) -> {
+      let request = compaction_action.request(id, state.info.id, strategy)
+      let admitted = {
+        use previous <- result.try(operations.check(
+          runtime.ledger(state.host),
+          request,
+        ))
+        case previous {
+          Some(receipt) -> Ok(#(receipt, False))
+          None -> {
+            use _ <- result.try(case busy(state) {
+              True -> Error(refusal.Busy("session must be idle to compact"))
+              False -> Ok(Nil)
+            })
+            store.query(runtime.ledger(state.host), fn(db) {
+              operations.admit_compaction_in(
+                db,
+                request,
+                compaction_action.receipt(id, state.info.id, "running", None),
+              )
+            })
+          }
+        }
+      }
+      case admitted {
+        Error(error) -> answer(state, reply, Error(error))
+        Ok(#(receipt, False)) -> answer(state, reply, Ok(receipt))
+        Ok(#(receipt, True)) -> {
+          process.send(reply, Ok(receipt))
+          handle(state, Compact(strategy, Some(id), process.new_subject()))
+        }
+      }
+    }
+    Compact(strategy, action_id, reply) ->
       case busy(state) {
-        True ->
-          answer(
+        True -> {
+          finish_compaction(
             state,
+            action_id,
             reply,
             Error(refusal.Busy("session must be idle to compact")),
           )
+          actor.continue(state)
+        }
         False ->
           // Compaction needs the composition, not a kernel.
-          case turn_or_park(state, Compact(strategy, reply)) {
+          case turn_or_park(state, Compact(strategy, action_id, reply)) {
             Error(state) -> actor.continue(state)
-            Ok(state) -> compact(state, strategy, reply)
+            Ok(state) -> compact(state, strategy, action_id, reply)
           }
       }
     StopJob(id, reply) ->
@@ -2654,11 +2707,14 @@ fn handle(
               )
             view.Compacted(observed, evicted, summary) -> {
               let activity = case turn.running(state.activity) {
-                Some(turn.Run(work: turn.Compaction(reply, report), ..) as run) ->
+                Some(
+                  turn.Run(work: turn.Compaction(action_id, reply, report), ..) as run,
+                ) ->
                   turn.Running(
                     turn.Run(
                       ..run,
                       work: turn.Compaction(
+                        action_id,
                         reply,
                         turn.CompactionReport(
                           ..report,
@@ -3146,7 +3202,7 @@ fn handle(
             }
             |> session_state.invalidate(
               view.StaleContext,
-              "/sessions/" <> state.info.id <> "/context?view=summary",
+              "/sessions/" <> state.info.id <> "/context",
             )
           }
           False -> state
@@ -4675,8 +4731,13 @@ fn kernel_opened(
             Resume ->
               session_state.State(..state, activity: turn.Resting)
               |> session_state.emit(view.error(why))
-            Compact(_, reply) -> {
-              process.send(reply, Error(refusal.Unavailable(why)))
+            Compact(_, action_id, reply) -> {
+              finish_compaction(
+                state,
+                action_id,
+                reply,
+                Error(refusal.Unavailable(why)),
+              )
               state
             }
             AcquireKernel(_, reply) -> {
@@ -4900,7 +4961,7 @@ pub fn compact_session(
   session: Session,
   strategy: Option(String),
 ) -> Result(turn.CompactionReport, Refusal) {
-  actor_call.try_call(session, 185_000, Compact(strategy, _))
+  actor_call.try_call(session, 185_000, Compact(strategy, None, _))
   |> result.replace_error(refusal.Unavailable(
     "compaction response unavailable; inspect session context",
   ))
@@ -4910,6 +4971,7 @@ pub fn compact_session(
 fn compact(
   state: State,
   strategy: Option(String),
+  action_id: Option(String),
   reply: Subject(Result(turn.CompactionReport, Refusal)),
 ) -> actor.Next(State, Message) {
   // The switch keeps its state even when compaction then fails: the runtime
@@ -4966,12 +5028,15 @@ fn compact(
     Ok(#(state, kernel, client, strategy, history, run_id))
   }
   case prepared {
-    Error(error) ->
-      answer(
+    Error(error) -> {
+      finish_compaction(
         state,
+        action_id,
         reply,
         Ok(turn.CompactionReport(..report, failure: Some(error))),
       )
+      actor.continue(state)
+    }
     Ok(#(state, kernel, client, strategy, history, run_id)) ->
       actor.continue(start_worker(
         state,
@@ -4979,6 +5044,7 @@ fn compact(
         client,
         session_run.Given(history),
         turn.Compaction(
+          action_id,
           reply,
           turn.CompactionReport(..report, effective_strategy: Some(strategy)),
         ),
@@ -5030,14 +5096,14 @@ fn select_strategy(
                 Ok(_) -> {
                   let base = "/sessions/" <> state.info.id
                   bus.invalidate(
-                    [base, base <> "?view=configuration", base <> "/catalog"],
+                    [base, base <> "/configuration", base <> "/catalog"],
                     [state.info.id],
                     False,
                   )
                   state
                   |> session_state.invalidate(
                     view.StaleSettings,
-                    base <> "?view=configuration",
+                    base <> "/configuration",
                   )
                   |> session_state.invalidate(
                     view.StaleCatalog,
@@ -5396,14 +5462,16 @@ fn finished_turn(
     _, _, _, _ -> state
   }
   case run.work {
-    turn.Compaction(reply, report) -> {
+    turn.Compaction(action_id, reply, report) -> {
       let failure = case persisted, run.cancelled, outcome {
         Error(error), _, _ -> Some(error)
         _, True, _ -> Some("compaction interrupted")
         _, _, Error(error) -> Some(error)
         _, _, Ok(_) -> None
       }
-      process.send(
+      finish_compaction(
+        state,
+        action_id,
         reply,
         Ok(
           turn.CompactionReport(
@@ -5727,7 +5795,7 @@ fn spend_of(state: State) -> Option(types.Cost) {
 fn report_end(state: State, run: turn.Run) -> Nil {
   case run.work {
     turn.Turn(..) -> observe(state, extension.TurnEnded(run.cancelled))
-    turn.Compaction(_, turn.CompactionReport(observation: Some(_), ..)) ->
+    turn.Compaction(_, _, turn.CompactionReport(observation: Some(_), ..)) ->
       observe(state, extension.Compacted)
     turn.Compaction(..) -> Nil
     turn.Background(_) | turn.Summary(..) -> Nil
@@ -6070,7 +6138,7 @@ fn workspace_changed(state: State) -> State {
   bus.invalidate(
     [
       "/sessions/" <> state.info.id,
-      "/sessions/" <> state.info.id <> "?view=configuration",
+      "/sessions/" <> state.info.id <> "/configuration",
     ],
     [state.info.id],
     False,
@@ -6079,7 +6147,7 @@ fn workspace_changed(state: State) -> State {
   |> session_state.invalidate(view.StaleSession, "/sessions/" <> state.info.id)
   |> session_state.invalidate(
     view.StaleSettings,
-    "/sessions/" <> state.info.id <> "?view=configuration",
+    "/sessions/" <> state.info.id <> "/configuration",
   )
 }
 
@@ -6167,8 +6235,13 @@ fn workspace_reset(
             state
           }
           StartQueued -> failed_queued(state, error)
-          Compact(_, reply) -> {
-            process.send(reply, Error(refusal.Unavailable(error)))
+          Compact(_, action_id, reply) -> {
+            finish_compaction(
+              state,
+              action_id,
+              reply,
+              Error(refusal.Unavailable(error)),
+            )
             state
           }
           _ -> {
@@ -7189,5 +7262,48 @@ fn ask_side(
           answer(publish_side(state, exchange), reply, Ok(exchange))
         }
       }
+  }
+}
+
+/// Admission returns before the worker finishes. The durable receipt owns
+/// recovery, so losing this caller does not cancel accepted compaction.
+pub fn admit_compaction(
+  session: Session,
+  id: String,
+  strategy: Option(String),
+) -> Result(operations.Receipt, Refusal) {
+  actor_call.try_call(session, 5000, AdmitCompaction(id, strategy, _))
+  |> result.replace_error(refusal.Unavailable(
+    "compaction admission response unavailable; read the action receipt",
+  ))
+  |> result.flatten
+}
+
+fn finish_compaction(
+  state: State,
+  action_id: Option(String),
+  reply: Subject(Result(turn.CompactionReport, Refusal)),
+  outcome: Result(turn.CompactionReport, Refusal),
+) -> Nil {
+  let saved = case action_id {
+    None -> Ok(Nil)
+    Some(id) -> {
+      let #(status, report) = case outcome {
+        Ok(report) -> #("completed", Some(report))
+        Error(_) -> #("interrupted", None)
+      }
+      store.query(runtime.ledger(state.host), fn(db) {
+        operations.finish_compaction_in(
+          db,
+          id,
+          compaction_action.receipt(id, state.info.id, status, report),
+        )
+      })
+    }
+  }
+  case action_id, saved {
+    None, Ok(_) -> process.send(reply, outcome)
+    None, Error(error) -> process.send(reply, Error(refusal.Unavailable(error)))
+    Some(_), _ -> Nil
   }
 }

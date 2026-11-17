@@ -42,7 +42,7 @@ async def check(ui: kit.Review) -> None:
         )
 
     before = await api("GET", "/sessions?scope=roots&limit=200")
-    original = await api("GET", "/settings?group=extensions")
+    original = await api("GET", "/settings/extensions")
     await ui.key(",", kit.CTRL)
     await click("extensions")
     await node("switch", "skills for all sessions")
@@ -95,20 +95,16 @@ async def check(ui: kit.Review) -> None:
         await click("skills for all sessions")
         await click("confirm")
         await node("switch", "skills for all sessions")
-        assert (await api("GET", "/settings?group=extensions"))["defaults"][
-            "skills"
-        ] is False
+        assert (await api("GET", "/settings/extensions"))["defaults"]["skills"] is False
         assert await api("GET", "/sessions?scope=roots&limit=200") == before
         print("PASS toggles change only global defaults")
 
-        await api("PATCH", "/settings?group=extensions", {"defaults": {"skills": True}})
+        await api("PATCH", "/settings/extensions", {"defaults": {"skills": True}})
         await click("skills for all sessions")
         await click("confirm")
         await node("switch", "skills for all sessions")
         assert await feedback("configuration changed")
-        assert (await api("GET", "/settings?group=extensions"))["defaults"][
-            "skills"
-        ] is True
+        assert (await api("GET", "/settings/extensions"))["defaults"]["skills"] is True
         print("PASS stale writes refresh rather than overwrite global choices")
 
         await ui.page.fill(await node("searchbox", "search extensions"), "commands")
@@ -118,15 +114,12 @@ async def check(ui: kit.Review) -> None:
         assert await ui.js(
             "[...document.querySelectorAll('.extensions .error')].some(el => /requir|depend/i.test(el.textContent))"
         )
-        assert (
-            "commands"
-            not in (await api("GET", "/settings?group=extensions"))["defaults"]
-        )
+        assert "commands" not in (await api("GET", "/settings/extensions"))["defaults"]
         print("PASS dependency refusal leaves the global selection unchanged")
         assert not await ui.errors(), await ui.errors()
     finally:
         await api(
             "PATCH",
-            "/settings?group=extensions",
+            "/settings/extensions",
             {"defaults": {"skills": original["defaults"].get("skills")}},
         )

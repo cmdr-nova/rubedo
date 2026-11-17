@@ -13,6 +13,11 @@ representations.
 projects session reads. [Session ownership](../robot-docs/sessions.md) describes
 the actor behind them.
 
+Protocol 4 uses separate operations for the snapshot at `/sessions/{id}`,
+configuration at `/sessions/{id}/configuration`, live status at
+`/sessions/{id}/status`, and SSE at `/sessions/{id}/events`. The old `view`
+selectors and snapshot-route SSE negotiation are not supported.
+
 Each summary captures its live status, progress, activity, and cursor together.
 A family address stays stable when a display name changes. Configuration has a
 separate canonical resource and validator, so unrelated live progress does not
@@ -57,7 +62,7 @@ descendants. `search` matches display names and ID prefixes.
 activity, and ID. Pinned state remains available for client grouping.
 
 The CLI's prompt, read, send, and stop workflows resolve a full lowercase UUIDv7
-with `GET /sessions/{id}?view=configuration`, including child sessions. Only
+with `GET /sessions/{id}/configuration`, including child sessions. Only
 shortened IDs search the root-session collection and require an unambiguous
 match.
 
@@ -143,14 +148,14 @@ configuration view does not accept `tail` or stream cursor parameters.
 
 ## Changes, visits, and deletion
 
-`GET /sessions/{session_id}?view=configuration` returns only editable metadata,
+`GET /sessions/{session_id}/configuration` returns only editable metadata,
 preferences, overrides, and revision, with a strong `ETag`. Family membership is
 not configuration: the family revision appears only on the session
 representation (and its summary), so a child spawning, closing, or being deleted
 never makes a client's observed configuration stale. A workspace move and a
 subtree deletion send the family revision that read observed alongside the
 configuration `ETag`. The full session read embeds this same value and validator
-for an edit. `PATCH /sessions/{session_id}?view=configuration` accepts `name`,
+for an edit. `PATCH /sessions/{session_id}/configuration` accepts `name`,
 `provider_profile`, `model`, `effort`, `preferences`, and `selection`. An empty
 or null name restores the automatic title for a root, or the original family
 name for a child. A name the model chose with `/rename` is that automatic title,
@@ -223,7 +228,7 @@ counts one deliberate attachment. Repeating the UUIDv7 returns the same count
 without incrementing it again. Background refreshes do not create visits. Reads
 never change opens. Deleted sessions cannot be revived by a visit.
 
-`DELETE /sessions/{session_id}?view=configuration` defaults to `scope=leaf`. It
+`DELETE /sessions/{session_id}/configuration` defaults to `scope=leaf`. It
 requires the configuration `If-Match`, an idle session, and no children.
 `scope=subtree` also requires the `family_revision` query parameter from the
 session read. The daemon captures exactly that membership, prevents new child

@@ -10,6 +10,11 @@ the canonical OpenAPI document.
   [`digest.gen.go`](../../internal/daemon/protocol/digest.gen.go), and the
   daemon's
   [`api_digest.gleam`](../../../apps/albedo/src/albedo/http/api_digest.gleam).
+- [`patches.go`](patches.go) emits patch-only presence fields and containing
+  serializers in `patches.gen.go`; response fields keep their ordinary types.
+- [`metadata.go`](metadata.go) emits open problem constants, operation recovery
+  helpers, and audience reference pages from the canonical operation metadata.
+  Audience grouping does not change authorization.
 - The generator adapts schemas for Go code generation. The daemon adapter owns
   response decoding and SSE framing.
 

@@ -464,12 +464,14 @@ class ShellCommandTests(unittest.TestCase):
         wait_until(
             lambda: self.capture(command_id).exists(), 10, "capture never started"
         )
-        resource = f"/sessions/{self.session}?view=configuration"
+        resource = f"/sessions/{self.session}/configuration"
         with self.app.api(resource) as response:
             validator = response.getheader("ETag")
             response.read()
         with self.app.api(
-            resource, method="DELETE", headers={"If-Match": validator}
+            resource.removesuffix("/configuration"),
+            method="DELETE",
+            headers={"If-Match": validator},
         ) as response:
             self.assertEqual(json.load(response)["state"], "complete")
         wait_until(

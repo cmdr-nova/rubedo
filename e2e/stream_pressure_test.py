@@ -104,7 +104,7 @@ class StreamPressureTest(unittest.TestCase):
             self.probe.call("removed_json"), {"subscribers": 0, "queues": 0}
         )
         session = self.app.session()
-        connection = unread_stream(self.app, f"/sessions/{session}")
+        connection = unread_stream(self.app, f"/sessions/{session}/events")
         connection.close()
         measured = self.probe.call(
             "session_removed_json", f"[<<{json.dumps(session)}>>]"
@@ -158,7 +158,7 @@ class StreamPressureTest(unittest.TestCase):
     def test_stalled_session_has_one_wake_and_reconnect_resets_durable_history(self):
         session = self.app.session()
         before = self.app.stream_page(session)
-        connection = unread_stream(self.app, f"/sessions/{session}")
+        connection = unread_stream(self.app, f"/sessions/{session}/events")
         self.addCleanup(connection.close)
         self.provider.chunk_size = 4096
         self.provider.script = lambda _: text("session pressure " * 250000, delay=0.002)

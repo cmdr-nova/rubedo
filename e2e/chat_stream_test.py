@@ -20,7 +20,7 @@ class ChatStreamTest(unittest.TestCase):
         self.addCleanup(self.provider.close)
 
     def request_row(self, app, session):
-        with app.api(f"/sessions/{session}/context?view=requests") as response:
+        with app.api(f"/sessions/{session}/requests") as response:
             [row] = json.load(response)["items"]
         return row
 
@@ -163,7 +163,7 @@ class ChatStreamTest(unittest.TestCase):
             session = app.session()
             app.prompt(session, "think").close()
             app.idle(session)
-            route = f"/sessions/{session}?view=configuration"
+            route = f"/sessions/{session}/configuration"
             with app.api(route) as response:
                 etag = response.headers["ETag"]
             app.api(
@@ -220,7 +220,7 @@ class ChatStreamTest(unittest.TestCase):
             app.prompt(session, "answer me").close()
             app.idle(session)
             self.assertEqual(len(self.provider.requests), 3)
-            with app.api(f"/sessions/{session}/context?view=requests") as response:
+            with app.api(f"/sessions/{session}/requests") as response:
                 rows = json.load(response)["items"]
             self.assertEqual(
                 [row["outcome"] for row in rows],

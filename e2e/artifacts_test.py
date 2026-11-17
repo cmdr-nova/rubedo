@@ -221,11 +221,15 @@ class ArtifactsTest(unittest.TestCase):
 
         # Deleting the session leaves the artifact, marked as from a deleted
         # session; deleting the artifact removes it and its pages.
-        resource = f"/sessions/{session}?view=configuration"
+        resource = f"/sessions/{session}/configuration"
         with self.app.api(resource) as response:
             validator = response.getheader("ETag")
             response.read()
-        self.app.api(resource, method="DELETE", headers={"If-Match": validator}).close()
+        self.app.api(
+            resource.removesuffix("/configuration"),
+            method="DELETE",
+            headers={"If-Match": validator},
+        ).close()
         item = json.loads(self.get("/extensions/artifacts/items")[2])["items"]
         mine = [entry for entry in item if entry["id"] == self.artifact][0]
         self.assertTrue(mine["session_deleted"])

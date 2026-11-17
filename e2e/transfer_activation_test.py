@@ -225,10 +225,8 @@ class ActivationTests(unittest.TestCase):
         for prompt in ("run a cell", "remember this", "second", "third", "fourth"):
             self.app.prompt(session, prompt + " " + "x" * 6000).close()
             self.app.idle(session)
-        with self.app.api(
-            f"/sessions/{session}/compaction", {"strategy": "coding-lcm"}
-        ) as response:
-            self.assertEqual(json.load(response)["state"], "compacted")
+        response = self.app.compact(session, {"strategy": "coding-lcm"})
+        self.assertEqual(response["state"], "compacted")
         self.app.idle(session)
         return session
 
@@ -415,9 +413,7 @@ class ActivationTests(unittest.TestCase):
         self.assertGreater(len(request(self.target, "GET", image.group(1))), 0)
         moved = [i["position"] - offsets["transcript"] for i in after]
         self.assertEqual(moved, [i["position"] for i in before])
-        configuration = answer(
-            self.target, "GET", f"/sessions/{session}?view=configuration"
-        )
+        configuration = answer(self.target, "GET", f"/sessions/{session}/configuration")
         self.assertEqual(configuration["workspace"], str(self.destination))
 
         # The shell capture is found by its shifted history position, and its

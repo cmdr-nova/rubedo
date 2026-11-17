@@ -41,6 +41,23 @@ func InvokeDeclaredCommand(ctx context.Context, conn *Connection, snapshot Sessi
 		_, err = SubmitOperation(ctx, conn, handle)
 		return CommandResult{Submitted: err == nil}, err
 	}
+	if command.Operation.OperationID == "putCompaction" {
+		if command.Delivery != "mutation" || command.Operation.Method != "PUT" || command.Operation.PathTemplate != "/sessions/{session_id}/compactions/{action_id}" {
+			return CommandResult{}, errors.New("invalid compaction operation declaration")
+		}
+		var strategy string
+		if raw, ok := arguments["strategy"]; ok {
+			if err := json.Unmarshal(raw, &strategy); err != nil {
+				return CommandResult{}, err
+			}
+		}
+		result, err := CompactSession(ctx, conn, snapshot.ID, strategy)
+		if err != nil {
+			return CommandResult{}, err
+		}
+		encoded, err := json.Marshal(result)
+		return CommandResult{Message: result.Message(), Result: encoded}, err
+	}
 	if command.Operation.PathTemplate == "" {
 		return CommandResult{}, errors.New("the command has no declared HTTP operation")
 	}

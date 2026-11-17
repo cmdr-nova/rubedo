@@ -68,7 +68,7 @@ def capture(app, paused):
 
 
 def delete_session(app, session):
-    resource = f"/sessions/{session}?view=configuration"
+    resource = f"/sessions/{session}/configuration"
     with app.api(resource) as response:
         revision = response.getheader("ETag")
         response.read()

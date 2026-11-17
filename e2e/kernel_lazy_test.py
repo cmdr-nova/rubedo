@@ -188,7 +188,7 @@ class KernelLazyTests(unittest.TestCase):
         existing = set(kernels(app.home))
         session = app.session()
         stream = app.api(
-            f"/sessions/{session}", headers={"Accept": "text/event-stream"}
+            f"/sessions/{session}/events", headers={"Accept": "text/event-stream"}
         )
         self.addCleanup(stream.close)
         next(line for line in stream if line.startswith(b"data: "))

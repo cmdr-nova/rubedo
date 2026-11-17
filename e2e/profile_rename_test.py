@@ -69,7 +69,7 @@ class ProfileRenameTest(unittest.TestCase):
 
     def rename(self, renames, profiles=None):
         body = {"renames": renames} | ({"profiles": profiles} if profiles else {})
-        return self.patch("/settings?group=providers", body)
+        return self.patch("/settings/providers", body)
 
     def turn(self):
         self.app.prompt(self.session, "think about it").close()
@@ -85,11 +85,11 @@ class ProfileRenameTest(unittest.TestCase):
         old = self.app.profile
         self.rename({old: "renamed"})
 
-        providers, _ = self.read("/settings?group=providers")
+        providers, _ = self.read("/settings/providers")
         self.assertEqual(providers["default_profile"], "renamed")
         self.assertNotIn(old, providers["profiles"])
         self.assertTrue(providers["profiles"]["renamed"]["has_key"])
-        configuration, _ = self.read(f"/sessions/{self.session}?view=configuration")
+        configuration, _ = self.read(f"/sessions/{self.session}/configuration")
         self.assertEqual(configuration["provider_profile"], "renamed")
 
         self.turn()
@@ -104,21 +104,21 @@ class ProfileRenameTest(unittest.TestCase):
 
         self.turn()
         self.assertEqual(self.replayed(), {"sealed-1"})
-        configuration, _ = self.read(f"/sessions/{self.session}?view=configuration")
+        configuration, _ = self.read(f"/sessions/{self.session}/configuration")
         self.assertEqual(configuration["provider_profile"], "renamed")
 
     def test_a_session_that_moved_off_the_profile_keeps_its_reasoning(self):
         old = self.app.profile
-        providers, _ = self.read("/settings?group=providers")
+        providers, _ = self.read("/settings/providers")
         other = {
             key: providers["profiles"][old][key]
             for key in ("extension", "endpoint", "protocol", "model")
         }
         self.patch(
-            "/settings?group=providers",
+            "/settings/providers",
             {"profiles": {"other": other | {"api_key": "k"}}},
         )
-        route = f"/sessions/{self.session}?view=configuration"
+        route = f"/sessions/{self.session}/configuration"
         self.patch(route, {"provider_profile": "other"})
         self.turn()
 
@@ -163,15 +163,13 @@ class ProfileRenameTest(unittest.TestCase):
 
     def test_a_name_reused_after_a_rename_keeps_only_its_own_reasoning(self):
         old = self.app.profile
-        providers, _ = self.read("/settings?group=providers")
+        providers, _ = self.read("/settings/providers")
         reused = {
             key: providers["profiles"][old][key]
             for key in ("extension", "endpoint", "protocol", "model")
         }
         self.rename({old: "renamed"}, {old: reused | {"api_key": "k"}})
-        self.patch(
-            f"/sessions/{self.session}?view=configuration", {"provider_profile": old}
-        )
+        self.patch(f"/sessions/{self.session}/configuration", {"provider_profile": old})
         self.turn()
         self.assertEqual(self.provider.requests[-1]["authorization"], "Bearer k")
         self.assertEqual(self.replayed(), set())
@@ -181,7 +179,7 @@ class ProfileRenameTest(unittest.TestCase):
         self.assertEqual(self.replayed(), {"sealed-2"})
 
     def test_a_rename_onto_a_taken_name_or_from_a_missing_one_changes_nothing(self):
-        before, _ = self.read("/settings?group=providers")
+        before, _ = self.read("/settings/providers")
         for renames, code in (
             ({"missing": "renamed"}, "unknown_profile"),
             ({self.app.profile: self.app.profile}, "profile_exists"),
@@ -190,7 +188,7 @@ class ProfileRenameTest(unittest.TestCase):
                 self.rename(renames)
             self.assertEqual(refused.exception.code, 409)
             self.assertEqual(json.load(refused.exception)["code"], code)
-        after, _ = self.read("/settings?group=providers")
+        after, _ = self.read("/settings/providers")
         self.assertEqual(after, before)
 
 

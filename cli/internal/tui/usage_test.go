@@ -72,7 +72,7 @@ func TestUsageDayNamesFollowTheOffsetTheDaemonAnsweredWith(t *testing.T) {
 
 // usageCapabilities is what the fake daemon says it can serve, so the client
 // attaches: a read of usage needs usage_summary.
-const usageCapabilities = `{"instance_id":"instance-a","protocol":3,"state":"ready","capabilities":{"durable_inputs":1,"session_replay":2,"collection_invalidation":1,"tool_progress":1,"context":1,"catalog":1,"workspace_browsing":1,"host_probes":1,"provider_auth":1,"history_rewind":1,"storage_report":1,"usage_summary":1},"build":null,"digest":null,"extensions":[],"quota":null,"notices":[]}`
+const usageCapabilities = `{"instance_id":"instance-a","protocol":4,"state":"ready","capabilities":{"durable_inputs":1,"session_replay":2,"collection_invalidation":1,"tool_progress":1,"context":1,"catalog":1,"workspace_browsing":1,"host_probes":1,"provider_auth":1,"history_rewind":1,"storage_report":1,"usage_summary":1},"build":null,"digest":null,"extensions":[],"quota":null,"notices":[]}`
 
 // TestUsageReadsTheWeekBeforeTheDay drives the screen's own command against a
 // daemon whose two answers disagree, the way two reads a moment apart do: the

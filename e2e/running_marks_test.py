@@ -53,12 +53,12 @@ class RunningMarksTest(unittest.TestCase):
                                 inspection.call("close", arguments), "closed"
                             )
                         else:
-                            path = f"/sessions/{session}?view=configuration"
+                            path = f"/sessions/{session}/configuration"
                             with app.api(path) as response:
                                 response.read()
                                 revision = response.headers["ETag"]
-                            path += (
-                                "&scope=subtree&family_revision="
+                            path = path.removesuffix("/configuration") + (
+                                "?scope=subtree&family_revision="
                                 + app.family_revision(session)
                             )
                             app.api(

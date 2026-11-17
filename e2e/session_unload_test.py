@@ -56,7 +56,7 @@ class SessionUnloadTests(unittest.TestCase):
         self.addCleanup(stream.close)
         stream.request(
             "GET",
-            f"/sessions/{watched}",
+            f"/sessions/{watched}/events",
             headers={
                 "Authorization": "Bearer " + app.connection["token"],
                 "Accept": "text/event-stream",

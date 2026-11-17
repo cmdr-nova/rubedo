@@ -1,6 +1,6 @@
 # Client API ownership
 
-The Go [`daemon` package](../cli/internal/daemon) adapts daemon protocol 3.
+The Go [`daemon` package](../cli/internal/daemon) adapts daemon protocol 4.
 Application commands and TUI screens call named operations and receive typed
 results. Generated code constructs routes and queries. The adapter checks
 responses, bounds decoding, and chooses recovery policy. [OpenAPI](openapi.yaml)
@@ -100,3 +100,24 @@ the local ownership lock and rechecks approved candidates before deleting files.
 - [Terminal client](../robot-docs/tui.md): UI state and asynchronous replies.
 - [Web client](../robot-docs/web.md): browser adaptation and local web server.
 - [Daemon lifecycle](daemon-lifecycle.md): discovery and process ownership.
+
+## Conditional configuration edits
+
+Configuration reads and patches use `/sessions/{id}/configuration`. A patch
+returns `SessionConfigurationChange`: the canonical resource and the desired and
+loaded composition revisions. It does not encode history or reload the session.
+Callers retain the validator they observed. A stale edit returns 412 and is not
+silently retried against a newer validator. Callers with no prior observation
+read configuration once before writing and consume the returned resource.
+
+Generated Go patch fields distinguish omission, a value, and nullable removal.
+Use `SetPatch` for nonnullable fields, `SetNullablePatch` for nullable values,
+and `ClearPatch` only for nullable fields. A zero field is omitted. Containing
+serializers preserve false, zero, empty strings, and empty collections. Response
+types retain their ordinary representation. TypeScript keeps its native
+undefined, null, and value semantics.
+
+`NewCompaction`, `SubmitCompaction`, and `ReadCompaction` retain immutable
+action identity across uncertain delivery. The convenience compaction call polls
+the receipt and returns an uncertain error carrying that handle if its wait
+ends. See [recovery workflows](http-api-workflows.md).

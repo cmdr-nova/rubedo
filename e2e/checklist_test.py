@@ -317,7 +317,7 @@ class ChecklistTests(unittest.TestCase):
             },
             {"If-None-Match": "*"},
         )
-        route = f"/sessions/{session}?view=configuration"
+        route = f"/sessions/{session}/configuration"
         with target.api(route) as response:
             json.load(response)
             etag = response.headers["ETag"]

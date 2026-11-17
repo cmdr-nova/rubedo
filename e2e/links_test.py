@@ -77,7 +77,7 @@ class LinkTests(unittest.TestCase):
         return json.dumps(request["input"]), request["instructions"]
 
     def select(self, session, extensions):
-        route = f"/sessions/{session}?view=configuration"
+        route = f"/sessions/{session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
             etag = response.headers["ETag"]

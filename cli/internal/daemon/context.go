@@ -78,7 +78,7 @@ type ContextPage struct {
 func GetContextSnapshot(ctx context.Context, conn *Connection, id string) (ContextSnapshot, error) {
 	var result ContextSnapshot
 	err := executeRead(ctx, conn, operation{Capability: "context", Name: "read prepared context", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewGetContextRequest(base, id, &protocol.GetContextParams{View: new("summary")})
+		return protocol.NewGetContextRequest(base, id)
 	}, Policy: readRecovery}, func(data []byte) error {
 		var w protocol.ContextSummary
 		if err := decodeRequired(data, &w); err != nil {
@@ -141,10 +141,10 @@ func GetContextPage(ctx context.Context, conn *Connection, id, snapshotID, secti
 	if snapshotID == "" {
 		return ContextPage{}, fieldError("context snapshot ID")
 	}
-	params := protocol.GetContextParams{View: new("section"), SnapshotID: &snapshotID, SectionID: &section, Page: new(int64(page))}
+	params := protocol.GetContextSectionParams{Page: int64(page)}
 	var result ContextPage
 	err := executeRead(ctx, conn, operation{Capability: "context", Name: "read prepared context section", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewGetContextRequest(base, id, &params)
+		return protocol.NewGetContextSectionRequest(base, id, snapshotID, section, &params)
 	}, Policy: readRecovery}, func(data []byte) error {
 		var w protocol.ContextSectionPage
 		if err := decodeRequired(data, &w); err != nil {

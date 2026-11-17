@@ -326,9 +326,7 @@ class AnthropicApiTests(unittest.TestCase):
             )
 
         def warm_rows(name):
-            rows = self.read(app, f"/sessions/{sessions[name]}/context?view=requests")[
-                "items"
-            ]
+            rows = self.read(app, f"/sessions/{sessions[name]}/requests")["items"]
             return [row for row in rows if row["kind"] == "background"]
 
         wait_until(

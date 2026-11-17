@@ -254,7 +254,7 @@ class AcpAttachmentTest(unittest.TestCase):
         refused(
             self,
             lambda: self.app.api(
-                f"/sessions/{session_id}?view=configuration",
+                f"/sessions/{session_id}/configuration",
                 {"model": "fixture-model"},
                 method="PATCH",
             ),
@@ -267,29 +267,29 @@ class AcpAttachmentTest(unittest.TestCase):
             409,
             "acp_owned",
         )
-        compaction = f"/sessions/{session_id}/compaction"
+        compaction = f"/sessions/{session_id}/compactions/{operation_id()}"
         refused(
             self,
-            lambda: self.app.api(compaction, {}, method="POST"),
+            lambda: self.app.api(compaction, {}, method="PUT"),
             409,
             "acp_owned",
         )
         refused(
             self,
             lambda: self.app.api(
-                compaction, {}, method="POST", headers=stranger.headers()
+                compaction, {}, method="PUT", headers=stranger.headers()
             ),
             409,
             "attachment_lost",
         )
-        with self.app.api(compaction, {}, method="POST", headers=editor.headers()):
+        with self.app.api(compaction, {}, method="PUT", headers=editor.headers()):
             pass
-        with self.app.api(f"/sessions/{session_id}?view=configuration") as response:
+        with self.app.api(f"/sessions/{session_id}/configuration") as response:
             etag = response.headers["ETag"]
         refused(
             self,
             lambda: self.app.api(
-                f"/sessions/{session_id}?view=configuration",
+                f"/sessions/{session_id}/configuration",
                 {
                     "model": "fixture-model",
                     "selection": {"extensions": {"files": False}},
@@ -303,7 +303,7 @@ class AcpAttachmentTest(unittest.TestCase):
         refused(
             self,
             lambda: self.app.api(
-                f"/sessions/{session_id}?view=configuration",
+                f"/sessions/{session_id}/configuration",
                 {"model": "fixture-model"},
                 method="PATCH",
                 headers=stranger.headers({"If-Match": etag}),
@@ -312,7 +312,7 @@ class AcpAttachmentTest(unittest.TestCase):
             "attachment_lost",
         )
         with self.app.api(
-            f"/sessions/{session_id}?view=configuration",
+            f"/sessions/{session_id}/configuration",
             {"name": "renamed by the operator"},
             method="PATCH",
             headers={"If-Match": etag},
@@ -562,7 +562,7 @@ class AcpOverlayValidationTest(unittest.TestCase):
         )
 
     def patch_settings(self, group, fields):
-        route = "/settings?group=" + group
+        route = "/settings/" + group
         with self.app.api(route) as response:
             json.load(response)
             etag = response.headers["ETag"]

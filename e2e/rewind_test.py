@@ -108,7 +108,7 @@ class RewindTest(IntegrationScenario):
             ],
         )
         self.assertTrue(any(e["kind"] == "tool_call" for e in kept))
-        configuration = self.read(app, f"/sessions/{archive}?view=configuration")
+        configuration = self.read(app, f"/sessions/{archive}/configuration")
         self.assertTrue(configuration["preferences"]["archived"])
         named = self.read(app, f"/sessions/{archive}?tail=0")["name"]
         self.assertTrue(named.startswith("rewound: "))
@@ -278,10 +278,8 @@ class RewindStoredStateTest(IntegrationScenario):
         for prompt in ("first", "second", "third", "fourth"):
             app.prompt(session, prompt + " " + "x" * 6000).close()
             app.idle(session)
-        with app.api(
-            f"/sessions/{session}/compaction", {"strategy": "coding-lcm"}, method="POST"
-        ) as response:
-            self.assertEqual(json.load(response)["state"], "compacted")
+        response = app.compact(session, {"strategy": "coding-lcm"})
+        self.assertEqual(response["state"], "compacted")
         app.idle(session)
         with self.database(app) as db:
             self.assertGreater(

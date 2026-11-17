@@ -154,25 +154,27 @@ class AgentsTests(unittest.TestCase):
         return self.api(f"/sessions/{session}?tail=0")
 
     def change(self, session, patch):
-        with self.app.api(f"/sessions/{session}?view=configuration") as response:
+        with self.app.api(f"/sessions/{session}/configuration") as response:
             json.load(response)
             revision = response.headers["ETag"]
         return self.api(
-            f"/sessions/{session}?view=configuration",
+            f"/sessions/{session}/configuration",
             patch,
             method="PATCH",
             headers={"If-Match": revision},
-        )["session"]
+        )["resource"]["value"]
 
     def move(self, session, workspace):
         snapshot = self.snapshot(session)
-        return self.change(
-            session,
+        return self.api(
+            f"/sessions/{session}/workspace",
             {
                 "workspace": str(workspace),
                 "family_revision": snapshot["family_revision"],
             },
-        )
+            method="POST",
+            headers={"If-Match": snapshot["configuration_resource"]["etag"]},
+        )["session"]
 
     def family(self, session):
         root = self.snapshot(session)["root_id"]
@@ -838,33 +840,35 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         configuration it displayed may still change the model after agents come
         and go."""
         parent = self.app.session()
-        with self.app.api(f"/sessions/{parent}?view=configuration") as response:
+        with self.app.api(f"/sessions/{parent}/configuration") as response:
             observed = response.headers["ETag"]
             response.read()
         before = self.app.family_revision(parent)
         child = self.spawn(parent)["id"]
         self.app.idle(child)
         self.app.idle(parent)
-        with self.app.api(f"/sessions/{parent}?view=configuration") as response:
+        with self.app.api(f"/sessions/{parent}/configuration") as response:
             self.assertEqual(response.headers["ETag"], observed)
             response.read()
         self.assertNotEqual(self.app.family_revision(parent), before)
         with self.app.api(
-            f"/sessions/{parent}?view=configuration",
+            f"/sessions/{parent}/configuration",
             {"model": "changed-model"},
             method="PATCH",
             headers={"If-Match": observed},
         ) as response:
-            self.assertEqual(json.load(response)["session"]["model"], "changed-model")
+            self.assertEqual(
+                json.load(response)["resource"]["value"]["model"], "changed-model"
+            )
             edited = response.headers["ETag"]
-        with self.app.api(f"/sessions/{child}?view=configuration") as response:
+        with self.app.api(f"/sessions/{child}/configuration") as response:
             child_etag = response.headers["ETag"]
         self.api(
-            f"/sessions/{child}?view=configuration",
+            f"/sessions/{child}",
             method="DELETE",
             headers={"If-Match": child_etag},
         )
-        with self.app.api(f"/sessions/{parent}?view=configuration") as response:
+        with self.app.api(f"/sessions/{parent}/configuration") as response:
             self.assertEqual(response.headers["ETag"], edited)
             self.assertEqual(json.load(response)["model"], "changed-model")
 
@@ -988,13 +992,13 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         self.app.idle(child)
         wait_for(lambda: self.asked('kind="unreviewed"'))
         self.app.idle(parent)
-        with self.app.api(f"/sessions/{parent}?view=configuration") as response:
+        with self.app.api(f"/sessions/{parent}/configuration") as response:
             response.read()
             revision = response.headers["ETag"]
         family = self.app.family_revision(parent)
         with self.assertRaises(urllib.error.HTTPError) as caught:
             self.api(
-                f"/sessions/{parent}?view=configuration",
+                f"/sessions/{parent}",
                 method="DELETE",
                 headers={"If-Match": revision},
             )
@@ -1007,7 +1011,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         self.app.idle(parent)
         with self.assertRaises(urllib.error.HTTPError) as caught:
             self.api(
-                f"/sessions/{parent}?view=configuration&scope=subtree&family_revision={family}",
+                f"/sessions/{parent}?scope=subtree&family_revision={family}",
                 method="DELETE",
                 headers={"If-Match": revision},
             )
@@ -1028,12 +1032,12 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         self.provider.script = held
         receipt = self.send(child, "hold subtree deletion")
         self.assertTrue(entered.wait(30))
-        with self.app.api(f"/sessions/{parent}?view=configuration") as response:
+        with self.app.api(f"/sessions/{parent}/configuration") as response:
             response.read()
             revision = response.headers["ETag"]
         family = self.app.family_revision(parent)
         outcome = self.api(
-            f"/sessions/{parent}?view=configuration&scope=subtree&family_revision={family}",
+            f"/sessions/{parent}?scope=subtree&family_revision={family}",
             method="DELETE",
             headers={"If-Match": revision},
         )
@@ -1062,7 +1066,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         self.app.idle(child)
         wait_for(lambda: self.asked('kind="unreviewed"'))
         self.app.idle(parent)
-        with self.app.api(f"/sessions/{parent}?view=configuration") as response:
+        with self.app.api(f"/sessions/{parent}/configuration") as response:
             response.read()
             revision = response.headers["ETag"]
         family = self.app.family_revision(parent)
@@ -1077,7 +1081,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
             try:
                 outcomes.append(
                     self.api(
-                        f"/sessions/{parent}?view=configuration&scope=subtree&family_revision={family}",
+                        f"/sessions/{parent}?scope=subtree&family_revision={family}",
                         method="DELETE",
                         headers={"If-Match": revision},
                     )
@@ -1136,7 +1140,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
             self.app.idle(session)
         wait_for(lambda: self.asked('from="failed"') and self.asked('from="removed"'))
         self.app.idle(parent)
-        with self.app.api(f"/sessions/{parent}?view=configuration") as response:
+        with self.app.api(f"/sessions/{parent}/configuration") as response:
             response.read()
             revision = response.headers["ETag"]
         family = self.app.family_revision(parent)
@@ -1147,7 +1151,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
             )
         self.addCleanup(self._remove_deletion_failure)
         outcome = self.api(
-            f"/sessions/{parent}?view=configuration&scope=subtree&family_revision={family}",
+            f"/sessions/{parent}?scope=subtree&family_revision={family}",
             method="DELETE",
             headers={"If-Match": revision},
         )
@@ -1167,7 +1171,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
             )
         with self.assertRaises(urllib.error.HTTPError) as caught:
             self.api(
-                f"/sessions/{parent}?view=configuration&scope=subtree&family_revision={family}",
+                f"/sessions/{parent}?scope=subtree&family_revision={family}",
                 method="DELETE",
                 headers={"If-Match": revision},
             )

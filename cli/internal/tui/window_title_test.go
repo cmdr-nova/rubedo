@@ -4,6 +4,7 @@ package tui
 // tests cannot see: terminal capture holds only the rendered body.
 import (
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/daemon/protocol"
 	"strconv"
 	"strings"
 	"testing"
@@ -24,11 +25,11 @@ func TestWindowTitleTracksActiveSession(t *testing.T) {
 	}
 	assertTitle("First", first.ID)
 	first.Title = "Renamed"
-	app.Update(sessionRenamedMsg{Session: first})
+	app.Update(sessionRenamedMsg{Configuration: daemon.SessionConfiguration{Value: protocol.SessionConfiguration{ID: first.ID, Name: &first.Title}}})
 	assertTitle("Renamed", first.ID)
 	// Renaming another session must not retitle this window.
 	second.Title = "Other renamed"
-	app.Update(sessionRenamedMsg{Session: second})
+	app.Update(sessionRenamedMsg{Configuration: daemon.SessionConfiguration{Value: protocol.SessionConfiguration{ID: second.ID, Name: &second.Title}}})
 	assertTitle("Renamed", first.ID)
 	app.State = AppStateSessionPicker
 	app.Update(PickerSelectMsg{ID: second.ID})

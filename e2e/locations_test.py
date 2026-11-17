@@ -48,9 +48,9 @@ class LocationsTest(unittest.TestCase):
         snapshot = self.api(f"/sessions/{session}?tail=0")
         resource = snapshot["configuration_resource"]
         return self.api(
-            resource["url"],
+            f"/sessions/{session}/workspace",
             {"workspace": workspace, "family_revision": snapshot["family_revision"]},
-            method="PATCH",
+            method="POST",
             headers={"If-Match": resource["etag"]},
         )["session"]
 

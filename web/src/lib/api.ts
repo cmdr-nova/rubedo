@@ -131,12 +131,11 @@ export function readRequests(
   since?: number,
 ): Promise<{ items: RequestRecord[]; next: string | null }> {
   const query = new URLSearchParams({
-    view: 'requests',
     after: String(after),
     limit: String(limit),
   });
   if (since !== undefined) query.set('since_ms', String(since));
-  return get(`/sessions/${sessionId}/context?${query}`, signal);
+  return get(`/sessions/${sessionId}/requests?${query}`, signal);
 }
 
 /** One session as the daemon has it now, without its history. */
@@ -164,21 +163,62 @@ export function getContextSummary(
   sessionId: string,
   signal?: AbortSignal,
 ): Promise<ContextSummary> {
-  return get(`/sessions/${sessionId}/context?view=summary`, signal);
+  return get(`/sessions/${sessionId}/context`, signal);
 }
 
 /** Compacts the session's model context now (optionally switching to `strategy` first). */
-export function compactSession(
+type CompactionReceipt = components['schemas']['CompactionReceipt'];
+const pendingCompactions = new Map<string, { id: string; strategy?: string }>();
+
+export function readCompaction(
+  sessionId: string,
+  actionId: string,
+): Promise<CompactionReceipt> {
+  return get(`/sessions/${sessionId}/compactions/${actionId}`);
+}
+
+export async function compactSession(
   sessionId: string,
   strategy?: string,
 ): Promise<CompactionResult> {
-  return request<CompactionResult>(
-    'POST',
-    `/sessions/${sessionId}/compaction`,
-    {
+  let action = pendingCompactions.get(sessionId);
+  if (action && action.strategy !== strategy)
+    throw new Error(
+      `Resolve compaction ${action.id} before changing its intent.`,
+    );
+  if (!action) {
+    action = { id: uuidv7(), strategy };
+    pendingCompactions.set(sessionId, action);
+  }
+  const url = `/sessions/${sessionId}/compactions/${action.id}`;
+  let receipt: CompactionReceipt;
+  try {
+    receipt = await request<CompactionReceipt>('PUT', url, {
       body: strategy ? { strategy } : {},
-    },
-  );
+    });
+  } catch (error) {
+    if (error instanceof ApiError && error.status < 500) {
+      pendingCompactions.delete(sessionId);
+      throw error;
+    }
+    // A missing response does not authorize a fresh action identity.
+    receipt = await readCompaction(sessionId, action.id);
+  }
+  const deadline = Date.now() + 200_000;
+  while (receipt.state === 'running') {
+    if (Date.now() >= deadline)
+      throw new Error(
+        `Compaction ${action.id} is still unresolved. Retry to read the same action.`,
+      );
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    receipt = await readCompaction(sessionId, action.id);
+  }
+  pendingCompactions.delete(sessionId);
+  if (receipt.state === 'interrupted' || !receipt.result)
+    throw new Error(
+      `Compaction ${action.id} was interrupted. Inspect context before starting another action.`,
+    );
+  return receipt.result;
 }
 
 /** Reloads a session's active extension composition so saved selection changes take effect. */
@@ -294,8 +334,8 @@ export async function extensionChoices(
 ): Promise<ExtensionChoices> {
   if (sessionId === undefined) return globalExtensionChoices(signal);
   const [configuration, settings] = await Promise.all([
-    fetch(`/api/sessions/${sessionId}?view=configuration`, { signal }),
-    fetch('/api/settings?group=extensions', { signal }),
+    fetch(`/api/sessions/${sessionId}/configuration`, { signal }),
+    fetch('/api/settings/extensions', { signal }),
   ]);
   for (const response of [configuration, settings])
     if (!response.ok) throw await failure(response);
@@ -318,7 +358,7 @@ export async function extensionChoices(
 async function globalExtensionChoices(
   signal?: AbortSignal,
 ): Promise<ExtensionChoices> {
-  const settings = await fetch('/api/settings?group=extensions', { signal });
+  const settings = await fetch('/api/settings/extensions', { signal });
   if (!settings.ok) throw await failure(settings);
   const inventory = await listGlobalExtensions(signal);
   const [session] = await listSessions(signal);
@@ -368,8 +408,8 @@ export function selectExtensions(
   return request(
     'PATCH',
     scope === 'global'
-      ? '/settings?group=extensions'
-      : `/sessions/${sessionId}?view=configuration`,
+      ? '/settings/extensions'
+      : `/sessions/${sessionId}/configuration`,
     {
       body:
         scope === 'global'
@@ -794,7 +834,7 @@ export async function profiles(): Promise<{
   profiles: Profile[];
 }> {
   const providers = await get<components['schemas']['ProviderSettings']>(
-    '/settings?group=providers',
+    '/settings/providers',
   );
   const list = Object.entries(providers.profiles).map(([id, profile]) => ({
     ...profile,
@@ -883,7 +923,7 @@ export async function createSession(
   }
 }
 
-/** Changes a session's profile, model, effort or pin and archive marks against a fresh read; a 412 from a write in between is retried once. */
+/** Conditional configuration edits preserve an observed validator and surface stale writes. */
 export type SessionConfigPatch =
   | Partial<Choice>
   | { preferences: PreferencePatch }
@@ -893,35 +933,29 @@ export type SessionConfigPatch =
 export async function configureSession(
   sessionId: string,
   change: SessionConfigPatch,
+  etag?: string,
 ): Promise<SessionConfiguration> {
-  try {
-    return await patchConfiguration(sessionId, change);
-  } catch (error) {
-    if (!(error instanceof ApiError && error.status === 412)) throw error;
-    return await patchConfiguration(sessionId, change);
-  }
+  return patchConfiguration(sessionId, change, etag);
 }
 
 async function patchConfiguration(
   sessionId: string,
   change: SessionConfigPatch,
+  observedETag?: string,
 ): Promise<SessionConfiguration> {
-  const url = `/sessions/${sessionId}?view=configuration`;
-  const response = await fetch(`/api${url}`, {
-    headers: { accept: 'application/json' },
-  });
-  if (!response.ok)
-    throw new ApiError(response.status, 'http_error', response.statusText);
-  const etag = response.headers.get('etag') ?? '';
-  const result = await request<components['schemas']['SessionChange']>(
-    'PATCH',
-    url,
-    {
-      body: change,
-      headers: { 'if-match': etag },
-    },
-  );
-  return result.session.configuration_resource.value;
+  const url = `/sessions/${sessionId}/configuration`;
+  let etag = observedETag;
+  if (etag === undefined) {
+    const response = await fetch(`/api${url}`, {
+      headers: { accept: 'application/json' },
+    });
+    if (!response.ok) throw await failure(response);
+    etag = response.headers.get('etag') ?? '';
+  }
+  const result = await request<
+    components['schemas']['SessionConfigurationChange']
+  >('PATCH', url, { body: change, headers: { 'if-match': etag } });
+  return result.resource.value;
 }
 
 /** Moves a session to another folder, as the terminal's /cd does: on the same daemon, its kernel on that folder's host. */
@@ -930,7 +964,7 @@ export async function moveWorkspace(
   workspace: string,
 ): Promise<void> {
   const session = await getSession(sessionId);
-  await request('PATCH', `/sessions/${sessionId}?view=configuration`, {
+  await request('POST', `/sessions/${sessionId}/workspace`, {
     body: { workspace, family_revision: session.family_revision },
     headers: { 'if-match': session.configuration_resource.etag },
   });
@@ -1449,10 +1483,10 @@ export async function readSettingsGroup<T>(
   group: string,
   signal?: AbortSignal,
 ): Promise<SettingsRead<T>> {
-  const response = await fetch(
-    `/api/settings?group=${encodeURIComponent(group)}`,
-    { signal, headers: { accept: 'application/json' } },
-  );
+  const response = await fetch(`/api/settings/${encodeURIComponent(group)}`, {
+    signal,
+    headers: { accept: 'application/json' },
+  });
   if (!response.ok) throw await failure(response);
   const value = await response.json();
   const etag = response.headers.get('etag') ?? '';
@@ -1476,7 +1510,7 @@ export async function patchSettingsGroup<T>(
       validation?: 'passed' | 'skipped' | 'not_applicable';
       warnings?: { code: string; detail: string }[];
     };
-  }>('PATCH', `/settings?group=${encodeURIComponent(group)}`, {
+  }>('PATCH', `/settings/${encodeURIComponent(group)}`, {
     body: patch,
     headers: { 'if-match': etag },
   });

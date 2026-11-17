@@ -106,7 +106,7 @@ class CredentialsTest(unittest.TestCase):
         server = app.profile
 
         def patch(group, body):
-            route = f"/settings?group={group}"
+            route = f"/settings/{group}"
             with app.api(route) as response:
                 json.load(response)
                 revision = response.headers["ETag"]

@@ -22,6 +22,7 @@ import albedo/runtime
 import albedo/runtime/catalog as session_catalog
 import albedo/session
 import albedo/session/child_models
+import albedo/session/compaction_action
 import albedo/session/family
 import albedo/session/registry.{type Config, type Message, SessionDeleted}
 import albedo/session/session/creation as session_creation
@@ -407,35 +408,38 @@ fn missing_session_decision(
   }
 }
 
+pub type Representation {
+  Snapshot
+  Configuration
+  Status
+  Events
+}
+
 pub fn read(
   config: Config,
   registry: Subject(Message),
   id: String,
   req: request.Request(BitArray),
   live: request.Request(mist.Connection),
+  representation: Representation,
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
-    use parameters <- result.try(
-      sdk_http_api.parameters(req, [
-        "view",
-        "tail",
-        "after_generation",
-        "after_seq",
-      ]),
-    )
-    use watching <- result.try(sdk_http_api.wants_events(req))
+    let allowed = case representation {
+      Snapshot -> ["tail"]
+      Events -> ["tail", "after_generation", "after_seq"]
+      Configuration | Status -> []
+    }
+    use parameters <- result.try(sdk_http_api.parameters(req, allowed))
+    let watching = representation == Events
+    use _ <- result.try(case watching {
+      True -> sdk_http_api.accepts_events(req)
+      False -> sdk_http_api.accepts_json(req)
+    })
     use host <- result.try(
       registry.host(registry) |> result.map_error(refusal.failure),
     )
-    case list.key_find(parameters, "view") {
-      Ok("configuration") -> {
-        use _ <- result.try(case watching || list.length(parameters) != 1 {
-          True ->
-            Error(sdk_http_api.invalid(
-              "configuration view accepts JSON without tail or replay parameters",
-            ))
-          False -> Ok(Nil)
-        })
+    case representation {
+      Configuration -> {
         case conversation.capture(runtime.ledger(host), id) {
           Error(refusal.SessionNotFound) ->
             missing_session_decision(runtime.ledger(host), id)
@@ -453,14 +457,7 @@ pub fn read(
             )
         }
       }
-      Ok("status") -> {
-        use _ <- result.try(case watching || list.length(parameters) != 1 {
-          True ->
-            Error(sdk_http_api.invalid(
-              "status view accepts JSON without tail or replay parameters",
-            ))
-          False -> Ok(Nil)
-        })
+      Status -> {
         case registry.lookup(registry, id) {
           Error(refusal.SessionNotFound) ->
             missing_session_decision(runtime.ledger(host), id)
@@ -487,8 +484,7 @@ pub fn read(
           }
         }
       }
-      Ok(_) -> Error(sdk_http_api.invalid("unknown session view"))
-      Error(_) -> {
+      Snapshot | Events -> {
         use tail <- result.try(sdk_http_api.integer_parameter(
           parameters,
           "tail",
@@ -1409,41 +1405,28 @@ pub fn interrupt(
   http_api.answer(outcome)
 }
 
+pub type ContextRead {
+  Summary
+  Section(snapshot_id: String, section_id: String)
+  Requests
+}
+
 pub fn context(
   config: Config,
   registry: Subject(Message),
   id: String,
   req: request.Request(BitArray),
+  representation: ContextRead,
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
-    use parameters <- result.try(
-      http_api.json_parameters(req, [
-        "view",
-        "snapshot_id",
-        "section_id",
-        "page",
-        "after",
-        "since_ms",
-        "limit",
-        "next",
-      ]),
-    )
-    let view = list.key_find(parameters, "view") |> result.unwrap("summary")
-    case view {
-      "requests" -> {
-        use _ <- result.try(
-          case
-            list.any(parameters, fn(pair) {
-              list.contains(["snapshot_id", "section_id", "page"], pair.0)
-            })
-          {
-            True ->
-              Error(sdk_http_api.invalid(
-                "request view does not accept section parameters",
-              ))
-            False -> Ok(Nil)
-          },
-        )
+    let allowed = case representation {
+      Summary -> []
+      Section(..) -> ["page"]
+      Requests -> ["after", "since_ms", "limit", "next"]
+    }
+    use parameters <- result.try(http_api.json_parameters(req, allowed))
+    case representation {
+      Requests -> {
         use _ <- result.try(
           case
             list.key_find(parameters, "after"),
@@ -1499,43 +1482,20 @@ pub fn context(
           ]),
         ))
       }
-      "summary" | "section" -> {
-        use _ <- result.try(
-          case
-            list.any(parameters, fn(pair) {
-              list.contains(["after", "since_ms", "limit", "next"], pair.0)
-            })
-          {
-            True ->
-              Error(sdk_http_api.invalid(
-                "prepared context does not accept request pagination",
-              ))
-            False -> Ok(Nil)
-          },
-        )
+      Summary | Section(..) -> {
         use worker <- result.try(
           registry.lookup(registry, id)
           |> result.map_error(refusal.failure),
         )
-        let expected =
-          list.key_find(parameters, "snapshot_id") |> option.from_result
+        let expected = case representation {
+          Section(snapshot_id, _) -> Some(snapshot_id)
+          _ -> None
+        }
         use _ <- result.try(
-          case
-            view,
-            expected,
-            list.key_find(parameters, "section_id"),
-            list.key_find(parameters, "page")
-          {
-            "section", Some(_), Ok(_), Ok(_) -> Ok(Nil)
-            "section", _, _, _ ->
-              Error(sdk_http_api.invalid(
-                "section view requires snapshot_id, section_id and page",
-              ))
-            "summary", None, Error(_), Error(_) -> Ok(Nil)
-            _, _, _, _ ->
-              Error(sdk_http_api.invalid(
-                "section parameters require section view",
-              ))
+          case representation, list.key_find(parameters, "page") {
+            Section(..), Error(_) ->
+              Error(sdk_http_api.invalid("page is required"))
+            _, _ -> Ok(Nil)
           },
         )
         use snapshot <- result.try(
@@ -1552,14 +1512,8 @@ pub fn context(
             }
           }),
         )
-        case view {
-          "section" -> {
-            use section <- result.try(
-              list.key_find(parameters, "section_id")
-              |> result.map_error(fn(_) {
-                sdk_http_api.invalid("section_id is required")
-              }),
-            )
+        case representation {
+          Section(_, section) -> {
             use page <- result.try(sdk_http_api.integer_parameter(
               parameters,
               "page",
@@ -1577,7 +1531,6 @@ pub fn context(
           _ -> Ok(sdk_http_api.reply(200, http_wire.context(snapshot)))
         }
       }
-      _ -> Error(sdk_http_api.invalid("unknown context view"))
     }
   }
   http_api.answer(outcome)
@@ -1619,17 +1572,11 @@ pub fn patch(
   registry: Subject(Message),
   id: String,
   req: request.Request(BitArray),
+  moving: Bool,
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
-    use parameters <- result.try(http_api.json_parameters(req, ["view"]))
-    use _ <- result.try(case parameters {
-      [#("view", "configuration")] -> Ok(Nil)
-      _ ->
-        Error(sdk_http_api.invalid(
-          "configuration changes require view=configuration",
-        ))
-    })
-    use change <- result.try(http_configuration.change(req))
+    use _ <- result.try(http_api.json_parameters(req, []))
+    use change <- result.try(http_configuration.change(req, moving))
     use token <- result.try(http_api.attachment_token(req))
     use host <- result.try(
       registry.host(registry) |> result.map_error(refusal.failure),
@@ -1735,20 +1682,43 @@ pub fn patch(
         ))
       }
     })
-    use value <- result.try(http_session_resource.encode(
-      config.token,
-      runtime.ledger(host),
-      changed.0,
-      100,
-    ))
+    use value <- result.try(case moving {
+      True ->
+        http_session_resource.encode(
+          config.token,
+          runtime.ledger(host),
+          changed.0,
+          100,
+        )
+        |> result.map(fn(value) {
+          json.object([#("session", value), #("move", changed.1)])
+        })
+      False ->
+        Ok(
+          json.object([
+            #("resource", http_configuration.resource(changed.0.configuration)),
+            #(
+              "application",
+              json.object([
+                #(
+                  "desired_revision",
+                  json.string(changed.0.composition.desired_revision),
+                ),
+                #(
+                  "loaded_revision",
+                  json.nullable(
+                    changed.0.composition.loaded_revision,
+                    json.string,
+                  ),
+                ),
+                #("needs_reload", json.bool(changed.0.composition.needs_reload)),
+              ]),
+            ),
+          ]),
+        )
+    })
     Ok(
-      sdk_http_api.reply(
-        200,
-        json.object([
-          #("session", value),
-          #("move", changed.1),
-        ]),
-      )
+      sdk_http_api.reply(200, value)
       |> response.set_header(
         "etag",
         http_configuration.etag(changed.0.configuration),
@@ -1871,12 +1841,8 @@ pub fn delete(
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     use parameters <- result.try(
-      http_api.json_parameters(req, ["view", "scope", "family_revision"]),
+      http_api.json_parameters(req, ["scope", "family_revision"]),
     )
-    use _ <- result.try(case list.key_find(parameters, "view") {
-      Ok("configuration") -> Ok(Nil)
-      _ -> Error(sdk_http_api.invalid("deletion requires view=configuration"))
-    })
     let scope = list.key_find(parameters, "scope") |> result.unwrap("leaf")
     use _ <- result.try(case scope {
       "leaf" | "subtree" -> Ok(Nil)
@@ -2197,75 +2163,66 @@ pub fn restart(
 pub fn compaction(
   registry: Subject(Message),
   id: String,
+  action_id: String,
   req: request.Request(BitArray),
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
-    use _ <- result.try(http_acp.guard_compaction(registry, id, req))
-    use strategy <- result.try(
-      sdk_http_api.body(req, ["strategy"], {
-        decode.optional_field(
-          "strategy",
-          None,
-          decode.map(sdk_http_api.bounded_string(256, True), Some),
-          decode.success,
-        )
-      }),
-    )
     use host <- result.try(
       registry.host(registry) |> result.map_error(refusal.failure),
     )
-    use _ <- result.try(
-      session_lookup.info(storage.host(runtime.ledger(host)), id)
-      |> result.map_error(refusal.failure),
-    )
-    use worker <- result.try(
-      registry.lookup(registry, id)
-      |> result.map_error(refusal.failure),
-    )
-    use compacted <- result.try(
-      session.compact_session(worker, strategy)
-      |> result.map_error(refusal.failure),
-    )
-    Ok(sdk_http_api.reply(
-      200,
-      json.object([
-        #("selection_applied", json.bool(compacted.selection_applied)),
-        #(
-          "effective_strategy",
-          json.nullable(compacted.effective_strategy, json.string),
-        ),
-        #("state", json.string(compacted.state)),
-        #(
-          "observation",
-          json.nullable(compacted.observation, fn(value) {
-            json.object([
-              #(
-                "strategy",
-                json.nullable(
-                  option.map(value.observed, fn(observed) { observed.strategy }),
-                  json.string,
-                ),
-              ),
-              #("before_tokens", json.null()),
-              #("after_tokens", json.null()),
-              #("evicted_entries", json.int(value.evicted)),
-              #(
-                "summary",
-                json.string(sdk_http_api.scalar_prefix(value.summary, 32_768)),
-              ),
-            ])
+    // Opening the owner reconciles orphaned receipts before a recovery read.
+    let worker = registry.lookup(registry, id)
+    case req.method {
+      http.Get -> {
+        use receipt <- result.try(
+          operations.lookup(runtime.ledger(host), action_id)
+          |> result.map_error(refusal.unavailable),
+        )
+        case receipt {
+          Some(receipt)
+            if receipt.operation.kind == operations.Recorded("compaction")
+            && receipt.operation.target == id
+          -> Ok(sdk_http_api.raw(200, receipt.response))
+          _ ->
+            Error(sdk_http_api.Failure(
+              404,
+              "compaction_unknown",
+              "compaction receipt not found",
+            ))
+        }
+      }
+      _ -> {
+        use strategy <- result.try(
+          sdk_http_api.body(req, ["strategy"], {
+            decode.optional_field(
+              "strategy",
+              None,
+              decode.map(sdk_http_api.bounded_string(256, True), Some),
+              decode.success,
+            )
           }),
-        ),
-        #(
-          "failure",
-          json.nullable(compacted.failure, sdk_http_api.reason(
-            "compaction_failed",
-            _,
-          )),
-        ),
-      ]),
-    ))
+        )
+        // Check retained identity before mutable admission, including deletion.
+        let intent = compaction_action.request(action_id, id, strategy)
+        use previous <- result.try(
+          operations.check(runtime.ledger(host), intent)
+          |> result.map_error(refusal.failure),
+        )
+        use receipt <- result.try(case previous {
+          Some(receipt) -> Ok(receipt)
+          None -> {
+            use _ <- result.try(http_acp.guard_compaction(registry, id, req))
+            use worker <- result.try(
+              worker |> result.map_error(refusal.failure),
+            )
+            session.admit_compaction(worker, action_id, strategy)
+            |> result.map_error(refusal.failure)
+          }
+        })
+        Ok(sdk_http_api.raw(receipt.http_status, receipt.response))
+      }
+    }
   }
   http_api.answer(outcome)
 }

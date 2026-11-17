@@ -68,10 +68,8 @@ class TransferTests(unittest.TestCase):
         for prompt in ("second", "third", "fourth"):
             self.app.prompt(session, prompt + " " + "x" * 6000).close()
             self.app.idle(session)
-        with self.app.api(
-            f"/sessions/{session}/compaction", {"strategy": "coding-lcm"}
-        ) as response:
-            self.assertEqual(json.load(response)["state"], "compacted")
+        response = self.app.compact(session, {"strategy": "coding-lcm"})
+        self.assertEqual(response["state"], "compacted")
         self.app.idle(session)
         with self.app.api(
             "/extensions/webhooks/hooks",

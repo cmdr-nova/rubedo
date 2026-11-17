@@ -77,13 +77,13 @@ func (c *ChatClient) streamSubscribed(ctx context.Context, tail int, onEvent fun
 	c.mu.Lock()
 	after, generation := c.afterSeq, c.afterGeneration
 	c.mu.Unlock()
-	params := protocol.GetSessionParams{Tail: new(int64(min(200, max(0, tail))))}
+	params := protocol.WatchSessionParams{Tail: new(int64(min(200, max(0, tail))))}
 	if generation != "" {
 		params.AfterGeneration = &generation
 		params.AfterSeq = &after
 	}
 	err := scanEventStream(ctx, c.conn, operation{Name: "watch session", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewGetSessionRequest(base, c.agentID, &params)
+		return protocol.NewWatchSessionRequest(base, c.agentID, &params)
 	}, Policy: readRecovery}, streamLimits{requireSSE: true, lineBytes: 1048577, errorBytes: 65536}, func(scanner *bufio.Scanner) error {
 		if subscribed != nil {
 			subscribed()

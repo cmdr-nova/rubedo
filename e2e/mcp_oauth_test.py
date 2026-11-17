@@ -69,7 +69,7 @@ class McpOAuthTests(unittest.TestCase):
         self.session = self.app.session()
 
     def settings(self):
-        with self.app.api("/settings?group=mcp") as response:
+        with self.app.api("/settings/mcp") as response:
             return json.load(response), response.headers["ETag"]
 
     def auth_state(self):
@@ -78,7 +78,7 @@ class McpOAuthTests(unittest.TestCase):
     def patch(self, definitions):
         _, etag = self.settings()
         with self.app.api(
-            "/settings?group=mcp",
+            "/settings/mcp",
             {"definitions": definitions},
             method="PATCH",
             headers={"If-Match": etag},
@@ -86,7 +86,7 @@ class McpOAuthTests(unittest.TestCase):
             return json.load(response)
 
     def set_mcp(self, enabled):
-        route = f"/sessions/{self.session}?view=configuration"
+        route = f"/sessions/{self.session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
             etag = response.headers["ETag"]

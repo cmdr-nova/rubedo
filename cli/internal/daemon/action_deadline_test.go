@@ -22,10 +22,7 @@ func TestCompletedActionsRetainTheirDeadlineAndCallerCancellation(t *testing.T) 
 			return err
 		}},
 		{"upgrade", "/sessions/s/kernel/upgrade", `{"old_build":null,"new_build":null,"state":"unchanged","stopped_jobs":[],"warnings":[],"failure":null,"old_kernel_id":null,"new_kernel_id":null}`, 200, true, func(ctx context.Context, conn *Connection) error { _, err := UpgradeKernel(ctx, conn, "s"); return err }},
-		{"compaction", "/sessions/s/compaction", `{"selection_applied":false,"effective_strategy":null,"state":"unchanged","observation":null,"failure":null}`, 200, true, func(ctx context.Context, conn *Connection) error {
-			_, err := CompactSession(ctx, conn, "s", "")
-			return err
-		}},
+
 		{"shutdown", "/server/shutdown", `{"instance_id":"instance","state":"draining"}`, 202, false, func(ctx context.Context, conn *Connection) error { return StopDaemon(ctx, conn, false) }},
 	}
 	for _, test := range cases {

@@ -594,7 +594,7 @@ class AcpModelTests(AcpSessionCase):
                 path = (
                     "/settings"
                     if phase in ("providers", "refresh")
-                    else f"/sessions/{session}?view=configuration"
+                    else f"/sessions/{session}/configuration"
                 )
                 failed = proxy.failed
                 writes = sum(method == "PATCH" for method, _ in proxy.requests)

@@ -42,10 +42,8 @@ class CompactionProgressTests(unittest.TestCase):
 
         for prompt in ("history one", "history two", "history three"):
             self.turn(prompt)
-        with self.app.api(
-            f"/sessions/{self.session}/compaction", {"strategy": "rolling"}
-        ) as response:
-            self.assertEqual(json.load(response)["state"], "compacted")
+        response = self.app.compact(self.session, {"strategy": "rolling"})
+        self.assertEqual(response["state"], "compacted")
         self.app.idle(self.session)
 
         # Summary rendering caps each assistant turn at 64k characters. Fourteen
@@ -129,7 +127,7 @@ class CompactionProgressTests(unittest.TestCase):
             return json.load(response)
 
     def configure(self, fields):
-        route = f"/sessions/{self.session}?view=configuration"
+        route = f"/sessions/{self.session}/configuration"
         with self.app.api(route) as response:
             response.read()
             etag = response.headers["ETag"]

@@ -29,17 +29,17 @@ func TestSessionResolutionReadsFullIDsAndListsOnlyPrefixes(t *testing.T) {
 	}{
 		{
 			name: "full", requested: id, wantID: id,
-			paths: []string{"/sessions/" + id + "?view=configuration"},
+			paths: []string{"/sessions/" + id + "/configuration"},
 		},
 		{
 			name: "missing full", requested: id, status: 404,
 			wantError: fmt.Sprintf("no session matches %q; run albedo sessions to see the available sessions", id),
-			paths:     []string{"/sessions/" + id + "?view=configuration"},
+			paths:     []string{"/sessions/" + id + "/configuration"},
 		},
 		{
 			name: "refused full", requested: id,
 			status: 403, wantError: "refused",
-			paths: []string{"/sessions/" + id + "?view=configuration"},
+			paths: []string{"/sessions/" + id + "/configuration"},
 		},
 		{
 			name: "prefix", requested: id[:8],

@@ -160,7 +160,7 @@ fn reloaded(
   bus.invalidate(
     [
       base,
-      base <> "?view=configuration",
+      base <> "/configuration",
       base <> "/catalog",
       base <> "/context",
     ],
@@ -169,7 +169,7 @@ fn reloaded(
   )
   state
   |> session_state.invalidate(view.StaleSession, base)
-  |> session_state.invalidate(view.StaleSettings, base <> "?view=configuration")
+  |> session_state.invalidate(view.StaleSettings, base <> "/configuration")
   |> session_state.invalidate(view.StaleCatalog, base <> "/catalog")
   |> session_state.invalidate(view.StaleContext, base <> "/context")
 }

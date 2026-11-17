@@ -221,7 +221,7 @@ for raw in sys.stdin:
 
 class CuaTests(unittest.TestCase):
     def _enable_cua(self, app: Albedo, session: str) -> None:
-        route = f"/sessions/{session}?view=configuration"
+        route = f"/sessions/{session}/configuration"
         with app.api(route) as response:
             json.load(response)
             etag = response.headers["ETag"]

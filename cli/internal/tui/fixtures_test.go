@@ -145,7 +145,7 @@ func focusLoginRow(m *LoginModel, id string) {
 	}
 }
 
-// providerPatch is one PATCH /settings?group=providers the fake daemon saw.
+// providerPatch is one PATCH /settings/providers the fake daemon saw.
 type providerPatch struct {
 	query string
 	body  map[string]any

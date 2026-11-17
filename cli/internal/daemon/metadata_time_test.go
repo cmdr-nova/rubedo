@@ -15,7 +15,7 @@ func TestMetadataDatesProduceCorrectAges(t *testing.T) {
 	activity := time.Date(2026, 9, 20, 12, 30, 0, 123456789, time.UTC)
 	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/sessions/s":
+		case "/sessions/s", "/sessions/s/events":
 			session := canonicalSession("s", generationA, 0)
 			session["activity_at"] = activity.Format(time.RFC3339Nano)
 			if r.Header.Get("Accept") == "text/event-stream" {

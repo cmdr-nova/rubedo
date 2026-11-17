@@ -60,7 +60,7 @@ class ImagegenTest(unittest.TestCase):
         self.reload()
 
     def select_extensions(self, choices, session=None):
-        route = f"/sessions/{session or self.session}?view=configuration"
+        route = f"/sessions/{session or self.session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
             etag = response.headers["ETag"]

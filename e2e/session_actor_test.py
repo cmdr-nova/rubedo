@@ -163,7 +163,7 @@ class SessionActorStallTests(unittest.TestCase):
             destination = app.root / "destination"
             destination.mkdir()
             family = app.family_revision(session)
-            with app.api(f"/sessions/{session}?view=configuration") as response:
+            with app.api(f"/sessions/{session}/configuration") as response:
                 response.read()
                 etag = response.headers["ETag"]
             moved = []
@@ -171,9 +171,9 @@ class SessionActorStallTests(unittest.TestCase):
             def move():
                 try:
                     with app.api(
-                        f"/sessions/{session}?view=configuration",
+                        f"/sessions/{session}/workspace",
                         {"workspace": str(destination), "family_revision": family},
-                        method="PATCH",
+                        method="POST",
                         headers={"If-Match": etag},
                     ) as response:
                         moved.append(json.load(response))

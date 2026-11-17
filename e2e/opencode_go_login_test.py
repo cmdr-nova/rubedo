@@ -108,7 +108,7 @@ class OpencodeGoLoginTests(unittest.TestCase):
         self.assertEqual(listed["label"], "ana@example.com", listed)
         self.assertEqual(listed["email"], "ana@example.com", listed)
         self.assertFalse(listed["needs_sign_in"], listed)
-        with app.api("/settings?group=providers") as response:
+        with app.api("/settings/providers") as response:
             profile = json.load(response)["profiles"]["go"]
         self.assertEqual(profile["account_ids"], [listed["id"]], profile)
         self.assertEqual(profile["rotation"], "failover", profile)

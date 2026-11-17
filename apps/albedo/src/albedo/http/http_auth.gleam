@@ -37,12 +37,12 @@ import mist
 
 pub fn settings(
   config: Config,
+  group: String,
   registry: Subject(Message),
   req: request.Request(BitArray),
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
-    use parameters <- result.try(http_api.json_parameters(req, ["group"]))
-    let group = list.key_find(parameters, "group") |> result.unwrap("")
+    use _ <- result.try(http_api.json_parameters(req, []))
     use _ <- result.try(case group {
       "" if req.method == Get -> Ok(Nil)
       _ ->

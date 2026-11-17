@@ -2,6 +2,7 @@ package tui
 
 import (
 	"albedo/cli/internal/daemon"
+	"albedo/cli/internal/daemon/protocol"
 	"cmp"
 	"context"
 	"errors"
@@ -179,12 +180,12 @@ func (m WebhooksPageModel) save(gen int, notice string, steps ...daemon.WebhookR
 			case daemon.WebhookCreate:
 				res, err = daemon.CreateWebhook(context.Background(), m.Conn, daemon.WebhookCreateRequest{SessionID: step.SessionID, Name: step.Name, Secret: optionalWebhookText(step.Secret), SignatureHeader: optionalWebhookText(step.Header), SignaturePrefix: &step.Prefix})
 			case daemon.WebhookSignature:
-				res, err = daemon.EditWebhook(context.Background(), m.Conn, step.HookID, step.ETag, daemon.WebhookPatch{SignatureHeader: &step.Header, SignaturePrefix: &step.Prefix})
+				res, err = daemon.EditWebhook(context.Background(), m.Conn, step.HookID, step.ETag, daemon.WebhookPatch{SignatureHeader: protocol.SetPatch(step.Header), SignaturePrefix: protocol.SetPatch(step.Prefix)})
 			case daemon.WebhookRotate:
 				res, err = daemon.RotateWebhookSecret(context.Background(), m.Conn, step.HookID, step.ETag, step.Secret)
 			case daemon.WebhookEnable, daemon.WebhookDisable:
 				enabled := step.Action == daemon.WebhookEnable
-				res, err = daemon.EditWebhook(context.Background(), m.Conn, step.HookID, step.ETag, daemon.WebhookPatch{Enabled: &enabled})
+				res, err = daemon.EditWebhook(context.Background(), m.Conn, step.HookID, step.ETag, daemon.WebhookPatch{Enabled: protocol.SetPatch(enabled)})
 			case daemon.WebhookDelete:
 				res, err = daemon.DeleteWebhook(context.Background(), m.Conn, step.HookID, step.ETag)
 			case daemon.WebhookAgentEnable, daemon.WebhookAgentDisable:

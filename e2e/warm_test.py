@@ -193,7 +193,7 @@ class WarmTest(unittest.TestCase):
         ]
 
     def rows(self, session):
-        with self.app.api(f"/sessions/{session}/context?view=requests") as response:
+        with self.app.api(f"/sessions/{session}/requests") as response:
             return json.load(response)["items"]
 
     def history(self, session):
@@ -317,17 +317,17 @@ job.id"""
     @exclusive
     def test_a_session_that_disables_the_warmer_is_not_pinged(self):
         parent = self.app.session(name="warm test")
-        with self.app.api(f"/sessions/{parent}?view=configuration") as response:
+        with self.app.api(f"/sessions/{parent}/configuration") as response:
             json.load(response)
             revision = response.headers["ETag"]
         with self.app.api(
-            f"/sessions/{parent}?view=configuration",
+            f"/sessions/{parent}/configuration",
             {"selection": {"extensions": {"warm": False}}},
             method="PATCH",
             headers={"If-Match": revision},
         ) as response:
             self.assertFalse(
-                json.load(response)["session"]["selection"]["effective"]["extensions"][
+                json.load(response)["resource"]["value"]["selection"]["extensions"][
                     "warm"
                 ]
             )
@@ -367,17 +367,17 @@ job.id"""
         # two, so once both rows land no ping is in flight.
         self.settle_pings(parent, turn)
 
-        with self.app.api(f"/sessions/{parent}?view=configuration") as response:
+        with self.app.api(f"/sessions/{parent}/configuration") as response:
             json.load(response)
             revision = response.headers["ETag"]
         with self.app.api(
-            f"/sessions/{parent}?view=configuration",
+            f"/sessions/{parent}/configuration",
             {"selection": {"extensions": {"warm": False}}},
             method="PATCH",
             headers={"If-Match": revision},
         ) as response:
             self.assertFalse(
-                json.load(response)["session"]["selection"]["effective"]["extensions"][
+                json.load(response)["resource"]["value"]["selection"]["extensions"][
                     "warm"
                 ]
             )

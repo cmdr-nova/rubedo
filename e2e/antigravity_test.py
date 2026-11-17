@@ -73,7 +73,7 @@ class AntigravityTests(unittest.TestCase):
         return state
 
     def high_effort(self, app: Albedo, session: str) -> None:
-        route = f"/sessions/{session}?view=configuration"
+        route = f"/sessions/{session}/configuration"
         with app.api(route) as response:
             response.read()
             etag = response.headers["ETag"]
@@ -199,7 +199,7 @@ class AntigravityTests(unittest.TestCase):
         history = app.history(session)
         self.assertIn("multiply first", json.dumps(history))
         self.assertIn("the answer is 42", json.dumps(history))
-        with app.api(f"/sessions/{session}/context?view=requests") as response:
+        with app.api(f"/sessions/{session}/requests") as response:
             all_rows = json.load(response)["items"]
         [title_row] = [row for row in all_rows if row["kind"] == "title"]
         self.assertEqual(title_row["provider_profile"], "ag")
@@ -520,7 +520,7 @@ class AntigravityTests(unittest.TestCase):
         ):
             pass
         app.idle(session)
-        with app.api(f"/sessions/{session}/context?view=requests") as response:
+        with app.api(f"/sessions/{session}/requests") as response:
             rows = json.load(response)["items"]
         self.assertEqual(rows[-1]["outcome"], "failed")
         self.assertEqual(rows[-1]["failure"]["detail"], "Cancelled")

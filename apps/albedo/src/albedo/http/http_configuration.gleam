@@ -152,6 +152,7 @@ fn selection_patch() -> decode.Decoder(session_configuration.SelectionPatch) {
 
 pub fn change(
   req: request.Request(BitArray),
+  moving: Bool,
 ) -> Result(Change, sdk_http_api.Failure) {
   use raw <- result.try(sdk_http_api.body(
     req,
@@ -171,10 +172,8 @@ pub fn change(
     ],
     decode.dynamic,
   ))
-  let move =
-    decode.run(raw, decode.field("workspace", decode.dynamic, decode.success))
-  let decoder = case move {
-    Ok(_) ->
+  let decoder = case moving {
+    True ->
       sdk_http_api.object(["workspace", "family_revision"], {
         use workspace <- decode.field(
           "workspace",
@@ -186,7 +185,7 @@ pub fn change(
         )
         decode.success(Move(workspace, family_revision))
       })
-    Error(_) ->
+    False ->
       sdk_http_api.object(
         [
           "name",
@@ -334,7 +333,7 @@ pub fn etag(value: session_configuration.Configuration) -> String {
 
 pub fn resource(value: session_configuration.Configuration) -> json.Json {
   sdk_http_api.resource(
-    "/sessions/" <> value.id <> "?view=configuration",
+    "/sessions/" <> value.id <> "/configuration",
     etag(value),
     encode(value),
   )

@@ -71,6 +71,15 @@ same persistence owners described in [settings](settings.md). Workspace-related
 operations are described in [workspaces](workspaces.md), and kernel operations
 in [kernel](kernel.md).
 
+The built-in resource declarations live in
+[`client.gleam`](../extensions/commands/src/albedo_ext_commands/client.gleam).
+Configuration commands bind the canonical configuration URL and observed ETag.
+The `putCompaction` declaration binds a client-owned `action_id`; CLI and web
+command adapters use their typed compaction workflow to allocate and retain it,
+recover an uncertain admission, and wait for the domain result. Generic command
+execution must not treat its 202 admission receipt as completed work. See
+[compaction receipts](operations.md#compaction-receipts).
+
 Title inference and `/retitle` are described under
 [generated titles](sessions.md#generated-titles).
 

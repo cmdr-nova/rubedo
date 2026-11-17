@@ -91,7 +91,7 @@ class FastModeTests(unittest.TestCase):
     def test_generic_configuration_patch_and_fast_endpoint_share_state(self):
         with Albedo(self.provider) as app:
             session = app.session()
-            route = f"/sessions/{session}?view=configuration"
+            route = f"/sessions/{session}/configuration"
             fast_route = f"/sessions/{session}/fast-mode"
             with app.api(route) as response:
                 self.assertFalse(json.load(response)["fast"])
@@ -101,10 +101,8 @@ class FastModeTests(unittest.TestCase):
             ) as response:
                 saved = json.load(response)
                 etag = response.headers["ETag"]
-            self.assertFalse(
-                saved["session"]["configuration_resource"]["value"]["fast"]
-            )
-            self.assertNotIn("resource", saved)
+            self.assertFalse(saved["resource"]["value"]["fast"])
+            self.assertNotIn("session", saved)
             with app.api(fast_route) as response:
                 self.assertFalse(json.load(response)["fast"])
                 self.assertEqual(response.headers["ETag"], etag)
@@ -214,7 +212,7 @@ class CodexFastModeTests(unittest.TestCase):
         return app
 
     def patch_configuration(self, app, session, body):
-        route = f"/sessions/{session}?view=configuration"
+        route = f"/sessions/{session}/configuration"
         with app.api(route) as response:
             json.load(response)
             etag = response.headers["ETag"]
@@ -236,7 +234,7 @@ class CodexFastModeTests(unittest.TestCase):
 
         app = self.app_with_codex(prepare=prepare_blue)
         session = app.session()
-        route = f"/sessions/{session}?view=configuration"
+        route = f"/sessions/{session}/configuration"
         query = (
             f"/models?provider_profile=codex-fixture&model=fixture-codex"
             f"&session={session}"
@@ -254,7 +252,7 @@ class CodexFastModeTests(unittest.TestCase):
             app, session, {"cyber_access": "daybreak_blue"}
         )
         self.assertEqual(
-            saved["session"]["configuration_resource"]["value"]["cyber_access"],
+            saved["resource"]["value"]["cyber_access"],
             "daybreak_blue",
         )
         initial_id = operation_id()
@@ -297,9 +295,7 @@ class CodexFastModeTests(unittest.TestCase):
             self.assertEqual(json.load(response)["cyber_access"], "daybreak_blue")
             self.assertEqual(response.headers["ETag"], etag)
         cleared = self.patch_configuration(app, session, {"cyber_access": None})
-        self.assertIsNone(
-            cleared["session"]["configuration_resource"]["value"]["cyber_access"]
-        )
+        self.assertIsNone(cleared["resource"]["value"]["cyber_access"])
 
     def test_blue_initial_preview_matches_the_account_a_new_session_gets(self):
         import hashlib
@@ -498,7 +494,9 @@ class CodexFastModeTests(unittest.TestCase):
                 "model": "fixture-codex",
             },
         )
-        self.assertEqual(changed["session"]["provider_profile"], "codex-fixture")
+        self.assertEqual(
+            changed["resource"]["value"]["provider_profile"], "codex-fixture"
+        )
         route = f"/sessions/{session}/fast-mode"
         with app.api(route) as response:
             support = json.load(response)
@@ -557,7 +555,9 @@ class CodexFastModeTests(unittest.TestCase):
             changed = self.patch_configuration(
                 app, session, {"provider_profile": "fixture", "model": "fixture-model"}
             )
-            self.assertEqual(changed["session"]["provider_profile"], "fixture")
+            self.assertEqual(
+                changed["resource"]["value"]["provider_profile"], "fixture"
+            )
             with app.api(route) as response:
                 self.assertFalse(json.load(response)["fast"])
         finally:

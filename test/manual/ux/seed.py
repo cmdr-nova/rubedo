@@ -191,10 +191,10 @@ class Daemon:
         raise SystemExit(f"{session} did not settle after {message!r}")
 
     def name(self, session: str, name: str) -> None:
-        _, headers = self.api("GET", f"/sessions/{session}?view=configuration")
+        _, headers = self.api("GET", f"/sessions/{session}/configuration")
         self.api(
             "PATCH",
-            f"/sessions/{session}?view=configuration",
+            f"/sessions/{session}/configuration",
             {"name": name},
             {"If-Match": headers["ETag"]},
         )

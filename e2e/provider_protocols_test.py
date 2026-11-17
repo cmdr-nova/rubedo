@@ -91,11 +91,11 @@ class ProviderProtocolTests(unittest.TestCase):
         return [(line["kind"], line["text"]) for line in lines]
 
     def use(self, app: Albedo, session: str, model: str) -> None:
-        with app.api(f"/sessions/{session}?view=configuration") as response:
+        with app.api(f"/sessions/{session}/configuration") as response:
             response.read()
             etag = response.headers["ETag"]
         with app.api(
-            f"/sessions/{session}?view=configuration",
+            f"/sessions/{session}/configuration",
             {"model": model},
             method="PATCH",
             headers={"If-Match": etag},
@@ -214,7 +214,7 @@ class ProviderProtocolTests(unittest.TestCase):
                 self.use(app, session, model)
                 self.turn(app, session, "say ok")
                 sent = provider.requests[-1]
-                with app.api(f"/sessions/{session}/context?view=requests") as response:
+                with app.api(f"/sessions/{session}/requests") as response:
                     rows = json.load(response)["items"]
                 row = [item for item in rows if item["kind"] == "turn"][-1]
                 self.assertEqual(row["model"], model)

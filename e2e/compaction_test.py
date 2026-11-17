@@ -141,8 +141,8 @@ class ImageToolOutputTest(unittest.TestCase):
                     for prompt in prompts:
                         app.prompt(sid, prompt).close()
                         app.idle(sid)
-                    with app.api(f"/sessions/{sid}/compaction", {}) as response:
-                        self.assertEqual(json.load(response)["state"], "compacted")
+                    response = app.compact(sid, {})
+                    self.assertEqual(response["state"], "compacted")
                     app.idle(sid)
 
                 def rows(sid, table, needle):

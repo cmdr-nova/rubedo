@@ -80,15 +80,20 @@ class IntegrationScenario(unittest.TestCase):
             return json.load(response)
 
     def change(self, app, session, fields):
-        with app.api(f"/sessions/{session}?view=configuration") as response:
+        with app.api(f"/sessions/{session}/configuration") as response:
             response.read()
             etag = response.headers["ETag"]
         if "workspace" in fields:
             fields = {**fields, "family_revision": app.family_revision(session)}
+        route = (
+            f"/sessions/{session}/workspace"
+            if "workspace" in fields
+            else f"/sessions/{session}/configuration"
+        )
         with app.api(
-            f"/sessions/{session}?view=configuration",
+            route,
             fields,
-            method="PATCH",
+            method="POST" if "workspace" in fields else "PATCH",
             headers={"If-Match": etag},
         ) as response:
             return json.load(response)

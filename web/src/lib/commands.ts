@@ -1,5 +1,5 @@
 import type { components } from './api.gen';
-import { ApiError, sendCommand } from './api';
+import { ApiError, compactSession, sendCommand } from './api';
 import { rank } from './format';
 
 // Slash commands as the session's catalogue offers them (GET
@@ -112,9 +112,12 @@ export async function catalogue(
     if (!loaded.next) break;
     query = `kind=commands&limit=200&next=${encodeURIComponent(loaded.next)}`;
   }
-  return commands.filter((command) =>
-    command.caller_permissions.includes('human'),
-  );
+  return commands
+    .filter((command) => command.caller_permissions.includes('human'))
+    .map((command) => ({
+      ...command,
+      arguments: command.arguments.filter((field) => field.type !== 'hidden'),
+    }));
 }
 
 /**
@@ -230,6 +233,28 @@ export async function invoke(
     return null;
   }
   const operation = command.operation;
+  if (operation.operation_id === 'putCompaction') {
+    if (
+      command.delivery !== 'mutation' ||
+      operation.method !== 'PUT' ||
+      operation.path_template !==
+        '/sessions/{session_id}/compactions/{action_id}'
+    )
+      throw new Error('invalid compaction operation declaration');
+    const result = await compactSession(
+      sessionId,
+      fields.strategy as string | undefined,
+    );
+    if (result.state === 'failed') {
+      const selection = result.selection_applied
+        ? ' Strategy selection was saved.'
+        : '';
+      throw new Error(
+        `${result.failure?.detail ?? 'Compaction failed.'}${selection}`,
+      );
+    }
+    return { command: command.slash_name, ok: true, result };
+  }
   const session = await fetch(`/api/sessions/${sessionId}`, {
     headers: { accept: 'application/json' },
   }).then((response) => response.json());

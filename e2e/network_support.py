@@ -11,7 +11,7 @@ import urllib.parse
 
 def patch_network(app, values):
     """Saves fields of the declared `network` settings section; None clears one."""
-    route = "/settings?group=extension_settings"
+    route = "/settings/extension_settings"
     with app.api(route) as response:
         response.read()
         etag = response.headers["ETag"]

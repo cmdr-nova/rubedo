@@ -374,13 +374,12 @@ class Daemon:
         """Delete a session and its descendants; the outcome, or None when the
         session is already gone."""
         try:
-            with self.api(f"/sessions/{session}?view=configuration") as response:
+            with self.api(f"/sessions/{session}/configuration") as response:
                 response.read()
                 etag = response.headers["ETag"]
             family = self.family_revision(session)
             with self.api(
-                f"/sessions/{session}?view=configuration&scope=subtree"
-                f"&family_revision={family}",
+                f"/sessions/{session}?scope=subtree&family_revision={family}",
                 method="DELETE",
                 headers={"If-Match": etag},
             ) as response:
@@ -652,11 +651,11 @@ class Daemon:
         settings = json.loads((self.home / "extensions.json").read_text())
         settings.setdefault("enabled", {})["proxy"] = True
         (self.home / "extensions.json").write_text(json.dumps(settings))
-        with self.api("/settings?group=extensions") as response:
+        with self.api("/settings/extensions") as response:
             validator = response.getheader("ETag")
             response.read()
         self.api(
-            "/settings?group=extensions",
+            "/settings/extensions",
             {"defaults": {"webhooks": True}},
             method="PATCH",
             headers={"If-Match": validator},
@@ -1214,7 +1213,7 @@ class Albedo:
         return session_id
 
     def patch_session(self, session_id, body, *, etag=None):
-        route = f"/sessions/{session_id}?view=configuration"
+        route = f"/sessions/{session_id}/configuration"
         if etag is None:
             with self.api(route) as response:
                 json.load(response)
@@ -1223,6 +1222,21 @@ class Albedo:
             route, body, method="PATCH", headers={"If-Match": etag}
         ) as response:
             return json.load(response), response.headers["ETag"]
+
+    def compact(self, session_id, intent=None, *, action_id=None, headers=None):
+        """Wait for an identified compaction while preserving its receipt identity."""
+        route = f"/sessions/{session_id}/compactions/{action_id or operation_id()}"
+        with self.api(route, intent or {}, method="PUT", headers=headers) as response:
+            receipt = json.load(response)
+        deadline = time.monotonic() + 200
+        while receipt["state"] == "running":
+            if time.monotonic() >= deadline:
+                self._fail(f"compaction did not settle: {receipt}")
+            time.sleep(0.05)
+            with self.api(route) as response:
+                receipt = json.load(response)
+        assert receipt["state"] == "completed", receipt
+        return receipt["result"]
 
     def prompt(self, session_id, content):
         return self.api(
@@ -1262,7 +1276,7 @@ class Albedo:
             query["tail"] = tail
         suffix = "?" + urllib.parse.urlencode(query) if query else ""
         with self.api(
-            f"/sessions/{session_id}{suffix}",
+            f"/sessions/{session_id}/events{suffix}",
             headers={"Accept": "text/event-stream"},
         ) as response:
             for line in response:

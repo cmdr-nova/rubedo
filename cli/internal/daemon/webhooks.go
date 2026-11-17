@@ -193,7 +193,7 @@ func SetWebhookPermission(ctx context.Context, conn *Connection, id, etag string
 	var w protocol.HookPermissionChange
 	err = executeMutation(ctx, conn, operation{Name: "edit webhook agent permission", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewPatchHookPermissionRequestWithBody(base, id, &protocol.PatchHookPermissionParams{IfMatch: etag}, "application/merge-patch+json", body)
-	}, Headers: headers, Body: protocol.HookPermissionPatch{AgentManage: &enabled}, Policy: noRecovery}, []int{200}, func(data []byte, _ int) error {
+	}, Headers: headers, Body: protocol.HookPermissionPatch{AgentManage: protocol.SetPatch(enabled)}, Policy: noRecovery}, []int{200}, func(data []byte, _ int) error {
 		if err := decodeRequired(data, &w); err != nil {
 			return err
 		}

@@ -52,7 +52,7 @@ func accountsDaemon(t *testing.T, deleteStatus int, listing bool) (LoginModel, *
 			}
 			deleted = append(deleted, strings.TrimPrefix(r.URL.Path, "/auth/accounts/"))
 			w.WriteHeader(http.StatusNoContent)
-		case r.Method == http.MethodPatch && r.URL.Path == "/settings":
+		case r.Method == http.MethodPatch && r.URL.Path == "/settings/providers":
 			data, _ := io.ReadAll(r.Body)
 			var body map[string]any
 			if err := json.Unmarshal(data, &body); err != nil {

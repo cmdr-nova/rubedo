@@ -86,7 +86,7 @@ class McpOwnershipTests(unittest.TestCase):
         path.write_text(json.dumps(settings))
 
     def select_mcp(self, enabled):
-        route = f"/sessions/{self.session}?view=configuration"
+        route = f"/sessions/{self.session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
             etag = response.headers["ETag"]

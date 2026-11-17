@@ -237,7 +237,7 @@ func readCurrentProgress(t *testing.T, connection *daemon.Connection, session st
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	endpoint := connection.BaseURL() + "/sessions/" + url.PathEscape(session)
+	endpoint := connection.BaseURL() + "/sessions/" + url.PathEscape(session) + "/events"
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		t.Fatal(err)

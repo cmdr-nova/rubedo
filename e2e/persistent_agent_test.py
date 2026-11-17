@@ -144,7 +144,7 @@ class Scenario(unittest.TestCase):
         self.session = self.app.session()
 
     def select(self, name):
-        route = f"/sessions/{self.session}?view=configuration"
+        route = f"/sessions/{self.session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
             etag = response.headers["ETag"]
@@ -161,8 +161,8 @@ class Scenario(unittest.TestCase):
 
     def compact(self, strategy=None):
         body = {} if strategy is None else {"strategy": strategy}
-        with self.app.api(f"/sessions/{self.session}/compaction", body) as response:
-            result = json.load(response)
+        response = self.app.compact(self.session, body)
+        result = response
         self.app.idle(self.session)
         return result
 
@@ -206,14 +206,13 @@ class Scenario(unittest.TestCase):
         return json.loads(cell_output(output))
 
     def assert_trigger_tokens(self, expected):
-        for view in ("", "?view=summary"):
-            with self.app.api(f"/sessions/{self.session}/context{view}") as response:
-                compaction = json.load(response)["compaction"]
-            self.assertEqual(compaction["strategy"], "persistent-agent")
-            self.assertEqual(compaction["trigger_tokens"], expected)
+        with self.app.api(f"/sessions/{self.session}/context") as response:
+            compaction = json.load(response)["compaction"]
+        self.assertEqual(compaction["strategy"], "persistent-agent")
+        self.assertEqual(compaction["trigger_tokens"], expected)
 
     def set_window(self, tokens):
-        route = f"/sessions/{self.session}?view=configuration"
+        route = f"/sessions/{self.session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
             etag = response.headers["ETag"]
@@ -264,7 +263,7 @@ class PersistentAgentTests(Scenario):
         self.turn("second " + LONG)
         self.await_formations(2)
 
-        route = f"/sessions/{self.session}?view=configuration"
+        route = f"/sessions/{self.session}/configuration"
         with self.app.api(route) as response:
             json.load(response)
             etag = response.headers["ETag"]

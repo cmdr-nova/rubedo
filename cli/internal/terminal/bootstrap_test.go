@@ -70,7 +70,7 @@ func TestPreparedStartupReusesReadsAndRefreshesNoticeValidator(t *testing.T) {
 						w.WriteHeader(http.StatusCreated)
 					}
 					_ = json.NewEncoder(w).Encode(testwire.Session(id, testwire.GenerationA, 0))
-				case r.URL.Path == "/settings":
+				case r.URL.Path == "/settings" || r.URL.Path == "/settings/ui":
 					settings := testwire.Settings()
 					if !scenario.login {
 						settings["providers"].(map[string]any)["default_profile"] = "work"

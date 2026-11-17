@@ -318,7 +318,7 @@ class CacheTtlTests(unittest.TestCase):
         session = self.app.session(name="cache ttl test")
         self.app.prompt(session, "hello").close()
         self.app.idle(session)
-        with self.app.api(f"/sessions/{session}/context?view=requests") as response:
+        with self.app.api(f"/sessions/{session}/requests") as response:
             finished = milliseconds(json.load(response)["items"][0]["ended_at"])
         fading = [(finished + 600_000, None), (finished + 3_600_000, 0)]
 

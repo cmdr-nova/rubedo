@@ -191,7 +191,26 @@ func FolderRepo(ctx context.Context, conn *Connection, path string) (*Repo, erro
 	return preview.Repo, err
 }
 func MoveSession(ctx context.Context, conn *Connection, id, workspace string, condition SessionCondition) (Session, error) {
-	return patchSession(ctx, conn, id, condition.ETag, map[string]any{"workspace": workspace, "family_revision": condition.FamilyRevision})
+	var result Session
+	headers, err := observedHeaders(condition.ETag)
+	if err != nil {
+		return result, err
+	}
+	headers.Set("Content-Type", "application/json")
+	err = executeMutation(ctx, conn, operation{Name: "move session workspace", Headers: headers, BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
+		return protocol.NewMoveSessionWorkspaceRequestWithBody(base, id, &protocol.MoveSessionWorkspaceParams{IfMatch: condition.ETag}, "application/json", body)
+	}, Body: protocol.WorkspaceMoveRequest{Workspace: workspace, FamilyRevision: condition.FamilyRevision}, Policy: noRecovery}, []int{200}, func(data []byte, _ int) error {
+		var change protocol.SessionChange
+		if err := decodeRequired(data, &change); err != nil {
+			return err
+		}
+		if err := validateSession(change.Session); err != nil {
+			return err
+		}
+		result = sessionValue(change.Session)
+		return nil
+	})
+	return result, err
 }
 func hostValue(w protocol.Host) HostStatus {
 	r := HostStatus{Host: w.Target, State: w.State, Step: value(w.Step), OS: value(w.Os), Arch: value(w.Architecture), Home: value(w.Home)}

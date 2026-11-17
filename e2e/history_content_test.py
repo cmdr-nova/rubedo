@@ -529,12 +529,14 @@ class HistoryContentTests(IntegrationScenario):
                     )
 
                 self.assertEqual(retained_trace(), trace)
-                resource = f"/sessions/{session}?view=configuration"
+                resource = f"/sessions/{session}/configuration"
                 with app.api(resource) as response:
                     json.load(response)
                     revision = response.headers["ETag"]
                 with app.api(
-                    resource, method="DELETE", headers={"If-Match": revision}
+                    resource.removesuffix("/configuration"),
+                    method="DELETE",
+                    headers={"If-Match": revision},
                 ) as response:
                     self.assertEqual(json.load(response)["state"], "complete")
                 self.assertEqual(retained_trace(), trace)
