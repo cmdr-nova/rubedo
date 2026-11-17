@@ -780,11 +780,11 @@ fn expand_skill_mentions(
 }
 
 /// Only a leading editor text block can invoke a slash command. Rendered
-/// resource links following the command remain part of its arguments.
+/// context following the command remains part of its arguments.
 fn acp_skill_activation(
   worker: session.Session,
   blocks: List(acp.Block),
-  display: String,
+  model_text: String,
 ) -> Result(Option(skills.Activation), String) {
   case blocks {
     [acp.TextBlock(text: "/" <> _, ..), ..] -> {
@@ -795,9 +795,9 @@ fn acp_skill_activation(
             item.skill_activation,
             Nil,
           ))
-          let rest = string.remove_prefix(display, item.name)
+          let rest = string.remove_prefix(model_text, item.name)
           let arguments = string.trim_start(rest)
-          case rest != display && { rest == "" || arguments != rest } {
+          case rest != model_text && { rest == "" || arguments != rest } {
             True -> Ok(#(activate, arguments))
             False -> Error(Nil)
           }
@@ -1000,7 +1000,11 @@ fn prepare_input(
     }
     http_api.ContinueInput(_) -> Ok(session.continuation(client, input_id))
     http_api.AcpPromptInput(blocks) -> {
-      let display = acp.render(blocks)
+      use images <- result.try(
+        acp.images(blocks) |> result.replace_error(refusal.ImageInvalid),
+      )
+      let display = acp.render_display(blocks)
+      let model_text = acp.render_model(blocks)
       let user_text =
         blocks
         |> list.filter_map(fn(block) {
@@ -1011,14 +1015,14 @@ fn prepare_input(
         })
         |> string.join("\n")
       use activation <- result.try(
-        acp_skill_activation(worker, blocks, display)
+        acp_skill_activation(worker, blocks, model_text)
         |> refusal.storage,
       )
       use expanded <- result.try(
         case activation {
           Some(skill) -> Ok(skills.activation_prompt(skill))
           None ->
-            expand_skill_mentions(worker, mentions.names(user_text), display)
+            expand_skill_mentions(worker, mentions.names(user_text), model_text)
         }
         |> refusal.storage,
       )
@@ -1027,7 +1031,7 @@ fn prepare_input(
         expanded,
         client,
         turn.Acp,
-        [],
+        images,
         Some(input_id),
         Some(input_id),
         Some(user_text),

@@ -245,15 +245,3 @@ func TestCancelAnswersAPendingCompaction(t *testing.T) {
 		t.Fatalf("cancel should answer /compact: %v", message)
 	}
 }
-
-func TestCompactPromptAcceptsAccompanyingBlocks(t *testing.T) {
-	if isCompactPrompt([]json.RawMessage{json.RawMessage(`{"type":"text","text":"please /compact now"}`)}) {
-		t.Fatal("ordinary text matched /compact")
-	}
-	if !isCompactPrompt([]json.RawMessage{
-		json.RawMessage(`{"type":"text","text":"/compact"}`),
-		json.RawMessage(`{"type":"text","text":"extra context"}`),
-	}) {
-		t.Fatal("accompanying block should not stop command detection")
-	}
-}

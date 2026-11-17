@@ -52,6 +52,28 @@ type ACPAttachment struct {
 	SessionID ID `json:"session_id"`
 }
 
+// ACPEmbeddedResourceBlock defines model for ACPEmbeddedResourceBlock.
+type ACPEmbeddedResourceBlock struct {
+	// Annotations Explicit domain payload: tool arguments, tool results, provider-private state, or extension data. JSON values of any type are allowed; no core resource uses this as its envelope.
+	Annotations *DynamicJSON `json:"annotations,omitempty"`
+
+	// Meta Explicit domain payload: tool arguments, tool results, provider-private state, or extension data. JSON values of any type are allowed; no core resource uses this as its envelope.
+	Meta     *DynamicJSON                `json:"meta,omitempty"`
+	Resource ACPEmbeddedResourceContents `json:"resource"`
+	Type     string                      `json:"type"`
+}
+
+// ACPEmbeddedResourceContents defines model for ACPEmbeddedResourceContents.
+type ACPEmbeddedResourceContents struct {
+	Blob *string `json:"blob,omitempty"`
+
+	// Meta Explicit domain payload: tool arguments, tool results, provider-private state, or extension data. JSON values of any type are allowed; no core resource uses this as its envelope.
+	Meta     *DynamicJSON `json:"meta,omitempty"`
+	MimeType *string      `json:"mime_type,omitempty" nullable:"true"`
+	Text     *string      `json:"text,omitempty"`
+	URI      string       `json:"uri"`
+}
+
 // ACPEnvVariable defines model for ACPEnvVariable.
 type ACPEnvVariable struct {
 	Name  string `json:"name"`
@@ -62,6 +84,19 @@ type ACPEnvVariable struct {
 type ACPHTTPHeader struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
+}
+
+// ACPImageBlock defines model for ACPImageBlock.
+type ACPImageBlock struct {
+	// Annotations Explicit domain payload: tool arguments, tool results, provider-private state, or extension data. JSON values of any type are allowed; no core resource uses this as its envelope.
+	Annotations *DynamicJSON `json:"annotations,omitempty"`
+	Data        string       `json:"data"`
+
+	// Meta Explicit domain payload: tool arguments, tool results, provider-private state, or extension data. JSON values of any type are allowed; no core resource uses this as its envelope.
+	Meta     *DynamicJSON `json:"meta,omitempty"`
+	MimeType string       `json:"mime_type"`
+	Type     string       `json:"type"`
+	URI      *string      `json:"uri,omitempty" nullable:"true"`
 }
 
 // ACPLease defines model for ACPLease.
@@ -105,7 +140,7 @@ type ACPOutputBoundary struct {
 // ACPPromptBlock defines model for ACPPromptBlock.
 type ACPPromptBlock = json.RawMessage
 
-// ACPPromptInputRequest Only for ACP sessions, with the attachment token. Forms its own logical turn; no other input joins it and it joins no other turn. Blocks keep their order, metadata and original URIs.
+// ACPPromptInputRequest Only for ACP sessions, with the attachment token. Forms its own logical turn; no other input joins it and it joins no other turn. Blocks keep their order, metadata and original URIs in the submission identity. At most ten blocks may be images.
 type ACPPromptInputRequest struct {
 	Blocks []ACPPromptBlock `json:"blocks"`
 	Kind   string           `json:"kind"`

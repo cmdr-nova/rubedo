@@ -30,7 +30,7 @@ func fullSessionID(id string) bool {
 }
 
 func isCompactPrompt(blocks []json.RawMessage) bool {
-	if len(blocks) == 0 {
+	if len(blocks) != 1 {
 		return false
 	}
 	var fields map[string]json.RawMessage
@@ -44,12 +44,14 @@ func isCompactPrompt(blocks []json.RawMessage) bool {
 	if json.Unmarshal(fields["text"], &text) != nil {
 		return false
 	}
-	return strings.TrimSpace(text) == compactPrompt
+	return text == compactPrompt
 }
 
 const (
 	blockText         = "text"
 	blockResourceLink = "resource_link"
+	blockImage        = "image"
+	blockResource     = "resource"
 )
 
 type blockSpec struct {
@@ -61,6 +63,14 @@ type blockSpec struct {
 }
 
 var promptBlocks = map[string]blockSpec{
+	blockImage: {
+		required: []string{"mimeType", "data"},
+		text:     []string{"uri"},
+		object:   []string{"_meta", "annotations"},
+	},
+	blockResource: {
+		object: []string{"_meta", "annotations"},
+	},
 	blockText: {
 		required: []string{"text"},
 		object:   []string{"_meta", "annotations"},
@@ -136,13 +146,54 @@ func decodeBlock(block json.RawMessage) (map[string]json.RawMessage, error) {
 			return nil, err
 		}
 	}
+	if kind == blockResource {
+		resource, err := translateResource(fields["resource"])
+		if err != nil {
+			return nil, err
+		}
+		fields["resource"] = resource
+	}
+	renameDaemonFields(fields)
+	return fields, nil
+}
+
+func translateResource(raw json.RawMessage) (json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return nil, errors.New("resource must be an object")
+	}
+	if err := requireString(fields, "uri"); err != nil {
+		return nil, err
+	}
+	_, hasText := fields["text"]
+	_, hasBlob := fields["blob"]
+	if hasText == hasBlob {
+		return nil, errors.New("resource requires exactly one of text or blob")
+	}
+	payload := "text"
+	if hasBlob {
+		payload = "blob"
+	}
+	if err := requireString(fields, payload); err != nil {
+		return nil, err
+	}
+	if err := optionalString(fields, "mimeType"); err != nil {
+		return nil, err
+	}
+	if err := optionalObject(fields, "_meta"); err != nil {
+		return nil, err
+	}
+	renameDaemonFields(fields)
+	return json.Marshal(fields)
+}
+
+func renameDaemonFields(fields map[string]json.RawMessage) {
 	for from, to := range daemonNames {
 		if value, exists := fields[from]; exists {
 			fields[to] = value
 			delete(fields, from)
 		}
 	}
-	return fields, nil
 }
 
 func requireString(fields map[string]json.RawMessage, key string) error {

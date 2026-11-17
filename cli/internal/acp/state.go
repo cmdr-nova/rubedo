@@ -236,6 +236,13 @@ func (st *sessionState) submitted(a *activity, err error) []effect {
 		if _, ambiguous := err.(*daemon.UncertainOutcomeError); ambiguous && a.running() {
 			return nil
 		}
+		// A validation refusal proves the prompt never joined a turn.
+		if api, definite := err.(*daemon.APIError); definite {
+			switch api.Code {
+			case "invalid_request", "image_invalid":
+				return st.finish(a, "", daemonProblem(api))
+			}
+		}
 		return st.markLost("observation_uncertain", err.Error())
 	}
 	return st.admitted(a)

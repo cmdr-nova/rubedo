@@ -11,6 +11,7 @@ import albedo/storage/operations
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_json
+import albedo_model
 import albedo_sdk/context_limits
 import albedo_sdk/editor_mcp
 import albedo_sdk/http_api as sdk_http_api
@@ -719,6 +720,40 @@ fn acp_blocks() -> decode.Decoder(List(acp.Block)) {
             use meta <- optional_dynamic("meta")
             decode.success(acp.TextBlock(text, annotations, meta))
           })
+        "image" ->
+          sdk_http_api.object(
+            ["type", "mime_type", "data", "uri", "annotations", "meta"],
+            {
+              use mime_type <- decode.field(
+                "mime_type",
+                sdk_http_api.bounded_string(256, True),
+              )
+              use data <- decode.field(
+                "data",
+                sdk_http_api.bounded_string(
+                  albedo_model.max_image_encoded_bytes,
+                  True,
+                ),
+              )
+              use uri <- optional_text("uri", 8192)
+              use annotations <- optional_dynamic("annotations")
+              use meta <- optional_dynamic("meta")
+              decode.success(acp.ImageBlock(
+                mime_type,
+                data,
+                uri,
+                annotations,
+                meta,
+              ))
+            },
+          )
+        "resource" ->
+          sdk_http_api.object(["type", "resource", "annotations", "meta"], {
+            use resource <- decode.field("resource", acp_resource())
+            use annotations <- optional_dynamic("annotations")
+            use meta <- optional_dynamic("meta")
+            decode.success(acp.EmbeddedResource(resource, annotations, meta))
+          })
         "resource_link" ->
           sdk_http_api.object(
             [
@@ -775,10 +810,74 @@ fn acp_blocks() -> decode.Decoder(List(acp.Block)) {
       }
     }),
   )
-  case blocks != [] && list.length(blocks) <= 256 {
-    True -> decode.success(blocks)
-    False -> decode.failure(blocks, "one to 256 ACP prompt blocks")
+  let images =
+    list.count(blocks, fn(block) {
+      case block {
+        acp.ImageBlock(..) -> True
+        _ -> False
+      }
+    })
+  case
+    blocks != [] && list.length(blocks) <= 256,
+    images <= max_message_images
+  {
+    False, _ -> decode.failure(blocks, "one to 256 ACP prompt blocks")
+    True, False -> decode.failure(blocks, "at most 10 ACP prompt images")
+    True, True -> decode.success(blocks)
   }
+}
+
+fn acp_resource() -> decode.Decoder(acp.Resource) {
+  sdk_http_api.object(["uri", "mime_type", "text", "blob", "meta"], {
+    use uri <- decode.field("uri", sdk_http_api.bounded_string(8192, True))
+    use mime_type <- decode.optional_field(
+      "mime_type",
+      None,
+      decode.optional(sdk_http_api.bounded_string(256, False)),
+    )
+    let payload =
+      decode.map(sdk_http_api.bounded_string(1_048_576, False), Some)
+    use text <- decode.optional_field("text", None, payload)
+    use blob <- decode.optional_field("blob", None, payload)
+    use meta <- decode.optional_field(
+      "meta",
+      None,
+      decode.map(decode.dynamic, Some),
+    )
+    let invalid =
+      decode.failure(
+        acp.Resource(uri, mime_type, acp.ResourceText(""), meta),
+        "embedded resource with exactly one text or base64 blob payload",
+      )
+    case text, blob {
+      Some(text), None ->
+        decode.success(acp.Resource(
+          uri,
+          mime_type,
+          acp.ResourceText(text),
+          meta,
+        ))
+      None, Some(blob) ->
+        case bit_array.base64_decode(blob) {
+          Ok(bytes) ->
+            case
+              bit_array.base64_encode(bytes, True) == blob
+              || bit_array.base64_encode(bytes, False) == blob
+            {
+              True ->
+                decode.success(acp.Resource(
+                  uri,
+                  mime_type,
+                  acp.ResourceBlob(blob),
+                  meta,
+                ))
+              False -> invalid
+            }
+          Error(_) -> invalid
+        }
+      _, _ -> invalid
+    }
+  })
 }
 
 pub fn input(

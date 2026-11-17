@@ -3,7 +3,9 @@
 //// this module owns their validation, durable identity, and the text the
 //// model reads. See robot-docs/acp.md.
 
+import albedo_model
 import albedo_sdk/editor_mcp
+import albedo_sdk/image
 import gleam/bit_array
 import gleam/crypto
 import gleam/dict
@@ -26,6 +28,18 @@ pub type Identity {
 
 pub type Block {
   TextBlock(text: String, annotations: Option(Dynamic), meta: Option(Dynamic))
+  ImageBlock(
+    mime_type: String,
+    data: String,
+    uri: Option(String),
+    annotations: Option(Dynamic),
+    meta: Option(Dynamic),
+  )
+  EmbeddedResource(
+    resource: Resource,
+    annotations: Option(Dynamic),
+    meta: Option(Dynamic),
+  )
   ResourceLink(
     uri: String,
     name: String,
@@ -37,6 +51,39 @@ pub type Block {
     annotations: Option(Dynamic),
     meta: Option(Dynamic),
   )
+}
+
+pub type Resource {
+  Resource(
+    uri: String,
+    mime_type: Option(String),
+    payload: ResourcePayload,
+    meta: Option(Dynamic),
+  )
+}
+
+pub type ResourcePayload {
+  ResourceText(String)
+  ResourceBlob(String)
+}
+
+pub fn images(blocks: List(Block)) -> Result(List(albedo_model.Image), Nil) {
+  blocks
+  |> list.filter_map(fn(block) {
+    case block {
+      ImageBlock(mime_type:, data:, ..) -> Ok(#(mime_type, data))
+      _ -> Error(Nil)
+    }
+  })
+  |> list.try_map(fn(upload) {
+    use inspected <- result.try(
+      image.from_base64(upload.1) |> result.replace_error(Nil),
+    )
+    case albedo_model.image_meta(inspected).0 == upload.0 {
+      True -> Ok(inspected)
+      False -> Error(Nil)
+    }
+  })
 }
 
 /// The token's SHA-256 digest; the daemon never keeps the token itself.
@@ -396,12 +443,42 @@ fn unescape(rest: BitArray, decoded: BitArray) -> Result(BitArray, Nil) {
   }
 }
 
-/// What the model reads: text verbatim, each resource link as a reference.
-/// Nothing is fetched; tools read files from disk when the model wants them.
-pub fn render(blocks: List(Block)) -> String {
+pub fn render_display(blocks: List(Block)) -> String {
+  render(blocks, False)
+}
+
+/// Embedded contents travel inline. URIs identify the supplied context.
+pub fn render_model(blocks: List(Block)) -> String {
+  render(blocks, True)
+}
+
+fn render(blocks: List(Block), include_resource_contents: Bool) -> String {
   list.map(blocks, fn(block) {
     case block {
       TextBlock(text:, ..) -> text
+      ImageBlock(mime_type:, uri:, ..) ->
+        "[Image "
+        <> mime_type
+        <> option.unwrap(option.map(uri, fn(uri) { " " <> uri }), "")
+        <> "]"
+      EmbeddedResource(resource:, ..) -> {
+        let mime =
+          option.unwrap(
+            option.map(resource.mime_type, fn(mime) { " (" <> mime <> ")" }),
+            "",
+          )
+        let kind = case resource.payload {
+          ResourceText(_) -> "text"
+          ResourceBlob(_) -> "base64"
+        }
+        let label =
+          "[Embedded resource " <> resource.uri <> mime <> ", " <> kind <> "]"
+        case include_resource_contents, resource.payload {
+          False, _ -> label
+          True, ResourceText(text) | True, ResourceBlob(text) ->
+            label <> "\n" <> text <> "\n[End embedded resource]"
+        }
+      }
       ResourceLink(
         uri:,
         name:,
@@ -461,6 +538,40 @@ pub fn encode_blocks(
             optional("meta", meta, encode_dynamic),
           ]),
         )
+      ImageBlock(mime_type, data, uri, annotations, meta) ->
+        json.object(
+          list.flatten([
+            [
+              #("type", json.string("image")),
+              #("mime_type", json.string(mime_type)),
+              #("data", json.string(data)),
+            ],
+            optional("uri", uri, json.string),
+            optional("annotations", annotations, encode_dynamic),
+            optional("meta", meta, encode_dynamic),
+          ]),
+        )
+      EmbeddedResource(resource, annotations, meta) -> {
+        let payload = case resource.payload {
+          ResourceText(text) -> #("text", json.string(text))
+          ResourceBlob(blob) -> #("blob", json.string(blob))
+        }
+        let contents =
+          json.object(
+            list.flatten([
+              [#("uri", json.string(resource.uri)), payload],
+              optional("mime_type", resource.mime_type, json.string),
+              optional("meta", resource.meta, encode_dynamic),
+            ]),
+          )
+        json.object(
+          list.flatten([
+            [#("type", json.string("resource")), #("resource", contents)],
+            optional("annotations", annotations, encode_dynamic),
+            optional("meta", meta, encode_dynamic),
+          ]),
+        )
+      }
       ResourceLink(
         uri,
         name,

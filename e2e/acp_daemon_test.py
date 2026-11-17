@@ -14,6 +14,7 @@ import time
 import unittest
 import urllib.error
 
+from _imagegen_support import png
 from harness import (
     Albedo,
     Provider,
@@ -374,6 +375,39 @@ class AcpAttachmentTest(unittest.TestCase):
                     400,
                     "invalid_request",
                 )
+
+    def test_media_prompt_retry_requires_the_same_payload_and_metadata(self):
+        editor = AcpClient(self.app)
+        session_id, _ = editor.create()
+        image = {
+            "type": "image",
+            "mime_type": "image/png",
+            "data": base64.b64encode(png(3, 2)).decode(),
+        }
+        resource = {
+            "uri": "urn:acp:context",
+            "blob": "AA==",
+            "meta": {"editor": "original"},
+        }
+        blocks = [image, {"type": "resource", "resource": resource}]
+        input_id, first = editor.prompt(session_id, blocks)
+        self.app.idle(session_id)
+        _, retried = editor.prompt(session_id, blocks, input_id)
+        self.assertEqual(retried["id"], first["id"])
+        for changed in (
+            [{**image, "data": base64.b64encode(png(4, 2)).decode()}, blocks[1]],
+            [image, {**blocks[1], "resource": {**resource, "blob": "AQ=="}}],
+            [
+                image,
+                {**blocks[1], "resource": {**resource, "meta": {"editor": "changed"}}},
+            ],
+        ):
+            refused(
+                self,
+                lambda: editor.prompt(session_id, changed, input_id),
+                409,
+                "input_conflict",
+            )
 
     def test_token_never_reaches_responses_or_disk(self):
         editor = AcpClient(self.app)

@@ -13623,10 +13623,70 @@ components:
           $ref: '#/components/schemas/DynamicJSON'
       required: [type, uri, name]
       additionalProperties: false
+    ACPImageBlock:
+      type: object
+      properties:
+        type:
+          const: image
+        mime_type:
+          type: string
+          enum: [image/png, image/jpeg, image/webp]
+        data:
+          type: string
+          contentEncoding: base64
+          maxLength: 6990508
+        uri:
+          type: [string, 'null']
+          maxLength: 8192
+        annotations:
+          $ref: '#/components/schemas/DynamicJSON'
+        meta:
+          $ref: '#/components/schemas/DynamicJSON'
+      required: [type, mime_type, data]
+      additionalProperties: false
+    ACPEmbeddedResourceBlock:
+      type: object
+      properties:
+        type:
+          const: resource
+        resource:
+          $ref: '#/components/schemas/ACPEmbeddedResourceContents'
+        annotations:
+          $ref: '#/components/schemas/DynamicJSON'
+        meta:
+          $ref: '#/components/schemas/DynamicJSON'
+      required: [type, resource]
+      additionalProperties: false
+    ACPEmbeddedResourceContents:
+      type: object
+      properties:
+        uri:
+          type: string
+          minLength: 1
+          maxLength: 8192
+        mime_type:
+          type: [string, 'null']
+          maxLength: 256
+        text:
+          type: string
+          maxLength: 1048576
+        blob:
+          type: string
+          contentEncoding: base64
+          maxLength: 1048576
+        meta:
+          $ref: '#/components/schemas/DynamicJSON'
+      oneOf:
+        - required: [text]
+        - required: [blob]
+      required: [uri]
+      additionalProperties: false
     ACPPromptBlock:
       oneOf:
         - $ref: '#/components/schemas/ACPTextBlock'
         - $ref: '#/components/schemas/ACPResourceLinkBlock'
+        - $ref: '#/components/schemas/ACPImageBlock'
+        - $ref: '#/components/schemas/ACPEmbeddedResourceBlock'
     ACPPromptInputRequest:
       type: object
       properties:
@@ -13643,7 +13703,8 @@ components:
       description:
         Only for ACP sessions, with the attachment token. Forms its own logical
         turn; no other input joins it and it joins no other turn. Blocks keep
-        their order, metadata and original URIs.
+        their order, metadata and original URIs in the submission identity. At
+        most ten blocks may be images.
     ImageUpload:
       type: object
       properties:

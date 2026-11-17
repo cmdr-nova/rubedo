@@ -4359,8 +4359,32 @@ export interface components {
             annotations?: components["schemas"]["DynamicJSON"];
             meta?: components["schemas"]["DynamicJSON"];
         };
-        ACPPromptBlock: components["schemas"]["ACPTextBlock"] | components["schemas"]["ACPResourceLinkBlock"];
-        /** @description Only for ACP sessions, with the attachment token. Forms its own logical turn; no other input joins it and it joins no other turn. Blocks keep their order, metadata and original URIs. */
+        ACPImageBlock: {
+            /** @constant */
+            type: "image";
+            /** @enum {string} */
+            mime_type: "image/png" | "image/jpeg" | "image/webp";
+            data: string;
+            uri?: string | null;
+            annotations?: components["schemas"]["DynamicJSON"];
+            meta?: components["schemas"]["DynamicJSON"];
+        };
+        ACPEmbeddedResourceBlock: {
+            /** @constant */
+            type: "resource";
+            resource: components["schemas"]["ACPEmbeddedResourceContents"];
+            annotations?: components["schemas"]["DynamicJSON"];
+            meta?: components["schemas"]["DynamicJSON"];
+        };
+        ACPEmbeddedResourceContents: {
+            uri: string;
+            mime_type?: string | null;
+            text?: string;
+            blob?: string;
+            meta?: components["schemas"]["DynamicJSON"];
+        } & (unknown | unknown);
+        ACPPromptBlock: components["schemas"]["ACPTextBlock"] | components["schemas"]["ACPResourceLinkBlock"] | components["schemas"]["ACPImageBlock"] | components["schemas"]["ACPEmbeddedResourceBlock"];
+        /** @description Only for ACP sessions, with the attachment token. Forms its own logical turn; no other input joins it and it joins no other turn. Blocks keep their order, metadata and original URIs in the submission identity. At most ten blocks may be images. */
         ACPPromptInputRequest: {
             /** @constant */
             kind: "acp_prompt";

@@ -5,6 +5,7 @@ Session tests use private daemons because ACP selects the global default provide
 
 from __future__ import annotations
 
+import base64
 import http.server
 import json
 import os
@@ -19,6 +20,7 @@ import urllib.error
 from pathlib import Path
 from urllib.parse import quote
 
+from _imagegen_support import png
 from acp_fault_support import DaemonProxy
 from acp_support import AcpClient
 from fake_mcp_http_server import Server as HttpMcpServer
@@ -381,7 +383,10 @@ class AcpWireTests(AcpCase):
             {"list", "resume", "close", "delete"}
             <= capabilities["sessionCapabilities"].keys()
         )
-        self.assertFalse(any(capabilities["promptCapabilities"].values()))
+        self.assertEqual(
+            capabilities["promptCapabilities"],
+            {"image": True, "embeddedContext": True, "audio": False},
+        )
         self.assertEqual(capabilities["mcpCapabilities"], {"http": True, "sse": False})
         self.assertEqual(initialized["authMethods"], [])
         # The adapter exits before close returns, and it answers initialize
@@ -1031,14 +1036,31 @@ class AcpPromptTests(AcpSessionCase):
         self.assertEqual(hits, [])
         self.assertIn(uri, user_messages(self.provider.requests[0]["request"]))
 
-    def test_unsupported_blocks_are_rejected_with_nothing_admitted(self):
+    def test_invalid_prompt_blocks_leave_the_session_usable(self):
         blocks = {
             "negative resource size": {**link_block("file:///tmp/x", "x"), "size": -1},
-            "image": {"type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo="},
+            "truncated image": {
+                "type": "image",
+                "mimeType": "image/png",
+                "data": "iVBORw0KGgo=",
+            },
+            "mismatched image mime": {
+                "type": "image",
+                "mimeType": "image/jpeg",
+                "data": base64.b64encode(png(3, 2)).decode(),
+            },
             "audio": {"type": "audio", "mimeType": "audio/wav", "data": "UklGRg=="},
-            "embedded resource": {
+            "ambiguous resource": {
                 "type": "resource",
-                "resource": {"uri": "file:///tmp/x.txt", "text": "inline"},
+                "resource": {
+                    "uri": "file:///tmp/x.txt",
+                    "text": "inline",
+                    "blob": "AA==",
+                },
+            },
+            "malformed resource blob": {
+                "type": "resource",
+                "resource": {"uri": "file:///tmp/x.bin", "blob": "%%%"},
             },
         }
         client = self.connect()
@@ -1056,6 +1078,96 @@ class AcpPromptTests(AcpSessionCase):
                 )
         self.assertEqual(self.app.history(session), before)
         self.assertEqual(len(self.provider.requests), 0)
+        self.assertEqual(
+            self.stop_reason(
+                self.prompt(client, session, text_block("valid after refusal"))
+            ),
+            "end_turn",
+        )
+
+    def test_image_and_embedded_resources_reach_the_model_and_replay_display(self):
+        self.script = lambda request: text("noted")
+        client = self.connect()
+        self.initialize(client)
+        session = self.new_session(client)
+        image = base64.b64encode(png(3, 2)).decode()
+        blob = base64.b64encode(b"\x00\xffresource").decode()
+        image_uri = "file:///no-such-acp-image.png"
+        text_uri = "file:///no-such-acp-context.txt"
+        blob_uri = "file:///no-such-acp-context.bin"
+        exchange = self.prompt(
+            client,
+            session,
+            text_block("review"),
+            {"type": "image", "mimeType": "image/png", "data": image, "uri": image_uri},
+            {
+                "type": "resource",
+                "resource": {
+                    "uri": text_uri,
+                    "mimeType": "text/plain",
+                    "text": "embedded-only text",
+                    "_meta": {"editor": "value"},
+                },
+            },
+            {
+                "type": "resource",
+                "resource": {
+                    "uri": blob_uri,
+                    "mimeType": "application/octet-stream",
+                    "blob": blob,
+                },
+            },
+            text_block("trailing question"),
+        )
+        self.assertEqual(self.stop_reason(exchange), "end_turn")
+        request = self.provider.requests[0]["request"]
+        user = next(
+            message for message in request["messages"] if message["role"] == "user"
+        )
+        self.assertIn(
+            {
+                "type": "image_url",
+                "image_url": {"url": "data:image/png;base64," + image},
+            },
+            user["content"],
+        )
+        sent = user_messages(request)
+        for value in (
+            "review",
+            text_uri,
+            "text/plain",
+            "embedded-only text",
+            blob_uri,
+            "application/octet-stream",
+            blob,
+            "trailing question",
+        ):
+            self.assertIn(value, sent)
+        self.assertLess(sent.index("embedded-only text"), sent.index(blob))
+        self.assertLess(sent.index(blob), sent.index("trailing question"))
+
+        client.close()
+        self.wait_detached(session)
+        loaded = self.connect()
+        self.initialize(loaded)
+        self.result(
+            loaded.request(
+                "session/load",
+                {"sessionId": session, "cwd": str(self.workspace), "mcpServers": []},
+            )
+        )
+        replay = chunk_text(loaded.updates(session), "user_message_chunk")
+        for value in ("review", image_uri, text_uri, blob_uri, "trailing question"):
+            self.assertIn(value, replay)
+        for payload in (image, "embedded-only text", blob):
+            self.assertNotIn(payload, replay)
+        self.assertEqual(
+            self.stop_reason(self.prompt(loaded, session, text_block("follow up"))),
+            "end_turn",
+        )
+        follow_up = user_messages(self.provider.requests[-1]["request"])
+        for payload in (image, "embedded-only text", blob):
+            self.assertIn(payload, follow_up)
 
     def test_tool_call_reports_one_stable_id_then_a_completed_update(self):
         self.script = lambda request: (
@@ -2360,6 +2472,24 @@ class AcpCompactionTests(AcpSessionCase):
             timeout=30,
             message="a completed compaction update",
         )
+
+    def test_only_a_sole_exact_compact_block_invokes_the_command(self):
+        self.script = lambda request: text("ordinary reply")
+        client = self.connect()
+        self.initialize_with_compaction(client)
+        session = self.new_session(client)
+        for blocks, expected in (
+            ([text_block("/compact"), text_block("keep this text")], "keep this text"),
+            ([text_block(" /compact ")], " /compact "),
+        ):
+            before = len(self.provider.requests)
+            self.assertEqual(
+                self.stop_reason(self.prompt(client, session, *blocks)), "end_turn"
+            )
+            self.assertIn(
+                expected, user_messages(self.provider.requests[before]["request"])
+            )
+        self.assertFalse(chunks(client.updates(session), "compaction_update"))
 
     def test_compaction_strategy_is_session_scoped(self):
         client = self.connect()

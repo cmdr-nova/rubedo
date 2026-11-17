@@ -20,8 +20,9 @@ starts, so two of them cannot overtake each other, and `session/close` and
 adapter pins ACP schema v1.32.0 in
 [`testdata`](../cli/internal/acp/testdata/acp-schema-v1.32.0.json) and
 advertises `loadSession` plus the `resume`, `list`, `close`, and `delete`
-session capabilities. It advertises MCP HTTP support and no extra prompt
-capabilities.
+session capabilities, MCP HTTP support, and the `image` and `embeddedContext`
+prompt capabilities. Audio prompt blocks are unsupported because the shared
+provider model has no audio input type.
 
 ## Session lifecycle
 
@@ -88,9 +89,29 @@ skill commands and a `compact` command. A leading skill slash command activates
 the skill with the remaining prompt as its arguments. Ordinary ACP text supports
 the same `$name` skill mentions as native chat. Resource link metadata does not
 trigger mentions. See [skills](skills.md). For compaction, a `/compact` prompt
-is not sent to the model, a command that arrives during a turn waits for it like
-a queued prompt, and the command's 195 s deadline outlasts the daemon's action
-so the daemon's verdict reaches the editor.
+invokes compaction only when it is the entire prompt in one exact text block. A
+command that arrives during a turn waits for it like a queued prompt. Its 195 s
+deadline outlasts the daemon's action so the verdict reaches the editor.
+
+## Prompt context
+
+[`validation.go`](../cli/internal/acp/validation.go) translates editor block
+fields to the daemon request.
+[`http_api.gleam`](../apps/albedo/src/albedo/http/http_api.gleam) checks the
+request shape, and [`acp.gleam`](../apps/albedo/src/albedo/acp/acp.gleam)
+renders the model and display text separately. Resource links remain references.
+The daemon uses an embedded resource's supplied `text` or base64 `blob` as model
+context, labeled with its URI, optional MIME type, and payload encoding. It does
+not fetch an embedded resource URI. History displays a resource label without
+its payload. Only editor text blocks contribute skill mentions.
+
+Image blocks use the existing user image input. The daemon checks the declared
+MIME type against the supplied PNG, JPEG, or WebP and accepts up to ten images
+per prompt. Provider image limits still apply. A malformed block or invalid
+image returns a parameter error and leaves the session usable. History displays
+the image type and optional URI without the base64 data. The submission identity
+includes the ordered blocks, payloads, and metadata, so an altered payload
+cannot reuse an accepted input ID.
 
 ## Ownership and recovery
 

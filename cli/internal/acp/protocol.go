@@ -124,7 +124,7 @@ func initialize(version string) initializeResult {
 		ProtocolVersion: protocolVersion,
 		AgentCapabilities: agentCapabilities{
 			LoadSession:        true,
-			PromptCapabilities: promptCapabilities{},
+			PromptCapabilities: promptCapabilities{Image: true, EmbeddedContext: true},
 			MCPCapabilities:    mcpCapabilities{HTTP: true},
 			SessionCapabilities: sessionCapabilities{
 				Resume: capability{},
