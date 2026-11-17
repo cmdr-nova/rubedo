@@ -72,10 +72,20 @@ behavior. See [cache warming](cache-warming.md) for background eligibility,
 builds the account projection used by the auth API. It includes saved OAuth and
 key accounts and environment key accounts, together with profiles that select or
 rotate through them. The projection exposes account metadata, not the credential
-value. Environment accounts cannot be renamed through `rename_account`. A
-hand-edited key account without an ID, or without a label and a key that is a
-string or a list of byte values, is left out of the projection rather than
-failing it. A byte-list key keeps the label of its bytes.
+value. Each sign-in also carries the `email` and `plan` its login's
+`oauth.Account` descriptor reports, `null` when unknown, and `needs_sign_in`:
+the shared `needsSignIn` mark, an Antigravity suspension, or a descriptor's own
+`needs_sign_in`. Keys never carry them. Descriptors report only what the
+provider said; never guess an email or plan. Environment accounts cannot be
+renamed through `rename_account`. A hand-edited key account without an ID, or
+without a label and a key that is a string or a list of byte values, is left out
+of the projection rather than failing it. A byte-list key keeps the label of its
+bytes.
+
+`remove_account` signs an account out and never refuses a saved one: a profile
+pinned to it by `accountId` goes back to automatic selection, and it leaves
+every `accountIds` list, which is removed when it empties. Only environment
+accounts are refused (`account_external`).
 
 `put_key` checks the provider, UUIDv7 identity, endpoint, key, and label before
 saving a key account. The endpoint must be an HTTP or HTTPS URL with a host and
@@ -100,7 +110,8 @@ transport.
 Selection preserves inline profile keys, explicit account membership, and
 environment discovery. The shared `select` operation does not acquire saved
 sibling accounts for an unbound profile; provider-owned selection can have a
-different policy. Selection and affinity updates stay in the caller's process.
+different policy. Session affinity is daemon-wide, as [rotation](#rotation)
+describes.
 
 Environment discovery reads the variables that the profile's account IDs name.
 OpenCode Go and Mistral also name their own variables. Other key stores ask a
@@ -173,9 +184,9 @@ their own credential types, identity rules, expiry policy, and HTTP protocol.
 Decoders use `lenient_text` for string fields that older stored credentials may
 hold as another type, and `/login` listings use `text` to read one string field
 from a raw credential. Both read a missing or non-string field as `""`. Account
-reads and binding do not establish session affinity. Ordering and affinity stay
-in the calling process. A separate read followed by binding is a snapshot, not a
-transaction across both operations.
+reads and binding do not establish session affinity; `remember` does. A separate
+read followed by binding is a snapshot, not a transaction across both
+operations.
 
 Login identity projections in
 [`claude/accounts`](../src/albedo/harness/extensions/claude/accounts.gleam),
@@ -237,6 +248,63 @@ once, and `accounts.suspend` records a `suspended` object on the saved
 credential. Selection, discovery, quota reads, and limit advice skip suspended
 accounts; the failed request is not retried. A fresh `/login` of the account
 replaces the credential and clears the mark. Quota healing must not clear it.
+`/auth` reports a suspended account as `needs_sign_in`.
+
+## Rotation
+
+A profile's `accountIds` lists the accounts it uses, in order, and its
+`rotation` says how. `credential_store.binding` reads both under the settings
+lock and returns the bound accounts with a `credential_store.Rotation`;
+`credentials.bound` keeps it on the snapshots and `credentials.order` passes it
+to `accounts.arrange_by`. Key pools read it through `key_accounts.select`. A
+profile with a pin, or with neither a pin nor a list, is `Automatic`: its one
+account, the provider's selected or first one, ordered as before.
+
+- `failover` (the default, also for an absent, null or unknown value): a new
+  session starts on the first ready account in list order.
+- `spread`: a new session starts on the ready account that was given to a
+  session longest ago, so sessions and agents take turns.
+- `first`: only the list's first account is bound. A limit is waited out or
+  fails, as for a pin.
+
+In every mode a session keeps the account it was given for the daemon's
+lifetime, so its prompt cache stays warm. It leaves the account only when the
+account is limited or needs sign-in, then stays on the account it moved to.
+Requests never rebalance a session. `accounts.remember` records the session's
+account in a daemon-wide ETS table scoped by store and session, and stamps when
+each account was last given to a session, which `spread` orders by. Deleting a
+session or closing an agent calls `accounts.forget_session`, so the affinity
+table holds at most one entry per store for each session that is neither deleted
+nor closed; an unloaded idle session keeps its account. Signing an account out
+calls `accounts.forget_account` with its public id and its login identity, so
+the stamp table holds at most one entry per saved account and store. Limited
+accounts follow the ready ones, soonest reset first. The selected flag is not
+read for a list.
+
+Every mode, `Automatic` included, leaves out an account that needs sign-in.
+`credentials.refuse` sets `needsSignIn` on the captured saved credential, under
+the settings lock, when the provider definitively refuses it:
+`credentials.refused` is a 401 or a 400 `invalid_grant` from the token endpoint
+on renewal (Claude, ChatGPT, and Google renewals through `google_oauth`), and a
+ChatGPT 401 on a model request for a profile that names its accounts. Other
+renewal failures never mark it. A credential replaced or removed since capture
+is left alone. A fresh sign-in replaces the record, which clears the mark.
+
+A Claude sign-in's limit comes from two places. The [quota poller](quota.md)'s
+`heal` marks the account until the latest reset of a window reported at 100
+percent, so new sessions pass over it before a request is refused; a report with
+room never clears a mark. A 429 marks it from the response headers, which the
+model stream's
+[HTTP pump](../packages/albedo_model_stream/src/albedo_model_stream/http.gleam)
+hands the wire as a `RefusalHeaders` event: `claude/accounts.limit_until` takes
+the latest reset (epoch seconds) of the windows a `rejected`
+`anthropic-ratelimit-unified-status` names
+(`anthropic-ratelimit-unified-5h-status` / `-7d-status` with their `-reset`),
+else `anthropic-ratelimit-unified-reset`, else `retry-after`, else one minute.
+These header names come from Anthropic's rate-limit documentation, not from
+captured responses. The request then moves to another ready account of the
+profile, since the session would move there on its next turn and its prompt
+cache is lost either way; a Claude 429 is never waited out.
 
 ## Sign-in
 
@@ -291,6 +359,45 @@ network route applies, and before each poll the flow reports the declared
 progress text and waits its interval, unscaled, or until submitted input wakes
 it. The provider's `credential` builds the account from the whole token
 response, and each typed failure is worded in `oauth.gleam`.
+
+A model sign-in that creates a new account joins its service in the same
+settings group as the credential, through `auth_accounts.joined`. Each profile
+of the extension with `accountIds` gains it at the end. Each with neither a pin,
+a list, nor a saved key rotates through every saved sign-in of the store, in
+file order. Pinned and keyed profiles are left alone. When no profile uses the
+extension, the sign-in creates one named after it (`name`, `name-2`, ...) with
+`rotation: failover`, and makes it the default when none is set. Its model is
+the first one the extension's catalog lists, which is what clients pick, and its
+protocol is the one the adapter takes. `http_auth` supplies that as
+`start_identified`'s `first_profile`, and the flow asks it outside the settings
+lock only when no profile uses the extension; with no listed model no profile is
+created.
+
+A descriptor's `id` names the account, and signing in again replaces a saved
+account only when the ids are equal: the credential is replaced and the account
+keeps its public id, label, and place in every list. An account is a user in a
+workspace or organization, never an email, since several accounts can share one:
+a person can have a personal and a business ChatGPT workspace on one email, and
+a workspace holds several people.
+
+- ChatGPT names it `<user>@<workspace>`: the token's `chatgpt_user_id` (else its
+  `sub`, else the stored account user id) and its `chatgpt_account_id`.
+- Claude names it `<account UUID>:<organization UUID>` from the account profile,
+  read at sign-in. A sign-in from before this was named by a token fingerprint;
+  its first request records `accountUuid` and `organizationUuid` on it
+  (`claude/accounts.record_subscription`), which its descriptor then names it
+  by, so a later sign-in to the same subscription replaces it in place. A legacy
+  sign-in that has not recorded them is never matched, and signing in again adds
+  a new account.
+- Google (Antigravity, Colab) names it by its email, which a Google account owns
+  alone.
+
+A new account is labelled with its email. When another account of the provider
+already has that email, the label adds the first of the workspace or
+organization name the descriptor reports (`workspace`; Claude reports its
+organization name, also shown as its detail), the plan, or `#N` that no account
+is labelled with. Existing accounts are never renamed, and a renamed account
+keeps its label when signed in again.
 
 Mistral's
 [sign-in policy](../src/albedo/harness/extensions/mistral/sign_in.gleam) uses

@@ -10,6 +10,7 @@ import albedo_sdk/credentials
 import albedo_sdk/http
 import albedo_sdk/usage_feed
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/float
@@ -27,6 +28,9 @@ pub type Account {
     expires: Option(Int),
     account_id: Option(String),
     email: Option(String),
+    /// The account UUID recorded from the account profile; `None` on an
+    /// older sign-in that `record_subscription` has not reached yet.
+    account_uuid: Option(String),
   )
 }
 
@@ -53,11 +57,17 @@ pub fn decoder() -> decode.Decoder(Account) {
     None,
     decode.map(decode.string, Some),
   )
+  use account_uuid <- decode.optional_field(
+    "accountUuid",
+    None,
+    decode.one_of(decode.map(decode.string, Some), [decode.success(None)]),
+  )
   case kind {
-    "oauth" -> decode.success(Account(access, refresh, expires, id, email))
+    "oauth" ->
+      decode.success(Account(access, refresh, expires, id, email, account_uuid))
     _ ->
       decode.failure(
-        Account("", "", None, None, None),
+        Account("", "", None, None, None, None),
         "Claude OAuth credential",
       )
   }
@@ -79,13 +89,67 @@ fn account_identity(
   }
 }
 
-/// Presence stops fallback, including empty or malformed legacy identity fields.
+/// The account a stored sign-in names when signing in again matches it. A
+/// recorded subscription (`accountUuid` and `organizationUuid`) names it,
+/// so an older sign-in whose `accountId` is a token fingerprint is still
+/// replaced in place by a new sign-in to the same account. Otherwise
+/// presence stops fallback, including empty or malformed legacy identity
+/// fields.
 pub fn login_identity(credential: Dynamic) -> String {
-  account_identity(
-    present_text(credential, "accountId"),
-    present_text(credential, "email"),
-    credentials.text(credential, "refresh"),
-  )
+  let recorded =
+    subscription_identity(Subscriber(
+      account: nonempty(credentials.text(credential, "accountUuid")),
+      organization: nonempty(credentials.text(credential, "organizationUuid")),
+      organization_name: None,
+      email: None,
+      plan: None,
+    ))
+  case recorded {
+    Some(identity) -> identity
+    None ->
+      account_identity(
+        present_text(credential, "accountId"),
+        present_text(credential, "email"),
+        credentials.text(credential, "refresh"),
+      )
+  }
+}
+
+/// Record the subscription an older sign-in belongs to, read from the
+/// account profile its access token reaches, so a later sign-in to the same
+/// account replaces it. Only fields absent from the record are written, and
+/// its `accountId`, which selection names it by, is kept.
+pub fn record_subscription(stored: credentials.Stored(Account)) -> Nil {
+  let raw = credentials.value(stored)
+  use <- bool.guard(option.is_some(raw.account_uuid) || raw.access == "", Nil)
+  let found = subscriber(raw.access)
+  case found.account {
+    None -> Nil
+    Some(_) -> {
+      let fields =
+        [
+          #("accountUuid", found.account),
+          #("organizationUuid", found.organization),
+          #("organizationName", found.organization_name),
+          #("plan", found.plan),
+        ]
+        |> list.filter_map(fn(field) {
+          case field.1 {
+            Some(text) -> Ok(#(field.0, json.string(text)))
+            None -> Error(Nil)
+          }
+        })
+      let _ =
+        credentials.renew(
+          stored,
+          decoder(),
+          identity,
+          fn(_) { json.object(fields) },
+          Ok,
+        )
+      Nil
+    }
+  }
 }
 
 fn present_text(credential: Dynamic, field: String) -> Option(String) {
@@ -141,6 +205,18 @@ fn first(
 pub fn renew(
   stored: credentials.Stored(Account),
 ) -> Result(credentials.Stored(Account), String) {
+  case refresh_stored(stored) {
+    Error(reason) if reason == refused -> {
+      let _ = credentials.refuse(stored)
+      Error(reason)
+    }
+    other -> other
+  }
+}
+
+fn refresh_stored(
+  stored: credentials.Stored(Account),
+) -> Result(credentials.Stored(Account), String) {
   use _ <- result.try(valid_expiry(credentials.value(stored)))
   case
     option.unwrap(credentials.value(stored).expires, 0)
@@ -176,6 +252,7 @@ pub fn renew(
                   ..updated,
                   account_id: Some(identity(current)),
                   email: current.email,
+                  account_uuid: current.account_uuid,
                 )
               }
             }
@@ -189,6 +266,100 @@ fn valid_expiry(account: Account) -> Result(Nil, String) {
     Some(_) -> Ok(Nil)
     None -> Error("stored Claude credential is invalid")
   }
+}
+
+/// When a 429 from Claude's subscription API ends, in Unix milliseconds,
+/// read from its response headers at `now_ms`. The header names follow
+/// Anthropic's rate-limit documentation; no captured response was available
+/// to check them against. A `rejected` unified status names the windows
+/// that refused the request (`anthropic-ratelimit-unified-5h-status` and
+/// `-7d-status`); the latest of their resets (`-5h-reset`, `-7d-reset`,
+/// epoch seconds) is when the account has room again. Without per-window
+/// statuses the overall `anthropic-ratelimit-unified-reset` is used. Then
+/// `retry-after` (seconds), and else a minute.
+pub fn limit_until(headers: List(#(String, String)), now_ms: Int) -> Int {
+  let header = fn(name) {
+    list.find_map(headers, fn(header) {
+      case string.lowercase(header.0) == name {
+        True -> Ok(string.trim(header.1))
+        False -> Error(Nil)
+      }
+    })
+  }
+  let epoch = fn(name) {
+    header(name)
+    |> result.try(int.parse)
+    |> result.map(fn(seconds) { seconds * 1000 })
+    |> result.try(fn(at) {
+      case at > now_ms {
+        True -> Ok(at)
+        False -> Error(Nil)
+      }
+    })
+  }
+  let rejected = fn(name) { header(name) == Ok("rejected") }
+  let unified = case rejected("anthropic-ratelimit-unified-status") {
+    False -> []
+    True -> {
+      let windows =
+        [
+          #("5h", rejected("anthropic-ratelimit-unified-5h-status")),
+          #("7d", rejected("anthropic-ratelimit-unified-7d-status")),
+        ]
+        |> list.filter_map(fn(window) {
+          case window.1 {
+            True ->
+              epoch("anthropic-ratelimit-unified-" <> window.0 <> "-reset")
+            False -> Error(Nil)
+          }
+        })
+      case windows {
+        [] -> result.values([epoch("anthropic-ratelimit-unified-reset")])
+        _ -> windows
+      }
+    }
+  }
+  case list.reduce(unified, int.max) {
+    Ok(until) -> until
+    Error(Nil) ->
+      case header("retry-after") |> result.try(int.parse) {
+        Ok(seconds) if seconds > 0 -> now_ms + seconds * 1000
+        _ -> now_ms + default_limit_ms
+      }
+  }
+}
+
+/// How long a 429 without a usable reset keeps a Claude account aside.
+const default_limit_ms = 60_000
+
+/// Record a limit on the saved account `stored` until `until`.
+pub fn limit(stored: credentials.Stored(Account), until: Int) -> Nil {
+  let _ = credentials.mark(stored, until, None)
+  Nil
+}
+
+/// Whether the profile has another ready account than `stored` for a
+/// request to move to.
+pub fn room(
+  home: String,
+  profile: String,
+  stored: credentials.Stored(Account),
+) -> Bool {
+  let used = identity(credentials.value(stored))
+  let now = albedo_clock.system_ms()
+  credentials.accounts(home, "anthropic", decoder())
+  |> result.try(credentials.bound(home, profile, _))
+  |> result.map(fn(bound) {
+    credentials.order("claude", bound, "", identity, None)
+    |> list.any(fn(value) {
+      let account = credentials.value(value)
+      identity(account) != used
+      && credentials.until(value, None) <= now
+      && account.access != ""
+      && account.refresh != ""
+    })
+  })
+  |> result.unwrap(False)
 }
 
 pub const client_id = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
@@ -225,20 +396,30 @@ fn post(
     )
   {
     Ok(#(200, body)) -> token(body)
-    Ok(#(status, body)) ->
-      Error(
-        "Anthropic "
-        <> kind
-        <> " failed ("
-        <> int.to_string(status)
-        <> "): "
-        <> {
-          bit_array.to_string(body)
-          |> result.unwrap("")
-          |> scalars.take(2048)
-        },
-      )
+    Ok(#(status, body)) if kind == "refresh" ->
+      case credentials.refused(status, body) {
+        True -> Error(refused)
+        False -> Error(failure(kind, status, body))
+      }
+    Ok(#(status, body)) -> Error(failure(kind, status, body))
     Error(_) -> Error("Anthropic token request failed")
+  }
+}
+
+/// What a refresh the token endpoint definitively refused returns; `renew`
+/// marks the account as needing sign-in on it.
+const refused = "Claude sign-in was refused; run /login to sign in again"
+
+fn failure(kind: String, status: Int, body: BitArray) -> String {
+  "Anthropic "
+  <> kind
+  <> " failed ("
+  <> int.to_string(status)
+  <> "): "
+  <> {
+    bit_array.to_string(body)
+    |> result.unwrap("")
+    |> scalars.take(2048)
   }
 }
 
@@ -269,6 +450,7 @@ pub fn token(body: BitArray) -> Result(Account, String) {
         ),
         Some(credentials.fingerprint(refresh)),
         None,
+        None,
       ))
     _ -> Error("Anthropic token response is incomplete")
   }
@@ -282,6 +464,36 @@ pub fn encode(account: Account) -> json.Json {
     #("expires", json.int(option.unwrap(account.expires, 0))),
     #("accountId", json.string(identity(account))),
   ])
+}
+
+/// The quota poller's report heals the account's limit mark: a window at 100
+/// percent keeps the account aside until the latest such window resets, so
+/// rotation passes over it before a request hits the limit. A report with
+/// room never clears a mark; marks end on their own.
+pub fn heal(
+  home: String,
+  account: String,
+  limits: List(usage_feed.Limit),
+) -> Nil {
+  let now = albedo_clock.system_ms()
+  let spent =
+    list.filter_map(limits, fn(limit) {
+      case limit.used_percent, limit.resets_at {
+        Some(used), Some(reset) if used >=. 100.0 && reset > now -> Ok(reset)
+        _, _ -> Error(Nil)
+      }
+    })
+  case list.reduce(spent, int.max) {
+    Error(Nil) -> Nil
+    Ok(until) ->
+      credentials.accounts(home, "anthropic", decoder())
+      |> result.unwrap([])
+      |> list.filter(fn(stored) {
+        identity(credentials.value(stored)) == account
+        && credentials.until(stored, None) < until
+      })
+      |> list.each(limit(_, until))
+  }
 }
 
 pub fn quota(home: String) -> List(#(String, json.Json)) {
@@ -337,6 +549,111 @@ pub fn profile(
       }
     }
     _ -> Error("could not read Claude account profile")
+  }
+}
+
+/// What the account profile says about a subscription. Each field is
+/// `None` when the profile does not report it.
+pub type Subscriber {
+  Subscriber(
+    account: Option(String),
+    organization: Option(String),
+    organization_name: Option(String),
+    email: Option(String),
+    plan: Option(String),
+  )
+}
+
+/// The account a subscription signs in to: the account UUID with its
+/// organization's UUID, since one login can belong to several organizations,
+/// each its own subscription. `None` without an account UUID. Never the
+/// email: several accounts can share one.
+pub fn subscription_identity(subscriber: Subscriber) -> Option(String) {
+  case subscriber.account, subscriber.organization {
+    Some(account), Some(organization) -> Some(account <> ":" <> organization)
+    Some(account), None -> Some(account)
+    None, _ -> None
+  }
+}
+
+/// The subscription behind an access token, from the account profile. A
+/// profile that cannot be read reports nothing; signing in does not depend
+/// on it.
+pub fn subscriber(access: String) -> Subscriber {
+  let unknown = Subscriber(None, None, None, None, None)
+  case
+    http.get(
+      "https://api.anthropic.com/api/oauth/profile",
+      [#("authorization", "Bearer " <> access), #("accept", "application/json")],
+      buffered.Timeouts(15_000, 10_000),
+    )
+  {
+    Ok(#(200, body)) -> parse_subscriber(body) |> result.unwrap(unknown)
+    _ -> unknown
+  }
+}
+
+/// The account profile's `account` and `organization` objects as a
+/// `Subscriber`.
+pub fn parse_subscriber(body: BitArray) -> Result(Subscriber, Nil) {
+  let text = fn(name) {
+    decode.optional_field(
+      name,
+      None,
+      decode.one_of(decode.map(decode.string, nonempty), [
+        decode.success(None),
+      ]),
+      decode.success,
+    )
+  }
+  let flag = fn(name) {
+    decode.optional_field(
+      name,
+      False,
+      decode.one_of(decode.bool, [decode.success(False)]),
+      decode.success,
+    )
+  }
+  let account = {
+    use uuid <- decode.then(text("uuid"))
+    use email <- decode.then(text("email"))
+    use max <- decode.then(flag("has_claude_max"))
+    use pro <- decode.then(flag("has_claude_pro"))
+    decode.success(
+      #(uuid, email, case max, pro {
+        True, _ -> Some("Max")
+        False, True -> Some("Pro")
+        False, False -> None
+      }),
+    )
+  }
+  let organization = {
+    use uuid <- decode.then(text("uuid"))
+    use name <- decode.then(text("name"))
+    decode.success(#(uuid, name))
+  }
+  let decoder = {
+    use account <- decode.field("account", account)
+    use organization <- decode.optional_field(
+      "organization",
+      #(None, None),
+      decode.one_of(organization, [decode.success(#(None, None))]),
+    )
+    decode.success(Subscriber(
+      account.0,
+      organization.0,
+      organization.1,
+      account.1,
+      account.2,
+    ))
+  }
+  json.parse_bits(body, decoder) |> result.replace_error(Nil)
+}
+
+fn nonempty(text: String) -> Option(String) {
+  case string.trim(text) {
+    "" -> None
+    text -> Some(text)
   }
 }
 

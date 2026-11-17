@@ -7,10 +7,15 @@ import albedo/harness/extensions/codex/wire as codex_wire
 import albedo_clock
 import albedo_model as types
 import albedo_openai
+import albedo_sdk/auth_accounts
+import albedo_sdk/credential_store
 import albedo_sdk/credentials as credential_sdk
 import albedo_sdk/extension
+import albedo_sdk/oauth
 import albedo_sdk/rotation
 import gleam/bit_array
+import gleam/dict
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
@@ -78,7 +83,7 @@ pub fn session_pin_survives_credential_reordering_test() -> Nil {
   cleanup(root)
 }
 
-pub fn revoked_codex_account_is_removed_test() -> Nil {
+pub fn revoked_codex_account_needs_sign_in_test() -> Nil {
   let #(root, _, home) = fixture()
   let _ = write(home, "creds.json", credentials)
   let #(revoked, client) = codex_client(home, "revoked-session")
@@ -465,7 +470,7 @@ pub fn stale_codex_attempt_cannot_limit_or_revoke_replacement_test() -> Nil {
     ),
   )
   |> should.be_error
-  let assert Ok(_) = accounts.revoke(home, attempted.stored)
+  let assert Ok(_) = accounts.revoke(attempted.stored)
   let #(_, current) = codex_client(home, session)
   current.client.connection.api_key |> should.equal("replacement-access")
   cleanup(root)
@@ -487,7 +492,143 @@ pub fn codex_refresh_without_rotated_refresh_or_claims_keeps_identity_test() -> 
       previous,
     )
   updated.refresh |> should.equal("retained-refresh")
-  accounts.identity(updated) |> should.equal("retained-seat")
+  accounts.identity(updated) |> should.equal("retained-seat@retained-account")
   accounts.account_id(updated) |> should.equal("retained-account")
   accounts.email(updated) |> should.equal("stored@example.test")
+}
+
+/// A ChatGPT access token whose claims name this user, workspace, email and
+/// plan, as the OpenAI auth server issues them.
+fn chatgpt_token(user: String, workspace: String, plan: String) -> String {
+  let claims =
+    json.object([
+      #("sub", json.string("auth0|" <> user)),
+      #(
+        "https://api.openai.com/auth",
+        json.object([
+          #("chatgpt_user_id", json.string(user)),
+          #("chatgpt_account_id", json.string(workspace)),
+          #("chatgpt_plan_type", json.string(plan)),
+        ]),
+      ),
+      #(
+        "https://api.openai.com/profile",
+        json.object([#("email", json.string("you@example.com"))]),
+      ),
+    ])
+    |> json.to_string
+  "e30." <> bit_array.base64_url_encode(<<claims:utf8>>, False) <> ".sig"
+}
+
+fn codex_login() -> oauth.Login {
+  let assert Ok(login) =
+    list.find_map(codex.extension().plugins, fn(plugin) {
+      case plugin {
+        extension.LoginPlugin(login) -> Ok(login)
+        _ -> Error(Nil)
+      }
+    })
+  login
+}
+
+/// Sign `token` in over `creds` as the sign-in service does, returning the
+/// public id and the next document.
+fn sign_in_codex(creds: Dynamic, token: String) -> #(String, Dynamic) {
+  let login = codex_login()
+  let credential =
+    dynamic.properties([
+      #(dynamic.string("type"), dynamic.string("oauth")),
+      #(dynamic.string("access"), dynamic.string(token)),
+      #(dynamic.string("refresh"), dynamic.string("refresh-" <> token)),
+      #(dynamic.string("expires"), dynamic.int(9_999_999_999_999)),
+    ])
+  auth_accounts.signed_in(
+    creds,
+    login.store,
+    credential,
+    login.account,
+    login.account(credential).id,
+    "codex",
+  )
+}
+
+fn codex_labels(creds: Dynamic) -> List(#(String, String)) {
+  let assert Ok(creds) = credential_store.object(creds)
+  let assert Ok(accounts) =
+    dict.get(creds, "accounts") |> result.try(credential_store.object)
+  credential_store.values(accounts, "openai-codex")
+  |> list.map(fn(value) {
+    let assert Ok(id) = credential_store.text(value, "_albedo_account_id")
+    let assert Ok(label) = credential_store.text(value, "label")
+    #(id, label)
+  })
+}
+
+/// One person with a personal and a business workspace on one email has two
+/// accounts; two people in one workspace have two accounts; the same person
+/// and workspace signing in again replaces their account in place.
+pub fn chatgpt_accounts_are_a_user_in_a_workspace_test() -> Nil {
+  let empty = dynamic.properties([])
+  let #(personal, creds) =
+    sign_in_codex(empty, chatgpt_token("user-ana", "ws-personal", "plus"))
+  let #(business, creds) =
+    sign_in_codex(creds, chatgpt_token("user-ana", "ws-business", "team"))
+  let #(colleague, creds) =
+    sign_in_codex(creds, chatgpt_token("user-bo", "ws-business", "team"))
+  { personal != business && business != colleague } |> should.be_true
+  codex_labels(creds)
+  |> should.equal([
+    #(personal, "you@example.com"),
+    #(business, "you@example.com · Team"),
+    #(colleague, "you@example.com · #3"),
+  ])
+  // Ana signs in to the business workspace again: same id, label and place.
+  let #(again, creds) =
+    sign_in_codex(creds, chatgpt_token("user-ana", "ws-business", "team"))
+  again |> should.equal(business)
+  codex_labels(creds)
+  |> should.equal([
+    #(personal, "you@example.com"),
+    #(business, "you@example.com · Team"),
+    #(colleague, "you@example.com · #3"),
+  ])
+  // Every account of the service joins a profile that rotates through them.
+  let config =
+    dynamic.properties([
+      #(
+        dynamic.string("providers"),
+        dynamic.properties([
+          #(
+            dynamic.string("chatgpt"),
+            dynamic.properties([
+              #(dynamic.string("extension"), dynamic.string("codex")),
+              #(
+                dynamic.string("accountIds"),
+                dynamic.list([
+                  dynamic.string(personal),
+                  dynamic.string(business),
+                ]),
+              ),
+            ]),
+          ),
+        ]),
+      ),
+    ])
+  let joined =
+    auth_accounts.joined(
+      config,
+      creds,
+      "openai-codex",
+      "codex",
+      colleague,
+      None,
+    )
+  decode.run(
+    joined,
+    decode.at(
+      ["providers", "chatgpt", "accountIds"],
+      decode.list(decode.string),
+    ),
+  )
+  |> should.equal(Ok([personal, business, colleague]))
 }

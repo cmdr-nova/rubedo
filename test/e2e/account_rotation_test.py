@@ -140,13 +140,16 @@ class AccountRotationTest(unittest.TestCase):
         self.assertEqual(
             self.provider.requests[-1]["authorization"], "Bearer saved-secret"
         )
-        self.problem(
-            app, f"/auth/accounts/{account_id}", method="DELETE", code="account_in_use"
+        self.assertEqual(
+            {key: account[key] for key in ("email", "plan", "needs_sign_in")},
+            {"email": None, "plan": None, "needs_sign_in": False},
         )
-        self.patch_profile(app, account_id=None)
+        # Signing out a pinned account succeeds and unpins the profile.
         with app.api(f"/auth/accounts/{account_id}", method="DELETE") as response:
             self.assertEqual(response.status, 204)
         self.assertNotIn(account_id, [row["id"] for row in self.accounts(app)])
+        profile = self.read(app, "/settings?group=providers")["profiles"][app.profile]
+        self.assertIsNone(profile["account_id"])
 
     def test_legacy_key_patch_reuses_account_and_null_only_unpins(self):
         app = self.app_for()
@@ -372,7 +375,7 @@ class AccountRotationTest(unittest.TestCase):
         self.assertEqual(rows[-1]["outcome"], "completed")
         self.assertEqual(rows[-1]["account_id"], "available")
 
-    def test_deleting_rotation_member_updates_profiles_but_cannot_empty_rotation(self):
+    def test_deleting_rotation_members_updates_profiles_and_empties_to_null(self):
         app = self.app_for()
         _, first = self.save_key(app, "first-secret")
         _, second = self.save_key(app, "second-secret")
@@ -381,15 +384,70 @@ class AccountRotationTest(unittest.TestCase):
             self.assertEqual(response.status, 204)
         profile = self.read(app, "/settings?group=providers")["profiles"][app.profile]
         self.assertEqual(profile["account_ids"], [second["id"]])
-        self.problem(
-            app,
-            f"/auth/accounts/{second['id']}",
-            method="DELETE",
-            code="account_in_use",
-        )
         self.turn(app)
         self.assertEqual(
             self.provider.requests[-1]["authorization"], "Bearer second-secret"
+        )
+        # The last member signs out too: the list becomes null.
+        with app.api(f"/auth/accounts/{second['id']}", method="DELETE") as response:
+            self.assertEqual(response.status, 204)
+        profile = self.read(app, "/settings?group=providers")["profiles"][app.profile]
+        self.assertIsNone(profile["account_ids"])
+        self.assertIsNone(profile["account_id"])
+
+    def test_rotation_is_validated_and_defaults_to_failover(self):
+        app = self.app_for()
+        profile = self.read(app, "/settings?group=providers")["profiles"][app.profile]
+        self.assertEqual(profile["rotation"], "failover")
+        route = "/settings?group=providers"
+        with app.api(route) as response:
+            response.read()
+            etag = response.headers["ETag"]
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            app.api(
+                route,
+                {"profiles": {app.profile: {"rotation": "sometimes"}}},
+                method="PATCH",
+                headers={"If-Match": etag},
+            )
+        with caught.exception as response:
+            self.assertEqual(response.code, 400)
+        self.assertEqual(
+            self.patch_profile(app, rotation="spread")["rotation"], "spread"
+        )
+        self.assertEqual(self.patch_profile(app, rotation=None)["rotation"], "failover")
+
+    def test_spread_starts_each_session_on_the_next_key_and_keeps_it(self):
+        app = self.app_for()
+        _, first = self.save_key(app, "first-secret", label="first")
+        _, second = self.save_key(app, "second-secret", label="second")
+        self.patch_profile(
+            app, account_ids=[first["id"], second["id"]], rotation="spread"
+        )
+        used = []
+        sessions = [app.session(name=f"spread {index}") for index in range(3)]
+        for session in sessions + sessions[:1]:
+            self.turn(app, session)
+            used.append(self.provider.requests[-1]["authorization"])
+        # Sessions take turns, and a session's later turns keep its key.
+        self.assertEqual(used[0], used[2])
+        self.assertNotEqual(used[0], used[1])
+        self.assertEqual(used[3], used[0])
+        self.assertEqual(set(used), {"Bearer first-secret", "Bearer second-secret"})
+
+    def test_first_never_leaves_the_first_key(self):
+        app = self.app_for(lambda _request: quota_error())
+        _, first = self.save_key(app, "first-secret", label="first")
+        _, second = self.save_key(app, "second-secret", label="second")
+        self.patch_profile(
+            app, account_ids=[first["id"], second["id"]], rotation="first"
+        )
+        session = self.turn(app)
+        self.turn(app, session)
+        self.assertTrue(self.provider.requests)
+        self.assertEqual(
+            {r["authorization"] for r in self.provider.requests},
+            {"Bearer first-secret"},
         )
 
     def test_hand_edited_key_rows_leave_the_other_accounts_usable(self):

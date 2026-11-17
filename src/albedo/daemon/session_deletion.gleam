@@ -12,6 +12,7 @@ import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/session
 import albedo/daemon/shell_commands
 import albedo/harness/runtime
+import albedo_sdk/accounts as account_pools
 import albedo_sdk/store
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
@@ -196,6 +197,7 @@ fn remove(
     runtime.cleaners(deletion.host),
   ))
   session.discard_state(deletion.home, id)
+  account_pools.forget_session(id)
   // A file left behind by a failure here is swept at the next start.
   let _ = shell_commands.remove_session(runtime.ledger(deletion.host), id)
   Ok(Nil)

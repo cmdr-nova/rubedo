@@ -1085,7 +1085,7 @@ pub fn account(name: String, credential: Dynamic) -> oauth.Account {
   let label =
     decode.run(credential, decode.at(["label"], decode.string))
     |> result.unwrap(name)
-  oauth.Account("mcp:" <> name, label, "MCP server " <> name, False)
+  oauth.account("mcp:" <> name, label, "MCP server " <> name, False)
 }
 
 /// Creds with this server's signed-in credential in place, keeping the

@@ -11,6 +11,7 @@ import albedo_sdk/key_accounts
 import albedo_sdk/key_environment.{type KeyEnvironment}
 import albedo_sdk/rotation
 import albedo_sdk/settings_store
+import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -191,7 +192,7 @@ type NativeStored {
 /// An immutable credential snapshot, not a revocation lease. Keep it only for
 /// the operation consuming the credential; native storage remains authoritative.
 pub opaque type Stored(a) {
-  Stored(native: NativeStored, value: a)
+  Stored(native: NativeStored, value: a, rotation: credential_store.Rotation)
 }
 
 /// Read the decoded value captured in this snapshot, without rereading storage.
@@ -310,30 +311,34 @@ fn snapshot(
   decoder: decode.Decoder(a),
 ) -> Result(Stored(a), String) {
   decode.run(stored_value(native), decoder)
-  |> result.map(fn(value) { Stored(native, value) })
+  |> result.map(fn(value) { Stored(native, value, credential_store.Automatic) })
   |> result.replace_error("Stored credential is invalid")
 }
 
 /// Filter these snapshots through the named profile's account bindings.
-/// Return an error when binding cannot be resolved. This does not renew accounts.
+/// Return an error when binding cannot be resolved. This does not renew
+/// accounts. The snapshots carry the profile's rotation, which `order` keeps.
 pub fn bound(
   home: String,
   profile: String,
   values: List(Stored(a)),
 ) -> Result(List(Stored(a)), String) {
-  use bound <- result.map(credential_store.bound_values(
+  use #(bound, rotation) <- result.map(credential_store.binding(
     home,
     profile,
     list.map(values, fn(v) { native_value(v.native) }),
   ))
   list.filter_map(bound, fn(value) {
     list.find(values, fn(v) { native_value(v.native) == value })
+    |> result.map(fn(v) { Stored(..v, rotation:) })
   })
 }
 
-/// Order snapshots by selection, session affinity, and cooldown for `meter`.
-/// `identity` supplies the provider's identity for each decoded value. This does
-/// not remember a choice or renew a token; limited accounts remain at the end.
+/// Order snapshots by selection, session affinity, and cooldown for `meter`,
+/// following the rotation `bound` gave them. `identity` supplies the
+/// provider's identity for each decoded value. This does not remember a
+/// choice or renew a token; limited accounts remain at the end, and accounts
+/// that need sign-in are left out.
 pub fn order(
   scope: String,
   values: List(Stored(a)),
@@ -341,7 +346,12 @@ pub fn order(
   identity: fn(a) -> String,
   meter: Option(String),
 ) -> List(Stored(a)) {
-  accounts.arrange(
+  let rotation = case values {
+    [first, ..] -> first.rotation
+    [] -> credential_store.Automatic
+  }
+  accounts.arrange_by(
+    rotation,
     scope,
     values,
     session,
@@ -351,8 +361,9 @@ pub fn order(
   )
 }
 
-/// Remember an identity for subsequent ordering in this calling process,
-/// scoped by provider store and session. This does not edit saved selection.
+/// Remember an identity for subsequent ordering, scoped by provider store
+/// and session, for the daemon's lifetime: the session keeps this account
+/// while it is ready. This does not edit saved selection.
 pub fn remember(scope: String, session: String, identity: String) -> Nil {
   accounts.remember(scope, session, identity)
 }
@@ -442,6 +453,58 @@ pub fn mark(
 /// Inline and environment snapshots are unchanged and return success.
 pub fn expire(account: Stored(a)) -> Result(Nil, String) {
   stored_expire(account.native)
+}
+
+/// Whether a token endpoint's answer to a refresh definitively refuses the
+/// sign-in: a 401, or a 400 whose OAuth error is `invalid_grant` (RFC 6749
+/// section 5.2: the refresh token is invalid, expired or revoked). Other
+/// failures may pass, so they never mark an account.
+pub fn refused(status: Int, body: BitArray) -> Bool {
+  status == 401
+  || status == 400
+  && string.contains(
+    bit_array.to_string(body) |> result.unwrap(""),
+    "invalid_grant",
+  )
+}
+
+/// Record that the provider definitively refused this saved sign-in (its
+/// refresh token was rejected or the sign-in revoked), so selection skips it
+/// and `/auth` reports it as needing sign-in. Signing in again replaces the
+/// record and clears the mark. Only the captured material is marked: a
+/// credential replaced or removed since is left alone, which succeeds, as
+/// do inline and environment snapshots.
+pub fn refuse(account: Stored(a)) -> Result(Nil, String) {
+  case account.native {
+    SavedAccount(home, store, original) ->
+      settings_store.lock(
+        home,
+        fn() {
+          case credential_store.accounts(credential_store.path(home)) {
+            Error(_) -> Error(unreadable)
+            Ok(data) ->
+              case
+                credential_store.values(data, store)
+                |> list.filter(same_material(original, _))
+              {
+                [current, ..] ->
+                  replace_current(
+                    home,
+                    store,
+                    current,
+                    dict.insert(current, "needsSignIn", dyn(True)),
+                  )
+                // Signed in again or removed since: nothing left to mark.
+                [] -> Ok(Nil)
+              }
+          }
+        },
+        fn(failure) {
+          Error(settings_store.reason(failure, busy: credential_busy))
+        },
+      )
+    _ -> Ok(Nil)
+  }
 }
 
 // ---- snapshots --------------------------------------------------------------

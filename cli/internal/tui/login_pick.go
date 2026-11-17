@@ -101,7 +101,7 @@ func (m *LoginModel) pickerFor() *loginPick {
 // catalog still loading is a question until its models arrive.
 func (m LoginModel) listing() bool {
 	switch m.Step {
-	case StepChoose, StepAccountProfile, StepCredential, StepOAuthFlow, StepProtocol:
+	case StepChoose, StepAdvanced, StepAddKey, StepAccountProfile, StepCredential, StepOAuthFlow, StepProtocol:
 		return true
 	case StepModels, StepOAuthModels:
 		return m.Catalog != nil

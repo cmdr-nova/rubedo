@@ -357,7 +357,7 @@ fn profile_pool_with_fast(
     reject: fn(client) {
       case accounts.explicit(home, profile) {
         True -> {
-          let _ = accounts.revoke(home, client.stored)
+          let _ = accounts.revoke(client.stored)
           Nil
         }
         False -> Nil
@@ -482,8 +482,9 @@ fn limited(
 /// Explains a Codex failure that changes which account should be used.
 ///
 /// A 401 means the ChatGPT sign-in was revoked or expired server-side;
-/// refreshing cannot recover it. The account is removed from creds.json and the
-/// message ends in "run /login", which clients treat as a prompt to sign in again.
+/// refreshing cannot recover it. The account is marked as needing sign-in and
+/// the message ends in "run /login", which clients treat as a prompt to sign
+/// in again.
 ///
 /// A limit 429 marks the account limited until its reset. By the time this
 /// explains one, the rotation has already tried every sibling with room.
@@ -508,12 +509,14 @@ pub fn profile_failure(
         !accounts.explicit(home, profile),
         Some("ChatGPT sign-in was revoked; run /login"),
       )
-      let message = case accounts.revoke(home, client.stored) {
-        Ok("") -> "ChatGPT sign-in was revoked and has been removed"
+      let message = case accounts.revoke(client.stored) {
+        Ok("") -> "ChatGPT sign-in was revoked and needs signing in again"
         Ok(email) ->
-          "ChatGPT sign-in for " <> email <> " was revoked and has been removed"
+          "ChatGPT sign-in for "
+          <> email
+          <> " was revoked and needs signing in again"
         Error(reason) ->
-          "ChatGPT sign-in was revoked but could not be removed ("
+          "ChatGPT sign-in was revoked but could not be marked ("
           <> reason
           <> ")"
       }
@@ -560,12 +563,19 @@ fn login_account(credential: Dynamic) -> oauth.Account {
         plan -> name <> " · " <> plan
       }
       oauth.Account(
-        id: accounts.identity(account),
-        label:,
-        detail: oauth.limit_detail(credential, albedo_clock.system_ms()),
-        selected: oauth.selected(credential),
+        ..oauth.account(
+          id: accounts.identity(account),
+          label:,
+          detail: oauth.limit_detail(credential, albedo_clock.system_ms()),
+          selected: oauth.selected(credential),
+        ),
+        email: case accounts.email(account) {
+          "" -> None
+          email -> Some(email)
+        },
+        plan: oauth.plan(accounts.plan(account)),
       )
     }
-    _, _ -> oauth.Account("", "invalid chatgpt account", "", False)
+    _, _ -> oauth.account("", "invalid chatgpt account", "", False)
   }
 }

@@ -23,7 +23,7 @@ type termsBox struct {
 }
 
 func signInTerms(terms daemon.Terms) *termsBox {
-	return &termsBox{terms: terms, title: "/login", back: "back", proceed: "sign in anyway"}
+	return &termsBox{terms: terms, title: "/accounts", back: "back", proceed: "sign in anyway"}
 }
 
 func messageTerms(terms daemon.Terms) *termsBox {

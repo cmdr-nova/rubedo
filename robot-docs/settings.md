@@ -54,11 +54,15 @@ every read of the group, so keep them cheap.
 
 Provider validation belongs to
 [SDK profile decoding](../packages/albedo_sdk/src/albedo_sdk/profiles.gleam). A
-saved profile without an `extension` field belongs to
-`profiles.default_extension()`, because profiles saved before the field existed
-were OpenAI-compatible. Read a profile's extension with that default instead of
-naming the extension again. Do not assume every provider setting is a secret or
-that a presence indicator returns the credential value.
+profile's `rotation` is saved as given (`failover`, `spread` or `first`; a patch
+with any other value answers `400 invalid_request`, and `null` clears it). Every
+read reports it, `failover` when it is absent or unknown; see
+[rotation](auth.md#rotation) for what it does with `account_ids`. A saved
+profile without an `extension` field belongs to `profiles.default_extension()`,
+because profiles saved before the field existed were OpenAI-compatible. Read a
+profile's extension with that default instead of naming the extension again. Do
+not assume every provider setting is a secret or that a presence indicator
+returns the credential value.
 
 ## Typed extension updates
 

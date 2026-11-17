@@ -2,6 +2,7 @@
 
 import albedo/daemon/lifecycle
 import albedo/harness/locations
+import albedo_sdk/accounts as account_pools
 import albedo_sdk/family as families
 import albedo_sdk/hosts
 import albedo_sdk/input
@@ -3393,6 +3394,7 @@ fn handle(
         Ok(_) -> {
           active_output_store.revoke(state.home, state.info.id)
           cleanup_registrations(state.info.id)
+          account_pools.forget_session(state.info.id)
           wake_watchers(state)
           process.send(reply, Ok(Nil))
           actor.stop()

@@ -1019,7 +1019,7 @@
 
 {#if layout.phone}
   <Phone
-    onsettings={openSettings}
+    onsettings={() => openSettings()}
     onusage={() => (usageSheetOpen = true)}
     onnew={() => (newOpen = true)}
     usageOpen={usageSheetOpen}

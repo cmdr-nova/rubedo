@@ -97,6 +97,22 @@ class OpencodeGoLoginTests(unittest.TestCase):
         self.assertEqual(account["email"], "ana@example.com", account)
         self.assertGreaterEqual(account["expires"], lookups_finished_ms + 3_540_000)
 
+        # The new sign-in is named by its email and joins the profile that
+        # used the service without naming an account.
+        with app.api("/auth") as response:
+            [listed] = [
+                row
+                for row in json.load(response)["accounts"]
+                if row["provider"] == "opencode-go"
+            ]
+        self.assertEqual(listed["label"], "ana@example.com", listed)
+        self.assertEqual(listed["email"], "ana@example.com", listed)
+        self.assertFalse(listed["needs_sign_in"], listed)
+        with app.api("/settings?group=providers") as response:
+            profile = json.load(response)["profiles"]["go"]
+        self.assertEqual(profile["account_ids"], [listed["id"]], profile)
+        self.assertEqual(profile["rotation"], "failover", profile)
+
         # The code request carried the console's own client identity and asked
         # for an organization scope; the polls named the device code.
         code_request = self.console.requests("/auth/device/code")[0]["body"]

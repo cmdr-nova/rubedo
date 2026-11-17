@@ -1,43 +1,78 @@
-// The /login list's state across a change the daemon refuses and a read that
-// fails. A real daemon cannot fail one read on cue, so E2E never sees the
-// screen drop rows it still holds when only the listing is missing.
+// The /accounts list against a fake daemon: what sign-out and the rotation
+// keys send, and the list's state across a change the daemon refuses and a
+// read that fails. The real daemon cannot fail one read on cue, and the Go
+// suite has no sign-in fixture to hold several model accounts, so E2E sees
+// neither.
 package tui
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/testwire"
 
+	"github.com/charmbracelet/x/ansi"
+
 	tea "charm.land/bubbletea/v2"
 )
 
-// pinnedKeyLogin is /login listing one key account the work profile pins.
+// pinnedKeyLogin is the advanced list showing one key account the work
+// profile pins.
 func pinnedKeyLogin(t *testing.T, conn *daemon.Connection) LoginModel {
 	t.Helper()
 	m := loginModel(120, 40)
 	m.Conn = conn
 	loginKeyAccounts(&m)
-	m.buildChoosePicker()
+	m.advanced = true
+	m.backToChoose()
 	return m
 }
 
-func TestLoginRefusedRemovalKeepsTheAccountListed(t *testing.T) {
-	endpoint := "https://api.openai.com/v1"
+// accountsDaemon is a fake daemon for the fixture accounts: it answers
+// reads with them, records each providers patch and deletion, and answers
+// a deletion with status. Without listing, every read of /auth fails.
+func accountsDaemon(t *testing.T, deleteStatus int, listing bool) (LoginModel, *[]map[string]any, *[]string) {
+	t.Helper()
+	var patches []map[string]any
+	var deleted []string
 	conn := commandTestConnection(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == http.MethodDelete && r.URL.Path == "/auth/accounts/key-1":
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/auth/accounts/"):
+			if deleteStatus != http.StatusNoContent {
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.WriteHeader(deleteStatus)
+				_, _ = w.Write([]byte(`{"code":"account_in_use","detail":"Provider account is referenced by a saved profile."}`))
+				return
+			}
+			deleted = append(deleted, strings.TrimPrefix(r.URL.Path, "/auth/accounts/"))
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPatch && r.URL.Path == "/settings":
+			data, _ := io.ReadAll(r.Body)
+			var body map[string]any
+			if err := json.Unmarshal(data, &body); err != nil {
+				t.Errorf("patch body is not JSON: %s", data)
+			}
+			patches = append(patches, body)
 			w.Header().Set("Content-Type", "application/problem+json")
 			w.WriteHeader(http.StatusConflict)
-			_, _ = w.Write([]byte(`{"code":"account_in_use","detail":"Provider account is referenced by a saved profile."}`))
+			_, _ = w.Write([]byte(`{"code":"stale","detail":"refused by the test"}`))
+		case r.URL.Path == "/auth" && !listing:
+			w.WriteHeader(http.StatusServiceUnavailable)
 		case r.URL.Path == "/auth":
-			_ = json.NewEncoder(w).Encode(map[string]any{"providers": []any{}, "accounts": []any{map[string]any{
-				"id": "key-1", "provider": "openai", "label": "team", "detail": "api.openai.com", "kind": "key", "source": "saved",
-				"endpoint": endpoint, "limited_until": nil, "selected_by_profiles": []string{"work"}, "rotated_by_profiles": []string{},
-			}}})
+			accounts := []any{}
+			for _, a := range accountsFixture() {
+				if !slices.Contains(deleted, a.ID) {
+					accounts = append(accounts, map[string]any{"id": a.ID, "provider": a.Provider, "label": a.Label, "detail": "", "kind": a.Kind, "source": a.Source,
+						"endpoint": nil, "limited_until": nil, "email": a.Email, "plan": a.Plan, "needs_sign_in": false, "selected_by_profiles": []string{}, "rotated_by_profiles": []string{}})
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"providers": []any{}, "accounts": accounts})
 		case r.URL.Path == "/settings":
 			_ = json.NewEncoder(w).Encode(testwire.Settings())
 		default:
@@ -45,29 +80,127 @@ func TestLoginRefusedRemovalKeepsTheAccountListed(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
-	m := pinnedKeyLogin(t, conn)
-	// The listing was read before a profile pinned the key, so the screen
-	// asks, and the daemon refuses.
-	focusLoginRow(&m, "account:1")
-	m, _ = pressCtrl(m, 'x')
-	if m.Step != StepRemove {
-		t.Fatalf("ctrl+x on an unpinned account did not ask: step %v", m.Step)
+	m := accountsModel(120, 40)
+	m.Conn = conn
+	m.Profiles.ETag = `"providers-1"`
+	return m, &patches, &deleted
+}
+
+// plainView is what the screen shows, without its styling.
+func plainView(m LoginModel) string { return ansi.Strip(m.View()) }
+
+// settleLogin runs cmd and feeds what it returns back to the screen.
+func settleLogin(m LoginModel, cmd tea.Cmd) LoginModel {
+	for cmd != nil {
+		msg := cmd()
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, c := range batch {
+				m = settleLogin(m, c)
+			}
+			return m
+		}
+		if msg == nil {
+			return m
+		}
+		m, cmd = m.Update(msg)
 	}
+	return m
+}
+
+func TestAccountsSignOutSaysWhatKeepsRunningAndAsksEvenWhenPinned(t *testing.T) {
+	m, _, deleted := accountsDaemon(t, http.StatusNoContent, true)
+	m.Accounts[1].SelectedByProfiles = []string{"work"} // pinned: asked anyway
+	m.buildChoosePicker()
+	focusLoginRow(&m, "acct:work")
+	m, _ = pressCtrl(m, 'x')
+	if m.Step != StepRemove || !strings.Contains(plainView(m), "Sign out work@studio.io? Claude keeps running on mayer@chernobog.") {
+		t.Fatalf("ctrl+x did not ask with the consequence: step %v\n%s", m.Step, plainView(m))
+	}
+	m, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = settleLogin(m, cmd)
+	if !reflect.DeepEqual(*deleted, []string{"work"}) || m.Step != StepChoose || m.Status != "Signed out work@studio.io." {
+		t.Fatalf("enter did not sign out: deleted %v step %v status %q", *deleted, m.Step, m.Status)
+	}
+
+	// The last account of a service says its models stop; esc keeps it.
+	m = accountsModel(120, 40)
+	focusLoginRow(&m, "acct:gpt")
+	m, _ = pressCtrl(m, 'x')
+	if !strings.Contains(plainView(m), "ChatGPT models stop working until you sign in again. Sessions keep their history.") {
+		t.Fatalf("the last account's question does not warn:\n%s", plainView(m))
+	}
+	if m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape}); m.Step != StepChoose || m.asking() {
+		t.Fatalf("esc did not keep the account: step %v", m.Step)
+	}
+}
+
+func TestAccountsRefusedSignOutKeepsTheAccountListed(t *testing.T) {
+	m, _, _ := accountsDaemon(t, http.StatusConflict, true)
+	focusLoginRow(&m, "acct:work")
+	m, _ = pressCtrl(m, 'x')
 	m.Status = "a line from before the change"
 	m, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if m.Step != StepSaving || cmd == nil {
-		t.Fatalf("enter did not remove: step %v", m.Step)
+		t.Fatalf("enter did not sign out: step %v", m.Step)
 	}
+	// The re-read lists the account the daemon still holds.
 	m, _ = m.Update(cmd())
+	if m.Step != StepChoose || !strings.Contains(m.Error, "referenced by a saved profile") || m.Status != "" {
+		t.Fatalf("the refusal is not shown: step %v error %q status %q", m.Step, m.Error, m.Status)
+	}
+	if !strings.Contains(plainView(m), "work@studio.io") {
+		t.Fatalf("the refused account is not listed:\n%s", plainView(m))
+	}
+}
 
-	if m.Step != StepChoose || !strings.Contains(m.Error, "still used by work") {
-		t.Fatalf("the refusal is not shown: step %v error %q", m.Step, m.Error)
+// Rotation is per service: tab and alt+↓ write one patch giving every
+// unpinned profile of the service the same order and mode.
+func TestAccountsRotationKeysWriteTheServiceOrder(t *testing.T) {
+	m, patches, _ := accountsDaemon(t, http.StatusNoContent, false)
+	m.Profiles.Providers["claude-team"] = m.Profiles.Providers["codex"]
+	team := m.Profiles.Providers["claude-team"]
+	team.Extension, team.AccountIDs = "claude", nil
+	m.Profiles.Providers["claude-team"] = team
+	m.buildChoosePicker()
+	focusLoginRow(&m, "acct:me")
+
+	m, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if !strings.Contains(plainView(m), "Claude 2 · spread evenly") {
+		t.Fatalf("tab did not show the next mode at once:\n%s", plainView(m))
 	}
-	if len(m.Accounts) != 1 || m.Accounts[0].ID != "key-1" || !strings.Contains(m.View(), "team") {
-		t.Fatalf("the refused account is not listed: %+v\n%s", m.Accounts, m.View())
+	m = settleLogin(m, cmd)
+	m, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyDown, Mod: tea.ModAlt})
+	m = settleLogin(m, cmd)
+
+	if len(*patches) != 2 {
+		t.Fatalf("want one patch per key, got %v", *patches)
 	}
-	if m.Status != "" {
-		t.Fatalf("the status from before the change stayed: %q", m.Status)
+	tab := (*patches)[0]["profiles"].(map[string]any)
+	if len(tab) != 2 || !reflect.DeepEqual(tab["claude"], map[string]any{"account_ids": []any{"me", "work"}, "rotation": "spread", "account_id": nil}) || tab["claude-team"] == nil {
+		t.Fatalf("tab wrote %v", tab)
+	}
+	// The re-read failed, so the screen kept the mode it showed.
+	down := (*patches)[1]["profiles"].(map[string]any)["claude"]
+	if !reflect.DeepEqual(down, map[string]any{"account_ids": []any{"work", "me"}, "rotation": "spread", "account_id": nil}) {
+		t.Fatalf("alt+↓ wrote %v", down)
+	}
+	if !strings.Contains(m.Error, "refused by the test") {
+		t.Fatalf("the refused save is not reported: %q", m.Error)
+	}
+}
+
+func TestAccountsInlineSignInAsksNothingAndEscGoesBack(t *testing.T) {
+	m := accountsModel(120, 40)
+	m, _ = m.Update(PickerSelectMsg{ID: "add:claude"})
+	if m.Step != StepOAuth || m.LoginFlow != "browser" || !m.signingInline() {
+		t.Fatalf("adding a Claude account asked a question: step %v flow %q", m.Step, m.LoginFlow)
+	}
+	view := plainView(m)
+	if !strings.Contains(view, "code or callback URL") || !strings.Contains(view, "signing in… finish in your browser") || !strings.Contains(view, "esc cancel sign-in") {
+		t.Fatalf("the sign-in is not on the list:\n%s", view)
+	}
+	if m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape}); m.Step != StepChoose || m.inline || m.Status != "sign-in cancelled" {
+		t.Fatalf("esc did not cancel back to the list: step %v status %q", m.Step, m.Status)
 	}
 }
 
@@ -106,37 +239,5 @@ func TestLoginFailedReadKeepsTheRows(t *testing.T) {
 	}
 	if m.Error != "daemon unavailable" {
 		t.Fatalf("the failed read is not reported: %q", m.Error)
-	}
-}
-
-func TestLoginPinnedAccountRemovalSaysWhichProfilesUseIt(t *testing.T) {
-	m := pinnedKeyLogin(t, &daemon.Connection{})
-	m.Accounts[1].SelectedByProfiles = []string{"work", "home"}
-	m.buildChoosePicker()
-	focusLoginRow(&m, "account:1")
-	m, cmd := pressCtrl(m, 'x')
-	if m.Step != StepChoose || cmd != nil || m.asking() {
-		t.Fatalf("ctrl+x on a pinned account asked anyway: step %v", m.Step)
-	}
-	if !strings.Contains(m.Status, "work, home") || !strings.Contains(m.Status, "ctrl+e") {
-		t.Fatalf("the refusal does not name the profiles or the way out: %q", m.Status)
-	}
-
-	// The last account of a rotation is refused the same way; one of two is
-	// not, and the confirm says which rotation it leaves.
-	m.Accounts[1].SelectedByProfiles = nil
-	m.Accounts[1].RotatedByProfiles = []string{"work"}
-	work := m.Profiles.Providers["work"]
-	work.AccountID, work.AccountIDs = nil, []string{"key-1"}
-	m.Profiles.Providers["work"] = work
-	m.buildChoosePicker()
-	focusLoginRow(&m, "account:1")
-	if m, _ = pressCtrl(m, 'd'); m.Step != StepChoose || !strings.Contains(m.Status, "last account work rotates") {
-		t.Fatalf("removing a rotation's last account was not refused: step %v status %q", m.Step, m.Status)
-	}
-	work.AccountIDs = []string{"key-1", "key-2"}
-	m.Profiles.Providers["work"] = work
-	if m, _ = pressCtrl(m, 'd'); m.Step != StepRemove {
-		t.Fatalf("one account of two in a rotation was refused: step %v status %q", m.Step, m.Status)
 	}
 }

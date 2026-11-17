@@ -49,8 +49,9 @@ ID when a report has no limits. Every returned report then runs its source's
 `heal`. Antigravity's
 [`quota_source`](../src/albedo/harness/extensions/antigravity/accounts.gleam)
 heal updates account limit marks, including for reports with an error or no
-limits. Empty reports prune expired marks and remove integer legacy global
-marks. The
+limits. Claude's heal marks a sign-in until the latest reset of a window at 100
+percent and never clears a mark; see [rotation](auth.md#rotation). Empty reports
+prune expired marks and remove integer legacy global marks. The
 [account policy](../src/albedo/harness/extensions/antigravity/accounts.gleam)
 owns reconciliation; the native adapter retains matching, locking, storage
 layout, and unknown fields. An omitted meter keeps its live mark. The recorded

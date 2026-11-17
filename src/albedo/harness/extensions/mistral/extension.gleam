@@ -197,14 +197,14 @@ fn list_models(
 /// How /login names a saved key: its label, else its masked key.
 fn account(credential: Dynamic) -> oauth.Account {
   case credentials.text(credential, "apiKey") {
-    "" -> oauth.Account("", "invalid Mistral account", "", False)
+    "" -> oauth.account("", "invalid Mistral account", "", False)
     key -> {
       let id = rotation.key_label(key)
       let label = case credentials.text(credential, "label") {
         "" -> id
         label -> label
       }
-      oauth.Account(id, label, "", oauth.selected(credential))
+      oauth.account(id, label, "", oauth.selected(credential))
     }
   }
 }

@@ -16,7 +16,7 @@ func TestBedrockAPISettingsRoundTrip(t *testing.T) {
 		t.Run(stringOrDefault(api), func(t *testing.T) {
 			profile := map[string]any{"extension": "bedrock", "api": api, "endpoint": nil,
 				"protocol": "chat_completions", "model": "amazon.nova-pro-v1:0", "effort": nil,
-				"image_edge": nil, "account_id": nil, "account_ids": []string{"first", "second"}, "project": nil, "location": nil, "has_key": true}
+				"image_edge": nil, "account_id": nil, "account_ids": []string{"first", "second"}, "project": nil, "location": nil, "has_key": true, "rotation": "spread"}
 			conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				if r.Method == http.MethodGet && r.URL.Path == "/settings" {
@@ -52,7 +52,7 @@ func TestBedrockAPISettingsRoundTrip(t *testing.T) {
 					t.Errorf("save changed API: %v", sent)
 				}
 				ids, ok := sent["account_ids"].([]any)
-				if !ok || len(ids) != 2 || ids[0] != "first" || ids[1] != "second" || sent["account_id"] != nil {
+				if !ok || len(ids) != 2 || ids[0] != "first" || ids[1] != "second" || sent["account_id"] != nil || sent["rotation"] != "spread" {
 					t.Errorf("save changed explicit rotation: %v", sent)
 				}
 				if sent["protocol"] != "chat_completions" || sent["extension"] != "bedrock" {

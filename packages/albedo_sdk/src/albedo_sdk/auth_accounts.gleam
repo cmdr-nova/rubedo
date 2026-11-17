@@ -10,6 +10,7 @@ import albedo_bytes/scalars
 import albedo_clock
 import albedo_json
 import albedo_protect
+import albedo_sdk/accounts as account_pools
 import albedo_sdk/credential_store.{type Object}
 import albedo_sdk/key_accounts
 import albedo_sdk/key_environment.{type KeyEnvironment}
@@ -18,11 +19,13 @@ import albedo_sdk/profiles
 import albedo_sdk/rotation
 import albedo_sdk/settings_store
 import gleam/bit_array
+import gleam/bool
 import gleam/crypto
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
@@ -73,12 +76,30 @@ pub fn signed_in(
   let saved = settings_store.object("accounts", creds)
   let values = credential_store.values(saved, store)
   let matches = fn(value: Object) { account(dyn(value)).id == raw_id }
-  let public_id = case list.find(values, matches) {
+  let previous = list.find(values, matches)
+  let public_id = case previous {
     Ok(previous) -> existing_id(previous)
     Error(_) -> token()
   }
   let described = account(credential)
   let assert Ok(credential) = credential_store.object(credential)
+  // A renamed account keeps its name; a new sign-in is named by its email,
+  // told apart from the other accounts of the provider on that email.
+  let label = case
+    previous |> result.try(dict.get(_, "label")),
+    described.email
+  {
+    Ok(label), _ -> Some(label)
+    Error(_), Some(email) ->
+      Some(
+        dyn(scalars.take(distinct_label(email, described, values, account), 256)),
+      )
+    Error(_), None -> None
+  }
+  let credential = case label {
+    Some(label) -> dict.insert(credential, "label", label)
+    None -> credential
+  }
   let credential =
     credential
     |> dict.insert("_albedo_account_id", dyn(public_id))
@@ -108,6 +129,49 @@ pub fn signed_in(
       dyn(credential_store.put_values(saved, store, next)),
     )),
   )
+}
+
+/// A new sign-in's label: its email, unless another account of the provider
+/// already has that email (several accounts can share one), then the email
+/// with the workspace name, else the plan, else `#N`, whichever no other
+/// account is labelled with yet. Existing accounts are never renamed.
+fn distinct_label(
+  email: String,
+  described: Account,
+  values: List(Object),
+  account: fn(Dynamic) -> Account,
+) -> String {
+  let others = list.map(values, fn(value) { #(value, account(dyn(value))) })
+  let shared =
+    list.filter(others, fn(other) { { other.1 }.email == Some(email) })
+  let taken =
+    list.map(others, fn(other) {
+      case credential_store.text(other.0, "label") {
+        Ok(label) -> label
+        Error(_) -> { other.1 }.label
+      }
+    })
+  case shared {
+    [] -> email
+    _ -> {
+      let suffixes =
+        list.flatten([
+          option.to_result(described.workspace, Nil)
+            |> result.map(list.wrap)
+            |> result.unwrap([]),
+          option.to_result(described.plan, Nil)
+            |> result.map(list.wrap)
+            |> result.unwrap([]),
+          ["#" <> int.to_string(list.length(shared) + 1)],
+        ])
+      suffixes
+      |> list.map(fn(suffix) { email <> " · " <> suffix })
+      |> list.find(fn(label) { !list.contains(taken, label) })
+      |> result.unwrap(
+        email <> " · #" <> int.to_string(list.length(values) + 1),
+      )
+    }
+  }
 }
 
 /// The saved account's public ID. A hand edit can leave one that is not a
@@ -507,6 +571,15 @@ fn saved_projection(
                 let assert Ok(meta_label) = dict.get(meta, "label")
                 let label =
                   dict.get(credential, "label") |> result.unwrap(meta_label)
+                let #(email, plan, refused) = case
+                  list.find(logins, fn(login) { login.store == store })
+                {
+                  Ok(login) -> {
+                    let described = login.account(dyn(credential))
+                    #(described.email, described.plan, described.needs_sign_in)
+                  }
+                  Error(_) -> #(None, None, False)
+                }
                 Ok(
                   meta
                   |> dict.insert("id", id)
@@ -514,6 +587,12 @@ fn saved_projection(
                   |> dict.insert("source", dyn("saved"))
                   |> dict.insert("endpoint", credential_store.null())
                   |> dict.insert("limited_until", limited_until(credential))
+                  |> dict.insert("email", reported(email, 320))
+                  |> dict.insert("plan", reported(plan, 64))
+                  |> dict.insert(
+                    "needs_sign_in",
+                    dyn(refused || credential_store.needs_sign_in(credential)),
+                  )
                   |> dict.insert(
                     "selected_by_profiles",
                     dyn(selected_profiles(saved_profiles, id)),
@@ -570,6 +649,14 @@ fn env_key_projection(
 /// The string field, `default` when absent or not a string.
 fn text_or(value: Object, name: String, default: String) -> String {
   credential_store.text(value, name) |> result.unwrap(default)
+}
+
+/// A reported email or plan within the contract's length, else JSON null.
+fn reported(value: option.Option(String), limit: Int) -> Dynamic {
+  case value {
+    Some(text) if text != "" -> dyn(scalars.take(text, limit))
+    _ -> credential_store.null()
+  }
 }
 
 fn limited_until(credential: Object) -> Dynamic {
@@ -652,6 +739,9 @@ fn key_descriptor(
       #("source", dict.get(credential, "source") |> result.unwrap(dyn("saved"))),
       #("endpoint", endpoint),
       #("limited_until", limited_until(credential)),
+      #("email", credential_store.null()),
+      #("plan", credential_store.null()),
+      #("needs_sign_in", dyn(False)),
       #("selected_by_profiles", dyn(selected_profiles(saved_profiles, id))),
       #("rotated_by_profiles", dyn(rotated_profiles(saved_profiles, id))),
     ]),
@@ -689,8 +779,9 @@ fn host(endpoint: Dynamic) -> Dynamic {
   }
 }
 
-/// Remove a saved account by public ID under the settings lock.
-/// Return `#(HTTP status, code, message)` when it cannot be removed.
+/// Remove a saved account by public ID under the settings lock, and take it
+/// out of every profile (see `without_account`). Only an unknown or
+/// environment account is refused, as `#(HTTP status, code, message)`.
 pub fn remove_account(
   home: String,
   logins: List(Login),
@@ -713,35 +804,25 @@ pub fn remove_account(
     }),
     #(409, "account_external", "Environment accounts cannot be changed."),
   )
-  use <- ensure(
-    list.all(selected, fn(account) {
-      field(account, "selected_by_profiles") == dyn([])
-    }),
-    #(
-      409,
-      "account_in_use",
-      "Provider account is referenced by a saved profile.",
-    ),
-  )
   let config = settings_store.read(home, "config.json")
   let saved_profiles =
     dict.get(config, "providers") |> result.unwrap(dyn(empty()))
   let entries = profile_entries(saved_profiles)
-  use <- ensure(
-    entries
-      |> list.filter(fn(entry) { list.contains(rotation_ids(entry.1), dyn(id)) })
-      |> list.all(fn(entry) {
-        let assert Ok(ids) =
-          decode.run(
-            dict.get(entry.1, "accountIds") |> result.unwrap(dyn([])),
-            decode.list(decode.dynamic),
-          )
-        list.length(ids) > 1
-      }),
-    #(409, "account_in_use", "Account is the last member of a rotation."),
-  )
   let creds = settings_store.read(home, "creds.json")
   let stored = settings_store.object("accounts", creds)
+  // Rotation forgets when the account was last given to a session, by the
+  // identities selection knows it by: its public ID (keys) and its login's.
+  list.each(dict.keys(stored), fn(store) {
+    credential_store.values(stored, store)
+    |> list.filter(fn(value) { field(value, "_albedo_account_id") == dyn(id) })
+    |> list.each(fn(value) {
+      account_pools.forget_account(id)
+      case list.find(logins, fn(login) { login.store == store }) {
+        Ok(login) -> account_pools.forget_account(login.account(dyn(value)).id)
+        Error(_) -> Nil
+      }
+    })
+  })
   let updated =
     list.fold(dict.keys(stored), stored, fn(saved, store) {
       credential_store.values(saved, store)
@@ -751,19 +832,7 @@ pub fn remove_account(
   let next_profiles =
     list.map(entries, fn(entry) {
       let #(name, profile) = entry
-      case
-        decode.run(field(profile, "accountIds"), decode.list(decode.dynamic))
-      {
-        Ok(ids) -> #(
-          name,
-          dyn(dict.insert(
-            profile,
-            "accountIds",
-            dyn(list.filter(ids, fn(value) { value != dyn(id) })),
-          )),
-        )
-        Error(_) -> #(name, dyn(profile))
-      }
+      #(name, dyn(without_account(profile, dyn(id))))
     })
   settings_store.commit_group(
     home,
@@ -780,6 +849,152 @@ pub fn remove_account(
     ]),
   )
   Ok(Nil)
+}
+
+/// The next `config.json` once a new model sign-in `id` for `extension`,
+/// saved under `store` in `creds`, joins its service:
+///
+/// - each profile of the extension with `accountIds` gains it at the end;
+/// - each with neither a pin nor a list, nor a saved key, rotates through
+///   every saved sign-in of the store, in file order, the new one last;
+/// - a profile pinned by `accountId` is left alone;
+/// - when no profile uses the extension, `first` (a model and protocol)
+///   creates one named after it (`name`, `name-2`, ...) that rotates through
+///   the new account, and it becomes the default when none is set.
+///
+/// Pure: the caller commits the result with the credential.
+pub fn joined(
+  config: Dynamic,
+  creds: Dynamic,
+  store: String,
+  extension: String,
+  id: String,
+  first: option.Option(#(String, String)),
+) -> Dynamic {
+  let assert Ok(config) = credential_store.object(config)
+  let assert Ok(creds) = credential_store.object(creds)
+  // A legacy flat config is one profile without a name to join.
+  use <- bool.guard(
+    !dict.has_key(config, "providers") && dict.has_key(config, "model"),
+    dyn(config),
+  )
+  let saved = dict.get(config, "providers") |> result.unwrap(dyn(empty()))
+  let entries = profile_entries(saved)
+  let keys = settings_store.object("providers", creds)
+  let signed_in_ids =
+    credential_store.values(settings_store.object("accounts", creds), store)
+    |> list.filter(fn(value) { field(value, "type") != dyn("key") })
+    |> list.filter_map(fn(value) {
+      credential_store.text(value, "_albedo_account_id")
+    })
+  let own =
+    list.filter(entries, fn(entry) {
+      text_or(entry.1, "extension", profiles.default_extension()) == extension
+    })
+  let null = credential_store.null()
+  let next = case own, first {
+    [], Some(#(model, protocol)) -> {
+      let name = free_name(extension, entries, 1)
+      let profile =
+        dict.from_list([
+          #("extension", dyn(extension)),
+          #("baseUrl", dyn("")),
+          #("model", dyn(model)),
+          #("protocol", dyn(protocol)),
+          #("accountIds", dyn([id])),
+          #("rotation", dyn("failover")),
+        ])
+      let config =
+        dict.insert(
+          config,
+          "providers",
+          object([
+            #(name, dyn(profile)),
+            ..list.map(entries, fn(entry) { #(entry.0, dyn(entry.1)) })
+          ]),
+        )
+      case field(config, "active") {
+        active if active == null -> dict.insert(config, "active", dyn(name))
+        active ->
+          case decode.run(active, decode.string) {
+            Ok("") | Error(_) -> dict.insert(config, "active", dyn(name))
+            Ok(_) -> config
+          }
+      }
+    }
+    [], None -> config
+    _, _ -> {
+      let updated =
+        list.map(entries, fn(entry) {
+          let #(name, profile) = entry
+          let joins = list.contains(own, entry)
+          let pinned = field(profile, "accountId") != null
+          let listed =
+            decode.run(
+              field(profile, "accountIds"),
+              decode.list(decode.dynamic),
+            )
+          let next = case joins, pinned, listed {
+            False, _, _ | _, True, _ -> profile
+            True, False, Ok([_, ..] as ids) ->
+              case list.contains(ids, dyn(id)) {
+                True -> profile
+                False ->
+                  dict.insert(
+                    profile,
+                    "accountIds",
+                    dyn(list.append(ids, [dyn(id)])),
+                  )
+              }
+            True, False, _ ->
+              case dict.has_key(keys, name) || has_inline_key(profile) {
+                True -> profile
+                False -> dict.insert(profile, "accountIds", dyn(signed_in_ids))
+              }
+          }
+          #(name, dyn(next))
+        })
+      dict.insert(config, "providers", object(updated))
+    }
+  }
+  dyn(next)
+}
+
+fn has_inline_key(profile: Object) -> Bool {
+  case credential_store.text(profile, "apiKey") {
+    Ok(key) -> key != ""
+    Error(_) -> False
+  }
+}
+
+/// `base`, else `base-2`, `base-3`, ... the first no profile takes.
+fn free_name(base: String, entries: List(#(String, Object)), n: Int) -> String {
+  let name = case n {
+    1 -> base
+    _ -> base <> "-" <> int.to_string(n)
+  }
+  case list.any(entries, fn(entry) { entry.0 == name }) {
+    True -> free_name(base, entries, n + 1)
+    False -> name
+  }
+}
+
+/// A profile once account `id` is signed out: a pin to it goes back to
+/// automatic selection, and it leaves the rotation list, which becomes null
+/// when it empties.
+fn without_account(profile: Object, id: Dynamic) -> Object {
+  let profile = case field(profile, "accountId") == id {
+    True -> dict.delete(profile, "accountId")
+    False -> profile
+  }
+  case decode.run(field(profile, "accountIds"), decode.list(decode.dynamic)) {
+    Ok(ids) ->
+      case list.filter(ids, fn(value) { value != id }) {
+        [] -> dict.delete(profile, "accountIds")
+        kept -> dict.insert(profile, "accountIds", dyn(kept))
+      }
+    Error(_) -> profile
+  }
 }
 
 // ---- helpers ----------------------------------------------------------------

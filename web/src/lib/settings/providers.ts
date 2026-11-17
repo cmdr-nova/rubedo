@@ -40,10 +40,26 @@ const labels: Record<string, string> = {
   perplexity: 'Perplexity',
   bedrock: 'Amazon Bedrock',
   vertex: 'Google Vertex AI',
+  'github-copilot': 'GitHub Copilot',
 };
 
 export const providerLabel = (extension: string) =>
   labels[extension] ?? extension;
+
+/**
+ * The sign-in services the accounts page leads with, in this order: what a
+ * service is called and which models it brings. One table, so the wording is
+ * easy to change; it matches the TUI's (cli/internal/tui).
+ */
+export const services: { extension: string; label: string; blurb: string }[] = [
+  { extension: 'claude', label: 'Claude', blurb: 'Opus, Sonnet, Haiku' },
+  { extension: 'codex', label: 'ChatGPT', blurb: 'Astra, Sol, Terra, Luna' },
+  {
+    extension: 'antigravity',
+    label: 'Gemini',
+    blurb: 'Gemini 4 Carbon, Argon, Hydrogen',
+  },
+];
 
 // Sign-ins name their protocol here; the daemon would refuse a wrong one.
 const signInProtocol: Record<string, 'responses' | 'chat_completions'> = {

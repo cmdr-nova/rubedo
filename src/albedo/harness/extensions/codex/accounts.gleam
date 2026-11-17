@@ -4,19 +4,16 @@ import albedo_bytes/scalars
 import albedo_clock
 import albedo_http/buffered
 import albedo_model as types
-import albedo_sdk/credential_store
 import albedo_sdk/credentials
 import albedo_sdk/http
 import albedo_sdk/oauth
 import albedo_sdk/rotation
-import albedo_sdk/settings_store
 import albedo_sdk/usage_feed
 import gleam/bit_array
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/erlang/atom
 import gleam/float
 import gleam/int
 import gleam/json
@@ -75,19 +72,60 @@ fn first(values: List(String)) -> String {
   list.find(values, fn(value) { value != "" }) |> result.unwrap("")
 }
 
+/// The account a credential signs in to: the user and the workspace
+/// (`chatgpt_account_id`) together, since one person can sign in to several
+/// workspaces on one email and one workspace holds several people. Never the
+/// email. A record without either falls back to its token's fingerprint.
 pub fn identity(value: Account) -> String {
-  let #(id, user, _, _) = claims(value.access)
-  first([
-    user,
-    value.user_id,
-    id,
-    value.account_id,
-    string.lowercase(value.email),
-    case value.refresh {
-      "" -> ""
-      refresh -> credentials.fingerprint(refresh)
-    },
-  ])
+  let #(workspace, member, _, _) = claims(value.access)
+  let workspace = first([workspace, value.account_id])
+  let user = first([person(value.access), member, value.user_id])
+  case workspace, user {
+    "", "" ->
+      case value.refresh {
+        "" -> ""
+        refresh -> credentials.fingerprint(refresh)
+      }
+    workspace, "" -> workspace
+    "", user -> user
+    workspace, user -> user <> "@" <> workspace
+  }
+}
+
+/// The token's user: the auth claim's `chatgpt_user_id`, else its `sub`.
+/// Empty for a token that is not a readable JWT.
+pub fn person(token: String) -> String {
+  let decoder = {
+    use auth <- decode.optional_field(
+      "https://api.openai.com/auth",
+      "",
+      decode.optional_field(
+        "chatgpt_user_id",
+        "",
+        decode.one_of(decode.string, [decode.success("")]),
+        decode.success,
+      ),
+    )
+    use subject <- decode.optional_field(
+      "sub",
+      "",
+      decode.one_of(decode.string, [decode.success("")]),
+    )
+    decode.success(first([auth, subject]))
+  }
+  case string.split(token, ".") {
+    [_, payload, _] ->
+      case string.contains(payload, "+") || string.contains(payload, "/") {
+        True -> ""
+        False ->
+          bit_array.base64_url_decode(payload)
+          |> result.try(fn(bytes) {
+            json.parse_bits(bytes, decoder) |> result.replace_error(Nil)
+          })
+          |> result.unwrap("")
+      }
+    _ -> ""
+  }
 }
 
 pub fn account_id(value: Account) -> String {
@@ -220,6 +258,22 @@ fn choose(
 pub fn renew(
   stored: credentials.Stored(Account),
 ) -> Result(credentials.Stored(Account), String) {
+  case refresh_stored(stored) {
+    Error(reason) if reason == refused -> {
+      let _ = credentials.refuse(stored)
+      Error(reason)
+    }
+    other -> other
+  }
+}
+
+/// What a refresh the token endpoint definitively refused returns; `renew`
+/// marks the account as needing sign-in on it.
+const refused = "ChatGPT sign-in was refused; run /login to sign in again"
+
+fn refresh_stored(
+  stored: credentials.Stored(Account),
+) -> Result(credentials.Stored(Account), String) {
   case
     option.unwrap(credentials.value(stored).expires, 0)
     > albedo_clock.system_ms() + 60_000
@@ -285,8 +339,12 @@ fn refresh(previous: Account) -> Result(Account, String) {
     ])
   {
     Ok(#(200, body)) -> parse_refresh(body, previous)
-    Ok(#(status, _)) ->
-      Error("Codex token refresh failed (" <> int.to_string(status) <> ")")
+    Ok(#(status, body)) ->
+      case credentials.refused(status, body) {
+        True -> Error(refused)
+        False ->
+          Error("Codex token refresh failed (" <> int.to_string(status) <> ")")
+      }
     Error(_) -> Error("Codex token refresh failed")
   }
 }
@@ -423,24 +481,38 @@ pub fn encode(value: Account) -> json.Json {
 }
 
 pub fn quota(home: String) -> List(#(String, json.Json)) {
-  credentials.accounts(home, "openai-codex", decoder())
-  |> result.unwrap([])
-  |> list.filter(fn(stored) { credentials.value(stored).access != "" })
-  |> list.map(fn(stored) {
-    let ready = case valid(credentials.value(stored)) {
-      True -> renew(stored) |> result.unwrap(stored)
-      False -> stored
-    }
-    let value = credentials.value(ready)
+  let entries =
+    credentials.accounts(home, "openai-codex", decoder())
+    |> result.unwrap([])
+    |> list.filter(fn(stored) { credentials.value(stored).access != "" })
+    |> list.map(fn(stored) {
+      let ready = case valid(credentials.value(stored)) {
+        True -> renew(stored) |> result.unwrap(stored)
+        False -> stored
+      }
+      let value = credentials.value(ready)
+      #(
+        first([
+          email(value),
+          account_id(value),
+          case value.refresh {
+            "" -> ""
+            refresh -> credentials.fingerprint(refresh)
+          },
+        ]),
+        value,
+      )
+    })
+  // Several accounts can share an email: those are labelled by their
+  // workspace too, so their readings stay apart.
+  list.map(entries, fn(entry) {
+    let #(label, value) = entry
+    let shared = list.count(entries, fn(other) { other.0 == label }) > 1
     #(
-      first([
-        email(value),
-        account_id(value),
-        case value.refresh {
-          "" -> ""
-          refresh -> credentials.fingerprint(refresh)
-        },
-      ]),
+      case shared {
+        True -> label <> " · " <> account_id(value)
+        False -> label
+      },
       usage_feed.oauth_credential(
         value.access,
         [#("accountId", value.account_id), #("email", value.email)],
@@ -491,220 +563,14 @@ fn describe(value: Account) -> String {
   }
 }
 
-/// Drops the account whose access token the server rejected, so the next
-/// turn picks a sibling or asks for /login instead of replaying a revoked
-/// token. Profiles that rotate through it stop naming it, in the same
-/// journaled settings commit. Returns the removed account's email, or `""`
-/// when none is recorded.
-pub fn revoke(
-  home: String,
-  stored: credentials.Stored(Account),
-) -> Result(String, String) {
-  let value = credentials.value(stored)
-  let public_id = credentials.public_id(stored)
-  with_credentials_lock(home, fn() {
-    remove_revoked(home, public_id, value.access, value.refresh)
-  })
-}
-
-/// Where creds.json keeps Codex accounts.
-const store_key = "openai-codex"
-
-fn remove_revoked(
-  home: String,
-  public_id: String,
-  access: String,
-  refresh: String,
-) -> Result(String, String) {
-  case stored_accounts(home) {
-    Error(True) -> Ok("")
-    Error(False) -> Error("stored Codex credentials are unreadable")
-    Ok(data) -> {
-      let #(rejected, kept) =
-        oauth_values(data, store_key)
-        |> list.partition(fn(value) {
-          field_is(value, "access", access)
-          && field_is(value, "refresh", refresh)
-          && {
-            public_id == "" || field_is(value, "_albedo_account_id", public_id)
-          }
-        })
-      case rejected {
-        [] -> Ok("")
-        [removed, ..] -> {
-          let ids =
-            list.filter_map(rejected, fn(value) {
-              decode.run(
-                value,
-                decode.at(["_albedo_account_id"], decode.dynamic),
-              )
-            })
-          case remove_accounts(home, put_values(data, store_key, kept), ids) {
-            Ok(Nil) -> Ok(public_email(removed))
-            Error(Nil) -> Error("could not remove revoked Codex credential")
-          }
-        }
-      }
-    }
-  }
-}
-
-/// Whether a stored credential's field equals `expected`, a missing field
-/// counting as `""`.
-fn field_is(value: Dynamic, key: String, expected: String) -> Bool {
-  decode.run(value, field_or(key, dynamic.string(""), decode.dynamic))
-  == Ok(dynamic.string(expected))
-}
-
-fn field_or(
-  key: String,
-  default: a,
-  decoder: decode.Decoder(a),
-) -> decode.Decoder(a) {
-  use value <- decode.optional_field(key, default, decoder)
-  decode.success(value)
-}
-
-/// The accounts section with `values` stored under `key`: none removes it,
-/// one is stored bare, more as a list.
-fn put_values(
-  data: dict.Dict(String, Dynamic),
-  key: String,
-  values: List(Dynamic),
-) -> dict.Dict(String, Dynamic) {
-  case values {
-    [] -> dict.delete(data, key)
-    [one] -> dict.insert(data, key, one)
-    many -> dict.insert(data, key, dynamic.list(many))
-  }
-}
-
-fn remove_accounts(
-  home: String,
-  accounts: dict.Dict(String, Dynamic),
-  removed_ids: List(Dynamic),
-) -> Result(Nil, Nil) {
-  let object = decode.dict(decode.string, decode.dynamic)
-  use config <- result.try(read_settings(home, "config.json"))
-  use creds <- result.try(read_settings(home, "creds.json"))
-  use profiles <- result.try(
-    decode.run(config, field_or("providers", dict.new(), object))
-    |> result.replace_error(Nil),
-  )
-  use updated <- result.try(
-    dict.to_list(profiles)
-    |> list.try_map(fn(entry) {
-      use profile <- result.map(
-        decode.run(entry.1, object) |> result.replace_error(Nil),
-      )
-      #(entry.0, prune_rotation(profile, entry.1, removed_ids))
-    })
-    |> result.map(dict.from_list),
-  )
-  use creds <- result.try(
-    decode.run(creds, object) |> result.replace_error(Nil),
-  )
-  let documents =
-    dict.from_list([
-      #(
-        "creds.json",
-        to_dynamic(dict.insert(creds, "accounts", to_dynamic(accounts))),
-      ),
-    ])
-  use documents <- result.try(case updated == profiles {
-    True -> Ok(documents)
-    False -> {
-      use config <- result.map(
-        decode.run(config, object) |> result.replace_error(Nil),
-      )
-      dict.insert(
-        documents,
-        "config.json",
-        to_dynamic(dict.insert(config, "providers", to_dynamic(updated))),
-      )
-    }
-  })
-  commit_settings(home, documents)
-}
-
-/// A profile that rotates through removed accounts keeps the rest. When none
-/// remain it pins the first account it named instead.
-fn prune_rotation(
-  profile: dict.Dict(String, Dynamic),
-  raw: Dynamic,
-  removed_ids: List(Dynamic),
-) -> Dynamic {
-  case dict.get(profile, "accountIds") {
-    Ok(ids) ->
-      case decode.run(ids, decode.list(decode.dynamic)) {
-        Ok([first, ..] as ids) ->
-          case list.filter(ids, fn(id) { !list.contains(removed_ids, id) }) {
-            [] ->
-              profile
-              |> dict.insert("accountId", first)
-              |> dict.delete("accountIds")
-              |> to_dynamic
-            kept ->
-              profile
-              |> dict.insert("accountIds", dynamic.list(kept))
-              |> to_dynamic
-          }
-        _ -> raw
-      }
-    Error(Nil) -> raw
-  }
-}
-
-fn to_dynamic(object: dict.Dict(String, Dynamic)) -> Dynamic {
-  object
-  |> dict.to_list
-  |> list.map(fn(entry) { #(dynamic.string(entry.0), entry.1) })
-  |> dynamic.properties
-}
-
-/// Runs `run` under the settings lock of the credential store's directory.
-/// A busy lock answers an error.
-fn with_credentials_lock(
-  home: String,
-  run: fn() -> Result(String, String),
-) -> Result(String, String) {
-  settings_store.lock(credential_store.directory(home), run, fn(failure) {
-    Error(settings_store.reason(failure, busy: "credential store is busy"))
-  })
-}
-
-/// The accounts section of creds.json, or whether it is missing.
-fn stored_accounts(home: String) -> Result(dict.Dict(String, Dynamic), Bool) {
-  credential_store.accounts(credential_store.path(home))
-  |> result.map_error(fn(reason) { reason == atom.create("enoent") })
-}
-
-/// The OAuth credentials stored under `key`.
-fn oauth_values(
-  data: dict.Dict(String, Dynamic),
-  key: String,
-) -> List(Dynamic) {
-  credential_store.oauth(data, key) |> list.map(credential_store.to_dynamic)
-}
-
-fn read_settings(home: String, name: String) -> Result(Dynamic, Nil) {
-  settings_store.guarded(fn() {
-    Ok(settings_store.read_dynamic(credential_store.directory(home), name))
-  })
-  |> result.replace_error(Nil)
-}
-
-/// Commits the documents together through the settings recovery journal.
-fn commit_settings(
-  home: String,
-  documents: dict.Dict(String, Dynamic),
-) -> Result(Nil, Nil) {
-  settings_store.guarded(fn() {
-    let _ =
-      settings_store.commit_group(credential_store.directory(home), documents)
-    Ok(Nil)
-  })
-  |> result.replace_error(Nil)
+/// Marks the account whose access token the server rejected as needing
+/// sign-in, so the next turn picks a sibling or asks for /login instead of
+/// replaying a revoked token. The account keeps its place in every profile
+/// and signing in again clears the mark. Returns the account's email, or
+/// `""` when none is recorded.
+pub fn revoke(stored: credentials.Stored(Account)) -> Result(String, String) {
+  use _ <- result.map(credentials.refuse(stored))
+  email(credentials.value(stored))
 }
 
 pub fn explicit(home: String, profile: String) -> Bool {

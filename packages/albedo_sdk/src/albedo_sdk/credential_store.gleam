@@ -222,6 +222,49 @@ pub fn profile(home: String, name: String) -> Result(Dynamic, String) {
   }
 }
 
+/// How a profile uses its accounts. `Automatic` is a profile without an
+/// `accountIds` list: a pin, or the provider's selected or first account.
+/// The others are the list's saved `rotation`: `Failover` starts each new
+/// session on the first ready account, `Spread` starts each new session on
+/// the ready account assigned longest ago, and `First` uses only the first
+/// account. A session keeps the account it was given until that account is
+/// limited or needs sign-in.
+pub type Rotation {
+  Automatic
+  Failover
+  Spread
+  First
+}
+
+/// The saved `rotation` field: `failover` when absent, null or unknown.
+pub fn rotation(value: Dynamic) -> Rotation {
+  case decode.run(value, decode.string) {
+    Ok("spread") -> Spread
+    Ok("first") -> First
+    _ -> Failover
+  }
+}
+
+/// The saved and wire name of a list rotation.
+pub fn rotation_name(rotation: Rotation) -> String {
+  case rotation {
+    Spread -> "spread"
+    First -> "first"
+    Failover | Automatic -> "failover"
+  }
+}
+
+/// Whether a saved sign-in can no longer be used until it is signed in
+/// again: its renewal was refused (`needsSignIn`) or the provider suspended
+/// it (`suspended`). Signing in again replaces the record and clears both.
+pub fn needs_sign_in(value: Object) -> Bool {
+  flag(value, "needsSignIn")
+  || case dict.get(value, "suspended") |> result.try(object) {
+    Ok(record) -> !dict.is_empty(record)
+    Error(_) -> False
+  }
+}
+
 /// A profile's explicit public account identity confines a transport to that
 /// account. No matching credential is an error rather than a silent
 /// fallback. Without a binding, the selected value wins, else the first.
@@ -230,8 +273,18 @@ pub fn bound_values(
   profile: String,
   values: List(Object),
 ) -> Result(List(Object), String) {
+  binding(home, profile, values) |> result.map(fn(bound) { bound.0 })
+}
+
+/// `bound_values` with the profile's rotation. A `First` rotation binds only
+/// the list's first account.
+pub fn binding(
+  home: String,
+  profile: String,
+  values: List(Object),
+) -> Result(#(List(Object), Rotation), String) {
   case profile {
-    "" -> Ok(values)
+    "" -> Ok(#(values, Automatic))
     _ ->
       settings_store.lock(
         home,
@@ -252,7 +305,7 @@ fn bind(
   config: Object,
   profile: String,
   values: List(Object),
-) -> Result(List(Object), String) {
+) -> Result(#(List(Object), Rotation), String) {
   let saved = case dict.get(config, "providers") {
     Ok(profiles) -> {
       let assert Ok(profiles) = object(profiles)
@@ -267,50 +320,66 @@ fn bind(
   let account_id = field(saved, "accountId")
   let account_ids = field(saved, "accountIds")
   let id_list = decode.run(account_ids, decode.list(decode.dynamic))
+  let listed = rotation(field(saved, "rotation"))
   case account_id == null, id_list, account_ids == null {
-    True, Ok([_, ..] as ids), _ -> {
-      let selected =
-        list.flat_map(ids, fn(id) {
-          list.filter(values, fn(value) { id_of(value) == id })
-        })
-      let missing =
-        list.filter(ids, fn(id) {
-          !list.any(selected, fn(value) { id_of(value) == id })
-        })
-      case selected, missing {
-        [], [id, ..] -> unavailable_account(id)
-        _, [] -> Ok(selected)
-        _, _ ->
-          case
-            list.all(missing, fn(id) {
-              case decode.run(id, decode.string) {
-                Ok("env:" <> _) -> True
-                _ -> False
-              }
-            })
-          {
-            True -> Ok(selected)
-            False ->
-              Error("Profile's selected accounts are unavailable; run /login")
-          }
+    True, Ok([first, ..] as ids), _ -> {
+      let ids = case listed {
+        First -> [first]
+        _ -> ids
       }
+      use selected <- result.map(listed_values(ids, values, id_of))
+      #(selected, listed)
     }
     True, _, True ->
       case list.find(values, flag(_, "selected")), values {
-        Ok(selected), _ -> Ok([selected])
-        Error(_), [first, ..] -> Ok([first])
-        Error(_), [] -> Ok([])
+        Ok(selected), _ -> Ok(#([selected], Automatic))
+        Error(_), [first, ..] -> Ok(#([first], Automatic))
+        Error(_), [] -> Ok(#([], Automatic))
       }
     False, _, True ->
       case decode.run(account_id, decode.string) {
         Ok(id) if id != "" ->
           case list.filter(values, fn(value) { id_of(value) == account_id }) {
             [] -> unavailable_account(account_id)
-            selected -> Ok(selected)
+            selected -> Ok(#(selected, Automatic))
           }
         _ -> Error("Profile's selected account is invalid")
       }
     _, _, _ -> Error("Profile's selected account is invalid")
+  }
+}
+
+/// The values a list names, in its order. A missing account fails unless
+/// every missing one is an environment account.
+fn listed_values(
+  ids: List(Dynamic),
+  values: List(Object),
+  id_of: fn(Object) -> Dynamic,
+) -> Result(List(Object), String) {
+  let selected =
+    list.flat_map(ids, fn(id) {
+      list.filter(values, fn(value) { id_of(value) == id })
+    })
+  let missing =
+    list.filter(ids, fn(id) {
+      !list.any(selected, fn(value) { id_of(value) == id })
+    })
+  case selected, missing {
+    [], [id, ..] -> unavailable_account(id)
+    _, [] -> Ok(selected)
+    _, _ ->
+      case
+        list.all(missing, fn(id) {
+          case decode.run(id, decode.string) {
+            Ok("env:" <> _) -> True
+            _ -> False
+          }
+        })
+      {
+        True -> Ok(selected)
+        False ->
+          Error("Profile's selected accounts are unavailable; run /login")
+      }
   }
 }
 

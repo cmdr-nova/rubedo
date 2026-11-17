@@ -8,6 +8,7 @@ import albedo/harness/extensions/claude/files
 import albedo/harness/extensions/claude/search as claude_search
 import albedo/harness/extensions/claude/wire
 import albedo/harness/extensions/models/catalogue as models
+import albedo_clock
 import albedo_model as types
 import albedo_sdk/credentials
 import albedo_sdk/extension
@@ -23,6 +24,7 @@ import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/process
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -47,10 +49,12 @@ pub fn extension() -> extension.Extension {
       )),
       extension.SearchPlugin(web_search.Provider("claude", "Claude", search)),
       extension.SettingsPlugin(settings.declaration(search_settings())),
-      extension.QuotaPlugin(usage_feed.accounts_source(
-        "anthropic",
-        accounts.quota,
-      )),
+      extension.QuotaPlugin(
+        usage_feed.Source(
+          ..usage_feed.accounts_source("anthropic", accounts.quota),
+          heal: accounts.heal,
+        ),
+      ),
     ],
     extension.no_initialise,
     tables: [],
@@ -86,12 +90,37 @@ fn login() -> oauth.Login {
     fn(grant, code, _progress) {
       accounts.exchange(code, grant.state, grant.verifier, grant.redirect)
       |> result.map(fn(value) {
+        // The account and organization UUIDs name the subscription across
+        // sign-ins, so signing in again replaces it in place; without them
+        // the token names it.
+        let found = accounts.subscriber(value.access)
+        let reported =
+          [
+            #("email", found.email),
+            #("plan", found.plan),
+            #("accountUuid", found.account),
+            #("organizationUuid", found.organization),
+            #("organizationName", found.organization_name),
+          ]
+          |> list.filter_map(fn(field) {
+            case field.1 {
+              Some(text) -> Ok(#(field.0, dynamic.string(text)))
+              None -> Error(Nil)
+            }
+          })
         dict.from_list([
           #("type", dynamic.string("oauth")),
           #("access", dynamic.string(value.access)),
           #("refresh", dynamic.string(value.refresh)),
           #("expires", dynamic.int(option.unwrap(value.expires, 0))),
-          #("accountId", dynamic.string(accounts.identity(value))),
+          #(
+            "accountId",
+            dynamic.string(option.unwrap(
+              accounts.subscription_identity(found),
+              accounts.identity(value),
+            )),
+          ),
+          ..reported
         ])
       })
     },
@@ -125,8 +154,18 @@ fn resolve(
       types.ChatCompletions,
       rotation.Pool(
         current: fn() { authenticate(context, Some(auth.auth)) },
-        // Claude has no account hopping or backoff on 429.
-        mark: fn(_, _) { Some(rotation.Marked(types.Lasting, False)) },
+        // `stream` records a sign-in's limit from the 429's headers. The
+        // request then moves to another ready account of the profile: the
+        // session would move there on its next turn anyway, its prompt cache
+        // is lost either way, and moving now saves sending the message again.
+        // A Claude 429 is never waited out.
+        mark: fn(connection, _) {
+          let room = case connection.stored {
+            Some(stored) -> accounts.room(context.home, context.profile, stored)
+            None -> False
+          }
+          Some(rotation.Marked(types.Lasting, room))
+        },
         same: fn(a, b) { a.auth == b.auth },
         stream: fn(connection, request, on_event) {
           let auth = connection.auth
@@ -153,16 +192,34 @@ fn resolve(
             endpoint,
             request,
           )
-          wire.stream_for_mode(
-            context.home,
-            auth,
-            extension.within_listed_efforts(
-              request,
-              lookup(request.model, None),
-            ),
-            context.fast,
-            on_event,
-          )
+          let refused = process.new_subject()
+          let outcome =
+            wire.stream_for_mode(
+              context.home,
+              auth,
+              extension.within_listed_efforts(
+                request,
+                lookup(request.model, None),
+              ),
+              context.fast,
+              fn(event) {
+                case event {
+                  types.RefusalHeaders(429, headers) ->
+                    process.send(refused, headers)
+                  _ -> Nil
+                }
+                on_event(event)
+              },
+            )
+          case outcome, connection.stored {
+            Error(types.Refused(_, Some(429), _)), Some(stored) ->
+              process.receive(refused, 0)
+              |> result.unwrap([])
+              |> accounts.limit_until(albedo_clock.system_ms())
+              |> accounts.limit(stored, _)
+            _, _ -> Nil
+          }
+          outcome
         },
         reject: fn(connection) { expire(connection) },
       ),
@@ -287,6 +344,9 @@ fn authenticate(
         _ ->
           accounts.profile(access, context.session)
           |> result.map(fn(profile) {
+            // An older sign-in learns its subscription once, so signing in
+            // to it again replaces it in place.
+            accounts.record_subscription(stored)
             wire.Subscription(access, profile.0, profile.1, profile.2)
           })
       })
@@ -380,11 +440,21 @@ fn unlisted_info(id: String) -> Option(extension.ModelInfo) {
 /// Login shares the account identity rule with refresh and selection.
 fn account(credential: Dynamic) -> oauth.Account {
   case decode.run(credential, decode.dict(decode.dynamic, decode.dynamic)) {
-    Error(_) -> oauth.Account("", "invalid Claude account", "", False)
+    Error(_) -> oauth.account("", "invalid Claude account", "", False)
     Ok(_) -> {
       // A stored id that is not text has no name /login can show.
       let id = accounts.login_identity(credential)
-      oauth.Account(id, "Claude Pro/Max", "", oauth.selected(credential))
+      oauth.Account(
+        ..oauth.account(
+          id,
+          "Claude Pro/Max",
+          credentials.text(credential, "organizationName"),
+          oauth.selected(credential),
+        ),
+        email: oauth.reported(credential, "email"),
+        plan: oauth.reported(credential, "plan"),
+        workspace: oauth.reported(credential, "organizationName"),
+      )
     }
   }
 }

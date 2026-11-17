@@ -235,13 +235,16 @@ fn with_detail(prefix: String, detail: String) -> String {
 /// Login uses the account policy while retaining incomplete legacy rows.
 fn account(credential: Dynamic) -> oauth.Account {
   case decode.run(credential, decode.dict(decode.dynamic, decode.dynamic)) {
-    Error(_) -> oauth.Account("", "invalid OpenCode Go account", "", False)
+    Error(_) -> oauth.account("", "invalid OpenCode Go account", "", False)
     Ok(_) ->
       oauth.Account(
-        id: accounts.login_identity(credential),
-        label: accounts.login_label(credential),
-        detail: oauth.limit_detail(credential, albedo_clock.system_ms()),
-        selected: oauth.selected(credential),
+        ..oauth.account(
+          id: accounts.login_identity(credential),
+          label: accounts.login_label(credential),
+          detail: oauth.limit_detail(credential, albedo_clock.system_ms()),
+          selected: oauth.selected(credential),
+        ),
+        email: oauth.reported(credential, "email"),
       )
   }
 }

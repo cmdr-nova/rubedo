@@ -4,6 +4,7 @@
 import albedo_clock
 import albedo_model as types
 import albedo_sdk/cache_ttl
+import albedo_sdk/credential_store
 import albedo_sdk/profiles as configuration
 import albedo_sdk/settings/declared
 import albedo_sdk/settings_store
@@ -28,6 +29,7 @@ type Profile {
     image_edge: Dynamic,
     account_id: Dynamic,
     account_ids: Dynamic,
+    rotation: Dynamic,
     project: Dynamic,
     location: Dynamic,
     has_key: Bool,
@@ -247,10 +249,19 @@ fn profile(
     value(fields, "imageEdge", null()),
     value(fields, "accountId", null()),
     value(fields, "accountIds", null()),
+    rotation(value(fields, "rotation", null())),
     value(fields, "project", null()),
     value(fields, "location", null()),
     has_key || pinned_key(creds, saved),
   ))
+}
+
+/// A saved rotation as the API names it: `failover` unless it is `spread` or
+/// `first`.
+fn rotation(saved: Dynamic) -> Dynamic {
+  dynamic.string(
+    credential_store.rotation_name(credential_store.rotation(saved)),
+  )
 }
 
 fn pinned_key(creds: Dynamic, profile: configuration.SavedProfile) -> Bool {
@@ -289,6 +300,7 @@ fn profile_value(profile: Profile) -> Dynamic {
     #("image_edge", profile.image_edge),
     #("account_id", profile.account_id),
     #("account_ids", profile.account_ids),
+    #("rotation", profile.rotation),
     #("project", profile.project),
     #("location", profile.location),
     #("has_key", dynamic.bool(profile.has_key)),

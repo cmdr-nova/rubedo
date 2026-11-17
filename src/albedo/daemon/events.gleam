@@ -171,6 +171,7 @@ pub fn stream_event(
     types.ArgumentsDelta(_, _, _)
     | types.Started(_)
     | types.Responded(_)
+    | types.RefusalHeaders(..)
     | types.Metered(..)
     | types.Served(..)
     | types.Billed(_) -> None

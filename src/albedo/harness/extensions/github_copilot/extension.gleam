@@ -210,7 +210,7 @@ fn account(credential: Dynamic) -> oauth.Account {
         |> result.unwrap("GitHub Copilot")
       kind_account(id, label, "github copilot · oauth", credential)
     }
-    _, "" -> oauth.Account("", "invalid GitHub Copilot account", "", False)
+    _, "" -> oauth.account("", "invalid GitHub Copilot account", "", False)
     _, key -> {
       let id = rotation.key_label(key)
       let label = case credentials.text(credential, "label") {
@@ -230,7 +230,7 @@ fn kind_account(
   credential: Dynamic,
 ) -> oauth.Account {
   case oauth.selected(credential) {
-    True -> oauth.Account(id, label, kind <> " · selected", True)
-    False -> oauth.Account(id, label, kind, False)
+    True -> oauth.account(id, label, kind <> " · selected", True)
+    False -> oauth.account(id, label, kind, False)
   }
 }

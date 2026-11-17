@@ -479,8 +479,8 @@ fn profile_change(
   use change <- result.try(
     fields_of(change, [
       "extension", "api", "endpoint", "protocol", "model", "effort",
-      "image_edge", "account_id", "account_ids", "project", "location",
-      "api_key",
+      "image_edge", "account_id", "account_ids", "rotation", "project",
+      "location", "api_key",
     ]),
   )
   use old <- result.try(object_or_invalid(get_or(profiles, name, empty())))
@@ -548,6 +548,18 @@ fn profile_change(
       ),
     ),
   )
+  use _ <- result.try({
+    let rotation = get_or(bound, "rotation", null())
+    case is_null(rotation) || list.contains(rotations(), rotation) {
+      True -> Ok(Nil)
+      False ->
+        Error(#(
+          400,
+          "invalid_request",
+          "rotation must be failover, spread or first",
+        ))
+    }
+  })
   use _ <- result.try(nullable_text(get_or(bound, "project", null()), 256))
   use _ <- result.try(nullable_text(get_or(bound, "location", null()), 256))
   use _ <- result.try({
@@ -615,6 +627,11 @@ fn rename_profiles(
   })
 }
 
+/// The saved values of a profile's `rotation`.
+fn rotations() -> List(Dynamic) {
+  list.map(["failover", "spread", "first"], dynamic.string)
+}
+
 /// Patch fields by their saved names.
 fn provider_fields() -> List(#(String, String)) {
   [
@@ -627,6 +644,7 @@ fn provider_fields() -> List(#(String, String)) {
     #("image_edge", "imageEdge"),
     #("account_id", "accountId"),
     #("account_ids", "accountIds"),
+    #("rotation", "rotation"),
     #("project", "project"),
     #("location", "location"),
   ]

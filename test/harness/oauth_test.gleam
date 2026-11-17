@@ -10,7 +10,7 @@ import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/json
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import gleam/uri
@@ -53,7 +53,10 @@ fn fake(callback: oauth.Callback) -> oauth.Login {
       let selected =
         decode.run(credential, decode.at(["selected"], decode.bool))
         |> result.unwrap(False)
-      oauth.Account(email, email, "fake account", selected)
+      oauth.Account(
+        ..oauth.account(email, email, "fake account", selected),
+        email: option.Some(email),
+      )
     },
     None,
   )
@@ -84,8 +87,139 @@ fn start(
       Some(login),
       None,
       "{\"provider\":\"fake\"}",
+      fn() { None },
     )
   #(id, flow)
+}
+
+/// Sign in to the fake provider with `code` through a pasted redirect, the
+/// first profile offered as `first`, and return the completed flow.
+fn sign_in(
+  flows: oauth_flows.Service,
+  home: String,
+  code: String,
+  first: Option(#(String, String)),
+) -> String {
+  let login = ephemeral()
+  let id = identity()
+  let assert Ok(#(True, flow)) =
+    oauth_flows.start_identified(
+      flows,
+      home,
+      id,
+      "fake",
+      Some(login),
+      None,
+      "{\"provider\":\"fake\"}",
+      fn() { first },
+    )
+  let assert Ok(state) = list.key_find(query(field(flow, "url")), "state")
+  let assert Ok(_) =
+    oauth_flows.input_identified(
+      flows,
+      home,
+      id,
+      etag.strong(flow),
+      "http://127.0.0.1:9/cb?code=" <> code <> "&state=" <> state,
+      [login],
+    )
+  settle(flows, home, id, login, 100)
+}
+
+fn config(home: String) -> dynamic.Dynamic {
+  let assert Ok(bytes) = read_file(home <> "/config.json")
+  let assert Ok(config) = json.parse_bits(bytes, decode.dynamic)
+  config
+}
+
+fn profile_ids(home: String, name: String) -> Result(List(String), Nil) {
+  decode.run(
+    config(home),
+    decode.at(["providers", name, "accountIds"], decode.list(decode.string)),
+  )
+  |> result.replace_error(Nil)
+}
+
+fn account_ids(flow: String) -> List(String) {
+  let assert Ok(ids) =
+    json.parse(
+      flow,
+      decode.at(["accounts"], decode.list(decode.at(["id"], decode.string))),
+    )
+  ids
+}
+
+/// A first model sign-in creates its extension's profile under a free name
+/// and makes it the default; later sign-ins join every rotating or automatic
+/// profile of the extension, and leave pinned and keyed profiles alone.
+pub fn a_model_sign_in_joins_its_service_profiles_test() -> Nil {
+  let #(root, _, home) = fixture()
+  let _ =
+    write_file(
+      home <> "/config.json",
+      "{\"providers\":{\"fake\":{\"extension\":\"openai\",\"model\":\"m\",\"protocol\":\"responses\"}}}",
+    )
+  let flows = service()
+  let first =
+    sign_in(flows, home, "one", Some(#("fake-model", "chat_completions")))
+  assert field(first, "state") == "complete"
+  let assert [one] = account_ids(first)
+  assert profile_ids(home, "fake-2") == Ok([one])
+  assert decode.run(config(home), decode.at(["active"], decode.string))
+    == Ok("fake-2")
+  assert decode.run(
+      config(home),
+      decode.at(["providers", "fake-2", "model"], decode.string),
+    )
+    == Ok("fake-model")
+  // The new account is named by its email.
+  let assert Ok(snapshot) =
+    auth_accounts.auth_snapshot(home, [ephemeral()], key_environment.empty())
+  let assert Ok([#(label, email, needs)]) =
+    json.parse(
+      snapshot,
+      decode.at(
+        ["accounts"],
+        decode.list({
+          use label <- decode.field("label", decode.string)
+          use email <- decode.field("email", decode.optional(decode.string))
+          use needs <- decode.field("needs_sign_in", decode.bool)
+          decode.success(#(label, email, needs))
+        }),
+      ),
+    )
+  assert #(label, email, needs)
+    == #("one@example.com", Some("one@example.com"), False)
+  // A pinned and a keyed profile of the same service, and an automatic one.
+  let _ =
+    write_file(
+      home <> "/config.json",
+      "{\"active\":\"fake-2\",\"providers\":{"
+        <> "\"fake-2\":{\"extension\":\"fake\",\"model\":\"m\",\"protocol\":\"chat_completions\",\"accountIds\":[\""
+        <> one
+        <> "\"]},"
+        <> "\"pinned\":{\"extension\":\"fake\",\"model\":\"m\",\"protocol\":\"chat_completions\",\"accountId\":\""
+        <> one
+        <> "\"},"
+        <> "\"keyed\":{\"extension\":\"fake\",\"model\":\"m\",\"protocol\":\"chat_completions\",\"apiKey\":\"k\"},"
+        <> "\"plain\":{\"extension\":\"fake\",\"model\":\"m\",\"protocol\":\"chat_completions\"}}}",
+    )
+  let second = sign_in(flows, home, "two", None)
+  let assert [two] = account_ids(second)
+  assert profile_ids(home, "fake-2") == Ok([one, two])
+  assert profile_ids(home, "plain") == Ok([one, two])
+  assert profile_ids(home, "pinned") == Error(Nil)
+  assert profile_ids(home, "keyed") == Error(Nil)
+  assert decode.run(
+      config(home),
+      decode.at(["providers", "pinned", "accountId"], decode.string),
+    )
+    == Ok(one)
+  // Signing in again to an account keeps its id and every list as it was.
+  let again = sign_in(flows, home, "two", None)
+  assert account_ids(again) == [two]
+  assert profile_ids(home, "fake-2") == Ok([one, two])
+  cleanup(root)
 }
 
 fn field(flow: String, key: String) -> String {
@@ -219,7 +353,7 @@ fn device_login() -> oauth.Login {
       let email =
         decode.run(credential, decode.at(["email"], decode.string))
         |> result.unwrap("")
-      oauth.Account(email, email, "fake device account", False)
+      oauth.account(email, email, "fake device account", False)
     },
     None,
   )
@@ -239,6 +373,7 @@ pub fn a_device_code_flow_publishes_instructions_and_completes_test() -> Nil {
       Some(login),
       None,
       "{\"provider\":\"fake-device\"}",
+      fn() { None },
     )
   assert field(flow, "url") == "https://auth.example/device?user_code=ABCD-1234"
   assert string.contains(field(flow, "instructions"), "ABCD-1234")
@@ -360,6 +495,12 @@ fn release(taken: #(dynamic.Dynamic, Int)) -> Nil
 
 @external(erlang, "albedo_skills_test_support", "fixture")
 fn fixture() -> #(String, String, String)
+
+@external(erlang, "file", "read_file")
+fn read_file(path: String) -> Result(BitArray, dynamic.Dynamic)
+
+@external(erlang, "file", "write_file")
+fn write_file(path: String, content: String) -> dynamic.Dynamic
 
 @external(erlang, "albedo_skills_test_support", "cleanup")
 fn cleanup(root: String) -> Nil

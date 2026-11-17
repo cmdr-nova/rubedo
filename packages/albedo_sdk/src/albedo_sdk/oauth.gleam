@@ -287,8 +287,66 @@ pub type Grant {
   )
 }
 
+/// How a sign-in describes a stored credential. `id` names the account: equal
+/// ids are the same account, and it must never be the email alone, since
+/// several accounts can share one. `email`, `plan` and `workspace` are what
+/// the provider reported, `None` when unknown; never guess them.
+/// `needs_sign_in` is a provider-specific mark that the credential cannot be
+/// used until it is signed in again, such as a suspension; the shared
+/// `needsSignIn` mark is read by `auth_accounts` on its own.
 pub type Account {
-  Account(id: String, label: String, detail: String, selected: Bool)
+  Account(
+    id: String,
+    label: String,
+    detail: String,
+    selected: Bool,
+    email: Option(String),
+    plan: Option(String),
+    needs_sign_in: Bool,
+    /// The organization or workspace name the provider reports for the
+    /// account, which tells apart accounts sharing an email.
+    workspace: Option(String),
+  )
+}
+
+/// An account descriptor without an email, plan or sign-in mark.
+pub fn account(
+  id id: String,
+  label label: String,
+  detail detail: String,
+  selected selected: Bool,
+) -> Account {
+  Account(
+    id,
+    label,
+    detail,
+    selected,
+    option.None,
+    option.None,
+    False,
+    option.None,
+  )
+}
+
+/// A subscription tier as `/auth` shows it, its first letter in upper case:
+/// `plus` reads `Plus`. `None` for empty text.
+pub fn plan(tier: String) -> Option(String) {
+  case string.pop_grapheme(string.trim(tier)) {
+    Ok(#(first, rest)) -> option.Some(string.uppercase(first) <> rest)
+    Error(_) -> option.None
+  }
+}
+
+/// A nonempty string field of a stored credential, `None` otherwise.
+pub fn reported(credential: Dynamic, field: String) -> Option(String) {
+  case decode.run(credential, decode.at([field], decode.string)) {
+    Ok(value) ->
+      case string.trim(value) {
+        "" -> option.None
+        trimmed -> option.Some(trimmed)
+      }
+    Error(_) -> option.None
+  }
 }
 
 /// Whether the user selected a stored credential: `"selected": true`.

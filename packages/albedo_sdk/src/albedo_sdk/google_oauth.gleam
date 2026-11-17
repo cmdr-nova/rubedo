@@ -76,33 +76,59 @@ pub fn renew(
   case fresh(previous) {
     True -> Ok(account)
     False ->
-      credentials.renew(
-        account,
-        decoder,
-        identity,
-        fn(value) { patch(tokens(value)) },
-        fn(current) {
-          use _ <- result.try(validate(current))
-          let current_tokens = tokens(current)
-          use _ <- result.try(valid_expiry(app, current_tokens))
-          case fresh(current_tokens) {
-            True -> Ok(current)
-            False -> {
-              // A new refresh secret on a still-stale record is replacement,
-              // rather than the result of a successful concurrent refresh.
-              use _ <- result.try(
-                case current_tokens.refresh == previous.refresh {
-                  True -> Ok(Nil)
-                  False -> Error("credential changed during refresh")
-                },
-              )
-              use updated <- result.map(refresh(app, current_tokens))
-              replace(current, updated)
-            }
+      case renewed(app, account, decoder, identity, tokens, replace, validate) {
+        Error(reason) -> {
+          // A refused refresh token cannot recover without a new sign-in.
+          let _ = case reason == refused(app) {
+            True -> credentials.refuse(account)
+            False -> Ok(Nil)
           }
-        },
-      )
+          Error(reason)
+        }
+        ready -> ready
+      }
   }
+}
+
+/// What a refresh the token endpoint definitively refused returns.
+fn refused(app: App) -> String {
+  app.name <> " sign-in was refused; run /login to sign in again"
+}
+
+fn renewed(
+  app: App,
+  account: credentials.Stored(a),
+  decoder: decode.Decoder(a),
+  identity: fn(a) -> String,
+  tokens: fn(a) -> Tokens,
+  replace: fn(a, Tokens) -> a,
+  validate: fn(a) -> Result(Nil, String),
+) -> Result(credentials.Stored(a), String) {
+  let previous = tokens(credentials.value(account))
+  credentials.renew(
+    account,
+    decoder,
+    identity,
+    fn(value) { patch(tokens(value)) },
+    fn(current) {
+      use _ <- result.try(validate(current))
+      let current_tokens = tokens(current)
+      use _ <- result.try(valid_expiry(app, current_tokens))
+      case fresh(current_tokens) {
+        True -> Ok(current)
+        False -> {
+          // A new refresh secret on a still-stale record is replacement,
+          // rather than the result of a successful concurrent refresh.
+          use _ <- result.try(case current_tokens.refresh == previous.refresh {
+            True -> Ok(Nil)
+            False -> Error("credential changed during refresh")
+          })
+          use updated <- result.map(refresh(app, current_tokens))
+          replace(current, updated)
+        }
+      }
+    },
+  )
 }
 
 fn valid_expiry(app: App, tokens: Tokens) -> Result(Nil, String) {
@@ -134,9 +160,16 @@ fn refresh(app: App, previous: Tokens) -> Result(Tokens, String) {
   use _ <- result.try(case status {
     200 -> Ok(Nil)
     _ ->
-      Error(
-        app.name <> " token refresh failed (" <> int.to_string(status) <> ")",
-      )
+      case credentials.refused(status, body) {
+        True -> Error(refused(app))
+        False ->
+          Error(
+            app.name
+            <> " token refresh failed ("
+            <> int.to_string(status)
+            <> ")",
+          )
+      }
   })
   let response = {
     use access <- decode.field("access_token", decode.string)

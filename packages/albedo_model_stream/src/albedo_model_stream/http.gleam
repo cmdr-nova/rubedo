@@ -115,7 +115,13 @@ pub fn exchange(
         http_error(connection, wait, exchange.refusal, status, final, [], 0)
       }
       case status >= 200 && status < 300 {
-        False -> failed()
+        False -> {
+          use _ <- result.try(notify(
+            [types.RefusalHeaders(status, headers)],
+            on_event,
+          ))
+          failed()
+        }
         True ->
           case wire.body(headers) {
             FailureBody -> failed()

@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -107,7 +106,7 @@ func TestTUILoginAddsAManualProviderThroughTheDaemon(t *testing.T) {
 		t.Fatalf("saved config: %v", err)
 	}
 	got := profiles.Providers[name]
-	want := config.Settings{ProfileName: name, Extension: "openai", BaseURL: baseURL, Model: model, Protocol: "chat_completions", HasKey: true}
+	want := config.Settings{ProfileName: name, Extension: "openai", BaseURL: baseURL, Model: model, Protocol: "chat_completions", Rotation: "failover", HasKey: true}
 	if got.AccountID == nil {
 		t.Fatal("saved key was not pinned")
 	}
@@ -144,9 +143,12 @@ func TestTUILoginSavesCloudProviderProfiles(t *testing.T) {
 	}
 	start := func(id, name string) {
 		t.Helper()
-		d.App.Chat.TextArea.SetValue("/login")
+		d.App.Chat.TextArea.SetValue("/accounts")
 		d.Dispatch(d.Key(tea.KeyEnter))
 		expect(tui.StepChoose)
+		// "API key or endpoint" lists the key providers.
+		d.Dispatch(tui.PickerSelectMsg{ID: "keys"})
+		expect(tui.StepAddKey)
 		d.Dispatch(tui.PickerSelectMsg{ID: id})
 		expect(tui.StepName)
 		d.App.Login.TextInput.SetValue(name)
@@ -219,10 +221,10 @@ func TestTUILoginSavesCloudProviderProfiles(t *testing.T) {
 	}
 }
 
-// A profile can pin a key after /login read its list. The daemon then refuses
-// the removal, and the account must stay on screen as the daemon still holds
-// it; asked again, the screen names the profile instead of asking.
-func TestTUILoginRefusedRemovalKeepsThePinnedAccount(t *testing.T) {
+// Signing out never refuses: a key a setup pins after /accounts read its
+// list still signs out, the question says what stops, and the daemon drops
+// the pin so the setup goes back to automatic.
+func TestTUIAccountsSignsOutAPinnedKey(t *testing.T) {
 	name := "pins-the-key"
 	providerRoute(t, echoReply)
 	t.Setenv("ALBEDO_HOME", suite.home)
@@ -231,58 +233,54 @@ func TestTUILoginRefusedRemovalKeepsThePinnedAccount(t *testing.T) {
 	if err != nil {
 		t.Fatalf("save the key account: %v", err)
 	}
+	removed := false
 	t.Cleanup(func() {
+		if removed {
+			return
+		}
 		if removeErr := daemon.RemoveAccount(context.Background(), connection, account.ID); removeErr != nil {
 			t.Errorf("remove the fixture account: %v", removeErr)
 		}
 	})
 	preserveLoginState(t, name)
 	d := newTUIDriver(t)
-	d.App.Chat.TextArea.SetValue("/login")
+	d.App.Chat.TextArea.SetValue("/accounts")
 	d.Dispatch(d.Key(tea.KeyEnter))
-	row := slices.IndexFunc(d.App.Login.Accounts, func(a daemon.Account) bool { return a.ID == account.ID })
-	if d.App.Login.Step != tui.StepChoose || row < 0 {
-		t.Fatalf("/login does not list the fixture account: step %v\n%s", d.App.Login.Step, d.View())
+	if d.App.Login.Step != tui.StepChoose || !slices.ContainsFunc(d.App.Login.Accounts, func(a daemon.Account) bool { return a.ID == account.ID }) {
+		t.Fatalf("/accounts does not list the fixture account: step %v\n%s", d.App.Login.Step, d.View())
 	}
-	// focus moves the cursor onto the fixture account's row.
-	focus := func() {
-		t.Helper()
-		row := slices.IndexFunc(d.App.Login.Accounts, func(a daemon.Account) bool { return a.ID == account.ID })
-		d.Type("refused fixture")
-		if item, ok := d.App.Login.ChoosePicker.Highlighted(); !ok || item.ID != "account:"+strconv.Itoa(row) {
-			t.Fatalf("filtering did not reach the fixture account\n%s", d.View())
-		}
+	d.Type("refused fixture")
+	if item, ok := d.App.Login.ChoosePicker.Highlighted(); !ok || item.ID != "acct:"+account.ID {
+		t.Fatalf("filtering did not reach the fixture account\n%s", d.View())
 	}
-	focus()
 
 	profiles, err := daemon.ProviderProfiles(t.Context(), connection)
 	if err != nil {
 		t.Fatal(err)
 	}
 	pinned := config.Settings{Extension: "openai", BaseURL: "https://refused.example/v1", Model: "fixture", Protocol: "chat_completions", AccountID: &account.ID}
-	if err := daemon.SaveProvider(t.Context(), connection, name, pinned, profiles.ETag); err != nil {
+	if err = daemon.SaveProvider(t.Context(), connection, name, pinned, profiles.ETag); err != nil {
 		t.Fatalf("pin the account: %v", err)
 	}
-	ctrlD := tea.KeyPressMsg{Code: 'd', Mod: tea.ModCtrl}
-	d.Dispatch(ctrlD)
-	if d.App.Login.Step != tui.StepRemove {
-		t.Fatalf("ctrl+d on the stale row did not ask: step %v\n%s", d.App.Login.Step, d.View())
+	d.Dispatch(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})
+	view := d.View()
+	if d.App.Login.Step != tui.StepRemove || !strings.Contains(view, "Sign out refused fixture?") || !strings.Contains(view, "Models from refused.example stop until you add another refused.example key.") {
+		t.Fatalf("ctrl+x did not ask with the consequence: step %v\n%s", d.App.Login.Step, view)
 	}
 	d.Dispatch(d.Key(tea.KeyEnter))
-	if login := d.App.Login; login.Step != tui.StepChoose || !strings.Contains(login.Error, "still used by "+name) {
-		t.Fatalf("the refusal is not shown: step %v error %q\n%s", login.Step, login.Error, d.View())
+	removed = true
+	if login := d.App.Login; login.Step != tui.StepChoose || login.Error != "" || !strings.Contains(login.Status, "Signed out refused fixture") {
+		t.Fatalf("the sign-out did not finish: step %v error %q status %q\n%s", login.Step, login.Error, login.Status, d.View())
 	}
-	i := slices.IndexFunc(d.App.Login.Accounts, func(a daemon.Account) bool { return a.ID == account.ID })
-	if i < 0 || !slices.Contains(d.App.Login.Accounts[i].SelectedByProfiles, name) {
-		t.Fatalf("the refused account is not listed as pinned by %s: %+v", name, d.App.Login.Accounts)
+	if slices.ContainsFunc(d.App.Login.Accounts, func(a daemon.Account) bool { return a.ID == account.ID }) {
+		t.Fatalf("the signed-out account is still listed: %+v", d.App.Login.Accounts)
 	}
-	focus()
-	if !strings.Contains(d.View(), "refused fixture") {
-		t.Fatalf("the refused account's row is not drawn:\n%s", d.View())
+	profiles, err = daemon.ProviderProfiles(t.Context(), connection)
+	if err != nil {
+		t.Fatal(err)
 	}
-	d.Dispatch(ctrlD)
-	if login := d.App.Login; login.Step != tui.StepChoose || !strings.Contains(login.Status, name) {
-		t.Fatalf("ctrl+d on a pinned account did not say who pins it: step %v status %q", login.Step, login.Status)
+	if got := profiles.Providers[name]; got.AccountID != nil {
+		t.Fatalf("the setup still pins the signed-out account: %+v", got)
 	}
 }
 
@@ -319,6 +317,9 @@ func TestTUILoginOpenCodeGoSignInRowSavesAKeyAccount(t *testing.T) {
 	d.App.Chat.TextArea.SetValue("/login")
 	d.Dispatch(d.Key(tea.KeyEnter))
 	expect(tui.StepChoose)
+	// Naming a setup that signs in is under advanced.
+	d.Dispatch(tui.PickerSelectMsg{ID: "advanced"})
+	expect(tui.StepAdvanced)
 	d.Dispatch(tui.PickerSelectMsg{ID: "signin:opencode-go"})
 	expect(tui.StepProfileName)
 	d.App.Login.TextInput.SetValue(name)
@@ -407,12 +408,14 @@ func TestTUILoginSavesAnAnthropicAPIKeyProfile(t *testing.T) {
 		}
 	}
 
-	d.App.Chat.TextArea.SetValue("/login")
+	d.App.Chat.TextArea.SetValue("/accounts")
 	d.Dispatch(d.Key(tea.KeyEnter))
 	expect(tui.StepChoose)
 	if !slices.ContainsFunc(d.App.Login.SignIns, func(s daemon.SignIn) bool { return s.Provider == "claude" }) {
 		t.Fatalf("the daemon offers no claude sign-in to route around: %+v", d.App.Login.SignIns)
 	}
+	d.Dispatch(tui.PickerSelectMsg{ID: "keys"})
+	expect(tui.StepAddKey)
 	d.Dispatch(tui.PickerSelectMsg{ID: "add-anthropic"})
 	expect(tui.StepName)
 	d.App.Login.TextInput.SetValue(name)
@@ -433,7 +436,7 @@ func TestTUILoginSavesAnAnthropicAPIKeyProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("saved config: %v", err)
 	}
-	want := config.Settings{ProfileName: name, Extension: "claude", Model: model, Protocol: "chat_completions", HasKey: true}
+	want := config.Settings{ProfileName: name, Extension: "claude", Model: model, Protocol: "chat_completions", Rotation: "failover", HasKey: true}
 	if got := profiles.Providers[name]; !reflect.DeepEqual(got, want) {
 		t.Fatalf("config.json kept %+v, want %+v", got, want)
 	}

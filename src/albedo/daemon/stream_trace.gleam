@@ -93,6 +93,7 @@ pub fn observe(trace: Trace, event: types.Event, now_ms: Int) -> Nil {
     | types.Metered(..)
     | types.Served(..)
     | types.Billed(_) -> process.send(notes, #(event, now_ms))
+    types.RefusalHeaders(..) -> Nil
     types.Started(_) -> {
       process.send(notes, #(event, now_ms))
       count(counters, started_ms, now_ms, None)
@@ -154,8 +155,10 @@ fn note(reported: Reported, event: types.Event, at_ms: Int) -> Reported {
         trace_id: option.or(trace_id, reported.trace_id),
       )
     types.Started(id) -> Reported(..reported, response_id: Some(id))
-    types.ThinkingDelta(_) | types.TextDelta(..) | types.ArgumentsDelta(..) ->
-      reported
+    types.ThinkingDelta(_)
+    | types.TextDelta(..)
+    | types.ArgumentsDelta(..)
+    | types.RefusalHeaders(..) -> reported
   }
 }
 

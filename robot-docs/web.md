@@ -161,7 +161,7 @@ level carries its source annotation. Choosing that row returns to following the
 default. Unknown defaults stay unknown. Arrow keys move focus, Enter selects,
 and Escape closes without saving. Model details contain the profile-bypass
 action. Changes affect this session; profile defaults remain in Settings →
-Providers.
+Accounts, under Advanced.
 
 During session creation, selecting a model advances to the task. Its reasoning
 word opens the same menu. The model lists and composer prefer catalog display
@@ -175,6 +175,36 @@ provider resolution.
 Its sections include [web search](web-search.md), [webhooks](webhooks.md), and
 [Discord](discord.md). Their services enforce the corresponding daemon-side
 rules. A client view is not an authorization boundary.
+
+[`AccountsSettings.svelte`](../web/src/lib/settings/AccountsSettings.svelte)
+shows provider accounts grouped by service: Claude, ChatGPT and Gemini first,
+other sign-in services, then one API keys group. The service names and model
+blurbs live in one table, `services` in
+[`providers.ts`](../web/src/lib/settings/providers.ts). Profiles, setups,
+endpoints and protocols stay reachable only under Advanced, which reuses the
+per-provider
+[`ProviderCard.svelte`](../web/src/lib/settings/ProviderCard.svelte) and
+[`ConnectProvider.svelte`](../web/src/lib/settings/ConnectProvider.svelte). Do
+not show profile or provider wording outside Advanced.
+
+Rotation is set per service, while the daemon stores it per profile.
+[`accounts.ts`](../web/src/lib/settings/accounts.ts) owns the mapping. It reads
+the order and mode from the service's lead profile (the default profile when it
+is that service's, else the first that rotates, else the first). A write is one
+settings patch that gives every following profile of the service the same
+`account_ids`, `rotation` and a cleared `account_id`. Profiles pinned with
+`account_id`, and profiles answering with a key saved on themselves, do not
+follow. [`accounts.test.mjs`](../web/scripts/accounts.test.mjs) checks these
+choices. Keep the mapping there rather than in the page.
+
+Sign-ins run inline as a row of their service's group through
+[`SignInRow.svelte`](../web/src/lib/settings/SignInRow.svelte), which shares
+[`SignInFlow`](../web/src/lib/settings/sign-in-flow.svelte.ts) with
+`SignIn.svelte`. The page asks nothing else on a sign-in: when it completes, the
+page reloads `/auth` and the providers group, because the daemon creates or
+joins the service's profiles (see [authentication](auth.md)). Sign out never
+asks the page to repair profiles first. Its confirmation states what happens
+next. Tool sign-ins (`kind: service`) stay in their own small section.
 
 The [HTTP API behavior guide](../docs/http-api-design.md) defines the browser
 client's ordering and recovery obligations. [OpenAPI](../docs/openapi.yaml) owns

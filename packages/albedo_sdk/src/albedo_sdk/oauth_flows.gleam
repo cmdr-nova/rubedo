@@ -17,6 +17,7 @@ import albedo_json
 import albedo_oauth/listener
 import albedo_protect
 import albedo_sdk/auth_accounts
+import albedo_sdk/credential_store
 import albedo_sdk/http_api
 import albedo_sdk/network
 import albedo_sdk/network_context
@@ -94,7 +95,10 @@ pub fn start() -> Result(Service, actor.StartError) {
 /// Start sign-in `id` for `provider`, or return the one already started for
 /// the same intent. `login` is the provider's declaration, `None` when no
 /// extension names it. `keep` stores the credential when the login's resolver
-/// supplies one. Returns whether it was created, and its JSON.
+/// supplies one. `first_profile` names the model and protocol of the
+/// profile a model sign-in creates when no profile uses its extension (see
+/// `auth_accounts.joined`); the flow asks it outside the settings lock, and
+/// only then. Returns whether it was created, and its JSON.
 pub fn start_identified(
   service: Service,
   home: String,
@@ -103,8 +107,31 @@ pub fn start_identified(
   login: Option(Login),
   keep: Option(Keep),
   intent: String,
+  first_profile: FirstProfile,
 ) -> Result(#(Bool, String), Failure) {
-  call(service, Create(home, id, provider, login, keep, intent, _))
+  call(service, Create(
+    home,
+    id,
+    provider,
+    login,
+    keep,
+    intent,
+    first_profile,
+    _,
+  ))
+}
+
+/// The model and protocol a first profile of a sign-in's extension starts
+/// with, `None` when there is none to offer.
+pub type FirstProfile =
+  fn() -> Option(#(String, String))
+
+/// How a completed sign-in joins its service's profiles: not at all (a
+/// service sign-in, or one a resolver keeps), or as a model sign-in with the
+/// first profile to create when no profile uses the extension.
+type Join {
+  NoJoin
+  Joins(first: Option(#(String, String)))
 }
 
 /// Read sign-in `id` as JSON, describing its accounts through `logins`.
@@ -149,6 +176,7 @@ pub opaque type Message {
     login: Option(Login),
     keep: Option(Keep),
     intent: String,
+    first_profile: FirstProfile,
     reply: Subject(Result(#(Bool, String), Failure)),
   )
   Read(
@@ -179,6 +207,7 @@ pub opaque type Message {
     credential: Dict(String, Dynamic),
     account: fn(Dynamic) -> Account,
     keep: Option(Keep),
+    join: Join,
     reply: Subject(Result(String, Failure)),
   )
   /// A flow's terminal outcome. The flow waits for the reply, so a read
@@ -276,10 +305,10 @@ fn call(
 
 fn handle(owner: Owner, message: Message) -> actor.Next(Owner, Message) {
   let flows = case message {
-    Create(home, id, provider, login, keep, intent, reply) -> {
+    Create(home, id, provider, login, keep, intent, first_profile, reply) -> {
       let #(answer, flows) =
         guard(owner.flows, fn() {
-          create(owner, home, id, provider, login, keep, intent)
+          create(owner, home, id, provider, login, keep, intent, first_profile)
         })
       process.send(reply, answer)
       flows
@@ -306,10 +335,19 @@ fn handle(owner: Owner, message: Message) -> actor.Next(Owner, Message) {
       process.send(reply, answer)
       flows
     }
-    Store(id, home, store, credential, account, keep, reply) -> {
+    Store(id, home, store, credential, account, keep, join, reply) -> {
       let #(answer, flows) =
         guard(owner.flows, fn() {
-          store_credential(owner, id, home, store, credential, account, keep)
+          store_credential(
+            owner,
+            id,
+            home,
+            store,
+            credential,
+            account,
+            keep,
+            join,
+          )
         })
       process.send(reply, answer)
       flows
@@ -419,6 +457,7 @@ fn create(
   login: Option(Login),
   keep: Option(Keep),
   intent: String,
+  first_profile: FirstProfile,
 ) -> Result(#(#(Bool, String), Dict(String, Active)), Failure) {
   use admission <- result.try(
     locked(home, fn() {
@@ -479,6 +518,14 @@ fn create(
       let owner_pid = process.self()
       let ready = process.new_subject()
       let save = fn(store, credential, account) {
+        let join = case login.kind, keep {
+          oauth.Model, None ->
+            Joins(case profile_uses(home, login.provider) {
+              True -> None
+              False -> first_profile()
+            })
+          _, _ -> NoJoin
+        }
         store_with_owner(
           owner_pid,
           owner.direct,
@@ -488,6 +535,7 @@ fn create(
           credential,
           account,
           keep,
+          join,
         )
       }
       let pid =
@@ -730,6 +778,7 @@ fn store_credential(
   credential: Dict(String, Dynamic),
   account: fn(Dynamic) -> Account,
   keep: Option(Keep),
+  join: Join,
 ) -> Result(#(String, Dict(String, Active)), Failure) {
   use active <- result.try(case dict.get(owner.flows, id) {
     Ok(active) if active.home == home -> Ok(active)
@@ -754,6 +803,20 @@ fn store_credential(
         Some(keep) -> #(store, keep(creds, value))
         None -> signed_in(creds, store, value, account, raw_id, flow.provider)
       }
+      // A new account joins its service's profiles in the same commit; a
+      // sign-in again keeps the account's id and place.
+      let config = case join, known_account(creds, store, public_id) {
+        Joins(first), False ->
+          Some(auth_accounts.joined(
+            settings_store.read_dynamic(home, "config.json"),
+            next_creds,
+            store,
+            flow.provider,
+            public_id,
+            first,
+          ))
+        _, _ -> None
+      }
       let next =
         finish(
           owner,
@@ -773,6 +836,10 @@ fn store_credential(
             "oauth-logins.json",
             to_map(dict.insert(records, id, encode_record(next))),
           ),
+          ..case config {
+            Some(config) -> [#("config.json", config)]
+            None -> []
+          }
         ]),
       )
       Ok(next)
@@ -946,10 +1013,14 @@ fn store_with_owner(
   credential: Dict(String, Dynamic),
   account: fn(Dynamic) -> Account,
   keep: Option(Keep),
+  join: Join,
 ) -> Result(String, String) {
   let monitor = process.monitor(owner)
   let reply = process.new_subject()
-  process.send(direct, Store(id, home, store, credential, account, keep, reply))
+  process.send(
+    direct,
+    Store(id, home, store, credential, account, keep, join, reply),
+  )
   let answer =
     process.new_selector()
     |> process.select_map(reply, fn(stored) {
@@ -1455,6 +1526,47 @@ fn signed_in(
   provider: String,
 ) -> #(String, Dynamic) {
   auth_accounts.signed_in(creds, store, credential, account, raw_id, provider)
+}
+
+/// Whether `creds` already holds the account with public ID `id` under
+/// `store`.
+fn known_account(creds: Dynamic, store: String, id: String) -> Bool {
+  case credential_store.object(creds) {
+    Ok(creds) ->
+      credential_store.values(settings_store.object("accounts", creds), store)
+      |> list.any(fn(value) {
+        credential_store.text(value, "_albedo_account_id") == Ok(id)
+      })
+    Error(_) -> False
+  }
+}
+
+/// Whether a saved profile uses `extension`, read without the settings lock:
+/// the commit decides again under it.
+fn profile_uses(home: String, extension: String) -> Bool {
+  case credential_store.config(home) {
+    Ok(config) ->
+      case
+        dict.get(config, "providers") |> result.try(credential_store.object)
+      {
+        Ok(profiles) ->
+          dict.values(profiles)
+          |> list.any(fn(profile) {
+            decode.run(
+              profile,
+              decode.optional_field(
+                "extension",
+                "openai",
+                decode.string,
+                decode.success,
+              ),
+            )
+            == Ok(extension)
+          })
+        Error(_) -> False
+      }
+    Error(_) -> False
+  }
 }
 
 fn account_projection(home: String, logins: List(Login)) -> List(Dynamic) {

@@ -389,7 +389,7 @@ func (m *AppModel) handleCommandInvocation(msg tea.Msg) (tea.Cmd, bool) {
 			return tea.Batch(commands...), true
 		}
 		switch msg.Name {
-		case "/login":
+		case "/login", "/accounts":
 			return m.openLogin(msg.Args), true
 		case "/model":
 			if msg.Args != "" {

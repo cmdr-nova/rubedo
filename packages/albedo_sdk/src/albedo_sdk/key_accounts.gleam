@@ -137,21 +137,22 @@ pub fn resolve(profile: Profile) -> Result(List(Account), String) {
   list.try_map(values, fn(value) { snapshot(profile, value) })
 }
 
-/// Resolve and order candidates for a session, then remember the first
-/// account in this calling process. Return `None` when there are no candidates.
+/// Resolve and order candidates for a session by the profile's rotation,
+/// then remember the first account for the session. Return `None` when there are no candidates.
 /// Limited accounts remain candidates after available accounts.
 pub fn select(
   profile: Profile,
   session: String,
 ) -> Result(Option(Account), String) {
-  use values <- result.try(resolve_native(
+  use #(values, rotation) <- result.try(resolve_rotation(
     profile.home,
     profile.store,
     profile.name,
     profile.keys,
   ))
   case
-    accounts.arrange(
+    accounts.arrange_by(
+      rotation,
       profile.store,
       values,
       session,
@@ -223,7 +224,7 @@ pub fn limited(account: Account) -> Bool {
   accounts.limited(native_raw(account.native), albedo_clock.system_ms())
 }
 
-/// Records provider-owned selection in the calling process, like select.
+/// Records provider-owned selection for the session, like select.
 pub fn remember(account: Account, session: String) -> Nil {
   remember_native(account.profile.store, session, account.identity)
 }
@@ -438,7 +439,7 @@ fn resolve_values(
   store: String,
   profile: String,
   keys: KeyEnvironment,
-) -> Result(List(NativeAccount), String) {
+) -> Result(#(List(NativeAccount), credential_store.Rotation), String) {
   settings_store.lock(
     home,
     fn() {
@@ -470,26 +471,30 @@ fn resolve_values(
           case credential_store.text(saved, "apiKey") {
             Ok(key) if key != "" -> {
               let id = rotation.key_label(key)
-              Ok([
-                dict.from_list([
-                  #("type", dyn("key")),
-                  #("apiKey", dyn(key)),
-                  #("endpoint", dyn(endpoint)),
-                  #("label", dyn(profile)),
-                  #("source", dyn("inline")),
-                  #("_albedo_account_id", dyn(id)),
-                  #("limitedUntil", dyn(accounts.noted(store, id))),
-                ]),
-              ])
+              Ok(#(
+                [
+                  dict.from_list([
+                    #("type", dyn("key")),
+                    #("apiKey", dyn(key)),
+                    #("endpoint", dyn(endpoint)),
+                    #("label", dyn(profile)),
+                    #("source", dyn("inline")),
+                    #("_albedo_account_id", dyn(id)),
+                    #("limitedUntil", dyn(accounts.noted(store, id))),
+                  ]),
+                ],
+                credential_store.Automatic,
+              ))
             }
             _ ->
               case
                 credential_store.missing(saved, "accountId")
                 && credential_store.missing(saved, "accountIds")
               {
-                True -> Ok(list.take(environment, 1))
+                True ->
+                  Ok(#(list.take(environment, 1), credential_store.Automatic))
                 False ->
-                  credential_store.bound_values(
+                  credential_store.binding(
                     home,
                     profile,
                     list.append(saved_keys, environment),
@@ -574,7 +579,24 @@ fn resolve_native(
   profile: String,
   keys: KeyEnvironment,
 ) -> Result(List(NativeAccount), String) {
-  resolve_values(home, store, profile, keys) |> result.try(validate_accounts)
+  resolve_rotation(home, store, profile, keys)
+  |> result.map(fn(resolved) { resolved.0 })
+}
+
+/// `resolve_native` with the profile's rotation.
+fn resolve_rotation(
+  home: String,
+  store: String,
+  profile: String,
+  keys: KeyEnvironment,
+) -> Result(#(List(NativeAccount), credential_store.Rotation), String) {
+  use #(values, rotation) <- result.try(resolve_values(
+    home,
+    store,
+    profile,
+    keys,
+  ))
+  validate_accounts(values) |> result.map(fn(values) { #(values, rotation) })
 }
 
 /// Ordering reads identity, so validate every candidate before it runs.
@@ -676,7 +698,7 @@ fn mark_selected(
         }
         Ok("inline") ->
           case resolve_values(home, store, profile, keys) {
-            Ok([current]) ->
+            Ok(#([current], _)) ->
               case
                 credential_store.text(current, "source") == Ok("inline")
                 && identity(current) == id
@@ -723,7 +745,7 @@ fn summary(
   let id = native_identity(account)
   let now = albedo_clock.system_ms()
   let next = case resolve_values(home, store, profile, keys) {
-    Ok(values) ->
+    Ok(#(values, _)) ->
       list.filter(values, fn(value) {
         identity(value) != Ok(id) && !accounts.limited(native_raw(value), now)
       })

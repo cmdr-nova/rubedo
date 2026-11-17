@@ -5,6 +5,7 @@ import albedo/daemon/session_rows
 import albedo/harness/locations
 import albedo/harness/worktree
 import albedo_bytes/ids
+import albedo_sdk/accounts as account_pools
 import albedo_sdk/family as families
 import albedo_sdk/input
 import albedo_sdk/letter as mail_value
@@ -1568,6 +1569,8 @@ fn agent_op(
       case closed {
         Ok(_) -> {
           bus.closed(id)
+          // A closed agent never runs again: its accounts go back to the pool.
+          account_pools.forget_session(id)
         }
         Error(_) -> Nil
       }

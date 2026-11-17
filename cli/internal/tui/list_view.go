@@ -45,9 +45,11 @@ type listView struct {
 	// Empty is said when there are no rows at all.
 	Empty      string
 	groupTitle func(group string, width int) string
-	input      textinput.Model
-	Cursor     int
-	height     int
+	// sectionTitle draws a section's rule in place of sectionRule.
+	sectionTitle func(section string, width int) string
+	input        textinput.Model
+	Cursor       int
+	height       int
 }
 
 // newFilter is a focused search field.
@@ -273,7 +275,11 @@ func (l listView) list(width, height int) []string {
 			if !newGroup && len(all) > 0 && height >= 10 {
 				all = append(all, line{shown: -1})
 			}
-			all = append(all, line{text: sectionRule(r.section, run, width), shown: -1})
+			rule := sectionRule(r.section, run, width)
+			if l.sectionTitle != nil {
+				rule = l.sectionTitle(r.section, width)
+			}
+			all = append(all, line{text: rule, shown: -1})
 		}
 		if i == l.Cursor {
 			selectedAt = len(all)

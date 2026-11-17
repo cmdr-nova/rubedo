@@ -99,7 +99,13 @@
     const use = accountUse(p);
     if (use.kind === 'pin') return accountLabel(use.id);
     if (use.kind === 'rotate')
-      return `${use.ids.length} accounts, switching when one is limited`;
+      return `${use.ids.length} accounts, ${
+        p.rotation === 'spread'
+          ? 'each new session on the next'
+          : p.rotation === 'first'
+            ? 'only the first'
+            : 'switching when one is limited'
+      }`;
     return automatic(p, accounts);
   }
 

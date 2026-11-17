@@ -303,6 +303,34 @@ pub fn auth(
   http_api.answer(outcome)
 }
 
+/// The model and protocol of the profile a first model sign-in to
+/// `provider` creates: the first model its catalog lists, as clients pick
+/// when they create one, and the protocol its adapter takes. The sign-in asks
+/// only when no profile uses the extension, outside the settings lock.
+fn first_profile(
+  host: runtime.Runtime,
+  provider: String,
+) -> oauth_flows.FirstProfile {
+  let installed = runtime.installed(host)
+  let keys = runtime.key_environment(host)
+  fn() {
+    case extension.provider_model_names(installed, provider, None, keys) {
+      [model, ..] -> Some(#(model, sign_in_protocol(provider)))
+      [] -> None
+    }
+  }
+}
+
+/// The wire protocol a sign-in provider's adapter requires: ChatGPT's takes
+/// the Responses API, every other sign-in chat completions. The clients'
+/// sign-in tables hold the same rule.
+fn sign_in_protocol(provider: String) -> String {
+  case provider {
+    "codex" -> "responses"
+    _ -> "chat_completions"
+  }
+}
+
 pub fn login(
   config: Config,
   registry: Subject(Message),
@@ -352,6 +380,9 @@ pub fn login(
             Error(Nil) -> resolved_login(config, registry, provider)
           },
         )
+        use host <- result.try(
+          registry.host(registry) |> result.map_error(refusal.failure),
+        )
         use created <- result.try(
           oauth_flows.start_identified(
             config.oauth,
@@ -361,6 +392,7 @@ pub fn login(
             login,
             keep,
             intent,
+            first_profile(host, provider),
           )
           |> result.map_error(http_api.native_failure),
         )

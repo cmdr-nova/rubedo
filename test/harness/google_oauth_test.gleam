@@ -73,11 +73,23 @@ pub fn a_rotated_refresh_token_replaces_the_old_one_test() -> Nil {
   string.contains(stored, "r1") |> should.be_false
 }
 
-pub fn a_rejected_refresh_keeps_the_stored_account_test() -> Nil {
+pub fn a_refused_refresh_keeps_the_account_and_marks_it_for_sign_in_test() -> Nil {
   let #(result, stored, _) =
     refresh(accounts([stale]), #(400, "{\"error\":\"invalid_grant\"}"))
-  result |> should.equal(Error("Google Colab token refresh failed (400)"))
+  result
+  |> should.equal(Error(
+    "Google Colab sign-in was refused; run /login to sign in again",
+  ))
   string.contains(stored, "\"access\":\"old\"") |> should.be_true
+  string.contains(stored, "\"needsSignIn\":true") |> should.be_true
+}
+
+pub fn a_failed_refresh_keeps_the_account_unmarked_test() -> Nil {
+  let #(result, stored, _) =
+    refresh(accounts([stale]), #(500, "{\"error\":\"backend\"}"))
+  result |> should.equal(Error("Google Colab token refresh failed (500)"))
+  string.contains(stored, "\"access\":\"old\"") |> should.be_true
+  string.contains(stored, "needsSignIn") |> should.be_false
 }
 
 pub fn an_account_without_a_refresh_token_is_invalid_test() -> Nil {

@@ -3,6 +3,8 @@
 
 import albedo/harness/extensions/antigravity/accounts as antigravity_accounts
 import albedo/harness/extensions/antigravity/extension as antigravity
+import albedo/harness/extensions/claude/accounts as claude_accounts
+import albedo/harness/extensions/claude/extension as claude
 import albedo/harness/extensions/codex/extension as codex
 import albedo/harness/extensions/codex/wire as codex_wire
 import albedo/harness/extensions/openai/extension as openai
@@ -16,16 +18,22 @@ import albedo_openai
 import albedo_openai/opencode as gateway
 import albedo_sdk/accounts
 import albedo_sdk/auth_accounts
+import albedo_sdk/credential_store
 import albedo_sdk/credentials
+import albedo_sdk/extension
 import albedo_sdk/key_accounts
 import albedo_sdk/key_environment
+import albedo_sdk/oauth
 import albedo_sdk/rotation
+import albedo_sdk/usage_feed
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
 import gleam/string
 import gleeunit/should
 
@@ -502,7 +510,7 @@ pub fn codex_plain_rejected_account_does_not_switch_on_this_or_later_turns_test(
   cleanup(root)
 }
 
-pub fn codex_revocation_prunes_rotations_without_unbinding_last_members_test() -> Nil {
+pub fn codex_revocation_marks_the_account_and_rotation_skips_it_test() -> Nil {
   let #(root, _, home) = fixture()
   let _ = write(home, "creds.json", codex_accounts)
   let _ = write(home, "config.json", codex_profiles)
@@ -526,6 +534,8 @@ pub fn codex_revocation_prunes_rotations_without_unbinding_last_members_test() -
   )
   |> should.equal(Error(refusal.openai(500, "sibling answered")))
   drain(tried, []) |> should.equal(["codex-one", "codex-two"])
+  // Pinned to, or rotating only through, the revoked account: it needs
+  // sign-in, so nothing is left to use.
   list.each(["pinned", "last"], fn(profile) {
     let unavailable =
       codex.profile_pool(home, "unavailable", profile, plain_stream)
@@ -1020,6 +1030,349 @@ pub fn native_order_only_reads_identity_for_usable_sticky_accounts_test() -> Nil
     )
   native_order("identity-contract", [limited], "pinned", no_identity)
   |> should.equal([limited])
+}
+
+fn listed(
+  rotation: credential_store.Rotation,
+  scope: String,
+  session: String,
+  values: List(Dict(String, Dynamic)),
+) -> List(String) {
+  accounts.arrange_by(rotation, scope, values, session, name, raw, None)
+  |> list.map(name)
+}
+
+fn name(account: Dict(String, Dynamic)) -> String {
+  let assert Ok(value) = dict.get(account, "name")
+  let assert Ok(name) = decode.run(value, decode.string)
+  name
+}
+
+fn member(name: String) -> Dict(String, Dynamic) {
+  dict.from_list([#("name", dynamic.string(name))])
+}
+
+fn limited_member(name: String, until: Int) -> Dict(String, Dynamic) {
+  member(name) |> dict.insert("limitedUntil", dynamic.int(until))
+}
+
+/// Failover starts every new session on the first ready account, in list
+/// order and whatever account is `selected`; a session stays where it was
+/// given until that account is limited, then stays where it moved.
+pub fn failover_starts_on_the_first_ready_account_and_keeps_the_session_test() -> Nil {
+  let scope = "failover-" <> int.to_string(unique())
+  let later = albedo_clock.system_ms() + 1_000_000
+  let one = member("one")
+  let two = member("two") |> dict.insert("selected", dynamic.bool(True))
+  listed(credential_store.Failover, scope, "a", [one, two])
+  |> should.equal(["one", "two"])
+  listed(credential_store.Failover, scope, "b", [
+    limited_member("one", later),
+    two,
+  ])
+  |> should.equal(["two", "one"])
+  remember(scope, "b", "two")
+  // One is ready again: a new session starts there, session b stays on two.
+  listed(credential_store.Failover, scope, "b", [one, two])
+  |> should.equal(["two", "one"])
+  listed(credential_store.Failover, scope, "c", [one, two])
+  |> should.equal(["one", "two"])
+}
+
+/// Spread starts each new session on the ready account given out longest
+/// ago, and never moves a session that still has its account.
+pub fn spread_starts_each_new_session_on_the_next_account_test() -> Nil {
+  let scope = "spread-" <> int.to_string(unique())
+  let pool = [member("one"), member("two"), member("three")]
+  let assign = fn(session) {
+    let assert [first, ..] =
+      listed(credential_store.Spread, scope, session, pool)
+    remember(scope, session, first)
+    first
+  }
+  list.map(["a", "b", "c", "d"], assign)
+  |> should.equal(["one", "two", "three", "one"])
+  // A session keeps its account on every later turn.
+  assign("b") |> should.equal("two")
+  assign("e") |> should.equal("two")
+  // A limited account is passed over, and its session moves and stays.
+  let later = albedo_clock.system_ms() + 1_000_000
+  let limited = [member("one"), limited_member("two", later), member("three")]
+  let assert ["three", "one", "two"] =
+    listed(credential_store.Spread, scope, "b", limited)
+  remember(scope, "b", "three")
+  listed(credential_store.Spread, scope, "b", pool)
+  |> list.first
+  |> should.equal(Ok("three"))
+}
+
+/// A deleted or closed session gives its account back, and a signed-out
+/// account loses its assignment stamp, so neither table outlives them.
+pub fn forgetting_sessions_and_accounts_clears_their_entries_test() -> Nil {
+  let scope = "forget-" <> int.to_string(unique())
+  let session = "session-" <> int.to_string(unique())
+  let pool = [member("one"), member("two")]
+  remember(scope, session, "two")
+  listed(credential_store.Failover, scope, session, pool)
+  |> should.equal(["two", "one"])
+  accounts.forget_session(session)
+  listed(credential_store.Failover, scope, session, pool)
+  |> should.equal(["one", "two"])
+  // Two was given out last, so spread starts the next session on one; once
+  // one is signed out and back, it counts as never given.
+  remember(scope, "other-" <> session, "one")
+  listed(credential_store.Spread, scope, "new-" <> session, pool)
+  |> should.equal(["two", "one"])
+  accounts.forget_account("one")
+  listed(credential_store.Spread, scope, "new-" <> session, pool)
+  |> should.equal(["one", "two"])
+}
+
+/// Every rotation leaves out an account that needs sign-in: a refused
+/// renewal or an Antigravity suspension.
+pub fn rotations_skip_accounts_that_need_sign_in_test() -> Nil {
+  let scope = "signed-out-" <> int.to_string(unique())
+  let refused =
+    member("refused") |> dict.insert("needsSignIn", dynamic.bool(True))
+  let suspended =
+    member("suspended")
+    |> dict.insert(
+      "suspended",
+      dynamic.properties([#(dynamic.string("reason"), dynamic.string("tos"))]),
+    )
+  list.each(
+    [
+      credential_store.Automatic,
+      credential_store.Failover,
+      credential_store.Spread,
+      credential_store.First,
+    ],
+    fn(rotation) {
+      listed(rotation, scope, "a", [refused, suspended, member("ready")])
+      |> should.equal(["ready"])
+    },
+  )
+}
+
+// Header names follow Anthropic's rate-limit documentation, not captured
+// responses.
+pub fn claude_limit_reads_the_rejected_unified_windows_test() -> Nil {
+  let now = 1_000_000_000
+  let at = fn(seconds) { int.to_string(now / 1000 + seconds) }
+  let five = #("anthropic-ratelimit-unified-5h-reset", at(3600))
+  let seven = #("anthropic-ratelimit-unified-7d-reset", at(86_400))
+  let rejected = #("anthropic-ratelimit-unified-status", "rejected")
+  claude_accounts.limit_until(
+    [
+      rejected,
+      #("anthropic-ratelimit-unified-5h-status", "rejected"),
+      #("anthropic-ratelimit-unified-7d-status", "allowed"),
+      five,
+      seven,
+    ],
+    now,
+  )
+  |> should.equal(now + 3_600_000)
+  claude_accounts.limit_until(
+    [
+      #("Anthropic-Ratelimit-Unified-Status", "rejected"),
+      #("anthropic-ratelimit-unified-5h-status", "rejected"),
+      #("anthropic-ratelimit-unified-7d-status", "rejected"),
+      five,
+      seven,
+    ],
+    now,
+  )
+  |> should.equal(now + 86_400_000)
+  claude_accounts.limit_until(
+    [rejected, #("anthropic-ratelimit-unified-reset", at(600))],
+    now,
+  )
+  |> should.equal(now + 600_000)
+  // A reset already past is no reset; retry-after, then a minute, follow.
+  claude_accounts.limit_until(
+    [
+      rejected,
+      #("anthropic-ratelimit-unified-reset", at(-5)),
+      #("retry-after", "30"),
+    ],
+    now,
+  )
+  |> should.equal(now + 30_000)
+  claude_accounts.limit_until([], now) |> should.equal(now + 60_000)
+}
+
+fn claude_login() -> oauth.Login {
+  let assert Ok(login) =
+    list.find_map(claude.extension().plugins, fn(plugin) {
+      case plugin {
+        extension.LoginPlugin(login) -> Ok(login)
+        _ -> Error(Nil)
+      }
+    })
+  login
+}
+
+/// A Claude sign-in as its exchange stores it, for a subscription.
+fn claude_credential(
+  token: String,
+  subscriber: claude_accounts.Subscriber,
+) -> Dynamic {
+  let field = fn(name, value) {
+    option.map(value, fn(text) { #(dynamic.string(name), dynamic.string(text)) })
+  }
+  [
+    Some(#(dynamic.string("type"), dynamic.string("oauth"))),
+    Some(#(dynamic.string("access"), dynamic.string("a-" <> token))),
+    Some(#(dynamic.string("refresh"), dynamic.string("r-" <> token))),
+    Some(#(dynamic.string("expires"), dynamic.int(9_999_999_999_999))),
+    field(
+      "accountId",
+      Some(option.unwrap(
+        claude_accounts.subscription_identity(subscriber),
+        "fp-" <> token,
+      )),
+    ),
+    field("email", subscriber.email),
+    field("plan", subscriber.plan),
+    field("accountUuid", subscriber.account),
+    field("organizationUuid", subscriber.organization),
+    field("organizationName", subscriber.organization_name),
+  ]
+  |> option.values
+  |> dynamic.properties
+}
+
+fn claude_sign_in(creds: Dynamic, credential: Dynamic) -> #(String, Dynamic) {
+  let login = claude_login()
+  auth_accounts.signed_in(
+    creds,
+    login.store,
+    credential,
+    login.account,
+    login.account(credential).id,
+    "claude",
+  )
+}
+
+fn claude_labels(creds: Dynamic) -> List(#(String, String)) {
+  let assert Ok(creds) = credential_store.object(creds)
+  let assert Ok(saved) =
+    dict.get(creds, "accounts") |> result.try(credential_store.object)
+  credential_store.values(saved, "anthropic")
+  |> list.map(fn(value) {
+    let assert Ok(id) = credential_store.text(value, "_albedo_account_id")
+    let assert Ok(label) = credential_store.text(value, "label")
+    #(id, label)
+  })
+}
+
+/// One Claude login belongs to a personal and a team organization on one
+/// email: two accounts, the second told apart by its organization. A legacy
+/// sign-in named by its token is replaced in place once it has learnt its
+/// subscription, keeping its id and label.
+pub fn claude_accounts_are_an_account_in_an_organization_test() -> Nil {
+  let assert Ok(found) =
+    claude_accounts.parse_subscriber(<<
+      "{\"account\":{\"uuid\":\"acct\",\"email\":\"you@example.com\",\"has_claude_max\":true},\"organization\":{\"uuid\":\"org-team\",\"name\":\"Team Co\"}}":utf8,
+    >>)
+  found
+  |> should.equal(claude_accounts.Subscriber(
+    Some("acct"),
+    Some("org-team"),
+    Some("Team Co"),
+    Some("you@example.com"),
+    Some("Max"),
+  ))
+  let personal =
+    claude_accounts.Subscriber(
+      ..found,
+      organization: Some("org-me"),
+      organization_name: Some("Personal"),
+    )
+  // A legacy row: named by its token, with its subscription recorded since.
+  let legacy =
+    claude_credential(
+      "old",
+      claude_accounts.Subscriber(..personal, account: None, organization: None),
+    )
+  let assert Ok(legacy) = credential_store.object(legacy)
+  let legacy =
+    legacy
+    |> dict.insert("accountUuid", dynamic.string("acct"))
+    |> dict.insert("organizationUuid", dynamic.string("org-me"))
+  let #(old, creds) =
+    claude_sign_in(dynamic.properties([]), credential_store.to_dynamic(legacy))
+  let #(team, creds) = claude_sign_in(creds, claude_credential("team", found))
+  { old != team } |> should.be_true
+  claude_labels(creds)
+  |> should.equal([
+    #(old, "you@example.com"),
+    #(team, "you@example.com · Team Co"),
+  ])
+  // Signing in to the personal organization again replaces the legacy row.
+  let #(again, creds) =
+    claude_sign_in(creds, claude_credential("new", personal))
+  again |> should.equal(old)
+  claude_labels(creds)
+  |> should.equal([
+    #(old, "you@example.com"),
+    #(team, "you@example.com · Team Co"),
+  ])
+}
+
+/// A quota report with a spent window marks the Claude account until it
+/// resets, so selection passes over it before a request is refused.
+pub fn claude_quota_heal_marks_a_spent_account_test() -> Nil {
+  let #(root, _, home) = fixture()
+  let account = fn(id) {
+    "{\"type\":\"oauth\",\"access\":\"a-"
+    <> id
+    <> "\",\"refresh\":\"r-"
+    <> id
+    <> "\",\"expires\":9999999999999,\"accountId\":\""
+    <> id
+    <> "\"}"
+  }
+  let _ =
+    write(
+      home,
+      "creds.json",
+      "{\"accounts\":{\"anthropic\":["
+        <> account("c1")
+        <> ","
+        <> account("c2")
+        <> "]}}",
+    )
+  let session = "heal-" <> int.to_string(unique())
+  let picked = fn() {
+    let assert Ok(stored) = claude_accounts.select(home, session, "")
+    credentials.value(stored).account_id
+  }
+  let reset = albedo_clock.system_ms() + 3_600_000
+  let limit = fn(used) {
+    usage_feed.Limit(
+      "five_hour",
+      "5h",
+      Some(used),
+      None,
+      None,
+      Some(reset),
+      None,
+      "ok",
+    )
+  }
+  // Room left marks nothing.
+  claude_accounts.heal(home, "c1", [limit(40.0)])
+  claude_accounts.heal(home, "c1", [limit(100.0)])
+  // A new session starts on the account with room.
+  picked() |> should.equal(Some("c2"))
+  let assert Ok(values) =
+    credentials.accounts(home, "anthropic", claude_accounts.decoder())
+  let assert [one, two] = values
+  credentials.until(one, None) |> should.equal(reset)
+  credentials.until(two, None) |> should.equal(0)
+  cleanup(root)
 }
 
 /// A pool over two tokens where a rejection makes `current` sign in afresh,

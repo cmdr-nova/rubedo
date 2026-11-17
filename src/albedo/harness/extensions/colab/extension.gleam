@@ -144,13 +144,16 @@ fn exchange(
 
 fn account(credential: Dynamic) -> oauth.Account {
   case decode.run(credential, decode.dict(decode.dynamic, decode.dynamic)) {
-    Error(_) -> oauth.Account("colab", "colab", "", False)
+    Error(_) -> oauth.account("colab", "colab", "", False)
     Ok(_) -> {
       let email = case credentials.text(credential, "email") {
         "" -> "google-colab account"
         email -> email
       }
-      oauth.Account(email, email, "", oauth.selected(credential))
+      oauth.Account(
+        ..oauth.account(email, email, "", oauth.selected(credential)),
+        email: oauth.reported(credential, "email"),
+      )
     }
   }
 }

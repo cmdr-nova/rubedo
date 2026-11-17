@@ -150,6 +150,9 @@ type ACPTextBlock struct {
 type Account struct {
 	Detail string `json:"detail"`
 
+	// Email The sign-in's email when the provider reports one; null for keys, environment accounts, and sign-ins that carry no email. New sign-ins take it as their label until renamed.
+	Email *string `json:"email" nullable:"true"`
+
 	// Endpoint The base url a key account sends to; null for sign-in accounts.
 	Endpoint *string `json:"endpoint" nullable:"true"`
 
@@ -162,6 +165,12 @@ type Account struct {
 
 	// LimitedUntil When a rate or usage limit recorded against this account ends; null when it has room.
 	LimitedUntil *string `json:"limited_until" nullable:"true"`
+
+	// NeedsSignIn The saved sign-in can no longer be used (its renewal was refused, it was revoked, or the provider suspended it) until it is signed in again. Rotation skips it. Always false for keys.
+	NeedsSignIn bool `json:"needs_sign_in"`
+
+	// Plan The subscription tier the provider reports for a sign-in, such as `Max`, `Pro` or `Plus`; null when unknown.
+	Plan *string `json:"plan" nullable:"true"`
 
 	// Provider Opaque identity. Never infer a resource type or route from its contents.
 	Provider ID `json:"provider"`
@@ -2519,7 +2528,7 @@ type ProgressPreview struct {
 type ProviderProfile struct {
 	AccountID *ID `json:"account_id" nullable:"true"`
 
-	// AccountIDs Accounts this profile rotates between after a limit, by id. Null when it does not rotate. Exclusive with `account_id`; with neither, a profile uses one account (its saved key, the environment key, or the provider's selected or first account) and never switches.
+	// AccountIDs Accounts this profile uses, in order, by id. Null when it does not rotate. Exclusive with `account_id`; with neither, a profile uses one account (its saved key, the environment key, or the provider's selected or first account) and never switches. `rotation` says how the list is used.
 	AccountIDs []ID `json:"account_ids" nullable:"true"`
 
 	// API Bedrock API mode. Null or omission means messages; replay protocol is unchanged.
@@ -2539,13 +2548,16 @@ type ProviderProfile struct {
 	Model    ID      `json:"model"`
 	Project  *string `json:"project" nullable:"true"`
 	Protocol string  `json:"protocol"`
+
+	// Rotation How `account_ids` is used. `failover` uses the first ready account and moves down the list after a limit. `spread` starts each new session (every agent is a session) on the next ready account in turn and keeps it there for the session's life, so its prompt cache stays warm; it moves only when that account is limited or needs sign-in, and stays on the account it moved to. `first` uses only the first and waits out its limit. Ignored without `account_ids`.
+	Rotation string `json:"rotation"`
 }
 
 // ProviderProfilePatch Partial existing profile; extension and model required when creating a new map entry.
 type ProviderProfilePatch struct {
 	AccountID *ID `json:"account_id,omitempty" nullable:"true"`
 
-	// AccountIDs Accounts this profile rotates between after a limit, by id. Null when it does not rotate. Exclusive with `account_id`; with neither, a profile uses one account (its saved key, the environment key, or the provider's selected or first account) and never switches.
+	// AccountIDs Accounts this profile uses, in order, by id. Null when it does not rotate. Exclusive with `account_id`; with neither, a profile uses one account (its saved key, the environment key, or the provider's selected or first account) and never switches. `rotation` says how the list is used.
 	AccountIDs []ID `json:"account_ids,omitempty" nullable:"true"`
 
 	// API Bedrock API mode. Omission preserves an existing value; new and legacy profiles without a value use messages; converse selects streaming Converse.
@@ -2565,6 +2577,9 @@ type ProviderProfilePatch struct {
 	Model    *ID     `json:"model,omitempty"`
 	Project  *string `json:"project,omitempty" nullable:"true"`
 	Protocol *string `json:"protocol,omitempty"`
+
+	// Rotation How `account_ids` is used. `failover` uses the first ready account and moves down the list after a limit. `spread` starts each new session (every agent is a session) on the next ready account in turn and keeps it there for the session's life, so its prompt cache stays warm; it moves only when that account is limited or needs sign-in, and stays on the account it moved to. `first` uses only the first and waits out its limit. Ignored without `account_ids`.
+	Rotation *string `json:"rotation,omitempty"`
 }
 
 // ProviderRequestRecord defines model for ProviderRequestRecord.
@@ -5521,7 +5536,7 @@ type ClientInterface interface {
 
 	// DeleteAccount Remove an unreferenced provider account
 	//
-	// Reject if a profile pins it by `account_id`, if it is the last account of a profile's `account_ids`, or if it comes from the environment (`account_external`). Otherwise it also leaves every `account_ids` list naming it. Does not interrupt captured credentials in an active request. Account IDs are never reused. Requires capability `provider_auth: 1`.
+	// Signs the account out. Reject only an account that comes from the environment (`account_external`). A profile pinned to it by `account_id` goes back to automatic selection, and it leaves every `account_ids` list naming it; a list it empties becomes null. Does not interrupt captured credentials in an active request. Account IDs are never reused. Requires capability `provider_auth: 1`.
 	//
 	// Corresponds with DELETE /auth/accounts/{account_id} (the `DeleteAccount` operationId).
 	DeleteAccount(ctx context.Context, accountID ID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -7192,7 +7207,7 @@ func (c *Client) GetAuth(ctx context.Context, reqEditors ...RequestEditorFn) (*h
 
 // DeleteAccount Remove an unreferenced provider account
 //
-// Reject if a profile pins it by `account_id`, if it is the last account of a profile's `account_ids`, or if it comes from the environment (`account_external`). Otherwise it also leaves every `account_ids` list naming it. Does not interrupt captured credentials in an active request. Account IDs are never reused. Requires capability `provider_auth: 1`.
+// Signs the account out. Reject only an account that comes from the environment (`account_external`). A profile pinned to it by `account_id` goes back to automatic selection, and it leaves every `account_ids` list naming it; a list it empties becomes null. Does not interrupt captured credentials in an active request. Account IDs are never reused. Requires capability `provider_auth: 1`.
 //
 // Corresponds with DELETE /auth/accounts/{account_id} (the `DeleteAccount` operationId).
 func (c *Client) DeleteAccount(ctx context.Context, accountID ID, reqEditors ...RequestEditorFn) (*http.Response, error) {

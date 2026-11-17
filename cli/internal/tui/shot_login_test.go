@@ -1,5 +1,6 @@
-// The login steps in every state a person sees, for the shot gallery. A plain
-// test run draws each state and writes nothing.
+// The advanced setups steps of /accounts in every state a person sees, for
+// the shot gallery. A plain test run draws each state and writes nothing.
+// The accounts list itself is in shot_accounts_test.go.
 package tui
 
 import (
@@ -11,16 +12,13 @@ import (
 )
 
 func init() {
-	registerShots("login",
+	registerShots("advanced",
 		shotState{"provider-list", loginShot(nil)},
 		shotState{"provider-filter", loginShot(nil, typedKeys("cla")...)},
 		shotState{"provider-no-match", loginShot(nil, typedKeys("zzz")...)},
 		shotState{"provider-remove-ask", loginShot(nil, tea.KeyPressMsg{Code: 'd', Mod: tea.ModCtrl})},
 		shotState{"provider-remove-stray-key", loginShot(nil, tea.KeyPressMsg{Code: 'd', Mod: tea.ModCtrl}, tea.KeyPressMsg{Code: 'x', Text: "x"})},
 		shotState{"provider-error", loginShot(func(m *LoginModel) { m.Error = "daemon refused the change" })},
-		shotState{"first-run", loginEmpty(func(m *LoginModel) { m.SignIns = nil })},
-		shotState{"first-run-sign-in-hint", loginEmpty(nil)},
-		shotState{"load-failed", loginEmpty(func(m *LoginModel) { m.Error = "daemon connection unavailable" })},
 		shotState{"sign-in-flows", loginShot(func(m *LoginModel) {
 			login, _ := m.signInFor("claude")
 			m.startSignIn(login)
@@ -245,20 +243,6 @@ func loginModel(width, height int) LoginModel {
 	return m
 }
 
-// loginEmpty is the first-run login: nothing saved, so it offers provider types.
-func loginEmpty(setup func(*LoginModel)) func(width, height int) string {
-	return func(width, height int) string {
-		m := NewLoginModel(&daemon.Connection{}, "", nil)
-		m.SetSize(width, height)
-		m, _ = m.Update(signInsLoadedMsg{Gen: m.Generation, Loaded: true, Listed: daemon.SignIns{Logins: []daemon.SignIn{{Provider: "claude", Label: "Claude"}}}, Profiles: &config.Profiles{}})
-		if setup != nil {
-			setup(&m)
-		}
-		m.buildChoosePicker()
-		return m.View()
-	}
-}
-
 // enterStep moves the screen to a step the way a real transition does, so its
 // input is sized for the question it now asks.
 func (m *LoginModel) enterStep(step LoginStep) {
@@ -266,10 +250,12 @@ func (m *LoginModel) enterStep(step LoginStep) {
 	m.SetSize(m.Width, m.Height)
 }
 
-// loginShot draws the login screen after setup and keys.
+// loginShot draws the advanced setups screen after setup and keys.
 func loginShot(setup func(*LoginModel), keys ...tea.Msg) func(width, height int) string {
 	return func(width, height int) string {
 		m := loginModel(width, height)
+		m.advanced = true
+		m.backToChoose()
 		if setup != nil {
 			setup(&m)
 		}

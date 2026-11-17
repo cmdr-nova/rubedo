@@ -578,7 +578,7 @@ fn exchange(
 /// How /login names a stored Google account, with any limit still running.
 fn account(credential: Dynamic) -> oauth.Account {
   case decode.run(credential, decode.dict(decode.dynamic, decode.dynamic)) {
-    Error(_) -> oauth.Account("", "invalid antigravity account", "", False)
+    Error(_) -> oauth.account("", "invalid antigravity account", "", False)
     Ok(_) -> {
       let label = case
         decode.run(credential, decode.at(["email"], decode.string))
@@ -587,10 +587,14 @@ fn account(credential: Dynamic) -> oauth.Account {
         Ok(email) -> email
       }
       oauth.Account(
-        accounts.login_identity(credential),
-        label,
-        limit_detail(credential, albedo_clock.system_ms()),
-        oauth.selected(credential),
+        ..oauth.account(
+          accounts.login_identity(credential),
+          label,
+          limit_detail(credential, albedo_clock.system_ms()),
+          oauth.selected(credential),
+        ),
+        email: oauth.reported(credential, "email"),
+        needs_sign_in: is_suspended(credential),
       )
     }
   }
@@ -600,13 +604,18 @@ fn account(credential: Dynamic) -> oauth.Account {
 /// limited, by meter name, or, for a credential without per-meter marks, its
 /// legacy `limitedUntil`.
 fn limit_detail(credential: Dynamic, now: Int) -> String {
-  let suspended =
+  case is_suspended(credential) {
+    True -> "suspended by Google"
+    False -> meter_detail(credential, now)
+  }
+}
+
+/// Whether Google suspended the account: a nonempty `suspended` record.
+fn is_suspended(credential: Dynamic) -> Bool {
+  let record =
     decode.at(["suspended"], decode.dict(decode.string, decode.dynamic))
     |> decode.map(fn(record) { !dict.is_empty(record) })
-  case decode.run(credential, suspended) {
-    Ok(True) -> "suspended by Google"
-    _ -> meter_detail(credential, now)
-  }
+  decode.run(credential, record) == Ok(True)
 }
 
 fn meter_detail(credential: Dynamic, now: Int) -> String {

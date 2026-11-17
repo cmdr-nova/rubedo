@@ -740,6 +740,7 @@ pub fn delta(reply: Reply, event: types.Event) -> Option(Json) {
     types.ArgumentsDelta(..)
     | types.Started(_)
     | types.Responded(_)
+    | types.RefusalHeaders(..)
     | types.Metered(..)
     | types.Served(..)
     | types.Billed(_) -> None

@@ -28,6 +28,7 @@
     reloadAuth,
     onclose,
     preset,
+    keysOnly = false,
   }: {
     providers: LoginProvider[];
     settings: ProviderSettings;
@@ -39,9 +40,13 @@
       account: string;
       endpoint?: string | null;
     } | null;
+    /** Only keys and endpoints: the accounts page signs in on its own rows. */
+    keysOnly?: boolean;
   } = $props();
 
-  const options = $derived(connectOptions(providers));
+  const options = $derived(
+    connectOptions(providers).filter((item) => !keysOnly || !item.login),
+  );
   const flow = new ConnectFlow(
     () => settings,
     () => reloadAuth(),
@@ -120,7 +125,9 @@
   <div class="head">
     <h3>
       {flow.step === 'choose'
-        ? 'Connect a provider'
+        ? keysOnly
+          ? 'Add an API key or endpoint'
+          : 'Connect a provider'
         : `Connect ${flow.option ? flow.option.label : ''}`}
     </h3>
     <button onclick={onclose}>Cancel</button>

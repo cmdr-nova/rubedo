@@ -150,7 +150,7 @@ cancellation() ->
                 fun(
                     _
                 ) ->
-                    {account, <<"key">>, <<"key">>, <<>>, false}
+                    {account, <<"key">>, <<"key">>, <<>>, false, none, none, false, none}
                 end,
                 none},
         Id = albedo_oauth_test_support:identity(),
@@ -163,7 +163,8 @@ cancellation() ->
                 <<"mistral">>,
                 {some, Login},
                 none,
-                <<"{}">>
+                <<"{}">>,
+                fun() -> none end
             ),
             Worker =
                 receive

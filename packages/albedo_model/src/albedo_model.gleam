@@ -760,6 +760,11 @@ pub type Event {
   /// The response's headers arrived with this status: the provider accepted
   /// the request, and a 2xx one is generating it.
   Responded(status: Int)
+  /// A response that is not 2xx arrived with these headers, before its body
+  /// becomes the `Refused` error. A provider that reads its limits from headers
+  /// (Claude's subscription rate limits) hears them here; everything else
+  /// ignores it.
+  RefusalHeaders(status: Int, headers: List(#(String, String)))
   /// What the provider has metered for the response so far, as its latest
   /// chunk reported it. Gemini routes report usage on intermediate chunks,
   /// so a call that fails midway still says what it cost.

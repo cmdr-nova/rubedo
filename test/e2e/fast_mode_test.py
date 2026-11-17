@@ -301,7 +301,7 @@ class CodexFastModeTests(unittest.TestCase):
             cleared["session"]["configuration_resource"]["value"]["cyber_access"]
         )
 
-    def test_blue_initial_preview_matches_unpinned_account_at_creation(self):
+    def test_blue_initial_preview_matches_the_account_a_new_session_gets(self):
         import hashlib
 
         def prepare_dual(app):
@@ -345,44 +345,45 @@ class CodexFastModeTests(unittest.TestCase):
             path.write_text(json.dumps(cache))
 
         app = self.app_with_codex(prepare=prepare_dual)
-
-        def account_slot(identity):
-            value = 0x811C9DC5
-            for byte in identity.encode():
-                value = ((value ^ byte) * 16777619) & 0xFFFFFFFF
-            return value % 2
-
-        first = operation_id()
-        second = first[:-1] + ("1" if ord(first[-1]) % 2 == 0 else "0")
-        self.assertNotEqual(account_slot(first), account_slot(second))
-        blue_id, ordinary_id = (
-            (first, second) if account_slot(first) == 0 else (second, first)
-        )
-        for session_id, status in (
-            (blue_id, "supported"),
-            (ordinary_id, "unsupported"),
+        # Failover starts each new session on its list's first ready account,
+        # so the list order decides which account a new session gets.
+        config = json.loads((app.home / "config.json").read_text())
+        unpinned = config["providers"]["codex-unpinned"]
+        unpinned.pop("accountId", None)
+        for name, order in (
+            ("codex-blue", ["one", "two"]),
+            ("codex-plain", ["two", "one"]),
+        ):
+            config["providers"][name] = {**unpinned, "accountIds": order}
+        (app.home / "config.json").write_text(json.dumps(config))
+        for profile, status in (
+            ("codex-blue", "supported"),
+            ("codex-plain", "unsupported"),
         ):
             with app.api(
-                f"/models?provider_profile=codex-unpinned&model=fixture-codex"
-                f"&session={session_id}&initial=true"
+                f"/models?provider_profile={profile}&model=fixture-codex"
+                f"&session={operation_id()}&initial=true"
             ) as response:
                 [model] = json.load(response)["items"]
             self.assertEqual(model["cyber_access"]["status"], status)
         body = {
             "kind": "new",
             "workspace": str(app.workspace),
-            "provider_profile": "codex-unpinned",
+            "provider_profile": "codex-blue",
             "model": "fixture-codex",
             "cyber_access": "daybreak_blue",
         }
         with app.api(
-            f"/sessions/{blue_id}", body, method="PUT", headers={"If-None-Match": "*"}
+            f"/sessions/{operation_id()}",
+            body,
+            method="PUT",
+            headers={"If-None-Match": "*"},
         ) as response:
             self.assertEqual(json.load(response)["cyber_access"], "daybreak_blue")
         with self.assertRaises(urllib.error.HTTPError) as refused:
             app.api(
-                f"/sessions/{ordinary_id}",
-                body,
+                f"/sessions/{operation_id()}",
+                {**body, "provider_profile": "codex-plain"},
                 method="PUT",
                 headers={"If-None-Match": "*"},
             )
@@ -393,7 +394,7 @@ class CodexFastModeTests(unittest.TestCase):
         )
         with app.api(
             f"/sessions/{operation_id()}",
-            {**body, "cyber_access": None},
+            {**body, "provider_profile": "codex-plain", "cyber_access": None},
             method="PUT",
             headers={"If-None-Match": "*"},
         ) as response:

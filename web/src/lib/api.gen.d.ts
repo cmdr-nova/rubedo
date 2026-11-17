@@ -1345,7 +1345,7 @@ export interface paths {
         post?: never;
         /**
          * Remove an unreferenced provider account
-         * @description Reject if a profile pins it by `account_id`, if it is the last account of a profile's `account_ids`, or if it comes from the environment (`account_external`). Otherwise it also leaves every `account_ids` list naming it. Does not interrupt captured credentials in an active request. Account IDs are never reused. Requires capability `provider_auth: 1`.
+         * @description Signs the account out. Reject only an account that comes from the environment (`account_external`). A profile pinned to it by `account_id` goes back to automatic selection, and it leaves every `account_ids` list naming it; a list it empties becomes null. Does not interrupt captured credentials in an active request. Account IDs are never reused. Requires capability `provider_auth: 1`.
          */
         delete: operations["deleteAccount"];
         options?: never;
@@ -2618,8 +2618,14 @@ export interface components {
             effort: string | null;
             image_edge: number | null;
             account_id: components["schemas"]["ID"] | null;
-            /** @description Accounts this profile rotates between after a limit, by id. Null when it does not rotate. Exclusive with `account_id`; with neither, a profile uses one account (its saved key, the environment key, or the provider's selected or first account) and never switches. */
+            /** @description Accounts this profile uses, in order, by id. Null when it does not rotate. Exclusive with `account_id`; with neither, a profile uses one account (its saved key, the environment key, or the provider's selected or first account) and never switches. `rotation` says how the list is used. */
             account_ids: components["schemas"]["ID"][] | null;
+            /**
+             * @description How `account_ids` is used. `failover` uses the first ready account and moves down the list after a limit. `spread` starts each new session (every agent is a session) on the next ready account in turn and keeps it there for the session's life, so its prompt cache stays warm; it moves only when that account is limited or needs sign-in, and stays on the account it moved to. `first` uses only the first and waits out its limit. Ignored without `account_ids`.
+             * @default failover
+             * @enum {string}
+             */
+            rotation: "failover" | "spread" | "first";
             project: string | null;
             location: string | null;
             has_key: boolean;
@@ -2640,8 +2646,13 @@ export interface components {
             effort?: string | null;
             image_edge?: number | null;
             account_id?: components["schemas"]["ID"] | null;
-            /** @description Accounts this profile rotates between after a limit, by id. Null when it does not rotate. Exclusive with `account_id`; with neither, a profile uses one account (its saved key, the environment key, or the provider's selected or first account) and never switches. */
+            /** @description Accounts this profile uses, in order, by id. Null when it does not rotate. Exclusive with `account_id`; with neither, a profile uses one account (its saved key, the environment key, or the provider's selected or first account) and never switches. `rotation` says how the list is used. */
             account_ids?: components["schemas"]["ID"][] | null;
+            /**
+             * @description How `account_ids` is used. `failover` uses the first ready account and moves down the list after a limit. `spread` starts each new session (every agent is a session) on the next ready account in turn and keeps it there for the session's life, so its prompt cache stays warm; it moves only when that account is limited or needs sign-in, and stays on the account it moved to. `first` uses only the first and waits out its limit. Ignored without `account_ids`.
+             * @enum {string}
+             */
+            rotation?: "failover" | "spread" | "first";
             project?: string | null;
             location?: string | null;
             api_key?: string | null;
@@ -5148,6 +5159,12 @@ export interface components {
             endpoint: string | null;
             /** @description When a rate or usage limit recorded against this account ends; null when it has room. */
             limited_until: string | null;
+            /** @description The sign-in's email when the provider reports one; null for keys, environment accounts, and sign-ins that carry no email. New sign-ins take it as their label until renamed. */
+            email: string | null;
+            /** @description The subscription tier the provider reports for a sign-in, such as `Max`, `Pro` or `Plus`; null when unknown. */
+            plan: string | null;
+            /** @description The saved sign-in can no longer be used (its renewal was refused, it was revoked, or the provider suspended it) until it is signed in again. Rotation skips it. Always false for keys. */
+            needs_sign_in: boolean;
             /** @description Profiles pinned to this account by `account_id`. */
             selected_by_profiles: components["schemas"]["ID"][];
             /** @description Profiles that list this account in `account_ids`. */

@@ -60,6 +60,36 @@ composer. The list keeps the highlight visible in short terminals.
 [Models](models.md#reasoning-defaults) owns the saved choice and provider
 resolution contract.
 
+## Accounts
+
+[`/accounts`](../cli/internal/tui/accounts.go), with `/login` as an alias, lists
+sign-in accounts grouped by service, then API keys, tool sign-ins, the services
+not yet signed in to, and an advanced row. The service names and model lists
+live in one table, `accountServices`; other sign-in services keep the daemon's
+label and detail. Each service section ends with a row that adds an account, and
+a service with two or more accounts numbers them and shows its rotation mode on
+the section rule. With no accounts, no keys, and no setups, the screen shows the
+first-run sign-in choices instead of the list.
+
+Enter signs in, or signs in again for an account that needs it. The sign-in runs
+inline: the row waits in its section, the search line takes a code or callback
+URL, and the pane shows the link. It asks no setup or model question, because
+the daemon joins the new account to the service's profiles. Ctrl+O opens the
+browser again and Escape cancels the sign-in.
+
+Tab cycles the service's rotation mode and Alt+Up or Alt+Down reorder its
+accounts. Both write through
+[`daemon.SaveServiceRotation`](../cli/internal/daemon/rotation.go), which owns
+the client mapping from one service order and mode to the profiles of that
+extension. Ctrl+R renames an account. Ctrl+X asks to sign out in the footer and
+names what keeps running or stops. Environment accounts cannot be renamed or
+signed out.
+
+The advanced row opens the setups list in
+[`login_accounts.go`](../cli/internal/tui/login_accounts.go). It keeps profile
+selection, editing, renaming, removal, account pins, and the setup forms. Do not
+show profiles or setups in the main accounts list.
+
 ## Moving a session
 
 `/cd` to another host's folder opens the

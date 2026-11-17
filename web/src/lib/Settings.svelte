@@ -1,6 +1,6 @@
 <script lang="ts">
   import BrowserSettings from './settings/BrowserSettings.svelte';
-  import ProvidersSettings from './settings/ProvidersSettings.svelte';
+  import AccountsSettings from './settings/AccountsSettings.svelte';
   import ConfigurationSettings from './settings/ConfigurationSettings.svelte';
   import McpSettings from './settings/McpSettings.svelte';
   import { mcp } from './settings/mcp.svelte';
@@ -53,9 +53,9 @@
       scope: 'shared daemon',
     },
     {
-      id: 'providers',
-      label: 'providers',
-      detail: 'Who answers, with which account and model',
+      id: 'accounts',
+      label: 'accounts',
+      detail: 'Pick a model anywhere; albedo picks the account.',
       scope: 'shared daemon',
     },
     {
@@ -231,9 +231,9 @@
           />
         </section>
       {/if}
-      {#if visited.includes('providers')}
-        <section hidden={selected !== 'providers'} aria-label="Providers">
-          <ProvidersSettings active={selected === 'providers'} />
+      {#if visited.includes('accounts')}
+        <section hidden={selected !== 'accounts'} aria-label="Accounts">
+          <AccountsSettings active={selected === 'accounts'} />
         </section>
       {/if}
       {#if visited.includes('web-search')}

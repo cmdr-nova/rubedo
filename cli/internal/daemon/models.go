@@ -336,7 +336,7 @@ func ResolveSessionModel(profiles config.Profiles, requested string) (string, st
 		}
 	}
 	if _, configured := profiles.Providers[profiles.Active]; !configured {
-		return "", "", fmt.Errorf("the session's provider is not configured; run /login")
+		return "", "", fmt.Errorf("the session's provider is not configured; run /accounts")
 	}
 	return profiles.Active, requested, nil
 }
