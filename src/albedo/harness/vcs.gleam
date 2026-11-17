@@ -10,6 +10,7 @@
 //// over ssh collected, running the commands `plan` names. Either way the
 //// answers are read by the same code below.
 
+import albedo/harness/local_run
 import albedo/harness/sdk/local_command
 import gleam/int
 import gleam/list
@@ -433,14 +434,14 @@ fn run(
   timeout_ms: Int,
 ) -> Result(String, Nil) {
   case
-    local_command.run(
-      program,
-      args,
-      cwd,
-      timeout_ms,
+    local_run.run(local_command.Command(
+      program:,
+      args:,
+      cwd:,
+      timeout_ms:,
       merge_stderr: False,
       cap: stdout_cap,
-    )
+    ))
   {
     Ok(local_command.Exited(0, output)) -> Ok(output)
     _ -> Error(Nil)

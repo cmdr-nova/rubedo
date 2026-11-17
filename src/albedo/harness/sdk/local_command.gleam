@@ -1,13 +1,30 @@
-//// Short local commands such as git, jj and `ssh -G`, run with the usage
-//// feed's environment allowlist, a deadline, and a stdout cap, in the
-//// directory they are about. Callers decide what each outcome means.
+//// Short local commands such as git, jj and `ssh -G`: what a caller asks to
+//// run, how the run ended, and how a run's output is collected. Running one
+//// is the host's: its runner (`albedo/harness/local_run`) finds the program
+//// on `PATH`, starts it with the usage feed's environment allowlist in the
+//// directory it is about, and collects its output with `collect`. Code that
+//// runs commands receives the host's `Runner`. Callers decide what each
+//// outcome means.
 
 import albedo_clock
 import albedo_ports
-import albedo_ports/subprocess
 import gleam/bit_array
 import gleam/erlang/port.{type Port}
 import gleam/list
+
+/// A command to run: `program` from `PATH` with `args`, in `cwd`, killed at
+/// `timeout_ms`. With `merge_stderr` its stderr joins the output. Output
+/// past `cap` bytes is discarded; the chunk that crosses it is kept.
+pub type Command {
+  Command(
+    program: String,
+    args: List(String),
+    cwd: String,
+    timeout_ms: Int,
+    merge_stderr: Bool,
+    cap: Int,
+  )
+}
 
 /// How a command that was found on `PATH` ended.
 pub type Outcome {
@@ -19,40 +36,16 @@ pub type Outcome {
   Failed(reason: String)
 }
 
-/// Run `program` from `PATH` in `cwd`. `Error(Nil)` when it is not on
-/// `PATH`. With `merge_stderr` its stderr joins the output. Output past
-/// `cap` bytes is discarded; the chunk that crosses it is kept.
-pub fn run(
-  program: String,
-  args: List(String),
-  cwd: String,
-  timeout_ms: Int,
-  merge_stderr merge_stderr: Bool,
-  cap cap: Int,
-) -> Result(Outcome, Nil) {
-  case albedo_ports.find_executable(program) {
-    Error(Nil) -> Error(Nil)
-    Ok(executable) -> {
-      let merge = case merge_stderr {
-        True -> [albedo_ports.StderrToStdout]
-        False -> []
-      }
-      let settings = [
-        albedo_ports.Args(args),
-        albedo_ports.Cd(cwd),
-        albedo_ports.ExitStatus,
-        albedo_ports.Binary,
-        albedo_ports.Hide,
-        albedo_ports.Env(subprocess.command_environment()),
-        ..merge
-      ]
-      case albedo_ports.start(executable, settings) {
-        Error(reason) -> Ok(Failed(reason))
-        Ok(port) ->
-          Ok(drain(port, [], 0, cap, albedo_clock.monotonic_ms() + timeout_ms))
-      }
-    }
-  }
+/// Runs a command, or answers `Error(Nil)` when its program is not on
+/// `PATH`. The host supplies it.
+pub type Runner =
+  fn(Command) -> Result(Outcome, Nil)
+
+/// The outcome of the command `port` runs, opened with `exit_status` and
+/// `binary`: its output up to `cap` bytes once it exits, or `TimedOut` after
+/// killing it when it is still running `timeout_ms` from now.
+pub fn collect(port: Port, cap: Int, timeout_ms: Int) -> Outcome {
+  drain(port, [], 0, cap, albedo_clock.monotonic_ms() + timeout_ms)
 }
 
 fn drain(

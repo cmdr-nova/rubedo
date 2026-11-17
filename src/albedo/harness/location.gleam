@@ -5,6 +5,7 @@
 //// were. A remote one is `[user@]host:/abs/path`; its path must be absolute,
 //// so one remote directory never gets two keys.
 
+import albedo/harness/local_run
 import albedo/harness/sdk/local_command
 import albedo/harness/ssh
 import gleam/dynamic/decode
@@ -249,14 +250,14 @@ fn ssh_user(host: String) -> Result(String, Nil) {
 
 fn configured_user(host: String) -> Result(String, Nil) {
   case
-    local_command.run(
-      "ssh",
-      ["-G", host],
-      "/",
-      2000,
+    local_run.run(local_command.Command(
+      program: "ssh",
+      args: ["-G", host],
+      cwd: "/",
+      timeout_ms: 2000,
       merge_stderr: False,
       cap: 8_388_608,
-    )
+    ))
   {
     Ok(local_command.Exited(0, output)) ->
       output

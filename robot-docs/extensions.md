@@ -270,9 +270,13 @@ The SDK also provides these helpers.
   scanner, frontmatter policy, and prompt mentions. `scan_at` reads project
   skills from the directory its `readable` argument answers. See
   [skills](skills.md).
-- [`sdk/file_fingerprint`](../src/albedo/harness/sdk/file_fingerprint.gleam) and
-  [`sdk/local_command`](../src/albedo/harness/sdk/local_command.gleam): A file's
-  content fingerprint, and bounded local commands.
+- [`sdk/file_fingerprint`](../src/albedo/harness/sdk/file_fingerprint.gleam): A
+  file's content fingerprint.
+- [`sdk/local_command`](../src/albedo/harness/sdk/local_command.gleam): A
+  bounded local command, how it ended, and how its output is collected. The host
+  runs it: core's [`local_run`](../src/albedo/harness/local_run.gleam) finds the
+  program on `PATH` and starts it with the usage feed's environment allowlist.
+  The SDK starts no process itself.
 - [`sdk/helper`](../src/albedo/harness/sdk/helper.gleam): Python helper
   subprocess execution with explicit outcomes.
 - [`sdk/renderer`](../src/albedo/harness/sdk/renderer.gleam): Runs of the

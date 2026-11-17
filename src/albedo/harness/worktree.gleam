@@ -1,4 +1,5 @@
 import albedo/daemon/bus
+import albedo/harness/local_run
 import albedo/harness/location
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/local_command
@@ -853,14 +854,14 @@ pub fn exec(
   timeout_ms: Int,
 ) -> Result(String, String) {
   case
-    local_command.run(
-      program,
-      args,
-      cwd,
-      timeout_ms,
+    local_run.run(local_command.Command(
+      program:,
+      args:,
+      cwd:,
+      timeout_ms:,
       merge_stderr: True,
       cap: output_cap,
-    )
+    ))
   {
     Error(Nil) -> Error(program <> " is not installed or not on PATH")
     Ok(local_command.Exited(0, output)) -> Ok(output)
