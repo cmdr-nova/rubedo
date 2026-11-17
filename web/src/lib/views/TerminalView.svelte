@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { stopJob, type Job } from '../api';
-  import { Tail, outcome, readable } from '../jobs.svelte';
+  import { listJobs, stopJob, type Job } from '../api';
+  import { Tail, headline, outcome, readable } from '../jobs.svelte';
 
   // One job's output, following it while it runs: the body of the terminal
   // window on the canvas and of the terminal that opens inside a chat on a
@@ -16,10 +16,21 @@
   // svelte-ignore state_referenced_locally
   const tail = new Tail(sessionId, jobId);
   const shown = $derived(readable(tail.text));
+  let now = $state(Date.now());
+  let showCode = $state(false);
+  let childJobs = $state<Job[]>([]);
   let scroller = $state<HTMLElement>();
   let pinned = true;
   let stopping = $state<'asking' | 'stopping' | null>(null);
   let problem = $state('');
+
+  const hasSource = $derived(tail.job?.kind === 'cell' && !!tail.source);
+  const autoCode = $derived(hasSource && !shown && !tail.problem && !tail.done);
+  const showingCode = $derived(hasSource && (autoCode || showCode));
+  const activeChildren = $derived(
+    childJobs.filter((j) => j.parent_id === jobId && j.state === 'running'),
+  );
+  const statusText = $derived(tail.job ? outcome(tail.job, now) : '');
 
   $effect(() => {
     tail.start();
@@ -30,17 +41,69 @@
     if (tail.job) onjob?.(tail.job);
   });
 
+  // Update the minute-level running label only at minute boundaries while running.
+  $effect(() => {
+    const job = tail.job;
+    if (
+      !job ||
+      job.state !== 'running' ||
+      !job.started_at ||
+      job.started_at <= 0
+    )
+      return;
+    let timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      const elapsed = Math.max(0, Date.now() - job.started_at);
+      const wait = Math.max(1000, 60_000 - (elapsed % 60_000) + 50);
+      timer = setTimeout(() => {
+        now = Date.now();
+        schedule();
+      }, wait);
+    };
+    schedule();
+    const sync = () => {
+      if (!document.hidden) now = Date.now();
+    };
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', sync);
+    };
+  });
+
+  $effect(() => {
+    if (tail.job?.kind !== 'cell' || tail.job.state !== 'running') {
+      childJobs = [];
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout>;
+    const abort = new AbortController();
+    const refresh = async () => {
+      if (!document.hidden) {
+        const jobs = await listJobs(sessionId, abort.signal).catch(() => null);
+        if (abort.signal.aborted) return;
+        if (jobs) childJobs = jobs;
+      }
+      timer = setTimeout(refresh, 5000);
+    };
+    refresh();
+    return () => {
+      clearTimeout(timer);
+      abort.abort();
+    };
+  });
+
   // Output arriving moves the view only for a reader who is at the end of it.
   $effect(() => {
     shown;
-    if (pinned)
+    if (pinned && !showingCode)
       tick().then(
         () => scroller && (scroller.scrollTop = scroller.scrollHeight),
       );
   });
 
   function scrolled() {
-    if (scroller)
+    if (scroller && !showingCode)
       pinned =
         scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 24;
   }
@@ -67,35 +130,68 @@
   <pre
     class="output nowheel"
     bind:this={scroller}
-    onscroll={scrolled}>{#if tail.skipped}<span class="quiet"
-        >… {tail.skipped.toLocaleString()} earlier bytes not shown
+    onscroll={scrolled}>{#if showingCode}{#if autoCode}<span class="quiet"
+          >(・ω・)ﾉ waiting for output…</span
+        >{#if activeChildren.length}
+          {#each activeChildren.slice(0, 3) as child (child.id)}<span
+              class="quiet"
+              >↳ {headline(child.command, child.kind)} · {outcome(
+                child,
+                now,
+              )}</span
+            >
+          {/each}{#if activeChildren.length > 3}<span class="quiet"
+              >… +{activeChildren.length - 3} more</span
+            >
+          {/if}{/if}
+
+<span class="faded">{tail.source}</span>{:else}<span
+          class="quiet"
+          >cell source
+
+</span>{tail.source}{/if}{:else}{#if tail.skipped}<span class="quiet"
+          >… {tail.skipped.toLocaleString()} earlier bytes not shown
 </span>{/if}{shown}{#if !shown && !tail.problem && !tail.done}<span
-        class="quiet">(・ω・)ﾉ waiting for output…</span
-      >{:else if !shown && tail.done && !tail.problem}<span class="quiet"
-        >(・_・ ) this {tail.job?.kind === 'cell'
-          ? 'cell'
-          : 'job'} wrote nothing</span
-      >{/if}</pre>
+          class="quiet">(・ω・)ﾉ waiting for output…</span
+        >{:else if !shown && tail.done && !tail.problem}<span class="quiet"
+          >(・_・ ) this {tail.job?.kind === 'cell'
+            ? 'cell'
+            : 'job'} wrote nothing</span
+        >{/if}{/if}</pre>
   <footer>
     <span
       class="status"
       class:failed={tail.job?.state === 'exited' &&
-        (tail.job.exit_code !== 0 || tail.job.timed_out)}
-      >{tail.job ? outcome(tail.job) : ''}</span
+        (tail.job.exit_code !== 0 || tail.job.timed_out)}>{statusText}</span
     >
     {#if tail.problem || problem}<span
         class="problem"
         title={tail.problem || problem}>{tail.problem || problem}</span
       >{/if}
-    {#if tail.job?.state === 'running'}
-      <button class="stop" disabled={stopping === 'stopping'} onclick={stop}
-        >{stopping === 'asking'
-          ? 'stop it?'
-          : stopping === 'stopping'
-            ? 'stopping…'
-            : 'stop'}</button
-      >
-    {/if}
+    <div class="actions">
+      {#if hasSource && !autoCode}
+        <button
+          type="button"
+          class="toggle"
+          aria-pressed={showCode}
+          onclick={() => (showCode = !showCode)}
+          >{showCode ? 'output' : 'code'}</button
+        >
+      {/if}
+      {#if tail.job?.state === 'running'}
+        <button
+          type="button"
+          class="stop"
+          disabled={stopping === 'stopping'}
+          onclick={stop}
+          >{stopping === 'asking'
+            ? 'stop it?'
+            : stopping === 'stopping'
+              ? 'stopping…'
+              : 'stop'}</button
+        >
+      {/if}
+    </div>
   </footer>
 </div>
 
@@ -125,6 +221,10 @@
   .quiet {
     color: var(--muted);
   }
+  .faded {
+    color: var(--muted);
+    opacity: 0.72;
+  }
   footer {
     display: flex;
     flex: none;
@@ -150,16 +250,33 @@
     white-space: nowrap;
     text-overflow: ellipsis;
   }
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+  }
+  .toggle,
   .stop {
     height: 26px;
-    margin-left: auto;
     padding: 0 12px;
-    color: var(--danger);
     font: inherit;
     background: none;
-    border: 1px solid color-mix(in oklab, var(--danger) 45%, transparent);
     border-radius: 8px;
     cursor: pointer;
+  }
+  .toggle {
+    color: var(--muted);
+    border: 1px solid color-mix(in oklab, var(--text) 14%, transparent);
+  }
+  .toggle:hover,
+  .toggle[aria-pressed='true'] {
+    color: var(--text);
+    border-color: color-mix(in oklab, var(--text) 28%, transparent);
+  }
+  .stop {
+    color: var(--danger);
+    border: 1px solid color-mix(in oklab, var(--danger) 45%, transparent);
   }
   .stop:hover:not(:disabled) {
     background: color-mix(in oklab, var(--danger) 10%, transparent);

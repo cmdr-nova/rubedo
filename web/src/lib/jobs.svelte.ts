@@ -29,9 +29,23 @@ export function readable(text: string): string {
     .join('\n');
 }
 
+/** How long a running job has been alive, at minute granularity. */
+export function runningDuration(startedAt: number, now = Date.now()): string {
+  if (!startedAt || startedAt <= 0) return '';
+  const minutes = Math.floor(Math.max(0, now - startedAt) / 60_000);
+  if (minutes < 1) return '<1 min';
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `${hours} h ${rest} min` : `${hours} h`;
+}
+
 /** How a job stands, in a word or two: running, or how it ended. */
-export function outcome(job: Job): string {
-  if (job.state === 'running') return 'running';
+export function outcome(job: Job, now?: number): string {
+  if (job.state === 'running') {
+    const span = now !== undefined ? runningDuration(job.started_at, now) : '';
+    return span ? `running ${span}` : 'running';
+  }
   if (job.timed_out) return 'timed out';
   if (job.kind === 'cell') {
     if (job.exit_code === 0) return 'done';
@@ -54,6 +68,7 @@ export function headline(
 
 export class Tail {
   text = $state('');
+  source = $state<string | null>(null);
   job = $state<Job | null>(null);
   /** Bytes before the first page shown, that this window does not show. */
   skipped = $state(0);
@@ -107,6 +122,7 @@ export class Tail {
 
   #take(page: JobPage) {
     this.job = page.job;
+    this.source = page.source;
     if (this.#next === undefined) {
       this.skipped = page.offset;
       this.text = page.text;
