@@ -99,6 +99,63 @@ export function keepFocus(): () => void {
     });
 }
 
+/**
+ * Runs `step` on animation frames while it reports changes, settling after
+ * a few unchanged frames and waking again when `target` or its ancestors move.
+ */
+export function followFrames(
+  target: Element | null | undefined,
+  step: () => boolean,
+  observed: Element[] = [],
+): () => void {
+  const SETTLE = 3;
+  let frame = 0;
+  let still = 0;
+  const run = () => {
+    frame = 0;
+    still = step() ? 0 : still + 1;
+    if (still < SETTLE) frame = requestAnimationFrame(run);
+  };
+  const wake = () => {
+    still = 0;
+    frame ||= requestAnimationFrame(run);
+  };
+  const move = (event: PointerEvent) => {
+    if (event.buttons) wake();
+  };
+  const observer = new ResizeObserver(wake);
+  if (target) observer.observe(target);
+  for (const element of observed) observer.observe(element);
+  const mutations = new MutationObserver(wake);
+  for (
+    let node: Element | null = target ?? null;
+    node;
+    node = node.parentElement
+  )
+    mutations.observe(node, {
+      attributes: true,
+      attributeFilter: ['style', 'class'],
+    });
+  const wakers = ['scroll', 'wheel', 'transitionstart', 'animationstart'];
+  for (const name of wakers)
+    document.addEventListener(name, wake, { capture: true, passive: true });
+  document.addEventListener('pointermove', move, {
+    capture: true,
+    passive: true,
+  });
+  window.addEventListener('resize', wake);
+  wake();
+  return () => {
+    cancelAnimationFrame(frame);
+    observer.disconnect();
+    mutations.disconnect();
+    for (const name of wakers)
+      document.removeEventListener(name, wake, { capture: true });
+    document.removeEventListener('pointermove', move, { capture: true });
+    window.removeEventListener('resize', wake);
+  };
+}
+
 /** A word's menu escapes clipping windows but stays attached to that word.
  * On a phone its CSS supplies the bottom-sheet position instead. */
 export const floating =
@@ -122,62 +179,17 @@ export const floating =
       pop.style.left = `${left / scale}px`;
       pop.style.top = `${Math.max(8, above >= 8 ? above : button.bottom + 4) / scale}px`;
     };
-    const SETTLE = 3;
-    let frame = 0;
-    let still = 0;
     let previousBounds = '';
-    const followAnchor = () => {
-      frame = 0;
+    const stop = followFrames(anchor, () => {
       const bounds = anchor?.getBoundingClientRect();
       const key = bounds
         ? `${bounds.x},${bounds.y},${bounds.width},${bounds.height}`
         : '';
-      if (key !== previousBounds) {
-        previousBounds = key;
-        still = 0;
-        update();
-      } else {
-        still++;
-      }
-      if (still < SETTLE) frame = requestAnimationFrame(followAnchor);
-    };
-    const wake = () => {
-      still = 0;
-      frame ||= requestAnimationFrame(followAnchor);
-    };
-    const move = (event: PointerEvent) => {
-      if (event.buttons) wake();
-    };
-    const observer = new ResizeObserver(wake);
-    observer.observe(pop);
-    if (anchor) observer.observe(anchor);
-    const mutations = new MutationObserver(wake);
-    for (
-      let node: Element | null = anchor ?? null;
-      node;
-      node = node.parentElement
-    )
-      mutations.observe(node, {
-        attributes: true,
-        attributeFilter: ['style', 'class'],
-      });
-    const wakers = ['scroll', 'wheel', 'transitionstart', 'animationstart'];
-    for (const name of wakers)
-      document.addEventListener(name, wake, { capture: true, passive: true });
-    document.addEventListener('pointermove', move, {
-      capture: true,
-      passive: true,
-    });
-    window.addEventListener('resize', wake);
+      if (key === previousBounds) return false;
+      previousBounds = key;
+      update();
+      return true;
+    }, [pop]);
     queueMicrotask(update);
-    wake();
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-      mutations.disconnect();
-      for (const name of wakers)
-        document.removeEventListener(name, wake, { capture: true });
-      document.removeEventListener('pointermove', move, { capture: true });
-      window.removeEventListener('resize', wake);
-    };
+    return stop;
   };

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tileElement, type Board } from '../board.svelte';
+  import { followFrames } from '../popover';
   import type { Mark } from './moves';
   import { half } from './dock.svelte';
   import { frameOf } from './tree';
@@ -20,20 +21,28 @@
     height: number;
   } | null>(null);
 
-  // Measured every frame, so it follows a resize, a pan or a zoom.
+  // Measured on mount and when the board resizes, pans, zooms or moves,
+  // settling after a few unchanged frames instead of spinning at 60 fps.
   $effect(() => {
     const presel = board.presel;
     if (!presel) return void (area = null);
-    let frame = requestAnimationFrame(function measure() {
-      const tile = frameOf(board.root, presel.pane);
-      const element = tileElement(tile?.id ?? presel.pane);
+    let lastKey = '';
+    const tile = frameOf(board.root, presel.pane);
+    const target = tileElement(tile?.id ?? presel.pane);
+    return followFrames(target, () => {
+      const current = frameOf(board.root, presel.pane);
+      const element = tileElement(current?.id ?? presel.pane);
       const next = element
         ? half(element.getBoundingClientRect(), presel.side)
         : null;
-      if (JSON.stringify(next) !== JSON.stringify(area)) area = next;
-      frame = requestAnimationFrame(measure);
+      const key = next
+        ? `${next.left},${next.top},${next.width},${next.height}`
+        : '';
+      if (key === lastKey) return false;
+      lastKey = key;
+      area = next;
+      return true;
     });
-    return () => cancelAnimationFrame(frame);
   });
 </script>
 
