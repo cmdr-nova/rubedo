@@ -122,29 +122,62 @@ export const floating =
       pop.style.left = `${left / scale}px`;
       pop.style.top = `${Math.max(8, above >= 8 ? above : button.bottom + 4) / scale}px`;
     };
-    const observer = new ResizeObserver(update);
-    observer.observe(pop);
-    // Canvas pan changes transforms without firing native scroll events.
-    // Track the anchor only while this menu is mounted in the top layer.
-    let frame: number;
+    const SETTLE = 3;
+    let frame = 0;
+    let still = 0;
     let previousBounds = '';
     const followAnchor = () => {
+      frame = 0;
       const bounds = anchor?.getBoundingClientRect();
       const key = bounds
         ? `${bounds.x},${bounds.y},${bounds.width},${bounds.height}`
         : '';
       if (key !== previousBounds) {
         previousBounds = key;
+        still = 0;
         update();
+      } else {
+        still++;
       }
-      frame = requestAnimationFrame(followAnchor);
+      if (still < SETTLE) frame = requestAnimationFrame(followAnchor);
     };
-    frame = requestAnimationFrame(followAnchor);
+    const wake = () => {
+      still = 0;
+      frame ||= requestAnimationFrame(followAnchor);
+    };
+    const move = (event: PointerEvent) => {
+      if (event.buttons) wake();
+    };
+    const observer = new ResizeObserver(wake);
+    observer.observe(pop);
+    if (anchor) observer.observe(anchor);
+    const mutations = new MutationObserver(wake);
+    for (
+      let node: Element | null = anchor ?? null;
+      node;
+      node = node.parentElement
+    )
+      mutations.observe(node, {
+        attributes: true,
+        attributeFilter: ['style', 'class'],
+      });
+    const wakers = ['scroll', 'wheel', 'transitionstart', 'animationstart'];
+    for (const name of wakers)
+      document.addEventListener(name, wake, { capture: true, passive: true });
+    document.addEventListener('pointermove', move, {
+      capture: true,
+      passive: true,
+    });
+    window.addEventListener('resize', wake);
     queueMicrotask(update);
-    window.addEventListener('resize', update);
+    wake();
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
-      window.removeEventListener('resize', update);
+      mutations.disconnect();
+      for (const name of wakers)
+        document.removeEventListener(name, wake, { capture: true });
+      document.removeEventListener('pointermove', move, { capture: true });
+      window.removeEventListener('resize', wake);
     };
   };
