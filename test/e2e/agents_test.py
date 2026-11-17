@@ -1,5 +1,6 @@
 """Agent families: spawn, forwarding, addressing, snapshots, and routing."""
 
+import errno
 import http.client
 import json
 import os
@@ -1402,6 +1403,12 @@ for target, model in [({child!r}, 'no-such-switch-model'),
     def test_a_closed_child_is_not_woken_by_a_job_that_finishes_later(self):
         calls = []
         answer = self.provider.script
+        # The job reads a pipe until the test closes its writing end, so it is
+        # still running when the child is closed however long the steps before
+        # the close take. A fixed sleep could end first on a busy machine and
+        # wake the child before the close.
+        release = Path(tempfile.mkdtemp()) / "release"
+        os.mkfifo(release)
 
         def script(request):
             if "job kid" not in str(request["messages"]):
@@ -1409,7 +1416,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
             calls.append(request)
             if len(calls) == 1:
                 return python(
-                    "job = run('sleep', '3')\n"
+                    f"job = run('cat', {str(release)!r})\n"
                     "await mail.submit('parent', 'reporting while the job runs')\n"
                     "print('JOB-STARTED')"
                 )
@@ -1421,7 +1428,17 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         self.app.idle(kid)
         self.assertEqual(len(calls), 2, calls)
         self.execute(parent, f"print(await (await agents.get({kid!r})).close())")
-        time.sleep(6)
+        # Closing the child stops its jobs, so usually no reader is left. If
+        # one is, opening and closing the writing end gives cat its end of
+        # file, and the job finishes after the close.
+        try:
+            os.close(os.open(release, os.O_WRONLY | os.O_NONBLOCK))
+        except OSError as error:
+            if error.errno != errno.ENXIO:
+                raise
+        # A wake would follow the job's end within the poll interval; leave
+        # it time to arrive before checking that none did.
+        time.sleep(3)
         self.app.idle(kid)
         self.assertEqual(
             len(calls), 2, f"a closed child took another turn: {calls[2:][:1]!r}"
