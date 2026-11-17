@@ -1,0 +1,13 @@
+# albedo_env
+
+`albedo_env` reads and changes the VM environment and sends messages to the VM
+logger.
+
+- [`albedo_env`](src/albedo_env.gleam) exposes `lookup`, which distinguishes an
+  unset variable from an empty string, and `get`, which returns an empty string
+  for either.
+- `set` and `unset` change the environment shared by VM processes and later
+  child programs.
+- [`albedo_env/log`](src/albedo_env/log.gleam) provides the logging functions.
+
+See [the workspace packages reference](../../robot-docs/workspace-packages.md).

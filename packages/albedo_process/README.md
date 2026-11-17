@@ -1,0 +1,23 @@
+# albedo_process
+
+`albedo_process` provides process coordination and shared-value helpers for the
+Erlang runtime.
+
+- [`albedo_process`](src/albedo_process.gleam) labels processes and names
+  callbacks. [`albedo_process/actor_call`](src/albedo_process/actor_call.gleam)
+  makes monitored calls, and
+  [`albedo_process/within`](src/albedo_process/within.gleam) bounds helper work
+  by a deadline.
+- [`albedo_process/parallel`](src/albedo_process/parallel.gleam) runs bounded
+  worker maps. [`albedo_process/lock`](src/albedo_process/lock.gleam) serializes
+  work by key, and [`albedo_process/once`](src/albedo_process/once.gleam) starts
+  at most one background job per key.
+- [`albedo_process/memo`](src/albedo_process/memo.gleam) stores expiring values.
+  [`albedo_process/pinned`](src/albedo_process/pinned.gleam) stores rarely
+  changed values for the VM lifetime.
+- [`albedo_process/registry`](src/albedo_process/registry.gleam) exposes typed
+  keyed handles over named ETS tables.
+  [`albedo_process/subscriptions`](src/albedo_process/subscriptions.gleam)
+  provides one-shot keyed wakeups.
+
+See [the workspace packages reference](../../robot-docs/workspace-packages.md).

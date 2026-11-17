@@ -1,14 +1,28 @@
 # albedo-render
 
-Turns part of a source file into pictures of the code, with syntax colors and
-line numbers, so the model can look at code the way a person does. albedo's
-`view` extension runs it when the model calls `view_code` or `view_diff`.
+`albedo-render` renders source ranges and compaction text as PNG pages and
+resizes image inputs. The `view` and `snapcompact` extensions call this
+executable.
 
-It colors the whole file, so a range that starts inside a comment or string
-still looks right. Long lines wrap at 79 columns with an arrow marking the wrap,
-and long ranges are split into several images.
+- [`src/main.rs`](src/main.rs) defines
+  `albedo-render FILE --start N --end N --out DIR` and options for columns,
+  tabs, language, and page limits.
+- `--snapcompact PATH` and `--snapcompact-dir PATH` render dense text frames
+  with the supplied advance, pitch, and width.
+- `--fit EDGE IMAGE --out DIR` resizes a PNG, JPEG, or WebP input to fit the
+  requested edge limit.
+- Standard output reports image paths and dimensions. Code-range output also
+  reports language and remaining lines. Errors go to standard error.
+
+See [compaction](../../robot-docs/compaction.md) for frame use.
+
+## Code rendering
+
+The renderer colors the whole file before selecting a range, so a range that
+starts inside a comment or string keeps its syntax colors. The default width is
+79 columns. Long lines wrap with an arrow, and long ranges span several images.
 
 ![Lines 86-104 of src/layout.rs, rendered; line 97 wraps](example.png)
 
-Install it with `./install.sh` (needs cargo), which puts the binary in
+[`install.sh`](install.sh) builds with Cargo and installs the binary in
 `apps/albedo/priv/bin`.
