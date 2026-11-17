@@ -141,6 +141,8 @@ type Account {
     failures: Int,
     /// The process polling now, so a crash frees the slot.
     polling: Option(process.Pid),
+    /// Whether the latest discovery still lists this account.
+    listed: Bool,
   )
 }
 
@@ -258,15 +260,16 @@ fn merged(state: State, targets: List(Watched), now: Int) -> State {
     list.fold(targets, dict.new(), fn(accounts, watched) {
       let key = key_of(watched.target)
       let account = case dict.get(state.accounts, key) {
-        Ok(existing) -> Account(..existing, watched: watched)
-        Error(_) -> Account(key, watched, now, 0, None)
+        Ok(existing) -> Account(..existing, watched:, listed: True)
+        Error(_) -> Account(key, watched, now, 0, None, True)
       }
       dict.insert(accounts, key, account)
     })
   let accounts =
     dict.fold(state.accounts, fresh, fn(accounts, key, account) {
       case dict.has_key(accounts, key), account.polling {
-        False, Some(_) -> dict.insert(accounts, key, account)
+        False, Some(_) ->
+          dict.insert(accounts, key, Account(..account, listed: False))
         _, _ -> accounts
       }
     })
@@ -325,6 +328,8 @@ fn finished(
 ) -> State {
   case dict.get(state.accounts, key) {
     Error(_) -> state
+    Ok(account) if !account.listed ->
+      State(..state, accounts: dict.delete(state.accounts, key))
     Ok(account) -> {
       let failures = case failed {
         True -> account.failures + 1

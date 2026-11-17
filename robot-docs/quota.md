@@ -40,7 +40,9 @@ interval to 1 through the ordinary interval.
 A successful report uses the busy interval if a limit is at least 80 percent
 used or resets within the next 15 minutes. Failed polls use exponential backoff
 based on the ordinary interval, with the exponent capped at six and the wait
-capped at one hour. See
+capped at one hour. When discovery removes an account, its in-flight poll can
+finish and record its reading. Only accounts still listed by discovery are
+scheduled again. See
 [`load_settings`, `wait_seconds`, and `is_busy`](../apps/albedo/src/albedo/accounts/quota.gleam).
 
 ## Readings

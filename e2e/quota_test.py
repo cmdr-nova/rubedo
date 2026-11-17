@@ -17,13 +17,14 @@ poller actually kept.
 import json
 from datetime import datetime
 import os
+from pathlib import Path
 import stat
 import tempfile
 import time
 import unittest
 import urllib.error
 
-from harness import Albedo, Provider, exclusive, text
+from harness import Albedo, Provider, exclusive, text, wait_until
 
 
 def milliseconds(timestamp):
@@ -53,6 +54,19 @@ ERRORS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake-error.tx
 RECOVERED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "recovered")
 
 def report_for(provider, credential):
+    if provider == "anthropic" and credential.get("accountId") in {
+        "retired-account", "replacement-account",
+    }:
+        if credential["accountId"] == "retired-account":
+            root = os.path.dirname(os.path.abspath(__file__))
+            open(os.path.join(root, "retired-started"), "a").close()
+            deadline = time.monotonic() + 20
+            while not os.path.exists(os.path.join(root, "release-retired")):
+                if time.monotonic() > deadline:
+                    raise TimeoutError("test did not release the retired account")
+                time.sleep(0.02)
+        return {"limits": [{"id": "weekly", "label": "Weekly usage",
+                            "usedPercent": 85, "status": "ok"}]}
     if provider == "anthropic" and credential.get("accountId") == "recovering-account":
         # Fails its first poll, then answers for good. A failure with no limits
         # is filed under the empty limit id, which a later success never reuses.
@@ -646,3 +660,64 @@ class QuotaTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as cm:
             self.app.api(f"/server?{hyper_filter}")
         self.assertEqual(cm.exception.code, 400)
+
+
+@exclusive
+class QuotaRetirementTest(unittest.TestCase):
+    def test_a_removed_account_finishes_its_in_flight_poll_once(self):
+        with tempfile.TemporaryDirectory(prefix="quota-retirement-") as folder:
+            root = Path(folder)
+            core = root / "usage"
+            core.write_text(FAKE_USAGE)
+            core.chmod(0o700)
+            started = root / "retired-started"
+            release = root / "release-retired"
+
+            def accounts(account):
+                return {
+                    "anthropic": [
+                        {
+                            "type": "oauth",
+                            "access": "fixture-access",
+                            "refresh": "fixture-refresh",
+                            "expires": int(time.time() * 1000) + 3600000,
+                            "accountId": account,
+                        }
+                    ]
+                }
+
+            def prepare(app):
+                app.env["ALBEDO_USAGE_CORE"] = str(core)
+                app.write_extensions(
+                    {"quota": {"pollSeconds": 3, "busyPollSeconds": 1}}
+                )
+                app.store_secrets("accounts", accounts("retired-account"))
+
+            def polls(app, account):
+                with app.api("/server?include=quota_history&limit=100") as response:
+                    rows = json.load(response)["quota_history"]["items"]
+                return [row for row in rows if row["account_id"] == account]
+
+            provider = Provider(lambda _: text("ok"))
+            with Albedo(provider, prepare=prepare) as app:
+                try:
+                    wait_until(started.exists, 15, "first poll is in flight")
+                    app.store_secrets("accounts", accounts("replacement-account"))
+                    # A replacement sample proves discovery ran while the
+                    # retired account's first poll was still blocked.
+                    wait_until(
+                        lambda: polls(app, "replacement-account"),
+                        15,
+                        "discovery sees the replacement account",
+                    )
+                finally:
+                    release.touch()
+                wait_until(
+                    lambda: polls(app, "retired-account"), 15, "in-flight sample lands"
+                )
+                wait_until(
+                    lambda: len(polls(app, "replacement-account")) >= 3,
+                    15,
+                    "poller advances through two more busy intervals",
+                )
+                self.assertEqual(len(polls(app, "retired-account")), 1)
