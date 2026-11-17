@@ -71,7 +71,7 @@
               : null,
         };
       }
-      frame = requestAnimationFrame(draw);
+      if (line) frame = requestAnimationFrame(draw);
     };
     draw();
     return () => cancelAnimationFrame(frame);

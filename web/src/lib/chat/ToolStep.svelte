@@ -20,6 +20,14 @@
   let open = $state(false);
   let loading = $state(false);
 
+  // A step that unmounts under the pointer never gets its pointerleave.
+  $effect(() => {
+    const id = entry.id;
+    return () => {
+      if (traceLink.entry === id) traceLink.entry = null;
+    };
+  });
+
   const args = $derived(
     jsonField(entry, 'arguments') as Record<string, unknown> | undefined,
   );
