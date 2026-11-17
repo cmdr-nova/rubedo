@@ -1931,6 +1931,7 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         sender = self.app.session()
         recipient = self.app.session()
         quiet = "nothing to answer " + operation_id()
+        alias = "alias quiet " + operation_id()
         quieted = "QUIETED " + operation_id()
         answer = self.provider.script
 
@@ -1940,17 +1941,19 @@ for target, model in [({child!r}, 'no-such-switch-model'),
                 return text("")
             user = latest_user(request)
             if last.get("role") == "user" and quiet in user:
-                return python(f"await no_reply('just news')\nprint({quieted!r})")
+                return python(f"await end_turn('just news')\nprint({quieted!r})")
+            if last.get("role") == "user" and alias in user:
+                return python(f"await no_reply('alias')\nprint({quieted!r})")
             if last.get("role") == "user" and "You owe a reply to" in user:
                 return text("")
             return answer(request)
 
-        def heard():
+        def heard(needle):
             return [
                 record
                 for record in self.provider.requests
                 if any(
-                    item.get("role") == "user" and quiet in str(item.get("content"))
+                    item.get("role") == "user" and needle in str(item.get("content"))
                     for item in record["request"].get("messages", [])
                 )
             ]
@@ -1961,8 +1964,11 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         try:
             self.execute(sender, f"await mail.submit({recipient!r}, {quiet!r})")
             self.app.idle(recipient)
-            # The letter alone: no_reply ends the turn after the tool step.
-            self.assertEqual(len(heard()), 1)
+            # The letter alone: end_turn ends the turn after the tool step.
+            self.assertEqual(len(heard(quiet)), 1)
+            self.execute(sender, f"await mail.submit({recipient!r}, {alias!r})")
+            self.app.idle(recipient)
+            self.assertEqual(len(heard(alias)), 1)
             self.execute(sender, f"await mail.request({recipient!r}, {quiet!r})")
             self.app.idle(recipient)
             forwarded = wait_for(lambda: self.asked('kind="unreviewed"') or None)[0]

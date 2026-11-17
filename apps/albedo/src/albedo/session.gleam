@@ -309,7 +309,7 @@ pub type Message {
   /// The hold on this input reached this deadline without a renewal.
   HoldLapsed(String, Int)
   ReleaseInput(String, Subject(Nil))
-  /// Let the running turn end without a reply (`turn.quiet`).
+  /// Let the running turn end without user-facing output (`turn.quiet`).
   QuietTurn(Subject(Result(Nil, String)))
   /// Put an edited message in place of the waiting one under its id.
   EditInput(Submission, Subject(Result(Nil, Refusal)))

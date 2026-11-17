@@ -243,18 +243,22 @@ session finds unattached when it loads.
 [`shell_commands.gleam`](../apps/albedo/src/albedo/commands/shell_commands.gleam)
 keeps the command's output and its attachment and delivery state.
 
-## Ending a turn without a reply
+## Ending a turn without user-facing output
 
-A letter, a notice or an event often needs no answer. `no_reply(reason="")`, a
-core kernel name in [`albedo_cells.py`](../python/albedo_cells.py), ends such a
-turn without a reply once its step's tool calls finish. It calls
-`cells.no_reply`
+A letter, a notice, or an event often needs no user-facing output once the model
+finishes handling it. `end_turn(reason="")`, a core kernel name in
+[`albedo_cells.py`](../python/albedo_cells.py) (`no_reply(reason="")` remains as
+an alias), ends such a turn without user-facing output once its step's tool
+calls finish. It calls `cells.end_turn`
 ([`kernel/cells`](../apps/albedo/src/albedo/kernel/cells.gleam)), which raises
-the running turn's quiet slot (`turn.quiet`, through `command.QuietTurn`). When
-the step's tool calls finish, the turn ends without another model request unless
-steering inputs or a `Stopping` hook hold it open (and any subsequent empty step
-also ends cleanly). The optional `reason` stays in the cell and is sent nowhere.
-Without a running turn the call fails with "no turn is running".
+the running turn's quiet slot (`turn.quiet`, through `command.QuietTurn`).
+`cells.no_reply` stays accepted on the host route for kernels started before the
+rename, and `end_turn` falls back to it if an older daemon refuses
+`cells.end_turn` as unknown. When the step's tool calls finish, the turn ends
+without another model request unless steering inputs or a `Stopping` hook hold
+it open (and any subsequent empty step also ends cleanly). The optional `reason`
+stays in the cell and is sent nowhere. Without a running turn the call fails
+with "no turn is running".
 
 - The quiet slot belongs to the run that raised it, so the next turn starts
   without it.
@@ -263,8 +267,8 @@ Without a running turn the call fails with "no turn is running".
   its last words. Those are read from the rows of the run that ended
   (`conversation.last_assistant_text`), so a quiet turn sends "(finished without
   writing anything)" rather than an earlier turn's text.
-- Job and cell notices end with `albedo_notices.IDLE`, which offers `no_reply()`
-  as a way to stay idle.
+- Job and cell notices end with `albedo_notices.IDLE`, which tells the model it
+  can run as many cells as it needs and call `end_turn()` when finished.
 
 ## Managing the queue
 

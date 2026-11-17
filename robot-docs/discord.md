@@ -38,8 +38,10 @@ handle or name. Messages use numbers. `send` and `dm` require text or files. The
 binding accepts at most ten files, each at most 10 MiB, and checks that each
 path is a file. Host failures raise `DiscordError`.
 
-A message that needs no answer ends the turn with the core `no_reply()`; see
-[ending a turn without a reply](inbox.md#ending-a-turn-without-a-reply).
+A turn that needs no user-facing output ends with the core `end_turn()` once the
+model is finished (after replying on Discord or deciding no answer is needed).
+See
+[ending a turn without user-facing output](inbox.md#ending-a-turn-without-user-facing-output).
 
 ## Outbound routing
 

@@ -633,11 +633,20 @@ async def _awaited(item: Awaitable[object]) -> object:
     return await item
 
 
+async def end_turn(reason: str = "") -> None:
+    """End this turn cleanly without producing user-facing output once this
+    cell finishes. `reason` is yours alone; it is not sent anywhere."""
+    try:
+        await host("cells.end_turn", {})
+    except WorkError as error:
+        if error.code != "cell" or str(error) != "unknown cells operation":
+            raise
+        await host("cells.no_reply", {})
+
+
 async def no_reply(reason: str = "") -> None:
-    """End this turn without a reply once this cell finishes, for a letter,
-    notice or message that needs no answer. `reason` is yours alone; it is not
-    sent anywhere."""
-    await host("cells.no_reply", {})
+    """Backwards-compatible alias for `end_turn`."""
+    await end_turn(reason)
 
 
 NATIVE = Capture("native", "native")
@@ -2927,6 +2936,7 @@ def main():
         show_image=show_image,
         display=display,
         parallel=parallel,
+        end_turn=end_turn,
         no_reply=no_reply,
     )
     try:

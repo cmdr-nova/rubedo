@@ -39,7 +39,8 @@ THREAD = "300000000000000005"
 HOLD = "hold the turn open"
 OWNER_PING = "ping from owner"
 NAMES = "use names and numbers"
-NO_REPLY = "nothing here needs an answer"
+END_TURN = "nothing here needs an answer"
+NO_REPLY = "alias stays quiet too"
 QUIETED = "QUIETED"
 SPEECHLESS = "your previous response ended with no reply and no tool call"
 
@@ -96,8 +97,10 @@ class DiscordTests(unittest.TestCase):
             if QUIETED in seen:
                 return text("", reasoning="nothing to add")
             return text("tool done")
+        if END_TURN in seen:
+            return python(f"await end_turn('just banter')\nprint({QUIETED!r})")
         if NO_REPLY in seen:
-            return python(f"await no_reply('just banter')\nprint({QUIETED!r})")
+            return python(f"await no_reply('alias')\nprint({QUIETED!r})")
         if HOLD in seen:
             return python(
                 "import asyncio, pathlib\n"
@@ -265,21 +268,25 @@ class DiscordTests(unittest.TestCase):
     def test_a_message_that_needs_no_answer_ends_the_turn_quietly(self):
         self.create_bot()
         sent = len(self.fake.sent)
-        self.post(self.fake.dm_channel(OWNER), NO_REPLY)
-        self.wait_seen(NO_REPLY)
-        snapshot = self.app.idle(self.session)
-        asked = self.requests()[self.first_seen(NO_REPLY) :]
-        # The message alone: no_reply ends the turn after the tool step.
-        self.assertEqual(len(asked), 1)
-        self.assertIn(QUIETED, json.dumps(self.app.history(self.session)))
-        self.assertFalse(any(SPEECHLESS in visible(request) for request in asked))
-        errors = [
-            line["text"]
-            for line in snapshot["activity"]["lines"]
-            if line["kind"] == "error"
-        ]
-        self.assertEqual(errors, [])
-        self.assertEqual(len(self.fake.sent), sent)
+        for message in (END_TURN, NO_REPLY):
+            with self.subTest(message=message):
+                self.post(self.fake.dm_channel(OWNER), message)
+                self.wait_seen(message)
+                snapshot = self.app.idle(self.session)
+                asked = self.requests()[self.first_seen(message) :]
+                # The message alone: end_turn/no_reply ends the turn after the tool step.
+                self.assertEqual(len(asked), 1)
+                self.assertIn(QUIETED, json.dumps(self.app.history(self.session)))
+                self.assertFalse(
+                    any(SPEECHLESS in visible(request) for request in asked)
+                )
+                errors = [
+                    line["text"]
+                    for line in snapshot["activity"]["lines"]
+                    if line["kind"] == "error"
+                ]
+                self.assertEqual(errors, [])
+                self.assertEqual(len(self.fake.sent), sent)
 
     def test_dms_are_whitelisted_and_the_owner_wakes_the_session(self):
         bot = self.create_bot()

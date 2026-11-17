@@ -219,7 +219,7 @@ fn put(latch: Latch, index: Int, value: Int) -> Dynamic
 @external(erlang, "atomics", "get")
 fn get(latch: Latch, index: Int) -> Int
 
-/// Slot 1 says stop, slot 2 says the turn may end without a reply.
+/// Slot 1 says stop, slot 2 says the turn may end without user-facing output.
 pub fn latch() -> Latch {
   new_atomics(2, [])
 }
@@ -239,7 +239,7 @@ pub fn raised(latch: Latch) -> Bool {
   get(latch, 1) == 1
 }
 
-/// End the running turn without a reply once its step's tool calls finish,
+/// End the running turn without user-facing output once its step's tool calls finish,
 /// and let any subsequent empty step end as it is (`quieted`). False when no
 /// turn runs.
 pub fn quiet(activity: Activity) -> Bool {
@@ -252,7 +252,7 @@ pub fn quiet(activity: Activity) -> Bool {
   }
 }
 
-/// Whether the session let this worker's turn end without a reply.
+/// Whether the session let this worker's turn end without user-facing output.
 pub fn quieted(latch: Latch) -> Bool {
   get(latch, 2) == 1
 }

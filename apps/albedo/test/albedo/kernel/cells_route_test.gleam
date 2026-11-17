@@ -1,0 +1,51 @@
+//// A kernel from before the rename calls `cells.no_reply` after a daemon
+//// upgrade while current kernels call `cells.end_turn`; E2E runs only the
+//// current bundle, so both route spellings and the idle refusal stay tested here.
+
+import albedo/kernel/cells
+import albedo/storage/core_store
+import albedo/storage/mail
+import albedo_sdk/command
+import albedo_sdk/storage
+import albedo_sdk/store
+import gleam/dynamic
+import gleam/json
+import gleam/list
+import gleeunit/should
+
+pub fn both_end_turn_and_no_reply_routes_quiet_a_running_turn_test() -> Nil {
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let context = fn(running) {
+    command.Context(
+      fn(op) {
+        case op, running {
+          command.QuietTurn, True -> Ok(json.null())
+          command.QuietTurn, False -> Error(command.Other("no turn is running"))
+          _, _ -> Error(command.Other("unexpected operation"))
+        }
+      },
+      "s",
+    )
+  }
+  list.each(["cells.end_turn", "cells.no_reply"], fn(method) {
+    cells.handle(
+      storage.host(ledger),
+      mail.inbox(),
+      "s",
+      context(True),
+      method,
+      dynamic.nil(),
+    )
+    |> should.equal(Ok(json.null()))
+    cells.handle(
+      storage.host(ledger),
+      mail.inbox(),
+      "s",
+      context(False),
+      method,
+      dynamic.nil(),
+    )
+    |> should.equal(Error(#("cell", "no turn is running")))
+  })
+  store.close(ledger)
+}

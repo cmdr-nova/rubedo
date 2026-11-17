@@ -3290,7 +3290,7 @@ fn announce_tries(
           "<system-note>background python cells finished: "
           <> listed
           <> ". output.read(id) reads the output and await cells.info(id) reads the status; "
-          <> "if nothing else is needed, reply briefly, or await no_reply() to end the turn without a reply.</system-note>",
+          <> "continue for as many cells as you need, and when you are finished, reply or call await end_turn() to go idle without user-facing output.</system-note>",
         ),
       ),
     ])

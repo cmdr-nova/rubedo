@@ -70,8 +70,9 @@ pub fn handle(
               |> result.map(json.array(_, summary_json))
           }
         }
-        // A turn that needs no answer may end without one.
-        "cells.no_reply" ->
+        // A turn that needs no user-facing output may end cleanly via
+        // `cells.end_turn`; `cells.no_reply` stays accepted for older kernels.
+        "cells.end_turn" | "cells.no_reply" ->
           session_state.state(command.QuietTurn)
           |> result.map_error(command.state_error_text)
         "cells.read"

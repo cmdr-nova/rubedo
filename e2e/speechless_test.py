@@ -9,7 +9,7 @@ this now and then; only the real loop decides what happens next.
 import json
 import unittest
 
-from harness import Albedo, Provider, text
+from harness import Albedo, Provider, python, text
 
 NUDGE = "your previous response ended with no reply and no tool call"
 
@@ -63,6 +63,26 @@ class SpeechlessTurnTest(unittest.TestCase):
                 " when asked again; send a message to continue"
             ],
         )
+
+    def test_end_turn_and_no_reply_finish_multi_cell_turns_cleanly(self):
+        for call in ("await end_turn('done')", "await no_reply('alias')"):
+            with self.subTest(call=call):
+
+                def script(request, call=call):
+                    last = request["input"][-1]
+                    if last.get("type") == "function_call_output":
+                        return python(
+                            f"assert step_one == 1\n{call}\nprint('STEP_TWO')"
+                        )
+                    return python("step_one = 1\nprint('STEP_ONE')")
+
+                requests, history, errors = self.run_turn(script)
+                self.assertEqual(len(requests), 2)
+                self.assertIn("STEP_ONE", history)
+                self.assertIn("STEP_TWO", history)
+                self.assertNotIn(NUDGE, json.dumps(requests))
+                self.assertNotIn(NUDGE, history)
+                self.assertEqual(errors, [])
 
 
 if __name__ == "__main__":

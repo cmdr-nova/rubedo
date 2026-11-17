@@ -127,10 +127,10 @@ pub type Loop {
     /// Returns the model switch a parent queued; `run` applies it before a request.
     refresh: fn() -> Result(Option(Selection), String),
     /// Whether this turn may finish without assistant text: an editor prompt,
-    /// or a turn the model ended quietly (`no_reply()`). Asked only when
+    /// or a turn the model ended quietly (`end_turn()`). Asked only when
     /// a step comes back empty.
     allow_empty_reply: fn() -> Bool,
-    /// Whether `no_reply()` ended this turn during its tool calls, so the loop
+    /// Whether `end_turn()` ended this turn during its tool calls, so the loop
     /// can finish once those calls and any steering/stopping hooks settle.
     quieted: fn() -> Bool,
     /// Whether this turn's steps keep calling the same bindings with nearly

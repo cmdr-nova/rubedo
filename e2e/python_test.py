@@ -131,6 +131,10 @@ class PythonToolsTests(unittest.TestCase):
         for bad in (
             "ran_before = True\nfiles = 1",
             "del files",
+            "end_turn = 1",
+            "del end_turn",
+            "no_reply = 1",
+            "del no_reply",
             "def overwrite():\n    global output\n    output = 1",
         ):
             self.call({"code": bad}, session)
@@ -145,7 +149,7 @@ class PythonToolsTests(unittest.TestCase):
             "    assert 'kernel tool' in str(err)\n"
             "else:\n"
             "    raise AssertionError('runtime globals() overwrite was not refused')\n"
-            "from albedo import files\n"
+            "from albedo import end_turn, files, no_reply\n"
             "def local_scope(files):\n"
             "    return [output for output in (files,)]\n"
             "assert local_scope('ok') == ['ok']\n"

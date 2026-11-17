@@ -71,9 +71,9 @@ worktree. Core captures every declared extension's `FollowPlugin` callbacks when
 it supplies this capability, including disabled or quarantined extensions. Its
 `progress`, `read_shell_output`, and `send_mail` callbacks are bound to that
 session, as is its `session_state` command context. The `commands` route runs
-commands with that context, and the harness base's `cells.no_reply` ends the
-turn quietly through it. `send_mail` sends an agent letter from the session
-through
+commands with that context, and the harness base's `cells.end_turn` (or
+`cells.no_reply` for older kernels) ends the turn quietly through it.
+`send_mail` sends an agent letter from the session through
 [`forwarding.send`](../apps/albedo/src/albedo/transfer/forwarding.gleam).
 `ask_moved` relays a call to the daemon a session moved to through
 [`moves.ask_moved`](../apps/albedo/src/albedo/transfer/moves.gleam).
