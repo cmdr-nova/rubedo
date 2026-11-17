@@ -17,9 +17,10 @@
 //!     --width N: dense pixel-font frames, one `image PATH WxH` stdout line
 //!     per frame. Unknown glyphs render as '?'.
 //!
-//! albedo-render --fit EDGE IMAGE --out DIR: IMAGE (PNG, JPEG, or WebP)
-//!     scaled so neither edge passes EDGE, written to DIR/fit.png (or
-//!     fit.jpg for a JPEG), with one `image PATH WxH` stdout line.
+//! albedo-render --fit EDGE IMAGE --out DIR [--webp]: IMAGE (PNG, JPEG, or
+//!     WebP) scaled so neither edge passes EDGE, written to DIR/fit.png (or
+//!     fit.jpg for a JPEG, or fit.webp with --webp), with one `image PATH WxH`
+//!     stdout line.
 
 mod fit;
 mod grid;
@@ -50,6 +51,7 @@ struct Request {
     pitch: usize,
     frame_width: usize,
     fit: Option<u32>,
+    webp: bool,
 }
 
 fn main() -> ExitCode {
@@ -95,6 +97,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Request, String> {
         pitch: 16,
         frame_width: 1568,
         fit: None,
+        webp: false,
     };
     let mut out = None;
     while let Some(arg) = args.next() {
@@ -126,6 +129,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Request, String> {
             "--pitch" => request.pitch = number(10, 64)?,
             "--width" => request.frame_width = number(256, 4096)?,
             "--fit" => request.fit = Some(number(16, 16384)? as u32),
+            "--webp" => request.webp = true,
             "--out" => out = Some(PathBuf::from(value()?)),
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
             _ if file.is_none() => file = Some(PathBuf::from(arg)),
@@ -134,6 +138,9 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Request, String> {
     }
     request.file = file.ok_or("a file to render is required")?;
     request.out = out.ok_or("--out DIR is required")?;
+    if request.webp && request.fit.is_none() {
+        return Err("--webp requires --fit".into());
+    }
     if request.fit.is_some() || request.snapcompact {
         if !request.snapcompact_dir && !request.file.is_file() {
             return Err(format!("{}: not a file", request.file.display()));
@@ -186,7 +193,11 @@ fn run_snapcompact_dir(request: &Request) -> Result<String, String> {
 fn run_fit(request: &Request, edge: u32) -> Result<String, String> {
     let bytes =
         std::fs::read(&request.file).map_err(|e| format!("{}: {e}", request.file.display()))?;
-    let fitted = fit::fit(&bytes, edge)?;
+    let fitted = if request.webp {
+        fit::fit_webp(&bytes, edge)?
+    } else {
+        fit::fit(&bytes, edge)?
+    };
     let path = request.out.join(format!("fit.{}", fitted.extension));
     std::fs::write(&path, &fitted.bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(format!(

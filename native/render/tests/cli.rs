@@ -184,6 +184,16 @@ fn a_page_fits_inside_an_edge_and_keeps_its_aspect() {
     assert_eq!(w.max(h), 400);
     let expected = width as f64 / height as f64;
     assert!((w as f64 / h as f64 - expected).abs() < 0.02);
+    let (ok, report, _) = render(&page, &scratch.0, &["--fit", "400", "--webp"]);
+    assert!(ok);
+    let webp_path = scratch.0.join("fit.webp");
+    let webp_bytes = std::fs::read(&webp_path).unwrap();
+    assert_eq!(&webp_bytes[..4], b"RIFF");
+    assert_eq!(&webp_bytes[8..12], b"WEBP");
+    assert_eq!(report, format!("image {} {w}x{h}\n", webp_path.display()));
+
     let (ok, _, error) = render(&file, &scratch.0, &["--fit", "400"]);
     assert!(!ok && error.contains("PNG, JPEG, or WebP"));
+    let (ok, _, error) = render(&file, &scratch.0, &["--webp", "--start", "1", "--end", "1"]);
+    assert!(!ok && error.contains("--webp requires --fit"));
 }
