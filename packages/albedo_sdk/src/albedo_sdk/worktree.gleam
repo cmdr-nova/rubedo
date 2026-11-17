@@ -184,8 +184,8 @@ pub fn to_json(wt: Worktree) -> Json {
 pub fn join_path(base: String, child: String) -> String {
   case base, child {
     _, "" -> base
-    "/", _ -> "/" <> string.trim_start(child)
-    _, _ -> string.trim_end(base) <> "/" <> child
+    "/", _ -> "/" <> child
+    _, _ -> base <> "/" <> child
   }
 }
 

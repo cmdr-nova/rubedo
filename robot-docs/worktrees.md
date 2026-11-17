@@ -10,7 +10,7 @@ registers host calls and managed context. The work splits in two:
   `extension.WorktreePlugin`, the `Worktree` record, the `Worktrees` record of
   the `worktrees` [capability](extensions.md#extension-capabilities), the
   `Origins` reads linked groups take, and path, file, and command helpers for
-  providers.
+  providers. Joining a relative path preserves whitespace in directory names.
 - Core's [`worktree`](../apps/albedo/src/albedo/workspace/worktree.gleam) is the
   host's service: the `worktrees` table, placement and naming, provider
   detection, occupancy, and removal with its followers. It builds the capability
