@@ -398,10 +398,11 @@ Two packages implement AWS protocols for the Bedrock extension.
 
 Albedo depends on packages. A package never imports albedo. The compiler
 enforces this: a path dependency compiles with only its own declared
-dependencies, so an `albedo/...` import fails to build. Gleam warns when a
-package imports a package it reaches only through another one, and the package
-check builds with warnings as errors, so each package declares every package it
-imports.
+dependencies, so an import of a root-owned module fails to build. Extension
+modules that kept their `albedo/harness/extensions/...` names still belong to
+their packages. Gleam warns when a package imports a package it reaches only
+through another one, and the package check builds with warnings as errors, so
+each package declares every package it imports.
 
 ### Layers
 
@@ -447,9 +448,11 @@ direction:
 
 The other direction rules are lint rules.
 [`albedo_package_external`](gleam-lint.md#package-bindings) keeps a package's
-Erlang bindings to OTP and its own `.erl`, and the extension boundary rules
-refuse core imports of extension modules and an extension's imports of the
-daemon, host internals, or another extension.
+Erlang bindings to OTP, its own `.erl`, and reviewed Hex natives. The strict
+extension binding rule refuses OTP too.
+[`albedo_core_extension_import`](gleam-lint.md#extension-boundary-review) allows
+only the registry to import extension top modules and refuses internal imports
+and extension-native bindings from core, including the registry.
 
 A package may depend on another workspace package with a path dependency such as
 `albedo_protect = { path = "../albedo_protect" }`. The graph has no cycles:

@@ -4,10 +4,7 @@ include = ["src/", "test/"]
 stats = true
 
 [tools.glinter.rules]
-albedo_extension_daemon_import = "error"
-albedo_extension_harness_import = "error"
 albedo_extension_external = "error"
-albedo_extension_cross_import = "error"
 albedo_core_extension_import = "error"
 albedo_process_registration = "error"
 albedo_extension_raw_store = "error"

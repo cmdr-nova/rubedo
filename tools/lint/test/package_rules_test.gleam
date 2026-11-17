@@ -11,10 +11,7 @@ import albedo_lint/index
 import albedo_lint/layout
 import albedo_lint/rules/clock
 import albedo_lint/rules/core_extension_import
-import albedo_lint/rules/extension_cross_import
-import albedo_lint/rules/extension_daemon_import
 import albedo_lint/rules/extension_external
-import albedo_lint/rules/extension_harness_import
 import albedo_lint/rules/extension_raw_store
 import albedo_lint/rules/package_external
 import albedo_lint/rules/process_registration
@@ -187,34 +184,13 @@ fn moved_extensions(root: String) -> Nil {
   list.each([kept, renamed], fn(directory) {
     check(
       root,
-      extension_daemon_import.rule,
-      directory <> "imports.gleam",
-      "import albedo/daemon/mail",
-      1,
-    )
-    check(
-      root,
       extension_raw_store.rule,
       directory <> "store_use.gleam",
       "import albedo_sdk/store",
       1,
     )
-    check(
-      root,
-      extension_cross_import.rule,
-      directory <> "cross.gleam",
-      "import albedo_ext_other/private\nimport albedo/harness/extensions/other/private",
-      2,
-    )
-    check(
-      root,
-      extension_cross_import.rule,
-      directory <> "own.gleam",
-      "import albedo_ext_demo/feature\nimport albedo/harness/extensions/demo/feature",
-      0,
-    )
   })
-  // Core may not import an extension under either naming; the registry may.
+  // Only the registry may import an extension top module.
   check(
     root,
     core_extension_import.rule,
@@ -232,6 +208,27 @@ fn moved_extensions(root: String) -> Nil {
   check(
     root,
     core_extension_import.rule,
+    "src/albedo/harness/extensions.gleam",
+    "import albedo_ext_demo/feature\nimport albedo/harness/extensions/demo/feature",
+    2,
+  )
+  check(
+    root,
+    core_extension_import.rule,
+    "src/albedo/harness/extensions.gleam",
+    "@external(erlang, \"albedo_ext_demo_ffi\", \"f\")\npub fn f() -> Nil\n",
+    1,
+  )
+  check(
+    root,
+    core_extension_import.rule,
+    "src/another_core_module.gleam",
+    "import albedo_ext_demo",
+    1,
+  )
+  check(
+    root,
+    core_extension_import.rule,
     "src/albedo/daemon/reach.gleam",
     "@external(erlang, \"albedo_ext_demo_ffi\", \"f\")\npub fn f() -> Nil\n",
     1,
@@ -239,13 +236,17 @@ fn moved_extensions(root: String) -> Nil {
 }
 
 /// Every rule that holds an extension's code keeps holding it in its package,
-/// under either module naming: host internals, native bindings, process
+/// under either module naming: native bindings, process
 /// registration, clocks, text, token estimates, and tables. The capability
 /// rule's package fixtures are in `capability_rules_test`, which loads the
 /// real SDK they need.
 fn moved_extension_rules(root: String) -> Nil {
-  // A core table, and a table another extension, still in albedo's `src/`,
-  // creates.
+  // A core table and a table another extension creates.
+  write(
+    root,
+    "packages/albedo_ext_beta/gleam.toml",
+    "name = \"albedo_ext_beta\"\n",
+  )
   write(
     root,
     "src/albedo/daemon/schema.gleam",
@@ -253,7 +254,7 @@ fn moved_extension_rules(root: String) -> Nil {
   )
   write(
     root,
-    "src/albedo/harness/extensions/beta/schema.gleam",
+    "packages/albedo_ext_beta/src/albedo/harness/extensions/beta/schema.gleam",
     "pub const schema = \"CREATE TABLE IF NOT EXISTS beta_things(id)\"\npub const tables = [\"beta_things\"]",
   )
   list.each([kept, renamed], fn(directory) {
@@ -291,13 +292,6 @@ fn moved_extension_rules(root: String) -> Nil {
     )
     let assert Ok(_) =
       simplifile.delete(root <> "/" <> directory <> "schema.gleam")
-    check(
-      root,
-      extension_harness_import.rule,
-      directory <> "reach.gleam",
-      "import albedo/harness/worktree",
-      1,
-    )
     check(
       root,
       extension_external.rule,
@@ -345,7 +339,8 @@ fn moved_extension_rules(root: String) -> Nil {
     simplifile.delete(root <> "/src/albedo/daemon/schema.gleam")
   let assert Ok(_) =
     simplifile.delete(
-      root <> "/src/albedo/harness/extensions/beta/schema.gleam",
+      root
+      <> "/packages/albedo_ext_beta/src/albedo/harness/extensions/beta/schema.gleam",
     )
   Nil
 }
@@ -412,7 +407,7 @@ fn moved_sdk(root: String) -> Nil {
     core_extension_import.rule,
     sdk <> "reach.gleam",
     "import albedo_ext_demo/feature",
-    1,
+    0,
   )
   check(
     root,

@@ -14,11 +14,10 @@ import gleam/string
 pub const workspaces = ["packages"]
 
 /// The module that installs every extension. It is the only core module that
-/// may import an extension's modules, and it calls their constructors.
+/// may import an extension's top module, and it calls their constructors.
 pub const registry = "albedo/harness/extensions"
 
-/// The directory, as a module path prefix, that holds the extensions that
-/// still live in albedo or kept their names when they moved.
+/// The module path prefix kept by extensions when they moved into packages.
 const extensions = "albedo/harness/extensions/"
 
 /// The SDK package's top module. Its other modules sit under it, as

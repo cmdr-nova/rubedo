@@ -326,41 +326,34 @@ The SDK also provides these helpers.
   of the optional `albedo-render` binary, its report lines, and a scratch
   directory deleted after each render.
 
-Five lint rules enforce the layer boundaries in the commit and review profiles:
+The compiler and [package checks](workspace-packages.md#enforcement) enforce
+extension imports. Each extension builds as a standalone package. It cannot
+import daemon or host harness modules, and the package checker refuses a
+dependency on albedo or another extension. Use SDK helpers, supplied callbacks,
+or context capabilities for host behavior. Shared code belongs in the
+[shared libraries](#shared-extension-libraries), and provider contributions
+still resolve from the active composition.
 
-- `albedo_extension_daemon_import` flags any `albedo/daemon/` import from an
-  extension. Use SDK helpers or supplied callbacks instead.
-- `albedo_extension_harness_import` flags harness imports outside the SDK, and
-  extension directories. It has no allow-list. Use an SDK contract or a
-  capability.
+Two lint rules enforce the remaining boundaries in the commit and review
+profiles:
+
 - `albedo_extension_external` flags `@external(erlang, M, _)` unless `M` has an
-  `.erl` file within the same extension directory, including its subdirectories,
-  or anywhere in the extension's package `src/`. OTP modules also violate this
+  `.erl` file in the extension's package `src/`. OTP modules also violate this
   rule. Call an SDK Gleam helper instead of its native implementation, or keep
   feature-specific natives with their owner. A packaged extension's binding
   takes the package's name, `albedo_ext_<dir>_ffi`, as memory's does.
-- `albedo_extension_cross_import` rejects every import of another extension's
-  modules. Shared code lives in the
-  [shared libraries](#shared-extension-libraries), and provider contributions
-  still resolve from the active composition.
-- `albedo_core_extension_import` flags an `albedo/harness/extensions/*` import
-  from any Gleam module named under `albedo/` outside the extension directories,
-  the SDK's included, wherever its source lives. It also flags an
-  `@external(erlang, M, _)` binding in those modules when `M` is an Erlang
-  module owned by an extension, a top module `albedo_ext_<dir>` included. The
-  registry [`extensions.gleam`](../src/albedo/harness/extensions.gleam) is
-  exempt, and imports only the top modules.
+- `albedo_core_extension_import` checks every Gleam module in albedo's own
+  `src/`. Only the registry
+  [`extensions.gleam`](../src/albedo/harness/extensions.gleam) may import an
+  extension, and only its top module `albedo_ext_<dir>`. It rejects internal
+  extension imports even in the registry, and bindings to extension-owned Erlang
+  modules from any core module.
 
-The first four rules check imports from extensions. The fifth checks the other
-direction. The compiler keeps the SDK independent of the daemon: the SDK
-compiles as its own package, so an import of an albedo module there fails to
-build, and [`albedo_package_external`](gleam-lint.md#package-bindings) refuses
-its binding to an Erlang module of albedo's. Move what the SDK needs into the
-SDK, so the daemon imports it, or have the host supply the behavior through a
-context capability. The layers run extensions, then the SDK, then the daemon.
-Core and SDK modules must not import extension modules. Reach a new core need
-through a plugin contract in the active composition, or move the shared code
-into a core module. The extension registry is the only exception.
+The SDK also builds independently of albedo and extensions.
+[`albedo_package_external`](gleam-lint.md#package-bindings) refuses its bindings
+to their Erlang modules. Move reusable behavior into the SDK, or have the host
+supply it through a context capability. Core reaches extension behavior through
+plugin contracts in the active composition.
 
 These rules read Gleam source only. Core Erlang modules must not call extension
 natives, and SDK and extension Erlang natives must not call daemon-owned Erlang
@@ -1313,13 +1306,13 @@ for selection of a provider.
 
 The lint knows the libraries by name, in
 [`layout.libraries`](../tools/lint/src/albedo_lint/layout.gleam). An extension
-imports no other extension's modules:
-[`extension_cross_import`](../tools/lint/src/albedo_lint/rules/extension_cross_import.gleam)
-refuses every such import. Move what several extensions share into a library,
-and reach another extension's behaviour through a plugin contract in the active
-composition. Links, for example, tells sessions about a workspace that joined
-their group without reading memory: memory contributes a `LinkedSummaryPlugin`,
-which the host runs for each recipient whose composition has memory active
+imports no other extension's modules: standalone compilation and the
+[package dependency checks](workspace-packages.md#enforcement) enforce that
+boundary. Move what several extensions share into a library, and reach another
+extension's behaviour through a plugin contract in the active composition.
+Links, for example, tells sessions about a workspace that joined their group
+without reading memory: memory contributes a `LinkedSummaryPlugin`, which the
+host runs for each recipient whose composition has memory active
 ([daemon contributions](plugins.md#daemon-contributions)). A library that
 touches tables runs under its owner's handle, as
 [shared library tables](#shared-library-tables) describes.

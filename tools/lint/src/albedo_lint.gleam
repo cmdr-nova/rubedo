@@ -9,10 +9,7 @@ import albedo_lint/registrations
 import albedo_lint/rules/clock
 import albedo_lint/rules/core_extension_import
 import albedo_lint/rules/extension_capability
-import albedo_lint/rules/extension_cross_import
-import albedo_lint/rules/extension_daemon_import
 import albedo_lint/rules/extension_external
-import albedo_lint/rules/extension_harness_import
 import albedo_lint/rules/extension_raw_store
 import albedo_lint/rules/package_external
 import albedo_lint/rules/process_registration
@@ -37,10 +34,7 @@ pub fn main() -> Nil {
         text_decisions.rule(index),
         token_estimates.rule(index),
         clock.rule(index),
-        extension_daemon_import.rule(index),
-        extension_harness_import.rule(index),
         extension_external.rule(index),
-        extension_cross_import.rule(index),
         core_extension_import.rule(index),
         process_registration.rule(index),
         package_external.rule(index),

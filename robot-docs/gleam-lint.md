@@ -58,9 +58,8 @@ moves into a package with its name kept stays covered and keeps its exemptions.
 A rename changes a module path, and the step that renames a module updates the
 lint's module paths with it. The rule tests in
 [package_rules_test.gleam](../tools/lint/test/package_rules_test.gleam) write
-fixtures where the SDK lives and where extensions are planned to live: the SDK
-in its package under both its renamed and its kept module names, and an
-extension package under both module namings. They check that each forbidden
+fixtures where the SDK and extensions live: the SDK in its package, and an
+extension package under both module namings. They check that each forbidden core
 import, binding, registration, raw store use, table, clock read, text cut, text
 decision, and token estimate is still refused there, that the real SDK's
 capability table loads from the package, and that the index finds the extensions
@@ -120,32 +119,31 @@ diagnostics. The review profile is a standalone TOML file copied into a scratch
 project, with `src` and `test` linked to the checkout. It does not inherit root
 profile settings.
 
-The five rules are `albedo_extension_daemon_import`,
-`albedo_extension_harness_import`, `albedo_extension_external`,
-`albedo_extension_cross_import`, and `albedo_core_extension_import`. The first
-four check daemon imports, host harness imports, non-owned Erlang bindings, and
-imports across extensions respectively. The fifth checks imports of extension
-modules, and bindings to extension-owned Erlang modules, from core and SDK
-modules. No rule checks the SDK's imports of the daemon: the SDK is the
-workspace package `albedo_sdk`, where such an import fails to compile, and
-[`albedo_package_external`](#package-bindings) refuses its bindings to albedo's
-Erlang modules. The
+Two rules enforce boundaries the compiler cannot: `albedo_extension_external`
+and `albedo_core_extension_import`. Both are errors in the default and review
+profiles. The
 [SDK import contract](extensions.md#sdk-imports-and-native-bindings) owns the
-replacement guidance. `albedo_extension_harness_import` has no allow-list: an
-extension imports no harness module outside the SDK and the extension
-directories. All five are errors in the default and review profiles. An
-extension imports no other extension's modules; code several extensions share
-lives in a [shared library](extensions.md#shared-extension-libraries), which the
-rule treats as a declared dependency.
+replacement guidance.
 
-A [workspace package](workspace-packages.md) is a declared dependency, so no
-import rule flags an extension's import of its Gleam API.
-`albedo_extension_external` still flags an extension's `@external` binding to a
-package's Erlang module. The boundary rule tests cover both.
+Every extension is a [workspace package](workspace-packages.md). Its standalone
+build rejects imports of daemon and host harness modules, which are outside its
+dependencies. `test/packages.sh check` refuses dependencies on albedo or another
+extension package, and builds with warnings as errors so transitive imports
+cannot bypass direct dependency declarations. Shared code lives in a
+[shared library](extensions.md#shared-extension-libraries).
 
-`albedo_core_extension_import` exempts only the extension registry. It has no
-baseline. Fix a new finding with a plugin contract or a core module instead of
-an exemption.
+`albedo_extension_external` flags an extension's `@external` binding unless the
+native belongs to that extension. It refuses OTP and another package's Erlang
+modules too. Import the package's Gleam API instead.
+
+`albedo_core_extension_import` checks every module under albedo's own `src/`.
+Only the extension registry may import extension modules, and only their top
+modules, `albedo_ext_<dir>`. The registry may not import an extension's internal
+modules or bind its Erlang modules. Other core modules may do neither. The rule
+has no baseline. Fix a finding with a plugin contract or shared code instead of
+an exemption. The SDK and other workspace packages cannot declare extension
+dependencies, and [`albedo_package_external`](#package-bindings) checks their
+native bindings.
 
 The [lint index](../tools/lint/src/albedo_lint/index.gleam) records extension
 ownership of Erlang modules, the Erlang modules that live in the daemon, Gleam

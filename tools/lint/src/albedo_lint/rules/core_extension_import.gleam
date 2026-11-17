@@ -1,11 +1,19 @@
 //// Core reaches extensions through plugin contracts, not extension modules.
+////
+//// Every extension is a workspace package, `albedo_ext_<dir>`, and albedo's
+//// own `src/` is core. Albedo depends on every extension package, so the
+//// compiler accepts any import of their modules from core. This rule keeps
+//// the one the design needs: the extension registry imports each extension's
+//// top module, `albedo_ext_<dir>`, and nothing else in core imports an
+//// extension module or binds an Erlang module an extension owns. A package
+//// cannot import an extension at all: it would have to declare the
+//// extension package, which `test/packages.sh check` refuses.
 
 import albedo_lint/index.{type Index}
 import albedo_lint/layout
 import glance
 import gleam/list
 import gleam/result
-import gleam/string
 import glinter/rule
 
 pub fn rule(index: Index) -> rule.Rule {
@@ -15,7 +23,8 @@ pub fn rule(index: Index) -> rule.Rule {
     run: fn(module, source) {
       index.paths_of(index, source)
       |> list.filter(is_core)
-      |> list.flat_map(fn(_) {
+      |> list.flat_map(fn(path) {
+        let registry = layout.is_registry(path)
         let checked =
           rule.new(name: "albedo_core_extension_import")
           |> rule.with_simple_function_visitor(visitor: fn(definition, span) {
@@ -43,13 +52,16 @@ pub fn rule(index: Index) -> rule.Rule {
           })
           |> rule.with_simple_import_visitor(visitor: fn(definition) {
             let imported = definition.definition.module
-            case result.is_ok(layout.extension_of_module(imported)) {
-              False -> []
-              True -> [
+            case
+              result.is_ok(layout.extension_of_module(imported)),
+              registry && layout.is_extension_top(imported)
+            {
+              False, _ | True, True -> []
+              True, False -> [
                 rule.error(
                   message: imported
                     <> " is an extension module imported from core",
-                  details: "Reach extension behavior through a plugin contract in the active composition, or move shared code into a core module. Only the extension registry may import extension modules.",
+                  details: "Reach extension behavior through a plugin contract in the active composition, or move shared code into a core module or a shared library. Only the extension registry imports extensions, and only their top modules, albedo_ext_<dir>.",
                   location: definition.definition.location,
                 ),
               ]
@@ -62,15 +74,9 @@ pub fn rule(index: Index) -> rule.Rule {
   )
 }
 
-/// Daemon, harness, and SDK modules outside extensions, wherever their
-/// source lives. The registry installs every extension, so it imports their
-/// declarations.
+/// A source in albedo's own `src/`, the registry included. A workspace
+/// package is never core: the SDK, the libraries and the extensions are
+/// packages, which declare what they import.
 fn is_core(path: String) -> Bool {
-  case layout.module_of(path) {
-    Ok(module) ->
-      { string.starts_with(module, "albedo/") || layout.is_sdk_module(module) }
-      && layout.extension_of(path) == Error(Nil)
-      && !layout.is_registry(path)
-    Error(Nil) -> False
-  }
+  layout.is_source(path) && result.is_error(layout.package_of(path))
 }
