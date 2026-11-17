@@ -581,8 +581,11 @@
         border-bottom: 1px solid #4a3d4f;
         padding: 5px 0;
         margin-top: 4px;
-        white-space: pre-wrap;
         color: #f1e6f5;
+      }
+      /* Only the typed text keeps its spaces: on the row itself the markup's indentation would show. */
+      #typed {
+        white-space: pre-wrap;
       }
       .caret {
         display: inline-block;
