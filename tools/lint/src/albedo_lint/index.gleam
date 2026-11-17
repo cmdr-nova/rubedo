@@ -41,8 +41,6 @@ type Facts {
     core_tables: Set(String),
     /// Erlang module names to their owning extension.
     native_owners: Dict(String, String),
-    /// Erlang modules whose source lives under `src/albedo/daemon`.
-    daemon_natives: List(String),
     /// Each extension directory's declared tables: the string elements of
     /// every `pub const tables` list in a Gleam module under it.
     declared: Dict(String, List(String)),
@@ -146,7 +144,6 @@ fn build(root: String) -> Index {
       table_owners: owned_tables(files),
       core_tables: core_tables(files),
       native_owners: owned_natives(prefix),
-      daemon_natives: daemon_natives(prefix),
       declared: declarations(files, "tables"),
       extensions: constructors(parsed),
       external:,
@@ -218,11 +215,6 @@ pub fn capabilities(index: Index) -> capability_table.Table {
 /// The extension that owns the Erlang module `native`.
 pub fn native_owner(index: Index, native: String) -> Result(String, Nil) {
   dict.get(facts(index).native_owners, native)
-}
-
-/// Whether the Erlang module `native` lives under `src/albedo/daemon`.
-pub fn is_daemon_native(index: Index, native: String) -> Bool {
-  list.contains(facts(index).daemon_natives, native)
 }
 
 /// Each table created inside one extension to that extension's name.
@@ -735,17 +727,6 @@ fn owned_natives(prefix: String) -> Dict(String, String) {
 }
 
 /// The Erlang modules whose source is under `albedo/daemon/`.
-fn daemon_natives(prefix: String) -> List(String) {
-  erlang_sources(prefix)
-  |> list.filter(fn(path) {
-    case layout.module_of(path) {
-      Ok(module) -> layout.within(module, "albedo/daemon/")
-      Error(Nil) -> False
-    }
-  })
-  |> list.map(erlang_name)
-}
-
 fn erlang_name(path: String) -> String {
   string.split(path, "/")
   |> list.last

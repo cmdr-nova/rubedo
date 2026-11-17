@@ -9,6 +9,7 @@
 import albedo_lint/capability_table
 import albedo_lint/index
 import albedo_lint/layout
+import albedo_lint/rules/clock
 import albedo_lint/rules/core_extension_import
 import albedo_lint/rules/extension_cross_import
 import albedo_lint/rules/extension_daemon_import
@@ -16,7 +17,6 @@ import albedo_lint/rules/extension_external
 import albedo_lint/rules/extension_raw_store
 import albedo_lint/rules/package_external
 import albedo_lint/rules/process_registration
-import albedo_lint/rules/sdk_daemon_import
 import albedo_lint/rules/text_decisions
 import albedo_lint/rules/token_estimates
 import argv
@@ -80,7 +80,11 @@ pub fn main() -> Nil {
     "packages/albedo_ext_demo/src/albedo_ext_demo_ffi.erl",
     "-module(albedo_ext_demo_ffi).",
   )
-  write(root, "packages/albedo_sdk/gleam.toml", "name = \"albedo_sdk\"\n")
+  write(
+    root,
+    "packages/albedo_sdk/gleam.toml",
+    "name = \"albedo_sdk\"\n\n[dependencies]\nyamerl = \">= 0.10.0 and < 1.0.0\"\n",
+  )
   index_reads_packages(root)
   package_bindings(root)
   moved_extensions(root)
@@ -148,6 +152,7 @@ fn package_bindings(root: String) -> Nil {
   // A Hex dependency's Erlang, only when the package names that dependency.
   check(root, package_external.rule, source, bind("gleam_stdlib"), 0)
   check(root, package_external.rule, source, bind("esqlite3"), 1)
+  check(root, package_external.rule, source, bind("yamerl_constr"), 1)
   // albedo's own src/ is not a workspace package.
   check(
     root,
@@ -224,13 +229,30 @@ fn moved_extensions(root: String) -> Nil {
   )
 }
 
+/// The SDK in its package. An import of albedo's modules there is a compile
+/// error, so no lint rule looks for one. A binding to a daemon Erlang module
+/// is `albedo_package_external`'s to refuse, and the other rules follow the
+/// SDK's module names into the package.
 fn moved_sdk(root: String) -> Nil {
+  write(
+    root,
+    "src/albedo/daemon/albedo_daemon_native.erl",
+    "-module(albedo_daemon_native).",
+  )
   check(
     root,
-    sdk_daemon_import.rule,
+    package_external.rule,
     sdk <> "reach.gleam",
-    "import albedo/daemon/mail",
+    "@external(erlang, \"albedo_daemon_native\", \"run\")\npub fn run() -> Nil\n",
     1,
+  )
+  // OTP, and yamerl's parser, which the SDK declares, stay allowed.
+  check(
+    root,
+    package_external.rule,
+    sdk <> "skills/frontmatter.gleam",
+    "@external(erlang, \"yamerl_constr\", \"string\")\npub fn parse(text: String) -> a\n@external(erlang, \"application\", \"ensure_all_started\")\npub fn start(app: a) -> b\n",
+    0,
   )
   check(
     root,
@@ -246,6 +268,19 @@ fn moved_sdk(root: String) -> Nil {
     "@external(erlang, \"erlang\", \"register\")\npub fn register(name: a, pid: b) -> Bool\n",
     1,
   )
+  check(
+    root,
+    clock.rule,
+    sdk <> "timing.gleam",
+    "@external(erlang, \"os\", \"system_time\")\npub fn now() -> Int\n",
+    1,
+  )
+  // `albedo/harness/sdk/store` reads SQLite's error text once, so its edge
+  // holds in the package and no other SDK module shares it.
+  let decides =
+    "import gleam/string\npub fn a(error: String) { string.contains(error, \"x\") }"
+  check(root, text_decisions.rule, sdk <> "store.gleam", decides, 0)
+  check(root, text_decisions.rule, sdk <> "storage.gleam", decides, 1)
 }
 
 fn text_and_tokens(root: String) -> Nil {

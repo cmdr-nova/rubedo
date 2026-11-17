@@ -7,7 +7,6 @@ import albedo_lint/rules/extension_cross_import
 import albedo_lint/rules/extension_daemon_import
 import albedo_lint/rules/extension_external
 import albedo_lint/rules/extension_harness_import
-import albedo_lint/rules/sdk_daemon_import
 import argv
 import glance
 import gleam/list
@@ -191,34 +190,6 @@ pub fn main() {
     "src/albedo/harness/sdk/oauth.gleam",
     "@external(erlang, \"albedo_antigravity\", \"heal\")\nfn heal() -> Nil",
     1,
-  )
-  let assert Ok(_) =
-    simplifile.create_directory_all(root <> "/src/albedo/daemon")
-  let assert Ok(_) =
-    simplifile.write(
-      root <> "/src/albedo/daemon/daemon_native.erl",
-      "-module(daemon_native).",
-    )
-  check_at(
-    root,
-    sdk_daemon_import.rule,
-    "src/albedo/harness/sdk/reach.gleam",
-    "import albedo/daemon/mail as mailbox\nimport albedo/daemon/bus.{publish}\n@external(erlang, \"daemon_native\", \"run\")\nfn run() -> Nil",
-    3,
-  )
-  check_at(
-    root,
-    sdk_daemon_import.rule,
-    "src/albedo/harness/sdk/clean.gleam",
-    "import albedo/harness/sdk/store\nimport albedo/harness/location\n@external(erlang, \"sdk_native\", \"run\")\nfn run() -> Nil",
-    0,
-  )
-  check_at(
-    root,
-    sdk_daemon_import.rule,
-    "src/albedo/daemon/mail.gleam",
-    "import albedo/daemon/bus\n@external(erlang, \"daemon_native\", \"run\")\nfn run() -> Nil",
-    0,
   )
   check(
     root,
