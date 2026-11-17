@@ -3,6 +3,7 @@
   import { Terminal } from '@xterm/xterm';
   import { FitAddon } from '@xterm/addon-fit';
   import { WebLinksAddon } from '@xterm/addon-web-links';
+  import { WebglAddon } from '@xterm/addon-webgl';
   import '@xterm/xterm/css/xterm.css';
   import { PtyClient, type TerminalReady } from '../terminals.svelte';
   import { prefs } from '../prefs.svelte';
@@ -94,6 +95,17 @@
     } catch {}
   }
 
+  // A WebGL context the browser takes back (Chrome keeps sixteen per page and
+  // drops the oldest) leaves the terminal on the DOM renderer, as does a
+  // browser without WebGL2.
+  function drawWithWebgl(terminal: Terminal) {
+    try {
+      const webgl = new WebglAddon();
+      webgl.onContextLoss(() => webgl.dispose());
+      terminal.loadAddon(webgl);
+    } catch {}
+  }
+
   export function restart() {
     if (!client) return;
     exitCode = null;
@@ -138,6 +150,7 @@
     terminal.loadAddon(new WebLinksAddon());
 
     terminal.open(container);
+    drawWithWebgl(terminal);
     applyTheme();
 
     // The shell gets every key, Esc and Tab too, so the app's keys need one

@@ -284,6 +284,16 @@ minutes, or 5 minutes once its shell exits. Keep terminal policy in the Gleam
 module and open the port through
 [`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam).
 
+[`PtyView.svelte`](../web/src/lib/views/PtyView.svelte) draws with xterm's WebGL
+renderer. Its cursor blinks from a 600 ms timer; the DOM renderer's CSS blink
+animation keeps a focused page drawing 60 frames a second. Chrome keeps 16 WebGL
+contexts per page and takes the oldest back when another is made. xterm waits 3
+seconds for a lost context to come back, then the view drops the addon and the
+terminal stays on the DOM renderer, keeping its buffer. A browser without WebGL2
+starts on the DOM renderer. Each WebGL terminal holds its own glyph atlas and
+canvas, so many open terminals cost more memory than they do on the DOM
+renderer.
+
 ## Moving a session
 
 `/cd` to another host's folder opens the
