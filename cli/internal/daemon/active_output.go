@@ -3,7 +3,6 @@ package daemon
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/url"
@@ -31,8 +30,7 @@ func validateActiveOutput(session string, outputs []protocol.ActiveOutput) error
 			return fieldError("active output size")
 		}
 		if output.Text != nil {
-			encoded, _ := json.Marshal(*output.Text)
-			inlineBytes += len(encoded)
+			inlineBytes += inlineOutputSize(*output.Text)
 			if inlineBytes > 64*1024 {
 				return fieldError("active output inline size")
 			}
@@ -49,6 +47,23 @@ func validateActiveOutput(session string, outputs []protocol.ActiveOutput) error
 		}
 	}
 	return nil
+}
+
+// The daemon budgets the UTF-8 contents of JSON strings, including JSON
+// escapes but excluding delimiters. It does not HTML-escape markup.
+func inlineOutputSize(text string) int {
+	size := len(text)
+	for i := range len(text) {
+		switch text[i] {
+		case '"', '\\', '\b', '\f', '\n', '\r', '\t':
+			size++
+		default:
+			if text[i] < 0x20 {
+				size += 5
+			}
+		}
+	}
+	return size
 }
 
 type stagedActiveOutput struct {
