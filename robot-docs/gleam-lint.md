@@ -61,9 +61,13 @@ lint's module paths with it. The rule tests in
 fixtures where the SDK lives and where extensions are planned to live: the SDK
 in its package under both its renamed and its kept module names, and an
 extension package under both module namings. They check that each forbidden
-import, binding, raw store use, clock read, text decision, and token estimate is
-still refused there, and that the real SDK's capability table loads from the
-package.
+import, binding, registration, raw store use, table, clock read, text cut, text
+decision, and token estimate is still refused there, that the real SDK's
+capability table loads from the package, and that the index finds the extensions
+already in packages, with their tables, constructors and declared capabilities,
+in the checkout.
+[capability_rules_test.gleam](../tools/lint/test/capability_rules_test.gleam)
+checks an undeclared capability read in an extension package the same way.
 
 The capability table is found by the module path `albedo_sdk/capability`. When
 no source defines it, or it declares no capability or no field, and the project

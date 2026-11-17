@@ -214,6 +214,38 @@ pub fn main() {
     "import albedo_sdk/family\npub fn go(db, id) { family.role(db, id) }",
     0,
   )
+  // An extension package, under either module naming, is held to its
+  // declaration as an extension in albedo's `src/` is.
+  write(
+    root,
+    "packages/albedo_ext_alpha/gleam.toml",
+    "name = \"albedo_ext_alpha\"\n",
+  )
+  list.each(
+    [
+      "packages/albedo_ext_alpha/src/albedo/harness/extensions/alpha/",
+      "packages/albedo_ext_alpha/src/albedo_ext_alpha/",
+    ],
+    fn(directory) {
+      check_at(
+        root,
+        directory <> "sessions.gleam",
+        "import albedo_sdk/history as conversation\npub fn go(db) { conversation.sessions(db, \"\") }",
+        1,
+      )
+      check_at(
+        root,
+        directory <> "sessions.gleam",
+        sdk
+          <> declare
+          <> "import albedo_sdk/history as conversation\npub const uses = [capability.Sessions]\npub fn go(db) { conversation.sessions(db, \"\") }\n"
+          <> build("alpha", "alpha", "", "uses:"),
+        0,
+      )
+    },
+  )
+  let assert Ok(_) =
+    simplifile.delete(root <> "/packages/albedo_ext_alpha/gleam.toml")
   // A lookup that answers another session's ID is a Sessions read too,
   // outside sdk/ as well.
   check(

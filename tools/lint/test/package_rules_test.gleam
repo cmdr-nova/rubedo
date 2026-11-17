@@ -14,13 +14,17 @@ import albedo_lint/rules/core_extension_import
 import albedo_lint/rules/extension_cross_import
 import albedo_lint/rules/extension_daemon_import
 import albedo_lint/rules/extension_external
+import albedo_lint/rules/extension_harness_import
 import albedo_lint/rules/extension_raw_store
 import albedo_lint/rules/package_external
 import albedo_lint/rules/process_registration
+import albedo_lint/rules/table_ownership
 import albedo_lint/rules/text_decisions
+import albedo_lint/rules/text_scalars
 import albedo_lint/rules/token_estimates
 import argv
 import glance
+import gleam/dict
 import gleam/int
 import gleam/io
 import gleam/list
@@ -88,9 +92,11 @@ pub fn main() -> Nil {
   index_reads_packages(root)
   package_bindings(root)
   moved_extensions(root)
+  moved_extension_rules(root)
   moved_sdk(root)
   text_and_tokens(root)
   capability_table_moves()
+  real_extension_packages()
 }
 
 fn layout_names_modules() -> Nil {
@@ -230,6 +236,146 @@ fn moved_extensions(root: String) -> Nil {
     "@external(erlang, \"albedo_ext_demo_ffi\", \"f\")\npub fn f() -> Nil\n",
     1,
   )
+}
+
+/// Every rule that holds an extension's code keeps holding it in its package,
+/// under either module naming: host internals, native bindings, process
+/// registration, clocks, text, token estimates, and tables. The capability
+/// rule's package fixtures are in `capability_rules_test`, which loads the
+/// real SDK they need.
+fn moved_extension_rules(root: String) -> Nil {
+  // A core table, and a table another extension, still in albedo's `src/`,
+  // creates.
+  write(
+    root,
+    "src/albedo/daemon/schema.gleam",
+    "pub const schema = \"CREATE TABLE IF NOT EXISTS sessions(id)\"",
+  )
+  write(
+    root,
+    "src/albedo/harness/extensions/beta/schema.gleam",
+    "pub const schema = \"CREATE TABLE IF NOT EXISTS beta_things(id)\"\npub const tables = [\"beta_things\"]",
+  )
+  list.each([kept, renamed], fn(directory) {
+    // The package declares its tables where the index reads them.
+    write(
+      root,
+      directory <> "schema.gleam",
+      "pub const schema = \"CREATE TABLE IF NOT EXISTS demo_items(id)\"\npub const tables = [\"demo_items\"]",
+    )
+    let read = fn(table) {
+      "pub fn read(db) { storage.rows(db, \"SELECT * FROM "
+      <> table
+      <> "\", [], d) }"
+    }
+    check(
+      root,
+      table_ownership.rule,
+      directory <> "ledger.gleam",
+      read("demo_items"),
+      0,
+    )
+    check(
+      root,
+      table_ownership.rule,
+      directory <> "ledger.gleam",
+      read("sessions"),
+      1,
+    )
+    check(
+      root,
+      table_ownership.rule,
+      directory <> "ledger.gleam",
+      read("beta_things"),
+      2,
+    )
+    let assert Ok(_) =
+      simplifile.delete(root <> "/" <> directory <> "schema.gleam")
+    check(
+      root,
+      extension_harness_import.rule,
+      directory <> "reach.gleam",
+      "import albedo/harness/worktree",
+      1,
+    )
+    check(
+      root,
+      extension_external.rule,
+      directory <> "native.gleam",
+      "@external(erlang, \"os\", \"getenv\")\npub fn getenv(name: String) -> a\n",
+      1,
+    )
+    check(
+      root,
+      process_registration.rule,
+      directory <> "names.gleam",
+      "@external(erlang, \"persistent_term\", \"put\")\npub fn put(key: a, value: b) -> Nil\n",
+      1,
+    )
+    check(
+      root,
+      clock.rule,
+      directory <> "timing.gleam",
+      "@external(erlang, \"os\", \"system_time\")\npub fn now() -> Int\n",
+      1,
+    )
+    check(
+      root,
+      text_scalars.rule,
+      directory <> "cut.gleam",
+      "import gleam/string\npub fn cut(text: String) { string.slice(text, 0, 10) }",
+      1,
+    )
+    check(
+      root,
+      text_decisions.rule,
+      directory <> "words.gleam",
+      "import gleam/string\npub fn a(error: String) { string.contains(error, \"x\") }",
+      1,
+    )
+    check(
+      root,
+      token_estimates.rule,
+      directory <> "count.gleam",
+      "import gleam/string\npub fn a(text: String) { string.byte_size(text) / 4 }",
+      1,
+    )
+  })
+  let assert Ok(_) =
+    simplifile.delete(root <> "/src/albedo/daemon/schema.gleam")
+  let assert Ok(_) =
+    simplifile.delete(
+      root <> "/src/albedo/harness/extensions/beta/schema.gleam",
+    )
+  Nil
+}
+
+/// The extensions that moved into packages, in the real checkout: the index
+/// finds each one's sources, tables, constructors and capabilities in its
+/// package as it did in albedo's `src/`.
+fn real_extension_packages() -> Nil {
+  let root = "../../"
+  let checklist =
+    "packages/albedo_ext_checklist/src/albedo/harness/extensions/checklist/"
+  let assert Ok("checklist") = layout.extension_of(checklist <> "ledger.gleam")
+  let assert Ok("checklist") =
+    layout.extension_of(
+      "packages/albedo_ext_checklist/src/albedo_ext_checklist.gleam",
+    )
+  let assert True =
+    list.contains(
+      index.workspace_packages(root),
+      "packages/albedo_ext_checklist",
+    )
+  use indexed <- index.scoped(root)
+  let assert Ok("checklist") =
+    dict.get(index.table_owners(indexed), "checklist_items")
+  let assert ["checklist_items"] = index.declared_by(indexed, "checklist")
+  let assert [#(_, Ok(["Inbox"]))] = index.extensions_in(indexed, "checklist")
+  let assert [#(_, Ok(["Sessions", "Worktrees"]))] =
+    index.extensions_in(indexed, "worktrees")
+  let assert [#(_, Ok([]))] = index.extensions_in(indexed, "git")
+  Nil
 }
 
 /// The SDK in its package. An import of albedo's modules there is a compile
