@@ -271,6 +271,26 @@ The [HTTP API behavior guide](../docs/http-api-design.md) defines the browser
 client's ordering and recovery obligations. [OpenAPI](../docs/openapi.yaml) owns
 its wire shapes.
 
+## Board parking and catalog cache
+
+[`hosts.ts`](../web/src/lib/tiles/hosts.ts) keeps windows of up to six recently
+visited open boards parked in its off-screen `#parking` container
+(`content-visibility: hidden`) across board switches instead of unmounting them.
+Chats, scroll offsets, iframes, and WebGL terminals survive board switches and
+reattach with `moveBefore`; closing a window, closing a board tab, or deleting a
+board drops them so `#collect` unmounts them on the next frame. Hosted windows
+read their owning board via `windowBoard()` in
+[`boards.svelte.ts`](../web/src/lib/boards.svelte.ts) (`BOARD_CONTEXT` set in
+[`WindowSlot.svelte`](../web/src/lib/tiles/WindowSlot.svelte)) rather than
+`boards.board`, so parked windows stay isolated from the active board.
+
+`profiles()` and `models()` in [`api.ts`](../web/src/lib/api.ts) coalesce
+concurrent calls and keep a 10 s cache cleared on `providers` ETag updates and
+`/settings`, `/auth`, or `/reload` writes.
+[`ModelChoice.svelte`](../web/src/lib/ModelChoice.svelte) seeds from
+`peekProfiles` and `peekModels` so the model picker renders cached rows on its
+first frame without a spinner.
+
 ## Motion and streaming costs
 
 A busy session's face, [`LiveFace.svelte`](../web/src/lib/LiveFace.svelte),

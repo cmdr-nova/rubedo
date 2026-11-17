@@ -12,8 +12,13 @@
   let element = $state<HTMLElement>();
 
   $effect(() => {
-    html;
-    if (element) enhance(element);
+    if (
+      element &&
+      (html.includes('<pre') ||
+        html.includes('class="math"') ||
+        html.includes('class="diagram"'))
+    )
+      enhance(element);
   });
 </script>
 

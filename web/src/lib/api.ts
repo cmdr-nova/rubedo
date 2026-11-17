@@ -15,6 +15,10 @@ export function observeSettingsRevisions(
 }
 
 function reportSettingsRevision(group: string, etag: string): void {
+  if (group === 'providers' && etag !== providersRevision) {
+    providersRevision = etag;
+    clearCatalogCache();
+  }
   for (const observer of settingsRevisionObservers) observer(group, etag);
 }
 
@@ -71,6 +75,14 @@ async function request<T>(
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
   if (!response.ok) throw await failure(response);
+  if (
+    method !== 'GET' &&
+    method !== 'HEAD' &&
+    (path.startsWith('/settings') ||
+      path.startsWith('/auth') ||
+      path.endsWith('/reload'))
+  )
+    clearCatalogCache();
   return response.status === 204 ? (undefined as T) : response.json();
 }
 
@@ -893,42 +905,96 @@ export type Profile = Pick<
   'extension' | 'endpoint' | 'model' | 'effort'
 > & { id: string };
 
-export async function profiles(): Promise<{
-  fallback: string | null;
-  profiles: Profile[];
-}> {
-  const providers = await get<components['schemas']['ProviderSettings']>(
-    '/settings/providers',
+const CATALOG_TTL_MS = 10_000;
+let providersRevision = '';
+type ProfilesResult = { fallback: string | null; profiles: Profile[] };
+let cachedProfiles: { value: ProfilesResult; at: number } | null = null;
+let inflightProfiles: Promise<ProfilesResult> | null = null;
+const cachedModels = new Map<string, { value: Model[]; at: number }>();
+const inflightModels = new Map<string, Promise<Model[]>>();
+
+function clearCatalogCache() {
+  cachedProfiles = null;
+  cachedModels.clear();
+}
+
+function modelCacheKey(profile: string, sessionId?: string, initial = false) {
+  return JSON.stringify([profile, sessionId ?? '', initial]);
+}
+
+/** Last read profile list when already fetched, for painting pickers without a spinner. */
+export function peekProfiles(): ProfilesResult | null {
+  return cachedProfiles?.value ?? null;
+}
+
+/** Last read model catalogue for `profile` when already fetched. */
+export function peekModels(
+  profile: string,
+  sessionId?: string,
+  initial = false,
+): Model[] | null {
+  return (
+    cachedModels.get(modelCacheKey(profile, sessionId, initial))?.value ?? null
   );
-  const list = Object.entries(providers.profiles).map(([id, profile]) => ({
-    ...profile,
-    id,
-  }));
-  return {
-    fallback: providers.default_profile,
-    profiles: list.sort((a, b) => a.id.localeCompare(b.id)),
-  };
+}
+
+export function profiles(): Promise<ProfilesResult> {
+  if (cachedProfiles && Date.now() - cachedProfiles.at < CATALOG_TTL_MS)
+    return Promise.resolve(cachedProfiles.value);
+  if (inflightProfiles) return inflightProfiles;
+  inflightProfiles = get<components['schemas']['ProviderSettings']>(
+    '/settings/providers',
+  )
+    .then((providers) => {
+      const list = Object.entries(providers.profiles).map(([id, profile]) => ({
+        ...profile,
+        id,
+      }));
+      const result: ProfilesResult = {
+        fallback: providers.default_profile,
+        profiles: list.sort((a, b) => a.id.localeCompare(b.id)),
+      };
+      cachedProfiles = { value: result, at: Date.now() };
+      return result;
+    })
+    .finally(() => {
+      inflightProfiles = null;
+    });
+  return inflightProfiles;
 }
 
 export type Model = components['schemas']['Model'];
 
 /** A profile's whole catalogue, every page of it. */
-export async function models(
+export function models(
   profile: string,
   sessionId?: string,
   initial = false,
 ): Promise<Model[]> {
-  const items: Model[] = [];
-  let next: string | null = null;
-  do {
-    const query: string = next ? `&next=${encodeURIComponent(next)}` : '';
-    const page: Page<Model> = await get(
-      `/models?provider_profile=${encodeURIComponent(profile)}${sessionId ? `&session=${encodeURIComponent(sessionId)}` : ''}${initial ? '&initial=true' : ''}${query}`,
-    );
-    items.push(...page.items);
-    next = page.next;
-  } while (next);
-  return items;
+  const key = modelCacheKey(profile, sessionId, initial);
+  const cached = cachedModels.get(key);
+  if (cached && Date.now() - cached.at < CATALOG_TTL_MS)
+    return Promise.resolve(cached.value);
+  const pending = inflightModels.get(key);
+  if (pending) return pending;
+  const load = (async () => {
+    const items: Model[] = [];
+    let next: string | null = null;
+    do {
+      const query: string = next ? `&next=${encodeURIComponent(next)}` : '';
+      const page: Page<Model> = await get(
+        `/models?provider_profile=${encodeURIComponent(profile)}${sessionId ? `&session=${encodeURIComponent(sessionId)}` : ''}${initial ? '&initial=true' : ''}${query}`,
+      );
+      items.push(...page.items);
+      next = page.next;
+    } while (next);
+    cachedModels.set(key, { value: items, at: Date.now() });
+    return items;
+  })().finally(() => {
+    inflightModels.delete(key);
+  });
+  inflightModels.set(key, load);
+  return load;
 }
 
 /** The models an extension offers before any profile uses it, as the TUI's new-profile flow lists them. */

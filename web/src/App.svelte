@@ -535,8 +535,8 @@
     }));
   }
 
-  function searchEverything(query: string): Item[] {
-    const found = rank(
+  function sessionItems(query: string): Item[] {
+    return rank(
       sessions.list.filter((session) => !session.preferences.archived),
       query,
       (session) => [
@@ -555,6 +555,9 @@
         detail: `${sessionPlace(session)} · ${busy(session) ? 'working' : ago(session.activity_at)}`,
         run: () => boards.openSession(session),
       }));
+  }
+
+  function commandItems(query: string): Item[] {
     const jump = boards.tabs.map((entry, index) => ({
       key: `board:${entry.id}`,
       category: 'board',
@@ -571,7 +574,7 @@
     const offered = boards.board?.canvas
       ? commands
       : commands.filter((command) => !command.canvas);
-    const actions = rank(
+    return rank(
       [...offered, ...jump, ...reopen],
       query,
       itemLabel,
@@ -581,9 +584,6 @@
       kind: 'command',
       ...command,
     }));
-    return query
-      ? [...found, ...artifactItems(query).slice(0, 20), ...actions]
-      : [...found, ...actions];
   }
 
   function openExtensions() {
@@ -597,11 +597,13 @@
   /** The palette's search: everything, or after `>` only commands, after `@` only sessions, as in VS Code's quick open. */
   function searchPalette(query: string): Item[] {
     const [mark, rest] = [query[0], query.slice(1).trimStart()];
-    if (mark === '>')
-      return searchEverything(rest).filter((item) => item.kind === 'command');
-    if (mark === '@')
-      return searchEverything(rest).filter((item) => item.kind === 'session');
-    return searchEverything(query);
+    if (mark === '>') return commandItems(rest);
+    if (mark === '@') return sessionItems(rest);
+    const found = sessionItems(query);
+    const actions = commandItems(query);
+    return query
+      ? [...found, ...artifactItems(query).slice(0, 20), ...actions]
+      : [...found, ...actions];
   }
 
   /** The pane a key acts on: the selected one, else the pane under the pointer, else the board's only window. */

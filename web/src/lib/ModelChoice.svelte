@@ -1,6 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { models, profiles, type Model, type Profile } from './api';
+  import {
+    models,
+    peekModels,
+    peekProfiles,
+    profiles,
+    type Model,
+    type Profile,
+  } from './api';
   import { shortCount } from './context';
   import {
     compareRank,
@@ -55,9 +62,19 @@
     showReasoning?: boolean;
   } = $props();
 
-  let all = $state<Profile[]>([]);
-  let byProfile = $state<Record<string, Model[]>>({});
-  let loading = $state(true);
+  const seededProfiles = peekProfiles();
+  let all = $state<Profile[]>(seededProfiles?.profiles ?? []);
+  let byProfile = $state<Record<string, Model[]>>(
+    seededProfiles
+      ? Object.fromEntries(
+          seededProfiles.profiles.flatMap((p) => {
+            const cached = peekModels(p.id, sessionId) ?? peekModels(p.id);
+            return cached ? [[p.id, cached] as const] : [];
+          }),
+        )
+      : {},
+  );
+  let loading = $state(!seededProfiles);
   let problem = $state('');
   let query = $state('');
   let highlighted = $state(0);
