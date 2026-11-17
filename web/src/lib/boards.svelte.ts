@@ -1,5 +1,7 @@
+import { getContext } from 'svelte';
 import { uuidv7, type Session } from './api';
-import { Board, popped } from './board.svelte';
+import { BOARD_CONTEXT, Board, popped } from './board.svelte';
+import { hosts } from './tiles/hosts';
 import { layout } from './layout.svelte';
 import { prefs } from './prefs.svelte';
 
@@ -62,6 +64,11 @@ class Boards {
             JSON.stringify({ entries: this.entries, active: this.active }),
           ),
         );
+        $effect(() => {
+          const active = this.board;
+          if (active)
+            hosts.keepBoard(active.id, (window) => !!active.windows[window]);
+        });
       });
   }
 
@@ -115,6 +122,7 @@ class Boards {
   close(id: string) {
     if (this.tabs.length < 2) return;
     this.#leave(id);
+    hosts.dropBoard(id);
     this.entries = this.entries.map((entry) =>
       entry.id === id ? { ...entry, open: false } : entry,
     );
@@ -123,6 +131,7 @@ class Boards {
   delete(id: string) {
     if (!this.#get(id).canClose()) return;
     this.#leave(id);
+    hosts.dropBoard(id);
     this.entries = this.entries.filter((entry) => entry.id !== id);
     this.#get(id).forget();
     this.#boards.delete(id);
@@ -202,3 +211,9 @@ class Boards {
 }
 
 export const boards = new Boards();
+
+/** The owning Board inside a hosted window, falling back to the active board. */
+export function windowBoard(): () => Board | null {
+  const owner = getContext<Board | undefined>(BOARD_CONTEXT);
+  return () => owner ?? boards.board;
+}

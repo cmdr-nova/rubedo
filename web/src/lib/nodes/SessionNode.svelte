@@ -5,7 +5,7 @@
   import ContextChip from '../chat/ContextChip.svelte';
   import ModelPicker from '../chat/ModelPicker.svelte';
   import { place } from '../format';
-  import { boards } from '../boards.svelte';
+  import { windowBoard } from '../boards.svelte';
   import { busy } from '../live.svelte';
   import { prefs } from '../prefs.svelte';
   import { notifications } from '../notifications.svelte';
@@ -21,7 +21,9 @@
   const working = $derived(busy(session));
   const rootId = $derived(session?.root_id ?? data.sessionId);
   const reading = $derived(sessions.readings.get(data.sessionId));
-  const docked = (chip: ChipKind) => !boards.board?.hasChip(id, chip);
+  const getBoard = windowBoard();
+  const board = $derived(getBoard());
+  const docked = (chip: ChipKind) => !board?.hasChip(id, chip);
   // compact composer moves model and context up, unless bars are compact too, then the composer rests
   const raised = $derived(prefs.compactComposer && !prefs.compactBars);
   const rests = $derived(prefs.compactComposer && prefs.compactBars);
@@ -55,7 +57,7 @@
         busy={working}
         up={under}
         onopen={(artifact) =>
-          boards.board?.openArtifact(
+          board?.openArtifact(
             artifact.id,
             data.sessionId,
             artifact.version,
@@ -78,9 +80,9 @@
         up={under}
         onopen={(agent) => (
           sessions.adopt(agent),
-          boards.board?.openSession(agent.id, id)
+          board?.openSession(agent.id, id)
         )}
-        ontree={() => boards.board?.openAgents(rootId, id)}
+        ontree={() => board?.openAgents(rootId, id)}
       />
     </span>
   {/if}
@@ -89,7 +91,7 @@
       <JobsButton
         sessionId={data.sessionId}
         up={under}
-        onopen={(job) => boards.board?.openTerminal(data.sessionId, job, id)}
+        onopen={(job) => board?.openTerminal(data.sessionId, job, id)}
       />
     </span>
   {/if}
@@ -100,7 +102,7 @@
       aria-label="Open a terminal in {place(session.workspace)}"
       title="Open a terminal in {session.workspace}"
       onclick={() =>
-        boards.board?.openPty({
+        board?.openPty({
           cwd: session.workspace,
           sessionId: data.sessionId,
           parent: id,
@@ -136,8 +138,7 @@
   <button
     class="item"
     role="menuitem"
-    onclick={() => boards.board?.openExtensions(data.sessionId, id)}
-    >extensions</button
+    onclick={() => board?.openExtensions(data.sessionId, id)}>extensions</button
   >
   <button class="item" role="menuitem" onclick={() => copyText(data.sessionId)}
     >copy session id</button

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { describe, showTarget, targetAt } from '../anchors';
   import type { NoteWindow, WindowProps } from '../board.svelte';
-  import { boards } from '../boards.svelte';
+  import { windowBoard } from '../boards.svelte';
   import { sendable, sendNotes, windowName } from '../notes';
   import { tying } from '../tie.svelte';
 
@@ -13,7 +13,8 @@
   // toggles; ⌘↵ sends it alone. A sent note stays, faded, until it is
   // dismissed.
   let { id, data, selected }: WindowProps<NoteWindow> = $props();
-  const board = $derived(boards.board);
+  const getBoard = windowBoard();
+  const board = $derived(getBoard());
   let field = $state<HTMLTextAreaElement>();
   let sending = $state(false);
   let problem = $state('');

@@ -2,7 +2,7 @@
   import type { Snippet } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
   import { WINDOW_ZOOM } from '../board.svelte';
-  import { boards } from '../boards.svelte';
+  import { windowBoard } from '../boards.svelte';
   import { option } from '../keys';
   import { layout } from '../layout.svelte';
   import { popOut, popup } from '../popouts.svelte';
@@ -43,10 +43,12 @@
     children: Snippet;
   } = $props();
 
-  const zoom = $derived(boards.board?.windowZoom(id) ?? 1);
+  const getBoard = windowBoard();
+  const board = $derived(getBoard());
+  const zoom = $derived(board?.windowZoom(id) ?? 1);
   const percent = $derived(Math.round(zoom * 100));
-  const expandable = $derived(!!boards.board?.expandable(id));
-  const expanded = $derived(boards.board?.expanded === id);
+  const expandable = $derived(!!board?.expandable(id));
+  const expanded = $derived(board?.expanded === id);
 
   /** A double-click on the bar itself, not on a control in it, fills the board with the window or puts it back. */
   function dblclick(event: MouseEvent) {
@@ -54,7 +56,7 @@
       expandable &&
       !(event.target as Element).closest('button, input, .nodrag')
     )
-      boards.board?.toggleExpanded(id);
+      board?.toggleExpanded(id);
   }
 
   // A bar too narrow for its chips moves them into the menu, keeping room
@@ -123,7 +125,7 @@
         class="level nodrag"
         aria-label={`Window at ${percent}%, back to 100%`}
         title="Back to 100% (⌥0)"
-        onclick={() => boards.board?.zoomWindow(id, 1)}>{percent}%</button
+        onclick={() => board?.zoomWindow(id, 1)}>{percent}%</button
       >
     {/if}
     <button
@@ -177,7 +179,7 @@
             aria-label="Zoom window out"
             title="Zoom window out (⌥−)"
             disabled={zoom <= WINDOW_ZOOM.min}
-            onclick={() => boards.board?.stepWindowZoom(id, -1)}
+            onclick={() => board?.stepWindowZoom(id, -1)}
           >
             <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
               ><path
@@ -193,14 +195,14 @@
             aria-label={`Window at ${percent}%, back to 100%`}
             title="Back to 100% (⌥0)"
             disabled={percent === 100}
-            onclick={() => boards.board?.zoomWindow(id, 1)}>{percent}%</button
+            onclick={() => board?.zoomWindow(id, 1)}>{percent}%</button
           >
           <button
             class="step"
             aria-label="Zoom window in"
             title="Zoom window in (⌥+)"
             disabled={zoom >= WINDOW_ZOOM.max}
-            onclick={() => boards.board?.stepWindowZoom(id, 1)}
+            onclick={() => board?.stepWindowZoom(id, 1)}
           >
             <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
               ><path
@@ -237,7 +239,7 @@
         title={expanded
           ? 'Back to the board (esc)'
           : `Focus: fill the board with it (${option('F')})`}
-        onclick={() => boards.board?.toggleExpanded(id)}
+        onclick={() => board?.toggleExpanded(id)}
       >
         <ExpandIcon {expanded} />
       </button>
@@ -247,7 +249,7 @@
       class="close nodrag"
       aria-label={popup ? 'Back to the board' : 'Close window'}
       title={popup ? 'Back to the board' : 'Close window (W)'}
-      onclick={() => (popup ? close() : boards.board?.remove(id))}
+      onclick={() => (popup ? close() : board?.remove(id))}
     >
       <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
         ><path

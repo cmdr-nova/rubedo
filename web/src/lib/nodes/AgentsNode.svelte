@@ -2,7 +2,7 @@
   import type { Session } from '../api';
   import { SIZE, type AgentsWindow, type WindowProps } from '../board.svelte';
   import { refit } from '../agentTree';
-  import { boards } from '../boards.svelte';
+  import { windowBoard } from '../boards.svelte';
   import { sessions } from '../sessions.svelte';
   import AgentsView from '../views/AgentsView.svelte';
   import WindowFrame from './WindowFrame.svelte';
@@ -13,7 +13,9 @@
   // last fitted to is kept on the window, so a reload still tells the two apart.
   let { id, data, selected }: WindowProps<AgentsWindow> = $props();
   const session = $derived(sessions.byId.get(data.sessionId));
-  const placed = $derived(boards.board?.placedOf(id) ?? null);
+  const getBoard = windowBoard();
+  const board = $derived(getBoard());
+  const placed = $derived(board?.placedOf(id) ?? null);
 
   /** The title bar's height (WindowFrame's), and the most a window grows to however big the tree. */
   const HEADER = 42;
@@ -35,12 +37,12 @@
     };
     const size = { width: placed.width, height: placed.height ?? 0 };
     const fitted = refit(size, data.fit, want);
-    if (fitted) boards.board?.fitAgents(id, fitted.width, fitted.height);
+    if (fitted) board?.fitAgents(id, fitted.width, fitted.height);
   });
 
   function open(agent: Session) {
     sessions.adopt(agent);
-    boards.board?.openSession(agent.id, id);
+    board?.openSession(agent.id, id);
   }
 </script>
 

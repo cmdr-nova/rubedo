@@ -3,7 +3,7 @@
   import { diffKey, diffs, quoteLines } from '../anchors';
   import { sendMessage, uuidv7 } from '../api';
   import type { ReviewWindow, WindowProps } from '../board.svelte';
-  import { boards } from '../boards.svelte';
+  import { windowBoard } from '../boards.svelte';
   import type { ChangedFile } from '../changeset';
   import { sendNotes } from '../notes';
   import { sessions } from '../sessions.svelte';
@@ -25,7 +25,9 @@
   // Where the last press in the window was, so a note lands level with the line it came from.
   let pointerY = 0;
 
-  const notes = $derived(boards.board?.notesOn(id) ?? []);
+  const getBoard = windowBoard();
+  const board = $derived(getBoard());
+  const notes = $derived(board?.notesOn(id) ?? []);
   const waiting = $derived(
     notes.filter((note) => !note.data.sent && note.data.text.trim()),
   );
@@ -38,15 +40,15 @@
 
   /** Leaves a note beside the window, level with the lines it is about. */
   function comment(path: string, change: number, range: SelectedLineRange) {
-    const board = boards.board;
+    const active = board;
     const known = diffs.get(diffKey(id, path, change));
-    if (!board || !node || !known) return;
+    if (!active || !node || !known) return;
     const side = range.endSide ?? range.side ?? 'additions';
     const [start, end] =
       range.start <= range.end
         ? [range.start, range.end]
         : [range.end, range.start];
-    board.noteBeside(
+    active.noteBeside(
       {
         kind: 'lines',
         window: id,
@@ -62,14 +64,14 @@
   }
 
   async function send() {
-    const board = boards.board;
-    if (!board || (!waiting.length && !summary.trim())) return;
+    const active = board;
+    if (!active || (!waiting.length && !summary.trim())) return;
     sending = true;
     problem = '';
     try {
       if (waiting.length)
         await sendNotes(
-          board,
+          active,
           waiting,
           `Review of your changes:${summary.trim() ? `\n\n${summary.trim()}` : ''}`,
         );
@@ -128,7 +130,7 @@
         workspace={session?.workspace ?? ''}
         turn={data.turnId ? { turnId: data.turnId, from: data.from } : null}
         scope={data.scope ?? (data.turnId ? 'turn' : 'uncommitted')}
-        onscope={(scope) => boards.board?.setReviewScope(id, scope)}
+        onscope={(scope) => board?.setReviewScope(id, scope)}
         jump={data.jump}
         keyOf={(path, change) => diffKey(id, path, change)}
         oncomment={comment}

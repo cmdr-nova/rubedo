@@ -1,6 +1,7 @@
 <script lang="ts">
   import { mount, untrack, type Component } from 'svelte';
   import {
+    BOARD_CONTEXT,
     windowData,
     type Board,
     type Window,
@@ -75,12 +76,14 @@
             return owner.selected === id;
           },
         };
+        const context = new Map<unknown, unknown>([[BOARD_CONTEXT, owner]]);
         const kind = owner.windows[id].type;
         if (kind in eager)
-          return mount(eager[kind as Eager], { target, props });
+          return mount(eager[kind as Eager], { target, props, context });
         return mount(LazyWindow, {
           target,
           props: { load: loaders[kind as Exclude<WindowType, Eager>], props },
+          context,
         });
       });
   }

@@ -7,18 +7,23 @@ import { mount, unmount } from 'svelte';
 // but remounts nothing.
 //
 // A slot that goes away parks its window out of sight, and windows still
-// parked on the next frame are unmounted. A window moved from one slot to
-// another in the same frame stays alive; one nothing shows is gone a frame
-// later. Svelte takes a slot out of the document before it lets its window
+// parked on the next frame are unmounted unless held or kept for an open board.
+// A window moved from one slot to another in the same frame stays alive; one
+// removed from its board is gone a frame later. Svelte takes a slot out of the
+// document before it lets its window
 // go, so a layout change shelters every window first (`shelter`): otherwise
 // whatever the slot is rebuilt around would lose its page and scroll.
 
 type Mounted = ReturnType<typeof mount>;
 type Entry = {
+  board: string;
+  window: string;
   host: HTMLElement;
   instance: Mounted | null;
   slot: HTMLElement | null;
 };
+
+const MAX_KEPT_BOARDS = 6;
 
 /** The key a window of `board` is hosted under, stamped on its host as `data-window`. */
 function hostKey(board: string, window: string) {
@@ -56,6 +61,7 @@ class Hosts {
   #parking: HTMLElement | null = null;
   #sweep = 0;
   #held = new Map<string, Set<string>>();
+  #keptBoards = new Map<string, (window: string) => boolean>();
   /** The slot showing each window, by window id: only one board is on screen at a time. */
   #slots = new Map<string, HTMLElement>();
 
@@ -66,6 +72,11 @@ class Hosts {
     slot: HTMLElement,
     make: (target: HTMLElement) => Mounted,
   ) {
+    const kept = this.#keptBoards.get(board);
+    if (kept) {
+      this.#keptBoards.delete(board);
+      this.#keptBoards.set(board, kept);
+    }
     const key = hostKey(board, window);
     let entry = this.#entries.get(key);
     if (!entry) {
@@ -73,7 +84,13 @@ class Hosts {
       host.className = 'window-host';
       host.dataset.window = key;
       host.style.cssText = 'width: 100%; height: 100%';
-      const fresh: Entry = (entry = { host, instance: null, slot: null });
+      const fresh: Entry = (entry = {
+        board,
+        window,
+        host,
+        instance: null,
+        slot: null,
+      });
       this.#entries.set(key, fresh);
       // Mounted outside the claiming slot's effect: svelte would make the
       // window's root a child of it, tying the window to the first slot that
@@ -161,6 +178,24 @@ class Hosts {
     this.#sweep ||= requestAnimationFrame(() => this.#collect());
   }
 
+  /** Keeps `board`'s mounted windows parked across board switches while `hasWindow` still holds them. */
+  keepBoard(board: string, hasWindow: (window: string) => boolean) {
+    this.#keptBoards.delete(board);
+    this.#keptBoards.set(board, hasWindow);
+    while (this.#keptBoards.size > MAX_KEPT_BOARDS) {
+      const oldest = this.#keptBoards.keys().next().value;
+      if (oldest === undefined) break;
+      this.#keptBoards.delete(oldest);
+      this.#sweep ||= requestAnimationFrame(() => this.#collect());
+    }
+  }
+
+  /** Stops keeping `board`'s parked windows and sweeps them next frame. */
+  dropBoard(board: string) {
+    if (!this.#keptBoards.delete(board)) return;
+    this.#sweep ||= requestAnimationFrame(() => this.#collect());
+  }
+
   #park() {
     if (!this.#parking?.isConnected) {
       this.#parking = document.createElement('div');
@@ -172,6 +207,7 @@ class Hosts {
         left: '-100000px',
         top: '0',
         visibility: 'hidden',
+        contentVisibility: 'hidden',
         contain: 'strict',
         width: '0',
         height: '0',
@@ -185,7 +221,8 @@ class Hosts {
   #collect() {
     this.#sweep = 0;
     for (const [key, entry] of this.#entries) {
-      if (entry.slot || this.#held.has(key)) continue;
+      const kept = this.#keptBoards.get(entry.board);
+      if (entry.slot || this.#held.has(key) || kept?.(entry.window)) continue;
       this.#entries.delete(key);
       if (entry.instance) void unmount(entry.instance);
       entry.host.remove();

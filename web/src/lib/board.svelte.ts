@@ -428,6 +428,7 @@ type Saved = {
 };
 
 /** This page is a popped-out pane's own (popouts.svelte.ts): its board holds that pane and is never saved. */
+export const BOARD_CONTEXT = Symbol('board');
 export const popped = new URLSearchParams(location.search).has('pop');
 const all = new Map<string, Board>();
 

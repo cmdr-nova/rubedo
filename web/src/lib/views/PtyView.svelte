@@ -5,7 +5,7 @@
   import { WebLinksAddon } from '@xterm/addon-web-links';
   import { WebglAddon } from '@xterm/addon-webgl';
   import '@xterm/xterm/css/xterm.css';
-  import { boards } from '../boards.svelte';
+  import { windowBoard } from '../boards.svelte';
   import { PtyClient, type TerminalReady } from '../terminals.svelte';
   import { prefs } from '../prefs.svelte';
   import { option } from '../keys';
@@ -36,7 +36,8 @@
   // zoom it is shown at, in a box that many times larger scaled back down.
   // Mid-pinch the old bitmap stretches; once the zoom holds still the font
   // follows, and the glyph atlas is drawn again once per gesture.
-  const zoom = $derived((windowId && boards.board?.zoomOf(windowId)) || 1);
+  const getBoard = windowBoard();
+  const zoom = $derived((windowId && getBoard()?.zoomOf(windowId)) || 1);
   // svelte-ignore state_referenced_locally
   let drawn = $state(zoom);
   $effect(() => {
