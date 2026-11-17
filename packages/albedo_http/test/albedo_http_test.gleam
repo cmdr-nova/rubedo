@@ -6,6 +6,7 @@
 
 import albedo_http
 import albedo_http/body as request_body
+import albedo_http/framing
 import albedo_http/route
 import albedo_http/tls
 import gleam/bit_array
@@ -501,4 +502,10 @@ fn body(
       Error(albedo_http.TransportError("headers again"))
     Error(error) -> Error(error)
   }
+}
+
+pub fn connection_options_match_whole_tokens_test() -> Nil {
+  assert !framing.closing([#("connection", "x-close")])
+  assert !framing.closing([#("connection", "closed")])
+  assert framing.closing([#("connection", "x-close, ClOsE")])
 }

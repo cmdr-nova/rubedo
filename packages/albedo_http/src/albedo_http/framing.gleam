@@ -8,6 +8,7 @@
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/list
+import gleam/string
 
 /// What a client buffers before a response body at most: the head and the
 /// trailers.
@@ -66,7 +67,12 @@ pub fn of(status: Int, headers: List(#(String, String))) -> Framing {
 
 /// Whether the server asked to close the connection after this response.
 pub fn closing(headers: List(#(String, String))) -> Bool {
-  has(headers, "connection", "close")
+  list.any(headers, fn(header) {
+    header.0 == "connection"
+    && list.any(string.split(header.1, ","), fn(token) {
+      string.lowercase(string.trim(token)) == "close"
+    })
+  })
 }
 
 // Whether any header named `name` contains `token`, case-insensitively.
