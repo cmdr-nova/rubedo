@@ -13,12 +13,10 @@ import glinter/rule
 // capabilities, and the saved selection through `selection`. A preparation
 // reads its session's project files, instructions and capability preferences
 // through `extension.Preparation`, which core's `project_files`,
-// `instruction_files` and `capability_preferences` fill.
-const allowed = [
-  "albedo/harness/location",
-  "albedo/harness/ssh",
-  "albedo/harness/worktree",
-]
+// `instruction_files` and `capability_preferences` fill. Location values are
+// the SDK's (`sdk/location`), and hosts reach extensions through the `hosts`
+// capability, which core's `locations` and `ssh` serve.
+const allowed = ["albedo/harness/worktree"]
 
 pub fn rule(index: Index) -> rule.Rule {
   rule.module_rule_from_fn(

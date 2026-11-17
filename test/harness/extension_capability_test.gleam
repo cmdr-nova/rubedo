@@ -19,6 +19,7 @@ import albedo/harness/kernel/base
 import albedo/harness/kernel/jobs
 import albedo/harness/kernel/journal
 import albedo/harness/kernel/resources
+import albedo/harness/locations
 import albedo/harness/sdk/capabilities
 import albedo/harness/sdk/capability
 import albedo/harness/sdk/command
@@ -281,6 +282,7 @@ fn daemon(ledger: store.Store) -> extension.Daemon {
     fn(_) { Ok(session_control.RunningState(True)) },
     fn() { Error(Nil) },
     jobs.capability("/tmp"),
+    locations.capability(),
     extension.unscoped(ledger),
   )
 }
@@ -376,6 +378,7 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
       fn() { Ok(capabilities.unscoped()) },
       fn() { Ok("/tmp") },
       fn(_) { Ok(#("", [])) },
+      locations.capability(),
       scope,
     )
   let startup =
@@ -413,7 +416,7 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
       [
         "home", "inbox", "upstream", "models", "efforts", "sessions", "searches",
         "invalidate", "tell_refused", "hook_gone", "session_state", "control",
-        "intake_port", "kernel_jobs", "storage",
+        "intake_port", "kernel_jobs", "hosts", "storage",
       ],
       record_values(daemon),
       fn(fixture) { record_values(extension.gate_daemon(daemon, fixture)) },
@@ -422,7 +425,8 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
       "extension.Preparation",
       [
         "owner", "letters", "session", "workspace", "editor_overlay",
-        "intake_port", "preferences", "project_files", "instructions", "storage",
+        "intake_port", "preferences", "project_files", "instructions", "hosts",
+        "storage",
       ],
       record_values(preparation),
       fn(fixture) {

@@ -49,6 +49,11 @@ pub type Capability {
   /// `intake_port` on `Daemon` and `Preparation`, and the transfer
   /// `BindingsContext.intake_url`: the webhook intake listener's address.
   Intake
+  /// `hosts` on `Daemon` and `Preparation`: probe the hosts workspaces live
+  /// on over ssh, check folders there, and resolve workspaces on them
+  /// (`sdk/hosts`). Distinct from `Remote`, which reaches other daemons'
+  /// sessions.
+  Hosts
   /// `host.Context.read_shell_output`: the session's captured user-command
   /// output.
   ShellOutput
@@ -113,9 +118,11 @@ pub const fields = [
   #("extension.Daemon", "control", SessionControl),
   #("extension.Daemon", "intake_port", Intake),
   #("extension.Daemon", "kernel_jobs", KernelJobs),
+  #("extension.Daemon", "hosts", Hosts),
   #("extension.Preparation", "letters", Mail),
   #("extension.Preparation", "editor_overlay", EditorOverlay),
   #("extension.Preparation", "intake_port", Intake),
+  #("extension.Preparation", "hosts", Hosts),
   #("extension.Startup", "inbox", Inbox),
   #("extension.Startup", "invalidate", Invalidate),
   #("extension.Startup", "selection", Selection),
@@ -303,6 +310,7 @@ pub fn name(capability: Capability) -> String {
     History -> "history"
     Correspondence -> "correspondence"
     Remote -> "remote"
+    Hosts -> "hosts"
     Intake -> "intake"
     ShellOutput -> "shell_output"
     Upstream -> "upstream"

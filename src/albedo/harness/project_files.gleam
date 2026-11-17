@@ -5,7 +5,8 @@
 //// then read as if it were the workspace. A mirror is refreshed at most
 //// every few seconds, so composing one session reads the host once.
 
-import albedo/harness/location
+import albedo/harness/sdk/hosts
+import albedo/harness/sdk/location
 import albedo/harness/sdk/settings
 import albedo/harness/ssh
 import albedo_bytes/digest
@@ -71,7 +72,7 @@ fn refresh(
   mirror: String,
 ) -> Result(String, String) {
   use host <- result.try(
-    ssh.ready(target, 10_000) |> result.map_error(ssh.describe(target, _)),
+    ssh.ready(target, 10_000) |> result.map_error(hosts.describe(target, _)),
   )
   let request =
     json.object([

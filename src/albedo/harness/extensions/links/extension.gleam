@@ -13,6 +13,7 @@ import albedo/harness/extensions/links/transfer
 import albedo/harness/sdk/capability
 import albedo/harness/sdk/command.{Argument}
 import albedo/harness/sdk/extension
+import albedo/harness/sdk/hosts.{type Hosts}
 import albedo/harness/sdk/links
 import albedo/harness/sdk/service as http_service
 import gleam/list
@@ -63,10 +64,10 @@ pub fn extension() -> extension.Extension {
         Ok(
           extension.Managed(
             ..extension.empty(),
-            context: context(links.explicit_group(
-              preparation.storage,
-              preparation.workspace,
-            )),
+            context: context(
+              preparation.hosts,
+              links.explicit_group(preparation.storage, preparation.workspace),
+            ),
           ),
         )
       }),
@@ -80,13 +81,13 @@ pub fn extension() -> extension.Extension {
 /// What the model is told about the group it works in; nothing alone. A
 /// session opening must not wait on a host, so only a recent probe tells
 /// whether a remote member's folder is gone.
-fn context(group: List(String)) -> String {
+fn context(reach: Hosts, group: List(String)) -> String {
   case group {
     [_] | [] -> ""
     [_, ..linked] ->
       "This workspace is linked with "
       <> string.join(
-        list.map2(linked, presence.presences(linked, 0), describe),
+        list.map2(linked, presence.presences(reach, linked, 0), describe),
         ", ",
       )
       <> ": the same project in other places. memory and the work ledger "
@@ -103,5 +104,11 @@ fn describe(member: String, presence: Presence) -> String {
 }
 
 /// The host capabilities this extension uses: it lists sessions to link, tells
-/// linked sessions, and announces link changes.
-pub const uses = [capability.Inbox, capability.Invalidate, capability.Sessions]
+/// linked sessions, announces link changes, and checks members' folders and
+/// hosts.
+pub const uses = [
+  capability.Hosts,
+  capability.Inbox,
+  capability.Invalidate,
+  capability.Sessions,
+]

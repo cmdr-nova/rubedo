@@ -1,12 +1,11 @@
 import albedo/harness/extensions/links/ledger
 import albedo/harness/extensions/links/presence
 import albedo/harness/extensions/memory/linked
-import albedo/harness/location
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/input
-import albedo/harness/ssh
+import albedo/harness/sdk/location
 import albedo_web/etag
 import gleam/dynamic/decode
 import gleam/http.{Delete, Get, Post}
@@ -104,7 +103,7 @@ pub fn dispatch(
             |> response.set_header("etag", ledger.etag(group)),
           )
         Error(_) -> {
-          let observations = presence.presences(members, 5000)
+          let observations = presence.presences(daemon.hosts, members, 5000)
           let sessions = daemon.sessions()
           let rows =
             list.map2(members, observations, fn(member, observation) {
@@ -124,7 +123,7 @@ pub fn dispatch(
                 #(
                   "host",
                   json.nullable(host, fn(target) {
-                    api.host(ssh.observe(target, False))
+                    api.host(daemon.hosts.observe(target, False))
                   }),
                 ),
                 #("exists", case observation {
@@ -167,7 +166,7 @@ pub fn dispatch(
       )
       use other <- result.try(workspace(fields.0))
       use _ <- result.try(
-        location.workspace(other)
+        daemon.hosts.workspace(other)
         |> result.map_error(fn(failure) { api.invalid(failure.detail) }),
       )
       use changed <- result.try(

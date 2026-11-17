@@ -91,10 +91,13 @@ Extensions import nothing from `albedo/daemon/`. Storage is the scoped
 [`sdk/storage`](../src/albedo/harness/sdk/storage.gleam) handle described in
 [extension storage](#extension-storage), and the HTTP contract is
 [`sdk/http_api`](../src/albedo/harness/sdk/http_api.gleam). The allowed harness
-domain imports are `location`, `ssh`, and `worktree`, each under
-`albedo/harness/`. A preparation reads its session's project files, instruction
-files, and capability preferences through `extension.Preparation`'s
-`project_files`, `instructions`, and `preferences`, which core's
+domain import is `worktree`, under `albedo/harness/`. A workspace location is
+the SDK's [`sdk/location`](../src/albedo/harness/sdk/location.gleam) value, and
+an extension reaches the hosts workspaces live on through the `hosts`
+[capability](#extension-capabilities), which core's `locations` and `ssh` serve.
+A preparation reads its session's project files, instruction files, and
+capability preferences through `extension.Preparation`'s `project_files`,
+`instructions`, and `preferences`, which core's
 [`project_files`](../src/albedo/harness/project_files.gleam),
 [`instruction_files`](../src/albedo/harness/instruction_files.gleam), and
 [`capability_preferences`](../src/albedo/harness/capability_preferences.gleam)
@@ -265,6 +268,13 @@ The SDK also provides these helpers.
   [`sdk/layered_table`](../src/albedo/harness/sdk/layered_table.gleam) from the
   shipped default, a remote copy, and a local override. See
   [cache TTL](cache-ttl.md).
+- [`sdk/location`](../src/albedo/harness/sdk/location.gleam): Where a session
+  works, a local path or `[user@]host:/path`, parsed, normalized, and spelled.
+  It reads nothing: `label` and `to_json` take the ssh config lookup from their
+  caller. See [locations](workspaces.md#locations).
+- [`sdk/hosts`](../src/albedo/harness/sdk/hosts.gleam): What a host's probe
+  observed, why a host is not ready (`Failure`), and the `Hosts` record of the
+  `hosts` capability. Core's `ssh` and `locations` run every operation.
 - [`sdk/capabilities`](../src/albedo/harness/sdk/capabilities.gleam): Skill,
   instruction, and MCP preferences, their validation, and the precedence where a
   session's choice overrides the global default. The host loads them: core's
@@ -783,6 +793,7 @@ Set `uses` only in the constructor. A record update such as
 | `Selection`       | `selection` on `command.Invocation` and `Startup`                                              |
 | `KernelJobs`      | `Daemon.kernel_jobs`                                                                           |
 | `KernelResources` | `host.Context.kernel_resources`                                                                |
+| `Hosts`           | `hosts` on `Daemon` and `Preparation`                                                          |
 
 `capability.fields` in
 [`sdk/capability`](../src/albedo/harness/sdk/capability.gleam) holds this table.
@@ -818,6 +829,8 @@ same type:
   refusal text as its description, and `intake_url` answers `None`.
 - The four provider lists on `host.Context` have no failing path, so a denied
   `Providers` passes them empty.
+- A denied `hosts` observes every host as `unreachable` with the refusal as its
+  detail, and its `exists` and `workspace` answer the refusal.
 
 The first denied call of each extension and capability within an hour logs a
 warning that names both. A denied provider list logs nothing, because reading a

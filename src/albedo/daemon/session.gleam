@@ -1,7 +1,9 @@
 //// One coordinator per session. Workers own model/tool loops; clients never own workers.
 
 import albedo/daemon/lifecycle
+import albedo/harness/locations
 import albedo/harness/sdk/family as families
+import albedo/harness/sdk/hosts
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/session_control as agents
@@ -60,7 +62,6 @@ import albedo/harness/cache_fade
 import albedo/harness/extension/selection
 import albedo/harness/kernel as python
 import albedo/harness/kernel/link
-import albedo/harness/location
 import albedo/harness/loop
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
@@ -70,6 +71,7 @@ import albedo/harness/sdk/command
 import albedo/harness/sdk/compaction
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/history as stored_history
+import albedo/harness/sdk/location
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
@@ -2297,7 +2299,7 @@ fn handle(
           )
         False -> {
           use destination <- result.try(
-            location.workspace(request.destination)
+            locations.workspace(request.destination)
             |> result.map_error(session_workspace.Destination),
           )
           session_workspace.record(
@@ -4097,14 +4099,16 @@ fn check_workspace_ready_values(
         Ok(target) -> {
           let recorded = python.recorded_for(runtime.ledger(host), session_id)
           case ssh.ready(target, 3000) {
-            Ok(_) | Error(ssh.Warming) -> Ok(Nil)
+            Ok(_) | Error(hosts.Warming) -> Ok(Nil)
             // A kernel on record is attached again in the background, and the
             // turn waits for it like any reattach.
-            Error(ssh.NeedsAuth(..)) | Error(ssh.Unreachable(_)) if recorded ->
-              Ok(Nil)
+            Error(hosts.NeedsAuth(..))
+              | Error(hosts.Unreachable(_))
+              if recorded
+            -> Ok(Nil)
             // The turn waits blocked with ssh's words, and a sign-in (the
             // tui's ctrl+l) lets the next try through.
-            Error(failure) -> Error(Rejected(ssh.describe(target, failure)))
+            Error(failure) -> Error(Rejected(hosts.describe(target, failure)))
           }
         }
       }
@@ -6084,7 +6088,7 @@ fn apply_pending_workspace(state: State) -> Result(State, #(State, String)) {
     None -> Ok(state)
     Some(pending) -> {
       use _ <- result.try(
-        location.workspace(pending.desired)
+        locations.workspace(pending.desired)
         |> result.map_error(fn(error) { #(state, error.detail) }),
       )
       case pending.desired == state.info.cwd {

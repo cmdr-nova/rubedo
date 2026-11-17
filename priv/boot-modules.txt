@@ -72,7 +72,7 @@ albedo@harness@extensions@work@service
 albedo@harness@instruction_files
 albedo@harness@kernel@place
 albedo@harness@kernel@result_view
-albedo@harness@location
+albedo@harness@locations
 albedo@harness@loop
 albedo@harness@project_files
 albedo@harness@runtime@catalog
@@ -93,6 +93,7 @@ albedo@harness@sdk@image_fit
 albedo@harness@sdk@key_accounts
 albedo@harness@sdk@layered_table
 albedo@harness@sdk@letter
+albedo@harness@sdk@location
 albedo@harness@sdk@mail
 albedo@harness@sdk@message_content
 albedo@harness@sdk@priv

@@ -7,9 +7,10 @@ import albedo/harness/kernel/link
 import albedo/harness/kernel/python_tree
 import albedo/harness/kernel/spare
 import albedo/harness/kernel/supervision.{type Remote, Remote}
-import albedo/harness/location
+import albedo/harness/sdk/hosts
 import albedo/harness/sdk/image
 import albedo/harness/sdk/kernel.{type Job} as sdk_kernel
+import albedo/harness/sdk/location
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/store
 import albedo/harness/ssh
@@ -983,10 +984,10 @@ fn place(
           let remote = Remote(host.commands, target)
           Ok(#(path, Ok(host.home <> remote_runs), Some(Probed(remote))))
         }
-        Error(ssh.Unsupported(_) as failure) ->
-          Error(Unavailable(ssh.describe(target, failure)))
+        Error(hosts.Unsupported(_) as failure) ->
+          Error(Unavailable(hosts.describe(target, failure)))
         Error(failure) -> {
-          let fresh = Error(Unavailable(ssh.describe(target, failure)))
+          let fresh = Error(Unavailable(hosts.describe(target, failure)))
           Ok(#(path, fresh, Some(Unprobed(target))))
         }
       }

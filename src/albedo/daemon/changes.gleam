@@ -15,7 +15,8 @@
 
 import albedo/daemon/disk
 import albedo/daemon/folders
-import albedo/harness/location
+import albedo/harness/sdk/hosts
+import albedo/harness/sdk/location
 import albedo/harness/ssh
 import albedo/harness/vcs
 import albedo_bytes/scalars
@@ -932,7 +933,7 @@ fn remote_find(
       #("dir", json.string(dir)),
       #("plans", json.object([])),
     ])
-  use answer <- result.try(gather(host, request, location.exists_ms))
+  use answer <- result.try(gather(host, request, hosts.exists_ms))
   let decoder = {
     use directory <- decode.field("directory", decode.bool)
     use exists <- decode.optional_field(

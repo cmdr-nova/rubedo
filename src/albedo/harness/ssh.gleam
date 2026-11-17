@@ -3,10 +3,18 @@
 //// what the host is. The daemon's kernels, the `/hosts` routes and the
 //// model's own `remote.connect()` share the same control sockets.
 //// robot-docs/kernel.md has the remote section.
+////
+//// Every operation is the host's. The values they answer with, a host's
+//// `Failure` and `Observation`, are the SDK's (`sdk/hosts`), so extensions
+//// read them through the `hosts` capability core's `locations` builds.
 
 import albedo/harness/kernel/environment
 import albedo/harness/kernel/python_tree
 import albedo/harness/process_name
+import albedo/harness/sdk/hosts.{
+  type Failure, type Observation, NeedsAuth, Observation, Unreachable,
+  Unsupported, Warming,
+}
 import albedo_clock
 import albedo_ports
 import albedo_process/actor_call
@@ -54,15 +62,6 @@ pub type Commands {
   )
 }
 
-pub type Failure {
-  /// ssh needs a person: a passphrase, a second factor, a new host key.
-  NeedsAuth(detail: String, control: String)
-  Unreachable(String)
-  Unsupported(String)
-  /// The probe is still running.
-  Warming
-}
-
 /// Seconds a caller that needs the host waits for its probe: connecting,
 /// and staging the bundle the first time.
 pub const boot_wait_ms = 150_000
@@ -88,28 +87,7 @@ pub fn known(target: String) -> Result(Host, Failure) {
 pub fn home(target: String) -> Result(String, String) {
   ready(target, 30_000)
   |> result.map(fn(host) { host.home })
-  |> result.map_error(describe(target, _))
-}
-
-/// What a refusal says about a host that is not ready.
-pub fn describe(target: String, failure: Failure) -> String {
-  case failure {
-    NeedsAuth(detail, _) -> target <> " needs you to sign in: " <> detail
-    Unreachable(detail) -> "can't reach " <> target <> ": " <> detail
-    Unsupported(detail) -> target <> " can't run albedo's kernel: " <> detail
-    Warming -> "still connecting to " <> target
-  }
-}
-
-pub type Observation {
-  Observation(
-    target: String,
-    state: String,
-    detail: Option(String),
-    host: Option(Host),
-    control: Option(String),
-    step: Option(String),
-  )
+  |> result.map_error(hosts.describe(target, _))
 }
 
 /// Read cached facts without starting a probe, or explicitly start/join one.
@@ -119,7 +97,8 @@ pub fn observe(target: String, start: Bool) -> Observation {
     Error(probing) -> #(Error(Warming), probing)
   }
   case answer {
-    Ok(host) -> Observation(target, "ready", None, Some(host), None, None)
+    Ok(host) ->
+      Observation(target, "ready", None, Some(facts(host)), None, None)
     Error(NeedsAuth(detail, control)) ->
       Observation(target, "needs_auth", Some(detail), None, Some(control), None)
     Error(Unreachable(detail)) ->
@@ -146,6 +125,11 @@ pub fn observe(target: String, start: Bool) -> Observation {
         },
       )
   }
+}
+
+/// What a ready host's probe found, as an observation shows it.
+fn facts(host: Host) -> hosts.Facts {
+  hosts.Facts(os: host.os, arch: host.arch, home: host.home, cpus: host.cpus)
 }
 
 /// The `Host` names of ~/.ssh/config and its includes, patterns left out.

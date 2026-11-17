@@ -1,5 +1,5 @@
-import albedo/harness/location
-import albedo/harness/ssh
+import albedo/harness/sdk/hosts.{type Hosts}
+import albedo/harness/sdk/location
 import albedo_clock
 import gleam/erlang/process
 import gleam/int
@@ -11,16 +11,16 @@ pub type Presence {
   Here
   Gone
   /// Its host did not answer, so whether the folder exists is unknown.
-  Unknown(target: String, why: ssh.Failure)
+  Unknown(target: String, why: hosts.Failure)
 }
 
-/// A remote member is asked on its host; `wait_ms` bounds the wait for a
-/// host that is not ready yet.
-fn presence(member: String, wait_ms: Int) -> Presence {
+/// A remote member is asked on its host through `reach`; `wait_ms` bounds
+/// the wait for a host that is not ready yet.
+fn presence(reach: Hosts, member: String, wait_ms: Int) -> Presence {
   case location.parse(member) {
     Error(_) -> Here
     Ok(at) ->
-      case location.exists(at, wait_ms) {
+      case reach.exists(at, wait_ms) {
         Ok(True) -> Here
         Ok(False) -> Gone
         Error(why) ->
@@ -33,24 +33,27 @@ fn presence(member: String, wait_ms: Int) -> Presence {
 /// wait side by side rather than one after another. A check still running at
 /// the deadline (it crashed, or the machine is starved) is ended, so no late
 /// answer lands in the caller's mailbox, and reads as unreachable.
-pub fn presences(members: List(String), wait_ms: Int) -> List(Presence) {
+pub fn presences(
+  reach: Hosts,
+  members: List(String),
+  wait_ms: Int,
+) -> List(Presence) {
   let started =
     list.map(members, fn(member) {
       let answer = process.new_subject()
       let check =
         process.spawn_unlinked(fn() {
-          process.send(answer, presence(member, wait_ms))
+          process.send(answer, presence(reach, member, wait_ms))
         })
       #(member, answer, check)
     })
-  let deadline =
-    albedo_clock.monotonic_ms() + wait_ms + location.exists_ms + 1000
+  let deadline = albedo_clock.monotonic_ms() + wait_ms + hosts.exists_ms + 1000
   list.map(started, fn(started) {
     let #(member, answer, check) = started
     process.receive(answer, int.max(0, deadline - albedo_clock.monotonic_ms()))
     |> result.lazy_unwrap(fn() {
       process.kill(check)
-      Unknown(member, ssh.Unreachable("the check did not answer in time"))
+      Unknown(member, hosts.Unreachable("the check did not answer in time"))
     })
   })
 }

@@ -5,7 +5,7 @@
 //// the same wire conventions. `albedo_web` reads Accept headers and makes
 //// content validators, and `albedo_clock.format_rfc3339` writes timestamps.
 
-import albedo/harness/ssh
+import albedo/harness/sdk/hosts
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_json
@@ -33,7 +33,7 @@ import gleam/uri
 import mist
 
 /// Canonical cached host facts, shared by core and extension resources.
-pub fn host(observation: ssh.Observation) -> json.Json {
+pub fn host(observation: hosts.Observation) -> json.Json {
   json.object([
     #("target", json.string(observation.target)),
     #("state", json.string(observation.state)),

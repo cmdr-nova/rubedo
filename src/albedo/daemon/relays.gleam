@@ -6,7 +6,8 @@
 //// forwarded mail (`daemon/forwarding.gleam`) both talk through it.
 
 import albedo/daemon/transfers.{type Refusal, Refusal}
-import albedo/harness/location
+import albedo/harness/sdk/hosts
+import albedo/harness/sdk/location
 import albedo/harness/sdk/transfer
 import albedo/harness/ssh
 import albedo_clock
@@ -121,9 +122,9 @@ pub fn connect(
     ssh.ready(ssh_target, ssh_ms)
     |> result.map_error(fn(failure) {
       case failure {
-        ssh.Unsupported(_) ->
-          Refused(Refusal("host_unsupported", ssh.describe(host, failure)))
-        _ -> Transport(ssh.describe(host, failure))
+        hosts.Unsupported(_) ->
+          Refused(Refusal("host_unsupported", hosts.describe(host, failure)))
+        _ -> Transport(hosts.describe(host, failure))
       }
     }),
   )

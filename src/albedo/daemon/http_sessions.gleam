@@ -34,7 +34,7 @@ import albedo/daemon/turn
 import albedo/daemon/uploads
 import albedo/daemon/usage
 import albedo/harness/capability_catalog
-import albedo/harness/location
+import albedo/harness/locations
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/sdk/cache_ttl
@@ -43,6 +43,7 @@ import albedo/harness/sdk/extension
 import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/image
+import albedo/harness/sdk/location
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/skills/catalog as skills
 import albedo/harness/sdk/skills/mentions
@@ -348,7 +349,7 @@ fn acp_creation(
       use catalogues <- result.try(case fresh {
         None -> Ok([])
         Some(_) ->
-          case location.workspace(workspace) {
+          case locations.workspace(workspace) {
             Ok(at) ->
               http_acp.validate_and_probe_overlay(
                 installed,

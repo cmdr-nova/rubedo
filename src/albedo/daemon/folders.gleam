@@ -7,7 +7,8 @@
 
 import albedo/daemon/disk
 import albedo/harness/languages.{type Language}
-import albedo/harness/location
+import albedo/harness/sdk/hosts
+import albedo/harness/sdk/location
 import albedo/harness/ssh
 import albedo/harness/vcs
 import albedo_bytes/scalars
@@ -576,19 +577,19 @@ fn command(command: vcs.Command) -> Json {
 
 /// A host without a ready probe answers with the probe's state, so the
 /// picker can show it on the row.
-pub fn unreachable(target: String, why: ssh.Failure) -> Failure {
+pub fn unreachable(target: String, why: hosts.Failure) -> Failure {
   let #(state, extra) = case why {
-    ssh.NeedsAuth(_, control) -> #("needs_auth", [
+    hosts.NeedsAuth(_, control) -> #("needs_auth", [
       #("control_path", json.string(control)),
     ])
-    ssh.Unreachable(_) -> #("unreachable", [])
-    ssh.Unsupported(_) -> #("unsupported", [])
-    ssh.Warming -> #("warming", [])
+    hosts.Unreachable(_) -> #("unreachable", [])
+    hosts.Unsupported(_) -> #("unsupported", [])
+    hosts.Warming -> #("warming", [])
   }
   #(
     503,
     json.object([
-      #("error", json.string(ssh.describe(target, why))),
+      #("error", json.string(hosts.describe(target, why))),
       #("host", json.string(target)),
       #("state", json.string(state)),
       ..extra

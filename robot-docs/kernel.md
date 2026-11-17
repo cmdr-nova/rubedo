@@ -62,7 +62,11 @@ The modules in that directory divide the work as follows:
 - [`kernel/kernel_command`](../src/albedo/harness/kernel/kernel_command.gleam)
   declares `/kernel` and its client bindings.
 - [`kernel/place`](../src/albedo/harness/kernel/place.gleam) tells the model
-  where a remote session's kernel runs.
+  where a remote session's kernel runs. Remote kernels reach their host through
+  core's [`ssh`](../src/albedo/harness/ssh.gleam), which answers with the SDK's
+  [`sdk/hosts`](../src/albedo/harness/sdk/hosts.gleam) values; extensions reach
+  hosts only through the `hosts`
+  [capability](extensions.md#extension-capabilities).
 - [`kernel/transfer`](../src/albedo/harness/kernel/transfer.gleam) declares the
   kernel tables for session transfer. `daemon/transfer.adapters` lists it after
   the core adapter. Its owner name `python` and its table versions are on the

@@ -14,12 +14,13 @@ import albedo/daemon/registry.{type Config, type Message}
 import albedo/daemon/session
 import albedo/daemon/session_activity
 import albedo/daemon/session_lookup
-import albedo/harness/location
+import albedo/harness/locations
 import albedo/harness/runtime
 import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/history
 import albedo/harness/sdk/http_api as sdk_http_api
+import albedo/harness/sdk/location
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import gleam/bytes_tree
@@ -269,7 +270,7 @@ pub fn attach(
     )
     use _ <- result.try(
       case
-        location.workspace(attach.workspace)
+        locations.workspace(attach.workspace)
         |> result.map(location.to_string)
       {
         Ok(workspace) if workspace == info.cwd -> Ok(Nil)

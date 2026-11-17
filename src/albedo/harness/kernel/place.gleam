@@ -2,7 +2,8 @@
 //// daemon's own machine: paths, `run` jobs and the kernel's view of the
 //// filesystem are that host's.
 
-import albedo/harness/location
+import albedo/harness/sdk/hosts
+import albedo/harness/sdk/location
 import albedo/harness/ssh
 
 /// One line for a session at a remote location, nothing for a local one.
@@ -22,7 +23,7 @@ pub fn context(workspace: String) -> Result(String, String) {
 fn line(
   target: String,
   path: String,
-  host: Result(ssh.Host, ssh.Failure),
+  host: Result(ssh.Host, hosts.Failure),
 ) -> String {
   let machine = case host {
     Ok(host) -> target <> " (" <> host.os <> " " <> host.arch <> ")"

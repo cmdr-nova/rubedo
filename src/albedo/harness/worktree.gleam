@@ -1,8 +1,8 @@
 import albedo/daemon/bus
 import albedo/harness/local_run
-import albedo/harness/location
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/local_command
+import albedo/harness/sdk/location
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store

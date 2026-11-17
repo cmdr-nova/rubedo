@@ -1,6 +1,7 @@
 //// The supervised session registry owns lifecycle, admission, schedules, and maintenance.
 
 import albedo/daemon/lifecycle
+import albedo/harness/locations
 import albedo/harness/sdk/family as families
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter as mail_value
@@ -46,12 +47,12 @@ import albedo/daemon/usage
 import albedo/harness/kernel as python
 import albedo/harness/kernel/link
 import albedo/harness/kernel/migrations/cell_images
-import albedo/harness/location
 import albedo/harness/runtime
 import albedo/harness/sdk/credentials
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/history as stored_history
+import albedo/harness/sdk/location
 import albedo/harness/sdk/migration
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/profiles as configuration
@@ -224,7 +225,7 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
     Create(cwd, provider, model, reply) -> {
       let created = {
         use workspace <- result.try(
-          location.workspace(cwd)
+          locations.workspace(cwd)
           |> result.map_error(fn(failure) { failure.detail }),
         )
         use provider <- result.try(
@@ -1265,7 +1266,7 @@ fn create_peer(
     _ -> cwd
   }
   use workspace <- result.try(
-    location.workspace(requested_cwd)
+    locations.workspace(requested_cwd)
     |> result.map_error(fn(failure) { failure.detail }),
   )
   use #(provider, selected_model) <- result.try(
@@ -1346,7 +1347,7 @@ fn create_child(
   use resolved_cwd <- result.try(case string.trim(cwd) {
     "" -> Ok("")
     given ->
-      location.workspace(given)
+      locations.workspace(given)
       |> result.map(location.to_string)
       |> result.map_error(fn(failure) { failure.detail })
   })
@@ -1760,7 +1761,7 @@ fn create_checked(
           cyber_access,
         ) -> {
           use workspace <- result.try(
-            location.workspace(workspace)
+            locations.workspace(workspace)
             |> result.map_error(refusal.workspace),
           )
           use provider <- result.try({
@@ -1812,7 +1813,7 @@ fn create_checked(
         }
         session_creation.AcpSession(workspace, _, _) -> {
           use workspace <- result.try(
-            location.workspace(workspace)
+            locations.workspace(workspace)
             |> result.map_error(refusal.workspace),
           )
           use provider <- result.try(

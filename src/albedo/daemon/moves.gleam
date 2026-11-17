@@ -16,11 +16,11 @@ import albedo/daemon/mail
 import albedo/daemon/relays
 import albedo/daemon/transfers.{type Refusal, Refusal}
 import albedo/daemon/webhook_intake
-import albedo/harness/location
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/family
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter as mail_value
+import albedo/harness/sdk/location
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store

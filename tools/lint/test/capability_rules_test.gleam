@@ -50,7 +50,7 @@ pub fn main() {
       }
     })
   let assert Ok(table) = capability_table.load(real)
-  let assert 18 = list.length(table.names)
+  let assert 19 = list.length(table.names)
   let entries =
     list.flatten([table.fields, table.functions, table.session_functions])
   let assert True =
@@ -941,6 +941,43 @@ pub fn main() {
       "extension.CommandPlugin([command.Command(\"/x\", \"\", [], False, False, False, None, fn(ctx, _, _) { ctx.selection.raise_cap(\"m\", True) })])",
       "uses:",
     ),
+    0,
+  )
+  // The hosts workspaces live on are a capability on a service's `Daemon`
+  // and on a preparation, a legacy `ManagedPlugin`'s included.
+  check(
+    root,
+    "alpha/extension.gleam",
+    "import albedo/harness/sdk/service\npub fn plugin() { service.json(1024, fn(daemon, path, request) { daemon.hosts.observe(\"h\", False) }) }",
+    1,
+  )
+  check(
+    root,
+    "alpha/extension.gleam",
+    sdk
+      <> "pub fn plugin() { extension.ManagedPlugin(fn(preparation) { preparation.hosts.workspace(\"/\") Ok(extension.empty()) }) }",
+    1,
+  )
+  check(
+    root,
+    "alpha/extension.gleam",
+    sdk
+      <> declare
+      <> "pub const uses = [capability.Hosts]\n"
+      <> build(
+      "alpha",
+      "alpha",
+      "extension.ManagedPlugin(fn(preparation) { preparation.hosts.workspace(\"/\") Ok(extension.empty()) })",
+      "uses:",
+    ),
+    0,
+  )
+  // A session's own preferences, project files and instructions are plain.
+  check(
+    root,
+    "alpha/extension.gleam",
+    sdk
+      <> "pub fn plugin() { extension.ManagedPlugin(fn(preparation) { preparation.instructions(\"/\") preparation.project_files() preparation.preferences() Ok(extension.empty()) }) }",
     0,
   )
 

@@ -10,6 +10,7 @@ import albedo/harness/capability_preferences
 import albedo/harness/instruction_files
 import albedo/harness/kernel/base
 import albedo/harness/kernel/tool as cell_tool
+import albedo/harness/locations
 import albedo/harness/project_files
 import albedo/harness/sdk/client_api
 import albedo/harness/sdk/command
@@ -584,6 +585,7 @@ pub fn prepare(
               session,
             ))
           },
+          locations.capability(),
           extension.session_storage_of(candidate, ledger, session),
         ),
         candidate,

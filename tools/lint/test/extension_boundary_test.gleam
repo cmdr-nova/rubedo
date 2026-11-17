@@ -59,8 +59,17 @@ pub fn main() {
     root,
     extension_harness_import.rule,
     "alpha/imports.gleam",
-    "import albedo/harness/sdk/http\nimport albedo/harness/extensions/alpha/helper\nimport albedo/harness/location\nimport albedo/harness/ssh\nimport albedo/harness/worktree\nimport albedo/harness/sdk/compaction\nimport albedo/harness/sdk/cache_ttl\nimport albedo/harness/sdk/capabilities\nimport albedo/harness/sdk/kernel\nimport albedo/harness/sdk/selection\nimport albedo/harness/sdk/skills/catalog",
+    "import albedo/harness/sdk/http\nimport albedo/harness/extensions/alpha/helper\nimport albedo/harness/sdk/location\nimport albedo/harness/sdk/hosts\nimport albedo/harness/worktree\nimport albedo/harness/sdk/compaction\nimport albedo/harness/sdk/cache_ttl\nimport albedo/harness/sdk/capabilities\nimport albedo/harness/sdk/kernel\nimport albedo/harness/sdk/selection\nimport albedo/harness/sdk/skills/catalog",
     0,
+  )
+  // Workspace and host checks reach extensions through the `hosts`
+  // capability, not imports.
+  check(
+    root,
+    extension_harness_import.rule,
+    "alpha/imports.gleam",
+    "import albedo/harness/location\nimport albedo/harness/locations\nimport albedo/harness/ssh",
+    3,
   )
   // A session's project files, instructions and preferences reach a
   // preparation through `extension.Preparation`, not imports.

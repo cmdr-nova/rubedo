@@ -17,8 +17,9 @@ import albedo/daemon/stream_trace
 import albedo/daemon/tool_progress
 import albedo/daemon/usage
 import albedo/daemon/usage_hours
-import albedo/harness/location
+import albedo/harness/locations
 import albedo/harness/sdk/http_api as sdk_http_api
+import albedo/harness/sdk/location
 import albedo/harness/vcs
 import albedo_clock
 import albedo_model as types
@@ -61,7 +62,7 @@ pub fn summary_fields(capture: session.Capture) -> List(#(String, json.Json)) {
       "location",
       location.parse(capture.info.cwd)
         |> result.unwrap(location.Local(capture.info.cwd))
-        |> location.to_json,
+        |> locations.to_json,
     ),
     #("root_id", json.string(capture.family.root_id)),
     #(
@@ -170,7 +171,7 @@ pub fn summary(
       "location",
       location.parse(info.cwd)
         |> result.unwrap(location.Local(info.cwd))
-        |> location.to_json,
+        |> locations.to_json,
     ),
     #("root_id", json.string(durable.family.root_id)),
     #(

@@ -10,10 +10,12 @@ import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/follow
 import albedo/harness/sdk/hook
 import albedo/harness/sdk/host
+import albedo/harness/sdk/hosts
 import albedo/harness/sdk/imagegen
 import albedo/harness/sdk/input
 import albedo/harness/sdk/kernel
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
+import albedo/harness/sdk/location
 import albedo/harness/sdk/mail
 import albedo/harness/sdk/migration
 import albedo/harness/sdk/model_lists
@@ -242,6 +244,10 @@ pub type Preparation {
     /// the files in the workspace's project files, that home, and albedo's
     /// built-in ones, and keeps those the session's preferences select.
     instructions: fn(String) -> Result(#(String, List(String)), String),
+    /// The hosts workspaces live on, reached over ssh (`sdk/hosts`). A
+    /// session opening must not wait on a host, so ask `exists` with a wait
+    /// of 0 here.
+    hosts: hosts.Hosts,
     /// The store scoped to the extension that prepares.
     storage: storage.Storage,
   )
@@ -882,6 +888,8 @@ pub type Daemon {
     /// one inside the `command.KernelRead` of the session it names, with the
     /// kernel that operation hands over.
     kernel_jobs: kernel.Jobs,
+    /// The hosts workspaces live on, reached over ssh (`sdk/hosts`).
+    hosts: hosts.Hosts,
     /// The store scoped to the extension whose service handles the request.
     /// `service` sets it before calling the handler.
     storage: storage.Storage,
@@ -1283,6 +1291,7 @@ pub fn gate_daemon(daemon: Daemon, extension: Extension) -> Daemon {
         read: fn(_, _, _, _, _) { Error(kernel.Unavailable(refusal())) },
       )
     },
+    hosts: gated_hosts(extension, daemon.hosts),
   )
 }
 
@@ -1304,6 +1313,28 @@ pub fn gate_preparation(
       fn() { Error(refusal()) }
     },
     intake_port: gated_port(extension, preparation.intake_port),
+    hosts: gated_hosts(extension, preparation.hosts),
+  )
+}
+
+/// `reach` unless `extension` declares `Hosts`: then a host observes as
+/// unreachable with the refusal as its detail, and a folder check or a
+/// workspace resolution answers the refusal.
+fn gated_hosts(extension: Extension, reach: hosts.Hosts) -> hosts.Hosts {
+  use refusal <- gate(extension, capability.Hosts, reach)
+  hosts.Hosts(
+    observe: fn(target, _) {
+      hosts.Observation(
+        target:,
+        state: "unreachable",
+        detail: Some(refusal()),
+        host: None,
+        control: None,
+        step: None,
+      )
+    },
+    exists: fn(_, _) { Error(hosts.Unreachable(refusal())) },
+    workspace: fn(_) { Error(location.Unavailable(refusal())) },
   )
 }
 
