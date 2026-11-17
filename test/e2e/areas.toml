@@ -64,14 +64,6 @@
   "move_checklist_test.py",
   "move_versions_test.py",
 ]
-"src/albedo/harness/extensions/*/transfer.gleam" = [
-  "transfer_test.py",
-  "transfer_activation_test.py",
-  "move_test.py",
-  "move_forward_test.py",
-  "move_checklist_test.py",
-  "move_versions_test.py",
-]
 "test/reference-daemon.sh" = ["move_versions_test.py", "downgrade_test.py"]
 "test/e2e/reference_support.py" = ["move_versions_test.py", "downgrade_test.py"]
 "test/e2e/_transfer_support.py" = [
@@ -370,9 +362,8 @@
   "compaction_progress_test.py",
   "integration_test.py",
 ]
-# Each extension directory's top module hands its constructors to the
+# Each extension package's top module hands its constructors to the
 # registry; token matching adds that extension's own scenarios.
-"src/albedo_ext_*.gleam" = ["extensions_test.py"]
 "packages/albedo_ext_*/src/albedo_ext_*.gleam" = ["extensions_test.py"]
 # Shared extension libraries: the LCM graph and strategy, the rolling
 # strategy snapcompact falls back to, and the models.dev catalogue.
@@ -386,15 +377,17 @@
   "compaction_test.py",
 ]
 "packages/albedo_models_dev/**" = ["model_catalogs_test.py", "daemon_test.py"]
-"src/albedo/harness/extensions/lcm/**" = [
+"packages/albedo_ext_lcm/src/albedo/harness/extensions/lcm/**" = [
   "compaction_progress_test.py",
   "lcm_preparation_test.py",
 ]
-"src/albedo/harness/extensions/rolling/**" = ["compaction_progress_test.py"]
+"packages/albedo_ext_rolling/src/albedo/harness/extensions/rolling/**" = [
+  "compaction_progress_test.py",
+]
 "packages/albedo_ext_notes/src/albedo/harness/extensions/notes/**" = [
   "compaction_progress_test.py",
 ]
-"src/albedo/harness/extensions/persistent_agent/**" = [
+"packages/albedo_ext_persistent_agent/src/albedo/harness/extensions/persistent_agent/**" = [
   "persistent_agent_test.py",
   "compaction_progress_test.py",
 ]

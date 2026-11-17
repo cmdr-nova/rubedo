@@ -85,10 +85,9 @@ An extension belongs to one directory, the module path
 `albedo/harness/extensions/<dir>/`, and to its top module, `albedo_ext_<dir>`,
 which exports every constructor the directory builds. The
 [registry](../src/albedo/harness/extensions.gleam) imports only these top
-modules. An extension that has moved into its workspace package
-`albedo_ext_<dir>` keeps both under the package's `src/`, such as
-[`packages/albedo_ext_checklist`](../packages/albedo_ext_checklist); the others
-keep them in albedo's `src/`
+modules. Every extension is the workspace package `albedo_ext_<dir>`, which
+keeps both under its `src/`, such as
+[`packages/albedo_ext_checklist`](../packages/albedo_ext_checklist)
 ([extension packages](workspace-packages.md#current-packages)). The package
 depends on what it imports and never on another extension;
 `test/packages.sh check` refuses such a dependency. Use the SDK's modules for

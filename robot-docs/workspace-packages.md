@@ -326,24 +326,26 @@ under that extension's handle
 rolling strategies need a store with core's tables, so their unit tests stay in
 albedo's `test/harness/`.
 
-Forty-five extensions are workspace packages, each named `albedo_ext_<dir>` for
-its directory. The tools are `browser`, `checklist`, `colab`, `cua`, `exa`,
-`files`, `git`, `hooks`, `instructions`, `jj`, `remote`, `view` and `worktrees`.
-The model providers are `anthropic_api`, `antigravity`, `bedrock`, `claude`,
-`codex`, `github_copilot`, `mistral`, `models`, `openai`, `opencode_go`,
-`opencode_zen`, `perplexity` and `vertex`. The features are `agents`,
-`artifacts`, `commands`, `discord`, `imagegen`, `links`, `mail`, `mcp`,
-`memory`, `notes`, `paperclips`, `proxy`, `run`, `schedule`, `skills`, `warm`,
-`web_search`, `webhooks` and `work`. The compaction extensions `lcm`,
-`persistent_agent`, `rolling` and `snapcompact` still live in albedo's `src/`.
-Each package depends on `albedo_sdk` and on the general packages, provider wire
-packages, shared libraries and Hex packages its modules import, and on no other
-extension; see [extensions](extensions.md#sdk-imports-and-native-bindings). Its
-top module, such as
+Every extension is a workspace package, named `albedo_ext_<dir>` for its
+directory, 49 in all. The tools are `browser`, `checklist`, `colab`, `cua`,
+`exa`, `files`, `git`, `hooks`, `instructions`, `jj`, `remote`, `view` and
+`worktrees`. The model providers are `anthropic_api`, `antigravity`, `bedrock`,
+`claude`, `codex`, `github_copilot`, `mistral`, `models`, `openai`,
+`opencode_go`, `opencode_zen`, `perplexity` and `vertex`. The features are
+`agents`, `artifacts`, `commands`, `discord`, `imagegen`, `links`, `mail`,
+`mcp`, `memory`, `notes`, `paperclips`, `proxy`, `run`, `schedule`, `skills`,
+`warm`, `web_search`, `webhooks` and `work`. The compaction extensions are
+`lcm`, `persistent_agent`, `rolling` and `snapcompact`. Of the extension code,
+albedo's `src/` keeps only the
+[extension registry](../src/albedo/harness/extensions.gleam). Each package
+depends on `albedo_sdk` and on the general packages, provider wire packages,
+shared libraries and Hex packages its modules import, and on no other extension;
+see [extensions](extensions.md#sdk-imports-and-native-bindings). Its top module,
+such as
 [`albedo_ext_checklist`](../packages/albedo_ext_checklist/src/albedo_ext_checklist.gleam),
 exports the constructors the registry installs.
 
-The moved extensions kept their modules' names: the source
+The extensions kept their modules' names: the source
 `packages/albedo_ext_checklist/src/albedo/harness/extensions/checklist/ledger.gleam`
 is still the module `albedo/harness/extensions/checklist/ledger`, and the atom
 `albedo@harness@extensions@checklist@ledger`. The boot and ready lists, test
@@ -369,13 +371,14 @@ code lives in. A unit test that needs no albedo module runs in the package's own
 `test/`, such as the hooks extension's `configured` cases, Colab's account
 choice, the providers' wire, stream and catalog tests, MCP's catalogue,
 connector, URL and parameter-header tests, memory's receipt test, and the
-imagegen admission lifecycle, with the Erlang fixtures only they use. A test
-that starts a store with core's table operations, installs host resources,
-imports several extensions, uses albedo's shared test helpers or end-to-end
-fixtures, or writes under albedo's home stays in albedo's `test/`, such as
-`worktree_vcs_test` for `git` and `jj`, the sign-in, rotation and Bedrock
-profile tests, the MCP client and ownership tests, which start
-`test/e2e/fake_mcp_server.py`, and memory's snapshot test.
+imagegen admission lifecycle, and persistent-agent's consolidation plan, with
+the Erlang fixtures only they use. A test that starts a store with core's table
+operations, installs host resources, imports several extensions, uses albedo's
+shared test helpers or end-to-end fixtures, or writes under albedo's home stays
+in albedo's `test/`, such as `worktree_vcs_test` for `git` and `jj`, the
+sign-in, rotation and Bedrock profile tests, the MCP client and ownership tests,
+which start `test/e2e/fake_mcp_server.py`, memory's snapshot test, and
+snapcompact's tests, which render frames through host resources.
 
 Two packages implement AWS protocols for the Bedrock extension.
 
@@ -416,20 +419,17 @@ lowest first:
    [extension registry](../src/albedo/harness/extensions.gleam), which installs
    every extension. It may depend on every package. The registry imports each
    extension through its top module `albedo_ext_<dir>`, the module an extension
-   package is named after, which exports the directory's constructors. Until a
-   directory moves into its package, its top module lives in albedo's `src/`.
+   package is named after, which exports the directory's constructors.
 
 Today `albedo_sdk`, `albedo_model`, `albedo_model_stream`, and the provider wire
 packages `albedo_openai`, `albedo_anthropic` and `albedo_gemini` are in the
 second layer, the shared libraries `albedo_models_dev`, `albedo_lcm` and
 `albedo_rolling` and the [extension packages](#current-packages) in the third,
 and every other package in the first. The compiler holds the SDK below albedo:
-an import of an albedo module from it fails to build. The extensions that have
-not moved still live in albedo's `src/`, where the
-[extension boundary rules](gleam-lint.md#extension-boundary-review) keep the
-same layering between modules. When they move into packages, the compiler and
-the checks below hold the layers for them, and the lint follows them by module
-path ([code in workspace packages](gleam-lint.md#code-in-workspace-packages)).
+an import of an albedo module from it fails to build. The compiler and the
+checks below hold the same layers for every extension package, and the lint
+follows extensions by module path
+([code in workspace packages](gleam-lint.md#code-in-workspace-packages)).
 
 ### Enforcement
 
@@ -489,6 +489,18 @@ albedo_lcm       -> albedo_clock, albedo_model, albedo_process, albedo_sdk
 albedo_rolling   -> albedo_model, albedo_sdk
 albedo_ext_<dir> -> albedo_sdk, and the general packages, provider packages
                     and shared libraries its gleam.toml names
+albedo           -> every package above
+```
+
+The shared libraries have these users:
+
+```
+albedo_models_dev <- albedo_ext_models and the provider extensions
+                     anthropic_api, antigravity, bedrock, claude, codex,
+                     github_copilot, mistral, openai, opencode_go,
+                     opencode_zen and perplexity
+albedo_lcm        <- albedo_ext_lcm, albedo_ext_persistent_agent
+albedo_rolling    <- albedo_ext_rolling, albedo_ext_snapcompact
 ```
 
 A package below the SDK cannot call it, and no package can call albedo's own

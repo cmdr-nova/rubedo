@@ -51,6 +51,7 @@ albedo_ext_hooks = { path = "packages/albedo_ext_hooks" }
 albedo_ext_imagegen = { path = "packages/albedo_ext_imagegen" }
 albedo_ext_instructions = { path = "packages/albedo_ext_instructions" }
 albedo_ext_jj = { path = "packages/albedo_ext_jj" }
+albedo_ext_lcm = { path = "packages/albedo_ext_lcm" }
 albedo_ext_links = { path = "packages/albedo_ext_links" }
 albedo_ext_mail = { path = "packages/albedo_ext_mail" }
 albedo_ext_mcp = { path = "packages/albedo_ext_mcp" }
@@ -63,11 +64,14 @@ albedo_ext_opencode_go = { path = "packages/albedo_ext_opencode_go" }
 albedo_ext_opencode_zen = { path = "packages/albedo_ext_opencode_zen" }
 albedo_ext_paperclips = { path = "packages/albedo_ext_paperclips" }
 albedo_ext_perplexity = { path = "packages/albedo_ext_perplexity" }
+albedo_ext_persistent_agent = { path = "packages/albedo_ext_persistent_agent" }
 albedo_ext_proxy = { path = "packages/albedo_ext_proxy" }
 albedo_ext_remote = { path = "packages/albedo_ext_remote" }
+albedo_ext_rolling = { path = "packages/albedo_ext_rolling" }
 albedo_ext_run = { path = "packages/albedo_ext_run" }
 albedo_ext_schedule = { path = "packages/albedo_ext_schedule" }
 albedo_ext_skills = { path = "packages/albedo_ext_skills" }
+albedo_ext_snapcompact = { path = "packages/albedo_ext_snapcompact" }
 albedo_ext_vertex = { path = "packages/albedo_ext_vertex" }
 albedo_ext_view = { path = "packages/albedo_ext_view" }
 albedo_ext_warm = { path = "packages/albedo_ext_warm" }

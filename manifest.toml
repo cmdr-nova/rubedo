@@ -32,6 +32,7 @@ packages = [
   { name = "albedo_ext_imagegen", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_model", "albedo_process", "albedo_protect", "albedo_sdk", "gleam_erlang", "gleam_json", "gleam_stdlib"], source = "local", path = "packages/albedo_ext_imagegen" },
   { name = "albedo_ext_instructions", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_env", "albedo_sdk", "gleam_stdlib"], source = "local", path = "packages/albedo_ext_instructions" },
   { name = "albedo_ext_jj", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_sdk", "gleam_stdlib"], source = "local", path = "packages/albedo_ext_jj" },
+  { name = "albedo_ext_lcm", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_lcm", "albedo_sdk", "gleam_json", "gleam_stdlib"], source = "local", path = "packages/albedo_ext_lcm" },
   { name = "albedo_ext_links", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_clock", "albedo_sdk", "albedo_web", "gleam_erlang", "gleam_http", "gleam_json", "gleam_stdlib", "mist", "sqlight"], source = "local", path = "packages/albedo_ext_links" },
   { name = "albedo_ext_mail", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_sdk", "gleam_http", "gleam_json", "gleam_stdlib", "mist"], source = "local", path = "packages/albedo_ext_mail" },
   { name = "albedo_ext_mcp", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_clock", "albedo_env", "albedo_file", "albedo_http", "albedo_model", "albedo_ports", "albedo_process", "albedo_protect", "albedo_sdk", "albedo_sse", "gleam_erlang", "gleam_json", "gleam_stdlib", "sqlight"], source = "local", path = "packages/albedo_ext_mcp" },
@@ -44,11 +45,14 @@ packages = [
   { name = "albedo_ext_opencode_zen", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_env", "albedo_model", "albedo_models_dev", "albedo_openai", "albedo_sdk", "gleam_json", "gleam_stdlib"], source = "local", path = "packages/albedo_ext_opencode_zen" },
   { name = "albedo_ext_paperclips", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_sdk", "gleam_http", "gleam_json", "gleam_stdlib", "mist", "sqlight"], source = "local", path = "packages/albedo_ext_paperclips" },
   { name = "albedo_ext_perplexity", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_env", "albedo_http", "albedo_model", "albedo_models_dev", "albedo_openai", "albedo_sdk", "gleam_json", "gleam_stdlib"], source = "local", path = "packages/albedo_ext_perplexity" },
+  { name = "albedo_ext_persistent_agent", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_clock", "albedo_lcm", "albedo_model", "albedo_process", "albedo_sdk", "gleam_stdlib", "sqlight"], source = "local", path = "packages/albedo_ext_persistent_agent" },
   { name = "albedo_ext_proxy", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_clock", "albedo_env", "albedo_model", "albedo_sdk", "gleam_erlang", "gleam_http", "gleam_json", "gleam_otp", "gleam_stdlib", "mist"], source = "local", path = "packages/albedo_ext_proxy" },
   { name = "albedo_ext_remote", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_sdk", "gleam_stdlib"], source = "local", path = "packages/albedo_ext_remote" },
+  { name = "albedo_ext_rolling", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_rolling", "albedo_sdk", "gleam_stdlib", "sqlight"], source = "local", path = "packages/albedo_ext_rolling" },
   { name = "albedo_ext_run", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_sdk", "gleam_http", "gleam_json", "gleam_stdlib", "mist"], source = "local", path = "packages/albedo_ext_run" },
   { name = "albedo_ext_schedule", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_clock", "albedo_sdk", "gleam_http", "gleam_json", "gleam_stdlib", "mist", "sqlight"], source = "local", path = "packages/albedo_ext_schedule" },
   { name = "albedo_ext_skills", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_clock", "albedo_sdk", "gleam_http", "gleam_json", "gleam_stdlib", "mist", "sqlight"], source = "local", path = "packages/albedo_ext_skills" },
+  { name = "albedo_ext_snapcompact", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_bytes", "albedo_clock", "albedo_file", "albedo_model", "albedo_rolling", "albedo_sdk", "gleam_json", "gleam_stdlib", "sqlight"], source = "local", path = "packages/albedo_ext_snapcompact" },
   { name = "albedo_ext_vertex", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_clock", "albedo_env", "albedo_file", "albedo_gemini", "albedo_http", "albedo_jwt", "albedo_model", "albedo_openai", "albedo_sdk", "gleam_json", "gleam_stdlib"], source = "local", path = "packages/albedo_ext_vertex" },
   { name = "albedo_ext_view", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_sdk", "gleam_stdlib"], source = "local", path = "packages/albedo_ext_view" },
   { name = "albedo_ext_warm", version = "0.1.0", build_tools = ["gleam"], requirements = ["albedo_clock", "albedo_model", "albedo_sdk", "gleam_erlang", "gleam_stdlib"], source = "local", path = "packages/albedo_ext_warm" },
@@ -122,6 +126,7 @@ albedo_ext_hooks = { path = "packages/albedo_ext_hooks" }
 albedo_ext_imagegen = { path = "packages/albedo_ext_imagegen" }
 albedo_ext_instructions = { path = "packages/albedo_ext_instructions" }
 albedo_ext_jj = { path = "packages/albedo_ext_jj" }
+albedo_ext_lcm = { path = "packages/albedo_ext_lcm" }
 albedo_ext_links = { path = "packages/albedo_ext_links" }
 albedo_ext_mail = { path = "packages/albedo_ext_mail" }
 albedo_ext_mcp = { path = "packages/albedo_ext_mcp" }
@@ -134,11 +139,14 @@ albedo_ext_opencode_go = { path = "packages/albedo_ext_opencode_go" }
 albedo_ext_opencode_zen = { path = "packages/albedo_ext_opencode_zen" }
 albedo_ext_paperclips = { path = "packages/albedo_ext_paperclips" }
 albedo_ext_perplexity = { path = "packages/albedo_ext_perplexity" }
+albedo_ext_persistent_agent = { path = "packages/albedo_ext_persistent_agent" }
 albedo_ext_proxy = { path = "packages/albedo_ext_proxy" }
 albedo_ext_remote = { path = "packages/albedo_ext_remote" }
+albedo_ext_rolling = { path = "packages/albedo_ext_rolling" }
 albedo_ext_run = { path = "packages/albedo_ext_run" }
 albedo_ext_schedule = { path = "packages/albedo_ext_schedule" }
 albedo_ext_skills = { path = "packages/albedo_ext_skills" }
+albedo_ext_snapcompact = { path = "packages/albedo_ext_snapcompact" }
 albedo_ext_vertex = { path = "packages/albedo_ext_vertex" }
 albedo_ext_view = { path = "packages/albedo_ext_view" }
 albedo_ext_warm = { path = "packages/albedo_ext_warm" }

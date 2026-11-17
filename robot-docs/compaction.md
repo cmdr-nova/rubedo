@@ -64,7 +64,7 @@ The `/compact` command can retain the active strategy or switch to
 describes an idle session and preserves the transcript. See
 [`commands/extension.gleam`](../packages/albedo_ext_commands/src/albedo/harness/extensions/commands/extension.gleam).
 
-[`snapcompact`](../src/albedo/harness/extensions/snapcompact/extension.gleam)
+[`snapcompact`](../packages/albedo_ext_snapcompact/src/albedo/harness/extensions/snapcompact/extension.gleam)
 can represent earlier conversation as rendered frames or serialized text, with a
 verbatim tail. Its memory extension exposes `transcript.grep` and
 `transcript.read` to retrieve transcript rows. Its defaults are an 80% trigger,
@@ -93,7 +93,7 @@ Input names sort in chunk order. `sdk/renderer` finds the binary, sets the
 The other strategies have their own state and configuration in
 [`rolling`](../packages/albedo_rolling/src/albedo_rolling.gleam),
 [`coding-lcm`](../packages/albedo_lcm/src/albedo_lcm.gleam), and
-[`persistent-agent`](../src/albedo/harness/extensions/persistent_agent/extension.gleam).
+[`persistent-agent`](../packages/albedo_ext_persistent_agent/src/albedo/harness/extensions/persistent_agent/extension.gleam).
 Their implementation, rather than snapcompact's defaults, determines their
 behavior. When the model reads no images, snapcompact runs rolling's strategy as
 its text fallback, and that strategy keeps its summary in rolling's table under
@@ -101,8 +101,8 @@ rolling's storage handle. See
 [shared library tables](extensions.md#shared-library-tables).
 
 `coding-lcm` and `persistent-agent` share the LCM summary graph. The
-[`lcm-memory`](../src/albedo/harness/extensions/lcm/memory.gleam) extension
-follows forks and rewinds for that graph through a
+[`lcm-memory`](../packages/albedo_ext_lcm/src/albedo/harness/extensions/lcm/memory.gleam)
+extension follows forks and rewinds for that graph through a
 [`FollowPlugin`](plugins.md#daemon-contributions), whichever strategy is active.
 A fork copies the nodes whose whole source span it keeps. A rewind drops the
 nodes that reach past the cut, and their complete children become the frontier
@@ -124,7 +124,7 @@ trusted sizes only: measured ones, and estimates once their correction has
 settled from reported usage. Memories written before sizes were linked, priced
 with a provisional correction, never start a consolidation by themselves. A pass
 sizes the whole frontier, the batches it takes, and once the memories it leaves.
-[`consolidation.plan`](../src/albedo/harness/extensions/persistent_agent/consolidation.gleam)
+[`consolidation.plan`](../packages/albedo_ext_persistent_agent/src/albedo/harness/extensions/persistent_agent/consolidation.gleam)
 picks the batches oldest first: four consecutive memories of one level merge
 into one a level up, and adjacent pairs merge only when no such group is left.
 It counts each batch as saving half of itself and stops once that covers the

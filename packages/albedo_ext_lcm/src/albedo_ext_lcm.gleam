@@ -1,7 +1,6 @@
-//// The lcm extension directory's constructors, which the extension
-//// registry installs (`albedo/harness/extensions`). The registry imports
-//// only this module, so the directory can become the package
-//// `albedo_ext_lcm` with the same top module.
+//// The lcm extension's top module. It exports the constructors the
+//// extension registry (`albedo/harness/extensions`) installs, and the
+//// registry imports only this module.
 
 import albedo/harness/extensions/lcm/extension as lcm
 import albedo/harness/extensions/lcm/memory as lcm_memory
