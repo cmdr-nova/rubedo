@@ -315,8 +315,14 @@ class ModelCatalogReloadTests(unittest.TestCase):
             ),
             (500000, 32000, ["low", "high"]),
         )
+        # Albedo's default, high, replaces the provider's.
+        self.assertEqual(
+            (newest["default_effort"], newest["default_effort_source"]),
+            ("high", "albedo"),
+        )
         # No effort listed means the model takes none, not a guessed default.
         self.assertEqual(small["efforts"], [])
+        self.assertIsNone(small["default_effort"])
 
 
 # exclusive: boots a fresh home whose settings name a loopback catalog
@@ -569,6 +575,7 @@ class CodexCachedCatalogTests(unittest.TestCase):
             self.assertEqual([item["id"] for item in facts], expected)
             model = facts[1]
             self.assertEqual(model["default_effort"], "high")
+            self.assertEqual(model["default_effort_source"], "albedo")
             self.assertEqual(model["label"], "Codex fixture")
             self.assertIsNone(facts[0]["default_effort"])
             self.assertEqual(model["default_context_tokens"], 200000)
@@ -580,8 +587,8 @@ class CodexCachedCatalogTests(unittest.TestCase):
             app.restart()
             self.assertEqual([item["id"] for item in listed()], expected)
             self.assertEqual(listed(), facts)
-            # A merged account catalog cannot attribute one account's default
-            # to a request served by another account.
+            # Albedo's default replaces what any account advertises, so a
+            # conflicting account default changes nothing.
             changed_cache = json.loads((app.home / "codex-models.json").read_text())
             changed_cache["accounts"]["account-b"]["models"].append(
                 {
@@ -595,4 +602,4 @@ class CodexCachedCatalogTests(unittest.TestCase):
             conflicting = next(
                 item for item in listed() if item["id"] == "codex-fixture"
             )
-            self.assertIsNone(conflicting["default_effort"])
+            self.assertEqual(conflicting["default_effort"], "high")

@@ -337,7 +337,8 @@ fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
 }
 
 /// The API's own facts; models.dev fills in only a limit it leaves out. Its
-/// efforts stand as listed, since none means the model takes no effort.
+/// efforts stand as listed, since none means the model takes no effort. The
+/// default is Albedo's, high, rather than the provider's.
 fn listed_info(home: String, model: catalog.Model) -> extension.ModelInfo {
   let info =
     extension.ModelInfo(
@@ -357,6 +358,7 @@ fn listed_info(home: String, model: catalog.Model) -> extension.ModelInfo {
     environment: [],
     efforts: model.efforts,
   )
+  |> extension.with_albedo_default
 }
 
 /// What models.dev knows of a model the API list does not name, such as an
@@ -372,6 +374,7 @@ fn unlisted_info(id: String) -> Option(extension.ModelInfo) {
     endpoint: Some(endpoint),
     environment: [],
   )
+  |> extension.with_albedo_default
 }
 
 /// Login shares the account identity rule with refresh and selection.

@@ -181,18 +181,6 @@ pub fn lookup(
   model: String,
 ) -> Option(extension.ModelInfo) {
   use cached <- option.then(cache(home) |> option.from_result)
-  let matches =
-    cached.accounts
-    |> dict.values
-    |> list.filter_map(fn(models) {
-      list.find(models, fn(item) { item.slug == model })
-    })
-  let defaults =
-    list.map(matches, fn(item) { item.default_effort }) |> list.unique
-  let default = case defaults {
-    [value] -> value
-    _ -> None
-  }
   use found <- option.then(
     cached.accounts
     |> dict.values
@@ -218,10 +206,8 @@ pub fn lookup(
           version -> " (client " <> version <> ")"
         },
       efforts: types.parse_efforts(found.efforts),
-      default_effort: option.then(default, fn(name) {
-        types.parse_effort(name) |> option.from_result
-      }),
-    ),
+    )
+    |> extension.with_albedo_default,
   )
 }
 

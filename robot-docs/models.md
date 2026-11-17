@@ -80,8 +80,9 @@ to clients. A null default means that Albedo does not know the level.
 The [Codex catalog](../src/albedo/harness/extensions/codex/catalog.gleam)
 retains the backend's `default_reasoning_level` as `default_effort` in its
 cache. It accepts that default only when it is a supported requestable level.
-Old caches without the field remain readable. Other catalogs can leave the
-default unknown rather than guess from the model name or effort order.
+Old caches without the field remain readable. The model's `ModelInfo` does not
+use it; see the Albedo default below. Other catalogs can leave the default
+unknown rather than guess from the model name or effort order.
 
 The [runtime resolver](../src/albedo/harness/runtime.gleam) converts saved
 reasoning choices before constructing the provider context:
@@ -91,9 +92,16 @@ reasoning choices before constructing the provider context:
 - `default` follows the model default even when the profile specifies a level.
 - A supported level such as `high` is an explicit override.
 
-Antigravity requires an Albedo-selected fallback tier; its catalog reports that
-tier with `default_effort_source` set to `albedo`. Provider-advertised defaults
-use `provider`. Conflicting Codex account defaults are left unknown.
+The Claude, Codex and Antigravity (Gemini) catalogs replace the provider's
+default with Albedo's: `high`, or the level the model takes nearest it, from
+[`extension.albedo_default_effort`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam).
+They report it with `default_effort_source` set to `albedo`
+(`extension.with_albedo_default`). A model listing no levels keeps its default
+unknown. An Antigravity id that names its tier, such as `-xhigh`, keeps that
+tier as its default. Antigravity still resolves an id naming no tier to its
+medium-preferring wire variant (`extension.default_effort`); the effort reaches
+Gemini as its thinking level and picks Claude's variant. Provider-advertised
+defaults use `provider`.
 
 A known model default becomes the request's effort. An unknown default omits the
 effort control so the provider decides. The reserved choices do not reach

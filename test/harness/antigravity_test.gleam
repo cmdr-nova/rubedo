@@ -958,7 +958,8 @@ pub fn xhigh_variants_and_base_display_names_are_normalized_test() -> Nil {
   assert hydrogen.model == "gemini-4-hydrogen"
   assert hydrogen.display_name == Some("Gemini 4 Hydrogen")
   assert hydrogen.efforts == [types.Low, types.Medium, types.High, types.XHigh]
-  assert hydrogen.default_effort == Some(types.Medium)
+  // Albedo's default, high, though the id resolves to its medium variant.
+  assert hydrogen.default_effort == Some(types.High)
 
   let assert Some(hydrogen_xhigh) =
     catalog.lookup_in(home, "gemini-4-hydrogen-xhigh")

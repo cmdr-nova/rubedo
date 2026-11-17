@@ -352,7 +352,7 @@ fn lookup(id: String, at: Option(String)) -> Option(extension.ModelInfo) {
 
 pub fn lookup_in(home: String, id: String) -> Option(extension.ModelInfo) {
   let ren = renamed(home, id)
-  let #(base_id, _) = split_id(ren)
+  let #(base_id, id_effort) = split_id(ren)
   let all = models(home)
   let matches_base = list.any(all, fn(m) { split_id(m.id).0 == base_id })
   let matches_raw = list.any(all, fn(m) { m.id == id || m.id == ren })
@@ -374,7 +374,12 @@ pub fn lookup_in(home: String, id: String) -> Option(extension.ModelInfo) {
       endpoint: Some(endpoint),
       source: "antigravity model discovery cached in " <> home,
       efforts: efforts,
-      default_effort: Some(option.unwrap(variant_effort(variant), types.High)),
+      // An id naming its tier keeps it; otherwise Albedo's default, high.
+        default_effort: option.lazy_or(id_effort, fn() {
+          extension.albedo_default_effort(efforts)
+        })
+        |> option.unwrap(types.High)
+        |> Some,
       default_effort_source: "albedo",
     ),
   )

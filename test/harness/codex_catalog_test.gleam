@@ -221,6 +221,7 @@ pub fn refresh_orders_version_freshness_and_conditional_requests_test() -> Nil {
   let assert Some(200_000) = info.context_tokens
   let assert [types.Low, types.High] = info.efforts
   let assert Some(types.High) = info.default_effort
+  assert info.default_effort_source == "albedo"
   // Medium, which the model does not list, goes out as its nearest level
   // below; a model the backend does not list takes none.
   let asked =

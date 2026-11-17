@@ -430,9 +430,11 @@ pub fn within_listed_efforts(
   |> types.within_efforts(request, _)
 }
 
-/// Picks the default reasoning effort: medium when supported, otherwise the
-/// first available tier above medium, or the highest tier available. Models
-/// without reasoning return `None`.
+/// Picks the tier a variant catalog resolves a model id naming no tier to:
+/// medium when supported, otherwise the first available tier above medium, or
+/// the highest tier available. It chooses a wire variant, not the effort a
+/// request asks for; see `albedo_default_effort`. Models without reasoning
+/// return `None`.
 pub fn default_effort(efforts: List(types.Effort)) -> Option(types.Effort) {
   case efforts {
     [] -> None
@@ -445,6 +447,30 @@ pub fn default_effort(efforts: List(types.Effort)) -> Option(types.Effort) {
       })
       |> result.lazy_or(fn() { list.last(efforts) })
       |> option.from_result
+  }
+}
+
+/// The reasoning effort Albedo asks for in place of the provider's own
+/// default: high, or the level the model takes nearest it by
+/// `types.nearest_effort`. Models without reasoning levels return `None`.
+pub fn albedo_default_effort(
+  efforts: List(types.Effort),
+) -> Option(types.Effort) {
+  types.nearest_effort(types.High, efforts)
+}
+
+/// `info` with `albedo_default_effort` of its efforts as its default, reported
+/// with `default_effort_source` `albedo`. A model without reasoning levels
+/// keeps its default unknown.
+pub fn with_albedo_default(info: ModelInfo) -> ModelInfo {
+  case albedo_default_effort(info.efforts) {
+    Some(level) ->
+      ModelInfo(
+        ..info,
+        default_effort: Some(level),
+        default_effort_source: "albedo",
+      )
+    None -> ModelInfo(..info, default_effort: None)
   }
 }
 
