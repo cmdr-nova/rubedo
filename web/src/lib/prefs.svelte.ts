@@ -9,6 +9,9 @@ import { readText, TEXT_DEFAULTS, textScales, type Text } from './type';
 export type Theme = 'system' | 'light' | 'dark';
 export type ModelNames = 'ids' | 'lowercase' | 'names';
 export const MODEL_NAMES: ModelNames[] = ['ids', 'lowercase', 'names'];
+export const KEPT_BOARDS_MIN = 1;
+export const KEPT_BOARDS_MAX = 6;
+export const KEPT_BOARDS_DEFAULT = 3;
 export type Mode = 'light' | 'dark';
 
 export interface Palette {
@@ -136,6 +139,8 @@ interface Saved {
   animateFaces: boolean;
   /** Whether a focused terminal's cursor blinks. */
   blinkCursor: boolean;
+  /** How many open boards keep their windows parked across switches (active included). */
+  keptBoards: number;
   palettes: Record<Mode, Palette>;
   fonts: Fonts;
   text: Text;
@@ -200,6 +205,15 @@ export function readModelNames(value: unknown): ModelNames {
   return MODEL_NAMES.find((names) => names === value) ?? 'names';
 }
 
+export function readKeptBoards(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value))
+    return KEPT_BOARDS_DEFAULT;
+  return Math.max(
+    KEPT_BOARDS_MIN,
+    Math.min(KEPT_BOARDS_MAX, Math.round(value)),
+  );
+}
+
 /** A palette from untrusted JSON: known fields with valid values, the rest from the defaults. */
 export function readPalette(value: unknown, mode: Mode): Palette {
   const given = (
@@ -248,6 +262,7 @@ function load(): Saved {
     collapseTraces: false,
     animateFaces: true,
     blinkCursor: true,
+    keptBoards: KEPT_BOARDS_DEFAULT,
     palettes: { ...DEFAULTS },
     fonts: { ui: '', code: '' },
     text: { ...TEXT_DEFAULTS },
@@ -276,6 +291,7 @@ function load(): Saved {
         collapseTraces: saved.collapseTraces === true,
         animateFaces: saved.animateFaces !== false,
         blinkCursor: saved.blinkCursor !== false,
+        keptBoards: readKeptBoards(saved.keptBoards),
         palettes: {
           light: readPalette(saved.palettes?.light, 'light'),
           dark: readPalette(saved.palettes?.dark, 'dark'),
@@ -328,6 +344,7 @@ class Prefs {
   collapseTraces = $state(this.#saved.collapseTraces);
   animateFaces = $state(this.#saved.animateFaces);
   blinkCursor = $state(this.#saved.blinkCursor);
+  keptBoards = $state(this.#saved.keptBoards);
   palettes = $state<Record<Mode, Palette>>(this.#saved.palettes);
   fonts = $state<Fonts>(this.#saved.fonts);
   text = $state<Text>(this.#saved.text);
@@ -381,6 +398,7 @@ class Prefs {
           collapseTraces: this.collapseTraces,
           animateFaces: this.animateFaces,
           blinkCursor: this.blinkCursor,
+          keptBoards: this.keptBoards,
           palettes: this.palettes,
           fonts: this.fonts,
           text: this.text,

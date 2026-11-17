@@ -273,13 +273,14 @@ its wire shapes.
 
 ## Board parking and catalog cache
 
-[`hosts.ts`](../web/src/lib/tiles/hosts.ts) keeps windows of up to six recently
-visited open boards parked in its off-screen `#parking` container
-(`content-visibility: hidden`) across board switches instead of unmounting them.
-Chats, scroll offsets, iframes, and WebGL terminals survive board switches and
-reattach with `moveBefore`; closing a window, closing a board tab, or deleting a
-board drops them so `#collect` unmounts them on the next frame. Hosted windows
-read their owning board via `windowBoard()` in
+[`hosts.ts`](../web/src/lib/tiles/hosts.ts) keeps windows of up to
+`prefs.keptBoards` (1–6, default 3: active plus two parked; configured under
+Settings → Layout) recently visited open boards parked in its off-screen
+`#parking` container (`content-visibility: hidden`) across board switches
+instead of unmounting them. Chats, scroll offsets, iframes, and WebGL terminals
+survive board switches and reattach with `moveBefore`; closing a window, closing
+a board tab, or deleting a board drops them so `#collect` unmounts them on the
+next frame. Hosted windows read their owning board via `windowBoard()` in
 [`boards.svelte.ts`](../web/src/lib/boards.svelte.ts) (`BOARD_CONTEXT` set in
 [`WindowSlot.svelte`](../web/src/lib/tiles/WindowSlot.svelte)) rather than
 `boards.board`, so parked windows stay isolated from the active board.

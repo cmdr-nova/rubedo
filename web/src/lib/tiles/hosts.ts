@@ -23,7 +23,7 @@ type Entry = {
   slot: HTMLElement | null;
 };
 
-const MAX_KEPT_BOARDS = 6;
+const DEFAULT_KEPT_BOARDS = 3;
 
 /** The key a window of `board` is hosted under, stamped on its host as `data-window`. */
 function hostKey(board: string, window: string) {
@@ -61,6 +61,7 @@ class Hosts {
   #parking: HTMLElement | null = null;
   #sweep = 0;
   #held = new Map<string, Set<string>>();
+  #maxKeptBoards = DEFAULT_KEPT_BOARDS;
   #keptBoards = new Map<string, (window: string) => boolean>();
   /** The slot showing each window, by window id: only one board is on screen at a time. */
   #slots = new Map<string, HTMLElement>();
@@ -178,11 +179,23 @@ class Hosts {
     this.#sweep ||= requestAnimationFrame(() => this.#collect());
   }
 
+  /** Sets how many open boards stay parked (including the active board) and drops any excess. */
+  setMaxKeptBoards(limit: number) {
+    const next = Math.max(1, Math.round(limit));
+    if (next === this.#maxKeptBoards) return;
+    this.#maxKeptBoards = next;
+    this.#trimKeptBoards();
+  }
+
   /** Keeps `board`'s mounted windows parked across board switches while `hasWindow` still holds them. */
   keepBoard(board: string, hasWindow: (window: string) => boolean) {
     this.#keptBoards.delete(board);
     this.#keptBoards.set(board, hasWindow);
-    while (this.#keptBoards.size > MAX_KEPT_BOARDS) {
+    this.#trimKeptBoards();
+  }
+
+  #trimKeptBoards() {
+    while (this.#keptBoards.size > this.#maxKeptBoards) {
       const oldest = this.#keptBoards.keys().next().value;
       if (oldest === undefined) break;
       this.#keptBoards.delete(oldest);

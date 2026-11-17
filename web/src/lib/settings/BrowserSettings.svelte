@@ -9,6 +9,8 @@
     prefs,
     readPalette,
     SEASONS,
+    KEPT_BOARDS_MAX,
+    KEPT_BOARDS_MIN,
     MODEL_NAMES,
     type ModelNames,
     type Mode,
@@ -37,6 +39,10 @@
     lowercase: 'claude opus 5.5',
     names: 'Claude Opus 5.5',
   };
+  const keptBoardCounts = Array.from(
+    { length: KEPT_BOARDS_MAX - KEPT_BOARDS_MIN + 1 },
+    (_, i) => KEPT_BOARDS_MIN + i,
+  );
   type Colour =
     'accent' | 'background' | 'foreground' | 'added' | 'danger' | 'you';
   const fields: {
@@ -582,6 +588,36 @@
           bind:checked={prefs.dots}
         />
       </label>
+      <div class="toggle choice">
+        <span>
+          <span class="label" id="kept-boards-label">boards kept ready</span>
+          <span class="note"
+            >switching back is instant, and each parked board costs memory.</span
+          >
+        </span>
+        <div
+          class="modes"
+          role="radiogroup"
+          aria-labelledby="kept-boards-label"
+          tabindex="-1"
+          onkeydown={(event) =>
+            arrows(
+              event,
+              keptBoardCounts,
+              prefs.keptBoards,
+              (count) => (prefs.keptBoards = count),
+            )}
+        >
+          {#each keptBoardCounts as count (count)}
+            <button
+              role="radio"
+              aria-checked={prefs.keptBoards === count}
+              tabindex={prefs.keptBoards === count ? 0 : -1}
+              onclick={() => (prefs.keptBoards = count)}>{count}</button
+            >
+          {/each}
+        </div>
+      </div>
       <label class="toggle">
         <span>
           <span class="label">new boards as tiles</span>

@@ -65,6 +65,9 @@ class Boards {
           ),
         );
         $effect(() => {
+          hosts.setMaxKeptBoards(prefs.keptBoards);
+        });
+        $effect(() => {
           const active = this.board;
           if (active)
             hosts.keepBoard(active.id, (window) => !!active.windows[window]);
