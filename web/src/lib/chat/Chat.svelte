@@ -106,6 +106,7 @@
   import { overlayScrollbars } from '../scrollbars';
   import { face, formatElapsed } from '../moods';
   import {
+    thumbnailSource,
     Transcript,
     type Displayed,
     type Group,
@@ -1533,6 +1534,7 @@
                     <ImageGallery pictures={group.images} label="Image">
                       {#snippet children(open)}
                         {#each group.images as picture, index (index)}
+                          {@const thumb = thumbnailSource(picture)}
                           <a
                             href={picture.src}
                             onclick={(event) => open(event, index)}
@@ -1545,11 +1547,13 @@
                             title="Image #{index + 1}"
                           >
                             <img
-                              src={picture.src}
+                              src={thumb.src}
+                              srcset={thumb.srcset}
                               alt="Image #{index + 1}"
                               width={picture.width}
                               height={picture.height}
                               loading="lazy"
+                              decoding="async"
                             />
                           </a>
                         {/each}

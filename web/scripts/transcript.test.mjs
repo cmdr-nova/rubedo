@@ -104,7 +104,9 @@ code = code.replace(
   (_, _quote, path) =>
     `from ${JSON.stringify(imports.get(path) ?? import.meta.resolve(path))}`,
 );
-const { Transcript, displayedIn } = await import(moduleURL(code));
+const { Transcript, displayedIn, thumbnailSource } = await import(
+  moduleURL(code)
+);
 const { summarize } = await import(burstURL);
 const displaySource = await readFile(
   new URL('../src/lib/display.ts', import.meta.url),
@@ -975,4 +977,47 @@ test('live stream notes render in place, ignore agent progress, and deduplicate 
     ['user', 'assistant', 'end', 'note', 'user', 'assistant', 'end'],
   );
   transcript.detach();
+});
+
+test('thumbnailSource requests 256/512 edge variants only when the image exceeds them', () => {
+  assert.deepEqual(
+    thumbnailSource({
+      src: 'data:image/png;base64,AA==',
+      width: 2880,
+      height: 1800,
+    }),
+    { src: 'data:image/png;base64,AA==' },
+  );
+  assert.deepEqual(
+    thumbnailSource({
+      src: '/api/sessions/s/history/1/image-0',
+      width: 200,
+      height: 150,
+    }),
+    { src: '/api/sessions/s/history/1/image-0' },
+  );
+  assert.deepEqual(
+    thumbnailSource({
+      src: '/api/sessions/s/history/1/image-0',
+      width: 400,
+      height: 300,
+    }),
+    {
+      src: '/api/sessions/s/history/1/image-0?edge=256',
+      srcset:
+        '/api/sessions/s/history/1/image-0?edge=256 1x, /api/sessions/s/history/1/image-0 2x',
+    },
+  );
+  assert.deepEqual(
+    thumbnailSource({
+      src: '/api/sessions/s/history/1/image-0',
+      width: 2880,
+      height: 1800,
+    }),
+    {
+      src: '/api/sessions/s/history/1/image-0?edge=256',
+      srcset:
+        '/api/sessions/s/history/1/image-0?edge=256 1x, /api/sessions/s/history/1/image-0?edge=512 2x',
+    },
+  );
 });

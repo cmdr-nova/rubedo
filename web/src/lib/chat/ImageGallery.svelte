@@ -349,19 +349,22 @@
               ? `translate3d(0, ${view.dismissY}px, 0)`
               : undefined}
           >
-            <img
-              src={item.src}
-              alt="{label} {at + 1}"
-              draggable="false"
-              style:width="{fit?.width ?? 0}px"
-              style:height="{fit?.height ?? 0}px"
-              style:transform={t
-                ? `translate3d(${t.x}px, ${t.y}px, 0) scale(${t.scale})`
-                : undefined}
-              onload={(event) =>
-                loaded(at, event.currentTarget as HTMLImageElement)}
-              onerror={() => (loads[at] = 'failed')}
-            />
+            {#if Math.abs(at - index) <= 1}
+              <img
+                src={item.src}
+                alt="{label} {at + 1}"
+                decoding="async"
+                draggable="false"
+                style:width="{fit?.width ?? 0}px"
+                style:height="{fit?.height ?? 0}px"
+                style:transform={t
+                  ? `translate3d(${t.x}px, ${t.y}px, 0) scale(${t.scale})`
+                  : undefined}
+                onload={(event) =>
+                  loaded(at, event.currentTarget as HTMLImageElement)}
+                onerror={() => (loads[at] = 'failed')}
+              />
+            {/if}
             {#if loads[at] === 'loading'}
               <span class="spinner" role="status" aria-label="Loading image"
               ></span>

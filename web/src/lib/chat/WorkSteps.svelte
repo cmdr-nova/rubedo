@@ -7,6 +7,7 @@
     jsonField,
     madeIn,
     picturesOf,
+    thumbnailSource,
     type Block,
     type Displayed,
     type Made,
@@ -361,6 +362,7 @@
       <ImageGallery {pictures} label="Tool image">
         {#snippet children(open)}
           {#each pictures as picture, index (index)}
+            {@const thumb = thumbnailSource(picture)}
             <a
               href={picture.src}
               onclick={(event) => open(event, index)}
@@ -372,11 +374,13 @@
               title="Tool image #{index + 1}"
             >
               <img
-                src={picture.src}
+                src={thumb.src}
+                srcset={thumb.srcset}
                 alt="Tool image #{index + 1}"
                 width={picture.width}
                 height={picture.height}
                 loading="lazy"
+                decoding="async"
                 onload={onImageLoad}
               />
             </a>

@@ -258,6 +258,27 @@ export interface Picture {
   height?: number;
 }
 
+/**
+ * Thumbnail URLs for `src` / `srcset` (DPR 1 and 2), requesting daemon-fitted
+ * variants (`edge` 256 or 512) when the stored image is larger.
+ */
+export function thumbnailSource(picture: Picture): {
+  src: string;
+  srcset?: string;
+} {
+  if (!picture.src.startsWith('/api/')) return { src: picture.src };
+  const edge =
+    picture.width && picture.height
+      ? Math.max(picture.width, picture.height)
+      : undefined;
+  if (edge !== undefined && edge <= 256) return { src: picture.src };
+  const small = `${picture.src}?edge=256`;
+  if (edge !== undefined && edge <= 512) {
+    return { src: small, srcset: `${small} 1x, ${picture.src} 2x` };
+  }
+  return { src: small, srcset: `${small} 1x, ${picture.src}?edge=512 2x` };
+}
+
 interface Pending {
   id: string;
   text: string;
