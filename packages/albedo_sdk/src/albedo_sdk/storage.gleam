@@ -10,11 +10,12 @@
 //// owner, and the connection a callback receives is the shared writer's or a
 //// reader's.
 ////
-//// A public feature module (robot-docs/extensions.md) owns its tables even
-//// when another extension calls it. It declares its `Owner`, and an extension
-//// that calls it declares that owner with `extension.FeaturePlugin`. The
-//// host grants that extension's handle the owner, and the feature's
-//// functions run their SQL under `as_owner(caller, owner, session)`, never
+//// A shared extension library (robot-docs/extensions.md) runs its SQL under
+//// the handle of the extension that owns its tables, even when another
+//// extension calls it. It declares that `Owner`, and an extension that calls
+//// it declares the owner with `extension.FeaturePlugin`. The host grants
+//// that extension's handle the owner, and the library's functions run their
+//// SQL under `as_owner(caller, owner, session)`, never
 //// under the caller's handle, and `as_owner` applies the session rule of
 //// `permit_session` to the session the call names.
 ////
@@ -60,15 +61,15 @@ type Uses {
   Declared(by: String, uses: List(Capability))
 }
 
-/// The extension that owns a public feature's tables, and those tables.
+/// The extension that owns a shared library's tables, and those tables.
 pub opaque type Owner {
   Owner(extension: String, tables: List(String))
 }
 
-/// The owner a public feature module declares: its extension's name and
-/// the `tables` constant that extension declares. Only a public feature
-/// module calls this, which the `albedo_extension_raw_store` lint rule
-/// checks.
+/// The owner a shared library declares for its tables: the owning
+/// extension's name and the `tables` constant that extension declares. Only
+/// a shared library calls this, which the `albedo_extension_raw_store` lint
+/// rule checks.
 pub fn owned_by(extension: String, tables: List(String)) -> Owner {
   Owner(extension:, tables:)
 }
@@ -92,7 +93,7 @@ pub fn host(store: store.Store) -> Storage {
   new(store, "", [])
 }
 
-/// `storage` with the owners of the public features its extension declares
+/// `storage` with the owners of the shared libraries its extension declares
 /// with `extension.FeaturePlugin`. Only the host calls this.
 pub fn grant(storage: Storage, owners: List(Owner)) -> Storage {
   Storage(..storage, granted: owners)
@@ -175,7 +176,7 @@ fn reads_session(
   }
 }
 
-/// The handle a public feature runs its SQL under when `caller` calls it
+/// The handle a shared library runs its SQL under when `caller` calls it
 /// for the data of `session`: the caller's own when its extension is the
 /// owner, and otherwise the owner's, scoped to the owner's tables and
 /// keeping the caller's capabilities and bound session. An error when the

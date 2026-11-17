@@ -5,10 +5,10 @@ import albedo/harness/extensions/antigravity/discovery
 import albedo/harness/extensions/antigravity/family.{
   type Family, Claude, Gemini, GptOss,
 }
-import albedo/harness/extensions/models/catalogue as models
 import albedo_bytes/scalars
 import albedo_file
 import albedo_model as types
+import albedo_models_dev as models
 import albedo_sdk/extension
 import albedo_sdk/key_environment.{type KeyEnvironment}
 import albedo_sdk/settings

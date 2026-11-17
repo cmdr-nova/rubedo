@@ -2,7 +2,7 @@
 //// These pin external-data distinctions that would otherwise need a daemon
 //// restart per malformed scalar, rather than retesting ordinary model lookup.
 
-import albedo/harness/extensions/models/catalog
+import albedo_models_dev/catalog
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic/decode

@@ -6,12 +6,12 @@
 //// still answers what it knows about each id. Searches go to the Search API;
 //// see `search.gleam`.
 
-import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/extensions/perplexity/accounts
 import albedo/harness/extensions/perplexity/fast
 import albedo/harness/extensions/perplexity/search
 import albedo/harness/extensions/perplexity/wire
 import albedo_model as types
+import albedo_models_dev as models
 import albedo_openai
 import albedo_openai/catalog as model_catalog
 import albedo_sdk/extension

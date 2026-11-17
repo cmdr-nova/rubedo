@@ -1,6 +1,5 @@
 //// Generic OpenAI-compatible provider authentication and client construction.
 
-import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/extensions/openai/accounts
 import albedo/harness/extensions/openai/fast
 import albedo_bytes/digest
@@ -9,6 +8,7 @@ import albedo_http/body as request_body
 import albedo_model as types
 import albedo_model/cost
 import albedo_model/refusal
+import albedo_models_dev as models
 import albedo_openai
 import albedo_openai/catalog as model_catalog
 import albedo_openai/count

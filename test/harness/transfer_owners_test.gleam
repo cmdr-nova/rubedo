@@ -11,7 +11,6 @@ import albedo/daemon/transfer as core_transfer
 import albedo/daemon/transfers
 import albedo/harness/extensions/artifacts/ledger as artifacts
 import albedo/harness/extensions/artifacts/transfer as artifacts_transfer
-import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/lcm/transfer as lcm_transfer
 import albedo/harness/extensions/memory/extension as memory
 import albedo/harness/extensions/memory/files as memory_files
@@ -26,6 +25,7 @@ import albedo/harness/kernel/journal as cells
 import albedo/harness/runtime
 import albedo/harness/worktree
 import albedo/transfer/codec
+import albedo_lcm/graph
 import albedo_model as types
 import albedo_sdk/extension
 import albedo_sdk/history

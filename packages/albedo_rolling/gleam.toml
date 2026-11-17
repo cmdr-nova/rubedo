@@ -1,0 +1,16 @@
+name = "albedo_rolling"
+version = "0.1.0"
+description = "The rolling compaction strategy, with its summary state, shared by the rolling and snapcompact extensions"
+# The albedo repository's licence; see robot-docs/workspace-packages.md.
+licences = ["AGPL-3.0-only"]
+gleam = ">= 1.19.0"
+target = "erlang"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+sqlight = ">= 1.2.0 and < 2.0.0"
+albedo_model = { path = "../albedo_model" }
+albedo_sdk = { path = "../albedo_sdk" }
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

@@ -52,7 +52,7 @@ DECODERS = {
         ' ok = file:write_file(<<Catalog/binary, ".index">>, Bytes),'
         " {ok, nil} ="
         "   'albedo_file@revision':set_modified(Catalog, 1700000000),"
-        " 'albedo@harness@extensions@models@catalog_cache':catalog(Catalog)"
+        " 'albedo_models_dev@catalog_cache':catalog(Catalog)"
         " end"
     ),
 }

@@ -38,6 +38,8 @@ fn build(function: String, name: String, plugins: String, uses: String) {
 
 pub fn main() {
   let assert [root] = argv.load().arguments
+  // The index reads a workspace package's sources once it has a manifest.
+  write(root, "packages/albedo_lcm/gleam.toml", "name = \"albedo_lcm\"\n")
 
   // The rule reads its table from the real SDK, so the lint and the host
   // gate cannot drift apart. Every capability carries at least one field or
@@ -776,6 +778,24 @@ pub fn main() {
     sdk
       <> "pub fn read(preparation: extension.Preparation) { preparation.editor_overlay() }",
     1,
+  )
+
+  // A shared library runs under whichever extension calls it, so any read
+  // in it is a finding; one with no read passes.
+  check_with(
+    root,
+    [owner],
+    "packages/albedo_lcm/src/albedo_lcm.gleam",
+    feature,
+    1,
+  )
+  check_with(
+    root,
+    [owner],
+    "packages/albedo_lcm/src/albedo_lcm.gleam",
+    sdk
+      <> "pub fn prepare(context: extension.Preparation) { context.workspace }",
+    0,
   )
 
   // A bare `uses:` name bound locally is not the module's constant, so a

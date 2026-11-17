@@ -3,9 +3,9 @@
 import albedo/harness/extensions/anthropic_api/accounts
 import albedo/harness/extensions/anthropic_api/thinking
 import albedo/harness/extensions/anthropic_api/wire
-import albedo/harness/extensions/models/catalogue as models
 import albedo_anthropic/request as messages
 import albedo_model as types
+import albedo_models_dev as models
 import albedo_openai
 import albedo_sdk/extension
 import albedo_sdk/key_accounts

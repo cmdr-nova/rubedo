@@ -5,10 +5,10 @@
 
 import albedo/harness/extensions/github_copilot/accounts
 import albedo/harness/extensions/github_copilot/wire
-import albedo/harness/extensions/models/catalogue as models
 import albedo_bytes/digest
 import albedo_file
 import albedo_http/buffered
+import albedo_models_dev as models
 import albedo_sdk/credentials
 import albedo_sdk/extension
 import albedo_sdk/http

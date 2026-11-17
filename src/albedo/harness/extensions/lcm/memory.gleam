@@ -1,9 +1,9 @@
 //// Durable LCM fold retrieval remains available across strategy changes.
 
-import albedo/harness/extensions/lcm/core as lcm
-import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/lcm/tools
 import albedo/harness/extensions/lcm/transfer
+import albedo_lcm as lcm
+import albedo_lcm/graph
 import albedo_sdk/compaction
 import albedo_sdk/extension
 

@@ -7,6 +7,10 @@
 //// table-valued functions. It names no core table: an extension reads and
 //// changes those through typed core and SDK operations.
 ////
+//// A shared library's SQL and `tables` count as the extension directory's
+//// that owns its tables (`layout.library_tables`), and a library that owns
+//// none names no table.
+////
 //// SQL in an SDK module names no core table either, the tables a source
 //// outside the SDK and every extension creates. Core keeps their schema and
 //// runs every statement on them, and the SDK calls the operations it
@@ -74,7 +78,7 @@ fn on_expression(
     glance.String(_, text) -> {
       let named = sql.fragment_tables(unescape(text))
       dict.to_list(index.table_owners(index))
-      |> list.filter(fn(table) { layout.extension_of(path) != Ok(table.1) })
+      |> list.filter(fn(table) { layout.table_owner_of(path) != Ok(table.1) })
       |> list.filter(fn(table) { list.contains(named, table.0) })
       |> list.map(fn(table) {
         rule.error(
@@ -109,16 +113,31 @@ fn check_constant(
   }
 }
 
-/// Errors for the tables an extension module names without declaring them.
+/// Errors for the tables an extension or shared library module names
+/// without declaring them. A library's SQL names only the tables of the
+/// directory that owns them, and a library that owns none names no table.
 fn declared(
   index: Index,
   path: String,
   module: glance.Module,
   source: String,
 ) -> List(rule.RuleError) {
-  case layout.extension_of(path) {
-    Error(_) -> []
-    Ok(extension) ->
+  case layout.table_owner_of(path), layout.library_of(path) {
+    Error(_), Ok(library) ->
+      references(module, source)
+      |> list.filter(fn(reference) { !exempt(reference.table) })
+      |> list.map(fn(reference) {
+        rule.error(
+          message: reference.table
+            <> " is a table the "
+            <> library
+            <> " library does not own",
+          details: "A shared library owns tables only through the extension directory layout.library_tables names for it. Take what it needs as a parameter, or call the library that owns the table.",
+          location: reference.location,
+        )
+      })
+    Error(_), Error(_) -> []
+    Ok(extension), _ ->
       undeclared(index, extension, module, source)
       |> list.map(fn(reference) {
         rule.error(
@@ -126,7 +145,7 @@ fn declared(
             <> " is not a table the "
             <> extension
             <> " extension declares",
-          details: "Add it to the extension's `pub const tables` if the extension creates it. Reach a core table through a typed core or SDK operation that takes the extension's handle, and another extension's table through its public feature.",
+          details: "Add it to the extension's `pub const tables` if the extension creates it. Reach a core table through a typed core or SDK operation that takes the extension's handle, and another extension's table through the shared library that owns it.",
           location: reference.location,
         )
       })
@@ -194,7 +213,7 @@ fn owned(
   path: String,
   module: glance.Module,
 ) -> List(rule.RuleError) {
-  case layout.extension_of(path) {
+  case layout.table_owner_of(path) {
     Error(_) -> []
     Ok(extension) ->
       index.declared_list(module, "tables")
@@ -213,7 +232,7 @@ fn owned(
                 <> " is not a table the "
                 <> extension
                 <> " extension creates",
-              details: "`tables` lists only tables a CREATE TABLE in the extension's own directory makes. Read and change core tables through typed core or SDK operations.",
+              details: "`tables` lists only tables a CREATE TABLE in the extension's own directory, or in the shared library whose tables it owns, makes. Read and change core tables through typed core or SDK operations.",
               location:,
             ))
         }

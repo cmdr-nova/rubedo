@@ -4,7 +4,7 @@
 //// and the code that uses it disagree. No daemon scenario observes the
 //// scope, because nothing checks it at run time.
 ////
-//// A public feature runs its SQL under its owner's handle, even when another
+//// A shared library runs its SQL under its owner's handle, even when another
 //// extension calls it: snapcompact's text fallback calls rolling's strategy,
 //// and persistent-agent calls the LCM graph.
 
@@ -16,16 +16,16 @@ import albedo/daemon/session_control
 import albedo/harness/extension/composition
 import albedo/harness/extension/selection
 import albedo/harness/extensions
-import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/lcm/memory as lcm_memory
 import albedo/harness/extensions/persistent_agent/extension as persistent_agent
-import albedo/harness/extensions/rolling/strategy as rolling
 import albedo/harness/extensions/snapcompact/extension as snapcompact
 import albedo/harness/kernel/base
 import albedo/harness/kernel/resources
 import albedo/harness/runtime
 import albedo/harness/worktree
+import albedo_lcm/graph
 import albedo_model as types
+import albedo_rolling as rolling
 import albedo_sdk/capability
 import albedo_sdk/command
 import albedo_sdk/compaction
@@ -193,7 +193,7 @@ pub fn dependents_are_granted_the_owners_they_declare_test() -> Nil {
   // The owner's own handle is already the owner's.
   as_owner(lcm_memory.extension(), graph.owner())
   |> should.equal(Ok(#("lcm-memory", graph.tables)))
-  // A grant names one owner, not every public feature.
+  // A grant names one owner, not every shared library.
   as_owner(snapcompact.extension(), graph.owner()) |> should.be_error
   as_owner(persistent_agent.extension(), rolling.owner()) |> should.be_error
   store.close(ledger)

@@ -86,7 +86,8 @@ Use the SDK's modules for shared extension helpers and contracts, and import
 modules within your own extension for feature behavior. The SDK is the workspace
 package [`albedo_sdk`](workspace-packages.md#current-packages). Its modules are
 `albedo_sdk/*`. Standard library and other declared dependency imports,
-including [workspace packages](workspace-packages.md), remain available.
+including [workspace packages](workspace-packages.md) and the
+[shared extension libraries](#shared-extension-libraries), remain available.
 
 Extensions import nothing from `albedo/daemon/`. Storage is the scoped
 [`sdk/storage`](../packages/albedo_sdk/src/albedo_sdk/storage.gleam) handle
@@ -327,9 +328,10 @@ Five lint rules enforce the layer boundaries in the commit and review profiles:
   `.erl` file within the same extension directory, including its subdirectories.
   OTP modules also violate this rule. Call an SDK Gleam helper instead of its
   native implementation, or keep feature-specific natives with their owner.
-- `albedo_extension_cross_import` rejects another extension's private modules.
-  Deliberate feature dependencies use the public entrypoints below. Provider
-  contributions still resolve from the active composition.
+- `albedo_extension_cross_import` rejects every import of another extension's
+  modules. Shared code lives in the
+  [shared libraries](#shared-extension-libraries), and provider contributions
+  still resolve from the active composition.
 - `albedo_core_extension_import` flags an `albedo/harness/extensions/*` import
   from any Gleam module named under `albedo/` outside the extension directories,
   the SDK's included, wherever its source lives. It also flags an
@@ -558,8 +560,10 @@ Write the list as a `pub const tables: List(String)` of string literals in a
 Gleam module under the extension's directory, and pass that constant to the
 constructor. The lint reads the constant, not the constructor call. Extensions
 in the same directory, such as `lcm` and `lcm-memory`, share the directory's
-declaration. List only tables a `CREATE TABLE` in that directory makes: a core
-table in `tables` is a lint finding, not a way to write it. See
+declaration. List only tables a `CREATE TABLE` in that directory makes, or in a
+[shared library](#shared-library-tables) whose tables the directory owns, whose
+own `tables` constant the extension passes: a core table in `tables` is a lint
+finding, not a way to write it. See
 [Gleam lint](gleam-lint.md#extension-storage-rules) for the two tables allowed
 explicitly.
 
@@ -572,8 +576,8 @@ extension SQL. Those operations apply the capability and session rules
 ([extension capabilities](#extension-capabilities)), which no lint can check in
 SQL. For example, an extension that was renamed moves sessions' choices of its
 former name with `extension.rename_session_choices`, which owns the write to
-`session_extensions`. Reach another extension's tables through its
-[public feature](#public-features-own-their-tables).
+`session_extensions`. Reach another extension's tables through the
+[shared library](#shared-library-tables) that owns them.
 
 The typed core reads that extensions use are:
 
@@ -695,7 +699,7 @@ extension code:
   of `storage.new`, `storage.host`, `storage.grant`, `storage.declare`,
   `storage.bind`, `storage.ledger`, or `storage.core`, and any use of an SDK
   reader that takes a raw connection and reads a session's stored data. It also
-  flags `storage.owned_by` outside a public feature module.
+  flags `storage.owned_by` outside a shared library.
 - `albedo_table_ownership` flags SQL that names another extension's created
   table. It also flags SQL that names a table the extension does not declare,
   including one it creates. SQLite's `sqlite_` schema tables, `pragma_`
@@ -791,46 +795,56 @@ extension's name and never change it. When you remove a breaking migration, or
 the extension that declares it, add its name to `migrations.retired`. See
 [downgrades](migrations.md#downgrades).
 
-### Public features own their tables
+### Shared library tables
 
-A [public feature](#public-feature-dependencies) runs its SQL under its owner's
-handle, even when another extension calls it. Its module declares a
-`storage.Owner` with `storage.owned_by`, from the owning extension's name and
-`tables` constant, and its functions run their SQL under
-`storage.as_owner(caller, owner, session)`. An extension that calls the feature
-declares that owner with `extension.FeaturePlugin(feature.owner())`.
-`extension.storage_of` grants the extension's handle each owner it declares.
-`as_owner` answers a handle scoped to the owner's name and tables when the
-caller declares the owner, and the caller's own handle when the caller is the
-owner. It answers an error otherwise, so a setup that calls an undeclared
-feature quarantines its extension. The grant does not limit SQL at run time.
+A [shared library](#shared-extension-libraries) runs its SQL under the handle of
+the extension that owns its tables, even when another extension calls it. The
+library declares a `storage.Owner` with `storage.owned_by`, from the owning
+extension's name and the library's `tables` constant, which that extension
+passes as its own `tables` and creates in its `initialise`. Its functions run
+their SQL under `storage.as_owner(caller, owner, session)`. An extension that
+calls the library declares that owner with
+`extension.FeaturePlugin(library.owner())`. `extension.storage_of` grants the
+extension's handle each owner it declares. `as_owner` answers a handle scoped to
+the owner's name and tables when the caller declares the owner, and the caller's
+own handle when the caller is the owner. It answers an error otherwise, so a
+setup that calls an undeclared owner's library quarantines its extension. The
+grant does not limit SQL at run time.
 
 `session` names the session whose data the call reads or writes. `as_owner`
 applies the same rule as the SDK history reads to it
 ([extension capabilities](#extension-capabilities)): a handle bound to that
 session, or a host handle, passes, and any other handle passes only when its
 extension declares `History`. The owner's handle would otherwise read another
-session's rows for any caller. Pass `Some(session)` from every feature function
+session's rows for any caller. Pass `Some(session)` from every library function
 keyed by a session, and from one keyed by a row of a session, such as an LCM
 node, the session that holds the row. Pass `None` only for work on no session's
 data, such as `initialise`.
 
-- [`rolling/strategy`](../src/albedo/harness/extensions/rolling/strategy.gleam)
-  declares `rolling.owner()`. Its strategy and `initialise` read and write
-  `rolling_compaction_state` under rolling's handle. `snapcompact` and
-  `snapcompact-memory` declare it, because the text fallback and their setup use
-  rolling's strategy and table.
-- [`lcm/graph`](../src/albedo/harness/extensions/lcm/graph.gleam) declares
-  `graph.owner()`, owned by `lcm-memory`. Every graph function that takes a
-  handle runs under it, including those `lcm/core` calls. `coding-lcm` and
-  `persistent-agent` declare it.
-- [`models/catalogue`](../src/albedo/harness/extensions/models/catalogue.gleam)
+- [`albedo_rolling`](../packages/albedo_rolling/src/albedo_rolling.gleam)
+  declares `rolling.owner()`, owned by `rolling`. Its strategy and `initialise`
+  read and write `rolling_compaction_state` under rolling's handle.
+  `snapcompact` and `snapcompact-memory` declare it, because the text fallback
+  and their setup use rolling's strategy and table.
+- [`albedo_lcm/graph`](../packages/albedo_lcm/src/albedo_lcm/graph.gleam)
+  declares `graph.owner()`, owned by `lcm-memory`. Every graph function that
+  takes a handle runs under it, including those
+  [`albedo_lcm`](../packages/albedo_lcm/src/albedo_lcm.gleam) calls.
+  `coding-lcm` and `persistent-agent` declare it.
+- [`albedo_models_dev`](../packages/albedo_models_dev/src/albedo_models_dev.gleam)
   touches no tables, so it declares no owner.
 
-Pass a feature function the handle from your context. Do not build a handle for
+The table rules read a library's SQL and `tables` as the owning extension
+directory's, which the lint's
+[`layout.library_tables`](../tools/lint/src/albedo_lint/layout.gleam) names, so
+the table names and schemas stay where they were and stored data needs no
+migration. A library that owns no tables names none.
+
+Pass a library function the handle from your context. Do not build a handle for
 the owner, and do not reach the owner's tables through the raw store. A new
-public feature that touches its owner's tables declares an owner the same way,
-and each extension that calls it declares a `FeaturePlugin`.
+library that touches tables declares an owner the same way, names its owning
+directory in `layout.library_tables`, and each extension that calls it declares
+a `FeaturePlugin`.
 
 ### No storage baseline
 
@@ -1086,7 +1100,7 @@ field. `worktree.for_session`, `for_workspace`, and `running_occupant` answer an
 `Option`, so they answer `None`, as `journal.trace` and `saved_trace` do.
 `permit_session` refuses the same way. A host handle (`storage.host` or
 `extension.unscoped`) may call them all. A handle `storage.as_owner` returns for
-a public feature keeps its caller's capabilities. `permit` and `permit_session`
+a shared library keeps its caller's capabilities. `permit` and `permit_session`
 refuse a function their list does not name, so a check cannot pass by a misspelt
 name.
 
@@ -1116,15 +1130,15 @@ passes, a `uses:` argument other than `[]` or a reference to a capability
 constant in the directory, and a record update that sets `uses`. A directory
 that moves plugins between `Extension` values shares every read, and a read in
 code another extension directory reaches is a finding, because it runs under the
-installing extension's declaration. Give a public feature what it needs as a
-parameter instead. It reads field access on a variable whose type is a context
-and record patterns of a context. A variable's type comes from an annotation, an
-alias of a known variable, or the callback position of an anonymous function the
-SDK calls with a context, such as a `StartupPlugin` callback or a handler in a
-route list. Pass a context to a helper with an annotated parameter, and the
-helper's reads count. Every extension declares its capabilities, so the rule has
-no baseline. See [Gleam lint](gleam-lint.md#extension-capability-rule) for what
-it matches.
+installing extension's declaration. Give such code what it needs as a parameter
+instead. A read in a shared library is a finding too. It reads field access on a
+variable whose type is a context and record patterns of a context. A variable's
+type comes from an annotation, an alias of a known variable, or the callback
+position of an anonymous function the SDK calls with a context, such as a
+`StartupPlugin` callback or a handler in a route list. Pass a context to a
+helper with an annotated parameter, and the helper's reads count. Every
+extension declares its capabilities, so the rule has no baseline. See
+[Gleam lint](gleam-lint.md#extension-capability-rule) for what it matches.
 
 Declare only what the extension reads. Do not declare a capability to reserve it
 for later.
@@ -1263,30 +1277,40 @@ shares gateway request encoding, Responses replay reduction, and charged,
 allowance, and list-cost interpretation. Provider routing, account identity, and
 headers remain with each provider.
 
-## Public feature dependencies
+## Shared extension libraries
 
-These entrypoints expose intentional feature dependencies. Importing one does
-not enable that extension or substitute for selection of a provider:
+Code several extensions use lives in a shared library, a
+[workspace package](workspace-packages.md#layers) in the layer of the extension
+packages. A library depends on the SDK and the general packages, never on albedo
+or an extension. It has no extension constructor and declares no capability, so
+it reads none: it runs under whichever extension calls it, and takes what it
+needs as a parameter. Importing one does not enable an extension or substitute
+for selection of a provider.
 
-- [`models/catalogue`](../src/albedo/harness/extensions/models/catalogue.gleam)
-  owns shared model enrichment and its existing cache refresh policy.
-- [`lcm/core`](../src/albedo/harness/extensions/lcm/core.gleam) and
-  [`lcm/graph`](../src/albedo/harness/extensions/lcm/graph.gleam) expose the
-  compaction graph shared with persistent-agent. LCM remains its table owner.
-- [`rolling/strategy`](../src/albedo/harness/extensions/rolling/strategy.gleam)
-  owns the rolling strategy used by snapcompact's fallback.
+- [`albedo_models_dev`](../packages/albedo_models_dev/src/albedo_models_dev.gleam)
+  owns shared model enrichment from the models.dev catalogue and its cache
+  refresh policy. The `models` extension declares its settings and catalog, and
+  the provider extensions call it for limits and endpoints.
+- [`albedo_lcm`](../packages/albedo_lcm/src/albedo_lcm.gleam) and
+  [`albedo_lcm/graph`](../packages/albedo_lcm/src/albedo_lcm/graph.gleam) hold
+  the LCM strategy and the compaction graph `coding-lcm`, `lcm-memory` and
+  `persistent-agent` share. `lcm-memory` owns the graph's tables.
+- [`albedo_rolling`](../packages/albedo_rolling/src/albedo_rolling.gleam) holds
+  the rolling strategy, which rolling installs and snapcompact's fallback runs.
+  `rolling` owns its table.
 
-Links tells sessions about a workspace that joined their group without reading
-memory: memory contributes a `LinkedSummaryPlugin`, which the host runs for each
-recipient whose composition has memory active
-([daemon contributions](plugins.md#daemon-contributions)).
-
-The exact public module list lives in
-[`extension_cross_import`](../tools/lint/src/albedo_lint/rules/extension_cross_import.gleam).
-Do not import declaration modules or private workers to reach these features. A
-feature that touches its owner's tables runs under the owner's handle. Declare
-its owner as
-[public features own their tables](#public-features-own-their-tables) describes.
+The lint knows the libraries by name, in
+[`layout.libraries`](../tools/lint/src/albedo_lint/layout.gleam). An extension
+imports no other extension's modules:
+[`extension_cross_import`](../tools/lint/src/albedo_lint/rules/extension_cross_import.gleam)
+refuses every such import. Move what several extensions share into a library,
+and reach another extension's behaviour through a plugin contract in the active
+composition. Links, for example, tells sessions about a workspace that joined
+their group without reading memory: memory contributes a `LinkedSummaryPlugin`,
+which the host runs for each recipient whose composition has memory active
+([daemon contributions](plugins.md#daemon-contributions)). A library that
+touches tables runs under its owner's handle, as
+[shared library tables](#shared-library-tables) describes.
 
 ## Boundaries to preserve
 

@@ -688,8 +688,8 @@ pub type Plugin {
   /// Stored folds any compaction strategy can read through its context. The
   /// folds' `apply` receives this extension's storage handle.
   FoldPlugin(folds: compaction.ScopedFolds)
-  /// This extension calls the public feature whose module declares `owner`.
-  /// The host grants this extension's handle that owner, so the feature's
+  /// This extension calls the shared library that declares `owner`. The
+  /// host grants this extension's handle that owner, so the library's
   /// functions run their SQL under the owner's handle (`storage.as_owner`).
   FeaturePlugin(owner: storage.Owner)
   /// A catalog answers only for models and providers it actually lists.

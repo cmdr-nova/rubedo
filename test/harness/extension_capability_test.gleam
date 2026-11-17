@@ -14,7 +14,6 @@ import albedo/daemon/transcript_text
 import albedo/harness/extension/composition
 import albedo/harness/extension/selection
 import albedo/harness/extensions/agents/sessions as agent_sessions
-import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/mcp/extension as mcp
 import albedo/harness/kernel
 import albedo/harness/kernel/base
@@ -23,6 +22,7 @@ import albedo/harness/kernel/journal
 import albedo/harness/kernel/resources
 import albedo/harness/locations
 import albedo/harness/worktree
+import albedo_lcm/graph
 import albedo_model as types
 import albedo_sdk/capabilities
 import albedo_sdk/capability
@@ -1432,7 +1432,7 @@ pub fn the_host_binds_a_routes_handle_to_its_session_test() -> Nil {
   store.close(ledger)
 }
 
-/// A public feature reads a session's data under its owner's handle, but
+/// A shared library reads a session's data under its owner's handle, but
 /// with the caller's capabilities and bound session, so it keeps the
 /// session rule: LCM's graph of another session, and that session's
 /// transcript timestamps, are refused to a dependent that does not declare

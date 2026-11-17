@@ -7,9 +7,9 @@ import albedo/harness/extensions/claude/fast
 import albedo/harness/extensions/claude/files
 import albedo/harness/extensions/claude/search as claude_search
 import albedo/harness/extensions/claude/wire
-import albedo/harness/extensions/models/catalogue as models
 import albedo_clock
 import albedo_model as types
+import albedo_models_dev as models
 import albedo_sdk/credentials
 import albedo_sdk/extension
 import albedo_sdk/key_environment.{type KeyEnvironment}

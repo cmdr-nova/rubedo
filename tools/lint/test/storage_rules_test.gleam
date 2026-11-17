@@ -18,6 +18,17 @@ import simplifile
 
 pub fn main() {
   let assert [root] = argv.load().arguments
+  // The index reads a workspace package's sources once it has a manifest.
+  write(
+    root,
+    "packages/albedo_rolling/gleam.toml",
+    "name = \"albedo_rolling\"\n",
+  )
+  write(
+    root,
+    "packages/albedo_models_dev/gleam.toml",
+    "name = \"albedo_models_dev\"\n",
+  )
 
   // SQL text: common table expressions, trigger `UPDATE OF`, and prose.
   let assert ["items", "other"] =
@@ -477,10 +488,10 @@ pub fn main() {
     "import albedo_sdk/storage\npub fn go(s) { storage.bind(s, \"other\") }",
     1,
   )
-  check(
+  check_at(
     root,
     extension_raw_store.rule,
-    "rolling/strategy.gleam",
+    "packages/albedo_rolling/src/albedo_rolling.gleam",
     "import albedo_sdk/storage\npub fn go(s) { storage.ledger(s) }",
     1,
   )
@@ -498,8 +509,8 @@ pub fn main() {
     "import albedo_sdk/storage as scoped\nimport albedo_sdk/storage.{new}\npub fn go(s) { scoped.new(s, \"beta\", []) }",
     2,
   )
-  // Only the host grants a handle a feature owner, and only a public
-  // feature module declares its owner.
+  // Only the host grants a handle a feature owner, and only a shared
+  // library declares the owner of its tables.
   check(
     root,
     extension_raw_store.rule,
@@ -514,17 +525,20 @@ pub fn main() {
     "import albedo_sdk/storage.{owned_by}\npub fn owner() { owned_by(\"rolling\", []) }",
     1,
   )
-  check(
+  let owner =
+    "import albedo_sdk/storage\npub const tables = [\"rolling_compaction_state\"]\npub fn owner() { storage.owned_by(\"rolling\", tables) }"
+  check_at(
     root,
     extension_raw_store.rule,
-    "rolling/strategy.gleam",
-    "import albedo_sdk/storage\npub const tables = [\"rolling_compaction_state\"]\npub fn owner() { storage.owned_by(\"rolling\", tables) }",
+    "packages/albedo_rolling/src/albedo_rolling.gleam",
+    owner,
     0,
   )
-  check(
+  check(root, extension_raw_store.rule, "rolling/strategy.gleam", owner, 1)
+  check_at(
     root,
     extension_raw_store.rule,
-    "rolling/strategy.gleam",
+    "packages/albedo_rolling/src/albedo_rolling.gleam",
     "import albedo_sdk/storage\npub fn go(s) { storage.grant(s, []) }",
     1,
   )
@@ -611,6 +625,50 @@ pub fn main() {
     "alpha/ledger.gleam",
     "pub fn read(db) { storage.rows(db, \"SELECT 'from ghost' FROM alpha_items\", [], d) }",
     0,
+  )
+
+  // A shared library's tables belong to the extension directory
+  // `layout.library_tables` names for it: that directory's SQL and the
+  // library's own may name them, any other extension's may not, and a
+  // library may name no other table.
+  let library = #(
+    "packages/albedo_rolling/src/albedo_rolling.gleam",
+    "pub const tables = [\"rolling_compaction_state\"]\npub fn initialise(db) { storage.exec(db, \"CREATE TABLE IF NOT EXISTS rolling_compaction_state(id); SELECT * FROM rolling_compaction_state\") }",
+  )
+  check_at(root, table_ownership.rule, library.0, library.1, 0)
+  check_at(
+    root,
+    table_ownership.rule,
+    library.0,
+    library.1
+      <> "\npub fn read(db) { storage.rows(db, \"SELECT * FROM sessions\", [], d) }",
+    1,
+  )
+  let clean =
+    "import albedo_sdk/storage\npub fn clean(db, s) { storage.forget_session(db, [\"rolling_compaction_state\"], s) }"
+  check_with(
+    root,
+    table_ownership.rule,
+    [library],
+    "src/albedo/harness/extensions/rolling/extension.gleam",
+    clean,
+    0,
+  )
+  check_with(
+    root,
+    table_ownership.rule,
+    [library],
+    "src/albedo/harness/extensions/snapcompact/extension.gleam",
+    "pub fn read(db) { storage.rows(db, \"SELECT * FROM rolling_compaction_state\", [], d) }",
+    2,
+  )
+  // A library that owns no tables names none, and creates no core table.
+  check_at(
+    root,
+    table_ownership.rule,
+    "packages/albedo_models_dev/src/albedo_models_dev.gleam",
+    "pub fn read(db) { storage.rows(db, \"SELECT * FROM models\", [], d) }",
+    1,
   )
 }
 

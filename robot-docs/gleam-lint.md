@@ -45,7 +45,10 @@ modules are `albedo_sdk` and `albedo_sdk/...`; `layout.is_sdk_module` decides,
 and rules ask it rather than match a prefix. An extension is the one a module
 path names under `albedo/harness/extensions/<dir>/`, or `albedo_ext_<dir>` and
 the modules under it, and every source of the package `albedo_ext_<dir>`, its
-Erlang included, belongs to `<dir>`. The extension registry is the module
+Erlang included, belongs to `<dir>`. A shared extension library is one of
+`layout.libraries`, such as `albedo_lcm`, with the modules under it; it belongs
+to no extension, and `layout.library_tables` names the extension directory that
+owns its tables. The extension registry is the module
 `albedo/harness/extensions`.
 
 Rules, the [lint index](../tools/lint/src/albedo_lint/index.gleam), and the
@@ -126,9 +129,10 @@ Erlang modules. The
 [SDK import contract](extensions.md#sdk-imports-and-native-bindings) owns the
 replacement guidance. `albedo_extension_harness_import` has no allow-list: an
 extension imports no harness module outside the SDK and the extension
-directories. All five are errors in the default and review profiles.
-Cross-extension imports are permitted only through the explicit public feature
-modules listed in that contract.
+directories. All five are errors in the default and review profiles. An
+extension imports no other extension's modules; code several extensions share
+lives in a [shared library](extensions.md#shared-extension-libraries), which the
+rule treats as a declared dependency.
 
 A [workspace package](workspace-packages.md) is a declared dependency, so no
 import rule flags an extension's import of its Gleam API.
@@ -181,20 +185,19 @@ in the default profile, and the raw store rule is an error in the review
 profile.
 
 [`albedo_extension_raw_store`](../tools/lint/src/albedo_lint/rules/extension_raw_store.gleam)
-reads modules under `src/albedo/harness/extensions`. It flags an import of
-`albedo_sdk/store`. It also flags the host-only functions of
-`albedo_sdk/storage`: `new`, `host`, `grant`, `declare`, `bind`, `ledger`, which
-returns the shared store, and `core`, which returns the operations over core's
-tables. It flags the SDK readers that take a raw connection and read a session's
-stored data, which its `host_readers` constant lists: the kernel's
-`journal.traces_in` and `session_hashes`. The SDK has none left: its readers of
-core's tables take the handle, and core's own raw readers live in
-`albedo/daemon`, which extension code cannot import. No capability check covers
-a connection. It finds them all qualified under any alias, imported unqualified,
-or referenced as a value. It flags `owned_by` from that module outside the
-public feature modules that
-[`extension_cross_import`](../tools/lint/src/albedo_lint/rules/extension_cross_import.gleam)
-lists.
+reads extension modules and the modules of the shared libraries
+(`layout.libraries`). It flags an import of `albedo_sdk/store`. It also flags
+the host-only functions of `albedo_sdk/storage`: `new`, `host`, `grant`,
+`declare`, `bind`, `ledger`, which returns the shared store, and `core`, which
+returns the operations over core's tables. It flags the SDK readers that take a
+raw connection and read a session's stored data, which its `host_readers`
+constant lists: the kernel's `journal.traces_in` and `session_hashes`. The SDK
+has none left: its readers of core's tables take the handle, and core's own raw
+readers live in `albedo/daemon`, which extension code cannot import. No
+capability check covers a connection. It finds them all qualified under any
+alias, imported unqualified, or referenced as a value. It flags `owned_by` from
+that module outside a shared library, the only code that declares the owner of
+its tables ([shared library tables](extensions.md#shared-library-tables)).
 
 [`albedo_table_ownership`](../tools/lint/src/albedo_lint/rules/table_ownership.gleam)
 reads string literals in `src/`. It flags SQL that names a table another
@@ -202,7 +205,11 @@ extension creates, for any module outside that extension. In an extension
 module, it also flags each named table that the extension does not declare. It
 reads the declaration from every `pub const tables` list of string literals in a
 module under the extension's directory, through the
-[lint index](../tools/lint/src/albedo_lint/index.gleam). Identical files share
+[lint index](../tools/lint/src/albedo_lint/index.gleam). A shared library's SQL,
+`CREATE TABLE` statements and `tables` count as the extension directory's that
+`layout.library_tables` names for it, so its owning extension's own SQL may name
+those tables and another extension's may not. A library that owns no tables may
+name none, and a library's tables are never core tables. Identical files share
 one source, so the rule checks that source once for each path and reports a
 shared finding once.
 
@@ -307,14 +314,16 @@ passing in a directory whose extensions declare the same capabilities. The
 [extension registry](../src/albedo/harness/extensions.gleam) must not move
 plugins at all: the rule flags each move there.
 
-Code another extension directory reaches, such as a public feature module's
-callback another extension installs, runs under the installing extension's
-`uses`, not under this directory's. The index starts from every definition a
-module outside the directory references, other than the registry, which only
-calls constructors, and follows references within the module and to other
-extension modules. A capability read in code reached this way is a finding,
-whatever the directory declares. A public feature takes what it needs as a
-parameter instead of reading a host capability.
+Code another extension directory reaches, such as a callback another extension
+installs, runs under the installing extension's `uses`, not under this
+directory's. The index starts from every definition a module outside the
+directory references, other than the registry, which only calls constructors,
+and follows references within the module and to other extension modules. A
+capability read in code reached this way is a finding, whatever the directory
+declares. Such code takes what it needs as a parameter instead of reading a host
+capability. A shared library runs under whichever extension calls it, so every
+capability read in a library module is a finding too, apart from an optional
+history read through a handle that may be bound to the session it reads.
 
 [`capabilities.gleam`](../tools/lint/src/albedo_lint/capabilities.gleam) finds
 the reads.

@@ -6,11 +6,11 @@ import albedo_sdk/session_info
 
 import albedo/daemon/conversation
 import albedo/harness/extensions
-import albedo/harness/extensions/lcm/core as lcm
 import albedo/harness/extensions/lcm/extension as lcm_extension
-import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/lcm/memory
 import albedo/harness/runtime
+import albedo_lcm as lcm
+import albedo_lcm/graph
 import albedo_model as types
 import albedo_sdk/compaction
 import albedo_sdk/storage

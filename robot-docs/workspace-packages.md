@@ -295,6 +295,36 @@ each provider's extension.
   encodes a request, `stream` reduces a streamed response, and `refusal` reads
   an error body into a typed refusal.
 
+Three shared extension libraries hold code several extensions use. They sit in
+the layer of the extension packages, depend on the SDK and the general packages,
+and build no extension themselves; see
+[shared extension libraries](extensions.md#shared-extension-libraries).
+
+- [`albedo_models_dev`](../packages/albedo_models_dev/src/albedo_models_dev.gleam):
+  the models.dev catalogue: its settings section, lookups, listings and key
+  environment, with
+  [`catalog`](../packages/albedo_models_dev/src/albedo_models_dev/catalog.gleam)
+  decoding and trimming the fetched catalog and
+  [`catalog_cache`](../packages/albedo_models_dev/src/albedo_models_dev/catalog_cache.gleam)
+  keeping its parse per file revision and the saved index beside it, a
+  [persisted term](migrations.md#persisted-terms). The `models` extension and
+  the provider extensions call it. Its unit tests run in its own `test/`.
+- [`albedo_lcm`](../packages/albedo_lcm/src/albedo_lcm.gleam): the LCM
+  compaction strategy, and
+  [`albedo_lcm/graph`](../packages/albedo_lcm/src/albedo_lcm/graph.gleam), the
+  summary graph `coding-lcm`, `lcm-memory` and `persistent-agent` share. The
+  graph's tables belong to `lcm-memory`.
+- [`albedo_rolling`](../packages/albedo_rolling/src/albedo_rolling.gleam): the
+  rolling compaction strategy, which `rolling` installs and snapcompact's text
+  fallback runs, with its summary table, which belongs to `rolling`.
+
+A library that touches tables keeps them under the extension that owns them, so
+their names and schemas did not change when the code moved, and runs its SQL
+under that extension's handle
+([shared library tables](extensions.md#shared-library-tables)). The LCM and
+rolling strategies need a store with core's tables, so their unit tests stay in
+albedo's `test/harness/`.
+
 Two packages implement AWS protocols for the Bedrock extension.
 
 - [`aws_sigv4`](../packages/aws_sigv4/src/aws_sigv4.gleam): AWS Signature
@@ -336,9 +366,10 @@ lowest first:
 
 Today `albedo_sdk`, `albedo_model`, `albedo_model_stream`, and the provider wire
 packages `albedo_openai`, `albedo_anthropic` and `albedo_gemini` are in the
-second layer and every other package in the first. The compiler holds the SDK
-below albedo: an import of an albedo module from it fails to build. The
-extensions still live in albedo's `src/`, where the
+second layer, the shared libraries `albedo_models_dev`, `albedo_lcm` and
+`albedo_rolling` in the third, and every other package in the first. The
+compiler holds the SDK below albedo: an import of an albedo module from it fails
+to build. The extensions still live in albedo's `src/`, where the
 [extension boundary rules](gleam-lint.md#extension-boundary-review) keep the
 same layering between modules. When they move into packages, the compiler and
 the checks below hold the layers for them, and the lint follows them by module
@@ -396,6 +427,10 @@ albedo_sdk       -> albedo_bytes, albedo_clock, albedo_env, albedo_file,
                     albedo_model_stream, albedo_oauth, albedo_openai,
                     albedo_ports, albedo_process, albedo_protect,
                     albedo_sqlite, albedo_web
+albedo_models_dev -> albedo_bytes, albedo_file, albedo_model, albedo_process,
+                    albedo_protect, albedo_sdk
+albedo_lcm       -> albedo_clock, albedo_model, albedo_process, albedo_sdk
+albedo_rolling   -> albedo_model, albedo_sdk
 ```
 
 A package below the SDK cannot call it, and no package can call albedo's own

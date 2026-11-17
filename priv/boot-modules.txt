@@ -56,7 +56,6 @@ albedo@harness@extensions@links@extension
 albedo@harness@extensions@memory@extension
 albedo@harness@extensions@memory@files
 albedo@harness@extensions@mistral@extension
-albedo@harness@extensions@models@catalog_cache
 albedo@harness@extensions@openai@fast
 albedo@harness@extensions@opencode_go@catalog
 albedo@harness@extensions@opencode_go@extension
@@ -104,6 +103,7 @@ albedo_model@replay
 albedo_model@size
 albedo_model_stream
 albedo_model_stream@http
+albedo_models_dev@catalog_cache
 albedo_openai
 albedo_openai@catalog
 albedo_openai@chat

@@ -10,8 +10,8 @@
 import albedo/harness/extensions/mistral/accounts
 import albedo/harness/extensions/mistral/sign_in
 import albedo/harness/extensions/mistral/wire
-import albedo/harness/extensions/models/catalogue as models
 import albedo_model as types
+import albedo_models_dev as models
 import albedo_openai
 import albedo_openai/count
 import albedo_sdk/credentials

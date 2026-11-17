@@ -1,14 +1,14 @@
 //// The models.dev catalog cache: the bounded fetch through
 //// `sdk/cached_fetch`, and the parsed catalog pinned once per file revision.
-//// Lookups, listing, and the fetch's acceptance check are in `catalogue` and
+//// Lookups, listing, and the fetch's acceptance check are in `albedo_models_dev` and
 //// `catalog`.
 
-import albedo/harness/extensions/models/catalog.{
-  type Candidate, type IndexedModel, type Provider,
-}
 import albedo_bytes/term_codec
 import albedo_file
 import albedo_file/revision.{type Revision, Revision} as file_revision
+import albedo_models_dev/catalog.{
+  type Candidate, type IndexedModel, type Provider,
+}
 import albedo_process/pinned
 import albedo_sdk/cached_fetch
 import albedo_sdk/settings_store
@@ -43,7 +43,7 @@ type Entry {
 }
 
 fn entries() -> pinned.Pinned(Entry) {
-  pinned.new("albedo/harness/extensions/models/catalog_cache")
+  pinned.new("albedo_models_dev/catalog_cache")
 }
 
 /// Starts a background fetch when the cache is missing or stale.

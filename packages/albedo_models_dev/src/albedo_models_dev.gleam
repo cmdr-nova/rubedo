@@ -1,11 +1,9 @@
 //// models.dev catalog: model limits, modalities, and provider endpoints.
 //// The catalog is cached on disk and read locally; it is never invented.
 
-import albedo/harness/extensions/models/catalog.{
-  type LookupError, MissingModel, Unavailable,
-}
-import albedo/harness/extensions/models/catalog_cache
 import albedo_model as types
+import albedo_models_dev/catalog.{type LookupError, MissingModel, Unavailable}
+import albedo_models_dev/catalog_cache
 import albedo_protect
 import albedo_sdk/extension
 import albedo_sdk/network

@@ -29,6 +29,22 @@ pub const sdk = "albedo_sdk"
 /// its modules once they take the package's name.
 pub const extension_package = "albedo_ext_"
 
+/// The libraries several extensions share (robot-docs/workspace-packages.md,
+/// "Layers"). Each is a workspace package whose modules sit under its name,
+/// such as `albedo_lcm/graph`. A library is not an extension: it builds no
+/// extension, declares no capability, and any extension may import it.
+pub const libraries = ["albedo_lcm", "albedo_models_dev", "albedo_rolling"]
+
+/// The extension directory that owns the tables a library creates: the one
+/// whose extension the library's `storage.owned_by` names, and which
+/// declares the library's `tables` in its constructor. The table rules read
+/// the library's SQL and `tables` as that directory's. A library missing
+/// here may name no table.
+pub const library_tables = [
+  #("albedo_lcm", "lcm"),
+  #("albedo_rolling", "rolling"),
+]
+
 /// The module path a first-party source file defines: `src/a/b.gleam` and
 /// `packages/<name>/src/a/b.gleam` both define `a/b`. An Erlang file is
 /// named the same way, `src/a/c.erl` as `a/c`. A test, or a file outside
@@ -103,6 +119,32 @@ pub fn extension_of_module(module: String) -> Result(String, Nil) {
         False -> Error(Nil)
       }
     }
+  }
+}
+
+/// The shared library a module belongs to by its name: `<library>` for the
+/// module `<library>` and the modules under it.
+pub fn library_of_module(module: String) -> Result(String, Nil) {
+  let top = string.split(module, "/") |> list.first |> result.unwrap("")
+  case list.contains(libraries, top) {
+    True -> Ok(top)
+    False -> Error(Nil)
+  }
+}
+
+/// The shared library a source file belongs to, wherever it lives.
+pub fn library_of(path: String) -> Result(String, Nil) {
+  module_of(path) |> result.try(library_of_module)
+}
+
+/// The extension directory that owns the tables a source file's SQL may
+/// name: its extension's, or for a shared library the directory
+/// `library_tables` names.
+pub fn table_owner_of(path: String) -> Result(String, Nil) {
+  case extension_of(path) {
+    Ok(extension) -> Ok(extension)
+    Error(Nil) ->
+      library_of(path) |> result.try(list.key_find(library_tables, _))
   }
 }
 

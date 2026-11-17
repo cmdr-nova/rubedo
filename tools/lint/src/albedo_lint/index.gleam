@@ -144,7 +144,7 @@ fn build(root: String) -> Index {
       table_owners: owned_tables(files),
       core_tables: core_tables(files),
       native_owners: owned_natives(prefix),
-      declared: declarations(files, "tables"),
+      declared: table_declarations(files),
       extensions: constructors(parsed),
       external:,
       outside:,
@@ -477,17 +477,18 @@ pub fn declared_by(index: Index, extension: String) -> List(String) {
   dict.get(facts(index).declared, extension) |> result.unwrap([])
 }
 
-/// The string elements of each extension module's `pub const <constant>`
-/// list, collected per extension directory. A value that is not a list of
-/// string literals declares nothing, and the table ownership rule then
+/// The string elements of each extension module's `pub const tables` list,
+/// collected per extension directory, a shared library's under the directory
+/// that owns its tables (`layout.table_owner_of`). A value that is not a list
+/// of string literals declares nothing, and the table ownership rule then
 /// reports the tables the extension uses.
-fn declarations(
+fn table_declarations(
   files: List(#(String, String)),
-  constant: String,
 ) -> Dict(String, List(String)) {
+  let constant = "tables"
   list.fold(files, dict.new(), fn(declared, file) {
     case
-      layout.extension_of(file.0),
+      layout.table_owner_of(file.0),
       string.contains(file.1, "const " <> constant)
     {
       Ok(extension), True -> {
@@ -593,7 +594,7 @@ pub fn workspace_packages(prefix: String) -> List(String) {
 
 fn owned_tables(files: List(#(String, String))) -> Dict(String, String) {
   list.flat_map(files, fn(file) {
-    case layout.extension_of(file.0) {
+    case layout.table_owner_of(file.0) {
       Ok(extension) ->
         created_tables(file.1)
         |> list.map(fn(table) { #(table, extension) })
@@ -609,6 +610,7 @@ fn core_tables(files: List(#(String, String))) -> Set(String) {
       layout.is_source(file.0)
       && !layout.is_sdk(file.0)
       && result.is_error(layout.extension_of(file.0))
+      && result.is_error(layout.library_of(file.0))
     {
       True -> created_tables(file.1)
       False -> []

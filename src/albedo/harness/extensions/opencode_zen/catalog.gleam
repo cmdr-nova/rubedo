@@ -3,8 +3,8 @@
 //// release, with models.dev's `opencode` namespace filling in the context
 //// limits, modalities, and reasoning tiers a bare id cannot carry.
 
-import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/extensions/opencode_zen/client
+import albedo_models_dev as models
 import albedo_openai/catalog as model_catalog
 import albedo_sdk/extension
 import albedo_sdk/key_environment.{type KeyEnvironment}

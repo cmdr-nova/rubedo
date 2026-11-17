@@ -6,9 +6,9 @@ import albedo/harness/extensions/codex/imagegen
 import albedo/harness/extensions/codex/imagegen_config
 import albedo/harness/extensions/codex/search as codex_search
 import albedo/harness/extensions/codex/wire
-import albedo/harness/extensions/models/catalogue as models
 import albedo_clock
 import albedo_model as types
+import albedo_models_dev as models
 import albedo_sdk/credentials
 import albedo_sdk/extension
 import albedo_sdk/key_environment.{type KeyEnvironment}

@@ -6,8 +6,9 @@
 //// are refused in extension code. `storage.ledger` hands
 //// back the shared store, and `storage.core` the operations over core's
 //// tables that the SDK functions run after their capability checks, so
-//// both are refused too: SDK operations take the handle. Only a public feature module declares its owner with
-//// `storage.owned_by`.
+//// both are refused too: SDK operations take the handle. Only a shared
+//// library (`layout.libraries`) declares the owner of its tables with
+//// `storage.owned_by`, and the same rules hold for its modules.
 ////
 //// The SDK readers in `host_readers` take a raw connection and read a
 //// session's stored data. With no handle to check, they would let any
@@ -17,7 +18,6 @@
 
 import albedo_lint/index.{type Index}
 import albedo_lint/layout
-import albedo_lint/rules/extension_cross_import
 import glance
 import gleam/list
 import gleam/option.{None, Some}
@@ -48,7 +48,9 @@ pub fn rule(index: Index) -> rule.Rule {
     run: fn(module, source) {
       let paths =
         index.paths_of(index, source)
-        |> list.filter(fn(path) { layout.extension_of(path) |> is_ok })
+        |> list.filter(fn(path) {
+          is_ok(layout.extension_of(path)) || is_ok(layout.library_of(path))
+        })
       case paths {
         [] -> []
         _ -> {
@@ -60,29 +62,17 @@ pub fn rule(index: Index) -> rule.Rule {
                 location:,
               )
             })
-          let public =
-            list.all(paths, fn(path) {
-              list.contains(
-                extension_cross_import.public_modules,
-                module_name(path),
-              )
-            })
+          let library =
+            list.all(paths, fn(path) { is_ok(layout.library_of(path)) })
           list.flatten([
             imports,
-            constructions(module, source, public),
+            constructions(module, source, library),
             readers(module, source),
           ])
         }
       }
     },
   )
-}
-
-/// `albedo/x/y` for `src/albedo/x/y.gleam`.
-fn module_name(path: String) -> String {
-  path
-  |> string.drop_start(4)
-  |> string.drop_end(6)
 }
 
 fn is_ok(value: Result(a, b)) -> Bool {
@@ -104,13 +94,13 @@ pub fn raw_imports(module: glance.Module) -> List(glance.Span) {
 
 /// Every use of a host-only `sdk/storage` function, qualified under any
 /// alias or imported unqualified: `host_only` everywhere, and `owned_by`
-/// outside a public feature module.
+/// outside a shared library.
 fn constructions(
   module: glance.Module,
   source: String,
-  public: Bool,
+  library: Bool,
 ) -> List(rule.RuleError) {
-  let refused = case public {
+  let refused = case library {
     True -> host_only
     False -> ["owned_by", ..host_only]
   }
@@ -217,8 +207,8 @@ fn forged(function: String, location: glance.Span) -> rule.RuleError {
   case function {
     "owned_by" ->
       rule.error(
-        message: "storage.owned_by declares a feature owner outside a public feature module",
-        details: "Only a public feature module (robot-docs/extensions.md) declares its owner. Declare the feature you call with extension.FeaturePlugin(feature.owner()).",
+        message: "storage.owned_by declares a table owner outside a shared library",
+        details: "Only a shared library (robot-docs/extensions.md, \"Shared library tables\") declares the owner of its tables. Declare the library's owner you call with extension.FeaturePlugin(library.owner()).",
         location:,
       )
     "ledger" ->

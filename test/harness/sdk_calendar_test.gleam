@@ -2,8 +2,8 @@
 //// These bytes appear in cached memory prefixes and message metadata.
 
 import albedo/harness/extensions/discord/ingest
-import albedo/harness/extensions/lcm/graph
 import albedo_clock
+import albedo_lcm/graph
 import gleam/option.{None, Some}
 
 @external(erlang, "albedo_sdk_c_test_support", "zone")

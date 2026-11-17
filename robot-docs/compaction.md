@@ -91,14 +91,14 @@ Input names sort in chunk order. `sdk/renderer` finds the binary, sets the
 [`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam).
 
 The other strategies have their own state and configuration in
-[`rolling`](../src/albedo/harness/extensions/rolling/strategy.gleam),
-[`coding-lcm`](../src/albedo/harness/extensions/lcm/core.gleam), and
+[`rolling`](../packages/albedo_rolling/src/albedo_rolling.gleam),
+[`coding-lcm`](../packages/albedo_lcm/src/albedo_lcm.gleam), and
 [`persistent-agent`](../src/albedo/harness/extensions/persistent_agent/extension.gleam).
 Their implementation, rather than snapcompact's defaults, determines their
 behavior. When the model reads no images, snapcompact runs rolling's strategy as
 its text fallback, and that strategy keeps its summary in rolling's table under
 rolling's storage handle. See
-[public features own their tables](extensions.md#public-features-own-their-tables).
+[shared library tables](extensions.md#shared-library-tables).
 
 `coding-lcm` and `persistent-agent` share the LCM summary graph. The
 [`lcm-memory`](../src/albedo/harness/extensions/lcm/memory.gleam) extension
@@ -106,7 +106,7 @@ follows forks and rewinds for that graph through a
 [`FollowPlugin`](plugins.md#daemon-contributions), whichever strategy is active.
 A fork copies the nodes whose whole source span it keeps. A rewind drops the
 nodes that reach past the cut, and their complete children become the frontier
-again. See [`graph.follow`](../src/albedo/harness/extensions/lcm/graph.gleam).
+again. See [`graph.follow`](../packages/albedo_lcm/src/albedo_lcm/graph.gleam).
 The graph's tables belong to `lcm-memory`. `coding-lcm` and `persistent-agent`
 declare its owner, so the graph's functions run under its storage handle
 whichever strategy calls them.
@@ -159,7 +159,7 @@ the graph covers. When the tail continues a turn whose user message a fold took,
 that message stays verbatim before the tail until the next fold, even after a
 newer message arrives. A new message therefore only appends, so the next request
 keeps the provider's cache and reuses its reported count. See
-[`uncovered_of`](../src/albedo/harness/extensions/lcm/core.gleam).
+[`uncovered_of`](../packages/albedo_lcm/src/albedo_lcm.gleam).
 
 ## Summary failures and progress
 

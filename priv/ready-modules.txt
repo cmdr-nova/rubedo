@@ -72,13 +72,10 @@ albedo@harness@extensions@discord@transfer
 albedo@harness@extensions@exa@extension
 albedo@harness@extensions@imagegen@calls
 albedo@harness@extensions@imagegen@extension
-albedo@harness@extensions@lcm@core
 albedo@harness@extensions@lcm@extension
-albedo@harness@extensions@lcm@graph
 albedo@harness@extensions@links@ledger
 albedo@harness@extensions@mail@extension
 albedo@harness@extensions@mcp@extension
-albedo@harness@extensions@models@catalogue
 albedo@harness@extensions@models@extension
 albedo@harness@extensions@notes@extension
 albedo@harness@extensions@openai@extension
@@ -94,7 +91,6 @@ albedo@harness@extensions@persistent_agent@extension
 albedo@harness@extensions@persistent_agent@failures
 albedo@harness@extensions@remote@extension
 albedo@harness@extensions@rolling@migrations@observation
-albedo@harness@extensions@rolling@strategy
 albedo@harness@extensions@schedule@ledger
 albedo@harness@extensions@schedule@migrations@revision
 albedo@harness@extensions@skills@loads
@@ -132,6 +128,9 @@ albedo_env
 albedo_file@info
 albedo_file@journal
 albedo_json
+albedo_lcm
+albedo_lcm@graph
+albedo_models_dev
 albedo_ports
 albedo_process
 albedo_process@actor_call
@@ -142,6 +141,7 @@ albedo_process@registry
 albedo_process@within
 albedo_protect
 albedo_protect_ffi
+albedo_rolling
 albedo_runtime_admission
 albedo_sdk@account_migration
 albedo_sdk@client_api

@@ -135,12 +135,12 @@ what it started, described below. `extension.install` quarantines an extension
 named after a settings section that the daemon passes as reserved, which
 [`core_settings.names`](../src/albedo/daemon/core_settings.gleam) lists.
 `FeaturePlugin` names the owner of a
-[public feature](extensions.md#public-feature-dependencies) the extension calls.
+[shared library](extensions.md#shared-extension-libraries) the extension calls.
 It contributes nothing to a session. The host grants the extension's storage
 handle that owner, as
-[extension storage](extensions.md#public-features-own-their-tables) describes.
-See [extension.gleam](../packages/albedo_sdk/src/albedo_sdk/extension.gleam).
-The kernel's own tables, startup reconciliation, and session cleanup are not
+[shared library tables](extensions.md#shared-library-tables) describes. See
+[extension.gleam](../packages/albedo_sdk/src/albedo_sdk/extension.gleam). The
+kernel's own tables, startup reconciliation, and session cleanup are not
 plugins. The [runtime owns them](kernel.md#ownership).
 
 `FollowPlugin` keeps an extension's rows in step with core changes that its rows

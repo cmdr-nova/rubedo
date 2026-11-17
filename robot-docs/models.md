@@ -7,6 +7,11 @@ are described in [model authentication](auth.md).
 ## Cache
 
 The [models extension](../src/albedo/harness/extensions/models/extension.gleam)
+declares the catalog's settings, model catalog and key environment, and the
+shared library
+[`albedo_models_dev`](../packages/albedo_models_dev/src/albedo_models_dev.gleam)
+implements them, so provider extensions call the same catalogue
+([shared extension libraries](extensions.md#shared-extension-libraries)). It
 stores the catalog as `models.json` in the Albedo home. Its default URL is
 `https://models.dev/api.json`, and its default refresh interval is 24 hours. A
 refresh runs in the background when the cache is missing or old. A failed fetch
@@ -14,10 +19,10 @@ keeps the previous cache. `refreshHours` set to zero disables that automatic
 fetch. An explicit reload reports fetch errors.
 
 The typed
-[catalog projection](../src/albedo/harness/extensions/models/catalog.gleam)
+[catalog projection](../packages/albedo_models_dev/src/albedo_models_dev/catalog.gleam)
 decodes provider and model metadata and trims fetched catalogs to the fields
 lookup uses. The
-[catalog cache](../src/albedo/harness/extensions/models/catalog_cache.gleam)
+[catalog cache](../packages/albedo_models_dev/src/albedo_models_dev/catalog_cache.gleam)
 owns isolated parsing, the persisted index, and publication of the provider and
 model maps together. It parses one file revision once. A revision is the file's
 size and modification time from
@@ -30,7 +35,8 @@ without copying them. The index is saved beside the catalog as
 `models.json.index` in version 4. A version 3 index from an earlier daemon is
 still read, and the next parse writes version 4. The fetch goes through
 [`sdk/cached_fetch`](../packages/albedo_sdk/src/albedo_sdk/cached_fetch.gleam).
-The [catalogue module](../src/albedo/harness/extensions/models/catalogue.gleam)
+The
+[catalogue module](../packages/albedo_models_dev/src/albedo_models_dev.gleam)
 bounds fetched catalogs at 32 MiB and answers lookups and listings from those
 maps. Legacy untrimmed files are rewritten on first parse while preserving their
 modification time. The catalog is external data, not a guarantee of a provider's
@@ -38,16 +44,16 @@ current offerings.
 
 ## Lookup
 
-[`catalog.select`](../src/albedo/harness/extensions/models/catalog.gleam) uses
-the endpoint host to select a provider when possible. `chatgpt.com` selects the
-OpenAI catalog identity. Without an attributed match, it uses the smallest known
-context limit, reports an output limit only when known limits agree, and
+[`catalog.select`](../packages/albedo_models_dev/src/albedo_models_dev/catalog.gleam)
+uses the endpoint host to select a provider when possible. `chatgpt.com` selects
+the OpenAI catalog identity. Without an attributed match, it uses the smallest
+known context limit, reports an output limit only when known limits agree, and
 intersects reported modalities and efforts. `select_provider` instead requires
 the named provider.
 
 When a model is missing, the
-[catalogue lookup](../src/albedo/harness/extensions/models/catalogue.gleam) can
-infer low, medium, and high reasoning efforts from certain model names. That
+[catalogue lookup](../packages/albedo_models_dev/src/albedo_models_dev.gleam)
+can infer low, medium, and high reasoning efforts from certain model names. That
 fallback does not supply catalog limits. A failed lookup otherwise returns no
 metadata.
 

@@ -3,7 +3,7 @@
 //// derived views over immutable transcript rows; the graph they form is
 //// shared with `persistent-agent`, which writes the same nodes as memories.
 
-import albedo/harness/extensions/lcm/graph
+import albedo_lcm/graph
 import albedo_model as types
 import albedo_model/size
 import albedo_process/parallel

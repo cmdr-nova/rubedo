@@ -3,9 +3,9 @@
 //// was read. Version 3 indexes, written by the Erlang cache before version
 //// 4, must keep loading after an upgrade.
 
-import albedo/harness/extensions/models/catalog
-import albedo/harness/extensions/models/catalog_cache
 import albedo_file/revision as file_revision
+import albedo_models_dev/catalog
+import albedo_models_dev/catalog_cache
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

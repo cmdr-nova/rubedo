@@ -15,13 +15,13 @@
 //// The former honours runtime death at its next receive. A synchronous form
 //// call can delay that receive, so owner cleanup has no hard deadline.
 
-import albedo/harness/extensions/lcm/core as lcm
-import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/persistent_agent/consolidation
 import albedo/harness/extensions/persistent_agent/failures
 import albedo/harness/extensions/persistent_agent/transfer
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_lcm as lcm
+import albedo_lcm/graph
 import albedo_model as types
 import albedo_model/size
 import albedo_process/parallel

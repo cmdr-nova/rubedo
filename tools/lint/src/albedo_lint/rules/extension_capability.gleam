@@ -18,6 +18,7 @@
 //// `uses`, a read in code another extension directory reaches, and a
 //// plugin move in the extension registry.
 
+import albedo_lint/capabilities
 import albedo_lint/extension_uses.{
   type Constructor, Constant, Only, Outside, Shared,
 }
@@ -55,12 +56,41 @@ pub fn rule(index: Index) -> rule.Rule {
                 location:,
               )
             })
-          Error(Nil), False -> []
+          Error(Nil), False ->
+            case layout.library_of(path) {
+              Ok(library) -> library_reads(index, library, module)
+              Error(Nil) -> []
+            }
         }
       })
       |> list.unique
     },
   )
+}
+
+/// A shared library runs under whichever extension calls it, so a read in
+/// it would be checked against no `uses`. An optional history read may read
+/// the session its handle is bound to, as in an extension.
+fn library_reads(
+  index: Index,
+  library: String,
+  module: glance.Module,
+) -> List(rule.RuleError) {
+  capabilities.reads(module, index.capabilities(index))
+  |> list.filter(fn(read) { !read.optional })
+  |> list.map(fn(read) {
+    rule.error(
+      message: read.context
+        <> "."
+        <> read.field
+        <> " is the "
+        <> read.capability
+        <> " capability, read in the shared library "
+        <> library,
+      details: "A shared library runs under its caller's uses. Take what it needs as a parameter instead of reading a host capability in it.",
+      location: read.location,
+    )
+  })
 }
 
 fn check(
@@ -130,7 +160,7 @@ fn reads(
             <> " capability, in code another extension directory reaches from the "
             <> directory
             <> " directory",
-          details: "Code another extension reaches runs under that extension's uses, not this directory's. Pass what a public feature needs as a parameter instead of reading a host capability in it.",
+          details: "Code another extension reaches runs under that extension's uses, not this directory's. Pass what that code needs as a parameter instead of reading a host capability in it.",
           location: read.location,
         ))
       _, _, [] if runs != [] -> Error(Nil)
