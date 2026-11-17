@@ -115,7 +115,10 @@ class MigrationsTest(unittest.TestCase):
                 db.execute(
                     "CREATE TRIGGER hold_inputs BEFORE INSERT ON transcript WHEN NEW.row_class='user' BEGIN SELECT RAISE(ABORT,'fixture'); END"
                 )
-            input_id = operation_id()
+            # Receipt IDs sort in the opposite order from their admissions.
+            input_id, second_id, third_id = sorted(
+                (operation_id() for _ in range(3)), reverse=True
+            )
             intent = {
                 "kind": "message",
                 "text": "waited in the old table",
@@ -129,27 +132,43 @@ class MigrationsTest(unittest.TestCase):
             receipt = f"/sessions/{session}/inputs/{input_id}"
             with app.api(receipt, intent, method="PUT") as response:
                 self.assertEqual(json.load(response)["delivery"], "pending")
+            for following_id, words in [
+                (second_id, "second old input"),
+                (third_id, "third old input"),
+            ]:
+                with app.api(
+                    f"/sessions/{session}/inputs/{following_id}",
+                    {"kind": "message", "text": words},
+                    method="PUT",
+                ) as response:
+                    self.assertEqual(json.load(response)["delivery"], "pending")
 
             def legacy_layout(_app):
                 # An older daemon kept a waiting input in `pending_inputs`.
                 with sqlite3.connect(database) as db:
                     db.execute("DROP TRIGGER hold_inputs")
-                    db.execute(
-                        "INSERT INTO pending_inputs(operation_id,session,payload,accepted_at)"
-                        " SELECT id,recipient,payload,created_at FROM mail WHERE id=?",
-                        (input_id,),
-                    )
-                    db.execute("DELETE FROM mail WHERE id=?", (input_id,))
+                    for saved_id, accepted_at in [
+                        (input_id, 100),
+                        (second_id, 100),
+                        (third_id, 90),
+                    ]:
+                        db.execute(
+                            "INSERT INTO pending_inputs(operation_id,session,payload,accepted_at)"
+                            " SELECT id,recipient,payload,? FROM mail WHERE id=?",
+                            (accepted_at, saved_id),
+                        )
+                        db.execute("DELETE FROM mail WHERE id=?", (saved_id,))
 
             app.restart(crash=True, prepare=legacy_layout)
-            deadline = time.monotonic() + 30
-            while time.monotonic() < deadline:
-                with app.api(receipt) as response:
-                    if json.load(response)["delivery"] == "committed":
-                        break
-                time.sleep(0.05)
-            else:
-                self.fail("the moved input was never committed")
+            for saved_id in (input_id, second_id, third_id):
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline:
+                    with app.api(f"/sessions/{session}/inputs/{saved_id}") as response:
+                        if json.load(response)["delivery"] == "committed":
+                            break
+                    time.sleep(0.05)
+                else:
+                    self.fail("the moved input was never committed")
             app.idle(session)
             with sqlite3.connect(database) as db:
                 self.assertEqual(
@@ -162,6 +181,16 @@ class MigrationsTest(unittest.TestCase):
                     ).fetchone(),
                     ("chat", 1, 1),
                 )
+            with app.api(f"/sessions/{session}/history") as response:
+                items = json.load(response)["items"]
+            self.assertEqual(
+                [
+                    item["content"][0]["text"]
+                    for item in items
+                    if item["kind"] in {"user", "user_image"}
+                ],
+                ["waited in the old table", "second old input", "third old input"],
+            )
             said = json.dumps(provider.requests[-1]["request"]["input"])
             self.assertIn("waited in the old table", said)
             self.assertIn("input_image", said)

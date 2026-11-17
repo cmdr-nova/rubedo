@@ -356,7 +356,8 @@ keeps the `mail_remote` rows that cascade from the old table.
 moves inputs from the retired `pending_inputs` table into the inbox at startup,
 and again for imported sessions when a transfer activates. Mail imported from a
 daemon that already assigned queue positions keeps those positions unless the
-same session also carries legacy pending inputs. See
+same session also carries legacy pending inputs. Legacy pending inputs keep
+their saved queue order even when their timestamps tie or go backwards. See
 [storage migrations](migrations.md).
 
 ## Related pages

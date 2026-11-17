@@ -97,11 +97,7 @@ fn move_in(
     ),
   )
   use _ <- result.try(
-    store.run(
-      db,
-      "UPDATE mail SET position=(SELECT count(*) FROM mail o WHERE o.recipient=mail.recipient AND o.delivered_at IS NULL AND o.dropped_at IS NULL AND (o.created_at<mail.created_at OR (o.created_at=mail.created_at AND o.id<=mail.id))) WHERE delivered_at IS NULL AND dropped_at IS NULL AND (?1 IS NULL OR recipient IN (SELECT value FROM json_each(?1))) AND (?2 OR recipient IN (SELECT session FROM pending_inputs)) AND recipient IN (SELECT recipient FROM mail WHERE delivered_at IS NULL AND dropped_at IS NULL AND position=0)",
-      [sessions, sqlight.bool(unpositioned_mail)],
-    ),
+    store.run(db, queue_positions, [sessions, sqlight.bool(unpositioned_mail)]),
   )
   store.run(
     db,
@@ -109,6 +105,36 @@ fn move_in(
     [sessions],
   )
 }
+
+// A clock can go backwards between submissions. Use the most recent
+// timestamp seen in the legacy queue as each pending row's sort key. This
+// lets ordinary mail keep its chronological order and pending inputs keep
+// their saved order, even when timestamps tie or go backwards.
+const queue_positions =
+  "WITH arrivals AS (
+    SELECT m.id, m.recipient, p.seq,
+      CASE WHEN p.seq IS NULL THEN m.created_at
+        ELSE MAX(m.created_at) OVER (
+          PARTITION BY m.recipient, p.seq IS NULL ORDER BY p.seq
+          ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+        )
+      END AS arrival
+    FROM mail m
+    LEFT JOIN pending_inputs p ON p.operation_id=m.id AND p.session=m.recipient
+    WHERE m.delivered_at IS NULL AND m.dropped_at IS NULL
+      AND (?1 IS NULL OR m.recipient IN (SELECT value FROM json_each(?1)))
+      AND (m.recipient IN (SELECT session FROM pending_inputs)
+        OR (?2 AND m.recipient IN (
+          SELECT recipient FROM mail
+          WHERE delivered_at IS NULL AND dropped_at IS NULL AND position=0
+        )))
+  ), positions AS (
+    SELECT id, ROW_NUMBER() OVER (
+      PARTITION BY recipient ORDER BY arrival, seq IS NOT NULL, seq, id
+    ) AS position
+    FROM arrivals
+  )
+  UPDATE mail SET position=positions.position FROM positions WHERE mail.id=positions.id"
 
 /// The saved submission's display text and the inbox kind it is stored as.
 fn submission_row(payload: BitArray) -> #(String, String) {
