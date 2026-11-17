@@ -2,46 +2,35 @@
 ////
 //// A transcript row keeps an image's hash and metadata. Its decoded bytes live
 //// in `images`, stored once by content hash. Retention, release, and history
-//// elision stay with the daemon.
+//// elision stay with the daemon, which also runs every statement on the table
+//// (`core_tables.Images`).
 
+import albedo/harness/sdk/core_tables.{Bytes, Text}
 import albedo/harness/sdk/image_codec
 import albedo/harness/sdk/storage
-import albedo/harness/sdk/store
 import albedo_model as types
-import gleam/dynamic/decode
-import gleam/list
+import gleam/option.{Some}
 import gleam/result
 import sqlight
 
-/// Fetch each payload in a separate snapshot. Do not call inside a store callback.
-pub fn reader(ledger: storage.Storage) -> fn(String) -> Result(String, Nil) {
-  fn(hash) { storage.snapshot(ledger, fn(db) { read(db, hash) }) }
+fn rows(ledger: storage.Storage) -> core_tables.Images {
+  storage.core(ledger).images
 }
 
-/// Fetch a stored payload on the caller's connection.
-pub fn read(db: sqlight.Connection, hash: String) -> Result(String, Nil) {
-  // Older databases can hold TEXT rows until their startup migration completes.
-  case
-    store.rows(
-      db,
-      "SELECT data FROM images WHERE hash=? AND typeof(data)='text'",
-      [sqlight.text(hash)],
-      decode.field(0, decode.string, decode.success),
-    )
-  {
-    Ok([data]) -> Ok(data)
-    Ok([]) ->
-      case
-        store.rows(
-          db,
-          "SELECT data FROM images WHERE hash=? AND typeof(data)='blob'",
-          [sqlight.text(hash)],
-          decode.field(0, decode.bit_array, decode.success),
-        )
-      {
-        Ok([data]) -> Ok(image_codec.encode_base64(data))
-        _ -> Error(Nil)
-      }
+/// Fetch each payload in a separate snapshot. Do not call inside a store callback.
+pub fn reader(ledger: storage.Storage) -> fn(String) -> Result(String, Nil) {
+  fn(hash) { storage.snapshot(ledger, fn(db) { read_in(ledger, db, hash) }) }
+}
+
+/// Fetch a stored payload as base64 on the caller's connection.
+pub fn read_in(
+  ledger: storage.Storage,
+  db: sqlight.Connection,
+  hash: String,
+) -> Result(String, Nil) {
+  case rows(ledger).payload(db, hash) {
+    Ok(Some(Text(data))) -> Ok(data)
+    Ok(Some(Bytes(data))) -> Ok(image_codec.encode_base64(data))
     _ -> Error(Nil)
   }
 }
@@ -62,16 +51,10 @@ fn stored_bytes(
   hash: String,
 ) -> Result(BitArray, Nil) {
   storage.snapshot(ledger, fn(db) {
-    case
-      store.rows(
-        db,
-        "SELECT data FROM images WHERE hash=? AND typeof(data)='blob'",
-        [sqlight.text(hash)],
-        decode.field(0, decode.bit_array, decode.success),
-      )
-    {
-      Ok([data]) -> Ok(data)
-      _ -> read(db, hash) |> result.try(image_codec.decode_legacy_base64)
+    case rows(ledger).payload(db, hash) {
+      Ok(Some(Bytes(data))) -> Ok(data)
+      Ok(Some(Text(data))) -> image_codec.decode_legacy_base64(data)
+      _ -> Error(Nil)
     }
   })
 }
@@ -80,6 +63,7 @@ fn stored_bytes(
 /// preserving its transaction. The returned references acquire their live
 /// reader when their row is loaded.
 pub fn store_images(
+  ledger: storage.Storage,
   db: sqlight.Connection,
   values: List(types.Image),
 ) -> Result(List(types.Image), String) {
@@ -87,7 +71,7 @@ pub fn store_images(
     image_codec.externalize(types.ToolOutput("", "", values), fn(_) {
       Error(Nil)
     })
-  use _ <- result.try(insert(db, blobs))
+  use _ <- result.try(insert(ledger, db, blobs))
   let assert types.ToolOutput(_, _, values) = stored
   Ok(values)
 }
@@ -96,16 +80,9 @@ pub fn store_images(
 /// already stored under its hash is kept. Live writes and the legacy
 /// transcript migration share this insertion.
 pub fn insert(
+  ledger: storage.Storage,
   db: sqlight.Connection,
   blobs: List(#(String, String)),
 ) -> Result(Nil, String) {
-  list.try_each(blobs, fn(blob) {
-    store.run(db, "INSERT OR IGNORE INTO images(hash,data) VALUES(?,?)", [
-      sqlight.text(blob.0),
-      sqlight.blob(decode_base64(blob.1)),
-    ])
-  })
+  rows(ledger).insert(db, blobs)
 }
-
-@external(erlang, "base64", "decode")
-fn decode_base64(data: String) -> BitArray

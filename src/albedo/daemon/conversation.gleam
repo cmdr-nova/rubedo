@@ -2080,8 +2080,9 @@ pub fn read_range(
     Before(position) -> #("seq<?", "DESC", position)
     After(position) -> #("seq>?", "ASC", position)
   }
+  let handle = storage.host(ledger)
   store.snapshot(ledger, fn(db) {
-    let read = fn(hash) { image_store.read(db, hash) }
+    let read = fn(hash) { image_store.read_in(handle, db, hash) }
     // Only integer metadata crosses the first query; large packed arguments,
     // results, and durable display bodies cannot multiply by the row limit.
     use sizes <- result.try(
@@ -2569,10 +2570,13 @@ pub fn commit_fits(
   provider: String,
 ) -> Result(Int, String) {
   let timestamp = usage.now()
+  let handle = storage.host(store)
   store.query(store, fn(db) {
     store.transaction(db, fn() {
       list.try_each(fits, fn(fit) {
-        use stored <- result.try(image_store.store_images(db, [fit.image]))
+        use stored <- result.try(
+          image_store.store_images(handle, db, [fit.image]),
+        )
         let assert [image] = stored
         store.run(
           db,

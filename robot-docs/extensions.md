@@ -727,6 +727,9 @@ area's record next to that area's schema, and
 - `Mail`, the reads of `sdk/mail` on the `mail` table and `file_in`'s write:
   [`daemon/mail`](../src/albedo/daemon/mail.gleam). `mail.Status` names
   `core_tables.Status`.
+- `Images`, the payload reads and inserts of `sdk/images` on the `images` table:
+  [`daemon/images`](../src/albedo/daemon/images.gleam). Core's own writes, such
+  as `images.externalize`, use the same insertion.
 
 The operations reach SDK code through the storage handle, so there is one path.
 The host starts the store with the record (`store.start(path, schema, tables)`),
@@ -1162,8 +1165,10 @@ bound to the calling session. The
 [`mail.Letters`](../src/albedo/harness/sdk/mail.gleam) on `host.Context` and
 `extension.Preparation` reads the requests a session owes and has open.
 [`sdk/images`](../src/albedo/harness/sdk/images.gleam) owns image payload reads
-and inserts. `images.store_images` likewise retains the caller's transaction.
-The daemon keeps the `images` schema, release, and elision.
+and inserts. `images.store_images` and `read_in` take the caller's handle and
+connection, so they retain its transaction. The daemon keeps the `images`
+schema, release, and elision, and runs every statement on the table
+([core table operations](#core-table-operations)).
 [`sdk/image_codec`](../src/albedo/harness/sdk/image_codec.gleam) owns historical
 image row packing, validated loading with lazy readers, and legacy compaction
 fingerprints. It also owns image externalization, referenced-hash scans, and

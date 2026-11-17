@@ -31,7 +31,13 @@ import sqlight.{type Connection}
 
 /// Every record of operations core injects.
 pub type Tables {
-  Tables(sessions: Sessions, family: Family, transcript: Transcript, mail: Mail)
+  Tables(
+    sessions: Sessions,
+    family: Family,
+    transcript: Transcript,
+    mail: Mail,
+    images: Images,
+  )
 }
 
 /// Reads of core's `sessions` table, with each child's family name.
@@ -224,4 +230,23 @@ pub type Status {
     attempts: Int,
     last_error: Option(String),
   )
+}
+
+/// Reads and writes of core's `images` table, which keeps each image's
+/// bytes once under its content hash.
+pub type Images {
+  Images(
+    /// The payload stored under the hash, or `None` when there is none.
+    payload: fn(Connection, String) -> Result(Option(Payload), String),
+    /// Stores each `#(hash, base64)` payload as bytes, keeping one already
+    /// stored under its hash.
+    insert: fn(Connection, List(#(String, String))) -> Result(Nil, String),
+  )
+}
+
+/// A stored image payload: its bytes, or the base64 text an older database
+/// holds until its startup migration completes.
+pub type Payload {
+  Bytes(BitArray)
+  Text(String)
 }

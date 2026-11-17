@@ -147,7 +147,11 @@ fn migrate_pages(
             case migrate_row(row.1, read) {
               Keep -> Ok(count)
               Rewrite(payload, blobs) -> {
-                use _ <- result.try(images.insert(db, blobs))
+                use _ <- result.try(images.insert(
+                  storage.host(ledger),
+                  db,
+                  blobs,
+                ))
                 store.run(db, "UPDATE transcript SET payload=? WHERE seq=?", [
                   sqlight.blob(payload),
                   sqlight.int(row.0),

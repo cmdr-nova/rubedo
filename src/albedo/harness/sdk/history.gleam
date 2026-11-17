@@ -255,7 +255,7 @@ fn fold_source_pages(
   let transcript = transcript_of(ledger)
   use rows <- result.try(
     storage.snapshot(ledger, fn(db) {
-      let read = fn(hash) { images.read(db, hash) }
+      let read = fn(hash) { images.read_in(ledger, db, hash) }
       use rows <- result.try(transcript.sources(
         db,
         snapshot.session,

@@ -128,18 +128,19 @@ pub fn finish(
   outcome: Result(python.Outcome, python.Error),
 ) -> Result(Nil, String) {
   storage.query(ledger, fn(db) {
-    store.transaction(db, fn() { finish_in(db, id, outcome) })
+    store.transaction(db, fn() { finish_in(ledger, db, id, outcome) })
   })
 }
 
 fn finish_in(
+  ledger: storage.Storage,
   db: sqlight.Connection,
   id: String,
   outcome: Result(python.Outcome, python.Error),
 ) -> Result(Nil, String) {
   use saved <- result.try(case outcome {
     Ok(finished) ->
-      images.store_images(db, finished.images)
+      images.store_images(ledger, db, finished.images)
       |> result.map(fn(stored) {
         Ok(python.Outcome(..finished, images: stored))
       })
@@ -190,7 +191,7 @@ pub fn settle(
         None -> Ok(Nil)
       })
       use _ <- result.try(case finished {
-        True -> finish_in(db, id, outcome)
+        True -> finish_in(ledger, db, id, outcome)
         False -> Ok(Nil)
       })
       list.try_each(traces, fn(trace) { save_trace_in(db, trace.0, trace.1) })

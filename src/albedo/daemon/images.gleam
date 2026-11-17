@@ -9,14 +9,15 @@
 
 import albedo/harness/kernel/cell_codec
 import albedo/harness/kernel/cell_storage
+import albedo/harness/sdk/core_tables
 import albedo/harness/sdk/image_codec
-import albedo/harness/sdk/images as image_store
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript_codec
 import albedo_model as types
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/list
+import gleam/option.{type Option, Some}
 import gleam/result
 import sqlight
 
@@ -24,6 +25,56 @@ import sqlight
 /// conversion check reads an empty index instead of every image row.
 pub const schema =
   "CREATE TABLE IF NOT EXISTS images(hash TEXT PRIMARY KEY,data BLOB NOT NULL); CREATE INDEX IF NOT EXISTS images_text_data ON images(hash) WHERE typeof(data)='text'; CREATE TABLE IF NOT EXISTS migrations(name TEXT PRIMARY KEY,applied_at INTEGER NOT NULL);"
+
+/// The reads and writes `core_store.tables` gathers for `sdk/images`.
+pub fn operations() -> core_tables.Images {
+  core_tables.Images(payload:, insert:)
+}
+
+/// Older databases can hold TEXT rows until their startup migration
+/// completes, so the text form is read first, then the bytes.
+fn payload(
+  db: sqlight.Connection,
+  hash: String,
+) -> Result(Option(core_tables.Payload), String) {
+  use text <- result.try(store.rows(
+    db,
+    "SELECT data FROM images WHERE hash=? AND typeof(data)='text'",
+    [sqlight.text(hash)],
+    decode.field(0, decode.string, decode.success),
+  ))
+  case text {
+    [data, ..] -> Ok(Some(core_tables.Text(data)))
+    [] ->
+      store.rows(
+        db,
+        "SELECT data FROM images WHERE hash=? AND typeof(data)='blob'",
+        [sqlight.text(hash)],
+        decode.field(0, decode.bit_array, decode.success),
+      )
+      |> result.map(fn(found) {
+        list.first(found)
+        |> option.from_result
+        |> option.map(core_tables.Bytes)
+      })
+  }
+}
+
+/// Live writes and the legacy transcript migration share this insertion.
+fn insert(
+  db: sqlight.Connection,
+  blobs: List(#(String, String)),
+) -> Result(Nil, String) {
+  list.try_each(blobs, fn(blob) {
+    store.run(db, "INSERT OR IGNORE INTO images(hash,data) VALUES(?,?)", [
+      sqlight.text(blob.0),
+      sqlight.blob(decode_base64(blob.1)),
+    ])
+  })
+}
+
+@external(erlang, "base64", "decode")
+fn decode_base64(data: String) -> BitArray
 
 /// The input with its inline images replaced by stored references, after
 /// writing their payloads. Runs inside the caller's transaction.
@@ -33,7 +84,7 @@ pub fn externalize(
   read: fn(String) -> Result(String, Nil),
 ) -> Result(types.Input, String) {
   let #(stored, blobs) = image_codec.externalize(input, read)
-  use _ <- result.try(image_store.insert(db, blobs))
+  use _ <- result.try(insert(db, blobs))
   Ok(stored)
 }
 

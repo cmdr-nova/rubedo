@@ -3,6 +3,7 @@
 //// schema and migrations; this module only gathers them.
 
 import albedo/daemon/family
+import albedo/daemon/images
 import albedo/daemon/mail
 import albedo/daemon/session_rows
 import albedo/daemon/transcript_rows
@@ -15,5 +16,6 @@ pub fn tables() -> core_tables.Tables {
     family: family.operations(),
     transcript: transcript_rows.operations(),
     mail: mail.operations(),
+    images: images.operations(),
   )
 }

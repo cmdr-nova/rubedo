@@ -5,6 +5,7 @@ import albedo_file
 
 import albedo/harness/kernel as python
 import albedo/harness/sdk/images
+import albedo/harness/sdk/storage as handle
 import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/list
@@ -98,6 +99,7 @@ fn migrate_image_pages(
                     case decoded {
                       Ok(outcome) -> {
                         use stored <- result.try(images.store_images(
+                          handle.host(storage),
                           db,
                           outcome.images,
                         ))
