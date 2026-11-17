@@ -65,6 +65,9 @@ class Hosts {
   #keptBoards = new Map<string, (window: string) => boolean>();
   /** The slot showing each window, by window id: only one board is on screen at a time. */
   #slots = new Map<string, HTMLElement>();
+  /** Each host's last laid-out size, for parking one whose slot is already gone. */
+  #sizes = new WeakMap<Element, [number, number]>();
+  #sizer: ResizeObserver | null = null;
 
   /** Shows `window` of `board` in `slot`, mounting it with `make` the first time. */
   claim(
@@ -93,6 +96,12 @@ class Hosts {
         slot: null,
       });
       this.#entries.set(key, fresh);
+      this.#sizer ??= new ResizeObserver((resized) => {
+        for (const { target, contentRect } of resized)
+          if (contentRect.width && contentRect.height)
+            this.#sizes.set(target, [contentRect.width, contentRect.height]);
+      });
+      this.#sizer.observe(host);
       // Mounted outside the claiming slot's effect: svelte would make the
       // window's root a child of it, tying the window to the first slot that
       // showed it (and leaving it inert if that slot was).
@@ -102,8 +111,17 @@ class Hosts {
     }
     entry.slot = slot;
     this.#slots.set(window, slot);
-    entry.host.style.width = entry.host.style.height = '100%';
-    moveInto(slot, entry.host);
+    const show = (host: HTMLElement) => {
+      host.style.width = host.style.height = '100%';
+      moveInto(slot, host);
+    };
+    // A slot svelte is still building joins the page within the task; moved in
+    // before that, the window would leave the page and lose its scroll.
+    if (slot.isConnected || !entry.host.isConnected) return show(entry.host);
+    const waiting = entry;
+    queueMicrotask(() => {
+      if (waiting.slot === slot && slot.isConnected) show(waiting.host);
+    });
   }
 
   /**
@@ -129,6 +147,7 @@ class Hosts {
       entry.host.style.height = `${sizes[at][1]}px`;
       moveInto(this.#park(), entry.host);
     });
+    this.#settle();
     queueMicrotask(() => {
       for (const entry of parked) {
         if (!entry.slot?.isConnected || entry.host.parentElement === entry.slot)
@@ -145,14 +164,17 @@ class Hosts {
     const entry = this.#entries.get(hostKey(board, window));
     if (!entry || entry.slot !== slot) return;
     // The parked window keeps the size it had, so nothing inside it reflows on the way to its next slot.
-    // A slot Svelte has already taken out measures nothing; the window was sized as it left (`shelter`).
+    // A slot Svelte has already taken out (a board switch) measures nothing: the window was sized as it
+    // left (`shelter`), or keeps the size it last had.
     const { width, height } = slot.getBoundingClientRect();
-    if (width && height) {
-      entry.host.style.width = `${width}px`;
-      entry.host.style.height = `${height}px`;
+    const [lastWidth, lastHeight] = this.#sizes.get(entry.host) ?? [0, 0];
+    if ((width && height) || (lastWidth && lastHeight)) {
+      entry.host.style.width = `${width || lastWidth}px`;
+      entry.host.style.height = `${height || lastHeight}px`;
     }
     entry.slot = null;
     moveInto(this.#park(), entry.host);
+    this.#settle();
     this.#sweep ||= requestAnimationFrame(() => this.#collect());
   }
 
@@ -209,6 +231,15 @@ class Hosts {
     this.#sweep ||= requestAnimationFrame(() => this.#collect());
   }
 
+  /**
+   * Lays out what was just parked. Chrome keeps a moved scroller's offset
+   * through one move before layout, not two: a window parked and claimed
+   * again in the same task would come back scrolled to its top.
+   */
+  #settle() {
+    void this.#parking?.offsetWidth;
+  }
+
   #park() {
     if (!this.#parking?.isConnected) {
       this.#parking = document.createElement('div');
@@ -220,7 +251,7 @@ class Hosts {
         left: '-100000px',
         top: '0',
         visibility: 'hidden',
-        contentVisibility: 'hidden',
+        // Not content-visibility: hidden, under which Chrome drops a parked scroller's scroll offset.
         contain: 'strict',
         width: '0',
         height: '0',
@@ -238,6 +269,7 @@ class Hosts {
       if (entry.slot || this.#held.has(key) || kept?.(entry.window)) continue;
       this.#entries.delete(key);
       if (entry.instance) void unmount(entry.instance);
+      this.#sizer?.unobserve(entry.host);
       entry.host.remove();
     }
   }
