@@ -196,7 +196,7 @@ func (m *ChatModel) startQueueEdit(after string) tea.Cmd {
 			return nil
 		}
 	}
-	if m.queueHold {
+	if m.queueHold || (m.editing != nil && m.editing.saving) {
 		return nil
 	}
 	for i := end - 1; i >= 0; i-- {
@@ -211,7 +211,7 @@ func (m *ChatModel) startQueueEdit(after string) tea.Cmd {
 // submitQueueEdit saves the composer as the edit, or cancels the message when
 // the composer is empty.
 func (m *ChatModel) submitQueueEdit() tea.Cmd {
-	if m.editing.saving {
+	if m.editing.saving || m.queueHold {
 		return nil
 	}
 	m.editing.saving = true

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	tea "charm.land/bubbletea/v2"
 	"testing"
 
 	"albedo/cli/internal/daemon"
@@ -182,5 +183,21 @@ func TestRenewalDuringSaveKeepsTimerAlive(t *testing.T) {
 	cmd, _ := m.handleQueueEdit(tick)
 	if cmd == nil || cmd() != tick {
 		t.Fatal("renewal during a save must schedule the next check")
+	}
+}
+
+func TestSavingEditCannotSwitchToEarlierHold(t *testing.T) {
+	m := newTestChatModel(t, &daemon.Session{ID: "s"})
+	m.pendingUsers = []PendingUserTurn{queuedPending("a", "first"), queuedPending("b", "second")}
+	m.handleInput(tea.KeyPressMsg{Code: tea.KeyUp})
+	m.handleQueueEdit(heldMsg(m, "b"))
+	m.handleInput(tea.KeyPressMsg{Code: tea.KeyEnter})
+	cmd, _ := m.handleInput(tea.KeyPressMsg{Code: tea.KeyUp})
+	if cmd != nil {
+		m.handleQueueEdit(heldMsg(m, "a"))
+	}
+	m.handleQueueEdit(ChatQueueEditedMsg{SessionID: "s", Generation: m.Generation, ID: "b", Text: "second"})
+	if m.editing != nil {
+		t.Fatalf("save completed with editor still open: %+v", m.editing)
 	}
 }
