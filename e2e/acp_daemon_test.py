@@ -267,6 +267,23 @@ class AcpAttachmentTest(unittest.TestCase):
             409,
             "acp_owned",
         )
+        compaction = f"/sessions/{session_id}/compaction"
+        refused(
+            self,
+            lambda: self.app.api(compaction, {}, method="POST"),
+            409,
+            "acp_owned",
+        )
+        refused(
+            self,
+            lambda: self.app.api(
+                compaction, {}, method="POST", headers=stranger.headers()
+            ),
+            409,
+            "attachment_lost",
+        )
+        with self.app.api(compaction, {}, method="POST", headers=editor.headers()):
+            pass
         with self.app.api(f"/sessions/{session_id}?view=configuration") as response:
             etag = response.headers["ETag"]
         refused(

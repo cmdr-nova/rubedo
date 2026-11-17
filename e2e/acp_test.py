@@ -79,6 +79,15 @@ def chunks(updates, kind):
     return [update for update in updates if update["sessionUpdate"] == kind]
 
 
+def without_commands(updates):
+    """Command advertisements are sent on every attach, independent of replayed output."""
+    return [
+        update
+        for update in updates
+        if update["sessionUpdate"] != "available_commands_update"
+    ]
+
+
 def chunk_text(updates, kind):
     return "".join(update["content"]["text"] for update in chunks(updates, kind))
 
@@ -368,7 +377,8 @@ class AcpWireTests(AcpCase):
         capabilities = initialized["agentCapabilities"]
         self.assertTrue(capabilities["loadSession"])
         self.assertTrue(
-            {"list", "resume"} <= capabilities["sessionCapabilities"].keys()
+            {"list", "resume", "close", "delete"}
+            <= capabilities["sessionCapabilities"].keys()
         )
         self.assertFalse(any(capabilities["promptCapabilities"].values()))
         self.assertFalse(any(capabilities["mcpCapabilities"].values()))
@@ -633,6 +643,47 @@ class AcpModelTests(AcpSessionCase):
                     switched["configOptions"][0]["currentValue"], selection["value"]
                 )
 
+    def test_the_effort_selector_offers_the_models_default_not_inherit(self):
+        client = self.connect()
+        self.initialize(client)
+        created = self.result(
+            client.request(
+                "session/new", {"cwd": str(self.workspace), "mcpServers": []}
+            )
+        )
+        effort = next(
+            option for option in created["configOptions"] if option["id"] == "effort"
+        )
+        # The fixture model reports no levels, so the model's own default is the
+        # whole list; `inherit` is not a choice the picker can express.
+        self.assertEqual(effort["currentValue"], "default")
+        self.assertEqual([choice["value"] for choice in effort["options"]], ["default"])
+        self.assertError(
+            client.request(
+                "session/set_config_option",
+                {
+                    "sessionId": created["sessionId"],
+                    "configId": "effort",
+                    "value": "inherit",
+                },
+            ),
+            -32602,
+        )
+        kept = self.result(
+            client.request(
+                "session/set_config_option",
+                {
+                    "sessionId": created["sessionId"],
+                    "configId": "effort",
+                    "value": "default",
+                },
+            )
+        )
+        current = next(
+            option for option in kept["configOptions"] if option["id"] == "effort"
+        )
+        self.assertEqual(current["currentValue"], "default")
+
     def test_model_switch_is_refused_while_a_turn_runs(self):
         client = self.connect()
         self.initialize(client)
@@ -871,6 +922,8 @@ class AcpPromptTests(AcpSessionCase):
         )
         self.assertEqual(calls[-1]["sessionUpdate"], "tool_call_update")
         self.assertEqual(calls[-1]["status"], "completed")
+        self.assertEqual(calls[0]["name"], "python")
+        self.assertEqual(calls[-1]["name"], "python")
 
     def test_concurrent_tool_calls_keep_separate_ids(self):
         self.script = lambda request: (
@@ -1338,7 +1391,7 @@ class AcpAttachmentTests(AcpSessionCase):
         self.result(resumed)
         # Nothing from history is replayed on resume.
         self.assertEqual(resumed.notifications, [])
-        self.assertEqual(second.updates(session), [])
+        self.assertEqual(without_commands(second.updates(session)), [])
         self.assertEqual(
             self.stop_reason(self.prompt(second, session, text_block("two"))),
             "end_turn",
@@ -1363,7 +1416,7 @@ class AcpAttachmentTests(AcpSessionCase):
         self.assertEqual(resumed.notifications, [])
         time.sleep(0.5)
         # The tool started before the attach, so nothing of it is replayed while it runs.
-        self.assertEqual(second.updates(session), [])
+        self.assertEqual(without_commands(second.updates(session)), [])
         self.release(gate)
         second.wait_for(
             lambda: any(
@@ -1683,7 +1736,7 @@ class AcpRestartTests(AcpSessionCase):
         time.sleep(1)
         # Nothing ran after the restart: the prompt is not submitted again.
         self.assertEqual(len(self.provider.requests), requests_before)
-        self.assertEqual(second.updates(session), [])
+        self.assertEqual(without_commands(second.updates(session)), [])
 
     def test_resume_after_restart_attaches_and_accepts_a_new_prompt(self):
         self.script = lambda request: text("fresh answer")
@@ -2081,3 +2134,160 @@ class AcpLoadTests(AcpSessionCase):
             and update["status"] == "completed"
         ]
         self.assertEqual(len(tools), 1)
+
+
+class AcpUsageTests(AcpSessionCase):
+    """Editor-visible token usage from a real provider reply."""
+
+    # The chat test provider emits no usage; the responses provider does.
+    albedo_options = {"protocol": "responses"}
+
+    @exclusive
+    def test_usage_stays_silent_without_a_context_window(self):
+        client = self.connect()
+        self.result(client.request("initialize", {"protocolVersion": PROTOCOL}))
+        session = self.new_session(client)
+        self.prompt(client, session, text_block("hello"))
+        updates = [
+            u for u in client.updates(session) if u["sessionUpdate"] == "usage_update"
+        ]
+        self.assertEqual(updates, [], client.messages())
+
+
+@exclusive_class
+class AcpCompactionTests(AcpSessionCase):
+    """Editor-driven compaction and its ACP update."""
+
+    albedo_options = {"protocol": "responses"}
+
+    def initialize_with_compaction(self, client):
+        return self.result(
+            client.request(
+                "initialize",
+                {
+                    "protocolVersion": PROTOCOL,
+                    "clientCapabilities": {"session": {"compaction": {}}},
+                },
+            )
+        )
+
+    @exclusive
+    def test_compact_command_compacts_and_reports_an_acp_update(self):
+        client = self.connect()
+        self.initialize_with_compaction(client)
+        session = self.new_session(client)
+        client.wait_for(
+            lambda: any(
+                u["sessionUpdate"] == "available_commands_update"
+                for u in client.updates(session)
+            ),
+            timeout=15,
+            message="the compact command advertisement",
+        )
+        commands = [
+            u
+            for u in client.updates(session)
+            if u["sessionUpdate"] == "available_commands_update"
+        ]
+        self.assertEqual(commands[-1]["availableCommands"][0]["name"], "compact")
+        for value in ("one", "two", "three", "four"):
+            self.prompt(client, session, text_block(value))
+        exchange = self.prompt(client, session, text_block("/compact"))
+        self.assertEqual(self.stop_reason(exchange), "end_turn")
+        client.wait_for(
+            lambda: any(
+                u["sessionUpdate"] == "compaction_update" and u["status"] == "completed"
+                for u in client.updates(session)
+            ),
+            timeout=30,
+            message="a completed compaction update",
+        )
+
+    def test_compaction_strategy_is_session_scoped(self):
+        client = self.connect()
+        self.initialize(client)
+        created = self.result(
+            client.request(
+                "session/new", {"cwd": str(self.workspace), "mcpServers": []}
+            )
+        )
+        session = created["sessionId"]
+        strategy = next(
+            option
+            for option in created["configOptions"]
+            if option["id"] == "compactionStrategy"
+        )
+        choices = [
+            choice["value"]
+            for choice in strategy["options"]
+            if choice["value"] != "auto"
+        ]
+        self.assertTrue(choices, strategy)
+        changed = self.result(
+            client.request(
+                "session/set_config_option",
+                {
+                    "sessionId": session,
+                    "configId": "compactionStrategy",
+                    "value": choices[0],
+                },
+            )
+        )
+        updated = next(
+            option
+            for option in changed["configOptions"]
+            if option["id"] == "compactionStrategy"
+        )
+        self.assertEqual(updated["currentValue"], choices[0])
+        cleared = self.result(
+            client.request(
+                "session/set_config_option",
+                {
+                    "sessionId": session,
+                    "configId": "compactionStrategy",
+                    "value": "auto",
+                },
+            )
+        )
+        automatic = next(
+            option
+            for option in cleared["configOptions"]
+            if option["id"] == "compactionStrategy"
+        )
+        self.assertEqual(automatic["currentValue"], "auto")
+
+    def test_compact_sent_during_a_turn_is_queued_not_refused(self):
+        client = self.connect()
+        self.initialize_with_compaction(client)
+        session = self.new_session(client)
+        gate, prompt_id = self.start_gated_prompt(client, session, "finished")
+        compact_id = self.send_prompt(client, session, text_block("/compact"))
+        self.release(gate)
+        self.assertEqual(
+            self.result(client.response(prompt_id))["stopReason"], "end_turn"
+        )
+        compact = self.result(client.response(compact_id))
+        self.assertEqual(compact["stopReason"], "end_turn")
+
+
+class AcpLifecycleTests(AcpSessionCase):
+    """ACP session lifecycle methods use the daemon's ownership rules."""
+
+    @exclusive
+    def test_close_detaches_the_session_without_deleting_it(self):
+        client = self.connect()
+        self.initialize(client)
+        session = self.new_session(client)
+        result = self.result(client.request("session/close", {"sessionId": session}))
+        self.assertEqual(result, {})
+        self.assertEqual(self.acp_state(session)["attachment"], "detached")
+        self.assertIn(session, self.session_ids())
+
+    @exclusive
+    def test_delete_removes_the_durable_session(self):
+        client = self.connect()
+        self.initialize(client)
+        session = self.new_session(client)
+        result = self.result(client.request("session/delete", {"sessionId": session}))
+        self.assertEqual(result, {})
+        self.assertNotIn(session, self.session_ids())

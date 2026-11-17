@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"time"
 
 	"albedo/cli/internal/daemon"
 )
@@ -15,7 +16,7 @@ func (a *adapter) list(message request) {
 		Cursor *string `json:"cursor"`
 	}
 	if decodeParams(message.Params, &params) != nil || params.Cwd != nil && !filepath.IsAbs(*params.Cwd) {
-		a.respond(message.ID, nil, problem(-32602, "invalid_params", "cwd must be absolute"))
+		a.respond(message.ID, nil, invalidParams("cwd must be absolute"))
 		return
 	}
 	if err := a.connectBackend(); err != nil {
@@ -27,25 +28,16 @@ func (a *adapter) list(message request) {
 		a.respond(message.ID, nil, err)
 		return
 	}
-	sessions := []map[string]any{}
+	summaries := sessionList{Sessions: []sessionSummary{}}
 	for _, row := range page.Items {
-		item := map[string]any{"sessionId": row.ID, "cwd": row.Workspace, "title": row.Name}
-		if row.ActivityAt != nil {
-			item["updatedAt"] = *row.ActivityAt
-		}
-		sessions = append(sessions, item)
+		summaries.Sessions = append(summaries.Sessions, sessionSummary{SessionID: row.ID, Cwd: row.Workspace, Title: row.Name, UpdatedAt: row.ActivityAt})
 	}
-	result := map[string]any{"sessions": sessions}
-	if page.Next != nil {
-		result["nextCursor"] = *page.Next
-	}
-	a.respond(message.ID, result, nil)
+	summaries.NextCursor = page.Next
+	a.respond(message.ID, summaries, nil)
 }
 
-// consumeLocked routes live events into the bounded observation buffer during
-// history replay or attachment validation. The caller holds the session lock.
 func (s *session) consumeLocked(event daemon.StreamEvent) error {
-	if !s.buffering {
+	if s.observation != buffering {
 		s.observe(event)
 		return nil
 	}
@@ -53,7 +45,7 @@ func (s *session) consumeLocked(event daemon.StreamEvent) error {
 		return s.bufferFailure
 	}
 	if event.Type == daemon.EventReset {
-		s.failBufferingLocked(problem(-32603, "observation_uncertain", "Session stream reset during load"))
+		s.failBufferingLocked(uncertain("Session stream reset during load"))
 		return s.bufferFailure
 	}
 	encoded, err := json.Marshal(event)
@@ -96,10 +88,23 @@ func (s *session) load(message request) (failure error) {
 		s.mu.Unlock()
 	}()
 
+	timer := time.NewTimer(subscribeTimeout)
+	defer timer.Stop()
 	select {
 	case <-s.ready:
+	case <-timer.C:
+		return problem(-32603, "session_stream_unavailable", "The session stream did not start; resume the session")
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+	s.mu.Lock()
+	lost, failure := s.observation == lost, s.failure
+	s.mu.Unlock()
+	if lost {
+		if failure == nil {
+			failure = uncertain(resumeForPrompt)
+		}
+		return failure
 	}
 	cursor := daemon.ACPHistoryCursor{Done: s.historyCutoff == 0}
 	for !cursor.Done {
@@ -122,7 +127,7 @@ func (s *session) load(message request) (failure error) {
 	if s.bufferFailure != nil {
 		return s.bufferFailure
 	}
-	s.adapter.respond(message.ID, map[string]any{"configOptions": modelOptions(s.models)}, nil)
+	s.adapter.respond(message.ID, configResult(configOptions(s.settings)), nil)
 	return s.drainBufferedLocked()
 }
 
@@ -130,32 +135,32 @@ func (s *session) replay(event daemon.StreamEvent) error {
 	switch event.Type {
 	case daemon.EventUser:
 		if event.Source.FromPerson() {
-			s.chunk("user_message_chunk", event.EntryID, event.Text)
+			s.chunk(updateUserChunk, event.EntryID, event.Text)
 		}
 	case daemon.EventMessage, daemon.EventText:
-		s.chunk("agent_message_chunk", event.EntryID, event.Text)
+		s.chunk(updateAgentChunk, event.EntryID, event.Text)
 	case daemon.EventThinking:
-		s.chunk("agent_thought_chunk", event.EntryID, event.Text)
+		s.chunk(updateThoughtChunk, event.EntryID, event.Text)
+	case daemon.EventUsage:
+		s.usageLocked(event.Usage)
+	case daemon.EventCompacted:
+		s.compacted(event)
 	case daemon.EventTool:
-		if event.ProgressCallID == "" || event.ToolStatus != "completed" && event.ToolStatus != "failed" {
+		if event.ProgressCallID == "" || !settled(event.ToolStatus) {
 			return errors.New("invalid history tool identity or outcome")
 		}
 		s.finishTool(event)
-		// Only the captured active turn can also arrive after the live cursor.
-		// Historical calls need no session-lifetime deduplication records.
 		if s.turn == "" || event.TurnID != s.turn {
 			delete(s.tools, event.ProgressCallID)
 		}
 	}
 	s.limitReconciliation()
-	if s.uncertain {
+	if s.observation == lost {
 		return s.failure
 	}
 	return s.adapter.writer.failure()
 }
 
-// Drain the writer within each page because one hydrated page can exceed its
-// queue limit. Live events continue to buffer while replay waits.
 func (s *session) replayPage(ctx context.Context, events []daemon.StreamEvent) error {
 	for _, event := range events {
 		for {
@@ -194,19 +199,24 @@ func (s *session) replayPage(ctx context.Context, events []daemon.StreamEvent) e
 func (s *session) pauseObservation() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.buffering = true
+	if s.observation != lost {
+		s.observation = buffering
+	}
 }
 
 func (s *session) resumeObservation() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.drainBufferedLocked(); err != nil {
-		s.lose("observation_uncertain", err.Error())
+		s.fail(err.Error())
 	}
 }
 
 func (s *session) drainBufferedLocked() error {
-	s.buffering = false
+	if s.observation == lost {
+		return nil
+	}
+	s.observation = observing
 	defer func() {
 		s.buffered = nil
 		s.bufferedBytes = 0

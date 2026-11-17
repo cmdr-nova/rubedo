@@ -2166,8 +2166,9 @@ paths:
         target fails before commit; busy descendants follow a committed parent
         move at idle. Other configuration fields commit together. No automatic
         lost-response retry. An ACP attachment holder may select a model with a
-        patch containing only model and an optional provider_profile; other
-        execution changes remain unavailable to ACP sessions.
+        patch containing only model and an optional provider_profile, only
+        effort, only context_window, or only installed compaction strategy
+        selections. Other execution changes remain unavailable to ACP sessions.
       parameters:
         - name: session_id
           in: path
@@ -4025,6 +4026,7 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/ID'
+        - $ref: '#/components/parameters/AttachmentTokenOptional'
       requestBody:
         required: true
         content:
@@ -7627,10 +7629,11 @@ components:
         $ref: '#/components/schemas/AttachmentToken'
       description:
         Required for kind acp creation and for input or scoped cancellation in
-        an ACP session. Also authorizes model-only configuration patches by an
-        ACP attachment holder. Ordinary creation ignores this header. Input,
-        scoped cancellation, and configuration patches parse and reject
-        malformed supplied values. Not part of the durable intent.
+        an ACP session. Also authorizes compaction and scoped execution
+        configuration patches by an ACP attachment holder. Ordinary creation
+        ignores this header. Input, scoped cancellation, compaction for ACP
+        sessions, and configuration patches parse and reject malformed supplied
+        values. Not part of the durable intent.
     IfMatch:
       name: If-Match
       in: header

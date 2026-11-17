@@ -19,6 +19,108 @@ pub type Change {
   Move(workspace: String, family_revision: String)
 }
 
+/// What an ACP attachment token may authorize in a change.
+pub type AttachmentScope {
+  Execution
+  /// Extension selection, which a token covers only for compaction strategies.
+  Extensions(dict.Dict(String, Option(Bool)))
+  Forbidden
+}
+
+const no_edits =
+  session_configuration.Patch(
+    name: None,
+    provider_profile: None,
+    model: None,
+    effort: None,
+    fast: None,
+    cyber_access: None,
+    context_window: None,
+    pinned: None,
+    archived: None,
+    pin_before: None,
+    selection: session_configuration.SelectionPatch(
+      extensions: None,
+      skills: None,
+      instructions: None,
+      mcp: None,
+    ),
+    catalog_revision: None,
+  )
+
+pub fn attachment_scope(change: Change) -> AttachmentScope {
+  case change {
+    Move(..) -> Forbidden
+    Edit(patch) -> patch_scope(patch)
+  }
+}
+
+/// Only one of model, effort, context window, or extensions may move.
+fn patch_scope(patch: session_configuration.Patch) -> AttachmentScope {
+  let nothing_else = remaining(patch) == no_edits
+  case patch {
+    session_configuration.Patch(
+      model: Some(_),
+      effort: None,
+      context_window: None,
+      selection: session_configuration.SelectionPatch(None, None, None, None),
+      ..,
+    )
+      if nothing_else
+    -> Execution
+    session_configuration.Patch(
+      provider_profile: None,
+      model: None,
+      effort: Some(_),
+      context_window: None,
+      selection: session_configuration.SelectionPatch(None, None, None, None),
+      ..,
+    )
+      if nothing_else
+    -> Execution
+    session_configuration.Patch(
+      provider_profile: None,
+      model: None,
+      effort: None,
+      context_window: Some(_),
+      selection: session_configuration.SelectionPatch(None, None, None, None),
+      ..,
+    )
+      if nothing_else
+    -> Execution
+    session_configuration.Patch(
+      provider_profile: None,
+      model: None,
+      effort: None,
+      context_window: None,
+      selection: session_configuration.SelectionPatch(
+        extensions: Some(Some(changes)),
+        skills: None,
+        instructions: None,
+        mcp: None,
+      ),
+      ..,
+    )
+      if nothing_else
+    -> Extensions(changes)
+    _ -> Forbidden
+  }
+}
+
+/// The patch with every field an attachment token can cover removed.
+fn remaining(
+  patch: session_configuration.Patch,
+) -> session_configuration.Patch {
+  session_configuration.Patch(
+    ..patch,
+    provider_profile: None,
+    model: None,
+    effort: None,
+    context_window: None,
+    selection: session_configuration.SelectionPatch(None, None, None, None),
+  )
+}
+
 /// Keep absent and explicit null distinct: merge patch uses null to clear an
 /// override, while an omitted field preserves its current value.
 fn optional_edit(

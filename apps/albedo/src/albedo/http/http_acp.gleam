@@ -1,7 +1,8 @@
 //// ACP attachments over HTTP, and the ownership rule they impose: an ACP
-//// session takes input only from the connection that holds its attachment,
-//// and nobody changes how it executes. Reads, stops, and deletion stay open
-//// to every client. See robot-docs/acp.md.
+//// session takes input only from the connection that holds its attachment.
+//// Its holder may also compact that session; other clients cannot change how
+//// it executes. Reads, stops, and deletion stay open to every client.
+//// See robot-docs/acp.md.
 
 import albedo/acp/acp
 import albedo/acp/acp_attachments
@@ -74,6 +75,31 @@ pub fn guard(
   use ledger <- result.try(ledger(registry))
   case history.acp_marker(storage.host(ledger), id) {
     Ok(Some(_)) -> Error(owned())
+    Ok(None) -> Ok(Nil)
+    Error(reason) -> Error(refusal.unavailable(reason))
+  }
+}
+
+/// Compaction is a mutation, but the editor that holds an ACP session may ask
+/// for it. Other clients keep the ordinary ownership refusal.
+pub fn guard_compaction(
+  registry: Subject(Message),
+  id: String,
+  req: request.Request(a),
+) -> Result(Nil, sdk_http_api.Failure) {
+  use ledger <- result.try(ledger(registry))
+  case history.acp_marker(storage.host(ledger), id) {
+    Ok(Some(_)) -> {
+      use token <- result.try(http_api.attachment_token(req))
+      case token {
+        Some(digest) ->
+          case acp_attachments.holds(id, digest) {
+            True -> Ok(Nil)
+            False -> Error(lost())
+          }
+        None -> Error(owned())
+      }
+    }
     Ok(None) -> Ok(Nil)
     Error(reason) -> Error(refusal.unavailable(reason))
   }

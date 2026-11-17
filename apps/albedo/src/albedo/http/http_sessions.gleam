@@ -53,6 +53,7 @@ import albedo_sdk/store
 import albedo_web/etag
 import gleam/bit_array
 import gleam/bytes_tree
+import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/http.{Get, Patch}
@@ -1598,6 +1599,21 @@ fn changes_execution(change: http_configuration.Change) -> Bool {
   }
 }
 
+/// An attachment token covers only extensions that are installed compaction
+/// strategies.
+fn only_compaction_changes(
+  changes: dict.Dict(String, option.Option(Bool)),
+  host: runtime.Runtime,
+) -> Bool {
+  let strategies =
+    runtime.installed(host)
+    |> list.filter(fn(item) { extension.compaction([item]) != None })
+    |> list.map(fn(item) { item.name })
+  changes
+  |> dict.keys
+  |> list.all(fn(name) { list.contains(strategies, name) })
+}
+
 pub fn patch(
   config: Config,
   registry: Subject(Message),
@@ -1615,31 +1631,22 @@ pub fn patch(
     })
     use change <- result.try(http_configuration.change(req))
     use token <- result.try(http_api.attachment_token(req))
-    // The editor's token permits model selection, not workspace or tool changes.
-    let attachment = case change {
-      http_configuration.Edit(session_configuration.Patch(
-        name: None,
-        provider_profile: _,
-        model: Some(_),
-        effort: None,
-        fast: None,
-        cyber_access: None,
-        context_window: None,
-        pinned: None,
-        archived: None,
-        pin_before: None,
-        selection: session_configuration.SelectionPatch(None, None, None, None),
-        catalog_revision: None,
-      )) -> token
-      _ -> None
+    use host <- result.try(
+      registry.host(registry) |> result.map_error(refusal.failure),
+    )
+    let attachment = case http_configuration.attachment_scope(change) {
+      http_configuration.Execution -> token
+      http_configuration.Extensions(changes) ->
+        case only_compaction_changes(changes, host) {
+          True -> token
+          False -> None
+        }
+      http_configuration.Forbidden -> None
     }
     use _ <- result.try(case changes_execution(change) && attachment == None {
       True -> http_acp.guard(registry, id)
       False -> Ok(Nil)
     })
-    use host <- result.try(
-      registry.host(registry) |> result.map_error(refusal.failure),
-    )
     use observed <- result.try(
       conversation.capture(runtime.ledger(host), id)
       |> result.map_error(refusal.failure),
@@ -2194,7 +2201,7 @@ pub fn compaction(
 ) -> response.Response(mist.ResponseData) {
   let outcome = {
     use _ <- result.try(http_api.json_parameters(req, []))
-    use _ <- result.try(http_acp.guard(registry, id))
+    use _ <- result.try(http_acp.guard_compaction(registry, id, req))
     use strategy <- result.try(
       sdk_http_api.body(req, ["strategy"], {
         decode.optional_field(

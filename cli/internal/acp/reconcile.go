@@ -1,0 +1,205 @@
+package acp
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"hash"
+	"strings"
+	"unicode/utf8"
+
+	"albedo/cli/internal/daemon"
+)
+
+type reconciler struct {
+	live       map[string]*streamedPrefix
+	boundaries map[string]int64
+	withheld   map[string]bool
+	durable    map[string]bool
+	tools      map[string]toolState
+}
+
+func newReconciler() reconciler {
+	return reconciler{
+		live:       map[string]*streamedPrefix{},
+		boundaries: map[string]int64{},
+		withheld:   map[string]bool{},
+		durable:    map[string]bool{},
+		tools:      map[string]toolState{},
+	}
+}
+
+const maxReconciliationEntries = 4096
+const maxReconciliationIDBytes = 1024
+
+type streamedPrefix struct {
+	digest hash.Hash
+	bytes  int
+}
+
+func appendPrefix(prefix *streamedPrefix, text string) *streamedPrefix {
+	if prefix == nil {
+		prefix = &streamedPrefix{digest: sha256.New()}
+	}
+	_, _ = prefix.digest.Write([]byte(text))
+	prefix.bytes += len(text)
+	return prefix
+}
+
+type toolState uint8
+
+const (
+	toolUnseen toolState = iota
+	toolAnnounced
+	toolCompleted
+)
+
+func settled(status string) bool {
+	return toolStatus(status) == toolDone || toolStatus(status) == toolRefused
+}
+
+func (s *session) chunk(kind updateKind, id, text string) {
+	if text == "" {
+		return
+	}
+	if err := s.adapter.writer.enqueueText(textChunk{SessionID: s.id, Chunk: chunkOf(kind, id, text)}); err != nil {
+		s.adapter.cancel()
+	}
+}
+
+func (s *session) announceTool(id, name, title string) {
+	if id == "" || len(id) > maxReconciliationIDBytes {
+		s.fail("Missing tool progress identity")
+		return
+	}
+	if s.tools[id] != toolUnseen {
+		return
+	}
+	if title == "" {
+		title = name
+	}
+	s.tools[id] = toolAnnounced
+	s.update(announcedTool(id, title, name))
+}
+
+func (s *session) finishTool(event daemon.StreamEvent) {
+	if s.tools[event.ProgressCallID] == toolCompleted {
+		return
+	}
+	s.announceTool(event.ProgressCallID, event.ToolName, "")
+	if s.observation == lost {
+		return
+	}
+	s.tools[event.ProgressCallID] = toolCompleted
+	s.update(toolDisplay(event))
+}
+
+func (s *session) update(update any) {
+	if _, err := s.adapter.writer.enqueue(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": s.id, "update": update}}, false); err != nil {
+		s.adapter.cancel()
+	}
+}
+
+func (s *session) durableMessage(event daemon.StreamEvent) {
+	id := event.MessageID
+	if id == "" {
+		id = event.EntryID
+	}
+	if id == "" {
+		s.fail("Missing durable message identity")
+		return
+	}
+	if s.durable[id] {
+		return
+	}
+	offset := 0
+	var unsent strings.Builder
+	for _, liveID := range event.ReplacesLiveIDs {
+		start := offset
+		boundary, hasBoundary := s.boundaries[liveID]
+		prefix, hasLive := s.live[liveID]
+		if !hasBoundary && !hasLive {
+			s.fail("Durable replacement names unknown live output")
+			return
+		}
+		if boundary < 0 || boundary > int64(len(event.Text)-offset) {
+			s.fail("Invalid output boundary")
+			return
+		}
+		offset += int(boundary)
+		if !utf8.ValidString(event.Text[offset:]) {
+			s.fail("Invalid output boundary")
+			return
+		}
+		if hasLive {
+			if prefix.bytes > len(event.Text)-offset {
+				s.fail("Durable text does not extend streamed output")
+				return
+			}
+			sum := sha256.Sum256([]byte(event.Text[offset : offset+prefix.bytes]))
+			if !bytes.Equal(sum[:], prefix.digest.Sum(nil)) {
+				s.fail("Durable text does not extend streamed output")
+				return
+			}
+			offset += prefix.bytes
+		}
+
+		if s.withheld[liveID] {
+			unsent.WriteString(event.Text[start:offset])
+		}
+	}
+	s.durable[id] = true
+	kind := updateAgentChunk
+	if event.Type == daemon.EventThinking {
+		kind = updateThoughtChunk
+	}
+	unsent.WriteString(event.Text[offset:])
+	s.chunk(kind, id, unsent.String())
+	for _, liveID := range event.ReplacesLiveIDs {
+		delete(s.live, liveID)
+		delete(s.boundaries, liveID)
+		delete(s.withheld, liveID)
+	}
+}
+
+func (s *session) reconcileReset(snapshot *daemon.Session) bool {
+	if snapshot == nil || snapshot.Cursor == nil || *snapshot.Cursor != s.cursor {
+		return false
+	}
+	if s.turn != "" && (snapshot.Status.RunID == nil || *snapshot.Status.RunID != s.turn) {
+		return false
+	}
+	expected := map[string]int64{}
+	for id, prefix := range s.live {
+		expected[id] = int64(prefix.bytes) + s.boundaries[id]
+	}
+	for id, boundary := range s.boundaries {
+		if _, exists := expected[id]; !exists {
+			expected[id] = boundary
+		}
+	}
+	outputs := snapshot.OutputBoundaries()
+	if len(outputs) != len(expected) {
+		return false
+	}
+	for _, output := range outputs {
+		count, exists := expected[output.LiveID]
+		if !exists || count != output.UTF8Bytes {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *session) clearReconciliation() {
+	clear(s.live)
+	clear(s.boundaries)
+	clear(s.withheld)
+	clear(s.tools)
+	clear(s.durable)
+}
+
+func (s *session) limitReconciliation() {
+	if s.observation != lost && len(s.live)+len(s.boundaries)+len(s.withheld)+len(s.tools)+len(s.durable) > maxReconciliationEntries {
+		s.fail("Output reconciliation exceeds its identity limit; resume required")
+	}
+}

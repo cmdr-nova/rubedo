@@ -53,6 +53,50 @@ type ModelCapsRequest struct {
 	CompactAt    *int
 }
 
+// PatchSessionEffort changes only the saved reasoning choice for one session.
+// An ACP attachment token may authorize this model-scoped setting.
+func PatchSessionEffort(ctx context.Context, conn *Connection, id, effort, token string) (SessionConfiguration, error) {
+	configuration, err := GetSessionConfiguration(ctx, conn, id)
+	if err != nil {
+		return SessionConfiguration{}, err
+	}
+	params := &protocol.PatchSessionParams{View: "configuration", IfMatch: configuration.ETag}
+	if token != "" {
+		params.AlbedoAttachmentToken = &token
+	}
+	body := map[string]any{"effort": effort}
+	err = executeMutation(ctx, conn, operation{Name: "set session effort", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
+		return protocol.NewPatchSessionRequestWithBody(base, protocol.ID(id), params, "application/merge-patch+json", body)
+	}, Body: body, Policy: noRecovery}, []int{200}, func([]byte, int) error { return nil })
+	if err != nil {
+		return SessionConfiguration{}, err
+	}
+	return GetSessionConfiguration(ctx, conn, id)
+}
+
+// PatchSessionContextWindow changes only the session's compaction window; a nil
+// tokens restores the model's own window.
+func PatchSessionContextWindow(ctx context.Context, conn *Connection, id string, tokens *int, token string) (SessionConfiguration, error) {
+	configuration, err := GetSessionConfiguration(ctx, conn, id)
+	if err != nil {
+		return SessionConfiguration{}, err
+	}
+	params := &protocol.PatchSessionParams{View: "configuration", IfMatch: configuration.ETag}
+	if token != "" {
+		params.AlbedoAttachmentToken = &token
+	}
+	// The pointer marshals to null when nil, and a null window is what restores
+	// the model's own.
+	body := map[string]any{"context_window": tokens}
+	err = executeMutation(ctx, conn, operation{Name: "set session context window", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
+		return protocol.NewPatchSessionRequestWithBody(base, protocol.ID(id), params, "application/merge-patch+json", body)
+	}, Body: body, Policy: noRecovery}, []int{200}, func([]byte, int) error { return nil })
+	if err != nil {
+		return SessionConfiguration{}, err
+	}
+	return GetSessionConfiguration(ctx, conn, id)
+}
+
 func ListProfileModels(ctx context.Context, conn *Connection, profile config.Settings) ([]Model, error) {
 	if profile.ProfileName != "" {
 		return listModels(ctx, conn, protocol.ListModelsParams{ProviderProfile: &profile.ProfileName})

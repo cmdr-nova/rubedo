@@ -100,10 +100,19 @@ func (r KernelRestartResult) Message() string {
 }
 
 func CompactSession(ctx context.Context, conn *Connection, id, strategy string) (CompactionResult, error) {
+	return CompactSessionWithToken(ctx, conn, id, strategy, "")
+}
+
+// CompactSessionWithToken lets an ACP attachment holder compact its own session.
+func CompactSessionWithToken(ctx context.Context, conn *Connection, id, strategy, token string) (CompactionResult, error) {
 	body := protocol.CompactionRequest{Strategy: optionalText(strategy)}
 	var w protocol.CompactionResult
+	params := &protocol.CompactSessionParams{}
+	if token != "" {
+		params.AlbedoAttachmentToken = &token
+	}
 	err := executeMutation(ctx, conn, operation{Name: "compact session", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewCompactSessionRequestWithBody(base, id, "application/json", body)
+		return protocol.NewCompactSessionRequestWithBody(base, id, params, "application/json", body)
 	}, Body: body, Policy: noRecovery, Timeout: completedActionTimeout}, []int{200}, func(data []byte, _ int) error {
 		return decodeRequired(data, &w)
 	})

@@ -1,92 +1,46 @@
 package acp
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"albedo/cli/internal/app"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
 )
 
-// Reconciliation keeps bounded identity metadata and output digests, not text.
-const maxReconciliationEntries = 4096
-const maxReconciliationIDBytes = 1024
+// streamFunc subscribes to one session's events and calls subscribed once the
+// response is accepted.
+type streamFunc func(context.Context, func(daemon.StreamEvent) error, func()) error
 
-type streamedPrefix struct {
-	digest hash.Hash
-	bytes  int
-}
-
-func appendPrefix(prefix *streamedPrefix, text string) *streamedPrefix {
-	if prefix == nil {
-		prefix = &streamedPrefix{digest: sha256.New()}
-	}
-	_, _ = prefix.digest.Write([]byte(text))
-	prefix.bytes += len(text)
-	return prefix
-}
-
-type pendingPrompt struct {
-	handle     *daemon.OperationHandle
-	request    request
-	blocks     []json.RawMessage
-	admitted   bool
-	cancelling bool
-	finishing  bool
-	cancelSent bool
-}
-type toolState uint8
-
-const (
-	toolUnseen toolState = iota
-	toolAnnounced
-	toolCompleted
-)
-
-// mu protects session state. Observation and replay handlers require the lock.
-// pauseObservation and resumeObservation acquire it.
 type session struct {
-	bufferFailure error
-	ctx           context.Context
-	failure       error
-	boundaries    map[string]int64
-	// withheld names unfinished messages whose earlier chunks the editor missed.
-	// Live chunks stay hidden until commit supplies the complete message.
-	withheld      map[string]bool
-	client        *daemon.ChatClient
-	tools         map[string]toolState
-	replayCancel  context.CancelFunc
-	ready         <-chan struct{}
-	live          map[string]*streamedPrefix
-	adapter       *adapter
-	successor     *pendingPrompt
-	stop          context.CancelFunc
-	durable       map[string]bool
-	active        *pendingPrompt
-	models        app.ACPModels
-	id            string
-	turn          string
-	cursor        protocol.Cursor
-	inherited     []string
-	buffered      []daemon.StreamEvent
-	lease         protocol.ACPLease
-	historyCutoff int64
-	bufferedBytes int
-	mu            sync.Mutex
-	uncertain     bool
-	buffering     bool
-	configuring   bool
+	sessionState
+	reconciler
+	bufferFailure     error
+	ctx               context.Context
+	client            *daemon.ChatClient
+	watch             streamFunc
+	replayCancel      context.CancelFunc
+	ready             <-chan struct{}
+	adapter           *adapter
+	stop              context.CancelFunc
+	settings          app.ACPSettings
+	compactionEnabled bool
+	id                string
+	cursor            protocol.Cursor
+	buffered          []daemon.StreamEvent
+	lease             protocol.ACPLease
+	historyCutoff     int64
+	bufferedBytes     int
+	mu                sync.Mutex
+	usage             usageState
 }
 
 func newSession(a *adapter, attachment protocol.ACPAttachment) *session {
@@ -100,13 +54,13 @@ func newSession(a *adapter, attachment protocol.ACPAttachment) *session {
 		client:        a.backend.Observer(attachment.SessionID, attachment.Cursor),
 		lease:         attachment.Lease,
 		historyCutoff: attachment.HistoryCutoff,
-		inherited:     slices.Clone(attachment.PendingInputIDs),
-		live:          map[string]*streamedPrefix{},
-		boundaries:    map[string]int64{},
-		durable:       map[string]bool{},
-		tools:         map[string]toolState{},
-		withheld:      map[string]bool{},
+		reconciler:    newReconciler(),
+		watch:         a.watch,
 	}
+	if current.watch == nil {
+		current.watch = current.client.StreamSubscribed
+	}
+	current.inherited = slices.Clone(attachment.PendingInputIDs)
 	if attachment.ActiveTurn != nil {
 		current.turn = attachment.ActiveTurn.TurnID
 		if attachment.ActiveTurn.AcpInputID != nil {
@@ -115,33 +69,37 @@ func newSession(a *adapter, attachment protocol.ACPAttachment) *session {
 	}
 	for _, boundary := range attachment.OutputBoundaries {
 		if len(boundary.LiveID) > maxReconciliationIDBytes {
-			current.lose("observation_uncertain", "Output identity exceeds reconciliation limit")
+			current.fail("Output identity exceeds reconciliation limit")
 			break
 		}
 		current.boundaries[boundary.LiveID] = boundary.UTF8Bytes
 		current.limitReconciliation()
-		if current.uncertain {
+		if current.observation == lost {
 			break
 		}
 	}
 	current.limitReconciliation()
 	return current
 }
+
 func (s *session) start() {
 	ready := make(chan struct{})
 	s.ready = ready
-	var subscribed sync.Once
+	subscribed := sync.OnceFunc(func() { close(ready) })
 	go func() {
-		err := s.client.StreamSubscribed(s.ctx, func(event daemon.StreamEvent) error {
+		err := s.watch(s.ctx, func(event daemon.StreamEvent) error {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			return s.consumeLocked(event)
-		}, func() { subscribed.Do(func() { close(ready) }) })
+		}, subscribed)
 		if s.ctx.Err() == nil {
 			s.mu.Lock()
-			s.lose("observation_uncertain", fmt.Sprintf("Session stream ended: %v", err))
+			s.fail(fmt.Sprintf("Session stream ended: %v", err))
 			s.mu.Unlock()
 		}
+		// A load waits for this stream; a stream that failed before it was
+		// accepted must answer that wait with the failure instead of nothing.
+		subscribed()
 	}()
 
 	go func() {
@@ -163,12 +121,10 @@ func (s *session) start() {
 					renewed = time.Now()
 					continue
 				}
-				// A transient failure is retried until the lease would have run
-				// out; the daemon saying the attachment is gone ends it at once.
 				api, refused := errors.AsType[*daemon.APIError](err)
 				if (refused && api.Code == "attachment_lost") || time.Since(renewed) >= lease {
 					s.mu.Lock()
-					s.lose("attachment_lost", "The attachment was lost; resume the session")
+					s.fail("The attachment was lost; resume the session")
 					s.mu.Unlock()
 					return
 				}
@@ -176,170 +132,185 @@ func (s *session) start() {
 		}
 	}()
 }
+
 func (s *session) prompt(message request, blocks []json.RawMessage) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.buffering || s.configuring {
-		s.adapter.respond(message.ID, nil, problem(-32602, "busy", "Session setup is in progress"))
+	if isCompactPrompt(blocks) {
+		effects, refusal := s.sessionState.acceptCompact(message)
+		s.runOrRefuse(message, effects, refusal)
 		return
 	}
-	if s.uncertain {
-		s.adapter.respond(message.ID, nil, problem(-32603, "observation_uncertain", "Resume the session before sending another prompt"))
-		return
-	}
-	prompt := &pendingPrompt{request: message, blocks: blocks}
-	if s.active != nil {
-		// A finishing prompt has its response queued, so the editor may
-		// already have it and send the next prompt before the response's
-		// write barrier clears the active prompt: hold that one as the
-		// successor instead of refusing it as busy.
-		if (s.active.cancelling || s.active.finishing) && s.successor == nil {
-			s.successor = prompt
-			return
-		}
-		s.adapter.respond(message.ID, nil, problem(-32602, "busy", "A prompt is already active"))
-		return
-	}
-	if s.turn != "" || len(s.inherited) > 0 {
-		if s.successor == nil {
-			s.successor = prompt
-		} else {
-			s.adapter.respond(message.ID, nil, problem(-32602, "busy", "A prompt is already waiting"))
-		}
-		return
-	}
-	s.admit(prompt)
+	effects, refusal := s.sessionState.acceptPrompt(message, blocks)
+	s.runOrRefuse(message, effects, refusal)
 }
-func (s *session) admit(prompt *pendingPrompt) {
-	handle, err := s.adapter.backend.Prepare(s.id, prompt.blocks)
+
+func (s *session) runOrRefuse(message request, effects []effect, refusal *rpcError) {
+	if refusal != nil {
+		s.adapter.respond(message.ID, nil, refusal)
+		return
+	}
+	s.runEffects(effects)
+}
+
+func (s *session) admit(a *activity) {
+	handle, err := s.adapter.backend.Prepare(s.id, a.blocks)
 	if err != nil {
-		s.adapter.respond(prompt.request.ID, nil, err)
+		s.runEffects(s.sessionState.submitted(a, err))
 		return
 	}
-	prompt.handle = handle
-	s.active = prompt
-	go func() {
-		select {
-		case <-s.ready:
-		case <-s.ctx.Done():
-			return
-		}
-		err := s.adapter.backend.Submit(s.ctx, handle)
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.active != prompt || prompt.finishing {
-			return
-		}
-		if err != nil {
-			if _, uncertain := errors.AsType[*daemon.UncertainOutcomeError](err); uncertain && prompt.admitted {
-				return
-			}
-			s.lose("observation_uncertain", err.Error())
-			return
-		}
-		prompt.admitted = true
-		if prompt.cancelling {
-			s.cancelInput(handle.ID(), prompt)
-		}
-	}()
+	a.handle = handle
+	s.runEffects([]effect{submitEffect{activity: a}})
 }
+
 func (s *session) cancelPrompt() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.successor != nil {
-		s.adapter.respond(s.successor.request.ID, map[string]any{"stopReason": "cancelled"}, nil)
-		s.successor = nil
-	}
-	if s.active != nil {
-		prompt := s.active
-		prompt.cancelling = true
-		if prompt.admitted && !prompt.finishing {
-			s.cancelInput(prompt.handle.ID(), prompt)
-		}
-		return
-	}
-	for _, id := range s.inherited {
-		s.cancelInput(id, nil)
-	}
+	s.runEffects(s.sessionState.cancel())
 }
-func (s *session) cancelInput(id string, prompt *pendingPrompt) {
-	if prompt != nil {
-		if prompt.cancelSent {
-			return
-		}
-		prompt.cancelSent = true
-	}
+
+func (s *session) cancelInput(id string, a *activity) {
 	go func() {
 		receipt, err := s.adapter.backend.Cancel(s.ctx, s.id, id)
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if prompt != nil && (s.active != prompt || prompt.finishing) {
-			return
-		}
-		defer s.admitSuccessor()
-		if err != nil {
-			s.lose("observation_uncertain", "Cancellation could not be reconciled")
-			return
-		}
-		switch receipt.Result {
-		case "cancelled":
-			s.inherited = removeID(s.inherited, id)
-			if prompt != nil {
-				s.finish("cancelled", nil)
-			}
-		case "interrupt_requested":
-		case "not_pending":
-			if receipt.Input.Delivery != nil && *receipt.Input.Delivery == "cancelled" {
-				s.inherited = removeID(s.inherited, id)
-				if prompt != nil {
-					s.finish("cancelled", nil)
-				}
-				return
-			}
-			// A finished turn is finished by the stream: the receipt can run
-			// ahead of the turn's last output, which must be sent first.
-		case "shared_running":
-			s.lose("observation_uncertain", "Daemon violated exclusive ACP input contract")
-		default:
-			s.lose("observation_uncertain", "Unknown cancellation result")
-		}
+		s.runEffects(s.sessionState.cancelled(id, a, err, receipt))
 	}()
 }
+
 func removeID(ids []string, id string) []string {
 	return slices.DeleteFunc(ids, func(value string) bool { return value == id })
 }
-func (s *session) lose(reason, message string) {
-	if s.active == nil && s.adapter.diagnostics != nil {
-		fmt.Fprintln(s.adapter.diagnostics, message)
+
+func (s *session) fail(message string) {
+	s.runEffects(s.sessionState.markLost("observation_uncertain", message))
+}
+
+func (s *session) turnPendingLocked() bool {
+	return s.sessionState.turnPending()
+}
+
+func (s *session) compact(a *activity) {
+	ctx, cancel := context.WithTimeout(s.ctx, 195*time.Second)
+	defer cancel()
+	result, err := s.adapter.backend.Compact(ctx, s.id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	enabled := s.compactionEnabled
+	s.runEffects(s.sessionState.completeCompact(a, result, err, s.id, enabled))
+}
+
+func (s *session) advertiseCommands() {
+	s.update(commandsUpdate{
+		Kind: updateCommands,
+		Commands: []command{{
+			Name:        compactCommand,
+			Description: "Compact this session's context and keep a summary",
+		}},
+	})
+}
+
+func (s *session) usageLocked(info *daemon.Usage) {
+	generation, fetch := s.usage.add(info)
+	if s.usage.window.phase == windowKnown {
+		s.emitUsage(s.usage.take())
 	}
-	if s.buffering {
-		s.failBufferingLocked(problem(-32603, reason, message))
-	}
-	s.uncertain = true
-	s.clearReconciliation()
-	s.failure = problem(-32603, reason, message)
-	if s.active != nil {
-		s.finish("", s.failure)
-	}
-	if s.successor != nil {
-		s.adapter.respond(s.successor.request.ID, nil, s.failure)
-		s.successor = nil
+	if fetch {
+		s.runEffects([]effect{fetchWindowEffect{generation: generation}})
 	}
 }
-func (s *session) finish(reason string, failure error) {
-	prompt := s.active
-	if prompt == nil || prompt.finishing {
+
+func (s *session) fetchContextWindow(generation int) {
+	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+	defer cancel()
+	window, err := s.client.ContextWindow(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ctx.Err() != nil {
 		return
 	}
-	if prompt.cancelling && failure != nil {
-		reason, failure = "cancelled", nil
+	var tokens *int
+	if err == nil {
+		tokens = window
 	}
-	prompt.finishing = true
-	barrier, err := s.adapter.writer.enqueue(s.adapter.response(prompt.request.ID, map[string]any{"stopReason": reason}, failure), true)
+	s.emitUsage(s.usage.resolve(tokens, generation))
+}
+
+func (s *session) emitUsage(pending []*daemon.Usage) {
+	for _, info := range pending {
+		s.update(usageOf(info, s.usage.window.tokens))
+	}
+}
+
+func usageOf(info *daemon.Usage, window int) usageUpdate {
+	update := usageUpdate{Kind: updateUsage, Size: window, Used: usedTokens(info)}
+	if window > 0 && update.Used > window {
+		update.Used = window
+	}
+	if info.Spent != nil && info.Spent.Usd >= 0 {
+		currency := currencyUSD
+		if info.Spent.Basis == daemon.BasisCounted {
+			currency = currencyCredits
+		}
+		update.Cost = &cost{Amount: info.Spent.Usd, Currency: currency}
+	}
+	return update
+}
+
+func usedTokens(info *daemon.Usage) int {
+	switch {
+	case info.PromptTokens != nil && *info.PromptTokens >= 0:
+		return *info.PromptTokens
+	case info.TotalTokens != nil && *info.TotalTokens >= 0:
+		return *info.TotalTokens
+	case info.Size != nil && info.Size.Tokens >= 0:
+		return info.Size.Tokens
+	}
+	return 0
+}
+
+func (s *session) compacted(event daemon.StreamEvent) {
+	if !s.compactionEnabled || !event.Replayed && event.Sequence == 0 {
+		return
+	}
+	update := compactionUpdate{Kind: updateCompaction, ID: s.compactionID(event), Status: compactionCompleted}
+	if summary := strings.TrimSpace(event.Summary); summary != "" {
+		const maxSummary = 128 * 1024
+		if len(summary) > maxSummary {
+			summary = boundedText(summary, maxSummary) + "\n[albedo: compaction summary truncated]"
+		}
+		update.Summary = []textBlock{textContent(summary)}
+	}
+	s.update(update)
+}
+
+func (s *session) runEffects(effects []effect) {
+	for _, item := range effects {
+		item.apply(s)
+	}
+}
+
+func (s *session) compactionID(event daemon.StreamEvent) string {
+	if event.Replayed {
+		if event.EntryID != "" {
+			return "acp-compaction-entry-" + event.EntryID
+		}
+		return "acp-compaction-position-" + strconv.FormatInt(event.Position, 10)
+	}
+	id := "acp-compaction-"
+	if s.cursor.Generation != "" {
+		id += s.cursor.Generation + "-"
+	}
+	return id + strconv.FormatInt(event.Sequence, 10)
+}
+
+func (s *session) finishWithBarrier(item finishEffect) {
+	barrier, err := s.adapter.writer.enqueue(s.adapter.response(item.request.ID, item.result, item.failure), true)
 	if err != nil {
 		s.adapter.cancel()
 		return
 	}
+	a := item.activity
 	go func() {
 		select {
 		case <-barrier:
@@ -350,62 +321,31 @@ func (s *session) finish(reason string, failure error) {
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.active != prompt {
-			return
-		}
-		s.active = nil
-		s.clearReconciliation()
-		s.turn = ""
-		s.failure = nil
-		s.admitSuccessor()
+		s.runEffects(s.sessionState.responseWritten(a))
 	}()
 }
 
-// turnPendingLocked reports whether a turn runs or waits to. A prompt whose
-// response is queued has finished: the editor may already have that response
-// and act on it before the write barrier clears the prompt.
-func (s *session) turnPendingLocked() bool {
-	if s.buffering || s.successor != nil || len(s.inherited) > 0 {
-		return true
-	}
-	if s.active != nil {
-		return !s.active.finishing
-	}
-	return s.turn != ""
-}
-func (s *session) admitSuccessor() {
-	if s.successor == nil || s.active != nil || s.turn != "" || len(s.inherited) > 0 {
-		return
-	}
-	next := s.successor
-	s.successor = nil
-	if s.uncertain {
-		s.adapter.respond(next.request.ID, nil, problem(-32603, "observation_uncertain", "Resume required"))
-	} else {
-		s.admit(next)
-	}
-}
-func (s *session) complete(outcome daemon.TurnOutcome) {
-	switch outcome {
-	case daemon.OutcomeInterrupted:
-		s.finish("cancelled", nil)
-	case daemon.OutcomeFailed:
-		failure := s.failure
-		if failure == nil {
-			failure = problem(-32603, "failed", "The turn failed")
+func (s *session) submit(a *activity) {
+	go func() {
+		select {
+		case <-s.ready:
+		case <-s.ctx.Done():
+			return
 		}
-		s.finish("", failure)
-	default:
-		s.finish("end_turn", nil)
-	}
+		err := s.adapter.backend.Submit(s.ctx, a.handle)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.runEffects(s.sessionState.submitted(a, err))
+	}()
 }
+
 func (s *session) observe(event daemon.StreamEvent) {
-	if s.ctx.Err() != nil || s.uncertain || event.Replayed {
+	if s.ctx.Err() != nil || s.observation == lost || event.Replayed {
 		return
 	}
 	for _, id := range []string{event.MessageID, event.EntryID, event.ProgressCallID} {
 		if len(id) > maxReconciliationIDBytes {
-			s.lose("observation_uncertain", "Output identity exceeds reconciliation limit")
+			s.fail("Output identity exceeds reconciliation limit")
 			return
 		}
 	}
@@ -414,7 +354,7 @@ func (s *session) observe(event daemon.StreamEvent) {
 		if s.reconcileReset(event.Snapshot) {
 			return
 		}
-		s.lose("observation_uncertain", "The session stream reset; resume required")
+		s.fail("The session stream reset; resume required")
 		return
 	}
 	if event.Sequence > 0 {
@@ -423,28 +363,22 @@ func (s *session) observe(event daemon.StreamEvent) {
 	if event.SnapshotOrigin {
 		return
 	}
-	if s.active != nil && s.active.finishing {
+	if event.Type == daemon.EventUsage {
+		s.usageLocked(event.Usage)
 		return
 	}
-	if s.active != nil && event.OperationID == s.active.handle.ID() && event.Receipt != nil && event.Receipt.Admission == "accepted" {
-		s.active.admitted = true
-		if s.active.cancelling {
-			s.cancelInput(s.active.handle.ID(), s.active)
-		}
+	if event.Type == daemon.EventCompacted {
+		s.compacted(event)
+		return
+	}
+	if s.active != nil && s.active.phase == activityFinishing {
+		return
+	}
+	if s.active != nil && s.active.handle != nil && event.OperationID == s.active.handle.ID() && event.Receipt != nil && event.Receipt.Admission == admissionAccepted {
+		s.runEffects(s.sessionState.admitted(s.active))
 	}
 	if event.Type == daemon.EventTurnMembership {
-		if s.active != nil && slices.Contains(event.SubmissionIDs, s.active.handle.ID()) {
-			s.turn = event.TurnID
-			s.active.admitted = true
-			if s.active.cancelling {
-				s.cancelInput(s.active.handle.ID(), s.active)
-			}
-		}
-		for _, id := range s.inherited {
-			if slices.Contains(event.SubmissionIDs, id) {
-				s.turn = event.TurnID
-			}
-		}
+		s.runEffects(s.sessionState.turnMembership(event.TurnID, event.SubmissionIDs))
 	}
 	if s.turn == "" || event.TurnID != "" && event.TurnID != s.turn {
 		return
@@ -457,14 +391,12 @@ func (s *session) observe(event daemon.StreamEvent) {
 		}
 		s.live[event.MessageID] = appendPrefix(s.live[event.MessageID], event.Text)
 		if len(s.withheld) > 0 {
-			// A later segment can belong to the same durable message as a captured
-			// prefix. Hold it too until commit establishes the complete order.
 			s.withheld[event.MessageID] = true
 			return
 		}
-		kind := "agent_message_chunk"
+		kind := updateAgentChunk
 		if event.Type == daemon.EventThinking {
-			kind = "agent_thought_chunk"
+			kind = updateThoughtChunk
 		}
 		s.chunk(kind, event.MessageID, event.Text)
 	case daemon.EventMessage:
@@ -476,15 +408,14 @@ func (s *session) observe(event daemon.StreamEvent) {
 		id := event.Progress.CallID
 		switch s.tools[id] {
 		case toolUnseen:
-			s.announceTool(id, event.Progress.Name)
+			s.announceTool(id, event.Progress.Name, event.Progress.Title)
 		case toolAnnounced:
-			s.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "in_progress"})
+			s.update(progressedTool(id))
 		case toolCompleted:
-			// Late progress cannot reopen a completed tool.
 		}
 	case daemon.EventTool:
-		if event.ProgressCallID == "" || event.ToolStatus != "completed" && event.ToolStatus != "failed" {
-			s.lose("observation_uncertain", "Missing durable tool outcome")
+		if event.ProgressCallID == "" || !settled(event.ToolStatus) {
+			s.fail("Missing durable tool outcome")
 			return
 		}
 		s.finishTool(event)
@@ -508,163 +439,13 @@ func (s *session) observe(event daemon.StreamEvent) {
 			clear(s.withheld)
 		}
 	case daemon.EventTurnCompleted:
-		if event.TurnID != s.turn {
-			return
-		}
-		s.inherited = slices.DeleteFunc(s.inherited, func(id string) bool { return slices.Contains(event.SubmissionIDs, id) })
-		if s.active != nil {
-			s.complete(event.Outcome)
-		} else {
-			s.turn = ""
-			s.failure = nil
-		}
-		s.clearReconciliation()
-		s.admitSuccessor()
-	}
-}
-func (s *session) chunk(kind, id, text string) {
-	if text == "" {
-		return
-	}
-	if err := s.adapter.writer.enqueueText(textChunk{SessionID: s.id, Kind: kind, MessageID: id, Text: text}); err != nil {
-		s.adapter.cancel()
+		s.runEffects(s.sessionState.turnCompleted(event.TurnID, event.SubmissionIDs, event.Outcome))
 	}
 }
 
-func (s *session) announceTool(id, title string) {
-	if id == "" || len(id) > maxReconciliationIDBytes {
-		s.lose("observation_uncertain", "Missing tool progress identity")
-		return
-	}
-	if s.tools[id] != toolUnseen {
-		return
-	}
-	s.tools[id] = toolAnnounced
-	s.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": id, "title": title, "kind": "other", "status": "in_progress"})
-}
+const admissionAccepted = "accepted"
 
-// The result may belong to both load replay and the following live cursor.
-func (s *session) finishTool(event daemon.StreamEvent) {
-	if s.tools[event.ProgressCallID] == toolCompleted {
-		return
-	}
-	s.announceTool(event.ProgressCallID, event.ToolName)
-	if s.uncertain {
-		return
-	}
-	s.tools[event.ProgressCallID] = toolCompleted
-	s.update(toolDisplay(event))
-}
-
-func (s *session) update(update map[string]any) {
-	if _, err := s.adapter.writer.enqueue(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": s.id, "update": update}}, false); err != nil {
-		s.adapter.cancel()
-	}
-}
-
-func (s *session) durableMessage(event daemon.StreamEvent) {
-	id := event.MessageID
-	if id == "" {
-		id = event.EntryID
-	}
-	if id == "" {
-		s.lose("observation_uncertain", "Missing durable message identity")
-		return
-	}
-	if s.durable[id] {
-		return
-	}
-	offset := 0
-	var unsent strings.Builder
-	for _, liveID := range event.ReplacesLiveIDs {
-		start := offset
-		boundary, hasBoundary := s.boundaries[liveID]
-		prefix, hasLive := s.live[liveID]
-		if !hasBoundary && !hasLive {
-			s.lose("observation_uncertain", "Durable replacement names unknown live output")
-			return
-		}
-		if boundary < 0 || boundary > int64(len(event.Text)-offset) {
-			s.lose("observation_uncertain", "Invalid output boundary")
-			return
-		}
-		offset += int(boundary)
-		if !utf8.ValidString(event.Text[offset:]) {
-			s.lose("observation_uncertain", "Invalid output boundary")
-			return
-		}
-		if hasLive {
-			if prefix.bytes > len(event.Text)-offset {
-				s.lose("observation_uncertain", "Durable text does not extend streamed output")
-				return
-			}
-			sum := sha256.Sum256([]byte(event.Text[offset : offset+prefix.bytes]))
-			if !bytes.Equal(sum[:], prefix.digest.Sum(nil)) {
-				s.lose("observation_uncertain", "Durable text does not extend streamed output")
-				return
-			}
-			offset += prefix.bytes
-		}
-
-		if s.withheld[liveID] {
-			unsent.WriteString(event.Text[start:offset])
-		}
-	}
-	s.durable[id] = true
-	kind := "agent_message_chunk"
-	if event.Type == daemon.EventThinking {
-		kind = "agent_thought_chunk"
-	}
-	unsent.WriteString(event.Text[offset:])
-	s.chunk(kind, id, unsent.String())
-	for _, liveID := range event.ReplacesLiveIDs {
-		delete(s.live, liveID)
-		delete(s.boundaries, liveID)
-		delete(s.withheld, liveID)
-	}
-}
-
-// A reset at the exact observed cursor can be checked without replaying any
-// snapshot content. A gap or generation change cannot prove duplicate-free output.
-func (s *session) reconcileReset(snapshot *daemon.Session) bool {
-	if snapshot == nil || snapshot.Cursor == nil || *snapshot.Cursor != s.cursor {
-		return false
-	}
-	if s.turn != "" && (snapshot.Status.RunID == nil || *snapshot.Status.RunID != s.turn) {
-		return false
-	}
-	expected := map[string]int64{}
-	for id, prefix := range s.live {
-		expected[id] = int64(prefix.bytes) + s.boundaries[id]
-	}
-	for id, boundary := range s.boundaries {
-		if _, exists := expected[id]; !exists {
-			expected[id] = boundary
-		}
-	}
-	outputs := snapshot.OutputBoundaries()
-	if len(outputs) != len(expected) {
-		return false
-	}
-	for _, output := range outputs {
-		count, exists := expected[output.LiveID]
-		if !exists || count != output.UTF8Bytes {
-			return false
-		}
-	}
-	return true
-}
-
-func (s *session) clearReconciliation() {
-	clear(s.live)
-	clear(s.boundaries)
-	clear(s.withheld)
-	clear(s.tools)
-	clear(s.durable)
-}
-
-func (s *session) limitReconciliation() {
-	if !s.uncertain && len(s.live)+len(s.boundaries)+len(s.withheld)+len(s.tools)+len(s.durable) > maxReconciliationEntries {
-		s.lose("observation_uncertain", "Output reconciliation exceeds its identity limit; resume required")
-	}
-}
+// subscribeTimeout bounds how long session/load waits for its event stream to
+// be accepted. A stream that neither subscribes nor fails would otherwise leave
+// the request unanswered for as long as the editor stays connected.
+const subscribeTimeout = 30 * time.Second

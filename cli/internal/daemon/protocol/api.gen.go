@@ -5021,7 +5021,7 @@ type PatchSessionParams struct {
 	// IfMatch Observed canonical representation validator. Wildcards and weak validators are not accepted.
 	IfMatch IfMatch `json:"If-Match"`
 
-	// AlbedoAttachmentToken Required for kind acp creation and for input or scoped cancellation in an ACP session. Also authorizes model-only configuration patches by an ACP attachment holder. Ordinary creation ignores this header. Input, scoped cancellation, and configuration patches parse and reject malformed supplied values. Not part of the durable intent.
+	// AlbedoAttachmentToken Required for kind acp creation and for input or scoped cancellation in an ACP session. Also authorizes compaction and scoped execution configuration patches by an ACP attachment holder. Ordinary creation ignores this header. Input, scoped cancellation, compaction for ACP sessions, and configuration patches parse and reject malformed supplied values. Not part of the durable intent.
 	AlbedoAttachmentToken *AttachmentTokenOptional `json:"Albedo-Attachment-Token,omitempty"`
 }
 
@@ -5030,7 +5030,7 @@ type CreateSessionParams struct {
 	// IfNoneMatch Conditional creation only.
 	IfNoneMatch IfNoneMatch `json:"If-None-Match"`
 
-	// AlbedoAttachmentToken Required for kind acp creation and for input or scoped cancellation in an ACP session. Also authorizes model-only configuration patches by an ACP attachment holder. Ordinary creation ignores this header. Input, scoped cancellation, and configuration patches parse and reject malformed supplied values. Not part of the durable intent.
+	// AlbedoAttachmentToken Required for kind acp creation and for input or scoped cancellation in an ACP session. Also authorizes compaction and scoped execution configuration patches by an ACP attachment holder. Ordinary creation ignores this header. Input, scoped cancellation, compaction for ACP sessions, and configuration patches parse and reject malformed supplied values. Not part of the durable intent.
 	AlbedoAttachmentToken *AttachmentTokenOptional `json:"Albedo-Attachment-Token,omitempty"`
 }
 
@@ -5071,6 +5071,12 @@ type GetSessionChangesParams struct {
 
 	// IfNoneMatch The ETag of an earlier answer.
 	IfNoneMatch *string `json:"If-None-Match,omitempty"`
+}
+
+// CompactSessionParams defines parameters for CompactSession.
+type CompactSessionParams struct {
+	// AlbedoAttachmentToken Required for kind acp creation and for input or scoped cancellation in an ACP session. Also authorizes compaction and scoped execution configuration patches by an ACP attachment holder. Ordinary creation ignores this header. Input, scoped cancellation, compaction for ACP sessions, and configuration patches parse and reject malformed supplied values. Not part of the durable intent.
+	AlbedoAttachmentToken *AttachmentTokenOptional `json:"Albedo-Attachment-Token,omitempty"`
 }
 
 // GetContextParams defines parameters for GetContext.
@@ -5127,13 +5133,13 @@ type GetHistoryContentParams struct {
 
 // PutInputParams defines parameters for PutInput.
 type PutInputParams struct {
-	// AlbedoAttachmentToken Required for kind acp creation and for input or scoped cancellation in an ACP session. Also authorizes model-only configuration patches by an ACP attachment holder. Ordinary creation ignores this header. Input, scoped cancellation, and configuration patches parse and reject malformed supplied values. Not part of the durable intent.
+	// AlbedoAttachmentToken Required for kind acp creation and for input or scoped cancellation in an ACP session. Also authorizes compaction and scoped execution configuration patches by an ACP attachment holder. Ordinary creation ignores this header. Input, scoped cancellation, compaction for ACP sessions, and configuration patches parse and reject malformed supplied values. Not part of the durable intent.
 	AlbedoAttachmentToken *AttachmentTokenOptional `json:"Albedo-Attachment-Token,omitempty"`
 }
 
 // CancelInputParams defines parameters for CancelInput.
 type CancelInputParams struct {
-	// AlbedoAttachmentToken Required for kind acp creation and for input or scoped cancellation in an ACP session. Also authorizes model-only configuration patches by an ACP attachment holder. Ordinary creation ignores this header. Input, scoped cancellation, and configuration patches parse and reject malformed supplied values. Not part of the durable intent.
+	// AlbedoAttachmentToken Required for kind acp creation and for input or scoped cancellation in an ACP session. Also authorizes compaction and scoped execution configuration patches by an ACP attachment holder. Ordinary creation ignores this header. Input, scoped cancellation, compaction for ACP sessions, and configuration patches parse and reject malformed supplied values. Not part of the durable intent.
 	AlbedoAttachmentToken *AttachmentTokenOptional `json:"Albedo-Attachment-Token,omitempty"`
 }
 
@@ -6446,7 +6452,7 @@ type ClientInterface interface {
 
 	// PatchSessionWithBody Edit configuration or move workspace
 	//
-	// Use the observed configuration URL and validator. Workspace is a standalone change carrying the observed session family revision. Busy target fails before commit; busy descendants follow a committed parent move at idle. Other configuration fields commit together. No automatic lost-response retry. An ACP attachment holder may select a model with a patch containing only model and an optional provider_profile; other execution changes remain unavailable to ACP sessions.
+	// Use the observed configuration URL and validator. Workspace is a standalone change carrying the observed session family revision. Busy target fails before commit; busy descendants follow a committed parent move at idle. Other configuration fields commit together. No automatic lost-response retry. An ACP attachment holder may select a model with a patch containing only model and an optional provider_profile, only effort, only context_window, or only installed compaction strategy selections. Other execution changes remain unavailable to ACP sessions.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -6455,7 +6461,7 @@ type ClientInterface interface {
 
 	// PatchSessionWithApplicationMergePatchPlusJSONBody Edit configuration or move workspace
 	//
-	// Use the observed configuration URL and validator. Workspace is a standalone change carrying the observed session family revision. Busy target fails before commit; busy descendants follow a committed parent move at idle. Other configuration fields commit together. No automatic lost-response retry. An ACP attachment holder may select a model with a patch containing only model and an optional provider_profile; other execution changes remain unavailable to ACP sessions.
+	// Use the observed configuration URL and validator. Workspace is a standalone change carrying the observed session family revision. Busy target fails before commit; busy descendants follow a committed parent move at idle. Other configuration fields commit together. No automatic lost-response retry. An ACP attachment holder may select a model with a patch containing only model and an optional provider_profile, only effort, only context_window, or only installed compaction strategy selections. Other execution changes remain unavailable to ACP sessions.
 	//
 	// Takes a body of the `application/merge-patch+json` content type.
 	//
@@ -6551,7 +6557,7 @@ type ClientInterface interface {
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /sessions/{session_id}/compaction (the `CompactSession` operationId).
-	CompactSessionWithBody(ctx context.Context, sessionID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CompactSessionWithBody(ctx context.Context, sessionID ID, params *CompactSessionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CompactSession Compact model context while retaining history
 	//
@@ -6560,7 +6566,7 @@ type ClientInterface interface {
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /sessions/{session_id}/compaction (the `CompactSession` operationId).
-	CompactSession(ctx context.Context, sessionID ID, body CompactSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CompactSession(ctx context.Context, sessionID ID, params *CompactSessionParams, body CompactSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetContext Inspect prepared context or request records
 	//
@@ -9257,7 +9263,7 @@ func (c *Client) GetSession(ctx context.Context, sessionID ID, params *GetSessio
 
 // PatchSessionWithBody Edit configuration or move workspace
 //
-// Use the observed configuration URL and validator. Workspace is a standalone change carrying the observed session family revision. Busy target fails before commit; busy descendants follow a committed parent move at idle. Other configuration fields commit together. No automatic lost-response retry. An ACP attachment holder may select a model with a patch containing only model and an optional provider_profile; other execution changes remain unavailable to ACP sessions.
+// Use the observed configuration URL and validator. Workspace is a standalone change carrying the observed session family revision. Busy target fails before commit; busy descendants follow a committed parent move at idle. Other configuration fields commit together. No automatic lost-response retry. An ACP attachment holder may select a model with a patch containing only model and an optional provider_profile, only effort, only context_window, or only installed compaction strategy selections. Other execution changes remain unavailable to ACP sessions.
 //
 // Takes any type of body and a specified content type.
 //
@@ -9276,7 +9282,7 @@ func (c *Client) PatchSessionWithBody(ctx context.Context, sessionID ID, params 
 
 // PatchSessionWithApplicationMergePatchPlusJSONBody Edit configuration or move workspace
 //
-// Use the observed configuration URL and validator. Workspace is a standalone change carrying the observed session family revision. Busy target fails before commit; busy descendants follow a committed parent move at idle. Other configuration fields commit together. No automatic lost-response retry. An ACP attachment holder may select a model with a patch containing only model and an optional provider_profile; other execution changes remain unavailable to ACP sessions.
+// Use the observed configuration URL and validator. Workspace is a standalone change carrying the observed session family revision. Busy target fails before commit; busy descendants follow a committed parent move at idle. Other configuration fields commit together. No automatic lost-response retry. An ACP attachment holder may select a model with a patch containing only model and an optional provider_profile, only effort, only context_window, or only installed compaction strategy selections. Other execution changes remain unavailable to ACP sessions.
 //
 // Takes a body of the `application/merge-patch+json` content type.
 //
@@ -9482,8 +9488,8 @@ func (c *Client) GetSessionChanges(ctx context.Context, sessionID ID, params *Ge
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /sessions/{session_id}/compaction (the `CompactSession` operationId).
-func (c *Client) CompactSessionWithBody(ctx context.Context, sessionID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCompactSessionRequestWithBody(c.Server, sessionID, contentType, body)
+func (c *Client) CompactSessionWithBody(ctx context.Context, sessionID ID, params *CompactSessionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCompactSessionRequestWithBody(c.Server, sessionID, params, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -9501,8 +9507,8 @@ func (c *Client) CompactSessionWithBody(ctx context.Context, sessionID ID, conte
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /sessions/{session_id}/compaction (the `CompactSession` operationId).
-func (c *Client) CompactSession(ctx context.Context, sessionID ID, body CompactSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCompactSessionRequest(c.Server, sessionID, body)
+func (c *Client) CompactSession(ctx context.Context, sessionID ID, params *CompactSessionParams, body CompactSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCompactSessionRequest(c.Server, sessionID, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -16081,18 +16087,18 @@ func NewGetSessionChangesRequest(server string, sessionID ID, params *GetSession
 }
 
 // NewCompactSessionRequest calls the generic CompactSession builder with application/json body
-func NewCompactSessionRequest(server string, sessionID ID, body CompactSessionJSONRequestBody) (*http.Request, error) {
+func NewCompactSessionRequest(server string, sessionID ID, params *CompactSessionParams, body CompactSessionJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewCompactSessionRequestWithBody(server, sessionID, "application/json", bodyReader)
+	return NewCompactSessionRequestWithBody(server, sessionID, params, "application/json", bodyReader)
 }
 
 // NewCompactSessionRequestWithBody constructs an http.Request for the CompactSession method, with any body, and a specified content type
-func NewCompactSessionRequestWithBody(server string, sessionID ID, contentType string, body io.Reader) (*http.Request, error) {
+func NewCompactSessionRequestWithBody(server string, sessionID ID, params *CompactSessionParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -16123,6 +16129,21 @@ func NewCompactSessionRequestWithBody(server string, sessionID ID, contentType s
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.AlbedoAttachmentToken != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Albedo-Attachment-Token", *params.AlbedoAttachmentToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Albedo-Attachment-Token", headerParam0)
+		}
+
+	}
 
 	return req, nil
 }
