@@ -713,11 +713,11 @@
       await transcript.loadOlder();
     const index = at();
     if (index < 0 || !scroller) return toBottom();
+    // Off its end while it goes back, or a resize sends it there and the
+    // row it went to is no longer drawn.
+    pinned = false;
     await tick();
-    rows.virtualizer.scrollToIndex(index, { align: 'start' });
-    // Heights measured as the rows draw move the row; held once they settle.
-    await new Promise(requestAnimationFrame);
-    await new Promise(requestAnimationFrame);
+    await settleOn(index);
     const block = list?.querySelector(
       `:scope > [data-key="${CSS.escape(place.block)}"]`,
     );
