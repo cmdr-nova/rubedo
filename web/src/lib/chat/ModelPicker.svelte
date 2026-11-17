@@ -451,6 +451,7 @@
     class="picker nodrag"
     class:down
     class:ids={prefs.modelNames === 'ids'}
+    class:queued={!!queued && !problem}
     class:open
     class:hovered={hoveredPill && !open}
     bind:this={picker}
@@ -489,11 +490,12 @@
       profileName={shownProfile}
       onpick={(opt) => save(shownProfile, shownModel, opt, shownCyber, false)}
     />
-    {#if queued}<span class="queue-state" role="status"
-        >{problem ? 'not saved' : 'next turn'}</span
-      >{/if}
-    {#if !open && (problem || session.fast || shownCyber === 'daybreak_blue')}
+    <span class="sr" role="status"
+      >{queued ? (problem ? 'not saved' : 'applies after this turn') : ''}</span
+    >
+    {#if !open && (queued || problem || session.fast || shownCyber === 'daybreak_blue')}
       <div class="tip" class:down bind:this={tipEl} role="tooltip">
+        {#if queued && !problem}<div>Applies after this turn</div>{/if}
         {#if session.fast}<div>Fast mode on</div>{/if}
         {#if shownCyber === 'daybreak_blue'}<div>
             Daybreak Blue selected
@@ -534,10 +536,23 @@
   .picker.ids .link {
     color: var(--text);
   }
-  .queue-state {
-    margin-left: 6px;
-    color: var(--muted);
-    font-size: 10px;
+  .picker.queued::after {
+    content: '';
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    width: 5px;
+    height: 5px;
+    background: var(--accent);
+    border-radius: 50%;
+    pointer-events: none;
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
     white-space: nowrap;
   }
   .picker.hovered {

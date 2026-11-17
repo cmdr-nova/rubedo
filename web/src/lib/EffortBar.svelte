@@ -81,7 +81,6 @@
     type="button"
     class="word"
     class:problem={unsupported}
-    class:override={!follows && value !== null}
     aria-label={`Reasoning level: ${label}${follows ? `, default from ${source}` : ''}`}
     aria-haspopup="menu"
     aria-expanded={open}
@@ -139,9 +138,6 @@
   }
   .word:hover,
   .word[aria-expanded='true'] {
-    color: var(--accent);
-  }
-  .word.override {
     color: var(--accent);
   }
   .word.problem {
