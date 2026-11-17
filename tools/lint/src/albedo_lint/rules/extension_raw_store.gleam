@@ -40,7 +40,6 @@ pub const host_readers = [
   #("albedo/harness/sdk/history", "read_info"),
   #("albedo/harness/sdk/history", "snapshot_in"),
   #("albedo/harness/sdk/request_history", "last_turn_in"),
-  #("albedo/harness/sdk/family", "member_in"),
   #("albedo/harness/kernel/journal", "traces_in"),
   #("albedo/harness/kernel/journal", "session_hashes"),
 ]

@@ -1,7 +1,28 @@
 //// Session metadata and persisted stage values, shared without storage access.
+//// The facts core's `sessions` table answers through `sdk/core_tables` are
+//// typed here, below every module that reads them.
 
 import albedo_model as types
 import gleam/option.{type Option}
+
+/// What a session is called: the name someone gave it (`""` for none), its
+/// family name when it is a child, and its title. Each caller chooses its
+/// own precedence among them.
+pub type Names {
+  Names(id: String, given: String, family: Option(String), title: String)
+}
+
+/// A session's names with its stored `cwd` and its `workspace`, the
+/// workspace it asked to move to when it has one and its `cwd` otherwise.
+pub type Summary {
+  Summary(names: Names, cwd: String, workspace: String)
+}
+
+/// Whether a transfer is still importing a session, and whether it moved
+/// to another daemon.
+pub type Standing {
+  Standing(importing: Bool, moved: Bool)
+}
 
 pub type Info {
   Info(

@@ -4,14 +4,16 @@
 //// a family: anything further away is addressed by session id, so a title
 //// shared by two unrelated sessions cannot misdirect.
 ////
-//// The daemon keeps family admission, limits, closing, revisions, remote stubs
-//// and deletion claims in `albedo/daemon/family`, on these same tables.
+//// The daemon keeps the family tables, their schema, admission, limits,
+//// closing, revisions, remote stubs and deletion claims in
+//// `albedo/daemon/family`, which runs every statement on them
+//// (`core_tables.Family`). This module checks the caller's capabilities and
+//// resolves addresses over those reads.
 
-import albedo/harness/sdk/session_identity.{Address, Here, Member, Stub, There} as identity
+import albedo/harness/sdk/core_tables
+import albedo/harness/sdk/session_identity.{Address, Here, There} as identity
 import albedo/harness/sdk/storage
-import albedo/harness/sdk/store
 import albedo_bytes/scalars
-import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -21,76 +23,8 @@ import sqlight
 /// This module's path, as `capability.functions` names it.
 const module = "albedo/harness/sdk/family"
 
-const schema =
-  "
-CREATE TABLE IF NOT EXISTS session_family (
- session TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
- parent TEXT NOT NULL REFERENCES sessions(id),
- name TEXT NOT NULL,
- depth INTEGER NOT NULL CHECK(depth >= 1),
- created_at INTEGER NOT NULL,
- closed_at INTEGER,
- UNIQUE(parent,name)
-);
-CREATE INDEX IF NOT EXISTS session_family_parent ON session_family(parent);
-CREATE TABLE IF NOT EXISTS family_remote (
- session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
- member TEXT NOT NULL,
- relation TEXT NOT NULL CHECK(relation IN ('parent','child','sibling')),
- name TEXT NOT NULL,
- peer TEXT NOT NULL,
- host TEXT NOT NULL,
- PRIMARY KEY(session,member)
-) WITHOUT ROWID;
-"
-
-/// Create or upgrade the family tables. Used during installation, not for
-/// each family lookup. Storage failures propagate.
-pub fn initialise(db: storage.Storage) -> Result(Nil, String) {
-  storage.query(db, fn(connection) {
-    store.transaction(connection, fn() {
-      use _ <- result.try(store.exec(connection, schema))
-      store.add_columns(connection, "session_family", [
-        #("verifier", "TEXT NOT NULL DEFAULT ''"),
-      ])
-    })
-  })
-}
-
-const columns = "session,parent,name,depth,closed_at IS NOT NULL"
-
-/// Every member query: the shared column list, with the given filter.
-fn members(filter: String) -> String {
-  "SELECT " <> columns <> " FROM session_family " <> filter
-}
-
-fn decoder() -> decode.Decoder(identity.Member) {
-  use session <- decode.field(0, decode.string)
-  use parent <- decode.field(1, decode.string)
-  use name <- decode.field(2, decode.string)
-  use depth <- decode.field(3, decode.int)
-  use closed <- decode.field(4, sqlight.decode_bool())
-  decode.success(Member(session, parent, name, depth, closed))
-}
-
-fn rows(
-  connection: sqlight.Connection,
-  sql: String,
-  args: List(sqlight.Value),
-) -> Result(List(identity.Member), String) {
-  store.rows(connection, sql, args, decoder())
-}
-
-/// `get` on the caller's connection, for reads inside its transaction.
-/// Only core calls this: it reads through a raw connection, which no
-/// capability check covers, so the `albedo_extension_raw_store` lint
-/// refuses it in extension code.
-pub fn member_in(
-  connection: sqlight.Connection,
-  session: String,
-) -> Result(Option(identity.Member), String) {
-  rows(connection, members("WHERE session=?"), [sqlight.text(session)])
-  |> result.map(fn(found) { list.first(found) |> option.from_result })
+fn rows(db: storage.Storage) -> core_tables.Family {
+  storage.core(db).family
 }
 
 /// Why a family address is refused.
@@ -144,15 +78,7 @@ fn initiator(
   db: storage.Storage,
   session: String,
 ) -> Result(Option(String), String) {
-  storage.read(
-    db,
-    "SELECT started_by FROM sessions WHERE id=?",
-    [sqlight.text(session)],
-    decode.field(0, decode.optional(decode.string), decode.success),
-  )
-  |> result.map(fn(rows) {
-    list.first(rows) |> option.from_result |> option.flatten
-  })
+  storage.reading(db, rows(db).started_by(_, session))
 }
 
 /// Whether `caller` is the target's parent or started it as a peer, so it may
@@ -167,13 +93,8 @@ pub fn owns(db: storage.Storage, caller: String, target: String) -> Bool {
 
 /// Read free-form role metadata, or an empty string if the session is absent.
 pub fn role(db: storage.Storage, session: String) -> Result(String, String) {
-  storage.read(
-    db,
-    "SELECT role FROM sessions WHERE id=?",
-    [sqlight.text(session)],
-    decode.field(0, decode.string, decode.success),
-  )
-  |> result.map(fn(rows) { list.first(rows) |> result.unwrap("") })
+  storage.reading(db, rows(db).role(_, session))
+  |> result.map(option.unwrap(_, ""))
 }
 
 /// Trim and save role metadata. Reject more than 512 Unicode scalar values.
@@ -187,11 +108,7 @@ pub fn set_role(
   let value = string.trim(value)
   case scalars.length(value) <= 512 {
     False -> Error("role is at most 512 characters")
-    True ->
-      storage.write(db, "UPDATE sessions SET role=? WHERE id=?", [
-        sqlight.text(value),
-        sqlight.text(session),
-      ])
+    True -> storage.writing(db, rows(db).set_role(_, session, value))
   }
 }
 
@@ -212,13 +129,7 @@ fn member(
   db: storage.Storage,
   session: String,
 ) -> Result(Option(identity.Member), String) {
-  storage.read(
-    db,
-    members("WHERE session=?"),
-    [sqlight.text(session)],
-    decoder(),
-  )
-  |> result.map(fn(found) { list.first(found) |> option.from_result })
+  storage.reading(db, rows(db).member(_, session))
 }
 
 /// Trim and save the command that must pass before a child answers its parent.
@@ -232,11 +143,7 @@ pub fn set_verifier(
   let command = string.trim(command)
   case scalars.length(command) <= 4096 {
     False -> Error("verifier is at most 4096 characters")
-    True ->
-      storage.write(db, "UPDATE session_family SET verifier=? WHERE session=?", [
-        sqlight.text(command),
-        sqlight.text(session),
-      ])
+    True -> storage.writing(db, rows(db).set_verifier(_, session, command))
   }
 }
 
@@ -246,17 +153,7 @@ pub fn verifier(
   db: storage.Storage,
   session: String,
 ) -> Result(Option(#(String, String)), String) {
-  storage.read(
-    db,
-    "SELECT COALESCE(s.desired_workspace,s.cwd),f.verifier FROM session_family f JOIN sessions s ON s.id=f.session WHERE f.session=? AND f.verifier<>''",
-    [sqlight.text(session)],
-    {
-      use cwd <- decode.field(0, decode.string)
-      use command <- decode.field(1, decode.string)
-      decode.success(#(cwd, command))
-    },
-  )
-  |> result.map(fn(found) { list.first(found) |> option.from_result })
+  storage.reading(db, rows(db).verifier(_, session))
 }
 
 /// List a parent's children in creation order, including closed children.
@@ -265,29 +162,14 @@ pub fn children(
   parent: String,
 ) -> Result(List(identity.Member), String) {
   use _ <- result.try(storage.permit(db, module, "children"))
-  storage.read(
-    db,
-    members("WHERE parent=? ORDER BY created_at"),
-    [sqlight.text(parent)],
-    decoder(),
-  )
+  storage.reading(db, rows(db).children(_, parent))
 }
 
 /// Read whether a child or peer is closed. A missing session returns an error.
 pub fn closed(db: storage.Storage, session: String) -> Result(Bool, String) {
   case member(db, session) {
     Ok(Some(member)) -> Ok(member.closed)
-    Ok(None) ->
-      storage.snapshot(db, fn(connection) {
-        store.one(
-          connection,
-          "SELECT peer_closed_at IS NOT NULL FROM sessions WHERE id=?",
-          [sqlight.text(session)],
-          decode.field(0, decode.int, decode.success),
-          "session not found",
-        )
-        |> result.map(fn(value) { value == 1 })
-      })
+    Ok(None) -> storage.snapshot(db, rows(db).peer_closed(_, session))
     Error(error) -> Error(error)
   }
 }
@@ -310,49 +192,29 @@ fn resolved(
   caller: String,
   to: String,
 ) -> Result(identity.Address, String) {
+  let family = rows(db)
   storage.snapshot(db, fn(connection) {
-    use me <- result.try(
-      rows(connection, members("WHERE session=?"), [sqlight.text(caller)]),
-    )
-    let parent = case me {
-      [member] -> Some(member.parent)
-      _ -> None
-    }
-    use by_id <- result.try(
-      store.rows(
-        connection,
-        "SELECT s.id,COALESCE(f.name,NULLIF(s.name,''),s.title) FROM sessions s LEFT JOIN session_family f ON f.session=s.id WHERE s.id=?",
-        [sqlight.text(to)],
-        {
-          use id <- decode.field(0, decode.string)
-          use name <- decode.field(1, decode.string)
-          decode.success(Address(id, name))
-        },
-      ),
-    )
+    use me <- result.try(family.member(connection, caller))
+    let parent = option.map(me, fn(member) { member.parent })
+    use by_id <- result.try(family.address(connection, to))
     case to, parent, by_id {
       "parent", None, _ -> Error("this session has no parent; it is a root")
-      "parent", Some(id), _ -> Ok(Address(id, parent_name(connection, id)))
-      _, _, [address] -> Ok(address)
-      _, _, _ -> {
-        use children <- result.try(
-          rows(connection, members("WHERE parent=? AND name=?"), [
-            sqlight.text(caller),
-            sqlight.text(to),
-          ]),
-        )
+      "parent", Some(id), _ ->
+        Ok(Address(id, parent_name(family, connection, id)))
+      _, _, Some(address) -> Ok(address)
+      _, _, None -> {
+        use children <- result.try(family.named(connection, caller, to))
         use siblings <- result.try(case parent {
           None -> Ok([])
           Some(id) ->
-            rows(
-              connection,
-              members("WHERE parent=? AND name=? AND session<>?"),
-              [sqlight.text(id), sqlight.text(to), sqlight.text(caller)],
+            family.named(connection, id, to)
+            |> result.map(
+              list.filter(_, fn(member) { member.session != caller }),
             )
         })
         let up = case parent {
           Some(id) ->
-            case parent_name(connection, id) == to {
+            case parent_name(family, connection, id) == to {
               True -> [Address(id, to)]
               False -> []
             }
@@ -425,24 +287,11 @@ fn remote_stub(
   to: String,
   correspondents: Correspondents,
 ) -> Result(Option(identity.Stub), String) {
-  let stub = {
-    use member <- decode.field(0, decode.string)
-    use relation <- decode.field(1, decode.string)
-    use name <- decode.field(2, decode.string)
-    use peer <- decode.field(3, decode.string)
-    use host <- decode.field(4, decode.string)
-    decode.success(Stub(member, relation, name, peer, host))
-  }
-  storage.read(
-    db,
-    "SELECT member,relation,name,peer,host FROM family_remote WHERE session=?1 AND (member=?2 OR (?2='parent' AND relation='parent') OR name=?2) LIMIT 1",
-    [sqlight.text(caller), sqlight.text(to)],
-    stub,
-  )
+  storage.reading(db, rows(db).remote(_, caller, to))
   |> result.try(fn(found) {
     case found {
-      [relative, ..] -> Ok(Some(relative))
-      [] -> correspondents(caller, to)
+      Some(relative) -> Ok(Some(relative))
+      None -> correspondents(caller, to)
     }
   })
 }
@@ -450,18 +299,19 @@ fn remote_stub(
 /// Return the family display name, or a root session's name or title.
 /// This is display metadata, not a stable identifier.
 pub fn name_of(db: storage.Storage, session: String) -> String {
-  storage.snapshot(db, fn(connection) { parent_name(connection, session) })
+  let family = rows(db)
+  storage.snapshot(db, parent_name(family, _, session))
 }
 
 /// A parent's name as its children say it: its own family name, or when it
 /// is a root the name it was given or its title.
-fn parent_name(connection: sqlight.Connection, id: String) -> String {
-  store.rows(
-    connection,
-    "SELECT COALESCE(f.name,NULLIF(s.name,''),s.title) FROM sessions s LEFT JOIN session_family f ON f.session=s.id WHERE s.id=?",
-    [sqlight.text(id)],
-    decode.field(0, decode.string, decode.success),
-  )
-  |> result.map(fn(found) { list.first(found) |> result.unwrap("parent") })
-  |> result.unwrap("parent")
+fn parent_name(
+  family: core_tables.Family,
+  connection: sqlight.Connection,
+  id: String,
+) -> String {
+  case family.address(connection, id) {
+    Ok(Some(address)) -> address.name
+    _ -> "parent"
+  }
 }

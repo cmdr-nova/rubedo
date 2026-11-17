@@ -378,8 +378,8 @@ pub fn main() {
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo/harness/sdk/request_history.{last_turn_in}\nimport albedo/harness/sdk/family\npub fn go(db, ids) { #(last_turn_in, list.map(ids, family.member_in(db, _))) }",
-    2,
+    "import albedo/harness/sdk/request_history.{last_turn_in}\npub fn go(db) { last_turn_in(db) }",
+    1,
   )
   check(
     root,

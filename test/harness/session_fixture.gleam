@@ -1,18 +1,17 @@
 //// Native session facts needed by a component runtime's composition capture.
 
-import albedo/harness/sdk/family
+import albedo/daemon/family as core_family
 import albedo/harness/sdk/session_info
 
 import albedo/daemon/conversation
 import albedo/harness/runtime
-import albedo/harness/sdk/storage
 import albedo_model as types
 import gleam/option.{None}
 
 pub fn initialise(host: runtime.Runtime) -> Nil {
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
-  let assert Ok(_) = family.initialise(storage.host(ledger))
+  let assert Ok(_) = core_family.initialise(ledger)
   Nil
 }
 

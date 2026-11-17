@@ -647,7 +647,7 @@ pub fn prepare_storage(
     )
     use _ <- result.try(quota.initialise(ledger))
     use _ <- result.try(mail.initialise(ledger))
-    use _ <- result.try(families.initialise(storage.host(ledger)))
+    use _ <- result.try(family.initialise(ledger))
     use _ <- result.try(worktree.initialise(storage.host(ledger)))
     use _ <- result.try(transfers.initialise(ledger))
     moves.initialise(ledger)

@@ -1,6 +1,7 @@
 //// Trace actual BEAM reads and decodes: E2E cannot observe discarded matches,
 //// sparse keyset query counts, or how many source and node rows were decoded.
 
+import albedo/daemon/family as core_family
 import albedo/harness/sdk/session_info
 
 import albedo/daemon/conversation
@@ -8,7 +9,6 @@ import albedo/daemon/transcript_text
 import albedo/harness/extensions/agents/sessions
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/runtime
-import albedo/harness/sdk/family
 import albedo/harness/sdk/history
 import albedo/harness/sdk/search
 import albedo/harness/sdk/storage
@@ -40,7 +40,7 @@ fn fixture() -> #(runtime.Runtime, store.Store) {
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
   let assert Ok(_) = graph.initialise(lcm_storage(ledger))
-  let assert Ok(_) = family.initialise(storage.host(ledger))
+  let assert Ok(_) = core_family.initialise(ledger)
   let assert Ok(_) = transcript_text.install(ledger)
   let _ =
     list.each(["wanted", "other"], fn(session) {

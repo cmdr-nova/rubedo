@@ -66,8 +66,8 @@ pub fn extension() -> extension.Extension {
       // The hook is cheap for roots with no requests and keeps prompt context stable.
       extension.OwnedManagedPlugin(prepare),
     ],
-    // Its tables, whether or not the daemon made them first.
-    extension.storage_initialise(fn(scope) { family.initialise(scope) }),
+    // The family tables are core's: the daemon creates them.
+    extension.no_initialise,
     tables: [],
     uses:,
   )

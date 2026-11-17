@@ -1,7 +1,7 @@
 //// Payload decode counts are a performance invariant invisible to HTTP E2E.
 //// A long archived prefix must not be decoded by an ordinary preparation.
 
-import albedo/harness/sdk/family
+import albedo/daemon/family as core_family
 import albedo/harness/sdk/session_info
 
 import albedo/daemon/conversation
@@ -36,7 +36,7 @@ pub fn below_trigger_and_stored_prior_do_not_decode_archived_payloads_test() -> 
     )
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
-  let assert Ok(_) = family.initialise(storage.host(ledger))
+  let assert Ok(_) = core_family.initialise(ledger)
   let assert Ok(_) =
     conversation.create(
       ledger,

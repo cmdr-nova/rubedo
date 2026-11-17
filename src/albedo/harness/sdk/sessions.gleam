@@ -1,7 +1,9 @@
 //// Facts the daemon's `sessions` table keeps about sessions an extension
 //// names: what a session is called, where it works, and whether a transfer
 //// is still importing it or moved it to another daemon. None of them reads
-//// a session's history, which `sdk/history` owns.
+//// a session's history, which `sdk/history` owns. Core reads the table
+//// (`core_tables.Sessions`); this module checks the caller's capabilities
+//// first.
 ////
 //// `names`, `standing`, `standing_in`, and `importing` are plain: they
 //// answer only about the sessions the caller passes in, as the family
@@ -12,11 +14,9 @@
 //// sessions the caller did not name, so they need `Sessions`
 //// (`capability.functions`).
 
+import albedo/harness/sdk/core_tables
 import albedo/harness/sdk/session_info
 import albedo/harness/sdk/storage
-import albedo/harness/sdk/store
-import gleam/dynamic/decode
-import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -29,24 +29,18 @@ const module = "albedo/harness/sdk/sessions"
 /// What a session is called: the name someone gave it (`""` for none), its
 /// family name when it is a child, and its title. Each caller chooses its
 /// own precedence among them.
-pub type Names {
-  Names(id: String, given: String, family: Option(String), title: String)
-}
+pub type Names =
+  session_info.Names
 
 /// A session's names with its stored `cwd` and its `workspace`, the
 /// workspace it asked to move to when it has one and its `cwd` otherwise.
-pub type Summary {
-  Summary(names: Names, cwd: String, workspace: String)
-}
+pub type Summary =
+  session_info.Summary
 
 /// Whether a transfer is still importing a session, and whether it moved
 /// to another daemon.
-pub type Standing {
-  Standing(importing: Bool, moved: Bool)
-}
-
-const summary_select =
-  "SELECT s.id,COALESCE(s.name,''),f.name,s.title,s.cwd,COALESCE(s.desired_workspace,s.cwd) FROM sessions s LEFT JOIN session_family f ON f.session=s.id"
+pub type Standing =
+  session_info.Standing
 
 /// The name a session goes by among agents: its family name, else the name
 /// it was given, else its title, as `family.name_of` answers.
@@ -58,23 +52,8 @@ pub fn label(names: Names) -> String {
   }
 }
 
-fn names_decoder() -> decode.Decoder(Names) {
-  use id <- decode.field(0, decode.string)
-  use given <- decode.field(1, decode.string)
-  use family <- decode.field(2, decode.optional(decode.string))
-  use title <- decode.field(3, decode.string)
-  decode.success(Names(id, given, family, title))
-}
-
-fn summary_decoder() -> decode.Decoder(Summary) {
-  use names <- decode.then(names_decoder())
-  use cwd <- decode.field(4, decode.string)
-  use workspace <- decode.field(5, decode.string)
-  decode.success(Summary(names, cwd, workspace))
-}
-
-fn id_list(ids: List(String)) -> sqlight.Value {
-  sqlight.text(json.to_string(json.array(ids, json.string)))
+fn rows(db: storage.Storage) -> core_tables.Sessions {
+  storage.core(db).sessions
 }
 
 /// The names of each of `ids` that has a row, in no particular order. An
@@ -85,13 +64,7 @@ pub fn names(
 ) -> Result(List(Names), String) {
   case ids {
     [] -> Ok([])
-    _ ->
-      storage.read(
-        db,
-        "SELECT s.id,COALESCE(s.name,''),f.name,s.title FROM sessions s LEFT JOIN session_family f ON f.session=s.id WHERE s.id IN (SELECT value FROM json_each(?))",
-        [id_list(ids)],
-        names_decoder(),
-      )
+    _ -> storage.reading(db, rows(db).names(_, ids))
   }
 }
 
@@ -107,13 +80,7 @@ pub fn describe(
   )
   case ids {
     [] -> Ok([])
-    _ ->
-      storage.read(
-        db,
-        summary_select <> " WHERE s.id IN (SELECT value FROM json_each(?))",
-        [id_list(ids)],
-        summary_decoder(),
-      )
+    _ -> storage.reading(db, rows(db).summaries(_, ids))
   }
 }
 
@@ -125,21 +92,14 @@ pub fn find(
   key: String,
 ) -> Result(Option(Summary), String) {
   use _ <- result.try(storage.permit(db, module, "find"))
-  storage.read(
-    db,
-    summary_select
-      <> " WHERE s.id=?1 OR f.name=?1 OR s.name=?1 OR s.title=?1 ORDER BY s.id=?1 DESC,s.activity_seq DESC,s.rowid DESC LIMIT 1",
-    [sqlight.text(key)],
-    summary_decoder(),
-  )
-  |> result.map(fn(found) { list.first(found) |> option.from_result })
+  storage.reading(db, rows(db).find(_, key))
 }
 
 /// Every session, importing ones included, in storage order. It lists
 /// sessions, so it needs `Sessions`.
 pub fn all(db: storage.Storage) -> Result(List(Summary), String) {
   use _ <- result.try(storage.permit(db, module, "all"))
-  storage.read(db, summary_select, [], summary_decoder())
+  storage.reading(db, rows(db).all)
 }
 
 /// Whether any session works in `workspace`, as its `cwd` or the workspace
@@ -150,25 +110,7 @@ pub fn occupied(
   workspace: String,
 ) -> Result(Bool, String) {
   use _ <- result.try(storage.permit(db, module, "occupied"))
-  storage.read(
-    db,
-    "SELECT 1 FROM sessions WHERE cwd=?1 OR desired_workspace=?1 LIMIT 1",
-    [sqlight.text(workspace)],
-    decode.field(0, decode.int, decode.success),
-  )
-  |> result.map(fn(found) { found != [] })
-}
-
-fn standing_sql() -> String {
-  "SELECT stage="
-  <> session_info.stage_sql(session_info.Importing)
-  <> ",moved IS NOT NULL FROM sessions WHERE id=?"
-}
-
-fn standing_decoder() -> decode.Decoder(Standing) {
-  use importing <- decode.field(0, sqlight.decode_bool())
-  use moved <- decode.field(1, sqlight.decode_bool())
-  decode.success(Standing(importing, moved))
+  storage.reading(db, rows(db).occupied(_, workspace))
 }
 
 /// The standing of `session`, or `None` when it has no row.
@@ -176,20 +118,16 @@ pub fn standing(
   db: storage.Storage,
   session: String,
 ) -> Result(Option(Standing), String) {
-  storage.read(db, standing_sql(), [sqlight.text(session)], standing_decoder())
-  |> result.map(fn(found) { list.first(found) |> option.from_result })
+  storage.reading(db, rows(db).standing(_, session))
 }
 
 /// `standing` on the caller's connection, inside its transaction.
 pub fn standing_in(
-  _db: storage.Storage,
+  db: storage.Storage,
   connection: sqlight.Connection,
   session: String,
 ) -> Result(Option(Standing), String) {
-  store.rows(connection, standing_sql(), [sqlight.text(session)], {
-    standing_decoder()
-  })
-  |> result.map(fn(found) { list.first(found) |> option.from_result })
+  rows(db).standing(connection, session)
 }
 
 /// Those of `ids` that a transfer is still importing.
@@ -199,15 +137,6 @@ pub fn importing(
 ) -> Result(Set(String), String) {
   case ids {
     [] -> Ok(set.new())
-    _ ->
-      storage.read(
-        db,
-        "SELECT id FROM sessions WHERE stage="
-          <> session_info.stage_sql(session_info.Importing)
-          <> " AND id IN (SELECT value FROM json_each(?))",
-        [id_list(ids)],
-        decode.field(0, decode.string, decode.success),
-      )
-      |> result.map(set.from_list)
+    _ -> storage.reading(db, rows(db).importing(_, ids))
   }
 }

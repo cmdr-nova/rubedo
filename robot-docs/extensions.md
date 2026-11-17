@@ -706,7 +706,17 @@ operations that core injects. The contract is
 [`sdk/core_tables`](../src/albedo/harness/sdk/core_tables.gleam): one record of
 operations per area, gathered in `core_tables.Tables`. Core implements each
 area's record next to that area's schema, and
-[`daemon/core_store`](../src/albedo/daemon/core_store.gleam) gathers them.
+[`daemon/core_store`](../src/albedo/daemon/core_store.gleam) gathers them:
+
+- `Sessions`, the reads of `sdk/sessions` on the `sessions` table:
+  [`daemon/session_rows`](../src/albedo/daemon/session_rows.gleam). The values
+  they answer, such as `Names`, `Summary`, and `Standing`, are typed in
+  [`sdk/session_info`](../src/albedo/harness/sdk/session_info.gleam), below the
+  store, and `sdk/sessions` names them by alias.
+- `Family`, the reads and writes of `sdk/family` on `session_family`,
+  `family_remote`, and the family columns of `sessions`:
+  [`daemon/family`](../src/albedo/daemon/family.gleam), which also creates those
+  tables.
 
 The operations reach SDK code through the storage handle, so there is one path.
 The host starts the store with the record (`store.start(path, schema, tables)`),
@@ -1019,13 +1029,12 @@ which only a transcript row names. Finding another session's ID still takes a
 A callback that holds a connection, from `storage.snapshot`, `storage.query`, or
 a plugin that receives one, has no handle to check. So the SDK readers that take
 a connection and read a session's stored data are core's alone:
-`history.read_info` and `snapshot_in`, `request_history.last_turn_in`,
-`family.member_in`, and `journal.traces_in` and `session_hashes`. The
-`albedo_extension_raw_store` lint refuses them in extension code. Read through
-their handle-taking counterparts, such as `history.get`, `history.snapshot`, or
-`request_history.last_turn`. A transfer export collects the images that the
-moved sessions' kernel cells name in core (`transfers.cell_images`), not in the
-kernel's transfer adapter.
+`history.read_info` and `snapshot_in`, `request_history.last_turn_in`, and
+`journal.traces_in` and `session_hashes`. The `albedo_extension_raw_store` lint
+refuses them in extension code. Read through their handle-taking counterparts,
+such as `history.get`, `history.snapshot`, or `request_history.last_turn`. A
+transfer export collects the images that the moved sessions' kernel cells name
+in core (`transfers.cell_images`), not in the kernel's transfer adapter.
 
 `History` is separate from `Sessions` so that discovery does not imply reading.
 `links` and `worktrees` list sessions and their metadata but read no transcript.
@@ -1181,10 +1190,11 @@ typed session operations. It also defines the coordinator's `Op` and `Reply`
 values, which only the daemon's session registry handles. Each typed function
 takes the `session_control.Control` that `host.Context.control` and
 `extension.Daemon.control` carry. See [agents](agent-sessions.md).
-[`sdk/family`](../src/albedo/harness/sdk/family.gleam) owns the family tables,
-their schema, and the extension-facing family operations.
-[`daemon/family`](../src/albedo/daemon/family.gleam) keeps child admission,
-limits, closing, family revisions, remote stubs, and deletion claims.
+[`sdk/family`](../src/albedo/harness/sdk/family.gleam) owns the extension-facing
+family operations and their capability checks.
+[`daemon/family`](../src/albedo/daemon/family.gleam) owns the family tables,
+their schema, and every statement on them, and keeps child admission, limits,
+closing, family revisions, remote stubs, and deletion claims.
 [`sdk/session_identity`](../src/albedo/harness/sdk/session_identity.gleam) owns
 the shared family member, address, stub, and local or remote destination values.
 `host.Context.ask_moved`, `extension.Daemon.tell_refused`, and

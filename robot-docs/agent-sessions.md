@@ -101,12 +101,16 @@ or replace a verifier whose condition is no longer relevant.
 The `subagents` settings section defaults to 12 open children per parent and
 three generations below a root. `-1` removes either cap. The declarations are in
 [`family.limits_section`](../src/albedo/daemon/family.gleam), and
-`family.link_in` enforces them when it records a child. Family tables and the
-reads extensions use belong to
-[`sdk/family`](../src/albedo/harness/sdk/family.gleam). Remote lookups check the
-family's own `family_remote` stubs first. Correspondents, sessions on another
-daemon that wrote to the caller, come from mail storage, so the daemon supplies
-that lookup as `family.Correspondents`
+`family.link_in` enforces them when it records a child. The family tables, their
+schema, and the statements on them belong to
+[`daemon/family`](../src/albedo/daemon/family.gleam), which the daemon
+initialises at startup. The reads and writes extensions use, with their
+capability checks, are in
+[`sdk/family`](../src/albedo/harness/sdk/family.gleam), which calls core's
+operations ([core table operations](extensions.md#core-table-operations)).
+Remote lookups check the family's own `family_remote` stubs first.
+Correspondents, sessions on another daemon that wrote to the caller, come from
+mail storage, so the daemon supplies that lookup as `family.Correspondents`
 ([`family.correspondents`](../src/albedo/daemon/family.gleam)). Use mail by
 session ID to reach another session rather than adding nesting solely for
 communication.

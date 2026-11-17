@@ -6,8 +6,8 @@
 //// checked here against deliberately broken extensions.
 
 import albedo/daemon/core_store
+import albedo/daemon/family as core_family
 import albedo/harness/extension/selection
-import albedo/harness/sdk/family
 import albedo/harness/sdk/session_info
 
 import albedo/daemon/conversation
@@ -49,7 +49,7 @@ fn host(
     )
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
-  let assert Ok(_) = family.initialise(storage.host(ledger))
+  let assert Ok(_) = core_family.initialise(ledger)
   let assert Ok(_) =
     conversation.create(
       ledger,

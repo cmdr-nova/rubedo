@@ -7,6 +7,7 @@
 
 import albedo/daemon/conversation
 import albedo/daemon/core_store
+import albedo/daemon/family as core_family
 import albedo/daemon/mail
 import albedo/daemon/moves
 import albedo/daemon/transcript_text
@@ -536,7 +537,7 @@ fn fixture(uses: List(capability.Capability)) -> extension.Extension {
 pub fn capability_functions_refuse_a_handle_whose_extension_does_not_declare_them_test() -> Nil {
   let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let assert Ok(_) = conversation.initialise(ledger)
-  let assert Ok(_) = family.initialise(storage.host(ledger))
+  let assert Ok(_) = core_family.initialise(ledger)
   let silent = extension.storage_of(fixture([]), ledger)
   let declaring =
     extension.storage_of(
@@ -599,7 +600,7 @@ fn session(ledger: store.Store, id: String) -> Nil {
 pub fn session_id_lookups_refuse_a_handle_without_sessions_test() -> Nil {
   let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let assert Ok(_) = conversation.initialise(ledger)
-  let assert Ok(_) = family.initialise(storage.host(ledger))
+  let assert Ok(_) = core_family.initialise(ledger)
   session(ledger, "p")
   session(ledger, "c")
   let assert Ok(_) =
@@ -652,7 +653,7 @@ pub fn typed_core_reads_keep_the_capability_rules_test() -> Nil {
   let ledger = history_ledger()
   let assert Ok(_) = mail.initialise(ledger)
   let assert Ok(_) = moves.initialise(ledger)
-  let assert Ok(_) = family.initialise(storage.host(ledger))
+  let assert Ok(_) = core_family.initialise(ledger)
   let bound = fn(uses) {
     extension.session_storage_of(fixture(uses), ledger, "own")
   }
@@ -714,7 +715,7 @@ pub fn typed_core_reads_keep_the_capability_rules_test() -> Nil {
   |> result.map(list.map(_, fn(names) { names.id }))
   |> should.equal(Ok(["other"]))
   sessions.standing(unbound, "other")
-  |> should.equal(Ok(Some(sessions.Standing(False, False))))
+  |> should.equal(Ok(Some(session_info.Standing(False, False))))
   sessions.importing(unbound, ["own", "other"]) |> should.equal(Ok(set.new()))
   store.close(ledger)
 }
@@ -916,7 +917,7 @@ pub fn history_reads_of_another_session_need_history_test() -> Nil {
 fn mail_ledger() -> store.Store {
   let ledger = history_ledger()
   let assert Ok(_) = mail.initialise(ledger)
-  let assert Ok(_) = family.initialise(storage.host(ledger))
+  let assert Ok(_) = core_family.initialise(ledger)
   list.each([#("own", "other"), #("other", "own")], fn(pair) {
     let #(id, peer) = pair
     let post = fn(kind, key) {
@@ -1319,7 +1320,7 @@ pub fn every_state_operation_is_classified_test() -> Nil {
 /// their transcripts, so it needs `Sessions` and `History`.
 pub fn searching_every_session_needs_sessions_and_history_test() -> Nil {
   let ledger = history_ledger()
-  let assert Ok(_) = family.initialise(storage.host(ledger))
+  let assert Ok(_) = core_family.initialise(ledger)
   let assert Ok(_) = transcript_text.install(ledger)
   let find = fn(handle) {
     agent_sessions.find(handle, "own", "needle", "", False, False, 0, 100)

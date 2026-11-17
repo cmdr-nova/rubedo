@@ -2,7 +2,7 @@
 //// from producing native history. A fake runtime provider and explicit home
 //// exercise the real queue/configuration boundaries without auth or HTTP.
 
-import albedo/harness/sdk/family
+import albedo/daemon/family as core_family
 import albedo/harness/sdk/session_info
 
 import albedo/daemon/active_output
@@ -23,7 +23,6 @@ import albedo/harness/extensions/bedrock/extension as bedrock
 import albedo/harness/loop
 import albedo/harness/runtime
 import albedo/harness/sdk/extension
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo_model as types
@@ -236,7 +235,7 @@ fn fixture(home: String, check: fn(session_state.State(Nil)) -> Nil) -> Nil {
     runtime.start_with_extensions(home <> "/fixture.db", [fake_provider()])
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
-  let assert Ok(_) = family.initialise(storage.host(ledger))
+  let assert Ok(_) = core_family.initialise(ledger)
   let assert Ok(_) = mail.initialise(ledger)
   check(state(home, host))
   runtime.stop(host)

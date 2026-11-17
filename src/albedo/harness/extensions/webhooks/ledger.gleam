@@ -4,6 +4,7 @@ import albedo/harness/sdk/letter as mail_value
 
 import albedo/harness/sdk/input
 import albedo/harness/sdk/mail
+import albedo/harness/sdk/session_info
 import albedo/harness/sdk/sessions
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/transfer
@@ -1262,7 +1263,7 @@ pub fn accept(
           |> result.map_error(Storage),
         )
         let #(importing, session_moved) = case standing {
-          Some(sessions.Standing(importing:, moved:)) -> #(importing, moved)
+          Some(session_info.Standing(importing:, moved:)) -> #(importing, moved)
           None -> #(False, False)
         }
         use <- bool.guard(importing, Error(NotFound))

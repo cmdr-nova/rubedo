@@ -1,7 +1,7 @@
 //// Forks inside condensed nodes must retain only complete child summaries.
 //// Fixed graph ranges force fork boundaries that provider compaction cannot pin.
 
-import albedo/harness/sdk/family
+import albedo/daemon/family as core_family
 import albedo/harness/sdk/session_info
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
@@ -93,7 +93,7 @@ fn host_with(
     )
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
-  let assert Ok(_) = family.initialise(storage.host(ledger))
+  let assert Ok(_) = core_family.initialise(ledger)
   let assert Ok(_) =
     conversation.create(
       ledger,
@@ -920,7 +920,7 @@ fn tight(capacity: Int, tail: Int) -> #(runtime.Runtime, runtime.Session) {
     )
   let ledger = runtime.ledger(host)
   let assert Ok(_) = conversation.initialise(ledger)
-  let assert Ok(_) = family.initialise(storage.host(ledger))
+  let assert Ok(_) = core_family.initialise(ledger)
   let assert Ok(_) =
     conversation.create(
       ledger,
