@@ -276,6 +276,10 @@ pub fn moved_in(index: Index, directory: String) -> Bool {
   list.contains(facts(index).moved, directory)
 }
 
+/// The definitions of each module that another module of its directory
+/// references. The directory's top module only hands its constructors to
+/// the registry, so, like the registry's, its references do not make a
+/// constructor run under another extension.
 fn external_references(
   parsed: List(Parsed),
   references: Dict(String, List(#(String, List(#(String, String))))),
@@ -284,7 +288,11 @@ fn external_references(
     #(
       target.path,
       list.flat_map(parsed, fn(other) {
-        case other.directory == target.directory && other.path != target.path {
+        case
+          other.directory == target.directory
+          && other.path != target.path
+          && !layout.is_extension_top(other.path)
+        {
           True ->
             dict.get(references, other.path)
             |> result.unwrap([])

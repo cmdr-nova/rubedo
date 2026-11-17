@@ -81,10 +81,15 @@ daemon exposes them through its settings resources. See
 
 ## SDK imports and native bindings
 
-An extension belongs to one directory under `src/albedo/harness/extensions/`.
-Use the SDK's modules for shared extension helpers and contracts, and import
-modules within your own extension for feature behavior. The SDK is the workspace
-package [`albedo_sdk`](workspace-packages.md#current-packages). Its modules are
+An extension belongs to one directory under `src/albedo/harness/extensions/`,
+and to its top module, `src/albedo_ext_<dir>.gleam`, which exports every
+constructor the directory builds. The
+[registry](../src/albedo/harness/extensions.gleam) imports only these top
+modules, so a directory can become the package `albedo_ext_<dir>` with the same
+top module, as [workspace packages](workspace-packages.md#layers) describes. Use
+the SDK's modules for shared extension helpers and contracts, and import modules
+within your own extension for feature behavior. The SDK is the workspace package
+[`albedo_sdk`](workspace-packages.md#current-packages). Its modules are
 `albedo_sdk/*`. Standard library and other declared dependency imports,
 including [workspace packages](workspace-packages.md) and the
 [shared extension libraries](#shared-extension-libraries), remain available.
@@ -336,8 +341,9 @@ Five lint rules enforce the layer boundaries in the commit and review profiles:
   from any Gleam module named under `albedo/` outside the extension directories,
   the SDK's included, wherever its source lives. It also flags an
   `@external(erlang, M, _)` binding in those modules when `M` is an Erlang
-  module owned by an extension. The registry
-  [`extensions.gleam`](../src/albedo/harness/extensions.gleam) is exempt.
+  module owned by an extension, a top module `albedo_ext_<dir>` included. The
+  registry [`extensions.gleam`](../src/albedo/harness/extensions.gleam) is
+  exempt, and imports only the top modules.
 
 The first four rules check imports from extensions. The fifth checks the other
 direction. The compiler keeps the SDK independent of the daemon: the SDK

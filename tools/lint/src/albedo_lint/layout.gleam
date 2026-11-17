@@ -148,6 +148,12 @@ pub fn table_owner_of(path: String) -> Result(String, Nil) {
   }
 }
 
+/// Whether `module` is an extension's top module, `albedo_ext_<dir>`, which
+/// exports the directory's constructors to the registry.
+pub fn is_extension_top(module: String) -> Bool {
+  string.starts_with(module, extension_package) && !string.contains(module, "/")
+}
+
 /// Whether `path` is the source of an SDK module, wherever it lives.
 pub fn is_sdk(path: String) -> Bool {
   case module_of(path) {

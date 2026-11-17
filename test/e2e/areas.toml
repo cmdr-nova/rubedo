@@ -341,6 +341,9 @@
   "compaction_progress_test.py",
   "integration_test.py",
 ]
+# Each extension directory's top module hands its constructors to the
+# registry; token matching adds that extension's own scenarios.
+"src/albedo_ext_*.gleam" = ["extensions_test.py"]
 # Shared extension libraries: the LCM graph and strategy, the rolling
 # strategy snapcompact falls back to, and the models.dev catalogue.
 "packages/albedo_lcm/**" = [

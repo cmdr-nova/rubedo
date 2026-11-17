@@ -599,6 +599,32 @@ pub fn main() {
       <> prepare,
     0,
   )
+  // The directory's top module hands each constructor to the registry, so
+  // calling them there runs neither under the other extension.
+  check_with(
+    root,
+    [
+      #(
+        "src/albedo_ext_alpha.gleam",
+        sdk
+          <> "import albedo/harness/extensions/alpha/extension as alpha\npub fn alpha() -> extension.Extension { alpha.alpha() }\npub fn beta() -> extension.Extension { alpha.beta() }\n",
+      ),
+    ],
+    "src/albedo/harness/extensions/alpha/extension.gleam",
+    sdk
+      <> declare
+      <> "pub const uses = [capability.Inbox]\npub const editor_uses = [capability.EditorOverlay]\n"
+      <> build("alpha", "alpha", "extension.StartupPlugin(post)", "uses:")
+      <> build(
+      "beta",
+      "beta",
+      "extension.OwnedManagedPlugin(prepare)",
+      "uses: editor_uses",
+    )
+      <> startup
+      <> prepare,
+    0,
+  )
   // A read attributed to an extension that does not declare it.
   check(
     root,

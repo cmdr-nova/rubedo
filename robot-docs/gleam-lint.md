@@ -300,10 +300,12 @@ functions several constructors reach, in functions only a wrapper such as
 `extension.Extension(..bundled, plugins: ...)` reaches, and in public functions
 another module of the directory references. Treating them as shared is
 conservative: the lint may ask for a declaration the extension does not need,
-but never accepts a read the host would deny. A local binding that shadows a
-module function still counts as an edge. An extra edge only makes a function
-reachable from more roots, which shares its reads, so it never hides an
-extension that runs the function.
+but never accepts a read the host would deny. The directory's top module,
+`albedo_ext_<dir>`, only hands its constructors to the registry, so like the
+registry's, its references make no root. A local binding that shadows a module
+function still counts as an edge. An extra edge only makes a function reachable
+from more roots, which shares its reads, so it never hides an extension that
+runs the function.
 
 Moving plugins from one `Extension` value to another runs them under the other
 value's `uses`, which the call graph cannot follow. A directory with a record

@@ -362,7 +362,10 @@ lowest first:
    library, never on another extension.
 4. Albedo itself, the root package: the daemon, the kernel, the runtime, and the
    [extension registry](../src/albedo/harness/extensions.gleam), which installs
-   every extension. It may depend on every package.
+   every extension. It may depend on every package. The registry imports each
+   extension through its top module `albedo_ext_<dir>`, the module an extension
+   package is named after, which exports the directory's constructors. Until a
+   directory moves into its package, its top module lives in albedo's `src/`.
 
 Today `albedo_sdk`, `albedo_model`, `albedo_model_stream`, and the provider wire
 packages `albedo_openai`, `albedo_anthropic` and `albedo_gemini` are in the
