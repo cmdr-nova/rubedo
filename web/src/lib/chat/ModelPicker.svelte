@@ -649,6 +649,7 @@
   .name {
     min-width: 0;
     overflow: hidden;
+    line-height: 1.3;
     text-overflow: ellipsis;
   }
   .error-mark {
