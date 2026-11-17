@@ -66,5 +66,10 @@ export class VirtualList {
   /** Attach to each row, which carries `data-index`, to measure it as it draws and resizes. */
   measure = (row: HTMLElement) => {
     this.virtualizer.measureElement(row);
+    // tanstack skips measuring a new row while the reader scrolls and waits for
+    // its resize observer. a row dropped before that fires keeps its estimate,
+    // which can flip the drawn range back and forth every frame.
+    if (row.isConnected)
+      this.virtualizer.resizeItem(Number(row.dataset.index), row.offsetHeight);
   };
 }
