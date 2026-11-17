@@ -16,16 +16,26 @@ rm -rf "$out"
 # Gleam keeps the beam of a module deleted from albedo's src/, and lists it in
 # albedo.app. A module that moved into a workspace package with its name kept
 # would then load from albedo's stale copy, which comes first on the code path.
-# Two applications never build the same module otherwise, so rebuild albedo's.
+# Two applications never build the same module otherwise. The check runs after
+# the build, once every package has built its own beams, and rebuilds albedo's
+# application if it holds one of them.
 app="$root/build/dev/erlang/albedo"
-if [[ -d $app/ebin ]] && comm -12 \
-  <(find "$app/ebin" -maxdepth 1 -name '*.beam' -printf '%f\n' | sort) \
-  <(find "$root"/build/dev/erlang/*/ebin -maxdepth 1 -name '*.beam' \
-    -not -path "$app/ebin/*" -printf '%f\n' | sort -u) | grep -q .; then
+duplicated() {
+  [[ -d $app/ebin ]] && comm -12 \
+    <(find "$app/ebin" -maxdepth 1 -name '*.beam' -printf '%f\n' | sort) \
+    <(find "$root"/build/dev/erlang/*/ebin -maxdepth 1 -name '*.beam' \
+      -not -path "$app/ebin/*" -printf '%f\n' | sort -u) | grep -q .
+}
+(cd "$root" && gleam build) >&2
+if duplicated; then
   echo "albedo's build holds a module another application builds; rebuilding it" >&2
   rm -rf "$app"
+  (cd "$root" && gleam build) >&2
+  if duplicated; then
+    echo "albedo's build still holds a module another application builds" >&2
+    exit 1
+  fi
 fi
-(cd "$root" && gleam build) >&2
 mkdir -p "$out"
 for ebin in "$root"/build/dev/erlang/*/ebin; do
   package="$(dirname "$ebin")"
