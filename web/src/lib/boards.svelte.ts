@@ -1,6 +1,7 @@
 import { uuidv7, type Session } from './api';
 import { Board, popped } from './board.svelte';
 import { layout } from './layout.svelte';
+import { prefs } from './prefs.svelte';
 
 // A board is a named canvas of panels: sessions from any folders, arranged
 // however the reader likes. Open boards are the tabs; closing a tab keeps the
@@ -79,7 +80,8 @@ class Boards {
     let number = this.entries.length + 1;
     while (taken.has(`board ${number}`)) number++;
     const entry = { id: uuidv7(), name: `board ${number}`, open: true };
-    this.#get(entry.id);
+    const board = this.#get(entry.id);
+    if (prefs.tiledBoards) board.startTiled();
     this.entries = [...this.entries, entry];
     this.active = entry.id;
   }

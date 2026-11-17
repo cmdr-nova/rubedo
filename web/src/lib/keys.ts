@@ -28,8 +28,20 @@ export function boardJumpKey(key: string): string {
   return altSwitchesTabs ? shortcut(key) : option(key);
 }
 
+/**
+ * Whether the commands palette opens on Alt Shift P: Firefox keeps Ctrl Shift P
+ * (⇧⌘P on a Mac) for a private window and never hands it to the page.
+ */
+export const commandsOnAlt = /Firefox\//.test(navigator.userAgent);
+
 /** The palette opened for commands only, as VS Code's. */
-export const commandsKey = mac ? '⇧⌘P' : 'Ctrl Shift P';
+export const commandsKey = commandsOnAlt
+  ? mac
+    ? '⌥⇧P'
+    : 'Alt Shift P'
+  : mac
+    ? '⇧⌘P'
+    : 'Ctrl Shift P';
 
 /** Redo, the other half of `shortcut('Z')`. */
 export const redo = mac ? '⇧⌘Z' : 'Ctrl Y';

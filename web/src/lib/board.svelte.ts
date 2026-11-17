@@ -15,6 +15,7 @@ import {
   canvas as emptyCanvas,
   canvasOf,
   childrenOf,
+  empty as emptyRoot,
   find,
   frameOf,
   GUTTER,
@@ -776,6 +777,12 @@ export class Board {
         );
       });
     });
+  }
+
+  /** Lays a board with nothing on it yet out as tiles rather than a canvas, as a new board does when the preference says so. */
+  startTiled() {
+    if (windowsIn(this.root).length === 0 && !this.floats.length)
+      this.root = emptyRoot('split');
   }
 
   /** Drops the saved layout, for a deleted board. */

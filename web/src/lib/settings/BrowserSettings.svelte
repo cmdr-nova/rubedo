@@ -543,6 +543,22 @@
       </label>
       <label class="toggle">
         <span>
+          <span class="label">new boards as tiles</span>
+          <span class="note"
+            >a new board opens tiled, each session taking its share of the
+            space, instead of as a canvas. a board can still switch from the
+            palette's layout commands.</span
+          >
+        </span>
+        <input
+          type="checkbox"
+          role="switch"
+          aria-label="new boards as tiles"
+          bind:checked={prefs.tiledBoards}
+        />
+      </label>
+      <label class="toggle">
+        <span>
           <span class="label">sessions on the right</span>
           <span class="note"
             >the sidebar sits on the right, and search and settings move to the

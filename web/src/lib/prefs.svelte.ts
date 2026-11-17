@@ -112,6 +112,8 @@ interface Saved {
   dots: boolean;
   /** Whether a narrow screen gets the canvas rather than one chat at a time. */
   canvasOnPhone: boolean;
+  /** Whether a new board starts as tiles rather than a canvas. */
+  tiledBoards: boolean;
   /** Whether the sessions sit on the right, and search and settings on the left. */
   sidebarRight: boolean;
   /** Whether zen mode's desk sits left of its chat rather than right. */
@@ -221,6 +223,7 @@ function load(): Saved {
     theme: 'system',
     dots: true,
     canvasOnPhone: false,
+    tiledBoards: false,
     sidebarRight: false,
     deskLeft: false,
     compactBars: false,
@@ -244,6 +247,7 @@ function load(): Saved {
           : 'system',
         dots: saved.dots !== false,
         canvasOnPhone: saved.canvasOnPhone === true,
+        tiledBoards: saved.tiledBoards === true,
         sidebarRight: saved.sidebarRight === true,
         deskLeft: saved.deskLeft === true,
         compactBars: saved.compactBars === true,
@@ -291,6 +295,7 @@ class Prefs {
   theme = $state<Theme>(this.#saved.theme);
   dots = $state(this.#saved.dots);
   canvasOnPhone = $state(this.#saved.canvasOnPhone);
+  tiledBoards = $state(this.#saved.tiledBoards);
   sidebarRight = $state(this.#saved.sidebarRight);
   deskLeft = $state(this.#saved.deskLeft);
   compactBars = $state(this.#saved.compactBars);
@@ -339,6 +344,7 @@ class Prefs {
           theme: this.theme,
           dots: this.dots,
           canvasOnPhone: this.canvasOnPhone,
+          tiledBoards: this.tiledBoards,
           sidebarRight: this.sidebarRight,
           deskLeft: this.deskLeft,
           compactBars: this.compactBars,

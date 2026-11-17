@@ -12,6 +12,7 @@
     altSwitchesTabs,
     boardJumpKey,
     command,
+    commandsOnAlt,
     option,
     redo,
     shortcut,
@@ -856,6 +857,24 @@
   // other layouts' Alt characters (⌥8 is { and ⌥2 is “ on a German Mac); Ctrl types none, so it
   // always jumps. A terminal keeps the keys for its shell.
   function boardKey(event: KeyboardEvent) {
+    // The commands palette: Alt+Shift+P on Firefox, which keeps Ctrl+Shift+P for itself.
+    if (
+      commandsOnAlt &&
+      event.altKey &&
+      event.shiftKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      event.code === 'KeyP'
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      settingsOpen = false;
+      newOpen = false;
+      help = null;
+      paletteStart = '>';
+      paletteOpen = !paletteOpen;
+      return;
+    }
     if (event.metaKey || event.ctrlKey) {
       const k = event.key.toLowerCase();
       if (
@@ -873,6 +892,7 @@
         return;
       }
       if (
+        !commandsOnAlt &&
         event.shiftKey &&
         !event.altKey &&
         (k === 'p' || event.code === 'KeyP')
