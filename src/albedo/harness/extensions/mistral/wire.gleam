@@ -3,7 +3,6 @@
 //// chunks, and replayed assistant messages and tool results carry only the
 //// fields and the tool call ids Mistral accepts.
 
-import albedo/harness/sdk/network_context
 import albedo_bytes/scalars
 import albedo_model.{
   type Control, type Error, type Event, type Input, type Request, type Turn,
@@ -15,6 +14,7 @@ import albedo_model_stream.{type Reducer}
 import albedo_openai
 import albedo_openai/request as shared
 import albedo_openai/stream
+import albedo_sdk/network_context
 import albedo_sse as sse
 import gleam/bit_array
 import gleam/crypto

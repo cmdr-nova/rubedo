@@ -12,9 +12,9 @@
 //// also measures one TTL for free: its request row's `cachedInputTokens`
 //// says whether the cache was still there.
 
-import albedo/harness/sdk/cache_ttl
 import albedo_clock
 import albedo_model as types
+import albedo_sdk/cache_ttl
 import albedo_sdk/compaction
 import albedo_sdk/extension
 import albedo_sdk/settings

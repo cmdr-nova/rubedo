@@ -10,7 +10,6 @@
 //// so this module only encodes what it is given.
 
 import albedo/harness/extensions/perplexity/fast
-import albedo/harness/sdk/network_context
 import albedo_model.{
   type Input, type Request, type Tool, AnyTool, Assistant, AutoTool,
   InvalidRequest, NamedTool, NoTool, Replay, Responses, ToolOutput, Unsupported,
@@ -20,6 +19,7 @@ import albedo_model/refusal as openai_refusal
 import albedo_openai.{type Client}
 import albedo_openai/request as request_encoding
 import albedo_openai/stream as reducer
+import albedo_sdk/network_context
 import gleam/dynamic/decode
 import gleam/json.{type Json}
 import gleam/list

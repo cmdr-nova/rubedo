@@ -9,8 +9,6 @@
 //// only a keyed digest of the submitted intent and safe flow metadata,
 //// never submitted values. A restart keeps the records but not the flows.
 
-import albedo/harness/sdk/network
-import albedo/harness/sdk/network_context
 import albedo_bytes/digest
 import albedo_bytes/ids
 import albedo_clock
@@ -20,6 +18,8 @@ import albedo_oauth/listener
 import albedo_protect
 import albedo_sdk/auth_accounts
 import albedo_sdk/http_api
+import albedo_sdk/network
+import albedo_sdk/network_context
 import albedo_sdk/oauth.{type Account, type Keep, type Login}
 import albedo_sdk/settings_store
 import albedo_web/etag

@@ -4,7 +4,6 @@
 //// encodes its request and names where the answer is; this module sends it
 //// and reads the number. Nothing here estimates a count.
 
-import albedo/harness/sdk/network_context
 import albedo_env/log
 import albedo_model as types
 import albedo_model/refusal
@@ -12,6 +11,7 @@ import albedo_model_stream/http
 import albedo_openai
 import albedo_openai/catalog
 import albedo_process/memo
+import albedo_sdk/network_context
 import gleam/dynamic/decode
 import gleam/json.{type Json}
 import gleam/option.{None}

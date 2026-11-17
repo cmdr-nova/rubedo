@@ -1,12 +1,12 @@
 //// Google Colab extension: GPU/TPU instance management and remote execution.
 
 import albedo/harness/extensions/colab/accounts
-import albedo/harness/sdk/network
-import albedo/harness/sdk/network_context
 import albedo_sdk/credentials
 import albedo_sdk/extension
 import albedo_sdk/google_oauth
 import albedo_sdk/host
+import albedo_sdk/network
+import albedo_sdk/network_context
 import albedo_sdk/oauth
 import albedo_sdk/rpc
 import albedo_sdk/settings

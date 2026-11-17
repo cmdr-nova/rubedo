@@ -209,6 +209,9 @@ One package holds the contracts extensions build on.
     `key_environment`, `auth_accounts`, `rotation`, `oauth`, `oauth_flows`,
     `google_oauth`, `session_info`, `sessions`, `family`, `history`, `search`,
     `mail` and `request_history`.
+  - Network and providers: `network`, `network_context`, `http`, `cached_fetch`,
+    `model_lists`, `token_count`, `cache_ttl`, `context_limits` and
+    `layered_table`.
 
   The other modules keep their `albedo/harness/sdk/` names until their group is
   renamed. They are the one exception to the rule that a package's modules live
@@ -223,11 +226,11 @@ progress and wakes on submitted input, and words each failure;
 [`oauth_flows`](../packages/albedo_sdk/src/albedo_sdk/oauth_flows.gleam) passes
 the listener albedo's pages. For outbound HTTP, `sdk/network` resolves a
 service's route from settings, and
-[`network_context.connection_options`](../packages/albedo_sdk/src/albedo/harness/sdk/network_context.gleam)
+[`network_context.connection_options`](../packages/albedo_sdk/src/albedo_sdk/network_context.gleam)
 passes the current route and the trusted roots the host lends through
 [`sdk/host_resources`](../packages/albedo_sdk/src/albedo/harness/sdk/host_resources.gleam).
-[`sdk/http`](../packages/albedo_sdk/src/albedo/harness/sdk/http.gleam) passes
-those options to `albedo_http/buffered` on every call and words its failures. A
+[`sdk/http`](../packages/albedo_sdk/src/albedo_sdk/http.gleam) passes those
+options to `albedo_http/buffered` on every call and words its failures. A
 parallel map's workers keep the caller's route when it passes
 `network_context.carried` as `map_carrying`'s `carry`. A stored image is a
 deferred part, and Claude's billing digest a digest part; see
@@ -437,7 +440,7 @@ than strings, and keep albedo policy, such as Bedrock's signed content type, in
 the albedo module that calls the package. A package does not read albedo's
 environment variables either: albedo reads `ALBEDO_TEST_TIME_SCALE` and passes
 the scale to `albedo_clock.set_scale`, and
-[`network_context.transport`](../packages/albedo_sdk/src/albedo/harness/sdk/network_context.gleam)
+[`network_context.transport`](../packages/albedo_sdk/src/albedo_sdk/network_context.gleam)
 reads `ALBEDO_PROVIDER_TIMEOUT_MS` into the budget cap it passes
 [`albedo_model_stream/http`](../packages/albedo_model_stream/src/albedo_model_stream/http.gleam),
 which shortens the budgets it passes to `albedo_http`.

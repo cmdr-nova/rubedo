@@ -18,13 +18,13 @@
 import albedo/harness/extensions/antigravity/catalog
 import albedo/harness/extensions/antigravity/stream as antigravity
 import albedo/harness/host_install
-import albedo/harness/sdk/network_context
 import albedo_anthropic/stream as anthropic
 import albedo_gemini/stream as vertex
 import albedo_model as types
 import albedo_model/cost
 import albedo_model/refusal
 import albedo_openai as openai
+import albedo_sdk/network_context
 import gleam/float
 import gleam/int
 import gleam/io

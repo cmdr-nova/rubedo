@@ -62,7 +62,7 @@ billing.
 `Upstream.count` is a provider's own count of the input tokens a request would
 take, asked of its count endpoint, or `None` for a route that has none. Nothing
 estimates a count in its place.
-[`sdk/token_count`](../packages/albedo_sdk/src/albedo/harness/sdk/token_count.gleam)
+[`sdk/token_count`](../packages/albedo_sdk/src/albedo_sdk/token_count.gleam)
 posts the body the provider extension encoded and reads the number at the path
 its `Endpoint` names; a refusal comes back as the provider's own error. An
 endpoint says what a refusal means: `NotFound` marks the route absent for a day
@@ -98,7 +98,7 @@ client header values before transport. The pump in the
 [`albedo_model_stream/http`](../packages/albedo_model_stream/src/albedo_model_stream/http.gleam),
 handles streaming exchanges over the `Transport` its caller passes: the
 connection options and a cap every budget is held to.
-[`network_context.transport`](../packages/albedo_sdk/src/albedo/harness/sdk/network_context.gleam)
+[`network_context.transport`](../packages/albedo_sdk/src/albedo_sdk/network_context.gleam)
 builds it in the sending process, with the cap `ALBEDO_PROVIDER_TIMEOUT_MS` sets
 when that is set. Every provider wire passes `network_context.transport()` where
 it calls `albedo_openai.exchange`, `http.exchange`, or `http.with_body`. The
@@ -111,7 +111,7 @@ A caller opens a connection with `albedo_http.Options`: the route, the trusted
 roots, and an optional admission check. The client reads no settings,
 environment, or process state of its own. Provider requests and other albedo
 traffic take
-[`network_context.connection_options`](../packages/albedo_sdk/src/albedo/harness/sdk/network_context.gleam),
+[`network_context.connection_options`](../packages/albedo_sdk/src/albedo_sdk/network_context.gleam),
 directly or inside its `transport`, the calling process's
 [outbound route](network.md) with the roots albedo's
 [trust policy](../src/albedo/harness/trust.gleam) keeps, which the host lends

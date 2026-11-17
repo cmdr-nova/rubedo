@@ -5,9 +5,9 @@
 
 import albedo/harness/extensions/bedrock/converse_wire
 import albedo/harness/extensions/bedrock/wire
-import albedo/harness/sdk/token_count
 import albedo_anthropic/refusal
 import albedo_model.{type Error, type Request} as types
+import albedo_sdk/token_count
 import gleam/bool
 import gleam/json.{type Json}
 import gleam/result

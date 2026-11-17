@@ -11,15 +11,15 @@
 
 import albedo/harness/extensions/mcp/http
 import albedo/harness/extensions/mcp/jsonrpc.{type Incoming, type Rejection}
-import albedo/harness/sdk/http as service_http
-import albedo/harness/sdk/network
-import albedo/harness/sdk/network_context
 import albedo_clock
 import albedo_http/buffered
 import albedo_http/route
 import albedo_ports
 import albedo_ports/subprocess
 import albedo_process/actor_call
+import albedo_sdk/http as service_http
+import albedo_sdk/network
+import albedo_sdk/network_context
 import gleam/bit_array
 import gleam/bytes_tree.{type BytesTree}
 import gleam/dict.{type Dict}

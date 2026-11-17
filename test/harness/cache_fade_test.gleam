@@ -9,8 +9,8 @@ import albedo/daemon/requests
 import albedo/daemon/stream_trace
 import albedo/harness/cache_fade.{Fade, Step}
 import albedo/harness/runtime
-import albedo/harness/sdk/cache_ttl
 import albedo_model as types
+import albedo_sdk/cache_ttl
 import albedo_sdk/request_history
 import gleam/option.{type Option, None, Some}
 import gleeunit/should

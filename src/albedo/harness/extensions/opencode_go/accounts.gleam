@@ -1,12 +1,12 @@
 //// OpenCode Go's mixed Console subscription and plain-key policy.
 
-import albedo/harness/sdk/http
 import albedo_clock
 import albedo_env
 import albedo_http/buffered
 import albedo_model as types
 import albedo_openai/catalog as model_catalog
 import albedo_sdk/credentials
+import albedo_sdk/http
 import albedo_sdk/key_environment.{type KeyEnvironment}
 import albedo_sdk/oauth
 import albedo_sdk/rotation

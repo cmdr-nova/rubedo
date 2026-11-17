@@ -6,11 +6,11 @@
 import albedo/harness/extensions/models/catalog.{
   type Candidate, type IndexedModel, type Provider,
 }
-import albedo/harness/sdk/cached_fetch
 import albedo_bytes/term_codec
 import albedo_file
 import albedo_file/revision.{type Revision, Revision} as file_revision
 import albedo_process/pinned
+import albedo_sdk/cached_fetch
 import albedo_sdk/settings_store
 import gleam/bit_array
 import gleam/dict.{type Dict}

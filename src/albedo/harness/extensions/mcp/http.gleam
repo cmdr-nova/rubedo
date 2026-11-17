@@ -7,9 +7,9 @@
 //// broken stream loses its request.
 
 import albedo/harness/extensions/mcp/jsonrpc.{type Incoming}
-import albedo/harness/sdk/network_context
 import albedo_clock
 import albedo_http
+import albedo_sdk/network_context
 import albedo_sse as sse
 import gleam/bit_array
 import gleam/bytes_tree.{type BytesTree}

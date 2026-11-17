@@ -1,13 +1,13 @@
 //// Outbound routing is local to the calling process, not inherited by children.
 
 import albedo/harness/sdk/host_resources
-import albedo/harness/sdk/network.{type Service}
 import albedo_env
 import albedo_http
 import albedo_http/route.{type Route, Direct}
 import albedo_http/tls
 import albedo_model_stream/http
 import albedo_protect
+import albedo_sdk/network.{type Service}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
 import gleam/int

@@ -3,11 +3,11 @@
 //// turn (and its tool proposals) can leave this module.
 
 import albedo/harness/extensions/bedrock/converse_stream
-import albedo/harness/sdk/network_context
 import albedo_model as types
 import albedo_model_stream.{type Reducer}
 import albedo_model_stream/http
 import albedo_openai
+import albedo_sdk/network_context
 import aws_event_stream as eventstream
 import gleam/dynamic/decode
 import gleam/int

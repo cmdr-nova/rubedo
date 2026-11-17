@@ -20,7 +20,6 @@ import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/persistent_agent/consolidation
 import albedo/harness/extensions/persistent_agent/failures
 import albedo/harness/extensions/persistent_agent/transfer
-import albedo/harness/sdk/network_context
 import albedo/harness/sdk/transcript
 import albedo_bytes/scalars
 import albedo_clock
@@ -30,6 +29,7 @@ import albedo_process/parallel
 import albedo_sdk/compaction
 import albedo_sdk/extension
 import albedo_sdk/history as conversation
+import albedo_sdk/network_context
 import albedo_sdk/note
 import albedo_sdk/request_history as requests
 import albedo_sdk/settings

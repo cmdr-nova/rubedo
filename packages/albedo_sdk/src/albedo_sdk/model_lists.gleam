@@ -9,13 +9,13 @@
 //// One fetch runs per entry, and a failed one keeps the saved list. Every
 //// period except the fetch limit is divided by `ALBEDO_TEST_TIME_SCALE`.
 
-import albedo/harness/sdk/http
 import albedo_clock
 import albedo_file
 import albedo_http/buffered
 import albedo_openai/catalog
 import albedo_process/registry.{type Registry}
 import albedo_protect
+import albedo_sdk/http
 import albedo_sdk/settings
 import gleam/bit_array
 import gleam/crypto

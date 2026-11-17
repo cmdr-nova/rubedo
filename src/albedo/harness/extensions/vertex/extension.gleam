@@ -7,11 +7,11 @@
 import albedo/harness/extensions/vertex/auth
 import albedo/harness/extensions/vertex/fast
 import albedo/harness/extensions/vertex/wire
-import albedo/harness/sdk/token_count
 import albedo_env
 import albedo_model as types
 import albedo_sdk/extension
 import albedo_sdk/profiles as configuration
+import albedo_sdk/token_count
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/option.{type Option, None, Some}

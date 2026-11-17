@@ -242,7 +242,7 @@ for the programs it starts.
 through it, and through them the renderer, the usage feed, MCP's stdio launcher,
 the artifacts bridge, the shipped tables, skills and instructions, and the
 kernel's tree. Discord's bots start through `open_python`, and
-[`network_context.connection_options`](../packages/albedo_sdk/src/albedo/harness/sdk/network_context.gleam)
+[`network_context.connection_options`](../packages/albedo_sdk/src/albedo_sdk/network_context.gleam)
 reads `trusted_roots` each time a connection opens. Before an install `assets`
 is `None`, `priv.directory` answers an error, a launch answers `NotInstalled`,
 and there are no trusted roots, so an HTTPS connection fails its certificate

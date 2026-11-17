@@ -1,10 +1,10 @@
 //// Codex image generation wire albedo_http. Shared imagegen admission owns
 //// the worker that calls it.
 
-import albedo/harness/sdk/network_context
 import albedo_clock
 import albedo_env
 import albedo_http
+import albedo_sdk/network_context
 import gleam/bit_array
 import gleam/list
 import gleam/option.{None, Some}

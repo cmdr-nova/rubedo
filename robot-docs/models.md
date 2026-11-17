@@ -29,7 +29,7 @@ maps are shared through
 without copying them. The index is saved beside the catalog as
 `models.json.index` in version 4. A version 3 index from an earlier daemon is
 still read, and the next parse writes version 4. The fetch goes through
-[`sdk/cached_fetch`](../packages/albedo_sdk/src/albedo/harness/sdk/cached_fetch.gleam).
+[`sdk/cached_fetch`](../packages/albedo_sdk/src/albedo_sdk/cached_fetch.gleam).
 The [catalogue module](../src/albedo/harness/extensions/models/catalogue.gleam)
 bounds fetched catalogs at 32 MiB and answers lookups and listings from those
 maps. Legacy untrimmed files are rewritten on first parse while preserving their
@@ -181,8 +181,8 @@ their origin model can replay. See the
 
 ## Model lists
 
-[`model_lists`](../packages/albedo_sdk/src/albedo/harness/sdk/model_lists.gleam)
-exposes `ids`, `refetch`, `saved`, and `ready` for provider-specific lists.
+[`model_lists`](../packages/albedo_sdk/src/albedo_sdk/model_lists.gleam) exposes
+`ids`, `refetch`, `saved`, and `ready` for provider-specific lists.
 `ModelCatalog.list` receives the runtime's key environment as its third
 argument. A remote listing that discovers an environment key passes it on, and
 other catalogs ignore it. Its cache stores lists separately from the general
@@ -203,7 +203,7 @@ request's model ID. See
 [custom Anthropic gateways](auth.md#custom-anthropic-gateways) for credentials.
 
 OpenAI-compatible lists share
-[`model_lists.fetch`](../packages/albedo_sdk/src/albedo/harness/sdk/model_lists.gleam),
+[`model_lists.fetch`](../packages/albedo_sdk/src/albedo_sdk/model_lists.gleam),
 which reads `<endpoint>/models` through `sdk/http` on the caller's route, and
 [`catalog.ids`](../packages/albedo_openai/src/albedo_openai/catalog.gleam) for
 sorted, unique IDs. Providers retain eligibility, credential precedence,
@@ -221,7 +221,7 @@ them. A model whose list entry omits the field keeps the old behavior. The
 extension's picker keeps a model that reports `architecture.output_modalities`
 (read by `catalog.output_modalities`) when it lists `text`, and hides one that
 does not; only a listed model without that field is judged by its ID's name. The
-[ordinary HTTP client](../packages/albedo_sdk/src/albedo/harness/sdk/http.gleam)
+[ordinary HTTP client](../packages/albedo_sdk/src/albedo_sdk/http.gleam)
 preserves response headers for conditional catalog requests. Mixed-credential
 catalog reads do not establish model-session affinity.
 

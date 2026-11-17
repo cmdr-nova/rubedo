@@ -6,8 +6,8 @@
 //// albedo's trusted roots. This module words failures for albedo's callers;
 //// requests, bodies, responses and timeouts are the package's types.
 
-import albedo/harness/sdk/network_context
 import albedo_http/buffered.{type Body, type Response, type Timeouts}
+import albedo_sdk/network_context
 import gleam/bit_array
 import gleam/int
 import gleam/json

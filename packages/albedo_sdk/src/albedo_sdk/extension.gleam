@@ -1,11 +1,7 @@
 //// Extensions are ordered bundles of model context, tools, REPL modules, RPC routes, and request policies.
 
 import albedo/harness/sdk/capabilities
-import albedo/harness/sdk/context_limits
 import albedo/harness/sdk/location
-import albedo/harness/sdk/model_lists
-import albedo/harness/sdk/network
-import albedo/harness/sdk/network_context
 import albedo/harness/sdk/usage_feed
 import albedo/harness/sdk/worktree
 import albedo_clock
@@ -17,6 +13,7 @@ import albedo_sdk/capability.{type Capability}
 import albedo_sdk/client_api
 import albedo_sdk/command
 import albedo_sdk/compaction
+import albedo_sdk/context_limits
 import albedo_sdk/editor_mcp
 import albedo_sdk/follow
 import albedo_sdk/hook
@@ -28,6 +25,9 @@ import albedo_sdk/kernel
 import albedo_sdk/key_environment.{type KeyEnvironment}
 import albedo_sdk/mail
 import albedo_sdk/migration
+import albedo_sdk/model_lists
+import albedo_sdk/network
+import albedo_sdk/network_context
 import albedo_sdk/oauth
 import albedo_sdk/page
 import albedo_sdk/profiles

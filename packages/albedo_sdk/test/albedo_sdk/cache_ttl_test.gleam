@@ -4,7 +4,7 @@
 //// Layer permutations also catch replacement-order and invalid-shadowing bugs
 //// without relying on the daemon-wide file cache or background fetch timing.
 
-import albedo/harness/sdk/cache_ttl
+import albedo_sdk/cache_ttl
 import gleam/dict
 import gleam/dynamic
 import gleam/list

@@ -3,11 +3,11 @@
 
 import albedo/harness/extensions/claude/fast
 import albedo/harness/extensions/claude/wire
-import albedo/harness/sdk/token_count
 import albedo_bytes/digest
 import albedo_file
 import albedo_model as types
 import albedo_openai
+import albedo_sdk/token_count
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode

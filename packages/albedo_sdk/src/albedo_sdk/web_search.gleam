@@ -2,11 +2,11 @@
 //// sign-in. The `web-search` extension ranks the providers and falls
 //// through them in the user's order.
 
-import albedo/harness/sdk/network_context
 import albedo_bytes/scalars
 import albedo_model as types
 import albedo_model_stream
 import albedo_openai
+import albedo_sdk/network_context
 import albedo_sdk/settings
 import albedo_sdk/storage
 import gleam/dynamic/decode

@@ -3,10 +3,10 @@
 //// become the sources.
 
 import albedo/harness/extensions/codex/wire
-import albedo/harness/sdk/network_context
 import albedo_model as types
 import albedo_openai
 import albedo_openai/stream
+import albedo_sdk/network_context
 import albedo_sdk/web_search
 import gleam/bool
 import gleam/dynamic/decode

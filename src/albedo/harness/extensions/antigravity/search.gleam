@@ -3,9 +3,9 @@
 //// sources.
 
 import albedo/harness/extensions/antigravity/wire
-import albedo/harness/sdk/http
 import albedo_model as types
 import albedo_openai
+import albedo_sdk/http
 import albedo_sdk/web_search
 import gleam/bool
 import gleam/dynamic/decode

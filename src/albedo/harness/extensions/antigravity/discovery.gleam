@@ -4,15 +4,15 @@
 
 import albedo/harness/extensions/antigravity/accounts
 import albedo/harness/extensions/antigravity/identity
-import albedo/harness/sdk/http
-import albedo/harness/sdk/network
-import albedo/harness/sdk/network_context
 import albedo_bytes/text
 import albedo_file
 import albedo_http/buffered
 import albedo_process/once
 import albedo_protect
 import albedo_sdk/credential_store
+import albedo_sdk/http
+import albedo_sdk/network
+import albedo_sdk/network_context
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

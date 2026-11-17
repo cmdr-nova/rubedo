@@ -2,10 +2,10 @@
 
 import albedo/harness/extensions/codex/imagegen_config
 import albedo/harness/extensions/codex/images
-import albedo/harness/sdk/network
-import albedo/harness/sdk/network_context
 import albedo_bytes/scalars
 import albedo_sdk/imagegen
+import albedo_sdk/network
+import albedo_sdk/network_context
 import albedo_sdk/profiles as configuration
 import albedo_sdk/settings
 import gleam/bool

@@ -7,7 +7,6 @@
 //// published model families stand in for it. Every route converts from and reduces back to portable ChatCompletions replay
 //// items (`albedo_openai/bridge`), so switching models keeps the conversation.
 
-import albedo/harness/sdk/network_context
 import albedo_anthropic/request as messages_request
 import albedo_anthropic/stream as messages_stream
 import albedo_model.{type Error, type Request, Responses} as types
@@ -17,6 +16,7 @@ import albedo_openai
 import albedo_openai/bridge
 import albedo_openai/request as openai_request
 import albedo_openai/stream as reducer
+import albedo_sdk/network_context
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/int

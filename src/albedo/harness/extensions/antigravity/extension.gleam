@@ -13,7 +13,6 @@ import albedo/harness/extensions/antigravity/search as antigravity_search
 import albedo/harness/extensions/antigravity/stream
 import albedo/harness/extensions/antigravity/transfer
 import albedo/harness/extensions/antigravity/wire
-import albedo/harness/sdk/network_context
 import albedo_clock
 import albedo_model as types
 import albedo_openai
@@ -21,6 +20,7 @@ import albedo_sdk/credentials
 import albedo_sdk/extension
 import albedo_sdk/google_oauth
 import albedo_sdk/key_environment
+import albedo_sdk/network_context
 import albedo_sdk/oauth
 import albedo_sdk/rotation
 import albedo_sdk/settings

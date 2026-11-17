@@ -7,11 +7,11 @@
 
 import albedo/harness/extensions/bedrock/converse_wire
 import albedo/harness/extensions/bedrock/wire
-import albedo/harness/sdk/http
 import albedo_file
 import albedo_http/buffered
 import albedo_model as types
 import albedo_process/memo
+import albedo_sdk/http
 import gleam/bit_array
 import gleam/bool
 import gleam/dict

@@ -2,8 +2,6 @@
 //// Short file transactions capture and merge uploads; network work runs outside
 //// them. Rejection generations fence stale completion.
 
-import albedo/harness/sdk/http
-import albedo/harness/sdk/network_context
 import albedo_bytes/digest
 import albedo_bytes/ids
 import albedo_clock
@@ -14,6 +12,8 @@ import albedo_process/flag
 import albedo_process/memo
 import albedo_process/parallel
 import albedo_protect
+import albedo_sdk/http
+import albedo_sdk/network_context
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

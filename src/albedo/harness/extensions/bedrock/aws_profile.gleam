@@ -1,12 +1,12 @@
 //// AWS credential_process and static keys in the active shared profile.
 //// Re-read each call; SSO, role chaining and instance metadata are not resolved.
 
-import albedo/harness/sdk/network_context
 import albedo_bytes/scalars
 import albedo_env
 import albedo_file
 import albedo_http/route
 import albedo_ports/subprocess
+import albedo_sdk/network_context
 import aws_sigv4
 import gleam/bit_array
 import gleam/dict.{type Dict}

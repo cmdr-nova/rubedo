@@ -3,11 +3,11 @@
 //// workforce-federated login). No browser flow: both are already
 //// authorized before albedo runs.
 
-import albedo/harness/sdk/http
 import albedo_clock
 import albedo_file
 import albedo_http/buffered
 import albedo_jwt
+import albedo_sdk/http
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/int

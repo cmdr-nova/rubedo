@@ -50,10 +50,6 @@ pub type Allowed {
 
 const sdk = "packages/albedo_sdk/src/albedo_sdk/"
 
-/// The SDK's unrenamed modules (robot-docs/workspace-packages.md, "Current
-/// packages").
-const unrenamed_sdk = "packages/albedo_sdk/src/albedo/harness/sdk/"
-
 const extensions = "src/albedo/harness/extensions/"
 
 const clock = "packages/albedo_clock/src/albedo_clock.gleam"
@@ -182,42 +178,42 @@ pub const reviewed = [
     "set_scale restores real time",
   ),
   Allowed(
-    unrenamed_sdk
+    sdk
     <> "model_lists.gleam",
     "albedo_process/registry.register",
     Cache,
     "fetched model lists and their fetch claims",
   ),
   Allowed(
-    unrenamed_sdk
+    sdk
     <> "model_lists.gleam",
     "albedo_process/registry.lookup",
     Cache,
     "fetched model lists and their fetch claims",
   ),
   Allowed(
-    unrenamed_sdk
+    sdk
     <> "model_lists.gleam",
     "albedo_process/registry.forget",
     Cache,
     "drops a model list before a forced refetch",
   ),
   Allowed(
-    unrenamed_sdk
+    sdk
     <> "layered_table.gleam",
     "persistent_term:get",
     Cache,
     "each layered table's merged table and parsed layer files, by revision",
   ),
   Allowed(
-    unrenamed_sdk
+    sdk
     <> "layered_table.gleam",
     "persistent_term:put",
     Cache,
     "each layered table's merged table and parsed layer files, by revision",
   ),
   Allowed(
-    unrenamed_sdk
+    sdk
     <> "layered_table.gleam",
     "persistent_term:erase",
     Cache,

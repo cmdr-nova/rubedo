@@ -58,7 +58,7 @@ pub fn main() {
     root,
     extension_harness_import.rule,
     "alpha/imports.gleam",
-    "import albedo/harness/sdk/http\nimport albedo/harness/extensions/alpha/helper\nimport albedo/harness/sdk/location\nimport albedo_sdk/hosts\nimport albedo/harness/sdk/worktree\nimport albedo_sdk/compaction\nimport albedo/harness/sdk/cache_ttl\nimport albedo/harness/sdk/capabilities\nimport albedo_sdk/kernel\nimport albedo_sdk/selection\nimport albedo/harness/sdk/skills/catalog",
+    "import albedo_sdk/http\nimport albedo/harness/extensions/alpha/helper\nimport albedo/harness/sdk/location\nimport albedo_sdk/hosts\nimport albedo/harness/sdk/worktree\nimport albedo_sdk/compaction\nimport albedo_sdk/cache_ttl\nimport albedo/harness/sdk/capabilities\nimport albedo_sdk/kernel\nimport albedo_sdk/selection\nimport albedo/harness/sdk/skills/catalog",
     0,
   )
   // Workspace and host checks and the worktree service reach extensions
@@ -122,7 +122,7 @@ pub fn main() {
     root,
     core_extension_import.rule,
     "src/albedo/daemon/mail.gleam",
-    "import albedo/harness/extensions/mcp/extension\nimport albedo/harness/sdk/http",
+    "import albedo/harness/extensions/mcp/extension\nimport albedo_sdk/http",
     1,
   )
   check_at(
@@ -209,7 +209,7 @@ pub fn main() {
     root,
     extension_cross_import.rule,
     "alpha/imports.gleam",
-    "import albedo/harness/extensions/alpha/nested/helper\nimport albedo/harness/sdk/http",
+    "import albedo/harness/extensions/alpha/nested/helper\nimport albedo_sdk/http",
     0,
   )
   check(
@@ -273,7 +273,7 @@ pub fn main() {
         root,
         make_rule,
         "../sdk/host.gleam",
-        "import albedo/daemon/mail\nimport albedo/harness/sdk/context_limits\nimport albedo/harness/extensions/beta/helper\n@external(erlang, \"erlang\", \"system_time\")\npub fn now() -> Int",
+        "import albedo/daemon/mail\nimport albedo_sdk/context_limits\nimport albedo/harness/extensions/beta/helper\n@external(erlang, \"erlang\", \"system_time\")\npub fn now() -> Int",
         0,
       )
     },

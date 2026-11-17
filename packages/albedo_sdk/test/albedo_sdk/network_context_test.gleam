@@ -3,9 +3,9 @@
 //// chose for that service, and no provider scenario can tell which process
 //// opened a connection.
 
-import albedo/harness/sdk/network_context
 import albedo_http/route
 import albedo_process/parallel
+import albedo_sdk/network_context
 
 pub fn a_carried_route_reaches_every_parallel_worker_test() -> Nil {
   let proxy = route.Proxy(route.Socks5h, "127.0.0.1", 1080)

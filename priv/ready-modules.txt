@@ -124,8 +124,6 @@ albedo@harness@runtime@state
 albedo@harness@sdk@host_resources
 albedo@harness@sdk@images
 albedo@harness@sdk@links
-albedo@harness@sdk@network
-albedo@harness@sdk@network_context
 albedo@harness@sdk@usage_feed
 albedo@harness@sdk@worktree
 albedo@harness@settings@projection
@@ -161,6 +159,8 @@ albedo_sdk@history
 albedo_sdk@http_api
 albedo_sdk@key_environment
 albedo_sdk@migration
+albedo_sdk@network
+albedo_sdk@network_context
 albedo_sdk@oauth_flows
 albedo_sdk@profiles
 albedo_sdk@session_info

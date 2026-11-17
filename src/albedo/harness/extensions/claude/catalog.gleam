@@ -3,11 +3,11 @@
 //// Nothing here names a model, so a new one appears once Anthropic lists it.
 
 import albedo/harness/extensions/claude/accounts
-import albedo/harness/sdk/http
 import albedo_file
 import albedo_http/buffered
 import albedo_model as types
 import albedo_sdk/credentials
+import albedo_sdk/http
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}

@@ -3,10 +3,10 @@
 //// boundary against a loopback socket and real operating-system commands.
 
 import albedo/harness/extensions/vertex/auth
-import albedo/harness/sdk/http
 import albedo/harness/sdk/usage_feed
 import albedo_http/buffered
 import albedo_ports/subprocess
+import albedo_sdk/http
 import gleam/option.{None, Some}
 import gleam/string
 

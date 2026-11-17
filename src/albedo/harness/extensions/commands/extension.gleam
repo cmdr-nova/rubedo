@@ -1,8 +1,7 @@
 //// The built-in session commands and the Python kernel's `commands` object.
 
 import albedo/harness/extensions/commands/client
-import albedo/harness/sdk/cache_ttl
-import albedo/harness/sdk/context_limits
+import albedo_sdk/cache_ttl
 import albedo_sdk/capability
 import albedo_sdk/command.{
   type Command, type Invocation, Accounts, Argument, Command, Compact,
@@ -10,6 +9,7 @@ import albedo_sdk/command.{
   EffortSelect, ModelCall, ModelGet, ModelSelect, NameGet, NameSelect,
   NameSuggest, Refresh, ReloadCatalogs, UserCall,
 }
+import albedo_sdk/context_limits
 import albedo_sdk/extension
 import gleam/dict
 import gleam/dynamic/decode

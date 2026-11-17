@@ -5,13 +5,13 @@
 
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/sdk/message_content
-import albedo/harness/sdk/network_context
 import albedo/harness/sdk/transcript
 import albedo_model as types
 import albedo_model/size
 import albedo_process/parallel
 import albedo_sdk/compaction
 import albedo_sdk/history as conversation
+import albedo_sdk/network_context
 import albedo_sdk/request_history
 import albedo_sdk/settings
 import albedo_sdk/storage

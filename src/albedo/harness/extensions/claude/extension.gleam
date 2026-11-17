@@ -8,7 +8,6 @@ import albedo/harness/extensions/claude/files
 import albedo/harness/extensions/claude/search as claude_search
 import albedo/harness/extensions/claude/wire
 import albedo/harness/extensions/models/catalogue as models
-import albedo/harness/sdk/token_count
 import albedo/harness/sdk/usage_feed
 import albedo_model as types
 import albedo_sdk/credentials
@@ -18,6 +17,7 @@ import albedo_sdk/oauth
 import albedo_sdk/profiles as configuration
 import albedo_sdk/rotation
 import albedo_sdk/settings
+import albedo_sdk/token_count
 import albedo_sdk/web_search
 import gleam/bool
 import gleam/dict

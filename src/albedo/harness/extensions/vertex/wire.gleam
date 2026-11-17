@@ -3,13 +3,13 @@
 //// Priority PayGo headers are Vertex's own.
 
 import albedo/harness/extensions/vertex/fast as vertex_fast
-import albedo/harness/sdk/network_context
-import albedo/harness/sdk/token_count
 import albedo_gemini/refusal
 import albedo_gemini/request as gemini_request
 import albedo_gemini/stream
 import albedo_model.{type Error, type Request, InvalidRequest} as types
 import albedo_openai
+import albedo_sdk/network_context
+import albedo_sdk/token_count
 import gleam/bool
 import gleam/json
 import gleam/option.{None}

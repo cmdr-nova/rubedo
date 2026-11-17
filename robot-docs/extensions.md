@@ -196,8 +196,8 @@ The existing SDK modules are:
   [extension storage](#extension-storage).
 - [`sdk/page`](../packages/albedo_sdk/src/albedo_sdk/page.gleam): Sidebar rows
   and command argument parsing.
-- [`sdk/http`](../packages/albedo_sdk/src/albedo/harness/sdk/http.gleam):
-  Buffered HTTP requests under albedo's network policy. Each call sends through
+- [`sdk/http`](../packages/albedo_sdk/src/albedo_sdk/http.gleam): Buffered HTTP
+  requests under albedo's network policy. Each call sends through
   [`albedo_http/buffered`](../packages/albedo_http/src/albedo_http/buffered.gleam)
   with the caller's route and albedo's trusted roots, and words the failure.
   Build `buffered.Timeouts` and `buffered.Body`, and read `buffered.Response`.
@@ -237,14 +237,14 @@ The existing SDK modules are:
   call it. See [sign-in](auth.md#sign-in).
 - [`sdk/google_oauth`](../packages/albedo_sdk/src/albedo_sdk/google_oauth.gleam):
   Shared Google token renewal.
-- [`sdk/model_lists`](../packages/albedo_sdk/src/albedo/harness/sdk/model_lists.gleam):
+- [`sdk/model_lists`](../packages/albedo_sdk/src/albedo_sdk/model_lists.gleam):
   Provider model-list helpers.
 - [`sdk/usage_feed`](../packages/albedo_sdk/src/albedo/harness/sdk/usage_feed.gleam):
   Usage driver execution and bounded I/O.
 
 The SDK also provides these helpers.
 
-- [`sdk/cached_fetch`](../packages/albedo_sdk/src/albedo/harness/sdk/cached_fetch.gleam):
+- [`sdk/cached_fetch`](../packages/albedo_sdk/src/albedo_sdk/cached_fetch.gleam):
   The bounded fetch of a url-backed cache file. It allows https, and plain http
   only on loopback. `refresh` starts at most one background fetch per refresh
   key when the file is stale. `reload` fetches now and reports the failure. A
@@ -270,11 +270,10 @@ The SDK also provides these helpers.
   and reads of files shipped in albedo's priv directory, as the host installed
   it. A failed read names the path and the file error. `shipped` names a shipped
   file only when there is an installed priv directory.
-- [`sdk/context_limits`](../packages/albedo_sdk/src/albedo/harness/sdk/context_limits.gleam)
-  and
-  [`sdk/cache_ttl`](../packages/albedo_sdk/src/albedo/harness/sdk/cache_ttl.gleam):
+- [`sdk/context_limits`](../packages/albedo_sdk/src/albedo_sdk/context_limits.gleam)
+  and [`sdk/cache_ttl`](../packages/albedo_sdk/src/albedo_sdk/cache_ttl.gleam):
   The context window and prompt-cache lifetime tables, merged by
-  [`sdk/layered_table`](../packages/albedo_sdk/src/albedo/harness/sdk/layered_table.gleam)
+  [`sdk/layered_table`](../packages/albedo_sdk/src/albedo_sdk/layered_table.gleam)
   from the shipped default, a remote copy, and a local override. See
   [cache TTL](cache-ttl.md).
 - [`sdk/location`](../packages/albedo_sdk/src/albedo/harness/sdk/location.gleam):
@@ -457,7 +456,7 @@ Erlang modules with `@external` from an extension.
   Linked concurrent calls with caller lifetime, a bound, and answers in the
   items' order. A map inside a worker runs serially. Workers start without the
   caller's route, so a caller that makes requests uses `map_carrying` with
-  [`network_context.carried`](../packages/albedo_sdk/src/albedo/harness/sdk/network_context.gleam).
+  [`network_context.carried`](../packages/albedo_sdk/src/albedo_sdk/network_context.gleam).
 - [`albedo_process/once`](../packages/albedo_process/src/albedo_process/once.gleam):
   Single-flight work shared by concurrent callers. The returned process runs the
   job; killing it cancels that job. It does not carry the route; a job routes
@@ -489,7 +488,7 @@ Erlang modules with `@external` from an extension.
 - [`albedo_http`](../packages/albedo_http/src/albedo_http.gleam): The streaming
   HTTP/1.1 client provider wires and MCP over HTTP use. Open albedo's outbound
   connections with
-  [`network_context.connection_options()`](../packages/albedo_sdk/src/albedo/harness/sdk/network_context.gleam),
+  [`network_context.connection_options()`](../packages/albedo_sdk/src/albedo_sdk/network_context.gleam),
   which carries the [outbound route](network.md) and albedo's trusted roots, not
   with `albedo_http.options()`.
   [`albedo_http/body`](../packages/albedo_http/src/albedo_http/body.gleam) adds

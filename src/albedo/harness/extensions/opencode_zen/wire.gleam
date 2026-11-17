@@ -1,12 +1,12 @@
 //// OpenCode Zen request shaping, identity headers, and route selection.
 
 import albedo/harness/extensions/opencode_zen/client
-import albedo/harness/sdk/network_context
 import albedo_model as types
 import albedo_model/refusal as openai_refusal
 import albedo_openai
 import albedo_openai/opencode as gateway
 import albedo_openai/stream as reducer
+import albedo_sdk/network_context
 import gleam/json
 import gleam/list
 import gleam/option.{Some}

@@ -4,8 +4,8 @@
 //// code for tokens it keeps in creds.json.
 
 import albedo/harness/extensions/mcp/oauth as mcp_oauth
-import albedo/harness/sdk/network
-import albedo/harness/sdk/network_context
+import albedo_sdk/network
+import albedo_sdk/network_context
 import albedo_sdk/oauth
 import gleam/dynamic.{type Dynamic}
 import gleam/option.{type Option, None, Some}

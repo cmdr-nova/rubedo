@@ -18,7 +18,6 @@ import albedo/harness/kernel/journal
 import albedo/harness/kernel/result_view as python_view
 import albedo/harness/repetition
 import albedo/harness/runtime
-import albedo/harness/sdk/cache_ttl
 import albedo/harness/sdk/message_content
 import albedo/harness/sdk/projection
 import albedo/harness/sdk/python_repair
@@ -28,6 +27,7 @@ import albedo_clock
 import albedo_model as types
 import albedo_model/refusal
 import albedo_model/size
+import albedo_sdk/cache_ttl
 import albedo_sdk/compaction
 import albedo_sdk/context_block
 import albedo_sdk/extension

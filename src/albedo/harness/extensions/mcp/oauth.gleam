@@ -13,7 +13,6 @@
 //// left by a server of the same name at another URL is never sent anywhere.
 
 import albedo/harness/extensions/mcp/client
-import albedo/harness/sdk/http
 import albedo_bytes/scalars
 import albedo_bytes/term
 import albedo_bytes/text as patterns
@@ -22,6 +21,7 @@ import albedo_file
 import albedo_http/buffered
 import albedo_model as types
 import albedo_protect
+import albedo_sdk/http
 import albedo_sdk/oauth
 import albedo_sdk/settings_documents
 import gleam/bit_array

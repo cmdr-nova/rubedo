@@ -2,13 +2,13 @@
 //// The body and headers are the same on bedrock-runtime and bedrock-mantle;
 //// only the host differs, so one encoder covers both.
 
-import albedo/harness/sdk/network_context
 import albedo_anthropic/refusal
 import albedo_anthropic/request as messages
 import albedo_anthropic/stream as messages_stream
 import albedo_model.{type Error, type Request, InvalidRequest} as types
 import albedo_model/cost
 import albedo_openai
+import albedo_sdk/network_context
 import aws_sigv4.{type Credentials}
 import gleam/bit_array
 import gleam/bool

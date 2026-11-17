@@ -1,11 +1,11 @@
 //// Read-only catalog discovery for custom Anthropic inference endpoints.
 
 import albedo/harness/extensions/anthropic_api/wire
-import albedo/harness/sdk/http
 import albedo_http/buffered
 import albedo_openai/catalog
 import albedo_sdk/credentials
 import albedo_sdk/extension
+import albedo_sdk/http
 import albedo_sdk/key_accounts
 import albedo_sdk/key_environment.{type KeyEnvironment}
 import albedo_sdk/profiles as configuration

@@ -6,12 +6,12 @@
 import albedo/harness/extensions/github_copilot/accounts
 import albedo/harness/extensions/github_copilot/wire
 import albedo/harness/extensions/models/catalogue as models
-import albedo/harness/sdk/http
 import albedo_bytes/digest
 import albedo_file
 import albedo_http/buffered
 import albedo_sdk/credentials
 import albedo_sdk/extension
+import albedo_sdk/http
 import albedo_sdk/key_environment.{type KeyEnvironment}
 import albedo_sdk/settings
 import gleam/bool

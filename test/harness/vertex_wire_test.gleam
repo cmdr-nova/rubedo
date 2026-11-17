@@ -4,9 +4,9 @@
 
 import albedo/harness/extensions/vertex/fast
 import albedo/harness/extensions/vertex/wire
-import albedo/harness/sdk/token_count
 import albedo_model as types
 import albedo_openai
+import albedo_sdk/token_count
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}

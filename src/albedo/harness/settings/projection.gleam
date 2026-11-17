@@ -1,9 +1,9 @@
 //// Read-only projections at the native settings document boundary.
 //// Values not validated by the original reader remain raw until encoding.
 
-import albedo/harness/sdk/cache_ttl
 import albedo_clock
 import albedo_model as types
+import albedo_sdk/cache_ttl
 import albedo_sdk/profiles as configuration
 import albedo_sdk/settings/declared
 import albedo_sdk/settings_store

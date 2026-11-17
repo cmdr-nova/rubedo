@@ -28,13 +28,13 @@ and a reason body.
 ## Request execution
 
 `usage_feed.http_request` sends HTTP requests through
-[`sdk/http`](../packages/albedo_sdk/src/albedo/harness/sdk/http.gleam) with a
-30-second timeout. It moves the `content-type` header into the request body and
-defaults it to `application/json`. A method that `sdk/http` does not send
-answers status 0 with the body `invalid_method`. Command requests receive an
-environment limited to PATH, HOME, locale, timezone, and proxy variables. Their
-timeout defaults to 15 seconds and is capped at 60 seconds. Stdout is capped at
-64 KiB. An unavailable command or timeout returns status 126. See `execute` and
+[`sdk/http`](../packages/albedo_sdk/src/albedo_sdk/http.gleam) with a 30-second
+timeout. It moves the `content-type` header into the request body and defaults
+it to `application/json`. A method that `sdk/http` does not send answers status
+0 with the body `invalid_method`. Command requests receive an environment
+limited to PATH, HOME, locale, timezone, and proxy variables. Their timeout
+defaults to 15 seconds and is capped at 60 seconds. Stdout is capped at 64 KiB.
+An unavailable command or timeout returns status 126. See `execute` and
 `command_environment` in
 [`subprocess.gleam`](../packages/albedo_ports/src/albedo_ports/subprocess.gleam).
 The timeout cleanup in `albedo_ports.kill` uses a `kill` executable on PATH.
