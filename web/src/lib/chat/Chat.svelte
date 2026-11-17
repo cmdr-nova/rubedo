@@ -590,19 +590,35 @@
       : items[at].start - listBox.margin;
   }
 
-  // A call picked in a trace is drawn first, so its steps can bring it into view.
+  // A call picked in a trace whose row is not drawn: the row is brought in
+  // and left to settle, then the pick is handed on to its steps, which open
+  // and bring the call itself into view.
   $effect(() => {
     const entry = traceLink.reveal;
     if (!entry) return;
-    const index = transcript.groups.findIndex(
-      (group) =>
-        group.kind === 'work' && group.steps.some((step) => step.key === entry),
-    );
     untrack(() => {
-      if (index >= 0 && !drawn.some((item) => item.index === index))
-        rows.virtualizer.scrollToIndex(index, { align: 'center' });
+      const index = transcript.groups.findIndex(
+        (group) =>
+          group.kind === 'work' &&
+          group.steps.some((step) => step.key === entry),
+      );
+      if (index < 0 || drawn.some((item) => item.index === index)) return;
+      traceLink.reveal = null;
+      void settleOn(index).then(() => (traceLink.reveal = entry));
     });
   });
+
+  /** Scrolls row `index` into view and waits until it is drawn and the scroll has stopped moving. */
+  async function settleOn(index: number) {
+    rows.virtualizer.scrollToIndex(index, { align: 'center' });
+    let last = NaN;
+    for (let frame = 0; frame < 60; frame++) {
+      await new Promise(requestAnimationFrame);
+      const at = scroller?.scrollTop;
+      if (at === last && drawn.some((item) => item.index === index)) return;
+      last = at ?? NaN;
+    }
+  }
 
   // What the agent makes while the chat is open opens as it arrives: beside
   // the chat on the canvas, inside it on a phone.
