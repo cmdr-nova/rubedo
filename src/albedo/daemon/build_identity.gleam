@@ -92,9 +92,14 @@ fn valid_digest(text: String) -> Bool {
   |> list.all(fn(character) { string.contains("0123456789abcdef", character) })
 }
 
-/// Seal a completed app: write its digest beside it, then the extension
-/// cache. Remove the sidecar before editing the app's files.
+/// Seal a completed build whose albedo app is `app_dir`: write the app's
+/// digest beside it, then the extension cache, keyed on every application
+/// in the build (`applications_digest`). Remove the sidecars before editing
+/// the build's files.
 pub fn seal_build(app_dir: String) -> Result(Nil, String) {
+  // A cache an earlier seal wrote must not outlive this one, whether or not
+  // this seal writes another.
+  extension_cache.clear(app_dir)
   case tree_digest(app_dir) {
     "" -> Error("unreadable_build")
     digest -> {
@@ -102,17 +107,25 @@ pub fn seal_build(app_dir: String) -> Result(Nil, String) {
         write_file(join(app_dir, seal_name), digest <> "\n")
         == atom.to_dynamic(atom.create("ok"))
         as "build digest not written"
-      case extension_cache.write(app_dir, digest, extensions.declared) {
-        Ok(Nil) -> Nil
-        Error(extension_cache.EnvironmentDependent) ->
+      case applications_digest(dirname(app_dir)) {
+        "" ->
           io.println_error(
             "extension cache not written: "
-            <> string.inspect(atom.create("environment_dependent")),
+            <> string.inspect(atom.create("unreadable_applications")),
           )
-        Error(extension_cache.NotWritten(reason)) ->
-          io.println_error(
-            "extension cache not written: " <> string.inspect(reason),
-          )
+        key ->
+          case extension_cache.write(app_dir, key, extensions.declared) {
+            Ok(Nil) -> Nil
+            Error(extension_cache.EnvironmentDependent) ->
+              io.println_error(
+                "extension cache not written: "
+                <> string.inspect(atom.create("environment_dependent")),
+              )
+            Error(extension_cache.NotWritten(reason)) ->
+              io.println_error(
+                "extension cache not written: " <> string.inspect(reason),
+              )
+          }
       }
       Ok(Nil)
     }
@@ -122,7 +135,41 @@ pub fn seal_build(app_dir: String) -> Result(Nil, String) {
 /// The digest of the `ebin` and `priv` trees under `app_dir`, or `""` when a
 /// path cannot be read. A missing root contributes nothing.
 pub fn tree_digest(app_dir: String) -> String {
-  let roots = [join(app_dir, "ebin"), join(app_dir, "priv")]
+  digest_roots([
+    #(join(app_dir, "ebin"), "ebin"),
+    #(join(app_dir, "priv"), "priv"),
+  ])
+}
+
+/// The digest of every application in the build `output`, the directory
+/// that holds albedo's app beside its dependencies' (`<output>/<app>/ebin`):
+/// each app's `ebin` and `priv` trees, by paths that start with the app's
+/// name, or `""` when a path cannot be read. A sealed build's extension
+/// cache holds functions of any of these applications, so it is keyed on
+/// all of them, while the build digest stays albedo's own. The seal and
+/// cache sidecars sit beside `ebin`, so they are never hashed.
+pub fn applications_digest(output: String) -> String {
+  case list_dir(output) {
+    Error(_) -> ""
+    Ok(names) ->
+      names
+      |> list.map(characters_to_binary)
+      |> list.sort(string.compare)
+      |> list.filter(fn(name) { is_directory(join(join(output, name), "ebin")) })
+      |> list.flat_map(fn(name) {
+        let app = join(output, name)
+        [
+          #(join(app, "ebin"), name <> "/ebin"),
+          #(join(app, "priv"), name <> "/priv"),
+        ]
+      })
+      |> digest_roots
+  }
+}
+
+/// The digest of every regular file below each root, named by the root's
+/// relative name and its path below the root.
+fn digest_roots(roots: List(#(String, String))) -> String {
   case list.try_fold(roots, [], build_files) {
     Ok(files) ->
       files
@@ -132,16 +179,24 @@ pub fn tree_digest(app_dir: String) -> String {
   }
 }
 
+fn is_directory(path: String) -> Bool {
+  case read_file_info(path) {
+    Ok(info) -> info_type(info) == "directory"
+    Error(_) -> False
+  }
+}
+
 /// Every regular file below `root`, as relative and absolute paths, added to
 /// `files`.
 fn build_files(
   files: List(#(String, String)),
-  root: String,
+  root: #(String, String),
 ) -> Result(List(#(String, String)), Nil) {
+  let #(root, relative) = root
   case read_file_info(root) {
     Ok(info) ->
       case info_type(info) {
-        "directory" -> walk(root, basename(root), files)
+        "directory" -> walk(root, relative, files)
         _ -> Ok(files)
       }
     Error(reason) ->
@@ -227,8 +282,8 @@ fn characters_to_binary(characters: Dynamic) -> String
 @external(erlang, "filename", "join")
 fn join(directory: String, name: String) -> String
 
-@external(erlang, "filename", "basename")
-fn basename(path: String) -> String
+@external(erlang, "filename", "dirname")
+fn dirname(path: String) -> String
 
 @external(erlang, "file", "open")
 fn open(path: String, modes: List(Mode)) -> Result(File, Dynamic)

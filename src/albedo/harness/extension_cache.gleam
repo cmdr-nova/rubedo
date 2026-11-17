@@ -1,7 +1,9 @@
 //// The installed extension declarations of a sealed build, decoded instead
 //// of calling every extension's constructor on boot. Functions in the term
-//// refer to the sealed beams by module, index, and checksum, so the cache is
-//// only read beside the exact build seal it was written with.
+//// refer to the sealed beams by module, index, and checksum, in albedo's
+//// application and in the workspace packages beside it, such as the SDK.
+//// So the cache is keyed on every application in the build, not on albedo's
+//// build digest alone, and is only read beside the key its seal wrote.
 
 import albedo_bytes/term_codec
 import albedo_env
@@ -15,7 +17,9 @@ import gleam/result
 
 const cache_name = ".extensions.etf"
 
-const seal_name = ".build-digest"
+/// The key the cache was written for, a SHA-256 in hex and a newline,
+/// written after the cache so a cache without one is never read.
+const key_name = ".extensions-key"
 
 /// Names a declaration must not capture: the cache is written only when two
 /// constructions under different values for all of them agree.
@@ -31,15 +35,15 @@ pub type WriteError {
   NotWritten(reason: Dynamic)
 }
 
-/// The declarations cached beside this build's seal. A missing seal or
-/// cache, or a cache written for another seal, is an error.
+/// The declarations cached beside this build's key. A missing key or cache,
+/// or a cache written for another key, is an error.
 pub fn load() -> Result(config, Nil) {
   use app_dir <- result.try(app_dir())
   case
-    read_file(join(app_dir, seal_name)),
+    read_file(join(app_dir, key_name)),
     read_file(join(app_dir, cache_name))
   {
-    Ok(<<digest:bytes-size(64), "\n">>), Ok(cached) -> {
+    Ok(<<key:bytes-size(64), "\n">>), Ok(cached) -> {
       // The cache holds functions of the sealed beams, which `safe` decoding
       // refuses while their modules are not yet loaded.
       use term <- result.try(
@@ -47,8 +51,8 @@ pub fn load() -> Result(config, Nil) {
         |> result.replace_error(Nil),
       )
       case term_codec.tuple(term) {
-        Ok([cached_digest, config]) ->
-          case term_codec.binary(cached_digest) == Ok(digest) {
+        Ok([cached_key, config]) ->
+          case term_codec.binary(cached_key) == Ok(key) {
             True -> Ok(coerce(config))
             False -> Error(Nil)
           }
@@ -59,14 +63,15 @@ pub fn load() -> Result(config, Nil) {
   }
 }
 
-/// Writes the cache for `digest` into `app_dir` when two calls of
-/// `construct` under different user environments agree. A declaration that
-/// captured HOME, PATH, or the like is left uncached. The environment is
-/// restored before this returns. When `construct` crashes, the environment
-/// is restored and then this panics with the crash.
+/// Writes the cache for `key`, a 64-character hex digest of every
+/// application in the build, into `app_dir` when two calls of `construct`
+/// under different user environments agree, then the key beside it. A
+/// declaration that captured HOME, PATH, or the like is left uncached. The
+/// environment is restored before this returns. When `construct` crashes,
+/// the environment is restored and then this panics with the crash.
 pub fn write(
   app_dir: String,
-  digest: String,
+  key: String,
   construct: fn() -> config,
 ) -> Result(Nil, WriteError) {
   let saved =
@@ -84,23 +89,42 @@ pub fn write(
     Ok(pair) -> pair
     Error(crash) -> panic as { "extension construction crashed: " <> crash }
   }
-  let file = join(app_dir, cache_name)
+  clear(app_dir)
   case first == second {
     True -> {
-      let written = write_file(file, term_to_binary(#(digest, first)))
-      case written == atom.to_dynamic(atom.create("ok")) {
-        True -> Ok(Nil)
-        False ->
-          Error(NotWritten(
-            decode.run(written, decode.at([1], decode.dynamic))
-            |> result.unwrap(written),
-          ))
+      let stored =
+        written(join(app_dir, cache_name), term_to_binary(#(key, first)))
+        |> result.try(fn(_) {
+          written(join(app_dir, key_name), <<key:utf8, "\n">>)
+        })
+      case stored {
+        Ok(Nil) -> Ok(Nil)
+        Error(error) -> {
+          clear(app_dir)
+          Error(error)
+        }
       }
     }
-    False -> {
-      let _ = delete(file)
-      Error(EnvironmentDependent)
-    }
+    False -> Error(EnvironmentDependent)
+  }
+}
+
+/// Removes the cache and its key from `app_dir`, if they are there.
+pub fn clear(app_dir: String) -> Nil {
+  let _ = delete(join(app_dir, key_name))
+  let _ = delete(join(app_dir, cache_name))
+  Nil
+}
+
+fn written(file: String, bytes: BitArray) -> Result(Nil, WriteError) {
+  let answer = write_file(file, bytes)
+  case answer == atom.to_dynamic(atom.create("ok")) {
+    True -> Ok(Nil)
+    False ->
+      Error(NotWritten(
+        decode.run(answer, decode.at([1], decode.dynamic))
+        |> result.unwrap(answer),
+      ))
   }
 }
 

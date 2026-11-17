@@ -1,0 +1,144 @@
+"""A sealed build's extension cache is keyed on every application in it.
+
+The cache holds the installed extensions' declarations, and their functions
+name the code of the module that made each one by checksum. Most of them are
+the SDK's, which lives in the albedo_sdk application, not albedo's. A change
+to albedo_sdk alone leaves albedo's build digest as it was, so a cache keyed on
+that digest would be decoded into functions the changed code no longer has.
+The seal keys the cache on every application, and a cache an earlier seal left
+behind is not read. Only a sealed tree shows this: a daemon scenario boots a
+build that was sealed once.
+"""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+# Every function in a term, through tuples, lists and maps.
+FUNCTIONS = (
+    "Walk = fun Walk(T) when is_function(T) -> [T];"
+    " Walk(T) when is_tuple(T) -> Walk(tuple_to_list(T));"
+    " Walk(T) when is_list(T) -> lists:flatmap(Walk, T);"
+    " Walk(T) when is_map(T) -> Walk(maps:to_list(T));"
+    " Walk(_) -> [] end,"
+)
+
+
+def applications() -> Path:
+    # The gate's sealed snapshot when there is one: `gleam test` may be
+    # rebuilding build/dev while this runs.
+    snapshot = os.environ.get("ALBEDO_TEST_DAEMON")
+    return Path(snapshot).parent if snapshot else ROOT / "build/dev/erlang"
+
+
+class ExtensionCacheSealTest(unittest.TestCase):
+    def setUp(self):
+        self.out = Path(tempfile.mkdtemp(prefix="cache-seal-"))
+        self.addCleanup(shutil.rmtree, self.out)
+        found = [app for app in applications().iterdir() if (app / "ebin").is_dir()]
+        self.assertIn("albedo_sdk", [app.name for app in found])
+        for app in found:
+            target = self.out / app.name
+            if app.name == "albedo":
+                # The seal writes its sidecars here, beside albedo's trees.
+                target.mkdir()
+                for tree in ("ebin", "priv"):
+                    if (app / tree).is_dir():
+                        (target / tree).symlink_to((app / tree).resolve())
+            elif app.name == "albedo_sdk":
+                # A copy of the SDK's code that this test changes.
+                shutil.copytree(app / "ebin", target / "ebin")
+            else:
+                target.symlink_to(app.resolve())
+        self.albedo = self.out / "albedo"
+
+    def vm(self, expression: str) -> None:
+        ebins = sorted(str(path) for path in self.out.glob("*/ebin"))
+        result = subprocess.run(
+            ["erl", "+S", "2:2", "-noshell", "-pa", *ebins]
+            + ["-eval", expression + ' io:put_chars(<<"ok">>), halt().'],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(
+            (result.returncode, result.stdout[-2:]),
+            (0, "ok"),
+            result.stdout + result.stderr,
+        )
+
+    def seal(self) -> tuple[str, str]:
+        """The build digest and the cache key a seal wrote."""
+        return self.seal_digest(), (self.albedo / ".extensions-key").read_text()
+
+    def seal_digest(self) -> str:
+        self.vm(
+            "{ok, _} = application:ensure_all_started(crypto),"
+            " {ok, nil} = 'albedo@daemon@build_identity':seal_build("
+            f"<<{json.dumps(str(self.albedo))}/utf8>>),"
+        )
+        return (self.albedo / ".build-digest").read_text()
+
+    def test_a_sealed_build_boots_from_its_cache_and_its_functions_run(self):
+        self.seal()
+        self.vm(
+            FUNCTIONS + " {ok, Cached} = 'albedo@harness@extension_cache':load(),"
+            " Cached = 'albedo@harness@extensions':defaults(),"
+            # The same declarations the constructors make now, functions and
+            # all, so each names code this build has.
+            " Cached = 'albedo@harness@extensions':declared(),"
+            " Local = [F || F <- Walk(Cached),"
+            "   erlang:fun_info(F, type) =:= {type, local}],"
+            " true = lists:all(fun(F) ->"
+            "   {module, M} = erlang:fun_info(F, module),"
+            "   {new_uniq, Uniq} = erlang:fun_info(F, new_uniq),"
+            "   {module, M} = code:ensure_loaded(M),"
+            "   Uniq =:= M:module_info(md5)"
+            " end, Local),"
+            # Each settings check the SDK's settings.declaration made runs.
+            " Checks = [F || F <- Local,"
+            "   erlang:fun_info(F, module) =:= {module, 'albedo@harness@sdk@settings'},"
+            "   erlang:fun_info(F, name) =:= {name, '-declaration/1-anonymous-0-'}],"
+            " true = Checks =/= [],"
+            " true = lists:all(fun(F) -> case F(#{}) of"
+            "   {ok, nil} -> true; {error, _} -> true end end, Checks),"
+        )
+
+    def test_a_changed_dependency_leaves_the_old_cache_unread(self):
+        digest, key = self.seal()
+        stale = (self.albedo / ".extensions.etf").read_bytes()
+        # The SDK changes and albedo's own application does not.
+        app = self.out / "albedo_sdk" / "ebin" / "albedo_sdk.app"
+        app.write_text(app.read_text() + "%% rebuilt\n")
+        resealed, rekeyed = self.seal()
+        self.assertEqual(resealed, digest)
+        self.assertNotEqual(rekeyed, key)
+        # A cache the earlier seal wrote, left beside the new key.
+        (self.albedo / ".extensions.etf").write_bytes(stale)
+        self.vm(
+            "{error, nil} = 'albedo@harness@extension_cache':load(),"
+            " Declared = 'albedo@harness@extensions':declared(),"
+            " Declared = 'albedo@harness@extensions':defaults(),"
+        )
+
+    def test_a_seal_that_writes_no_cache_removes_the_old_one(self):
+        digest, _ = self.seal()
+        # An application whose files cannot be read, so the seal cannot key
+        # a cache. Albedo's own application still reads.
+        unreadable = self.out / "unreadable" / "ebin" / "unreadable.beam"
+        unreadable.parent.mkdir(parents=True)
+        unreadable.write_bytes(b"")
+        unreadable.chmod(0)
+        self.assertEqual(self.seal_digest(), digest)
+        self.assertFalse((self.albedo / ".extensions.etf").exists())
+        self.assertFalse((self.albedo / ".extensions-key").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
