@@ -288,6 +288,12 @@ The `blinkCursor` preference ("blink terminal cursor") is xterm's `cursorBlink`
 in [`PtyView.svelte`](../web/src/lib/views/PtyView.svelte), read when a terminal
 opens.
 
+A chat that follows the end of a running turn hides an overlay scrollbar, which
+otherwise fades in and out on every streamed update.
+[`scrollbars.ts`](../web/src/lib/scrollbars.ts) tells overlay scrollbars from
+ones with a gutter, as Chrome draws on Linux and Windows. A gutter scrollbar
+stays, since hiding it would reflow the chat at the start and end of each turn.
+
 ## Terminals
 
 The browser's terminal views attach over the WebSocket route in

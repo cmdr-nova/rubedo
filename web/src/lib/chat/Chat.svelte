@@ -90,6 +90,7 @@
   import { fullStamp, stamp } from '../format';
   import LiveFace from '../LiveFace.svelte';
   import { prefs } from '../prefs.svelte';
+  import { overlayScrollbars } from '../scrollbars';
   import { face, formatElapsed } from '../moods';
   import { Transcript, type Displayed, type Made } from '../transcript.svelte';
   import Composer from './Composer.svelte';
@@ -1187,7 +1188,12 @@
       </span>
     </header>
   {/if}
-  <div class="scroller nowheel" bind:this={scroller} onscroll={scrolled}>
+  <div
+    class="scroller nowheel"
+    class:following={pinned && running && overlayScrollbars}
+    bind:this={scroller}
+    onscroll={scrolled}
+  >
     {#if !settled && !transcript.error}
       <!-- Shaped like the end of a typical chat, as measured at phone width:
            a work line, your message, more work, then the reply's last lines
@@ -2134,6 +2140,11 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
+  }
+  /* A floating scrollbar fades in and out on every streamed line, a dozen
+     frames a second; following the end, there is nothing to show. */
+  .scroller.following {
+    scrollbar-width: none;
   }
   .thread {
     display: flex;
