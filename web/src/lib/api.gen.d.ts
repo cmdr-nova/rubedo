@@ -4143,7 +4143,7 @@ export interface components {
         /** @description Strict base64; decoded dimensions and provider constraints are validated before admission. */
         ImageUpload: {
             /** @enum {string} */
-            mime_type: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+            mime_type: "image/png" | "image/jpeg" | "image/webp";
             data: string;
         };
         /** @description An attached file's name and decoded size; never its saved path. */

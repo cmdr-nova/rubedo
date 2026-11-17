@@ -884,28 +884,28 @@ directory and its [`tables`](#extension-storage): `editor-mcp` passes
 Set `uses` only in the constructor. A record update such as
 `extension.Extension(..bundled, plugins: ...)` keeps its record's declaration.
 
-| Capability        | Context fields                                                                           |
-| ----------------- | ---------------------------------------------------------------------------------------- |
-| `Inbox`           | `inbox` on `Setup`, `Startup`, `Daemon`, `host.Context`, and `transfer.Activation`       |
-| `Mail`            | `letters` on `Preparation` and `host.Context`, and `host.Context.send_mail`              |
-| `SessionControl`  | `control` on `Daemon` and `host.Context`                                                 |
-| `SessionState`    | `session_state` on `Daemon` and `host.Context`                                           |
-| `Sessions`        | `Daemon.sessions`                                                                        |
-| `History`         | none: the SDK reads of another session's history                                         |
-| `Correspondence`  | none: the SDK reads and changes of another session's letters                             |
-| `Remote`          | `host.Context.correspondents` and `ask_moved`, and `Daemon.tell_refused` and `hook_gone` |
-| `Intake`          | `intake_port` on `Daemon` and `Preparation`, and `transfer.BindingsContext.intake_url`   |
-| `ShellOutput`     | `host.Context.read_shell_output`                                                         |
-| `Upstream`        | `Daemon.upstream`                                                                        |
-| `Models`          | `Daemon.models` and `Daemon.efforts`                                                     |
-| `Providers`       | `searches` and `imagegens` on `host.Context`, and `Daemon.searches`                      |
-| `Worktrees`       | `worktrees` on `host.Context` and `Preparation`, with `Sessions`                         |
-| `Invalidate`      | `invalidate` on `Startup` and `Daemon`                                                   |
-| `EditorOverlay`   | `Preparation.editor_overlay`                                                             |
-| `Selection`       | `selection` on `command.Invocation` and `Startup`                                        |
-| `KernelJobs`      | `Daemon.kernel_jobs`                                                                     |
-| `KernelResources` | `host.Context.kernel_resources`                                                          |
-| `Hosts`           | `hosts` on `Daemon` and `Preparation`                                                    |
+| Capability        | Context fields                                                                                                                       |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `Inbox`           | `inbox` on `Setup`, `Startup`, `Daemon`, `host.Context`, and `transfer.Activation`                                                   |
+| `Mail`            | `letters` on `Preparation` and `host.Context`, and `host.Context.send_mail`                                                          |
+| `SessionControl`  | `control` on `Daemon` and `host.Context`                                                                                             |
+| `SessionState`    | `session_state` on `Daemon` and `host.Context`                                                                                       |
+| `Sessions`        | `Daemon.sessions`, `Daemon.linked_summaries`, and `host.Context.kernel_resources` with `KernelResources`; worktrees with `Worktrees` |
+| `History`         | none: the SDK reads of another session's history                                                                                     |
+| `Correspondence`  | none: the SDK reads and changes of another session's letters                                                                         |
+| `Remote`          | `host.Context.correspondents` and `ask_moved`, and `Daemon.tell_refused` and `hook_gone`                                             |
+| `Intake`          | `intake_port` on `Daemon` and `Preparation`, and `transfer.BindingsContext.intake_url`                                               |
+| `ShellOutput`     | `host.Context.read_shell_output`                                                                                                     |
+| `Upstream`        | `Daemon.upstream`                                                                                                                    |
+| `Models`          | `Daemon.models` and `Daemon.efforts`                                                                                                 |
+| `Providers`       | `searches` and `imagegens` on `host.Context`, and `Daemon.searches`                                                                  |
+| `Worktrees`       | `worktrees` on `host.Context` and `Preparation`, with `Sessions`                                                                     |
+| `Invalidate`      | `invalidate` on `Startup` and `Daemon`                                                                                               |
+| `EditorOverlay`   | `Preparation.editor_overlay`                                                                                                         |
+| `Selection`       | `selection` on `command.Invocation` and `Startup`                                                                                    |
+| `KernelJobs`      | `Daemon.kernel_jobs`                                                                                                                 |
+| `KernelResources` | `host.Context.kernel_resources`, with `Sessions`                                                                                     |
+| `Hosts`           | `hosts` on `Daemon` and `Preparation`                                                                                                |
 
 `capability.fields` in
 [`sdk/capability`](../packages/albedo_sdk/src/albedo_sdk/capability.gleam) holds

@@ -256,7 +256,7 @@ catalog command declared for input delivery can use that variant. Field
 inventories, image limits, and file limits belong to OpenAPI.
 
 A message requires nonblank text, an image, or a file. Images accept PNG, JPEG,
-GIF, and WebP, subject to decoding, dimension, and selected-provider bounds. The
+and WebP, subject to decoding, dimension, and selected-provider bounds. The
 model receives the text, then the images in upload order. The CLI marks where
 each was attached with `[Image #N]` in the text, numbered from 1 in upload
 order. Pastes are marked the same way, `[Paste #N, …]` for the Nth paste. The

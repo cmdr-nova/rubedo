@@ -525,15 +525,19 @@ remain explicit dynamic JSON values.
 
 `POST /sessions/{session_id}/reload` accepts
 `target: "session"|"models"|"both"`, default both. Session reload requires idle,
-builds the candidate composition before swapping it, and retains the previous
-composition on failure. Success preserves the Python namespace and pinned prompt
-prefix, except where an extension's declared lifecycle requires restart. The
-result includes loaded revision, restart requirements, and warnings. Model
-reload reports success or failure per provider and keeps old catalog data where
-refresh failed. It also reloads cache policy, reported separately as
-`cache_policy` with state and failure. Session-only reload returns null there.
-`both` returns these outcomes explicitly. One confirmed refresh is not hidden by
-failure of the other.
+builds the candidate composition before applying it, and retains the previous
+composition when preparation fails. A rejected application retains it only if
+the previous kernel survives. If application ends without a definite outcome,
+the runtime installs the candidate and reconciles kernel ownership, stopping or
+fencing the kernel as needed. Failure does not imply rollback: use the returned
+loaded revision and fresh session observations. Success preserves the Python
+namespace and pinned prompt prefix, except where an extension's declared
+lifecycle requires restart. The result includes loaded revision, restart
+requirements, and warnings. Model reload reports success or failure per provider
+and keeps old catalog data where refresh failed. It also reloads cache policy,
+reported separately as `cache_policy` with state and failure. Session-only
+reload returns null there. `both` returns these outcomes explicitly. One
+confirmed refresh is not hidden by failure of the other.
 
 `POST /sessions/{session_id}/kernel/upgrade` accepts an empty object and
 requires idle. It stages the new kernel, reports the fate of live jobs, copies

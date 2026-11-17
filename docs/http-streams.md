@@ -144,12 +144,13 @@ storage failure. Generation, model step, and attempt separate live identities.
 Model retry can end an attempt without creating another user input. Family mail
 events are durable notes with nullable
 `mail: { "mail_id": ..., "sender_session_id": ..., "receiver_session_id": ..., "kind": ..., "bytes": ... }`.
-Sender is null for external senders. Kind is `task`, `message`, `result`,
-`unreviewed`, or `webhook`. Bytes count the UTF-8 message body. `unreviewed` is
-an answer forwarded after a child ended without replying. A null sender also
-includes a bounded `sender_label`, such as a hook name, at most 100 Unicode
-scalar values and 400 UTF-8 bytes. The agent view animates these identities
-without interpreting note text.
+Sender is null for external senders. Kind is `task`, `request`, `message`,
+`result`, `unreviewed`, `webhook`, or `event`. A `request` requires a reply, and
+an `event` carries an external-channel message. Bytes count the UTF-8 message
+body. `unreviewed` is an answer forwarded after a child ended without replying.
+A null sender also includes a bounded `sender_label`, such as a hook name, at
+most 100 Unicode scalar values and 400 UTF-8 bytes. The agent view animates
+these identities without interpreting note text.
 
 Progress identifies the call, its generating or running phase, and an intent
 derived from declared metadata or execution evidence. Unknown intent remains

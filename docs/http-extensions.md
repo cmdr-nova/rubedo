@@ -101,9 +101,12 @@ The
 [schedule service](../extensions/schedule/src/albedo_ext_schedule/service.gleam)
 owns validation and updates.
 
-Once jobs disappear after durable delivery. Recurring prompts queue behind
-running work. Heartbeats skip busy sessions. Restart resumes the schedule
-without replaying every missed interval. Session deletion removes its jobs.
+Once jobs disappear after durable delivery. Once and recurring prompts enter the
+durable inbox and steer a running ordinary turn at its next step. Exclusive
+turns do not admit steering inputs. See
+[inbox delivery](../robot-docs/inbox.md). Heartbeats skip busy sessions. Restart
+resumes the schedule without replaying every missed interval. Session deletion
+removes its jobs.
 
 ## Linked workspaces
 
@@ -169,8 +172,9 @@ those routes.
 The supported request subset and provider translation belong to
 [the proxy contract](../robot-docs/proxy.md#translation) and the
 [proxy implementation](../extensions/proxy/src/albedo_ext_proxy/extension.gleam).
-User images must be base64 data URLs. Remote image URLs are not fetched.
-Unsupported fields return a proxy-format error.
+User images must be base64 data URLs. Remote image URLs are not fetched. Unknown
+top-level fields are ignored and logged at debug level. Invalid values of
+supported fields return a proxy-format error.
 
 Text and reasoning stream as `delta.content` and `delta.reasoning_content`.
 Complete tool calls publish when the turn ends. Provider failure sends an error

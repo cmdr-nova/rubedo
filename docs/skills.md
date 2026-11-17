@@ -10,10 +10,17 @@ Both `skills` and `instructions` are enabled by default.
 Albedo loads project-level and global instruction files into the agent's
 context:
 
-- **Project instructions**: `AGENTS.md` in the workspace (and nested
-  subdirectories when discovered).
-- **Global instructions**: user-level instruction files under `~/.agents` or the
-  daemon's configured instruction roots.
+- Project instructions come from `AGENTS.md` and `CLAUDE.md` at the session
+  workspace root, and Markdown files directly inside its `.agents` and `.albedo`
+  directories. Discovery does not recursively scan nested project directories. A
+  nested directory supplies its own root instructions when it becomes the
+  session workspace.
+- Global instructions come from Markdown files directly inside `~/.agents` and
+  `~/.albedo`.
+- Albedo adds its shipped instructions after project and global instructions.
+
+The agent directories exclude `system.md` and `append_system.md` from this list.
+See [instruction loading](../robot-docs/workspaces.md) for the host owner.
 
 Open `/instructions` in the terminal or web client to inspect which instruction
 files are active and toggle per-session defaults.

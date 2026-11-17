@@ -64,14 +64,16 @@ extension whose route runs, bound to the calling session. The composition sets
 it for each extension's routes, and replaces each
 [capability](extensions.md#extension-capabilities) the extension does not
 declare in `uses` with a denying stand-in. Every field below except the session
-ID, workspace, `progress`, and `storage` is a capability. See
-[inbox](inbox.md#posting-an-input). Its `followers` are every declared
-extension's `FollowPlugin` callbacks, enabled or quarantined or not. Pass them
-to core changes that take them, such as `worktree.remove`. Its `progress`,
-`read_shell_output`, and `send_mail` callbacks are bound to that session, as is
-its `session_state` command context. The `commands` route runs commands with
-that context, and the harness base's `cells.no_reply` ends the turn quietly
-through it. `send_mail` sends an agent letter from the session through
+ID, workspace, `progress`, `origins`, and `storage` is a capability. See
+[inbox](inbox.md#posting-an-input). Call
+`context.worktrees.remove(context.storage, cwd, target, force)` to remove a
+worktree. Core captures every declared extension's `FollowPlugin` callbacks when
+it supplies this capability, including disabled or quarantined extensions. Its
+`progress`, `read_shell_output`, and `send_mail` callbacks are bound to that
+session, as is its `session_state` command context. The `commands` route runs
+commands with that context, and the harness base's `cells.no_reply` ends the
+turn quietly through it. `send_mail` sends an agent letter from the session
+through
 [`forwarding.send`](../apps/albedo/src/albedo/transfer/forwarding.gleam).
 `ask_moved` relays a call to the daemon a session moved to through
 [`moves.ask_moved`](../apps/albedo/src/albedo/transfer/moves.gleam).
@@ -313,7 +315,7 @@ kernel routes. `Daemon.storage` is the serving extension's
 [storage handle](extensions.md#extension-storage). It is bound to no session, so
 a service reads the history of a session its path names only when its extension
 declares `History`. `Daemon.intake_port` reads the webhook intake's current
-port. Every `Daemon` field except `home` and `storage` is a
+port. Every `Daemon` field except `home`, `storage`, and `origins` is a
 [capability](extensions.md#extension-capabilities). `extension.service` replaces
 each one the serving extension does not declare in `uses` with a denying
 stand-in.

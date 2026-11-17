@@ -28,9 +28,10 @@ jobs, and you can suggest it:
 - **Agree on a check**: ask for one that must pass first, such as "have them
   make sure `go test ./...` passes before they report back". They report back
   once that command exits `0`, not before.
-- **Limits**: children nest at most 3 levels deep, with up to 12 open children
-  per parent. When a child is done and closed, their transcript and files are
-  kept.
+- **Limits**: by default, children nest at most 3 levels deep, with up to 12
+  open children per parent. Configure these with `subagents.maxDepth` and
+  `subagents.maxOpenChildren`. Each accepts a limit from 1 to 1000, or `-1` for
+  no cap. When a child is done and closed, their transcript and files are kept.
 
 ## Isolated worktrees
 
@@ -54,7 +55,8 @@ agents editing the same files need one:
 - **Schedules (`/schedule`)**: run a prompt once (`add in:300 ...`), repeatedly
   (`add every:3600 ...`), or as an idle heartbeat (`heartbeat every:1800 ...`),
   with intervals from 60 to 31,536,000 seconds. Heartbeats skip an agent that is
-  busy; recurring prompts queue behind a running turn.
+  busy. Once and recurring prompts steer a running ordinary turn at its next
+  step. An exclusive turn finishes before another input joins.
 - **Linked workspaces (`/link`)**: link related repositories or folders so
   memory, journals, and work items are searchable across the group while each
   workspace keeps its own writes. Agents in the group are told when a workspace

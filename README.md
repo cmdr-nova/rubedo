@@ -59,7 +59,6 @@ nix run . -- --help
 nix-build -A default   # without flakes: the root default.nix goes through flake-compat
 # package checks, with a local mock provider (no model credentials):
 python3 test/manual/nix_package_smoke.py "$PWD/result/bin/albedo"
-ALBEDO_NO_BROWSER=1 ALBEDO_TEST_BINARY="$PWD/result/bin/albedo" python3 test/daemon/integration.py
 ```
 
 The client and server also build separately:
@@ -70,10 +69,11 @@ nix build .#albedo-server --out-link result-server
 ALBEDO_DAEMON="$PWD/result-server/bin/albedo-daemon" ./result-client/bin/albedo
 ```
 
-Without nix, you need Gleam v1.19.0
+To build the daemon without Nix, use a Gleam version that satisfies
+[`apps/albedo/gleam.toml`](apps/albedo/gleam.toml).
 
 ```sh
-gleam compile
+(cd apps/albedo && gleam build)
 ```
 
 To install the client and declare a login user service with home-manager, import
@@ -153,9 +153,12 @@ npm --prefix web run build
 
 `albedo web` finds or starts the daemon the same way the terminal client does,
 and keeps the daemon's token to itself. It prints a link that signs the browser
-in, so don't share it. It only answers on localhost unless you allow a network:
+in, so don't share it. On a Tailscale-connected host, it automatically shares
+with the tailnet when no explicit or saved networks are selected. Saved networks
+also apply on later launches. Use `albedo web --local` for local-only serving:
 
 ```sh
+albedo web --local                              # localhost only
 albedo web --allow 10.0.0.0 --allow 100.64.0.0   # home LAN and tailnet
 albedo web --allow 192.168.1.0/24 --save         # remember it for next time
 albedo web --save                                # forget the saved networks

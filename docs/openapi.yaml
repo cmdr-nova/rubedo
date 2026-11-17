@@ -12418,7 +12418,7 @@ components:
       properties:
         mime_type:
           type: string
-          enum: [image/png, image/jpeg, image/gif, image/webp]
+          enum: [image/png, image/jpeg, image/webp]
         data:
           type: string
           contentEncoding: base64

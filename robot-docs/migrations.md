@@ -145,8 +145,12 @@ This home was upgraded by a newer albedo (<names>); update albedo or restore a b
 
 The CLI reports a daemon that exits during startup with the log written since
 launch, so `albedo` shows the line. A failure to read the record stops startup
-too. A login service does not restart the refused daemon. See
-[the daemon lifecycle](../docs/daemon-lifecycle.md).
+too. Current CLI-installed systemd units suppress restarts after this refusal.
+Older units that exempt only exit 75 need an update. The macOS LaunchAgent
+retries nonzero exits, including 78. Update Albedo or remove a CLI-owned agent
+with `albedo daemon uninstall` to stop those retries. For a declaratively owned
+service, disable it through its declaration owner. See
+[the daemon lifecycle](../docs/daemon-lifecycle.md#macos-agents-installed-by-the-cli).
 
 ### Backups
 

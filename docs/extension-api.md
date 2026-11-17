@@ -33,8 +33,8 @@ Rebuild after changing source documentation or public declarations. Generated
 HTML stays under the ignored `build/` directory. It is not a separately
 maintained or published API snapshot.
 
-A `gleam docs build` at the repository root renders albedo's own public modules,
-not the SDK's. Their presence in that HTML does not make them supported
+Run `(cd apps/albedo && gleam docs build)` to render Albedo's own public
+modules, not the SDK's. Their presence in that HTML does not make them supported
 extension imports. The
 [SDK import contract](../robot-docs/extensions.md#sdk-imports-and-native-bindings)
 defines which daemon, domain, and cross-extension modules may be used. The SDK

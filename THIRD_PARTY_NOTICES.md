@@ -7,7 +7,7 @@ The Python kernel's saved-state design follows prime-agent's REPL runtime
 own so one unserialisable object costs only itself, cap per variable and in
 aggregate, write through a temporary file in the same directory, and record the
 working directory alongside the values. Albedo's implementation
-(`python/albedo_kernel.py`, `save_state` and `load_state`) is its own code and
+(`python/albedo_state.py`, `save_state` and `load_state`) is its own code and
 falls back to `pickle` where prime-agent requires `dill`.
 
 prime-agent is distributed under the MIT License:
