@@ -342,10 +342,12 @@ for its PTY helper, which a loaded host can take longer than that to launch. The
 registered process that maps terminal ids to workers and allows at most 32
 terminals. Each worker owns a `python/albedo_pty.py` port. It keeps the last 256
 KiB of output for reattachment. It serves attach, resize, input, signal and stop
-before PTY output. A watcher that falls behind gets its output held, at most 64
-KiB, with a marker for skipped bytes. An unwatched terminal is stopped after 30
-minutes, or 5 minutes once its shell exits. Keep terminal policy in the Gleam
-module and open the port through
+before PTY output. When the shell exits on its own, the
+[PTY helper](../python/albedo_pty.py) waits for output credit and drains pending
+bytes before sending the exit frame. A watcher that falls behind gets its output
+held, at most 64 KiB, with a marker for skipped bytes. An unwatched terminal is
+stopped after 30 minutes, or 5 minutes once its shell exits. Keep terminal
+policy in the Gleam module and open the port through
 [`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam).
 
 [`PtyView.svelte`](../web/src/lib/views/PtyView.svelte) draws with xterm's WebGL

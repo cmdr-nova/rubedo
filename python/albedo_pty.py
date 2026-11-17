@@ -17,8 +17,9 @@ Inbound frames (stdin):
 
 With "credit": N in the spec, at most N output frames are sent before the
 daemon grants more, and while none are allowed the PTY is not read, so a fast
-producer blocks on the PTY instead of filling the daemon's mailbox. Without
-it (a daemon from before flow control) output is never held back.
+producer blocks on the PTY instead of filling the daemon's mailbox. On natural
+exit the reader drains the PTY with credit before sending the exit frame.
+Without credit (a daemon from before flow control) output is never held back.
 """
 
 from __future__ import annotations
@@ -307,7 +308,7 @@ def main() -> int:
     reader.start()
 
     try:
-        while proc.poll() is None:
+        while reader.is_alive():
             try:
                 ready, _, _ = select.select([0], [], [], 0.2)
             except (OSError, ValueError):
