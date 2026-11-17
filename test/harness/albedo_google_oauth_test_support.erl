@@ -1,6 +1,6 @@
-%% The Google account refresh and Colab account choice against a one-shot local token endpoint.
+%% The Google account refresh against a one-shot local token endpoint.
 -module(albedo_google_oauth_test_support).
--export([refresh/2, signed_in/1]).
+-export([refresh/2]).
 
 %% Refreshes the first account of AccountsJson against a server answering Status
 %% and Body: {Result, creds.json after, the form the server received}.
@@ -15,14 +15,6 @@ refresh(AccountsJson, {Status, Body}) ->
         {Result, file_text(Path), Await()}
     after
         Await(),
-        file:del_dir_r(Home)
-    end.
-
-signed_in(AccountsJson) ->
-    Home = home(AccountsJson),
-    try
-        'albedo@harness@extensions@colab@accounts':signed_in(Home)
-    after
         file:del_dir_r(Home)
     end.
 

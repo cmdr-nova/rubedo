@@ -81,14 +81,19 @@ daemon exposes them through its settings resources. See
 
 ## SDK imports and native bindings
 
-An extension belongs to one directory under `src/albedo/harness/extensions/`,
-and to its top module, `src/albedo_ext_<dir>.gleam`, which exports every
-constructor the directory builds. The
+An extension belongs to one directory, the module path
+`albedo/harness/extensions/<dir>/`, and to its top module, `albedo_ext_<dir>`,
+which exports every constructor the directory builds. The
 [registry](../src/albedo/harness/extensions.gleam) imports only these top
-modules, so a directory can become the package `albedo_ext_<dir>` with the same
-top module, as [workspace packages](workspace-packages.md#layers) describes. Use
-the SDK's modules for shared extension helpers and contracts, and import modules
-within your own extension for feature behavior. The SDK is the workspace package
+modules. An extension that has moved into its workspace package
+`albedo_ext_<dir>` keeps both under the package's `src/`, such as
+[`packages/albedo_ext_checklist`](../packages/albedo_ext_checklist); the others
+keep them in albedo's `src/`
+([extension packages](workspace-packages.md#current-packages)). The package
+depends on what it imports and never on another extension;
+`test/packages.sh check` refuses such a dependency. Use the SDK's modules for
+shared extension helpers and contracts, and import modules within your own
+extension for feature behavior. The SDK is the workspace package
 [`albedo_sdk`](workspace-packages.md#current-packages). Its modules are
 `albedo_sdk/*`. Standard library and other declared dependency imports,
 including [workspace packages](workspace-packages.md) and the

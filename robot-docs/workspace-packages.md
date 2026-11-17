@@ -325,6 +325,35 @@ under that extension's handle
 rolling strategies need a store with core's tables, so their unit tests stay in
 albedo's `test/harness/`.
 
+Thirteen extensions are workspace packages, each named `albedo_ext_<dir>` for
+its directory: `browser`, `checklist`, `colab`, `cua`, `exa`, `files`, `git`,
+`hooks`, `instructions`, `jj`, `remote`, `view` and `worktrees`. The other
+extensions still live in albedo's `src/`. Each package depends on `albedo_sdk`
+and on the general packages and Hex packages its modules import, and on no other
+extension; see [extensions](extensions.md#sdk-imports-and-native-bindings). Its
+top module, such as
+[`albedo_ext_checklist`](../packages/albedo_ext_checklist/src/albedo_ext_checklist.gleam),
+exports the constructors the registry installs.
+
+The moved extensions kept their modules' names: the source
+`packages/albedo_ext_checklist/src/albedo/harness/extensions/checklist/ledger.gleam`
+is still the module `albedo/harness/extensions/checklist/ledger`, and the atom
+`albedo@harness@extensions@checklist@ledger`. The boot and ready lists, test
+probes, persisted terms, and the lint's module paths that name them did not
+change. Renaming them to `albedo_ext_<dir>/...` is a later step, which takes the
+checks in [persisted terms](migrations.md#persisted-terms).
+
+An extension package reads no file of its own by path. The Python modules its
+plugins name stay in the kernel's `priv/python/albedo_plugins`, and the helper
+scripts it runs, such as the hooks extension's `albedo_hook_command.py`, stay in
+albedo's `priv/python`; the host serves both through
+[host resources](runtime.md#host-resources), whatever application the calling
+code lives in. A unit test that needs no albedo module runs in the package's own
+`test/`, such as the hooks extension's `configured` cases and Colab's account
+choice. A test that starts a store with core's table operations, installs host
+resources, or uses albedo's test helpers stays in albedo's `test/`, such as
+`worktree_vcs_test` for `git` and `jj`.
+
 Two packages implement AWS protocols for the Bedrock extension.
 
 - [`aws_sigv4`](../packages/aws_sigv4/src/aws_sigv4.gleam): AWS Signature
@@ -370,9 +399,10 @@ lowest first:
 Today `albedo_sdk`, `albedo_model`, `albedo_model_stream`, and the provider wire
 packages `albedo_openai`, `albedo_anthropic` and `albedo_gemini` are in the
 second layer, the shared libraries `albedo_models_dev`, `albedo_lcm` and
-`albedo_rolling` in the third, and every other package in the first. The
-compiler holds the SDK below albedo: an import of an albedo module from it fails
-to build. The extensions still live in albedo's `src/`, where the
+`albedo_rolling` and the [extension packages](#current-packages) in the third,
+and every other package in the first. The compiler holds the SDK below albedo:
+an import of an albedo module from it fails to build. The extensions that have
+not moved still live in albedo's `src/`, where the
 [extension boundary rules](gleam-lint.md#extension-boundary-review) keep the
 same layering between modules. When they move into packages, the compiler and
 the checks below hold the layers for them, and the lint follows them by module
@@ -434,6 +464,8 @@ albedo_models_dev -> albedo_bytes, albedo_file, albedo_model, albedo_process,
                     albedo_protect, albedo_sdk
 albedo_lcm       -> albedo_clock, albedo_model, albedo_process, albedo_sdk
 albedo_rolling   -> albedo_model, albedo_sdk
+albedo_ext_<dir> -> albedo_sdk, and the general packages, provider packages
+                    and shared libraries its gleam.toml names
 ```
 
 A package below the SDK cannot call it, and no package can call albedo's own
@@ -502,8 +534,8 @@ Since the clock, protect, byte, environment, process, port, file and JSON
 helpers, the HTTP clients, the SSE parser, the OAuth and JWT pieces, the SQLite
 pool and checkpointer, image headers, negotiation, the settings journal, the
 model types, the stream reducer and pump, the OpenAI-compatible, Anthropic and
-Google wires, and the whole SDK moved into packages, a change to any of them
-falls in this gap too.
+Google wires, the whole SDK, the shared extension libraries, and the extensions
+that moved into packages, a change to any of them falls in this gap too.
 
 A sealed build's extension cache is keyed apart from the build digest. It holds
 functions of the SDK's and other packages' modules, so `seal_build` keys it on

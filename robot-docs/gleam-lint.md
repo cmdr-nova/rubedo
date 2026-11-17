@@ -273,8 +273,8 @@ fixtures for both rules.
 
 [`albedo_extension_capability`](../tools/lint/src/albedo_lint/rules/extension_capability.gleam)
 enforces the [capability declaration](extensions.md#extension-capabilities). It
-is an error in the default and review profiles. It reads modules under
-`src/albedo/harness/extensions`. The
+is an error in the default and review profiles. It reads every extension module,
+by module path wherever its source lives. The
 [lint index](../tools/lint/src/albedo_lint/index.gleam) collects each
 directory's `extension.Extension` constructors and the capability constants
 their `uses:` arguments name. A capability constant is a list whose elements are

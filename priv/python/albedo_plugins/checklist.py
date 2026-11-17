@@ -1,5 +1,5 @@
 """The session checklist: the model's binding to the checklist extension's
-`checklist.*` host route (src/albedo/harness/extensions/checklist)."""
+`checklist.*` host route (packages/albedo_ext_checklist/src/albedo/harness/extensions/checklist)."""
 
 from __future__ import annotations
 

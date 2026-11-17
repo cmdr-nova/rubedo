@@ -1,6 +1,7 @@
 # Colab
 
-The [Colab extension](../src/albedo/harness/extensions/colab/extension.gleam)
+The
+[Colab extension](../packages/albedo_ext_colab/src/albedo/harness/extensions/colab/extension.gleam)
 depends on `remote`. It provides account login and the kernel's `colab` binding.
 See [the kernel](kernel.md) for execution context.
 
@@ -9,8 +10,8 @@ See [the kernel](kernel.md) for execution context.
 The extension's `colab.account` route calls `accounts.signed_in` and returns an
 access token and email to the kernel. The kernel does not need to read
 `creds.json`, but it does receive the token.
-[accounts.gleam](../src/albedo/harness/extensions/colab/accounts.gleam) owns
-account selection and token handling.
+[accounts.gleam](../packages/albedo_ext_colab/src/albedo/harness/extensions/colab/accounts.gleam)
+owns account selection and token handling.
 
 ## Runtimes and connections
 

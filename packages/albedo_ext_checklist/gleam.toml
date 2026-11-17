@@ -1,0 +1,17 @@
+name = "albedo_ext_checklist"
+version = "0.1.0"
+description = "The checklist extension: a per-session checklist the model keeps and is reminded of before it stops"
+# The albedo repository's licence; see robot-docs/workspace-packages.md.
+licences = ["AGPL-3.0-only"]
+gleam = ">= 1.19.0"
+target = "erlang"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+gleam_json = ">= 3.1.0 and < 4.0.0"
+sqlight = ">= 1.2.0 and < 2.0.0"
+albedo_bytes = { path = "../albedo_bytes" }
+albedo_sdk = { path = "../albedo_sdk" }
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

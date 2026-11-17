@@ -12,8 +12,6 @@ const stale =
 const other =
   "{\"type\":\"oauth\",\"access\":\"keep\",\"refresh\":\"r2\",\"expires\":0,\"email\":\"b@example.com\"}"
 
-const fresh = "99999999999999"
-
 /// The existing loopback fixture supplies only a private home and local URL.
 pub fn refresh_saved(home: String, url: String) -> Result(String, String) {
   let decoder = {
@@ -114,33 +112,8 @@ pub fn malformed_expiry_is_retained_without_attempting_an_exchange_test() -> Nil
   string.contains(stored, "\"access\":\"old\"") |> should.be_true
 }
 
-pub fn colab_uses_the_selected_account_and_names_its_email_test() -> Nil {
-  let selected =
-    "{\"type\":\"oauth\",\"access\":\"second\",\"refresh\":\"r2\",\"expires\":"
-    <> fresh
-    <> ",\"email\":\"b@example.com\",\"selected\":true}"
-  let first =
-    "{\"type\":\"oauth\",\"access\":\"first\",\"refresh\":\"r1\",\"expires\":"
-    <> fresh
-    <> ",\"email\":\"a@example.com\"}"
-  signed_in(accounts([first, selected]))
-  |> should.equal(Ok(#("second", "b@example.com")))
-  signed_in(accounts([first, first]))
-  |> should.equal(Ok(#("first", "a@example.com")))
-}
-
-pub fn colab_with_no_account_says_to_sign_in_test() -> Nil {
-  signed_in("[]")
-  |> should.equal(Error(
-    "Google Colab is not authenticated; run /login and add a Google Colab account",
-  ))
-}
-
 @external(erlang, "albedo_google_oauth_test_support", "refresh")
 fn refresh(
   accounts: String,
   answer: #(Int, String),
 ) -> #(Result(String, String), String, String)
-
-@external(erlang, "albedo_google_oauth_test_support", "signed_in")
-fn signed_in(accounts: String) -> Result(#(String, String), String)

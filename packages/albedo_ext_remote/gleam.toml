@@ -1,0 +1,14 @@
+name = "albedo_ext_remote"
+version = "0.1.0"
+description = "The remote extension: run a session's Python kernel on another host over SSH"
+# The albedo repository's licence; see robot-docs/workspace-packages.md.
+licences = ["AGPL-3.0-only"]
+gleam = ">= 1.19.0"
+target = "erlang"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+albedo_sdk = { path = "../albedo_sdk" }
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"
