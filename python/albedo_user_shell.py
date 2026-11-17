@@ -11,6 +11,7 @@ import codecs
 import json
 import os
 from pathlib import Path
+from typing import Literal
 import pwd
 import re
 import select
@@ -67,7 +68,7 @@ class Sanitizer:
 
     def __init__(self) -> None:
         self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        self.state = "text"
+        self.state: Literal["text", "esc", "csi", "string", "string_esc"] = "text"
 
     def feed(self, data: bytes, final: bool = False) -> str:
         text = self.decoder.decode(data, final)
@@ -223,9 +224,10 @@ def main() -> None:
             """What the pipe holds now, up to the room left in the next frame,
             and whether output ended."""
             data = bytearray()
-            while len(data) < max(1, FRAME - pending_bytes):
+            room = max(1, FRAME - pending_bytes)
+            while len(data) < room:
                 try:
-                    chunk = os.read(fd, max(1, FRAME - pending_bytes) - len(data))
+                    chunk = os.read(fd, room - len(data))
                 except BlockingIOError:
                     return bytes(data), False
                 if not chunk:
@@ -310,9 +312,8 @@ def main() -> None:
     except BrokenPipeError:
         pass
     except Exception as error:
-        threading.Thread(
-            target=controls, daemon=True
-        ).start() if child is None else None
+        if child is None:
+            threading.Thread(target=controls, daemon=True).start()
         try:
             emit(
                 {

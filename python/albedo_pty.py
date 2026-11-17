@@ -286,7 +286,6 @@ def main() -> int:
         )
     except Exception:
         os.close(master_fd)
-        os.close(slave_fd)
         return 1
     finally:
         with contextlib.suppress(OSError):

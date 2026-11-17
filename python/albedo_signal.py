@@ -10,22 +10,22 @@ verdict.
 
 from __future__ import annotations
 
-import signal
-import threading
-
 import asyncio
 import json
 import os
+import signal
 import sys
+import threading
+from collections.abc import Mapping
 
-import albedo_proc
 import albedo_identity
+import albedo_proc
 
 TERM_MS = 250
 KILL_MS = 1000  # the supervisor's remaining budget is short: this is the last resort
 
 
-def budget(request: dict, name: str, default: int) -> float:
+def budget(request: Mapping[str, object], name: str, default: int) -> float:
     """Seconds for one ladder step, clamped to something a caller can wait for."""
     value = request.get(name, default)
     return (
@@ -79,7 +79,7 @@ async def supervise_async(request: object) -> dict[str, object]:
     return {
         "targets": [
             {**ending.as_json(), "label": spec.get("label")}
-            for spec, ending in zip(specs, endings)
+            for spec, ending in zip(specs, endings, strict=True)
         ]
     }
 

@@ -156,7 +156,8 @@ class Commands:
                 self._settle(process)
             self._processes.clear()
 
-    def _settle(self, process: subprocess.Popen[bytes]) -> None:
+    @staticmethod
+    def _settle(process: subprocess.Popen[bytes]) -> None:
         await_stopped(process.pid)
         process.wait(timeout=2)
 

@@ -342,10 +342,11 @@ def send_signal(group: Group, sig: int) -> str | None:
 
 async def settled(live: dict[int, Group], window: float) -> dict[int, Group]:
     """The groups still alive after one shared wait, so batches share a deadline."""
-    deadline = asyncio.get_running_loop().time() + window
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + window
     while True:
         remaining = {pgid: group for pgid, group in live.items() if alive(group)}
-        if not remaining or asyncio.get_running_loop().time() >= deadline:
+        if not remaining or loop.time() >= deadline:
             return remaining
         await asyncio.sleep(PROBE_INTERVAL)
 
@@ -360,7 +361,7 @@ async def terminate(
     for sig, window in ((signal.SIGTERM, term), (signal.SIGKILL, kill)):
         for pgid, group in live.items():
             failure = send_signal(group, sig)
-            sent[pgid].append(signal.Signals(sig).name)
+            sent[pgid].append(sig.name)
             if failure is not None:
                 failures[pgid].append(failure)
         live = await settled(live, window)

@@ -115,13 +115,14 @@ def _split(text: str, plain: str, separator: str) -> list[tuple[str, str]]:
 
 def _stage(text: str) -> tuple[list[str], dict[str, str]]:
     """One pipeline stage's argv and the NAME=value words before it."""
-    words, env = shlex.split(text), {}
-    while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
-        name, _, value = words.pop(0).partition("=")
+    argv = shlex.split(text)
+    env: dict[str, str] = {}
+    for index, word in enumerate(argv):
+        if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", word):
+            return argv[index:], env
+        name, _, value = word.partition("=")
         env[name] = value
-    if not words:
-        raise ValueError("a stage with no program")
-    return words, env
+    raise ValueError("a stage with no program")
 
 
 def translate(script: str) -> str | None:
