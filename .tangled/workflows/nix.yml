@@ -19,10 +19,16 @@ environment:
 
 steps:
   - name: evaluate every system
-    command: nix flake check --all-systems --no-build
+    command:
+      nix flake check --all-systems --no-build --option
+      allow-import-from-derivation false
   - name: evaluate default.nix
-    command: nix-instantiate default.nix -A default
+    command:
+      nix-instantiate default.nix -A default --option
+      allow-import-from-derivation false
   - name: run checks
     command: nix flake check -L
   - name: build albedo
-    command: nix build -L .#albedo
+    command:
+      nix build -L .#albedo .#albedo-lint .#albedo_sdk.library
+      .#albedo_sqlite.library .#albedo_ext_mcp.library

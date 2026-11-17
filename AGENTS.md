@@ -51,6 +51,11 @@ express, and move what Gleam can express when you change an Erlang module. See
 Do not add dependencies unless asked. Use `gleam add` or `gleam add --dev` for
 Gleam packages. Do not edit the generated `manifest.toml` by hand.
 
+Keep a `package.nix` beside each first-party `gleam.toml` and use the shared
+`mkGleamPackage` helper. Follow
+[workspace Nix builds](robot-docs/workspace-packages.md#nix) for discovery,
+overrides, and dependency artifact reuse.
+
 Use the tools supplied by `nix develop`. In particular, keep Go and gopls from
 the same pinned toolchain. The declared versions and settings live in
 [gleam.toml](apps/albedo/gleam.toml), [pyproject.toml](pyproject.toml), and the

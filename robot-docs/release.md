@@ -16,6 +16,21 @@ The build produces an AppImage and deb, rpm, and Arch packages.
 paths. [AppRun](../release/appimage/AppRun) supplies the AppImage environment.
 The [daemon launcher](../release/albedo-daemon) runs the bundled shipment.
 
+## Nix packages
+
+[The daemon module](../apps/albedo/package.nix) selects its explicit
+[shipment builder](../apps/albedo/shipment.nix). It materializes the top-level
+Python tree, installs renderer and usage helpers, and seals the shipment after
+fixup. [The lint module](../tools/lint/package.nix) selects its own executable
+shipment. The public `default`, `albedo`, `albedo-server`, `daemon`, client, and
+web outputs retain their names. [default.nix](../default.nix) exposes the same
+flake outputs through flake-compat.
+
+[The Nix workflow](../.tangled/workflows/nix.yml) evaluates every system and the
+compatibility entrypoint, runs package checks, and builds Albedo, lint, and
+representative production libraries. Shared package ownership and source
+selection are described in [workspace Nix builds](workspace-packages.md#nix).
+
 ## Testing
 
 [release/smoke.sh](../release/smoke.sh) installs an artifact in a container,

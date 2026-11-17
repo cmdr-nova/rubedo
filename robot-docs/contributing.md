@@ -77,6 +77,13 @@ its `gleam.toml`, and re-lock a refused manifest with `test/packages.sh sync`,
 never by hand. Restart the daemon after a change confined to a package, as the
 note at the top of this page says.
 
+Keep a `package.nix` beside every first-party `gleam.toml`. Call the shared
+`mkGleamPackage` helper and keep package overrides colocated. Discovery imports
+only that filename under `apps`, `packages`, `extensions`, and `tools`. Reuse
+the shared Hex build and production library graph. Never seed the package under
+test or include dependency tests in production library inputs. See
+[workspace Nix builds](workspace-packages.md#nix).
+
 The SDK is the package `albedo_sdk`, and its modules are `albedo_sdk/*`
 ([current packages](workspace-packages.md#current-packages)). A module moved out
 of albedo's `src/` with its name kept leaves a stale beam in albedo's build

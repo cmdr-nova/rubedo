@@ -4,6 +4,7 @@
   callPackage,
   gleam,
   beamPackages,
+  rebar3,
   python311,
   bash,
   coreutils,
@@ -14,10 +15,7 @@
   usageCore,
 }: let
   inherit (beamPackages) erlang;
-  # esqlite loads the pc plugin during its Rebar3 build, which cannot fetch
-  # plugins from Hex inside the Nix sandbox.
-  rebar3 = beamPackages.rebar3WithPlugins {plugins = [beamPackages.pc];};
-  workspace = callPackage ./workspace-packages.nix {};
+  workspace = callPackage ../../nix/packages/workspace-packages.nix {};
   daemonSource = lib.fileset.toSource {
     root = ../..;
     fileset = lib.fileset.unions [
@@ -30,11 +28,11 @@
       (lib.fileset.fileFilter (file: !file.hasExt "pyc") ../../apps/albedo/priv)
     ];
   };
-  deps = callPackage ./gleam-deps.nix {} (builtins.fromTOML (builtins.readFile ../../apps/albedo/manifest.toml));
+  deps = callPackage ../../nix/packages/gleam-deps.nix {} (builtins.fromTOML (builtins.readFile ../../apps/albedo/manifest.toml));
 in
   stdenv.mkDerivation {
     pname = "albedo-server";
-    version = "1.0.0";
+    inherit (builtins.fromTOML (builtins.readFile ./gleam.toml)) version;
     src = daemonSource;
     sourceRoot = "source/apps/albedo";
     nativeBuildInputs = [gleam erlang rebar3 makeWrapper];

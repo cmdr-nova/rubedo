@@ -3,6 +3,7 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    import-tree.url = "github:vic/import-tree";
     flake-parts.url = "github:hercules-ci/flake-parts";
     home-manager = {
       url = "github:nix-community/home-manager";
@@ -41,6 +42,7 @@
       ];
 
       imports = [
+        (inputs.import-tree.filter (path: builtins.baseNameOf path == "package.nix") [./apps ./packages ./extensions ./tools])
         ./nix
         inputs.treefmt-nix.flakeModule
       ];

@@ -19,12 +19,13 @@
   callPackage,
   gleam,
   beamPackages,
+  projects,
 }: let
-  workspace = callPackage ./workspace-packages.nix {};
+  workspace = callPackage ../packages/workspace-packages.nix {};
   # esqlite, which sqlight wraps, loads the pc plugin during its Rebar3 build,
   # which cannot fetch plugins from Hex inside the Nix sandbox.
-  rebar3 = beamPackages.rebar3WithPlugins {plugins = [beamPackages.pc];};
-  gleamDeps = callPackage ./gleam-deps.nix {};
+  rebar3 = beamPackages.rebar3WithPlugins {plugins = lib.unique (lib.concatMap (project: project.rebarPlugins or []) (lib.attrValues projects));};
+  gleamDeps = callPackage ../packages/gleam-deps.nix {};
   nativeBuildInputs = [gleam beamPackages.erlang rebar3];
   readToml = file: builtins.fromTOML (builtins.readFile file);
   rootHex =
@@ -79,7 +80,8 @@
   pathDeps = dir:
     lib.filter (d: d.spec ? path)
     (lib.mapAttrsToList (name: spec: {inherit name spec;}) ((readToml (dir + "/gleam.toml")).dependencies or {}));
-  libraryOf = dir: let
+  libraryOf = dir: libraries.${relative dir};
+  buildLibrary = dir: let
     config = readToml (dir + "/gleam.toml");
     deps = map (d: {
       inherit (d) name;
@@ -115,17 +117,19 @@
         runHook postInstall
       '';
     };
-  libraries = lib.listToAttrs (map (dir: lib.nameValuePair (relative dir) (libraryOf dir))
-    (lib.concatMap (name: let
-      dir = workspace.dir name;
-      manifest = readToml (dir + "/manifest.toml");
-    in
-      map (p: dir + "/${p.path}") (lib.filter (p: p.source == "local") manifest.packages))
-    workspace.names));
+  libraryPaths = lib.unique (lib.concatMap (project: let
+    inherit (project) dir;
+    manifest = readToml (dir + "/manifest.toml");
+  in
+    [(relative dir)]
+    ++ map (p: relative (dir + "/${p.path}"))
+    (lib.filter (p: p.source == "local") manifest.packages))
+  (lib.attrValues projects));
+  libraries = lib.genAttrs libraryPaths (path: buildLibrary (workspace.repo + "/${path}"));
 
-  build = name: let
-    dir = workspace.dir name;
+  build = dir: let
     config = readToml (dir + "/gleam.toml");
+    inherit (config) name;
     manifestFile = dir + "/manifest.toml";
     locked = (readToml manifestFile).packages;
     # The path dependencies its manifest locks, transitive ones included, by
@@ -176,11 +180,11 @@
         gleam export package-interface --out $out/package-interface.json
         runHook postInstall
       '';
+      passthru.library = libraryOf dir;
       meta = {
         description = config.description or "albedo workspace Gleam package ${name}";
         license = map lib.meta.getLicenseFromSpdxId config.licences;
         platforms = lib.platforms.unix;
       };
     };
-in
-  lib.genAttrs workspace.names build // {workspace-hex = hex;}
+in {inherit build libraries hex rebar3;}

@@ -638,18 +638,24 @@ a stale copy. Build through it in any new launcher instead of calling
 
 ## Nix
 
-[workspace-packages.nix](../nix/packages/workspace-packages.nix) lists every
-directory under `packages/` or `extensions/` that holds a `gleam.toml`.
-[workspace.nix](../nix/packages/workspace.nix) builds each one on its own
-manifest with warnings as errors, checks its formatting, runs its tests, and
+[flake.nix](../flake.nix) uses the pinned `import-tree` input to discover only
+`package.nix` modules under `apps/`, `packages/`, `extensions/`, and `tools/`.
+Each module sits beside its project's `gleam.toml` and calls
+[mkGleamPackage](../nix/lib/mkGleamPackage.nix). The helper reads the package
+name from `gleam.toml` unless the module supplies a compatible output name.
+[nix/lib/default.nix](../nix/lib/default.nix) supplies the shared builder
+through flake-parts and gathers each project's outputs and Rebar plugins.
+
+[workspace.nix](../nix/lib/workspace.nix) builds each library and extension on
+its own manifest with warnings as errors, checks formatting, runs tests, and
 installs its `ebin` and `package-interface.json`. Its source is rooted at the
-repository and unpacked at the package's own directory. It holds the package's
-own files and the `gleam.toml`, `src` and `priv` of each path dependency its
-manifest locks, at that dependency's manifest path. A workspace package's
-`../albedo_protect` and the patched `../../vendor/mist` both resolve in the
-sandbox as they do in a checkout. [default.nix](../nix/packages/default.nix)
-exposes each as `packages.<name>` and `checks.<name>`, so
-`nix build .#aws_sigv4` builds one and `nix flake check` tests all of them.
+repository and unpacked at the package's own directory. It includes the
+package's own files and the `gleam.toml`, `src`, and `priv` of each locked path
+dependency at its manifest path. Relative workspace and vendored paths resolve
+as they do in a checkout. Each module exposes `packages.<name>` and
+`checks.<name>`, so `nix build .#aws_sigv4` builds one and `nix flake check`
+tests all of them. `packages.<name>.library` exposes the production-only library
+for standalone builds, such as `nix build .#albedo_sdk.library`.
 
 A package's check compiles only the package itself. Its dependencies are
 explicit inputs:
@@ -664,20 +670,24 @@ explicit inputs:
   `gleam compile-package --no-dev` against the libraries of its own
   dependencies. It never reads tests, so a change to a package's tests rebuilds
   only that package's check, and a change to its `src` rebuilds every dependent.
+  A single lazy attribute set memoizes these derivations by canonical
+  repository-relative path for every project in a system. Dependency derivations
+  and compiler inputs remain explicit inputs to each library.
 
-The Hex build has rebar3 with the `pc` plugin, which the NIF build of esqlite,
-under sqlight, loads, so a package may depend on sqlight as `albedo_sqlite`
-does. Rebar3 Hex packages such as mist's `hpack_erl` build offline the same way.
+The [SQLite module](../packages/albedo_sqlite/package.nix) supplies the `pc`
+plugin to the shared Rebar toolchain, which the NIF build of esqlite, under
+sqlight, loads, so a package may depend on sqlight as `albedo_sqlite` does.
+Rebar3 Hex packages such as mist's `hpack_erl` build offline the same way.
 `albedo_sdk` depends on the patched mist under `vendor/`, so its check proves
 that a vendored path dependency builds.
 
-[daemon.nix](../nix/packages/daemon.nix) compiles the packages from source as
-path dependencies. Its source includes each package's `gleam.toml` and `src`
-only, so a change to a package's tests does not rebuild the daemon.
+[the daemon shipment](../apps/albedo/shipment.nix) compiles the packages from
+source as path dependencies. Its source includes each package's `gleam.toml` and
+`src` only, so a change to a package's tests does not rebuild the daemon.
 [gleam-deps.nix](../nix/packages/gleam-deps.nix) stages a manifest's Hex
 packages for the offline build and touches each path dependency's fingerprint,
 so gleam does not try to resolve versions over the network. The daemon, the
-packages, and [albedo-lint](../nix/packages/albedo-lint.nix) share it.
+packages, and [lint shipment](../tools/lint/shipment.nix) share it.
 
 A flake sees only files that git tracks. Add a new package's files to git before
 building it with Nix.
@@ -767,7 +777,10 @@ libraries use `../../packages/<library>`, and the daemon depends on it through
    `description`, `licences`, `gleam`, and `target = "erlang"`. Name another
    workspace package it needs as `<other> = { path = "../<other>" }`. Add
    `src/<name>.gleam`, `test/<name>_test.gleam` with a `gleeunit` `main`, and a
-   `.gitignore` holding `/build`.
+   `.gitignore` holding `/build`. Add a colocated `package.nix` following
+   [albedo_protect](../packages/albedo_protect/package.nix), with the project's
+   repository-relative path as its `gleamProjects` key. Keep package-specific
+   overrides in that module.
 2. Add `<name> = { path = "../../packages/<name>" }` to `apps/albedo/gleam.toml`
    and run `gleam deps download` in `apps/albedo`, so albedo locks whatever the
    package needs.
@@ -785,7 +798,7 @@ libraries use `../../packages/<library>`, and the daemon depends on it through
 6. Add the files to git, then run `nix build .#<name>`,
    `test/packages.sh check`, and the gate.
 
-Nix, the gate, and the lint need no edit for a new package.
+The shared Nix builder, gate, and lint need no edit for a new package.
 
 ## Naming and licence
 
@@ -805,4 +818,5 @@ package is the maintainers' decision.
 - [Change guidance](contributing.md)
 - [Gleam checks](gleam-lint.md)
 - [Test execution](testing.md)
+- [Release](release.md)
 - [Extensions](extensions.md)

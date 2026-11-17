@@ -1,5 +1,6 @@
 {
   imports = [
+    ./lib
     ./devShells.nix
     ./packages
     ./treefmt.nix

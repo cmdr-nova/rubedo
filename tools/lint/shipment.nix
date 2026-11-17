@@ -7,11 +7,11 @@
   makeWrapper,
   src,
 }: let
-  deps = callPackage ./gleam-deps.nix {} (builtins.fromTOML (builtins.readFile "${src}/manifest.toml"));
+  deps = callPackage ../../nix/packages/gleam-deps.nix {} (builtins.fromTOML (builtins.readFile (src + "/manifest.toml")));
 in
   stdenv.mkDerivation {
     pname = "albedo-lint";
-    inherit (builtins.fromTOML (builtins.readFile "${src}/gleam.toml")) version;
+    inherit (builtins.fromTOML (builtins.readFile (src + "/gleam.toml"))) version;
     inherit src;
     nativeBuildInputs = [gleam beamPackages.erlang makeWrapper];
     buildPhase = ''
