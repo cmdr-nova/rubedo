@@ -7,8 +7,8 @@ and [quota](quota.md) for consumers of those choices.
 
 ## Credentials
 
-[`credential_store`](../src/albedo/harness/sdk/credential_store.gleam) owns
-`creds.json` under the Albedo home. Its `accounts` section holds provider
+[`credential_store`](../packages/albedo_sdk/src/albedo/harness/sdk/credential_store.gleam)
+owns `creds.json` under the Albedo home. Its `accounts` section holds provider
 accounts, `providers` holds profile API keys, and `mcp` holds MCP credentials.
 The file can contain secrets, but account records also contain metadata. Its
 default write uses a temporary file with mode `0600`, syncs it, and renames it
@@ -18,8 +18,9 @@ into place. Mutations use the settings lock.
 before retiring the old files to backups. An unreadable credential store causes
 migration to fail rather than overwrite it. Under the same lock it then runs the
 step its caller passes:
-[`credentials.migrate`](../src/albedo/harness/sdk/credentials.gleam) passes
-[`account_migration.run`](../src/albedo/harness/sdk/account_migration.gleam),
+[`credentials.migrate`](../packages/albedo_sdk/src/albedo/harness/sdk/credentials.gleam)
+passes
+[`account_migration.run`](../packages/albedo_sdk/src/albedo/harness/sdk/account_migration.gleam),
 which turns saved profiles and keys into accounts once per home. The module
 merges saved profile keys into configuration on read. A nonempty key still in
 `config.json` takes precedence.
@@ -67,9 +68,9 @@ behavior. See [cache warming](cache-warming.md) for background eligibility,
 
 ## Accounts
 
-[`auth_accounts`](../src/albedo/harness/sdk/auth_accounts.gleam) builds the
-account projection used by the auth API. It includes saved OAuth and key
-accounts and environment key accounts, together with profiles that select or
+[`auth_accounts`](../packages/albedo_sdk/src/albedo/harness/sdk/auth_accounts.gleam)
+builds the account projection used by the auth API. It includes saved OAuth and
+key accounts and environment key accounts, together with profiles that select or
 rotate through them. The projection exposes account metadata, not the credential
 value. Environment accounts cannot be renamed through `rename_account`. A
 hand-edited key account without an ID, or without a label and a key that is a
@@ -83,9 +84,9 @@ endpoint produce `key_exists`. Conflicting identity content produces `conflict`.
 
 ## Typed key accounts
 
-[`key_accounts.gleam`](../src/albedo/harness/sdk/key_accounts.gleam) selects
-profile-bound key accounts for OpenAI, Anthropic-compatible, Perplexity, and
-Mistral model requests. `Profile` supplies the home, credential store, and
+[`key_accounts.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/key_accounts.gleam)
+selects profile-bound key accounts for OpenAI, Anthropic-compatible, Perplexity,
+and Mistral model requests. `Profile` supplies the home, credential store, and
 profile name. `select` returns an opaque `Account` snapshot with its identity,
 original endpoint, key, and label. Keep that snapshot beside the request client
 and pass it to `mark_limited` after a limit response. Do not rediscover the
@@ -103,7 +104,7 @@ different policy. Selection and affinity updates stay in the caller's process.
 
 Environment discovery reads the variables that the profile's account IDs name.
 OpenCode Go and Mistral also name their own variables. Other key stores ask a
-[`key_environment.KeyEnvironment`](../src/albedo/harness/sdk/key_environment.gleam)
+[`key_environment.KeyEnvironment`](../packages/albedo_sdk/src/albedo/harness/sdk/key_environment.gleam)
 that the caller passes in. The [runtime](../src/albedo/harness/runtime.gleam)
 composes one from the `KeyEnvironmentPlugin` lookups of every declared
 extension, quarantined ones included, and `runtime.key_environment` returns it.
@@ -133,11 +134,11 @@ cannot prevent an already selected request from using a subsequently deleted
 key.
 
 Environment and inline limits use the process registry in
-[`accounts.gleam`](../src/albedo/harness/sdk/accounts.gleam) rather than
-credential persistence. Environment marking rechecks the captured variable, and
-inline marking rechecks the profile credential. Inline resolution reloads its
-noted cooldown. Registry limits remain scoped by store and account identity, and
-affinity remains scoped by store and session.
+[`accounts.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/accounts.gleam)
+rather than credential persistence. Environment marking rechecks the captured
+variable, and inline marking rechecks the profile credential. Inline resolution
+reloads its noted cooldown. Registry limits remain scoped by store and account
+identity, and affinity remains scoped by store and session.
 
 Perplexity's
 [model account policy](../src/albedo/harness/extensions/perplexity/accounts.gleam)
@@ -166,14 +167,14 @@ source.
 
 ## Stored credentials and renewal
 
-[`credentials.gleam`](../src/albedo/harness/sdk/credentials.gleam) exposes
-opaque `Stored(a)` snapshots. Providers supply a decoder and retain their own
-credential types, identity rules, expiry policy, and HTTP protocol. Decoders use
-`lenient_text` for string fields that older stored credentials may hold as
-another type, and `/login` listings use `text` to read one string field from a
-raw credential. Both read a missing or non-string field as `""`. Account reads
-and binding do not establish session affinity. Ordering and affinity stay in the
-calling process. A separate read followed by binding is a snapshot, not a
+[`credentials.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/credentials.gleam)
+exposes opaque `Stored(a)` snapshots. Providers supply a decoder and retain
+their own credential types, identity rules, expiry policy, and HTTP protocol.
+Decoders use `lenient_text` for string fields that older stored credentials may
+hold as another type, and `/login` listings use `text` to read one string field
+from a raw credential. Both read a missing or non-string field as `""`. Account
+reads and binding do not establish session affinity. Ordering and affinity stay
+in the calling process. A separate read followed by binding is a snapshot, not a
 transaction across both operations.
 
 Login identity projections in
@@ -206,17 +207,18 @@ Keep the returned snapshot beside the transport that consumes it. `mark` and
 match. They do not mark a replacement credential. Inline and environment limits
 remain transient, with their source rechecked before recording a limit.
 Immutable labels and process-local served-account reporting survive the stream
-helper boundary. [`rotation.Pool`](../src/albedo/harness/sdk/rotation.gleam)
+helper boundary.
+[`rotation.Pool`](../packages/albedo_sdk/src/albedo/harness/sdk/rotation.gleam)
 owns retry budgets. Claude's one-time 401 renewal uses that owner without adding
 429 hopping.
 
-[`google_oauth.gleam`](../src/albedo/harness/sdk/google_oauth.gleam) shares
-Google's token protocol between model and service accounts. Provider modules
-retain project provisioning, entitlement checks, cache policy, and request
-encoding. [Quota](quota.md) uses typed provider projections and the same renewal
-path, without session selection or sign-in. Failed renewal retains the account
-for a failed-authentication reading when its stored access token remains usable
-as an input to the feed.
+[`google_oauth.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/google_oauth.gleam)
+shares Google's token protocol between model and service accounts. Provider
+modules retain project provisioning, entitlement checks, cache policy, and
+request encoding. [Quota](quota.md) uses typed provider projections and the same
+renewal path, without session selection or sign-in. Failed renewal retains the
+account for a failed-authentication reading when its stored access token remains
+usable as an input to the feed.
 
 Antigravity's
 [account policy](../src/albedo/harness/extensions/antigravity/accounts.gleam)
@@ -238,14 +240,15 @@ replaces the credential and clears the mark. Quota healing must not clear it.
 
 ## Sign-in
 
-[`oauth.gleam`](../src/albedo/harness/sdk/oauth.gleam) defines the sign-in
-declarations: `Login`, `Callback`, `DeviceFlow`, `Grant`, and `Keep`. Provider
-extensions own their token exchanges and account projection.
+[`oauth.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/oauth.gleam)
+defines the sign-in declarations: `Login`, `Callback`, `DeviceFlow`, `Grant`,
+and `Keep`. Provider extensions own their token exchanges and account
+projection.
 
-[`oauth_flows.gleam`](../src/albedo/harness/sdk/oauth_flows.gleam) runs
-sign-ins. Its `Service` is an opaque handle to one owner process. The daemon
-starts it in [`server.main`](../src/albedo/daemon/server.gleam), linked to the
-daemon, and passes it in `registry.Config.oauth`.
+[`oauth_flows.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/oauth_flows.gleam)
+runs sign-ins. Its `Service` is an opaque handle to one owner process. The
+daemon starts it in [`server.main`](../src/albedo/daemon/server.gleam), linked
+to the daemon, and passes it in `registry.Config.oauth`.
 [`http_auth`](../src/albedo/daemon/http_auth.gleam) is its only caller. It calls
 `start_identified`, `get_identified`, `input_identified`, and
 `cancel_identified` with that handle. Nothing finds the owner by name. Pass the
@@ -283,7 +286,8 @@ pasted callback URL. `authorize` sees `None`.
 An RFC 8628 `DeviceFlow` runs through
 [`albedo_oauth/device`](../packages/albedo_oauth/src/albedo_oauth/device.gleam).
 `oauth.device_start` encodes the request bodies and supplies the albedo parts:
-requests go through [`sdk/http`](../src/albedo/harness/sdk/http.gleam), so the
+requests go through
+[`sdk/http`](../packages/albedo_sdk/src/albedo/harness/sdk/http.gleam), so the
 flow's network route applies, and before each poll the flow reports the declared
 progress text and waits its interval, unscaled, or until submitted input wakes
 it. The provider's `credential` builds the account from the whole token
@@ -340,11 +344,11 @@ schedules or other non-human callers send are never held.
 
 ## Service and catalog reads
 
-[`credentials.gleam`](../src/albedo/harness/sdk/credentials.gleam) supplies
-typed read-only profile, stored-key, and service-section projections. Provider
-discovery does not establish session affinity. OAuth discovery can renew stored
-credentials or mint cached session tokens. Keep credential values out of
-diagnostics and public responses.
+[`credentials.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/credentials.gleam)
+supplies typed read-only profile, stored-key, and service-section projections.
+Provider discovery does not establish session affinity. OAuth discovery can
+renew stored credentials or mint cached session tokens. Keep credential values
+out of diagnostics and public responses.
 
 OpenAI catalog discovery permits anonymous requests and tries matching inline,
 saved, then environment keys. Perplexity discovery tries the active matching
@@ -354,8 +358,9 @@ endpoint-compatible selected saved keys, then its environment keys. These
 policies live in each provider's `accounts.gleam`, not in a universal resolver.
 
 Exa reads its `exa.apiKey` service section through `credentials.service`.
-[`http.gleam`](../src/albedo/harness/sdk/http.gleam) sends ordinary GET and JSON
-POST requests with explicit request and connect timeouts, through
+[`http.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/http.gleam) sends
+ordinary GET and JSON POST requests with explicit request and connect timeouts,
+through
 [`albedo_http/buffered`](../packages/albedo_http/src/albedo_http/buffered.gleam)
 under the caller's route. Streaming, provider status interpretation, and
 authentication policy remain with their existing owners. MCP credentials retain

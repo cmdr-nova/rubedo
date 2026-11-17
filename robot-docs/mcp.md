@@ -46,7 +46,7 @@ sends. A token response must name the `bearer` type, case-insensitively, or
 leave `token_type` out; any other value, including one that is not a string,
 refuses the token. Refreshes of one server are single-flight within the daemon.
 Record updates hold the settings lock through
-[`sdk/settings_documents`](../src/albedo/harness/sdk/settings_documents.gleam).
+[`sdk/settings_documents`](../packages/albedo_sdk/src/albedo/harness/sdk/settings_documents.gleam).
 
 ## Tools and lifecycle
 
@@ -164,8 +164,8 @@ configured server name. See `editor_extension` and `prepare_editor` in
 [ACP](acp.md).
 
 The shared server configuration types live in
-[`sdk/editor_mcp`](../src/albedo/harness/sdk/editor_mcp.gleam). `prepare_editor`
-calls `Preparation.editor_overlay`, which the host binds to
+[`sdk/editor_mcp`](../packages/albedo_sdk/src/albedo/harness/sdk/editor_mcp.gleam).
+`prepare_editor` calls `Preparation.editor_overlay`, which the host binds to
 [`acp_overlay.resolve`](../src/albedo/daemon/acp_overlay.gleam). It authorizes
 the marker and captures catalogue lookup and save operations for that revision.
 The attachment owner rejects a save after the overlay changes. Keep this

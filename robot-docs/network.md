@@ -2,8 +2,8 @@
 
 The `network` settings section sends outbound connections directly or through a
 named proxy, for everything or per service.
-[`sdk/network`](../src/albedo/harness/sdk/network.gleam) declares the section,
-parses its values, and resolves a service's route.
+[`sdk/network`](../packages/albedo_sdk/src/albedo/harness/sdk/network.gleam)
+declares the section, parses its values, and resolves a service's route.
 [`core_settings`](../src/albedo/daemon/core_settings.gleam) registers it beside
 the daemon's other sections, so `/config` lists it under Tools. This is separate
 from the inbound [OpenAI-compatible proxy](proxy.md).
@@ -65,10 +65,10 @@ A route is the [`albedo_http`](workspace-packages.md) package's
 or a `Proxy` with its scheme, host, and port. `sdk/network` owns only the policy
 that picks one. The client never looks a route up; its caller passes one in.
 
-[`network_context`](../src/albedo/harness/sdk/network_context.gleam) keeps the
-route for the calling process. `routed(service, run)` resolves and runs under a
-service's route; a spawned worker keeps its caller's route through `carried`,
-which is also the `carry` a
+[`network_context`](../packages/albedo_sdk/src/albedo/harness/sdk/network_context.gleam)
+keeps the route for the calling process. `routed(service, run)` resolves and
+runs under a service's route; a spawned worker keeps its caller's route through
+`carried`, which is also the `carry` a
 [parallel map](../packages/albedo_process/src/albedo_process/parallel.gleam)
 takes in `map_carrying`. `connection_options()` turns the current route, with
 albedo's trusted roots, into the options a connection opens with. The roots are
@@ -76,9 +76,9 @@ the host's: core's [trust policy](../src/albedo/harness/trust.gleam) keeps the
 OS store without the roots albedo blocks, and the host lends them through
 [host resources](runtime.md#host-resources), which `connection_options` reads
 each time a connection opens;
-[`sdk/http`](../src/albedo/harness/sdk/http.gleam), MCP's HTTP transport, and
-Codex image generation pass it. `transport()` adds the provider budget cap to
-those options for the stream pump
+[`sdk/http`](../packages/albedo_sdk/src/albedo/harness/sdk/http.gleam), MCP's
+HTTP transport, and Codex image generation pass it. `transport()` adds the
+provider budget cap to those options for the stream pump
 [`albedo_model_stream/http`](../packages/albedo_model_stream/src/albedo_model_stream/http.gleam),
 which takes them as an argument and reads no route itself. Build either in the
 process that sends, since a route belongs to the calling process. `sdk/http`
@@ -89,10 +89,11 @@ streaming client, and verifies HTTPS against those roots either way. Do not set
 process-wide proxy environment variables or the global `httpc` proxy to route
 one service.
 
-[`extension`](../src/albedo/harness/sdk/extension.gleam) routes model provider
-requests, streams, catalogs, and search by extension id. [Quota](quota.md) and
-[`oauth_flows`](../src/albedo/harness/sdk/oauth_flows.gleam) route polls and
-sign-in exchanges the same way. The client's
+[`extension`](../packages/albedo_sdk/src/albedo/harness/sdk/extension.gleam)
+routes model provider requests, streams, catalogs, and search by extension id.
+[Quota](quota.md) and
+[`oauth_flows`](../packages/albedo_sdk/src/albedo/harness/sdk/oauth_flows.gleam)
+route polls and sign-in exchanges the same way. The client's
 [connection coordinator](../packages/albedo_http/src/albedo_http/connect.gleam)
 negotiates the tunnel before destination TLS, and pool keys distinguish routes.
 The Discord helper and Colab's SSH bridge get the route as

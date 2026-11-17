@@ -51,9 +51,9 @@ The modules in that directory divide the work as follows:
   `python` tool: its schema, its instructions, a call's journaled execution, and
   the recovery of an interrupted call. Cell source that shows token-stream
   corruption is elided from replay before a model sees it again:
-  [`sdk/python_repair`](../src/albedo/harness/sdk/python_repair.gleam) owns the
-  verdict and the note, the loop applies it (`loop.replay_repair`) to the
-  history it projects and the calls it sends back, and
+  [`sdk/python_repair`](../packages/albedo_sdk/src/albedo/harness/sdk/python_repair.gleam)
+  owns the verdict and the note, the loop applies it (`loop.replay_repair`) to
+  the history it projects and the calls it sends back, and
   [`replay.rewrite_tool_input`](../packages/albedo_model/src/albedo_model/replay.gleam)
   rewrites the calls of every protocol, Bedrock Converse blocks included,
   leaving every other item the same term.
@@ -64,8 +64,8 @@ The modules in that directory divide the work as follows:
 - [`kernel/place`](../src/albedo/harness/kernel/place.gleam) tells the model
   where a remote session's kernel runs. Remote kernels reach their host through
   core's [`ssh`](../src/albedo/harness/ssh.gleam), which answers with the SDK's
-  [`sdk/hosts`](../src/albedo/harness/sdk/hosts.gleam) values; extensions reach
-  hosts only through the `hosts`
+  [`sdk/hosts`](../packages/albedo_sdk/src/albedo/harness/sdk/hosts.gleam)
+  values; extensions reach hosts only through the `hosts`
   [capability](extensions.md#extension-capabilities).
 - [`kernel/transfer`](../src/albedo/harness/kernel/transfer.gleam) declares the
   kernel tables for session transfer. `daemon/transfer.adapters` lists it after
@@ -76,7 +76,8 @@ The modules in that directory divide the work as follows:
   observation and recorded process ownership to the run and agents extensions,
   through the `kernel_jobs` and `kernel_resources`
   [capabilities](extensions.md#extension-capabilities) they build. The types
-  those carry are in [`sdk/kernel`](../src/albedo/harness/sdk/kernel.gleam).
+  those carry are in
+  [`sdk/kernel`](../packages/albedo_sdk/src/albedo/harness/sdk/kernel.gleam).
 - [`kernel/cell_codec`](../src/albedo/harness/kernel/cell_codec.gleam) encodes
   the stored form of a cell's outcome and trace. It reads every shape earlier
   daemons wrote.

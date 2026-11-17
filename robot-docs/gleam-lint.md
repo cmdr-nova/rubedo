@@ -221,10 +221,11 @@ no `CREATE TABLE` in a module under the extension's directory makes. Extensions
 that share a directory share its created tables. Two entries are allowed
 explicitly, each with its reason in the rule's `adopted` list: `links` declares
 `workspace_links`, whose schema core
-[`sdk/links`](../src/albedo/harness/sdk/links.gleam) owns because core reads
-link groups for memory and work, while the links extension initialises the table
-and is its only writer. `rolling` declares `rolling_compaction_observation`, a
-table it created in earlier releases, so that its migration may drop it.
+[`sdk/links`](../packages/albedo_sdk/src/albedo/harness/sdk/links.gleam) owns
+because core reads link groups for memory and work, while the links extension
+initialises the table and is its only writer. `rolling` declares
+`rolling_compaction_observation`, a table it created in earlier releases, so
+that its migration may drop it.
 
 A [SQL tokenizer](../tools/lint/src/albedo_lint/sql.gleam) reads the text. It
 skips `--` and `/* */` comments. It reads `"quoted"`, `` `backtick` ``, and
@@ -316,17 +317,18 @@ the reads.
 [`capability_table.gleam`](../tools/lint/src/albedo_lint/capability_table.gleam)
 reads what the rule knows about the SDK from the SDK's source, so the rule and
 the host gate read one table. It parses
-[`sdk/capability`](../src/albedo/harness/sdk/capability.gleam) for the
-`Capability` constructors and the `fields`, `functions`, and `session_functions`
-constants. It parses every module under `albedo/harness/sdk/`, each module
-outside the SDK that defines a type a public SDK argument names, and each
-context's module. The SDK names no core module, so the second set holds only
-workspace packages' modules. It finds each by module path, wherever its source
-lives, and [stops the lint](#code-in-workspace-packages) when the capabilities
-are missing. The context types are the types `fields` names, such as
-`host.Context`, `extension.Daemon`, and `transfer.BindingsContext`, resolved to
-the module that defines each, together with `storage.Storage` and every public
-record among those modules with a field that holds one, such as `hook.Context`,
+[`sdk/capability`](../packages/albedo_sdk/src/albedo/harness/sdk/capability.gleam)
+for the `Capability` constructors and the `fields`, `functions`, and
+`session_functions` constants. It parses every module under
+`albedo/harness/sdk/`, each module outside the SDK that defines a type a public
+SDK argument names, and each context's module. The SDK names no core module, so
+the second set holds only workspace packages' modules. It finds each by module
+path, wherever its source lives, and
+[stops the lint](#code-in-workspace-packages) when the capabilities are missing.
+The context types are the types `fields` names, such as `host.Context`,
+`extension.Daemon`, and `transfer.BindingsContext`, resolved to the module that
+defines each, together with `storage.Storage` and every public record among
+those modules with a field that holds one, such as `hook.Context`,
 `command.Invocation`, and `compaction.Context`. A context without a capability
 field is still a context, so a field added to it later is gated where its
 callbacks already are. A public constructor or function argument whose type is a

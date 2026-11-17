@@ -3,23 +3,23 @@
 Compaction changes the conversation projected into a model request. The durable
 transcript remains the source for text history, but tool-output image payloads
 can be elided. The strategy interface and request preparation live in
-[`compaction.gleam`](../src/albedo/harness/sdk/compaction.gleam). The
-[context inspector](context.md) reports the prepared request and its compaction
-observation.
+[`compaction.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/compaction.gleam).
+The [context inspector](context.md) reports the prepared request and its
+compaction observation.
 
 ## Request preparation
 
 A `Strategy` supplies `project` and `compact`. Projection reads saved strategy
 state without writing it or calling a model.
-[`prepare`](../src/albedo/harness/sdk/compaction.gleam) projects the history,
-applies notes layers, and compacts when the strategy says the projection is due
-or the request forces compaction. It compacts at most once per request, then
-projects again. Errors propagate to the caller.
+[`prepare`](../packages/albedo_sdk/src/albedo/harness/sdk/compaction.gleam)
+projects the history, applies notes layers, and compacts when the strategy says
+the projection is due or the request forces compaction. It compacts at most once
+per request, then projects again. Errors propagate to the caller.
 
-[`triggered`](../src/albedo/harness/sdk/compaction.gleam) triggers a forced
-compaction regardless of capacity. Otherwise it compares the request's size with
-a percentage of known capacity. Without capacity it does not trigger
-automatically.
+[`triggered`](../packages/albedo_sdk/src/albedo/harness/sdk/compaction.gleam)
+triggers a forced compaction regardless of capacity. Otherwise it compares the
+request's size with a percentage of known capacity. Without capacity it does not
+trigger automatically.
 
 Every strategy sizes through `Context.sizing` (`compaction.Sizing`); none turns
 lengths into tokens itself. A request's size is the provider's count when its
@@ -40,12 +40,13 @@ estimate used (see [the context inspector](context.md)).
 Each strategy's observation names where it compacts as `trigger_tokens`, in the
 same measure as the observation size's `tokens`. For `rolling`, `snapcompact`
 and `coding-lcm` it is their share of the window rounded up to a whole token,
-the boundary [`triggered`](../src/albedo/harness/sdk/compaction.gleam) compares
-against; for `persistent-agent` it is `foldTokens`, or 85% of a smaller window.
-The full and summary context views both carry it, and it is null until a request
-has been observed. The context meter draws compaction at that point and counts
-the tokens left until it, and draws neither when the strategy reports none.
-Clients must not derive the point from the window themselves.
+the boundary
+[`triggered`](../packages/albedo_sdk/src/albedo/harness/sdk/compaction.gleam)
+compares against; for `persistent-agent` it is `foldTokens`, or 85% of a smaller
+window. The full and summary context views both carry it, and it is null until a
+request has been observed. The context meter draws compaction at that point and
+counts the tokens left until it, and draws neither when the strategy reports
+none. Clients must not derive the point from the window themselves.
 
 `persistent-agent` and `coding-lcm` size their tails, chunk checks, pressure
 relief and merge guards the same way. `persistent-agent` starts a fold only on
@@ -84,9 +85,9 @@ as a terminal emulator. Frames count scalars, including combining marks and
 joiners, independently. Nonpositive advance, width, or row count, or a frame
 with no cells, returns no pages. `render_frames` writes every missing chunk to
 one scratch directory and renders them in one
-[`sdk/renderer`](../src/albedo/harness/sdk/renderer.gleam) run. Input names sort
-in chunk order. `sdk/renderer` finds the binary, sets the 30-second timeout and
-runs it through
+[`sdk/renderer`](../packages/albedo_sdk/src/albedo/harness/sdk/renderer.gleam)
+run. Input names sort in chunk order. `sdk/renderer` finds the binary, sets the
+30-second timeout and runs it through
 [`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam).
 
 The other strategies have their own state and configuration in
@@ -162,17 +163,18 @@ keeps the provider's cache and reuses its reported count. See
 
 ## Summary failures and progress
 
-[`reply_text`](../src/albedo/harness/sdk/compaction.gleam) rejects an empty
-summarizer reply and detects replies that stopped before finishing. A long reply
-cut at its output limit is kept as a `Summary` with `cut_off` set, and its text
-ends with a closing note for the reader. Code decides on the flag, never on the
-note. A summary combined from parts is `cut_off` when any part was, even when
-the reply that combined them finished. `persistent-agent` discards a
-consolidation merge marked `cut_off`, because the merge lost its end and would
-replace complete memories. LCM graph nodes and pending memories store the flag
-in a `cut_off` column, and a forced `persistent-agent` fold re-forms any cut-off
-leaf from its rows. Nodes written before that column were marked once, when it
-was added, by whether their text ends with the note.
+[`reply_text`](../packages/albedo_sdk/src/albedo/harness/sdk/compaction.gleam)
+rejects an empty summarizer reply and detects replies that stopped before
+finishing. A long reply cut at its output limit is kept as a `Summary` with
+`cut_off` set, and its text ends with a closing note for the reader. Code
+decides on the flag, never on the note. A summary combined from parts is
+`cut_off` when any part was, even when the reply that combined them finished.
+`persistent-agent` discards a consolidation merge marked `cut_off`, because the
+merge lost its end and would replace complete memories. LCM graph nodes and
+pending memories store the flag in a `cut_off` column, and a forced
+`persistent-agent` fold re-forms any cut-off leaf from its rows. Nodes written
+before that column were marked once, when it was added, by whether their text
+ends with the note.
 
 A `Summary` also names the provider request whose reply is its text, in
 `written_by`: the `provider_requests` row the loop recorded for the call, or the
@@ -198,9 +200,11 @@ preparation after the strategy commits.
 tool-output images with a marker while retaining their text. Unreferenced
 payloads are then released. User uploads are excluded from that cleanup. The
 same module implements age-based tool-image expiry, and runs the payload reads
-and inserts that [`sdk/images`](../src/albedo/harness/sdk/images.gleam) exposes
-([core table operations](extensions.md#core-table-operations)). A transcript row
-or a saved summary does not guarantee continued access to an image payload.
+and inserts that
+[`sdk/images`](../packages/albedo_sdk/src/albedo/harness/sdk/images.gleam)
+exposes ([core table operations](extensions.md#core-table-operations)). A
+transcript row or a saved summary does not guarantee continued access to an
+image payload.
 
 ## Related pages
 

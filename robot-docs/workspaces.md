@@ -7,8 +7,8 @@ separate checkouts that can supply a workspace.
 ## Locations
 
 A location is the SDK's value
-([`sdk/location`](../src/albedo/harness/sdk/location.gleam)), and every check
-that reads a disk or a host is core's
+([`sdk/location`](../packages/albedo_sdk/src/albedo/harness/sdk/location.gleam)),
+and every check that reads a disk or a host is core's
 ([`locations`](../src/albedo/harness/locations.gleam)). `location.parse` accepts
 local strings beginning with `/` or `~`, and remote locations of the form
 `[user@]host:/absolute/path`. Bracketed IPv6 addresses are supported. Remote
@@ -32,18 +32,18 @@ its life.
 
 Extensions reach these checks through the `hosts`
 [capability](extensions.md#extension-capabilities)
-([`sdk/hosts`](../src/albedo/harness/sdk/hosts.gleam)) on `extension.Daemon` and
-`extension.Preparation`: `observe` a host's cached probe, check whether a folder
-`exists`, and resolve a `workspace`. The links extension declares it to show
-members' presence. It is separate from `Remote`, which reaches sessions on other
-daemons.
+([`sdk/hosts`](../packages/albedo_sdk/src/albedo/harness/sdk/hosts.gleam)) on
+`extension.Daemon` and `extension.Preparation`: `observe` a host's cached probe,
+check whether a folder `exists`, and resolve a `workspace`. The links extension
+declares it to show members' presence. It is separate from `Remote`, which
+reaches sessions on other daemons.
 
 ## Linked workspaces
 
-[`links`](../src/albedo/harness/sdk/links.gleam) stores workspace group
-membership. Linked workspaces retain their own data while group readers can
-include the other members. Linking and unlinking are separate from creating a
-[worktree](worktrees.md).
+[`links`](../packages/albedo_sdk/src/albedo/harness/sdk/links.gleam) stores
+workspace group membership. Linked workspaces retain their own data while group
+readers can include the other members. Linking and unlinking are separate from
+creating a [worktree](worktrees.md).
 
 The links extension owns membership changes and session notifications. See its
 [service](../src/albedo/harness/extensions/links/service.gleam) and

@@ -18,15 +18,15 @@ Add capabilities through typed [plugins](plugins.md). Keep HTTP admission and
 wire encoding in daemon adapters, composition and kernel lifecycle in the
 [runtime](runtime.md), and feature state with its owning extension. The
 interfaces are defined in
-[`extension.gleam`](../src/albedo/harness/sdk/extension.gleam).
+[`extension.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/extension.gleam).
 
 Use the command's `Context.state` operations, typed SDK session operations, or
 supplied session callbacks to reach session behavior. Do not mutate a session's
 state from an extension. Resolve cross-extension dependencies from the
 applicable active selection, using
-[`host.Context`](../src/albedo/harness/sdk/host.gleam) or `extension.Daemon`
-rather than a captured installation registry. Declare each context capability
-the extension reads in its `uses`, and only those, as
+[`host.Context`](../packages/albedo_sdk/src/albedo/harness/sdk/host.gleam) or
+`extension.Daemon` rather than a captured installation registry. Declare each
+context capability the extension reads in its `uses`, and only those, as
 [extension capabilities](extensions.md#extension-capabilities) describes. See
 [commands](commands.md) and [extensions](extensions.md).
 
@@ -44,7 +44,7 @@ orchestration in Gleam. When a change touches an Erlang module, move what Gleam
 can express in the same change. Keep typed values through internal operations
 and encode JSON at the wire boundary. Do not encode an observation to JSON and
 parse it again to add fields. See
-[`command.StateOp`](../src/albedo/harness/sdk/command.gleam).
+[`command.StateOp`](../packages/albedo_sdk/src/albedo/harness/sdk/command.gleam).
 
 Carry a refusal as a typed value from the place that decides it. Daemon
 operations return a [`Refusal`](../src/albedo/daemon/refusal.gleam) variant, and
@@ -131,8 +131,8 @@ Do not make core depend on extension internals. Daemon, harness, and SDK modules
 reach extension behavior through plugin contracts in the active composition. The
 kernel runtime under [`albedo/harness/kernel`](../src/albedo/harness/kernel) is
 core-owned, and the skills catalog under
-[`albedo/harness/sdk/skills/`](../src/albedo/harness/sdk/skills) is SDK-owned.
-Extensions import only the parts the
+[`albedo/harness/sdk/skills/`](../packages/albedo_sdk/src/albedo/harness/sdk/skills)
+is SDK-owned. Extensions import only the parts the
 [SDK import contract](extensions.md#sdk-imports-and-native-bindings) allows.
 
 Keep discovery read-only. A catalog read must not boot Python, allocate managed
@@ -151,8 +151,8 @@ Give each allocated resource a cleanup owner. Use the owned preparation contract
 when a resource must survive handoff. A resource must establish its lifecycle
 monitors before reporting readiness, and adoption must finish before
 publication. Make close callbacks idempotent.
-[`sdk/worker.gleam`](../src/albedo/harness/sdk/worker.gleam) and
-[`composition.adopt`](../src/albedo/harness/extension/composition.gleam)
+[`sdk/worker.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/worker.gleam)
+and [`composition.adopt`](../src/albedo/harness/extension/composition.gleam)
 implement these contracts. Legacy managed callbacks do not acquire them
 automatically.
 
@@ -172,10 +172,11 @@ run outside the actor whose state operations they call. A handler that waits on
 its own actor deadlocks. See [commands](commands.md) and
 [`session.gleam`](../src/albedo/daemon/session.gleam).
 
-Use [`store.read` or `snapshot`](../src/albedo/harness/sdk/store.gleam) for pure
-observations. Keep mutations and read-modify-write work on the writer through
-`query`. Use `query_then` when an actor must remain responsive while a write
-commits. Publish the result after commit, not after enqueueing.
+Use
+[`store.read` or `snapshot`](../packages/albedo_sdk/src/albedo/harness/sdk/store.gleam)
+for pure observations. Keep mutations and read-modify-write work on the writer
+through `query`. Use `query_then` when an actor must remain responsive while a
+write commits. Publish the result after commit, not after enqueueing.
 
 Keep SDK mail insertion and stored-image writes on the connection supplied by
 the feature transaction. Notify clients after that transaction commits.
@@ -202,7 +203,7 @@ runtime's failed-stop fencing and result acknowledgment protocol. See the
 Register `stop_before_close` for resources that read the store on their own
 schedule. The stop callback runs on the writer and must not call the store. Keep
 resource shutdown within the store's lifecycle. See
-[`store.gleam`](../src/albedo/harness/sdk/store.gleam).
+[`store.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/store.gleam).
 
 `store.close` returns once every connection of the store is closed, so the next
 open or the [startup check](migrations.md#refusal) finds the database's files

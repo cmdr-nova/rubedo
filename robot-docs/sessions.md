@@ -77,15 +77,15 @@ The actor exposes `rewind` and history capture operations.
 [`history.gleam`](../src/albedo/daemon/history.gleam) owns durable forks and
 rewinds. Each runs in one store transaction. Read-only history folds, boundary
 snapshots, and session metadata reads live in
-[`sdk/history`](../src/albedo/harness/sdk/history.gleam), which daemon and
-extension readers share. Their statements run in core:
+[`sdk/history`](../packages/albedo_sdk/src/albedo/harness/sdk/history.gleam),
+which daemon and extension readers share. Their statements run in core:
 [`session_rows`](../src/albedo/daemon/session_rows.gleam) reads the `sessions`
 table and [`transcript_rows`](../src/albedo/daemon/transcript_rows.gleam) the
 transcript, as typed operations the store carries
 ([core table operations](extensions.md#core-table-operations)). Core code that
 already holds a connection calls them directly, such as `session_rows.read_info`
 and `transcript_rows.snapshot`. The stored row format lives in
-[`sdk/transcript_codec`](../src/albedo/harness/sdk/transcript_codec.gleam).
+[`sdk/transcript_codec`](../packages/albedo_sdk/src/albedo/harness/sdk/transcript_codec.gleam).
 Transcript writes stay in
 [`conversation.gleam`](../src/albedo/daemon/conversation.gleam). Extensions that
 index transcript rows by position follow a fork or a cut through

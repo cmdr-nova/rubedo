@@ -1,17 +1,19 @@
 # Commands
 
 A command declaration describes its slash name, arguments, caller permissions,
-and result. [`command.gleam`](../src/albedo/harness/sdk/command.gleam) owns the
-declaration, dispatch, catalog projection, and host routes. Clients also have
-presentation-only commands that are not daemon command declarations.
+and result.
+[`command.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/command.gleam)
+owns the declaration, dispatch, catalog projection, and host routes. Clients
+also have presentation-only commands that are not daemon command declarations.
 
 ## The catalog
 
 The session command catalog describes prepared commands.
-[`command.catalog_json`](../src/albedo/harness/sdk/command.gleam) projects their
-metadata. The [CLI catalog client](../cli/internal/daemon/command_catalog.go)
-reads it. Resource commands identify their HTTP operation rather than exposing
-an endpoint for arbitrary slash-command execution.
+[`command.catalog_json`](../packages/albedo_sdk/src/albedo/harness/sdk/command.gleam)
+projects their metadata. The
+[CLI catalog client](../cli/internal/daemon/command_catalog.go) reads it.
+Resource commands identify their HTTP operation rather than exposing an endpoint
+for arbitrary slash-command execution.
 
 ## Contributing commands
 
@@ -25,8 +27,9 @@ handle-free `Context`. Neither carries an inbox: a command reaches its own
 session through `StateOp`s and turns, and posting belongs to host routes and
 startup workers, whose contexts carry a gated inbox
 ([add a slash command](../docs/extensions.md#add-a-slash-command)). See
-[`Command`, `Invocation`, `Context`, and `StateOp`](../src/albedo/harness/sdk/command.gleam)
-and the [extension types](../src/albedo/harness/sdk/extension.gleam).
+[`Command`, `Invocation`, `Context`, and `StateOp`](../packages/albedo_sdk/src/albedo/harness/sdk/command.gleam)
+and the
+[extension types](../packages/albedo_sdk/src/albedo/harness/sdk/extension.gleam).
 
 The daemon builds every `Context`.
 [`command_state`](../src/albedo/daemon/command_state.gleam) keeps each session
@@ -45,7 +48,8 @@ Command handlers run outside the session actor. A handler already running inside
 that actor must not call a command whose state operation waits on the actor,
 because that would deadlock. Model calls cannot invoke a command declared
 user-only or submit a user turn. `user_turn` controls delivery for a user
-invocation. See [`command.call`](../src/albedo/harness/sdk/command.gleam).
+invocation. See
+[`command.call`](../packages/albedo_sdk/src/albedo/harness/sdk/command.gleam).
 
 ## Python bindings
 

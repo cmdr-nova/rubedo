@@ -215,8 +215,8 @@ restores the previous scale when it is done. Clock readings are never scaled.
 
 ## Host resources
 
-[`sdk/host_resources`](../src/albedo/harness/sdk/host_resources.gleam) holds
-what the host lends the SDK outside any session: `assets`, albedo's priv
+[`sdk/host_resources`](../packages/albedo_sdk/src/albedo/harness/sdk/host_resources.gleam)
+holds what the host lends the SDK outside any session: `assets`, albedo's priv
 directory, two launch policies for Python scripts, and `trusted_roots`, the CA
 roots albedo's TLS clients verify against. `open_python` starts
 `assets/python/<script>` under `python3` from `PATH`, in the script's directory,
@@ -236,13 +236,13 @@ roots albedo blocks. The trust policy stays in core, with the blocked roots, the
 bundle albedo's environment names, and the filtered PEM it writes under its home
 for the programs it starts.
 
-[`sdk/priv`](../src/albedo/harness/sdk/priv.gleam), whose `shipped` names a
-shipped file only once there is a priv directory, and
-[`sdk/helper`](../src/albedo/harness/sdk/helper.gleam) read through it, and
-through them the renderer, the usage feed, MCP's stdio launcher, the artifacts
-bridge, the shipped tables, skills and instructions, and the kernel's tree.
-Discord's bots start through `open_python`, and
-[`network_context.connection_options`](../src/albedo/harness/sdk/network_context.gleam)
+[`sdk/priv`](../packages/albedo_sdk/src/albedo/harness/sdk/priv.gleam), whose
+`shipped` names a shipped file only once there is a priv directory, and
+[`sdk/helper`](../packages/albedo_sdk/src/albedo/harness/sdk/helper.gleam) read
+through it, and through them the renderer, the usage feed, MCP's stdio launcher,
+the artifacts bridge, the shipped tables, skills and instructions, and the
+kernel's tree. Discord's bots start through `open_python`, and
+[`network_context.connection_options`](../packages/albedo_sdk/src/albedo/harness/sdk/network_context.gleam)
 reads `trusted_roots` each time a connection opens. Before an install `assets`
 is `None`, `priv.directory` answers an error, a launch answers `NotInstalled`,
 and there are no trusted roots, so an HTTPS connection fails its certificate

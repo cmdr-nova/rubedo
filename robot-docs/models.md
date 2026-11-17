@@ -29,8 +29,8 @@ maps are shared through
 without copying them. The index is saved beside the catalog as
 `models.json.index` in version 4. A version 3 index from an earlier daemon is
 still read, and the next parse writes version 4. The fetch goes through
-[`sdk/cached_fetch`](../src/albedo/harness/sdk/cached_fetch.gleam). The
-[catalogue module](../src/albedo/harness/extensions/models/catalogue.gleam)
+[`sdk/cached_fetch`](../packages/albedo_sdk/src/albedo/harness/sdk/cached_fetch.gleam).
+The [catalogue module](../src/albedo/harness/extensions/models/catalogue.gleam)
 bounds fetched catalogs at 32 MiB and answers lookups and listings from those
 maps. Legacy untrimmed files are rewritten on first parse while preserving their
 modification time. The catalog is external data, not a guarantee of a provider's
@@ -53,8 +53,8 @@ metadata.
 
 ## Display names
 
-[`ModelInfo`](../src/albedo/harness/sdk/extension.gleam) carries an optional
-`display_name` separately from the request's model ID. The
+[`ModelInfo`](../packages/albedo_sdk/src/albedo/harness/sdk/extension.gleam)
+carries an optional `display_name` separately from the request's model ID. The
 [model resource](../src/albedo/daemon/http_resources.gleam) returns it as
 `label`, falling back to the ID for absent or blank names. Names are
 presentation only; clients send the original ID when selecting or invoking a
@@ -68,10 +68,10 @@ when the reported nonempty names agree. Older caches without names still work.
 
 ## Reasoning defaults
 
-[`ModelInfo`](../src/albedo/harness/sdk/extension.gleam) stores supported
-reasoning levels and the optional `default_effort` separately, both as
-`types.Effort`. Each catalog reads its provider's names into that type at its
-own edge and leaves out a name albedo has no level for; Antigravity's
+[`ModelInfo`](../packages/albedo_sdk/src/albedo/harness/sdk/extension.gleam)
+stores supported reasoning levels and the optional `default_effort` separately,
+both as `types.Effort`. Each catalog reads its provider's names into that type
+at its own edge and leaves out a name albedo has no level for; Antigravity's
 `extra-low` tier is `minimal`. An ordered list of supported levels does not
 establish a provider default. The
 [model resource](../src/albedo/daemon/http_resources.gleam) exposes both facts
@@ -181,15 +181,15 @@ their origin model can replay. See the
 
 ## Model lists
 
-[`model_lists`](../src/albedo/harness/sdk/model_lists.gleam) exposes `ids`,
-`refetch`, `saved`, and `ready` for provider-specific lists. `ModelCatalog.list`
-receives the runtime's key environment as its third argument. A remote listing
-that discovers an environment key passes it on, and other catalogs ignore it.
-Its cache stores lists separately from the general catalog, in the
-`albedo_model_lists` registry table and `$ALBEDO_HOME/model-lists`, and applies
-success and failure expiry periods. Consumers must handle a missing or
-unavailable list. The [proxy](proxy.md) uses profile and catalog information
-when it lists models.
+[`model_lists`](../packages/albedo_sdk/src/albedo/harness/sdk/model_lists.gleam)
+exposes `ids`, `refetch`, `saved`, and `ready` for provider-specific lists.
+`ModelCatalog.list` receives the runtime's key environment as its third
+argument. A remote listing that discovers an environment key passes it on, and
+other catalogs ignore it. Its cache stores lists separately from the general
+catalog, in the `albedo_model_lists` registry table and
+`$ALBEDO_HOME/model-lists`, and applies success and failure expiry periods.
+Consumers must handle a missing or unavailable list. The [proxy](proxy.md) uses
+profile and catalog information when it lists models.
 
 The custom `anthropic-api` provider keeps its own model-list namespace, separate
 from Claude's catalog and credentials. Model metadata still comes from the
@@ -203,8 +203,8 @@ request's model ID. See
 [custom Anthropic gateways](auth.md#custom-anthropic-gateways) for credentials.
 
 OpenAI-compatible lists share
-[`model_lists.fetch`](../src/albedo/harness/sdk/model_lists.gleam), which reads
-`<endpoint>/models` through `sdk/http` on the caller's route, and
+[`model_lists.fetch`](../packages/albedo_sdk/src/albedo/harness/sdk/model_lists.gleam),
+which reads `<endpoint>/models` through `sdk/http` on the caller's route, and
 [`catalog.ids`](../packages/albedo_openai/src/albedo_openai/catalog.gleam) for
 sorted, unique IDs. Providers retain eligibility, credential precedence,
 headers, timeouts, and HTTP status policy.
@@ -221,9 +221,9 @@ them. A model whose list entry omits the field keeps the old behavior. The
 extension's picker keeps a model that reports `architecture.output_modalities`
 (read by `catalog.output_modalities`) when it lists `text`, and hides one that
 does not; only a listed model without that field is judged by its ID's name. The
-[ordinary HTTP client](../src/albedo/harness/sdk/http.gleam) preserves response
-headers for conditional catalog requests. Mixed-credential catalog reads do not
-establish model-session affinity.
+[ordinary HTTP client](../packages/albedo_sdk/src/albedo/harness/sdk/http.gleam)
+preserves response headers for conditional catalog requests. Mixed-credential
+catalog reads do not establish model-session affinity.
 
 The
 [GitHub Copilot catalog](../src/albedo/harness/extensions/github_copilot/catalog.gleam)

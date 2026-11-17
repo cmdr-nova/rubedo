@@ -85,10 +85,10 @@ undoing it. See
 [settings recovery](http-api-architecture.md#settings-crash-recovery).
 
 For login identity, keep secret comparison inside the sign-in service in
-[`oauth_flows`](../src/albedo/harness/sdk/oauth_flows.gleam). Use its protected
-keyed fingerprint rather than a public hash of low-entropy input. Do not persist
-callback codes or access tokens in admission records. Let the credentials owner
-retain resulting accounts.
+[`oauth_flows`](../packages/albedo_sdk/src/albedo/harness/sdk/oauth_flows.gleam).
+Use its protected keyed fingerprint rather than a public hash of low-entropy
+input. Do not persist callback codes or access tokens in admission records. Let
+the credentials owner retain resulting accounts.
 
 For live delivery, retain bounded queues before mailboxes and release
 subscriptions after disconnect. Capture status, progress, pending ownership, and

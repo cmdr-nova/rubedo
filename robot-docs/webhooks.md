@@ -7,7 +7,7 @@ connects the service, storage, transfer adapter, and Python binding. See also
 
 ## Setup
 
-[`sdk/webhook_address`](../src/albedo/harness/sdk/webhook_address.gleam)
+[`sdk/webhook_address`](../packages/albedo_sdk/src/albedo/harness/sdk/webhook_address.gleam)
 constructs the intake path and, given a port, a loopback delivery URL. The
 [daemon server](../src/albedo/daemon/server.gleam) records the port in
 [`daemon/webhook_intake`](../src/albedo/daemon/webhook_intake.gleam) once the
@@ -17,9 +17,9 @@ reads the current port. The service reads it from `extension.Daemon`. Kernel
 routes and the `/webhooks` command read it from `extension.Preparation`, so the
 extension prepares its session contribution with `OwnedManagedPlugin`. Its
 transfer adapter reads addresses through `intake_url` in
-[`transfer.BindingsContext`](../src/albedo/harness/sdk/transfer.gleam), which
-resolves a path against the live listener and answers `None` while there is
-none. Other transfer owners ignore that field. Read the port each time an
+[`transfer.BindingsContext`](../packages/albedo_sdk/src/albedo/harness/sdk/transfer.gleam),
+which resolves a path against the live listener and answers `None` while there
+is none. Other transfer owners ignore that field. Read the port each time an
 address is shown, and do not keep the number, because a stopped intake must show
 no URL. A hook has a secret, an enabled flag, a signature header, and a prefix.
 [`ledger.gleam`](../src/albedo/harness/extensions/webhooks/ledger.gleam)
@@ -41,9 +41,9 @@ Delivery can fail, including when the inbox is full.
 A delivery's letter holds its state: whether it was delivered, how often the
 inbox tried, and why it waits. `accept` posts it as `input.Filed` under the
 delivery's id, filed under the hook. The ledger reads letters through
-[`sdk/mail`](../src/albedo/harness/sdk/mail.gleam). Its service, upgrade, and
-import run with handles bound to no session and reach the letters of every
-hook's session, so webhooks declares `Correspondence`
+[`sdk/mail`](../packages/albedo_sdk/src/albedo/harness/sdk/mail.gleam). Its
+service, upgrade, and import run with handles bound to no session and reach the
+letters of every hook's session, so webhooks declares `Correspondence`
 ([extension capabilities](extensions.md#extension-capabilities)). A delivery is
 pending until its letter is delivered. A dropped letter was never delivered, so
 its delivery stays pending, as receipts have always shown it. A delivery from

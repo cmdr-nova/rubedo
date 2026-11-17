@@ -4,8 +4,8 @@ The agents extension exposes session relationships and operations to Python
 code. Its routes are implemented by
 [`agents/extension.gleam`](../src/albedo/harness/extensions/agents/extension.gleam),
 with daemon operations reached through
-[`sdk/session_control`](../src/albedo/harness/sdk/session_control.gleam). The
-host passes the daemon's coordinator as a `session_control.Control` in
+[`sdk/session_control`](../packages/albedo_sdk/src/albedo/harness/sdk/session_control.gleam).
+The host passes the daemon's coordinator as a `session_control.Control` in
 `host.Context.control` for kernel routes and `extension.Daemon.control` for the
 agents service. Pass that value to the typed functions, such as `spawn` and
 `stop`, and do not build `Op` values. Do not keep it in process-wide state.
@@ -106,11 +106,12 @@ schema, and the statements on them belong to
 [`daemon/family`](../src/albedo/daemon/family.gleam), which the daemon
 initialises at startup. The reads and writes extensions use, with their
 capability checks, are in
-[`sdk/family`](../src/albedo/harness/sdk/family.gleam), which calls core's
-operations ([core table operations](extensions.md#core-table-operations)).
-Remote lookups check the family's own `family_remote` stubs first.
-Correspondents, sessions on another daemon that wrote to the caller, come from
-mail storage, so the daemon supplies that lookup as `family.Correspondents`
+[`sdk/family`](../packages/albedo_sdk/src/albedo/harness/sdk/family.gleam),
+which calls core's operations
+([core table operations](extensions.md#core-table-operations)). Remote lookups
+check the family's own `family_remote` stubs first. Correspondents, sessions on
+another daemon that wrote to the caller, come from mail storage, so the daemon
+supplies that lookup as `family.Correspondents`
 ([`family.correspondents`](../src/albedo/daemon/family.gleam)). Use mail by
 session ID to reach another session rather than adding nesting solely for
 communication.

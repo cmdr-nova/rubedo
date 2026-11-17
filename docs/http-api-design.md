@@ -128,8 +128,9 @@ Optional extension intake routes declare their own authentication policy.
 
 ### Encoding, limits, and pagination
 
-The SDK [`http_api.gleam`](../src/albedo/harness/sdk/http_api.gleam) owns the
-response limit, request decoding, and paging tokens. It decodes with
+The SDK
+[`http_api.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/http_api.gleam)
+owns the response limit, request decoding, and paging tokens. It decodes with
 [`albedo_json`](../packages/albedo_json/src/albedo_json.gleam), which refuses
 duplicate keys and trailing content. The daemon
 [`http_api.gleam`](../src/albedo/daemon/http_api.gleam) owns request body
@@ -195,9 +196,10 @@ have this limitation.
 
 ### Revisions and errors
 
-The [SDK HTTP contract](../src/albedo/harness/sdk/http_api.gleam) encodes
-problems and validators for the daemon and extension services. The domain owner
-checks the validator at its commit boundary.
+The
+[SDK HTTP contract](../packages/albedo_sdk/src/albedo/harness/sdk/http_api.gleam)
+encodes problems and validators for the daemon and extension services. The
+domain owner checks the validator at its commit boundary.
 
 An `ETag` validates the complete selected JSON representation. Configuration has
 a separate representation from volatile session state. Session reads expose the

@@ -3,9 +3,9 @@
 The daemon records provider attempts separately from the conversation
 transcript. [`requests.gleam`](../src/albedo/daemon/requests.gleam) owns the row
 schema, prefix hashing, recording, and queries.
-[`sdk/request_history`](../src/albedo/harness/sdk/request_history.gleam) owns
-the `Prefix` value type and the selection of a session's latest completed turn.
-These records support usage and cache analysis. They do not store request
+[`sdk/request_history`](../packages/albedo_sdk/src/albedo/harness/sdk/request_history.gleam)
+owns the `Prefix` value type and the selection of a session's latest completed
+turn. These records support usage and cache analysis. They do not store request
 bodies.
 
 ## What a row holds
@@ -62,12 +62,12 @@ billing.
 `Upstream.count` is a provider's own count of the input tokens a request would
 take, asked of its count endpoint, or `None` for a route that has none. Nothing
 estimates a count in its place.
-[`sdk/token_count`](../src/albedo/harness/sdk/token_count.gleam) posts the body
-the provider extension encoded and reads the number at the path its `Endpoint`
-names; a refusal comes back as the provider's own error. An endpoint says what a
-refusal means: `NotFound` marks the route absent for a day on a 404 or 405, and
-`AnyRefusal` does on any refusal, for a credential the endpoint is not
-documented to take. The two are remembered apart.
+[`sdk/token_count`](../packages/albedo_sdk/src/albedo/harness/sdk/token_count.gleam)
+posts the body the provider extension encoded and reads the number at the path
+its `Endpoint` names; a refusal comes back as the provider's own error. An
+endpoint says what a refusal means: `NotFound` marks the route absent for a day
+on a 404 or 405, and `AnyRefusal` does on any refusal, for a credential the
+endpoint is not documented to take. The two are remembered apart.
 
 OpenAI profiles that speak Responses ask `/responses/input_tokens`, and Mistral
 asks the same path with its history bridged to Responses items. Anthropic API
@@ -98,7 +98,7 @@ client header values before transport. The pump in the
 [`albedo_model_stream/http`](../packages/albedo_model_stream/src/albedo_model_stream/http.gleam),
 handles streaming exchanges over the `Transport` its caller passes: the
 connection options and a cap every budget is held to.
-[`network_context.transport`](../src/albedo/harness/sdk/network_context.gleam)
+[`network_context.transport`](../packages/albedo_sdk/src/albedo/harness/sdk/network_context.gleam)
 builds it in the sending process, with the cap `ALBEDO_PROVIDER_TIMEOUT_MS` sets
 when that is set. Every provider wire passes `network_context.transport()` where
 it calls `albedo_openai.exchange`, `http.exchange`, or `http.with_body`. The
@@ -111,7 +111,7 @@ A caller opens a connection with `albedo_http.Options`: the route, the trusted
 roots, and an optional admission check. The client reads no settings,
 environment, or process state of its own. Provider requests and other albedo
 traffic take
-[`network_context.connection_options`](../src/albedo/harness/sdk/network_context.gleam),
+[`network_context.connection_options`](../packages/albedo_sdk/src/albedo/harness/sdk/network_context.gleam),
 directly or inside its `transport`, the calling process's
 [outbound route](network.md) with the roots albedo's
 [trust policy](../src/albedo/harness/trust.gleam) keeps, which the host lends

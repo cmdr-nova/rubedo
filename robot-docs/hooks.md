@@ -1,9 +1,9 @@
 # Hooks
 
 Hooks let extensions answer turn events.
-[`hook.gleam`](../src/albedo/harness/sdk/hook.gleam) defines the events and
-merge rules. The [runtime](runtime.md) exposes the composed hook to turns and
-kernel calls.
+[`hook.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/hook.gleam) defines
+the events and merge rules. The [runtime](runtime.md) exposes the composed hook
+to turns and kernel calls.
 
 ## Events
 
@@ -12,7 +12,8 @@ a tool call before execution. `Called` carries the call, output, and start and
 finish times. Outer model calls report refusals through `Called`. An inner
 Python call refused before execution raises without that follow-up report.
 `Stopping` carries the reply and the number of times hooks have held the turn
-open. See [`hook.Event` and `hook.Call`](../src/albedo/harness/sdk/hook.gleam),
+open. See
+[`hook.Event` and `hook.Call`](../packages/albedo_sdk/src/albedo/harness/sdk/hook.gleam),
 [the model loop](../src/albedo/harness/loop.gleam), and
 [Python reporting](../priv/python/albedo_plugins/hook.py).
 
@@ -22,10 +23,10 @@ A hook is a `fn(hook.Context, hook.Event) -> hook.Verdict`. An extension
 declares one with `HookPlugin`, or sets `hook` on a managed contribution when
 the hook needs something only preparation supplies, as the agents extension's
 needs `Preparation.letters`. The host asks both kinds the same way. Its
-[`hook.Context`](../src/albedo/harness/sdk/hook.gleam) carries the session whose
-turn asks, the workspace that session loaded, and the hook's own extension's
-storage handle, bound to that session and limited to the extension's declared
-capabilities.
+[`hook.Context`](../packages/albedo_sdk/src/albedo/harness/sdk/hook.gleam)
+carries the session whose turn asks, the workspace that session loaded, and the
+hook's own extension's storage handle, bound to that session and limited to the
+extension's declared capabilities.
 [`composition.hooks`](../src/albedo/harness/extension/composition.gleam) builds
 the context with `extension.hook_context` each time it reads the hooks, for the
 turn's session or for the session of a kernel's report. Read the handle, the
@@ -37,16 +38,17 @@ handle is copied with it. See
 ## Combining verdicts
 
 A `Verdict` can block, replace call arguments, add context or notes, or halt the
-turn. [`hook.ask`](../src/albedo/harness/sdk/hook.gleam) calls every hook in
-order. [`composition.hooks`](../src/albedo/harness/extension/composition.gleam)
-alone defines that order: extensions in composition order, the harness base
-first and then the selection in registry order. Within one extension its
-`HookPlugin` hooks come in plugin order, before its managed contribution's hook.
-Whether a hook is static or managed never moves it past another extension's
-hook. Do not reorder hooks elsewhere. The first block, argument replacement, and
-halt each win in the final verdict. Each hook's replacement updates the event
-passed to the next hook, even if an earlier replacement already won. Context and
-notes accumulate. A crashed hook adds a note and otherwise proceeds.
+turn. [`hook.ask`](../packages/albedo_sdk/src/albedo/harness/sdk/hook.gleam)
+calls every hook in order.
+[`composition.hooks`](../src/albedo/harness/extension/composition.gleam) alone
+defines that order: extensions in composition order, the harness base first and
+then the selection in registry order. Within one extension its `HookPlugin`
+hooks come in plugin order, before its managed contribution's hook. Whether a
+hook is static or managed never moves it past another extension's hook. Do not
+reorder hooks elsewhere. The first block, argument replacement, and halt each
+win in the final verdict. Each hook's replacement updates the event passed to
+the next hook, even if an earlier replacement already won. Context and notes
+accumulate. A crashed hook adds a note and otherwise proceeds.
 
 `hook.route` handles kernel inner-call reports and returns a halt as a refusal.
 Outer notes are published to the user by
@@ -78,12 +80,12 @@ Commands use the session workspace when it exists as a directory, otherwise the
 helper's inherited working directory. The
 [hooks extension](../src/albedo/harness/extensions/hooks/extension.gleam) stops
 waiting for the entire helper after 660 seconds. The
-[SDK helper owner](../src/albedo/harness/sdk/helper.gleam) sends cancellation
-when that wait expires or the calling turn dies, then waits up to five seconds
-for cleanup acknowledgment. The Python helper serializes command creation with
-cancellation, kills registered groups, and reaps their leaders. Cleanup failure
-is returned as `StartFailed`. Commands that deliberately leave their registered
-process groups are outside this guarantee.
+[SDK helper owner](../packages/albedo_sdk/src/albedo/harness/sdk/helper.gleam)
+sends cancellation when that wait expires or the calling turn dies, then waits
+up to five seconds for cleanup acknowledgment. The Python helper serializes
+command creation with cancellation, kills registered groups, and reaps their
+leaders. Cleanup failure is returned as `StartFailed`. Commands that
+deliberately leave their registered process groups are outside this guarantee.
 
 ## Related pages
 

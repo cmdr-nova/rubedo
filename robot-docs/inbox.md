@@ -24,15 +24,15 @@ summary, image fitting, and the salvage of a cut-off reply.
 
 ## Posting an input
 
-[`sdk/input`](../src/albedo/harness/sdk/input.gleam) is the one way an extension
-or a daemon module gives a session something to read. An `Input` says who it is
-for and from, what it is, its text and the line people see for it, when it is
-read, and an optional key. An extension posts it through the `input.Inbox` its
-context carries, as in `daemon.inbox.post(daemon.storage, input)`. The record's
-`post` stores it. Its `post_in` stores it in the caller's transaction, so it
-commits with the producer's own records or not at all: a webhook delivery, a
-Discord message's channel cursor, a schedule's advance. `input.note` builds a
-note.
+[`sdk/input`](../packages/albedo_sdk/src/albedo/harness/sdk/input.gleam) is the
+one way an extension or a daemon module gives a session something to read. An
+`Input` says who it is for and from, what it is, its text and the line people
+see for it, when it is read, and an optional key. An extension posts it through
+the `input.Inbox` its context carries, as in
+`daemon.inbox.post(daemon.storage, input)`. The record's `post` stores it. Its
+`post_in` stores it in the caller's transaction, so it commits with the
+producer's own records or not at all: a webhook delivery, a Discord message's
+channel cursor, a schedule's advance. `input.note` builds a note.
 
 | From                   | Who                                                            |
 | ---------------------- | -------------------------------------------------------------- |
@@ -80,20 +80,21 @@ keep an inbox in process-wide state, and do not build another one in an
 extension.
 
 A producer that shows where its posts stand reads them through
-[`sdk/mail`](../src/albedo/harness/sdk/mail.gleam), not through SQL on `mail`:
-`statuses_in` reads letters by ID, which is a `Once` key, `queued_in` reads the
-letters still waiting for some sessions, and `undelivered_in` and `delivered_in`
-page the letters filed under one grouping by whether they were delivered. A
-filed letter keeps its grouping as its key, the column a `Latest` key uses, so
-filing adds no column a transfer would carry; partial indexes on the key hold
-the delivered and the undelivered ones apart. Choose a grouping no `Latest` key
-of the recipient can equal, such as a prefixed id. `file_in` files letters a
-producer posted before it filed them, and leaves a letter that has a key alone.
-All run on the caller's connection and need the `Inbox` capability. Their
-statements run in core's [`mail`](../src/albedo/daemon/mail.gleam), next to the
-inbox's schema ([core table operations](extensions.md#core-table-operations)):
-`sdk/mail` checks the capabilities and the session rule, and `file_in` checks
-the recipients of the letters it found before it files them, in the caller's
+[`sdk/mail`](../packages/albedo_sdk/src/albedo/harness/sdk/mail.gleam), not
+through SQL on `mail`: `statuses_in` reads letters by ID, which is a `Once` key,
+`queued_in` reads the letters still waiting for some sessions, and
+`undelivered_in` and `delivered_in` page the letters filed under one grouping by
+whether they were delivered. A filed letter keeps its grouping as its key, the
+column a `Latest` key uses, so filing adds no column a transfer would carry;
+partial indexes on the key hold the delivered and the undelivered ones apart.
+Choose a grouping no `Latest` key of the recipient can equal, such as a prefixed
+id. `file_in` files letters a producer posted before it filed them, and leaves a
+letter that has a key alone. All run on the caller's connection and need the
+`Inbox` capability. Their statements run in core's
+[`mail`](../src/albedo/daemon/mail.gleam), next to the inbox's schema
+([core table operations](extensions.md#core-table-operations)): `sdk/mail`
+checks the capabilities and the session rule, and `file_in` checks the
+recipients of the letters it found before it files them, in the caller's
 transaction. They keep the session rule of the history reads: a handle reaches
 the letters to the session it is bound to, and another session's only when its
 extension declares `Correspondence`
@@ -105,11 +106,13 @@ Letters between agents go through `host.Context.send_mail`, which
 [`kernels.gleam`](../src/albedo/harness/runtime/kernels.gleam) binds to the
 calling session and [`forwarding.send`](../src/albedo/daemon/forwarding.gleam).
 It resolves the address, forwards to another daemon when needed, and posts the
-letter. The [`mail.Letters`](../src/albedo/harness/sdk/mail.gleam) in a context
-reads which requests a session owes and has open, under the same session rule.
-The session itself stores two inputs: a person's input, in the transaction that
-records its operation receipt (`inbox.insert`, see [operations](operations.md)),
-and the restart notice, at the front of the queue (`inbox.post_first`).
+letter. The
+[`mail.Letters`](../packages/albedo_sdk/src/albedo/harness/sdk/mail.gleam) in a
+context reads which requests a session owes and has open, under the same session
+rule. The session itself stores two inputs: a person's input, in the transaction
+that records its operation receipt (`inbox.insert`, see
+[operations](operations.md)), and the restart notice, at the front of the queue
+(`inbox.post_first`).
 
 ## Rows
 
@@ -121,8 +124,9 @@ attachments included, and the line people see in `display`; the payload is
 released when the row is delivered or dropped. Its id is its operation
 receipt's.
 
-[`sdk/letter`](../src/albedo/harness/sdk/letter.gleam) names the kinds and the
-deliveries. The kind says what a row is; the delivery says when it is read:
+[`sdk/letter`](../packages/albedo_sdk/src/albedo/harness/sdk/letter.gleam) names
+the kinds and the deliveries. The kind says what a row is; the delivery says
+when it is read:
 
 | Delivery    | Meaning                                                    | Default for                                |
 | ----------- | ---------------------------------------------------------- | ------------------------------------------ |
@@ -185,11 +189,11 @@ reads a person's input and the daemon's notes.
 1. A producer posts the row, in its own transaction when it has records to
    commit with it.
 2. Once that transaction commits, the session is told
-   ([`store.after_commit`](../src/albedo/harness/sdk/store.gleam), `mail.put`).
-   A running session registered `mail.register` when it started; it rereads its
-   inbox, publishes the queue change, and starts a turn when it rests and a
-   waiting row starts one. A running turn reads the row at its next step or when
-   it ends.
+   ([`store.after_commit`](../packages/albedo_sdk/src/albedo/harness/sdk/store.gleam),
+   `mail.put`). A running session registered `mail.register` when it started; it
+   rereads its inbox, publishes the queue change, and starts a turn when it
+   rests and a waiting row starts one. A running turn reads the row at its next
+   step or when it ends.
 3. A session that is not running wakes the registry's dispatcher
    (`mail.waiting`). The dispatcher also runs on its tick. It loads each session
    holding a waiting row that starts a turn (`mail.recipients`), and settles the
@@ -213,12 +217,12 @@ A finished job or background cell whose result nobody read is posted as a `job`
 row that waits for the running turn to end. The kernel's
 [`albedo_notices`](../priv/python/albedo_notices.py) chooses each notice's key
 and sends `{key, display, text}` to `jobs.completed` or `cells.completed`
-([`sdk/notice`](../src/albedo/harness/sdk/notice.gleam)), posted `Once` under
-that key. It watches the notice until everything it names was read, awaited, or
-stopped here, then withdraws it by key (`jobs.withdraw`, `cells.withdraw`). A
-cell awaits `albedo_notices.settle` before it reports its result, so a notice
-the cell made old news is withdrawn before the turn can end. The kernel never
-learns row ids and never polls.
+([`sdk/notice`](../packages/albedo_sdk/src/albedo/harness/sdk/notice.gleam)),
+posted `Once` under that key. It watches the notice until everything it names
+was read, awaited, or stopped here, then withdraws it by key (`jobs.withdraw`,
+`cells.withdraw`). A cell awaits `albedo_notices.settle` before it reports its
+result, so a notice the cell made old news is withdrawn before the turn can end.
+The kernel never learns row ids and never polls.
 
 A kernel started before notice keys outlives a daemon upgrade and keeps the
 older protocol until it is replaced: it sends no key, keeps the key the route
