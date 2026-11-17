@@ -968,6 +968,66 @@ class DaemonTest(unittest.TestCase):
             app.daemon.shutdown()
             self.assertFalse((app.home / "code-cache").exists())
 
+    @exclusive
+    def test_a_sealed_build_boots_from_its_extension_cache_through_the_code_snapshot(
+        self,
+    ):
+        # The daemon copies its mutable applications into code-cache before it
+        # reads its extension declarations, so the copy must carry the sealed
+        # cache and its key, or a sealed build that is not a pinned Nix store
+        # path constructs every declaration again. A description marked inside
+        # the cache shows which one the daemon installed.
+        mark = "declared by the sealed extension cache"
+
+        def prepare(app):
+            source = Path(app.env["ALBEDO_DAEMON"]).parent
+            build = app.root / "sealed"
+            build.mkdir()
+            for package in source.iterdir():
+                if package.is_dir() and package.name != "albedo":
+                    (build / package.name).symlink_to(package.resolve())
+            albedo = build / "albedo"
+            albedo.mkdir()
+            for entry in ("ebin", "priv"):
+                (albedo / entry).symlink_to((source / "albedo" / entry).resolve())
+            for sidecar in (".build-digest", ".extensions-key"):
+                shutil.copy(source / "albedo" / sidecar, albedo / sidecar)
+            subprocess.run(
+                [
+                    "erl",
+                    "-noshell",
+                    "-eval",
+                    f"{{ok, Bytes}} = file:read_file({json.dumps(str(source / 'albedo' / '.extensions.etf'))}),"
+                    " {Key, {config, Extensions, Defaults}} = binary_to_term(Bytes),"
+                    ' Marked = [case element(2, E) of <<"view">> ->'
+                    f" setelement(3, E, <<{json.dumps(mark)}>>); _ -> E end || E <- Extensions],"
+                    f" ok = file:write_file({json.dumps(str(albedo / '.extensions.etf'))},"
+                    " term_to_binary({Key, {config, Marked, Defaults}})), halt().",
+                ],
+                check=True,
+            )
+            launcher = build / "albedo-daemon"
+            launcher.write_text(
+                "#!/bin/sh\n"
+                f"exec {harness.ROOT}/priv/bin/albedo-daemon erl -pa {build}/*/ebin "
+                "-eval 'albedo@@main:run(albedo)' -noshell -extra \"$@\"\n"
+            )
+            launcher.chmod(0o755)
+            # A standby of the gate's build shares this digest but not this copy.
+            app.env.update(ALBEDO_DAEMON=str(launcher), ALBEDO_STANDBY="0")
+            app.daemon.env.pop("ALBEDO_PRELOAD", None)
+
+        with Albedo(prepare=prepare) as app:
+            with app.api("/server?include=extensions") as response:
+                inventory = json.load(response)["extension_inventory"]
+            self.assertEqual(
+                [item["description"] for item in inventory if item["id"] == "view"],
+                [mark],
+            )
+            self.assertTrue(
+                (app.home / "code-cache" / "albedo" / ".extensions-key").exists()
+            )
+
     def test_a_thoughts_duration_is_kept_with_the_transcript(self):
         # summarized thinking streams once it is written: here the response
         # opens, thinks 0.6s, and its summary comes 0.3s before the answer,

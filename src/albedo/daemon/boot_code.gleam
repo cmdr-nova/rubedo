@@ -4,6 +4,7 @@
 ////
 //// Code paths stay character lists, as the code server keeps them.
 
+import albedo/harness/extension_cache
 import albedo/harness/sdk/priv
 import albedo_bytes/term
 import albedo_env
@@ -442,10 +443,23 @@ fn copy_paths(
       }
     })
   case failures {
-    [] ->
+    [] -> {
+      // A sealed albedo app's extension cache belongs to these beams, and
+      // `extension_cache.load` reads it beside the app the code path names.
+      list.each(paths, fn(path) {
+        case atom.to_string(path.0) {
+          "albedo" ->
+            extension_cache.carry(
+              charlist.to_string(dirname(path.1)),
+              charlist.to_string(dirname(app_ebin(cache, path.0))),
+            )
+          _ -> Nil
+        }
+      })
       paths
       |> list.map(fn(path) { #(path.0, app_ebin(cache, path.0)) })
       |> publish_paths
+    }
     _ -> Error("snapshot_failed: " <> string.join(failures, ", "))
   }
 }

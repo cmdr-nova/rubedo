@@ -476,7 +476,11 @@ functions of the SDK's and other packages' modules, so `seal_build` keys it on
 sealed output, and writes that key to `.extensions-key` beside albedo's
 `.build-digest`, after the cache. A cache whose key does not match is not read,
 so a seal after a change confined to a package never boots from the cache an
-earlier seal left. See [persisted terms](migrations.md#persisted-terms).
+earlier seal left. The daemon reads the cache after
+[`boot_code`](../src/albedo/daemon/boot_code.gleam) points the code path at its
+copies under `code-cache`, so the copy of albedo's application carries the cache
+and its key with its beams. A build in a pinned Nix store path is not copied and
+reads them in place. See [persisted terms](migrations.md#persisted-terms).
 
 Gleam keeps the `.beam` of a module deleted from albedo's `src/`, and lists it
 in `albedo.app`. A module that moves into a package with its name kept therefore

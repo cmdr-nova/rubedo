@@ -109,6 +109,25 @@ pub fn write(
   }
 }
 
+/// Copies the cache and its key from the app directory `from` into `to`, the
+/// key last, so a copy of a sealed app keeps the declarations its beams
+/// were sealed with. Copies nothing when `from` holds no keyed cache, and a
+/// failed copy leaves `to` without one.
+pub fn carry(from: String, to: String) -> Nil {
+  case read_file(join(from, cache_name)), read_file(join(from, key_name)) {
+    Ok(cache), Ok(key) -> {
+      let copied =
+        written(join(to, cache_name), cache)
+        |> result.try(fn(_) { written(join(to, key_name), key) })
+      case copied {
+        Ok(Nil) -> Nil
+        Error(_) -> clear(to)
+      }
+    }
+    _, _ -> Nil
+  }
+}
+
 /// Removes the cache and its key from `app_dir`, if they are there.
 pub fn clear(app_dir: String) -> Nil {
   let _ = delete(join(app_dir, key_name))
