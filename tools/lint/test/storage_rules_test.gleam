@@ -371,8 +371,8 @@ pub fn main() {
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo/harness/sdk/history as conversation\nimport albedo/harness/kernel/journal\npub fn go(s, db) { storage.snapshot(s, fn(db) { #(conversation.snapshot_in(db, \"b\"), journal.traces_in(db, [\"b/cell\"])) }) }",
-    2,
+    "import albedo/harness/kernel/journal as cells\npub fn go(s, db) { storage.snapshot(s, fn(db) { cells.traces_in(db, [\"b/cell\"]) }) }",
+    1,
   )
   check(
     root,
@@ -385,8 +385,8 @@ pub fn main() {
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo/harness/sdk/history\nimport albedo/harness/kernel/journal\npub fn go(db, s) { #(history.read_info(db, \"b\"), journal.session_hashes(db, \"b\"), history.get(s, \"b\")) }",
-    2,
+    "import albedo/harness/sdk/history\nimport albedo/harness/kernel/journal\npub fn go(db, s) { #(journal.session_hashes(db, \"b\"), history.get(s, \"b\")) }",
+    1,
   )
   // Only the host binds a handle to a session: rebinding one would let it
   // read another session's history as its own.

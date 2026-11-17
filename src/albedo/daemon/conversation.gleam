@@ -7,9 +7,11 @@ import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/requests
 import albedo/daemon/session_configuration
 import albedo/daemon/session_lookup
+import albedo/daemon/session_rows
 import albedo/daemon/session_workspace
 import albedo/daemon/shell_commands
 import albedo/daemon/tool_results
+import albedo/daemon/transcript_rows
 import albedo/daemon/usage
 import albedo/daemon/usage_hours
 import albedo/harness/cache_fade
@@ -1148,12 +1150,12 @@ pub fn list(store: store.Store) -> Result(List(Info), String) {
   store.read(
     store,
     "SELECT "
-      <> history.info_columns
+      <> session_rows.info_columns
       <> " FROM sessions WHERE stage!="
       <> session_info.stage_sql(Importing)
       <> " ORDER BY activity_seq DESC,rowid DESC",
     [],
-    history.info_decoder(),
+    session_rows.info_decoder(),
   )
 }
 
@@ -1741,7 +1743,7 @@ pub fn committed_snapshot(
   ledger: store.Store,
   session: String,
 ) -> Result(Snapshot, String) {
-  store.query(ledger, history.snapshot_in(_, session))
+  store.query(ledger, transcript_rows.snapshot(_, session))
 }
 
 /// Read durable entries with their SQLite identities in chronological order.

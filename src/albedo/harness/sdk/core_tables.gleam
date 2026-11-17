@@ -20,14 +20,18 @@
 //// name them.
 
 import albedo/harness/sdk/session_identity.{type Address, type Member, type Stub}
-import albedo/harness/sdk/session_info.{type Names, type Standing, type Summary}
+import albedo/harness/sdk/session_info.{
+  type ContextUse, type Info, type Names, type Standing, type Summary,
+}
+import albedo/harness/sdk/transcript.{type Snapshot, type SourceStats}
+import albedo/harness/sdk/transcript_codec.{type SourceRow}
 import gleam/option.{type Option}
 import gleam/set.{type Set}
 import sqlight.{type Connection}
 
 /// Every record of operations core injects.
 pub type Tables {
-  Tables(sessions: Sessions, family: Family)
+  Tables(sessions: Sessions, family: Family, transcript: Transcript)
 }
 
 /// Reads of core's `sessions` table, with each child's family name.
@@ -51,6 +55,20 @@ pub type Sessions {
     standing: fn(Connection, String) -> Result(Option(Standing), String),
     /// Those of the listed sessions a transfer is still importing.
     importing: fn(Connection, List(String)) -> Result(Set(String), String),
+    /// The session's metadata, or `None` when it has no row or a transfer
+    /// is still importing it.
+    info: fn(Connection, String) -> Result(Option(Info), String),
+    /// Sessions in workspace activity order with each one's family name
+    /// (`""` for a root), importing ones left out: those in the workspace,
+    /// or every one for `""`, then only the open ones and only the roots
+    /// when the flags ask.
+    listing: fn(Connection, String, Bool, Bool) ->
+      Result(List(#(Info, String)), String),
+    /// The overlay identities an ACP session requires, as stored JSON, or
+    /// `None` when the session is not an ACP session.
+    acp_marker: fn(Connection, String) -> Result(Option(String), String),
+    /// The session's pin and context use, or `None` when it has no row.
+    context_use: fn(Connection, String) -> Result(Option(ContextUse), String),
   )
 }
 
@@ -86,4 +104,83 @@ pub type Family {
     /// error `session not found` when it has no row.
     peer_closed: fn(Connection, String) -> Result(Bool, String),
   )
+}
+
+/// Reads of core's `transcript` table, its `continuation_markers`, and the
+/// `transcript_text` index. Sequences are the transcript's `seq`. The
+/// history reads hold a captured `Snapshot` and pass its bound.
+pub type Transcript {
+  Transcript(
+    /// The session's transcript and continuation append boundaries; the
+    /// error `could not capture history boundary` when none is read.
+    snapshot: fn(Connection, String) -> Result(Snapshot, String),
+    /// User and image-fit rows through the snapshot's bound, counted from
+    /// the last covered sequence (the third argument).
+    source_stats: fn(Connection, Snapshot, Int) -> Result(SourceStats, String),
+    /// The nth (the fourth argument, from 1) user or image-fit row counting
+    /// back from the bound (the third), as `source_stats` counts them.
+    latest_user_seq: fn(Connection, String, Int, Int) ->
+      Result(Option(Int), String),
+    /// The first and last sequences strictly before the given one.
+    rows_before: fn(Connection, String, Int) ->
+      Result(Option(#(Int, Int)), String),
+    /// The sequences of up to the fourth argument's rows after the third,
+    /// in order.
+    seqs: fn(Connection, String, Int, Int) -> Result(List(Int), String),
+    /// When a range of sequences was written: the timestamps of its first
+    /// row at or after the range's start and its last at or before its end.
+    span: fn(Connection, String, #(Int, Int)) ->
+      Result(Option(#(Int, Int)), String),
+    /// The image-fit rows with sequences from the third argument through
+    /// the fourth, newest first, as `#(seq, payload)`.
+    image_fits: fn(Connection, String, Int, Int) ->
+      Result(List(#(Int, BitArray)), String),
+    /// Up to the fifth argument's rows after the third through the fourth,
+    /// in order, as `transcript_codec.source_row` reads them.
+    sources: fn(Connection, String, Int, Int, Int) ->
+      Result(List(SourceRow), String),
+    /// The payload of the user row at the sequence, if there is one.
+    user_payload: fn(Connection, String, Int) ->
+      Result(Option(BitArray), String),
+    /// The sequences of up to the fourth argument's user rows whose payload
+    /// may hold an image, newest first, before the third argument's (any
+    /// for 0).
+    uploads: fn(Connection, String, Int, Int) -> Result(List(Int), String),
+    /// The session's newest rows, up to the third argument's, newest first,
+    /// as `#(seq, payload)`.
+    newest: fn(Connection, String, Int) ->
+      Result(List(#(Int, BitArray)), String),
+    /// The session's lowest and highest sequences, `#(1, 0)` with none.
+    bounds: fn(Connection, String) -> Result(#(Int, Int), String),
+    /// One window of a search, with the rows whose payload holds its probe.
+    window: fn(Connection, Window) -> Result(Hits, String),
+    /// The sessions with a row whose indexed text holds every trigram, or
+    /// a row the index has not read yet; `None` when more than the third
+    /// argument's rows may.
+    candidates: fn(Connection, List(String), Int) ->
+      Result(Option(List(String)), String),
+  )
+}
+
+/// One window of a session's rows that a search pages through: up to
+/// `rows` sequences within `low` through `high`, after `cursor` in the
+/// search's direction, read before any payload, and of those the ones whose
+/// payload holds `probe`, which SQLite matches case-insensitively.
+pub type Window {
+  Window(
+    session: String,
+    low: Int,
+    high: Int,
+    cursor: Int,
+    ascending: Bool,
+    rows: Int,
+    probe: String,
+  )
+}
+
+/// What a window held: the last sequence it read in the search's
+/// direction, or -1 when it read none, and its rows whose payload holds the
+/// probe, as `#(seq, payload)` in that direction.
+pub type Hits {
+  Hits(last: Int, rows: List(#(Int, BitArray)))
 }

@@ -4,15 +4,17 @@
 //// SQLite narrows the stored rows to candidates one window of rows at a
 //// time, so no search holds the store for long, and only candidates are
 //// decoded. A candidate's text, as retrieval tools show it, then decides,
-//// case-insensitively.
+//// case-insensitively. Core reads the windows from its transcript tables
+//// (`core_tables.Transcript`); this module checks the caller's capabilities
+//// and pages, decodes, and matches.
 
 import albedo/harness/sdk/compaction
+import albedo/harness/sdk/core_tables
 import albedo/harness/sdk/history
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/tool
 import albedo_bytes/scalars
 import gleam/bool
-import gleam/dynamic/decode
 import gleam/int
 import gleam/json
 import gleam/list
@@ -20,7 +22,10 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/set.{type Set}
 import gleam/string
-import sqlight
+
+fn transcript_of(ledger: storage.Storage) -> core_tables.Transcript {
+  storage.core(ledger).transcript
+}
 
 /// A row whose text contains the needle.
 pub type Match {
@@ -79,41 +84,17 @@ pub fn candidates(
   ))
   case list.unique(trigrams(string.to_utf_codepoints(needle))) {
     [] -> Ok(None)
-    trigrams -> {
-      let query =
-        list.map(trigrams, fn(trigram) {
-          "\"" <> string.replace(trigram, "\"", "\"\"") <> "\""
-        })
-        |> string.join(" AND ")
-      use count <- result.try(storage.read(
-        ledger,
-        "SELECT COUNT(*) FROM (" <> candidate_rows_sql <> " LIMIT ?)",
-        [sqlight.text(query), sqlight.int(candidate_rows + 1)],
-        decode.field(0, decode.int, decode.success),
+    trigrams ->
+      storage.reading(ledger, transcript_of(ledger).candidates(
+        _,
+        trigrams,
+        candidate_rows,
       ))
-      case count {
-        [count] if count <= candidate_rows ->
-          storage.read(
-            ledger,
-            // The session index is smaller than the rows it would otherwise
-            // look up one by one.
-            "SELECT DISTINCT session FROM transcript INDEXED BY transcript_session WHERE seq IN ("
-              <> candidate_rows_sql
-              <> ")",
-            [sqlight.text(query)],
-            decode.field(0, decode.string, decode.success),
-          )
-          |> result.map(fn(sessions) { Some(set.from_list(sessions)) })
-        _ -> Ok(None)
-      }
-    }
+      |> result.map(option.map(_, set.from_list))
   }
 }
 
 const candidate_rows = 50_000
-
-const candidate_rows_sql =
-  "SELECT rowid FROM transcript_text WHERE transcript_text MATCH ? UNION ALL SELECT seq FROM transcript_text_pending"
 
 /// Each run of three code points in `points`, as the trigram tokenizer
 /// splits text.
@@ -151,22 +132,7 @@ fn bounds(
   ledger: storage.Storage,
   session: String,
 ) -> Result(#(Int, Int), String) {
-  use rows <- result.try(
-    storage.read(
-      ledger,
-      "SELECT (SELECT COALESCE(MIN(seq),1) FROM transcript WHERE session=?),(SELECT COALESCE(MAX(seq),0) FROM transcript WHERE session=?)",
-      [sqlight.text(session), sqlight.text(session)],
-      {
-        use low <- decode.field(0, decode.int)
-        use high <- decode.field(1, decode.int)
-        decode.success(#(low, high))
-      },
-    ),
-  )
-  case rows {
-    [bounds] -> Ok(bounds)
-    _ -> Error("could not read transcript bounds")
-  }
+  storage.reading(ledger, transcript_of(ledger).bounds(_, session))
 }
 
 /// Page the session's rows before filtering candidates, so a rare probe
@@ -175,52 +141,23 @@ fn bounds(
 /// alone, and payloads are read only for rows the probe picks. Paging stops
 /// at the scan's bound or once it wants no more matches.
 fn pages(scan: Scan(a), cursor: Int, acc: a) -> Result(a, String) {
-  let #(comparison, order, boundary) = case scan.ascending {
-    True -> #(">", "ASC", "MAX")
-    False -> #("<", "DESC", "MIN")
-  }
-  use rows <- result.try(
-    storage.read(
-      scan.ledger,
-      "WITH page AS MATERIALIZED (SELECT seq FROM transcript WHERE session=? AND seq>=? AND seq<=? AND seq"
-        <> comparison
-        <> "? ORDER BY seq "
-        <> order
-        <> " LIMIT ?), hits AS (SELECT seq,payload FROM transcript WHERE seq IN page AND instr(lower(payload),?)>0) SELECT (SELECT COALESCE("
-        <> boundary
-        <> "(seq),-1) FROM page),hits.seq,hits.payload FROM (SELECT 1) LEFT JOIN hits ON 1 ORDER BY hits.seq "
-        <> order,
-      [
-        sqlight.text(scan.session),
-        sqlight.int(scan.low),
-        sqlight.int(scan.high),
-        sqlight.int(cursor),
-        sqlight.int(window_rows),
-        sqlight.text(scan.probe),
-      ],
-      {
-        use cursor <- decode.field(0, decode.int)
-        use seq <- decode.field(1, decode.optional(decode.int))
-        use payload <- decode.field(2, decode.optional(decode.bit_array))
-        decode.success(
-          #(cursor, case seq, payload {
-            Some(seq), Some(payload) -> Some(#(seq, payload))
-            _, _ -> None
-          }),
-        )
-      },
-    ),
+  let window =
+    core_tables.Window(
+      scan.session,
+      scan.low,
+      scan.high,
+      cursor,
+      scan.ascending,
+      window_rows,
+      scan.probe,
+    )
+  use hits <- result.try(
+    storage.reading(scan.ledger, transcript_of(scan.ledger).window(_, window)),
   )
-  case rows {
-    [#(-1, _)] -> Ok(acc)
-    [#(next, _), ..] -> {
-      let acc =
-        list.fold(rows, acc, fn(acc, row) {
-          case row.1 {
-            Some(candidate) -> visit(scan, acc, candidate)
-            None -> acc
-          }
-        })
+  case hits {
+    core_tables.Hits(last: -1, ..) -> Ok(acc)
+    core_tables.Hits(last: next, rows:) -> {
+      let acc = list.fold(rows, acc, fn(acc, row) { visit(scan, acc, row) })
       let last = case scan.ascending {
         True -> next >= scan.high
         False -> next <= scan.low
@@ -230,7 +167,6 @@ fn pages(scan: Scan(a), cursor: Int, acc: a) -> Result(a, String) {
         False -> pages(scan, next, acc)
       }
     }
-    [] -> Error("could not read transcript search page")
   }
 }
 
@@ -299,16 +235,7 @@ pub fn running_call(
 ) -> Result(Option(Int), String) {
   use _ <- result.try(permitted(ledger, "running_call", session))
   use rows <- result.try(
-    storage.read(
-      ledger,
-      "SELECT seq,payload FROM transcript WHERE session=? ORDER BY seq DESC LIMIT 32",
-      [sqlight.text(session)],
-      {
-        use seq <- decode.field(0, decode.int)
-        use payload <- decode.field(1, decode.bit_array)
-        decode.success(#(seq, payload))
-      },
-    ),
+    storage.reading(ledger, transcript_of(ledger).newest(_, session, 32)),
   )
   let assistant =
     list.find_map(rows, fn(row) {

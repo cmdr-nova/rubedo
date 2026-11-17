@@ -24,6 +24,12 @@ pub type Standing {
   Standing(importing: Bool, moved: Bool)
 }
 
+/// Whether a person pinned a session, and how many prompt tokens its latest
+/// request used, when it recorded any.
+pub type ContextUse {
+  ContextUse(pinned: Bool, prompt_tokens: Option(Int))
+}
+
 pub type Info {
   Info(
     id: String,

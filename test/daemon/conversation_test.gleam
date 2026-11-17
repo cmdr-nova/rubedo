@@ -1,6 +1,7 @@
 /// Legacy schema migrations preserve titles and event timestamps; E2E uses current schemas.
 import albedo/daemon/conversation
 import albedo/daemon/migrations/session_titles
+import albedo/daemon/session_rows
 import albedo/harness/runtime
 import albedo/harness/sdk/history
 import albedo/harness/sdk/session_info
@@ -238,9 +239,9 @@ pub fn importing_stage_reads_back_as_importing_test() -> Nil {
   let assert Ok([info]) =
     store.read(
       ledger,
-      "SELECT " <> history.info_columns <> " FROM sessions",
+      "SELECT " <> session_rows.info_columns <> " FROM sessions",
       [],
-      history.info_decoder(),
+      session_rows.info_decoder(),
     )
   session_info.stage_name(info.stage) |> should.equal("importing")
   runtime.stop(host)

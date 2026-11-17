@@ -8,10 +8,10 @@ import albedo/daemon/images
 import albedo/daemon/operations
 import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/session_configuration
+import albedo/daemon/session_rows
 import albedo/daemon/shell_commands
 import albedo/daemon/usage
 import albedo/harness/sdk/follow
-import albedo/harness/sdk/history as stored_history
 import albedo/harness/sdk/message_content as events
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
@@ -159,7 +159,7 @@ fn fork_in(
     },
   )
   use source <- result.try(
-    stored_history.read_info(db, source_id) |> refusal.storage,
+    session_rows.read_info(db, source_id) |> refusal.storage,
   )
   use desired <- result.try(
     session_configuration.read_in(db, source_id) |> refusal.storage,
@@ -277,7 +277,7 @@ fn rewind_in(
     Some(seen) if seen != last -> Error(refusal.HistoryChanged)
     _ -> Ok(Nil)
   })
-  use source <- result.try(stored_history.read_info(db, id) |> refusal.storage)
+  use source <- result.try(session_rows.read_info(db, id) |> refusal.storage)
   use _ <- result.try(fork_in(db, followers, id, archive_id, last))
   use _ <- result.try(
     store.run(db, "UPDATE sessions SET archived=1,title=? WHERE id=?", [

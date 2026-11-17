@@ -717,6 +717,13 @@ area's record next to that area's schema, and
   `family_remote`, and the family columns of `sessions`:
   [`daemon/family`](../src/albedo/daemon/family.gleam), which also creates those
   tables.
+- `Sessions` also holds the session reads of `sdk/history`: `info`, `listing`,
+  `acp_marker`, and `context_use`. `ContextUse` is typed in `sdk/session_info`.
+- `Transcript`, the reads of `sdk/history` and `sdk/search` on `transcript`,
+  `continuation_markers`, and the `transcript_text` index:
+  [`daemon/transcript_rows`](../src/albedo/daemon/transcript_rows.gleam). A
+  search pages through `core_tables.Window`s, and core answers each window's
+  `Hits`.
 
 The operations reach SDK code through the storage handle, so there is one path.
 The host starts the store with the record (`store.start(path, schema, tables)`),
@@ -1027,14 +1034,16 @@ which only a transcript row names. Finding another session's ID still takes a
 `Sessions` function, and reading its history takes `History`.
 
 A callback that holds a connection, from `storage.snapshot`, `storage.query`, or
-a plugin that receives one, has no handle to check. So the SDK readers that take
-a connection and read a session's stored data are core's alone:
-`history.read_info` and `snapshot_in`, `request_history.last_turn_in`, and
-`journal.traces_in` and `session_hashes`. The `albedo_extension_raw_store` lint
-refuses them in extension code. Read through their handle-taking counterparts,
-such as `history.get`, `history.snapshot`, or `request_history.last_turn`. A
-transfer export collects the images that the moved sessions' kernel cells name
-in core (`transfers.cell_images`), not in the kernel's transfer adapter.
+a plugin that receives one, has no handle to check. So the readers that take a
+connection and read a session's stored data are core's alone. Most live in core,
+such as `session_rows.read_info` and `transcript_rows.snapshot`, which extension
+code cannot import. The ones still in the SDK or the kernel,
+`request_history.last_turn_in`, and `journal.traces_in` and `session_hashes`,
+are refused in extension code by the `albedo_extension_raw_store` lint. Read
+through their handle-taking counterparts, such as `history.get`,
+`history.snapshot`, or `request_history.last_turn`. A transfer export collects
+the images that the moved sessions' kernel cells name in core
+(`transfers.cell_images`), not in the kernel's transfer adapter.
 
 `History` is separate from `Sessions` so that discovery does not imply reading.
 `links` and `worktrees` list sessions and their metadata but read no transcript.
@@ -1102,8 +1111,10 @@ for later.
 [`sdk/history`](../src/albedo/harness/sdk/history.gleam) owns read-only history
 observations, including generic folds, boundary snapshots, uploaded image pages,
 and session metadata lists. The daemon reads history through the same functions
-and keeps every transcript write. Keep the captured snapshot through related
-reads. [`sdk/transcript`](../src/albedo/harness/sdk/transcript.gleam) and
+and keeps every transcript write and every statement on its tables
+([core table operations](#core-table-operations)). Keep the captured snapshot
+through related reads.
+[`sdk/transcript`](../src/albedo/harness/sdk/transcript.gleam) and
 [`sdk/session_info`](../src/albedo/harness/sdk/session_info.gleam) own the
 shared value types, including a session stage's stored spelling.
 [`sdk/transcript_codec`](../src/albedo/harness/sdk/transcript_codec.gleam) owns
@@ -1112,11 +1123,10 @@ the stored row format, and
 rows to earlier images. Producing a fit stays with the daemon's turn loop.
 
 Some of these functions are public only because the daemon calls them across
-modules: `history.info_columns`, `history.info_decoder`, and the
-`transcript_codec` packing functions. Treat them as internal storage helpers.
-Read history through the typed `sdk/history` functions. Do not write the core
-transcript, session, or image tables from an extension. Replay projection, note
-encoding, and image validation use
+modules: the `transcript_codec` packing functions. Treat them as internal
+storage helpers. Read history through the typed `sdk/history` functions. Do not
+write the core transcript, session, or image tables from an extension. Replay
+projection, note encoding, and image validation use
 [`sdk/projection`](../src/albedo/harness/sdk/projection.gleam), whose caller
 passes the repair applied to each replay item: the host passes
 `loop.replay_repair`, the python tool's

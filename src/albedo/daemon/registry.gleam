@@ -1,6 +1,7 @@
 //// The supervised session registry owns lifecycle, admission, schedules, and maintenance.
 
 import albedo/daemon/lifecycle
+import albedo/daemon/session_rows
 import albedo/harness/locations
 import albedo/harness/sdk/family as families
 import albedo/harness/sdk/input
@@ -1740,7 +1741,7 @@ fn create_checked(
         Some(record) if record.deleted_at != None ->
           Error(refusal.SessionDeleted)
         _ ->
-          case stored_history.find_in(snapshot, id) |> refusal.storage {
+          case session_rows.info(snapshot, id) |> refusal.storage {
             Ok(Some(_)) -> Error(refusal.SessionExists)
             Ok(None) -> Ok(Nil)
             Error(error) -> Error(error)

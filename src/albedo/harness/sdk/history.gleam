@@ -1,24 +1,24 @@
 //// Bounded observations of durable session history. The daemon owns the
 //// writes; these reads only observe committed rows. Callers keep the captured
-//// boundary through every related range read.
+//// boundary through every related range read. Core runs the statements on
+//// its `sessions` and `transcript` tables (`core_tables.Sessions` and
+//// `core_tables.Transcript`); this module checks the caller's capabilities
+//// and session rule first, and keeps every read of one answer in the
+//// snapshot it shared before.
 
+import albedo/harness/sdk/core_tables
 import albedo/harness/sdk/image_fit
 import albedo/harness/sdk/images
-import albedo/harness/sdk/session_info.{Info}
+import albedo/harness/sdk/session_info
 import albedo/harness/sdk/storage
-import albedo/harness/sdk/store
-import albedo/harness/sdk/transcript.{
-  Continue, ImageBefore, ImageFound, Snapshot, SourceStats, Stop,
-}
+import albedo/harness/sdk/transcript.{Continue, ImageBefore, ImageFound, Stop}
 import albedo/harness/sdk/transcript_codec
 import albedo_model as types
 import gleam/bool
-import gleam/dynamic/decode
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import sqlight
 
 pub type Info =
   session_info.Info
@@ -35,41 +35,12 @@ pub type FoldStep(a) =
 pub type UploadedImage =
   transcript.UploadedImage
 
-/// What `info_decoder` reads. A name someone gave the session outranks the
-/// title its latest message suggests.
-pub const info_columns =
-  "id,COALESCE(NULLIF(name,''),NULLIF(title,''),'new session'),cwd,COALESCE(provider,''),model,protocol,stage,last_assistant_at,effort,fast,cyber_access"
+fn sessions_of(ledger: storage.Storage) -> core_tables.Sessions {
+  storage.core(ledger).sessions
+}
 
-/// Decodes `info_columns`.
-pub fn info_decoder() -> decode.Decoder(Info) {
-  use id <- decode.field(0, decode.string)
-  use title <- decode.field(1, decode.string)
-  use cwd <- decode.field(2, decode.string)
-  use provider <- decode.field(3, decode.string)
-  use model <- decode.field(4, decode.string)
-  use protocol <- decode.field(5, decode.string)
-  use stage <- decode.field(6, decode.string)
-  use last_assistant_at <- decode.field(7, decode.optional(decode.int))
-  use effort <- decode.field(8, decode.optional(decode.string))
-  use fast <- decode.field(9, sqlight.decode_bool())
-  use cyber_access <- decode.field(10, decode.optional(decode.string))
-  decode.success(Info(
-    id,
-    title,
-    cwd,
-    provider,
-    model,
-    case protocol {
-      "responses" -> types.Responses
-      _ -> types.ChatCompletions
-    },
-    // An unrecognised stored stage is treated as a turn that did not finish.
-    session_info.parse_stage(stage) |> result.unwrap(session_info.Interrupted),
-    last_assistant_at,
-    effort,
-    fast,
-    cyber_access,
-  ))
+fn transcript_of(ledger: storage.Storage) -> core_tables.Transcript {
+  storage.core(ledger).transcript
 }
 
 /// Session metadata without allocating or waking a runtime.
@@ -84,36 +55,7 @@ pub fn find(
   session: String,
 ) -> Result(Option(Info), String) {
   use _ <- result.try(permitted(ledger, "get", session))
-  storage.snapshot(ledger, find_in(_, session))
-}
-
-/// `find` inside a query the caller already holds. Only core calls this: it
-/// reads through a raw connection, which no capability check covers, so the
-/// `albedo_extension_raw_store` lint refuses it in extension code.
-pub fn find_in(
-  db: sqlight.Connection,
-  id: String,
-) -> Result(Option(Info), String) {
-  use rows <- result.map(store.rows(
-    db,
-    "SELECT "
-      <> info_columns
-      <> " FROM sessions WHERE id=? AND stage!="
-      <> session_info.stage_sql(session_info.Importing),
-    [sqlight.text(id)],
-    info_decoder(),
-  ))
-  list.first(rows) |> option.from_result
-}
-
-/// `get` inside a query the caller already holds. A session a transfer is
-/// still importing is not found until it activates.
-/// Only core calls this: it reads through a raw connection, which no
-/// capability check covers, so the `albedo_extension_raw_store` lint
-/// refuses it in extension code.
-pub fn read_info(db: sqlight.Connection, id: String) -> Result(Info, String) {
-  use found <- result.try(find_in(db, id))
-  option.to_result(found, "session not found")
+  storage.snapshot(ledger, sessions_of(ledger).info(_, session))
 }
 
 /// Sessions in workspace activity order, with the family display name ("" for
@@ -131,33 +73,12 @@ pub fn sessions(
     "albedo/harness/sdk/history",
     "sessions",
   ))
-  // A family row owns child closure; roots fall back to peer closure.
-  storage.read(
-    ledger,
-    "SELECT "
-      <> info_columns
-      <> ",COALESCE((SELECT name FROM session_family WHERE session=sessions.id),'') FROM sessions WHERE stage!="
-      <> session_info.stage_sql(session_info.Importing)
-      <> " AND (?='' OR cwd=?)"
-      <> case open_only {
-      True ->
-        " AND COALESCE((SELECT closed_at IS NULL FROM session_family WHERE session=sessions.id),peer_closed_at IS NULL)"
-      False -> ""
-    }
-      <> case top_level_only {
-      True ->
-        " AND NOT EXISTS (SELECT 1 FROM session_family WHERE session=sessions.id)"
-      False -> ""
-    }
-      <> " ORDER BY activity_seq DESC,rowid DESC",
-    [sqlight.text(workspace), sqlight.text(workspace)],
-    {
-      use info <- decode.then(info_decoder())
-      // info_columns has 11 fields; the appended family name follows cyber_access.
-      use name <- decode.field(11, decode.string)
-      decode.success(#(info, name))
-    },
-  )
+  storage.reading(ledger, sessions_of(ledger).listing(
+    _,
+    workspace,
+    open_only,
+    top_level_only,
+  ))
 }
 
 /// The editor identity recorded for the session, without resolving its lease:
@@ -168,33 +89,7 @@ pub fn acp_marker(
   session: String,
 ) -> Result(Option(String), String) {
   use _ <- result.try(permitted(ledger, "acp_marker", session))
-  storage.snapshot(ledger, fn(db) {
-    store.rows(
-      db,
-      "SELECT acp, acp_overlay_identities FROM sessions WHERE id=?",
-      [sqlight.text(session)],
-      {
-        use acp <- decode.field(0, decode.int)
-        use identities <- decode.field(1, decode.string)
-        decode.success(#(acp, identities))
-      },
-    )
-  })
-  |> result.map(fn(rows) {
-    case rows {
-      [#(1, identities)] -> Some(identities)
-      _ -> None
-    }
-  })
-}
-
-const snapshot_sql =
-  "SELECT COALESCE((SELECT MAX(seq) FROM transcript WHERE session=?),0),COALESCE((SELECT MAX(rowid) FROM continuation_markers WHERE session=?),0)"
-
-fn snapshot_decoder(session: String) -> decode.Decoder(Snapshot) {
-  use upper <- decode.field(0, decode.int)
-  use continuation_upper <- decode.field(1, decode.int)
-  decode.success(Snapshot(session, upper, continuation_upper))
+  storage.snapshot(ledger, sessions_of(ledger).acp_marker(_, session))
 }
 
 /// Capture this session's transcript and continuation append boundaries.
@@ -204,33 +99,7 @@ pub fn snapshot(
   session: String,
 ) -> Result(Snapshot, String) {
   use _ <- result.try(permitted(ledger, "snapshot", session))
-  storage.read(
-    ledger,
-    snapshot_sql,
-    [sqlight.text(session), sqlight.text(session)],
-    snapshot_decoder(session),
-  )
-  |> result.try(fn(rows) {
-    list.first(rows)
-    |> result.replace_error("could not capture history boundary")
-  })
-}
-
-/// `snapshot` on a connection the caller already holds.
-/// Only core calls this: it reads through a raw connection, which no
-/// capability check covers, so the `albedo_extension_raw_store` lint
-/// refuses it in extension code.
-pub fn snapshot_in(
-  db: sqlight.Connection,
-  session: String,
-) -> Result(Snapshot, String) {
-  store.one(
-    db,
-    snapshot_sql,
-    [sqlight.text(session), sqlight.text(session)],
-    snapshot_decoder(session),
-    "could not capture history boundary",
-  )
+  storage.reading(ledger, transcript_of(ledger).snapshot(_, session))
 }
 
 /// Measure user and image-fit rows through the captured boundary.
@@ -243,41 +112,11 @@ pub fn source_stats(
   covered: Int,
 ) -> Result(SourceStats, String) {
   use _ <- result.try(permitted(ledger, "source_stats", snapshot.session))
-  storage.snapshot(ledger, fn(db) {
-    use latest <- result.try(store.one(
-      db,
-      "SELECT MAX(seq) FROM transcript WHERE session=? AND seq<=? AND row_class IN ('user','image_fit')",
-      [
-        sqlight.text(snapshot.session),
-        sqlight.int(int.min(covered, snapshot.upper)),
-      ],
-      decode.field(0, decode.optional(decode.int), decode.success),
-      "transcript user boundary",
-    ))
-    use count <- result.try(store.one(
-      db,
-      "SELECT COUNT(*) FROM transcript WHERE session=? AND seq>? AND seq<=? AND row_class IN ('user','image_fit')",
-      [
-        sqlight.text(snapshot.session),
-        sqlight.int(covered),
-        sqlight.int(snapshot.upper),
-      ],
-      decode.field(0, decode.int, decode.success),
-      "transcript user count",
-    ))
-    use uncovered <- result.try(store.one(
-      db,
-      "SELECT EXISTS(SELECT 1 FROM transcript WHERE session=? AND seq>? AND seq<=?)",
-      [
-        sqlight.text(snapshot.session),
-        sqlight.int(covered),
-        sqlight.int(snapshot.upper),
-      ],
-      decode.field(0, decode.int, decode.success),
-      "transcript uncovered rows",
-    ))
-    Ok(SourceStats(latest, uncovered == 1, count))
-  })
+  storage.snapshot(ledger, transcript_of(ledger).source_stats(
+    _,
+    snapshot,
+    covered,
+  ))
 }
 
 /// Find the `nth` user or image-fit row counting backward from the snapshot.
@@ -289,17 +128,12 @@ pub fn latest_user_seq(
   nth: Int,
 ) -> Result(Option(Int), String) {
   use _ <- result.try(permitted(ledger, "latest_user_seq", snapshot.session))
-  storage.read(
-    ledger,
-    "SELECT seq FROM transcript WHERE session=? AND seq<=? AND row_class IN ('user','image_fit') ORDER BY seq DESC LIMIT 1 OFFSET ?",
-    [
-      sqlight.text(snapshot.session),
-      sqlight.int(snapshot.upper),
-      sqlight.int(nth - 1),
-    ],
-    decode.field(0, decode.int, decode.success),
-  )
-  |> result.map(fn(rows) { list.first(rows) |> option.from_result })
+  storage.reading(ledger, transcript_of(ledger).latest_user_seq(
+    _,
+    snapshot.session,
+    snapshot.upper,
+    nth,
+  ))
 }
 
 /// Return the first and last transcript sequences strictly before `seq`,
@@ -311,22 +145,11 @@ pub fn rows_before(
   seq: Int,
 ) -> Result(Option(#(Int, Int)), String) {
   use _ <- result.try(permitted(ledger, "rows_before", snapshot.session))
-  storage.read(
-    ledger,
-    "SELECT MIN(seq),MAX(seq) FROM transcript WHERE session=? AND seq<?",
-    [sqlight.text(snapshot.session), sqlight.int(seq)],
-    {
-      use first <- decode.field(0, decode.optional(decode.int))
-      use last <- decode.field(1, decode.optional(decode.int))
-      decode.success(case first, last {
-        Some(first), Some(last) -> Some(#(first, last))
-        _, _ -> None
-      })
-    },
-  )
-  |> result.map(fn(rows) {
-    list.first(rows) |> option.from_result |> option.flatten
-  })
+  storage.reading(ledger, transcript_of(ledger).rows_before(
+    _,
+    snapshot.session,
+    seq,
+  ))
 }
 
 /// The sequences of `session`'s first `limit` transcript rows after
@@ -339,12 +162,7 @@ pub fn seqs(
   limit: Int,
 ) -> Result(List(Int), String) {
   use _ <- result.try(permitted(ledger, "seqs", session))
-  storage.read(
-    ledger,
-    "SELECT seq FROM transcript WHERE session=? AND seq>? ORDER BY seq LIMIT ?",
-    [sqlight.text(session), sqlight.int(after), sqlight.int(limit)],
-    decode.field(0, decode.int, decode.success),
-  )
+  storage.reading(ledger, transcript_of(ledger).seqs(_, session, after, limit))
 }
 
 /// When each of `ranges` of `session`'s transcript was written, in one read
@@ -358,33 +176,16 @@ pub fn spans(
   ranges: List(#(Int, Int)),
 ) -> Result(List(Option(#(Int, Int))), String) {
   use _ <- result.try(permitted(ledger, "spans", session))
+  let transcript = transcript_of(ledger)
   storage.snapshot(ledger, fn(db) {
-    list.try_map(ranges, fn(range) {
-      store.rows(
-        db,
-        "SELECT (SELECT timestamp FROM transcript WHERE session=?1 AND seq>=?2 ORDER BY seq LIMIT 1),(SELECT timestamp FROM transcript WHERE session=?1 AND seq<=?3 ORDER BY seq DESC LIMIT 1)",
-        [sqlight.text(session), sqlight.int(range.0), sqlight.int(range.1)],
-        {
-          use first <- decode.field(0, decode.optional(decode.int))
-          use last <- decode.field(1, decode.optional(decode.int))
-          decode.success(#(first, last))
-        },
-      )
-      |> result.map(fn(rows) {
-        case rows {
-          [#(Some(first), Some(last))] -> Some(#(first, last))
-          _ -> None
-        }
-      })
-    })
+    list.try_map(ranges, transcript.span(db, session, _))
   })
 }
 
 /// Whether a person pinned `session`, and how many prompt tokens its latest
 /// request used, when it recorded any.
-pub type ContextUse {
-  ContextUse(pinned: Bool, prompt_tokens: Option(Int))
-}
+pub type ContextUse =
+  session_info.ContextUse
 
 /// `session`'s pin and context use, or `None` when it has no row.
 pub fn context_use(
@@ -392,17 +193,7 @@ pub fn context_use(
   session: String,
 ) -> Result(Option(ContextUse), String) {
   use _ <- result.try(permitted(ledger, "context_use", session))
-  storage.read(
-    ledger,
-    "SELECT pinned,usage_prompt_tokens FROM sessions WHERE id=?",
-    [sqlight.text(session)],
-    {
-      use pinned <- decode.field(0, decode.optional(decode.int))
-      use tokens <- decode.field(1, decode.optional(decode.int))
-      decode.success(ContextUse(pinned == Some(1), tokens))
-    },
-  )
-  |> result.map(fn(rows) { list.first(rows) |> option.from_result })
+  storage.reading(ledger, sessions_of(ledger).context_use(_, session))
 }
 
 type FitSchedule =
@@ -422,20 +213,12 @@ pub fn fold_sources(
   use <- bool.guard(first > int.min(last, snapshot.upper), Ok(acc))
   let read = images.reader(ledger)
   use fits <- result.try(
-    storage.read(
-      ledger,
-      "SELECT seq,payload FROM transcript WHERE session=? AND seq>=? AND seq<=? AND row_class='image_fit' ORDER BY seq DESC",
-      [
-        sqlight.text(snapshot.session),
-        sqlight.int(first),
-        sqlight.int(snapshot.upper),
-      ],
-      {
-        use seq <- decode.field(0, decode.int)
-        use payload <- decode.field(1, decode.bit_array)
-        decode.success(#(seq, payload))
-      },
-    ),
+    storage.reading(ledger, transcript_of(ledger).image_fits(
+      _,
+      snapshot.session,
+      first,
+      snapshot.upper,
+    )),
   )
   use #(schedule, replacements) <- result.try(
     list.try_fold(fits, #([], image_fit.replacements()), fn(acc, row) {
@@ -469,14 +252,16 @@ fn fold_source_pages(
   schedule: FitSchedule,
   replacements: image_fit.Replacements,
 ) -> Result(a, String) {
+  let transcript = transcript_of(ledger)
   use rows <- result.try(
     storage.snapshot(ledger, fn(db) {
       let read = fn(hash) { images.read(db, hash) }
-      use rows <- result.try(store.rows(
+      use rows <- result.try(transcript.sources(
         db,
-        "SELECT seq,payload,timestamp,provider,thought_ms,phase,stamped FROM transcript WHERE session=? AND seq>? AND seq<=? ORDER BY seq LIMIT 128",
-        [sqlight.text(snapshot.session), sqlight.int(after), sqlight.int(upper)],
-        transcript_codec.source_row(),
+        snapshot.session,
+        after,
+        upper,
+        source_page_rows,
       ))
       list.try_map(rows, transcript_codec.sourced_entry(
         snapshot.session,
@@ -505,6 +290,9 @@ fn fold_source_pages(
       }
   }
 }
+
+/// Rows per page of `fold_sources`.
+const source_page_rows = 128
 
 fn fold_source_rows(
   rows: List(transcript.SourcedEntry),
@@ -575,15 +363,17 @@ pub fn uploaded_image(
   case position {
     None -> latest_uploaded_images(ledger, session, before, index)
     Some(position) -> {
-      use rows <- result.try(storage.read(
-        ledger,
-        "SELECT payload FROM transcript WHERE session=? AND seq=? AND row_class='user'",
-        [sqlight.text(session), sqlight.int(position)],
-        decode.field(0, decode.bit_array, decode.success),
-      ))
-      use payload <- result.try(
-        list.first(rows) |> result.replace_error("uploaded image not found"),
+      use found <- result.try(
+        storage.reading(ledger, transcript_of(ledger).user_payload(
+          _,
+          session,
+          position,
+        )),
       )
+      use payload <- result.try(option.to_result(
+        found,
+        "uploaded image not found",
+      ))
       use uploaded <- result.try(
         user_images(ledger, payload)
         |> result.replace_error("uploaded image not found"),
@@ -612,20 +402,16 @@ fn latest_uploaded_images(
   before: Int,
   index: Int,
 ) -> Result(UploadedImage, String) {
-  let #(bound, arguments) = case before {
-    0 -> #("", [sqlight.text(session)])
-    _ -> #(" AND seq<?", [sqlight.text(session), sqlight.int(before)])
-  }
   // The tag only selects candidates: prose can contain it, and legacy uploads
   // can still have inline bytes. Decode each candidate before accepting it.
-  use rows <- result.try(storage.read(
-    ledger,
-    "SELECT seq FROM transcript WHERE session=? AND row_class='user' AND instr(payload,CAST('user_image' AS BLOB))>0"
-      <> bound
-      <> " ORDER BY seq DESC LIMIT ?",
-    list.append(arguments, [sqlight.int(upload_page_rows)]),
-    decode.field(0, decode.int, decode.success),
-  ))
+  use rows <- result.try(
+    storage.reading(ledger, transcript_of(ledger).uploads(
+      _,
+      session,
+      before,
+      upload_page_rows,
+    )),
+  )
   let full = list.length(rows) == upload_page_rows
   use uploaded <- result.try(uploaded_images_in(ledger, session, rows))
   case uploaded {
@@ -648,13 +434,14 @@ fn uploaded_images_in(
   case positions {
     [] -> Ok(None)
     [position, ..rest] -> {
-      use rows <- result.try(storage.read(
-        ledger,
-        "SELECT payload FROM transcript WHERE session=? AND seq=? AND row_class='user'",
-        [sqlight.text(session), sqlight.int(position)],
-        decode.field(0, decode.bit_array, decode.success),
-      ))
-      case list.first(rows) |> result.try(user_images(ledger, _)) {
+      use found <- result.try(
+        storage.reading(ledger, transcript_of(ledger).user_payload(
+          _,
+          session,
+          position,
+        )),
+      )
+      case option.to_result(found, Nil) |> result.try(user_images(ledger, _)) {
         Ok(images) -> Ok(Some(images))
         Error(_) -> uploaded_images_in(ledger, session, rest)
       }

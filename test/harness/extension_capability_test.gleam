@@ -691,7 +691,7 @@ pub fn typed_core_reads_keep_the_capability_rules_test() -> Nil {
   let assert Ok([Some(_)]) =
     history.spans(bound([capability.History]), "other", [#(0, 1_000_000)])
   history.context_use(bound([capability.History]), "other")
-  |> should.equal(Ok(Some(history.ContextUse(False, None))))
+  |> should.equal(Ok(Some(session_info.ContextUse(False, None))))
 
   // Letters.
   let posted = fn(handle) {

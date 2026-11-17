@@ -37,8 +37,6 @@ const host_only = ["new", "host", "grant", "declare", "bind", "ledger", "core"]
 /// function. Extensions use the handle-taking reads instead
 /// (`capability.session_functions`, `capability.functions`).
 pub const host_readers = [
-  #("albedo/harness/sdk/history", "read_info"),
-  #("albedo/harness/sdk/history", "snapshot_in"),
   #("albedo/harness/sdk/request_history", "last_turn_in"),
   #("albedo/harness/kernel/journal", "traces_in"),
   #("albedo/harness/kernel/journal", "session_hashes"),
