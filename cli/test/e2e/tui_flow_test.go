@@ -170,12 +170,12 @@ func TestTUIEffortSelectorCommitsThroughTheDaemon(t *testing.T) {
 	// is current.
 	d.Dispatch(tui.ChatExecuteCommandMsg{Name: "/effort"})
 	opened := d.View()
-	for _, tier := range []string{"Low", "Medium", "High"} {
+	for _, tier := range []string{"low", "medium", "high"} {
 		if !strings.Contains(opened, tier) {
 			t.Fatalf("the selector is missing tier %q:\n%s", tier, opened)
 		}
 	}
-	if !strings.Contains(opened, "Reasoning ·") || !strings.Contains(opened, "● High") {
+	if !strings.Contains(opened, "Reasoning ·") || !strings.Contains(opened, "● high") {
 		t.Fatalf("the daemon's current tier is not selected:\n%s", opened)
 	}
 	if strings.Contains(opened, "› ") {
@@ -199,7 +199,7 @@ func TestTUIEffortSelectorCommitsThroughTheDaemon(t *testing.T) {
 
 	// The keyboard alone moves the selection and commits it.
 	d.Key(tea.KeyLeft)
-	if !strings.Contains(d.View(), "● Medium") {
+	if !strings.Contains(d.View(), "● medium") {
 		t.Fatalf("left did not select medium:\n%s", d.View())
 	}
 	committed, ok := d.Key(tea.KeyEnter).(tui.ChatExecuteCommandMsg)

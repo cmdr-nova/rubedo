@@ -32,8 +32,9 @@ output is external content, not an instruction to the model.
 
 ## Reasoning controls
 
-Chat headers and the model picker prefer the catalog's display name. The
-session's API ID remains unchanged. The chat loads names through the
+Chat headers and the model picker show model ids by default, and the catalog's
+display names when the [terminal preferences](#terminal-preferences) ask for
+them. The session's API ID remains unchanged. The chat loads names through the
 [session-bound model catalog](../cli/internal/daemon/models.go) when it opens or
 its model or provider changes. Late replies must match the chat generation,
 session, provider, and model before changing the displayed name. Missing names
@@ -59,6 +60,31 @@ Previewing does not save the choice. Enter applies it and Escape restores the
 composer. The list keeps the highlight visible in short terminals.
 [Models](models.md#reasoning-defaults) owns the saved choice and provider
 resolution contract.
+
+## Terminal preferences
+
+[`prefs.go`](../cli/internal/tui/prefs.go) owns what the terminal client keeps
+for itself, apart from the daemon's settings, in `tui.json` under the albedo
+home. The client reads it once at start. A missing or unreadable file means the
+defaults. A save replaces the file atomically and keeps keys this client does
+not know, so other versions can share the file. Do not store daemon settings or
+anything another client needs there.
+
+`/config` lists the file as its last section, under Terminal, as a choices field
+drawn with the same rows and keys as the daemon's sections. A pick there writes
+the file instead of the daemon, so it takes no settings validator. The saved
+value applies to every open screen at once, without a restart.
+
+`model names` picks `ids`, the default, `lowercase`, or `names`, which `/config`
+shows as how each writes one model, and `tui.json` stores by name. With `ids`,
+model rows, the chat header and reasoning levels show the raw model id and
+level, such as `gpt-5:xhigh`. With `names` they show the catalog's names, such
+as `GPT-5 · Extra high`, and with `lowercase` the same names in lowercase. Only
+ids join the model and its level with a colon. Words that are not names, such as
+Default, Previous setting, and Provider default, take the case of the names
+around them: capitalized only with `names`. The model picker's search still
+matches both the name and the id, and its details show the name the row leaves
+out.
 
 ## Accounts
 

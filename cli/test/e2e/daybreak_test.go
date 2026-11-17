@@ -89,7 +89,7 @@ func TestDaybreakCLIAndTUIParity(t *testing.T) {
 		defer d.App.Chat.Close()
 		d.Dispatch(tui.ChatOpenModelPickerMsg{})
 		d.Type("daybreak")
-		if view := d.View(); !strings.Contains(view, "Fixture Codex · Daybreak Blue") {
+		if view := d.View(); !strings.Contains(view, "fixture-codex · Daybreak Blue") {
 			t.Fatalf("eligible row missing: %s", view)
 		}
 		choice, ok := d.Key(tea.KeyEnter).(tui.ModelPickerSelectMsg)

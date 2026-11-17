@@ -117,7 +117,7 @@ func (m ModelPickerModel) selection() string {
 		if effort := m.catalog(m.Profile).settings.Effort; effort != nil {
 			profile = *effort
 		}
-		model += DefaultStyles.Faint.Render(":" + reasoningValue(m.Effort, modelDefault, profile))
+		model += DefaultStyles.Faint.Render(levelJoin() + reasoningValue(m.Effort, modelDefault, profile))
 	}
 	selection := DefaultStyles.Faint.Render(m.Profile) + DefaultStyles.Decor.Render(" · ") + model
 	// Keep the current model visible when its display name and effective level
@@ -300,7 +300,11 @@ func (m ModelPickerModel) ladder(r modelRow, selected bool, cols modelColumns) s
 // facts are what the catalog knows about a row's model, as label and value.
 func (m ModelPickerModel) facts(r modelRow) [][2]string {
 	var facts [][2]string
-	if modelLabel(r.model) != r.model.ID {
+	switch label := strings.TrimSpace(r.model.Label); {
+	case label == "" || label == r.model.ID:
+	case prefs.Names == namesIDs:
+		facts = append(facts, [2]string{"name", label})
+	default:
 		facts = append(facts, [2]string{"model id", r.model.ID})
 	}
 	if r.model.Context > 0 {

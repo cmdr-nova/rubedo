@@ -95,6 +95,13 @@ func init() {
 			m.SetSize(width, height)
 			return m.View()
 		}},
+		shotState{"pretty", withNames(namesPretty, pickerShot())},
+		shotState{"pretty-filter", withNames(namesPretty, pickerShot(text("codex")))},
+		shotState{"pretty-effort-selector", withNames(namesPretty, effortSelectorShot("inherit", "medium", "high"))},
+		shotState{"chat-name", namedChatShot},
+		shotState{"pretty-chat", withNames(namesPretty, namedChatShot)},
+		shotState{"lowercase", withNames(namesLowercase, pickerShot())},
+		shotState{"lowercase-chat", withNames(namesLowercase, namedChatShot)},
 		shotState{"switching", pickerShot(down, enter, pickerSet(func(m *ModelPickerModel) { m.Saving = true }))},
 		shotState{"switch-failed", pickerShot(down, enter, pickerSet(func(m *ModelPickerModel) {
 			m.Error = operationError(errors.New("the daemon could not reach the provider"), "Model settings error: ", "Model settings may have changed; check them before trying again.")
@@ -113,6 +120,16 @@ func blueChatShot(access string) func(int, int) string {
 	}
 }
 
+func namedChatShot(width, height int) string {
+	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
+	session := &daemon.Session{ID: "shot-session", Workspace: "/work/albedo", Provider: "codex", Model: "gpt-5-codex", Effort: "xhigh"}
+	m := NewChatModel(session, daemon.NewChatClient(conn, session.ID))
+	defer m.Close()
+	m.SetSize(width, height)
+	m, _ = m.Update(chatModelNameMsg{SessionID: m.SessionID, Generation: m.Generation, Profile: m.Provider, Model: m.Model, Label: "GPT-5 Codex"})
+	return m.View()
+}
+
 func bluePickerShot(status, saved, query string, pending bool, failure string) func(int, int) string {
 	return func(width, height int) string {
 		m := NewModelPickerModel(nil, pickerProfiles, "gpt-5-codex", "codex", "high")
@@ -127,6 +144,15 @@ func bluePickerShot(status, saved, query string, pending bool, failure string) f
 		m.refilter(true)
 		m.Saving, m.Error = pending, failure
 		return m.View()
+	}
+}
+
+func withNames(names nameStyle, draw func(int, int) string) func(int, int) string {
+	return func(width, height int) string {
+		before := prefs
+		defer func() { prefs = before }()
+		prefs.Names = names
+		return draw(width, height)
 	}
 }
 

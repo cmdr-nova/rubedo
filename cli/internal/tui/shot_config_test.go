@@ -145,6 +145,9 @@ func init() {
 			return m.View()
 		}},
 		shotState{"form-refused", refused("rolling percentages must satisfy 0 < tailPercent < triggerPercent < 100", down, enter)},
+		shotState{"terminal", configShot(nil, downs(34)...)},
+		shotState{"terminal-saving", configShot(nil, downs(34, right)...)},
+		shotState{"terminal-pretty", withNames(namesPretty, configShot(nil, downs(34)...))},
 	)
 }
 

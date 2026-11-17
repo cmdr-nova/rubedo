@@ -108,6 +108,7 @@ func (t *Service) runApp(ctx context.Context, prepared app.PreparedOpen, build f
 	if err = tui.DetectInk(); err != nil {
 		return nil, err
 	}
+	tui.LoadPrefs()
 	leanHeap()
 	model := build(settings)
 	program := tea.NewProgram(model, tea.WithInput(t.In), tea.WithOutput(t.Out))

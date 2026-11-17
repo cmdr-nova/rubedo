@@ -28,8 +28,9 @@ import (
 type ConfigPageModel struct {
 	Conn *daemon.Connection
 	Form *configForm
-	// Sections are the group as the daemon last reported it, in category
-	// order; ETag is the validator the next save has to match.
+	// Sections are the group as the daemon last reported it, and the
+	// terminal's own section, in category order; ETag is the validator the
+	// next daemon save has to match.
 	Sections []daemon.ExtensionSettingsSection
 	ETag     string
 	places   map[string]configPlace
@@ -73,8 +74,9 @@ type configLoadedMsg struct {
 }
 
 type configSavedMsg struct {
-	Settings daemon.ExtensionSettings
 	Err      error
+	Prefs    *terminalPrefs
+	Settings daemon.ExtensionSettings
 	Gen      int
 }
 
@@ -101,6 +103,7 @@ var configCategories = []struct {
 	{daemon.SettingAgents, "Agents"},
 	{daemon.SettingModelsAndCaching, "Models & caching"},
 	{daemon.SettingTools, "Tools"},
+	{configTerminal, "Terminal"},
 }
 
 // configCategory is where category stands among the headings, and its label.
@@ -163,6 +166,9 @@ func (m ConfigPageModel) Update(msg tea.Msg) (ConfigPageModel, tea.Cmd) {
 			// The daemon refused the value: the form stays open with it.
 			m.Error = msg.Err.Error()
 			return m, nil
+		}
+		if msg.Prefs != nil {
+			prefs = *msg.Prefs
 		}
 		follow := ""
 		if m.Form != nil && m.Form.Setting.Kind == daemon.SettingMap {
@@ -299,11 +305,19 @@ func configOptions(place configPlace) []string {
 }
 
 // save sends one value under the observed group validator; a nil value is
-// JSON null, which drops the saved value so the default applies.
+// JSON null, which drops the saved value so the default applies. The
+// terminal's own section is written to its file instead.
 func (m ConfigPageModel) save(section, key string, value json.RawMessage) (ConfigPageModel, tea.Cmd) {
 	m.Saving, m.Error = true, ""
 	m.Generation = nextPageGeneration()
 	gen, etag := m.Generation, m.ETag
+	if section == prefsFile {
+		sections := slices.DeleteFunc(slices.Clone(m.Sections), func(s daemon.ExtensionSettingsSection) bool { return s.Name == prefsFile })
+		return m, func() tea.Msg {
+			saved, err := savePicks(value)
+			return configSavedMsg{Settings: daemon.ExtensionSettings{Sections: sections, ETag: etag}, Prefs: &saved, Err: err, Gen: gen}
+		}
+	}
 	return m, func() tea.Msg {
 		settings, err := daemon.SaveExtensionSetting(context.Background(), m.Conn, etag, section, key, value)
 		return configSavedMsg{Settings: settings, Err: err, Gen: gen}
@@ -314,7 +328,7 @@ func (m ConfigPageModel) save(section, key string, value json.RawMessage) (Confi
 // the same row, on follow when given, or where it was when its row is gone.
 // Sections keep the daemon's order within their category.
 func (m *ConfigPageModel) adopt(settings daemon.ExtensionSettings, follow string) {
-	m.Sections, m.ETag = slices.Clone(settings.Sections), settings.ETag
+	m.Sections, m.ETag = append(slices.Clone(settings.Sections), terminalSection()), settings.ETag
 	slices.SortStableFunc(m.Sections, func(a, b daemon.ExtensionSettingsSection) int {
 		ai, _ := configCategory(a.Category)
 		bi, _ := configCategory(b.Category)

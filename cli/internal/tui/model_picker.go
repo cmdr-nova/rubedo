@@ -267,23 +267,41 @@ func (m ModelPickerModel) effortLevelsFor(r modelRow) []string {
 func effortChoiceLabel(choice string) string {
 	switch choice {
 	case "inherit", "default":
-		return "Default"
+		return nameCase("Default")
 	case "":
-		return "Previous setting"
+		return nameCase("Previous setting")
 	default:
 		return reasoningName(choice)
 	}
 }
 
 func reasoningName(level string) string {
-	if level == "xhigh" {
-		return "Extra high"
-	}
-	if level == "" {
-		return "Provider default"
+	switch {
+	case level == "":
+		return nameCase("Provider default")
+	case prefs.Names == namesIDs:
+		return level
+	case level == "xhigh":
+		return nameCase("Extra high")
 	}
 	first, size := utf8.DecodeRuneInString(level)
-	return string(unicode.ToUpper(first)) + level[size:]
+	return nameCase(string(unicode.ToUpper(first)) + level[size:])
+}
+
+// only ids join the model and its level with a colon, names have spaces in them
+func levelJoin() string {
+	if prefs.Names == namesIDs {
+		return ":"
+	}
+	return " · "
+}
+
+// words around names, like "Provider default", take the case the names do
+func nameCase(text string) string {
+	if prefs.Names == namesPretty {
+		return text
+	}
+	return strings.ToLower(text)
 }
 
 func profileEffort(level string) bool { return level != "" && level != "inherit" && level != "default" }
@@ -626,8 +644,8 @@ func (m *ModelPickerModel) applyCaps(caps daemon.ModelCapsRequest) {
 const modelRowPrefix = 2
 
 func modelLabel(model daemon.Model) string {
-	if label := strings.TrimSpace(model.Label); label != "" {
-		return label
+	if label := strings.TrimSpace(model.Label); label != "" && prefs.Names != namesIDs {
+		return nameCase(label)
 	}
 	return model.ID
 }

@@ -10,6 +10,9 @@ import (
 // Catalog requests can finish after a session or provider switch. Display names
 // must never retarget the request identity or label another model's chat.
 func TestChatModelNameIsBoundToSessionGenerationAndProvider(t *testing.T) {
+	before := prefs
+	t.Cleanup(func() { prefs = before })
+	prefs.Names = namesPretty
 	conn := daemon.NewConnection(daemon.ConnectionSnapshot{Port: 1}, nil)
 	m := NewChatModel(&daemon.Session{ID: "session", Provider: "work", Model: "model-id", Effort: "inherit"}, daemon.NewChatClient(conn, "session"))
 	defer m.Close()

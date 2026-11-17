@@ -216,13 +216,13 @@ func (m ChatModel) modelNameCmd() tea.Cmd {
 	}
 	return func() tea.Msg {
 		metadata, err := client.ModelMetadata(ctx, profile, model)
-		return chatModelNameMsg{SessionID: id, Generation: generation, Profile: profile, Model: model, Label: modelLabel(metadata.Model), DefaultEffort: metadata.Model.DefaultEffort, DefaultEffortSource: metadata.Model.DefaultEffortSource, ProfileEffort: metadata.ProfileEffort, Err: err}
+		return chatModelNameMsg{SessionID: id, Generation: generation, Profile: profile, Model: model, Label: metadata.Model.Label, DefaultEffort: metadata.Model.DefaultEffort, DefaultEffortSource: metadata.Model.DefaultEffortSource, ProfileEffort: metadata.ProfileEffort, Err: err}
 	}
 }
 
 func (m ChatModel) displayModelName() string {
-	if m.modelNameID == m.Model && m.modelNameProfile == m.Provider && m.modelName != "" {
-		return m.modelName
+	if m.modelNameID == m.Model && m.modelNameProfile == m.Provider {
+		return modelLabel(daemon.Model{ID: m.Model, Label: m.modelName})
 	}
 	return m.Model
 }
