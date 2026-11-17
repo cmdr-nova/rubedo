@@ -14,6 +14,7 @@ import (
 
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/tui"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestTUIIdleBackgroundJobKeepsItsMarkerWithoutAFace(t *testing.T) {
@@ -74,5 +75,15 @@ func TestTUIIdleBackgroundJobKeepsItsMarkerWithoutAFace(t *testing.T) {
 	}
 	if !strings.Contains(view, "ctrl+g editor") {
 		t.Fatalf("an idle session with background work is a session you can type into:\n%s", view)
+	}
+
+	// Opening /jobs shows the running job with its elapsed time and kind.
+	driver.Dispatch(tui.CapabilityPageChangedMsg{})
+	driver.Dispatch(tui.ChatExecuteCommandMsg{Name: "/jobs"})
+	plain := ansi.Strip(driver.View())
+	for _, want := range []string{"sleep 300", "running <1 min · command"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("/jobs view missing %q:\n%s", want, plain)
+		}
 	}
 }

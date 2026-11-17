@@ -92,9 +92,26 @@ func init() {
 				Summary: "2 background jobs running",
 				Empty:   "no background jobs running",
 				Rows: []PageRow{
-					{ID: "s/call-1", Text: "watch CI pipelines for 22b97eb1 and 03d1d869", Tone: ToneActive},
-					{ID: "job-2", Text: "  └ cargo test --release --locked · pid 4201", Tone: ToneActive},
-					{ID: "job-3", Text: "nix develop -c npm --prefix web run check · pid 4188", Tone: ToneActive},
+					{
+						ID:   "s/call-1",
+						Text: "watch CI pipelines for 22b97eb1 and 03d1d869 · 26 min",
+						Tone: ToneActive,
+						Detail: "running 26 min · cell\n↳ cargo test --release --locked · running 3 min\n\n" +
+							"(・ω・)ﾉ waiting for output…\n\n" +
+							"```python\n# watch CI pipelines for 22b97eb1 and 03d1d869\nimport asyncio\nchild = run(\"cargo\", \"test\", \"--release\", \"--locked\")\nfor attempt in range(30):\n    await asyncio.sleep(20)\n```",
+					},
+					{
+						ID:     "job-2",
+						Text:   "  └ cargo test --release --locked · pid 4201 · 3 min",
+						Tone:   ToneActive,
+						Detail: "running 3 min · command · pid 4201",
+					},
+					{
+						ID:     "job-3",
+						Text:   "nix develop -c npm --prefix web run check · pid 4188 · 4 min",
+						Tone:   ToneActive,
+						Detail: "running 4 min · command · pid 4188",
+					},
 				},
 				Actions: []PageAction{
 					{ID: "stop", Key: "ctrl+x", Label: "stop", Row: true, Confirm: true, Confirmation: "stop this background job?"},

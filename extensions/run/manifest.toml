@@ -44,6 +44,7 @@ packages = [
 ]
 
 [requirements]
+albedo_clock = { path = "../../packages/albedo_clock" }
 albedo_sdk = { path = "../../packages/albedo_sdk" }
 gleam_http = { version = ">= 4.4.0 and < 5.0.0" }
 gleam_json = { version = ">= 3.1.0 and < 4.0.0" }

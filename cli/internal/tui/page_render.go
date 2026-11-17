@@ -59,17 +59,49 @@ func toneGlyph(tone PageTone) string {
 }
 
 // pageDetail is a row's pane: its text over its badge and id, then its
-// detail paragraphs wrapped to the pane.
+// detail paragraphs (and any fenced code blocks, faint and indented) wrapped to
+// the pane.
 func pageDetail(row PageRow, width int) []string {
-	meta := row.Badge
-	if id := rowID(row); id != "" {
-		meta += " · " + id
+	var metaParts []string
+	if row.Badge != "" {
+		metaParts = append(metaParts, row.Badge)
 	}
-	lines := paneTitle(row.Text, meta, width)
-	for paragraph := range strings.SplitSeq(row.Detail, "\n\n") {
-		if paragraph = strings.TrimSpace(paragraph); paragraph != "" {
+	if id := rowID(row); id != "" {
+		metaParts = append(metaParts, id)
+	}
+	lines := paneTitle(row.Text, strings.Join(metaParts, " · "), width)
+	return append(lines, pageDetailBody(row.Detail, width)...)
+}
+
+func pageDetailBody(detail string, width int) []string {
+	var lines []string
+	inFence := false
+	needGap := false
+	for raw := range strings.SplitSeq(detail, "\n") {
+		line := strings.ReplaceAll(strings.TrimRight(raw, "\r"), "\t", "    ")
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") {
+			inFence = !inFence
+			needGap = len(lines) > 0
+			continue
+		}
+		if !inFence && trimmed == "" {
+			needGap = len(lines) > 0
+			continue
+		}
+		if needGap || len(lines) == 0 {
 			lines = append(lines, "")
-			lines = append(lines, strings.Split(ansi.Wrap(paragraph, width, " -"), "\n")...)
+			needGap = false
+		}
+		if inFence && trimmed == "" {
+			lines = append(lines, "")
+			continue
+		}
+		for _, part := range strings.Split(ansi.Wrap(line, max(1, width), ""), "\n") {
+			if inFence {
+				part = DefaultStyles.Faint.Render(part)
+			}
+			lines = append(lines, part)
 		}
 	}
 	return lines

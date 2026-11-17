@@ -96,7 +96,7 @@ func (m *AppModel) handleCommandResults(msg tea.Msg) (tea.Cmd, bool) {
 			m.PageView.Busy = false
 			m.PageView.SetSize(m.Width, m.Height)
 			m.State = AppStatePageView
-			return nil, true
+			return m.PageView.RefreshTickCmd(), true
 		}
 		m.AddNotice(msg.Message)
 		if msg.EffortChanged && m.ActiveSession != nil {
