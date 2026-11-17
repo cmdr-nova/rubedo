@@ -158,20 +158,20 @@
     padding: 0;
     color: var(--text);
     font: inherit;
-    font-size: calc(13px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
     background: none;
     border: 0;
     outline: none;
   }
   .large .head input {
-    font-size: calc(13.5px * var(--ui-scale));
+    font-size: calc(var(--type-lg) * var(--ui-scale));
   }
   .head input::placeholder {
     color: var(--faint);
   }
   @media (max-width: 760px) {
     .head input {
-      font-size: max(16px, calc(14px * var(--ui-scale)));
+      font-size: max(16px, calc(var(--type-lg) * var(--ui-scale)));
     }
   }
   .list {

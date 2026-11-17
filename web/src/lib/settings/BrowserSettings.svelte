@@ -732,8 +732,8 @@
   }
   h3 {
     margin: 0 0 8px;
-    font-size: calc(13px * var(--ui-scale));
-    font-weight: 600;
+    font-size: calc(var(--type-md) * var(--ui-scale));
+    font-weight: var(--weight-strong);
   }
   .heading {
     display: flex;
@@ -748,13 +748,13 @@
     display: block;
     margin: 8px 0 0;
     color: var(--muted);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     line-height: 1.4;
   }
   button {
     color: var(--text);
     font: inherit;
-    font-size: calc(12.5px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
     background: var(--field);
     border: 0;
     border-radius: 10px;
@@ -783,7 +783,7 @@
     align-items: center;
     gap: 10px;
     margin-top: 8px;
-    font-size: calc(12.5px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
   }
   .font input {
     width: 100%;
@@ -804,7 +804,7 @@
     margin: 6px 0 0 88px;
     overflow: hidden;
     color: var(--muted);
-    font-size: calc(13px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -872,7 +872,7 @@
   .modes button {
     height: 24px;
     padding: 0 10px;
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     background: none;
     border-radius: 6px;
   }
@@ -894,7 +894,7 @@
     height: 48px;
     padding: 0;
     color: var(--ink);
-    font-size: calc(11.5px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     background: var(--bg);
     box-shadow: inset 0 0 0 1px var(--hover);
   }
@@ -908,13 +908,13 @@
     padding-top: 7px;
     color: var(--tint);
     font-family: var(--face);
-    font-size: calc(15px * var(--ui-scale));
+    font-size: calc(var(--type-xl) * var(--ui-scale));
     line-height: 1.2;
   }
   .credit {
     margin: -6px 0 0;
     color: var(--muted);
-    font-size: calc(11.5px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     line-height: 1.4;
   }
   .credit a {
@@ -948,7 +948,7 @@
   }
   .advanced summary {
     color: var(--muted);
-    font-size: calc(12.5px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
     cursor: pointer;
   }
   .advanced .note {
@@ -961,7 +961,7 @@
     align-items: center;
     gap: 8px;
     min-height: 34px;
-    font-size: calc(12.5px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
   }
   .pick {
     position: relative;
@@ -988,7 +988,7 @@
     padding: 0 8px;
     color: var(--text);
     font-family: var(--mono);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     background: var(--field);
     border: 0;
     border-radius: 7px;
@@ -1016,7 +1016,7 @@
   }
   .value {
     color: var(--muted);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
     text-align: right;
   }
@@ -1041,8 +1041,8 @@
     min-width: 0;
   }
   .toggle .label {
-    font-size: calc(13px * var(--ui-scale));
-    font-weight: 560;
+    font-size: calc(var(--type-md) * var(--ui-scale));
+    font-weight: var(--weight-strong);
   }
   .toggle .note {
     margin-top: 2px;
@@ -1102,7 +1102,7 @@
   @media (max-width: 760px) {
     .font input,
     .hex {
-      font-size: max(16px, calc(13px * var(--ui-scale)));
+      font-size: max(16px, calc(var(--type-md) * var(--ui-scale)));
     }
     .color {
       grid-template-columns: 1fr auto 94px;

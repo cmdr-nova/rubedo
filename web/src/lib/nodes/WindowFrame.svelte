@@ -252,7 +252,7 @@
     display: flex;
     flex-direction: column;
     /* What a window's em sizes (the chat's text) are relative to. */
-    font-size: calc(13px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     width: 100%;
     height: 100%;
     background: var(--surface);
@@ -299,8 +299,8 @@
     overflow: hidden;
     color: var(--muted);
     transition: color 160ms ease;
-    font-size: calc(13px * var(--canvas-scale));
-    font-weight: 600;
+    font-size: calc(var(--type-md) * var(--canvas-scale));
+    font-weight: var(--weight-strong);
     letter-spacing: -0.01em;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -308,7 +308,7 @@
   .in {
     margin-left: 0.35em;
     color: var(--faint);
-    font-weight: 400;
+    font-weight: var(--weight-regular);
   }
   /* A compact bar: the title, the menu and close, the chips under the composer. */
   .slim header {
@@ -317,7 +317,7 @@
     padding: 0 4px 0 12px;
   }
   .slim h2 {
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .slim .level {
     height: 20px;
@@ -338,7 +338,7 @@
     align-items: center;
     gap: 6px;
     color: var(--muted);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   /* folding measures this row, which has to keep the chips' full width while the bar clips them */
   .meta .row {
@@ -356,8 +356,8 @@
     padding: 0 7px;
     color: var(--accent);
     font: inherit;
-    font-size: calc(11px * var(--ui-scale));
-    font-weight: 600;
+    font-size: calc(var(--type-xs) * var(--ui-scale));
+    font-weight: var(--weight-strong);
     font-variant-numeric: tabular-nums;
     background: color-mix(in oklab, var(--accent) 14%, var(--well));
     border: 0;
@@ -445,7 +445,7 @@
     padding: 0;
     color: var(--muted);
     font: inherit;
-    font-size: calc(11.5px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
     background: none;
     border: 0;

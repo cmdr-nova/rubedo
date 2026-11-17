@@ -511,7 +511,7 @@
 
   .link {
     color: var(--muted);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .picker :global(.word) {
     padding-right: 7px;
@@ -566,7 +566,7 @@
     overflow: hidden;
     color: var(--text);
     font: inherit;
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
     line-height: 1;
     white-space: nowrap;
@@ -578,8 +578,8 @@
   }
   .blue-indicator {
     color: var(--accent);
-    font-size: calc(10px * var(--ui-scale));
-    font-weight: 650;
+    font-size: calc(var(--type-2xs) * var(--ui-scale));
+    font-weight: var(--weight-strong);
   }
   .fast-indicator {
     display: inline-flex;
@@ -618,8 +618,8 @@
     min-width: 0;
   }
   .mp-name {
-    font-size: calc(12px * var(--ui-scale));
-    font-weight: 600;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-strong);
     color: var(--text);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -627,13 +627,13 @@
   .mp-prof {
     flex: none;
     font-family: var(--mono);
-    font-size: calc(10.5px * var(--ui-scale));
+    font-size: calc(var(--type-xs) * var(--ui-scale));
     color: var(--muted);
   }
   .mp-chev {
     flex: none;
     color: var(--muted);
-    font-size: calc(11px * var(--ui-scale));
+    font-size: calc(var(--type-xs) * var(--ui-scale));
   }
 
   .model-chip:hover,
@@ -648,7 +648,7 @@
   }
   .error-mark {
     color: var(--danger);
-    font-weight: 700;
+    font-weight: var(--weight-strong);
   }
   .tip {
     position: absolute;
@@ -657,7 +657,7 @@
     z-index: 15;
     padding: 5px 9px;
     color: var(--text);
-    font-size: calc(11.5px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     pointer-events: auto;
@@ -706,14 +706,14 @@
     width: 100%;
     padding: 12px 14px;
     color: var(--text);
-    font-size: calc(11.5px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
   }
   .session-details {
     padding: 10px 16px;
     border-top: 1px solid color-mix(in oklab, var(--text) 8%, transparent);
     color: var(--muted);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .session-details summary {
     cursor: pointer;
@@ -733,7 +733,7 @@
     margin: 0;
     padding: 6px 12px 10px;
     color: var(--muted);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .pending button {
     color: var(--text);
@@ -747,7 +747,7 @@
     margin: 0;
     padding: 0 12px 10px;
     color: var(--danger);
-    font-size: calc(11.5px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .model-sheet {
     --canvas-scale: var(--ui-scale);
@@ -786,8 +786,8 @@
   }
   .model-sheet h2 {
     margin: 0;
-    font-size: 16px;
-    font-weight: 600;
+    font-size: var(--type-xl);
+    font-weight: var(--weight-strong);
   }
   .model-sheet header button {
     width: 44px;
@@ -798,7 +798,7 @@
     color: var(--text);
     background: none;
     font: inherit;
-    font-size: 24px;
+    font-size: var(--type-3xl);
     cursor: pointer;
   }
   .sheet-content {

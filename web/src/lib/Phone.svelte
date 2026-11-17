@@ -447,8 +447,8 @@
   }
   .brand {
     padding-left: 6px;
-    font-size: calc(15px * var(--ui-scale));
-    font-weight: 650;
+    font-size: calc(var(--type-xl) * var(--ui-scale));
+    font-weight: var(--weight-strong);
   }
   .spark {
     color: var(--brand-from);

@@ -642,7 +642,7 @@
     display: flex;
     height: 100%;
     min-height: 0;
-    font-size: calc(13px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
   }
   .side {
     display: flex;
@@ -680,7 +680,7 @@
     padding: 2px 9px;
     color: var(--muted);
     font: inherit;
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     background: none;
     border: 0;
     border-radius: 6px;
@@ -699,7 +699,7 @@
     padding: 4px 8px;
     color: var(--text);
     font: inherit;
-    font-size: calc(12.5px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     text-align: left;
     background: none;
     border: 0;
@@ -727,7 +727,7 @@
     min-width: 0;
     overflow: hidden;
     color: var(--faint);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -735,8 +735,8 @@
     flex: none;
     padding: 0 5px;
     color: color-mix(in oklab, var(--text) 80%, var(--accent));
-    font-size: calc(10.5px * var(--canvas-scale));
-    font-weight: 600;
+    font-size: calc(var(--type-xs) * var(--canvas-scale));
+    font-weight: var(--weight-strong);
     background: color-mix(in oklab, var(--accent) 12%, transparent);
     border-radius: 999px;
   }
@@ -767,7 +767,7 @@
   .said {
     flex: none;
     color: var(--accent);
-    font-size: calc(11.5px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .tabs {
     display: flex;
@@ -784,7 +784,7 @@
     padding: 5px 10px 6px;
     color: var(--muted);
     font: inherit;
-    font-size: calc(12.5px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     white-space: nowrap;
     background: none;
     border: 0;
@@ -819,7 +819,7 @@
     padding: 2px 9px;
     color: var(--muted);
     font: inherit;
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     background: none;
     border: 0;
     border-radius: 999px;
@@ -860,7 +860,7 @@
     padding: 2px 11px;
     color: var(--muted);
     font: inherit;
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     background: var(--well);
     border: 0;
     border-radius: 999px;
@@ -872,13 +872,13 @@
   }
   .quiet-label {
     color: var(--muted);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     white-space: nowrap;
   }
   .path {
     min-width: 0;
     overflow: hidden;
-    font-weight: 600;
+    font-weight: var(--weight-strong);
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -886,7 +886,7 @@
     padding: 2px 9px;
     color: var(--text);
     font: inherit;
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     background: var(--well);
     border: 0;
     border-radius: 7px;
@@ -921,7 +921,7 @@
     background: var(--surface);
   }
   .card header .fname {
-    font-weight: 620;
+    font-weight: var(--weight-strong);
   }
   .card.read header {
     color: var(--muted);
@@ -935,7 +935,7 @@
     align-items: center;
     gap: 5px;
     color: var(--muted);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     cursor: pointer;
   }
   .check input {
@@ -948,7 +948,7 @@
   .keys {
     margin: 22px 0 0;
     color: var(--faint);
-    font-size: calc(11.5px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     text-align: center;
   }
   @media (pointer: coarse) {
@@ -959,7 +959,7 @@
   .quiet {
     margin: 18px 0;
     color: var(--muted);
-    font-size: calc(12.5px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     text-align: center;
   }
   .error {

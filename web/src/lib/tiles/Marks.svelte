@@ -87,7 +87,7 @@
     width: 34px;
     height: 34px;
     color: var(--surface);
-    font: 600 17px/34px var(--mono);
+    font: var(--weight-strong) var(--type-xl)/34px var(--mono);
     text-align: center;
     background: var(--accent);
     border-radius: 9px;
@@ -96,7 +96,7 @@
   .pick.tab {
     width: 20px;
     height: 20px;
-    font-size: 12px;
+    font-size: var(--type-sm);
     line-height: 20px;
     border-radius: 6px;
   }
@@ -111,7 +111,7 @@
     margin: 0;
     padding: 6px 12px;
     color: var(--text);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     white-space: nowrap;
     background: var(--surface);
     border-radius: 999px;

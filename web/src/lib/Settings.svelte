@@ -309,18 +309,18 @@
   }
   .spark {
     color: var(--accent);
-    font-size: 22px;
+    font-size: var(--type-3xl);
   }
   h1 {
-    font-size: calc(16px * var(--ui-scale));
-    font-weight: 620;
+    font-size: calc(var(--type-xl) * var(--ui-scale));
+    font-weight: var(--weight-strong);
     margin: 0;
     letter-spacing: -0.03em;
   }
   button {
     color: inherit;
     font: inherit;
-    font-size: calc(13px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
     cursor: pointer;
     border: 0;
   }
@@ -333,14 +333,14 @@
     height: 34px;
     border-radius: 9px;
     background: var(--field);
-    font-size: 24px;
+    font-size: var(--type-3xl);
     line-height: 1;
   }
   .saving {
     margin-left: auto;
     margin-right: 12px;
     color: var(--muted);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .close:disabled {
     opacity: 0.4;
@@ -359,7 +359,7 @@
   .nav-label {
     margin: 0 12px 10px;
     color: var(--faint);
-    font-size: calc(11px * var(--ui-scale));
+    font-size: calc(var(--type-xs) * var(--ui-scale));
     letter-spacing: 0.04em;
   }
   .nav-label.shared {
@@ -381,12 +381,12 @@
   nav button[aria-current='page'] {
     color: var(--accent);
     background: var(--open-tint);
-    font-weight: 600;
+    font-weight: var(--weight-strong);
   }
   .draft {
     margin-left: auto;
     color: var(--accent);
-    font-size: 8px;
+    font-size: var(--type-2xs);
   }
   .visually-hidden {
     position: absolute;
@@ -403,7 +403,7 @@
     border-radius: 999px;
     background: var(--danger);
     color: var(--surface);
-    font-size: calc(11px * var(--ui-scale));
+    font-size: calc(var(--type-xs) * var(--ui-scale));
     text-align: center;
   }
   /* Sections' sticky footers (Save/Revert) span this padding, so they read it. */
@@ -439,7 +439,7 @@
     align-items: center;
     gap: 10px;
     color: var(--muted);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .session-pick select {
     flex: 1;
@@ -461,12 +461,12 @@
     border-radius: 5px;
     background: var(--field);
     color: var(--muted);
-    font-size: calc(10px * var(--ui-scale));
+    font-size: calc(var(--type-2xs) * var(--ui-scale));
   }
   h2 {
     margin: 14px 0 6px;
-    font-size: calc(25px * var(--ui-scale));
-    font-weight: 600;
+    font-size: calc(var(--type-3xl) * var(--ui-scale));
+    font-weight: var(--weight-strong);
     letter-spacing: -0.035em;
   }
   .section-heading {
@@ -478,7 +478,7 @@
     padding: 16px;
     border: 1px solid var(--danger);
     border-radius: 10px;
-    font-size: calc(13px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
   }
   .confirmation p {
     color: var(--muted);
@@ -529,7 +529,7 @@
       padding-top: 24px;
     }
     h2 {
-      font-size: calc(23px * var(--ui-scale));
+      font-size: calc(var(--type-3xl) * var(--ui-scale));
     }
   }
 </style>

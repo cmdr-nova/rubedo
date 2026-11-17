@@ -51,10 +51,10 @@
   .markdown :global(h4) {
     margin: 1.1em 0 0.5em;
     font-size: 1em;
-    font-weight: 620;
+    font-weight: var(--weight-strong);
   }
   .markdown :global(h1) {
-    font-size: 1.15em;
+    font-size: calc(var(--type-xl) * var(--canvas-scale));
   }
   .markdown :global(a) {
     color: var(--accent);
@@ -85,13 +85,13 @@
   .markdown :global(code) {
     padding: 0.1em 0.35em;
     font-family: var(--mono);
-    font-size: 0.88em;
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     background: var(--hover);
     border-radius: 4px;
   }
   .markdown :global(pre) {
     padding: 10px 12px;
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     line-height: 1.5;
     white-space: pre-wrap;
     background: var(--well);
@@ -118,8 +118,8 @@
     padding: 2px 8px;
     color: var(--muted);
     font: inherit;
-    font-size: calc(11px * var(--canvas-scale));
-    font-weight: 560;
+    font-size: calc(var(--type-xs) * var(--canvas-scale));
+    font-weight: var(--weight-strong);
     background: var(--field);
     border: 1px solid var(--line);
     border-radius: 6px;
@@ -151,7 +151,7 @@
     display: block;
     max-width: 100%;
     overflow-x: auto;
-    font-size: 0.92em;
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     border-collapse: collapse;
     scrollbar-width: thin;
   }

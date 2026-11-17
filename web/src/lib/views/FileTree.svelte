@@ -131,7 +131,7 @@
     padding: 3px 8px;
     color: var(--text);
     font: inherit;
-    font-size: calc(12.5px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     text-align: left;
     background: none;
     border: 0;
@@ -157,7 +157,7 @@
     flex: none;
     width: 10px;
     color: var(--muted);
-    font-size: 10px;
+    font-size: var(--type-2xs);
     line-height: 1;
     transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
   }
@@ -169,7 +169,7 @@
     margin-left: auto;
     flex: none;
     color: var(--accent);
-    font-size: calc(11px * var(--canvas-scale));
+    font-size: calc(var(--type-xs) * var(--canvas-scale));
     font-variant-numeric: tabular-nums;
   }
   .mark-A,
@@ -182,7 +182,7 @@
   .quiet {
     margin: 4px 0;
     color: var(--muted);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   @media (prefers-reduced-motion: reduce) {
     .twisty {

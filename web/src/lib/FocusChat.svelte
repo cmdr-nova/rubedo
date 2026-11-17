@@ -468,7 +468,7 @@
     padding: 0 6px;
     color: var(--muted);
     font: inherit;
-    font-size: calc(11.5px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     background: none;
     border: 0;
     border-radius: 8px;
@@ -495,15 +495,15 @@
     margin: 0;
     overflow: hidden;
     color: var(--text);
-    font-size: calc(13.5px * var(--ui-scale));
-    font-weight: 600;
+    font-size: calc(var(--type-lg) * var(--ui-scale));
+    font-weight: var(--weight-strong);
     white-space: nowrap;
     text-overflow: ellipsis;
   }
   .where {
     flex: none;
     color: var(--faint);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .spacer {
     flex: 1;
@@ -591,7 +591,7 @@
     padding: 0 4px 0 11px;
     color: inherit;
     font: inherit;
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     background: none;
     border: 0;
     cursor: pointer;
@@ -607,7 +607,7 @@
   }
   .name.mono {
     font-family: var(--mono);
-    font-size: calc(11.5px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .drop {
     display: grid;

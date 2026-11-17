@@ -69,7 +69,7 @@
     padding: 0 7px;
     color: var(--muted);
     font: inherit;
-    font-size: calc(11.5px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     background: var(--well);
     border: 0;
     border-radius: 8px;
@@ -118,7 +118,7 @@
   }
   :is(.menu, .list) :global(.when) {
     color: var(--muted);
-    font-size: calc(11.5px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }

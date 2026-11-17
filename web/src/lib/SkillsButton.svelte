@@ -72,7 +72,7 @@
     gap: 10px;
     padding: 7px 10px;
     color: var(--text);
-    font-size: calc(12.5px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
   }
   .name {
     overflow: hidden;

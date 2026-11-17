@@ -127,7 +127,7 @@
     padding: 0 8px;
     color: var(--muted);
     font: inherit;
-    font-size: calc(11.5px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     background: none;
     border: 0;
     border-radius: 6px;
@@ -148,7 +148,7 @@
     padding: 0 8px;
     color: var(--muted);
     font: inherit;
-    font-size: calc(11.5px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     background: var(--well);
     border: 0;
     border-radius: 8px;

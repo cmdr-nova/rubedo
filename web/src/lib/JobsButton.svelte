@@ -145,13 +145,13 @@
   .command {
     overflow: hidden;
     font-family: var(--mono);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
   .outcome {
     color: var(--muted);
-    font-size: calc(11.5px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }

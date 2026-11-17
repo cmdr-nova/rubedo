@@ -472,7 +472,7 @@
     min-width: 0;
   }
   .title strong {
-    font-weight: 600;
+    font-weight: var(--weight-strong);
     overflow-wrap: anywhere;
   }
   .off .title strong {
@@ -481,7 +481,7 @@
   .address {
     color: var(--muted);
     font-family: var(--mono);
-    font-size: 0.86em;
+    font-size: calc(var(--type-xs) * var(--ui-scale));
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -490,7 +490,7 @@
     flex: none;
     padding: 1px 8px;
     border-radius: 999px;
-    font-size: 0.8em;
+    font-size: calc(var(--type-2xs) * var(--ui-scale));
     line-height: 1.5;
     background: var(--well);
     color: var(--muted);
@@ -526,7 +526,7 @@
     flex-direction: column;
     gap: 4px;
     padding: 0 16px 10px 58px;
-    font-size: 0.9em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     color: var(--muted);
   }
   .notes p {
@@ -556,7 +556,7 @@
     grid-template-columns: max-content minmax(0, 1fr);
     gap: 6px 18px;
     margin: 0;
-    font-size: 0.92em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   dt {
     color: var(--faint);
@@ -568,7 +568,7 @@
   }
   .mono {
     font-family: var(--mono);
-    font-size: 0.94em;
+    font-size: calc(var(--type-xs) * var(--ui-scale));
   }
   .bar {
     display: flex;

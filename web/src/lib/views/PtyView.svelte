@@ -309,7 +309,7 @@
     align-items: center;
     gap: 10px;
     padding: 6px 12px;
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: 8px;
@@ -331,8 +331,8 @@
     height: 22px;
     padding: 0 8px;
     font: inherit;
-    font-size: calc(11px * var(--canvas-scale));
-    font-weight: 560;
+    font-size: calc(var(--type-xs) * var(--canvas-scale));
+    font-weight: var(--weight-strong);
     color: var(--surface);
     background: var(--accent);
     border: 0;
@@ -355,7 +355,7 @@
     padding: 0 12px;
     background: var(--title-bar);
     border-top: 1px solid color-mix(in oklab, var(--border) 40%, transparent);
-    font-size: calc(11.5px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     color: var(--muted);
     user-select: none;
   }
@@ -374,7 +374,7 @@
   .leave {
     margin-right: 4px;
     font-family: var(--mono);
-    font-size: calc(10.5px * var(--canvas-scale));
+    font-size: calc(var(--type-xs) * var(--canvas-scale));
     opacity: 0.75;
   }
 
@@ -382,7 +382,7 @@
     height: 20px;
     padding: 0 6px;
     font: inherit;
-    font-size: calc(10.5px * var(--canvas-scale));
+    font-size: calc(var(--type-xs) * var(--canvas-scale));
     font-family: var(--mono);
     color: var(--muted);
     background: none;

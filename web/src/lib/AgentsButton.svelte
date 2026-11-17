@@ -117,13 +117,13 @@
 <style>
   .name {
     overflow: hidden;
-    font-size: calc(12.5px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
   .state {
     color: var(--muted);
-    font-size: calc(11.5px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     white-space: nowrap;
   }
   .state.working {

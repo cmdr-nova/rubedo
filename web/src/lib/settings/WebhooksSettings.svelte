@@ -539,7 +539,7 @@
     flex-direction: column;
     gap: 16px;
     color: var(--text);
-    font-size: calc(13px * var(--ui-scale, 1));
+    font-size: calc(var(--type-md) * var(--ui-scale, 1));
   }
   p,
   h4 {
@@ -551,10 +551,10 @@
   }
   h4 {
     color: var(--muted);
-    font-size: 0.8em;
+    font-size: calc(var(--type-2xs) * var(--ui-scale));
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    font-weight: 600;
+    font-weight: var(--weight-strong);
   }
   .group {
     display: flex;
@@ -611,11 +611,11 @@
     border-radius: 999px;
     background: var(--field);
     color: var(--muted);
-    font-size: 0.82em;
+    font-size: calc(var(--type-xs) * var(--ui-scale));
   }
   .sub {
     color: var(--muted);
-    font-size: 0.92em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .faint {
     color: var(--faint);
@@ -625,7 +625,7 @@
   }
   code {
     font-family: var(--mono, ui-monospace, monospace);
-    font-size: 0.9em;
+    font-size: calc(var(--type-xs) * var(--ui-scale));
     background: var(--field);
     border-radius: 5px;
     padding: 1px 5px;
@@ -706,7 +706,7 @@
   }
   label > span {
     color: var(--muted);
-    font-size: 0.9em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   label em {
     color: var(--faint);
@@ -717,7 +717,7 @@
     align-items: center;
     gap: 6px;
     color: var(--muted);
-    font-size: 0.92em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .switch input {
     padding: 0;
@@ -736,7 +736,7 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    font-size: 0.92em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .events li {
     display: flex;
@@ -774,7 +774,7 @@
   @media (max-width: 760px) {
     input,
     select {
-      font-size: max(16px, calc(13px * var(--ui-scale, 1)));
+      font-size: max(16px, calc(var(--type-md) * var(--ui-scale, 1)));
     }
   }
 </style>

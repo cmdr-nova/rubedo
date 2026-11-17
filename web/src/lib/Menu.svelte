@@ -132,7 +132,7 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     color: var(--text);
-    font-size: calc(12.5px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
     list-style: none;
     background: var(--surface);
     border: 0;
@@ -172,7 +172,7 @@
     padding: 7px 10px;
     color: var(--text);
     font: inherit;
-    font-size: calc(12.5px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
     text-align: left;
     text-decoration: none;
     background: none;
@@ -204,7 +204,7 @@
   :global(.menu-rows .note) {
     margin-left: auto;
     color: var(--muted);
-    font-size: calc(11.5px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
@@ -219,7 +219,7 @@
     }
     :global(.menu-pane.float :is(.item, li > button)) {
       min-height: 48px;
-      font-size: 15px;
+      font-size: var(--type-xl);
     }
   }
 </style>

@@ -674,7 +674,7 @@
     gap: 5px;
     align-items: center;
     padding: 6px 10px;
-    font-size: 12px;
+    font-size: var(--type-sm);
     font-variant-numeric: tabular-nums;
     background: rgba(0, 0, 0, 0.75);
     border-radius: 999px;
@@ -701,7 +701,7 @@
     z-index: 1;
     margin: 0;
     padding: 8px 14px;
-    font-size: 13px;
+    font-size: var(--type-md);
     background: rgba(0, 0, 0, 0.75);
     border-radius: 999px;
     transform: translateX(-50%);

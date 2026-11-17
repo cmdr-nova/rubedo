@@ -377,7 +377,7 @@
     display: flex;
     flex-direction: column;
     padding: 14px 18px 16px;
-    font-size: calc(13.5px * var(--ui-scale));
+    font-size: calc(var(--type-lg) * var(--ui-scale));
     line-height: 1.45;
   }
   header {
@@ -389,13 +389,14 @@
   }
   .title {
     flex: none;
-    font: 600 calc(12.5px * var(--ui-scale)) var(--mono);
+    font: var(--weight-strong) calc(var(--type-md) * var(--ui-scale))
+      var(--mono);
   }
   .target {
     min-width: 0;
     overflow: hidden;
     color: var(--muted);
-    font: calc(12.5px * var(--ui-scale)) var(--mono);
+    font: calc(var(--type-md) * var(--ui-scale)) var(--mono);
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -403,8 +404,8 @@
     margin: 0;
   }
   .question {
-    font-size: calc(15px * var(--ui-scale));
-    font-weight: 600;
+    font-size: calc(var(--type-xl) * var(--ui-scale));
+    font-weight: var(--weight-strong);
     text-wrap: balance;
   }
   .note,
@@ -453,21 +454,21 @@
     outline-offset: -1px;
   }
   .mark {
-    font-weight: 700;
+    font-weight: var(--weight-strong);
   }
   .label {
-    font-weight: 600;
+    font-weight: var(--weight-strong);
   }
   .aside {
     justify-self: start;
     margin-left: 10px;
     color: var(--muted);
-    font-size: calc(12.5px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
   }
   .detail {
     grid-column: 2 / -1;
     color: var(--faint);
-    font-size: calc(12.5px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
   }
   .detail:empty {
     display: none;
@@ -478,7 +479,7 @@
   }
   .words {
     font-family: var(--mono);
-    font-size: calc(11.5px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     overflow-wrap: anywhere;
   }
   p.words {
@@ -495,13 +496,13 @@
   }
   .who {
     color: var(--muted);
-    font-size: calc(12.5px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
   }
   .option {
     padding-block: 3px;
   }
   .option .label {
-    font-weight: 500;
+    font-weight: var(--weight-medium);
   }
   .option.picked:not(.on) .label {
     color: var(--text);
@@ -509,7 +510,7 @@
   .dot {
     display: inline-block;
     width: 1.3em;
-    font-size: 0.85em;
+    font-size: calc(var(--type-xs) * var(--ui-scale));
   }
   .face {
     color: var(--accent);
@@ -527,14 +528,14 @@
   }
   .ok {
     color: var(--added);
-    font-weight: 600;
+    font-weight: var(--weight-strong);
   }
   .error {
     color: var(--danger);
     overflow-wrap: anywhere;
   }
   code {
-    font: calc(12.5px * var(--ui-scale)) var(--mono);
+    font: calc(var(--type-md) * var(--ui-scale)) var(--mono);
   }
   .bar {
     height: 4px;
@@ -588,14 +589,14 @@
   }
   .kind {
     color: var(--faint);
-    font: calc(11.5px * var(--ui-scale)) var(--mono);
+    font: calc(var(--type-sm) * var(--ui-scale)) var(--mono);
   }
   .bindings .label {
     min-width: 0;
     overflow-wrap: anywhere;
   }
   .status {
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     white-space: nowrap;
   }
   .status.disarmed {
@@ -614,12 +615,12 @@
     gap: 6px;
     min-width: 0;
     color: var(--faint);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .url code {
     min-width: 0;
     color: var(--muted);
-    font-size: calc(11.5px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     overflow-wrap: anywhere;
   }
   .tag {
@@ -656,7 +657,7 @@
     padding: 6px 8px 6px 12px;
     color: var(--text);
     font: inherit;
-    font-weight: 550;
+    font-weight: var(--weight-strong);
     background: var(--well);
     border: 0;
     border-radius: 9px;
@@ -673,7 +674,7 @@
   .why {
     margin-left: 0.35em;
     color: var(--muted);
-    font-weight: 400;
+    font-weight: var(--weight-regular);
   }
   kbd {
     display: inline-grid;
@@ -683,7 +684,8 @@
     margin-left: 6px;
     padding: 0 4px;
     color: inherit;
-    font: 600 calc(11px * var(--ui-scale)) var(--sans);
+    font: var(--weight-strong) calc(var(--type-xs) * var(--ui-scale))
+      var(--sans);
     background: color-mix(in oklab, currentColor 14%, transparent);
     border-radius: 5px;
     opacity: 0.8;

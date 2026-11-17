@@ -123,7 +123,7 @@
     display: block;
   }
   .initial {
-    font-weight: 600;
+    font-weight: var(--weight-strong);
     font-size: calc(var(--size) * 0.65);
     color: var(--muted);
   }

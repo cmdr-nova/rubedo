@@ -591,8 +591,8 @@
      px (agentTree.ts), and the tree's own zoom is what makes them bigger. */
   .name {
     overflow: hidden;
-    font-size: 12px;
-    font-weight: 600;
+    font-size: var(--type-sm);
+    font-weight: var(--weight-strong);
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -603,27 +603,27 @@
     overflow: hidden;
     color: var(--muted);
     font-family: var(--mono);
-    font-size: 10px;
+    font-size: var(--type-2xs);
     white-space: nowrap;
     text-overflow: ellipsis;
   }
   .face-inline {
     flex-shrink: 0;
     color: var(--accent);
-    font-size: 10.5px;
+    font-size: var(--type-xs);
     white-space: nowrap;
   }
   .meta-tag {
     flex-shrink: 0;
     color: var(--faint);
     font-family: var(--mono);
-    font-size: 10px;
+    font-size: var(--type-2xs);
     white-space: nowrap;
   }
   .activity-snip {
     overflow: hidden;
     color: var(--muted);
-    font-size: 11px;
+    font-size: var(--type-xs);
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -647,7 +647,7 @@
     padding: 0 8px;
     color: var(--muted);
     font: inherit;
-    font-size: calc(13px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     background: none;
     border: 0;
     border-radius: 8px;
@@ -662,7 +662,7 @@
   }
   .controls .fit,
   .controls .toggle {
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .controls .toggle[aria-pressed='true'] {
     color: var(--accent);

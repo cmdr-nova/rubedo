@@ -188,13 +188,13 @@
   }
   h2 {
     margin: 0;
-    font-size: calc(15px * var(--ui-scale));
-    font-weight: 620;
+    font-size: calc(var(--type-xl) * var(--ui-scale));
+    font-weight: var(--weight-strong);
   }
   h3 {
     margin: 0 0 6px;
-    font-size: calc(13px * var(--ui-scale));
-    font-weight: 600;
+    font-size: calc(var(--type-md) * var(--ui-scale));
+    font-weight: var(--weight-strong);
   }
   /* A pane under the top bar is chrome, not a window, so the limits it draws take the pane's own
      text size (LimitRows follows the surface it sits in) and the user's size preference applies. */
@@ -211,13 +211,13 @@
   .scope {
     margin: 0 0 10px;
     color: var(--muted);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     line-height: 1.4;
   }
   .status {
     margin: 12px 0;
     color: var(--muted);
-    font-size: calc(13px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
     line-height: 1.5;
   }
   .bad {
@@ -231,7 +231,7 @@
     align-items: baseline;
     margin: 0 0 10px;
     color: var(--danger);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     line-height: 1.5;
   }
   .tiles {
@@ -250,13 +250,13 @@
     border-radius: 9px;
   }
   .tile b {
-    font-size: calc(18px * var(--ui-scale));
-    font-weight: 620;
+    font-size: calc(var(--type-2xl) * var(--ui-scale));
+    font-weight: var(--weight-strong);
     font-variant-numeric: tabular-nums;
   }
   .tile span {
     color: var(--muted);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     line-height: 1.35;
   }
   .tile .sub {
@@ -278,7 +278,7 @@
     border: 0;
     border-radius: 7px;
     font: inherit;
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     color: var(--text);
     background: none;
     cursor: pointer;
@@ -291,7 +291,7 @@
     color: var(--muted);
   }
   .close {
-    font-size: calc(20px * var(--ui-scale));
+    font-size: calc(var(--type-2xl) * var(--ui-scale));
     line-height: 1;
   }
   .status button,

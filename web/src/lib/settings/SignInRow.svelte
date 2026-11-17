@@ -160,7 +160,7 @@
     min-width: 0;
   }
   strong {
-    font-weight: 600;
+    font-weight: var(--weight-strong);
   }
   p {
     margin: 2px 0 0;
@@ -168,7 +168,7 @@
   }
   .hint {
     color: var(--muted);
-    font-size: 0.92em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .bad {
     color: var(--danger);
@@ -181,8 +181,8 @@
     height: 16px;
     border-radius: 50%;
     border: 1.5px solid currentColor;
-    font-size: 11px;
-    font-weight: 700;
+    font-size: var(--type-xs);
+    font-weight: var(--weight-strong);
   }
   .actions {
     display: flex;
@@ -202,7 +202,7 @@
   }
   label > span {
     color: var(--muted);
-    font-size: 0.9em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   button,
   .button,
@@ -267,7 +267,7 @@
   }
   @media (max-width: 760px) {
     input {
-      font-size: max(16px, calc(13px * var(--ui-scale, 1)));
+      font-size: max(16px, calc(var(--type-md) * var(--ui-scale, 1)));
     }
   }
 </style>

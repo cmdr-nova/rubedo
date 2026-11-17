@@ -116,7 +116,7 @@
   }
   .paste label {
     color: var(--muted);
-    font-size: 0.9em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     line-height: 1.45;
   }
   .paste-row {
@@ -126,7 +126,7 @@
   .paste-row input {
     flex: 1;
     font-family: var(--mono);
-    font-size: 0.92em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   input,
   button,
@@ -183,7 +183,7 @@
   }
   @media (max-width: 760px) {
     input {
-      font-size: max(16px, calc(13px * var(--ui-scale, 1)));
+      font-size: max(16px, calc(var(--type-md) * var(--ui-scale, 1)));
     }
   }
   @media (prefers-reduced-motion: reduce) {

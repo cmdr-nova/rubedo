@@ -322,7 +322,7 @@
   }
   h3 {
     margin: 0;
-    font-size: 1.02em;
+    font-size: calc(var(--type-md) * var(--ui-scale));
   }
   .options {
     list-style: none;
@@ -349,7 +349,7 @@
   }
   .text > span {
     color: var(--muted);
-    font-size: 0.88em;
+    font-size: calc(var(--type-xs) * var(--ui-scale));
   }
   .option:hover {
     border-color: var(--accent);
@@ -374,7 +374,7 @@
   }
   label > span {
     color: var(--muted);
-    font-size: 0.9em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   label em {
     color: var(--faint);
@@ -401,7 +401,7 @@
     color: var(--danger);
   }
   .small {
-    font-size: 0.9em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   button,
   input,
@@ -438,7 +438,7 @@
   @media (max-width: 760px) {
     input,
     select {
-      font-size: max(16px, calc(13px * var(--ui-scale, 1)));
+      font-size: max(16px, calc(var(--type-md) * var(--ui-scale, 1)));
     }
   }
 </style>

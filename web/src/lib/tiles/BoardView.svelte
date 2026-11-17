@@ -573,7 +573,7 @@
     max-width: calc(100% - 24px);
     padding: 6px 6px 6px 16px;
     color: var(--text);
-    font-size: calc(13px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
     white-space: nowrap;
     /* A step toward the accent, so it stands off the window it lands over. */
     background: color-mix(in oklab, var(--surface), var(--accent) 14%);
@@ -605,7 +605,7 @@
     padding: 3px 11px;
     color: var(--surface);
     font: inherit;
-    font-weight: 600;
+    font-weight: var(--weight-strong);
     background: var(--accent);
     border: 0;
     border-radius: 999px;
@@ -657,7 +657,7 @@
     display: grid;
     place-items: center;
     color: var(--accent);
-    font-size: calc(28px * var(--ui-scale));
+    font-size: calc(var(--type-3xl) * var(--ui-scale));
   }
   .caret {
     position: fixed;
@@ -713,7 +713,7 @@
     padding: 5px 10px;
     overflow: hidden;
     color: var(--text);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
     background: var(--surface);
@@ -734,18 +734,18 @@
     max-width: 34ch;
     margin: 0;
     color: var(--muted);
-    font-size: calc(13px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
     text-wrap: balance;
   }
   .empty .face {
     margin-bottom: 4px;
     color: var(--agent);
-    font-size: calc(22px * var(--ui-scale));
+    font-size: calc(var(--type-3xl) * var(--ui-scale));
   }
   .empty .lead {
     color: var(--text);
-    font-size: calc(15px * var(--ui-scale));
-    font-weight: 560;
+    font-size: calc(var(--type-xl) * var(--ui-scale));
+    font-weight: var(--weight-strong);
   }
   .empty-actions {
     display: flex;
@@ -762,7 +762,7 @@
     padding: 0 8px 0 14px;
     color: var(--text);
     font: inherit;
-    font-size: calc(13px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
     background: var(--surface);
     border: 0;
     border-radius: 10px;
@@ -786,7 +786,7 @@
     white-space: nowrap;
     text-overflow: ellipsis;
     color: var(--text);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     background: var(--surface);
     border-radius: 8px;
     box-shadow: var(--shadow);

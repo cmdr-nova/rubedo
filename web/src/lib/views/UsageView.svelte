@@ -597,7 +597,7 @@
     padding-inline: 8px 6px;
     color: var(--text);
     font: inherit;
-    font-size: calc(13px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     text-overflow: ellipsis;
     background-color: var(--well);
     border: 1px solid color-mix(in oklab, var(--faint), transparent 70%);
@@ -647,7 +647,7 @@
     align-items: baseline;
     margin: 0 0 0 auto;
     color: var(--muted);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   /* A read that failed is not an error of what is shown: the numbers are still the last good ones. */
   .warn {
@@ -658,7 +658,7 @@
     padding: 2px 4px;
     color: var(--text);
     font: inherit;
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     text-decoration: underline;
     background: none;
     border: 0;
@@ -676,20 +676,20 @@
   h3 {
     margin: 0 0 6px;
     color: var(--text);
-    font-size: calc(12.5px * var(--canvas-scale));
-    font-weight: 600;
+    font-size: calc(var(--type-md) * var(--canvas-scale));
+    font-weight: var(--weight-strong);
     letter-spacing: 0.01em;
   }
   .context {
     margin: 0 0 10px;
     color: var(--muted);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     line-height: 1.4;
   }
   .quiet {
     margin: 14px 0;
     color: var(--muted);
-    font-size: calc(13px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     text-align: center;
   }
   .quiet.bad {
@@ -702,7 +702,7 @@
     align-items: center;
     margin: 0 0 10px;
     color: var(--danger);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   /* Read out when a day is picked, never on its own: see `announced`. */
   .sr {
@@ -729,18 +729,14 @@
     border-radius: 10px;
   }
   .tile b {
-    font-size: clamp(
-      calc(18px * var(--canvas-scale)),
-      6cqw,
-      calc(22px * var(--canvas-scale))
-    );
+    font-size: calc(var(--type-2xl) * var(--canvas-scale));
     font-variant-numeric: tabular-nums;
-    font-weight: 620;
+    font-weight: var(--weight-strong);
     letter-spacing: -0.02em;
   }
   .tile span {
     color: var(--muted);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     line-height: 1.35;
   }
   .tile .sub {
@@ -827,7 +823,7 @@
     min-width: 0;
     overflow: visible;
     color: var(--muted);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     font-variant-numeric: tabular-nums;
     text-align: center;
     white-space: nowrap;
@@ -846,7 +842,7 @@
   }
   li.picked .tick {
     color: var(--text);
-    font-weight: 600;
+    font-weight: var(--weight-strong);
   }
   /* A month's column is narrower than the word: today's label ends at its column's right edge and grows
      left over the empty labels beside it (an overflowing flex item spills toward its start), on the same
@@ -862,8 +858,8 @@
   }
   .day {
     margin: 0 0 6px;
-    font-size: calc(12.5px * var(--canvas-scale));
-    font-weight: 600;
+    font-size: calc(var(--type-md) * var(--canvas-scale));
+    font-weight: var(--weight-strong);
     font-variant-numeric: tabular-nums;
   }
   .day-figures {
@@ -879,18 +875,18 @@
   .day-figure .value {
     margin: 0;
     color: var(--muted);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     line-height: 1.4;
   }
   .day-figure .value b {
     color: var(--text);
-    font-size: calc(13px * var(--canvas-scale));
-    font-weight: 600;
+    font-size: calc(var(--type-md) * var(--canvas-scale));
+    font-weight: var(--weight-strong);
   }
   .day-figure .sub {
     margin: 0;
     color: var(--faint);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     line-height: 1.35;
   }
   .day-figure .sub.bad {
@@ -945,11 +941,11 @@
     white-space: nowrap;
   }
   .model {
-    font-size: calc(13px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
   }
   .by {
     color: var(--faint);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .figures {
     display: flex;
@@ -961,7 +957,7 @@
     display: inline-flex;
     gap: 4px;
     align-items: baseline;
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
@@ -970,7 +966,7 @@
   }
   .fig .v {
     color: var(--text);
-    font-size: calc(13px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
   }
   .fig.bad .v {
     color: var(--danger);
@@ -978,11 +974,11 @@
   .note {
     margin: 8px 0 0;
     color: var(--faint);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .about {
     color: var(--muted);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     line-height: 1.45;
   }
   .about summary {
@@ -1005,7 +1001,7 @@
     content: '▸';
     margin-right: 6px;
     color: var(--muted);
-    font-size: calc(13px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     line-height: 1;
     transition: transform 0.12s;
   }
@@ -1025,7 +1021,7 @@
     .retry,
     .about summary {
       min-height: 44px;
-      font-size: calc(13px * var(--canvas-scale));
+      font-size: calc(var(--type-md) * var(--canvas-scale));
     }
     .scope-row {
       flex: 1 1 100%;

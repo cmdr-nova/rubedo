@@ -338,7 +338,7 @@
     padding: 0;
     color: var(--text);
     font: inherit;
-    font-size: calc(12.5px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
     background: none;
     border: 0;
     outline: 0;
@@ -383,8 +383,8 @@
     gap: 8px;
     margin: 16px 10px 6px;
     color: var(--text);
-    font-size: calc(12.5px * var(--ui-scale));
-    font-weight: 650;
+    font-size: calc(var(--type-md) * var(--ui-scale));
+    font-weight: var(--weight-strong);
   }
   h3::after {
     flex: 1;
@@ -394,12 +394,12 @@
   }
   .count {
     color: var(--faint);
-    font-weight: 400;
+    font-weight: var(--weight-regular);
   }
   .star {
     margin-right: 5px;
     color: var(--agent);
-    font-size: calc(11px * var(--ui-scale));
+    font-size: calc(var(--type-xs) * var(--ui-scale));
   }
   .row {
     position: relative;
@@ -457,7 +457,7 @@
     height: 22px;
     padding: 0;
     color: var(--muted);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     background: none;
     border: 0;
     border-radius: 5px;
@@ -476,7 +476,7 @@
     padding: 2px 10px;
     color: var(--muted);
     font: inherit;
-    font-size: calc(12.5px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
     background: none;
     border: 0;
     cursor: pointer;
@@ -519,28 +519,28 @@
   .name {
     grid-area: name;
     overflow: hidden;
-    font-size: calc(12.5px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
   .when {
     grid-area: when;
     color: var(--muted);
-    font-size: calc(11.5px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
   }
   .where {
     grid-area: where;
     overflow: hidden;
     color: var(--muted);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
   .none {
     margin: 16px 8px;
     color: var(--muted);
-    font-size: calc(12.5px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
   }
   .ghost {
     height: 38px;

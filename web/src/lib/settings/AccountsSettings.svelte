@@ -830,7 +830,7 @@
     flex-direction: column;
     gap: 14px;
     color: var(--text);
-    font-size: calc(13px * var(--ui-scale, 1));
+    font-size: calc(var(--type-md) * var(--ui-scale, 1));
   }
   p {
     margin: 0;
@@ -848,7 +848,7 @@
   }
   .hint {
     color: var(--faint);
-    font-size: 0.92em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     line-height: 1.5;
   }
   .sr {
@@ -861,23 +861,23 @@
   }
   code {
     font-family: var(--mono, ui-monospace, monospace);
-    font-size: 0.92em;
+    font-size: calc(var(--type-xs) * var(--ui-scale));
     padding: 1px 4px;
     border-radius: 4px;
     background: var(--field);
   }
   h3 {
     margin: 0;
-    font-size: 1.05em;
-    font-weight: 600;
+    font-size: calc(var(--type-lg) * var(--ui-scale));
+    font-weight: var(--weight-strong);
   }
   h4 {
     margin: 0;
     color: var(--muted);
-    font-size: 0.8em;
+    font-size: calc(var(--type-2xs) * var(--ui-scale));
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    font-weight: 600;
+    font-weight: var(--weight-strong);
   }
   .grow {
     flex: 1;
@@ -926,7 +926,7 @@
   }
   .blurb {
     color: var(--muted);
-    font-size: 0.92em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     margin-top: 2px;
   }
   .key-mark {
@@ -956,7 +956,7 @@
   .segments button[aria-pressed='true'] {
     background: var(--surface);
     color: var(--text);
-    font-weight: 600;
+    font-weight: var(--weight-strong);
     box-shadow: 0 0 0 1px var(--selected);
   }
   .segments button:not(:disabled):hover {
@@ -964,7 +964,7 @@
   }
   .mode {
     color: var(--muted);
-    font-size: 0.92em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     margin-top: -4px;
   }
   .accounts {
@@ -1001,8 +1001,8 @@
     border-radius: 50%;
     background: var(--open-tint);
     color: var(--accent);
-    font-size: 0.9em;
-    font-weight: 600;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-strong);
     font-variant-numeric: tabular-nums;
   }
   .who {
@@ -1015,19 +1015,19 @@
     overflow-wrap: anywhere;
   }
   .who strong {
-    font-weight: 550;
+    font-weight: var(--weight-strong);
   }
   .tag {
     padding: 1px 6px;
     border-radius: 4px;
     background: var(--field);
     color: var(--muted);
-    font-size: 0.85em;
+    font-size: calc(var(--type-xs) * var(--ui-scale));
   }
   .state {
     flex: none;
     color: var(--muted);
-    font-size: 0.92em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     white-space: nowrap;
   }
   .state.limited {
@@ -1105,7 +1105,7 @@
     border-radius: 10px;
   }
   .first h3 {
-    font-size: 1.15em;
+    font-size: calc(var(--type-lg) * var(--ui-scale));
   }
   .big {
     display: grid;
@@ -1132,7 +1132,7 @@
   }
   .text > span {
     color: var(--muted);
-    font-size: 0.88em;
+    font-size: calc(var(--type-xs) * var(--ui-scale));
   }
 
   .start {
@@ -1150,7 +1150,7 @@
   }
   .start label > span {
     color: var(--muted);
-    font-size: 0.9em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
 
   .advanced {
@@ -1159,12 +1159,12 @@
   }
   .advanced summary {
     cursor: pointer;
-    font-weight: 600;
+    font-weight: var(--weight-strong);
     padding: 4px 0;
     width: fit-content;
   }
   .advanced summary .faint {
-    font-weight: 400;
+    font-weight: var(--weight-regular);
     margin-left: 6px;
   }
   .advanced summary:focus-visible {
@@ -1212,7 +1212,7 @@
   }
   .small {
     padding: 3px 8px;
-    font-size: 0.92em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .primary {
     background: var(--accent);
@@ -1279,7 +1279,7 @@
   @media (max-width: 760px) {
     select,
     input {
-      font-size: max(16px, calc(13px * var(--ui-scale, 1)));
+      font-size: max(16px, calc(var(--type-md) * var(--ui-scale, 1)));
     }
   }
 </style>

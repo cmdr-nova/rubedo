@@ -229,7 +229,7 @@ body {
   overflow: hidden;
   color: var(--text);
   font-family: var(--sans);
-  font-size: calc(13px * var(--ui-scale));
+  font-size: calc(var(--type-md) * var(--ui-scale));
   line-height: 1.45;
   background: var(--bg);
 }
@@ -242,6 +242,19 @@ body {
   }
 }
 
+/* The browser draws these at 700, a weight off the scale. */
+b,
+strong,
+th,
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-weight: var(--weight-strong);
+}
+
 kbd {
   display: inline-grid;
   place-items: center;
@@ -250,7 +263,7 @@ kbd {
   padding: 0 5px;
   color: var(--muted);
   font-family: var(--sans);
-  font-size: calc(11px * var(--ui-scale));
+  font-size: calc(var(--type-xs) * var(--ui-scale));
   background: var(--hover);
   border-radius: 5px;
 }

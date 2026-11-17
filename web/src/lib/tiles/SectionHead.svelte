@@ -115,8 +115,8 @@
     height: 24px;
     padding: 0 4px 0 12px;
     color: var(--text);
-    font-size: calc(12px * var(--ui-scale));
-    font-weight: 600;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-strong);
     cursor: grab;
   }
   .name {
@@ -128,7 +128,7 @@
   }
   .unnamed {
     color: var(--muted);
-    font-weight: 400;
+    font-weight: var(--weight-regular);
   }
   /* Over a canvas child's resize corner, which zoomed out covers them. */
   button {

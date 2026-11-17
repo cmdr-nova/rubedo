@@ -1863,8 +1863,8 @@
   }
   .extensions-page h1 {
     margin: 0;
-    font-size: 16px;
-    font-weight: 550;
+    font-size: var(--type-xl);
+    font-weight: var(--weight-strong);
   }
   .extensions-page header button {
     display: inline-flex;
@@ -1921,11 +1921,11 @@
     pointer-events: none;
   }
   .file-drop span {
-    font-size: calc(17px * var(--canvas-scale));
+    font-size: calc(var(--type-xl) * var(--canvas-scale));
   }
   .file-drop small {
     color: var(--muted);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .chat:global(.file-dragging) .file-drop {
     opacity: 1;
@@ -1941,7 +1941,7 @@
   .inline .thread {
     gap: 12px;
     padding: 14px 16px calc(var(--dock, 0px) + 16px);
-    font-size: calc(16px * var(--canvas-scale));
+    font-size: calc(var(--type-xl) * var(--canvas-scale));
     line-height: 1.55;
   }
   /* Nothing floats over the top of the full-screen chat; the thread starts near it. */
@@ -1988,8 +1988,8 @@
     min-width: 0;
     margin: 0 0 0 6px;
     overflow: hidden;
-    font-size: calc(15px * var(--ui-scale));
-    font-weight: 600;
+    font-size: calc(var(--type-xl) * var(--ui-scale));
+    font-weight: var(--weight-strong);
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -2043,7 +2043,7 @@
     padding: 6px 13px 6px 10px;
     color: var(--text);
     font: inherit;
-    font-size: calc(12.5px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     white-space: nowrap;
     background: var(--field);
     border: 0;
@@ -2142,13 +2142,13 @@
     max-width: 720px;
     margin: 0 auto;
     padding: 18px 20px 24px;
-    font-size: calc(14px * var(--canvas-scale));
+    font-size: calc(var(--type-lg) * var(--canvas-scale));
     line-height: 1.6;
   }
   .quiet {
     margin: 0;
     color: var(--muted);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     text-align: center;
   }
   .error {
@@ -2166,21 +2166,21 @@
     align-items: center;
     gap: 4px;
     color: var(--muted);
-    font-size: calc(12px * var(--canvas-scale));
-    font-weight: 560;
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    font-weight: var(--weight-strong);
   }
   .plate svg {
     flex: none;
   }
   .plate .meta {
-    font-weight: 400;
+    font-weight: var(--weight-regular);
   }
   .user-foot {
     display: inline-flex;
     align-items: center;
     gap: 5px;
     color: var(--muted);
-    font-size: calc(11.5px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .user-foot .skill {
     color: var(--muted);
@@ -2235,11 +2235,11 @@
     gap: 8px;
     margin: -4px 0 4px;
     color: var(--muted);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .end .face {
     color: var(--agent);
-    font-size: calc(13px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
   }
   .review {
     padding: 1px 8px;
@@ -2313,7 +2313,7 @@
     gap: 8px;
     padding: 10px 10px 10px 16px;
     color: var(--muted);
-    font-size: calc(13px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
   }
   .review-sheet header span {
     min-width: 0;
@@ -2354,7 +2354,7 @@
     gap: 8px;
     padding: 6px 8px 6px 12px;
     color: var(--muted);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     background: var(--title-bar);
   }
   .inline-terminal header span,
@@ -2405,7 +2405,7 @@
   .bubble pre {
     overflow-x: auto;
     font-family: var(--mono);
-    font-size: 0.86em;
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     white-space: pre;
   }
   .bubble.unseen,
@@ -2441,7 +2441,7 @@
   .attachment-name {
     display: flex;
     min-width: 0;
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .attachment-name > :first-child {
     overflow: hidden;
@@ -2454,7 +2454,7 @@
   .attachment-size {
     flex: none;
     color: var(--muted);
-    font-size: calc(10.5px * var(--canvas-scale));
+    font-size: calc(var(--type-xs) * var(--canvas-scale));
     font-variant-numeric: tabular-nums;
   }
   .pictures {
@@ -2482,7 +2482,7 @@
   }
   .problem {
     color: var(--danger);
-    font-size: calc(11.5px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .problem button {
     padding: 0 2px;
@@ -2496,7 +2496,7 @@
   .note {
     margin: 0;
     color: var(--muted);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
@@ -2525,7 +2525,7 @@
     padding: 0;
     color: var(--muted);
     font: inherit;
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     text-align: left;
     background: none;
     border: 0;
@@ -2550,14 +2550,14 @@
     margin-top: 4px;
     color: var(--faint);
     font-family: var(--mono);
-    font-size: calc(11px * var(--canvas-scale));
+    font-size: calc(var(--type-xs) * var(--canvas-scale));
   }
   .live {
     display: flex;
     gap: 8px;
     min-width: 0;
     margin: 0;
-    font-size: calc(12.5px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
   }
   .live.settling {
     visibility: hidden;
@@ -2576,7 +2576,7 @@
     overflow: hidden;
     color: var(--muted);
     font-family: var(--mono);
-    font-size: calc(11.5px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -2584,7 +2584,7 @@
   .moving {
     margin-bottom: 8px;
     padding: 8px 12px;
-    font-size: calc(12.5px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     background: var(--well);
     border-radius: 12px;
   }
@@ -2598,7 +2598,7 @@
   .moved .where,
   .moved code {
     font-family: var(--mono);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .moved .faint {
     margin-top: 2px;
@@ -2640,12 +2640,12 @@
     justify-content: space-between;
     color: var(--muted);
     font-family: var(--mono);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .answer header button {
     padding: 0 4px;
     color: var(--faint);
-    font-size: calc(16px * var(--canvas-scale));
+    font-size: calc(var(--type-xl) * var(--canvas-scale));
     background: none;
     border: 0;
     cursor: pointer;
@@ -2656,7 +2656,7 @@
     overflow: auto;
     overscroll-behavior: contain;
     font-family: var(--mono);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }

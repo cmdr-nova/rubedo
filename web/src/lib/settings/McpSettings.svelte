@@ -192,7 +192,7 @@
     flex-direction: column;
     gap: 14px;
     color: var(--text);
-    font-size: calc(13px * var(--ui-scale, 1));
+    font-size: calc(var(--type-md) * var(--ui-scale, 1));
   }
   p {
     margin: 0;
@@ -211,7 +211,7 @@
   }
   .count {
     color: var(--muted);
-    font-size: 0.92em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .rows {
     list-style: none;
@@ -224,8 +224,8 @@
   .group {
     margin: 10px 0 0 2px;
     color: var(--faint);
-    font-size: 0.78em;
-    font-weight: 600;
+    font-size: calc(var(--type-2xs) * var(--ui-scale));
+    font-weight: var(--weight-strong);
     letter-spacing: 0.06em;
     text-transform: uppercase;
   }
@@ -268,7 +268,7 @@
   }
   .empty strong {
     color: var(--text);
-    font-size: 1.05em;
+    font-size: calc(var(--type-lg) * var(--ui-scale));
   }
   .empty .primary {
     margin-top: 6px;

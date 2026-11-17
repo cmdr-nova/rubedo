@@ -998,7 +998,7 @@
     padding: 0 7px;
     color: var(--text);
     font: inherit;
-    font-size: calc(11.5px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
     line-height: 1;
     white-space: nowrap;
@@ -1059,7 +1059,7 @@
     z-index: 20;
     padding: 5px 9px;
     color: var(--text);
-    font-size: calc(11.5px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     background: var(--surface);
@@ -1087,7 +1087,7 @@
     width: 100%;
     padding: 12px 14px;
     color: var(--text);
-    font-size: calc(11.5px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
   }
   .context-line.muted {
@@ -1102,12 +1102,12 @@
     align-items: center;
     justify-content: space-between;
     gap: 4px 10px;
-    font-size: calc(11px * var(--ui-scale));
+    font-size: calc(var(--type-xs) * var(--ui-scale));
     min-height: 18px;
   }
   .m2-head strong {
     font-family: var(--mono);
-    font-weight: 650;
+    font-weight: var(--weight-strong);
   }
   .m2-head .stats {
     display: inline-flex;
@@ -1117,7 +1117,7 @@
   .m2-head .cost {
     color: var(--muted);
     font-family: var(--mono);
-    font-size: calc(10.5px * var(--ui-scale));
+    font-size: calc(var(--type-xs) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
   }
   .ttl-badge {
@@ -1126,8 +1126,8 @@
     padding: 1.5px 6px;
     border-radius: 5px;
     font-family: var(--mono);
-    font-size: calc(10px * var(--ui-scale));
-    font-weight: 600;
+    font-size: calc(var(--type-2xs) * var(--ui-scale));
+    font-weight: var(--weight-strong);
     color: var(--faint);
     background: var(--well);
   }
@@ -1138,7 +1138,7 @@
   .size-note {
     color: var(--muted);
     font-family: var(--mono);
-    font-size: calc(10px * var(--ui-scale));
+    font-size: calc(var(--type-2xs) * var(--ui-scale));
     line-height: 1.4;
     white-space: normal;
     overflow-wrap: anywhere;
@@ -1208,15 +1208,15 @@
     left: 0;
     bottom: 0;
     font-family: var(--mono);
-    font-size: calc(10px * var(--ui-scale));
+    font-size: calc(var(--type-2xs) * var(--ui-scale));
   }
   .compact-lbl {
     position: absolute;
     bottom: 0;
     transform: translateX(-50%);
     font-family: var(--mono);
-    font-size: calc(10px * var(--ui-scale));
-    font-weight: 600;
+    font-size: calc(var(--type-2xs) * var(--ui-scale));
+    font-weight: var(--weight-strong);
     color: var(--danger);
     transition: opacity 140ms ease;
   }
@@ -1242,11 +1242,11 @@
     align-items: center;
     justify-content: space-between;
     gap: 6px;
-    font-size: calc(11px * var(--ui-scale));
+    font-size: calc(var(--type-xs) * var(--ui-scale));
   }
   .v-lbl {
     color: var(--muted);
-    font-size: calc(10.5px * var(--ui-scale));
+    font-size: calc(var(--type-xs) * var(--ui-scale));
   }
   .pill-ctrl {
     display: inline-flex;
@@ -1259,7 +1259,7 @@
     color: var(--text);
     font: inherit;
     font-family: var(--mono);
-    font-size: calc(10.5px * var(--ui-scale));
+    font-size: calc(var(--type-xs) * var(--ui-scale));
     background: var(--surface);
     border: 0;
     border-radius: 5.5px;
@@ -1290,7 +1290,7 @@
     color: var(--text);
     font: inherit;
     font-family: var(--mono);
-    font-size: max(16px, calc(10.5px * var(--ui-scale)));
+    font-size: max(16px, calc(var(--type-xs) * var(--ui-scale)));
     text-align: left;
     background: transparent;
     border: 0;
@@ -1299,7 +1299,7 @@
   }
   @media (pointer: fine) {
     .pill-ctrl input {
-      font-size: calc(10.5px * var(--ui-scale));
+      font-size: calc(var(--type-xs) * var(--ui-scale));
     }
   }
   .pill-ctrl input::placeholder {
@@ -1311,7 +1311,7 @@
     color: var(--muted);
     font: inherit;
     font-family: var(--mono);
-    font-size: calc(10.5px * var(--ui-scale));
+    font-size: calc(var(--type-xs) * var(--ui-scale));
     line-height: 1;
     background: none;
     border: 0;
@@ -1355,15 +1355,15 @@
     cursor: default;
   }
   .v-stub .v-top {
-    font-size: calc(10.5px * var(--ui-scale));
-    font-weight: 500;
+    font-size: calc(var(--type-xs) * var(--ui-scale));
+    font-weight: var(--weight-medium);
     line-height: 1.1;
     color: var(--accent);
     white-space: nowrap;
   }
   .v-stub .v-sub {
     font-family: var(--mono);
-    font-size: calc(9.5px * var(--ui-scale));
+    font-size: calc(var(--type-2xs) * var(--ui-scale));
     line-height: 1.1;
     color: var(--muted);
     white-space: nowrap;

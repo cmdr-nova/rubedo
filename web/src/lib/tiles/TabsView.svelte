@@ -185,7 +185,7 @@
     padding: 0 4px 0 11px;
     color: inherit;
     font: inherit;
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     background: none;
     border: 0;
     cursor: pointer;

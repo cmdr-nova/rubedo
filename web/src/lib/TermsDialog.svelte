@@ -100,7 +100,7 @@
     display: flex;
     flex-direction: column;
     padding: 14px 18px 16px;
-    font-size: calc(13.5px * var(--ui-scale));
+    font-size: calc(var(--type-lg) * var(--ui-scale));
     line-height: 1.45;
   }
   header {
@@ -112,13 +112,14 @@
   }
   .title {
     flex: none;
-    font: 600 calc(12.5px * var(--ui-scale)) var(--mono);
+    font: var(--weight-strong) calc(var(--type-md) * var(--ui-scale))
+      var(--mono);
   }
   .about {
     min-width: 0;
     overflow: hidden;
     color: var(--muted);
-    font: calc(12.5px * var(--ui-scale)) var(--mono);
+    font: calc(var(--type-md) * var(--ui-scale)) var(--mono);
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -127,8 +128,8 @@
   }
   .headline {
     color: var(--danger);
-    font-size: calc(15px * var(--ui-scale));
-    font-weight: 600;
+    font-size: calc(var(--type-xl) * var(--ui-scale));
+    font-weight: var(--weight-strong);
   }
   .note {
     margin-top: 8px;
@@ -137,7 +138,7 @@
   .once {
     margin-top: 10px;
     color: var(--faint);
-    font-size: calc(12.5px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
   }
   footer {
     display: flex;
@@ -152,7 +153,7 @@
     padding: 6px 8px 6px 12px;
     color: var(--text);
     font: inherit;
-    font-weight: 550;
+    font-weight: var(--weight-strong);
     background: var(--well);
     border: 0;
     border-radius: 9px;
@@ -174,7 +175,8 @@
     margin-left: 6px;
     padding: 0 4px;
     color: inherit;
-    font: 600 calc(11px * var(--ui-scale)) var(--sans);
+    font: var(--weight-strong) calc(var(--type-xs) * var(--ui-scale))
+      var(--sans);
     background: color-mix(in oklab, currentColor 14%, transparent);
     border-radius: 5px;
     opacity: 0.8;

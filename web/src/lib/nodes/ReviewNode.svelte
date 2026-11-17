@@ -192,7 +192,7 @@
     padding: 6px 10px;
     color: var(--text);
     font: inherit;
-    font-size: calc(13px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     background: var(--field);
     border: 0;
     border-radius: 8px;
@@ -205,8 +205,8 @@
     padding: 0 12px;
     color: var(--surface);
     font: inherit;
-    font-size: calc(12.5px * var(--canvas-scale));
-    font-weight: 560;
+    font-size: calc(var(--type-md) * var(--canvas-scale));
+    font-weight: var(--weight-strong);
     white-space: nowrap;
     background: var(--accent);
     border: 0;
@@ -220,6 +220,6 @@
   .problem {
     align-self: center;
     color: var(--danger);
-    font-size: calc(11.5px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
 </style>

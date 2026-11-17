@@ -46,7 +46,7 @@
   }
   .face {
     display: inline-grid;
-    font-weight: 500;
+    font-weight: var(--weight-medium);
   }
   .sizer,
   .now {

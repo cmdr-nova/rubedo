@@ -297,7 +297,7 @@
     min-width: 0;
     align-self: flex-start;
     color: var(--text);
-    font: calc(12px * var(--canvas-scale)) / 1.6 var(--mono);
+    font: calc(var(--type-sm) * var(--canvas-scale)) / 1.6 var(--mono);
   }
   .author {
     display: flex;
@@ -305,7 +305,7 @@
     gap: 5px;
     margin-bottom: 7px;
     color: var(--faint);
-    font: calc(10px * var(--canvas-scale)) / 1.5 var(--sans);
+    font: calc(var(--type-2xs) * var(--canvas-scale)) / 1.5 var(--sans);
   }
   .rail {
     min-width: 0;
@@ -341,7 +341,7 @@
     gap: 4px;
     color: var(--muted);
     white-space: nowrap;
-    font: calc(10px * var(--canvas-scale)) / 1.6 var(--sans);
+    font: calc(var(--type-2xs) * var(--canvas-scale)) / 1.6 var(--sans);
   }
   .success svg {
     color: var(--added);
@@ -390,7 +390,7 @@
     background: none;
     color: var(--muted);
     cursor: pointer;
-    font: calc(11px * var(--canvas-scale)) / 1.5 var(--sans);
+    font: calc(var(--type-xs) * var(--canvas-scale)) / 1.5 var(--sans);
   }
   button:hover {
     color: var(--text);
@@ -426,13 +426,13 @@
   .bytes {
     margin-left: auto;
     color: var(--faint);
-    font-size: calc(10px * var(--canvas-scale));
+    font-size: calc(var(--type-2xs) * var(--canvas-scale));
   }
   .error,
   .warning {
     margin: 10px 0 0;
     overflow-wrap: anywhere;
-    font: calc(11px * var(--canvas-scale)) / 1.6 var(--sans);
+    font: calc(var(--type-xs) * var(--canvas-scale)) / 1.6 var(--sans);
   }
   .error {
     color: var(--danger);

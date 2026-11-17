@@ -285,7 +285,7 @@
     place-content: center;
     margin: 0;
     color: var(--muted);
-    font-size: calc(13px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     pointer-events: none;
   }
   aside {
@@ -295,7 +295,7 @@
     gap: 8px;
     min-height: 40px;
     padding: 4px 8px 4px 16px;
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     background: var(--title-bar);
   }
   .what {

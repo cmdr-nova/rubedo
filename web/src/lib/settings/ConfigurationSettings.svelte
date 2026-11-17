@@ -562,7 +562,7 @@
     flex-direction: column;
     gap: calc(14px * var(--ui-scale, 1));
     color: var(--text);
-    font-size: calc(13px * var(--ui-scale, 1));
+    font-size: calc(var(--type-md) * var(--ui-scale, 1));
   }
   .configuration-layout {
     display: grid;
@@ -583,7 +583,7 @@
   .categories button {
     padding: 6px 8px;
     text-align: left;
-    font-size: 0.85em;
+    font-size: calc(var(--type-xs) * var(--ui-scale));
     line-height: 1.4;
     color: var(--muted);
     background: transparent;
@@ -596,7 +596,7 @@
   .categories button[aria-current] {
     color: var(--accent);
     background: var(--open-tint);
-    font-weight: 600;
+    font-weight: var(--weight-strong);
   }
   @container settings (max-width: 620px) {
     .configuration-layout {
@@ -625,7 +625,7 @@
     margin: 0;
   }
   .hint {
-    font-size: 0.9em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   fieldset {
     border: 0;
@@ -654,7 +654,7 @@
     color: var(--muted);
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    font-size: 0.8em;
+    font-size: calc(var(--type-2xs) * var(--ui-scale));
   }
   /* The button lines up with the input, not the label above it. */
   .row {
@@ -701,7 +701,7 @@
   label > span,
   .label {
     color: var(--muted);
-    font-size: 0.9em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   input,
   select {
@@ -803,7 +803,7 @@
   @media (max-width: 760px) {
     input,
     select {
-      font-size: max(16px, calc(13px * var(--ui-scale, 1)));
+      font-size: max(16px, calc(var(--type-md) * var(--ui-scale, 1)));
     }
   }
 </style>

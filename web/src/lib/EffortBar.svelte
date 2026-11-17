@@ -129,7 +129,7 @@
     padding: 5px 4px;
     color: var(--text);
     font: inherit;
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     white-space: nowrap;
     background: none;
     border: 0;
@@ -147,7 +147,7 @@
     margin: 0;
     padding: 6px 10px;
     color: var(--muted);
-    font-size: 12px;
+    font-size: var(--type-sm);
   }
   @media (max-width: 760px) {
     .word {

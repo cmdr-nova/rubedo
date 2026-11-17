@@ -119,7 +119,7 @@
   .quiet {
     margin: 24px 0;
     color: var(--muted);
-    font-size: calc(12.5px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     text-align: center;
   }
   .file {
@@ -129,20 +129,20 @@
   .document {
     max-width: 74ch;
     padding: 4px 6px 24px;
-    font-size: calc(14px * var(--canvas-scale));
+    font-size: calc(var(--type-lg) * var(--canvas-scale));
     line-height: 1.65;
   }
   .document :global(h1) {
-    font-size: 1.7em;
+    font-size: calc(var(--type-3xl) * var(--canvas-scale));
     line-height: 1.15;
     letter-spacing: -0.02em;
   }
   .document :global(h2) {
-    font-size: 1.3em;
+    font-size: calc(var(--type-2xl) * var(--canvas-scale));
     letter-spacing: -0.01em;
   }
   .document :global(h3) {
-    font-size: 1.1em;
+    font-size: calc(var(--type-xl) * var(--canvas-scale));
   }
   /* A block this checkout changed: tinted, with a bar in the margin. */
   .document :global(.block.changed) {

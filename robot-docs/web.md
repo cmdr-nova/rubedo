@@ -271,6 +271,23 @@ which name what it lacks, follow in smaller monospace text for debugging. Other
 refusals show their reason as it came. The rules behind the codes are in
 [moves between versions](workspaces.md#moves-between-versions).
 
+## Text sizes and weights
+
+[`app.css`](../web/src/app.css) owns the type scale: eight sizes (`--type-2xs`
+10px through `--type-3xl` 24px) and three weights (`--weight-regular`,
+`--weight-medium`, `--weight-strong`). Write every font size as one step times
+the scale of the surface it sits on, `calc(var(--type-sm) * var(--ui-scale))`
+for the chrome or `* var(--canvas-scale)` inside canvas windows.
+[`type.ts`](../web/src/lib/type.ts) sets both scales from the text size
+settings.
+
+Each size and weight of a system font is a font instance the browser keeps for
+the life of the page, about a megabyte each on macOS. Do not add sizes between
+the steps, `em` or percentage sizes that multiply a parent's, or fluid sizes
+such as `clamp()` with `cqw` or `vw`: each mints instances of its own. Bold
+elements (`b`, `strong`, `th`, headings) take `--weight-strong` instead of the
+browser's 700. Phone inputs keep a 16px minimum so iOS does not zoom into them.
+
 ## Manual web review
 
 Use the [UI review kit](../test/manual/ux/README.md) for seeded browser reviews,

@@ -504,7 +504,7 @@
     min-height: 0;
     min-width: 0;
     overflow: clip;
-    font-size: 13px;
+    font-size: var(--type-md);
     container-type: inline-size;
   }
   button,
@@ -559,7 +559,7 @@
     background: color-mix(in oklab, var(--surface), var(--accent) 9%);
     border-radius: 7px;
     padding: 5px 8px;
-    font-size: 11px;
+    font-size: var(--type-xs);
   }
   .below {
     padding: 0 18px 12px;
@@ -633,8 +633,8 @@
   .count,
   .column {
     color: var(--muted);
-    font-size: 11px;
-    font-weight: 400;
+    font-size: var(--type-xs);
+    font-weight: var(--weight-regular);
   }
   .column {
     text-align: center;
@@ -659,11 +659,11 @@
     text-align: left;
   }
   .identity strong {
-    font-weight: 550;
+    font-weight: var(--weight-strong);
   }
   .identity span {
     color: var(--muted);
-    font-size: 12px;
+    font-size: var(--type-sm);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -721,7 +721,7 @@
     border-radius: 5px;
     background: none;
     color: var(--muted);
-    font-size: 11px;
+    font-size: var(--type-xs);
   }
   .segments button[aria-pressed='true'] {
     color: var(--text);
@@ -736,7 +736,7 @@
   .fold-summary {
     padding: 8px;
     color: var(--muted);
-    font-size: 12px;
+    font-size: var(--type-sm);
   }
   .fold-summary span:not(:first-child) {
     text-align: center;
@@ -747,13 +747,13 @@
     justify-content: space-between;
     gap: 10px;
     margin: 0 8px 8px;
-    font-size: 11px;
+    font-size: var(--type-xs);
     color: var(--muted);
   }
   .warning {
     margin: 0 8px 10px;
     color: var(--muted);
-    font-size: 12px;
+    font-size: var(--type-sm);
   }
   .detail {
     background: var(--well);
@@ -771,7 +771,7 @@
     grid-template-columns: 90px 1fr;
     gap: 6px 10px;
     margin: 0;
-    font-size: 12px;
+    font-size: var(--type-sm);
   }
   dt {
     color: var(--muted);
@@ -782,7 +782,7 @@
   footer {
     padding: 10px 18px;
     color: var(--muted);
-    font-size: 11px;
+    font-size: var(--type-xs);
     background: var(--well);
   }
   .empty {
@@ -838,7 +838,7 @@
     .phone-label {
       display: inline;
       color: var(--muted);
-      font-size: 11px;
+      font-size: var(--type-xs);
     }
     .fold-summary {
       display: flex;

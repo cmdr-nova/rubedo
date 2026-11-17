@@ -929,7 +929,7 @@
   }
   .title {
     grid-area: title;
-    font-weight: 600;
+    font-weight: var(--weight-strong);
   }
   .chips {
     grid-area: chips;
@@ -944,7 +944,7 @@
   .line {
     grid-area: line;
     color: var(--muted);
-    font-size: 0.92em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .summary .warn {
     grid-area: warn;
@@ -954,11 +954,11 @@
     border-radius: 999px;
     background: var(--field);
     color: var(--muted);
-    font-size: 0.85em;
+    font-size: calc(var(--type-xs) * var(--ui-scale));
   }
   .star {
     color: var(--accent);
-    font-size: 0.85em;
+    font-size: calc(var(--type-xs) * var(--ui-scale));
     white-space: nowrap;
   }
   .body {
@@ -981,7 +981,7 @@
     gap: 8px;
   }
   .setup-head .faint {
-    font-size: 0.9em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .row {
     display: flex;
@@ -1001,7 +1001,7 @@
   label > span,
   .field-label {
     color: var(--muted);
-    font-size: 0.9em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   label em {
     color: var(--faint);
@@ -1050,7 +1050,7 @@
   details summary {
     cursor: pointer;
     color: var(--muted);
-    font-size: 0.92em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   details[open] summary {
     margin-bottom: 8px;
@@ -1075,10 +1075,10 @@
   h4 {
     margin: 0;
     color: var(--muted);
-    font-size: 0.8em;
+    font-size: calc(var(--type-2xs) * var(--ui-scale));
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    font-weight: 600;
+    font-weight: var(--weight-strong);
   }
   .account {
     display: flex;
@@ -1097,7 +1097,7 @@
     border-radius: 999px;
     background: var(--field);
     color: var(--muted);
-    font-size: 0.82em;
+    font-size: calc(var(--type-xs) * var(--ui-scale));
   }
   .tag.warn {
     color: var(--danger);
@@ -1110,18 +1110,18 @@
     color: var(--muted);
   }
   .hint {
-    font-size: 0.88em;
+    font-size: calc(var(--type-xs) * var(--ui-scale));
     color: var(--faint);
   }
   .faint {
     color: var(--faint);
   }
   .small {
-    font-size: 0.9em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .warn {
     color: var(--danger);
-    font-size: 0.9em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .actions {
     display: flex;
@@ -1183,7 +1183,7 @@
   @media (max-width: 760px) {
     input,
     select {
-      font-size: max(16px, calc(13px * var(--ui-scale, 1)));
+      font-size: max(16px, calc(var(--type-md) * var(--ui-scale, 1)));
     }
   }
 </style>

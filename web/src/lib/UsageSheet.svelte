@@ -54,8 +54,8 @@
   }
   h2 {
     margin: 0;
-    font-size: calc(15px * var(--ui-scale));
-    font-weight: 600;
+    font-size: calc(var(--type-xl) * var(--ui-scale));
+    font-weight: var(--weight-strong);
   }
   button {
     width: 44px;
@@ -66,7 +66,7 @@
     color: var(--text);
     background: none;
     font: inherit;
-    font-size: calc(24px * var(--ui-scale));
+    font-size: calc(var(--type-3xl) * var(--ui-scale));
     cursor: pointer;
   }
   button:hover,

@@ -141,7 +141,7 @@
     padding: 0 10px;
     color: var(--text);
     font: inherit;
-    font-size: calc(13px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
     text-align: left;
     background: none;
     border: 0;
@@ -166,13 +166,13 @@
     max-width: 45%;
     overflow: hidden;
     color: var(--muted);
-    font-size: calc(11.5px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
   .none {
     margin: 10px;
     color: var(--muted);
-    font-size: calc(13px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
   }
 </style>

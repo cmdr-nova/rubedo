@@ -212,7 +212,7 @@
     min-height: 0;
     padding: 6px 10px 8px;
     color: var(--text);
-    font-size: calc(13px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     background: var(--surface);
     border-radius: 12px;
     box-shadow: var(--shadow-raised);
@@ -256,7 +256,7 @@
     min-width: 0;
     overflow: hidden;
     color: var(--muted);
-    font-size: calc(11px * var(--canvas-scale));
+    font-size: calc(var(--type-xs) * var(--canvas-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -309,7 +309,7 @@
   }
   .state {
     color: var(--muted);
-    font-size: calc(11.5px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   button.state {
     min-width: 0;
@@ -317,7 +317,7 @@
     margin-left: -4px;
     overflow: hidden;
     font: inherit;
-    font-size: calc(11.5px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
     background: none;
@@ -331,15 +331,15 @@
   }
   .problem {
     color: var(--danger);
-    font-size: calc(11.5px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .send {
     height: 24px;
     padding: 0 10px;
     color: var(--surface);
     font: inherit;
-    font-size: calc(12px * var(--canvas-scale));
-    font-weight: 560;
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    font-weight: var(--weight-strong);
     background: var(--accent);
     border: 0;
     border-radius: 7px;

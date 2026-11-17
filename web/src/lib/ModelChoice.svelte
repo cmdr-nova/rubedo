@@ -389,16 +389,16 @@
     gap: 6px;
     padding: 7px 10px 3px;
     color: color-mix(in oklab, var(--text) 65%, var(--muted));
-    font-size: calc(11px * var(--ui-scale));
-    font-weight: 600;
+    font-size: calc(var(--type-xs) * var(--ui-scale));
+    font-weight: var(--weight-strong);
     line-height: 1.2;
     letter-spacing: -0.01em;
   }
   .group-head .count {
     color: var(--muted);
     font-family: var(--mono);
-    font-size: calc(10.5px * var(--ui-scale));
-    font-weight: 500;
+    font-size: calc(var(--type-xs) * var(--ui-scale));
+    font-weight: var(--weight-medium);
     font-variant-numeric: tabular-nums;
   }
   .group-head::after {
@@ -447,10 +447,10 @@
     gap: 7px;
     min-width: 0;
     font-family: var(--sans);
-    font-size: calc(13px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
   }
   .row.selected .id {
-    font-weight: 600;
+    font-weight: var(--weight-strong);
   }
   .id {
     overflow: hidden;
@@ -460,15 +460,15 @@
   .id mark {
     padding: 0;
     color: var(--accent);
-    font-weight: 650;
+    font-weight: var(--weight-strong);
     background: none;
   }
   .tag {
     flex: none;
     padding: 1px 5px;
     font-family: var(--sans);
-    font-size: calc(10px * var(--ui-scale));
-    font-weight: 600;
+    font-size: calc(var(--type-2xs) * var(--ui-scale));
+    font-weight: var(--weight-strong);
     border-radius: 4px;
   }
   .tag.unknown {
@@ -478,7 +478,7 @@
   .availability {
     grid-column: 1 / -1;
     color: var(--muted);
-    font: calc(11px * var(--ui-scale))/1.4 var(--sans);
+    font: calc(var(--type-xs) * var(--ui-scale))/1.4 var(--sans);
     white-space: normal;
   }
   .tag.blue {
@@ -493,7 +493,7 @@
     flex: none;
     color: var(--muted);
     font-family: var(--mono);
-    font-size: calc(11px * var(--ui-scale));
+    font-size: calc(var(--type-xs) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
   }
   .loading {
@@ -505,7 +505,7 @@
     height: 100%;
     min-height: 180px;
     color: var(--muted);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .spinner {
     width: 16px;
@@ -524,7 +524,7 @@
     margin: 0;
     padding: 14px 10px;
     color: var(--faint);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     text-align: center;
   }
 
@@ -532,6 +532,6 @@
     margin: 0;
     padding: 6px 11px;
     color: var(--danger);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
 </style>

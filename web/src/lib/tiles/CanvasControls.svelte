@@ -246,7 +246,7 @@
     padding: 0 6px;
     color: var(--muted);
     font: inherit;
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     background: none;
     border: 0;
     border-radius: 8px;
@@ -318,7 +318,7 @@
     padding: 8px;
     overflow: hidden;
     color: var(--muted);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     white-space: nowrap;
     pointer-events: none;
   }

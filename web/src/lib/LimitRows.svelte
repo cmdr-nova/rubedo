@@ -166,7 +166,7 @@
     container-type: inline-size;
     display: grid;
     gap: 16px;
-    font-size: calc(13px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
   }
   .limits.stale {
     opacity: 0.78;
@@ -183,8 +183,8 @@
     min-width: 0;
     margin: 0;
     color: var(--text);
-    font-size: calc(12.5px * var(--canvas-scale));
-    font-weight: 500;
+    font-size: calc(var(--type-md) * var(--canvas-scale));
+    font-weight: var(--weight-medium);
   }
   /* The mark sits on the centre of the name's first line, however many it wraps to. */
   h4 :global(.mark) {
@@ -250,7 +250,7 @@
   }
   .state {
     color: var(--text);
-    font-size: calc(13px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     font-variant-numeric: tabular-nums;
     text-align: right;
     white-space: nowrap;
@@ -260,7 +260,7 @@
   }
   .row.hot .state {
     color: var(--danger);
-    font-weight: 600;
+    font-weight: var(--weight-strong);
   }
   .old .state,
   .unknown .state {
@@ -276,7 +276,7 @@
   .note {
     overflow: hidden;
     color: var(--muted);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     font-variant-numeric: tabular-nums;
     text-align: right;
     text-overflow: ellipsis;
@@ -286,7 +286,7 @@
   .reason {
     grid-column: 1 / -1;
     color: var(--danger);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     line-height: 1.4;
     overflow-wrap: anywhere;
   }
@@ -306,7 +306,7 @@
     align-items: baseline;
     min-height: 32px;
     color: var(--muted);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     cursor: pointer;
     list-style: none;
   }
@@ -317,7 +317,7 @@
   summary::before {
     content: '▸';
     color: var(--muted);
-    font-size: calc(13px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     line-height: 1;
     transition: transform 0.12s;
   }
@@ -346,7 +346,7 @@
      the same layout instead of tipping into the one-line rows with a bar too short to read. */
   @container (max-width: 32.3em) {
     .limits {
-      font-size: calc(13px * var(--canvas-scale));
+      font-size: calc(var(--type-md) * var(--canvas-scale));
     }
     .row {
       grid-template-columns: minmax(0, 1fr) auto;
@@ -379,11 +379,11 @@
       white-space: normal;
     }
     h4 {
-      font-size: calc(13px * var(--canvas-scale));
+      font-size: calc(var(--type-md) * var(--canvas-scale));
     }
     summary {
       min-height: 44px;
-      font-size: calc(13px * var(--canvas-scale));
+      font-size: calc(var(--type-md) * var(--canvas-scale));
     }
   }
 </style>

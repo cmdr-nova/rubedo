@@ -157,7 +157,7 @@
     padding: 0;
     color: var(--accent);
     font: inherit;
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     background: none;
     border: 0;
     cursor: pointer;
@@ -168,8 +168,8 @@
   }
   h2 {
     margin: 0;
-    font-size: calc(15px * var(--ui-scale));
-    font-weight: 620;
+    font-size: calc(var(--type-xl) * var(--ui-scale));
+    font-weight: var(--weight-strong);
     letter-spacing: -0.01em;
   }
   .spark {
@@ -177,14 +177,14 @@
   }
   h3 {
     margin: 0 0 10px;
-    font-size: calc(13px * var(--ui-scale));
-    font-weight: 600;
+    font-size: calc(var(--type-md) * var(--ui-scale));
+    font-weight: var(--weight-strong);
     text-align: center;
   }
   .lead {
     margin: 6px 0 0;
     color: var(--muted);
-    font-size: calc(13px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
     line-height: 1.45;
   }
   ul {
@@ -203,7 +203,7 @@
     justify-items: center;
     gap: 1px;
     padding: 9px 8px;
-    font-size: calc(13px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
     background: var(--well);
     border-radius: 10px;
   }
@@ -213,10 +213,10 @@
     width: calc(50% - 3px);
   }
   .people a {
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .name {
-    font-weight: 560;
+    font-weight: var(--weight-strong);
   }
   /* What it is built on, flowing into centred rows of pills. */
   .notices {
@@ -230,19 +230,19 @@
     align-items: baseline;
     gap: 6px;
     padding: 4px 10px;
-    font-size: calc(12.5px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
     background: var(--well);
     border-radius: 999px;
   }
   .license {
     color: var(--faint);
-    font-size: calc(11px * var(--ui-scale));
+    font-size: calc(var(--type-xs) * var(--ui-scale));
     font-variant-numeric: tabular-nums;
   }
   .note {
     margin: 12px 0 0;
     color: var(--muted);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     line-height: 1.45;
     text-align: center;
   }

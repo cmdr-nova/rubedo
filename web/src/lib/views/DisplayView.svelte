@@ -291,7 +291,7 @@
     min-width: 0;
     min-height: 0;
     color: var(--text);
-    font-size: calc(13px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
   }
   .toolbar {
     display: flex;
@@ -315,7 +315,7 @@
     padding: 2px 9px;
     color: var(--muted);
     font: inherit;
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     background: none;
     border: 0;
     border-radius: 6px;
@@ -329,7 +329,7 @@
     padding: 2px 8px;
     color: var(--muted);
     font: inherit;
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     background: var(--well);
     border: 0;
     border-radius: 6px;
@@ -352,7 +352,7 @@
   .description {
     margin: 0 0 10px;
     color: var(--muted);
-    font-size: calc(13px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     line-height: 1.55;
   }
   .diff-card + .diff-card {
@@ -363,16 +363,16 @@
     align-items: center;
     gap: 8px;
     padding: 4px 2px 6px;
-    font-size: calc(12.5px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
   }
   .fname {
-    font-weight: 620;
+    font-weight: var(--weight-strong);
   }
   .fdir {
     min-width: 0;
     overflow: hidden;
     color: var(--faint);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -393,13 +393,13 @@
   .document {
     max-width: 74ch;
     padding: 2px 4px 16px;
-    font-size: calc(14px * var(--canvas-scale));
+    font-size: calc(var(--type-lg) * var(--canvas-scale));
     line-height: 1.65;
   }
   .quiet {
     margin: 24px 0;
     color: var(--muted);
-    font-size: calc(12.5px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     text-align: center;
   }
 </style>

@@ -666,7 +666,7 @@
   }
   header span {
     color: var(--muted);
-    font-size: 0.92em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .fields {
     display: flex;
@@ -683,14 +683,14 @@
   .label {
     padding-top: 6px;
     color: var(--muted);
-    font-size: 0.92em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .label em,
   .label :global(em) {
     display: block;
     color: var(--faint);
     font-style: normal;
-    font-size: 0.9em;
+    font-size: calc(var(--type-xs) * var(--ui-scale));
   }
   .control {
     display: flex;
@@ -704,12 +704,12 @@
   }
   .hint {
     color: var(--faint);
-    font-size: 0.88em;
+    font-size: calc(var(--type-xs) * var(--ui-scale));
     line-height: 1.45;
   }
   .error {
     color: var(--danger);
-    font-size: 0.88em;
+    font-size: calc(var(--type-xs) * var(--ui-scale));
   }
   .segmented {
     display: inline-flex;
@@ -736,7 +736,7 @@
     padding: 4px 12px;
     border-radius: 6px;
     color: var(--muted);
-    font-size: 0.92em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .segmented input:checked + span {
     background: var(--surface);
@@ -760,7 +760,7 @@
   }
   .th {
     color: var(--faint);
-    font-size: 0.8em;
+    font-size: calc(var(--type-2xs) * var(--ui-scale));
   }
   .stored {
     display: flex;
@@ -772,7 +772,7 @@
     border-radius: 6px;
     background: var(--well);
     color: var(--muted);
-    font-size: 0.92em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .pair {
     display: grid;
@@ -789,7 +789,7 @@
     align-items: center;
     gap: 6px;
     color: var(--muted);
-    font-size: 0.92em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .unit input {
     width: 5em;
@@ -861,7 +861,7 @@
   .mono,
   code {
     font-family: var(--mono);
-    font-size: 0.94em;
+    font-size: calc(var(--type-xs) * var(--ui-scale));
   }
   button {
     padding: 5px 12px;
@@ -947,7 +947,7 @@
   @media (max-width: 760px) {
     input,
     select {
-      font-size: max(16px, calc(13px * var(--ui-scale, 1)));
+      font-size: max(16px, calc(var(--type-md) * var(--ui-scale, 1)));
     }
   }
   @media (prefers-reduced-motion: reduce) {

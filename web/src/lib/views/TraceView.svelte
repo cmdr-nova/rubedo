@@ -1682,7 +1682,7 @@
     flex-direction: column;
     min-height: 0;
     color: var(--text);
-    font-size: calc(12.5px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     outline: none;
     --ease: cubic-bezier(0.23, 1, 0.32, 1);
     --line: color-mix(in oklab, var(--text) 8%, transparent);
@@ -1716,14 +1716,14 @@
   }
   .title .what {
     overflow: hidden;
-    font-weight: 560;
+    font-weight: var(--weight-strong);
     white-space: nowrap;
     text-overflow: ellipsis;
   }
   .follows {
     flex: none;
     color: var(--faint);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .live {
     flex: none;
@@ -1784,7 +1784,7 @@
   }
   .found {
     color: var(--faint);
-    font-size: calc(11px * var(--canvas-scale));
+    font-size: calc(var(--type-xs) * var(--canvas-scale));
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
@@ -1838,7 +1838,7 @@
     gap: 6px 16px;
     margin-top: 9px;
     color: var(--muted);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .item {
     display: inline-flex;
@@ -1860,7 +1860,7 @@
   }
   .item b {
     color: var(--text);
-    font-weight: 600;
+    font-weight: var(--weight-strong);
     font-variant-numeric: tabular-nums;
   }
   .sums {
@@ -1928,7 +1928,7 @@
     padding: 0 7px 0 5px;
     color: var(--muted);
     font: inherit;
-    font-size: calc(11.5px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     white-space: nowrap;
     background: none;
     border: 0;
@@ -1976,7 +1976,7 @@
   .tick {
     top: 10px;
     color: var(--faint);
-    font-size: 11px;
+    font-size: var(--type-xs);
     font-variant-numeric: tabular-nums;
     translate: -50% 0;
   }
@@ -1988,8 +1988,8 @@
     z-index: 1;
     padding: 1px 6px;
     color: var(--accent);
-    font-size: 10.5px;
-    font-weight: 600;
+    font-size: var(--type-xs);
+    font-weight: var(--weight-strong);
     background: color-mix(in oklab, var(--accent) 13%, var(--surface));
     border-radius: 999px;
     translate: -50% 0;
@@ -2001,7 +2001,7 @@
     z-index: 1;
     padding: 0 5px;
     color: var(--faint);
-    font-size: 10.5px;
+    font-size: var(--type-xs);
     font-variant-numeric: tabular-nums;
     background: var(--surface);
     translate: -50% 0;
@@ -2054,7 +2054,7 @@
     align-items: center;
     gap: 7px;
     min-width: 0;
-    font-weight: 600;
+    font-weight: var(--weight-strong);
   }
   .text {
     overflow: hidden;
@@ -2081,7 +2081,7 @@
   .context {
     overflow: hidden;
     color: var(--faint);
-    font-size: 11px;
+    font-size: var(--type-xs);
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -2226,7 +2226,7 @@
     overflow: hidden;
     color: var(--muted);
     font: inherit;
-    font-size: 11px;
+    font-size: var(--type-xs);
     background: color-mix(in oklab, var(--lane) 9%, transparent);
     border: 0;
     border-radius: 5px;
@@ -2258,7 +2258,7 @@
   .chip.read .label,
   .chip.list .label {
     font-family: var(--mono);
-    font-size: 10.5px;
+    font-size: var(--type-xs);
   }
   .chip.web,
   .chip.mcp {
@@ -2282,7 +2282,7 @@
   .more {
     flex: none;
     color: var(--faint);
-    font-size: 10px;
+    font-size: var(--type-2xs);
     font-variant-numeric: tabular-nums;
   }
   .glyph {
@@ -2368,7 +2368,7 @@
     color: var(--muted);
     font: inherit;
     font-family: var(--mono);
-    font-size: 10px;
+    font-size: var(--type-2xs);
     background: color-mix(in oklab, var(--lane) 7%, transparent);
     border: 1px solid color-mix(in oklab, var(--lane) 30%, transparent);
     border-radius: 4px;
@@ -2498,7 +2498,7 @@
   }
   .drawer-head strong {
     flex: none;
-    font-weight: 600;
+    font-weight: var(--weight-strong);
     color: var(--lane);
   }
   .drawer-head strong.kind-model {
@@ -2566,7 +2566,7 @@
     flex: none;
     width: 52px;
     color: var(--faint);
-    font-size: calc(11.5px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .activity .target {
     flex: 1;
@@ -2574,14 +2574,14 @@
     overflow: hidden;
     color: var(--text);
     font-family: var(--mono);
-    font-size: calc(11.5px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
   .activity .ms {
     flex: none;
     color: var(--faint);
-    font-size: calc(11px * var(--canvas-scale));
+    font-size: calc(var(--type-xs) * var(--canvas-scale));
     font-variant-numeric: tabular-nums;
   }
   .activity .open {
@@ -2630,7 +2630,7 @@
   }
   .facts-grid dt {
     color: var(--faint);
-    font-size: calc(11px * var(--canvas-scale));
+    font-size: calc(var(--type-xs) * var(--canvas-scale));
   }
   .facts-grid dd {
     margin: 1px 0 0;
@@ -2642,7 +2642,7 @@
     padding: 8px 10px;
     overflow: auto;
     font-family: var(--mono);
-    font-size: calc(11.5px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     line-height: 1.5;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -2673,7 +2673,7 @@
     gap: 2px;
     max-width: 300px;
     padding: 8px 10px;
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     background: var(--surface);
     border-radius: 9px;
     box-shadow: var(--shadow-raised);
@@ -2688,7 +2688,7 @@
     }
   }
   .tip strong {
-    font-weight: 600;
+    font-weight: var(--weight-strong);
   }
   .tip span {
     color: var(--muted);
@@ -2698,7 +2698,7 @@
     overflow: hidden;
     color: var(--muted);
     font-family: var(--mono);
-    font-size: calc(11px * var(--canvas-scale));
+    font-size: calc(var(--type-xs) * var(--canvas-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }

@@ -1106,7 +1106,7 @@
     flex-direction: column;
     height: 100%;
     padding: 0 16px 16px;
-    font-size: calc(13.5px * var(--ui-scale));
+    font-size: calc(var(--type-lg) * var(--ui-scale));
   }
   .head {
     display: flex;
@@ -1121,7 +1121,8 @@
     margin-left: auto;
     padding: 0 2px 0 12px;
     color: var(--accent);
-    font: 500 calc(13.5px * var(--ui-scale)) var(--face);
+    font: var(--weight-medium) calc(var(--type-lg) * var(--ui-scale))
+      var(--face);
     white-space: nowrap;
   }
 
@@ -1131,7 +1132,7 @@
     align-items: baseline;
     min-width: 0;
     color: var(--faint);
-    font-size: calc(12.5px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
     line-height: 20px;
     white-space: nowrap;
   }
@@ -1203,7 +1204,7 @@
     display: inline-flex;
     padding: 1px 4px;
     color: var(--accent);
-    font-weight: 600;
+    font-weight: var(--weight-strong);
     border-radius: 6px;
     transition: background-color 120ms ease;
   }
@@ -1219,7 +1220,8 @@
     margin-left: 5px;
     padding: 0 4px;
     color: var(--muted);
-    font: 600 calc(11px * var(--ui-scale)) var(--sans);
+    font: var(--weight-strong) calc(var(--type-xs) * var(--ui-scale))
+      var(--sans);
     background: var(--well);
     border-radius: 5px;
     box-shadow: inset 0 -1px 0 color-mix(in oklab, var(--text) 12%, transparent);
@@ -1239,8 +1241,8 @@
   .q {
     margin: 2px 0 10px;
     color: var(--text);
-    font-size: calc(16px * var(--ui-scale));
-    font-weight: 650;
+    font-size: calc(var(--type-xl) * var(--ui-scale));
+    font-weight: var(--weight-strong);
   }
 
   .field {
@@ -1260,7 +1262,7 @@
     position: absolute;
     inset: 0;
     padding: 0 12px;
-    font: calc(15px * var(--ui-scale)) var(--sans);
+    font: calc(var(--type-xl) * var(--ui-scale)) var(--sans);
   }
   .field input {
     width: 100%;
@@ -1286,7 +1288,7 @@
     flex: 1;
     padding: 10px 12px;
     color: inherit;
-    font: calc(14.5px * var(--ui-scale)) / 1.55 var(--sans);
+    font: calc(var(--type-lg) * var(--ui-scale)) / 1.55 var(--sans);
     background: var(--field);
     border: 0;
     border-radius: 12px;
@@ -1315,7 +1317,8 @@
     height: calc(24px * var(--ui-scale));
     padding: 0 9px;
     color: var(--muted);
-    font: 500 calc(12.5px * var(--ui-scale)) var(--sans);
+    font: var(--weight-medium) calc(var(--type-md) * var(--ui-scale))
+      var(--sans);
     background: none;
     border: 1px solid color-mix(in oklab, var(--text) 10%, transparent);
     border-radius: 999px;
@@ -1381,14 +1384,15 @@
   .host-row .plus {
     flex: none;
     color: var(--accent);
-    font: 600 calc(12px * var(--ui-scale)) var(--sans);
+    font: var(--weight-strong) calc(var(--type-sm) * var(--ui-scale))
+      var(--sans);
   }
   .host-search input {
     width: 100%;
     min-width: 0;
     padding: 0;
     color: var(--text);
-    font: calc(13px * var(--ui-scale)) var(--sans);
+    font: calc(var(--type-md) * var(--ui-scale)) var(--sans);
     background: none;
     border: 0;
     outline: none;
@@ -1410,7 +1414,7 @@
     width: 100%;
     padding: 5px 8px;
     color: var(--text);
-    font: calc(13px * var(--ui-scale)) var(--sans);
+    font: calc(var(--type-md) * var(--ui-scale)) var(--sans);
     text-align: left;
     background: none;
     border: 0;
@@ -1424,7 +1428,7 @@
     margin: 0;
     padding: 6px 8px;
     color: var(--faint);
-    font: calc(12.5px * var(--ui-scale)) var(--sans);
+    font: calc(var(--type-md) * var(--ui-scale)) var(--sans);
   }
 
   .rows {
@@ -1454,7 +1458,7 @@
   .availability {
     flex-basis: 100%;
     color: var(--muted);
-    font-size: calc(11px * var(--ui-scale));
+    font-size: calc(var(--type-xs) * var(--ui-scale));
     line-height: 1.4;
     white-space: normal;
   }
@@ -1500,7 +1504,7 @@
     width: 28px;
     height: 24px;
     margin-right: 4px;
-    font-size: calc(16px * var(--ui-scale));
+    font-size: calc(var(--type-xl) * var(--ui-scale));
     border-radius: 7px;
     visibility: hidden;
   }
@@ -1524,8 +1528,8 @@
     gap: 5px;
     padding: 3px 9px;
     color: var(--text);
-    font-size: calc(12.5px * var(--ui-scale));
-    font-weight: 500;
+    font-size: calc(var(--type-md) * var(--ui-scale));
+    font-weight: var(--weight-medium);
     background: color-mix(in oklab, var(--text) 7%, transparent);
     border-radius: 8px;
     translate: 0 -50%;
@@ -1565,7 +1569,7 @@
     margin-left: auto;
     overflow: hidden;
     color: var(--faint);
-    font-size: calc(12.5px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -1573,7 +1577,7 @@
     flex: none;
     padding: 1px 8px;
     color: color-mix(in oklab, var(--text) 75%, var(--muted));
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     background: color-mix(in oklab, var(--text) 11%, transparent);
     border-radius: 999px;
   }
@@ -1585,7 +1589,7 @@
     gap: 10px;
     margin: auto 0;
     color: var(--muted);
-    font-size: calc(12.5px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
   }
   .spinner {
     width: 16px;
@@ -1608,7 +1612,7 @@
   .problem {
     margin: 0;
     color: var(--danger);
-    font-size: calc(12.5px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
   }
   .sheet > .problem {
     position: absolute;
@@ -1635,7 +1639,7 @@
     flex: 1;
     padding: 3.5px;
     color: var(--faint);
-    font-size: calc(11px * var(--ui-scale));
+    font-size: calc(var(--type-xs) * var(--ui-scale));
     text-align: center;
   }
 
@@ -1652,7 +1656,8 @@
   }
   .done b {
     color: var(--accent);
-    font: 500 calc(22px * var(--ui-scale)) var(--face);
+    font: var(--weight-medium) calc(var(--type-3xl) * var(--ui-scale))
+      var(--face);
   }
 
   @media (max-width: 760px) {

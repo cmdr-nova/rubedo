@@ -180,7 +180,7 @@
   .tile .name {
     display: -webkit-box;
     overflow: hidden;
-    font-size: calc(14.5px * var(--ui-scale));
+    font-size: calc(var(--type-lg) * var(--ui-scale));
     line-height: 1.3;
     -webkit-line-clamp: 2;
     line-clamp: 2;
@@ -192,7 +192,7 @@
     justify-content: space-between;
     gap: 8px;
     color: var(--faint);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .where {
     min-width: 0;
@@ -203,7 +203,7 @@
   .when {
     flex: none;
     color: var(--faint);
-    font-size: calc(12px * var(--ui-scale));
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .row {
     display: flex;
@@ -213,7 +213,7 @@
     padding: 11px 10px;
     color: var(--text);
     font: inherit;
-    font-size: calc(15px * var(--ui-scale));
+    font-size: calc(var(--type-xl) * var(--ui-scale));
     text-align: left;
     background: none;
     border: 0;
@@ -252,7 +252,7 @@
   .none {
     margin: 24px 0;
     color: var(--muted);
-    font-size: calc(14px * var(--ui-scale));
+    font-size: calc(var(--type-lg) * var(--ui-scale));
     text-align: center;
   }
   /* The search sits on its own step of tone, so it never reads as one more row. */
@@ -281,7 +281,7 @@
     color: var(--text);
     font: inherit;
     /* Below 16px, iOS zooms the page when the field takes focus. */
-    font-size: max(16px, calc(16px * var(--ui-scale)));
+    font-size: max(16px, calc(var(--type-xl) * var(--ui-scale)));
     background: none;
     border: 0;
     outline: 0;

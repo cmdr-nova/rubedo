@@ -116,7 +116,7 @@
     scrollbar-width: thin;
     color: var(--text);
     font-family: var(--mono);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     line-height: 1.5;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -133,7 +133,7 @@
     min-height: 40px;
     padding: 0 12px 0 16px;
     background: var(--title-bar);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .status {
     color: var(--muted);

@@ -932,8 +932,8 @@
   }
   .reach text {
     fill: var(--surface);
-    font-size: 10px;
-    font-weight: 650;
+    font-size: var(--type-2xs);
+    font-weight: var(--weight-strong);
     text-anchor: middle;
     dominant-baseline: central;
     pointer-events: none;
@@ -989,8 +989,8 @@
     padding: 0 9px 0 7px;
     color: var(--surface);
     font: inherit;
-    font-size: calc(12px * var(--ui-scale));
-    font-weight: 560;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-strong);
     background: var(--accent);
     border: 0;
     border-radius: 999px;

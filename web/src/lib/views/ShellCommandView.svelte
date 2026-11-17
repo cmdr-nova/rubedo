@@ -195,7 +195,7 @@
     max-height: 6em;
     overflow: auto;
     padding: 12px 16px;
-    font: calc(12px * var(--canvas-scale)) / 1.5 var(--mono);
+    font: calc(var(--type-sm) * var(--canvas-scale)) / 1.5 var(--mono);
   }
   .intent > span {
     color: var(--accent);
@@ -218,7 +218,7 @@
     overflow-wrap: anywhere;
     tab-size: 2;
     background: var(--well);
-    font: calc(12px * var(--canvas-scale)) / 1.5 var(--mono);
+    font: calc(var(--type-sm) * var(--canvas-scale)) / 1.5 var(--mono);
   }
   .quiet,
   .range {
@@ -232,7 +232,7 @@
     align-items: center;
     gap: 8px 12px;
     padding: 7px 12px;
-    font: calc(11px * var(--canvas-scale)) / 1.5 var(--sans);
+    font: calc(var(--type-xs) * var(--canvas-scale)) / 1.5 var(--sans);
   }
   footer {
     background: var(--title-bar);
@@ -279,7 +279,7 @@
     margin: 0;
     padding: 8px 16px;
     overflow-wrap: anywhere;
-    font: calc(11px * var(--canvas-scale)) / 1.5 var(--sans);
+    font: calc(var(--type-xs) * var(--canvas-scale)) / 1.5 var(--sans);
   }
   .notice {
     color: var(--muted);

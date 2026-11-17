@@ -143,7 +143,7 @@
     margin: 0 -6px;
     color: var(--muted);
     font: inherit;
-    font-size: calc(12.5px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     text-align: left;
     background: none;
     border: 0;
@@ -179,13 +179,13 @@
   }
   .name {
     flex: none;
-    font-weight: 560;
+    font-weight: var(--weight-strong);
   }
   .summary {
     min-width: 0;
     overflow: hidden;
     font-family: var(--mono);
-    font-size: calc(11.5px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     color: var(--muted);
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -201,7 +201,7 @@
     padding: 8px 10px;
     overflow: auto;
     font-family: var(--mono);
-    font-size: calc(11.5px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     line-height: 1.5;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -218,6 +218,6 @@
   .muted {
     margin: 0;
     color: var(--muted);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
 </style>

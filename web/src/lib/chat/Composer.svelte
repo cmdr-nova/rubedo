@@ -1066,7 +1066,7 @@
     gap: 8px;
     margin: 2px 0 6px;
     color: var(--muted);
-    font-size: calc(10.5px * var(--canvas-scale));
+    font-size: calc(var(--type-xs) * var(--canvas-scale));
     font-variant-numeric: tabular-nums;
   }
   .attachment-summary .over {
@@ -1094,7 +1094,7 @@
   }
   .file-number {
     color: var(--accent);
-    font: calc(10px * var(--canvas-scale)) var(--mono);
+    font: calc(var(--type-2xs) * var(--canvas-scale)) var(--mono);
   }
   .file-info {
     flex: 1;
@@ -1104,7 +1104,7 @@
     display: flex;
     min-width: 0;
     color: var(--text);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .file-name > :first-child {
     overflow: hidden;
@@ -1116,7 +1116,7 @@
   }
   .file-size {
     color: var(--muted);
-    font-size: calc(10px * var(--canvas-scale));
+    font-size: calc(var(--type-2xs) * var(--canvas-scale));
   }
   .file-remove {
     display: grid;
@@ -1165,7 +1165,7 @@
     padding: 6px 10px;
     color: var(--text);
     font: inherit;
-    font-size: calc(13px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
     text-align: left;
     background: none;
     border: 0;
@@ -1178,13 +1178,13 @@
   .slash {
     flex: none;
     font-family: var(--mono);
-    font-size: calc(12.5px * var(--canvas-scale));
+    font-size: calc(var(--type-md) * var(--canvas-scale));
   }
   .what {
     min-width: 0;
     overflow: hidden;
     color: var(--muted);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -1221,7 +1221,7 @@
     overflow-y: auto;
     color: var(--text);
     font: inherit;
-    font-size: calc(14px * var(--canvas-scale));
+    font-size: calc(var(--type-lg) * var(--canvas-scale));
     line-height: 24px;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -1229,7 +1229,7 @@
   }
   .compact .editor {
     /* Below 16px, iOS zooms the page when the field takes focus. */
-    font-size: max(16px, calc(16px * var(--canvas-scale)));
+    font-size: max(16px, calc(var(--type-xl) * var(--canvas-scale)));
   }
   .locked .editor {
     cursor: default;
@@ -1304,8 +1304,8 @@
     padding: 0 3px;
     color: var(--text);
     font-family: var(--mono);
-    font-size: 9px;
-    font-weight: 700;
+    font-size: var(--type-2xs);
+    font-weight: var(--weight-strong);
     line-height: 13px;
     text-align: center;
     background: var(--surface);
@@ -1340,8 +1340,8 @@
     padding: 0 5px;
     color: #fff;
     font-family: var(--mono);
-    font-size: 10px;
-    font-weight: 600;
+    font-size: var(--type-2xs);
+    font-weight: var(--weight-strong);
     line-height: 16px;
     background: rgb(0 0 0 / 0.6);
     border-radius: 4px;
@@ -1422,8 +1422,8 @@
     gap: 4px;
     color: var(--accent);
     font: inherit;
-    font-size: calc(12px * var(--canvas-scale));
-    font-weight: 600;
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    font-weight: var(--weight-strong);
     font-variant-numeric: tabular-nums;
     background: color-mix(in oklab, var(--accent) 18%, var(--well));
   }
@@ -1538,7 +1538,7 @@
     display: block;
     margin: 2px 0 7px;
     color: var(--danger);
-    font-size: calc(11.5px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
     overflow-wrap: anywhere;
   }
   .hint.reading {
@@ -1551,7 +1551,7 @@
     gap: 8px;
     margin: 2px 0 6px;
     color: var(--accent);
-    font-size: calc(11.5px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .editing button {
     padding: 2px 6px;

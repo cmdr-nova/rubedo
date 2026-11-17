@@ -60,7 +60,7 @@
     height: 22px;
     padding: 0 8px;
     color: var(--muted);
-    font-size: calc(11px * var(--ui-scale));
+    font-size: calc(var(--type-xs) * var(--ui-scale));
     line-height: 1;
     background: var(--well);
     border-radius: 6px;
@@ -80,7 +80,7 @@
     height: 22px;
     padding: 0 7px;
     font-family: var(--mono);
-    font-size: calc(10.5px * var(--ui-scale));
+    font-size: calc(var(--type-xs) * var(--ui-scale));
     color: var(--muted);
     background: var(--well);
     border-radius: 6px;

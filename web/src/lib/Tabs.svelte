@@ -136,7 +136,7 @@
     height: 100%;
     padding: 0 6px 0 12px;
     color: var(--muted);
-    font-size: calc(12.5px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
     border-radius: 8px 8px 0 0;
     cursor: default;
     user-select: none;

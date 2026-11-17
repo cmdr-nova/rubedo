@@ -85,12 +85,12 @@
   }
   .label {
     color: var(--muted);
-    font-size: calc(12px * var(--canvas-scale));
-    font-weight: 600;
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
+    font-weight: var(--weight-strong);
   }
   .status {
     color: var(--faint);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   .status.failed {
     color: var(--danger);
@@ -99,7 +99,7 @@
     margin-left: auto;
     padding: 0 4px;
     color: var(--faint);
-    font-size: calc(16px * var(--canvas-scale));
+    font-size: calc(var(--type-xl) * var(--canvas-scale));
     background: none;
     border: 0;
     cursor: pointer;
@@ -109,12 +109,12 @@
   }
   .question {
     margin: 6px 0 0;
-    font-weight: 560;
+    font-weight: var(--weight-strong);
     overflow-wrap: anywhere;
   }
   .body {
     margin: 6px 0 0;
-    font-size: calc(13.5px * var(--canvas-scale));
+    font-size: calc(var(--type-lg) * var(--canvas-scale));
     line-height: 1.5;
     overflow-wrap: anywhere;
   }
@@ -138,8 +138,8 @@
     padding: 5px 11px;
     color: var(--text);
     font: inherit;
-    font-size: calc(12.5px * var(--canvas-scale));
-    font-weight: 560;
+    font-size: calc(var(--type-md) * var(--canvas-scale));
+    font-weight: var(--weight-strong);
     background: var(--field);
     border: 0;
     border-radius: 8px;

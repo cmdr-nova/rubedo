@@ -245,7 +245,7 @@
     flex-direction: column;
     gap: 14px;
     color: var(--text);
-    font-size: calc(13px * var(--ui-scale, 1));
+    font-size: calc(var(--type-md) * var(--ui-scale, 1));
   }
   p {
     margin: 0;
@@ -320,7 +320,7 @@
     border-radius: 50%;
     background: var(--open-tint);
     color: var(--accent);
-    font-weight: 600;
+    font-weight: var(--weight-strong);
     font-variant-numeric: tabular-nums;
   }
   .who {
@@ -332,7 +332,7 @@
   }
   .role {
     color: var(--muted);
-    font-size: 0.9em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
   }
   .name {
     color: var(--faint);
@@ -364,7 +364,7 @@
   }
   .hint {
     color: var(--faint);
-    font-size: 0.9em;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
     line-height: 1.5;
   }
   .link {

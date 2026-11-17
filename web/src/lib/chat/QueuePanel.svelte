@@ -214,7 +214,7 @@
     padding: 6px 4px 4px;
     color: var(--text);
     border-top: 1px solid var(--border);
-    font-size: calc(12px * var(--canvas-scale));
+    font-size: calc(var(--type-sm) * var(--canvas-scale));
   }
   header {
     display: flex;
@@ -285,7 +285,7 @@
     flex: none;
     max-width: 30%;
     overflow: hidden;
-    font-weight: 600;
+    font-weight: var(--weight-strong);
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -351,7 +351,7 @@
   @media (max-width: 600px) {
     .queue {
       margin: 0 8px 4px;
-      font-size: 13px;
+      font-size: var(--type-md);
     }
     .delivery {
       display: none;

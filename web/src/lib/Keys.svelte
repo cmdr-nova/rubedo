@@ -111,8 +111,8 @@
   h3 {
     margin: 0 0 6px;
     color: var(--muted);
-    font-size: calc(12px * var(--ui-scale));
-    font-weight: 600;
+    font-size: calc(var(--type-sm) * var(--ui-scale));
+    font-weight: var(--weight-strong);
   }
   dl {
     display: grid;
@@ -128,7 +128,7 @@
   }
   dd {
     margin: 0;
-    font-size: calc(12.5px * var(--ui-scale));
+    font-size: calc(var(--type-md) * var(--ui-scale));
     line-height: 1.3;
   }
   kbd {
