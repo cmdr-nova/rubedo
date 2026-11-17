@@ -30,7 +30,7 @@ func contractMetadata(document map[string]any) (map[string]string, error) {
 	code.WriteString("// OperationRecovery returns no automatic replay for unknown operations.\nfunc OperationRecovery(operation string) RecoveryPolicy { switch operation {\n")
 	for _, path := range names {
 		item := paths[path].(map[string]any)
-		for _, method := range []string{"get", "put", "post", "patch", "delete"} {
+		for _, method := range []string{"get", "put", "post", "patch", "delete", "head", "options", "trace", "query", "connect"} {
 			op, ok := item[method].(map[string]any)
 			if !ok {
 				continue
