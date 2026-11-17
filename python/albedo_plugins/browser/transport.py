@@ -6,6 +6,7 @@ import asyncio
 import copy
 import json
 import math
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Never, SupportsIndex
@@ -55,7 +56,8 @@ class Subscription:
         self.session_id = session_id
         self.capacity = capacity
         self.max_bytes = max_bytes
-        self._queue: asyncio.Queue[tuple[JSON, int] | None] = asyncio.Queue(capacity)
+        self._queue: deque[tuple[JSON, int]] = deque()
+        self._ready = asyncio.Event()
         self._bytes = 0
         self._error: BrowserError | None = None
         self._closed = False
@@ -63,7 +65,7 @@ class Subscription:
     def _push(self, params: JSON, size: int) -> None:
         if self._closed:
             return
-        if self._queue.full() or self._bytes + size > self.max_bytes:
+        if len(self._queue) >= self.capacity or self._bytes + size > self.max_bytes:
             self._fail(
                 EventOverflow(
                     "Event buffer overflowed; this subscription is no longer complete.",
@@ -74,7 +76,8 @@ class Subscription:
                 )
             )
             return
-        self._queue.put_nowait((copy.deepcopy(params), size))
+        self._queue.append((copy.deepcopy(params), size))
+        self._ready.set()
         self._bytes += size
 
     def _fail(self, error: BrowserError) -> None:
@@ -84,10 +87,9 @@ class Subscription:
     def close(self) -> None:
         self._closed = True
         self.connection._subscriptions.discard(self)
-        while not self._queue.empty():
-            self._queue.get_nowait()
+        self._queue.clear()
         self._bytes = 0
-        self._queue.put_nowait(None)
+        self._ready.set()
 
     async def next(
         self,
@@ -104,12 +106,11 @@ class Subscription:
                         raise self._error
                     if self._closed:
                         raise ConnectionLost("Event subscription is closed.")
-                    item = await self._queue.get()
-                    if item is None:
-                        if self._error is not None:
-                            raise self._error
-                        raise ConnectionLost("Event subscription is closed.")
-                    params, size = item
+                    if not self._queue:
+                        self._ready.clear()
+                        await self._ready.wait()
+                        continue
+                    params, size = self._queue.popleft()
                     self._bytes -= size
                     if where is None or where(params):
                         return params
@@ -122,13 +123,9 @@ class Subscription:
         """Take the currently buffered payloads without waiting."""
         if self._error is not None:
             raise self._error
-        result = []
-        while not self._queue.empty():
-            item = self._queue.get_nowait()
-            if item is not None:
-                params, size = item
-                self._bytes -= size
-                result.append(params)
+        result = [params for params, _ in self._queue]
+        self._queue.clear()
+        self._bytes = 0
         return result
 
     def __reduce_ex__(self, protocol: SupportsIndex, /) -> Never:
