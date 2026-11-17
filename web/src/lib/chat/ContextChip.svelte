@@ -34,6 +34,7 @@
   } from '../context';
   import { busy } from '../live.svelte';
   import { dismissal, fit, keepFocus } from '../popover';
+  import Menu from '../Menu.svelte';
   import { shownModelFor } from './model-choice-state.svelte';
 
   // Per-session compaction queue shared across docked and undocked context chips,
@@ -119,6 +120,7 @@
   let chosenStrategy = $state<string | null>(null);
   let savedNotes = $state<boolean | null>(null);
   let strategyOpen = $state(false);
+  let strategyHost = $state<HTMLElement>();
   let windowDraft = $state('');
   let editingWindow = $state(false);
   let now = $state(Date.now());
@@ -737,7 +739,7 @@
   {/if}
   <div class="v-ticket">
     <div class="v-ticket-left">
-      <div class="v-row dd-wrap">
+      <div class="v-row dd-wrap" bind:this={strategyHost}>
         <span class="v-lbl">strategy</span>
         <button
           type="button"
@@ -751,44 +753,40 @@
           <span class="strategy-name">{activeStrategy}</span>
           <span class="chev" aria-hidden="true">▾</span>
         </button>
-        {#if strategyOpen}
-          <div
-            class="dd-menu"
-            class:up={!down && !inline}
-            role="menu"
-            aria-label="compaction strategy"
-          >
-            {#each strategyOptions as id (id)}
-              <button
-                type="button"
-                role="menuitemradio"
-                aria-checked={activeStrategy === id}
-                disabled={queue.inflight}
-                class="dd-option"
-                class:selected={activeStrategy === id}
-                onclick={() => pickStrategy(id)}
-              >
-                <span>{id}</span>
-                {#if activeStrategy === id}<span class="check">✓</span>{/if}
-              </button>
-            {/each}
-            {#if savedNotes !== null}
-              <div class="dd-separator" role="separator"></div>
-              <button
-                type="button"
-                role="menuitemcheckbox"
-                aria-checked={notesEnabled}
-                disabled={queue.inflight}
-                class="dd-option"
-                class:selected={notesEnabled}
-                onclick={toggleNotes}
-              >
-                <span>+ notes</span>
-                {#if notesEnabled}<span class="check">✓</span>{/if}
-              </button>
-            {/if}
-          </div>
-        {/if}
+        <Menu
+          bind:open={strategyOpen}
+          host={strategyHost}
+          label="compaction strategy"
+          up={!down && !inline}
+        >
+          {#each strategyOptions as id (id)}
+            <button
+              type="button"
+              role="menuitemradio"
+              aria-checked={activeStrategy === id}
+              disabled={queue.inflight}
+              class="item"
+              onclick={() => pickStrategy(id)}
+            >
+              {id}
+              {#if activeStrategy === id}<span class="note">✓</span>{/if}
+            </button>
+          {/each}
+          {#if savedNotes !== null}
+            <div class="dd-separator" role="separator"></div>
+            <button
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={notesEnabled}
+              disabled={queue.inflight}
+              class="item"
+              onclick={toggleNotes}
+            >
+              + notes
+              {#if notesEnabled}<span class="note">✓</span>{/if}
+            </button>
+          {/if}
+        </Menu>
       </div>
       <label class="v-row">
         <span class="v-lbl">window</span>
@@ -1271,58 +1269,10 @@
   .dd-wrap {
     position: relative;
   }
-  .dd-menu {
-    position: absolute;
-    top: calc(100% + 4px);
-    right: 0;
-    z-index: 30;
-    min-width: 118px;
-    padding: 3px;
-    background: var(--surface);
-    border-radius: 8px;
-    box-shadow:
-      0 8px 22px rgb(0 0 0 / 0.32),
-      inset 0 0 0 1px color-mix(in oklab, var(--text) 10%, transparent);
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-  }
-  .dd-menu.up {
-    top: auto;
-    bottom: calc(100% + 4px);
-  }
-  .dd-option {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 4px 7px;
-    color: var(--text);
-    font: inherit;
-    font-family: var(--mono);
-    font-size: calc(10.5px * var(--ui-scale));
-    text-align: left;
-    background: none;
-    border: 0;
-    border-radius: 5.5px;
-    cursor: pointer;
-    transition: background-color 100ms ease;
-  }
   .dd-separator {
     height: 1px;
     margin: 2px 6px;
     background: color-mix(in oklab, var(--text) 14%, transparent);
-  }
-  .dd-option:hover {
-    background: var(--hover);
-  }
-  .dd-option.selected {
-    background: var(--field);
-    font-weight: 600;
-  }
-  .dd-option .check {
-    color: var(--accent);
-    font-size: calc(10px * var(--ui-scale));
   }
   .v-stub {
     display: flex;

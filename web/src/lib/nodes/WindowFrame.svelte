@@ -3,11 +3,11 @@
   import { WINDOW_ZOOM } from '../board.svelte';
   import { boards } from '../boards.svelte';
   import { option } from '../keys';
-  import { dismissal, fitted } from '../popover';
   import { layout } from '../layout.svelte';
   import { popOut, popup } from '../popouts.svelte';
   import { prefs } from '../prefs.svelte';
   import ExpandIcon from '../tiles/ExpandIcon.svelte';
+  import Menu from '../Menu.svelte';
 
   // The frame every window shares: a title bar to drag it by, a menu for
   // its zoom and pop out (and what `menu` adds for its view), focus and
@@ -69,15 +69,6 @@
 
   let open = $state(false);
   let button = $state<HTMLElement>();
-  let pane = $state<HTMLElement>();
-  $effect(() =>
-    open
-      ? dismissal(
-          (target) => !!(button?.contains(target) || pane?.contains(target)),
-          () => (open = false),
-        )
-      : undefined,
-  );
 </script>
 
 <article
@@ -132,96 +123,91 @@
         /><circle cx="12.5" cy="8" r="1.2" fill="currentColor" /></svg
       >
     </button>
-    {#if open}
-      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (the entries are buttons; this only closes the menu after one) -->
-      <div
-        class="pane nodrag"
-        role="menu"
-        tabindex="-1"
-        bind:this={pane}
-        {@attach fitted(false)}
-        onclick={(event) =>
-          (event.target as Element).closest('[role="menuitem"]') &&
-          (open = false)}
-      >
-        {#if meta && folded}<div class="meta folded">{@render meta()}</div>{/if}
-        <div class="zoom" role="group" aria-label="Window zoom">
-          <span class="label">
-            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
-              ><circle
-                cx="7"
-                cy="7"
-                r="4.25"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.4"
-              /><path
-                d="M10.25 10.25 13.5 13.5"
-                stroke="currentColor"
-                stroke-width="1.4"
-                stroke-linecap="round"
-              /></svg
-            >zoom
-          </span>
-          <span class="stepper">
-            <button
-              class="step"
-              aria-label="Zoom window out"
-              title="Zoom window out (⌥−)"
-              disabled={zoom <= WINDOW_ZOOM.min}
-              onclick={() => boards.board?.stepWindowZoom(id, -1)}
-            >
-              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
-                ><path
-                  d="M4 8h8"
-                  stroke="currentColor"
-                  stroke-width="1.4"
-                  stroke-linecap="round"
-                /></svg
-              >
-            </button>
-            <button
-              class="percent"
-              aria-label={`Window at ${percent}%, back to 100%`}
-              title="Back to 100% (⌥0)"
-              disabled={percent === 100}
-              onclick={() => boards.board?.zoomWindow(id, 1)}>{percent}%</button
-            >
-            <button
-              class="step"
-              aria-label="Zoom window in"
-              title="Zoom window in (⌥+)"
-              disabled={zoom >= WINDOW_ZOOM.max}
-              onclick={() => boards.board?.stepWindowZoom(id, 1)}
-            >
-              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
-                ><path
-                  d="M4 8h8M8 4v8"
-                  stroke="currentColor"
-                  stroke-width="1.4"
-                  stroke-linecap="round"
-                /></svg
-              >
-            </button>
-          </span>
-        </div>
-        {#if menu}{@render menu()}{/if}
-        {#if canPopOut && !popup && !layout.phone}
-          <button class="item" role="menuitem" onclick={() => popOut(id)}>
+    <Menu
+      bind:open
+      host={button}
+      label="Window menu"
+      onclick={(event) =>
+        (event.target as Element).closest('[role="menuitem"]') &&
+        (open = false)}
+    >
+      {#if meta && folded}<div class="meta folded">{@render meta()}</div>{/if}
+      <div class="zoom" role="group" aria-label="Window zoom">
+        <span class="label">
+          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
+            ><circle
+              cx="7"
+              cy="7"
+              r="4.25"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.4"
+            /><path
+              d="M10.25 10.25 13.5 13.5"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linecap="round"
+            /></svg
+          >zoom
+        </span>
+        <span class="stepper">
+          <button
+            class="step"
+            aria-label="Zoom window out"
+            title="Zoom window out (⌥−)"
+            disabled={zoom <= WINDOW_ZOOM.min}
+            onclick={() => boards.board?.stepWindowZoom(id, -1)}
+          >
             <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
               ><path
-                d="M9.5 2.5h4v4M13.5 2.5 8 8M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3"
-                fill="none"
+                d="M4 8h8"
                 stroke="currentColor"
                 stroke-width="1.4"
                 stroke-linecap="round"
-                stroke-linejoin="round"
               /></svg
-            >pop out into a window
+            >
           </button>
-        {/if}
+          <button
+            class="percent"
+            aria-label={`Window at ${percent}%, back to 100%`}
+            title="Back to 100% (⌥0)"
+            disabled={percent === 100}
+            onclick={() => boards.board?.zoomWindow(id, 1)}>{percent}%</button
+          >
+          <button
+            class="step"
+            aria-label="Zoom window in"
+            title="Zoom window in (⌥+)"
+            disabled={zoom >= WINDOW_ZOOM.max}
+            onclick={() => boards.board?.stepWindowZoom(id, 1)}
+          >
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
+              ><path
+                d="M4 8h8M8 4v8"
+                stroke="currentColor"
+                stroke-width="1.4"
+                stroke-linecap="round"
+              /></svg
+            >
+          </button>
+        </span>
       </div>
-    {/if}
+      {#if menu}{@render menu()}{/if}
+      {#if canPopOut && !popup && !layout.phone}
+        <button class="item" role="menuitem" onclick={() => popOut(id)}>
+          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"
+            ><path
+              d="M9.5 2.5h4v4M13.5 2.5 8 8M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            /></svg
+          >pop out into a window
+        </button>
+      {/if}
+    </Menu>
     {#if expandable}
       <button
         class="bare nodrag"
@@ -284,7 +270,9 @@
   :global(.window-slot[data-place='canvas']) .window.auto-height .body {
     overflow: visible;
   }
+  /* the window menu hangs from the bar, not its button, to stay inside a narrow window */
   header {
+    --menu-edge: 8px;
     position: relative;
     z-index: 10;
     display: flex;
@@ -420,24 +408,6 @@
     margin-right: -4px;
     border-radius: 6px;
   }
-  /* Hangs from the bar, not its button, so it stays inside the window however narrow it is. */
-  .pane {
-    position: absolute;
-    top: calc(100% + 4px);
-    right: 8px;
-    z-index: 30;
-    display: grid;
-    gap: 1px;
-    width: max-content;
-    min-width: min(200px, 100% - 16px);
-    max-width: calc(100% - 16px);
-    padding: 5px;
-    font-size: calc(12.5px * var(--ui-scale));
-    background: var(--surface);
-    border-radius: 12px;
-    box-shadow: var(--shadow-raised);
-    cursor: auto;
-  }
   .meta.folded {
     flex-wrap: wrap;
     justify-content: flex-end;
@@ -502,31 +472,6 @@
   }
   .percent:disabled {
     cursor: default;
-  }
-  .pane :global(.item) {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    width: 100%;
-    padding: 6px 9px;
-    color: var(--text);
-    font: inherit;
-    text-align: left;
-    text-decoration: none;
-    background: none;
-    border: 0;
-    border-radius: 7px;
-    cursor: pointer;
-  }
-  .pane :global(.item:hover) {
-    background: var(--hover);
-  }
-  .pane :global(.item svg) {
-    flex: none;
-    color: var(--muted);
-  }
-  .pane :global(.item kbd) {
-    margin-left: auto;
   }
   .close {
     display: grid;

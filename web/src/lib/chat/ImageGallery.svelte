@@ -6,6 +6,7 @@
     type LightboxState,
     type Size,
   } from './lightbox';
+  import Menu from '../Menu.svelte';
 
   let {
     pictures,
@@ -30,6 +31,7 @@
   let view = $state<LightboxState>();
   let chrome = $state(true);
   let menu = $state(false);
+  let corner = $state<HTMLElement>();
   let notice = $state('');
   let loads = $state<('loading' | 'loaded' | 'failed')[]>([]);
   let dialog = $state<HTMLDialogElement>();
@@ -394,7 +396,7 @@
             ><path d="M5 12h14m0 0-6-6m6 6-6 6" /></svg
           >
         </button>
-        <div class="corner left">
+        <div class="corner left" bind:this={corner}>
           <button
             type="button"
             class="circle"
@@ -411,60 +413,41 @@
               /><circle cx="12" cy="18.5" r="1.4" /></svg
             >
           </button>
-          {#if menu}
-            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (the entries are buttons and a link) -->
-            <div
-              class="menu"
-              role="menu"
-              tabindex="-1"
-              aria-label="Image options"
-              {@attach (node) => {
-                node.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-              }}
-              onkeydown={(event) => {
-                if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')
-                  return;
-                event.preventDefault();
-                const items = [
-                  ...event.currentTarget.querySelectorAll<HTMLElement>(
-                    '[role="menuitem"]',
-                  ),
-                ];
-                const at = items.indexOf(document.activeElement as HTMLElement);
-                const step = event.key === 'ArrowDown' ? 1 : -1;
-                items[(at + step + items.length) % items.length]?.focus();
-              }}
+          <Menu bind:open={menu} host={corner} label="Image options" start>
+            <a
+              class="item"
+              role="menuitem"
+              href={picture.src}
+              target="_blank"
+              rel="noopener noreferrer"
+              onclick={() => (menu = false)}
+              >Open original<svg viewBox="0 0 24 24" aria-hidden="true"
+                ><path
+                  d="M14 4h6v6m0-6-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"
+                /></svg
+              ></a
             >
-              <a
-                role="menuitem"
-                href={picture.src}
-                target="_blank"
-                rel="noopener noreferrer"
-                onclick={() => (menu = false)}
-                >Open original<svg viewBox="0 0 24 24" aria-hidden="true"
-                  ><path
-                    d="M14 4h6v6m0-6-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"
-                  /></svg
-                ></a
-              >
-              <button type="button" role="menuitem" onclick={share}
-                >{canShare ? 'Share image' : 'Copy image link'}<svg
-                  viewBox="0 0 24 24"
-                  aria-hidden="true"
-                  ><path
-                    d="M12 15V4m0 0L8 8m4-4 4 4M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"
-                  /></svg
-                ></button
-              >
-              <button type="button" role="menuitem" onclick={download}
-                >Download image<svg viewBox="0 0 24 24" aria-hidden="true"
-                  ><path
-                    d="M12 4v11m0 0-4-4m4 4 4-4M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"
-                  /></svg
-                ></button
-              >
-            </div>
-          {/if}
+            <button type="button" class="item" role="menuitem" onclick={share}
+              >{canShare ? 'Share image' : 'Copy image link'}<svg
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                ><path
+                  d="M12 15V4m0 0L8 8m4-4 4 4M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"
+                /></svg
+              ></button
+            >
+            <button
+              type="button"
+              class="item"
+              role="menuitem"
+              onclick={download}
+              >Download image<svg viewBox="0 0 24 24" aria-hidden="true"
+                ><path
+                  d="M12 4v11m0 0-4-4m4 4 4-4M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"
+                /></svg
+              ></button
+            >
+          </Menu>
         </div>
         <button
           type="button"
@@ -675,47 +658,13 @@
   .nav.right {
     right: 20px;
   }
-  .menu {
-    position: absolute;
-    top: 40px;
-    left: 0;
-    display: flex;
-    flex-direction: column;
-    min-width: 200px;
-    padding: 4px;
-    color: var(--text);
-    background: var(--surface);
-    border: 1px solid var(--field);
-    border-radius: 10px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-    pointer-events: auto;
-  }
-  .menu [role='menuitem'] {
-    display: flex;
-    gap: 16px;
-    align-items: center;
-    justify-content: space-between;
-    padding: 9px 10px;
-    color: inherit;
-    font-size: 14px;
-    text-align: left;
-    text-decoration: none;
-    background: none;
-    border: 0;
-    border-radius: 6px;
-    cursor: pointer;
-  }
-  .menu svg {
+  [role='menuitem'] svg {
     flex: none;
     width: 18px;
     height: 18px;
+    margin-left: auto;
     color: var(--muted);
     stroke-width: 1.75;
-  }
-  .menu [role='menuitem']:hover,
-  .menu [role='menuitem']:focus-visible {
-    background: var(--well);
-    outline: none;
   }
   .pager {
     position: absolute;
@@ -776,9 +725,6 @@
     .circle {
       width: 40px;
       height: 40px;
-    }
-    .menu {
-      top: 48px;
     }
   }
   @media (prefers-reduced-motion: reduce) {

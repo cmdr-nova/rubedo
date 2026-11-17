@@ -164,9 +164,9 @@ search opens the keyboard only when tapped. Dialog and menu touches do not start
 the phone composer's session-drawer gesture.
 
 [`EffortBar.svelte`](../web/src/lib/EffortBar.svelte) opens a level menu
-directly above its button. The menu escapes a canvas window's clipping and
-accounts for chat zoom. Phone controls open a bottom sheet. The actual default
-level carries its source annotation. Choosing that row returns to following the
+directly above its button. The menu floats out of a canvas window's clipping and
+accounts for chat zoom. On phones it is a bottom sheet. The actual default level
+carries its source annotation. Choosing that row returns to following the
 default. Unknown defaults stay unknown. Arrow keys move focus, Enter selects,
 and Escape closes without saving. Model details contain the profile-bypass
 action. Changes affect this session; profile defaults remain in Settings →
@@ -181,6 +181,18 @@ IDs, lowercase names, or names as the catalog writes them, everywhere, through
 its level with a colon. IDs and catalog names both remain searchable, and IDs
 appear in model row tooltips. [Models](models.md#reasoning-defaults) owns
 persisted choices and provider resolution.
+
+## Menus
+
+[`Menu.svelte`](../web/src/lib/Menu.svelte) is the one dropdown: the window
+menu, the view openers' lists (through
+[`MenuButton.svelte`](../web/src/lib/MenuButton.svelte)), the reasoning menu,
+the compaction strategy menu and the image viewer's options. It owns the pane,
+the row style (`.item` buttons and links, or buttons straight in a list item), a
+row's trailing `.note`, closing on an outside press or Escape, the arrow keys,
+and giving the focus back to its button. Opening one focuses the pane, not a
+row, so a click shows no focus ring. Use it for a new dropdown instead of
+styling another pane. The fold pane of a row of controls is not a menu.
 
 ## Settings
 
