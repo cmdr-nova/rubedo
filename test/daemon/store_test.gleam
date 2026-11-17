@@ -278,7 +278,7 @@ pub fn file_uri_uses_the_same_database_for_readers_test() -> Nil {
 /// those files next and refuses a log with commits but no index.
 pub fn a_closed_store_leaves_only_its_database_file_test() -> Nil {
   let path = temporary_database()
-  let assert Ok(database) = store.start(path, schema)
+  let assert Ok(database) = store.start(path, schema, core_store.tables())
   store.write(database, "INSERT INTO samples VALUES(2)", [])
   |> should.equal(Ok(Nil))
   store.query(database, count) |> should.equal(Ok(2))
