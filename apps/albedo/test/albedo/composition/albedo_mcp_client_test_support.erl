@@ -333,7 +333,11 @@ anonymous_workers() ->
         true = http_await_closed(Fake, 5000),
         true
     after
-        catch ClientModule:close(Client),
+        try
+            ClientModule:close(Client)
+        catch
+            _:_ -> ok
+        end,
         exit(ClientPid, kill),
         await_process(ClientPid),
         http_stop(Fake),
