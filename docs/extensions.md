@@ -26,7 +26,7 @@ rather than a separately versioned package.
 ## The worked example: a session checklist
 
 The
-[checklist extension](../packages/albedo_ext_checklist/src/albedo/harness/extensions/checklist)
+[checklist extension](../packages/albedo_ext_checklist/src/albedo_ext_checklist)
 keeps a per-session checklist. It is installed but not enabled by default. It
 makes one of each common contribution:
 
@@ -44,18 +44,18 @@ library, `gleam_json` and `sqlight`, it imports only the SDK, its own modules,
 and the `albedo_bytes` package, and its `gleam.toml` declares each of them. It
 passes every lint rule without an exception. Its files are:
 
-| File                                                                                                          | Owns                                                     |
-| ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| [`extension.gleam`](../packages/albedo_ext_checklist/src/albedo/harness/extensions/checklist/extension.gleam) | The declaration, the route, the command, and the hook    |
-| [`ledger.gleam`](../packages/albedo_ext_checklist/src/albedo/harness/extensions/checklist/ledger.gleam)       | The table, its schema, and every query                   |
-| [`transfer.gleam`](../packages/albedo_ext_checklist/src/albedo/harness/extensions/checklist/transfer.gleam)   | The transfer adapter                                     |
-| [`gleam.toml`](../packages/albedo_ext_checklist/gleam.toml)                                                   | The package and the packages it imports                  |
-| [`albedo_ext_checklist.gleam`](../packages/albedo_ext_checklist/src/albedo_ext_checklist.gleam)               | The top module, which exports the constructor            |
-| [`checklist.py`](../priv/python/albedo_plugins/checklist.py)                                                  | The model's Python binding                               |
-| [`checklist_test.py`](../test/e2e/checklist_test.py)                                                          | One daemon scenario for each contribution                |
-| [`extensions.gleam`](../src/albedo/harness/extensions.gleam)                                                  | The registration, outside the extension's directory      |
-| [`shelves.gleam`](../src/albedo/harness/extension/shelves.gleam)                                              | The shelf and line clients show, outside the directory   |
-| [`api_docs_test.py`](../test/e2e/api_docs_test.py)                                                            | The check that the model is told about every Python call |
+| File                                                                                            | Owns                                                     |
+| ----------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| [`extension.gleam`](../packages/albedo_ext_checklist/src/albedo_ext_checklist/extension.gleam)  | The declaration, the route, the command, and the hook    |
+| [`ledger.gleam`](../packages/albedo_ext_checklist/src/albedo_ext_checklist/ledger.gleam)        | The table, its schema, and every query                   |
+| [`transfer.gleam`](../packages/albedo_ext_checklist/src/albedo_ext_checklist/transfer.gleam)    | The transfer adapter                                     |
+| [`gleam.toml`](../packages/albedo_ext_checklist/gleam.toml)                                     | The package and the packages it imports                  |
+| [`albedo_ext_checklist.gleam`](../packages/albedo_ext_checklist/src/albedo_ext_checklist.gleam) | The top module, which exports the constructor            |
+| [`checklist.py`](../priv/python/albedo_plugins/checklist.py)                                    | The model's Python binding                               |
+| [`checklist_test.py`](../test/e2e/checklist_test.py)                                            | One daemon scenario for each contribution                |
+| [`extensions.gleam`](../src/albedo/harness/extensions.gleam)                                    | The registration, outside the extension's directory      |
+| [`shelves.gleam`](../src/albedo/harness/extension/shelves.gleam)                                | The shelf and line clients show, outside the directory   |
+| [`api_docs_test.py`](../test/e2e/api_docs_test.py)                                              | The check that the model is told about every Python call |
 
 Read those files beside the sections below. The sections follow the order you
 would write them in.
@@ -118,7 +118,7 @@ there are no tables. An extension whose tables refer to the inbox's calls
 `setup.inbox.initialise(setup.storage)` first, and declares `Inbox`.
 
 The checklist's
-[`ledger.initialise`](../packages/albedo_ext_checklist/src/albedo/harness/extensions/checklist/ledger.gleam)
+[`ledger.initialise`](../packages/albedo_ext_checklist/src/albedo_ext_checklist/ledger.gleam)
 creates `checklist_items` and an index on `(session, done, id)`. Index every
 column a delete or a per-session read filters on. Session deletion runs the
 cleaner on the shared writer, where a full table scan holds up every other
@@ -483,7 +483,7 @@ observations use the
 [typed SDK APIs](../robot-docs/extensions.md#session-data-and-effects).
 
 Declare routes that need only context values in `ToolPlugin`. Follow the
-[checklist route](../packages/albedo_ext_checklist/src/albedo/harness/extensions/checklist/extension.gleam),
+[checklist route](../packages/albedo_ext_checklist/src/albedo_ext_checklist/extension.gleam),
 which passes `context.storage` and `context.session` to its handler, and the
 [work route](../packages/albedo_ext_work/src/albedo/harness/extensions/work/extension.gleam),
 which also passes `context.workspace`. Use this loaded workspace instead of

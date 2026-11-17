@@ -64,7 +64,7 @@ output is capped at 65,536 Python string characters, not bytes.
 ## Command hooks
 
 The
-[hooks extension](../packages/albedo_ext_hooks/src/albedo/harness/extensions/hooks/extension.gleam)
+[hooks extension](../packages/albedo_ext_hooks/src/albedo_ext_hooks/extension.gleam)
 reads `$ALBEDO_HOME/hooks.json` and maps events to `UserPromptSubmit`,
 `PreToolUse`, `PostToolUse`, and `Stop`. Inner `run`, `files.edit`, and
 `files.write` calls are named `Bash`, `Edit`, and `Write` for matchers.
@@ -79,7 +79,7 @@ boundary.
 
 Commands use the session workspace when it exists as a directory, otherwise the
 helper's inherited working directory. The
-[hooks extension](../packages/albedo_ext_hooks/src/albedo/harness/extensions/hooks/extension.gleam)
+[hooks extension](../packages/albedo_ext_hooks/src/albedo_ext_hooks/extension.gleam)
 stops waiting for the entire helper after 660 seconds. The
 [SDK helper owner](../packages/albedo_sdk/src/albedo_sdk/helper.gleam) sends
 cancellation when that wait expires or the calling turn dies, then waits up to

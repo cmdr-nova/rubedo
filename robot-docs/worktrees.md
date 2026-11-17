@@ -2,7 +2,7 @@
 
 The worktrees extension creates and tracks version-control checkouts for
 sessions and agents. Its
-[extension](../packages/albedo_ext_worktrees/src/albedo/harness/extensions/worktrees/extension.gleam)
+[extension](../packages/albedo_ext_worktrees/src/albedo_ext_worktrees/extension.gleam)
 registers host calls and managed context. The work splits in two:
 
 - [`sdk/worktree`](../packages/albedo_sdk/src/albedo_sdk/worktree.gleam) is the
@@ -50,7 +50,7 @@ process itself. `worktree.detect` selects a matching enabled provider.
 attempts to remove the checkout. A capability `Request` may name a provider
 `kind`, which the host matches without case. See
 [`worktree.gleam`](../src/albedo/harness/worktree.gleam) and the
-[extension dispatch](../packages/albedo_ext_worktrees/src/albedo/harness/extensions/worktrees/extension.gleam).
+[extension dispatch](../packages/albedo_ext_worktrees/src/albedo_ext_worktrees/extension.gleam).
 
 ## The worktrees capability
 
@@ -81,19 +81,19 @@ record. The capability binds those followers. The work extension's follower
 moves work-ledger entries to the origin checkout. Closing an agent does not
 automatically delete its worktree. See
 [`remove`](../src/albedo/harness/worktree.gleam) and the
-[extension instructions](../packages/albedo_ext_worktrees/src/albedo/harness/extensions/worktrees/extension.gleam).
+[extension instructions](../packages/albedo_ext_worktrees/src/albedo_ext_worktrees/extension.gleam).
 
 ## Agents
 
 The extension accepts a worktree for agent creation, or a request to create one
 for the agent. The agent's workspace then points into that checkout. See the
-[worktrees extension](../packages/albedo_ext_worktrees/src/albedo/harness/extensions/worktrees/extension.gleam)
+[worktrees extension](../packages/albedo_ext_worktrees/src/albedo_ext_worktrees/extension.gleam)
 and [agents](agent-sessions.md).
 
 ## Managed context
 
 For a session associated with a worktree, the
-[extension](../packages/albedo_ext_worktrees/src/albedo/harness/extensions/worktrees/extension.gleam)
+[extension](../packages/albedo_ext_worktrees/src/albedo_ext_worktrees/extension.gleam)
 adds context naming the checkout and origin. Its context identifies the origin
 as the shared scope for memory and the work ledger. See
 [workspaces](workspaces.md) for locations and links.

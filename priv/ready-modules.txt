@@ -59,17 +59,14 @@ albedo@harness@extensions@agents@extension
 albedo@harness@extensions@antigravity@accounts
 albedo@harness@extensions@antigravity@counter
 albedo@harness@extensions@artifacts@ledger
-albedo@harness@extensions@checklist@ledger
 albedo@harness@extensions@claude@accounts
 albedo@harness@extensions@codex@accounts
 albedo@harness@extensions@codex@imagegen_config
-albedo@harness@extensions@cua@extension
 albedo@harness@extensions@discord@extension
 albedo@harness@extensions@discord@ledger
 albedo@harness@extensions@discord@manager
 albedo@harness@extensions@discord@owner
 albedo@harness@extensions@discord@transfer
-albedo@harness@extensions@exa@extension
 albedo@harness@extensions@imagegen@calls
 albedo@harness@extensions@imagegen@extension
 albedo@harness@extensions@lcm@extension
@@ -89,7 +86,6 @@ albedo@harness@extensions@paperclips@migrations@title
 albedo@harness@extensions@perplexity@search
 albedo@harness@extensions@persistent_agent@extension
 albedo@harness@extensions@persistent_agent@failures
-albedo@harness@extensions@remote@extension
 albedo@harness@extensions@rolling@migrations@observation
 albedo@harness@extensions@schedule@ledger
 albedo@harness@extensions@schedule@migrations@revision
@@ -100,7 +96,6 @@ albedo@harness@extensions@webhooks@extension
 albedo@harness@extensions@webhooks@ledger
 albedo@harness@extensions@work@ledger
 albedo@harness@extensions@work@migrations@cwd
-albedo@harness@extensions@worktrees@extension
 albedo@harness@host_install
 albedo@harness@kernel
 albedo@harness@kernel@base
@@ -125,6 +120,11 @@ albedo_bytes@term_codec
 albedo_bytes@text
 albedo_clock
 albedo_env
+albedo_ext_checklist@ledger
+albedo_ext_cua@extension
+albedo_ext_exa@extension
+albedo_ext_remote@extension
+albedo_ext_worktrees@extension
 albedo_file@info
 albedo_file@journal
 albedo_json

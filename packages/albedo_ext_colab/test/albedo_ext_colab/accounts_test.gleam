@@ -2,7 +2,7 @@
 //// read from a private home's creds.json. Each token here is fresh, so no
 //// renewal reaches Google.
 
-import albedo/harness/extensions/colab/accounts
+import albedo_ext_colab/accounts
 import gleam/dynamic.{type Dynamic}
 import gleam/int
 import gleam/string

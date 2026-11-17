@@ -4,7 +4,7 @@
 //// event that holds something other than a list, a `hooks` member that is
 //// not an object) are pinned here.
 
-import albedo/harness/extensions/hooks/extension as hooks
+import albedo_ext_hooks/extension as hooks
 import gleam/dynamic.{type Dynamic}
 import gleam/int
 import gleam/list

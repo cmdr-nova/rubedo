@@ -2,7 +2,7 @@
 //// renumbered after the target's own, and the imported session hears which
 //// open items came with it as the import goes live.
 
-import albedo/harness/extensions/checklist/ledger
+import albedo_ext_checklist/ledger
 import albedo_sdk/input
 import albedo_sdk/transfer.{RowId, Shift, Table}
 import gleam/int

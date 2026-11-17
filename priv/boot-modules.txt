@@ -51,7 +51,6 @@ albedo@harness@extensions@claude@extension
 albedo@harness@extensions@codex@extension
 albedo@harness@extensions@github_copilot@catalog
 albedo@harness@extensions@github_copilot@extension
-albedo@harness@extensions@instructions@extension
 albedo@harness@extensions@links@extension
 albedo@harness@extensions@memory@extension
 albedo@harness@extensions@memory@files
@@ -84,6 +83,7 @@ albedo_bytes
 albedo_bytes@ids
 albedo_bytes@scalars
 albedo_bytes@term
+albedo_ext_instructions@extension
 albedo_ext_memory_ffi
 albedo_file
 albedo_file@revision

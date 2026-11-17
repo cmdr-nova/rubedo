@@ -345,15 +345,15 @@ such as
 [`albedo_ext_checklist`](../packages/albedo_ext_checklist/src/albedo_ext_checklist.gleam),
 exports the constructors the registry installs.
 
-The extensions kept their modules' names: the source
-`packages/albedo_ext_checklist/src/albedo/harness/extensions/checklist/ledger.gleam`
-is still the module `albedo/harness/extensions/checklist/ledger`, and the atom
-`albedo@harness@extensions@checklist@ledger`. The boot and ready lists, test
-probes, persisted terms, and the lint's module paths that name them did not
-change. Renaming them to `albedo_ext_<dir>/...` is a later step, which takes the
-checks in [persisted terms](migrations.md#persisted-terms). An extension's
-Erlang binding is the exception: it sits at the top of its package's `src/` and
-takes the package's name, as memory's
+The tool extensions use their package's module prefix: the source
+`packages/albedo_ext_checklist/src/albedo_ext_checklist/ledger.gleam` defines
+`albedo_ext_checklist/ledger`, compiled as `albedo_ext_checklist@ledger`. The
+remaining batches still use `albedo/harness/extensions/<dir>/`. Each rename
+updates the boot and ready lists, probes and lint paths, while preserving
+constructor tags, field order, arity and preloads. Run the
+[persisted-term checks](migrations.md#persisted-terms) without re-recording
+fixtures. An extension's Erlang binding is the exception: it sits at the top of
+its package's `src/` and takes the package's name, as memory's
 [`albedo_ext_memory_ffi`](../packages/albedo_ext_memory/src/albedo_ext_memory_ffi.erl)
 does, so it cannot collide with another application's module. The boot list
 names that atom.

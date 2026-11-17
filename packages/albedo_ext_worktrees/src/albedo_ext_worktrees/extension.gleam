@@ -1,4 +1,4 @@
-import albedo/harness/extensions/worktrees/transfer
+import albedo_ext_worktrees/transfer
 import albedo_sdk/capability
 import albedo_sdk/extension
 import albedo_sdk/family

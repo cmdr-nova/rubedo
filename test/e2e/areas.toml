@@ -115,7 +115,7 @@
   "extensions_test.py",
   "remote_kernels_test.py",
 ]
-"packages/albedo_ext_instructions/src/albedo/harness/extensions/instructions/**" = [
+"packages/albedo_ext_instructions/src/albedo_ext_instructions/**" = [
   "catalog_test.py",
   "extensions_test.py",
 ]
@@ -209,15 +209,11 @@
   "worktrees_test.py",
   "folders_test.py",
 ]
-"packages/albedo_ext_worktrees/src/albedo/harness/extensions/worktrees/**" = [
+"packages/albedo_ext_worktrees/src/albedo_ext_worktrees/**" = [
   "worktrees_test.py",
 ]
-"packages/albedo_ext_jj/src/albedo/harness/extensions/jj/**" = [
-  "worktrees_test.py",
-]
-"packages/albedo_ext_git/src/albedo/harness/extensions/git/**" = [
-  "worktrees_test.py",
-]
+"packages/albedo_ext_jj/src/albedo_ext_jj/**" = ["worktrees_test.py"]
+"packages/albedo_ext_git/src/albedo_ext_git/**" = ["worktrees_test.py"]
 "priv/python/albedo_plugins/worktrees.py" = ["worktrees_test.py"]
 "robot-docs/worktrees.md" = ["worktrees_test.py"]
 "packages/albedo_sdk/src/albedo_sdk/links.gleam" = [

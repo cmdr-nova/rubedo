@@ -350,8 +350,7 @@ fn moved_extension_rules(root: String) -> Nil {
 /// bindings in its package as it did in albedo's `src/`.
 fn real_extension_packages() -> Nil {
   let root = "../../"
-  let checklist =
-    "packages/albedo_ext_checklist/src/albedo/harness/extensions/checklist/"
+  let checklist = "packages/albedo_ext_checklist/src/albedo_ext_checklist/"
   let assert Ok("checklist") = layout.extension_of(checklist <> "ledger.gleam")
   let assert Ok("checklist") =
     layout.extension_of(

@@ -7,8 +7,8 @@
 //// This extension is the worked example of docs/extensions.md: it uses
 //// only the SDK, so read it beside that guide.
 
-import albedo/harness/extensions/checklist/ledger
-import albedo/harness/extensions/checklist/transfer
+import albedo_ext_checklist/ledger
+import albedo_ext_checklist/transfer
 import albedo_sdk/capability
 import albedo_sdk/command
 import albedo_sdk/extension

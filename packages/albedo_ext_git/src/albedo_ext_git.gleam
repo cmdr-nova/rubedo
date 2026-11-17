@@ -2,7 +2,7 @@
 //// extension registry (`albedo/harness/extensions`) installs, and the
 //// registry imports only this module.
 
-import albedo/harness/extensions/git/extension as git
+import albedo_ext_git/extension as git
 import albedo_sdk/extension
 
 pub fn extension() -> extension.Extension {
