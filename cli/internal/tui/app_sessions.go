@@ -85,17 +85,14 @@ func (m *AppModel) handleSessionResults(msg tea.Msg) (tea.Cmd, bool) {
 			m.SessionPicker.notice = operationError(msg.Err, "Could not rename the session: ", "Session may have been renamed; refresh the session list before trying again.")
 			return tea.Batch(cmd, m.refusedConfigurationCmd(msg.Err)), true
 		}
-		for _, current := range m.Sessions {
-			if current.ID == msg.Configuration.Value.ID {
-				current.ETag = msg.Configuration.ETag
-				if msg.Configuration.Value.Name != nil {
-					current.Title = *msg.Configuration.Value.Name
-				} else {
-					current.Title = current.AutomaticTitle
-				}
-				m.updateSession(current)
-				break
+		if current, ok := m.session(msg.Configuration.Value.ID); ok {
+			current.ETag = msg.Configuration.ETag
+			if msg.Configuration.Value.Name != nil {
+				current.Title = *msg.Configuration.Value.Name
+			} else {
+				current.Title = current.AutomaticTitle
 			}
+			m.updateSession(current)
 		}
 		m.SessionPicker.notice = ""
 		return cmd, true

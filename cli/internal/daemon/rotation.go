@@ -93,16 +93,16 @@ func RotationTargets(extension string, profiles config.Profiles) []string {
 // RotationPatch is the providers settings patch that gives a service the
 // order and mode: every target profile takes the list and the mode, and
 // drops any pin. It is nil when no profile would change.
-func RotationPatch(extension string, profiles config.Profiles, order []string, mode string) map[string]any {
+func RotationPatch(extension string, profiles config.Profiles, order []string, mode string) *protocol.ProviderSettingsPatch {
 	targets := RotationTargets(extension, profiles)
 	if len(targets) == 0 {
 		return nil
 	}
-	patch := map[string]any{}
+	patch := map[string]*protocol.ProviderProfilePatch{}
 	for _, name := range targets {
-		patch[name] = map[string]any{"account_ids": slices.Clone(order), "rotation": mode, "account_id": nil}
+		patch[name] = &protocol.ProviderProfilePatch{AccountIDs: protocol.SetNullablePatch(slices.Clone(order)), Rotation: protocol.SetPatch(mode), AccountID: protocol.ClearPatch[string]()}
 	}
-	return map[string]any{"profiles": patch}
+	return &protocol.ProviderSettingsPatch{Profiles: protocol.SetPatch(patch)}
 }
 
 // SaveServiceRotation writes a service's order and mode in one patch. It

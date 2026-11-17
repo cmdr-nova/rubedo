@@ -464,6 +464,7 @@ pub type Message {
     Option(String),
     Subject(Result(turn.CompactionReport, Refusal)),
   )
+  PersistCompaction(String, String)
   AdmitCompaction(
     String,
     Option(String),
@@ -2536,6 +2537,10 @@ fn handle(
         False ->
           actor.continue(session_extensions.refresh_requested(state, reason))
       }
+    PersistCompaction(id, response) -> {
+      persist_compaction(state, id, response)
+      actor.continue(state)
+    }
     AdmitCompaction(id, strategy, reply) -> {
       let request = compaction_action.request(id, state.info.id, strategy)
       let admitted = {
@@ -2546,7 +2551,7 @@ fn handle(
         case previous {
           Some(receipt) -> Ok(#(receipt, False))
           None -> {
-            use _ <- result.try(case busy(state) {
+            use _ <- result.try(case state.closing || busy(state) {
               True -> Error(refusal.Busy("session must be idle to compact"))
               False -> Ok(Nil)
             })
@@ -2555,6 +2560,7 @@ fn handle(
                 db,
                 request,
                 compaction_action.receipt(id, state.info.id, "running", None),
+                fn(db) { family.open_in(db, request.target) },
               )
             })
           }
@@ -2570,7 +2576,7 @@ fn handle(
       }
     }
     Compact(strategy, action_id, reply) ->
-      case busy(state) {
+      case state.closing || busy(state) {
         True -> {
           finish_compaction(
             state,
@@ -7285,25 +7291,48 @@ fn finish_compaction(
   reply: Subject(Result(turn.CompactionReport, Refusal)),
   outcome: Result(turn.CompactionReport, Refusal),
 ) -> Nil {
-  let saved = case action_id {
-    None -> Ok(Nil)
+  case action_id {
+    None -> process.send(reply, outcome)
     Some(id) -> {
       let #(status, report) = case outcome {
         Ok(report) -> #("completed", Some(report))
-        Error(_) -> #("interrupted", None)
-      }
-      store.query(runtime.ledger(state.host), fn(db) {
-        operations.finish_compaction_in(
-          db,
-          id,
-          compaction_action.receipt(id, state.info.id, status, report),
+        Error(error) -> #(
+          "completed",
+          Some(turn.CompactionReport(
+            selection_applied: False,
+            effective_strategy: None,
+            state: "failed",
+            observation: None,
+            failure: Some(refusal.explain(error)),
+          )),
         )
-      })
+      }
+      persist_compaction(
+        state,
+        id,
+        compaction_action.receipt(id, state.info.id, status, report),
+      )
     }
   }
-  case action_id, saved {
-    None, Ok(_) -> process.send(reply, outcome)
-    None, Error(error) -> process.send(reply, Error(refusal.Unavailable(error)))
-    Some(_), _ -> Nil
+}
+
+/// Retry only the terminal write. The running receipt holds the admission
+/// slot until this succeeds; owner death uses the existing interruption path.
+fn persist_compaction(state: State, id: String, response: String) -> Nil {
+  case
+    store.query(runtime.ledger(state.host), fn(db) {
+      operations.finish_compaction_in(db, id, response)
+    })
+  {
+    Ok(_) -> Nil
+    Error(_) -> {
+      let _ =
+        albedo_clock.send_after(
+          state.self,
+          1000,
+          PersistCompaction(id, response),
+        )
+      Nil
+    }
   }
 }

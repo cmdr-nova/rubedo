@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sessions } from '../sessions.svelte';
   import { untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import {
@@ -40,6 +41,7 @@
   // Per-session compaction queue shared across docked and undocked context chips,
   // so changes made while the session is busy apply as soon as the turn finishes.
   type SessionCompactionQueue = {
+    etag?: string;
     strategy?: string;
     notes?: boolean;
     window?: number | null;
@@ -112,17 +114,21 @@
   );
 
   // Context fill, prepared sections summary, and cache fade.
-  let windowInfo = $state<{ model: string | null; read: ContextWindow } | null>(
-    null,
-  );
+  let windowInfo = $state<{
+    model: string | null;
+    etag?: string;
+    read: ContextWindow;
+  } | null>(null);
   let summary = $state<ContextSummary | null>(null);
   let strategies = $state<string[]>([]);
   let chosenStrategy = $state<string | null>(null);
+  let strategyETag = $state<string>();
   let savedNotes = $state<boolean | null>(null);
   let strategyOpen = $state(false);
   let strategyHost = $state<HTMLElement>();
   let windowDraft = $state('');
   let editingWindow = $state(false);
+  let windowDraftETag: string | undefined;
   let now = $state(Date.now());
 
   let prevSessionId = untrack(() => session.id);
@@ -143,10 +149,11 @@
 
   function refreshWindow(signal?: AbortSignal) {
     const usedModel = usage?.model ?? shownModel;
+    const etag = session.configuration_etag;
     getContextWindow(session.id, signal)
       .then((read) => {
         if (signal?.aborted) return;
-        windowInfo = { model: usedModel, read };
+        windowInfo = { model: usedModel, etag, read };
         if (!editingWindow && queue.window === undefined) {
           windowDraft =
             read.source === 'session' && read.context_window
@@ -160,7 +167,12 @@
   $effect(() => {
     const usedModel = usage?.model ?? shownModel;
     if (!usedModel && !shown && !inline) return;
-    if (windowInfo && windowInfo.model === usedModel) return;
+    if (
+      windowInfo &&
+      windowInfo.model === usedModel &&
+      windowInfo.etag === session.configuration_etag
+    )
+      return;
     const controller = new AbortController();
     refreshWindow(controller.signal);
     return () => controller.abort();
@@ -198,9 +210,11 @@
     const sid = sessionId;
     if (!shown && !inline) return;
     const controller = new AbortController();
+    const observed = session.configuration_etag;
     listCompactionExtensions(sid, controller.signal)
       .then((items) => {
         if (controller.signal.aborted || !items.length) return;
+        strategyETag = observed;
         strategies = items
           .filter((c) => c.extension?.plugins.includes('compaction'))
           .map((c) => c.id);
@@ -235,6 +249,7 @@
   async function flushQueue(sid: string) {
     const current = queueFor(sid);
     if (current.inflight) return;
+    let etag = current.etag ?? '';
     const nextWindow = current.window;
     const nextStrategy = current.strategy;
     const nextNotes = current.notes;
@@ -252,7 +267,14 @@
 
     try {
       if (nextWindow !== undefined) {
-        await configureSession(sid, { context_window: nextWindow });
+        const saved = await configureSession(
+          sid,
+          { context_window: nextWindow },
+          etag,
+        );
+        sessions.applyConfiguration(saved);
+        etag = saved.etag;
+        patchQueue(sid, { etag });
         patchQueue(sid, { window: undefined });
       }
       const extensions: Record<string, boolean> = {};
@@ -260,7 +282,9 @@
       if (!shouldCompact && nextStrategy !== undefined)
         extensions[nextStrategy] = true;
       if (Object.keys(extensions).length) {
-        await configureSession(sid, { selection: { extensions } });
+        sessions.applyConfiguration(
+          await configureSession(sid, { selection: { extensions } }, etag),
+        );
         const reloaded = await reloadSession(sid, 'session');
         if (reloaded.session?.state === 'failed') {
           throw new Error(
@@ -334,7 +358,10 @@
         error: message,
         timer,
       });
-      if (sid === session.id) {
+      if (
+        sid === session.id &&
+        !(error instanceof ApiError && error.status === 412)
+      ) {
         refreshWindow();
         refreshSummary();
       }
@@ -577,7 +604,16 @@
     return value > 0 && value <= 100_000_000 ? value : undefined;
   }
 
-  function applyWindow(raw: string) {
+  function queuedValidator(observed?: string) {
+    const pending = queueFor(session.id);
+    return pending.window !== undefined ||
+      pending.strategy !== undefined ||
+      pending.notes !== undefined
+      ? pending.etag
+      : observed;
+  }
+
+  function applyWindow(raw: string, observed = windowInfo?.etag) {
     editingWindow = false;
     const parsed = parseWindowTokens(raw);
     const current =
@@ -592,7 +628,11 @@
     }
     windowDraft = parsed ? shortCount(parsed) : '';
     if (parsed === current && queue.window === undefined) return;
-    patchQueue(session.id, { window: parsed, error: '' });
+    patchQueue(session.id, {
+      etag: queuedValidator(observed),
+      window: parsed,
+      error: '',
+    });
     if (!working) void flushQueue(session.id);
   }
 
@@ -600,12 +640,20 @@
     strategyOpen = false;
     if (id === activeStrategy && queue.strategy === undefined) return;
     chosenStrategy = id;
-    patchQueue(session.id, { strategy: id, error: '' });
+    patchQueue(session.id, {
+      etag: queuedValidator(strategyETag),
+      strategy: id,
+      error: '',
+    });
     if (!working) void flushQueue(session.id);
   }
 
   function toggleNotes() {
-    patchQueue(session.id, { notes: !notesEnabled, error: '' });
+    patchQueue(session.id, {
+      etag: queuedValidator(strategyETag),
+      notes: !notesEnabled,
+      error: '',
+    });
     if (!working) void flushQueue(session.id);
   }
 
@@ -796,11 +844,18 @@
             value={windowDraft}
             placeholder={defaultPlaceholder}
             aria-label="Compaction window"
-            onfocus={() => (editingWindow = true)}
+            disabled={queue.inflight}
+            onfocus={() => {
+              editingWindow = true;
+              windowDraftETag = windowInfo?.etag;
+            }}
             oninput={(e) =>
               (windowDraft = (e.currentTarget as HTMLInputElement).value)}
             onblur={(e) =>
-              applyWindow((e.currentTarget as HTMLInputElement).value)}
+              applyWindow(
+                (e.currentTarget as HTMLInputElement).value,
+                windowDraftETag,
+              )}
             onkeydown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault();

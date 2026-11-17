@@ -159,6 +159,10 @@ Recovery: `safe-read`.
 Documented HTTP problem codes:
 
 - `invalid_request`
+- `acp_owned`
+- `attachment_lost`
+- `identity_expired`
+- `identity_invalid`
 - `compaction_unknown`
 - `request_unavailable`
 
@@ -171,6 +175,8 @@ Recovery: `repeat-identical-intent`.
 Documented HTTP problem codes:
 
 - `invalid_request`
+- `acp_owned`
+- `attachment_lost`
 - `identity_invalid`
 - `id_conflict`
 - `identity_expired`

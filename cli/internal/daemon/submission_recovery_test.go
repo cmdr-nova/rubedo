@@ -178,3 +178,35 @@ func TestCompactionRecoversLostAdmissionAndKeepsDomainFailure(t *testing.T) {
 		t.Fatalf("action was replayed: puts=%d gets=%d", admissions.Load(), lookups.Load())
 	}
 }
+
+func TestCompactSessionRetainsUnresolvedAdmission(t *testing.T) {
+	var ready atomic.Bool
+	var first atomic.Pointer[string]
+	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		first.CompareAndSwap(nil, &path)
+		if *first.Load() != path || r.Header.Get("Albedo-Attachment-Token") != "holder" {
+			t.Errorf("unexpected recovery request %s", path)
+		}
+		if !ready.Load() {
+			socket, _, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_ = socket.Close()
+			return
+		}
+		if r.Method != "GET" {
+			t.Errorf("unexpected replay %s", r.Method)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": strings.TrimPrefix(path, "/sessions/s/compactions/"), "session_id": "s", "state": "completed", "result": map[string]any{"state": "unchanged", "selection_applied": false, "effective_strategy": nil, "observation": nil, "failure": nil}})
+	})
+	if _, err := CompactSessionWithToken(t.Context(), conn, "s", "rolling", "holder"); err == nil {
+		t.Fatal("expected uncertain admission")
+	}
+	ready.Store(true)
+	if _, err := CompactSessionWithToken(t.Context(), conn, "s", "rolling", "holder"); err != nil {
+		t.Fatal(err)
+	}
+}

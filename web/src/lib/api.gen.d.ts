@@ -3486,6 +3486,7 @@ export interface components {
         };
         /** @description Session live fields and cursor are captured together. ACP attachment metadata is read separately. Extra response fields may be ignored. */
         SessionSummary: {
+            configuration_etag?: components["schemas"]["ETag"];
             id: components["schemas"]["ID"];
             name: string;
             automatic_name: string;
@@ -3742,7 +3743,6 @@ export interface components {
             workspace: components["schemas"]["Workspace"];
             family_revision: components["schemas"]["ID"];
         };
-        SessionChangeRequest: components["schemas"]["SessionPatch"] | components["schemas"]["WorkspaceMoveRequest"];
         /**
          * @example {
          *       "kind": "new",
@@ -12776,7 +12776,10 @@ export interface operations {
     getCompaction: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required for kind acp creation and for input or scoped cancellation in an ACP session. Also authorizes compaction and scoped execution configuration patches by an ACP attachment holder. Ordinary creation ignores this header. Input, scoped cancellation, compaction for ACP sessions, and configuration patches parse and reject malformed supplied values. Not part of the durable intent. */
+                "Albedo-Attachment-Token"?: components["parameters"]["AttachmentTokenOptional"];
+            };
             path: {
                 session_id: components["schemas"]["ID"];
                 action_id: components["schemas"]["ID"];
@@ -12801,6 +12804,7 @@ export interface operations {
             405: components["responses"]["Problem405"];
             406: components["responses"]["Problem406"];
             409: components["responses"]["Problem409"];
+            410: components["responses"]["Problem410"];
             413: components["responses"]["Problem413"];
             415: components["responses"]["Problem415"];
             503: components["responses"]["Problem503"];
@@ -12851,6 +12855,7 @@ export interface operations {
             405: components["responses"]["Problem405"];
             406: components["responses"]["Problem406"];
             409: components["responses"]["Problem409"];
+            410: components["responses"]["Problem410"];
             413: components["responses"]["Problem413"];
             415: components["responses"]["Problem415"];
             503: components["responses"]["Problem503"];

@@ -1,3 +1,4 @@
+import type { components } from './api.gen';
 import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import {
@@ -7,7 +8,6 @@ import {
   listSessions,
   type PreferencePatch,
   type Session,
-  type SessionConfiguration,
 } from './api';
 import type { HistoryEntry, Usage } from './context';
 import { followSessions, type StreamEvent } from './stream';
@@ -83,11 +83,17 @@ class Sessions {
     this.#resume();
   }
 
-  applyConfiguration(saved: SessionConfiguration) {
+  applyConfiguration(
+    resource: components['schemas']['SessionConfigurationResource'],
+  ) {
+    const saved = resource.value;
     const apply = (session: Session): Session =>
       session.id === saved.id
         ? {
             ...session,
+            configuration_resource: resource,
+            configuration_etag: resource.etag,
+            name: saved.name ?? session.automatic_name,
             provider_profile: saved.provider_profile,
             model: saved.model,
             effort: saved.effort,
@@ -266,21 +272,13 @@ class Sessions {
     const now = Date.now();
     for (const sid of touched) this.#savedAt.set(sid, now);
     this.problem = '';
+    const etag = this.byId.get(id)?.configuration_etag;
     this.list = this.list.map(show);
     try {
-      const saved = await configureSession(id, { preferences });
+      const saved = await configureSession(id, { preferences }, etag ?? '');
       const settled = Date.now();
       for (const sid of touched) this.#savedAt.set(sid, settled);
-      if (saved?.preferences) {
-        this.list = this.list.map((session) =>
-          session.id === id
-            ? {
-                ...session,
-                preferences: { ...session.preferences, ...saved.preferences },
-              }
-            : session,
-        );
-      }
+      this.applyConfiguration(saved);
     } catch (error) {
       this.list = this.list.map((session) => {
         const old = previous.get(session.id);

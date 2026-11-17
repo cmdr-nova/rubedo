@@ -359,6 +359,17 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
           // It cannot announce that it stopped; remove its own mark.
           bus.forget_running(previous.id, pid)
           case
+            store.query(runtime.ledger(state.host), fn(db) {
+              store.transaction(db, fn() {
+                operations.interrupt_compactions_in(db, previous.id)
+              })
+            })
+          {
+            Ok(_) -> Nil
+            Error(reason) ->
+              io.println_error("compaction owner cleanup: " <> reason)
+          }
+          case
             session_lookup.info(
               storage.host(runtime.ledger(state.host)),
               previous.id,

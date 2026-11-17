@@ -21,7 +21,9 @@ function reportSettingsRevision(group: string, etag: string): void {
 export type Phase = components['schemas']['SessionStatus']['phase'];
 export type CompactionProgress = components['schemas']['CompactionProgress'];
 
-export type Session = components['schemas']['SessionSummary'];
+export type Session = components['schemas']['SessionSummary'] & {
+  configuration_resource?: components['schemas']['SessionConfigurationResource'];
+};
 export type PreferencePatch = components['schemas']['PreferencePatch'];
 export type SelectionPatch = components['schemas']['SelectionPatch'];
 export type CompactionResult = components['schemas']['CompactionResult'];
@@ -168,7 +170,12 @@ export function getContextSummary(
 
 /** Compacts the session's model context now (optionally switching to `strategy` first). */
 type CompactionReceipt = components['schemas']['CompactionReceipt'];
-const pendingCompactions = new Map<string, { id: string; strategy?: string }>();
+interface PendingCompaction {
+  id: string;
+  strategy?: string;
+  observing?: Promise<CompactionResult>;
+}
+const pendingCompactions = new Map<string, PendingCompaction>();
 
 export function readCompaction(
   sessionId: string,
@@ -186,34 +193,91 @@ export async function compactSession(
     throw new Error(
       `Resolve compaction ${action.id} before changing its intent.`,
     );
+  const resumed = !!action;
   if (!action) {
     action = { id: uuidv7(), strategy };
     pendingCompactions.set(sessionId, action);
   }
-  const url = `/sessions/${sessionId}/compactions/${action.id}`;
-  let receipt: CompactionReceipt;
+  if (action.observing) return action.observing;
   try {
-    receipt = await request<CompactionReceipt>('PUT', url, {
-      body: strategy ? { strategy } : {},
-    });
+    action.observing = observeCompaction(sessionId, action, resumed);
+    return await action.observing;
   } catch (error) {
-    if (error instanceof ApiError && error.status < 500) {
-      pendingCompactions.delete(sessionId);
-      throw error;
-    }
-    // A missing response does not authorize a fresh action identity.
-    receipt = await readCompaction(sessionId, action.id);
+    if (error instanceof ApiError && error.code === 'identity_expired')
+      throw new ApiError(
+        error.status,
+        error.code,
+        `Compaction ${action.id} expired with an unknown outcome. Inspect the session before reloading this page to start a new compaction.`,
+      );
+    throw error;
+  } finally {
+    action.observing = undefined;
   }
+}
+
+async function observeCompaction(
+  sessionId: string,
+  action: PendingCompaction,
+  resumed: boolean,
+): Promise<CompactionResult> {
+  const strategy = action.strategy;
+  const url = `/sessions/${sessionId}/compactions/${action.id}`;
+  async function submit(): Promise<CompactionReceipt> {
+    try {
+      return await request<CompactionReceipt>('PUT', url, {
+        body: strategy ? { strategy } : {},
+      });
+    } catch (error) {
+      if (error instanceof ApiError && error.status < 500) {
+        if (error.code !== 'identity_expired')
+          pendingCompactions.delete(sessionId);
+        throw error;
+      }
+      return readCompaction(sessionId, action.id);
+    }
+  }
+  let receipt: CompactionReceipt;
+  if (resumed) {
+    try {
+      receipt = await readCompaction(sessionId, action.id);
+    } catch (error) {
+      if (!(
+        error instanceof ApiError &&
+        error.status === 404 &&
+        error.code === 'compaction_unknown'
+      ))
+        throw error;
+      receipt = await submit();
+    }
+  } else {
+    receipt = await submit();
+  }
+  function validateReceipt(value: CompactionReceipt) {
+    if (
+      value.id !== action.id ||
+      value.session_id !== sessionId ||
+      !['running', 'completed', 'interrupted'].includes(value.state) ||
+      (value.state === 'completed') !== !!value.result
+    )
+      throw new Error(
+        'Invalid compaction receipt. Retry to resolve the same action.',
+      );
+  }
+  validateReceipt(receipt);
   const deadline = Date.now() + 200_000;
+  let delay = 200;
   while (receipt.state === 'running') {
     if (Date.now() >= deadline)
       throw new Error(
         `Compaction ${action.id} is still unresolved. Retry to read the same action.`,
       );
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    delay = Math.min(2000, delay * 2);
     receipt = await readCompaction(sessionId, action.id);
+    validateReceipt(receipt);
   }
-  pendingCompactions.delete(sessionId);
+  if (pendingCompactions.get(sessionId) === action)
+    pendingCompactions.delete(sessionId);
   if (receipt.state === 'interrupted' || !receipt.result)
     throw new Error(
       `Compaction ${action.id} was interrupted. Inspect context before starting another action.`,
@@ -933,29 +997,25 @@ export type SessionConfigPatch =
 export async function configureSession(
   sessionId: string,
   change: SessionConfigPatch,
-  etag?: string,
-): Promise<SessionConfiguration> {
-  return patchConfiguration(sessionId, change, etag);
-}
-
-async function patchConfiguration(
-  sessionId: string,
-  change: SessionConfigPatch,
-  observedETag?: string,
-): Promise<SessionConfiguration> {
+  etag: string,
+) {
+  if (!etag)
+    throw new Error('Read the session before changing its configuration.');
   const url = `/sessions/${sessionId}/configuration`;
-  let etag = observedETag;
-  if (etag === undefined) {
-    const response = await fetch(`/api${url}`, {
-      headers: { accept: 'application/json' },
-    });
-    if (!response.ok) throw await failure(response);
-    etag = response.headers.get('etag') ?? '';
+  try {
+    const result = await request<
+      components['schemas']['SessionConfigurationChange']
+    >('PATCH', url, { body: change, headers: { 'if-match': etag } });
+    return result.resource;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 412)
+      throw new ApiError(
+        412,
+        error.code,
+        'Session configuration changed. Review the current values and choose again.',
+      );
+    throw error;
   }
-  const result = await request<
-    components['schemas']['SessionConfigurationChange']
-  >('PATCH', url, { body: change, headers: { 'if-match': etag } });
-  return result.resource.value;
 }
 
 /** Moves a session to another folder, as the terminal's /cd does: on the same daemon, its kernel on that folder's host. */

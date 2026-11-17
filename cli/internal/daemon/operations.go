@@ -17,10 +17,11 @@ import (
 // OperationHandle freezes the chosen resource ID and exact admission payload.
 // Retries always use this same input or session resource.
 type OperationHandle struct {
-	id        string
-	operation operation
-	kind      string
-	sessionID string
+	id              string
+	operation       operation
+	kind            string
+	sessionID       string
+	attachmentToken string
 }
 
 func (handle *OperationHandle) ID() string       { return handle.id }
@@ -284,7 +285,7 @@ func ResolveCreation(ctx context.Context, conn *Connection, handle *OperationHan
 }
 func IsOperationExpired(err error) bool {
 	api, ok := errors.AsType[*APIError](err)
-	return ok && api.StatusCode == http.StatusGone
+	return ok && (api.StatusCode == http.StatusGone || api.Code == "identity_expired")
 }
 
 func sameCreationIntent(expected, stored json.RawMessage) bool {

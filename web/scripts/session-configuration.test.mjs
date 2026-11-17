@@ -43,10 +43,14 @@ test('a configuration save returns the confirmed embedded value', async (t) => {
     return Response.json({}, { headers: { etag: '"observed"' } });
   };
   assert.deepEqual(
-    await api.configureSession('session', { preferences: { pinned: true } }),
-    saved,
+    await api.configureSession(
+      'session',
+      { preferences: { pinned: true } },
+      '"observed"',
+    ),
+    { etag: '"saved"', value: saved },
   );
-  assert.deepEqual(requests, ['GET', 'PATCH']);
+  assert.deepEqual(requests, ['PATCH']);
 });
 
 test('an observed stale edit is neither refreshed nor replayed', async (t) => {
@@ -100,4 +104,39 @@ test('a lost compaction reply recovers the same identity and partial result', as
     ['PUT', 'GET'],
   );
   assert.equal(calls[0].url, calls[1].url);
+});
+
+test('overlapping compaction callers share admission and retain mismatched receipts for recovery', async (t) => {
+  const original = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = original;
+  });
+  const paths = [];
+  globalThis.fetch = async (url) => {
+    paths.push(url);
+    return Response.json({
+      id: 'other',
+      session_id: 'overlap',
+      state: 'interrupted',
+      result: null,
+    });
+  };
+  const outcomes = await Promise.allSettled([
+    api.compactSession('overlap'),
+    api.compactSession('overlap'),
+  ]);
+  assert.ok(
+    outcomes.every(
+      (result) =>
+        result.status === 'rejected' &&
+        result.reason.message.includes('Invalid compaction receipt'),
+    ),
+  );
+  assert.equal(paths.length, 1);
+  globalThis.fetch = async (url) => {
+    assert.equal(url, paths[0]);
+    return Response.json({ code: 'identity_expired' }, { status: 409 });
+  };
+  await assert.rejects(api.compactSession('overlap'), /unknown outcome/);
+  await assert.rejects(api.compactSession('overlap'), /unknown outcome/);
 });

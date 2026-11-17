@@ -249,6 +249,7 @@
         effort: nextEffort,
         cyber_access: nextCyber as 'daybreak_blue' | null,
       },
+      session.configuration_etag ?? '',
       closeAfter,
       () => {
         if (binding === current && popupScope === scope) open = false;

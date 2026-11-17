@@ -4,6 +4,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 
@@ -53,11 +54,15 @@ func TestRotationPatchSkipsPinnedAndKeyedProfiles(t *testing.T) {
 		"chatgpt": {Extension: "codex"},
 	}}
 	got := RotationPatch("claude", profiles, []string{"b", "a"}, RotationSpread)
-	entry := map[string]any{"account_ids": []string{"b", "a"}, "rotation": "spread", "account_id": nil}
-	want := map[string]any{"profiles": map[string]any{"claude": entry, "team": entry}}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("patch %v, want %v", got, want)
+	wire, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
 	}
+	want := `{"profiles":{"claude":{"account_id":null,"account_ids":["b","a"],"rotation":"spread"},"team":{"account_id":null,"account_ids":["b","a"],"rotation":"spread"}}}`
+	if string(wire) != want {
+		t.Fatalf("patch %s, want %s", wire, want)
+	}
+
 	if RotationPatch("gemini", profiles, []string{"a"}, RotationFailover) != nil {
 		t.Fatal("a service no profile runs got a patch")
 	}

@@ -102,6 +102,14 @@ export function finishChoice(
   const released = { ...queue, inflight: null };
   // A new session owns the UI now; the old request cannot affect it.
   if (queue.scope !== request.scope || !queue.pending) return released;
+  if (failure?.code === 'precondition_failed')
+    return {
+      ...released,
+      pending: null,
+      ready: false,
+      retryOnIdle: false,
+      problem: failure.message,
+    };
   if (queue.pending !== request) {
     // Keep the latest choice, but a failed/unknown earlier write still needs
     // acknowledgement before reading a fresh ETag and issuing another PATCH.

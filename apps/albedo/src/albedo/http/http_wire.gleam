@@ -53,6 +53,10 @@ pub fn summary_fields(capture: session.Capture) -> List(#(String, json.Json)) {
   [
     #("id", json.string(capture.info.id)),
     #(
+      "configuration_etag",
+      json.string(http_configuration.etag(capture.configuration)),
+    ),
+    #(
       "name",
       json.string(session_configuration.display_name(capture.configuration)),
     ),
@@ -161,6 +165,10 @@ pub fn summary(
   }
   json.object([
     #("id", json.string(info.id)),
+    #(
+      "configuration_etag",
+      json.string(http_configuration.etag(durable.configuration)),
+    ),
     #(
       "name",
       json.string(session_configuration.display_name(durable.configuration)),

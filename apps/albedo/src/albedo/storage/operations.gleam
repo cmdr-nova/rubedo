@@ -1245,12 +1245,14 @@ pub fn admit_compaction_in(
   db: sqlight.Connection,
   request: Request,
   response: String,
+  available: fn(sqlight.Connection) -> Result(Nil, Refusal),
 ) -> Result(#(Receipt, Bool), Refusal) {
   store.transaction_with(db, refusal.Unavailable, fn() {
     use previous <- result.try(check_in(db, request))
     case previous {
       Some(receipt) -> Ok(#(receipt, False))
       None -> {
+        use _ <- result.try(available(db))
         use active <- result.try(
           store.rows(
             db,

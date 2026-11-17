@@ -1,7 +1,7 @@
 package daemon
 
 import (
-	"encoding/json"
+	"albedo/cli/internal/daemon/protocol"
 	"errors"
 	"time"
 )
@@ -57,25 +57,21 @@ type MCPSecretsPatch struct {
 	ClearEnv          bool
 }
 
-func (patch MCPSecretsPatch) MarshalJSON() ([]byte, error) {
-	if (patch.BearerToken != nil && patch.RemoveBearerToken) || (patch.Headers != nil && patch.ClearHeaders) || (patch.Env != nil && patch.ClearEnv) {
-		return nil, errors.New("secret patch cannot replace and clear the same field")
+func (patch MCPSecretsPatch) wire() (protocol.MCPSecretsPatch, error) {
+	var fields protocol.MCPSecretsPatch
+	if patch.BearerToken != nil && patch.RemoveBearerToken || patch.Headers != nil && patch.ClearHeaders || patch.Env != nil && patch.ClearEnv {
+		return fields, errors.New("secret patch cannot replace and clear the same field")
 	}
-	fields := make(map[string]any)
 	if patch.BearerToken != nil {
-		fields["bearer_token"] = *patch.BearerToken
+		fields.BearerToken = protocol.SetNullablePatch(*patch.BearerToken)
 	} else if patch.RemoveBearerToken {
-		fields["bearer_token"] = nil
+		fields.BearerToken = protocol.ClearPatch[string]()
 	}
 	if patch.Headers != nil {
-		fields["headers"] = patch.Headers
-	} else if patch.ClearHeaders {
-		fields["headers"] = nil
+		fields.Headers = protocol.SetPatch(patch.Headers)
 	}
 	if patch.Env != nil {
-		fields["environment"] = patch.Env
-	} else if patch.ClearEnv {
-		fields["environment"] = nil
+		fields.Environment = protocol.SetPatch(patch.Env)
 	}
-	return json.Marshal(fields)
+	return fields, nil
 }

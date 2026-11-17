@@ -8659,6 +8659,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CompactionReceipt'
+        '410':
+          $ref: '#/components/responses/Problem410'
       parameters:
         - name: session_id
           in: path
@@ -8682,6 +8684,8 @@ paths:
       x-albedo-recovery: repeat-identical-intent
       x-albedo-problem-codes:
         - invalid_request
+        - acp_owned
+        - attachment_lost
         - identity_invalid
         - id_conflict
         - identity_expired
@@ -8720,12 +8724,15 @@ paths:
           $ref: '#/components/responses/Problem404'
         '409':
           $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
       parameters:
         - name: session_id
           in: path
           required: true
           schema:
             $ref: '#/components/schemas/ID'
+        - $ref: '#/components/parameters/AttachmentTokenOptional'
         - name: action_id
           in: path
           required: true
@@ -8735,6 +8742,10 @@ paths:
       x-albedo-recovery: safe-read
       x-albedo-problem-codes:
         - invalid_request
+        - acp_owned
+        - attachment_lost
+        - identity_expired
+        - identity_invalid
         - compaction_unknown
         - request_unavailable
 components:
@@ -11599,6 +11610,8 @@ components:
     SessionSummary:
       type: object
       properties:
+        configuration_etag:
+          $ref: '#/components/schemas/ETag'
         id:
           $ref: '#/components/schemas/ID'
         name:
@@ -12104,10 +12117,6 @@ components:
       examples:
         - workspace: /workspace/other-project
           family_revision: family-1
-    SessionChangeRequest:
-      oneOf:
-        - $ref: '#/components/schemas/SessionPatch'
-        - $ref: '#/components/schemas/WorkspaceMoveRequest'
     NewSessionRequest:
       type: object
       properties:

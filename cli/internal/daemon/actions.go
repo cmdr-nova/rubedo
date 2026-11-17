@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"albedo/cli/internal/daemon/protocol"
@@ -104,20 +105,63 @@ func CompactSession(ctx context.Context, conn *Connection, id, strategy string) 
 	return CompactSessionWithToken(ctx, conn, id, strategy, "")
 }
 
+type compactionClient struct{ session, token string }
+
+type pendingCompaction struct {
+	mu       sync.Mutex
+	handle   *OperationHandle
+	strategy string
+}
+
 // CompactSessionWithToken lets an ACP attachment holder compact its own session.
 func CompactSessionWithToken(ctx context.Context, conn *Connection, id, strategy, token string) (CompactionResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, completedActionTimeout)
 	defer cancel()
-	handle, err := NewCompaction(id, strategy, token)
+	key := compactionClient{id, token}
+	entry, _ := conn.compactions.LoadOrStore(key, &pendingCompaction{})
+	pending := entry.(*pendingCompaction)
+	if !pending.mu.TryLock() {
+		return CompactionResult{}, errors.New("compaction is already being observed")
+	}
+	defer pending.mu.Unlock()
+	if active, ok := conn.compactions.Load(key); !ok || active != pending {
+		return CompactionResult{}, errors.New("compaction has already been observed")
+	}
+	var err error
+	resumed := pending.handle != nil
+	if !resumed {
+		pending.handle, err = NewCompaction(id, strategy, token)
+		if err != nil {
+			conn.compactions.CompareAndDelete(key, pending)
+			return CompactionResult{}, err
+		}
+		pending.strategy = strategy
+	}
+	handle := pending.handle
+	if strategy != pending.strategy {
+		return CompactionResult{}, fmt.Errorf("resolve compaction %s before changing its intent", handle.ID())
+	}
+	submitted := !resumed
+	var receipt protocol.CompactionReceipt
+	if resumed {
+		receipt, err = ReadCompaction(ctx, conn, handle)
+		if api, ok := errors.AsType[*APIError](err); ok && api.Code == "compaction_unknown" {
+			submitted = true
+			receipt, err = SubmitCompaction(ctx, conn, handle)
+		}
+	} else {
+		receipt, err = SubmitCompaction(ctx, conn, handle)
+	}
 	if err != nil {
+		if submitted {
+			if _, uncertain := errors.AsType[*UncertainOutcomeError](err); !uncertain && !IsOperationExpired(err) {
+				conn.compactions.CompareAndDelete(key, pending)
+			}
+		}
 		return CompactionResult{}, err
 	}
-	receipt, err := SubmitCompaction(ctx, conn, handle)
-	if err != nil {
-		return CompactionResult{}, err
-	}
-	for receipt.State == "running" {
-		timer := time.NewTimer(200 * time.Millisecond)
+	for delay := 200 * time.Millisecond; receipt.State == "running"; delay = min(2*time.Second, delay*2) {
+		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -129,6 +173,7 @@ func CompactSessionWithToken(ctx context.Context, conn *Connection, id, strategy
 			return CompactionResult{}, uncertainOperation(handle.operation, err)
 		}
 	}
+	conn.compactions.CompareAndDelete(key, pending)
 	if receipt.State == "interrupted" {
 		return CompactionResult{}, fmt.Errorf("compaction %s was interrupted; inspect context before starting another action", handle.ID())
 	}
@@ -149,7 +194,7 @@ func NewCompaction(session, strategy, token string) (*OperationHandle, error) {
 	if token != "" {
 		params.AlbedoAttachmentToken = &token
 	}
-	handle := &OperationHandle{id: id, sessionID: session, kind: "compaction"}
+	handle := &OperationHandle{id: id, sessionID: session, kind: "compaction", attachmentToken: token}
 	handle.operation = operation{Name: "compact session", Body: protocol.CompactionRequest{Strategy: optionalText(strategy)}, Policy: noRecovery, Handle: handle, BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewPutCompactionRequestWithBody(base, session, id, params, "application/json", body)
 	}}
@@ -162,7 +207,8 @@ func ReadCompaction(ctx context.Context, conn *Connection, handle *OperationHand
 		return receipt, errors.New("compaction handle required")
 	}
 	err := executeRead(ctx, conn, operation{Name: "read compaction", Policy: readRecovery, BuildRequest: func(base string, _ io.Reader) (*http.Request, error) {
-		return protocol.NewGetCompactionRequest(base, handle.sessionID, handle.id)
+		params := &protocol.GetCompactionParams{AlbedoAttachmentToken: optionalText(handle.attachmentToken)}
+		return protocol.NewGetCompactionRequest(base, handle.sessionID, handle.id, params)
 	}}, func(data []byte) error { return decodeCompaction(data, handle, &receipt) })
 	return receipt, err
 }

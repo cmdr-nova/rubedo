@@ -1233,7 +1233,7 @@ class Albedo:
             if time.monotonic() >= deadline:
                 self._fail(f"compaction did not settle: {receipt}")
             time.sleep(0.05)
-            with self.api(route) as response:
+            with self.api(route, headers=headers) as response:
                 receipt = json.load(response)
         assert receipt["state"] == "completed", receipt
         return receipt["result"]

@@ -284,6 +284,12 @@ class AcpAttachmentTest(unittest.TestCase):
         )
         with self.app.api(compaction, {}, method="PUT", headers=editor.headers()):
             pass
+        refused(self, lambda: self.app.api(compaction), 409, "acp_owned")
+        refused(
+            self, lambda: self.app.api(compaction, {}, method="PUT"), 409, "acp_owned"
+        )
+        with self.app.api(compaction, headers=editor.headers()):
+            pass
         with self.app.api(f"/sessions/{session_id}/configuration") as response:
             etag = response.headers["ETag"]
         refused(

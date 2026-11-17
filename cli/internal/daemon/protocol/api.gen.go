@@ -3198,14 +3198,17 @@ type Server struct {
 // Session defines model for Session.
 type Session struct {
 	// Acp Present only for ACP-owned sessions. Attachment state is read separately from the session capture.
-	Acp                   *ACPState                    `json:"acp,omitempty"`
-	ActiveOutput          []ActiveOutput               `json:"active_output"`
-	Activity              Activity                     `json:"activity"`
-	ActivityAt            *Timestamp                   `json:"activity_at" nullable:"true"`
-	Address               *string                      `json:"address" nullable:"true"`
-	AutomaticName         string                       `json:"automatic_name"`
-	Closed                bool                         `json:"closed"`
-	Composition           Composition                  `json:"composition"`
+	Acp           *ACPState      `json:"acp,omitempty"`
+	ActiveOutput  []ActiveOutput `json:"active_output"`
+	Activity      Activity       `json:"activity"`
+	ActivityAt    *Timestamp     `json:"activity_at" nullable:"true"`
+	Address       *string        `json:"address" nullable:"true"`
+	AutomaticName string         `json:"automatic_name"`
+	Closed        bool           `json:"closed"`
+	Composition   Composition    `json:"composition"`
+
+	// ConfigurationEtag Strong opaque validator for the complete canonical representation.
+	ConfigurationEtag     *ETag                        `json:"configuration_etag,omitempty"`
 	ConfigurationResource SessionConfigurationResource `json:"configuration_resource"`
 	CreatedAt             *Timestamp                   `json:"created_at" nullable:"true"`
 
@@ -3283,9 +3286,6 @@ type SessionChange struct {
 	// Session Examples: {"active_output":[],"activity":{"latest_answer":null,"latest_input":null,"lines":[],"observed_at":"2026-10-02T14:00:00Z","output_scalars":0,"output_utf8_bytes":0},"activity_at":"2026-10-02T14:00:00Z","address":null,"automatic_name":"New session","closed":false,"composition":{"availability":{},"dependencies":{},"desired_revision":"composition-1","loaded_revision":null,"needs_reload":true,"quarantine":[]},"configuration_resource":{"etag":"\"session-config-1\"","url":"/sessions/01a0fcea-2b00-7000-8000-000000000001/configuration","value":{"effort":null,"id":"01a0fcea-2b00-7000-8000-000000000001","model":"example-model","name":"New session","preferences":{"archived":false,"pin_order":null,"pinned":false},"provider_profile":"personal","revision":"config-1","selection":{"extensions":{},"instructions":{},"mcp":{},"skills":{}},"workspace":"/workspace/project"}},"created_at":"2026-10-02T14:00:00Z","creation":{"resolved":{"effort":null,"model":"example-model","provider_profile":"personal","workspace":"/workspace/project"},"submitted":{"effort":null,"kind":"new","model":null,"name":null,"provider_profile":null,"workspace":"/workspace/project"}},"current_progress":[],"cursor":{"generation":"J6kYj6IGcXyP3eMIp-WL3A","sequence":0},"depth":0,"effort":null,"family_revision":"family-1","glances":[],"history":{"high_water":0,"items":[],"newer":null,"older":null},"id":"01a0fcea-2b00-7000-8000-000000000001","input_order":0,"kernel":{"build":null,"instance_id":null,"live_job_count":0,"running_jobs":[],"stage":null,"stale":false,"staleness_reasons":[],"state":"none"},"location":{"host":null,"label":null,"path":"/workspace/project","user":null},"model":"example-model","name":"New session","parent_id":null,"pending_inputs":[],"preferences":{"archived":false,"opens":0,"pin_order":null,"pinned":false},"preview":{"text":"","transcript_count":0,"truncated":false},"provider_profile":"personal","revision":"config-1","root_id":"01a0fcea-2b00-7000-8000-000000000001","selection":{"effective":{"extensions":{},"instructions":{},"mcp":{},"skills":{}},"overrides":{"extensions":{},"instructions":{},"mcp":{},"skills":{}}},"shell_commands":[],"status":{"blocking_reason":null,"interrupt_requested":false,"phase":"idle","run_id":null},"usage":{"cache_fade":[],"cache_ttl_seconds":null,"cache_write_tokens":null,"cached_prompt_tokens":null,"completion_tokens":null,"context_window_tokens":null,"elapsed_ms":null,"model":null,"observed_at":null,"prompt_tokens":null,"tokens_per_second":null,"total_tokens":null},"workspace":"/workspace/project","workspace_change":null}
 	Session Session `json:"session"`
 }
-
-// SessionChangeRequest defines model for SessionChangeRequest.
-type SessionChangeRequest = json.RawMessage
 
 // SessionCommittedEvent defines model for SessionCommittedEvent.
 type SessionCommittedEvent struct {
@@ -3637,17 +3637,20 @@ type SessionStatusRead struct {
 // SessionSummary Session live fields and cursor are captured together. ACP attachment metadata is read separately. Extra response fields may be ignored.
 type SessionSummary struct {
 	// Acp Present only for ACP-owned sessions. Attachment state is read separately from the session capture.
-	Acp             *ACPState      `json:"acp,omitempty"`
-	Activity        Activity       `json:"activity"`
-	ActivityAt      *Timestamp     `json:"activity_at" nullable:"true"`
-	Address         *string        `json:"address" nullable:"true"`
-	AutomaticName   string         `json:"automatic_name"`
-	Closed          bool           `json:"closed"`
-	CreatedAt       *Timestamp     `json:"created_at" nullable:"true"`
-	CurrentProgress []ToolProgress `json:"current_progress"`
-	Cursor          *Cursor        `json:"cursor" nullable:"true"`
-	CyberAccess     *string        `json:"cyber_access,omitempty" nullable:"true"`
-	Depth           int64          `json:"depth"`
+	Acp           *ACPState  `json:"acp,omitempty"`
+	Activity      Activity   `json:"activity"`
+	ActivityAt    *Timestamp `json:"activity_at" nullable:"true"`
+	Address       *string    `json:"address" nullable:"true"`
+	AutomaticName string     `json:"automatic_name"`
+	Closed        bool       `json:"closed"`
+
+	// ConfigurationEtag Strong opaque validator for the complete canonical representation.
+	ConfigurationEtag *ETag          `json:"configuration_etag,omitempty"`
+	CreatedAt         *Timestamp     `json:"created_at" nullable:"true"`
+	CurrentProgress   []ToolProgress `json:"current_progress"`
+	Cursor            *Cursor        `json:"cursor" nullable:"true"`
+	CyberAccess       *string        `json:"cyber_access,omitempty" nullable:"true"`
+	Depth             int64          `json:"depth"`
 
 	// Effort Saved reasoning choice. inherit follows the profile override or model default; default bypasses the profile override. Other strings select an explicit supported level. Null retains legacy unset behavior.
 	Effort *string `json:"effort" nullable:"true"`
@@ -5078,6 +5081,12 @@ type GetSessionChangesParams struct {
 
 	// IfNoneMatch The ETag of an earlier answer.
 	IfNoneMatch *string `json:"If-None-Match,omitempty"`
+}
+
+// GetCompactionParams defines parameters for GetCompaction.
+type GetCompactionParams struct {
+	// AlbedoAttachmentToken Required for kind acp creation and for input or scoped cancellation in an ACP session. Also authorizes compaction and scoped execution configuration patches by an ACP attachment holder. Ordinary creation ignores this header. Input, scoped cancellation, compaction for ACP sessions, and configuration patches parse and reject malformed supplied values. Not part of the durable intent.
+	AlbedoAttachmentToken *AttachmentTokenOptional `json:"Albedo-Attachment-Token,omitempty"`
 }
 
 // PutCompactionParams defines parameters for PutCompaction.
@@ -6616,7 +6625,7 @@ type ClientInterface interface {
 	// GetCompaction Read a compaction receipt
 	//
 	// Corresponds with GET /sessions/{session_id}/compactions/{action_id} (the `GetCompaction` operationId).
-	GetCompaction(ctx context.Context, sessionID ID, actionID ID, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetCompaction(ctx context.Context, sessionID ID, actionID ID, params *GetCompactionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PutCompactionWithBody Admit identified compaction
 	//
@@ -9674,8 +9683,8 @@ func (c *Client) GetSessionChanges(ctx context.Context, sessionID ID, params *Ge
 // GetCompaction Read a compaction receipt
 //
 // Corresponds with GET /sessions/{session_id}/compactions/{action_id} (the `GetCompaction` operationId).
-func (c *Client) GetCompaction(ctx context.Context, sessionID ID, actionID ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetCompactionRequest(c.Server, sessionID, actionID)
+func (c *Client) GetCompaction(ctx context.Context, sessionID ID, actionID ID, params *GetCompactionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetCompactionRequest(c.Server, sessionID, actionID, params)
 	if err != nil {
 		return nil, err
 	}
@@ -16596,7 +16605,7 @@ func NewGetSessionChangesRequest(server string, sessionID ID, params *GetSession
 }
 
 // NewGetCompactionRequest constructs an http.Request for the GetCompaction method
-func NewGetCompactionRequest(server string, sessionID ID, actionID ID) (*http.Request, error) {
+func NewGetCompactionRequest(server string, sessionID ID, actionID ID, params *GetCompactionParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -16631,6 +16640,21 @@ func NewGetCompactionRequest(server string, sessionID ID, actionID ID) (*http.Re
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+
+		if params.AlbedoAttachmentToken != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Albedo-Attachment-Token", *params.AlbedoAttachmentToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Albedo-Attachment-Token", headerParam0)
+		}
+
 	}
 
 	return req, nil

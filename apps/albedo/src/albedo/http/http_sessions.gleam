@@ -2171,8 +2171,7 @@ pub fn compaction(
     use host <- result.try(
       registry.host(registry) |> result.map_error(refusal.failure),
     )
-    // Opening the owner reconciles orphaned receipts before a recovery read.
-    let worker = registry.lookup(registry, id)
+    use _ <- result.try(http_acp.guard_compaction(registry, id, req))
     case req.method {
       http.Get -> {
         use receipt <- result.try(
@@ -2184,12 +2183,17 @@ pub fn compaction(
             if receipt.operation.kind == operations.Recorded("compaction")
             && receipt.operation.target == id
           -> Ok(sdk_http_api.raw(200, receipt.response))
-          _ ->
+          _ -> {
+            use _ <- result.try(
+              operations.validate_id(action_id, usage.now())
+              |> result.map_error(refusal.failure),
+            )
             Error(sdk_http_api.Failure(
               404,
               "compaction_unknown",
               "compaction receipt not found",
             ))
+          }
         }
       }
       _ -> {
@@ -2212,9 +2216,8 @@ pub fn compaction(
         use receipt <- result.try(case previous {
           Some(receipt) -> Ok(receipt)
           None -> {
-            use _ <- result.try(http_acp.guard_compaction(registry, id, req))
             use worker <- result.try(
-              worker |> result.map_error(refusal.failure),
+              registry.lookup(registry, id) |> result.map_error(refusal.failure),
             )
             session.admit_compaction(worker, action_id, strategy)
             |> result.map_error(refusal.failure)

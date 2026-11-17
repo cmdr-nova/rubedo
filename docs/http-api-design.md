@@ -561,8 +561,8 @@ compaction intent under a current UUIDv7. It requires idle for new work. The
 same ID and intent returns the retained receipt; changed intent returns
 `409 id_conflict`. `GET` on that URL reads the receipt. Acceptance is durable
 before work starts. Connection cancellation does not cancel accepted work.
-Admission allows one active compaction per session and at most 64 across the
-daemon.
+Identified HTTP admission allows one active compaction per session and at most
+64 across the daemon.
 
 Receipts are retained for at least seven days after completion or interruption,
 under the existing operation identity admission window. History does not expire
@@ -571,6 +571,13 @@ receipts `interrupted`. It does not replay the work. Such a receipt has no
 definite result: strategy selection or compaction effects may already have
 committed. Inspect context and configuration before explicitly starting another
 action with a new ID.
+
+While an ACP attachment owns the session, both replay and receipt reads require
+its token. After deletion the session no longer has an attachment. Retained
+receipts can still be read by authenticated daemon clients.
+
+The trusted in-process `command.Compact` bridge waits synchronously on the
+session actor. It has no HTTP identity, receipt, or global admission slot.
 
 A completed receipt contains the compaction result, including
 `selection_applied`, the effective strategy, and any failure. A failed

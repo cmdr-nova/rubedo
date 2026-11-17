@@ -21,6 +21,7 @@ type ConnectionSnapshot struct {
 }
 
 type Connection struct {
+	compactions sync.Map // compactionClient to *pendingCompaction
 	state       atomic.Pointer[connectionState]
 	httpClient  *http.Client
 	refreshGate chan struct{}

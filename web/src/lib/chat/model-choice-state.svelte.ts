@@ -28,6 +28,7 @@ export function shownModelFor(session: {
 class ModelChoiceLane {
   queue = $state.raw(choiceQueue('', false));
   owners = new Set<ModelChoiceBinding>();
+  private validators = new WeakMap<PendingChoice, string>();
   private completions = new WeakMap<
     PendingChoice,
     { owner: ModelChoiceBinding; close: (() => void) | undefined }
@@ -48,10 +49,12 @@ class ModelChoiceLane {
   choose(
     owner: ModelChoiceBinding,
     choice: Choice,
+    observed: string,
     closeAfter: boolean,
     close?: () => void,
   ) {
     this.queue = chooseModel(this.queue, choice, closeAfter);
+    this.validators.set(this.queue.pending!, observed);
     this.completions.set(this.queue.pending!, { owner, close });
     this.pump();
   }
@@ -73,11 +76,26 @@ class ModelChoiceLane {
   private async applyChoice(request: PendingChoice) {
     let failure: { code: string | null; message: string } | null = null;
     try {
-      const saved = await configureSession(request.sessionId, request.choice);
+      const observed = this.validators.get(request) ?? '';
+      const saved = await configureSession(
+        request.sessionId,
+        request.choice,
+        observed,
+      );
+      if (
+        this.queue.pending &&
+        this.validators.get(this.queue.pending) === observed
+      )
+        this.validators.set(this.queue.pending, saved.etag);
       sessions.applyConfiguration(saved);
     } catch (error) {
       failure = {
-        code: error instanceof ApiError ? error.code : null,
+        code:
+          error instanceof ApiError
+            ? error.status === 412
+              ? 'precondition_failed'
+              : error.code
+            : null,
         message: String((error as Error).message ?? error),
       };
     }
@@ -123,7 +141,12 @@ export interface ModelChoiceBinding {
   readonly sessionId: string;
   readonly lane: ModelChoiceLane;
   observe(busy: boolean): void;
-  choose(choice: Choice, closeAfter: boolean, close?: () => void): void;
+  choose(
+    choice: Choice,
+    observed: string,
+    closeAfter: boolean,
+    close?: () => void,
+  ): void;
   retry(): void;
   release(): void;
 }
@@ -144,9 +167,9 @@ export function acquireModelChoice(
     observe: (nextBusy) => {
       if (shared.owners.has(owner)) shared.observe(nextBusy);
     },
-    choose: (choice, closeAfter, close) => {
+    choose: (choice, observed, closeAfter, close) => {
       if (shared.owners.has(owner))
-        shared.choose(owner, choice, closeAfter, close);
+        shared.choose(owner, choice, observed, closeAfter, close);
     },
     retry: () => {
       if (shared.owners.has(owner)) shared.retry();

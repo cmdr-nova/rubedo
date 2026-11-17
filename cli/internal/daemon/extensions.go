@@ -138,9 +138,7 @@ func PatchSessionCompactionStrategy(ctx context.Context, conn *Connection, sessi
 func SelectExtension(ctx context.Context, conn *Connection, session string, request ExtensionSelectionRequest) ([]ExtensionSummary, error) {
 	if request.Scope == "global" {
 		var change protocol.ExtensionSettingsChange
-		err := patchSettingsGroup(ctx, conn, "extensions", request.ETag, struct {
-			Defaults map[string]*bool `json:"defaults"`
-		}{map[string]*bool{request.Name: request.Enabled}}, &change)
+		err := patchSettingsGroup(ctx, conn, "extensions", request.ETag, protocol.ExtensionSettingsPatch{Defaults: protocol.SetPatch(map[string]*bool{request.Name: request.Enabled})}, &change)
 		if err != nil {
 			return nil, err
 		}

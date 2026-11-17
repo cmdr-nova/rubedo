@@ -68,7 +68,9 @@ match.
 
 Parent and family queries default to `scope=all`. Other queries default to
 roots. An explicitly supplied `scope=roots` with a parent or family filter
-returns `400`. The result is a page of `SessionSummary` objects. A family query
+returns `400`. The result is a page of `SessionSummary` objects. Each summary
+carries the configuration ETag from the same durable capture as its displayed
+settings. Clients retain that validator when queuing a change. A family query
 also returns `family: { "root_id": ..., "revision": ... }`. Agent trees are
 drawn from `parent_id`, `address`, and `depth`. There is no second agent
 identity or graph endpoint. Clients can traverse all pages. A missing requested
@@ -228,12 +230,12 @@ counts one deliberate attachment. Repeating the UUIDv7 returns the same count
 without incrementing it again. Background refreshes do not create visits. Reads
 never change opens. Deleted sessions cannot be revived by a visit.
 
-`DELETE /sessions/{session_id}/configuration` defaults to `scope=leaf`. It
-requires the configuration `If-Match`, an idle session, and no children.
-`scope=subtree` also requires the `family_revision` query parameter from the
-session read. The daemon captures exactly that membership, prevents new child
-admission during this operation, interrupts members, cancels pending inputs, and
-deletes deepest first.
+`DELETE /sessions/{session_id}` defaults to `scope=leaf`. It requires the
+configuration `If-Match`, an idle session, and no children. `scope=subtree` also
+requires the `family_revision` query parameter from the session read. The daemon
+captures exactly that membership, prevents new child admission during this
+operation, interrupts members, cancels pending inputs, and deletes deepest
+first.
 
 Deletion returns `200` with `state: "complete"|"partial"`, `deleted_count`,
 `remaining_count`, `deleted_ids`, and `remaining` objects containing ID and safe

@@ -64,9 +64,13 @@ func RenewACP(ctx context.Context, conn *Connection, id, token string) error {
 	}}, []int{204}, func(_ []byte, _ int) error { return nil })
 }
 func ReleaseACP(ctx context.Context, conn *Connection, id, token string) error {
-	return executeMutation(ctx, conn, operation{Name: "release ACP", Policy: noRecovery, BuildRequest: func(base string, _ io.Reader) (*http.Request, error) {
+	err := executeMutation(ctx, conn, operation{Name: "release ACP", Policy: noRecovery, BuildRequest: func(base string, _ io.Reader) (*http.Request, error) {
 		return protocol.NewReleaseACPSessionRequest(base, id, &protocol.ReleaseACPSessionParams{AlbedoAttachmentToken: token})
 	}}, []int{204}, func(_ []byte, _ int) error { return nil })
+	if err == nil {
+		conn.compactions.Delete(compactionClient{id, token})
+	}
+	return err
 }
 
 func (c *ChatClient) SeedCursor(cursor protocol.Cursor) {

@@ -112,10 +112,12 @@ read configuration once before writing and consume the returned resource.
 
 Generated Go patch fields distinguish omission, a value, and nullable removal.
 Use `SetPatch` for nonnullable fields, `SetNullablePatch` for nullable values,
-and `ClearPatch` only for nullable fields. A zero field is omitted. Containing
-serializers preserve false, zero, empty strings, and empty collections. Response
-types retain their ordinary representation. TypeScript keeps its native
-undefined, null, and value semantics.
+and `ClearPatch` only for nullable fields. A zero optional field is omitted.
+Required fields are always serialized. The operation schema determines which
+values are in bounds. Containing serializers preserve false, zero, empty
+strings, and empty collections. Response types retain their ordinary
+representation. TypeScript keeps its native undefined, null, and value
+semantics.
 
 `NewCompaction`, `SubmitCompaction`, and `ReadCompaction` retain immutable
 action identity across uncertain delivery. The convenience compaction call polls

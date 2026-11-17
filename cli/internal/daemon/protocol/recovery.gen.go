@@ -350,6 +350,8 @@ func OperationRecovery(operation string) RecoveryPolicy {
 
 // Problem constants are known values, not a closed validation enum.
 const (
+	ProblemAcpOwned             = "acp_owned"
+	ProblemAttachmentLost       = "attachment_lost"
 	ProblemCatalogChanged       = "catalog_changed"
 	ProblemCompactionUnknown    = "compaction_unknown"
 	ProblemConfigurationChanged = "configuration_changed"

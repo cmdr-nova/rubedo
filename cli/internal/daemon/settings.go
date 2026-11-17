@@ -182,7 +182,7 @@ func saveProvider(ctx context.Context, conn *Connection, name string, profile co
 // and every session on it follow the new name.
 func RenameProvider(ctx context.Context, conn *Connection, from, to, etag string) error {
 	var change protocol.ProviderSettingsChange
-	return patchSettingsGroup(ctx, conn, "providers", etag, map[string]any{"renames": map[string]string{from: to}}, &change)
+	return patchSettingsGroup(ctx, conn, "providers", etag, protocol.ProviderSettingsPatch{Renames: protocol.SetPatch(map[string]string{from: to})}, &change)
 }
 func DeleteProvider(ctx context.Context, conn *Connection, name string, profiles config.Profiles) error {
 	body := protocol.ProviderSettingsPatch{Profiles: protocol.SetPatch(map[string]*protocol.ProviderProfilePatch{name: nil})}
@@ -240,7 +240,7 @@ type MCPUpdateRequest struct {
 }
 
 func SaveMCP(ctx context.Context, conn *Connection, session string, request MCPUpdateRequest) (ReloadResult, error) {
-	var definition any
+	var definition *protocol.MCPDefinitionPatch
 	if request.Server != nil {
 		server := request.Server
 		secrets := request.Secrets
@@ -258,28 +258,32 @@ func SaveMCP(ctx context.Context, conn *Connection, session string, request MCPU
 				secrets.Env[name] = nil
 			}
 		}
-		// These nulls clear fields when changing transports; nil optional
-		// pointers in MCPDefinitionPatch would omit them.
-		patch := map[string]any{
-			"enabled": server.Enabled == nil || *server.Enabled, "transport": server.Type,
-			"command": optionalText(server.Command), "arguments": nonNil(server.Args),
-			"cwd": optionalText(server.CWD), "url": optionalText(server.URL),
-			"environment": nonNilMap(server.Env), "headers": nonNilMap(server.Headers),
-			"bearer_token_env_var": optionalText(server.BearerTokenEnvVar),
-			"enabled_tools":        nullIfEmpty(server.EnabledTools), "disabled_tools": nonNil(server.DisabledTools),
-			"secrets": secrets,
+		secretPatch, err := secrets.wire()
+		if err != nil {
+			return ReloadResult{}, err
+		}
+		definition = &protocol.MCPDefinitionPatch{
+			Enabled: protocol.SetPatch(server.Enabled == nil || *server.Enabled), Transport: protocol.SetPatch(server.Type),
+			Command: nullablePatch(optionalText(server.Command)), Arguments: protocol.SetPatch(nonNil(server.Args)),
+			Cwd: nullablePatch(optionalText(server.CWD)), URL: nullablePatch(optionalText(server.URL)),
+			Environment: protocol.SetNullablePatch(mcpValueSources(server.Env)), Headers: protocol.SetNullablePatch(mcpValueSources(server.Headers)),
+			BearerTokenEnvVar: nullablePatch(optionalText(server.BearerTokenEnvVar)),
+			EnabledTools:      protocol.ClearPatch[[]string](), DisabledTools: protocol.SetPatch(nonNil(server.DisabledTools)),
+			Secrets: protocol.SetPatch(secretPatch),
+		}
+		if len(server.EnabledTools) > 0 {
+			definition.EnabledTools = protocol.SetNullablePatch(server.EnabledTools)
 		}
 		if server.StartupTimeoutMs != 0 {
-			patch["startup_timeout_ms"] = server.StartupTimeoutMs
+			definition.StartupTimeoutMs = protocol.SetPatch(int64(server.StartupTimeoutMs))
 		}
 		if server.CallTimeoutMs != 0 {
-			patch["call_timeout_ms"] = server.CallTimeoutMs
+			definition.CallTimeoutMs = protocol.SetPatch(int64(server.CallTimeoutMs))
 		}
-		definition = patch
 	}
 	var change protocol.MCPSettingsChange
-	err := patchSettingsGroup(ctx, conn, "mcp", request.ETag, map[string]any{
-		"definitions": map[string]any{request.Name: definition},
+	err := patchSettingsGroup(ctx, conn, "mcp", request.ETag, protocol.MCPSettingsPatch{
+		Definitions: protocol.SetPatch(map[string]*protocol.MCPDefinitionPatch{request.Name: definition}),
 	}, &change)
 	return applicationResult(change.Application), err
 }
@@ -288,9 +292,9 @@ func SaveMCP(ctx context.Context, conn *Connection, session string, request MCPU
 // asks for a sign-in on its next request.
 func SignOutMCP(ctx context.Context, conn *Connection, name, etag string) error {
 	var change protocol.MCPSettingsChange
-	return patchSettingsGroup(ctx, conn, "mcp", etag, map[string]any{
-		"definitions":         map[string]any{name: map[string]any{"secrets": map[string]any{"oauth": nil}}},
-		"validate_connection": false,
+	return patchSettingsGroup(ctx, conn, "mcp", etag, protocol.MCPSettingsPatch{
+		Definitions:        protocol.SetPatch(map[string]*protocol.MCPDefinitionPatch{name: {Secrets: protocol.SetPatch(protocol.MCPSecretsPatch{Oauth: protocol.ClearPatch[any]()})}}),
+		ValidateConnection: protocol.SetPatch(false),
 	}, &change)
 }
 
@@ -314,13 +318,12 @@ func nonNil[T any](s []T) []T {
 	return s
 }
 
-// nullIfEmpty is the wire value for an optional allowlist: null means no
-// allowlist, while an empty list would allow nothing.
-func nullIfEmpty[T any](s []T) []T {
-	if len(s) == 0 {
-		return nil
+func mcpValueSources(values map[string]map[string]string) map[string]*protocol.ValueSource {
+	sources := make(map[string]*protocol.ValueSource, len(values))
+	for key, value := range values {
+		sources[key] = &protocol.ValueSource{Source: value["source"], Value: value["value"]}
 	}
-	return s
+	return sources
 }
 func nonNilMap[K comparable, V any](m map[K]V) map[K]V {
 	if m == nil {
@@ -369,7 +372,7 @@ func DismissNotice(ctx context.Context, conn *Connection, id string) (UIPreferen
 			return uiPreferences(wire, etag), nil
 		}
 		var change protocol.UISettingsChange
-		err = patchSettingsGroup(ctx, conn, "ui", etag, map[string]any{"dismissed_notices": append(slices.Clip(wire.DismissedNotices), id)}, &change)
+		err = patchSettingsGroup(ctx, conn, "ui", etag, protocol.UISettingsPatch{DismissedNotices: protocol.SetPatch(append(slices.Clip(wire.DismissedNotices), id))}, &change)
 		if apiErr, stale := errors.AsType[*APIError](err); stale && apiErr.StatusCode == http.StatusPreconditionFailed && attempt == 0 {
 			continue
 		}
@@ -555,7 +558,7 @@ func SaveExtensionSetting(ctx context.Context, conn *Connection, etag, section, 
 	// A nil value marshals to JSON null, which is how the daemon is asked to
 	// drop the saved value.
 	var change protocol.DeclaredSettingsChange
-	body := map[string]any{"values": map[string]any{section: map[string]any{key: value}}}
+	body := protocol.DeclaredSettingsPatch{Values: map[string]map[string]json.RawMessage{section: {key: value}}}
 	if err := patchSettingsGroup(ctx, conn, "extension_settings", etag, body, &change); err != nil {
 		return ExtensionSettings{}, err
 	}
