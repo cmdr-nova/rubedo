@@ -865,9 +865,11 @@
       left = clamp(playhead * width + PAD - trackWidth * 0.15, 0, maxLeft);
   }
 
+  let ownEntry: string | null = null;
   $effect(() => () => {
     pause();
     cancelAnimationFrame(animation);
+    if (ownEntry && traceLink.entry === ownEntry) traceLink.entry = null;
   });
 
   // Hovering a call: a small card, and the same call lit in the chat.
@@ -883,7 +885,7 @@
       x: (clamp(clientX, box.left, box.right) - rect.left) / scale,
       y: (box.top - rect.top) / scale,
     };
-    traceLink.entry = linkOf(step);
+    traceLink.entry = ownEntry = linkOf(step);
   }
 
   function hoverAt(lane: Lane, event: PointerEvent) {
@@ -900,6 +902,7 @@
   function leave() {
     clearTimeout(hiding);
     hiding = setTimeout(() => (hovered = null), 80);
+    ownEntry = null;
     traceLink.entry = null;
   }
 
@@ -1258,7 +1261,7 @@
                       style:--x1={cluster.until}
                       title={cluster.title}
                       onpointerenter={() =>
-                        one && (traceLink.entry = linkOf(one))}
+                        one && (traceLink.entry = ownEntry = linkOf(one))}
                       onpointerleave={leave}
                       onclick={() => {
                         hovered = null;

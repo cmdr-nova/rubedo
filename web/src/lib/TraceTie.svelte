@@ -28,6 +28,7 @@
     }
     const selector = CSS.escape(entry);
     let frame = 0;
+    let lastKey = '';
     const draw = () => {
       const bar = document.querySelector(`.trace [data-call="${selector}"]`);
       // The call itself while its stretch is open, else the stretch's line.
@@ -38,8 +39,8 @@
         ),
       ].find(visible);
       const scroller = step?.closest('.scroller');
-      if (!visible(bar) || !step || !scroller) line = null;
-      else {
+      let next: typeof line = null;
+      if (visible(bar) && step && scroller) {
         const origin = element!.getBoundingClientRect();
         const from = bar.getBoundingClientRect();
         const to = step.getBoundingClientRect();
@@ -57,7 +58,7 @@
         const bend =
           Math.max(30, Math.abs(end.x - start.x) / 2) *
           (end.x >= start.x ? 1 : -1);
-        line = {
+        next = {
           ...connectorOcclusion(element!.parentElement!, origin),
           d: `M${start.x - origin.left} ${start.y - origin.top} C${start.x + bend - origin.left} ${start.y - origin.top} ${end.x - bend - origin.left} ${end.y - origin.top} ${end.x - origin.left} ${end.y - origin.top}`,
           box:
@@ -70,6 +71,11 @@
                 }
               : null,
         };
+      }
+      const key = next ? JSON.stringify(next) : '';
+      if (key !== lastKey) {
+        lastKey = key;
+        line = next;
       }
       if (line) frame = requestAnimationFrame(draw);
     };
