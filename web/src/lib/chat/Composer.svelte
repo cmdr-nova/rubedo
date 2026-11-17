@@ -1375,7 +1375,6 @@
     bottom: 5px;
     display: flex;
     align-items: center;
-    gap: 2px;
   }
   .tool {
     display: grid;
@@ -1461,15 +1460,13 @@
   }
   .stacked .actions {
     position: static;
-    gap: 4px;
     margin-left: -6px;
   }
   .tools {
-    --fold-gap: 4px;
+    --fold-gap: 0px;
     display: flex;
     flex: 1;
     align-items: center;
-    gap: 4px;
     min-width: 0;
     opacity: 1;
     transition: opacity 260ms ease;
