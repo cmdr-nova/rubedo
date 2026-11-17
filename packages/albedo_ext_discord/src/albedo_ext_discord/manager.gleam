@@ -1,0 +1,609 @@
+//// The daemon's Discord gateway owner: one bot process per enabled bot while
+//// the discord extension is enabled globally. It keeps each bot's live state,
+//// restarts a crashed process with backoff, never restarts one that reported
+//// a fatal failure until its token or enabled flag changes, and turns the
+//// messages a process reports into letters.
+////
+//// Startup creates the `Manager` handle and passes it to the routes, service,
+//// and transfer adapter it returns. The handle names the actor with a name made
+//// fresh at startup, so a restarted manager answers the same handle and no
+//// other code can find it.
+
+import albedo_clock
+import albedo_ext_discord/ingest
+import albedo_ext_discord/ledger
+import albedo_ext_discord/port
+import albedo_http/route
+import albedo_process/actor_call
+import albedo_sdk/input
+import albedo_sdk/network
+import albedo_sdk/storage
+import gleam/dict.{type Dict}
+import gleam/dynamic.{type Dynamic}
+import gleam/dynamic/decode
+import gleam/erlang/process.{type Pid, type Subject}
+import gleam/int
+import gleam/io
+import gleam/json
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/otp/actor
+import gleam/result
+
+/// Announces committed bot changes to clients. The manager holds
+/// `extension.Startup.invalidate`, and the service uses
+/// `extension.Daemon.invalidate`.
+pub type Invalidate =
+  fn(List(String), List(String), Bool) -> Nil
+
+pub type User {
+  User(id: String, username: String)
+}
+
+pub type Status {
+  Status(
+    state: String,
+    detail: Option(String),
+    user: Option(User),
+    application_id: Option(String),
+  )
+}
+
+/// The running manager, for the extension's routes, service, and transfer
+/// adapter. Startup creates it, so it belongs to one store.
+pub opaque type Manager {
+  Manager(name: process.Name(Message))
+}
+
+pub opaque type Message {
+  Tick
+  Reconcile(reply: Subject(Nil))
+  Line(bot: String, generation: Int, line: String)
+  Down(process.Down)
+  Lookup(bot: String, reply: Subject(#(Option(port.Bot), Status)))
+  Snapshot(reply: Subject(Dict(String, Status)))
+}
+
+type Live {
+  Live(
+    token: String,
+    route: Result(route.Route, String),
+    bot: Option(port.Bot),
+    generation: Int,
+    status: Status,
+    failures: Int,
+    retry_at: Int,
+    fatal: Bool,
+  )
+}
+
+type State {
+  State(
+    db: storage.Storage,
+    /// Where ingested messages and reactions are posted.
+    inbox: input.Inbox,
+    /// Announces committed bot changes to clients.
+    invalidate: Invalidate,
+    /// Whether the discord extension is enabled for sessions without their
+    /// own choice, which is what mounts its service.
+    enabled: fn() -> Bool,
+    self: Subject(Message),
+    bots: Dict(String, Live),
+    generation: Int,
+  )
+}
+
+/// How often the manager rereads bots and the global selection.
+const tick_ms = 2000
+
+/// The longest restart pause after repeated crashes.
+const backoff_limit_ms = 60_000
+
+/// How long a request to a bot process may wait for its reply.
+pub const request_timeout = 15_000
+
+const catch_up_timeout = 60_000
+
+/// A handle for a manager that `start` has yet to run.
+pub fn new() -> Manager {
+  Manager(process.new_name("albedo_discord_manager"))
+}
+
+/// The manager's current process, while one runs.
+pub fn pid(manager: Manager) -> Result(Pid, Nil) {
+  process.named(manager.name)
+}
+
+/// Starts the manager under `manager`'s name, as its supervisor does again
+/// after a crash.
+pub fn start(
+  manager: Manager,
+  db: storage.Storage,
+  inbox: input.Inbox,
+  invalidate: Invalidate,
+  enabled: fn() -> Bool,
+) -> Result(actor.Started(Subject(Message)), actor.StartError) {
+  actor.new_with_initialiser(5000, fn(self) {
+    process.send(self, Tick)
+    Ok(
+      actor.initialised(State(
+        db,
+        inbox,
+        invalidate,
+        enabled,
+        self,
+        dict.new(),
+        0,
+      ))
+      |> actor.returning(self)
+      |> actor.selecting(
+        process.new_selector()
+        |> process.select(self)
+        |> process.select_monitors(Down),
+      ),
+    )
+  })
+  |> actor.on_message(handle)
+  |> actor.named(manager.name)
+  |> actor.start
+}
+
+fn subject(manager: Manager) -> Subject(Message) {
+  process.named_subject(manager.name)
+}
+
+/// Rereads the bots now, after a change the caller made.
+pub fn reconcile(manager: Manager) -> Nil {
+  let _ = actor_call.try_call(subject(manager), request_timeout, Reconcile)
+  Nil
+}
+
+pub fn status(manager: Manager, bot: String) -> Status {
+  lookup(manager, bot).1
+}
+
+pub fn statuses(manager: Manager) -> Dict(String, Status) {
+  actor_call.try_call(subject(manager), request_timeout, Snapshot)
+  |> result.unwrap(dict.new())
+}
+
+/// The status of a bot the manager has not reported on.
+pub fn unknown() -> Status {
+  Status("disabled", Some("the discord manager is not running"), None, None)
+}
+
+fn lookup(manager: Manager, bot: String) -> #(Option(port.Bot), Status) {
+  actor_call.try_call(subject(manager), request_timeout, Lookup(bot, _))
+  |> result.unwrap(#(None, unknown()))
+}
+
+/// One request of `fields` to the bot's process; the reply's `result`.
+pub fn request(
+  manager: Manager,
+  bot: String,
+  fields: List(#(String, json.Json)),
+) -> Result(Dynamic, String) {
+  case lookup(manager, bot) {
+    #(Some(helper), Status(state: "online", ..)) ->
+      port.call(helper, fields, request_timeout)
+    #(_, status) ->
+      Error(
+        "the bot is not online ("
+        <> status.state
+        <> option.map(status.detail, fn(detail) { ": " <> detail })
+        |> option.unwrap("")
+        <> ")",
+      )
+  }
+}
+
+fn handle(state: State, message: Message) -> actor.Next(State, Message) {
+  case message {
+    Tick -> {
+      albedo_clock.send_after(state.self, tick_ms, Tick)
+      actor.continue(reconciled(state))
+    }
+    Reconcile(reply) -> {
+      let state = reconciled(state)
+      process.send(reply, Nil)
+      actor.continue(state)
+    }
+    Lookup(bot, reply) -> {
+      process.send(reply, case dict.get(state.bots, bot) {
+        Ok(live) -> #(live.bot, live.status)
+        Error(_) -> #(None, unknown())
+      })
+      actor.continue(state)
+    }
+    Snapshot(reply) -> {
+      process.send(
+        reply,
+        dict.map_values(state.bots, fn(_, live) { live.status }),
+      )
+      actor.continue(state)
+    }
+    Line(bot, generation, line) ->
+      case dict.get(state.bots, bot) {
+        Ok(live) if live.generation == generation ->
+          actor.continue(line_from(state, bot, live, line))
+        _ -> actor.continue(state)
+      }
+    Down(process.ProcessDown(pid: pid, ..)) -> {
+      let crashed =
+        dict.to_list(state.bots)
+        |> list.find(fn(entry) {
+          option.map({ entry.1 }.bot, port.pid) == Some(pid)
+        })
+      case crashed {
+        Ok(#(bot, live)) ->
+          actor.continue(put(
+            state,
+            bot,
+            failed(live, "the bot process stopped unexpectedly"),
+          ))
+        Error(_) -> actor.continue(state)
+      }
+    }
+    Down(process.PortDown(..)) -> actor.continue(state)
+  }
+}
+
+fn put(state: State, bot: String, live: Live) -> State {
+  case dict.get(state.bots, bot) {
+    Ok(old) if old.status == live.status -> Nil
+    _ -> changed(state.invalidate, bot)
+  }
+  State(..state, bots: dict.insert(state.bots, bot, live))
+}
+
+/// Tells clients the bot list and this bot changed. Call it after the change
+/// commits.
+pub fn changed(invalidate: Invalidate, bot: String) -> Nil {
+  invalidate(
+    ["/extensions/discord/bots", "/extensions/discord/bots/" <> bot],
+    [],
+    False,
+  )
+}
+
+/// A failed read keeps every bot as it is until the next tick.
+fn reconciled(state: State) -> State {
+  case ledger.runnable(state.db) {
+    Error(_) -> state
+    Ok(rows) -> {
+      let global = state.enabled()
+      let wanted = list.map(rows, fn(row) { row.id })
+      let state =
+        dict.fold(state.bots, state, fn(state, bot, live) {
+          case list.contains(wanted, bot) {
+            True -> state
+            False -> {
+              let _ = stop(live)
+              changed(state.invalidate, bot)
+              State(..state, bots: dict.delete(state.bots, bot))
+            }
+          }
+        })
+      let route = network.resolve(network.Discord)
+      list.fold(rows, state, fn(state, row) {
+        reconcile_bot(state, global, route, row)
+      })
+    }
+  }
+}
+
+fn reconcile_bot(
+  state: State,
+  global: Bool,
+  route: Result(route.Route, String),
+  row: ledger.Runnable,
+) -> State {
+  let live = case dict.get(state.bots, row.id) {
+    Ok(live) if live.token == row.token && live.route == route -> live
+    Ok(live) -> {
+      let _ = stop(live)
+      fresh(row.token, route)
+    }
+    Error(_) -> fresh(row.token, route)
+  }
+  case global, row.enabled {
+    False, _ ->
+      put(
+        state,
+        row.id,
+        disabled(
+          stop(live),
+          "the discord extension is off globally; enable it in /extensions",
+        ),
+      )
+    True, False ->
+      put(
+        state,
+        row.id,
+        disabled(
+          Live(
+            ..stop(live),
+            fatal: False,
+            failures: 0,
+            retry_at: albedo_clock.monotonic_ms(),
+          ),
+          "bot is disabled",
+        ),
+      )
+    True, True ->
+      case live.route {
+        Error(reason) -> put(state, row.id, disabled(stop(live), reason))
+        Ok(route) ->
+          case
+            live.bot,
+            live.fatal,
+            albedo_clock.monotonic_ms() >= live.retry_at
+          {
+            Some(_), _, _ | None, True, _ | None, False, False ->
+              put(state, row.id, live)
+            None, False, True -> launch(state, row.id, live, route)
+          }
+      }
+  }
+}
+
+fn fresh(token: String, route: Result(route.Route, String)) -> Live {
+  let now = albedo_clock.monotonic_ms()
+  Live(
+    token,
+    route,
+    None,
+    0,
+    Status("connecting", None, None, None),
+    0,
+    now,
+    False,
+  )
+}
+
+fn disabled(live: Live, detail: String) -> Live {
+  Live(
+    ..live,
+    status: Status(..live.status, state: "disabled", detail: Some(detail)),
+  )
+}
+
+/// Closes the process and drops its lines still in flight: launched
+/// generations start at 1, so none matches 0.
+fn stop(live: Live) -> Live {
+  case live.bot {
+    Some(helper) -> port.close(helper)
+    None -> Nil
+  }
+  Live(..live, bot: None, generation: 0)
+}
+
+fn launch(state: State, bot: String, live: Live, route: route.Route) -> State {
+  let generation = state.generation + 1
+  let self = state.self
+  let state = State(..state, generation: generation)
+  case
+    port.open(
+      [
+        #("ALBEDO_DISCORD_TOKEN", live.token),
+        #("ALBEDO_OUTBOUND_PROXY", json.to_string(network.encode(route))),
+      ],
+      fn(line) { process.send(self, Line(bot, generation, line)) },
+    )
+  {
+    Ok(helper) -> {
+      let _ = process.monitor(port.pid(helper))
+      put(
+        state,
+        bot,
+        Live(
+          ..live,
+          bot: Some(helper),
+          generation: generation,
+          status: Status(..live.status, state: "connecting", detail: None),
+        ),
+      )
+    }
+    Error(reason) ->
+      put(state, bot, failed(Live(..live, generation: generation), reason))
+  }
+}
+
+/// A process that died on its own comes back after a doubling pause.
+fn failed(live: Live, reason: String) -> Live {
+  let failures = live.failures + 1
+  let pause =
+    int.min(
+      backoff_limit_ms,
+      1000 * int.bitwise_shift_left(1, int.min(failures - 1, 6)),
+    )
+  Live(
+    ..live,
+    bot: None,
+    failures: failures,
+    retry_at: albedo_clock.monotonic_ms() + pause,
+    status: Status(
+      ..live.status,
+      state: "reconnecting",
+      detail: Some(
+        reason <> "; restarting in " <> int.to_string(pause / 1000) <> "s",
+      ),
+    ),
+  )
+}
+
+type Event {
+  Reported(Status)
+  Fatal(String)
+  Seen(ingest.Message)
+  Reacted(ingest.Reaction)
+  Exited(Int)
+}
+
+fn event_decoder() -> decode.Decoder(Event) {
+  use kind <- decode.field("type", decode.string)
+  case kind {
+    "status" -> {
+      use state <- decode.field("state", decode.string)
+      use detail <- decode.optional_field(
+        "detail",
+        None,
+        decode.optional(decode.string),
+      )
+      use user <- decode.optional_field(
+        "user",
+        None,
+        decode.optional({
+          use id <- decode.field("id", decode.string)
+          use username <- decode.optional_field("username", "", decode.string)
+          decode.success(User(id, username))
+        }),
+      )
+      use application <- decode.optional_field(
+        "application_id",
+        None,
+        decode.optional(decode.string),
+      )
+      decode.success(Reported(Status(state, detail, user, application)))
+    }
+    "fatal" -> {
+      use detail <- decode.field("detail", decode.string)
+      decode.success(Fatal(detail))
+    }
+    "message" -> {
+      use message <- decode.field("message", ingest.decoder())
+      decode.success(Seen(message))
+    }
+    "reaction" -> {
+      use reaction <- decode.field("reaction", ingest.reaction_decoder())
+      decode.success(Reacted(reaction))
+    }
+    "exited" -> {
+      use status <- decode.field("status", decode.int)
+      decode.success(Exited(status))
+    }
+    _ -> decode.failure(Exited(-1), "event")
+  }
+}
+
+fn line_from(state: State, bot: String, live: Live, line: String) -> State {
+  case json.parse(line, event_decoder()) {
+    Error(_) -> state
+    Ok(Reported(reported)) -> {
+      let status =
+        Status(
+          ..reported,
+          user: option.or(reported.user, live.status.user),
+          application_id: option.or(
+            reported.application_id,
+            live.status.application_id,
+          ),
+        )
+      let live = case reported.state {
+        "online" -> {
+          online(state.db, bot, live, status)
+          Live(..live, failures: 0)
+        }
+        _ -> live
+      }
+      put(state, bot, Live(..live, status: status))
+    }
+    Ok(Fatal(detail)) ->
+      put(
+        state,
+        bot,
+        Live(
+          ..live,
+          fatal: True,
+          status: Status(..live.status, state: "failed", detail: Some(detail)),
+        ),
+      )
+    Ok(Exited(code)) ->
+      case live.fatal {
+        True -> put(state, bot, Live(..live, bot: None))
+        False ->
+          put(
+            state,
+            bot,
+            failed(
+              live,
+              "the bot process exited with status " <> int.to_string(code),
+            ),
+          )
+      }
+    Ok(Seen(message)) -> {
+      let self_id = option.map(live.status.user, fn(user) { user.id })
+      case ingest.ingest(state.db, state.inbox, bot, self_id, message) {
+        Ok(True) -> Nil
+        Ok(False) ->
+          case message.is_dm {
+            True -> changed(state.invalidate, bot)
+            False -> Nil
+          }
+        Error(reason) ->
+          io.println_error("discord: message " <> message.id <> ": " <> reason)
+      }
+      state
+    }
+    Ok(Reacted(reaction)) -> {
+      let self_id = option.map(live.status.user, fn(user) { user.id })
+      case
+        ingest.ingest_reaction(state.db, state.inbox, bot, self_id, reaction)
+      {
+        Ok(_) -> Nil
+        Error(reason) ->
+          io.println_error(
+            "discord: reaction " <> reaction.id <> ": " <> reason,
+          )
+      }
+      state
+    }
+  }
+}
+
+/// READY or RESUMED: record who the bot is, then ask for what it missed.
+fn online(db: storage.Storage, bot: String, live: Live, status: Status) -> Nil {
+  case status.user {
+    Some(user) -> {
+      let _ =
+        ledger.record_identity(
+          db,
+          bot,
+          user.id,
+          user.username,
+          status.application_id,
+        )
+      Nil
+    }
+    None -> Nil
+  }
+  case live.bot {
+    Some(helper) -> {
+      process.spawn_unlinked(fn() { catch_up(db, bot, helper) })
+      Nil
+    }
+    None -> Nil
+  }
+}
+
+fn catch_up(db: storage.Storage, bot: String, helper: port.Bot) -> Nil {
+  case ledger.cursors(db, bot) {
+    Ok([_, ..] as cursors) -> {
+      let request = [
+        #("op", json.string("catch_up")),
+        #(
+          "channels",
+          json.array(cursors, fn(cursor) {
+            json.object([
+              #("channel_id", json.string(cursor.0)),
+              #("after", json.string(cursor.1)),
+            ])
+          }),
+        ),
+      ]
+      let _ = port.call(helper, request, catch_up_timeout)
+      Nil
+    }
+    _ -> Nil
+  }
+}

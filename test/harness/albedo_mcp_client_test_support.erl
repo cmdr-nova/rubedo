@@ -299,8 +299,8 @@ content_length(Head) ->
 %% Trace actual loop states, rather than depending on the private State tuple
 %% layout. A completed POST's pid must no longer be retained anywhere in it.
 anonymous_workers() ->
-    ClientModule = 'albedo@harness@extensions@mcp@client',
-    HttpModule = 'albedo@harness@extensions@mcp@http',
+    ClientModule = 'albedo_ext_mcp@client',
+    HttpModule = 'albedo_ext_mcp@http',
     Fake = start_http_fake(),
     {ok, Client} = ClientModule:start(http_transport(Fake), 5000, self()),
     ClientPid = ClientModule:pid(Client),

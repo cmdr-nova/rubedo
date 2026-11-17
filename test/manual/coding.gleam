@@ -2,10 +2,10 @@
 //// Uses ALBEDO_BENCH_URL/MODEL/KEY and ALBEDO_LIVE_WORKSPACE/DATABASE/PROTOCOL.
 //// No credentials are retained in the kernel environment or output.
 
-import albedo/harness/extensions/work/ledger as work
 import albedo/harness/host_install
 import albedo/harness/runtime
 import albedo/harness/worktree
+import albedo_ext_work/ledger as work
 import albedo_model as types
 import albedo_model/cost
 import albedo_openai as openai

@@ -7,7 +7,7 @@
 -module(albedo_imagegen_calls_test).
 -include_lib("eunit/include/eunit.hrl").
 
--define(CALLS, 'albedo@harness@extensions@imagegen@calls').
+-define(CALLS, 'albedo_ext_imagegen@calls').
 -define(EXTENSION, 'albedo_sdk@extension').
 -define(PROCESS, 'gleam@erlang@process').
 

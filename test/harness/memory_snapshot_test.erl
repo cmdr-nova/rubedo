@@ -5,14 +5,14 @@
 
 merge_retry_test() ->
     fixture(fun(W, Root) ->
-        {ok, _} = 'albedo@harness@extensions@memory@files':save(W, <<"target">>),
+        {ok, _} = 'albedo_ext_memory@files':save(W, <<"target">>),
         S =
             {snapshot, <<"host:/missing/source">>, [
                 {<<"memory.md">>, <<"source">>},
                 {<<"journal/2026-01-01.md">>, <<"day">>}
             ]},
         {ok, nil} = import(W, <<"t">>, S),
-        {ok, Merged} = 'albedo@harness@extensions@memory@files':read(W),
+        {ok, Merged} = 'albedo_ext_memory@files':read(W),
         true =
             binary:match(
                 Merged,
@@ -20,36 +20,36 @@ merge_retry_test() ->
             ) =/= nomatch,
         {ok, <<"day">>} = file:read_file(filename:join(Root, <<"journal/2026-01-01.md">>)),
         {ok, nil} = import(W, <<"t">>, S),
-        {ok, Merged} = 'albedo@harness@extensions@memory@files':read(W),
+        {ok, Merged} = 'albedo_ext_memory@files':read(W),
         {error, _} = import(W, <<"t">>, {snapshot, <<"host:/missing/source">>, []}),
         {error, _} = import(W, <<"t">>, {snapshot, <<"different-source">>, []}),
         Changed = {snapshot, <<"host:/missing/source">>, [{<<"memory.md">>, <<"changed">>}]},
         {error, _} = import(W, <<"t">>, Changed),
-        {ok, _} = 'albedo@harness@extensions@memory@files':save(W, <<"curated">>),
+        {ok, _} = 'albedo_ext_memory@files':save(W, <<"curated">>),
         {ok, nil} = import(W, <<"t">>, S),
-        {ok, <<"curated">>} = 'albedo@harness@extensions@memory@files':read(W),
+        {ok, <<"curated">>} = 'albedo_ext_memory@files':read(W),
         {ok, nil} = import(W, <<"new-transfer">>, Changed)
     end).
 
 recovery_test() ->
     fixture(fun(W, Root) ->
         Path = filename:join(Root, <<"memory.md">>),
-        {ok, _} = 'albedo@harness@extensions@memory@files':save(W, <<"before">>),
+        {ok, _} = 'albedo_ext_memory@files':save(W, <<"before">>),
         Pending = {1, {pending, [{<<"key">>, <<"digest">>}], <<"before">>, <<"after">>}},
         ok = file:write_file(<<Path/binary, ".imports">>, term_to_binary(Pending)),
-        {ok, _} = 'albedo@harness@extensions@memory@files':append(W, <<"note">>),
-        {ok, <<"after\nnote\n">>} = 'albedo@harness@extensions@memory@files':read(W),
+        {ok, _} = 'albedo_ext_memory@files':append(W, <<"note">>),
+        {ok, <<"after\nnote\n">>} = 'albedo_ext_memory@files':read(W),
         %% Payload rename succeeded but receipt commit did not.
         ok = file:write_file(Path, <<"after">>),
         ok = file:write_file(<<Path/binary, ".imports">>, term_to_binary(Pending)),
-        {ok, _} = 'albedo@harness@extensions@memory@files':save(W, <<"curated">>),
-        {ok, <<"curated">>} = 'albedo@harness@extensions@memory@files':read(W),
+        {ok, _} = 'albedo_ext_memory@files':save(W, <<"curated">>),
+        {ok, <<"curated">>} = 'albedo_ext_memory@files':read(W),
         %% An external edit must not be overwritten during recovery.
         ok = file:write_file(<<Path/binary, ".imports">>, term_to_binary(Pending)),
-        {error, _} = 'albedo@harness@extensions@memory@files':save(W, <<"lost">>),
-        {ok, <<"curated">>} = 'albedo@harness@extensions@memory@files':read(W),
+        {error, _} = 'albedo_ext_memory@files':save(W, <<"lost">>),
+        {ok, <<"curated">>} = 'albedo_ext_memory@files':read(W),
         ok = file:write_file(<<Path/binary, ".imports">>, <<"corrupt">>),
-        {error, _} = 'albedo@harness@extensions@memory@files':append(W, <<"lost">>)
+        {error, _} = 'albedo_ext_memory@files':append(W, <<"lost">>)
     end).
 
 validation_test() ->
@@ -78,29 +78,29 @@ validation_test() ->
         {error, _} = import(W, <<"huge">>, {snapshot, <<"source">>, Huge}),
         false = filelib:is_file(filename:join(Root, <<"memory.md">>)),
         Full = binary:copy(<<"x">>, 1048576),
-        {ok, _} = 'albedo@harness@extensions@memory@files':save(W, Full),
+        {ok, _} = 'albedo_ext_memory@files':save(W, Full),
         {error, _} = import(W, <<"merged-limit">>, {snapshot, <<"source">>, [Good]}),
-        {ok, Full} = 'albedo@harness@extensions@memory@files':read(W)
+        {ok, Full} = 'albedo_ext_memory@files':read(W)
     end).
 
 export_test() ->
     fixture(fun(W, Root) ->
-        {ok, {snapshot, W, []}} = 'albedo@harness@extensions@memory@files':export_snapshot(W),
-        {ok, _} = 'albedo@harness@extensions@memory@files':journal(W, <<"2026-01-01">>, <<"day">>),
+        {ok, {snapshot, W, []}} = 'albedo_ext_memory@files':export_snapshot(W),
+        {ok, _} = 'albedo_ext_memory@files':journal(W, <<"2026-01-01">>, <<"day">>),
         ok = file:write_file(filename:join(Root, <<"journal/other.md">>), <<"ignore">>),
-        {ok, {snapshot, W, [{<<"journal/2026-01-01.md">>, <<"day\n">>}]}} = 'albedo@harness@extensions@memory@files':export_snapshot(
+        {ok, {snapshot, W, [{<<"journal/2026-01-01.md">>, <<"day\n">>}]}} = 'albedo_ext_memory@files':export_snapshot(
             W
         ),
         Path = filename:join(Root, <<"journal/2026-01-02.md">>),
         Pending = {1, {pending, [{<<"key">>, <<"digest">>}], <<>>, <<"recovered">>}},
         ok = file:write_file(<<Path/binary, ".imports">>, term_to_binary(Pending)),
-        {ok, {snapshot, W, [_, {<<"journal/2026-01-02.md">>, <<"recovered">>}]}} = 'albedo@harness@extensions@memory@files':export_snapshot(
+        {ok, {snapshot, W, [_, {<<"journal/2026-01-02.md">>, <<"recovered">>}]}} = 'albedo_ext_memory@files':export_snapshot(
             W
         )
     end).
 
 import(W, Transfer, S) ->
-    'albedo@harness@extensions@memory@files':import_snapshot(W, <<"origin">>, Transfer, S, 0).
+    'albedo_ext_memory@files':import_snapshot(W, <<"origin">>, Transfer, S, 0).
 
 fixture(Fun) ->
     W =

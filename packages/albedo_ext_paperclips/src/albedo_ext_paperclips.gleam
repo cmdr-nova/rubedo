@@ -2,7 +2,7 @@
 //// extension registry (`albedo/harness/extensions`) installs, and the
 //// registry imports only this module.
 
-import albedo/harness/extensions/paperclips/extension as paperclips
+import albedo_ext_paperclips/extension as paperclips
 import albedo_sdk/extension
 
 pub fn extension() -> extension.Extension {

@@ -3,7 +3,7 @@
 The MCP extensions provide session-owned connections and expose discovered
 operations through Python. Configured servers and editor-provided servers have
 separate host routes but share the `mcp` binding. See
-[MCP extension](../packages/albedo_ext_mcp/src/albedo/harness/extensions/mcp/extension.gleam)
+[MCP extension](../packages/albedo_ext_mcp/src/albedo_ext_mcp/extension.gleam)
 and [Python binding](../priv/python/albedo_plugins/mcp.py).
 
 ## Configure servers
@@ -16,17 +16,17 @@ and `disabledTools` select tools. Startup and call timeouts default to 20,000
 and 60,000 milliseconds. Both must be positive and at most 3,600,000
 milliseconds. `retryMs` defaults to 30,000. See `server_decoder` and
 `config_section` in
-[extension.gleam](../packages/albedo_ext_mcp/src/albedo/harness/extensions/mcp/extension.gleam).
+[extension.gleam](../packages/albedo_ext_mcp/src/albedo_ext_mcp/extension.gleam).
 
 The daemon's `mcp` settings group saves definitions in `extensions.json` and
 secrets in `creds.json`. It reaches the configured extension's checks through
 its `McpServersPlugin`, described in
 [plugins](plugins.md#mcp-settings-and-editor-probes).
-[`servers.gleam`](../packages/albedo_ext_mcp/src/albedo/harness/extensions/mcp/servers.gleam)
+[`servers.gleam`](../packages/albedo_ext_mcp/src/albedo_ext_mcp/servers.gleam)
 owns `validate_settings`, server names, the URL rule, and the client transport.
 Validation never resolves environment references. A transport resolves them when
 it is built.
-[`secrets.gleam`](../packages/albedo_ext_mcp/src/albedo/harness/extensions/mcp/secrets.gleam)
+[`secrets.gleam`](../packages/albedo_ext_mcp/src/albedo_ext_mcp/secrets.gleam)
 reads a server's `creds.json` entry. It refuses a `creds.json` that is not a
 regular file, is larger than 1 MiB, or grants group or other permissions.
 [`daemon/settings.gleam`](../src/albedo/daemon/settings.gleam) calls `validate`
@@ -40,8 +40,8 @@ writes the credential into the server's `creds.json` entry and keeps the
 registration of an earlier sign-in. Its exchange checks the `issuer` on the
 `oauth.Grant` it receives against the authorization server's issuer. See
 [sign-in](auth.md#sign-in).
-[`oauth.gleam`](../packages/albedo_ext_mcp/src/albedo/harness/extensions/mcp/oauth.gleam)
-owns discovery, client registration, the token exchange, and the token a request
+[`oauth.gleam`](../packages/albedo_ext_mcp/src/albedo_ext_mcp/oauth.gleam) owns
+discovery, client registration, the token exchange, and the token a request
 sends. A token response must name the `bearer` type, case-insensitively, or
 leave `token_type` out; any other value, including one that is not a string,
 refuses the token. Refreshes of one server are single-flight within the daemon.
@@ -57,8 +57,8 @@ The host closes the connection when the contribution closes. Cold clients
 monitor both the preparer and runtime before opening their transport, through
 discovery and catalogue saving. Ownership transfers to a connector before
 preparation returns. See `prepare` and `initialise_catalogues` in
-[extension.gleam](../packages/albedo_ext_mcp/src/albedo/harness/extensions/mcp/extension.gleam).
-[`bundle.gleam`](../packages/albedo_ext_mcp/src/albedo/harness/extensions/mcp/bundle.gleam)
+[extension.gleam](../packages/albedo_ext_mcp/src/albedo_ext_mcp/extension.gleam).
+[`bundle.gleam`](../packages/albedo_ext_mcp/src/albedo_ext_mcp/bundle.gleam)
 owns the prepared bundle: preparation entrypoints, calls, adoption, close, and
 the settings and editor probes.
 
@@ -66,9 +66,9 @@ Server names, descriptions, and results are untrusted data. A failed or
 interrupted call may have had effects, so inspect those effects before retrying.
 A server-reported error appears in `isError`. A host failure raises `McpError`.
 See
-[extension.gleam](../packages/albedo_ext_mcp/src/albedo/harness/extensions/mcp/extension.gleam)
+[extension.gleam](../packages/albedo_ext_mcp/src/albedo_ext_mcp/extension.gleam)
 and [mcp.py](../priv/python/albedo_plugins/mcp.py).
-[`dispatch.gleam`](../packages/albedo_ext_mcp/src/albedo/harness/extensions/mcp/dispatch.gleam)
+[`dispatch.gleam`](../packages/albedo_ext_mcp/src/albedo_ext_mcp/dispatch.gleam)
 builds each call's request and refuses a result larger than 4 MiB. `bundle.call`
 runs it in a worker that it kills 250 milliseconds after the operation's
 timeout. It then closes that server's client, because a request the server never
@@ -76,7 +76,7 @@ answered leaves the connection in an unknown state.
 
 ## Catalogue policy and cache
 
-[`catalogue.gleam`](../packages/albedo_ext_mcp/src/albedo/harness/extensions/mcp/catalogue.gleam)
+[`catalogue.gleam`](../packages/albedo_ext_mcp/src/albedo_ext_mcp/catalogue.gleam)
 owns filtering, advertised identifiers, operation schemas, summaries, and
 context and Python definition rendering. Operations and summaries stay typed
 inside the runtime. Schemas retain the server's native JSON-compatible values
@@ -89,7 +89,7 @@ and permits at most 256 selected tools per server. The joined catalogue permits
 at most 512 operations and rejects duplicate advertised identifiers.
 Descriptions and resource identifiers are bounded untrusted text.
 
-[`param_headers.gleam`](../packages/albedo_ext_mcp/src/albedo/harness/extensions/mcp/param_headers.gleam)
+[`param_headers.gleam`](../packages/albedo_ext_mcp/src/albedo_ext_mcp/param_headers.gleam)
 validates `x-mcp-header` annotations and converts call arguments to header
 values. HTTP discovery warns and excludes a tool with invalid annotations. Stdio
 discovery retains that tool without mirrored headers.
@@ -101,11 +101,11 @@ The cache holds atom-keyed maps, not Gleam records. Keep that saved shape
 compatible with existing catalogues. `saved` decodes safely, so it creates the
 cache's atoms first; add any new key to `cache_atoms`. `servers.fingerprint`
 keys each saved catalogue, so keep its term encoding stable as well.
-[`client.gleam`](../packages/albedo_ext_mcp/src/albedo/harness/extensions/mcp/client.gleam)
+[`client.gleam`](../packages/albedo_ext_mcp/src/albedo_ext_mcp/client.gleam)
 owns each connection's process and its stdio port, which it opens, writes and
 reads through [`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam).
 The extension keeps no Erlang.
-[`servers.gleam`](../packages/albedo_ext_mcp/src/albedo/harness/extensions/mcp/servers.gleam)
+[`servers.gleam`](../packages/albedo_ext_mcp/src/albedo_ext_mcp/servers.gleam)
 resolves daemon variables, executables, and the launcher path. A stdio server's
 port unsets every daemon variable except a short safe list, then sets the
 server's own. See `exact_environment` in
@@ -113,22 +113,22 @@ server's own. See `exact_environment` in
 
 ## Preparation and connection ownership
 
-[`preparation.gleam`](../packages/albedo_ext_mcp/src/albedo/harness/extensions/mcp/preparation.gleam)
+[`preparation.gleam`](../packages/albedo_ext_mcp/src/albedo_ext_mcp/preparation.gleam)
 owns cached versus cold discovery and bundle sequencing. A thrown cache save
 closes the newly discovered client and earlier cold clients. Catalogue
 validation precedes watcher and connector allocation. A failed connector handoff
 closes completed connectors and clients still awaiting transfer.
 
-[`connector.gleam`](../packages/albedo_ext_mcp/src/albedo/harness/extensions/mcp/connector.gleam)
+[`connector.gleam`](../packages/albedo_ext_mcp/src/albedo_ext_mcp/connector.gleam)
 owns connection, dial, refresh, waiter, and lifetime decisions. The connector
 process in
-[`connection.gleam`](../packages/albedo_ext_mcp/src/albedo/harness/extensions/mcp/connection.gleam)
+[`connection.gleam`](../packages/albedo_ext_mcp/src/albedo_ext_mcp/connection.gleam)
 owns monitors and attempts, with typed messages. Each dial attempt retains its
 client until client ownership transfer is acknowledged. The connector then
 acknowledges the attempt before answering waiters. Obsolete dial results close
 their own clients. A live connection remains usable during catalogue refresh.
 
-[`watcher.gleam`](../packages/albedo_ext_mcp/src/albedo/harness/extensions/mcp/watcher.gleam)
+[`watcher.gleam`](../packages/albedo_ext_mcp/src/albedo_ext_mcp/watcher.gleam)
 owns reason accumulation, activity coalescing, and completion-relative probe
 backoff. The watcher process in the same module probes offline servers only on
 session activity, without an idle polling timer. Coalesced events retain the
@@ -141,7 +141,7 @@ forced connector termination. Do not interpret connector death alone as
 confirmation that an external process has been reaped. Follow the
 [shared lifecycle rules](contributing.md#preserve-extension-lifecycle-boundaries).
 
-[`owned.gleam`](../packages/albedo_ext_mcp/src/albedo/harness/extensions/mcp/owned.gleam)
+[`owned.gleam`](../packages/albedo_ext_mcp/src/albedo_ext_mcp/owned.gleam)
 starts the connectors and the watcher. Each monitors the preparer and the
 runtime before it initializes. Until the runtime adopts it, it answers only
 adoption and stop, and its business messages stay queued. Only the runtime may
@@ -162,7 +162,7 @@ the bundle's API and these seams, not through process internals.
 `editor-mcp` obtains the editor's session overlay and uses `editor_mcp` routes.
 Its overlay and catalogues live in daemon memory. The editor cannot reuse a
 configured server name. See `editor_extension` and `prepare_editor` in
-[extension.gleam](../packages/albedo_ext_mcp/src/albedo/harness/extensions/mcp/extension.gleam),
+[extension.gleam](../packages/albedo_ext_mcp/src/albedo_ext_mcp/extension.gleam),
 and [ACP](acp.md).
 
 The shared server configuration types live in

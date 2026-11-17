@@ -8,13 +8,13 @@ lookup.
 ## Endpoint
 
 The
-[proxy extension](../packages/albedo_ext_proxy/src/albedo/harness/extensions/proxy/extension.gleam)
+[proxy extension](../packages/albedo_ext_proxy/src/albedo_ext_proxy/extension.gleam)
 admits `GET /extensions/proxy/v1/models`,
 `GET /extensions/proxy/v1/models/{id}`, and
 `POST /extensions/proxy/v1/chat/completions`. The default admission requires the
 daemon token. If `ALBEDO_PROXY_ALLOW_ANONYMOUS` is exactly `1`, these routes use
 local access instead, as defined by
-[`allow_anonymous`](../packages/albedo_ext_proxy/src/albedo/harness/extensions/proxy/extension.gleam).
+[`allow_anonymous`](../packages/albedo_ext_proxy/src/albedo_ext_proxy/extension.gleam).
 
 The models response names entries as `<profile>/<model>`. A profile with a
 custom endpoint lists its saved model. Other profiles use the provider catalog
@@ -30,7 +30,7 @@ need not be listed, as for chat requests; an unknown profile returns 404.
 
 ## Translation
 
-[`chat.from_fields`](../packages/albedo_ext_proxy/src/albedo/harness/extensions/proxy/chat.gleam)
+[`chat.from_fields`](../packages/albedo_ext_proxy/src/albedo_ext_proxy/chat.gleam)
 splits the requested model at the first slash. With no model suffix, the proxy
 uses the profile's saved model. The parser accepts the fields listed by
 `request_fields`, logs unknown fields at debug level, and validates options,
@@ -42,7 +42,7 @@ albedo level
 name is refused with a 400. The level is checked against the efforts the profile
 accepts for its model, the list sessions use: the model's catalogue entry, or
 the Bedrock Converse table for such profiles.
-[`chat.check_effort`](../packages/albedo_ext_proxy/src/albedo/harness/extensions/proxy/chat.gleam)
+[`chat.check_effort`](../packages/albedo_ext_proxy/src/albedo_ext_proxy/chat.gleam)
 refuses an effort that list leaves out, and any effort for a model that takes
 none, with a 400 naming the accepted efforts, before the upstream is called. The
 proxy does not translate efforts: `none` works only for a model whose catalogue
@@ -72,7 +72,7 @@ has no way to turn its thinking off.
 
 ## State
 
-[`chat.carry`](../packages/albedo_ext_proxy/src/albedo/harness/extensions/proxy/chat.gleam)
+[`chat.carry`](../packages/albedo_ext_proxy/src/albedo_ext_proxy/chat.gleam)
 carries provider-specific turn state for replay. The extension replays carried
 turns verbatim only to the profile that produced them. `chat.pack` compresses
 state with

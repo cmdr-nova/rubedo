@@ -40,15 +40,6 @@ albedo@daemon@turn
 albedo@daemon@uploads
 albedo@harness@cache_fade
 albedo@harness@capability_catalog
-albedo@harness@extensions@artifacts@extension
-albedo@harness@extensions@links@extension
-albedo@harness@extensions@memory@extension
-albedo@harness@extensions@memory@files
-albedo@harness@extensions@schedule@extension
-albedo@harness@extensions@schedule@service
-albedo@harness@extensions@skills@extension
-albedo@harness@extensions@skills@service
-albedo@harness@extensions@work@service
 albedo@harness@instruction_files
 albedo@harness@kernel@place
 albedo@harness@kernel@result_view
@@ -69,6 +60,7 @@ albedo_ext_anthropic_api@accounts
 albedo_ext_anthropic_api@extension
 albedo_ext_antigravity@catalog
 albedo_ext_antigravity@extension
+albedo_ext_artifacts@extension
 albedo_ext_bedrock@extension
 albedo_ext_bedrock@wire
 albedo_ext_claude@extension
@@ -76,6 +68,9 @@ albedo_ext_codex@extension
 albedo_ext_github_copilot@catalog
 albedo_ext_github_copilot@extension
 albedo_ext_instructions@extension
+albedo_ext_links@extension
+albedo_ext_memory@extension
+albedo_ext_memory@files
 albedo_ext_memory_ffi
 albedo_ext_mistral@extension
 albedo_ext_openai@fast
@@ -84,7 +79,12 @@ albedo_ext_opencode_go@extension
 albedo_ext_opencode_zen@catalog
 albedo_ext_opencode_zen@extension
 albedo_ext_perplexity@extension
+albedo_ext_schedule@extension
+albedo_ext_schedule@service
+albedo_ext_skills@extension
+albedo_ext_skills@service
 albedo_ext_vertex@extension
+albedo_ext_work@service
 albedo_file
 albedo_file@revision
 albedo_http

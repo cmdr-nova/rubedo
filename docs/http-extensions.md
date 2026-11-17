@@ -40,7 +40,7 @@ creation workspace and parent are immutable after creation. Deletion refuses an
 item with children. Item edits and deletion use the observed `If-Match`.
 
 The
-[work service](../packages/albedo_ext_work/src/albedo/harness/extensions/work/service.gleam)
+[work service](../packages/albedo_ext_work/src/albedo_ext_work/service.gleam)
 owns these operations. OpenAPI defines writable fields, state variants, and text
 bounds.
 
@@ -62,7 +62,7 @@ The paperclip ledger is global. The original topic, title, message, suggestion,
 and origin remain immutable. Human review can acknowledge, reply to, resolve,
 dismiss, or delete an item under its observed validator.
 [Paperclips](../robot-docs/paperclips.md) and the
-[service implementation](../packages/albedo_ext_paperclips/src/albedo/harness/extensions/paperclips/service.gleam)
+[service implementation](../packages/albedo_ext_paperclips/src/albedo_ext_paperclips/service.gleam)
 describe the owners. OpenAPI defines the request and resource fields.
 
 Humans PATCH status to `acknowledged`, `resolved`, or `dismissed`, or supply
@@ -99,7 +99,7 @@ observed `If-Match`.
 A prompt-only edit preserves the next delivery time. Changing the delay resolves
 the next time from commit time. OpenAPI defines the fields and interval bounds.
 The
-[schedule service](../packages/albedo_ext_schedule/src/albedo/harness/extensions/schedule/service.gleam)
+[schedule service](../packages/albedo_ext_schedule/src/albedo_ext_schedule/service.gleam)
 owns validation and updates.
 
 Once jobs disappear after durable delivery. Recurring prompts queue behind
@@ -169,7 +169,7 @@ those routes.
 
 The supported request subset and provider translation belong to
 [the proxy contract](../robot-docs/proxy.md#translation) and the
-[proxy implementation](../packages/albedo_ext_proxy/src/albedo/harness/extensions/proxy/extension.gleam).
+[proxy implementation](../packages/albedo_ext_proxy/src/albedo_ext_proxy/extension.gleam).
 User images must be base64 data URLs. Remote image URLs are not fetched.
 Unsupported fields return a proxy-format error.
 

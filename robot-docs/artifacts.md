@@ -1,7 +1,7 @@
 # Artifacts
 
 Artifacts are versioned web pages stored by the daemon. The
-[artifacts extension](../packages/albedo_ext_artifacts/src/albedo/harness/extensions/artifacts/extension.gleam)
+[artifacts extension](../packages/albedo_ext_artifacts/src/albedo_ext_artifacts/extension.gleam)
 registers the service and Python host routes. The gallery is global and
 artifacts outlive their originating session.
 
@@ -15,7 +15,7 @@ requires the entry file and rejects HTML with root-relative `src` or `href`
 paths.
 
 A title-only update renames the artifact without creating a version. The
-[ledger's `save` implementation](../packages/albedo_ext_artifacts/src/albedo/harness/extensions/artifacts/ledger.gleam)
+[ledger's `save` implementation](../packages/albedo_ext_artifacts/src/albedo_ext_artifacts/ledger.gleam)
 distinguishes that path from saving new files.
 
 Directory uploads skip `.git`, `.DS_Store`, `node_modules`, and `__pycache__`.
@@ -26,29 +26,29 @@ files, asks the host which hashes are missing, and uploads missing content.
 ## Storage
 
 The
-[ledger](../packages/albedo_ext_artifacts/src/albedo/harness/extensions/artifacts/ledger.gleam)
+[ledger](../packages/albedo_ext_artifacts/src/albedo_ext_artifacts/ledger.gleam)
 owns artifact metadata, versions, file manifests, content hashes, state, and
 recorded failures. `valid_path` and `valid_title` validate inputs. `save`
 records a version. The
-[RPC handler](../packages/albedo_ext_artifacts/src/albedo/harness/extensions/artifacts/rpc.gleam)
+[RPC handler](../packages/albedo_ext_artifacts/src/albedo_ext_artifacts/rpc.gleam)
 connects kernel calls to the ledger.
 
 ## Serving and isolation
 
 The
-[service](../packages/albedo_ext_artifacts/src/albedo/harness/extensions/artifacts/service.gleam)
+[service](../packages/albedo_ext_artifacts/src/albedo_ext_artifacts/service.gleam)
 handles artifact requests.
-[`frame.resolve` and `frame.inject`](../packages/albedo_ext_artifacts/src/albedo/harness/extensions/artifacts/frame.gleam)
+[`frame.resolve` and `frame.inject`](../packages/albedo_ext_artifacts/src/albedo_ext_artifacts/frame.gleam)
 resolve files and insert the bridge into HTML before page scripts. The
 [bridge](../priv/artifacts/bridge.js) supplies page integration, including
 persisted state. Artifact pages run in a sandbox with network access, as
 declared in the
-[extension instructions](../packages/albedo_ext_artifacts/src/albedo/harness/extensions/artifacts/extension.gleam).
+[extension instructions](../packages/albedo_ext_artifacts/src/albedo_ext_artifacts/extension.gleam).
 Treat page content as executable code, not as trusted daemon code.
 
 ## Waiting for versions
 
-[`waiting`](../packages/albedo_ext_artifacts/src/albedo/harness/extensions/artifacts/waiting.gleam)
+[`waiting`](../packages/albedo_ext_artifacts/src/albedo_ext_artifacts/waiting.gleam)
 owns the artifact wait policy. Latest-version requests register before
 re-reading the version, wait up to 25 seconds if it has not advanced, then read
 storage again. Saving and deleting publish only after the ledger operation

@@ -2,8 +2,8 @@
 
 import albedo/daemon/core_store
 import albedo/daemon/mail
-import albedo/harness/extensions/webhooks/ledger as webhooks
-import albedo/harness/extensions/webhooks/transfer as webhooks_transfer
+import albedo_ext_webhooks/ledger as webhooks
+import albedo_ext_webhooks/transfer as webhooks_transfer
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/transfer

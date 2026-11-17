@@ -3,7 +3,7 @@
 //// client's stdio port, so these drive the real client against the fake
 //// stdio server and a minimal local HTTP fake.
 
-import albedo/harness/extensions/mcp/client
+import albedo_ext_mcp/client
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Pid, type Subject}
 import gleeunit/should

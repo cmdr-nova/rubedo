@@ -1,0 +1,814 @@
+//// Messages the bot process saw become letters in the session's inbox, by
+//// the ingest rules in robot-docs/discord.md: whitelisted DMs steer a running
+//// turn, configured channels follow their row's delivery, and the rest is
+//// ignored or recorded as a DM request.
+
+import albedo_bytes/scalars
+import albedo_clock
+import albedo_ext_discord/ledger
+import albedo_ext_discord/refs
+import albedo_sdk/input
+import albedo_sdk/letter as mail_value
+import albedo_sdk/mail
+import albedo_sdk/storage
+import albedo_sdk/transfer
+import gleam/bool
+import gleam/dynamic/decode
+import gleam/int
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/result
+import gleam/string
+import sqlight
+
+pub type Author {
+  Author(id: String, username: String, global_name: Option(String), bot: Bool)
+}
+
+pub type Attachment {
+  Attachment(filename: String, url: String)
+}
+
+pub type Reaction {
+  Reaction(
+    id: String,
+    message_id: String,
+    channel_id: String,
+    guild_id: Option(String),
+    guild_name: Option(String),
+    channel_name: Option(String),
+    parent_id: Option(String),
+    author: Author,
+    nick: Option(String),
+    emoji: String,
+    message_author_id: Option(String),
+  )
+}
+
+pub type Message {
+  Message(
+    id: String,
+    channel_id: String,
+    guild_id: Option(String),
+    guild_name: Option(String),
+    channel_name: Option(String),
+    parent_id: Option(String),
+    is_dm: Bool,
+    content: String,
+    timestamp: Option(String),
+    author: Author,
+    nick: Option(String),
+    mentions_me: Bool,
+    reply_to: Option(String),
+    attachments: List(Attachment),
+  )
+}
+
+fn optional_text(
+  name: String,
+  next: fn(Option(String)) -> decode.Decoder(a),
+) -> decode.Decoder(a) {
+  decode.optional_field(name, None, decode.optional(decode.string), next)
+}
+
+pub fn author_decoder() -> decode.Decoder(Author) {
+  use id <- decode.field("id", decode.string)
+  use username <- decode.optional_field("username", "", decode.string)
+  use global_name <- optional_text("global_name")
+  use bot <- decode.optional_field("bot", False, decode.bool)
+  decode.success(Author(id, username, global_name, bot))
+}
+
+pub fn reaction_decoder() -> decode.Decoder(Reaction) {
+  use id <- decode.field("id", decode.string)
+  use message_id <- decode.field("message_id", decode.string)
+  use channel_id <- decode.field("channel_id", decode.string)
+  use guild_id <- optional_text("guild_id")
+  use guild_name <- optional_text("guild_name")
+  use channel_name <- optional_text("channel_name")
+  use parent_id <- optional_text("parent_id")
+  use author <- decode.field("author", author_decoder())
+  use nick <- optional_text("nick")
+  use emoji <- decode.field("emoji", decode.string)
+  use message_author_id <- optional_text("message_author_id")
+  decode.success(Reaction(
+    id,
+    message_id,
+    channel_id,
+    guild_id,
+    guild_name,
+    channel_name,
+    parent_id,
+    author,
+    nick,
+    emoji,
+    message_author_id,
+  ))
+}
+
+pub fn decoder() -> decode.Decoder(Message) {
+  use id <- decode.field("id", decode.string)
+  use channel <- decode.field("channel_id", decode.string)
+  use guild <- optional_text("guild_id")
+  use guild_name <- optional_text("guild_name")
+  use channel_name <- optional_text("channel_name")
+  use parent <- optional_text("parent_id")
+  use is_dm <- decode.optional_field("is_dm", False, decode.bool)
+  use content <- decode.optional_field("content", "", decode.string)
+  use timestamp <- optional_text("timestamp")
+  use author <- decode.field("author", author_decoder())
+  use nick <- optional_text("nick")
+  use mentions_me <- decode.optional_field("mentions_me", False, decode.bool)
+  use reply_to <- optional_text("reply_to")
+  use attachments <- decode.optional_field(
+    "attachments",
+    [],
+    decode.list({
+      use filename <- decode.optional_field("filename", "file", decode.string)
+      use url <- decode.optional_field("url", "", decode.string)
+      decode.success(Attachment(filename, url))
+    }),
+  )
+  decode.success(Message(
+    id,
+    channel,
+    guild,
+    guild_name,
+    channel_name,
+    parent,
+    is_dm,
+    content,
+    timestamp,
+    author,
+    nick,
+    mentions_me,
+    reply_to,
+    attachments,
+  ))
+}
+
+pub fn letter_id(bot: String, message: String) -> String {
+  "discord-" <> bot <> "-" <> message
+}
+
+pub fn reaction_letter_id(bot: String, event: String) -> String {
+  "discord-" <> bot <> "-reaction-" <> event
+}
+
+/// Applies the reaction ingest rules without advancing a message cursor.
+pub fn ingest_reaction(
+  db: storage.Storage,
+  inbox: input.Inbox,
+  bot: String,
+  self_id: Option(String),
+  reaction: Reaction,
+) -> Result(Bool, String) {
+  storage.query(db, fn(connection) {
+    storage.transaction(connection, fn() {
+      use recipient <- result.try(recipient(connection, bot))
+      case recipient {
+        None -> Ok(False)
+        Some(#(session, owner, stored_self)) -> {
+          let self_id = option.or(self_id, stored_self)
+          use <- bool.guard(self_id == Some(reaction.author.id), Ok(False))
+          use delivery <- result.try(reaction_delivery(
+            db,
+            connection,
+            bot,
+            self_id,
+            owner,
+            reaction,
+          ))
+          case delivery {
+            None -> Ok(False)
+            Some(delivery) -> {
+              use channel <- result.try(refs.channel(
+                connection,
+                bot,
+                reaction.channel_id,
+                reaction.channel_name,
+                reaction.guild_name,
+              ))
+              use target <- result.try(refs.message(
+                connection,
+                bot,
+                reaction.channel_id,
+                reaction.message_id,
+                reaction.message_author_id,
+                None,
+                None,
+              ))
+              store_event_letter(
+                db,
+                connection,
+                inbox,
+                reaction_letter_id(bot, reaction.id),
+                session,
+                delivery,
+                reaction_body(reaction, self_id, channel.ref, target),
+              )
+            }
+          }
+        }
+      }
+    })
+  })
+}
+
+fn reaction_delivery(
+  db: storage.Storage,
+  connection: sqlight.Connection,
+  bot: String,
+  self_id: Option(String),
+  owner: String,
+  reaction: Reaction,
+) -> Result(Option(mail_value.Delivery), String) {
+  case reaction.guild_id {
+    None -> {
+      use allowed <- result.try(ledger.whitelisted(
+        connection,
+        bot,
+        owner,
+        reaction.author.id,
+      ))
+      case allowed {
+        True -> Ok(Some(mail_value.Steer))
+        False -> Ok(None)
+      }
+    }
+    Some(_) -> {
+      use config <- result.try(ledger.channel_config(
+        connection,
+        bot,
+        reaction.channel_id,
+        reaction.parent_id,
+      ))
+      case config {
+        None -> Ok(None)
+        Some(config) -> {
+          use allowed <- result.try(reaction_allowed(
+            db,
+            connection,
+            bot,
+            self_id,
+            config.mentions_only,
+            reaction,
+          ))
+          case allowed {
+            False -> Ok(None)
+            True -> {
+              let delivery = case config.delivery {
+                "tool" -> mail_value.Steer
+                _ -> mail_value.AfterTurn
+              }
+              Ok(Some(delivery))
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+fn reaction_allowed(
+  db: storage.Storage,
+  connection: sqlight.Connection,
+  bot: String,
+  self_id: Option(String),
+  mentions_only: Bool,
+  reaction: Reaction,
+) -> Result(Bool, String) {
+  case mentions_only {
+    False -> Ok(True)
+    True -> {
+      let authored_by_bot = case reaction.message_author_id, self_id {
+        Some(author), Some(bot_id) -> author == bot_id
+        _, _ -> False
+      }
+      case authored_by_bot {
+        True -> Ok(True)
+        False ->
+          mail.statuses_in(db, connection, [
+            letter_id(bot, reaction.message_id),
+          ])
+          |> result.map(
+            list.any(_, fn(letter) { option.is_some(letter.delivered_at) }),
+          )
+      }
+    }
+  }
+}
+
+/// Applies the ingest rules to one message in one store transaction and
+/// answers the letter it stored, for the caller to deliver after commit.
+/// `self_id` is the bot user from READY when the live process knows it.
+pub fn ingest(
+  db: storage.Storage,
+  inbox: input.Inbox,
+  bot: String,
+  self_id: Option(String),
+  message: Message,
+) -> Result(Bool, String) {
+  storage.query(db, fn(connection) {
+    storage.transaction(connection, fn() {
+      use found <- result.try(recipient(connection, bot))
+      case found {
+        None -> Ok(False)
+        Some(#(session, owner, stored_self)) -> {
+          let self_id = option.or(self_id, stored_self)
+          let own = Some(message.author.id) == self_id
+          case message.is_dm {
+            True ->
+              direct(db, connection, inbox, bot, session, owner, own, message)
+            False -> guild(db, connection, inbox, bot, session, own, message)
+          }
+        }
+      }
+    })
+  })
+}
+
+fn recipient(
+  connection: sqlight.Connection,
+  bot: String,
+) -> Result(Option(#(String, String, Option(String))), String) {
+  storage.rows(
+    connection,
+    "SELECT session,owner_id,user_id FROM discord_bots WHERE id=?",
+    [sqlight.text(bot)],
+    {
+      use session <- decode.field(0, decode.string)
+      use owner <- decode.field(1, decode.string)
+      use user <- decode.field(2, decode.optional(decode.string))
+      decode.success(#(session, owner, user))
+    },
+  )
+  |> result.map(fn(rows) {
+    case rows {
+      [] -> None
+      [row, ..] -> Some(row)
+    }
+  })
+}
+
+fn direct(
+  db: storage.Storage,
+  connection: sqlight.Connection,
+  inbox: input.Inbox,
+  bot: String,
+  session: String,
+  owner: String,
+  own: Bool,
+  message: Message,
+) -> Result(Bool, String) {
+  use allowed <- result.try(ledger.whitelisted(
+    connection,
+    bot,
+    owner,
+    message.author.id,
+  ))
+  case own, allowed {
+    True, _ -> {
+      // The bot's own DM lands in a channel it may already know.
+      use known <- result.try(known_channel(connection, bot, message.channel_id))
+      case known {
+        True -> ledger.advance(connection, bot, message.channel_id, message.id)
+        False -> Ok(Nil)
+      }
+      |> result.replace(False)
+    }
+    False, True -> {
+      use _ <- result.try(ledger.advance(
+        connection,
+        bot,
+        message.channel_id,
+        message.id,
+      ))
+      store_letter(
+        db,
+        connection,
+        inbox,
+        bot,
+        session,
+        mail_value.Steer,
+        message,
+      )
+    }
+    False, False ->
+      ledger.refuse(
+        connection,
+        bot,
+        message.author.id,
+        message.author.username,
+        message.content,
+      )
+      |> result.replace(False)
+  }
+}
+
+fn known_channel(
+  connection: sqlight.Connection,
+  bot: String,
+  channel: String,
+) -> Result(Bool, String) {
+  storage.rows(
+    connection,
+    "SELECT 1 FROM discord_cursors WHERE bot=? AND channel_id=?",
+    [sqlight.text(bot), sqlight.text(channel)],
+    decode.success(Nil),
+  )
+  |> result.map(fn(rows) { rows != [] })
+}
+
+fn guild(
+  db: storage.Storage,
+  connection: sqlight.Connection,
+  inbox: input.Inbox,
+  bot: String,
+  session: String,
+  own: Bool,
+  message: Message,
+) -> Result(Bool, String) {
+  use config <- result.try(ledger.channel_config(
+    connection,
+    bot,
+    message.channel_id,
+    message.parent_id,
+  ))
+  case config {
+    None -> Ok(False)
+    Some(config) -> {
+      use _ <- result.try(ledger.advance(
+        connection,
+        bot,
+        message.channel_id,
+        message.id,
+      ))
+      case own || { config.mentions_only && !message.mentions_me } {
+        True -> Ok(False)
+        False -> {
+          let delivery = case config.delivery {
+            "tool" -> mail_value.Steer
+            _ -> mail_value.AfterTurn
+          }
+          store_letter(db, connection, inbox, bot, session, delivery, message)
+        }
+      }
+    }
+  }
+}
+
+/// A message delivered once already (a catch-up replay) stores nothing; nor
+/// does one past the session's full inbox.
+fn store_letter(
+  db: storage.Storage,
+  connection: sqlight.Connection,
+  inbox: input.Inbox,
+  bot: String,
+  session: String,
+  delivery: mail_value.Delivery,
+  message: Message,
+) -> Result(Bool, String) {
+  use channel <- result.try(refs.channel(
+    connection,
+    bot,
+    message.channel_id,
+    message.channel_name,
+    message.guild_name,
+  ))
+  use number <- result.try(
+    refs.message(
+      connection,
+      bot,
+      message.channel_id,
+      message.id,
+      Some(message.author.id),
+      Some(author_name(message)),
+      excerpt(message),
+    )
+    |> result.map(fn(met) { met.number }),
+  )
+  use reply <- result.try(case message.is_dm, message.reply_to {
+    False, Some(target) ->
+      refs.message(
+        connection,
+        bot,
+        message.channel_id,
+        target,
+        None,
+        None,
+        None,
+      )
+      |> result.map(fn(met) { Some(met.number) })
+    _, _ -> Ok(None)
+  })
+  store_event_letter(
+    db,
+    connection,
+    inbox,
+    letter_id(bot, message.id),
+    session,
+    delivery,
+    body(message, channel.ref, number, reply),
+  )
+}
+
+fn store_event_letter(
+  db: storage.Storage,
+  connection: sqlight.Connection,
+  inbox: input.Inbox,
+  id: String,
+  session: String,
+  delivery: mail_value.Delivery,
+  body: String,
+) -> Result(Bool, String) {
+  // A letter the daemon this session moved from delivered after its export
+  // counts as delivered here too (`transfers.record_occurrences`).
+  use posted <- result.try(mail.statuses_in(db, connection, [id]))
+  use <- bool.guard(posted != [], Ok(False))
+  use moved <- result.try(transfer.occurred_in(
+    db,
+    connection,
+    transfer.Letter,
+    "",
+    id,
+  ))
+  case moved {
+    Some(_) -> Ok(False)
+    None ->
+      case
+        inbox.post_in(
+          connection,
+          input.Input(
+            session,
+            input.Outside("discord"),
+            mail_value.Event,
+            body,
+            body,
+            delivery,
+            input.Once(id),
+          ),
+        )
+      {
+        Ok(stored) -> Ok(stored)
+        Error(input.Full) -> Ok(False)
+        Error(input.Failed(reason)) -> Error(reason)
+      }
+  }
+}
+
+fn reaction_body(
+  reaction: Reaction,
+  self_id: Option(String),
+  channel: Int,
+  target: refs.Message,
+) -> String {
+  let in_guild = option.is_some(reaction.guild_id)
+  let name = display_name(reaction.author, reaction.nick, !in_guild)
+  let mine = case self_id {
+    Some(bot) -> target.author_id == Some(bot)
+    None -> False
+  }
+  let whose = case mine, target.author {
+    True, _ -> "your message"
+    False, Some(author) -> author <> "'s message"
+    False, None -> "message"
+  }
+  let quoted = case target.excerpt {
+    Some(text) -> ": \"" <> text <> "\""
+    None -> ""
+  }
+  place(True, in_guild, reaction.channel_name, reaction.guild_name, channel)
+  <> " "
+  <> person(reaction.author, name)
+  <> " reacted "
+  <> reaction.emoji
+  <> " to "
+  <> whose
+  <> " "
+  <> int.to_string(target.number)
+  <> quoted
+  <> " · "
+  <> local_stamp(None, albedo_clock.system_ms())
+}
+
+/// When a message was sent, in the daemon machine's local time with its
+/// offset ("10:37am UTC-4"), dated when it was not today; `now_ms` stands in
+/// for a missing timestamp.
+pub fn local_stamp(sent: Option(String), now_ms: Int) -> String {
+  let ms = case sent {
+    Some(text) -> albedo_clock.parse_rfc3339(text) |> result.unwrap(now_ms)
+    None -> now_ms
+  }
+  let albedo_clock.LocalParts(date, #(hour, minute, _), _, offset) =
+    albedo_clock.local_parts(ms)
+  let #(year, month_number, day) = date
+  let today = albedo_clock.local_parts(now_ms).date
+  let prefix = case date == today, year == today.0 {
+    True, _ -> ""
+    False, True -> month(month_number) <> " " <> int.to_string(day) <> " "
+    False, False ->
+      month(month_number)
+      <> " "
+      <> int.to_string(day)
+      <> " "
+      <> int.to_string(year)
+      <> " "
+  }
+  prefix <> time_text(hour, minute, offset)
+}
+
+fn two(value: Int) -> String {
+  string.pad_start(int.to_string(value), 2, "0")
+}
+
+fn month(value: Int) -> String {
+  case value {
+    1 -> "Jan"
+    2 -> "Feb"
+    3 -> "Mar"
+    4 -> "Apr"
+    5 -> "May"
+    6 -> "Jun"
+    7 -> "Jul"
+    8 -> "Aug"
+    9 -> "Sep"
+    10 -> "Oct"
+    11 -> "Nov"
+    _ -> "Dec"
+  }
+}
+
+fn time_text(hour: Int, minute: Int, offset: Int) -> String {
+  let half = case hour < 12 {
+    True -> "am"
+    False -> "pm"
+  }
+  let hour = case hour % 12 {
+    0 -> 12
+    hour_12 -> hour_12
+  }
+  int.to_string(hour) <> ":" <> two(minute) <> half <> " " <> zone(offset)
+}
+
+fn zone(minutes: Int) -> String {
+  case minutes {
+    0 -> "UTC"
+    _ -> {
+      let sign = case minutes < 0 {
+        True -> "-"
+        False -> "+"
+      }
+      let minutes = int.absolute_value(minutes)
+      "UTC"
+      <> sign
+      <> int.to_string(minutes / 60)
+      <> case minutes % 60 {
+        0 -> ""
+        rest -> ":" <> two(rest)
+      }
+    }
+  }
+}
+
+/// The leading `[discord …]` of an event: where it happened, and the
+/// channel's handle for answering there.
+fn place(
+  reaction: Bool,
+  in_guild: Bool,
+  name: Option(String),
+  guild: Option(String),
+  channel: Int,
+) -> String {
+  let handle = refs.handle(channel)
+  case in_guild, reaction {
+    False, False -> "[discord dm · " <> handle <> "]"
+    False, True -> "[discord dm reaction · " <> handle <> "]"
+    True, _ ->
+      "[discord "
+      <> case reaction {
+        True -> "reaction "
+        False -> ""
+      }
+      <> case name {
+        Some(name) -> "#" <> name
+        None -> "a channel"
+      }
+      <> " in "
+      <> option.unwrap(guild, "a server")
+      <> " · "
+      <> handle
+      <> "]"
+  }
+}
+
+/// The name a person goes by where they spoke: their server nickname, else
+/// the account's display name. Nothing in a DM but the display name.
+fn display_name(
+  author: Author,
+  nick: Option(String),
+  dm: Bool,
+) -> Option(String) {
+  case dm {
+    True -> author.global_name
+    False -> option.or(nick, author.global_name)
+  }
+}
+
+/// `@username (name, bot)`; the parenthesis holds only what there is.
+fn person(author: Author, name: Option(String)) -> String {
+  let parenthesis = case name, author.bot {
+    None, False -> ""
+    None, True -> " (bot)"
+    Some(name), False -> " (" <> name <> ")"
+    Some(name), True -> " (" <> name <> ", bot)"
+  }
+  "@" <> author.username <> parenthesis
+}
+
+/// What a message's author is called in the session's view: the name they go
+/// by in that place, else their username.
+pub fn author_name(message: Message) -> String {
+  display_name(message.author, message.nick, message.is_dm)
+  |> option.unwrap(message.author.username)
+}
+
+const excerpt_limit = 80
+
+/// A line of at most `excerpt_limit` scalars standing for `text`; None when
+/// there is nothing to show.
+pub fn preview(text: String) -> Option(String) {
+  let line =
+    text
+    |> string.replace("\n", " ")
+    |> string.replace("\r", " ")
+    |> string.replace("\t", " ")
+    |> string.split(" ")
+    |> list.filter(fn(word) { word != "" })
+    |> string.join(" ")
+  case line {
+    "" -> None
+    _ ->
+      case scalars.length(line) > excerpt_limit {
+        True -> Some(scalars.take(line, excerpt_limit) <> "…")
+        False -> Some(line)
+      }
+  }
+}
+
+pub fn excerpt(message: Message) -> Option(String) {
+  case preview(message.content), message.attachments {
+    None, [first, ..] -> Some("[" <> first.filename <> "]")
+    shown, _ -> shown
+  }
+}
+
+/// Content past this many scalars is cut, well inside mail's body limit.
+const content_limit = 16_384
+
+/// The text the session reads inside its `<event>` block. `channel` is the
+/// channel's handle, `number` the message's number there, and `reply` the
+/// number of the message it answers.
+pub fn body(
+  message: Message,
+  channel: Int,
+  number: Int,
+  reply: Option(Int),
+) -> String {
+  let name = display_name(message.author, message.nick, message.is_dm)
+  let reply = case reply {
+    Some(target) -> " · reply to " <> int.to_string(target)
+    None -> ""
+  }
+  let header =
+    place(
+      False,
+      !message.is_dm,
+      message.channel_name,
+      message.guild_name,
+      channel,
+    )
+    <> " "
+    <> person(message.author, name)
+    <> " · message "
+    <> int.to_string(number)
+    <> reply
+    <> " · "
+    <> local_stamp(message.timestamp, albedo_clock.system_ms())
+  let content = case message.content {
+    "" -> "(no text)"
+    text ->
+      case scalars.length(text) > content_limit {
+        True -> scalars.take(text, content_limit) <> "\n[truncated]"
+        False -> text
+      }
+  }
+  [
+    header,
+    content,
+    ..list.map(message.attachments, fn(item) {
+      "attachment: " <> item.filename <> " " <> item.url
+    })
+  ]
+  |> string.join("\n")
+}

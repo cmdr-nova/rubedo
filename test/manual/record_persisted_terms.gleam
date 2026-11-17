@@ -12,12 +12,12 @@
 
 import albedo/daemon/operations
 import albedo/daemon/turn
-import albedo/harness/extensions/mcp/catalogue
-import albedo/harness/extensions/memory/files as memory_files
 import albedo/harness/kernel as python
 import albedo/harness/kernel/cell_codec
 import albedo/harness/kernel/cell_status
 import albedo_bytes/term_codec
+import albedo_ext_mcp/catalogue
+import albedo_ext_memory/files as memory_files
 import albedo_file
 import albedo_model as types
 import albedo_sdk/image_codec

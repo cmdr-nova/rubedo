@@ -13,8 +13,6 @@ import albedo/daemon/moves
 import albedo/daemon/transcript_text
 import albedo/harness/extension/composition
 import albedo/harness/extension/selection
-import albedo/harness/extensions/agents/sessions as agent_sessions
-import albedo/harness/extensions/mcp/extension as mcp
 import albedo/harness/kernel
 import albedo/harness/kernel/base
 import albedo/harness/kernel/jobs
@@ -22,6 +20,8 @@ import albedo/harness/kernel/journal
 import albedo/harness/kernel/resources
 import albedo/harness/locations
 import albedo/harness/worktree
+import albedo_ext_agents/sessions as agent_sessions
+import albedo_ext_mcp/extension as mcp
 import albedo_lcm/graph
 import albedo_model as types
 import albedo_sdk/capabilities

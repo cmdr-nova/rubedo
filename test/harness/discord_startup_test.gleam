@@ -4,9 +4,9 @@
 
 import albedo/daemon/core_store
 import albedo/daemon/mail
-import albedo/harness/extensions/discord/ledger
-import albedo/harness/extensions/discord/manager
-import albedo/harness/extensions/discord/owner
+import albedo_ext_discord/ledger
+import albedo_ext_discord/manager
+import albedo_ext_discord/owner
 import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/erlang/process.{type Pid, type Subject}

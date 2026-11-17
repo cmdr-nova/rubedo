@@ -58,28 +58,28 @@ pub fn main() {
     root,
     core_extension_import.rule,
     "src/albedo/daemon/mail.gleam",
-    "import albedo/harness/extensions/mcp/extension\nimport albedo_sdk/http",
+    "import albedo_ext_mcp/extension\nimport albedo_sdk/http",
     1,
   )
   check_at(
     root,
     core_extension_import.rule,
     "src/albedo_sdk/command.gleam",
-    "import albedo/harness/extensions/skills/catalog",
+    "import albedo_ext_skills/catalog",
     1,
   )
   check_at(
     root,
     core_extension_import.rule,
     "src/albedo/harness/extensions.gleam",
-    "import albedo/harness/extensions/run/extension",
+    "import albedo_ext_run/extension",
     1,
   )
   check_at(
     root,
     core_extension_import.rule,
     "test/core_copy.gleam",
-    "import albedo/harness/extensions/run/jobs as copied",
+    "import albedo_ext_run/jobs as copied",
     0,
   )
   check_at(

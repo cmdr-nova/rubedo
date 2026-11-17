@@ -57,7 +57,7 @@ unreadable_cache(Home) ->
 
 webhook_headers() ->
     [
-        false = 'albedo@harness@extensions@webhooks@ledger':verify(<<>>, Header, <<>>, <<>>)
+        false = 'albedo_ext_webhooks@ledger':verify(<<>>, Header, <<>>, <<>>)
      || Header <- [nil, [], #{}, 12]
     ],
     nil.

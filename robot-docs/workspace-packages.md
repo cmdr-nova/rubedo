@@ -345,12 +345,13 @@ such as
 [`albedo_ext_checklist`](../packages/albedo_ext_checklist/src/albedo_ext_checklist.gleam),
 exports the constructors the registry installs.
 
-The tool and provider extensions use their package's module prefix: the source
-`packages/albedo_ext_checklist/src/albedo_ext_checklist/ledger.gleam` defines
-`albedo_ext_checklist/ledger`, compiled as `albedo_ext_checklist@ledger`. The
-remaining batches still use `albedo/harness/extensions/<dir>/`. Each rename
-updates the boot and ready lists, probes and lint paths, while preserving
-constructor tags, field order, arity and preloads. Run the
+The tool, provider and feature extensions use their package's module prefix: the
+source `packages/albedo_ext_checklist/src/albedo_ext_checklist/ledger.gleam`
+defines `albedo_ext_checklist/ledger`, compiled as
+`albedo_ext_checklist@ledger`. The compaction extensions still use
+`albedo/harness/extensions/<dir>/`. Each rename updates the boot and ready
+lists, probes and lint paths, while preserving constructor tags, field order,
+arity and preloads. Run the
 [persisted-term checks](migrations.md#persisted-terms) without re-recording
 fixtures. An extension's Erlang binding is the exception: it sits at the top of
 its package's `src/` and takes the package's name, as memory's

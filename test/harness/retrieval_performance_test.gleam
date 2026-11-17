@@ -6,8 +6,8 @@ import albedo_sdk/session_info
 
 import albedo/daemon/conversation
 import albedo/daemon/transcript_text
-import albedo/harness/extensions/agents/sessions
 import albedo/harness/runtime
+import albedo_ext_agents/sessions
 import albedo_lcm/graph
 import albedo_model as types
 import albedo_sdk/history

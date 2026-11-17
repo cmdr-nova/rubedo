@@ -320,7 +320,7 @@ pub fn main() {
     root,
     table_ownership.rule,
     [],
-    "src/albedo/harness/extensions/links/ledger.gleam",
+    "src/albedo_ext_links/ledger.gleam",
     "pub const tables = [\"workspace_links\"]",
     0,
   )

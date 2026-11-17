@@ -2,9 +2,9 @@
 //// daemon API. A synthetic registry must exercise the real Python tool,
 //// admission, reference resolution and publication without loading Codex.
 
-import albedo/harness/extensions/imagegen/extension as imagegen_extension
 import albedo/harness/kernel/cell_status
 import albedo/harness/runtime
+import albedo_ext_imagegen/extension as imagegen_extension
 import albedo_sdk/extension
 import albedo_sdk/imagegen
 import gleam/erlang/process

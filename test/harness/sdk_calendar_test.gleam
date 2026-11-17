@@ -1,8 +1,8 @@
 //// Calendar and stamp edge cases need fixed instants and separate timezone VMs.
 //// These bytes appear in cached memory prefixes and message metadata.
 
-import albedo/harness/extensions/discord/ingest
 import albedo_clock
+import albedo_ext_discord/ingest
 import albedo_lcm/graph
 import gleam/option.{None, Some}
 

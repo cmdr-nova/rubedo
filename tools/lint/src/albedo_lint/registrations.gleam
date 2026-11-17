@@ -51,7 +51,7 @@ pub type Allowed {
 const sdk = "packages/albedo_sdk/src/albedo_sdk/"
 
 const discord_manager =
-  "packages/albedo_ext_discord/src/albedo/harness/extensions/discord/manager.gleam"
+  "packages/albedo_ext_discord/src/albedo_ext_discord/manager.gleam"
 
 const clock = "packages/albedo_clock/src/albedo_clock.gleam"
 

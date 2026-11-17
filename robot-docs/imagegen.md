@@ -5,7 +5,7 @@ editing raster images. Driver extensions contribute `ImagegenPlugin` providers.
 Codex supplies the built-in driver through ChatGPT sign-in. The shared interface
 and the driver can be enabled independently.
 
-[`extensions/imagegen/extension.gleam`](../packages/albedo_ext_imagegen/src/albedo/harness/extensions/imagegen/extension.gleam)
+[`extensions/imagegen/extension.gleam`](../packages/albedo_ext_imagegen/src/albedo_ext_imagegen/extension.gleam)
 owns host routes, driver selection, reference resolution, and response bounds.
 [`imagegen.py`](../priv/python/albedo_plugins/imagegen.py) owns local reference
 reads and output publication. See [plugins](plugins.md#image-generation-drivers)
@@ -81,7 +81,7 @@ retry an interrupted, cancelled, or uncertain call, and do not change drivers as
 a fallback. Re-running the Python expression creates a new call identity and can
 submit another request. The admission map is not durable idempotency.
 
-[`imagegen/calls`](../packages/albedo_ext_imagegen/src/albedo/harness/extensions/imagegen/calls.gleam)
+[`imagegen/calls`](../packages/albedo_ext_imagegen/src/albedo_ext_imagegen/calls.gleam)
 owns bounded admission and cancellable workers. The kernel's existing
 [host-call ledger](kernel.md#session-layer) owns replay decisions across
 reattachment. A worker ending locally cannot undo an already submitted upstream

@@ -2,8 +2,8 @@
 //// Explicit timestamps exercise exact due boundaries without a wall-clock race.
 
 import albedo/daemon/core_store
-import albedo/harness/extensions/schedule/extension as schedule
-import albedo/harness/extensions/schedule/ledger
+import albedo_ext_schedule/extension as schedule
+import albedo_ext_schedule/ledger
 import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/option.{None, Some}

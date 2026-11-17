@@ -9,22 +9,22 @@ import albedo_sdk/session_info
 import albedo/daemon/conversation
 import albedo/daemon/transfer as core_transfer
 import albedo/daemon/transfers
-import albedo/harness/extensions/artifacts/ledger as artifacts
-import albedo/harness/extensions/artifacts/transfer as artifacts_transfer
 import albedo/harness/extensions/lcm/transfer as lcm_transfer
-import albedo/harness/extensions/memory/extension as memory
-import albedo/harness/extensions/memory/files as memory_files
-import albedo/harness/extensions/paperclips/ledger as paperclips
-import albedo/harness/extensions/paperclips/transfer as paperclips_transfer
-import albedo/harness/extensions/schedule/extension as schedule
-import albedo/harness/extensions/schedule/ledger as schedules
-import albedo/harness/extensions/schedule/transfer as schedule_transfer
-import albedo/harness/extensions/work/ledger as work
-import albedo/harness/extensions/work/transfer as work_transfer
 import albedo/harness/kernel/journal as cells
 import albedo/harness/runtime
 import albedo/harness/worktree
 import albedo/transfer/codec
+import albedo_ext_artifacts/ledger as artifacts
+import albedo_ext_artifacts/transfer as artifacts_transfer
+import albedo_ext_memory/extension as memory
+import albedo_ext_memory/files as memory_files
+import albedo_ext_paperclips/ledger as paperclips
+import albedo_ext_paperclips/transfer as paperclips_transfer
+import albedo_ext_schedule/extension as schedule
+import albedo_ext_schedule/ledger as schedules
+import albedo_ext_schedule/transfer as schedule_transfer
+import albedo_ext_work/ledger as work
+import albedo_ext_work/transfer as work_transfer
 import albedo_lcm/graph
 import albedo_model as types
 import albedo_sdk/extension

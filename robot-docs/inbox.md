@@ -143,7 +143,7 @@ turn posts `event` rows that `wait`. A resting session starts a turn for
 The registry's dispatcher delivers scheduled prompts on its tick. It asks the
 `due` callback of every declared extension's `SchedulePlugin`, quarantined ones
 included, for occurrences due now. Core reads them with `runtime.schedules`. The
-[schedule extension](../packages/albedo_ext_schedule/src/albedo/harness/extensions/schedule/extension.gleam)
+[schedule extension](../packages/albedo_ext_schedule/src/albedo_ext_schedule/extension.gleam)
 answers from its own table. For each occurrence the dispatcher checks the
 session's move state and calls the occurrence's `advance` in the same
 transaction that posts the prompt. A failed `due` read is logged and the next
@@ -268,7 +268,7 @@ turn is running".
 ## Managing the queue
 
 The mail extension serves the queue in
-[`mail/queue.gleam`](../packages/albedo_ext_mail/src/albedo/harness/extensions/mail/queue.gleam),
+[`mail/queue.gleam`](../packages/albedo_ext_mail/src/albedo_ext_mail/queue.gleam),
 and `/queue` opens it. The terminal client shows it as a page with drop
 (`ctrl+x`), move to the front (`ctrl+t`), and clear actions. The web client's
 queue panel uses the same routes. [The OpenAPI document](../docs/openapi.yaml)

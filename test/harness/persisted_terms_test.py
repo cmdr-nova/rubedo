@@ -41,8 +41,8 @@ DECODERS = {
     "transcript-list": (f"'albedo_sdk@transcript_codec':unpack_list(Bytes, {READ})"),
     "cell": f"'albedo@harness@kernel@cell_codec':unpack(Bytes, {READ})",
     "cell-trace": "'albedo@harness@kernel@cell_codec':unpack_trace(Bytes)",
-    "mcp": "'albedo@harness@extensions@mcp@catalogue':saved({some, Bytes})",
-    "memory": "'albedo@harness@extensions@memory@files':decode_receipt(Bytes)",
+    "mcp": "'albedo_ext_mcp@catalogue':saved({some, Bytes})",
+    "memory": "'albedo_ext_memory@files':decode_receipt(Bytes)",
     # The index is read beside a catalog of the revision it names. The
     # catalog is not JSON, so only the index can answer.
     "models-index": (

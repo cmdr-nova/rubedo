@@ -4,8 +4,8 @@
 //// here against the tables.
 
 import albedo/daemon/core_store
-import albedo/harness/extensions/discord/ingest
-import albedo/harness/extensions/discord/refs
+import albedo_ext_discord/ingest
+import albedo_ext_discord/refs
 import albedo_sdk/store
 import gleam/option.{None, Some}
 import gleam/result

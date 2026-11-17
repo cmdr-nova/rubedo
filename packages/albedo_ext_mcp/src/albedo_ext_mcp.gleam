@@ -2,7 +2,7 @@
 //// extension registry (`albedo/harness/extensions`) installs, and the
 //// registry imports only this module.
 
-import albedo/harness/extensions/mcp/extension as mcp
+import albedo_ext_mcp/extension as mcp
 import albedo_sdk/extension
 
 pub fn configured_extension() -> extension.Extension {

@@ -2,7 +2,7 @@
 //// deadline under keepalive comments, and a refusal before connecting, need
 //// a server whose timing the fake E2E provider does not control.
 
-import albedo/harness/extensions/mcp/http as mcp_http
+import albedo_ext_mcp/http as mcp_http
 import albedo_http
 import albedo_model as types
 import albedo_model/refusal

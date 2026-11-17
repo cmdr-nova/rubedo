@@ -170,7 +170,7 @@ class TableOwnershipTests(unittest.TestCase):
             {
                 self.OWNER[0]: self.OWNER[1],
                 "src/albedo/daemon/storage.gleam": 'pub const q = "SELECT id FROM cells"\n',
-                "src/albedo/harness/extensions/mail/ledger.gleam": 'pub const q = "DELETE FROM\n  cells WHERE id = ?"\n',
+                "src/albedo_ext_mail/ledger.gleam": 'pub const q = "DELETE FROM\n  cells WHERE id = ?"\n',
             }
         )
         self.assertEqual(
@@ -183,8 +183,8 @@ class TableOwnershipTests(unittest.TestCase):
             # does not declare.
             [
                 ("src/albedo/daemon/storage.gleam", 1),
-                ("src/albedo/harness/extensions/mail/ledger.gleam", 1),
-                ("src/albedo/harness/extensions/mail/ledger.gleam", 1),
+                ("src/albedo_ext_mail/ledger.gleam", 1),
+                ("src/albedo_ext_mail/ledger.gleam", 1),
             ],
         )
 

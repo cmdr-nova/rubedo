@@ -1,8 +1,8 @@
 //// Mailbox coalescing and clock-dependent recovery cannot be ordered through
 //// session E2E. These tests keep activity and turn-end boundaries deterministic.
 
-import albedo/harness/extensions/mcp/owned
-import albedo/harness/extensions/mcp/watcher
+import albedo_ext_mcp/owned
+import albedo_ext_mcp/watcher
 import albedo_sdk/extension
 import gleam/erlang/process
 import gleam/list

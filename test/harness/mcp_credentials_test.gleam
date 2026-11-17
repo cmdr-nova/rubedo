@@ -1,5 +1,5 @@
 // Private regular-file validation guards symlink and permissions attacks on MCP credentials.
-import albedo/harness/extensions/mcp/secrets
+import albedo_ext_mcp/secrets
 import gleam/dynamic
 import gleeunit/should
 

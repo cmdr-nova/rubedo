@@ -2,12 +2,12 @@
 //// can't catch a mismatch with what they really write (.jj/repo, --git-common-dir, porcelain).
 
 import albedo/daemon/core_store
-import albedo/harness/extensions/work/extension as work_extension
-import albedo/harness/extensions/work/ledger as work
 import albedo/harness/local_run
 import albedo/harness/worktree
 import albedo_ext_git/extension as git
 import albedo_ext_jj/extension as jj
+import albedo_ext_work/extension as work_extension
+import albedo_ext_work/ledger as work
 import albedo_sdk/extension
 import albedo_sdk/follow
 import albedo_sdk/settings

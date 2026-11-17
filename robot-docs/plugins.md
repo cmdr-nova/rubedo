@@ -86,10 +86,8 @@ the callback for later calls. Calls already running keep their captured context,
 including the old workspace while a family move is deferred.
 
 Routes that need only these values can be static `ToolPlugin` contributions, as
-in
-[work](../packages/albedo_ext_work/src/albedo/harness/extensions/work/extension.gleam)
-and
-[paperclips](../packages/albedo_ext_paperclips/src/albedo/harness/extensions/paperclips/extension.gleam).
+in [work](../packages/albedo_ext_work/src/albedo_ext_work/extension.gleam) and
+[paperclips](../packages/albedo_ext_paperclips/src/albedo_ext_paperclips/extension.gleam).
 Use `context.workspace` for their loaded workspace. The database's desired
 workspace and the process working directory can differ from it.
 
@@ -303,9 +301,8 @@ enabled globally. Session selection does not control these routes. The
 admission policy before calling its handler. After a successful feature write,
 use the supplied `Daemon.invalidate` callback to notify clients. A route that
 acts on a session its path names, such as the
-[run jobs](../packages/albedo_ext_run/src/albedo/harness/extensions/run/service.gleam)
-and
-[mail queue](../packages/albedo_ext_mail/src/albedo/harness/extensions/mail/queue.gleam)
+[run jobs](../packages/albedo_ext_run/src/albedo_ext_run/service.gleam) and
+[mail queue](../packages/albedo_ext_mail/src/albedo_ext_mail/queue.gleam)
 routes, reaches that session's state through `Daemon.session_state(id)`. A
 missing session answers `session unavailable`. See the
 [session data and effects contract](extensions.md#session-data-and-effects).

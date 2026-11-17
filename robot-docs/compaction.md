@@ -62,7 +62,7 @@ one compaction and resends it.
 The `/compact` command can retain the active strategy or switch to
 `snapcompact`, `rolling`, `coding-lcm`, or `persistent-agent`. The command
 describes an idle session and preserves the transcript. See
-[`commands/extension.gleam`](../packages/albedo_ext_commands/src/albedo/harness/extensions/commands/extension.gleam).
+[`commands/extension.gleam`](../packages/albedo_ext_commands/src/albedo_ext_commands/extension.gleam).
 
 [`snapcompact`](../packages/albedo_ext_snapcompact/src/albedo/harness/extensions/snapcompact/extension.gleam)
 can represent earlier conversation as rendered frames or serialized text, with a
@@ -188,7 +188,7 @@ Consumers must handle failure as well as progress. A compacted request is a
 projection, not a replacement for the durable transcript.
 
 The
-[notes layer](../packages/albedo_ext_notes/src/albedo/harness/extensions/notes/extension.gleam)
+[notes layer](../packages/albedo_ext_notes/src/albedo_ext_notes/extension.gleam)
 can rewrite notes when newly evicted history extends beyond its saved cut. A
 summarizer failure keeps the previous notes and adds a failure observation.
 Configuration, storage reads, or saving rewritten notes can still fail

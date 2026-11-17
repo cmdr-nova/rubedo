@@ -1,6 +1,6 @@
 -module(albedo_mcp_catalogue_test_support).
 -export([legacy_v2_cache/0, fresh_node_reads_v2_cache/0]).
--define(CATALOGUE, 'albedo@harness@extensions@mcp@catalogue').
+-define(CATALOGUE, 'albedo_ext_mcp@catalogue').
 
 %% A pre-migration cache, including header paths and every summary kind. This
 %% guards upgrades and rollback, which live discovery scenarios cannot cover.
@@ -30,7 +30,7 @@ legacy_v2_cache() ->
         json:decode(?CATALOGUE:definitions(Operations)),
     Schema = maps:get(schema, Operation),
     [{operation, _, _, _, _, _, _, _, Headers}] = Operations,
-    [{<<"Mcp-Param-Count">>, <<"7">>}] = 'albedo@harness@extensions@mcp@param_headers':values(
+    [{<<"Mcp-Param-Count">>, <<"7">>}] = 'albedo_ext_mcp@param_headers':values(
         Headers, #{<<"nested">> => #{<<"count">> => 7}}
     ),
     none = ?CATALOGUE:saved({some, <<"not an external term">>}),

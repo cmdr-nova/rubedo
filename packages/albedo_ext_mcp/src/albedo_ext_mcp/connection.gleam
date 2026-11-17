@@ -1,0 +1,540 @@
+//// One server's connection for one prepared bundle: an owned process that
+//// holds the server's client, dials it when a call finds none, and
+//// discovers it again when the server says a list changed. Calls wait while
+//// it dials; a client that drops is dialled again by the next call. A
+//// `Check` start dials once adopted to confirm the saved catalogue. Either a
+//// check or a refresh that finds a changed catalogue saves it and tells the
+//// watcher, so the session can refresh. `connector.gleam` decides; this
+//// process owns the monitors, attempts and clients.
+////
+//// Dial and refresh workers are linked to the trapping connector so none
+//// outlives a killed one, and monitored so a worker that dies without a
+//// result still settles its attempt. A dial attempt keeps its client until
+//// the connector has taken ownership of it and acknowledged the attempt; a
+//// result for an attempt that is no longer current closes its own client.
+
+import albedo_clock
+import albedo_env/log
+import albedo_ext_mcp/catalogue
+import albedo_ext_mcp/client
+import albedo_ext_mcp/connector
+import albedo_ext_mcp/endpoint.{type Catalogue, type Endpoint, type Seams}
+import albedo_ext_mcp/owned
+import albedo_ext_mcp/preparation
+import albedo_ext_mcp/servers
+import albedo_ext_mcp/watcher.{type Watcher}
+import albedo_process/actor_call
+import albedo_protect
+import albedo_sdk/extension
+import gleam/dynamic.{type Dynamic}
+import gleam/erlang/process.{type Monitor, type Pid, type Subject}
+import gleam/erlang/reference.{type Reference}
+import gleam/option.{type Option, None, Some}
+import gleam/result
+
+/// What a call asking for the client is told.
+pub type Answer {
+  Available(Endpoint)
+  NeedsSignIn(reason: String)
+  Unavailable
+}
+
+/// What a dial attempt produced: an opened server, with the catalogue a
+/// check confirmed or saved, or why it did not open.
+pub type Dial {
+  Opened(endpoint: Endpoint, catalogue: Option(Catalogue))
+  Refused(endpoint.Refusal)
+}
+
+/// A connector's business messages, received only once adopted.
+pub type Message {
+  /// A call's request for the client.
+  Request(reply: Subject(Answer))
+  /// A dial attempt's result. The attempt holds its client until
+  /// `accepted` hears that the connector owns it.
+  Dialled(attempt: Reference, result: Dial, accepted: Subject(Nil))
+  /// The client `client` said a list changed.
+  ListChanged(client: Pid)
+  Refreshed(attempt: Reference, found: Option(Catalogue))
+}
+
+/// A running connector, as its bundle holds it.
+pub opaque type Link {
+  Link(name: String, handle: owned.Handle, inbox: Subject(Message), wait: Int)
+}
+
+type Known {
+  Known(catalogue: Catalogue, fingerprint: String, save: preparation.Save)
+}
+
+type Policy =
+  connector.State(
+    #(Endpoint, Monitor),
+    Reference,
+    #(Pid, Monitor),
+    Subject(Answer),
+  )
+
+type State {
+  State(
+    name: String,
+    config: Dynamic,
+    secrets: Dynamic,
+    watcher: Watcher,
+    known: Known,
+    policy: Policy,
+    inbox: Subject(Message),
+    seams: Seams,
+  )
+}
+
+/// Why a dial runs: to confirm a saved catalogue, or for a waiting call.
+type Purpose {
+  Confirm(expected: Catalogue, fingerprint: String, save: preparation.Save)
+  Redial
+}
+
+type Next {
+  Signal(owned.Signal)
+  Business(Message)
+  DialDown
+  ClientDown
+  RefreshDown
+  Exited
+}
+
+/// Starts `name`'s connector for `owner`. A `Connected` start's cold client
+/// moves to the connector before it reports ready; Error when it cannot.
+pub fn start(
+  name: String,
+  config: Dynamic,
+  secrets: Dynamic,
+  catalogue: Catalogue,
+  start: preparation.Start,
+  watcher: Watcher,
+  owner: extension.PreparationOwner,
+  seams: Seams,
+) -> Result(Link, Nil) {
+  use #(startup, call) <- result.try(servers.timeouts(config))
+  let #(fingerprint, save) = case start {
+    preparation.Check(_, fingerprint, save) -> #(fingerprint, save)
+    preparation.Connected(_, fingerprint, save) -> #(fingerprint, save)
+  }
+  use #(handle, inbox) <- result.map(owned.start(
+    owner,
+    fn() {
+      let inbox = process.new_subject()
+      let state =
+        State(
+          name:,
+          config:,
+          secrets:,
+          watcher:,
+          known: Known(catalogue, fingerprint, save),
+          policy: connector.new(),
+          inbox:,
+          seams:,
+        )
+      case start {
+        preparation.Check(..) -> Ok(#(state, inbox))
+        preparation.Connected(server, ..) ->
+          case transfer(seams, server) {
+            Ok(Nil) -> Ok(#(held(state, server), inbox))
+            Error(Nil) -> {
+              endpoint.close(server)
+              Error(Nil)
+            }
+          }
+      }
+    },
+    fn(state, lifetime) {
+      let adopted = State(..state, policy: connector.adopt(state.policy))
+      case start {
+        preparation.Check(expected, fingerprint, save) ->
+          dial(adopted, Confirm(expected, fingerprint, save))
+        preparation.Connected(..) -> adopted
+      }
+      |> loop(lifetime)
+    },
+    stop,
+  ))
+  Link(name, handle, inbox, startup + call)
+}
+
+pub fn name(link: Link) -> String {
+  link.name
+}
+
+pub fn handle(link: Link) -> owned.Handle {
+  link.handle
+}
+
+/// The connector's business inbox, for the ownership tests.
+pub fn inbox(link: Link) -> Subject(Message) {
+  link.inbox
+}
+
+/// The connector's client, waiting while it dials. Unavailable when the
+/// connector is gone or does not answer within the server's startup and
+/// call timeouts.
+pub fn request(link: Link) -> Answer {
+  actor_call.try_call(link.inbox, link.wait, Request)
+  |> result.unwrap(Unavailable)
+}
+
+/// The client moves to the calling connector. A crash counts as a refusal:
+/// a transfer that may have happened before its reply was lost leaves the
+/// caller to close the client.
+fn transfer(seams: Seams, server: Endpoint) -> Result(Nil, Nil) {
+  albedo_protect.attempt(fn() { seams.transfer(server.client, process.self()) })
+  |> result.unwrap(Error(Nil))
+}
+
+fn held(state: State, server: Endpoint) -> State {
+  let inbox = state.inbox
+  let pid = endpoint.pid(server)
+  client.on_change(server.client, fn() { process.send(inbox, ListChanged(pid)) })
+  State(
+    ..state,
+    policy: connector.hold(state.policy, #(server, process.monitor(pid))),
+  )
+}
+
+fn loop(state: State, lifetime: owned.Lifetime) -> Nil {
+  let policy = state.policy
+  let selector =
+    owned.signals(lifetime)
+    |> process.map_selector(Signal)
+    |> process.select_map(state.inbox, Business)
+    |> process.select_trapped_exits(fn(_) { Exited })
+  let selector = case connector.dial_attempt(policy) {
+    Some(#(_, #(_, monitor))) ->
+      process.select_specific_monitor(selector, monitor, fn(_) { DialDown })
+    None -> selector
+  }
+  let selector = case connector.connection(policy) {
+    Some(#(_, monitor)) ->
+      process.select_specific_monitor(selector, monitor, fn(_) { ClientDown })
+    None -> selector
+  }
+  let selector = case connector.refresh_attempt(policy) {
+    connector.Refreshing(_, #(_, monitor), _) ->
+      process.select_specific_monitor(selector, monitor, fn(_) { RefreshDown })
+    connector.Idle -> selector
+  }
+  case process.selector_receive_forever(selector) {
+    Signal(owned.Ended) -> stop(state)
+    Signal(owned.Adoption(caller, reply)) -> {
+      owned.acknowledge(lifetime, caller, reply)
+      loop(state, lifetime)
+    }
+    Business(message) -> loop(handle_message(state, message), lifetime)
+    DialDown -> {
+      answer_waiters(connector.waiters(policy), Unavailable)
+      loop(State(..state, policy: connector.dial_finished(policy)), lifetime)
+    }
+    ClientDown -> {
+      stop_refresh(connector.refresh_attempt(policy))
+      loop(State(..state, policy: connector.connection_lost(policy)), lifetime)
+    }
+    RefreshDown ->
+      loop(State(..state, policy: connector.refresh_failed(policy)), lifetime)
+    Exited -> loop(state, lifetime)
+  }
+}
+
+fn handle_message(state: State, message: Message) -> State {
+  let policy = state.policy
+  case message {
+    Request(reply) -> {
+      let #(next, action) = connector.request(policy, reply)
+      let state = State(..state, policy: next)
+      case action {
+        connector.Available(#(server, _)) -> {
+          process.send(reply, Available(server))
+          state
+        }
+        connector.StartDial -> dial(state, Redial)
+        connector.Waiting -> state
+        connector.Unavailable -> {
+          process.send(reply, Unavailable)
+          state
+        }
+      }
+    }
+    Dialled(attempt, result, accepted) ->
+      case
+        connector.accepts_dial(policy, attempt),
+        connector.dial_attempt(policy)
+      {
+        True, Some(#(_, #(_, monitor))) -> {
+          let result = transfer_dial(state, result)
+          process.send(accepted, Nil)
+          process.demonitor_process(monitor)
+          install_dial(state, result)
+        }
+        _, _ -> {
+          close_dial(result)
+          state
+        }
+      }
+    ListChanged(pid) ->
+      case connector.connection(policy) {
+        Some(#(server, _)) ->
+          case pid == endpoint.pid(server) {
+            True -> refresh(state)
+            False -> state
+          }
+        None -> state
+      }
+    Refreshed(attempt, found) -> {
+      let current = connector.refresh_attempt(policy)
+      case connector.refresh_finished(policy, attempt), current {
+        #(_, connector.Obsolete), _ -> state
+        #(next, completion), connector.Refreshing(_, #(_, monitor), _) -> {
+          process.demonitor_process(monitor)
+          let updated = refreshed(State(..state, policy: next), found)
+          case completion {
+            connector.Repeat -> refresh(updated)
+            _ -> updated
+          }
+        }
+        // A finished refresh was current, so it was Refreshing.
+        _, connector.Idle -> state
+      }
+    }
+  }
+}
+
+fn refreshed(state: State, found: Option(Catalogue)) -> State {
+  case found {
+    Some(catalogue) -> State(..state, known: Known(..state.known, catalogue:))
+    None -> state
+  }
+}
+
+/// Discovers the held server again in the background; a change reported
+/// meanwhile runs it once more afterwards.
+fn refresh(state: State) -> State {
+  let #(next, begin) = connector.request_refresh(state.policy)
+  let state = State(..state, policy: next)
+  case begin, connector.connection(next) {
+    True, Some(#(server, _)) -> start_refresh(state, server)
+    _, _ -> state
+  }
+}
+
+fn start_refresh(state: State, server: Endpoint) -> State {
+  let attempt = reference.new()
+  let State(name:, watcher:, inbox:, seams:, known:, ..) = state
+  let pid =
+    process.spawn(fn() {
+      let found = case seams.discover(server) {
+        Ok(found) if found == known.catalogue -> Ok(None)
+        Ok(found) ->
+          case save(known.save, name, known.fingerprint, found) {
+            Ok(Nil) -> {
+              watcher.report(watcher, name)
+              Ok(Some(found))
+            }
+            Error(Nil) -> Error(Nil)
+          }
+        Error(Nil) -> Ok(None)
+      }
+      // A save that failed ends this worker without a result, which settles
+      // the attempt like any other worker death.
+      case found {
+        Ok(found) -> process.send(inbox, Refreshed(attempt, found))
+        Error(Nil) -> Nil
+      }
+    })
+  let monitor = process.monitor(pid)
+  State(
+    ..state,
+    policy: connector.refresh_started(state.policy, attempt, #(pid, monitor)),
+  )
+}
+
+fn save(
+  save: preparation.Save,
+  name: String,
+  fingerprint: String,
+  found: Catalogue,
+) -> Result(Nil, Nil) {
+  case
+    albedo_protect.attempt(fn() {
+      save(name, fingerprint, catalogue.encode(found))
+    })
+  {
+    Ok(Nil) -> Ok(Nil)
+    Error(_) -> {
+      log.error("MCP server " <> name <> ": its catalogue could not be saved")
+      Error(Nil)
+    }
+  }
+}
+
+fn dial(state: State, purpose: Purpose) -> State {
+  let attempt = reference.new()
+  let connector_pid = process.self()
+  let State(name:, config:, secrets:, watcher:, inbox:, seams:, ..) = state
+  let pid =
+    process.spawn(fn() {
+      let watching = process.monitor(connector_pid)
+      let accepted = process.new_subject()
+      // Until accepted, the client must die with this attempt, not wait for
+      // the longer-lived connector to end.
+      let owner = endpoint.Owner(process.self())
+      case dialled(name, config, secrets, purpose, watcher, owner, seams) {
+        Error(Nil) -> Nil
+        Ok(result) -> {
+          process.send(inbox, Dialled(attempt, result, accepted))
+          process.new_selector()
+          |> process.select_map(accepted, fn(_) { Nil })
+          |> process.select_specific_monitor(watching, fn(_) { Nil })
+          |> process.selector_receive_forever
+        }
+      }
+    })
+  let monitor = process.monitor(pid)
+  State(
+    ..state,
+    policy: connector.dial_started(state.policy, attempt, #(pid, monitor)),
+  )
+}
+
+/// Error when a changed catalogue could not be saved: the attempt ends
+/// without a result, which leaves its waiters unavailable.
+fn dialled(
+  name: String,
+  config: Dynamic,
+  secrets: Dynamic,
+  purpose: Purpose,
+  watcher: Watcher,
+  owner: endpoint.Owners,
+  seams: Seams,
+) -> Result(Dial, Nil) {
+  case purpose {
+    Redial ->
+      Ok(case endpoint.open(name, config, secrets, owner) {
+        Ok(server) -> Opened(server, None)
+        Error(refusal) -> Refused(refusal)
+      })
+    Confirm(expected, fingerprint, store) ->
+      case endpoint.connect(name, config, secrets, owner, seams) {
+        Ok(#(server, found)) if found == expected ->
+          Ok(Opened(server, Some(expected)))
+        Ok(#(server, found)) ->
+          case save(store, name, fingerprint, found) {
+            Ok(Nil) -> {
+              watcher.report(watcher, name)
+              Ok(Opened(server, Some(found)))
+            }
+            Error(Nil) -> {
+              endpoint.close(server)
+              Error(Nil)
+            }
+          }
+        Error(_) -> Ok(Refused(endpoint.Unreachable))
+      }
+  }
+}
+
+/// Keeps the attempt alive until its client has acknowledged its new owner.
+fn transfer_dial(state: State, result: Dial) -> Dial {
+  case result {
+    Opened(server, _) ->
+      case transfer(state.seams, server) {
+        Ok(Nil) -> result
+        Error(Nil) -> {
+          endpoint.close(server)
+          Refused(endpoint.Unreachable)
+        }
+      }
+    Refused(_) -> result
+  }
+}
+
+fn install_dial(state: State, result: Dial) -> State {
+  let policy = state.policy
+  case result {
+    Opened(server, found) -> {
+      let state = refreshed(state, found)
+      let holding =
+        held(State(..state, policy: connector.dial_finished(policy)), server)
+      answer_waiters(connector.waiters(policy), Available(server))
+      holding
+    }
+    Refused(refusal) -> {
+      answer_waiters(connector.waiters(policy), case refusal {
+        endpoint.SignIn(reason) -> NeedsSignIn(reason)
+        endpoint.Unreachable -> Unavailable
+      })
+      State(..state, policy: connector.dial_finished(policy))
+    }
+  }
+}
+
+fn answer_waiters(waiters: List(Subject(Answer)), answer: Answer) -> Nil {
+  case waiters {
+    [] -> Nil
+    [waiter, ..rest] -> {
+      process.send(waiter, answer)
+      answer_waiters(rest, answer)
+    }
+  }
+}
+
+fn close_dial(result: Dial) -> Nil {
+  case result {
+    Opened(server, _) -> endpoint.close(server)
+    Refused(_) -> Nil
+  }
+}
+
+/// Answers every waiter, ends both attempts, closes the client, and closes
+/// any dial result still queued.
+fn stop(state: State) -> Nil {
+  let closing = connector.closing(state.policy)
+  answer_waiters(connector.waiters(closing), Unavailable)
+  case connector.dial_attempt(closing) {
+    Some(#(_, attempt)) -> stop_attempt(attempt)
+    None -> Nil
+  }
+  stop_refresh(connector.refresh_attempt(closing))
+  case connector.connection(closing) {
+    Some(#(server, _)) -> endpoint.close(server)
+    None -> Nil
+  }
+  close_pending(state.inbox)
+}
+
+fn stop_refresh(refresh: connector.Refresh(Reference, #(Pid, Monitor))) -> Nil {
+  case refresh {
+    connector.Refreshing(_, attempt, _) -> stop_attempt(attempt)
+    connector.Idle -> Nil
+  }
+}
+
+fn stop_attempt(attempt: #(Pid, Monitor)) -> Nil {
+  let #(pid, monitor) = attempt
+  process.kill(pid)
+  owned.await_down(
+    pid,
+    monitor,
+    albedo_clock.monotonic_ms() + albedo_clock.delay_ms(endpoint.close_ms),
+  )
+}
+
+/// Ending, this process drops the other queued messages: a waiting call
+/// sees it exit.
+fn close_pending(inbox: Subject(Message)) -> Nil {
+  case process.receive(inbox, 0) {
+    Ok(Dialled(_, result, _)) -> {
+      close_dial(result)
+      close_pending(inbox)
+    }
+    Ok(_) -> close_pending(inbox)
+    Error(Nil) -> Nil
+  }
+}

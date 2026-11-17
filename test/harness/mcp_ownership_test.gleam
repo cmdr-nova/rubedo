@@ -5,13 +5,13 @@
 //// bundle's API, holding it at a callback or at one of its `endpoint.Seams`,
 //// and checks that every process and port it allocated ends.
 
-import albedo/harness/extensions/mcp/bundle.{type Bundle}
-import albedo/harness/extensions/mcp/catalogue
-import albedo/harness/extensions/mcp/client
-import albedo/harness/extensions/mcp/connection
-import albedo/harness/extensions/mcp/endpoint
-import albedo/harness/extensions/mcp/owned
-import albedo/harness/extensions/mcp/watcher
+import albedo_ext_mcp/bundle.{type Bundle}
+import albedo_ext_mcp/catalogue
+import albedo_ext_mcp/client
+import albedo_ext_mcp/connection
+import albedo_ext_mcp/endpoint
+import albedo_ext_mcp/owned
+import albedo_ext_mcp/watcher
 import albedo_sdk/extension
 import gleam/dynamic
 import gleam/erlang/process.{type Pid, type Subject}

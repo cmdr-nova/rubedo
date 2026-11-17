@@ -1,9 +1,9 @@
 //// Default extension wiring for standalone kernel tests.
 
-import albedo/harness/extensions/work/ledger as work
-import albedo/harness/extensions/work/rpc
 import albedo/harness/kernel as python
 import albedo/harness/worktree
+import albedo_ext_work/ledger as work
+import albedo_ext_work/rpc
 import albedo_sdk/rpc as harness_rpc
 import albedo_sdk/storage
 import albedo_sdk/store

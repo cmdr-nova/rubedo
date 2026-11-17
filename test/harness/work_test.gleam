@@ -2,8 +2,8 @@
 //// Two writes at one revision force the race that E2E cannot reliably order.
 
 import albedo/daemon/core_store
-import albedo/harness/extensions/work/ledger as work
 import albedo/harness/worktree
+import albedo_ext_work/ledger as work
 import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/erlang/process
