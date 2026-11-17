@@ -32,7 +32,7 @@ fn bytes(traces: Bool) -> String {
     )
     False -> #("", "0")
   }
-  "COALESCE(SUM(LENGTH(c.source)+COALESCE(LENGTH(c.payload),0)+"
+  "COALESCE(SUM(octet_length(c.source)+COALESCE(LENGTH(c.payload),0)+"
   <> trace
   <> "),0) FROM cells c "
   <> join

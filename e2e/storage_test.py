@@ -447,7 +447,7 @@ class StorageTests(unittest.TestCase):
             source = "é🐈"
             trace = b"trace"
             expected_session_bytes = (
-                3 + len(image_reference) * 2 + len(source) + len(trace)
+                3 + len(image_reference) * 2 + len(source.encode("utf-8")) + len(trace)
             )
             with closing(sqlite3.connect(app.home / "albedo.sqlite")) as db:
                 db.execute("DELETE FROM transcript WHERE session=?", (session,))
