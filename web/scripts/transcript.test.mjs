@@ -627,7 +627,10 @@ test('a reply committed while an earlier read is in flight stays live until a la
     stream.emit({
       events: [
         { type: 'text', data: { message_id: 'm1', text: 'first' } },
-        { type: 'committed', data: { replaces_live_ids: ['m1'] } },
+        {
+          type: 'committed',
+          data: { high_water: 3, replaces_live_ids: ['m1'] },
+        },
       ],
     });
     await settle();
@@ -635,7 +638,10 @@ test('a reply committed while an earlier read is in flight stays live until a la
     stream.emit({
       events: [
         { type: 'text', data: { message_id: 'm2', text: 'second' } },
-        { type: 'committed', data: { replaces_live_ids: ['m2'] } },
+        {
+          type: 'committed',
+          data: { high_water: 4, replaces_live_ids: ['m2'] },
+        },
       ],
     });
     await settle();
@@ -1020,4 +1026,34 @@ test('thumbnailSource requests 256/512 edge variants only when the image exceeds
         '/api/sessions/s/history/1/image-0?edge=256 1x, /api/sessions/s/history/1/image-0?edge=512 2x',
     },
   );
+});
+
+test('history and commit notifications can arrive independently for identical replies', async () => {
+  api.reset([]);
+  const transcript = new Transcript('session');
+  transcript.entries = conversation();
+  transcript.attach();
+  const event = (type, data) => stream.emit({ events: [{ type, data }] });
+  const keys = () =>
+    transcript.groups
+      .filter((row) => row.kind === 'assistant' && row.text === 'yes')
+      .map((row) => row.key);
+  try {
+    event('text', { message_id: 'a', text: 'yes' });
+    const first = { ...message('assistant', 3, 3, 'yes'), id: '3' };
+    const second = { ...message('assistant', 4, 4, 'yes'), id: '4' };
+    api.answerHistory(async () => ({ items: [first], newer: null }));
+    await transcript.poll();
+    assert.deepEqual(keys(), ['live:a']);
+    event('committed', { high_water: 3, replaces_live_ids: ['a'] });
+    event('text', { message_id: 'b', text: 'yes' });
+    api.answerHistory(async () => ({ items: [second], newer: null }));
+    await transcript.poll();
+    assert.deepEqual(keys(), ['3', 'live:b']);
+    event('committed', { high_water: 4, replaces_live_ids: ['b'] });
+    await transcript.poll();
+    assert.deepEqual(keys(), ['3', '4']);
+  } finally {
+    transcript.detach();
+  }
 });

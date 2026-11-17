@@ -156,6 +156,8 @@ export function displayedIn(
 /** Output the session is writing now, before it commits: one message of thinking or reply. */
 interface Live {
   id: string;
+  /** History already durable when the stream began this segment. */
+  after: number;
   kind: 'text' | 'thinking';
   text: string;
 }
@@ -608,6 +610,8 @@ export class Transcript {
   #lease: ReturnType<typeof setTimeout> | undefined;
   #stop: (() => void) | null = null;
   #settle: ReturnType<typeof setTimeout> | undefined;
+  #streamPosition: number | null = null;
+  #visibleThrough = $derived(this.live[0]?.after ?? Infinity);
   /** Live output ids history has committed, kept until a read that began after their commit succeeds. */
   #replacing = new Set<string>();
   more = $state(false);
@@ -789,7 +793,13 @@ export class Transcript {
         }
         if (!page.newer || !fresh.length) break;
       }
-      this.#dropLive(committed);
+      // Without a stream boundary we cannot divide durable output between
+      // retired segments and newer ones. Hand the whole burst over together.
+      if (
+        this.#streamPosition !== null ||
+        this.live.every((item) => committed.has(item.id))
+      )
+        this.#dropLive(committed);
     } while (this.#again);
   }
 
@@ -852,11 +862,16 @@ export class Transcript {
               snapshot.usage.observed_at || snapshot.usage.spent
                 ? snapshot.usage
                 : null;
+          this.#streamPosition = snapshot.history?.high_water ?? null;
           this.live = (snapshot.active_output ?? []).flatMap((output: any) =>
             output.kind === 'text' || output.kind === 'thinking'
               ? [
                   {
                     id: output.message_id,
+                    after:
+                      this.#streamPosition ??
+                      this.entries.at(-1)?.position ??
+                      0,
                     kind: output.kind,
                     text: output.text ?? '…',
                   },
@@ -901,7 +916,13 @@ export class Transcript {
           if (at < 0)
             this.live = [
               ...this.live,
-              { id: data.message_id, kind: event.type, text: data.text },
+              {
+                id: data.message_id,
+                kind: event.type,
+                text: data.text,
+                after:
+                  this.#streamPosition ?? this.entries.at(-1)?.position ?? 0,
+              },
             ];
           else
             this.live = this.live.map((item, index) =>
@@ -932,6 +953,7 @@ export class Transcript {
           this.#commit(null);
           break;
         case 'committed':
+          this.#streamPosition = data.high_water ?? null;
           this.#commit(
             data.replaces_all_live ? 'all' : (data.replaces_live_ids ?? []),
           );
@@ -1408,6 +1430,13 @@ export class Transcript {
       }
     };
     for (const entry of this.entries) {
+      // HTTP can see durable output before its stream notification. Keep the
+      // live rendition until the read that hands it over to history succeeds.
+      if (
+        (entry.kind === 'assistant' || entry.kind === 'thinking') &&
+        entry.position > this.#visibleThrough
+      )
+        continue;
       // Mid-turn receipts belong to the surrounding turn. Loose idle receipts
       // still sign it off before shell time starts.
       if (entry.kind === 'shell_command') {
