@@ -79,16 +79,28 @@ function frameOf(element: Element): DOMRect | undefined {
   )?.getBoundingClientRect();
 }
 
-/** Scrolls whatever scrolls `target` to show it, a third of the way down. */
+/**
+ * Scrolls whatever scrolls `target` to show it, a third of the way down. A
+ * view that draws only the rows near its scroll position (the chat) takes a
+ * cancelable `reveal` event from the anchor, brings its row in and settles,
+ * then calls the event's `detail` to finish the scroll.
+ */
 export function showTarget(target: Target) {
   const anchor = anchorOf(target);
   const view = anchor && scrollerOf(anchor);
-  if (anchor && view)
+  if (!anchor || !view) return;
+  const show = () =>
     scrollToShow(
       view,
       (target.kind === 'text' && textRange(target)?.getBoundingClientRect()) ||
         anchor.getBoundingClientRect(),
     );
+  const reveal = new CustomEvent('reveal', {
+    bubbles: true,
+    cancelable: true,
+    detail: show,
+  });
+  if (anchor.dispatchEvent(reveal)) show();
 }
 
 /** Scrolls `view` to show what is at `rect` on screen a third of the way down; a canvas may scale it, and scrolling counts unscaled pixels. */

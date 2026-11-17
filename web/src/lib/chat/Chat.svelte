@@ -608,6 +608,23 @@
     });
   });
 
+  // A note's target in a row (anchors.ts `showTarget`): the row is brought
+  // in at once, as a long smooth scroll over rows not yet measured lands
+  // short, then the event's own scroll shows the target.
+  $effect(() => {
+    const view = scroller;
+    if (!view) return;
+    const reveal = (event: Event) => {
+      const row = (event.target as Element).closest<HTMLElement>('.row');
+      if (!row || !list?.contains(row)) return;
+      event.preventDefault();
+      const show = (event as CustomEvent<() => void>).detail;
+      void settleOn(Number(row.dataset.index)).then(show);
+    };
+    view.addEventListener('reveal', reveal);
+    return () => view.removeEventListener('reveal', reveal);
+  });
+
   /** Scrolls row `index` into view and waits until it is drawn and the scroll has stopped moving. */
   async function settleOn(index: number) {
     rows.virtualizer.scrollToIndex(index, { align: 'center' });
