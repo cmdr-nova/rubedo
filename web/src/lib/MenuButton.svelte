@@ -45,6 +45,7 @@
   <span class="menu nodrag" class:open bind:this={element}>
     <button
       class="icon"
+      class:flat={up}
       class:live
       aria-haspopup="true"
       aria-expanded={open}
@@ -92,6 +93,15 @@
   .icon[aria-expanded='true'] {
     color: var(--text);
     background: var(--field);
+  }
+  /* flat in a composer, like the composer's own buttons */
+  .icon.flat {
+    height: 28px;
+    background: none;
+  }
+  .icon.flat:hover,
+  .icon.flat[aria-expanded='true'] {
+    background: var(--hover);
   }
   .icon.live {
     color: var(--accent);

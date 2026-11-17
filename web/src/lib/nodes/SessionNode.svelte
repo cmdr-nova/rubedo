@@ -88,6 +88,7 @@
   {#if under === prefs.compactBars && session}
     <button
       class="terminal nodrag"
+      class:flat={under}
       aria-label="Open a terminal in {place(session.workspace)}"
       title="Open a terminal in {session.workspace}"
       onclick={() =>
@@ -187,6 +188,13 @@
   .terminal:hover {
     color: var(--text);
     background: var(--field);
+  }
+  .terminal.flat {
+    height: 28px;
+    background: none;
+  }
+  .terminal.flat:hover {
+    background: var(--hover);
   }
   .gone {
     margin: 20px;

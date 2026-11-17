@@ -1950,10 +1950,10 @@
     display: inline-flex;
     flex: none;
     align-items: center;
-    height: 26px;
+    height: 28px;
     padding: 0 7px;
     color: var(--muted);
-    background: var(--well);
+    background: none;
     border: 0;
     border-radius: 8px;
     cursor: pointer;
@@ -1963,7 +1963,7 @@
   }
   .shell:hover {
     color: var(--text);
-    background: var(--field);
+    background: var(--hover);
   }
   /* The phone's chat says which session it is and leads back to the list. */
   .bar {
