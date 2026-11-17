@@ -1004,7 +1004,8 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
             page = json.load(response)["page"]
         self.assertEqual(page["summary"], "2 background jobs running")
         self.assertEqual(
-            sorted(row["text"] for row in page["rows"]), ["sleep 6", "sleep 8881"]
+            sorted(row["text"] for row in page["rows"]),
+            ["sleep 6 · <1 min", "sleep 8881 · <1 min"],
         )
         ended = self.cell(session, "await rem.close()\nawait asyncio.sleep(1)")
         self.assertEqual(ended["status"], "ok", ended)
@@ -1069,7 +1070,8 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
             page = json.load(response)["page"]
         self.assertEqual(page["summary"], "2 background jobs running")
         self.assertEqual(
-            sorted(row["text"] for row in page["rows"]), ["sleep 8892", "sleep 8893"]
+            sorted(row["text"] for row in page["rows"]),
+            ["sleep 8892 · <1 min", "sleep 8893 · <1 min"],
         )
 
         # 3. Stopping an unknown job id still fails with 404
