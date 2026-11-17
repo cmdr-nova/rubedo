@@ -2,8 +2,10 @@
 
 The public functions in
 [`albedo/harness/sdk`](../packages/albedo_sdk/src/albedo/harness/sdk) are the
-shared Gleam API for extensions. Each function's `///` comment describes its
-behavior beside its signature. Gleam generates the function reference, type
+shared Gleam API for extensions. They make up the workspace package
+`albedo_sdk`, whose modules keep their `albedo/harness/sdk/` names until later
+steps rename them to `albedo_sdk/...`. Each function's `///` comment describes
+its behavior beside its signature. Gleam generates the function reference, type
 definitions, and module search from those sources. The source comments are
 canonical; this page does not maintain a second copy of the signatures.
 
@@ -17,23 +19,24 @@ lifetimes and host callbacks.
 From the repository root:
 
 ```sh
-nix develop -c gleam docs build
+cd packages/albedo_sdk && nix develop ../.. -c gleam docs build
 ```
 
-Open `build/dev/docs/albedo/index.html` in a browser. Search for
-`albedo/harness/sdk/` or a function name. Each module page lists its public
-functions with argument labels, argument and result types, and documentation.
-Public types include the record fields and callbacks needed to use those
-functions. For example, the settings reference is at
-`build/dev/docs/albedo/albedo/harness/sdk/settings.html`, and `#update` selects
-its atomic settings update function.
+Open `packages/albedo_sdk/build/dev/docs/albedo_sdk/index.html` in a browser.
+Search for `albedo/harness/sdk/` or a function name. Each module page lists its
+public functions with argument labels, argument and result types, and
+documentation. Public types include the record fields and callbacks needed to
+use those functions. For example, the settings reference is at
+`packages/albedo_sdk/build/dev/docs/albedo_sdk/albedo/harness/sdk/settings.html`,
+and `#update` selects its atomic settings update function.
 
 Rebuild after changing source documentation or public declarations. Generated
 HTML stays under the ignored `build/` directory. It is not a separately
 maintained or published API snapshot.
 
-The compiler also renders other public Albedo modules. Their presence in the
-HTML does not make them supported extension imports. The
+A `gleam docs build` at the repository root renders albedo's own public modules,
+not the SDK's. Their presence in that HTML does not make them supported
+extension imports. The
 [SDK import contract](../robot-docs/extensions.md#sdk-imports-and-native-bindings)
 defines which daemon, domain, and cross-extension modules may be used. The SDK
 ships with Albedo and follows the checkout's version.
@@ -41,8 +44,8 @@ ships with Albedo and follows the checkout's version.
 Extensions also import the general helpers in
 [workspace packages](../robot-docs/workspace-packages.md), such as
 `albedo_clock`, `albedo_bytes/digest`, and `albedo_process/memo`. They are not
-part of the SDK, and the root reference does not render them. Build a package's
-reference in its own directory, for example
+part of the SDK, and neither reference renders them. Build a package's reference
+in its own directory, for example
 `cd packages/albedo_clock && nix develop ../.. -c gleam docs build`, and open
 its `build/dev/docs/albedo_clock/index.html`. The
 [workspace package list](../robot-docs/extensions.md#workspace-packages) links

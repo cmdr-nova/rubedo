@@ -5,11 +5,12 @@ describe current behavior and its limits.
 
 > **Restart the daemon after a change confined to a workspace package.** The
 > build digest that tells the CLI a checkout was rebuilt covers only the
-> `albedo` application, not the packages under `packages/`. After an edit only
-> to a package, the CLI keeps the running daemon and its old package code. Run
-> `albedo daemon --stop` and then `albedo daemon` under the same environment
-> before testing the change by hand. The gate and the end-to-end harness start
-> their own daemons from a fresh build, so they are not affected. See
+> `albedo` application, not the packages under `packages/`, the SDK among them.
+> After an edit only to a package, the CLI keeps the running daemon and its old
+> package code. Run `albedo daemon --stop` and then `albedo daemon` under the
+> same environment before testing the change by hand. The gate and the
+> end-to-end harness start their own daemons from a fresh build, so they are not
+> affected. See
 > [how albedo consumes a package](workspace-packages.md#how-albedo-consumes-a-package).
 
 ## Choose the owning layer
@@ -75,11 +76,20 @@ its `gleam.toml`, and re-lock a refused manifest with `test/packages.sh sync`,
 never by hand. Restart the daemon after a change confined to a package, as the
 note at the top of this page says.
 
+The SDK is the package `albedo_sdk`. Its modules keep their
+`albedo/harness/sdk/` names until later steps rename them, the one exception to
+the rule that a package's modules live under its name; see
+[current packages](workspace-packages.md#current-packages). A module moved out
+of albedo's `src/` with its name kept leaves a stale beam in albedo's build
+directory, so run `gleam clean` once after pulling such a move
+([how albedo consumes a package](workspace-packages.md#how-albedo-consumes-a-package)).
+
 ## Reuse runtime helpers
 
 For extension imports and native bindings, follow the
 [SDK import contract](extensions.md#sdk-imports-and-native-bindings). Keep
-shared extension helpers under `albedo/harness/sdk/` and call their Gleam APIs.
+shared extension helpers in the SDK, under `albedo/harness/sdk/` in
+[`packages/albedo_sdk`](../packages/albedo_sdk), and call their Gleam APIs.
 
 Use [`albedo_clock`](../packages/albedo_clock/src/albedo_clock.gleam) for
 timestamps and deadlines. Use system time for durable timestamps and monotonic

@@ -83,9 +83,11 @@ daemon exposes them through its settings resources. See
 
 An extension belongs to one directory under `src/albedo/harness/extensions/`.
 Use `albedo/harness/sdk/*` for shared extension helpers and contracts, and
-import modules within your own extension for feature behavior. Standard library
-and other declared dependency imports, including
-[workspace packages](workspace-packages.md), remain available.
+import modules within your own extension for feature behavior. The SDK is the
+workspace package [`albedo_sdk`](workspace-packages.md#current-packages). Its
+modules keep their `albedo/harness/sdk/` names until later steps rename them to
+`albedo_sdk/...`. Standard library and other declared dependency imports,
+including [workspace packages](workspace-packages.md), remain available.
 
 Extensions import nothing from `albedo/daemon/`. Storage is the scoped
 [`sdk/storage`](../packages/albedo_sdk/src/albedo/harness/sdk/storage.gleam)
@@ -317,7 +319,7 @@ The SDK also provides these helpers.
   Runs of the optional `albedo-render` binary, its report lines, and a scratch
   directory deleted after each render.
 
-Six lint rules enforce the layer boundaries in the commit and review profiles:
+Five lint rules enforce the layer boundaries in the commit and review profiles:
 
 - `albedo_extension_daemon_import` flags any `albedo/daemon/` import from an
   extension. Use SDK helpers or supplied callbacks instead.
@@ -332,22 +334,22 @@ Six lint rules enforce the layer boundaries in the commit and review profiles:
   Deliberate feature dependencies use the public entrypoints below. Provider
   contributions still resolve from the active composition.
 - `albedo_core_extension_import` flags an `albedo/harness/extensions/*` import
-  from any Gleam module under `src/albedo/` outside the extension directories,
-  including the SDK. It also flags an `@external(erlang, M, _)` binding in those
-  modules when `M` is an Erlang module owned by an extension. The registry
+  from any Gleam module named under `albedo/` outside the extension directories,
+  the SDK's included, wherever its source lives. It also flags an
+  `@external(erlang, M, _)` binding in those modules when `M` is an Erlang
+  module owned by an extension. The registry
   [`extensions.gleam`](../src/albedo/harness/extensions.gleam) is exempt.
-- `albedo_sdk_daemon_import` flags an `albedo/daemon/` import from an SDK
-  module, and an `@external(erlang, M, _)` binding there when `M` has its `.erl`
-  file under `src/albedo/daemon`. Move what the SDK needs into the SDK, so the
-  daemon imports it, or have the host supply the behavior through a context
-  callback.
 
 The first four rules check imports from extensions. The fifth checks the other
-direction. The sixth keeps the SDK independent of the daemon, so the layers run
-extensions, then the SDK, then the daemon. Core and SDK modules must not import
-extension modules. Reach a new core need through a plugin contract in the active
-composition, or move the shared code into a core module. The extension registry
-is the only exception.
+direction. The compiler keeps the SDK independent of the daemon: the SDK
+compiles as its own package, so an import of an albedo module there fails to
+build, and [`albedo_package_external`](gleam-lint.md#package-bindings) refuses
+its binding to an Erlang module of albedo's. Move what the SDK needs into the
+SDK, so the daemon imports it, or have the host supply the behavior through a
+context capability. The layers run extensions, then the SDK, then the daemon.
+Core and SDK modules must not import extension modules. Reach a new core need
+through a plugin contract in the active composition, or move the shared code
+into a core module. The extension registry is the only exception.
 
 These rules read Gleam source only. Core Erlang modules must not call extension
 natives, and SDK and extension Erlang natives must not call daemon-owned Erlang

@@ -39,13 +39,13 @@ severities and built-in rules are in `gleam.toml`. See
 [`layout`](../tools/lint/src/albedo_lint/layout.gleam) is the one place that
 knows where albedo's code lives. A source file under albedo's `src/` or under a
 workspace package's `src/` defines the module its path names below that `src/`,
-so `src/albedo/harness/sdk/store.gleam` and
-`packages/albedo_sdk/src/albedo/harness/sdk/store.gleam` both define
-`albedo/harness/sdk/store`. Tests define no module and are not source. An
-extension is the one a module path names under
-`albedo/harness/extensions/<dir>/`, or `albedo_ext_<dir>` and the modules under
-it, and every source of the package `albedo_ext_<dir>`, its Erlang included,
-belongs to `<dir>`. The extension registry is the module
+so `packages/albedo_sdk/src/albedo/harness/sdk/store.gleam`, where the SDK
+lives, defines `albedo/harness/sdk/store` as
+`src/albedo/harness/sdk/store.gleam` did before the SDK became a package. Tests
+define no module and are not source. An extension is the one a module path names
+under `albedo/harness/extensions/<dir>/`, or `albedo_ext_<dir>` and the modules
+under it, and every source of the package `albedo_ext_<dir>`, its Erlang
+included, belongs to `<dir>`. The extension registry is the module
 `albedo/harness/extensions`.
 
 Rules, the [lint index](../tools/lint/src/albedo_lint/index.gleam), and the
@@ -55,10 +55,11 @@ moves into a package with its name kept stays covered and keeps its exemptions.
 A rename changes a module path, and the step that renames a module updates the
 lint's module paths with it. The rule tests in
 [package_rules_test.gleam](../tools/lint/test/package_rules_test.gleam) write
-fixtures where the SDK and extensions are planned to live: an extension package
-under both module namings, and the SDK in a package. They check that each
-forbidden import, binding, raw store use, text decision, and token estimate is
-still refused there.
+fixtures where the SDK lives and where extensions are planned to live: the SDK
+in its package, and an extension package under both module namings. They check
+that each forbidden import, binding, raw store use, clock read, text decision,
+and token estimate is still refused there, and that the real SDK's capability
+table loads from the package.
 
 The capability table is found by the module path
 `albedo/harness/sdk/capability`. When no source defines it, or it declares no
@@ -112,18 +113,20 @@ diagnostics. The review profile is a standalone TOML file copied into a scratch
 project, with `src` and `test` linked to the checkout. It does not inherit root
 profile settings.
 
-The six rules are `albedo_extension_daemon_import`,
+The five rules are `albedo_extension_daemon_import`,
 `albedo_extension_harness_import`, `albedo_extension_external`,
-`albedo_extension_cross_import`, `albedo_core_extension_import`, and
-`albedo_sdk_daemon_import`. The first four check daemon imports, host harness
-imports, non-owned Erlang bindings, and imports across extensions respectively.
-The fifth checks imports of extension modules, and bindings to extension-owned
-Erlang modules, from core and SDK modules. The sixth checks daemon imports and
-bindings to daemon Erlang modules from SDK modules. The
+`albedo_extension_cross_import`, and `albedo_core_extension_import`. The first
+four check daemon imports, host harness imports, non-owned Erlang bindings, and
+imports across extensions respectively. The fifth checks imports of extension
+modules, and bindings to extension-owned Erlang modules, from core and SDK
+modules. No rule checks the SDK's imports of the daemon: the SDK is the
+workspace package `albedo_sdk`, where such an import fails to compile, and
+[`albedo_package_external`](#package-bindings) refuses its bindings to albedo's
+Erlang modules. The
 [SDK import contract](extensions.md#sdk-imports-and-native-bindings) owns the
 replacement guidance. `albedo_extension_harness_import` has no allow-list: an
 extension imports no harness module outside the SDK and the extension
-directories. All six are errors in the default and review profiles.
+directories. All five are errors in the default and review profiles.
 Cross-extension imports are permitted only through the explicit public feature
 modules listed in that contract.
 
@@ -159,8 +162,9 @@ directory, or an `.erl` file in the package's own `src/`; its tests may also
 bind its `test/` ones. A Hex dependency's Erlang module is allowed only when the
 rule's `hex_natives` list names it with its reason, and the package names that
 Hex package in its own `gleam.toml`, under `[dev-dependencies]` for a test. The
-list holds `gleam_stdlib`'s FFI module and `esqlite3`, the driver under sqlight.
-A compiled Gleam module name such as `albedo_process@registry` is always
+list holds `gleam_stdlib`'s FFI module, `esqlite3`, the driver under sqlight,
+and `yamerl_constr`, the YAML parser the SDK's skills catalog reads frontmatter
+with. A compiled Gleam module name such as `albedo_process@registry` is always
 refused, since an import does the same through the compiler's dependency check.
 The rule reads only `@external` attributes, so it does not see the `ets:new`
 that `albedo_process/registry` keeps as a reviewed `Facility` registration; that

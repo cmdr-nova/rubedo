@@ -294,8 +294,10 @@ they have no fixtures:
   it checks the segment belongs to this VM.
 - [`extension_cache`](../src/albedo/harness/extension_cache.gleam) reads
   `.extensions.etf` without `safe`. It holds function captures, which only the
-  build that wrote them can run, and it is keyed on that build's digest, so any
-  other build discards it.
+  build that wrote them can run. It is keyed on a digest of every application in
+  that build, the SDK's and other packages' included, which the seal writes to
+  `.extensions-key`, so any other build, or a build whose packages changed,
+  discards it.
 
 Other external-term values are hashed, never decoded: the compaction,
 capability, skill, instruction, catalog and MCP server fingerprints, the

@@ -177,7 +177,28 @@ Two packages hold OAuth client pieces.
   PKCS8, and `sign` returns the bare RS256 signature. A bad key is a typed
   `InvalidKey`. The package binds `public_key` from Gleam.
 
-Albedo keeps its network policy and its own parts. For a device sign-in,
+One package holds the contracts extensions build on.
+
+- `albedo_sdk`: the SDK. Its modules hold the extension, plugin, command, tool,
+  storage, settings, credential, network and content contracts and the helpers
+  extensions share; [SDK imports](extensions.md#sdk-imports-and-native-bindings)
+  lists them. Albedo serves the SDK's host services: the context capabilities an
+  extension [declares](extensions.md#extension-capabilities), the
+  [host resources](runtime.md#host-resources) it installs once per VM, and the
+  [core table operations](extensions.md#core-table-operations) a store carries.
+  The SDK's unit tests live in its `test/`. A test that starts a store with
+  core's table operations, installs host resources, or uses albedo's test
+  helpers stays in albedo's `test/`.
+
+  The SDK's modules keep the names they had in albedo, under
+  `albedo/harness/sdk/`, so the module `albedo/harness/sdk/store` is still the
+  atom `albedo@harness@sdk@store` and no preload list, boot list or persisted
+  term changed when the package was made. It is the one package whose modules do
+  not live under its own name. The exception is temporary: later steps rename
+  the modules to `albedo_sdk/...` in groups, each with the persisted-term checks
+  a rename needs ([persisted terms](migrations.md#persisted-terms)).
+
+The SDK keeps albedo's network policy and its own parts. For a device sign-in,
 [`oauth.device_start`](../packages/albedo_sdk/src/albedo/harness/sdk/oauth.gleam)
 passes a `send` through `sdk/http`, so the route applies, and a `wait` that
 reports progress and wakes on submitted input, and words each failure;
@@ -194,7 +215,7 @@ parallel map's workers keep the caller's route when it passes
 deferred part, and Claude's billing digest a digest part; see
 [provider requests](provider-requests.md#transport).
 
-The other packages leave albedo's contracts in albedo as well.
+The other packages leave albedo's contracts to the SDK as well.
 [`sdk/store`](../packages/albedo_sdk/src/albedo/harness/sdk/store.gleam) owns
 the writer, the schema and the store's lifecycle, and starts `albedo_sqlite`'s
 pools and checkpointer.
@@ -314,10 +335,11 @@ lowest first:
    [extension registry](../src/albedo/harness/extensions.gleam), which installs
    every extension. It may depend on every package.
 
-Today `albedo_model`, `albedo_model_stream`, and the provider wire packages
-`albedo_openai`, `albedo_anthropic` and `albedo_gemini` are in the second layer
-and every other package in the first. The rest of the second layer, the SDK, and
-the extensions still live in albedo's `src/`, where the
+Today `albedo_sdk`, `albedo_model`, `albedo_model_stream`, and the provider wire
+packages `albedo_openai`, `albedo_anthropic` and `albedo_gemini` are in the
+second layer and every other package in the first. The compiler holds the SDK
+below albedo: an import of an albedo module from it fails to build. The
+extensions still live in albedo's `src/`, where the
 [extension boundary rules](gleam-lint.md#extension-boundary-review) keep the
 same layering between modules. When they move into packages, the compiler and
 the checks below hold the layers for them, and the lint follows them by module
@@ -370,22 +392,27 @@ albedo_openai    -> albedo_bytes, albedo_http, albedo_json, albedo_model,
                     albedo_model_stream, albedo_sse
 albedo_anthropic -> albedo_json, albedo_model, albedo_model_stream
 albedo_gemini    -> albedo_json, albedo_model, albedo_model_stream
+albedo_sdk       -> albedo_bytes, albedo_clock, albedo_env, albedo_file,
+                    albedo_http, albedo_image, albedo_json, albedo_model,
+                    albedo_model_stream, albedo_oauth, albedo_openai,
+                    albedo_ports, albedo_process, albedo_protect,
+                    albedo_sqlite, albedo_web
 ```
 
-A package cannot call the SDK or any other albedo module. Take what the package
-needs as a parameter, such as the signing time or the function that sends a
-device flow's requests, depend on another workspace package, or write the small
-helper inside the package. `aws_event_stream` keeps its own small `compact` and
-UTF-8 check rather than depending on `albedo_bytes`, so an AWS client takes no
-albedo helpers with it. Prefer Gleam. A direct `@external` to an OTP function
-such as `erlang:crc32` or `binary:copy` is acceptable. Add an `.erl` file only
-when Gleam cannot express the binding. A package binds only OTP and its own
-Erlang. It never binds another package's Erlang or a compiled Gleam name such as
-`albedo_process@registry`; it imports the Gleam module instead. A Hex
-dependency's Erlang module, such as `esqlite3` under sqlight, needs an
-[allow-list entry](gleam-lint.md#package-bindings) and a direct dependency on
-that Hex package. Use only Hex packages that albedo already depends on, and add
-none without the maintainers' agreement.
+A package below the SDK cannot call it, and no package can call albedo's own
+modules. Take what the package needs as a parameter, such as the signing time or
+the function that sends a device flow's requests, depend on another workspace
+package, or write the small helper inside the package. `aws_event_stream` keeps
+its own small `compact` and UTF-8 check rather than depending on `albedo_bytes`,
+so an AWS client takes no albedo helpers with it. Prefer Gleam. A direct
+`@external` to an OTP function such as `erlang:crc32` or `binary:copy` is
+acceptable. Add an `.erl` file only when Gleam cannot express the binding. A
+package binds only OTP and its own Erlang. It never binds another package's
+Erlang or a compiled Gleam name such as `albedo_process@registry`; it imports
+the Gleam module instead. A Hex dependency's Erlang module, such as `esqlite3`
+under sqlight, needs an [allow-list entry](gleam-lint.md#package-bindings) and a
+direct dependency on that Hex package. Use only Hex packages that albedo already
+depends on, and add none without the maintainers' agreement.
 
 Keep the public API shaped for an outside caller. Return typed errors rather
 than strings, and keep albedo policy, such as Bedrock's signed content type, in
@@ -419,9 +446,11 @@ the release. Keep them all under the package's name: a package's Erlang binding
 takes a name such as `albedo_protect_ffi`, since the Gleam module
 `albedo_protect` owns the atom `albedo_protect`, and its registered owners take
 names such as `albedo_process_lock`. The buffered client binds httpc from Gleam
-and adds no Erlang module. [priv/boot-modules.txt](../priv/boot-modules.txt) and
+and adds no Erlang module. The SDK's modules are the one exception for now, as
+[its entry above](#current-packages) says.
+[priv/boot-modules.txt](../priv/boot-modules.txt) and
 [priv/ready-modules.txt](../priv/ready-modules.txt) list modules by atom, so a
-module moved into a package must be renamed there.
+module renamed as it moves into a package must be renamed there too.
 [test/manual/record_boot_modules.py](../test/manual/record_boot_modules.py)
 records every loaded module whatever its application.
 
@@ -436,10 +465,26 @@ daemon's store path, which changes when a package does. Restart the daemon after
 changing only a package until the digest covers every workspace application.
 Since the clock, protect, byte, environment, process, port, file and JSON
 helpers, the HTTP clients, the SSE parser, the OAuth and JWT pieces, the SQLite
-pool and checkpointer, image headers, negotiation, the settings journal, and the
-model types, the stream reducer and pump, and the OpenAI-compatible, Anthropic
-and Google wires moved into packages, a change to any of them falls in this gap
-too.
+pool and checkpointer, image headers, negotiation, the settings journal, the
+model types, the stream reducer and pump, the OpenAI-compatible, Anthropic and
+Google wires, and the whole SDK moved into packages, a change to any of them
+falls in this gap too.
+
+A sealed build's extension cache is keyed apart from the build digest. It holds
+functions of the SDK's and other packages' modules, so `seal_build` keys it on
+`applications_digest`, the `ebin` and `priv` trees of every application in the
+sealed output, and writes that key to `.extensions-key` beside albedo's
+`.build-digest`, after the cache. A cache whose key does not match is not read,
+so a seal after a change confined to a package never boots from the cache an
+earlier seal left. See [persisted terms](migrations.md#persisted-terms).
+
+Gleam keeps the `.beam` of a module deleted from albedo's `src/`, and lists it
+in `albedo.app`. A module that moves into a package with its name kept therefore
+leaves a stale copy in `build/dev/erlang/albedo/ebin`, which comes ahead of the
+package's on a checkout's code path. Run `gleam clean` once after pulling such a
+move. [test/snapshot-daemon.sh](../test/snapshot-daemon.sh) rebuilds albedo's
+application itself when another application builds one of its modules, so the
+gate and the end-to-end harness never load a stale copy.
 
 ## Nix
 
@@ -473,8 +518,8 @@ explicit inputs:
 The Hex build has rebar3 with the `pc` plugin, which the NIF build of esqlite,
 under sqlight, loads, so a package may depend on sqlight as `albedo_sqlite`
 does. Rebar3 Hex packages such as mist's `hpack_erl` build offline the same way.
-`albedo_mist_probe` depends on the vendored mist only to prove that build; it
-goes once a real package depends on mist.
+`albedo_sdk` depends on the patched mist under `vendor/`, so its check proves
+that a vendored path dependency builds.
 
 [daemon.nix](../nix/packages/daemon.nix) compiles the packages from source as
 path dependencies. Its source includes each package's `gleam.toml` and `src`
@@ -576,7 +621,11 @@ Gleam API, and `albedo_extension_external` still refuses an extension's
 4. Move the albedo modules and their unit tests. Update callers to the package's
    API and delete the old modules.
 5. Search `priv/*.txt`, tests, and lint fixtures for the old module atoms and
-   paths, and update them.
+   paths, and update them. File paths also name moved code in
+   [test/e2e/areas.toml](../test/e2e/areas.toml), whose first matching rule
+   wins, in the
+   [registration allow-list](../tools/lint/src/albedo_lint/registrations.gleam),
+   and in wiki links.
 6. Add the files to git, then run `nix build .#<name>`,
    `test/packages.sh check`, and the gate.
 
