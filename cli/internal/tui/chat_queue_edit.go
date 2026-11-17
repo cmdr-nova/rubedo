@@ -78,8 +78,11 @@ func (m *ChatModel) handleQueueEdit(msg tea.Msg) (tea.Cmd, bool) {
 		if msg.SessionID != m.SessionID || msg.Generation != m.Generation {
 			return nil, true
 		}
-		if m.editing == nil || m.editing.id != msg.ID || m.editing.saving {
+		if m.editing == nil || m.editing.id != msg.ID {
 			return nil, true
+		}
+		if m.editing.saving {
+			return m.renewLater(msg.ID, m.editing.lease), true
 		}
 		return m.holdQueued(msg.ID, true), true
 	case ChatQueueEditedMsg:

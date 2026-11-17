@@ -169,3 +169,18 @@ func TestJoinDraftsNumbersAttachmentsOnce(t *testing.T) {
 		t.Fatalf("joined text %q holds %+v, want both images in order", joined.text, items)
 	}
 }
+
+func TestRenewalDuringSaveKeepsTimerAlive(t *testing.T) {
+	m := newTestChatModel(t, &daemon.Session{ID: "s"})
+	m.pendingUsers = []PendingUserTurn{queuedPending("a", "first")}
+	m.startQueueEdit("")
+	held := heldMsg(m, "a")
+	held.LeaseMs = 1
+	m.handleQueueEdit(held)
+	m.submitQueueEdit()
+	tick := ChatQueueRenewMsg{SessionID: "s", Generation: m.Generation, ID: "a"}
+	cmd, _ := m.handleQueueEdit(tick)
+	if cmd == nil || cmd() != tick {
+		t.Fatal("renewal during a save must schedule the next check")
+	}
+}
