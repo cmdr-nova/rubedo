@@ -6,7 +6,7 @@
 //// python extension declared them, because both are on the wire: a peer of any
 //// version stages and checks these segments under that owner.
 
-import albedo/harness/sdk/transfer.{Excluded, Table}
+import albedo_sdk/transfer.{Excluded, Table}
 
 const scope = "session IN (SELECT id FROM transfer_scope)"
 

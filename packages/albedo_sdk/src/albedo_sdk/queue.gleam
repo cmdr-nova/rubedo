@@ -1,8 +1,8 @@
 //// What a session's queue shows of each input waiting in its inbox, for
 //// extensions that present or manage it (`command.QueueRead`).
 
-import albedo/harness/sdk/letter
 import albedo_clock
+import albedo_sdk/letter
 import gleam/json
 import gleam/option.{type Option}
 

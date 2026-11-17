@@ -1,7 +1,7 @@
 //// Autoload project conventions and user preferences from common agent instruction files.
 
-import albedo/harness/sdk/extension as harness_extension
 import albedo_env
+import albedo_sdk/extension as harness_extension
 import gleam/result
 
 /// Reads the user's home when a session composes, so the declaration holds no

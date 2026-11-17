@@ -5,10 +5,10 @@ import albedo/harness/kernel as python
 import albedo/harness/kernel/cell_codec
 import albedo/harness/kernel/cell_status
 import albedo/harness/sdk/images
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo_bytes/ids
 import albedo_model as types
+import albedo_sdk/storage
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

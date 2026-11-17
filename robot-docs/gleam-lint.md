@@ -39,13 +39,16 @@ severities and built-in rules are in `gleam.toml`. See
 [`layout`](../tools/lint/src/albedo_lint/layout.gleam) is the one place that
 knows where albedo's code lives. A source file under albedo's `src/` or under a
 workspace package's `src/` defines the module its path names below that `src/`,
-so `packages/albedo_sdk/src/albedo/harness/sdk/store.gleam`, where the SDK
-lives, defines `albedo/harness/sdk/store` as
-`src/albedo/harness/sdk/store.gleam` did before the SDK became a package. Tests
-define no module and are not source. An extension is the one a module path names
-under `albedo/harness/extensions/<dir>/`, or `albedo_ext_<dir>` and the modules
-under it, and every source of the package `albedo_ext_<dir>`, its Erlang
-included, belongs to `<dir>`. The extension registry is the module
+so `packages/albedo_sdk/src/albedo_sdk/capability.gleam` defines
+`albedo_sdk/capability`. Tests define no module and are not source. The SDK's
+modules are `albedo_sdk/...` and the ones that still have their
+`albedo/harness/sdk/` names
+([current packages](workspace-packages.md#current-packages));
+`layout.is_sdk_module` decides, and rules ask it rather than match a prefix. An
+extension is the one a module path names under
+`albedo/harness/extensions/<dir>/`, or `albedo_ext_<dir>` and the modules under
+it, and every source of the package `albedo_ext_<dir>`, its Erlang included,
+belongs to `<dir>`. The extension registry is the module
 `albedo/harness/extensions`.
 
 Rules, the [lint index](../tools/lint/src/albedo_lint/index.gleam), and the
@@ -56,17 +59,17 @@ A rename changes a module path, and the step that renames a module updates the
 lint's module paths with it. The rule tests in
 [package_rules_test.gleam](../tools/lint/test/package_rules_test.gleam) write
 fixtures where the SDK lives and where extensions are planned to live: the SDK
-in its package, and an extension package under both module namings. They check
-that each forbidden import, binding, raw store use, clock read, text decision,
-and token estimate is still refused there, and that the real SDK's capability
-table loads from the package.
+in its package under both its renamed and its kept module names, and an
+extension package under both module namings. They check that each forbidden
+import, binding, raw store use, clock read, text decision, and token estimate is
+still refused there, and that the real SDK's capability table loads from the
+package.
 
-The capability table is found by the module path
-`albedo/harness/sdk/capability`. When no source defines it, or it declares no
-capability or no field, and the project has an extension constructor, the lint
-stops with an error rather than check every extension against an empty table. A
-project with no extension constructor, such as a fixture for another rule, gets
-an empty table.
+The capability table is found by the module path `albedo_sdk/capability`. When
+no source defines it, or it declares no capability or no field, and the project
+has an extension constructor, the lint stops with an error rather than check
+every extension against an empty table. A project with no extension constructor,
+such as a fixture for another rule, gets an empty table.
 
 ## Memory
 
@@ -183,16 +186,16 @@ profile.
 [`albedo_extension_raw_store`](../tools/lint/src/albedo_lint/rules/extension_raw_store.gleam)
 reads modules under `src/albedo/harness/extensions`. It flags an import of
 `albedo/harness/sdk/store`. It also flags the host-only functions of
-`albedo/harness/sdk/storage`: `new`, `host`, `grant`, `declare`, `bind`,
-`ledger`, which returns the shared store, and `core`, which returns the
-operations over core's tables. It flags the SDK readers that take a raw
-connection and read a session's stored data, which its `host_readers` constant
-lists: the kernel's `journal.traces_in` and `session_hashes`. The SDK has none
-left: its readers of core's tables take the handle, and core's own raw readers
-live in `albedo/daemon`, which extension code cannot import. No capability check
-covers a connection. It finds them all qualified under any alias, imported
-unqualified, or referenced as a value. It flags `owned_by` from that module
-outside the public feature modules that
+`albedo_sdk/storage`: `new`, `host`, `grant`, `declare`, `bind`, `ledger`, which
+returns the shared store, and `core`, which returns the operations over core's
+tables. It flags the SDK readers that take a raw connection and read a session's
+stored data, which its `host_readers` constant lists: the kernel's
+`journal.traces_in` and `session_hashes`. The SDK has none left: its readers of
+core's tables take the handle, and core's own raw readers live in
+`albedo/daemon`, which extension code cannot import. No capability check covers
+a connection. It finds them all qualified under any alias, imported unqualified,
+or referenced as a value. It flags `owned_by` from that module outside the
+public feature modules that
 [`extension_cross_import`](../tools/lint/src/albedo_lint/rules/extension_cross_import.gleam)
 lists.
 
@@ -321,13 +324,12 @@ the reads.
 [`capability_table.gleam`](../tools/lint/src/albedo_lint/capability_table.gleam)
 reads what the rule knows about the SDK from the SDK's source, so the rule and
 the host gate read one table. It parses
-[`sdk/capability`](../packages/albedo_sdk/src/albedo/harness/sdk/capability.gleam)
-for the `Capability` constructors and the `fields`, `functions`, and
-`session_functions` constants. It parses every module under
-`albedo/harness/sdk/`, each module outside the SDK that defines a type a public
-SDK argument names, and each context's module. The SDK names no core module, so
-the second set holds only workspace packages' modules. It finds each by module
-path, wherever its source lives, and
+[`sdk/capability`](../packages/albedo_sdk/src/albedo_sdk/capability.gleam) for
+the `Capability` constructors and the `fields`, `functions`, and
+`session_functions` constants. It parses every SDK module, each module outside
+the SDK that defines a type a public SDK argument names, and each context's
+module. The SDK names no core module, so the second set holds only workspace
+packages' modules. It finds each by module path, wherever its source lives, and
 [stops the lint](#code-in-workspace-packages) when the capabilities are missing.
 The context types are the types `fields` names, such as `host.Context`,
 `extension.Daemon`, and `transfer.BindingsContext`, resolved to the module that

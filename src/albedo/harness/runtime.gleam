@@ -22,18 +22,10 @@ import albedo/harness/runtime/reload
 import albedo/harness/runtime/requests
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/runtime/upgrade
-import albedo/harness/sdk/command
-import albedo/harness/sdk/compaction
-import albedo/harness/sdk/context_block
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/follow
-import albedo/harness/sdk/hook
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/startup
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/worktree
 import albedo/shared
@@ -43,6 +35,14 @@ import albedo_model as types
 import albedo_model/size
 import albedo_process
 import albedo_protect
+import albedo_sdk/command
+import albedo_sdk/compaction
+import albedo_sdk/context_block
+import albedo_sdk/extension
+import albedo_sdk/follow
+import albedo_sdk/hook
+import albedo_sdk/startup
+import albedo_sdk/storage
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}

@@ -5,17 +5,17 @@ import albedo/harness/extensions/paperclips/migrations/revision
 import albedo/harness/extensions/paperclips/migrations/scope
 import albedo/harness/extensions/paperclips/migrations/title
 import albedo/harness/extensions/paperclips/rpc
-import albedo/harness/sdk/client_api
-import albedo/harness/sdk/command.{Argument}
-import albedo/harness/sdk/extension as harness_extension
-import albedo/harness/sdk/host
 import albedo/harness/sdk/migration
-import albedo/harness/sdk/service as http_service
+import albedo_sdk/client_api
+import albedo_sdk/command.{Argument}
+import albedo_sdk/extension as harness_extension
+import albedo_sdk/host
+import albedo_sdk/service as http_service
 import gleam/http
 
 import albedo/harness/extensions/paperclips/service
 import albedo/harness/extensions/paperclips/transfer
-import albedo/harness/sdk/capability
+import albedo_sdk/capability
 
 pub fn extension() -> harness_extension.Extension {
   harness_extension.Extension(

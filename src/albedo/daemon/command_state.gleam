@@ -6,8 +6,8 @@
 //// session id on `extension.Daemon`, and a context bound to the calling
 //// session on `host.Context`. Core calls `context` directly.
 
-import albedo/harness/sdk/command
 import albedo_process/registry.{type Registry}
+import albedo_sdk/command
 import gleam/erlang/atom
 import gleam/json
 

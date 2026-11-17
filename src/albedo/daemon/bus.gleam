@@ -2,9 +2,9 @@
 //// invalidate resources; session owners publish one captured activity value.
 
 import albedo/daemon/bus_queues
-import albedo/harness/sdk/letter
-import albedo/harness/sdk/session_identity as identity
 import albedo_bytes/scalars
+import albedo_sdk/letter
+import albedo_sdk/session_identity as identity
 
 import gleam/erlang/process
 import gleam/json

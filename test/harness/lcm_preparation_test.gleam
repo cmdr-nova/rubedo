@@ -11,10 +11,10 @@ import albedo/harness/extensions/lcm/extension as lcm_extension
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/lcm/memory
 import albedo/harness/runtime
-import albedo/harness/sdk/compaction
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo_model as types
+import albedo_sdk/compaction
+import albedo_sdk/storage
 import gleam/erlang/process
 import gleam/list
 import gleam/option.{None, Some}

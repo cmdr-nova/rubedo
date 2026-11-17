@@ -2,7 +2,7 @@
 //// the daemon. These checks cover the shared rejection boundary that keeps
 //// malformed forms and requests out of both clients.
 
-import albedo/harness/sdk/client_api as client
+import albedo_sdk/client_api as client
 import gleam/http
 import gleam/json
 import gleam/list

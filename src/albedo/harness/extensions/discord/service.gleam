@@ -3,9 +3,9 @@
 
 import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/manager
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/http_api as api
-import albedo/harness/sdk/storage
+import albedo_sdk/extension
+import albedo_sdk/http_api as api
+import albedo_sdk/storage
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/http.{type Method, Delete, Get, Patch, Post, Put}

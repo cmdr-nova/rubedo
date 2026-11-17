@@ -1,7 +1,7 @@
 //// Session-scoped Python RPC over one immutable skills catalog snapshot.
 
-import albedo/harness/sdk/rpc
 import albedo/harness/sdk/skills/catalog
+import albedo_sdk/rpc
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json

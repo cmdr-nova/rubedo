@@ -5,12 +5,12 @@ import albedo/harness/extensions/models/catalog.{
   type LookupError, MissingModel, Unavailable,
 }
 import albedo/harness/extensions/models/catalog_cache
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/settings
 import albedo_model as types
 import albedo_protect
+import albedo_sdk/extension
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic/decode

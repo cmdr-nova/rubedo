@@ -18,12 +18,12 @@ import albedo/daemon/tool_progress
 import albedo/daemon/usage
 import albedo/daemon/usage_hours
 import albedo/harness/locations
-import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/location
 import albedo/harness/vcs
 import albedo_clock
 import albedo_model as types
 import albedo_model/size
+import albedo_sdk/http_api as sdk_http_api
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}

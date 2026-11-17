@@ -16,11 +16,11 @@ import gleam/string
 import glinter/rule
 import simplifile
 
-const host = "import albedo/harness/sdk/host\n"
+const host = "import albedo_sdk/host\n"
 
-const sdk = "import albedo/harness/sdk/extension\n"
+const sdk = "import albedo_sdk/extension\n"
 
-const declare = "import albedo/harness/sdk/capability\n"
+const declare = "import albedo_sdk/capability\n"
 
 /// A function `function` that builds the extension `name` with `plugins`
 /// and the `uses` argument `uses`.
@@ -111,32 +111,24 @@ pub fn main() {
   let assert True =
     list.all(
       [
-        #("albedo/harness/sdk/extension", "StartupPlugin", "extension.Startup"),
+        #("albedo_sdk/extension", "StartupPlugin", "extension.Startup"),
+        #("albedo_sdk/extension", "OwnedManagedPlugin", "extension.Preparation"),
         #(
-          "albedo/harness/sdk/extension",
-          "OwnedManagedPlugin",
-          "extension.Preparation",
-        ),
-        #(
-          "albedo/harness/sdk/extension",
+          "albedo_sdk/extension",
           "StartedOwnedManaged",
           "extension.Preparation",
         ),
-        #("albedo/harness/sdk/extension", "Service", "extension.Daemon"),
-        #("albedo/harness/sdk/service", "json", "extension.Daemon"),
-        #("albedo/harness/sdk/extension", "Extension", "extension.Setup"),
-        #("albedo/harness/sdk/transfer", "Adapter", "transfer.BindingsContext"),
-        #("albedo/harness/sdk/extension", "HookPlugin", "hook.Context"),
+        #("albedo_sdk/extension", "Service", "extension.Daemon"),
+        #("albedo_sdk/service", "json", "extension.Daemon"),
+        #("albedo_sdk/extension", "Extension", "extension.Setup"),
+        #("albedo_sdk/transfer", "Adapter", "transfer.BindingsContext"),
+        #("albedo_sdk/extension", "HookPlugin", "hook.Context"),
         // An optional callback: `Managed.hook`.
-        #("albedo/harness/sdk/extension", "Managed", "hook.Context"),
-        #(
-          "albedo/harness/sdk/extension",
-          "ManagedPlugin",
-          "extension.Preparation",
-        ),
+        #("albedo_sdk/extension", "Managed", "hook.Context"),
+        #("albedo_sdk/extension", "ManagedPlugin", "extension.Preparation"),
         // A generic constructor, bound where `CommandPlugin` instantiates it.
-        #("albedo/harness/sdk/command", "Command", "command.Invocation"),
-        #("albedo/harness/sdk/compaction", "Strategy", "compaction.Context"),
+        #("albedo_sdk/command", "Command", "command.Invocation"),
+        #("albedo_sdk/compaction", "Strategy", "compaction.Context"),
       ],
       fn(expected) {
         list.any(table.callbacks, fn(entry) {
@@ -148,7 +140,7 @@ pub fn main() {
   // second parameter, directly or through a generic type an argument
   // instantiates.
   let shapes =
-    "import albedo/harness/sdk/command\nimport albedo/harness/sdk/hook\n"
+    "import albedo_sdk/command\nimport albedo_sdk/hook\n"
     <> "pub type Late(c) { Late(run: fn(Int, c) -> Nil) }\n"
     <> "pub type Shape {\n"
     <> "  HookSecond(ask: fn(Int, hook.Context) -> Nil)\n"
@@ -169,17 +161,13 @@ pub fn main() {
   let assert True =
     list.all(["ToolPlugin", "StartedTool", "Managed"], fn(name) {
       list.any(table.route_lists, fn(entry) {
-        entry.0 == "albedo/harness/sdk/extension"
+        entry.0 == "albedo_sdk/extension"
         && entry.1 == name
         && entry.4 == "host.Context"
       })
     })
   let assert True =
-    list.contains(table.routes, #(
-      "albedo/harness/sdk/host",
-      "Route",
-      "host.Context",
-    ))
+    list.contains(table.routes, #("albedo_sdk/host", "Route", "host.Context"))
   // The fixtures import the real SDK, in the packages it lives in.
   list.each(table.sources, fn(path) {
     let assert Ok(text) = list.key_find(real, path)
@@ -262,7 +250,7 @@ pub fn main() {
     "alpha/history.gleam",
     sdk
       <> declare
-      <> "import albedo/harness/sdk/tool\npub const uses = [capability.History]\npub fn go(db, id) { tool.transcript_read(db, id, 0, None, 0, 10) }\n"
+      <> "import albedo_sdk/tool\npub const uses = [capability.History]\npub fn go(db, id) { tool.transcript_read(db, id, 0, None, 0, 10) }\n"
       <> build("alpha", "alpha", "", "uses:"),
     0,
   )
@@ -285,7 +273,7 @@ pub fn main() {
   let inbox_uses = fn(uses, body) {
     sdk
     <> declare
-    <> "import albedo/harness/sdk/input\nimport albedo/harness/sdk/mail\nimport albedo/harness/sdk/command\n"
+    <> "import albedo_sdk/input\nimport albedo/harness/sdk/mail\nimport albedo_sdk/command\n"
     <> host
     <> "pub const uses = ["
     <> uses
@@ -866,7 +854,7 @@ pub fn main() {
   check(
     root,
     "alpha/extension.gleam",
-    "import albedo/harness/sdk/service\npub fn plugin() { service.json(1024, fn(daemon, path, request) { daemon.sessions() }) }",
+    "import albedo_sdk/service\npub fn plugin() { service.json(1024, fn(daemon, path, request) { daemon.sessions() }) }",
     1,
   )
   check(
@@ -879,7 +867,7 @@ pub fn main() {
   check(
     root,
     "alpha/transfer.gleam",
-    "import albedo/harness/sdk/transfer\npub fn adapter(a) { transfer.Adapter(..a, bindings: fn(context) { context.intake_url(\"/\") }) }",
+    "import albedo_sdk/transfer\npub fn adapter(a) { transfer.Adapter(..a, bindings: fn(context) { context.intake_url(\"/\") }) }",
     1,
   )
   // The selection, the job book and recorded processes are capabilities on
@@ -888,13 +876,13 @@ pub fn main() {
     root,
     "alpha/extension.gleam",
     sdk
-      <> "import albedo/harness/sdk/command\npub fn plugin() { extension.CommandPlugin([command.Command(\"/x\", \"\", [], False, False, False, None, fn(ctx, _, _) { ctx.selection.raise_cap(\"m\", True) })]) }",
+      <> "import albedo_sdk/command\npub fn plugin() { extension.CommandPlugin([command.Command(\"/x\", \"\", [], False, False, False, None, fn(ctx, _, _) { ctx.selection.raise_cap(\"m\", True) })]) }",
     1,
   )
   check(
     root,
     "alpha/command.gleam",
-    "import albedo/harness/sdk/command\npub fn go(ctx: command.Invocation) { ctx.selection.raised_caps() }",
+    "import albedo_sdk/command\npub fn go(ctx: command.Invocation) { ctx.selection.raised_caps() }",
     1,
   )
   check(
@@ -907,7 +895,7 @@ pub fn main() {
   check(
     root,
     "alpha/extension.gleam",
-    "import albedo/harness/sdk/service\npub fn plugin() { service.json(1024, fn(daemon, path, request) { daemon.kernel_jobs.list(\"s\", None) }) }",
+    "import albedo_sdk/service\npub fn plugin() { service.json(1024, fn(daemon, path, request) { daemon.kernel_jobs.list(\"s\", None) }) }",
     1,
   )
   check(
@@ -936,7 +924,7 @@ pub fn main() {
     "alpha/extension.gleam",
     sdk
       <> declare
-      <> "import albedo/harness/sdk/command\npub const uses = [capability.Selection]\n"
+      <> "import albedo_sdk/command\npub const uses = [capability.Selection]\n"
       <> build(
       "alpha",
       "alpha",
@@ -950,7 +938,7 @@ pub fn main() {
   check(
     root,
     "alpha/extension.gleam",
-    "import albedo/harness/sdk/service\npub fn plugin() { service.json(1024, fn(daemon, path, request) { daemon.hosts.observe(\"h\", False) }) }",
+    "import albedo_sdk/service\npub fn plugin() { service.json(1024, fn(daemon, path, request) { daemon.hosts.observe(\"h\", False) }) }",
     1,
   )
   check(
@@ -1032,13 +1020,13 @@ pub fn main() {
   check(
     root,
     "alpha/route.gleam",
-    "import albedo/harness/sdk/host as h\npub fn go(c: h.Context) { c.send_mail }",
+    "import albedo_sdk/host as h\npub fn go(c: h.Context) { c.send_mail }",
     1,
   )
   check(
     root,
     "alpha/service.gleam",
-    "import albedo/harness/sdk/extension.{type Daemon}\npub fn go(d: Daemon) { d.models }",
+    "import albedo_sdk/extension.{type Daemon}\npub fn go(d: Daemon) { d.models }",
     1,
   )
 

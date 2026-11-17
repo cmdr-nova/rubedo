@@ -1,17 +1,17 @@
 //// Start supervised programs from Python, without a shell.
 
 import albedo/harness/extensions/run/service
-import albedo/harness/sdk/capability
-import albedo/harness/sdk/client_api
-import albedo/harness/sdk/command.{Data}
-import albedo/harness/sdk/extension as harness_extension
-import albedo/harness/sdk/host
-import albedo/harness/sdk/input
-import albedo/harness/sdk/kernel
-import albedo/harness/sdk/notice
-import albedo/harness/sdk/rpc
-import albedo/harness/sdk/service as http_service
-import albedo/harness/sdk/storage
+import albedo_sdk/capability
+import albedo_sdk/client_api
+import albedo_sdk/command.{Data}
+import albedo_sdk/extension as harness_extension
+import albedo_sdk/host
+import albedo_sdk/input
+import albedo_sdk/kernel
+import albedo_sdk/notice
+import albedo_sdk/rpc
+import albedo_sdk/service as http_service
+import albedo_sdk/storage
 import gleam/dynamic/decode
 import gleam/json
 import gleam/option.{None}

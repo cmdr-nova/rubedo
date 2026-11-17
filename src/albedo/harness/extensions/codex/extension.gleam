@@ -8,15 +8,15 @@ import albedo/harness/extensions/codex/search as codex_search
 import albedo/harness/extensions/codex/wire
 import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/sdk/credentials
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/usage_feed
-import albedo/harness/sdk/web_search
 import albedo_clock
 import albedo_model as types
+import albedo_sdk/extension
+import albedo_sdk/web_search
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}

@@ -7,8 +7,8 @@
 
 import albedo/harness/sdk/core_tables.{Bytes, Text}
 import albedo/harness/sdk/image_codec
-import albedo/harness/sdk/storage
 import albedo_model as types
+import albedo_sdk/storage
 import gleam/option.{Some}
 import gleam/result
 import sqlight

@@ -12,7 +12,7 @@ import albedo/harness/extensions/mcp/connection
 import albedo/harness/extensions/mcp/endpoint
 import albedo/harness/extensions/mcp/owned
 import albedo/harness/extensions/mcp/watcher
-import albedo/harness/sdk/extension
+import albedo_sdk/extension
 import gleam/dynamic
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/erlang/reference

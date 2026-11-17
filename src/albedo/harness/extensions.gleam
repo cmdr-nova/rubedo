@@ -49,7 +49,7 @@ import albedo/harness/extensions/web_search/extension as web_search
 import albedo/harness/extensions/webhooks/extension as webhooks
 import albedo/harness/extensions/work/extension as work
 import albedo/harness/extensions/worktrees/extension as worktrees
-import albedo/harness/sdk/extension
+import albedo_sdk/extension
 
 pub type Config {
   Config(extensions: List(extension.Extension), default_enabled: List(String))

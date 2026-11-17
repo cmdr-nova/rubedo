@@ -6,7 +6,7 @@
 
 import albedo/harness/sdk/capabilities.{type Preferences}
 import albedo/harness/sdk/settings_store
-import albedo/harness/sdk/storage
+import albedo_sdk/storage
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/json

@@ -9,9 +9,9 @@ import albedo/daemon/session_history
 import albedo/daemon/session_state
 import albedo/harness/extension/selection
 import albedo/harness/runtime
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/profiles as configuration
 import albedo_model as albedo_types
+import albedo_sdk/extension
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/int

@@ -15,10 +15,10 @@ import albedo/harness/runtime
 import albedo/harness/sdk/history
 import albedo/harness/sdk/message_content
 import albedo/harness/sdk/projection
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo_model as types
+import albedo_sdk/storage
 import gleam/erlang/process
 import gleam/int
 import gleam/list

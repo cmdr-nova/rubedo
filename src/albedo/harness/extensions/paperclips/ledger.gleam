@@ -6,7 +6,7 @@
 //// when a model closed it, the note on what fixed it and the session that did.
 
 import albedo/harness/sdk/sessions as session_facts
-import albedo/harness/sdk/storage
+import albedo_sdk/storage
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/int

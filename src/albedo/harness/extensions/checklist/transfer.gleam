@@ -3,8 +3,8 @@
 //// open items came with it as the import goes live.
 
 import albedo/harness/extensions/checklist/ledger
-import albedo/harness/sdk/input
-import albedo/harness/sdk/transfer.{RowId, Shift, Table}
+import albedo_sdk/input
+import albedo_sdk/transfer.{RowId, Shift, Table}
 import gleam/int
 import gleam/list
 import gleam/result

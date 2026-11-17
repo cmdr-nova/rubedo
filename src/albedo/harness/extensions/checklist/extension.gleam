@@ -9,13 +9,13 @@
 
 import albedo/harness/extensions/checklist/ledger
 import albedo/harness/extensions/checklist/transfer
-import albedo/harness/sdk/capability
-import albedo/harness/sdk/command
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/hook
-import albedo/harness/sdk/host
-import albedo/harness/sdk/rpc
-import albedo/harness/sdk/storage
+import albedo_sdk/capability
+import albedo_sdk/command
+import albedo_sdk/extension
+import albedo_sdk/hook
+import albedo_sdk/host
+import albedo_sdk/rpc
+import albedo_sdk/storage
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode

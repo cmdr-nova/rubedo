@@ -6,8 +6,8 @@
 
 import albedo/daemon/conversation
 import albedo/harness/sdk/store
-import albedo/harness/sdk/tool
 import albedo/harness/sdk/transcript_codec as codec
+import albedo_sdk/tool
 import gleam/dynamic/decode
 import gleam/io
 import gleam/list

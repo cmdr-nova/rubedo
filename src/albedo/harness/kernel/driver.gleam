@@ -45,7 +45,6 @@ import albedo/harness/kernel/supervision.{
 }
 import albedo/harness/kernel/wedge
 import albedo/harness/kernel/wire
-import albedo/harness/sdk/kernel.{type Job, Job} as sdk_kernel
 import albedo_bytes/scalars
 import albedo_bytes/term_codec
 import albedo_clock
@@ -53,6 +52,7 @@ import albedo_json
 import albedo_process
 import albedo_process/registry.{type Registry}
 import albedo_protect
+import albedo_sdk/kernel.{type Job, Job} as sdk_kernel
 import gleam/bit_array
 import gleam/bool
 import gleam/bytes_tree

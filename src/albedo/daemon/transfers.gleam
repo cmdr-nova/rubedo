@@ -13,12 +13,12 @@ import albedo/daemon/migrations/pending_inputs_inbox
 import albedo/daemon/transfer_files
 import albedo/harness/kernel/journal
 import albedo/harness/sdk/core_tables
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/store
-import albedo/harness/sdk/transfer.{type Adapter, type Occurrence, type Segment}
 import albedo/transfer/codec
 import albedo_clock
 import albedo_protect
+import albedo_sdk/extension
+import albedo_sdk/transfer.{type Adapter, type Occurrence, type Segment}
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto

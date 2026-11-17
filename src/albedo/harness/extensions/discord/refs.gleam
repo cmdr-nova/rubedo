@@ -4,8 +4,8 @@
 //// `react("c3", 413, "👍")` instead of handling 19-digit ids. Both are kept
 //// per bot, so they mean the same after a restart.
 
-import albedo/harness/sdk/storage
 import albedo_bytes/scalars
+import albedo_sdk/storage
 import gleam/dynamic/decode
 import gleam/int
 import gleam/list

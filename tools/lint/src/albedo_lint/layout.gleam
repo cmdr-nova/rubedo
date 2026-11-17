@@ -21,9 +21,15 @@ pub const registry = "albedo/harness/extensions"
 /// still live in albedo or kept their names when they moved.
 const extensions = "albedo/harness/extensions/"
 
-/// The SDK's modules, as a module path prefix. They keep these names when
-/// they move into a workspace package.
-pub const sdk = "albedo/harness/sdk/"
+/// The SDK package's top module. Its other modules sit under it, as
+/// `albedo_sdk/<name>`.
+pub const sdk = "albedo_sdk"
+
+/// The module path prefix of the SDK modules not yet renamed to
+/// `albedo_sdk/<name>`. They kept it when the SDK moved into its package;
+/// later steps rename the rest, and this prefix goes with the last of them
+/// (robot-docs/workspace-packages.md, "Current packages").
+pub const unrenamed_sdk = "albedo/harness/sdk/"
 
 /// The name prefix of an extension package, `albedo_ext_<directory>`, and of
 /// its modules once they take the package's name.
@@ -109,9 +115,17 @@ pub fn extension_of_module(module: String) -> Result(String, Nil) {
 /// Whether `path` is the source of an SDK module, wherever it lives.
 pub fn is_sdk(path: String) -> Bool {
   case module_of(path) {
-    Ok(module) -> within(module, sdk)
+    Ok(module) -> is_sdk_module(module)
     Error(Nil) -> False
   }
+}
+
+/// Whether `module` is one of the SDK's: `albedo_sdk`, a module under it, or
+/// one that still has its `albedo/harness/sdk/` name.
+pub fn is_sdk_module(module: String) -> Bool {
+  within(module, sdk)
+  || within(module, sdk <> "/")
+  || within(module, unrenamed_sdk)
 }
 
 /// Whether `path` is the extension registry's source, wherever it lives.
@@ -120,7 +134,7 @@ pub fn is_registry(path: String) -> Bool {
 }
 
 /// Whether `module` is under the module path prefix `prefix`, such as
-/// `albedo/harness/sdk/`, or is the module `prefix` names when it has no
+/// `albedo_sdk/`, or is the module `prefix` names when it has no
 /// trailing slash.
 pub fn within(module: String, prefix: String) -> Bool {
   case string.ends_with(prefix, "/") {

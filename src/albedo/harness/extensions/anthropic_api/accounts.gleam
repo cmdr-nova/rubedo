@@ -2,13 +2,13 @@
 
 import albedo/harness/extensions/anthropic_api/wire
 import albedo/harness/sdk/credentials
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/http
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/profiles as configuration
 import albedo_http/buffered
 import albedo_openai/catalog
+import albedo_sdk/extension
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}

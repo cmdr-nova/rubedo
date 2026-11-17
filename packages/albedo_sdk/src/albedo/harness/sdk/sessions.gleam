@@ -16,7 +16,7 @@
 
 import albedo/harness/sdk/core_tables
 import albedo/harness/sdk/session_info
-import albedo/harness/sdk/storage
+import albedo_sdk/storage
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result

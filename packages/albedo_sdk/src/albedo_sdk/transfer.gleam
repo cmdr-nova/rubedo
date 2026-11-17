@@ -1,7 +1,7 @@
 //// Versioned owner declarations and bounded transfer segments.
 
-import albedo/harness/sdk/input
-import albedo/harness/sdk/storage
+import albedo_sdk/input
+import albedo_sdk/storage
 import gleam/option.{type Option, None}
 import gleam/result
 import sqlight

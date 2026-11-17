@@ -32,7 +32,7 @@ its life.
 
 Extensions reach these checks through the `hosts`
 [capability](extensions.md#extension-capabilities)
-([`sdk/hosts`](../packages/albedo_sdk/src/albedo/harness/sdk/hosts.gleam)) on
+([`sdk/hosts`](../packages/albedo_sdk/src/albedo_sdk/hosts.gleam)) on
 `extension.Daemon` and `extension.Preparation`: `observe` a host's cached probe,
 check whether a folder `exists`, and resolve a `workspace`. The links extension
 declares it to show members' presence. It is separate from `Remote`, which

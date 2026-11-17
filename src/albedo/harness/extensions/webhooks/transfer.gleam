@@ -2,9 +2,9 @@
 //// source's hooks a move retires.
 
 import albedo/harness/extensions/webhooks/ledger as hooks
-import albedo/harness/sdk/storage
-import albedo/harness/sdk/transfer.{Table}
-import albedo/harness/sdk/webhook_address as webhook_intake
+import albedo_sdk/storage
+import albedo_sdk/transfer.{Table}
+import albedo_sdk/webhook_address as webhook_intake
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result

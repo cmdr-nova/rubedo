@@ -5,10 +5,10 @@ import albedo/harness/extensions
 import albedo/harness/extensions/rolling/extension as rolling_extension
 import albedo/harness/extensions/rolling/strategy as rolling
 import albedo/harness/runtime
-import albedo/harness/sdk/compaction
 import albedo/harness/sdk/store
 import albedo_model as types
 import albedo_model/size
+import albedo_sdk/compaction
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int

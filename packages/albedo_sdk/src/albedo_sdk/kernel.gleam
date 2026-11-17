@@ -7,7 +7,7 @@
 //// private to core (robot-docs/extensions.md, "SDK imports and native
 //// bindings").
 
-import albedo/harness/sdk/storage
+import albedo_sdk/storage
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Pid}
 import gleam/json

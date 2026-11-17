@@ -2,12 +2,12 @@
 //// This module never prepares history, invokes tools, or calls a provider.
 
 import albedo/daemon/usage
-import albedo/harness/sdk/compaction as context_size
 import albedo/harness/sdk/message_content as events
 import albedo_bytes/scalars
 import albedo_model as types
 import albedo_model/size
 import albedo_openai/request as provider_request
+import albedo_sdk/compaction as context_size
 import gleam/bit_array
 import gleam/crypto
 import gleam/int

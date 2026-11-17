@@ -4,7 +4,7 @@
 //// registry order.
 
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/web_search
+import albedo_sdk/web_search
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list

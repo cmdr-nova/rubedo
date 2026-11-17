@@ -6,10 +6,10 @@
 import albedo/daemon/acp_attachments
 import albedo/daemon/acp_session
 import albedo/daemon/refusal
-import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/history
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo_sdk/editor_mcp
+import albedo_sdk/storage
 import gleam/bool
 import gleam/dict
 import gleam/option.{type Option, None, Some}

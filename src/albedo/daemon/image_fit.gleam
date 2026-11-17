@@ -14,10 +14,10 @@
 
 import albedo/harness/sdk/image
 import albedo/harness/sdk/image_fit
-import albedo/harness/sdk/note
 import albedo/harness/sdk/renderer
 import albedo/harness/sdk/transcript
 import albedo_model as types
+import albedo_sdk/note
 import gleam/int
 import gleam/list
 import gleam/option

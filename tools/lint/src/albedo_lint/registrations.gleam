@@ -48,7 +48,9 @@ pub type Allowed {
   Allowed(path: String, target: String, reason: Reason, why: String)
 }
 
-const sdk = "packages/albedo_sdk/src/albedo/harness/sdk/"
+/// The SDK's unrenamed modules (robot-docs/workspace-packages.md, "Current
+/// packages").
+const unrenamed_sdk = "packages/albedo_sdk/src/albedo/harness/sdk/"
 
 const extensions = "src/albedo/harness/extensions/"
 
@@ -72,28 +74,28 @@ const http_pool = "packages/albedo_http/src/albedo_http/pool.gleam"
 /// Reviewed uses that hand out no daemon or extension behavior.
 pub const reviewed = [
   Allowed(
-    sdk
+    unrenamed_sdk
     <> "accounts.gleam",
     "albedo_process/registry.register",
     Cache,
     "rate-limit expiry times for accounts outside creds.json",
   ),
   Allowed(
-    sdk
+    unrenamed_sdk
     <> "accounts.gleam",
     "albedo_process/registry.lookup",
     Cache,
     "rate-limit expiry times for accounts outside creds.json",
   ),
   Allowed(
-    sdk
+    unrenamed_sdk
     <> "credential_store.gleam",
     "persistent_term:put",
     Cache,
     "names of the files startup migrated, read back by clients",
   ),
   Allowed(
-    sdk
+    unrenamed_sdk
     <> "credential_store.gleam",
     "persistent_term:get",
     Cache,
@@ -178,42 +180,42 @@ pub const reviewed = [
     "set_scale restores real time",
   ),
   Allowed(
-    sdk
+    unrenamed_sdk
     <> "model_lists.gleam",
     "albedo_process/registry.register",
     Cache,
     "fetched model lists and their fetch claims",
   ),
   Allowed(
-    sdk
+    unrenamed_sdk
     <> "model_lists.gleam",
     "albedo_process/registry.lookup",
     Cache,
     "fetched model lists and their fetch claims",
   ),
   Allowed(
-    sdk
+    unrenamed_sdk
     <> "model_lists.gleam",
     "albedo_process/registry.forget",
     Cache,
     "drops a model list before a forced refetch",
   ),
   Allowed(
-    sdk
+    unrenamed_sdk
     <> "layered_table.gleam",
     "persistent_term:get",
     Cache,
     "each layered table's merged table and parsed layer files, by revision",
   ),
   Allowed(
-    sdk
+    unrenamed_sdk
     <> "layered_table.gleam",
     "persistent_term:put",
     Cache,
     "each layered table's merged table and parsed layer files, by revision",
   ),
   Allowed(
-    sdk
+    unrenamed_sdk
     <> "layered_table.gleam",
     "persistent_term:erase",
     Cache,
@@ -278,7 +280,7 @@ pub fn entries() -> List(Allowed) {
 pub fn in_scope(path: String) -> Bool {
   case layout.module_of(path) {
     Ok(module) ->
-      layout.within(module, "albedo/harness/sdk/")
+      layout.is_sdk_module(module)
       || result.is_ok(layout.extension_of(path))
       || result.is_ok(layout.package_of(path))
     Error(Nil) -> False

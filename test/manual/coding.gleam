@@ -6,11 +6,11 @@ import albedo/harness/extensions/work/ledger as work
 import albedo/harness/host_install
 import albedo/harness/runtime
 import albedo/harness/sdk/network_context
-import albedo/harness/sdk/storage
 import albedo/harness/worktree
 import albedo_model as types
 import albedo_model/cost
 import albedo_openai as openai
+import albedo_sdk/storage
 import gleam/io
 import gleam/json
 import gleam/list

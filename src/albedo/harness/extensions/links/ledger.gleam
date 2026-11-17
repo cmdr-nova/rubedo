@@ -2,7 +2,7 @@
 //// Revision triggers track the groups changed by these guarded mutations.
 
 import albedo/harness/sdk/links
-import albedo/harness/sdk/storage
+import albedo_sdk/storage
 import albedo_web/etag
 import gleam/dynamic/decode
 import gleam/int

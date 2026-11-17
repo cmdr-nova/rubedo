@@ -5,7 +5,7 @@ import albedo/harness/kernel as python
 import albedo/harness/kernel/cell_status
 import albedo/harness/kernel/journal as cells
 import albedo/harness/runtime
-import albedo/harness/sdk/storage
+import albedo_sdk/storage
 import gleam/option.{Some}
 import gleam/string
 import gleeunit/should

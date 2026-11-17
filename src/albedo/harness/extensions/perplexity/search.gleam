@@ -7,9 +7,9 @@
 import albedo/harness/extensions/perplexity/accounts
 import albedo/harness/sdk/http
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/web_search
 import albedo_bytes/scalars
 import albedo_http/buffered
+import albedo_sdk/web_search
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/int

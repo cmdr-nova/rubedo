@@ -3,8 +3,8 @@
 
 import albedo/harness/extensions/mcp/endpoint
 import albedo/harness/extensions/mcp/owned
-import albedo/harness/sdk/extension
 import albedo_clock
+import albedo_sdk/extension
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/process.{type Subject}
 import gleam/int

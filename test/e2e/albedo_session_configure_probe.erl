@@ -18,4 +18,4 @@ answer({ok, Value}) ->
     Json = 'gleam@json':to_string(Value),
     json:encode(#{ok => json:decode(Json)});
 answer({error, Error}) ->
-    json:encode(#{error => 'albedo@harness@sdk@command':state_error_text(Error)}).
+    json:encode(#{error => 'albedo_sdk@command':state_error_text(Error)}).

@@ -21,7 +21,7 @@ pub fn rule(index: Index) -> rule.Rule {
               True -> [
                 rule.error(
                   message: imported <> " crosses the extension import boundary",
-                  details: "Use albedo/harness/sdk helpers or supplied host/session callbacks; extensions import nothing from the daemon.",
+                  details: "Use albedo_sdk helpers or supplied host/session callbacks; extensions import nothing from the daemon.",
                   location: definition.definition.location,
                 ),
               ]

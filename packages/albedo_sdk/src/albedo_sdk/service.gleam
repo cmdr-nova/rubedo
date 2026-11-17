@@ -1,7 +1,7 @@
 //// Shared HTTP handling for extension services.
 
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/http_api
+import albedo_sdk/extension
+import albedo_sdk/http_api
 import gleam/http/request
 import gleam/http/response
 import gleam/result

@@ -5,7 +5,7 @@
 //// request that wrote each are numbers the target assigns again. Summaries are prose: the `[LCM summary node #N;
 //// rows a..b]` header the model reads is built from the columns at read time.
 
-import albedo/harness/sdk/transfer.{RowId, Shift, Table, Transcript}
+import albedo_sdk/transfer.{RowId, Shift, Table, Transcript}
 
 const scope = "session IN (SELECT id FROM transfer_scope)"
 

@@ -6,12 +6,12 @@
 //// forwarded mail (`daemon/forwarding.gleam`) both talk through it.
 
 import albedo/daemon/transfers.{type Refusal, Refusal}
-import albedo/harness/sdk/hosts
 import albedo/harness/sdk/location
-import albedo/harness/sdk/transfer
 import albedo/harness/ssh
 import albedo_clock
 import albedo_ports
+import albedo_sdk/hosts
+import albedo_sdk/transfer
 import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dynamic/decode

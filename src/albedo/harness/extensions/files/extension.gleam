@@ -1,9 +1,9 @@
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/history as conversation
-import albedo/harness/sdk/host
 import albedo/harness/sdk/images
-import albedo/harness/sdk/rpc
 import albedo/harness/sdk/transcript
+import albedo_sdk/extension
+import albedo_sdk/host
+import albedo_sdk/rpc
 import gleam/bit_array
 import gleam/dynamic
 import gleam/dynamic/decode

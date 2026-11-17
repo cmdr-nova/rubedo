@@ -13,13 +13,13 @@
 import albedo_clock
 
 import albedo/daemon/stream_trace
-import albedo/harness/sdk/compaction
 import albedo/harness/sdk/core_tables
 import albedo/harness/sdk/request_history.{Prefix}
 import albedo/harness/sdk/store
 import albedo_bytes/scalars
 import albedo_model as types
 import albedo_model/cost
+import albedo_sdk/compaction
 import gleam/bit_array
 import gleam/crypto
 import gleam/dict

@@ -7,7 +7,7 @@
 import albedo/harness/extension/composition
 import albedo/harness/host_install
 import albedo/harness/runtime
-import albedo/harness/sdk/extension
+import albedo_sdk/extension
 import gleam/int
 import gleam/io
 import gleam/list

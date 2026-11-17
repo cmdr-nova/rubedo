@@ -259,14 +259,14 @@ pub fn main() {
     root,
     table_ownership.rule,
     "delta/ledger.gleam",
-    "import albedo/harness/sdk/storage.{add_columns as grow, forget_session as forget}\npub fn g(db) { grow(db, \"sessions\", []) }\npub fn f(db, s) { forget(db, [\"session_family\"], s) }",
+    "import albedo_sdk/storage.{add_columns as grow, forget_session as forget}\npub fn g(db) { grow(db, \"sessions\", []) }\npub fn f(db, s) { forget(db, [\"session_family\"], s) }",
     2,
   )
   check(
     root,
     table_ownership.rule,
     "delta/ledger.gleam",
-    "import albedo/harness/sdk/storage as s\npub fn g(db) { s.add_columns(db, \"sessions\", []) }",
+    "import albedo_sdk/storage as s\npub fn g(db) { s.add_columns(db, \"sessions\", []) }",
     1,
   )
   check(
@@ -414,7 +414,7 @@ pub fn main() {
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo/harness/sdk/storage\npub fn go(s) { storage.ledger(s) }",
+    "import albedo_sdk/storage\npub fn go(s) { storage.ledger(s) }",
     1,
   )
   // The shared store does not leak through the handle, under an alias, as
@@ -423,7 +423,7 @@ pub fn main() {
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo/harness/sdk/storage as scoped\nimport albedo/harness/sdk/storage.{ledger}\npub fn go(s) { list.map(s, scoped.ledger) }",
+    "import albedo_sdk/storage as scoped\nimport albedo_sdk/storage.{ledger}\npub fn go(s) { list.map(s, scoped.ledger) }",
     2,
   )
   // Only the host builds a host handle or sets a handle's capabilities.
@@ -431,7 +431,7 @@ pub fn main() {
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo/harness/sdk/storage\npub fn go(s, store) { #(storage.host(store), storage.declare(s, [])) }",
+    "import albedo_sdk/storage\npub fn go(s, store) { #(storage.host(store), storage.declare(s, [])) }",
     2,
   )
   // The operations over core's tables run without the SDK's capability
@@ -440,7 +440,7 @@ pub fn main() {
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo/harness/sdk/storage.{core as tables}\npub fn go(s) { tables(s).family.member }",
+    "import albedo_sdk/storage.{core as tables}\npub fn go(s) { tables(s).family.member }",
     1,
   )
   // The SDK readers that take a raw connection read any session's data
@@ -474,28 +474,28 @@ pub fn main() {
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo/harness/sdk/storage\npub fn go(s) { storage.bind(s, \"other\") }",
+    "import albedo_sdk/storage\npub fn go(s) { storage.bind(s, \"other\") }",
     1,
   )
   check(
     root,
     extension_raw_store.rule,
     "rolling/strategy.gleam",
-    "import albedo/harness/sdk/storage\npub fn go(s) { storage.ledger(s) }",
+    "import albedo_sdk/storage\npub fn go(s) { storage.ledger(s) }",
     1,
   )
   check(
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo/harness/sdk/storage\npub fn go(s) { storage.new(s, \"beta\", [\"beta_things\"]) }",
+    "import albedo_sdk/storage\npub fn go(s) { storage.new(s, \"beta\", [\"beta_things\"]) }",
     1,
   )
   check(
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo/harness/sdk/storage as scoped\nimport albedo/harness/sdk/storage.{new}\npub fn go(s) { scoped.new(s, \"beta\", []) }",
+    "import albedo_sdk/storage as scoped\nimport albedo_sdk/storage.{new}\npub fn go(s) { scoped.new(s, \"beta\", []) }",
     2,
   )
   // Only the host grants a handle a feature owner, and only a public
@@ -504,35 +504,35 @@ pub fn main() {
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo/harness/sdk/storage\npub fn go(s, o) { storage.grant(s, [o]) }",
+    "import albedo_sdk/storage\npub fn go(s, o) { storage.grant(s, [o]) }",
     1,
   )
   check(
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo/harness/sdk/storage.{owned_by}\npub fn owner() { owned_by(\"rolling\", []) }",
+    "import albedo_sdk/storage.{owned_by}\npub fn owner() { owned_by(\"rolling\", []) }",
     1,
   )
   check(
     root,
     extension_raw_store.rule,
     "rolling/strategy.gleam",
-    "import albedo/harness/sdk/storage\npub const tables = [\"rolling_compaction_state\"]\npub fn owner() { storage.owned_by(\"rolling\", tables) }",
+    "import albedo_sdk/storage\npub const tables = [\"rolling_compaction_state\"]\npub fn owner() { storage.owned_by(\"rolling\", tables) }",
     0,
   )
   check(
     root,
     extension_raw_store.rule,
     "rolling/strategy.gleam",
-    "import albedo/harness/sdk/storage\npub fn go(s) { storage.grant(s, []) }",
+    "import albedo_sdk/storage\npub fn go(s) { storage.grant(s, []) }",
     1,
   )
   check_at(
     root,
     extension_raw_store.rule,
     "src/albedo/harness/sdk/history.gleam",
-    "import albedo/harness/sdk/store\nimport albedo/harness/sdk/storage\npub fn go(s) { storage.new(s, \"\", []) }",
+    "import albedo/harness/sdk/store\nimport albedo_sdk/storage\npub fn go(s) { storage.new(s, \"\", []) }",
     0,
   )
   // There is no baseline: every extension module is checked, nested ones

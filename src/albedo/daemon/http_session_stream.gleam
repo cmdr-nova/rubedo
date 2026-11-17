@@ -4,10 +4,10 @@ import albedo/daemon/http_session_resource
 import albedo/daemon/http_stream
 import albedo/daemon/refusal
 import albedo/daemon/session
-import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/store
 import albedo_clock
 import albedo_protect
+import albedo_sdk/http_api as sdk_http_api
 import gleam/erlang/process.{type Subject}
 import gleam/http/request
 import gleam/http/response

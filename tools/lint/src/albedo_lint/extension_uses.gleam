@@ -39,10 +39,10 @@ import gleam/set.{type Set}
 import gleam/string
 
 /// The module that defines `extension.Extension`.
-const sdk = "albedo/harness/sdk/extension"
+const sdk = "albedo_sdk/extension"
 
 /// The module that defines `capability.Capability`.
-const capability = "albedo/harness/sdk/capability"
+const capability = "albedo_sdk/capability"
 
 /// What a constructor passes as `uses`.
 pub type Uses {

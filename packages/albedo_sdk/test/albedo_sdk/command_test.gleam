@@ -1,9 +1,7 @@
 //// Every catalog must disambiguate method collisions and reserved Python names.
 //// This invariant covers arbitrary catalogs beyond the installed E2E commands.
 
-import albedo/harness/sdk/command.{
-  Argument, Command, Data, ModelCall, Turn, UserCall,
-}
+import albedo_sdk/command.{Argument, Command, Data, ModelCall, Turn, UserCall}
 import gleam/dict
 import gleam/json
 import gleam/option.{None}

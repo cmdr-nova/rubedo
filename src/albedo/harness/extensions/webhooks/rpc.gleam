@@ -1,6 +1,6 @@
 import albedo/harness/extensions/webhooks/ledger as hooks
-import albedo/harness/sdk/rpc
-import albedo/harness/sdk/storage
+import albedo_sdk/rpc
+import albedo_sdk/storage
 import gleam/bit_array
 import gleam/dynamic
 import gleam/dynamic/decode

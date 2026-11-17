@@ -4,15 +4,15 @@
 
 import albedo/harness/extensions/web_search/order
 import albedo/harness/extensions/web_search/service
-import albedo/harness/sdk/capability
-import albedo/harness/sdk/client_api
-import albedo/harness/sdk/command
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/host
-import albedo/harness/sdk/rpc
-import albedo/harness/sdk/service as http_service
-import albedo/harness/sdk/storage
-import albedo/harness/sdk/web_search
+import albedo_sdk/capability
+import albedo_sdk/client_api
+import albedo_sdk/command
+import albedo_sdk/extension
+import albedo_sdk/host
+import albedo_sdk/rpc
+import albedo_sdk/service as http_service
+import albedo_sdk/storage
+import albedo_sdk/web_search
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/http

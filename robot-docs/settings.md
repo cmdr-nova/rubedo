@@ -42,7 +42,7 @@ fall into these classes:
 
 [`settings.projection`](../src/albedo/harness/settings/projection.gleam) builds
 read projections, including secret-presence information.
-[`settings.declared`](../packages/albedo_sdk/src/albedo/harness/sdk/settings/declared.gleam)
+[`settings.declared`](../packages/albedo_sdk/src/albedo_sdk/settings/declared.gleam)
 handles declared extension settings. A declared field takes a whole number,
 text, a limit, or a map of names to text (`settings.map`), where unset reads as
 empty. Field rules check only shape; what a map's names and values mean belongs

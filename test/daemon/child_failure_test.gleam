@@ -8,8 +8,8 @@ import albedo/daemon/operations
 import albedo/daemon/session_submission
 import albedo/daemon/turn
 import albedo/harness/loop
-import albedo/harness/sdk/letter as mail_value
 import albedo_model as types
+import albedo_sdk/letter as mail_value
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}

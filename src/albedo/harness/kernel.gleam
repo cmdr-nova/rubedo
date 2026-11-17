@@ -7,9 +7,7 @@ import albedo/harness/kernel/link
 import albedo/harness/kernel/python_tree
 import albedo/harness/kernel/spare
 import albedo/harness/kernel/supervision.{type Remote, Remote}
-import albedo/harness/sdk/hosts
 import albedo/harness/sdk/image
-import albedo/harness/sdk/kernel.{type Job} as sdk_kernel
 import albedo/harness/sdk/location
 import albedo/harness/sdk/settings
 import albedo/harness/sdk/store
@@ -18,6 +16,8 @@ import albedo_bytes/ids
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_model as types
+import albedo_sdk/hosts
+import albedo_sdk/kernel.{type Job} as sdk_kernel
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

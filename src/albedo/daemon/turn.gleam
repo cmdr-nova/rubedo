@@ -4,15 +4,15 @@
 //// effect but the cancel latch and its wake; these functions only decide, so
 //// the rules are testable without a kernel, a provider, or an actor.
 
-import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/session_info
 import albedo/harness/sdk/skills/catalog as skills_catalog
+import albedo_sdk/letter as mail_value
 
 import albedo/daemon/conversation
 import albedo/daemon/operations
 import albedo/daemon/refusal.{type Refusal}
-import albedo/harness/sdk/compaction
 import albedo_model as types
+import albedo_sdk/compaction
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom

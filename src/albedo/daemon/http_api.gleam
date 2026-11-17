@@ -1,7 +1,7 @@
 //// Protocol 3 HTTP admission and wire values. Domain owners decide effects;
 //// this module validates client syntax for session creation, input, ACP
 //// attachment, and paging. The shared failure, reply, and request decoding
-//// contract lives in `albedo/harness/sdk/http_api`.
+//// contract lives in `albedo_sdk/http_api`.
 
 import albedo/daemon/acp
 import albedo/daemon/operations
@@ -9,12 +9,12 @@ import albedo/daemon/refusal
 import albedo/daemon/session/creation
 import albedo/daemon/uploads
 import albedo/harness/sdk/context_limits
-import albedo/harness/sdk/editor_mcp
-import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/location
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_json
+import albedo_sdk/editor_mcp
+import albedo_sdk/http_api as sdk_http_api
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto

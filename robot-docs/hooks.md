@@ -1,9 +1,9 @@
 # Hooks
 
 Hooks let extensions answer turn events.
-[`hook.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/hook.gleam) defines
-the events and merge rules. The [runtime](runtime.md) exposes the composed hook
-to turns and kernel calls.
+[`hook.gleam`](../packages/albedo_sdk/src/albedo_sdk/hook.gleam) defines the
+events and merge rules. The [runtime](runtime.md) exposes the composed hook to
+turns and kernel calls.
 
 ## Events
 
@@ -13,7 +13,7 @@ finish times. Outer model calls report refusals through `Called`. An inner
 Python call refused before execution raises without that follow-up report.
 `Stopping` carries the reply and the number of times hooks have held the turn
 open. See
-[`hook.Event` and `hook.Call`](../packages/albedo_sdk/src/albedo/harness/sdk/hook.gleam),
+[`hook.Event` and `hook.Call`](../packages/albedo_sdk/src/albedo_sdk/hook.gleam),
 [the model loop](../src/albedo/harness/loop.gleam), and
 [Python reporting](../priv/python/albedo_plugins/hook.py).
 
@@ -23,10 +23,10 @@ A hook is a `fn(hook.Context, hook.Event) -> hook.Verdict`. An extension
 declares one with `HookPlugin`, or sets `hook` on a managed contribution when
 the hook needs something only preparation supplies, as the agents extension's
 needs `Preparation.letters`. The host asks both kinds the same way. Its
-[`hook.Context`](../packages/albedo_sdk/src/albedo/harness/sdk/hook.gleam)
-carries the session whose turn asks, the workspace that session loaded, and the
-hook's own extension's storage handle, bound to that session and limited to the
-extension's declared capabilities.
+[`hook.Context`](../packages/albedo_sdk/src/albedo_sdk/hook.gleam) carries the
+session whose turn asks, the workspace that session loaded, and the hook's own
+extension's storage handle, bound to that session and limited to the extension's
+declared capabilities.
 [`composition.hooks`](../src/albedo/harness/extension/composition.gleam) builds
 the context with `extension.hook_context` each time it reads the hooks, for the
 turn's session or for the session of a kernel's report. Read the handle, the
@@ -38,8 +38,8 @@ handle is copied with it. See
 ## Combining verdicts
 
 A `Verdict` can block, replace call arguments, add context or notes, or halt the
-turn. [`hook.ask`](../packages/albedo_sdk/src/albedo/harness/sdk/hook.gleam)
-calls every hook in order.
+turn. [`hook.ask`](../packages/albedo_sdk/src/albedo_sdk/hook.gleam) calls every
+hook in order.
 [`composition.hooks`](../src/albedo/harness/extension/composition.gleam) alone
 defines that order: extensions in composition order, the harness base first and
 then the selection in registry order. Within one extension its `HookPlugin`

@@ -1,6 +1,6 @@
 //// Work items filed under the moved workspace.
 
-import albedo/harness/sdk/transfer.{RowId, Shift, Table}
+import albedo_sdk/transfer.{RowId, Shift, Table}
 
 /// Ids are renumbered on the target; a parent keeps pointing at its item.
 pub fn adapter() -> transfer.Adapter {

@@ -236,7 +236,7 @@ fn constants(
           False -> [
             rule.error(
               message: capability <> " is not a host capability",
-              details: "Name a constructor of albedo/harness/sdk/capability.Capability.",
+              details: "Name a constructor of albedo_sdk/capability.Capability.",
               location:,
             ),
           ]

@@ -3,11 +3,11 @@
 import albedo/daemon/lifecycle
 import albedo/harness/locations
 import albedo/harness/sdk/family as families
-import albedo/harness/sdk/hosts
-import albedo/harness/sdk/input
-import albedo/harness/sdk/letter as mail_value
-import albedo/harness/sdk/session_control as agents
 import albedo/harness/sdk/session_info
+import albedo_sdk/hosts
+import albedo_sdk/input
+import albedo_sdk/letter as mail_value
+import albedo_sdk/session_control as agents
 
 import albedo_clock
 import albedo_process/actor_call
@@ -68,12 +68,8 @@ import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/sdk/auth_accounts
-import albedo/harness/sdk/command
-import albedo/harness/sdk/compaction
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/history as stored_history
 import albedo/harness/sdk/location
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript
 import albedo/harness/ssh
@@ -82,6 +78,10 @@ import albedo_model/size
 import albedo_process
 import albedo_process/registry.{type Registry}
 import albedo_protect
+import albedo_sdk/command
+import albedo_sdk/compaction
+import albedo_sdk/extension
+import albedo_sdk/storage
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto

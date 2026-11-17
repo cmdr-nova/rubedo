@@ -1,8 +1,8 @@
 //// Deterministic process gates exercise preparer/runtime death around readiness
 //// and adoption. E2E cannot stop these processes at those mailbox boundaries.
 
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/worker
+import albedo_sdk/extension
+import albedo_sdk/worker
 import gleam/erlang/process.{type Pid, type Subject}
 import gleeunit/should
 

@@ -25,6 +25,32 @@ closed_actor_calls_are_unavailable_test() ->
         ]
     ).
 
+closed_calls_name_albedos_frames_test() ->
+    Message = <<"Callee subject had no owner">>,
+    Reason = #{
+        module => <<"gleam/erlang/process">>,
+        function => <<"perform_call">>,
+        message => Message
+    },
+    Stack = [
+        {'gleam@erlang@process', perform_call, 3, []},
+        {'albedo_sdk@store', write, 2, []},
+        {'albedo_protect', rescue, 1, []},
+        {'albedo@daemon@session', run, 1, []},
+        {'albedo_ext_demo@feature', go, 1, []},
+        {'albedo@daemon@request_guard', http_request, 1, []},
+        {?MODULE, caller, 0, []}
+    ],
+    ?assertEqual(
+        {error,
+            <<Message/binary,
+                " in albedo_sdk@store:write < albedo@daemon@session:run"
+                " < albedo_ext_demo@feature:go">>},
+        'albedo@daemon@request_guard':http_request(fun() ->
+            erlang:raise(error, Reason, Stack)
+        end)
+    ).
+
 unrelated_errors_keep_their_reason_test() ->
     Reasons = [
         #{

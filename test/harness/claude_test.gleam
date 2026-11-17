@@ -3,7 +3,6 @@ import albedo/harness/extensions/claude/accounts as claude_accounts
 import albedo/harness/extensions/claude/billing
 import albedo/harness/extensions/claude/wire
 import albedo/harness/loop
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/message_content as events
 import albedo/harness/sdk/projection
 import albedo/harness/sdk/python_repair
@@ -16,6 +15,7 @@ import albedo_model/cost
 import albedo_model_stream.{type Reducer}
 import albedo_openai
 import albedo_openai/request
+import albedo_sdk/extension
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}

@@ -15,11 +15,11 @@ import albedo/harness/runtime/reload
 import albedo/harness/runtime/requests
 import albedo/harness/runtime/state as runtime_state
 import albedo/harness/runtime/upgrade
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/store
 import albedo/shared
 import albedo_clock
 import albedo_protect
+import albedo_sdk/extension
 import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference.{type Reference}

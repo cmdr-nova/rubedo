@@ -5,8 +5,8 @@
 import albedo/harness/extensions/imagegen/extension as imagegen_extension
 import albedo/harness/kernel/cell_status
 import albedo/harness/runtime
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/imagegen
+import albedo_sdk/extension
+import albedo_sdk/imagegen
 import gleam/erlang/process
 import gleam/io
 import gleam/option.{None, Some}

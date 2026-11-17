@@ -12,7 +12,6 @@ import albedo/harness/extensions/mistral/sign_in
 import albedo/harness/extensions/mistral/wire
 import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/sdk/credentials
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/model_lists
@@ -23,6 +22,7 @@ import albedo/harness/sdk/token_count
 import albedo_model as types
 import albedo_openai
 import albedo_openai/count
+import albedo_sdk/extension
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

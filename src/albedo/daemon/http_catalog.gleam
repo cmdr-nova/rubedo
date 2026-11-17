@@ -5,11 +5,11 @@ import albedo/harness/extension/shelves
 import albedo/harness/kernel/base
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
-import albedo/harness/sdk/client_api
-import albedo/harness/sdk/command
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/skills/catalog as skills
+import albedo_sdk/client_api
+import albedo_sdk/command
+import albedo_sdk/extension
+import albedo_sdk/http_api as sdk_http_api
 import gleam/dict
 import gleam/json
 import gleam/list

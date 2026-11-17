@@ -2,8 +2,8 @@
 //// session's python kernel, and the client bindings that reach it over HTTP.
 //// Every session composes it with the python tool, whatever its selection.
 
-import albedo/harness/sdk/client_api
-import albedo/harness/sdk/command
+import albedo_sdk/client_api
+import albedo_sdk/command
 import gleam/dict
 import gleam/http.{Get, Post}
 import gleam/json

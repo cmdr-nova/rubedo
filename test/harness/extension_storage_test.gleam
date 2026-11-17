@@ -24,16 +24,16 @@ import albedo/harness/extensions/snapcompact/extension as snapcompact
 import albedo/harness/kernel/base
 import albedo/harness/kernel/resources
 import albedo/harness/runtime
-import albedo/harness/sdk/capability
-import albedo/harness/sdk/command
-import albedo/harness/sdk/compaction
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/hook
-import albedo/harness/sdk/host
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/worktree
 import albedo_model as types
+import albedo_sdk/capability
+import albedo_sdk/command
+import albedo_sdk/compaction
+import albedo_sdk/extension
+import albedo_sdk/hook
+import albedo_sdk/host
+import albedo_sdk/storage
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode

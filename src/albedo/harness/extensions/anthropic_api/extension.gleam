@@ -4,7 +4,6 @@ import albedo/harness/extensions/anthropic_api/accounts
 import albedo/harness/extensions/anthropic_api/thinking
 import albedo/harness/extensions/anthropic_api/wire
 import albedo/harness/extensions/models/catalogue as models
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/profiles as configuration
@@ -13,6 +12,7 @@ import albedo/harness/sdk/settings
 import albedo_anthropic/request as messages
 import albedo_model as types
 import albedo_openai
+import albedo_sdk/extension
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/int

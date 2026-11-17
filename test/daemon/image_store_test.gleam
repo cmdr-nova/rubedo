@@ -3,15 +3,15 @@ import albedo/daemon/conversation
 import albedo/daemon/family
 import albedo/daemon/migrations/image_store
 import albedo/harness/runtime
-import albedo/harness/sdk/compaction
 import albedo/harness/sdk/image
 import albedo/harness/sdk/image_codec
 import albedo/harness/sdk/images
 import albedo/harness/sdk/session_info
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo_clock
 import albedo_model as types
+import albedo_sdk/compaction
+import albedo_sdk/storage
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{None}

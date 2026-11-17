@@ -60,7 +60,7 @@ would write them in.
 
 Create `src/albedo/harness/extensions/<name>/extension.gleam`. An extension
 belongs to that one directory. Its constructor returns an
-[`extension.Extension`](../packages/albedo_sdk/src/albedo/harness/sdk/extension.gleam):
+[`extension.Extension`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam):
 
 ```gleam
 pub fn extension() -> extension.Extension {
@@ -118,14 +118,14 @@ write. See
 [foreign-key indexes](../robot-docs/migrations.md#foreign-key-indexes).
 
 Run SQL through
-[`sdk/storage`](../packages/albedo_sdk/src/albedo/harness/sdk/storage.gleam),
-never `sdk/store`. Use `storage.read` for a read on a reader, `storage.query`
-for work on the writer, and `storage.transaction` inside a `query` for several
-statements that commit together. `transaction` takes a body whose error is a
-`String`. `storage.transaction_with(db, failed, body)` takes a body that fails
-with your own error type, and `failed` turns a failure to begin or commit into
-it. Any error of the body rolls the transaction back. `ledger.add` uses it to
-answer `Full` for a full checklist. In outline:
+[`sdk/storage`](../packages/albedo_sdk/src/albedo_sdk/storage.gleam), never
+`sdk/store`. Use `storage.read` for a read on a reader, `storage.query` for work
+on the writer, and `storage.transaction` inside a `query` for several statements
+that commit together. `transaction` takes a body whose error is a `String`.
+`storage.transaction_with(db, failed, body)` takes a body that fails with your
+own error type, and `failed` turns a failure to begin or commit into it. Any
+error of the body rolls the transaction back. `ledger.add` uses it to answer
+`Full` for a full checklist. In outline:
 
 ```gleam
 storage.query(store, fn(db) {
@@ -175,8 +175,8 @@ the extension. It has two halves.
    Answer `Ok(json)`, which the Python call returns, or
    `Error(#(code, message))`, which it raises as `api.HostError` with that
    message and a `code` attribute. Use
-   [`rpc.serve`](../packages/albedo_sdk/src/albedo/harness/sdk/rpc.gleam) to map
-   a domain error to that pair and `rpc.args` to decode arguments.
+   [`rpc.serve`](../packages/albedo_sdk/src/albedo_sdk/rpc.gleam) to map a
+   domain error to that pair and `rpc.args` to decode arguments.
 
 The context's `storage` is the extension's handle, bound to the calling session,
 and `session` is that session's ID. Key every row by `context.session`, and
@@ -200,8 +200,8 @@ extension.
 ## Add a slash command
 
 `CommandPlugin` adds commands to the session's catalog. A
-[`command.Command`](../packages/albedo_sdk/src/albedo/harness/sdk/command.gleam)
-chooses who may call it and what a call does:
+[`command.Command`](../packages/albedo_sdk/src/albedo_sdk/command.gleam) chooses
+who may call it and what a call does:
 
 - `model_callable: True` adds a method to the Python `commands` object, such as
   `await commands.greet("Ada")`. Its `run` answers `command.Data(json)`, which
@@ -227,11 +227,10 @@ is `False`, because the model has the Python binding.
 
 An extension declares a `command.Command(command.Invocation)`. Its `run` and
 `skill_activation` receive a
-[`command.Invocation`](../packages/albedo_sdk/src/albedo/harness/sdk/command.gleam):
-the session ID, a `state` callback that reaches session state through the
-session's actor, and the extension's handle in `storage`, bound to that session.
-The host builds it for each call, so read the handle there rather than capturing
-one.
+[`command.Invocation`](../packages/albedo_sdk/src/albedo_sdk/command.gleam): the
+session ID, a `state` callback that reaches session state through the session's
+actor, and the extension's handle in `storage`, bound to that session. The host
+builds it for each call, so read the handle there rather than capturing one.
 
 A command receives no inbox, because commands rarely need one. A command acts on
 its own session through `state`, or by answering `command.Turn`. A `user_turn`
@@ -275,7 +274,7 @@ what the model and the person see.
 Some context fields carry authority beyond the extension's own session data,
 such as `inbox`, `control`, or `session_state`. List the ones the extension's
 code reads in a `pub const uses` of
-[`capability.Capability`](../packages/albedo_sdk/src/albedo/harness/sdk/capability.gleam)
+[`capability.Capability`](../packages/albedo_sdk/src/albedo_sdk/capability.gleam)
 constructors, and pass it as `uses`. The host replaces each capability the
 extension does not declare with a stand-in that refuses. Pass `uses: []` when
 the extension reads none.
@@ -292,7 +291,7 @@ data and need no declaration. See
 A session can move to another daemon. A `TransferPlugin` declares which of the
 extension's rows move with it. Without one, the rows stay behind. Build the
 adapter with `transfer.declare(owner, tables, exclusions)` from
-[`albedo/harness/sdk/transfer`](../packages/albedo_sdk/src/albedo/harness/sdk/transfer.gleam),
+[`albedo_sdk/transfer`](../packages/albedo_sdk/src/albedo_sdk/transfer.gleam),
 and set the fields you need with a record update:
 
 ```gleam
@@ -445,7 +444,7 @@ the daemon boots uses `prepare=lambda app: app.write_extensions(...)` and is
 ## Choose the contributions
 
 Choose plugin types from the current `Plugin` definition in
-[`extension.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/extension.gleam)
+[`extension.gleam`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam)
 instead of copying an old inventory. Use `ToolPlugin` for static instructions,
 tools, Python modules, and host routes, `CommandPlugin` for static commands, and
 `HookPlugin` for a static hook. Use `ManagedPlugin` when a contribution must be
@@ -460,7 +459,7 @@ extension that owns the data. See [migrations](../robot-docs/migrations.md) and
 
 ## Connect host routes
 
-Use [`host.Route`](../packages/albedo_sdk/src/albedo/harness/sdk/host.gleam) for
+Use [`host.Route`](../packages/albedo_sdk/src/albedo_sdk/host.gleam) for
 Python-to-host calls. A route receives `host.Context`, a method string, and
 dynamically typed arguments. It returns JSON or an error pair. The context
 supplies the extension's storage handle, the session ID, the loaded workspace,
@@ -490,7 +489,7 @@ conditional edits, and notifications.
 
 Use `ClientPlugin` for human commands that read or change an HTTP resource.
 Start with
-[`client_api.operation_defaults`](../packages/albedo_sdk/src/albedo/harness/sdk/client_api.gleam),
+[`client_api.operation_defaults`](../packages/albedo_sdk/src/albedo_sdk/client_api.gleam),
 then override the bindings and result constraints the operation needs. Reuse
 `text_field`, `integer_field`, `choice_field`, and `form_body` when their
 defaults fit. Preserve custom labels, defaults, validators, and success
@@ -515,10 +514,10 @@ session ID. Start from `extension.empty()` and fill the contribution fields you
 need.
 
 For an `OwnedManagedPlugin` whose worker only observes session events, use
-[`worker.observer`](../packages/albedo_sdk/src/albedo/harness/sdk/worker.gleam).
-Pass the preparation owner from the `extension.Preparation` it receives, the
-worker loop, the message constructor that wraps a session handle and event, and
-the startup wait in milliseconds. Wrap its owned result in `Some` and map its
+[`worker.observer`](../packages/albedo_sdk/src/albedo_sdk/worker.gleam). Pass
+the preparation owner from the `extension.Preparation` it receives, the worker
+loop, the message constructor that wraps a session handle and event, and the
+startup wait in milliseconds. Wrap its owned result in `Some` and map its
 `Error(Nil)` to the extension startup message:
 
 ```gleam
@@ -569,8 +568,8 @@ boundary.
 ## Expose a JSON service
 
 For a buffered JSON API authenticated with the daemon token, import
-[`harness/sdk/service`](../packages/albedo_sdk/src/albedo/harness/sdk/service.gleam)
-as `http_service`. Add its result to the extension's plugin list:
+[`harness/sdk/service`](../packages/albedo_sdk/src/albedo_sdk/service.gleam) as
+`http_service`. Add its result to the extension's plugin list:
 
 ```gleam
 extension.ServicePlugin(http_service.json(65_536, service.dispatch))
@@ -582,7 +581,7 @@ Choose a body limit for the service's operations. Implement
 matching, query and body decoding, and domain error mapping there. Follow the
 [work service](../src/albedo/harness/extensions/work/service.gleam) and reuse
 the decoders in
-[`harness/sdk/http_api`](../packages/albedo_sdk/src/albedo/harness/sdk/http_api.gleam).
+[`harness/sdk/http_api`](../packages/albedo_sdk/src/albedo_sdk/http_api.gleam).
 
 Read the [HTTP service contract](../robot-docs/plugins.md#http-services) for
 negotiation and admission behavior. Use `extension.Service` directly when routes

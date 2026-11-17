@@ -1,6 +1,7 @@
 //// The lint follows code into workspace packages. Each check writes a fixture
 //// where code will live after it moves (plan steps D1 and E2-E9): the SDK in a
-//// package with its module names kept, an extension package that keeps its
+//// package, under its `albedo_sdk/` names and the `albedo/harness/sdk/` names
+//// its unrenamed modules kept, an extension package that keeps its
 //// `albedo/harness/extensions/<dir>/` names, and one renamed to
 //// `albedo_ext_<dir>/`. The forbidden operation must still be refused there,
 //// and `albedo_package_external` must bind a package to its own Erlang and
@@ -34,8 +35,11 @@ const kept = "packages/albedo_ext_demo/src/albedo/harness/extensions/demo/"
 /// An extension package whose modules took the package's name.
 const renamed = "packages/albedo_ext_demo/src/albedo_ext_demo/"
 
-/// The SDK moved into a package with its module names kept.
-const sdk = "packages/albedo_sdk/src/albedo/harness/sdk/"
+/// The SDK's modules in its package, renamed to `albedo_sdk/<name>`.
+const sdk = "packages/albedo_sdk/src/albedo_sdk/"
+
+/// The SDK's modules that kept their names when it moved into its package.
+const unrenamed_sdk = "packages/albedo_sdk/src/albedo/harness/sdk/"
 
 /// A general workspace package.
 const helper = "packages/albedo_demo/"
@@ -111,6 +115,11 @@ fn layout_names_modules() -> Nil {
   let assert Ok("opencode_go") =
     layout.extension_of_module("albedo_ext_opencode_go/wire")
   let assert Error(Nil) = layout.extension_of(sdk <> "store.gleam")
+  let assert Error(Nil) = layout.extension_of(unrenamed_sdk <> "store.gleam")
+  let assert True = layout.is_sdk(sdk <> "settings/declared.gleam")
+  let assert True = layout.is_sdk(unrenamed_sdk <> "store.gleam")
+  let assert False = layout.is_sdk("src/albedo_sdkx/store.gleam")
+  let assert False = layout.is_sdk("src/albedo/harness/worktree.gleam")
   let assert True =
     layout.is_registry("packages/albedo/src/albedo/harness/extensions.gleam")
   Nil
@@ -232,54 +241,56 @@ fn moved_extensions(root: String) -> Nil {
 /// The SDK in its package. An import of albedo's modules there is a compile
 /// error, so no lint rule looks for one. A binding to a daemon Erlang module
 /// is `albedo_package_external`'s to refuse, and the other rules follow the
-/// SDK's module names into the package.
+/// SDK's module names into the package, renamed or not.
 fn moved_sdk(root: String) -> Nil {
   write(
     root,
     "src/albedo/daemon/albedo_daemon_native.erl",
     "-module(albedo_daemon_native).",
   )
-  check(
-    root,
-    package_external.rule,
-    sdk <> "reach.gleam",
-    "@external(erlang, \"albedo_daemon_native\", \"run\")\npub fn run() -> Nil\n",
-    1,
-  )
-  // OTP, and yamerl's parser, which the SDK declares, stay allowed.
-  check(
-    root,
-    package_external.rule,
-    sdk <> "skills/frontmatter.gleam",
-    "@external(erlang, \"yamerl_constr\", \"string\")\npub fn parse(text: String) -> a\n@external(erlang, \"application\", \"ensure_all_started\")\npub fn start(app: a) -> b\n",
-    0,
-  )
-  check(
-    root,
-    core_extension_import.rule,
-    sdk <> "reach.gleam",
-    "import albedo_ext_demo/feature",
-    1,
-  )
-  check(
-    root,
-    process_registration.rule,
-    sdk <> "names.gleam",
-    "@external(erlang, \"erlang\", \"register\")\npub fn register(name: a, pid: b) -> Bool\n",
-    1,
-  )
-  check(
-    root,
-    clock.rule,
-    sdk <> "timing.gleam",
-    "@external(erlang, \"os\", \"system_time\")\npub fn now() -> Int\n",
-    1,
-  )
+  list.each([sdk, unrenamed_sdk], fn(directory) {
+    check(
+      root,
+      package_external.rule,
+      directory <> "reach.gleam",
+      "@external(erlang, \"albedo_daemon_native\", \"run\")\npub fn run() -> Nil\n",
+      1,
+    )
+    // OTP, and yamerl's parser, which the SDK declares, stay allowed.
+    check(
+      root,
+      package_external.rule,
+      directory <> "skills/frontmatter.gleam",
+      "@external(erlang, \"yamerl_constr\", \"string\")\npub fn parse(text: String) -> a\n@external(erlang, \"application\", \"ensure_all_started\")\npub fn start(app: a) -> b\n",
+      0,
+    )
+    check(
+      root,
+      core_extension_import.rule,
+      directory <> "reach.gleam",
+      "import albedo_ext_demo/feature",
+      1,
+    )
+    check(
+      root,
+      process_registration.rule,
+      directory <> "names.gleam",
+      "@external(erlang, \"erlang\", \"register\")\npub fn register(name: a, pid: b) -> Bool\n",
+      1,
+    )
+    check(
+      root,
+      clock.rule,
+      directory <> "timing.gleam",
+      "@external(erlang, \"os\", \"system_time\")\npub fn now() -> Int\n",
+      1,
+    )
+  })
   // `albedo/harness/sdk/store` reads SQLite's error text once, so its edge
   // holds in the package and no other SDK module shares it.
   let decides =
     "import gleam/string\npub fn a(error: String) { string.contains(error, \"x\") }"
-  check(root, text_decisions.rule, sdk <> "store.gleam", decides, 0)
+  check(root, text_decisions.rule, unrenamed_sdk <> "store.gleam", decides, 0)
   check(root, text_decisions.rule, sdk <> "storage.gleam", decides, 1)
 }
 
@@ -351,7 +362,7 @@ fn capability_table_moves() -> Nil {
   let assert True = list.any(real, fn(file) { file.0 == capability })
   let unmoved =
     list.map(real, fn(file) {
-      case string.starts_with(file.0, sdk) {
+      case string.starts_with(file.0, "packages/albedo_sdk/src/") {
         True -> #(
           string.drop_start(file.0, string.length("packages/albedo_sdk/")),
           file.1,

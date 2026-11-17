@@ -45,8 +45,8 @@ reused_upstream_lanes() ->
                     {model_context, unicode:characters_to_binary(Home), <<"zen-lanes-session">>,
                         Profile, <<"opencode-zen">>, Resolved, chat_completions, none, false, none,
                         'albedo@harness@sdk@key_environment':empty(),
-                        'albedo@harness@sdk@extension':unscoped(Ledger)},
-                {ok, Upstream} = 'albedo@harness@sdk@extension':upstream(
+                        'albedo_sdk@extension':unscoped(Ledger)},
+                {ok, Upstream} = 'albedo_sdk@extension':upstream(
                     ['albedo@harness@extensions@opencode_zen@extension':extension()], Context
                 ),
                 Stream = element(4, Upstream),

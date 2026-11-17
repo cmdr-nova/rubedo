@@ -223,8 +223,8 @@ pub const session_functions = [
   #("albedo/harness/sdk/search", "page_without", History),
   #("albedo/harness/sdk/search", "running_call", History),
   #("albedo/harness/sdk/search", "transcript_grep", History),
-  #("albedo/harness/sdk/tool", "transcript_read", History),
-  #("albedo/harness/sdk/tool", "source_page", History),
+  #("albedo_sdk/tool", "transcript_read", History),
+  #("albedo_sdk/tool", "source_page", History),
   #("albedo/harness/sdk/request_history", "last_turn", History),
   #("albedo/harness/sdk/request_history", "outputs", History),
   #("albedo/harness/kernel/journal", "get", History),
@@ -242,8 +242,8 @@ pub const session_functions = [
   #("albedo/harness/sdk/mail", "file_in", Correspondence),
   #("albedo/harness/sdk/mail", "requested", Correspondence),
   // Fields of `input.Inbox` and `mail.Letters`, which the host builds.
-  #("albedo/harness/sdk/input", "withdraw", Correspondence),
-  #("albedo/harness/sdk/input", "waiting", Correspondence),
+  #("albedo_sdk/input", "withdraw", Correspondence),
+  #("albedo_sdk/input", "waiting", Correspondence),
   #("albedo/harness/sdk/mail", "owed_requesters", Correspondence),
   #("albedo/harness/sdk/mail", "owes_reply", Correspondence),
   #("albedo/harness/sdk/mail", "open_json", Correspondence),
@@ -251,13 +251,13 @@ pub const session_functions = [
   // other than the bound one, as `command.other_session_needs` decides for
   // every operation: its queue of letters, and its context, kernel, and
   // jobs, whose answers carry what it ran and its output.
-  #("albedo/harness/sdk/command", "QueueRead", Correspondence),
-  #("albedo/harness/sdk/command", "QueueDrop", Correspondence),
-  #("albedo/harness/sdk/command", "QueueArrange", Correspondence),
-  #("albedo/harness/sdk/command", "ContextSummary", History),
-  #("albedo/harness/sdk/command", "ContextPage", History),
-  #("albedo/harness/sdk/command", "KernelJobs", History),
-  #("albedo/harness/sdk/command", "KernelRead", History),
+  #("albedo_sdk/command", "QueueRead", Correspondence),
+  #("albedo_sdk/command", "QueueDrop", Correspondence),
+  #("albedo_sdk/command", "QueueArrange", Correspondence),
+  #("albedo_sdk/command", "ContextSummary", History),
+  #("albedo_sdk/command", "ContextPage", History),
+  #("albedo_sdk/command", "KernelJobs", History),
+  #("albedo_sdk/command", "KernelRead", History),
   // A session's workspace: every `Sessions` listing shows it already.
   #("albedo/harness/sdk/sessions", "describe", Sessions),
 ]
@@ -279,7 +279,7 @@ pub fn of_function(module: String, function: String) -> List(Capability) {
 /// session, so the host passes its `Daemon.session_state` unchanged.
 pub fn state_operations() -> List(Capability) {
   list.filter_map(session_functions, fn(entry) {
-    case entry.0 == "albedo/harness/sdk/command" {
+    case entry.0 == "albedo_sdk/command" {
       True -> Ok(entry.2)
       False -> Error(Nil)
     }

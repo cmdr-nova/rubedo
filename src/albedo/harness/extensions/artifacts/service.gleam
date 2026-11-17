@@ -4,12 +4,12 @@
 import albedo/harness/extensions/artifacts/frame
 import albedo/harness/extensions/artifacts/ledger
 import albedo/harness/extensions/artifacts/waiting
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/http_api as api
 import albedo/harness/sdk/priv
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_process/memo
+import albedo_sdk/extension
+import albedo_sdk/http_api as api
 import gleam/bit_array
 import gleam/bool
 import gleam/bytes_tree

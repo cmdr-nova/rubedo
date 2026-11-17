@@ -1,10 +1,10 @@
 //// Bearer management and raw signed intake share one canonical mount.
 
 import albedo/harness/extensions/webhooks/ledger as hooks
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/http_api as api
-import albedo/harness/sdk/webhook_address as webhook_intake
 import albedo_bytes/digest
+import albedo_sdk/extension
+import albedo_sdk/http_api as api
+import albedo_sdk/webhook_address as webhook_intake
 import albedo_web/etag
 import gleam/bit_array
 import gleam/dynamic/decode

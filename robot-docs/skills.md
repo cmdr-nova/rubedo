@@ -12,8 +12,8 @@ catalog, frontmatter policy, prompt mentions, and the native scanner. The
 extension owns session preparation, load records, the loads service, and Python
 bindings. Core code must not import the extension's modules. The skill command
 argument list is `command.skill_arguments` in
-[command.gleam](../packages/albedo_sdk/src/albedo/harness/sdk/command.gleam),
-shared by the extension and the daemon's input catalog.
+[command.gleam](../packages/albedo_sdk/src/albedo_sdk/command.gleam), shared by
+the extension and the daemon's input catalog.
 
 ## Discovery
 

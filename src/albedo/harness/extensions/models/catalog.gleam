@@ -1,8 +1,8 @@
 //// Catalog interpretation and selection over the native revision-cached index.
 
-import albedo/harness/sdk/extension
 import albedo_bytes/term
 import albedo_model as types
+import albedo_sdk/extension
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

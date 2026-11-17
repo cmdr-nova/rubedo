@@ -6,9 +6,9 @@ import albedo/daemon/http_api
 import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/registry
 import albedo/daemon/session_lookup
-import albedo/harness/sdk/http_api as sdk_http_api
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo_sdk/http_api as sdk_http_api
+import albedo_sdk/storage
 import gleam/dynamic/decode
 import gleam/http/request
 import gleam/http/response

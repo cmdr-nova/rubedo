@@ -4,10 +4,10 @@
 
 import albedo/daemon/family
 import albedo/harness/repetition
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/network
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/settings/declared
+import albedo_sdk/extension
+import albedo_sdk/settings/declared
 import gleam/list
 
 pub fn declared() -> List(declared.Declared) {

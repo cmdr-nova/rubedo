@@ -6,8 +6,8 @@
 //// typed functions below with that `Control` and never send `Op` values
 //// themselves.
 
-import albedo/harness/sdk/session_identity
 import albedo/harness/sdk/session_info
+import albedo_sdk/session_identity
 import gleam/json
 import gleam/option.{type Option}
 import gleam/result

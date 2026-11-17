@@ -2,16 +2,16 @@
 //// derives the sender from the calling session, so python never names one.
 
 import albedo/harness/extensions/mail/queue
-import albedo/harness/sdk/capability
-import albedo/harness/sdk/client_api
-import albedo/harness/sdk/command
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/host
-import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/mail
-import albedo/harness/sdk/queue as sdk_queue
-import albedo/harness/sdk/service
-import albedo/harness/sdk/storage
+import albedo_sdk/capability
+import albedo_sdk/client_api
+import albedo_sdk/command
+import albedo_sdk/extension
+import albedo_sdk/host
+import albedo_sdk/letter as mail_value
+import albedo_sdk/queue as sdk_queue
+import albedo_sdk/service
+import albedo_sdk/storage
 import gleam/dynamic/decode
 import gleam/json
 import gleam/option.{None}

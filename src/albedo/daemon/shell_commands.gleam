@@ -8,11 +8,11 @@ import albedo/daemon/shell_capture
 import albedo/daemon/usage
 import albedo/harness/kernel/environment
 import albedo/harness/kernel/python_tree
-import albedo/harness/sdk/input
-import albedo/harness/sdk/letter
 import albedo/harness/sdk/store
 import albedo_ports
 import albedo_protect
+import albedo_sdk/input
+import albedo_sdk/letter
 import gleam/bit_array
 import gleam/bool
 import gleam/dynamic.{type Dynamic}

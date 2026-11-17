@@ -3,19 +3,19 @@
 //// other's memory and work items; each keeps writing its own, so a member
 //// whose folder is gone loses nothing and unlinking undoes nothing.
 
-import albedo/harness/sdk/client_api
+import albedo_sdk/client_api
 import gleam/http
 
 import albedo/harness/extensions/links/ledger
 import albedo/harness/extensions/links/presence.{type Presence, Gone}
 import albedo/harness/extensions/links/service
 import albedo/harness/extensions/links/transfer
-import albedo/harness/sdk/capability
-import albedo/harness/sdk/command.{Argument}
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/hosts.{type Hosts}
 import albedo/harness/sdk/links
-import albedo/harness/sdk/service as http_service
+import albedo_sdk/capability
+import albedo_sdk/command.{Argument}
+import albedo_sdk/extension
+import albedo_sdk/hosts.{type Hosts}
+import albedo_sdk/service as http_service
 import gleam/list
 import gleam/string
 

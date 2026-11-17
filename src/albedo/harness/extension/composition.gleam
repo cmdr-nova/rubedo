@@ -12,18 +12,18 @@ import albedo/harness/kernel/base
 import albedo/harness/kernel/tool as cell_tool
 import albedo/harness/locations
 import albedo/harness/project_files
-import albedo/harness/sdk/client_api
-import albedo/harness/sdk/command
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/hook
-import albedo/harness/sdk/selection
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/worktree as sdk_worktree
 import albedo/harness/worktree
 import albedo_model as types
 import albedo_protect
+import albedo_sdk/client_api
+import albedo_sdk/command
+import albedo_sdk/extension
+import albedo_sdk/hook
+import albedo_sdk/selection
+import albedo_sdk/storage
 import gleam/bool
 import gleam/io
 import gleam/list

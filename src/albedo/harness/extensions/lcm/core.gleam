@@ -4,17 +4,17 @@
 //// shared with `persistent-agent`, which writes the same nodes as memories.
 
 import albedo/harness/extensions/lcm/graph
-import albedo/harness/sdk/compaction
 import albedo/harness/sdk/history as conversation
 import albedo/harness/sdk/message_content
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/request_history
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/transcript
 import albedo_model as types
 import albedo_model/size
 import albedo_process/parallel
+import albedo_sdk/compaction
+import albedo_sdk/storage
 import gleam/bool
 import gleam/dict
 import gleam/dynamic/decode

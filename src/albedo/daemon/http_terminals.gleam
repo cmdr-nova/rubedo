@@ -5,9 +5,9 @@ import albedo/daemon/registry.{type Message}
 import albedo/daemon/terminals
 import albedo/harness/runtime
 import albedo/harness/sdk/history
-import albedo/harness/sdk/http_api as sdk_http_api
-import albedo/harness/sdk/storage
 import albedo_clock
+import albedo_sdk/http_api as sdk_http_api
+import albedo_sdk/storage
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Pid, type Subject}

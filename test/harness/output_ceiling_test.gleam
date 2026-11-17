@@ -4,7 +4,7 @@
 
 import albedo/harness/extensions/bedrock/profiles
 import albedo/harness/extensions/openai/extension as openai
-import albedo/harness/sdk/extension
+import albedo_sdk/extension
 import gleam/option.{None, Some}
 
 /// OpenRouter skips routes whose cap is below a request's limit, so it is

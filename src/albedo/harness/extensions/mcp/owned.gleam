@@ -10,10 +10,10 @@
 //// the connector still ends its linked workers.
 
 import albedo/harness/extensions/mcp/endpoint
-import albedo/harness/sdk/extension
 import albedo_clock
 import albedo_env/log
 import albedo_process/actor_call
+import albedo_sdk/extension
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}
 import gleam/int
 import gleam/list

@@ -6,8 +6,8 @@ import albedo/daemon/acp
 import albedo/daemon/operations
 import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/side_question
-import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/store
+import albedo_sdk/editor_mcp
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}

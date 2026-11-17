@@ -3,7 +3,7 @@
 
 import albedo/harness/extensions/mcp/owned
 import albedo/harness/extensions/mcp/watcher
-import albedo/harness/sdk/extension
+import albedo_sdk/extension
 import gleam/erlang/process
 import gleam/list
 import gleam/option.{None, Some}

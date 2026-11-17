@@ -13,12 +13,12 @@
 //// says whether the cache was still there.
 
 import albedo/harness/sdk/cache_ttl
-import albedo/harness/sdk/compaction
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/worker
 import albedo_clock
 import albedo_model as types
+import albedo_sdk/compaction
+import albedo_sdk/extension
+import albedo_sdk/worker
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/float

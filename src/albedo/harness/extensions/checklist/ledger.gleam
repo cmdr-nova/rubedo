@@ -3,8 +3,8 @@
 //// belongs to one session, so the rows move with it to another daemon and
 //// go when it is deleted.
 
-import albedo/harness/sdk/storage
 import albedo_bytes/scalars
+import albedo_sdk/storage
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/int

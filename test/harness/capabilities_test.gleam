@@ -4,8 +4,8 @@
 import albedo/daemon/core_store
 import albedo/harness/capability_preferences
 import albedo/harness/sdk/capabilities
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo_sdk/storage
 import gleam/option.{None, Some}
 import gleeunit/should
 import sqlight

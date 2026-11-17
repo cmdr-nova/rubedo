@@ -8,10 +8,10 @@ import albedo/harness/kernel/cell_codec
 import albedo/harness/kernel/cell_status
 import albedo/harness/kernel/journal as cells
 import albedo/harness/kernel/migrations/cell_images
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript_codec
 import albedo_model as types
+import albedo_sdk/storage
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/erlang/atom

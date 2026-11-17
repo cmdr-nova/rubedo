@@ -47,7 +47,7 @@
   "move_versions_test.py",
 ]
 # The adapter contract every owner declares what a move carries through.
-"packages/albedo_sdk/src/albedo/harness/sdk/transfer.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/transfer.gleam" = [
   "transfer_test.py",
   "transfer_activation_test.py",
   "move_test.py",
@@ -334,7 +334,7 @@
 "src/albedo/daemon/http_terminals.gleam" = ["terminals_test.py"]
 "src/albedo/daemon/terminals.gleam" = ["terminals_test.py"]
 # Compaction progress crosses the shared loop and strategy boundaries.
-"packages/albedo_sdk/src/albedo/harness/sdk/compaction.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/compaction.gleam" = [
   "compaction_progress_test.py",
 ]
 "src/albedo/harness/loop.gleam" = [
@@ -837,9 +837,7 @@
 "src/albedo/harness/extensions/imagegen/**" = ["imagegen_test.py"]
 "src/albedo/harness/extensions/codex/imagegen*.gleam" = ["imagegen_test.py"]
 "src/albedo/harness/extensions/codex/images.gleam" = ["imagegen_test.py"]
-"packages/albedo_sdk/src/albedo/harness/sdk/imagegen.gleam" = [
-  "imagegen_test.py",
-]
+"packages/albedo_sdk/src/albedo_sdk/imagegen.gleam" = ["imagegen_test.py"]
 "priv/python/albedo_plugins/imagegen.py" = ["imagegen_test.py"]
 "test/e2e/_imagegen_support.py" = ["imagegen_test.py"]
 "src/albedo/harness/runtime/reload.gleam" = [
@@ -864,7 +862,7 @@
   "shell_commands_test.py",
 ]
 
-"packages/albedo_sdk/src/albedo/harness/sdk/command.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/command.gleam" = [
   "shell_commands_test.py",
   "integration_test.py",
   "context_test.py",
@@ -873,7 +871,7 @@
 # The kernel handle and job types the SDK hands extensions, and the job book
 # and recorded processes the run and agents extensions read through the host's
 # kernel_jobs and kernel_resources capabilities.
-"packages/albedo_sdk/src/albedo/harness/sdk/kernel.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/kernel.gleam" = [
   "job_wake_test.py",
   "extension_service_test.py",
   "cell_background_test.py",
@@ -891,7 +889,7 @@
   "cell_background_test.py",
 ]
 # The selection capability: /raise-cap and whether discord runs its bots.
-"packages/albedo_sdk/src/albedo/harness/sdk/selection.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/selection.gleam" = [
   "context_test.py",
   "discord_test.py",
 ]
@@ -973,7 +971,7 @@
   "imagegen_test.py",
   "kernel_state_test.py",
 ]
-"packages/albedo_sdk/src/albedo/harness/sdk/note.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/note.gleam" = [
   "context_test.py",
   "compaction_test.py",
   "compaction_provider_usage_test.py",
@@ -1012,7 +1010,7 @@
   "kernel_state_test.py",
   "compaction_test.py",
 ]
-"packages/albedo_sdk/src/albedo/harness/sdk/letter.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/letter.gleam" = [
   "agents_test.py",
   "agents_python_test.py",
   "agents_swarm_test.py",
@@ -1060,7 +1058,7 @@
   "persistent_agent_test.py",
   "shell_commands_test.py",
 ]
-"packages/albedo_sdk/src/albedo/harness/sdk/session_identity.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/session_identity.gleam" = [
   "agents_test.py",
   "agents_python_test.py",
   "agents_swarm_test.py",
@@ -1076,7 +1074,7 @@
   "persistent_agent_test.py",
   "shell_commands_test.py",
 ]
-"packages/albedo_sdk/src/albedo/harness/sdk/session_control.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/session_control.gleam" = [
   "agents_test.py",
   "agents_python_test.py",
   "agents_swarm_test.py",
@@ -1108,7 +1106,7 @@
   "persistent_agent_test.py",
   "shell_commands_test.py",
 ]
-"packages/albedo_sdk/src/albedo/harness/sdk/input.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/input.gleam" = [
   "agents_test.py",
   "agents_python_test.py",
   "agents_swarm_test.py",
@@ -1130,13 +1128,13 @@
   "cell_background_test.py",
   "kernel_restart_test.py",
 ]
-"packages/albedo_sdk/src/albedo/harness/sdk/notice.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/notice.gleam" = [
   "job_wake_test.py",
   "cell_background_test.py",
   "kernel_swap_wakes_test.py",
   "python_test.py",
 ]
-"packages/albedo_sdk/src/albedo/harness/sdk/webhook_address.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/webhook_address.gleam" = [
   "agents_test.py",
   "agents_python_test.py",
   "agents_swarm_test.py",
@@ -1152,7 +1150,7 @@
   "persistent_agent_test.py",
   "shell_commands_test.py",
 ]
-"packages/albedo_sdk/src/albedo/harness/sdk/editor_mcp.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/editor_mcp.gleam" = [
   "acp_test.py",
   "acp_daemon_test.py",
   "mcp_test.py",
@@ -1182,7 +1180,7 @@
   "move_test.py",
   "folders_test.py",
 ]
-"packages/albedo_sdk/src/albedo/harness/sdk/hosts.gleam" = [
+"packages/albedo_sdk/src/albedo_sdk/hosts.gleam" = [
   "links_test.py",
   "folders_test.py",
   "remote_kernels_test.py",

@@ -5,9 +5,9 @@
 //// asserted directly because rendered images cannot prove byte integrity.
 
 import albedo/harness/extensions/snapcompact/extension as snapcompact
-import albedo/harness/sdk/compaction
 import albedo_model as types
 import albedo_model/size
+import albedo_sdk/compaction
 import gleam/json
 import gleam/list
 import gleam/option.{None}

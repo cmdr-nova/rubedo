@@ -5,11 +5,11 @@
 import albedo/daemon/core_store
 import albedo/daemon/mail
 import albedo/harness/extension/selection
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/migration
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo_file
+import albedo_sdk/extension
+import albedo_sdk/storage
 import albedo_sqlite
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

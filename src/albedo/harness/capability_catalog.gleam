@@ -3,12 +3,12 @@
 import albedo/harness/capability_preferences
 import albedo/harness/instruction_files
 import albedo/harness/sdk/capabilities
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/skills/catalog as skills
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo_bytes/digest
 import albedo_bytes/term_codec
+import albedo_sdk/extension
+import albedo_sdk/storage
 import gleam/bit_array
 import gleam/list
 import gleam/option.{type Option, None, Some}

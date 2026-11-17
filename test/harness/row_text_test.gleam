@@ -7,11 +7,11 @@ import albedo/harness/kernel/result_view as python_view
 import albedo/harness/runtime
 import albedo/harness/sdk/history
 import albedo/harness/sdk/session_info
-import albedo/harness/sdk/storage
-import albedo/harness/sdk/tool
 import albedo/harness/sdk/transcript
 import albedo_clock
 import albedo_model as types
+import albedo_sdk/storage
+import albedo_sdk/tool
 import gleam/json
 import gleam/option.{None, Some}
 import gleam/set

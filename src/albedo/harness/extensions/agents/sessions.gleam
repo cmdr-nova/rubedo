@@ -3,7 +3,7 @@
 
 import albedo/harness/sdk/history as conversation
 import albedo/harness/sdk/search
-import albedo/harness/sdk/storage
+import albedo_sdk/storage
 import gleam/bool
 import gleam/list
 import gleam/option

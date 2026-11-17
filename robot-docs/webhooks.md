@@ -7,7 +7,7 @@ connects the service, storage, transfer adapter, and Python binding. See also
 
 ## Setup
 
-[`sdk/webhook_address`](../packages/albedo_sdk/src/albedo/harness/sdk/webhook_address.gleam)
+[`sdk/webhook_address`](../packages/albedo_sdk/src/albedo_sdk/webhook_address.gleam)
 constructs the intake path and, given a port, a loopback delivery URL. The
 [daemon server](../src/albedo/daemon/server.gleam) records the port in
 [`daemon/webhook_intake`](../src/albedo/daemon/webhook_intake.gleam) once the
@@ -17,7 +17,7 @@ reads the current port. The service reads it from `extension.Daemon`. Kernel
 routes and the `/webhooks` command read it from `extension.Preparation`, so the
 extension prepares its session contribution with `OwnedManagedPlugin`. Its
 transfer adapter reads addresses through `intake_url` in
-[`transfer.BindingsContext`](../packages/albedo_sdk/src/albedo/harness/sdk/transfer.gleam),
+[`transfer.BindingsContext`](../packages/albedo_sdk/src/albedo_sdk/transfer.gleam),
 which resolves a path against the live listener and answers `None` while there
 is none. Other transfer owners ignore that field. Read the port each time an
 address is shown, and do not keep the number, because a stopped intake must show

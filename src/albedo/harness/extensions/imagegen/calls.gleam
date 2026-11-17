@@ -7,10 +7,10 @@
 //// a coordinator; execution claims that coordinator once, and it runs the work
 //// in a linked worker that it kills before replying.
 
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/worker
 import albedo_process/actor_call
 import albedo_protect
+import albedo_sdk/extension
+import albedo_sdk/worker
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Monitor, type Pid, type Subject}

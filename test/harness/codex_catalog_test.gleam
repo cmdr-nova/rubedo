@@ -4,10 +4,10 @@
 import albedo/harness/extensions/codex/catalog
 import albedo/harness/extensions/codex/extension as codex
 import albedo/harness/extensions/codex/wire as codex_wire
-import albedo/harness/sdk/extension
 import albedo_clock
 import albedo_model as types
 import albedo_openai
+import albedo_sdk/extension
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/json

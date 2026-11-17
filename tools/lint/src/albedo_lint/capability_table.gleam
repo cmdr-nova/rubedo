@@ -30,15 +30,12 @@ import gleam/set
 import gleam/string
 
 /// The module that declares the capabilities. The table is found by module
-/// path, in albedo's `src/` or a workspace package's, so it is still found
-/// when the SDK moves into a package with its module names kept.
-pub const capability_module = "albedo/harness/sdk/capability"
-
-/// The module path prefix of the modules that make up the SDK.
-const sdk = "albedo/harness/sdk/"
+/// path, in albedo's `src/` or a workspace package's, wherever its source
+/// lives.
+pub const capability_module = "albedo_sdk/capability"
 
 /// The module and type of the storage handle the host passes extensions.
-const handle = #("albedo/harness/sdk/storage", "Storage")
+const handle = #("albedo_sdk/storage", "Storage")
 
 /// `gleam/option`'s `Option`, through which a callback may be optional.
 const option_type = #("gleam/option", "Option")
@@ -191,7 +188,7 @@ pub fn load(files: List(#(String, String))) -> Result(Table, String) {
       let fields = triples(capability.module, "fields")
       let modules =
         dict.keys(sources)
-        |> list.filter(layout.within(_, sdk))
+        |> list.filter(layout.is_sdk_module)
         |> list.filter_map(parse)
         |> list.sort(fn(a, b) { string.compare(a.source, b.source) })
       // A module outside the SDK whose types the SDK's public arguments name

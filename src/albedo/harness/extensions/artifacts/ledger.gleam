@@ -5,9 +5,9 @@
 //// deletes it from the gallery.
 
 import albedo/harness/sdk/sessions as session_facts
-import albedo/harness/sdk/storage
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_sdk/storage
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto

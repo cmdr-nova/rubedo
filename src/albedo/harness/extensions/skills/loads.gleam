@@ -3,8 +3,8 @@
 //// load, so a session holds at most a few hundred rows.
 
 import albedo/harness/sdk/skills/catalog
-import albedo/harness/sdk/storage
 import albedo_clock
+import albedo_sdk/storage
 import gleam/dynamic/decode
 import gleam/json
 import gleam/option

@@ -1,9 +1,9 @@
 //// The same ledger operations used by the Python tool and other clients.
 
 import albedo/harness/extensions/work/ledger as work
-import albedo/harness/sdk/rpc
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/worktree.{type Origins}
+import albedo_sdk/rpc
+import albedo_sdk/storage
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json

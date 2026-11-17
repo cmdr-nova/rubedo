@@ -1,4 +1,4 @@
-import albedo/harness/sdk/transfer.{Excluded}
+import albedo_sdk/transfer.{Excluded}
 
 pub fn adapter() -> transfer.Adapter {
   transfer.declare("antigravity", [], [

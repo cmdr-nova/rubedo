@@ -10,11 +10,11 @@ import albedo_process/once
 import gleam/bit_array
 import gleam/crypto
 
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/http
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
 import albedo_model as types
+import albedo_sdk/extension
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

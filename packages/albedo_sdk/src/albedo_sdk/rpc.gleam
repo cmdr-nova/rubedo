@@ -1,7 +1,7 @@
 //// The kernel's host calls: a method and native arguments in, and
 //// `{"ok": true, "value"}` or `{"ok": false, "code", "message"}` out.
 
-import albedo/harness/sdk/host
+import albedo_sdk/host
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json.{type Json}

@@ -4,8 +4,8 @@
 import albedo/daemon/core_store
 import albedo/harness/extensions/schedule/extension as schedule
 import albedo/harness/extensions/schedule/ledger
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo_sdk/storage
 import gleam/option.{None, Some}
 import gleeunit/should
 import sqlight

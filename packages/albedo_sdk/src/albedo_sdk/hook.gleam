@@ -2,9 +2,9 @@
 //// combine. An extension contributes one with `HookPlugin`, or from a
 //// managed contribution; see robot-docs/hooks.md.
 
-import albedo/harness/sdk/host
-import albedo/harness/sdk/storage
 import albedo_protect
+import albedo_sdk/host
+import albedo_sdk/storage
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list

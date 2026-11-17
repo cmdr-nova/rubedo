@@ -1,18 +1,18 @@
 //// Durable hook definitions. All mutations run on the daemon store owner.
 
-import albedo/harness/sdk/letter as mail_value
+import albedo_sdk/letter as mail_value
 
-import albedo/harness/sdk/input
 import albedo/harness/sdk/mail
 import albedo/harness/sdk/session_info
 import albedo/harness/sdk/sessions
-import albedo/harness/sdk/storage
-import albedo/harness/sdk/transfer
-import albedo/harness/sdk/webhook_address as webhook_intake
 import albedo_bytes/digest
 import albedo_bytes/ids
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_sdk/input
+import albedo_sdk/storage
+import albedo_sdk/transfer
+import albedo_sdk/webhook_address as webhook_intake
 import gleam/bit_array
 import gleam/bool
 import gleam/dict

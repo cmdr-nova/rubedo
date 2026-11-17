@@ -3,7 +3,7 @@
 
 import albedo/daemon/http_api
 import albedo/daemon/session_configuration
-import albedo/harness/sdk/http_api as sdk_http_api
+import albedo_sdk/http_api as sdk_http_api
 import albedo_web/etag
 import gleam/dict
 import gleam/dynamic/decode

@@ -22,8 +22,8 @@
 //// caller's connection inside its transaction.
 
 import albedo/harness/sdk/core_tables
-import albedo/harness/sdk/storage
 import albedo_bytes/ids
+import albedo_sdk/storage
 import gleam/json
 import gleam/list
 import gleam/result

@@ -9,10 +9,10 @@ import albedo/daemon/session_history
 import albedo/daemon/session_state
 import albedo/harness/loop
 import albedo/harness/runtime
-import albedo/harness/sdk/context_block.{type ContextBlock}
 import albedo/harness/sdk/history
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/transcript
+import albedo_sdk/context_block.{type ContextBlock}
+import albedo_sdk/storage
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result

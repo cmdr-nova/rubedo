@@ -1,13 +1,13 @@
 //// Bounded, read-only access to source-backed LCM nodes and transcript rows.
 
 import albedo/harness/extensions/lcm/graph
-import albedo/harness/sdk/compaction
 import albedo/harness/sdk/history as conversation
-import albedo/harness/sdk/host
-import albedo/harness/sdk/rpc
 import albedo/harness/sdk/search
-import albedo/harness/sdk/storage
-import albedo/harness/sdk/tool
+import albedo_sdk/compaction
+import albedo_sdk/host
+import albedo_sdk/rpc
+import albedo_sdk/storage
+import albedo_sdk/tool
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/int

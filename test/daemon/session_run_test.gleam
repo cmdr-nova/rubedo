@@ -8,9 +8,9 @@ import albedo/daemon/conversation
 import albedo/daemon/events
 import albedo/daemon/session_run
 import albedo/daemon/turn
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/store
 import albedo_model as types
+import albedo_sdk/extension
 import gleam/erlang/process.{type Subject}
 import gleam/list
 import gleam/option.{None}

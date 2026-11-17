@@ -15,7 +15,6 @@
 
 import albedo/daemon/disk
 import albedo/daemon/folders
-import albedo/harness/sdk/hosts
 import albedo/harness/sdk/location
 import albedo/harness/ssh
 import albedo/harness/vcs
@@ -23,6 +22,7 @@ import albedo_bytes/scalars
 import albedo_clock
 import albedo_ports
 import albedo_ports/subprocess
+import albedo_sdk/hosts
 import gleam/bit_array
 import gleam/bool
 import gleam/dict

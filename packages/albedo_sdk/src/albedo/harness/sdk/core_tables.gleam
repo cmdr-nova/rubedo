@@ -19,12 +19,12 @@
 //// and `sdk/session_identity`, so the SDK modules that hand them on can
 //// name them.
 
-import albedo/harness/sdk/session_identity.{type Address, type Member, type Stub}
 import albedo/harness/sdk/session_info.{
   type ContextUse, type Info, type Names, type Standing, type Summary,
 }
 import albedo/harness/sdk/transcript.{type Snapshot, type SourceStats}
 import albedo/harness/sdk/transcript_codec.{type SourceRow}
+import albedo_sdk/session_identity.{type Address, type Member, type Stub}
 import gleam/option.{type Option}
 import gleam/set.{type Set}
 import sqlight.{type Connection}

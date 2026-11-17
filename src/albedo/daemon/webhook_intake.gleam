@@ -3,7 +3,7 @@
 //// host passes `port` to extensions as `extension.Daemon.intake_port` and
 //// `extension.Preparation.intake_port`.
 
-import albedo/harness/sdk/webhook_address
+import albedo_sdk/webhook_address
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}

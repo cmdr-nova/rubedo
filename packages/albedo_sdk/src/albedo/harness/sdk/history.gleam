@@ -10,10 +10,10 @@ import albedo/harness/sdk/core_tables
 import albedo/harness/sdk/image_fit
 import albedo/harness/sdk/images
 import albedo/harness/sdk/session_info
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/transcript.{Continue, ImageBefore, ImageFound, Stop}
 import albedo/harness/sdk/transcript_codec
 import albedo_model as types
+import albedo_sdk/storage
 import gleam/bool
 import gleam/int
 import gleam/list

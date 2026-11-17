@@ -68,7 +68,7 @@ pub fn rule(index: Index) -> rule.Rule {
 fn is_core(path: String) -> Bool {
   case layout.module_of(path) {
     Ok(module) ->
-      string.starts_with(module, "albedo/")
+      { string.starts_with(module, "albedo/") || layout.is_sdk_module(module) }
       && layout.extension_of(path) == Error(Nil)
       && !layout.is_registry(path)
     Error(Nil) -> False

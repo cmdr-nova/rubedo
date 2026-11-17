@@ -12,8 +12,8 @@ import albedo/daemon/side_question
 import albedo/daemon/usage
 import albedo/harness/runtime
 import albedo/harness/sdk/history
-import albedo/harness/sdk/http_api as sdk_http_api
-import albedo/harness/sdk/storage
+import albedo_sdk/http_api as sdk_http_api
+import albedo_sdk/storage
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/http/request

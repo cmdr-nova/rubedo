@@ -2,15 +2,15 @@
 //// that daemon authorized a handle call there and asks it here, through its
 //// relay. `act` is the call itself, shared with the tool.
 
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/family
-import albedo/harness/sdk/http_api
-import albedo/harness/sdk/rpc
 import albedo/harness/sdk/search
-import albedo/harness/sdk/session_control as agents
-import albedo/harness/sdk/session_identity as identity
-import albedo/harness/sdk/storage
-import albedo/harness/sdk/tool
+import albedo_sdk/extension
+import albedo_sdk/http_api
+import albedo_sdk/rpc
+import albedo_sdk/session_control as agents
+import albedo_sdk/session_identity as identity
+import albedo_sdk/storage
+import albedo_sdk/tool
 import gleam/bit_array
 import gleam/dynamic
 import gleam/dynamic/decode

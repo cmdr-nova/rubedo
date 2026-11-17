@@ -9,9 +9,9 @@
     startup_receive/2
 ]).
 
--define(WORKER, 'albedo@harness@sdk@worker').
+-define(WORKER, 'albedo_sdk@worker').
 -define(PROCESS, 'gleam@erlang@process').
--define(EXTENSION, 'albedo@harness@sdk@extension').
+-define(EXTENSION, 'albedo_sdk@extension').
 
 ownership() ->
     lists:foreach(

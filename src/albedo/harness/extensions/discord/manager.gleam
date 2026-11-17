@@ -12,12 +12,12 @@
 import albedo/harness/extensions/discord/ingest
 import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/port
-import albedo/harness/sdk/input
 import albedo/harness/sdk/network
-import albedo/harness/sdk/storage
 import albedo_clock
 import albedo_http/route
 import albedo_process/actor_call
+import albedo_sdk/input
+import albedo_sdk/storage
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

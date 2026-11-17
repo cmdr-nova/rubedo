@@ -5,7 +5,6 @@
 //// then read as if it were the workspace. A mirror is refreshed at most
 //// every few seconds, so composing one session reads the host once.
 
-import albedo/harness/sdk/hosts
 import albedo/harness/sdk/location
 import albedo/harness/sdk/settings
 import albedo/harness/ssh
@@ -14,6 +13,7 @@ import albedo_bytes/scalars
 import albedo_clock
 import albedo_file
 import albedo_file/info as file_info
+import albedo_sdk/hosts
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}

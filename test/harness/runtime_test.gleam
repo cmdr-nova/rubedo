@@ -6,10 +6,10 @@ import albedo/harness/kernel as python
 import albedo/harness/kernel/link
 import albedo/harness/runtime
 import albedo/harness/runtime/state as runtime_state
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/history
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo_sdk/extension
+import albedo_sdk/storage
 import gleam/erlang/process
 import gleam/int
 import gleam/list

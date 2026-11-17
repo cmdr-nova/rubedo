@@ -7,10 +7,10 @@
 
 import albedo/harness/sdk/core_tables
 import albedo/harness/sdk/family as families
-import albedo/harness/sdk/session_identity.{
+import albedo_clock
+import albedo_sdk/session_identity.{
   type Address, type Stub, Address, Member, Stub,
 } as identity
-import albedo_clock
 
 import albedo/daemon/operations
 import albedo/daemon/refusal.{type Refusal}

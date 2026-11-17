@@ -1,13 +1,13 @@
 import albedo/harness/extensions/worktrees/transfer
-import albedo/harness/sdk/capability
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/family
-import albedo/harness/sdk/host
 import albedo/harness/sdk/location
-import albedo/harness/sdk/rpc
 import albedo/harness/sdk/sessions
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/worktree.{type Worktrees}
+import albedo_sdk/capability
+import albedo_sdk/extension
+import albedo_sdk/host
+import albedo_sdk/rpc
+import albedo_sdk/storage
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list

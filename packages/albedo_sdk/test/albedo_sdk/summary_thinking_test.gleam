@@ -2,8 +2,8 @@
 //// are often written only in its thinking. Encrypted reasoning and
 //// signatures never reach it.
 
-import albedo/harness/sdk/compaction
 import albedo_model as types
+import albedo_sdk/compaction
 import gleam/json
 import gleam/list
 import gleam/string

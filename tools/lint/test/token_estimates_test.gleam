@@ -56,7 +56,7 @@ pub fn main() {
   let source = "pub fn estimate_text(t: String) { string.byte_size(t) / 4 }"
   check(root, "packages/albedo_model/src/albedo_model/size.gleam", source, 0)
   check(root, "src/albedo/harness/size.gleam", source, 2)
-  check(root, "src/albedo/harness/sdk/compaction.gleam", source, 2)
+  check(root, "src/albedo_sdk/compaction.gleam", source, 2)
   check(root, "src/albedo/harness/extensions/lcm/core.gleam", source, 2)
   check(
     root,

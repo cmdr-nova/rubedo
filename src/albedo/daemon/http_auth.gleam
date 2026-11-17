@@ -12,13 +12,13 @@ import albedo/harness/extension/selection
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/sdk/auth_accounts
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/oauth_flows
 import albedo/harness/settings/composition
 import albedo_bytes/scalars
 import albedo_json
+import albedo_sdk/extension
+import albedo_sdk/http_api as sdk_http_api
 import albedo_web/etag
 import gleam/bit_array
 import gleam/bytes_tree

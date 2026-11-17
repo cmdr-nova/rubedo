@@ -13,18 +13,18 @@
 
 import albedo/harness/sdk/capabilities
 import albedo/harness/sdk/credential_store
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/profiles
 import albedo/harness/sdk/rotation
-import albedo/harness/sdk/settings/declared
 import albedo/harness/sdk/settings_store
 import albedo/harness/settings/projection
 import albedo_json
 import albedo_model as types
 import albedo_protect
+import albedo_sdk/extension
+import albedo_sdk/settings/declared
 import albedo_web/etag
 import gleam/bit_array
 import gleam/bool

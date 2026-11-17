@@ -1,13 +1,13 @@
 //// Incremental summary + recap + tail request projection.
 //// Durable transcripts are inputs only: this module stores projection state separately.
 
-import albedo/harness/sdk/compaction
 import albedo/harness/sdk/image_codec
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/storage
-import albedo/harness/sdk/tool
 import albedo_model as types
 import albedo_model/size
+import albedo_sdk/compaction
+import albedo_sdk/storage
+import albedo_sdk/tool
 import gleam/dynamic/decode
 import gleam/int
 import gleam/list

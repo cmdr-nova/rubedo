@@ -4,8 +4,8 @@ import albedo/harness/extensions/lcm/core as lcm
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/lcm/tools
 import albedo/harness/extensions/lcm/transfer
-import albedo/harness/sdk/compaction
-import albedo/harness/sdk/extension
+import albedo_sdk/compaction
+import albedo_sdk/extension
 
 pub fn extension() -> extension.Extension {
   extension.Extension(

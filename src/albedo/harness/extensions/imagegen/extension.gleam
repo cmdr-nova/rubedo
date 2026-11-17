@@ -2,19 +2,19 @@
 //// generation request; references, admission and publication stay shared.
 
 import albedo/harness/extensions/imagegen/calls
-import albedo/harness/sdk/capability
 import albedo_bytes/digest
+import albedo_sdk/capability
 
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/history as conversation
-import albedo/harness/sdk/host
 import albedo/harness/sdk/image
-import albedo/harness/sdk/imagegen
 import albedo/harness/sdk/images
-import albedo/harness/sdk/rpc
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/transcript
 import albedo_model as types
+import albedo_sdk/extension
+import albedo_sdk/host
+import albedo_sdk/imagegen
+import albedo_sdk/rpc
+import albedo_sdk/storage
 import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

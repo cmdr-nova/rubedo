@@ -2,9 +2,9 @@
 //// These fixtures catch forgiving upstream parsing and cache compatibility bugs.
 
 import albedo/harness/extensions/claude/catalog
-import albedo/harness/sdk/extension
 import albedo_model as types
 import albedo_openai
+import albedo_sdk/extension
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json

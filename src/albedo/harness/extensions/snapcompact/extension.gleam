@@ -10,16 +10,16 @@ import albedo_clock
 import albedo/harness/extensions/rolling/strategy as rolling
 import albedo/harness/extensions/snapcompact/transcript
 import albedo/harness/extensions/snapcompact/transfer
-import albedo/harness/sdk/compaction
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/renderer
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/storage
 import albedo_bytes/digest
 import albedo_bytes/scalars
 import albedo_file
 import albedo_model as types
 import albedo_model/size
+import albedo_sdk/compaction
+import albedo_sdk/extension
+import albedo_sdk/storage
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode

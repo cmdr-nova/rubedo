@@ -4,11 +4,11 @@
 
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/storage
 import albedo_bytes/scalars
 import albedo_model as types
 import albedo_model_stream
 import albedo_openai
+import albedo_sdk/storage
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int

@@ -11,12 +11,12 @@ import albedo/harness/extensions/skills/rpc
 import albedo/harness/extensions/skills/service
 import albedo/harness/extensions/skills/transfer
 import albedo/harness/sdk/capabilities
-import albedo/harness/sdk/command
-import albedo/harness/sdk/extension as harness_extension
-import albedo/harness/sdk/host
-import albedo/harness/sdk/service as http_service
 import albedo/harness/sdk/skills/catalog
-import albedo/harness/sdk/storage
+import albedo_sdk/command
+import albedo_sdk/extension as harness_extension
+import albedo_sdk/host
+import albedo_sdk/service as http_service
+import albedo_sdk/storage
 import gleam/dict
 import gleam/list
 import gleam/option.{Some}

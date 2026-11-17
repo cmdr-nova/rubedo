@@ -11,11 +11,11 @@ import albedo/harness/extensions/github_copilot/accounts
 import albedo/harness/extensions/github_copilot/catalog
 import albedo/harness/extensions/github_copilot/wire
 import albedo/harness/sdk/credentials
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo_model as types
+import albedo_sdk/extension
 import gleam/dynamic.{type Dynamic}
 import gleam/int
 import gleam/list

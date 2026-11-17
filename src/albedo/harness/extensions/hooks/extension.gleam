@@ -3,11 +3,11 @@
 //// for its Claude Code event (priv/python/albedo_hook_command.py) and answers
 //// their merged verdict. See robot-docs/hooks.md.
 
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/helper
-import albedo/harness/sdk/hook
 import albedo/harness/sdk/settings
 import albedo_file
+import albedo_sdk/extension
+import albedo_sdk/hook
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/int

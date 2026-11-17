@@ -3,7 +3,7 @@
 //// this module owns their validation, durable identity, and the text the
 //// model reads. See robot-docs/acp.md.
 
-import albedo/harness/sdk/editor_mcp
+import albedo_sdk/editor_mcp
 import gleam/bit_array
 import gleam/crypto
 import gleam/dict

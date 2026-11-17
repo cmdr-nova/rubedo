@@ -9,9 +9,9 @@ import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/runtime/kernels
 import albedo/harness/runtime/preparation
 import albedo/harness/runtime/state as runtime_state
-import albedo/harness/sdk/extension
 import albedo/shared
 import albedo_protect
+import albedo_sdk/extension
 import gleam/dict
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference.{type Reference}

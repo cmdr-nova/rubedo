@@ -17,15 +17,15 @@ import albedo/harness/extensions
 import albedo/harness/kernel/base
 import albedo/harness/kernel/python_tool
 import albedo/harness/runtime
-import albedo/harness/sdk/client_api
-import albedo/harness/sdk/command
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
-import albedo/harness/sdk/tool
 import albedo/harness/worktree
 import albedo_model as types
+import albedo_sdk/client_api
+import albedo_sdk/command
+import albedo_sdk/extension
+import albedo_sdk/storage
+import albedo_sdk/tool
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/http

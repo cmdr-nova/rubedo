@@ -1,19 +1,7 @@
 //// Extensions are ordered bundles of model context, tools, REPL modules, RPC routes, and request policies.
 
 import albedo/harness/sdk/capabilities
-import albedo/harness/sdk/capability.{type Capability}
-import albedo/harness/sdk/client_api
-import albedo/harness/sdk/command
-import albedo/harness/sdk/compaction
 import albedo/harness/sdk/context_limits
-import albedo/harness/sdk/editor_mcp
-import albedo/harness/sdk/follow
-import albedo/harness/sdk/hook
-import albedo/harness/sdk/host
-import albedo/harness/sdk/hosts
-import albedo/harness/sdk/imagegen
-import albedo/harness/sdk/input
-import albedo/harness/sdk/kernel
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/location
 import albedo/harness/sdk/mail
@@ -22,26 +10,38 @@ import albedo/harness/sdk/model_lists
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/oauth
-import albedo/harness/sdk/page
 import albedo/harness/sdk/profiles
 import albedo/harness/sdk/request_history
-import albedo/harness/sdk/selection
-import albedo/harness/sdk/session_control
 import albedo/harness/sdk/session_info
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/settings/declared as declared_settings
-import albedo/harness/sdk/startup
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
-import albedo/harness/sdk/transfer
 import albedo/harness/sdk/usage_feed
-import albedo/harness/sdk/web_search
 import albedo/harness/sdk/worktree
 import albedo_clock
 import albedo_http/route
 import albedo_model as types
 import albedo_model/size
 import albedo_protect
+import albedo_sdk/capability.{type Capability}
+import albedo_sdk/client_api
+import albedo_sdk/command
+import albedo_sdk/compaction
+import albedo_sdk/editor_mcp
+import albedo_sdk/follow
+import albedo_sdk/hook
+import albedo_sdk/host
+import albedo_sdk/hosts
+import albedo_sdk/imagegen
+import albedo_sdk/input
+import albedo_sdk/kernel
+import albedo_sdk/page
+import albedo_sdk/selection
+import albedo_sdk/session_control
+import albedo_sdk/settings/declared as declared_settings
+import albedo_sdk/startup
+import albedo_sdk/storage
+import albedo_sdk/transfer
+import albedo_sdk/web_search
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
@@ -1509,7 +1509,7 @@ fn ruled_state(
 }
 
 /// The module `capability.session_functions` names `command.StateOp`s by.
-const command_module = "albedo/harness/sdk/command"
+const command_module = "albedo_sdk/command"
 
 fn gated_state(
   extension: Extension,

@@ -4,8 +4,8 @@
 //// builds (`sdk/kernel.Resources`).
 
 import albedo/harness/kernel/link
-import albedo/harness/sdk/kernel.{type RecordedKernel, RecordedKernel} as sdk_kernel
-import albedo/harness/sdk/storage
+import albedo_sdk/kernel.{type RecordedKernel, RecordedKernel} as sdk_kernel
+import albedo_sdk/storage
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/json

@@ -57,7 +57,9 @@ fn closed_call(crash: Crash) -> Result(String, Nil) {
 }
 
 /// The failed call and the albedo functions on the stack that made it, this
-/// guard's own frames left out.
+/// guard's own frames left out. Albedo's code is its own modules, the SDK's
+/// and the extension packages'; the other workspace packages, such as the
+/// `albedo_protect` frames that rescue the call, are libraries it calls.
 fn with_callers(message: String, stack: Dynamic) -> String {
   let frame = {
     use module <- decode.field(0, atom.decoder())
@@ -68,12 +70,17 @@ fn with_callers(message: String, stack: Dynamic) -> String {
     decode.run(stack, decode.list(decode.dynamic))
     |> result.unwrap([])
     |> list.filter_map(fn(entry) { decode.run(entry, frame) })
-    |> list.filter(fn(frame) {
-      string.starts_with(frame.0, "albedo@") && frame.0 != own_module
-    })
+    |> list.filter(fn(frame) { is_albedo(frame.0) && frame.0 != own_module })
     |> list.map(fn(frame) { frame.0 <> ":" <> frame.1 })
   case callers {
     [] -> message
     _ -> message <> " in " <> string.join(callers, " < ")
   }
+}
+
+fn is_albedo(module: String) -> Bool {
+  string.starts_with(module, "albedo@")
+  || module == "albedo_sdk"
+  || string.starts_with(module, "albedo_sdk@")
+  || string.starts_with(module, "albedo_ext_")
 }

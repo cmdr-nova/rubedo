@@ -13,9 +13,9 @@
 
 import albedo/harness/sdk/local_command
 import albedo/harness/sdk/location
-import albedo/harness/sdk/storage
 import albedo_bytes/scalars
 import albedo_file
+import albedo_sdk/storage
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom

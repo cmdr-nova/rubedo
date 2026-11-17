@@ -4,7 +4,7 @@
 //// caller's session rule first.
 
 import albedo/harness/sdk/core_tables
-import albedo/harness/sdk/storage
+import albedo_sdk/storage
 import gleam/dict.{type Dict}
 import gleam/option.{type Option}
 import gleam/result

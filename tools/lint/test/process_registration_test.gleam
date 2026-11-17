@@ -62,7 +62,7 @@ fn gleam_rule(root: String) {
   gleam(
     root,
     allowed,
-    "src/albedo/harness/sdk/keyed.gleam",
+    "src/albedo_sdk/keyed.gleam",
     "import albedo_process/registry.{call_with}\nimport albedo_process/registry as keyed\npub fn a(t) { keyed.new(t) }\npub fn b(r, k) { keyed.register(r, k, 1) }\npub fn c(r, k) { keyed.lookup(r, k) }\npub fn d(r, k) { keyed.forget(r, k) }\npub fn e(r, k) { keyed.call(r, k, missing: 0, crashed: 0) }",
     5,
   )
@@ -166,7 +166,7 @@ fn gleam(
 
 fn erlang_check(root: String) {
   // The SDK is a workspace package, so its natives are read there.
-  let sdk = "packages/albedo_sdk/src/albedo/harness/sdk/"
+  let sdk = "packages/albedo_sdk/src/albedo_sdk/"
   write(root, "packages/albedo_sdk/gleam.toml", "name = \"albedo_sdk\"\n")
   write(
     root,

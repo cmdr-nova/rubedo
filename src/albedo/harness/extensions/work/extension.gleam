@@ -1,19 +1,19 @@
 import albedo/harness/extensions/work/ledger as work
 import albedo/harness/extensions/work/migrations/cwd
 import albedo/harness/extensions/work/rpc
-import albedo/harness/sdk/client_api
-import albedo/harness/sdk/command.{Argument}
-import albedo/harness/sdk/extension as harness_extension
-import albedo/harness/sdk/follow
-import albedo/harness/sdk/host
 import albedo/harness/sdk/migration
-import albedo/harness/sdk/service as http_service
-import albedo/harness/sdk/storage
+import albedo_sdk/client_api
+import albedo_sdk/command.{Argument}
+import albedo_sdk/extension as harness_extension
+import albedo_sdk/follow
+import albedo_sdk/host
+import albedo_sdk/service as http_service
+import albedo_sdk/storage
 import gleam/http
 
 import albedo/harness/extensions/work/service
 import albedo/harness/extensions/work/transfer
-import albedo/harness/sdk/capability
+import albedo_sdk/capability
 
 pub fn extension() -> harness_extension.Extension {
   harness_extension.Extension(

@@ -7,8 +7,8 @@
 //// The inbox belongs to the daemon. The host hands its operations to each
 //// extension as an `Inbox` in the context of the call.
 
-import albedo/harness/sdk/letter.{type Delivery, type Kind}
-import albedo/harness/sdk/storage
+import albedo_sdk/letter.{type Delivery, type Kind}
+import albedo_sdk/storage
 import sqlight
 
 pub type From {

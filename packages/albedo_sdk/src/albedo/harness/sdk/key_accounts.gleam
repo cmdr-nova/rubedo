@@ -3,7 +3,6 @@
 
 import albedo/harness/sdk/accounts
 import albedo/harness/sdk/credential_store
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/profiles
 import albedo/harness/sdk/rotation
@@ -13,6 +12,7 @@ import albedo_clock
 import albedo_env
 import albedo_model as types
 import albedo_openai
+import albedo_sdk/extension
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}

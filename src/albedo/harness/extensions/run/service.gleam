@@ -2,12 +2,12 @@
 //// jobs printed: the kernel's job book (finished jobs too) and pages of one
 //// job's output.
 
-import albedo/harness/sdk/client_api
-import albedo/harness/sdk/command
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/http_api as api
-import albedo/harness/sdk/input
-import albedo/harness/sdk/kernel
+import albedo_sdk/client_api
+import albedo_sdk/command
+import albedo_sdk/extension
+import albedo_sdk/http_api as api
+import albedo_sdk/input
+import albedo_sdk/kernel
 import gleam/http.{Get, Post}
 import gleam/http/request
 import gleam/http/response

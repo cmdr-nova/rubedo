@@ -2,7 +2,7 @@
 //// E2E cannot observe redundant encoder calls or force catalog item boundaries.
 
 import albedo/daemon/http_api as api
-import albedo/harness/sdk/http_api as sdk_http_api
+import albedo_sdk/http_api as sdk_http_api
 import gleam/json
 import gleam/string
 

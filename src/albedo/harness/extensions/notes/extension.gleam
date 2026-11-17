@@ -6,13 +6,13 @@
 //// their own table.
 
 import albedo/harness/extensions/notes/transfer
-import albedo/harness/sdk/compaction
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/note
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/storage
 import albedo_model as types
 import albedo_model/size
+import albedo_sdk/compaction
+import albedo_sdk/extension
+import albedo_sdk/note
+import albedo_sdk/storage
 import gleam/dynamic/decode
 import gleam/int
 import gleam/io

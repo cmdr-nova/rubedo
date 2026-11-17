@@ -4,11 +4,11 @@
 import albedo/harness/kernel as python
 import albedo/harness/kernel/cell_status
 import albedo/harness/kernel/journal
-import albedo/harness/sdk/command
-import albedo/harness/sdk/input
-import albedo/harness/sdk/notice
-import albedo/harness/sdk/rpc
-import albedo/harness/sdk/storage
+import albedo_sdk/command
+import albedo_sdk/input
+import albedo_sdk/notice
+import albedo_sdk/rpc
+import albedo_sdk/storage
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json

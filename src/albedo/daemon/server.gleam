@@ -44,17 +44,17 @@ import albedo/harness/kernel/jobs
 import albedo/harness/locations
 import albedo/harness/runtime
 import albedo/harness/sdk/credentials
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/migration
 import albedo/harness/sdk/oauth_flows
 import albedo/harness/sdk/profiles as configuration
-import albedo/harness/sdk/startup
 import albedo/harness/sdk/usage_feed
 import albedo/harness/worktree
 import albedo_clock
 import albedo_env
 import albedo_process/within
+import albedo_sdk/extension
+import albedo_sdk/http_api as sdk_http_api
+import albedo_sdk/startup
 import albedo_sqlite
 import gleam/bit_array
 import gleam/bool

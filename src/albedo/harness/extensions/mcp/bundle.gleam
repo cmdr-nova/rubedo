@@ -14,10 +14,10 @@ import albedo/harness/extensions/mcp/secrets
 import albedo/harness/extensions/mcp/servers
 import albedo/harness/extensions/mcp/watcher.{type Watcher}
 import albedo/harness/sdk/capabilities
-import albedo/harness/sdk/editor_mcp
-import albedo/harness/sdk/extension
 import albedo_clock
 import albedo_protect
+import albedo_sdk/editor_mcp
+import albedo_sdk/extension
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/process

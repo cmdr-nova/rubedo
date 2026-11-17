@@ -2,7 +2,7 @@
 //// this module reports that its entire batch reached the socket.
 
 import albedo/daemon/http_coding
-import albedo/harness/sdk/http_api as sdk_http_api
+import albedo_sdk/http_api as sdk_http_api
 import gleam/bit_array
 import gleam/http/request
 import gleam/http/response

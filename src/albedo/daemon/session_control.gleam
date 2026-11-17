@@ -7,8 +7,8 @@
 //// every actor, so the handler lives in a shared table rather than in a
 //// process the caller would have to find.
 
-import albedo/harness/sdk/session_control.{type Op, type Reply}
 import albedo_process/registry.{type Registry}
+import albedo_sdk/session_control.{type Op, type Reply}
 import gleam/erlang/atom
 
 /// The table `albedo_agents`, holding the one coordinator handler under

@@ -5,8 +5,8 @@
 //// `types.Finish`, and the fake E2E provider can produce only a few of them,
 //// so this covers every finish against the one rule they all reach.
 
-import albedo/harness/sdk/compaction
 import albedo_model as types
+import albedo_sdk/compaction
 import gleam/option.{None}
 import gleam/string
 import gleeunit/should

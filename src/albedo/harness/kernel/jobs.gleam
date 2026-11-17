@@ -8,7 +8,7 @@
 import albedo/harness/kernel.{type Kernel}
 import albedo/harness/kernel/driver
 import albedo/harness/kernel/job_window
-import albedo/harness/sdk/kernel.{
+import albedo_sdk/kernel.{
   type JobFailure, type JobPage, type JobRecord, Exited, JobPage, JobRecord,
   NoSuchJob, OutputLost, Rejected, Running, Unavailable,
 } as sdk_kernel

@@ -44,7 +44,7 @@ pub fn main() {
     root,
     extension_daemon_import.rule,
     "alpha/imports.gleam",
-    "import albedo/harness/sdk/store\nimport albedo/harness/sdk/http_api\nimport albedo/daemon/http_api",
+    "import albedo/harness/sdk/store\nimport albedo_sdk/http_api\nimport albedo/daemon/http_api",
     1,
   )
   check(
@@ -58,7 +58,7 @@ pub fn main() {
     root,
     extension_harness_import.rule,
     "alpha/imports.gleam",
-    "import albedo/harness/sdk/http\nimport albedo/harness/extensions/alpha/helper\nimport albedo/harness/sdk/location\nimport albedo/harness/sdk/hosts\nimport albedo/harness/sdk/worktree\nimport albedo/harness/sdk/compaction\nimport albedo/harness/sdk/cache_ttl\nimport albedo/harness/sdk/capabilities\nimport albedo/harness/sdk/kernel\nimport albedo/harness/sdk/selection\nimport albedo/harness/sdk/skills/catalog",
+    "import albedo/harness/sdk/http\nimport albedo/harness/extensions/alpha/helper\nimport albedo/harness/sdk/location\nimport albedo_sdk/hosts\nimport albedo/harness/sdk/worktree\nimport albedo_sdk/compaction\nimport albedo/harness/sdk/cache_ttl\nimport albedo/harness/sdk/capabilities\nimport albedo_sdk/kernel\nimport albedo_sdk/selection\nimport albedo/harness/sdk/skills/catalog",
     0,
   )
   // Workspace and host checks and the worktree service reach extensions
@@ -128,7 +128,7 @@ pub fn main() {
   check_at(
     root,
     core_extension_import.rule,
-    "src/albedo/harness/sdk/command.gleam",
+    "src/albedo_sdk/command.gleam",
     "import albedo/harness/extensions/skills/catalog",
     1,
   )

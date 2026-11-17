@@ -1,5 +1,5 @@
-import albedo/harness/sdk/storage
 import albedo_bytes/ids
+import albedo_sdk/storage
 import gleam/dynamic/decode
 import gleam/result
 import sqlight

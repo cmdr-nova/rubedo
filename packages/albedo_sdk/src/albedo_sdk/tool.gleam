@@ -3,15 +3,15 @@
 //// rendering and paging every such tool repeats. Searching lives in
 //// `albedo/harness/sdk/search`.
 
-import albedo/harness/sdk/compaction
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/history
 import albedo/harness/sdk/message_content
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/transcript
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_model as types
+import albedo_sdk/compaction
+import albedo_sdk/extension
+import albedo_sdk/storage
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/float
@@ -312,5 +312,5 @@ fn permitted(
   function: String,
   session: String,
 ) -> Result(Nil, String) {
-  storage.permit_session(ledger, "albedo/harness/sdk/tool", function, session)
+  storage.permit_session(ledger, "albedo_sdk/tool", function, session)
 }

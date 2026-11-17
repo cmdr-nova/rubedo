@@ -10,9 +10,9 @@
 //// every read here takes the `worktree.Origins` its caller's context
 //// carries, and runs them on the same connection.
 
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/worktree.{type Origins}
+import albedo_sdk/storage
 import gleam/dynamic/decode
 import gleam/list
 import gleam/result

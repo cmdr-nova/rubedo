@@ -3,12 +3,12 @@
 //// several children stop together.
 
 import albedo/harness/loop
-import albedo/harness/sdk/letter.{
+import albedo_bytes/scalars
+import albedo_model as types
+import albedo_sdk/letter.{
   type StopReason, CredentialRefused, Errored, ProviderUnavailable, QuotaSpent,
   RateLimited, TimedOut,
 }
-import albedo_bytes/scalars
-import albedo_model as types
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, Some}

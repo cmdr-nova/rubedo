@@ -11,9 +11,9 @@
 //// resolves addresses over those reads.
 
 import albedo/harness/sdk/core_tables
-import albedo/harness/sdk/session_identity.{Address, Here, There} as identity
-import albedo/harness/sdk/storage
 import albedo_bytes/scalars
+import albedo_sdk/session_identity.{Address, Here, There} as identity
+import albedo_sdk/storage
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result

@@ -8,7 +8,7 @@
 -include_lib("eunit/include/eunit.hrl").
 
 -define(CALLS, 'albedo@harness@extensions@imagegen@calls').
--define(EXTENSION, 'albedo@harness@sdk@extension').
+-define(EXTENSION, 'albedo_sdk@extension').
 -define(PROCESS, 'gleam@erlang@process').
 
 lifecycle_test_() ->

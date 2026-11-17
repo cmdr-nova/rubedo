@@ -1,6 +1,6 @@
 //// Rolling summary state for moved sessions.
 
-import albedo/harness/sdk/transfer.{Table}
+import albedo_sdk/transfer.{Table}
 
 const scope = "session IN (SELECT id FROM transfer_scope)"
 

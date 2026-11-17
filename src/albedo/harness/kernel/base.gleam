@@ -15,9 +15,9 @@ import albedo/harness/kernel/cells
 import albedo/harness/kernel/kernel_command
 import albedo/harness/kernel/place
 import albedo/harness/kernel/python_tool
-import albedo/harness/sdk/capability
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/host
+import albedo_sdk/capability
+import albedo_sdk/extension
+import albedo_sdk/host
 
 /// The owner name of the base's contributions. No installed extension may
 /// take it, and a selection that names it is satisfied and changes nothing.

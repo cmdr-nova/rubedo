@@ -4,19 +4,19 @@ import albedo/daemon/lifecycle
 import albedo/daemon/session_rows
 import albedo/harness/locations
 import albedo/harness/sdk/family as families
-import albedo/harness/sdk/input
-import albedo/harness/sdk/letter as mail_value
 import albedo/harness/sdk/oauth_flows
-import albedo/harness/sdk/session_control as agents
-import albedo/harness/sdk/session_identity as identity
 import albedo/harness/sdk/session_info
 import albedo/harness/worktree
 import albedo_bytes/ids
+import albedo_sdk/input
+import albedo_sdk/letter as mail_value
+import albedo_sdk/session_control as agents
+import albedo_sdk/session_identity as identity
 
-import albedo/harness/sdk/startup
-import albedo/harness/sdk/storage
 import albedo_clock
 import albedo_process/actor_call
+import albedo_sdk/startup
+import albedo_sdk/storage
 
 import albedo/daemon/acp
 import albedo/daemon/bus
@@ -51,18 +51,18 @@ import albedo/harness/kernel/link
 import albedo/harness/kernel/migrations/cell_images
 import albedo/harness/runtime
 import albedo/harness/sdk/credentials
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/follow
 import albedo/harness/sdk/history as stored_history
 import albedo/harness/sdk/location
 import albedo/harness/sdk/migration
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/store
-import albedo/harness/sdk/transfer
 import albedo_model as types
 import albedo_process/registry as keyed
 import albedo_protect
+import albedo_sdk/extension
+import albedo_sdk/follow
+import albedo_sdk/transfer
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode

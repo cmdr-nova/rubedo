@@ -2,9 +2,9 @@
 //// daemon's own machine: paths, `run` jobs and the kernel's view of the
 //// filesystem are that host's.
 
-import albedo/harness/sdk/hosts
 import albedo/harness/sdk/location
 import albedo/harness/ssh
+import albedo_sdk/hosts
 
 /// One line for a session at a remote location, nothing for a local one.
 /// The host's probe is usually cached by then (the turn warmed it); one that

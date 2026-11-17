@@ -7,10 +7,10 @@ import albedo/daemon/session_namespace
 import albedo/daemon/session_state
 import albedo/daemon/turn.{type Submission}
 import albedo/harness/runtime
-import albedo/harness/sdk/letter as mail_value
-import albedo/harness/sdk/note
 import albedo/harness/sdk/transcript
 import albedo_model as types
+import albedo_sdk/letter as mail_value
+import albedo_sdk/note
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result

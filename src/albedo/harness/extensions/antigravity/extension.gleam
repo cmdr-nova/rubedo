@@ -14,18 +14,18 @@ import albedo/harness/extensions/antigravity/stream
 import albedo/harness/extensions/antigravity/transfer
 import albedo/harness/extensions/antigravity/wire
 import albedo/harness/sdk/credentials
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/google_oauth
 import albedo/harness/sdk/key_environment
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/oauth
 import albedo/harness/sdk/rotation
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/storage
-import albedo/harness/sdk/web_search
 import albedo_clock
 import albedo_model as types
 import albedo_openai
+import albedo_sdk/extension
+import albedo_sdk/storage
+import albedo_sdk/web_search
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

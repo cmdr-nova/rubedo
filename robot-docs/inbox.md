@@ -24,11 +24,11 @@ summary, image fitting, and the salvage of a cut-off reply.
 
 ## Posting an input
 
-[`sdk/input`](../packages/albedo_sdk/src/albedo/harness/sdk/input.gleam) is the
-one way an extension or a daemon module gives a session something to read. An
-`Input` says who it is for and from, what it is, its text and the line people
-see for it, when it is read, and an optional key. An extension posts it through
-the `input.Inbox` its context carries, as in
+[`sdk/input`](../packages/albedo_sdk/src/albedo_sdk/input.gleam) is the one way
+an extension or a daemon module gives a session something to read. An `Input`
+says who it is for and from, what it is, its text and the line people see for
+it, when it is read, and an optional key. An extension posts it through the
+`input.Inbox` its context carries, as in
 `daemon.inbox.post(daemon.storage, input)`. The record's `post` stores it. Its
 `post_in` stores it in the caller's transaction, so it commits with the
 producer's own records or not at all: a webhook delivery, a Discord message's
@@ -124,9 +124,9 @@ attachments included, and the line people see in `display`; the payload is
 released when the row is delivered or dropped. Its id is its operation
 receipt's.
 
-[`sdk/letter`](../packages/albedo_sdk/src/albedo/harness/sdk/letter.gleam) names
-the kinds and the deliveries. The kind says what a row is; the delivery says
-when it is read:
+[`sdk/letter`](../packages/albedo_sdk/src/albedo_sdk/letter.gleam) names the
+kinds and the deliveries. The kind says what a row is; the delivery says when it
+is read:
 
 | Delivery    | Meaning                                                    | Default for                                |
 | ----------- | ---------------------------------------------------------- | ------------------------------------------ |
@@ -217,9 +217,9 @@ A finished job or background cell whose result nobody read is posted as a `job`
 row that waits for the running turn to end. The kernel's
 [`albedo_notices`](../priv/python/albedo_notices.py) chooses each notice's key
 and sends `{key, display, text}` to `jobs.completed` or `cells.completed`
-([`sdk/notice`](../packages/albedo_sdk/src/albedo/harness/sdk/notice.gleam)),
-posted `Once` under that key. It watches the notice until everything it names
-was read, awaited, or stopped here, then withdraws it by key (`jobs.withdraw`,
+([`sdk/notice`](../packages/albedo_sdk/src/albedo_sdk/notice.gleam)), posted
+`Once` under that key. It watches the notice until everything it names was read,
+awaited, or stopped here, then withdraws it by key (`jobs.withdraw`,
 `cells.withdraw`). A cell awaits `albedo_notices.settle` before it reports its
 result, so a notice the cell made old news is withdrawn before the turn can end.
 The kernel never learns row ids and never polls.

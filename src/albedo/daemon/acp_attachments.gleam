@@ -8,10 +8,10 @@
 import albedo/daemon/acp
 import albedo/daemon/family
 import albedo/daemon/refusal.{type Refusal}
-import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/store
 import albedo_clock
 import albedo_process/actor_call
+import albedo_sdk/editor_mcp
 import gleam/dict.{type Dict}
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process.{type Subject}

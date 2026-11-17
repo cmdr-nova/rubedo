@@ -2,9 +2,9 @@
 //// each one moved up or down, or turned off and on.
 
 import albedo/harness/extensions/web_search/order
-import albedo/harness/sdk/client_api
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/http_api as api
+import albedo_sdk/client_api
+import albedo_sdk/extension
+import albedo_sdk/http_api as api
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/http.{Get, Post}

@@ -6,8 +6,8 @@ import albedo/daemon/refusal
 import albedo/daemon/registry.{type Config, type Message}
 import albedo/daemon/session
 import albedo/harness/runtime
-import albedo/harness/sdk/http_api as sdk_http_api
 import albedo_clock
+import albedo_sdk/http_api as sdk_http_api
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode

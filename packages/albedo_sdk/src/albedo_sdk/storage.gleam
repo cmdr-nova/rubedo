@@ -30,9 +30,9 @@
 //// bound session freely but another session's data only with the
 //// capability (`permit_session`).
 
-import albedo/harness/sdk/capability.{type Capability}
 import albedo/harness/sdk/core_tables
 import albedo/harness/sdk/store
+import albedo_sdk/capability.{type Capability}
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/list

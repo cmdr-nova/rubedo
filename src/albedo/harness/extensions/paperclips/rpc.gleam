@@ -3,7 +3,7 @@
 //// command against the same global ledger.
 
 import albedo/harness/extensions/paperclips/ledger as paperclips
-import albedo/harness/sdk/rpc
+import albedo_sdk/rpc
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/json

@@ -2,14 +2,14 @@
 
 import albedo/harness/extensions/colab/accounts
 import albedo/harness/sdk/credentials
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/google_oauth
-import albedo/harness/sdk/host
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/oauth
-import albedo/harness/sdk/rpc
 import albedo/harness/sdk/settings
+import albedo_sdk/extension
+import albedo_sdk/host
+import albedo_sdk/rpc
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

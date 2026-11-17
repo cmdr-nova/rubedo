@@ -3,9 +3,9 @@ import albedo/harness/extensions/webhooks/ledger
 import albedo/harness/extensions/webhooks/rpc
 import albedo/harness/extensions/webhooks/service
 import albedo/harness/extensions/webhooks/transfer
-import albedo/harness/sdk/capability
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/host
+import albedo_sdk/capability
+import albedo_sdk/extension
+import albedo_sdk/host
 import gleam/option.{Some}
 
 pub fn extension() -> extension.Extension {

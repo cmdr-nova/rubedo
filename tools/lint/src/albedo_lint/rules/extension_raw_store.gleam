@@ -27,7 +27,7 @@ import glinter/rule
 
 const store = "albedo/harness/sdk/store"
 
-const storage = "albedo/harness/sdk/storage"
+const storage = "albedo_sdk/storage"
 
 /// The `sdk/storage` functions only the host calls.
 const host_only = ["new", "host", "grant", "declare", "bind", "ledger", "core"]
@@ -56,7 +56,7 @@ pub fn rule(index: Index) -> rule.Rule {
             list.map(raw_imports(module), fn(location) {
               rule.error(
                 message: store <> " gives an extension the shared store",
-                details: "Use the storage.Storage handle in your context and the albedo/harness/sdk/storage operations.",
+                details: "Use the storage.Storage handle in your context and the albedo_sdk/storage operations.",
                 location:,
               )
             })

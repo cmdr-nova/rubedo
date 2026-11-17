@@ -1,6 +1,6 @@
 //// Vents filed by moved sessions.
 
-import albedo/harness/sdk/transfer.{RowId, Shift, Table}
+import albedo_sdk/transfer.{RowId, Shift, Table}
 
 const scope = "session IN (SELECT id FROM transfer_scope)"
 

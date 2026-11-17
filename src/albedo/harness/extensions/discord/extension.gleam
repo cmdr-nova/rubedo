@@ -4,10 +4,10 @@ import albedo/harness/extensions/discord/owner
 import albedo/harness/extensions/discord/rpc
 import albedo/harness/extensions/discord/service
 import albedo/harness/extensions/discord/transfer
-import albedo/harness/sdk/capability
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/host
-import albedo/harness/sdk/storage
+import albedo_sdk/capability
+import albedo_sdk/extension
+import albedo_sdk/host
+import albedo_sdk/storage
 import gleam/otp/static_supervisor as supervisor
 import gleam/otp/supervision
 import gleam/result

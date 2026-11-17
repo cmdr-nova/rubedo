@@ -5,9 +5,6 @@
 import albedo_clock
 
 import albedo/harness/extensions/proxy/chat
-import albedo/harness/sdk/capability
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/http_api
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/projection
 import albedo/harness/sdk/python_repair
@@ -16,6 +13,9 @@ import albedo_bytes/ids
 import albedo_env
 import albedo_model as types
 import albedo_model/refusal
+import albedo_sdk/capability
+import albedo_sdk/extension
+import albedo_sdk/http_api
 import gleam/bytes_tree
 import gleam/dynamic/decode
 import gleam/erlang/process

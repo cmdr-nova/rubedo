@@ -53,8 +53,8 @@ metadata.
 
 ## Display names
 
-[`ModelInfo`](../packages/albedo_sdk/src/albedo/harness/sdk/extension.gleam)
-carries an optional `display_name` separately from the request's model ID. The
+[`ModelInfo`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam) carries an
+optional `display_name` separately from the request's model ID. The
 [model resource](../src/albedo/daemon/http_resources.gleam) returns it as
 `label`, falling back to the ID for absent or blank names. Names are
 presentation only; clients send the original ID when selecting or invoking a
@@ -68,10 +68,10 @@ when the reported nonempty names agree. Older caches without names still work.
 
 ## Reasoning defaults
 
-[`ModelInfo`](../packages/albedo_sdk/src/albedo/harness/sdk/extension.gleam)
-stores supported reasoning levels and the optional `default_effort` separately,
-both as `types.Effort`. Each catalog reads its provider's names into that type
-at its own edge and leaves out a name albedo has no level for; Antigravity's
+[`ModelInfo`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam) stores
+supported reasoning levels and the optional `default_effort` separately, both as
+`types.Effort`. Each catalog reads its provider's names into that type at its
+own edge and leaves out a name albedo has no level for; Antigravity's
 `extra-low` tier is `minimal`. An ordered list of supported levels does not
 establish a provider default. The
 [model resource](../src/albedo/daemon/http_resources.gleam) exposes both facts

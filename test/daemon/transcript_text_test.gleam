@@ -7,10 +7,10 @@ import albedo/daemon/transcript_text
 import albedo/harness/runtime
 import albedo/harness/sdk/search
 import albedo/harness/sdk/session_info
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript_codec
 import albedo_model as types
+import albedo_sdk/storage
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{type Option, None, Some}

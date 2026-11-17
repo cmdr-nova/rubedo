@@ -10,7 +10,7 @@ import albedo/daemon/turn
 import albedo/harness/extension/selection
 import albedo/harness/runtime
 import albedo/harness/runtime/state as runtime_state
-import albedo/harness/sdk/extension
+import albedo_sdk/extension
 import gleam/list
 import gleam/option.{type Option, None, Some}
 

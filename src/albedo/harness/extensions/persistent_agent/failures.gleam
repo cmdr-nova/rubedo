@@ -3,7 +3,7 @@
 //// daemon's graph gives, so it stays behind when the session moves, and a
 //// moved session tries each batch once more.
 
-import albedo/harness/sdk/storage
+import albedo_sdk/storage
 import gleam/dynamic/decode
 import gleam/int
 import gleam/list

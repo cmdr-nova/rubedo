@@ -3,7 +3,6 @@
 import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/extensions/openai/accounts
 import albedo/harness/extensions/openai/fast
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/key_accounts
 import albedo/harness/sdk/key_environment.{type KeyEnvironment}
 import albedo/harness/sdk/model_lists
@@ -24,6 +23,7 @@ import albedo_openai/catalog as model_catalog
 import albedo_openai/count
 import albedo_openai/request as wire
 import albedo_openai/stream as reducer
+import albedo_sdk/extension
 import gleam/bool
 import gleam/dict
 import gleam/dynamic/decode

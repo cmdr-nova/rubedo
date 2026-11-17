@@ -6,10 +6,10 @@ import albedo/daemon/session_provider
 import albedo/harness/extensions/bedrock/extension as bedrock
 import albedo/harness/extensions/bedrock/reasoning
 import albedo/harness/runtime
-import albedo/harness/sdk/extension as harness
 import albedo/harness/sdk/key_environment
 import albedo/harness/sdk/store
 import albedo_model as types
+import albedo_sdk/extension as harness
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string

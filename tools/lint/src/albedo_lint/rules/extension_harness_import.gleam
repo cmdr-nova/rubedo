@@ -1,6 +1,7 @@
 //// Extension imports stay within the documented SDK boundary.
 
 import albedo_lint/index.{type Index}
+import albedo_lint/layout
 import gleam/list
 import gleam/string
 import glinter/rule
@@ -33,14 +34,14 @@ pub fn rule(index: Index) -> rule.Rule {
             let imported = definition.definition.module
             case
               string.starts_with(imported, "albedo/harness/")
-              && !string.starts_with(imported, "albedo/harness/sdk/")
+              && !layout.is_sdk_module(imported)
               && !string.starts_with(imported, "albedo/harness/extensions/")
             {
               False -> []
               True -> [
                 rule.error(
                   message: imported <> " crosses the extension import boundary",
-                  details: "Use albedo/harness/sdk helpers and contracts, or a capability the host passes in a context, instead of host implementation modules.",
+                  details: "Use albedo_sdk helpers and contracts, or a capability the host passes in a context, instead of host implementation modules.",
                   location: definition.definition.location,
                 ),
               ]

@@ -1,8 +1,8 @@
 //// A kernel started before notice keys outlives a daemon upgrade and still
 //// posts, withdraws and asks in the older shape: its notices must not be lost.
 
-import albedo/harness/sdk/input
-import albedo/harness/sdk/notice
+import albedo_sdk/input
+import albedo_sdk/notice
 import gleam/json
 import gleeunit/should
 

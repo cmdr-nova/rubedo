@@ -4,10 +4,10 @@
 import albedo/harness/extensions
 import albedo/harness/extensions/snapcompact/extension as snapcompact
 import albedo/harness/runtime
-import albedo/harness/sdk/compaction
-import albedo/harness/sdk/extension
 import albedo_model as types
 import albedo_model/size
+import albedo_sdk/compaction
+import albedo_sdk/extension
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string

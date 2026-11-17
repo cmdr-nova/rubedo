@@ -190,13 +190,25 @@ One package holds the contracts extensions build on.
   core's table operations, installs host resources, or uses albedo's test
   helpers stays in albedo's `test/`.
 
-  The SDK's modules keep the names they had in albedo, under
-  `albedo/harness/sdk/`, so the module `albedo/harness/sdk/store` is still the
-  atom `albedo@harness@sdk@store` and no preload list, boot list or persisted
-  term changed when the package was made. It is the one package whose modules do
-  not live under its own name. The exception is temporary: later steps rename
-  the modules to `albedo_sdk/...` in groups, each with the persisted-term checks
-  a rename needs ([persisted terms](migrations.md#persisted-terms)).
+  The SDK's modules moved into the package with the names they had in albedo,
+  under `albedo/harness/sdk/`, and are renamed to `albedo_sdk/...` in groups,
+  each with the persisted-term checks a rename needs
+  ([persisted terms](migrations.md#persisted-terms)). A rename keeps a module's
+  last name, so `albedo/harness/sdk/extension` became `albedo_sdk/extension`,
+  the atom `albedo_sdk@extension`. Renamed so far:
+
+  - The contracts: `extension`, `host`, `command`, `tool`, `capability`,
+    `storage`, `hook`, `follow`, `page`, `service`, `rpc`, `imagegen`,
+    `web_search`, `worker`, `compaction`, `transfer`, `startup`,
+    `settings/declared`, `letter`, `session_identity`, `input`, `queue`,
+    `notice`, `note`, `selection`, `session_control`, `client_api`, `http_api`,
+    `editor_mcp`, `kernel`, `hosts`, `context_block` and `webhook_address`.
+
+  The other modules keep their `albedo/harness/sdk/` names until their group is
+  renamed. They are the one exception to the rule that a package's modules live
+  under its name. The SDK has no top module `albedo_sdk` yet: Gleam warns about
+  a module with no public definitions, so it comes with the first definition
+  that belongs there.
 
 The SDK keeps albedo's network policy and its own parts. For a device sign-in,
 [`oauth.device_start`](../packages/albedo_sdk/src/albedo/harness/sdk/oauth.gleam)
@@ -222,9 +234,9 @@ pools and checkpointer.
 [`sdk/image`](../packages/albedo_sdk/src/albedo/harness/sdk/image.gleam) applies
 the provider image limit to `albedo_image` and builds the request's
 `albedo_model.Image`.
-[`sdk/http_api`](../packages/albedo_sdk/src/albedo/harness/sdk/http_api.gleam)
-decides which representations a route offers and answers its problems,
-preconditions, revision validators and paging tokens.
+[`sdk/http_api`](../packages/albedo_sdk/src/albedo_sdk/http_api.gleam) decides
+which representations a route offers and answers its problems, preconditions,
+revision validators and paging tokens.
 [`sdk/settings_store`](../packages/albedo_sdk/src/albedo/harness/sdk/settings_store.gleam)
 holds the home's lock and passes `albedo_file/journal` its publishable
 documents, limits and JSON-object check, and words each failure.
@@ -446,8 +458,8 @@ the release. Keep them all under the package's name: a package's Erlang binding
 takes a name such as `albedo_protect_ffi`, since the Gleam module
 `albedo_protect` owns the atom `albedo_protect`, and its registered owners take
 names such as `albedo_process_lock`. The buffered client binds httpc from Gleam
-and adds no Erlang module. The SDK's modules are the one exception for now, as
-[its entry above](#current-packages) says.
+and adds no Erlang module. The SDK's unrenamed modules are the one exception for
+now, as [its entry above](#current-packages) says.
 [priv/boot-modules.txt](../priv/boot-modules.txt) and
 [priv/ready-modules.txt](../priv/ready-modules.txt) list modules by atom, so a
 module renamed as it moves into a package must be renamed there too.

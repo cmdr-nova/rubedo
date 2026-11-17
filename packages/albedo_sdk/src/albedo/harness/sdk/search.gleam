@@ -8,12 +8,12 @@
 //// (`core_tables.Transcript`); this module checks the caller's capabilities
 //// and pages, decodes, and matches.
 
-import albedo/harness/sdk/compaction
 import albedo/harness/sdk/core_tables
 import albedo/harness/sdk/history
-import albedo/harness/sdk/storage
-import albedo/harness/sdk/tool
 import albedo_bytes/scalars
+import albedo_sdk/compaction
+import albedo_sdk/storage
+import albedo_sdk/tool
 import gleam/bool
 import gleam/int
 import gleam/json

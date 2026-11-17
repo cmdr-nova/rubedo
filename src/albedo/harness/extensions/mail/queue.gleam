@@ -3,13 +3,13 @@
 //// to the front, or clear the queue. The session owns the queue; this only
 //// reads and edits it through its command bridge.
 
-import albedo/harness/sdk/client_api
-import albedo/harness/sdk/command
-import albedo/harness/sdk/extension
-import albedo/harness/sdk/http_api as api
-import albedo/harness/sdk/letter
 import albedo/harness/sdk/mail
-import albedo/harness/sdk/queue
+import albedo_sdk/client_api
+import albedo_sdk/command
+import albedo_sdk/extension
+import albedo_sdk/http_api as api
+import albedo_sdk/letter
+import albedo_sdk/queue
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/http.{Delete, Get, Post, Put}

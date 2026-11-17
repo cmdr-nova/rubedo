@@ -1,7 +1,7 @@
 //// Resource bindings for the built-in human commands. The model command
 //// implementations remain trusted calls through the session bridge.
 
-import albedo/harness/sdk/client_api as client
+import albedo_sdk/client_api as client
 import gleam/http.{Get, Patch, Post}
 import gleam/json
 import gleam/option.{None, Some}

@@ -2,15 +2,15 @@
 
 import albedo/harness/extensions/commands/client
 import albedo/harness/sdk/cache_ttl
-import albedo/harness/sdk/capability
-import albedo/harness/sdk/command.{
+import albedo/harness/sdk/context_limits
+import albedo_sdk/capability
+import albedo_sdk/command.{
   type Command, type Invocation, Accounts, Argument, Command, Compact,
   CompactAtGet, CompactAtSet, ContextPage, ContextSummary, Data, EffortGet,
   EffortSelect, ModelCall, ModelGet, ModelSelect, NameGet, NameSelect,
   NameSuggest, Refresh, ReloadCatalogs, UserCall,
 }
-import albedo/harness/sdk/context_limits
-import albedo/harness/sdk/extension
+import albedo_sdk/extension
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/int

@@ -4,8 +4,8 @@
 //// Checked 2026-10-30. IAM/model access and served latency remain upstream checks.
 
 import albedo/harness/extensions/bedrock/wire
-import albedo/harness/sdk/extension
 import albedo_model as types
+import albedo_sdk/extension
 import gleam/option.{Some}
 
 const source =

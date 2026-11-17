@@ -7,8 +7,8 @@ import albedo/daemon/mail
 import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/manager
 import albedo/harness/extensions/discord/owner
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo_sdk/storage
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/list
 import gleam/otp/static_supervisor as supervisor

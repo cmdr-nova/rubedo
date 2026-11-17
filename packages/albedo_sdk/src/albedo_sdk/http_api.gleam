@@ -5,11 +5,11 @@
 //// the same wire conventions. `albedo_web` reads Accept headers and makes
 //// content validators, and `albedo_clock.format_rfc3339` writes timestamps.
 
-import albedo/harness/sdk/hosts
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_json
 import albedo_protect
+import albedo_sdk/hosts
 import albedo_web/accept
 import gleam/bit_array
 import gleam/bool

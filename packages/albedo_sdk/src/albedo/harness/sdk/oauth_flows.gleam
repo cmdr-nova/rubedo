@@ -10,7 +10,6 @@
 //// never submitted values. A restart keeps the records but not the flows.
 
 import albedo/harness/sdk/auth_accounts
-import albedo/harness/sdk/http_api
 import albedo/harness/sdk/network
 import albedo/harness/sdk/network_context
 import albedo/harness/sdk/oauth.{type Account, type Keep, type Login}
@@ -22,6 +21,7 @@ import albedo_file
 import albedo_json
 import albedo_oauth/listener
 import albedo_protect
+import albedo_sdk/http_api
 import albedo_web/etag
 import gleam/bit_array
 import gleam/crypto

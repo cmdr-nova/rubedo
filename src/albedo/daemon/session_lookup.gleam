@@ -4,7 +4,7 @@ import albedo/daemon/refusal.{type Refusal}
 import albedo/daemon/session_rows
 import albedo/harness/sdk/history
 import albedo/harness/sdk/session_info.{type Info}
-import albedo/harness/sdk/storage
+import albedo_sdk/storage
 import gleam/option
 import gleam/result
 import sqlight

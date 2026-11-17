@@ -38,18 +38,18 @@ import albedo/harness/locations
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/sdk/cache_ttl
-import albedo/harness/sdk/command
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/history
-import albedo/harness/sdk/http_api as sdk_http_api
 import albedo/harness/sdk/image
 import albedo/harness/sdk/location
 import albedo/harness/sdk/profiles as configuration
 import albedo/harness/sdk/skills/catalog as skills
 import albedo/harness/sdk/skills/mentions
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo_model as types
+import albedo_sdk/command
+import albedo_sdk/extension
+import albedo_sdk/http_api as sdk_http_api
+import albedo_sdk/storage
 import albedo_web/etag
 import gleam/bit_array
 import gleam/bytes_tree

@@ -1,12 +1,12 @@
 import albedo/harness/extensions/schedule/ledger
 import albedo/harness/extensions/schedule/migrations/revision
-import albedo/harness/sdk/client_api
-import albedo/harness/sdk/command.{Argument, Command, Data}
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/migration
-import albedo/harness/sdk/page
-import albedo/harness/sdk/service as http_service
-import albedo/harness/sdk/storage
+import albedo_sdk/client_api
+import albedo_sdk/command.{Argument, Command, Data}
+import albedo_sdk/extension
+import albedo_sdk/page
+import albedo_sdk/service as http_service
+import albedo_sdk/storage
 import gleam/http
 import gleam/int
 import gleam/json
@@ -17,7 +17,7 @@ import gleam/string
 
 import albedo/harness/extensions/schedule/service
 import albedo/harness/extensions/schedule/transfer
-import albedo/harness/sdk/capability
+import albedo_sdk/capability
 
 pub fn extension() -> extension.Extension {
   extension.Extension(

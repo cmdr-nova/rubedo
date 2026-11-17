@@ -19,13 +19,13 @@ Add capabilities through typed [plugins](plugins.md). Keep HTTP admission and
 wire encoding in daemon adapters, composition and kernel lifecycle in the
 [runtime](runtime.md), and feature state with its owning extension. The
 interfaces are defined in
-[`extension.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/extension.gleam).
+[`extension.gleam`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam).
 
 Use the command's `Context.state` operations, typed SDK session operations, or
 supplied session callbacks to reach session behavior. Do not mutate a session's
 state from an extension. Resolve cross-extension dependencies from the
 applicable active selection, using
-[`host.Context`](../packages/albedo_sdk/src/albedo/harness/sdk/host.gleam) or
+[`host.Context`](../packages/albedo_sdk/src/albedo_sdk/host.gleam) or
 `extension.Daemon` rather than a captured installation registry. Declare each
 context capability the extension reads in its `uses`, and only those, as
 [extension capabilities](extensions.md#extension-capabilities) describes. See
@@ -45,7 +45,7 @@ orchestration in Gleam. When a change touches an Erlang module, move what Gleam
 can express in the same change. Keep typed values through internal operations
 and encode JSON at the wire boundary. Do not encode an observation to JSON and
 parse it again to add fields. See
-[`command.StateOp`](../packages/albedo_sdk/src/albedo/harness/sdk/command.gleam).
+[`command.StateOp`](../packages/albedo_sdk/src/albedo_sdk/command.gleam).
 
 Carry a refusal as a typed value from the place that decides it. Daemon
 operations return a [`Refusal`](../src/albedo/daemon/refusal.gleam) variant, and
@@ -76,19 +76,20 @@ its `gleam.toml`, and re-lock a refused manifest with `test/packages.sh sync`,
 never by hand. Restart the daemon after a change confined to a package, as the
 note at the top of this page says.
 
-The SDK is the package `albedo_sdk`. Its modules keep their
-`albedo/harness/sdk/` names until later steps rename them, the one exception to
-the rule that a package's modules live under its name; see
-[current packages](workspace-packages.md#current-packages). A module moved out
-of albedo's `src/` with its name kept leaves a stale beam in albedo's build
-directory, so run `gleam clean` once after pulling such a move
+The SDK is the package `albedo_sdk`. Its modules are being renamed from
+`albedo/harness/sdk/` to `albedo_sdk/` in groups; until then the unrenamed ones
+are the one exception to the rule that a package's modules live under its name.
+[Current packages](workspace-packages.md#current-packages) lists the groups
+renamed so far. A module moved out of albedo's `src/` with its name kept leaves
+a stale beam in albedo's build directory, so run `gleam clean` once after
+pulling such a move
 ([how albedo consumes a package](workspace-packages.md#how-albedo-consumes-a-package)).
 
 ## Reuse runtime helpers
 
 For extension imports and native bindings, follow the
 [SDK import contract](extensions.md#sdk-imports-and-native-bindings). Keep
-shared extension helpers in the SDK, under `albedo/harness/sdk/` in
+shared extension helpers in the SDK,
 [`packages/albedo_sdk`](../packages/albedo_sdk), and call their Gleam APIs.
 
 Use [`albedo_clock`](../packages/albedo_clock/src/albedo_clock.gleam) for
@@ -161,8 +162,8 @@ Give each allocated resource a cleanup owner. Use the owned preparation contract
 when a resource must survive handoff. A resource must establish its lifecycle
 monitors before reporting readiness, and adoption must finish before
 publication. Make close callbacks idempotent.
-[`sdk/worker.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/worker.gleam)
-and [`composition.adopt`](../src/albedo/harness/extension/composition.gleam)
+[`sdk/worker.gleam`](../packages/albedo_sdk/src/albedo_sdk/worker.gleam) and
+[`composition.adopt`](../src/albedo/harness/extension/composition.gleam)
 implement these contracts. Legacy managed callbacks do not acquire them
 automatically.
 

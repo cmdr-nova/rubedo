@@ -11,8 +11,8 @@ import albedo/daemon/registry
 import albedo/daemon/transfer as core_transfer
 import albedo/daemon/transfers
 import albedo/harness/runtime
-import albedo/harness/sdk/http_api as sdk_http_api
-import albedo/harness/sdk/transfer
+import albedo_sdk/http_api as sdk_http_api
+import albedo_sdk/transfer
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}

@@ -21,15 +21,15 @@ import albedo/daemon/mail
 import albedo/daemon/relays
 import albedo/daemon/transfers
 import albedo/harness/sdk/family
-import albedo/harness/sdk/letter as mail_value
-import albedo/harness/sdk/session_identity as identity
 import albedo/harness/sdk/session_info
 import albedo/harness/sdk/settings
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
 import albedo/harness/ssh
 import albedo_clock
 import albedo_process/registry.{type Registry}
+import albedo_sdk/letter as mail_value
+import albedo_sdk/session_identity as identity
+import albedo_sdk/storage
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom

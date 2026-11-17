@@ -114,7 +114,7 @@ pub fn main() {
   )
   check(root, "src/albedo/harness/sdk/store.gleam", source, 0)
   check(root, "test/daemon/fixture_test.gleam", source, 0)
-  check(root, "src/albedo/harness/sdk/storage.gleam", source, 1)
+  check(root, "src/albedo_sdk/storage.gleam", source, 1)
 }
 
 fn check(root: String, path: String, source: String, count: Int) {

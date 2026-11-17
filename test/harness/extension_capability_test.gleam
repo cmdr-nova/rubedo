@@ -23,29 +23,29 @@ import albedo/harness/kernel/journal
 import albedo/harness/kernel/resources
 import albedo/harness/locations
 import albedo/harness/sdk/capabilities
-import albedo/harness/sdk/capability
-import albedo/harness/sdk/command
-import albedo/harness/sdk/extension
 import albedo/harness/sdk/family
-import albedo/harness/sdk/follow
 import albedo/harness/sdk/history
-import albedo/harness/sdk/host
-import albedo/harness/sdk/input
-import albedo/harness/sdk/letter
 import albedo/harness/sdk/mail as sdk_mail
 import albedo/harness/sdk/request_history as requests
 import albedo/harness/sdk/search
-import albedo/harness/sdk/session_control
-import albedo/harness/sdk/session_identity as identity
 import albedo/harness/sdk/session_info
 import albedo/harness/sdk/sessions
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
-import albedo/harness/sdk/tool
 import albedo/harness/sdk/transcript
-import albedo/harness/sdk/transfer
 import albedo/harness/worktree
 import albedo_model as types
+import albedo_sdk/capability
+import albedo_sdk/command
+import albedo_sdk/extension
+import albedo_sdk/follow
+import albedo_sdk/host
+import albedo_sdk/input
+import albedo_sdk/letter
+import albedo_sdk/session_control
+import albedo_sdk/session_identity as identity
+import albedo_sdk/storage
+import albedo_sdk/tool
+import albedo_sdk/transfer
 import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dict
@@ -301,7 +301,7 @@ fn live() -> request.Request(mist.Connection) {
 /// line of the type's body that starts with a capital letter.
 fn declared_operations() -> List(String) {
   let assert Ok(source) =
-    read_file("packages/albedo_sdk/src/albedo/harness/sdk/command.gleam")
+    read_file("packages/albedo_sdk/src/albedo_sdk/command.gleam")
   let assert Ok(source) = bit_array.to_string(source)
   let assert Ok(#(_, body)) = string.split_once(source, "pub type StateOp {\n")
   let assert Ok(#(body, _)) = string.split_once(body, "\n}\n")
@@ -1305,14 +1305,14 @@ pub fn every_state_operation_is_classified_test() -> Nil {
     let name = command.operation_name(op)
     #(
       name,
-      capability.of_session_function("albedo/harness/sdk/command", name)
+      capability.of_session_function("albedo_sdk/command", name)
         |> option.from_result,
     )
     |> should.equal(#(name, command.other_session_needs(op)))
   })
   let names = list.map(operations, command.operation_name)
   list.filter(capability.session_functions, fn(entry) {
-    entry.0 == "albedo/harness/sdk/command" && !list.contains(names, entry.1)
+    entry.0 == "albedo_sdk/command" && !list.contains(names, entry.1)
   })
   |> should.equal([])
 }

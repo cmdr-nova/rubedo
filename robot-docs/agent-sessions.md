@@ -4,7 +4,7 @@ The agents extension exposes session relationships and operations to Python
 code. Its routes are implemented by
 [`agents/extension.gleam`](../src/albedo/harness/extensions/agents/extension.gleam),
 with daemon operations reached through
-[`sdk/session_control`](../packages/albedo_sdk/src/albedo/harness/sdk/session_control.gleam).
+[`sdk/session_control`](../packages/albedo_sdk/src/albedo_sdk/session_control.gleam).
 The host passes the daemon's coordinator as a `session_control.Control` in
 `host.Context.control` for kernel routes and `extension.Daemon.control` for the
 agents service. Pass that value to the typed functions, such as `spawn` and

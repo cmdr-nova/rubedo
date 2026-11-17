@@ -3,8 +3,8 @@
 
 import albedo/daemon/family as core_family
 import albedo/harness/sdk/session_info
-import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
+import albedo_sdk/storage
 
 import albedo/daemon/conversation
 import albedo/daemon/history
@@ -17,10 +17,10 @@ import albedo/harness/extensions/rolling/extension as rolling_extension
 import albedo/harness/extensions/rolling/strategy as rolling
 import albedo/harness/kernel/python_tool
 import albedo/harness/runtime
-import albedo/harness/sdk/compaction
-import albedo/harness/sdk/extension
 import albedo_model as types
 import albedo_model/size
+import albedo_sdk/compaction
+import albedo_sdk/extension
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}

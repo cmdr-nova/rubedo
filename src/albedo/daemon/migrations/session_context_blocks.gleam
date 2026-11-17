@@ -2,11 +2,11 @@
 //// stored as names and bodies. The old rows hold rendered inputs, so this
 //// reads the `<extension-context>` frame once and keeps the name and body.
 
-import albedo/harness/sdk/context_block.{type ContextBlock, ContextBlock}
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transcript_codec
 import albedo_bytes/scalars
 import albedo_model as types
+import albedo_sdk/context_block.{type ContextBlock, ContextBlock}
 import gleam/dynamic/decode
 import gleam/list
 import gleam/result
