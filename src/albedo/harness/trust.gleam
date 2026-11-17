@@ -2,6 +2,12 @@
 //// an incident has made unsafe. A platform may distrust a root in its own
 //// verifier and leave it in the store OTP reads (macOS revokes during trust
 //// evaluation), so OTP keeps trusting it until it is listed here.
+////
+//// This is albedo's trust policy, so it is core's: OS store discovery, the
+//// blocked roots, the bundle albedo's own environment names, and the PEM
+//// it publishes under its home for the programs it starts. The SDK's TLS
+//// clients read `cacerts` only through the host resources
+//// (`sdk/host_resources.trusted_roots`), which `host_install` fills.
 
 import albedo/harness/sdk/settings
 import albedo_bytes/digest

@@ -1,7 +1,7 @@
 //// Outbound routing is local to the calling process, not inherited by children.
 
+import albedo/harness/sdk/host_resources
 import albedo/harness/sdk/network.{type Service}
-import albedo/harness/sdk/trust
 import albedo_env
 import albedo_http
 import albedo_http/route.{type Route, Direct}
@@ -31,7 +31,7 @@ pub fn connection_options() -> albedo_http.Options {
   albedo_http.Options(
     ..albedo_http.options(),
     route: current(),
-    trust: tls.Roots(trust.cacerts),
+    trust: tls.Roots(host_resources.trusted_roots),
   )
 }
 

@@ -220,20 +220,6 @@ pub const reviewed = [
     "drops a layer file's parse when the file is replaced",
   ),
   Allowed(
-    sdk
-    <> "trust.gleam",
-    "persistent_term:get",
-    Cache,
-    "the trusted CA roots filtered from OTP's store, and the PEM bundle written from them",
-  ),
-  Allowed(
-    sdk
-    <> "trust.gleam",
-    "persistent_term:put",
-    Cache,
-    "the trusted CA roots filtered from OTP's store, and the PEM bundle written from them",
-  ),
-  Allowed(
     pinned,
     "persistent_term:get",
     Cache,

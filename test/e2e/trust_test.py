@@ -1,5 +1,5 @@
 """Model tools trust the roots the daemon does: the kernel's OpenSSL reads
-a bundle without the roots harness/sdk/trust.gleam blocks, through SSL_CERT_FILE and
+a bundle without the roots harness/trust.gleam blocks, through SSL_CERT_FILE and
 NIX_SSL_CERT_FILE, which Nix's OpenSSL reads first."""
 
 import ast

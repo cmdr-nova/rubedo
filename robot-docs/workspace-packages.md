@@ -177,8 +177,8 @@ wakes on submitted input, and words each failure;
 albedo's pages. For outbound HTTP, `sdk/network` resolves a service's route from
 settings, and
 [`network_context.connection_options`](../src/albedo/harness/sdk/network_context.gleam)
-passes the current route and the roots
-[`sdk/trust`](../src/albedo/harness/sdk/trust.gleam) filters.
+passes the current route and the trusted roots the host lends through
+[`sdk/host_resources`](../src/albedo/harness/sdk/host_resources.gleam).
 [`sdk/http`](../src/albedo/harness/sdk/http.gleam) passes those options to
 `albedo_http/buffered` on every call and words its failures. A parallel map's
 workers keep the caller's route when it passes `network_context.carried` as

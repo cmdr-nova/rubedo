@@ -1,8 +1,10 @@
 //// Process-wide resources the host lends the SDK for work outside any
-//// session: where albedo's shipped assets are, and how to start its Python
-//// scripts. `sdk/priv`, `sdk/helper`, the renderer, the usage feed, and
-//// extension services and workers such as Discord's bots use them, where
-//// no context reaches.
+//// session: where albedo's shipped assets are, how to start its Python
+//// scripts, and which CA roots its TLS clients trust. `sdk/priv`,
+//// `sdk/helper`, the renderer, the usage feed, extension services and
+//// workers such as Discord's bots, and every connection
+//// `network_context.connection_options` opens use them, where no context
+//// reaches.
 ////
 //// The host builds the record and installs it once per VM before anything
 //// reads it (`albedo/harness/host_install`), and the record never changes
@@ -18,6 +20,7 @@
 
 import albedo_ports
 import albedo_process/pinned
+import gleam/dynamic.{type Dynamic}
 import gleam/erlang/port.{type Port}
 import gleam/option.{type Option, None}
 
@@ -53,6 +56,11 @@ pub type Resources {
     /// daemon's interpreter, with the cleaned environment a one-shot helper
     /// gets. The error says why it could not start.
     open_kernel_script: fn(PythonScript) -> Result(Port, String),
+    /// The CA roots albedo's TLS clients verify servers against, as
+    /// `public_key:cacerts_get/0` records or DER binaries, read each time a
+    /// connection opens (`albedo_http/tls.Roots`). The host decides them:
+    /// albedo's trust policy leaves out the roots an incident made unsafe.
+    trusted_roots: fn() -> List(Dynamic),
   )
 }
 
@@ -82,6 +90,16 @@ pub fn assets() -> Option(String) {
   case installed() {
     Ok(resources) -> resources.assets
     Error(Nil) -> None
+  }
+}
+
+/// The installed trusted CA roots. Before an install there are none, so
+/// every certificate check fails rather than trusting roots albedo's policy
+/// would leave out.
+pub fn trusted_roots() -> List(Dynamic) {
+  case installed() {
+    Ok(resources) -> resources.trusted_roots()
+    Error(Nil) -> []
   }
 }
 

@@ -244,9 +244,10 @@ The SDK also provides these helpers.
   through the settings store. Hold `with_lock` across a read and the commit that
   depends on it. `mcp_secrets` reads the `mcp` section of `creds.json`.
 - [`sdk/host_resources`](../src/albedo/harness/sdk/host_resources.gleam): What
-  the host lends the SDK outside any session: albedo's priv directory and the
-  two Python launch policies, `open_python` for a long-running helper port an
-  extension reads itself and `open_kernel_script`. See
+  the host lends the SDK outside any session: albedo's priv directory, the two
+  Python launch policies, `open_python` for a long-running helper port an
+  extension reads itself and `open_kernel_script`, and the CA roots albedo's
+  trust policy keeps, which `network_context` passes to every connection. See
   [host resources](runtime.md#host-resources).
 - [`sdk/priv`](../src/albedo/harness/sdk/priv.gleam): Paths and reads of files
   shipped in albedo's priv directory, as the host installed it. A failed read
@@ -263,8 +264,6 @@ The SDK also provides these helpers.
   global default.
 - [`sdk/links`](../src/albedo/harness/sdk/links.gleam): Linked workspace groups.
   See [linked workspaces](workspaces.md#linked-workspaces).
-- [`sdk/trust`](../src/albedo/harness/sdk/trust.gleam): The CA roots albedo's
-  TLS clients and started programs trust.
 - [`sdk/skills/catalog`](../src/albedo/harness/sdk/skills/catalog.gleam): The
   Agent Skills catalog behind each session's `skills` configuration, with its
   scanner, frontmatter policy, and prompt mentions. `scan_at` reads project

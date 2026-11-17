@@ -50,6 +50,9 @@ class HostResourcesTest(unittest.TestCase):
             "none = 'albedo@harness@sdk@host_resources':assets(),"
             " {error, nil} = 'albedo@harness@sdk@priv':directory(),"
             " none = 'albedo@harness@sdk@priv':shipped(<<\"skills\">>),"
+            # No roots, so a TLS client fails its certificate check rather
+            # than trusting roots albedo's policy would leave out.
+            " [] = 'albedo@harness@sdk@host_resources':trusted_roots(),"
             ' Script = {python_script, <<"albedo_discord.py">>, <<"probe">>, [], []},'
             " {error, not_installed} ="
             "   'albedo@harness@sdk@host_resources':open_python(Script),"

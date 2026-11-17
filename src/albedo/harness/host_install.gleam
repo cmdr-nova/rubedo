@@ -1,5 +1,6 @@
 //// Albedo's host resources (`sdk/host_resources`): its priv directory,
-//// resolved once, and the two policies it starts Python scripts under. Each
+//// resolved once, the two policies it starts Python scripts under, and the
+//// CA roots its trust policy keeps (`harness/trust`). Each
 //// entry point installs them before anything reads them (robot-docs/
 //// runtime.md, "Host resources"):
 ////
@@ -20,7 +21,7 @@ import albedo/harness/kernel/environment
 import albedo/harness/kernel/python_tree
 import albedo/harness/process_name
 import albedo/harness/sdk/host_resources.{type PythonScript, Resources}
-import albedo/harness/sdk/trust
+import albedo/harness/trust
 import albedo_bytes/text
 import albedo_ports
 import gleam/dynamic.{type Dynamic}
@@ -37,6 +38,7 @@ pub fn install() -> Nil {
     assets:,
     open_python: fn(request) { open_python(assets, request) },
     open_kernel_script:,
+    trusted_roots: trust.cacerts,
   ))
 }
 

@@ -111,10 +111,11 @@ environment, or process state of its own. Provider requests and other albedo
 traffic take
 [`network_context.connection_options`](../src/albedo/harness/sdk/network_context.gleam),
 directly or inside its `transport`, the calling process's
-[outbound route](network.md) with the roots
-[`sdk/trust`](../src/albedo/harness/sdk/trust.gleam) filters. Do not open
-albedo's outbound connections with `albedo_http.options()`, which connects
-directly and trusts OTP's store unfiltered.
+[outbound route](network.md) with the roots albedo's
+[trust policy](../src/albedo/harness/trust.gleam) keeps, which the host lends
+through [host resources](runtime.md#host-resources). Do not open albedo's
+outbound connections with `albedo_http.options()`, which connects directly and
+trusts OTP's store unfiltered.
 
 The
 [connection coordinator](../packages/albedo_http/src/albedo_http/connect.gleam)

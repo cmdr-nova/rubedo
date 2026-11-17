@@ -71,7 +71,11 @@ service's route; a spawned worker keeps its caller's route through `carried`,
 which is also the `carry` a
 [parallel map](../packages/albedo_process/src/albedo_process/parallel.gleam)
 takes in `map_carrying`. `connection_options()` turns the current route, with
-albedo's trusted roots, into the options a connection opens with;
+albedo's trusted roots, into the options a connection opens with. The roots are
+the host's: core's [trust policy](../src/albedo/harness/trust.gleam) keeps the
+OS store without the roots albedo blocks, and the host lends them through
+[host resources](runtime.md#host-resources), which `connection_options` reads
+each time a connection opens;
 [`sdk/http`](../src/albedo/harness/sdk/http.gleam), MCP's HTTP transport, and
 Codex image generation pass it. `transport()` adds the provider budget cap to
 those options for the stream pump
