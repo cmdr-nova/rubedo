@@ -91,6 +91,15 @@ Missing image usage does not establish that a call consumed no quota or incurred
 no charge. See [image generation](imagegen.md) for request identifiers and
 recovery rules.
 
+## Retries after accepted timeouts
+
+A timeout after the provider accepts a request allows one retry. The next
+accepted timeout ends the call. When an intervening attempt breaks after
+streaming output, the resumed call carries forward both the attempt number and
+the accepted-timeout count. A successful response starts a fresh budget for the
+next model step. See
+[`retry_stream` and `go_on`](../apps/albedo/src/albedo/model_loop/loop.gleam).
+
 ## Transport
 
 [`albedo_openai`](../packages/albedo_openai/src/albedo_openai.gleam) validates

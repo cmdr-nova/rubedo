@@ -76,6 +76,25 @@ class ProviderTimeoutTest(unittest.TestCase):
             ],
         )
 
+    def test_salvaging_a_broken_stream_keeps_the_accepted_timeout_budget(self):
+        def broken():
+            yield {"type": "response.created", "response": {"id": "fixture"}}
+            yield {
+                "type": "response.output_text.delta",
+                "output_index": 0,
+                "content_index": 0,
+                "delta": "partial answer",
+            }
+            raise ConnectionResetError("scripted provider stream broke")
+
+        silent = Reply("text", "never", hang=True)
+        provider, rows, _ = self.run_turn(
+            [silent, Reply("text", events=broken()), silent]
+        )
+        self.assertEqual(len(provider.requests), 3, json.dumps(rows))
+        self.assertIn("partial answer", json.dumps(provider.requests[2]["request"]))
+        self.assertEqual([row["outcome"] for row in rows], ["failed"] * 3)
+
     def test_a_provider_that_never_answers_gets_the_whole_retry_ladder(self):
         provider, rows, errors = self.run_turn(Reply("text", "never", silent=True))
         self.assertEqual(len(provider.requests), 8)

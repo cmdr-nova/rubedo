@@ -124,6 +124,8 @@ pub type Loop {
     /// Attempts this step already spent on streams that broke after showing
     /// output; its next call counts its retries on from them.
     spent: Int,
+    /// Accepted timeouts already spent by this step, including salvaged attempts.
+    accepted_timeouts: Int,
     /// Returns the model switch a parent queued; `run` applies it before a request.
     refresh: fn() -> Result(Option(Selection), String),
     /// Whether this step may finish without assistant text: an editor prompt,
@@ -491,6 +493,7 @@ fn converse(
       state.progress_reset,
       state.salvage,
       state.spent + 1,
+      accepted_timeouts: state.accepted_timeouts,
     )
     |> result.map_error(fn(error) {
       ProviderFailed(error, describe(state.upstream, state.model, error))
@@ -580,6 +583,7 @@ fn converse(
     Loop(
       ..state,
       spent: 0,
+      accepted_timeouts: 0,
       reported: option.map(turn.usage, fn(usage) {
         {
           let #(sent, chain) = carried(list.append(history, replay))
@@ -927,6 +931,7 @@ fn auxiliary_turn(
       requests.Title | requests.Side -> attempts
       _ -> 1
     },
+    accepted_timeouts: 0,
   )
   |> result.try(whole)
   |> result.map_error(describe(state.upstream, request.model, _))
@@ -1532,6 +1537,7 @@ fn call(
   reset_progress: fn(Int) -> Nil,
   salvage: fn(String) -> Result(#(Int, List(types.Input)), String),
   first: Int,
+  accepted_timeouts accepted_timeouts: Int,
 ) -> Result(Attempt(Called), types.Error) {
   let input_chain =
     requests.input_chain(
@@ -1637,7 +1643,7 @@ fn call(
     reset_progress,
     salvage,
     first,
-    0,
+    accepted_timeouts,
   )
 }
 
@@ -1657,7 +1663,12 @@ type Attempt(a) {
   Answered(a)
   /// The stream broke after it showed output; `kept` is what was committed
   /// of it, and the turn goes on from there at attempt `next`.
-  Resumed(timestamp: Int, kept: List(types.Input), next: Int)
+  Resumed(
+    timestamp: Int,
+    kept: List(types.Input),
+    next: Int,
+    accepted_timeouts: Int,
+  )
 }
 
 /// For calls that keep nothing a broken stream showed, so never resume.
@@ -1731,7 +1742,7 @@ fn go_on(
 ) -> Result(Nil, Failure) {
   case called {
     Answered(value) -> answered(value)
-    Resumed(timestamp, kept, next) -> {
+    Resumed(timestamp, kept, next, accepted_timeouts) -> {
       use kept <- result.try(
         kept
         |> list.reverse
@@ -1744,7 +1755,7 @@ fn go_on(
         |> plain,
       )
       run(
-        Loop(..state, spent: next - 1),
+        Loop(..state, spent: next - 1, accepted_timeouts:),
         id,
         unshift(inputs, [list.reverse(kept)]),
         step + 1,
@@ -1859,7 +1870,8 @@ fn retry_stream(
                     attempt + 1,
                     accepted_timeouts,
                   )
-                kept -> Ok(Resumed(salvage_ts, kept, attempt + 1))
+                kept ->
+                  Ok(Resumed(salvage_ts, kept, attempt + 1, accepted_timeouts))
               }
             }
           }
@@ -2279,6 +2291,7 @@ fn summarize(
       fn(_) { Nil },
       keep_nothing,
       1,
+      accepted_timeouts: 0,
     )
     |> result.try(whole)
     |> result.map_error(fn(error) {
