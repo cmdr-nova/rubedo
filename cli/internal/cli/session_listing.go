@@ -10,14 +10,18 @@ import (
 )
 
 func sessionListing(sessions []daemon.Session, now time.Time) string {
-	if len(sessions) == 0 {
-		return "no sessions"
-	}
 
 	var listing strings.Builder
 	writer := tabwriter.NewWriter(&listing, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(writer, "ID\tTITLE\tWORKSPACE\tLAST ASSISTANT")
+	visible := false
 	for _, session := range sessions {
+		if session.Archived {
+			continue
+		}
+		if !visible {
+			fmt.Fprintln(writer, "ID\tTITLE\tWORKSPACE\tLAST ASSISTANT")
+			visible = true
+		}
 		title := presentation.SessionText(session.Title)
 		title = strings.TrimSpace(title)
 		if title == "" {
@@ -38,6 +42,9 @@ func sessionListing(sessions []daemon.Session, now time.Time) string {
 			workspace = "—"
 		}
 		fmt.Fprintf(writer, "%s\t%s\t%s\t%s\n", shortID, title, workspace, presentation.AssistantAge(session.LastAssistantAt, now))
+	}
+	if !visible {
+		return "no sessions"
 	}
 	_ = writer.Flush()
 	return strings.TrimRight(listing.String(), "\n")
