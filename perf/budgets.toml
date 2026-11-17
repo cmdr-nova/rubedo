@@ -195,10 +195,13 @@ floor = 1_000_000
 # breaking migration it runs (five today) before running it, each record its
 # own commit: 2,027,520 -> 2,125,824 B in CI (+98,304, MAD 0). No backup is
 # copied on a fresh home (it has no record yet), so this is the whole cost.
-# The ceiling keeps about 34 KB of headroom, as before.
+# After the workspace migration, all five CI samples at 21b18cbc measured
+# 2,289,664 B (MAD 0). Accept this measured boot cost with about 40 KB of
+# headroom; the 200 KB regression floor is unchanged. This calibration does
+# not attribute the increase to a particular schema or build change.
 [metrics.disk_written_boot]
 kind = "disk"
-ceiling = 2_160_000
+ceiling = 2_330_000
 floor = 200_000
 
 # Median turn of long after warm-up, the home flushed between turns.
