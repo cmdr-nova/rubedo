@@ -409,7 +409,13 @@ fn new_file(
         False, False, True -> change(lines, False, Error(OverBudget))
         False, False, False ->
           case bit_array.to_string(bytes) {
-            Ok(text) -> change(lines, False, Ok(added_diff(path, text, lines)))
+            Ok(text) -> {
+              let diff = added_diff(path, text, lines)
+              case string.byte_size(diff) > file_limit {
+                True -> change(lines, False, Error(TooLarge))
+                False -> change(lines, False, Ok(diff))
+              }
+            }
             Error(Nil) -> change(lines, True, Error(Binary))
           }
       }

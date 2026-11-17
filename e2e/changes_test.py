@@ -271,6 +271,16 @@ class ChangesTest(unittest.TestCase):
             [("draft.md", "untracked")],
         )
 
+    def test_untracked_diff_limit_includes_patch_overhead(self):
+        sh(self.root, "git", "init", "-q", "-b", "main")
+        (self.root / "new.txt").write_text(lines(2600))
+
+        found = self.answer(self.session(self.root))
+        [file] = found["files"]
+        self.assertEqual((file["path"], file["status"]), ("new.txt", "untracked"))
+        self.assertEqual((file["added"], file["removed"]), (2600, 0))
+        self.assertEqual((file["omitted"], file["diff"]), ("too_large", None))
+
     def test_listing_with_files_marks_what_git_ignores(self):
         repo = self.git_project()
         (repo / "linked").symlink_to(repo / "build")
