@@ -1,6 +1,7 @@
 // Hermetic saved-profile and credential-process fixtures cover the boundary
 // that a loopback provider cannot exercise under the fixed AWS host policy.
 
+import albedo/daemon/core_store
 import albedo/daemon/session_provider
 import albedo/harness/extensions/bedrock/extension as bedrock
 import albedo/harness/extensions/bedrock/reasoning
@@ -179,7 +180,7 @@ fn upstream(home: String, profile: String) -> harness.Upstream {
         _ -> Error(Nil)
       }
     })
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let assert Some(Ok(upstream)) =
     provider.resolve(harness.ModelContext(
       home,

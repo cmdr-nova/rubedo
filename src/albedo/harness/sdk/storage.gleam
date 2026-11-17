@@ -19,8 +19,10 @@
 //// `permit_session` to the session the call names.
 ////
 //// Typed core and SDK operations, such as `sdk/history`, `sdk/family`, or an
-//// `input.Inbox` callback, take the handle too, and own the core tables they
-//// touch. The handle also carries the capabilities its extension declares in
+//// `input.Inbox` callback, take the handle too. Core owns the tables they
+//// touch and runs their statements: the SDK functions reach core's
+//// operations through `core`, which only the host and the SDK call. The
+//// handle also carries the capabilities its extension declares in
 //// `uses`, so the SDK functions `capability.functions` lists refuse a handle
 //// whose extension does not declare their capability (`permit`). A handle
 //// the host gives for one session's work is bound to that session (`bind`),
@@ -29,6 +31,7 @@
 //// capability (`permit_session`).
 
 import albedo/harness/sdk/capability.{type Capability}
+import albedo/harness/sdk/core_tables
 import albedo/harness/sdk/store
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -244,6 +247,15 @@ pub fn ledger(storage: Storage) -> store.Store {
   storage.store
 }
 
+/// The operations over core's tables the host started the store with, for
+/// the SDK modules that expose them (`sdk/core_tables`). Only the host and
+/// the SDK call this: extension code calls those modules, which check the
+/// handle's capabilities first, and the `albedo_extension_raw_store` lint
+/// rule refuses this call there.
+pub fn core(storage: Storage) -> core_tables.Tables {
+  store.tables(storage.store)
+}
+
 /// `store.query`: `run` on the writer, waiting while the store lives.
 pub fn query(storage: Storage, run: fn(sqlight.Connection) -> a) -> a {
   store.query(storage.store, run)
@@ -279,6 +291,22 @@ pub fn write(
   arguments: List(sqlight.Value),
 ) -> Result(Nil, String) {
   store.write(storage.store, sql, arguments)
+}
+
+/// `store.writing`: `run` on the writer, an error once the store closed.
+pub fn writing(
+  storage: Storage,
+  run: fn(sqlight.Connection) -> Result(a, String),
+) -> Result(a, String) {
+  store.writing(storage.store, run)
+}
+
+/// `store.reading`: `run` on a reader, an error once the store closed.
+pub fn reading(
+  storage: Storage,
+  run: fn(sqlight.Connection) -> Result(a, String),
+) -> Result(a, String) {
+  store.reading(storage.store, run)
 }
 
 /// `store.read`: rows from a reader.

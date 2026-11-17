@@ -9,6 +9,7 @@
 //// and persistent-agent calls the LCM graph.
 
 import albedo/daemon/command_state
+import albedo/daemon/core_store
 import albedo/daemon/family as daemon_family
 import albedo/daemon/mail
 import albedo/daemon/session_control
@@ -100,7 +101,7 @@ fn heard(
 }
 
 pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let seen = process.new_subject()
   let assert Ok(#(installed, [])) =
     extension.install(
@@ -176,7 +177,7 @@ pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
 /// The shipped dependents declare the owners of the features they call, and
 /// the host grants their handles those owners and no others.
 pub fn dependents_are_granted_the_owners_they_declare_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let as_owner = fn(dependent, owner) {
     storage.as_owner(extension.storage_of(dependent, ledger), owner, None)
     |> result.map(fn(scope) {
@@ -276,7 +277,7 @@ pub fn a_dependent_reaches_the_owners_tables_through_its_grant_test() -> Nil {
 /// Without the grant, rolling refuses the caller's handle rather than run its
 /// SQL under it: the dependent's setup fails and the host quarantines it.
 pub fn a_dependent_without_the_grant_is_refused_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let assert Ok(#([], [quarantined])) =
     extension.install(
       [dependent([])],
@@ -373,7 +374,7 @@ fn heard_command(seen: process.Subject(#(String, Saw))) -> #(String, Saw) {
 /// handle (robot-docs/extensions.md), so one bound to the wrong extension or
 /// session would read another extension's tables or session's history.
 pub fn commands_see_their_own_extensions_handle_bound_to_the_caller_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let seen = process.new_subject()
   let assert Ok(#(installed, [])) =
     extension.install(
@@ -486,7 +487,7 @@ fn hooking(
 /// read the wrong extension's tables or the wrong session's history. A
 /// static hook is asked exactly as a managed one is.
 pub fn hooks_see_their_own_extensions_handle_bound_to_the_caller_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let seen = process.new_subject()
   let assert Ok(#(installed, [])) =
     extension.install(
@@ -567,7 +568,7 @@ fn blocking(name: String, managed: Bool) -> extension.Extension {
 /// of an earlier extension's managed one would steer the turn instead of it,
 /// as a checklist reminder would replace the agents verifier's failure.
 pub fn hooks_are_asked_in_extension_order_static_or_managed_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   list.each([True, False], fn(first_managed) {
     let assert Ok(#(installed, [])) =
       extension.install(

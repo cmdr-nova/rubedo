@@ -5,6 +5,7 @@
 //// because the daemon only loads albedo's own registry, so the rule is
 //// checked here against deliberately broken extensions.
 
+import albedo/daemon/core_store
 import albedo/harness/extension/selection
 import albedo/harness/sdk/family
 import albedo/harness/sdk/session_info
@@ -403,7 +404,7 @@ pub fn a_quarantined_extension_cannot_be_enabled_test() -> Nil {
 /// Mixed plugins and transitive failures require synthetic registry entries;
 /// the daemon only installs its compiled registry.
 pub fn a_failed_bundle_removes_all_capabilities_and_dependents_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let closed = process.new_subject()
   let managed = fn(name) {
     extension.ManagedPlugin(fn(_) {
@@ -482,7 +483,7 @@ pub fn a_failed_bundle_removes_all_capabilities_and_dependents_test() -> Nil {
 }
 
 pub fn context_failure_never_prepares_the_rest_of_the_bundle_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let prepared = process.new_subject()
   let composed =
     composition.compose(
@@ -518,7 +519,7 @@ pub fn context_failure_never_prepares_the_rest_of_the_bundle_test() -> Nil {
 }
 
 pub fn registry_order_resolves_whole_bundle_collisions_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let closed = process.new_subject()
   let composed =
     composition.compose(
@@ -580,7 +581,7 @@ pub fn registry_order_resolves_whole_bundle_collisions_test() -> Nil {
 /// A module name is its file, so only a module listed as shared may come from
 /// two extensions; any other repeat costs the later extension, by name.
 pub fn only_a_shared_python_module_may_come_from_two_extensions_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let module = fn(name, module) {
     plugin_only(name, extension.ToolPlugin("", [], [module], []))
   }
@@ -615,7 +616,7 @@ pub fn only_a_shared_python_module_may_come_from_two_extensions_test() -> Nil {
 }
 
 pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let worker =
     extension.Extension(
       "worker",
@@ -698,7 +699,7 @@ pub fn workers_start_after_schema_commit_and_failed_schema_rolls_back_test() -> 
 /// this: install must quarantine the failed extension and its dependents,
 /// keep an earlier independent startup, and keep the committed schema.
 pub fn a_failed_startup_quarantines_its_extension_and_dependents_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let started = process.new_subject()
   let early =
     extension.Extension(
@@ -913,7 +914,7 @@ fn owned_plugin(
 }
 
 pub fn a_later_owned_prepare_failure_terminates_the_first_resource_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let allocated = process.new_subject()
   let adopted = process.new_subject()
   let composed =
@@ -948,7 +949,7 @@ pub fn a_later_owned_prepare_failure_terminates_the_first_resource_test() -> Nil
 }
 
 pub fn a_later_adoption_refusal_terminates_earlier_adopted_resources_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let allocated = process.new_subject()
   let adopted = process.new_subject()
   let composed =
@@ -989,7 +990,7 @@ pub fn a_later_adoption_refusal_terminates_earlier_adopted_resources_test() -> N
 }
 
 pub fn collision_and_dependency_rejections_never_adopt_resources_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let allocated = process.new_subject()
   let adopted = process.new_subject()
   let dependent =
@@ -1021,7 +1022,7 @@ pub fn collision_and_dependency_rejections_never_adopt_resources_test() -> Nil {
 /// Killing preparation while its next plugin is blocked loses accumulated
 /// values. The resource must end without a returned composition to close.
 pub fn preparer_death_during_second_plugin_terminates_accumulated_resource_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let allocated = process.new_subject()
   let adopted = process.new_subject()
   let gated = process.new_subject()
@@ -1181,7 +1182,7 @@ pub fn client_bindings_require_their_owners_prepared_commands_test() -> Nil {
 /// ones. The registry's own startups never return a clashing tool, so E2E
 /// cannot reach that refusal.
 pub fn startup_plugins_join_their_extension_or_quarantine_it_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let started = fn(name, plugins) {
     extension.Extension(
       name,

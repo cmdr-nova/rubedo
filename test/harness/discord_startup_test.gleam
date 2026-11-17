@@ -2,6 +2,7 @@
 //// startup. HTTP cannot hold supervisor initialization or registration
 //// acknowledgment, or prove which owned processes have terminated.
 
+import albedo/daemon/core_store
 import albedo/daemon/mail
 import albedo/harness/extensions/discord/ledger
 import albedo/harness/extensions/discord/manager
@@ -47,7 +48,7 @@ fn tree(
 }
 
 pub fn a_failed_startup_leaves_nothing_running_test() -> Nil {
-  let assert Ok(db) = store.start(":memory:", "")
+  let assert Ok(db) = store.start(":memory:", "", core_store.tables())
   let gateway = manager.new()
   owner.start(store.owner(db), fn() { Error("injected") }, fn(_) { Ok(Nil) })
   |> should.equal(Error("injected"))
@@ -68,7 +69,7 @@ pub fn a_failed_startup_leaves_nothing_running_test() -> Nil {
 }
 
 pub fn startup_answers_once_the_manager_is_owned_test() -> Nil {
-  let assert Ok(db) = store.start(":memory:", "")
+  let assert Ok(db) = store.start(":memory:", "", core_store.tables())
   let gateway = manager.new()
   let started = process.new_subject()
   let gates = process.new_subject()
@@ -115,8 +116,8 @@ pub fn startup_answers_once_the_manager_is_owned_test() -> Nil {
 }
 
 pub fn each_store_gets_its_own_manager_test() -> Nil {
-  let assert Ok(first) = store.start(":memory:", "")
-  let assert Ok(second) = store.start(":memory:", "")
+  let assert Ok(first) = store.start(":memory:", "", core_store.tables())
+  let assert Ok(second) = store.start(":memory:", "", core_store.tables())
   let one = manager.new()
   let two = manager.new()
   let started = process.new_subject()

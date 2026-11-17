@@ -3,6 +3,7 @@
 //// table copy. Current writes cannot create this legacy schema; seed it
 //// directly and run the storage owner's upgrade.
 
+import albedo/daemon/core_store
 import albedo/daemon/mail
 import albedo/harness/sdk/store
 import gleam/dynamic/decode
@@ -39,7 +40,8 @@ INSERT INTO mail_remote VALUES('old-letter','far-session','peer','vassago');
 "
 
 pub fn old_kinds_are_copied_without_losing_mail_or_indexes_test() -> Nil {
-  let assert Ok(db) = store.start(":memory:", legacy_schema)
+  let assert Ok(db) =
+    store.start(":memory:", legacy_schema, core_store.tables())
   mail.initialise(db) |> should.equal(Ok(Nil))
   // Running the owner again must not recopy or duplicate the delivered letter.
   mail.initialise(db) |> should.equal(Ok(Nil))
@@ -133,7 +135,7 @@ INSERT INTO mail(id,recipient,sender_name,kind,body,created_at) VALUES
 "
 
 pub fn main_event_kinds_split_into_kind_and_delivery_test() -> Nil {
-  let assert Ok(db) = store.start(":memory:", main_schema)
+  let assert Ok(db) = store.start(":memory:", main_schema, core_store.tables())
   mail.initialise(db) |> should.equal(Ok(Nil))
   store.read(db, "SELECT id,kind,deliver FROM mail ORDER BY id", [], {
     use id <- decode.field(0, decode.string)

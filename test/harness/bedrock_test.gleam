@@ -4,6 +4,7 @@
 // fixed AWS endpoint policy. Native fixtures use temporary files/helpers,
 // never real AWS credentials or network.
 
+import albedo/daemon/core_store
 import albedo/harness/extensions/bedrock/aws_profile
 import albedo/harness/extensions/bedrock/extension
 import albedo/harness/extensions/bedrock/wire
@@ -394,7 +395,7 @@ pub fn reused_upstream_refreshes(
         _ -> Error(Nil)
       }
     })
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let assert Some(Ok(upstream)) =
     provider.resolve(harness_extension.ModelContext(
       home,

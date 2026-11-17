@@ -1,5 +1,6 @@
 //// A full inbox must reject new webhook deliveries rather than silently lose mail.
 
+import albedo/daemon/core_store
 import albedo/daemon/mail
 import albedo/harness/extensions/webhooks/ledger as webhooks
 import albedo/harness/extensions/webhooks/transfer as webhooks_transfer
@@ -29,6 +30,7 @@ fn database() -> storage.Storage {
     store.start(
       ":memory:",
       "PRAGMA foreign_keys=ON; CREATE TABLE sessions(id TEXT PRIMARY KEY,stage TEXT NOT NULL DEFAULT 'idle',moved TEXT); INSERT INTO sessions(id) VALUES('infra'),('other');",
+      core_store.tables(),
     )
   let db = storage.new(db, "webhooks", webhooks.tables)
   let assert Ok(Nil) = webhooks.initialise(db, mail.inbox())

@@ -1,6 +1,7 @@
 //// Kernel image wire decoding and old journal records must survive format
 //// changes; synthetic corrupted and legacy records cannot arise in E2E.
 
+import albedo/daemon/core_store
 import albedo/daemon/images
 import albedo/harness/kernel as python
 import albedo/harness/kernel/cell_codec
@@ -134,7 +135,7 @@ fn journaled_png(width: Int) -> BitArray {
 /// Legacy cell records are not producible by the current daemon wire format.
 pub fn old_cell_images_migrate_without_losing_their_readers_test() -> Nil {
   let path = temporary_database()
-  let assert Ok(ledger) = store.start(path, images.schema)
+  let assert Ok(ledger) = store.start(path, images.schema, core_store.tables())
   cell_images.run(ledger, path <> ".missing-backup") |> should.equal(Ok(0))
   let assert Ok(_) = cells.initialise(storage.host(ledger))
   let assert Ok(_) =

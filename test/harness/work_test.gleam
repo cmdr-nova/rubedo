@@ -1,6 +1,7 @@
 //// Concurrent revision updates must have exactly one winner.
 //// Two writes at one revision force the race that E2E cannot reliably order.
 
+import albedo/daemon/core_store
 import albedo/harness/extensions/work/ledger as work
 import albedo/harness/sdk/storage
 import albedo/harness/sdk/store
@@ -9,7 +10,7 @@ import gleam/erlang/process
 import gleam/option.{None}
 
 pub fn only_one_concurrent_edit_wins_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let scope = storage.new(ledger, "work", work.tables)
   let assert Ok(_) = work.initialise(scope)
   let assert Ok(item) =

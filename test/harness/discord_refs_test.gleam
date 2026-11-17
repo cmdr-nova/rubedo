@@ -3,6 +3,7 @@
 //// bots sharing a store, or a message edited into a longer text are checked
 //// here against the tables.
 
+import albedo/daemon/core_store
 import albedo/harness/extensions/discord/ingest
 import albedo/harness/extensions/discord/refs
 import albedo/harness/sdk/store
@@ -13,7 +14,7 @@ import gleeunit/should
 import sqlight
 
 fn tables() -> store.Store {
-  let assert Ok(db) = store.start(":memory:", "")
+  let assert Ok(db) = store.start(":memory:", "", core_store.tables())
   let assert Ok(_) =
     store.query(db, fn(connection) {
       use _ <- result.try(store.exec(

@@ -2,6 +2,7 @@
 
 import albedo/daemon/bus
 import albedo/daemon/core_settings
+import albedo/daemon/core_store
 import albedo/daemon/mail
 import albedo/daemon/session_configuration
 import albedo/harness/extension/composition
@@ -254,6 +255,7 @@ pub fn start_with_config(
         store.start(
           database,
           "PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000;",
+          core_store.tables(),
         )
       })
       |> result.map_error(fn(error) {

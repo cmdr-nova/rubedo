@@ -1,6 +1,7 @@
 //// Worker call timeouts and helper cleanup require acknowledgment races and
 //// process monitors that the external E2E API cannot control.
 
+import albedo/daemon/core_store
 import albedo/harness/sdk/session_info
 
 import albedo/daemon/conversation
@@ -122,7 +123,7 @@ pub fn publish_stops_the_stream_when_the_owner_dies_test() -> Nil {
 }
 
 fn ledger() -> store.Store {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   ledger
 }
 

@@ -1,6 +1,7 @@
 //// A loaded selection must remain stable across a concurrent file replacement.
 //// E2E cannot deterministically replace preferences between two selection checks.
 
+import albedo/daemon/core_store
 import albedo/harness/capability_preferences
 import albedo/harness/sdk/capabilities
 import albedo/harness/sdk/storage
@@ -24,6 +25,7 @@ pub fn selection_snapshot_survives_replacement_test() -> Nil {
     store.start(
       root <> "/preferences.db",
       "CREATE TABLE session_selection(session TEXT,kind TEXT,preference_key TEXT,enabled INTEGER)",
+      core_store.tables(),
     )
   let _ =
     write(

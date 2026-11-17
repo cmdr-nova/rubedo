@@ -2,6 +2,7 @@
 //// cross-extension contract here: schema-before-use, deferred data, order,
 //// backup propagation, disabled-but-installed owners, and failure short-circuit.
 
+import albedo/daemon/core_store
 import albedo/daemon/mail
 import albedo/harness/extension/selection
 import albedo/harness/sdk/extension
@@ -20,7 +21,7 @@ import gleeunit/should
 import sqlight
 
 pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let installed = [
     extension.Extension(
       "owner",
@@ -138,7 +139,7 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
 /// additive one records nothing.
 pub fn breaking_migrations_are_recorded_before_they_write_test() -> Nil {
   let path = temporary_database()
-  let assert Ok(ledger) = store.start(path, "")
+  let assert Ok(ledger) = store.start(path, "", core_store.tables())
   let installed = [
     extension.Extension(
       "owner",
@@ -224,7 +225,7 @@ pub fn the_check_reads_a_crashed_homes_log_without_writing_test() -> Nil {
   files(crashed) |> should.equal(before)
   // A build that knows the record then opens the home to write, in the same
   // process: the check's read-only handles must not linger in its way.
-  let assert Ok(ledger) = store.start(crashed, "")
+  let assert Ok(ledger) = store.start(crashed, "", core_store.tables())
   let assert Ok(_) =
     store.query(ledger, store.exec(_, "CREATE TABLE after_check(id INTEGER)"))
   let assert Ok(_) =

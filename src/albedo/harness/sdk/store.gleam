@@ -1,5 +1,10 @@
 //// One ordered writer and a fixed pool of read-only snapshot connections.
+////
+//// A store also carries the typed operations over core's tables that its
+//// host started it with (`sdk/core_tables`), so every handle on it reaches
+//// them.
 
+import albedo/harness/sdk/core_tables
 import albedo_clock
 import albedo_process
 import albedo_process/actor_call
@@ -28,6 +33,7 @@ pub opaque type Store {
     writer: Subject(Message),
     readers: Option(readers.Pool),
     captures: Option(readers.Pool),
+    tables: core_tables.Tables,
   )
 }
 
@@ -67,7 +73,13 @@ type State {
 /// What `read` and `write` answer once the store has closed or stopped.
 const closed = "the store stopped"
 
-pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
+/// Opens the store at `path`, runs `schema` on it, and keeps `tables`, the
+/// operations over core's tables its handles reach through `tables`.
+pub fn start(
+  path: String,
+  schema: String,
+  tables: core_tables.Tables,
+) -> Result(Store, actor.StartError) {
   actor.new_with_initialiser(60_000, fn(subject) {
     albedo_process.label("albedo_store", path)
     use db <- result.try(sqlight.open(path) |> result.map_error(string.inspect))
@@ -119,6 +131,7 @@ pub fn start(path: String, schema: String) -> Result(Store, actor.StartError) {
             subject,
             pool,
             option.map(resources, fn(connections) { connections.captures }),
+            tables,
           )),
         )
       }
@@ -360,8 +373,13 @@ fn log_duration(caller: process.Pid, callback: String, began: Int) -> Nil {
   }
 }
 
+/// The operations over core's tables the host started this store with.
+pub fn tables(store: Store) -> core_tables.Tables {
+  store.tables
+}
+
 pub fn owner(store: Store) -> process.Pid {
-  let Store(subject, _, _) = store
+  let Store(subject, ..) = store
   let assert Ok(pid) = process.subject_owner(subject)
   pid
 }
@@ -371,7 +389,7 @@ pub fn owner(store: Store) -> process.Pid {
 /// with no other connection is then whole: its last close moved the log into
 /// it and removed the `-wal` and `-shm` files.
 pub fn close(store: Store) -> Nil {
-  let Store(subject, _, _) = store
+  let Store(subject, ..) = store
   actor.call(subject, 5000, Close)
 }
 
@@ -386,7 +404,7 @@ pub fn stop_before_close(
   store: Store,
   stop: fn() -> Nil,
 ) -> Result(Nil, String) {
-  let Store(subject, _, _) = store
+  let Store(subject, ..) = store
   let caller = process.self()
   case process.subject_owner(subject) {
     Ok(owner) if owner == caller ->
@@ -419,7 +437,7 @@ pub fn query_then(
   run: fn(sqlight.Connection) -> a,
   delivered: fn(a) -> Nil,
 ) -> Nil {
-  let Store(writer, _, _) = store
+  let Store(writer, ..) = store
   process.send(writer, run_message(False, run, delivered))
 }
 
@@ -431,7 +449,7 @@ pub fn await_delivery(
   subject: Subject(a),
   owner: process.Pid,
 ) -> Result(a, Nil) {
-  let Store(writer, _, _) = store
+  let Store(writer, ..) = store
   let assert Ok(writer) = process.subject_owner(writer)
   let watching = [process.monitor(owner), process.monitor(writer)]
   let answer =
@@ -464,7 +482,7 @@ fn try_submit(
   alone: Bool,
   run: fn(sqlight.Connection) -> a,
 ) -> Result(a, Nil) {
-  let Store(writer, _, _) = store
+  let Store(writer, ..) = store
   // A run already on this store's writer (one `query_then` queued) runs
   // inline, inside the batch it belongs to.
   case process.subject_owner(writer) == Ok(process.self()), held_connection() {
@@ -505,7 +523,7 @@ pub fn capture_snapshot(
 
 /// Runs a callback on one independent read connection in one read snapshot.
 pub fn snapshot(store: Store, run: fn(sqlight.Connection) -> a) -> a {
-  let Store(_, pool, _) = store
+  let Store(readers: pool, ..) = store
   case pool {
     None -> query_alone(store, read_only(_, run))
     Some(pool) -> in_snapshot(pool, run)
@@ -558,7 +576,16 @@ pub fn write(
   sql: String,
   arguments: List(sqlight.Value),
 ) -> Result(Nil, String) {
-  try_submit(store, False, run(_, sql, arguments))
+  writing(store, run(_, sql, arguments))
+}
+
+/// `write` for a typed operation that takes the connection: `run` on the
+/// writer, and an error once the store has closed.
+pub fn writing(
+  store: Store,
+  run: fn(sqlight.Connection) -> Result(a, String),
+) -> Result(a, String) {
+  try_submit(store, False, run)
   |> result.replace_error(closed)
   |> result.flatten
 }
@@ -576,10 +603,19 @@ pub fn read(
   arguments: List(sqlight.Value),
   decoder: decode.Decoder(a),
 ) -> Result(List(a), String) {
+  reading(store, rows(_, sql, arguments, decoder))
+}
+
+/// `read` for reads that run more than one statement, or a typed operation
+/// that takes the connection: `run` on a reader, outside a snapshot, and an
+/// error once the store has closed.
+pub fn reading(
+  store: Store,
+  run: fn(sqlight.Connection) -> Result(a, String),
+) -> Result(a, String) {
   case store.readers {
-    None ->
-      try_submit(store, True, read_only(_, rows(_, sql, arguments, decoder)))
-    Some(pool) -> readers.run(pool, rows(_, sql, arguments, decoder))
+    None -> try_submit(store, True, read_only(_, run))
+    Some(pool) -> readers.run(pool, run)
   }
   |> result.replace_error(closed)
   |> result.flatten

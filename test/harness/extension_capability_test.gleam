@@ -6,6 +6,7 @@
 //// uses, so only a fixture extension can be refused.
 
 import albedo/daemon/conversation
+import albedo/daemon/core_store
 import albedo/daemon/mail
 import albedo/daemon/moves
 import albedo/daemon/transcript_text
@@ -157,7 +158,7 @@ pub fn extensions_in_one_directory_declare_their_own_capabilities_test() -> Nil 
 }
 
 pub fn the_host_denies_capabilities_an_extension_does_not_declare_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let seen = process.new_subject()
   let invalidated = process.new_subject()
   let assert Ok(#(installed, [])) =
@@ -338,7 +339,7 @@ fn record_values(record: a) -> List(dynamic.Dynamic)
 /// the session rule for the operations `capability.session_functions`
 /// lists unless the extension declares every capability they need.
 pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let scope = extension.unscoped(ledger)
   let every =
     list.flatten([
@@ -533,7 +534,7 @@ fn fixture(uses: List(capability.Capability)) -> extension.Extension {
 /// extension that does not declare their capability list sessions or change
 /// another session's family row. A host handle may call them all.
 pub fn capability_functions_refuse_a_handle_whose_extension_does_not_declare_them_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let assert Ok(_) = conversation.initialise(ledger)
   let assert Ok(_) = family.initialise(storage.host(ledger))
   let silent = extension.storage_of(fixture([]), ledger)
@@ -561,7 +562,7 @@ pub fn capability_functions_refuse_a_handle_whose_extension_does_not_declare_the
 /// `kernel_resources` capability reads is gated under `Sessions` like any
 /// other listing of sessions, for the handle the extension passes it.
 pub fn recorded_kernels_refuse_a_handle_without_sessions_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let recorded = resources.capability().recorded
   recorded(extension.storage_of(fixture([]), ledger))
   |> should.equal(Error("fixture does not declare sessions"))
@@ -596,7 +597,7 @@ fn session(ledger: store.Store, id: String) -> Nil {
 /// another session's ID, so each is gated under `Sessions`. Reads that
 /// answer only the named session's own data stay plain for any handle.
 pub fn session_id_lookups_refuse_a_handle_without_sessions_test() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let assert Ok(_) = conversation.initialise(ledger)
   let assert Ok(_) = family.initialise(storage.host(ledger))
   session(ledger, "p")
@@ -816,7 +817,7 @@ fn refused_reads(
 /// uploaded image, a successful turn, and a started kernel cell with a
 /// trace.
 fn history_ledger() -> store.Store {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let assert Ok(_) = conversation.initialise(ledger)
   let host = storage.host(ledger)
   let assert Ok(_) = journal.initialise(host)

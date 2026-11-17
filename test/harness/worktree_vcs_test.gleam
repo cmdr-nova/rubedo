@@ -1,6 +1,7 @@
 //// runs worktree detection against real jj and git repos. a stub provider
 //// can't catch a mismatch with what they really write (.jj/repo, --git-common-dir, porcelain).
 
+import albedo/daemon/core_store
 import albedo/harness/extensions/git/extension as git
 import albedo/harness/extensions/jj/extension as jj
 import albedo/harness/extensions/work/extension as work_extension
@@ -23,7 +24,7 @@ fn followers() -> List(follow.Follower) {
 }
 
 fn new_ledger() -> store.Store {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let assert Ok(Nil) = work.initialise(storage.new(ledger, "work", work.tables))
   ledger
 }

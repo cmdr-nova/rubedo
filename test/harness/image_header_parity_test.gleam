@@ -4,6 +4,7 @@
 //// silently, and E2E only ever sends one well-formed PNG, so these fixtures
 //// hold both to one answer.
 
+import albedo/daemon/core_store
 import albedo/harness/kernel as python
 import albedo/harness/sdk/store
 import albedo_image
@@ -101,7 +102,7 @@ pub fn the_kernel_reads_image_headers_the_way_the_daemon_does_test() -> Nil {
   })
   |> should.equal(expected)
 
-  let assert Ok(store) = store.start(":memory:", "")
+  let assert Ok(store) = store.start(":memory:", "", core_store.tables())
   let assert Ok(kernel) = kernel_fixture.local(store, "/tmp")
   let encoded = json.array(fixtures, fn(fixture) { json.string(fixture.1) })
   let assert Ok(read) =

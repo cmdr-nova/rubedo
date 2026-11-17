@@ -4,6 +4,7 @@
 //// `close` returns. Shutdown registration ordering needs a suspended writer
 //// with queued runs and registrations, which HTTP cannot arrange.
 
+import albedo/daemon/core_store
 import albedo/harness/sdk/store
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -64,7 +65,7 @@ fn count(connection: sqlight.Connection) -> Result(Int, String) {
 }
 
 pub fn a_query_on_a_stopped_store_fails_at_once_test() -> Nil {
-  let assert Ok(db) = store.start(":memory:", "")
+  let assert Ok(db) = store.start(":memory:", "", core_store.tables())
   store.close(db)
   let caller =
     process.spawn_unlinked(fn() {
@@ -81,7 +82,7 @@ pub fn a_query_on_a_stopped_store_fails_at_once_test() -> Nil {
 }
 
 pub fn memory_snapshot_is_read_only_and_serialized_test() -> Nil {
-  let assert Ok(database) = store.start(":memory:", schema)
+  let assert Ok(database) = store.start(":memory:", schema, core_store.tables())
   let assert Error(_) =
     store.snapshot(database, fn(connection) {
       store.exec(connection, "INSERT INTO samples VALUES(2)")
@@ -100,7 +101,7 @@ type TransactionFailure {
 
 /// A nested typed refusal must roll back its writes without losing the outer transaction.
 pub fn typed_refusal_rolls_back_a_savepoint_without_committing_callbacks_test() -> Nil {
-  let assert Ok(database) = store.start(":memory:", schema)
+  let assert Ok(database) = store.start(":memory:", schema, core_store.tables())
   let notified = process.new_subject()
   let outcome =
     store.query(database, fn(db) {
@@ -130,7 +131,7 @@ pub fn typed_refusal_rolls_back_a_savepoint_without_committing_callbacks_test() 
 
 pub fn file_snapshot_keeps_one_read_transaction_test() -> Nil {
   let path = temporary_database()
-  let assert Ok(database) = store.start(path, schema)
+  let assert Ok(database) = store.start(path, schema, core_store.tables())
   let entered = process.new_subject()
   let release_ready = process.new_subject()
   let finished = process.new_subject()
@@ -166,7 +167,7 @@ pub fn file_snapshot_keeps_one_read_transaction_test() -> Nil {
 
 pub fn stopped_file_store_ends_snapshot_waiter_test() -> Nil {
   let path = temporary_database()
-  let assert Ok(database) = store.start(path, "")
+  let assert Ok(database) = store.start(path, "", core_store.tables())
   store.close(database)
   let caller =
     process.spawn_unlinked(fn() {
@@ -184,7 +185,7 @@ pub fn stopped_file_store_ends_snapshot_waiter_test() -> Nil {
 
 pub fn a_closing_store_stops_its_users_before_reads_fail_test() -> Nil {
   let path = temporary_database()
-  let assert Ok(database) = store.start(path, schema)
+  let assert Ok(database) = store.start(path, schema, core_store.tables())
   let read = fn() {
     store.read(database, "SELECT value FROM samples", [], {
       use value <- decode.field(0, decode.int)
@@ -210,7 +211,7 @@ pub fn a_closing_store_stops_its_users_before_reads_fail_test() -> Nil {
 pub fn connection_owner_death_stops_the_whole_store_test() -> Nil {
   list.each([True, False], fn(reader_stops) {
     let path = temporary_database()
-    let assert Ok(database) = store.start(path, schema)
+    let assert Ok(database) = store.start(path, schema, core_store.tables())
     let writer = store.owner(database)
     process.unlink(writer)
     let readers =
@@ -240,7 +241,11 @@ pub fn connection_owner_death_stops_the_whole_store_test() -> Nil {
 pub fn file_uri_uses_the_same_database_for_readers_test() -> Nil {
   let path = temporary_database() <> " ?#"
   let assert Ok(database) =
-    store.start("file:" <> uri.percent_encode(path), schema)
+    store.start(
+      "file:" <> uri.percent_encode(path),
+      schema,
+      core_store.tables(),
+    )
   store.snapshot(database, count) |> should.equal(Ok(1))
   let assert Error(_) =
     store.snapshot(database, fn(db) {
@@ -296,7 +301,7 @@ fn is_file(path: String) -> Bool
 
 /// A schema batch spans writer calls; HTTP cannot install synthetic failing DDL.
 pub fn schema_batch_rolls_back_a_failed_owner_and_nested_transaction_test() -> Nil {
-  let assert Ok(database) = store.start(":memory:", schema)
+  let assert Ok(database) = store.start(":memory:", schema, core_store.tables())
   let assert Ok(_) =
     store.initialise(database, fn() {
       use _ <- result.try(
@@ -343,7 +348,7 @@ fn spawn_gated(body: fn() -> Nil) -> #(process.Pid, process.Subject(Nil)) {
 }
 
 pub fn registration_behind_a_batch_runs_before_close_test() -> Nil {
-  let assert Ok(database) = store.start(":memory:", schema)
+  let assert Ok(database) = store.start(":memory:", schema, core_store.tables())
   let writer = store.owner(database)
   let events = process.new_subject()
   let registered = process.new_subject()
@@ -388,7 +393,7 @@ pub fn registration_behind_a_batch_runs_before_close_test() -> Nil {
 }
 
 pub fn stop_callbacks_run_newest_first_when_one_raises_test() -> Nil {
-  let assert Ok(database) = store.start(":memory:", schema)
+  let assert Ok(database) = store.start(":memory:", schema, core_store.tables())
   let events = process.new_subject()
   store.stop_before_close(database, fn() { process.send(events, "oldest") })
   |> should.equal(Ok(Nil))
@@ -406,7 +411,7 @@ pub fn stop_callbacks_run_newest_first_when_one_raises_test() -> Nil {
 }
 
 pub fn registration_queued_behind_close_is_refused_test() -> Nil {
-  let assert Ok(database) = store.start(":memory:", schema)
+  let assert Ok(database) = store.start(":memory:", schema, core_store.tables())
   let writer = store.owner(database)
   let stopped = process.new_subject()
   let closed = process.new_subject()
@@ -438,7 +443,7 @@ pub fn registration_queued_behind_close_is_refused_test() -> Nil {
 }
 
 pub fn registration_waiting_on_a_store_that_dies_is_released_test() -> Nil {
-  let assert Ok(database) = store.start(":memory:", schema)
+  let assert Ok(database) = store.start(":memory:", schema, core_store.tables())
   let writer = store.owner(database)
   let stopped = process.new_subject()
   let registered = process.new_subject()
@@ -466,7 +471,7 @@ pub fn registration_waiting_on_a_store_that_dies_is_released_test() -> Nil {
 }
 
 pub fn registration_from_the_writer_is_refused_test() -> Nil {
-  let assert Ok(database) = store.start(":memory:", schema)
+  let assert Ok(database) = store.start(":memory:", schema, core_store.tables())
   let stopped = process.new_subject()
   store.query(database, fn(_) {
     store.stop_before_close(database, fn() { process.send(stopped, Nil) })
@@ -482,7 +487,7 @@ pub fn registration_from_the_writer_is_refused_test() -> Nil {
 pub fn a_connection_owner_death_stops_the_store_with_work_pending_test() -> Nil {
   list.each([False, True], fn(kill_checkpoint) {
     let path = temporary_database()
-    let assert Ok(database) = store.start(path, schema)
+    let assert Ok(database) = store.start(path, schema, core_store.tables())
     let writer = store.owner(database)
     let writer_down = process.monitor(writer)
     process.unlink(writer)

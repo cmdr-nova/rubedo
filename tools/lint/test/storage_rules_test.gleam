@@ -354,6 +354,15 @@ pub fn main() {
     "import albedo/harness/sdk/storage\npub fn go(s, store) { #(storage.host(store), storage.declare(s, [])) }",
     2,
   )
+  // The operations over core's tables run without the SDK's capability
+  // checks, so only the host and the SDK reach them.
+  check(
+    root,
+    extension_raw_store.rule,
+    "alpha/raw.gleam",
+    "import albedo/harness/sdk/storage.{core as tables}\npub fn go(s) { tables(s).family.member }",
+    1,
+  )
   // The SDK readers that take a raw connection read any session's data
   // with no handle to check, so extension code may not use them, under any
   // alias, imported unqualified, or as a value. Their handle-taking

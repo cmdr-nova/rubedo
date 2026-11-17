@@ -1,6 +1,7 @@
 //// Late recurring advancement must skip missed intervals without duplicate turns.
 //// Explicit timestamps exercise exact due boundaries without a wall-clock race.
 
+import albedo/daemon/core_store
 import albedo/harness/extensions/schedule/extension as schedule
 import albedo/harness/extensions/schedule/ledger
 import albedo/harness/sdk/storage
@@ -14,6 +15,7 @@ pub fn schedules_are_session_scoped_and_advance_once_test() -> Nil {
     store.start(
       ":memory:",
       "CREATE TABLE sessions(id TEXT PRIMARY KEY,stage TEXT NOT NULL DEFAULT 'idle'); INSERT INTO sessions(id) VALUES('a'),('b');",
+      core_store.tables(),
     )
   let db = storage.new(ledger_store, "schedule", schedule.tables)
   let assert Ok(_) = ledger.initialise(db)

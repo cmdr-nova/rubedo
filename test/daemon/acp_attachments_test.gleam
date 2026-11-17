@@ -3,6 +3,7 @@
 
 import albedo/daemon/acp
 import albedo/daemon/acp_attachments as attachments
+import albedo/daemon/core_store
 import albedo/daemon/family
 import albedo/harness/sdk/editor_mcp
 import albedo/harness/sdk/store
@@ -109,6 +110,7 @@ fn session_store() -> store.Store {
     store.start(
       ":memory:",
       "CREATE TABLE sessions(id TEXT PRIMARY KEY, deletion_id TEXT, acp INTEGER, input_order INTEGER, created_at INTEGER); CREATE TABLE transcript(session TEXT); CREATE TABLE session_family(parent TEXT); INSERT INTO sessions VALUES('session',NULL,1,0,0);",
+      core_store.tables(),
     )
   ledger
 }

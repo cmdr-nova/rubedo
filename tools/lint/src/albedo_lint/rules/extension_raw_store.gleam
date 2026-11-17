@@ -4,8 +4,9 @@
 //// capabilities, or binds it to a session, so `storage.new`,
 //// `storage.host`, `storage.grant`, `storage.declare`, and `storage.bind`
 //// are refused in extension code. `storage.ledger` hands
-//// back the shared store, so it is refused too: SDK operations take the
-//// handle. Only a public feature module declares its owner with
+//// back the shared store, and `storage.core` the operations over core's
+//// tables that the SDK functions run after their capability checks, so
+//// both are refused too: SDK operations take the handle. Only a public feature module declares its owner with
 //// `storage.owned_by`.
 ////
 //// The SDK readers in `host_readers` take a raw connection and read a
@@ -29,7 +30,7 @@ const store = "albedo/harness/sdk/store"
 const storage = "albedo/harness/sdk/storage"
 
 /// The `sdk/storage` functions only the host calls.
-const host_only = ["new", "host", "grant", "declare", "bind", "ledger"]
+const host_only = ["new", "host", "grant", "declare", "bind", "ledger", "core"]
 
 /// SDK functions that read a session's stored data through a raw
 /// connection, which no capability check covers: the module and the

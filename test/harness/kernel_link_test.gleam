@@ -3,6 +3,7 @@
 //// replay that reaches this ledger needs a daemon restart between a call and
 //// its acknowledgement, which E2E cannot place; the ledger is driven here.
 
+import albedo/daemon/core_store
 import albedo/harness/kernel/driver
 import albedo/harness/kernel/frame as kernel_frame
 import albedo/harness/kernel/link
@@ -16,7 +17,7 @@ import gleam/option.{None}
 import gleeunit/should
 
 fn recorded() -> #(store.Store, link.Record) {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   let record =
     link.Record(
       session: "s",

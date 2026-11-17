@@ -1,6 +1,7 @@
 //// Callback and encoder rejection are SDK boundaries no HTTP route exposes.
 //// A disposable VM isolates ALBEDO_HOME while exercising the real store/lock.
 
+import albedo/daemon/core_store
 import albedo/harness/extension/selection
 import albedo/harness/extensions/rolling/extension as rolling_extension
 import albedo/harness/extensions/snapcompact/extension as snapcompact
@@ -131,7 +132,7 @@ pub fn verify() -> Nil {
 
 // HTTP settings writes have a different owner and never construct SetGlobal.
 fn verify_global_choices() -> Nil {
-  let assert Ok(ledger) = store.start(":memory:", "")
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   write("{\"enabled\":{\"other\":true},\"unrelated\":{\"keep\":true}}")
   selection.record(ledger, "unused", selection.SetGlobal("skills", True))
   |> should.equal(Ok(Nil))

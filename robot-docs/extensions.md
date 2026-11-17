@@ -670,15 +670,16 @@ Run the extension's own SQL through `sdk/storage`, not `sdk/store`. Its
 operations match the `sdk/store` functions of the same names. Typed core and SDK
 operations take the handle itself, such as `sdk/history`, `sdk/family`,
 `sdk/search`, `sdk/links`, `worktree`, `kernel/journal`, an `input.Inbox`
-callback, or a `mail.Letters` read. Pass them the handle from your context.
-Those operations own the core tables they touch, and the ones
+callback, or a `mail.Letters` read. Pass them the handle from your context. Core
+owns the tables those operations touch
+([core table operations](#core-table-operations)), and the ones
 `capability.functions` lists check the handle's declared capabilities
 ([extension capabilities](#extension-capabilities)). No extension code holds the
 raw store. Core code that holds the store passes `storage.host(store)`, a handle
 with no extension, no tables, and every capability. Do not call `storage.new`,
-`storage.host`, `storage.bind`, or `storage.ledger` from an extension. Name the
-tables given to `storage.forget_session` and `storage.add_columns` as string
-literals so the lint can read them.
+`storage.host`, `storage.bind`, `storage.ledger`, or `storage.core` from an
+extension. Name the tables given to `storage.forget_session` and
+`storage.add_columns` as string literals so the lint can read them.
 
 Nothing checks the table scope at run time. The connection a callback receives
 is the shared writer's or a reader's. Two lint rules enforce the contract in
@@ -686,15 +687,47 @@ extension code:
 
 - `albedo_extension_raw_store` flags an import of `albedo/harness/sdk/store` and
   any use of `storage.new`, `storage.host`, `storage.grant`, `storage.declare`,
-  `storage.bind`, or `storage.ledger`, and any use of an SDK reader that takes a
-  raw connection and reads a session's stored data. It also flags
-  `storage.owned_by` outside a public feature module.
+  `storage.bind`, `storage.ledger`, or `storage.core`, and any use of an SDK
+  reader that takes a raw connection and reads a session's stored data. It also
+  flags `storage.owned_by` outside a public feature module.
 - `albedo_table_ownership` flags SQL that names another extension's created
   table. It also flags SQL that names a table the extension does not declare,
   including one it creates. SQLite's `sqlite_` schema tables, `pragma_`
   functions, `json_each`, and `json_tree` are exempt. Core tables are not
   exempt: read them through the typed operations above. The rule also flags a
   `tables` entry the extension does not create.
+
+### Core table operations
+
+Core keeps the schema, migrations, and statements of its own tables. The SDK
+modules that read or change them hold no SQL on them. Each one checks the
+handle's capabilities and its session rule, keeps its own logic, and calls typed
+operations that core injects. The contract is
+[`sdk/core_tables`](../src/albedo/harness/sdk/core_tables.gleam): one record of
+operations per area, gathered in `core_tables.Tables`. Core implements each
+area's record next to that area's schema, and
+[`daemon/core_store`](../src/albedo/daemon/core_store.gleam) gathers them.
+
+The operations reach SDK code through the storage handle, so there is one path.
+The host starts the store with the record (`store.start(path, schema, tables)`),
+and every handle on that store reaches it with `storage.core`. Only the host and
+the SDK call `storage.core`. An extension calls the SDK functions, which check
+its capabilities first, and the `albedo_extension_raw_store` lint rule refuses
+`storage.core` in extension code.
+
+Every operation takes the connection it runs on. An SDK function that ran
+several statements in one read snapshot or transaction still opens it once and
+passes the same connection to each operation, and an `_in` function passes the
+caller's connection on. A function that read or wrote outside a snapshot runs
+its operation with `storage.reading` or `storage.writing`, which answer the same
+`the store stopped` error as `storage.read` and `storage.write` once the store
+has closed. An operation answers the store's error message, so callers keep
+their results and errors.
+
+To read or change a core table from the SDK, add an operation to the area's
+record and implement it next to the table's schema. Do not add SQL on a core
+table to an SDK module. A test that starts a store passes `core_store.tables()`,
+so a test of these SDK functions runs where core is available.
 
 ### Migrations
 
