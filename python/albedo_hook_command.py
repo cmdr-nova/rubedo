@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any, TypedDict, Unpack
 
 from albedo_helper_lifetime import Commands, read_request
 
@@ -18,19 +19,38 @@ CONTEXT_LIMIT = 10_000
 OUTPUT_LIMIT = 1 << 20
 
 
-def verdict(**fields: object) -> dict:
-    return {
+class VerdictFields(TypedDict, total=False):
+    block: str | None
+    halt: str | None
+    arguments: str | None
+    context: list[str]
+    notes: list[str]
+
+
+class Verdict(TypedDict):
+    block: str | None
+    halt: str | None
+    arguments: str | None
+    context: list[str]
+    notes: list[str]
+
+
+def verdict(**fields: Unpack[VerdictFields]) -> Verdict:
+    result: Verdict = {
         "block": None,
         "halt": None,
         "arguments": None,
         "context": [],
         "notes": [],
-    } | fields
+    }
+    result.update(fields)
+    return result
 
 
-def merge(into: dict, extra: dict) -> None:
+def merge(into: Verdict, extra: Verdict) -> None:
     for key in ("block", "halt", "arguments"):
-        into[key] = into[key] if into[key] is not None else extra[key]
+        if into[key] is None:
+            into[key] = extra[key]
     for key in ("context", "notes"):
         into[key] += extra[key]
 
@@ -40,35 +60,40 @@ def matches(matcher: str, subject: str) -> bool:
 
 
 def execute(
-    commands: Commands, command: str, payload: dict, timeout: float
+    commands: Commands, command: str, payload: dict[str, Any], timeout: float
 ) -> tuple[int, str, str]:
     """One command in its own process group, the payload on stdin; output
     goes to files, so a backgrounded child holding a pipe cannot hang us."""
     cwd = payload["cwd"] if os.path.isdir(payload["cwd"]) else None
-    with tempfile.TemporaryFile() as stdin, tempfile.TemporaryFile() as out:
-        with tempfile.TemporaryFile() as err:
-            stdin.write(json.dumps(payload).encode())
-            stdin.seek(0)
-            process = commands.start(
-                command,
-                cwd=cwd,
-                stdin=stdin,
-                stdout=out,
-                stderr=err,
-            )
-            try:
-                commands.wait(process, timeout)
-            except subprocess.TimeoutExpired:
-                raise TimeoutError(f"timed out after {timeout:g}s") from None
-            finally:
-                commands.finish(process)
-            out.seek(0)
-            err.seek(0)
-            text = [f.read(OUTPUT_LIMIT).decode(errors="replace") for f in (out, err)]
-            return process.returncode, text[0], text[1]
+    with (
+        tempfile.TemporaryFile() as stdin,
+        tempfile.TemporaryFile() as out,
+        tempfile.TemporaryFile() as err,
+    ):
+        stdin.write(json.dumps(payload).encode())
+        stdin.seek(0)
+        process = commands.start(
+            command,
+            cwd=cwd,
+            stdin=stdin,
+            stdout=out,
+            stderr=err,
+        )
+        try:
+            commands.wait(process, timeout)
+        except subprocess.TimeoutExpired:
+            raise TimeoutError(f"timed out after {timeout:g}s") from None
+        finally:
+            commands.finish(process)
+        out.seek(0)
+        err.seek(0)
+        text = [f.read(OUTPUT_LIMIT).decode(errors="replace") for f in (out, err)]
+        return process.returncode, text[0], text[1]
 
 
-def judge(commands: Commands, definition: dict, payload: dict) -> dict:
+def judge(
+    commands: Commands, definition: dict[str, Any], payload: dict[str, Any]
+) -> Verdict:
     """What one command said, in the shape the hooks extension decodes. A
     command that fails or answers nonsense fails open with a note."""
     event = payload["hook_event_name"]
@@ -98,7 +123,7 @@ def judge(commands: Commands, definition: dict, payload: dict) -> dict:
         )
 
 
-def answer(event: str, output: object) -> dict:
+def answer(event: str, output: object) -> Verdict:
     if not isinstance(output, dict):
         raise ValueError("hook output must be a JSON object")
     specific = output.get("hookSpecificOutput") or {}

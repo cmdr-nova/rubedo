@@ -9,6 +9,7 @@ ALBEDO_DISCORD_TOKEN and the REST base in ALBEDO_DISCORD_API. Logs go to stderr.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 import json
 import mimetypes
 import os
@@ -17,7 +18,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Callable
+from typing import Any, TypedDict
 
 from albedo_plugins import proxy as albedo_proxy
 from albedo_plugins.ws import ConnectionClosed, SimpleWebSocketClient
@@ -35,8 +36,9 @@ CONVERSATIONAL_MESSAGE_TYPES = (0, 19, 20, 23)
 CATCH_UP_LIMIT = 50
 CATCH_UP_MAX_PAGES = 20
 BACKOFF_MIN, BACKOFF_MAX = 1.0, 60.0
+AUTH_FAILED = "authentication failed: Discord rejected the bot token"
 FATAL_CLOSES = {
-    4004: "authentication failed: Discord rejected the bot token",
+    4004: AUTH_FAILED,
     4010: "invalid shard sent to the gateway",
     4011: "sharding required",
     4012: "invalid gateway API version",
@@ -46,6 +48,15 @@ FATAL_CLOSES = {
 # Closes after which the session cannot be resumed: identify afresh.
 FRESH_CLOSES = {4007, 4009}
 ALLOWED_MENTIONS = {"parse": ["users"], "replied_user": True}
+
+
+class SentMessages(TypedDict):
+    ids: list[str]
+    channel_id: str
+
+
+class CatchUpResult(TypedDict):
+    messages: int
 
 
 class RestError(Exception):
@@ -165,7 +176,8 @@ class Rest:
                     response.headers,
                 )
         except urllib.error.HTTPError as error:
-            status, raw, headers = error.code, error.read(), error.headers
+            with error:
+                status, raw, headers = error.code, error.read(), error.headers
         try:
             parsed = json.loads(raw) if raw else None
         except ValueError:
@@ -326,7 +338,7 @@ class Bot:
             except RestError as error:
                 detail = str(error)
                 if error.status == 401:
-                    self.die("authentication failed: Discord rejected the bot token")
+                    self.die(AUTH_FAILED)
                     return
             except (OSError, TimeoutError, ValueError, KeyError) as error:
                 detail = f"{type(error).__name__}: {error}"
@@ -340,12 +352,13 @@ class Bot:
 
     async def session(self, ws: SimpleWebSocketClient) -> bool:
         """Run one socket until it should be replaced; True once it reached READY/RESUMED."""
-        hello = json.loads(await ws.recv_message())
-        interval = hello["d"]["heartbeat_interval"] / 1000
-        acked = {"value": True}
-        beat = asyncio.create_task(self.heartbeat(ws, interval, acked))
-        reached = False
+        beat: asyncio.Task[None] | None = None
         try:
+            hello = json.loads(await ws.recv_message())
+            interval = hello["d"]["heartbeat_interval"] / 1000
+            acked = {"value": True}
+            beat = asyncio.create_task(self.heartbeat(ws, interval, acked))
+            reached = False
             await self.handshake(ws)
             while True:
                 payload = json.loads(await ws.recv_message())
@@ -369,8 +382,9 @@ class Bot:
                     await ws.close(4000, "invalid session")
                     return reached
         finally:
-            beat.cancel()
-            await asyncio.gather(beat, return_exceptions=True)
+            if beat is not None:
+                beat.cancel()
+                await asyncio.gather(beat, return_exceptions=True)
             await ws.close()
 
     async def handshake(self, ws: SimpleWebSocketClient) -> None:
@@ -621,8 +635,8 @@ class Bot:
         content: str,
         reply_to: str | None,
         files: list[str] | None = None,
-    ) -> dict[str, Any]:
-        ids = []
+    ) -> SentMessages:
+        ids: list[str] = []
         parts = split_content(content)
         for index, part in enumerate(parts):
             attached = files if files and index == len(parts) - 1 else None
@@ -641,7 +655,7 @@ class Bot:
             ids.append(str(sent["id"]))
         return {"ids": ids, "channel_id": channel_id}
 
-    async def op_send(self, req: dict[str, Any]) -> Any:
+    async def op_send(self, req: dict[str, Any]) -> SentMessages:
         return await self.post_parts(
             str(req["channel_id"]),
             req["content"],
@@ -649,7 +663,7 @@ class Bot:
             req.get("files"),
         )
 
-    async def op_dm(self, req: dict[str, Any]) -> Any:
+    async def op_dm(self, req: dict[str, Any]) -> SentMessages:
         channel = await self.rest.call(
             "POST", "/users/@me/channels", {"recipient_id": str(req["user_id"])}
         )
@@ -657,13 +671,13 @@ class Bot:
         self.dm_channels.add(channel_id)
         return await self.post_parts(channel_id, req["content"], None, req.get("files"))
 
-    async def op_history(self, req: dict[str, Any]) -> Any:
+    async def op_history(self, req: dict[str, Any]) -> list[dict[str, Any]]:
         limit = max(1, min(int(req.get("limit") or 20), 100))
         return await self.fetch_messages(
             str(req["channel_id"]), {"limit": limit, "before": req.get("before")}
         )
 
-    async def op_react(self, req: dict[str, Any]) -> Any:
+    async def op_react(self, req: dict[str, Any]) -> None:
         emoji = urllib.parse.quote(req["emoji"], safe="")
         await self.rest.call(
             "PUT",
@@ -671,13 +685,13 @@ class Bot:
         )
         return None
 
-    async def op_guilds(self, req: dict[str, Any]) -> Any:
+    async def op_guilds(self, req: dict[str, Any]) -> list[dict[str, Any]]:
         return self.cache.guild_view()
 
-    async def op_user(self, req: dict[str, Any]) -> Any:
+    async def op_user(self, req: dict[str, Any]) -> dict[str, Any]:
         return user_view(await self.rest.call("GET", f"/users/{req['user_id']}"))
 
-    async def op_catch_up(self, req: dict[str, Any]) -> Any:
+    async def op_catch_up(self, req: dict[str, Any]) -> CatchUpResult:
         count = 0
         for entry in req.get("channels") or []:
             try:
@@ -693,7 +707,7 @@ class Bot:
         return {"messages": count}
 
     async def handle(self, req: dict[str, Any]) -> None:
-        handlers: dict[str, Callable[[dict[str, Any]], Any]] = {
+        handlers: dict[str, Callable[[dict[str, Any]], Awaitable[object]]] = {
             "send": self.op_send,
             "dm": self.op_dm,
             "history": self.op_history,
@@ -717,26 +731,29 @@ async def read_commands(bot: Bot, tasks: set[asyncio.Task[None]]) -> None:
     """Run one task per stdin line; return at EOF."""
     loop = asyncio.get_running_loop()
     reader = asyncio.StreamReader(limit=16 * 1024 * 1024)
-    await loop.connect_read_pipe(
+    transport, _ = await loop.connect_read_pipe(
         lambda: asyncio.StreamReaderProtocol(reader), sys.stdin
     )
-    while True:
-        try:
-            line = await reader.readline()
-        except ValueError:
-            log("dropped an oversized command line")
-            continue
-        if not line:
-            return
-        try:
-            req = json.loads(line)
-        except ValueError:
-            log("ignored a line that is not JSON")
-            continue
-        if isinstance(req, dict):
-            task = asyncio.create_task(bot.handle(req))
-            tasks.add(task)
-            task.add_done_callback(tasks.discard)
+    try:
+        while True:
+            try:
+                line = await reader.readline()
+            except ValueError:
+                log("dropped an oversized command line")
+                continue
+            if not line:
+                return
+            try:
+                req = json.loads(line)
+            except ValueError:
+                log("ignored a line that is not JSON")
+                continue
+            if isinstance(req, dict):
+                task = asyncio.create_task(bot.handle(req))
+                tasks.add(task)
+                task.add_done_callback(tasks.discard)
+    finally:
+        transport.close()
 
 
 async def main_async() -> int:
@@ -754,12 +771,14 @@ async def main_async() -> int:
     tasks: set[asyncio.Task[None]] = set()
     gateway = asyncio.create_task(bot.run_gateway())
     stdin = asyncio.create_task(read_commands(bot, tasks))
-    await asyncio.wait({gateway, stdin}, return_when=asyncio.FIRST_COMPLETED)
-    code = 2 if bot.fatal else 0
-    for task in (gateway, stdin, *tasks):
-        task.cancel()
-    await asyncio.gather(gateway, stdin, *tasks, return_exceptions=True)
-    return code
+    try:
+        await asyncio.wait({gateway, stdin}, return_when=asyncio.FIRST_COMPLETED)
+        return 2 if bot.fatal else 0
+    finally:
+        pending = (gateway, stdin, *tasks)
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
 
 
 def main() -> int:

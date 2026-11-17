@@ -36,6 +36,30 @@ import stat
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any, TypedDict
+
+PlanCommand = tuple[str, list[str], str]
+
+
+class FileHead(TypedDict):
+    size: int
+    lines: int
+    data: str
+
+
+class CommandOutput(TypedDict):
+    status: int
+    stdout: str
+    truncated: bool
+
+
+class CommandTimedOut(TypedDict):
+    timed_out: bool
+
+
+class CommandMissing(TypedDict):
+    missing: bool
+
 
 MARKERS = (".jj", ".git")
 SUBDIRECTORIES = 256  # child directories whose entries a preview lists
@@ -113,7 +137,7 @@ def key(program: str, args: list[str]) -> str:
 
 
 def run(
-    command: list, root: str, directory: str, deadline: float
+    command: PlanCommand | list[Any], root: str, directory: str, deadline: float
 ) -> tuple[str, str | None]:
     program, args, at = command
     try:
@@ -193,7 +217,9 @@ SNIFF = 8000  # bytes that tell a binary file
 COUNTED = 64 * 1024 * 1024  # lines are counted in files up to this size
 
 
-def ran(command: list[str], root: str, deadline: float, cap: int) -> dict:
+def ran(
+    command: list[str], root: str, deadline: float, cap: int
+) -> CommandOutput | CommandTimedOut | CommandMissing:
     try:
         done = subprocess.run(
             command,
@@ -214,7 +240,7 @@ def ran(command: list[str], root: str, deadline: float, cap: int) -> dict:
     }
 
 
-def head(path: str, limit: int, budget: int) -> tuple[dict | None, int]:
+def head(path: str, limit: int, budget: int) -> tuple[FileHead | None, int]:
     """A file's size, line count and first bytes: all of them while it fits
     `limit` and `budget`, else enough to tell binary content."""
     try:
@@ -226,26 +252,31 @@ def head(path: str, limit: int, budget: int) -> tuple[dict | None, int]:
     size = info.st_size
     whole = size <= limit and size <= budget
     want = size if whole else min(size, SNIFF)
-    lines, kept, last = 0, b"", b""
+    lines, last = 0, b""
+    kept = bytearray()
     try:
         with open(path, "rb") as handle:
             if size > COUNTED:
-                kept = handle.read(want)
+                kept.extend(handle.read(want))
             else:
                 while chunk := handle.read(1 << 20):
                     if len(kept) < want:
-                        kept += chunk[: want - len(kept)]
+                        kept.extend(chunk[: want - len(kept)])
                     lines += chunk.count(b"\n")
                     last = chunk[-1:]
                 if last not in (b"", b"\n"):
                     lines += 1
     except OSError:
         return None, budget
-    found = {"size": size, "lines": lines, "data": base64.b64encode(kept).decode()}
+    found: FileHead = {
+        "size": size,
+        "lines": lines,
+        "data": base64.b64encode(kept).decode(),
+    }
     return found, budget - (size if whole else 0)
 
 
-def changes(request: dict) -> dict[str, object]:
+def changes(request: dict[str, Any]) -> dict[str, object]:
     root, deadline = request["root"], float(request["deadline"])
     commands = request["commands"]
     with ThreadPoolExecutor(max_workers=max(1, len(commands))) as pool:
@@ -260,7 +291,7 @@ def changes(request: dict) -> dict[str, object]:
     return {"outputs": outputs, "heads": heads}
 
 
-def gather(request: dict) -> dict[str, object]:
+def gather(request: dict[str, Any]) -> dict[str, object]:
     if request["route"] == "file":
         return read(request["path"], int(request["limit"]))
     if request["route"] == "run":

@@ -5,21 +5,25 @@ This is observation, not a sandbox. External processes and native writes may byp
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Generator
-from typing import Protocol, TypeVar, cast
-import albedo_shell
 import contextlib
 import contextvars
 import functools
-from enum import Enum, auto
 import os
 import shlex
 import sys
 import time
+from collections.abc import Awaitable, Callable, Generator
+from enum import Enum, auto
+from typing import Protocol, TypeVar, cast
+
+import albedo_shell
 
 GUARD = contextvars.ContextVar("albedo_trace_guard", default=False)
 LIMIT = 128 * 1024
 SNAPSHOT_BUDGET = 256 * 1024
+ACTIVITY_LIMIT = 64
+CHANGE_LIMIT = 16
+DETAIL_LIMIT = 16_000
 
 
 class SnapshotState(Enum):
@@ -61,7 +65,8 @@ def command(args: object) -> str:
 
 # Records how a noted call ended: whether it worked, and what the person
 # watching sees of its result.
-Done = Callable[..., None]
+class Done(Protocol):
+    def __call__(self, ok: bool = True, detail: str = "") -> None: ...
 
 
 def _ignored(ok: bool = True, detail: str = "") -> None:
@@ -69,7 +74,7 @@ def _ignored(ok: bool = True, detail: str = "") -> None:
 
 
 class Trace:
-    def __init__(self, snapshots: bool = False):
+    def __init__(self, snapshots: bool = False) -> None:
         self.snapshots = snapshots
         self.activities: dict[tuple[str, str], dict[str, object]] = {}
         self.before: dict[str, str | SnapshotState] = {}
@@ -79,7 +84,7 @@ class Trace:
     def activity(self, kind: str, target: object, detail: str = "") -> Done:
         if self.sealed:
             return _ignored
-        if len(self.activities) >= 64:
+        if len(self.activities) >= ACTIVITY_LIMIT:
             self.truncated = True
             return _ignored
         target = str(target)[:1000]
@@ -92,12 +97,12 @@ class Trace:
             entry["ms"] = round((time.monotonic() - started) * 1000)
             entry["ok"] = ok
             if detail:
-                self.truncated |= len(detail) > 16000
-                entry["detail"] = detail[:16000]
+                self.truncated |= len(detail) > DETAIL_LIMIT
+                entry["detail"] = detail[:DETAIL_LIMIT]
 
         if detail:
-            self.truncated |= len(detail) > 16000
-            entry["detail"] = detail[:16000]
+            self.truncated |= len(detail) > DETAIL_LIMIT
+            entry["detail"] = detail[:DETAIL_LIMIT]
         self.activities[(kind, target)] = entry
         return done
 
@@ -112,7 +117,7 @@ class Trace:
     def writing(self, path: str) -> None:
         if self.sealed or path in self.before or scratch(path):
             return
-        if len(self.before) >= 16:
+        if len(self.before) >= CHANGE_LIMIT:
             self.truncated = True
             return
         self.before[path] = snapshot(path)
@@ -120,7 +125,7 @@ class Trace:
     def display(self, content: str, title: str = "", description: str = "") -> None:
         if self.sealed:
             return
-        if len(self.activities) >= 64:
+        if len(self.activities) >= ACTIVITY_LIMIT:
             self.truncated = True
             return
         label = (
@@ -138,20 +143,20 @@ class Trace:
             if part
         )
         detail = f"{header}\n\n{content}" if header and content else (header or content)
-        self.truncated |= len(detail) > 16000
+        self.truncated |= len(detail) > DETAIL_LIMIT
         entry: dict[str, object] = {
             "kind": "display",
             "target": label,
             "title": title.strip()[:1000],
             "description": description.strip()[:4000],
-            "detail": content[:16000],
+            "detail": content[:DETAIL_LIMIT],
         }
         self.activities[(f"display:{len(self.activities)}", label)] = entry
 
     def artifact(self, id: str, version: int, title: str) -> None:
         if self.sealed:
             return
-        if len(self.activities) >= 64:
+        if len(self.activities) >= ACTIVITY_LIMIT:
             self.truncated = True
             return
         entry: dict[str, object] = {
@@ -164,7 +169,7 @@ class Trace:
     def skill(self, name: str, scope: str, source: str) -> None:
         if self.sealed or ("skill", name) in self.activities:
             return
-        if len(self.activities) >= 64:
+        if len(self.activities) >= ACTIVITY_LIMIT:
             self.truncated = True
             return
         self.activities[("skill", name)] = {
@@ -210,11 +215,11 @@ class Trace:
                     )
                 )
                 diff = "".join(lines)
-                self.truncated |= len(diff) > 16000
+                self.truncated |= len(diff) > DETAIL_LIMIT
                 change: dict[str, object] = {
                     "path": path[:1000],
                     "kind": "diff",
-                    "diff": diff[:16000],
+                    "diff": diff[:DETAIL_LIMIT],
                     "added": sum(
                         line.startswith("+") and not line.startswith("+++")
                         for line in lines
@@ -224,11 +229,11 @@ class Trace:
                         for line in lines
                     ),
                 }
-                size = len((old_text or "").encode("utf-8")) + len(
-                    after.encode("utf-8")
-                )
-                if self.snapshots:
-                    if not budget_spent and snapshot_bytes + size <= SNAPSHOT_BUDGET:
+                if self.snapshots and not budget_spent:
+                    size = len((old_text or "").encode("utf-8")) + len(
+                        after.encode("utf-8")
+                    )
+                    if snapshot_bytes + size <= SNAPSHOT_BUDGET:
                         change["old_text"] = old_text
                         change["new_text"] = after
                         snapshot_bytes += size
@@ -361,7 +366,10 @@ async def noted(
     except BaseException:
         done(ok=False)
         raise
-    done(*(judge(result) if judge else ()))
+    if not judge:
+        done()
+    else:
+        done(*judge(result))
     return result
 
 

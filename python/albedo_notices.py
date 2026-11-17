@@ -15,6 +15,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 
 Call = Callable[[str, dict[str, object]], Awaitable[object]]
+ReadCheck = Callable[[], bool]
 
 routes: list[Notices] = []  # every route's notices, for `settle`
 
@@ -39,13 +40,13 @@ class Notices:
 
     def __init__(self, route: str) -> None:
         self.route = route
-        self.waiting: dict[str, Callable[[], bool]] = {}
+        self.waiting: dict[str, ReadCheck] = {}
         self.read = asyncio.Event()
         self.watcher: asyncio.Task[None] | None = None
         self.call: Call | None = None
         routes.append(self)
 
-    def watch(self, call: Call, notice: str | None, read: Callable[[], bool]) -> None:
+    def watch(self, call: Call, notice: str | None, read: ReadCheck) -> None:
         """Watch the notice posted under `notice` until its results are read
         here; `read` says whether everything it names was read."""
         if notice is None:
@@ -64,13 +65,15 @@ class Notices:
 
     async def withdraw(self) -> None:
         """Withdraw the notices whose results were all read here."""
-        satisfied = [notice for notice, read in self.waiting.items() if read()]
-        if not satisfied or self.call is None:
+        satisfied = [notice for notice, is_read in self.waiting.items() if is_read()]
+        call = self.call
+        if not satisfied or call is None:
             return
+        # Claim the keys before awaiting so settle and the watcher send them once.
         for notice in satisfied:
             self.waiting.pop(notice, None)
         with contextlib.suppress(Exception):  # a host going away keeps them
-            await self.call(f"{self.route}.withdraw", {"keys": satisfied})
+            await call(f"{self.route}.withdraw", {"keys": satisfied})
 
     async def _watch(self) -> None:
         while self.waiting:

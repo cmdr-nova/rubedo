@@ -69,6 +69,9 @@ class Alarms:
             except Exception:
                 # An allocation failed at the limit: the thread must outlive it.
                 time.sleep(0.01)
+            finally:
+                # The callback can own a finished cell. Drop it before waiting.
+                action = None
 
     def start(self) -> None:
         threading.Thread(target=self._fire, name=self.name, daemon=True).start()
