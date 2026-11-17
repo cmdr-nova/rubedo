@@ -31,6 +31,8 @@ host: Host
 
 READ_LIMIT = 16_000
 READ_CHUNK_BYTES = 64 * 1024
+CAT_LIMIT = 4 * 1024 * 1024
+LISTED_ROW = re.compile(r"^( *\d+) \|(?: |$)", re.MULTILINE)
 LINE_SEPARATORS = "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"
 LINE_BOUNDARIES = re.compile(rf"\r\n|[{re.escape(LINE_SEPARATORS)}]")
 SEARCH_TIMEOUT = 30
@@ -151,6 +153,37 @@ async def _run(command: str) -> tuple[int | None, str, bool]:
     finally:
         if job.exit_code is not None or job.timed_out or job.termination is not None:
             jobs.forget(job)
+
+
+def refuse_listing(content: str) -> None:
+    """Raise ValueError when `content` is mostly `Files.read` rows: numbered
+    lines in rising order, however the text beside the numbers was changed."""
+    numbers = [
+        int(row) for row in LISTED_ROW.findall(content) if row == f"{int(row):>6}"
+    ]
+    lines = content.count("\n") + (not content.endswith("\n"))
+    if len(numbers) * 2 <= lines or any(
+        after <= before for before, after in zip(numbers, numbers[1:])
+    ):
+        return
+    raise ValueError(
+        f"content is a files.read listing (numbered lines {numbers[0]}-{numbers[-1]}), "
+        "not file text. files.cat(path) returns the text to transform, files.edit "
+        "changes part of a file, and Path(path).write_text(content) writes this as is"
+    )
+
+
+def _readable(path: str) -> Path:
+    """The file at `path`, or the error saying why `read` and `cat` refuse it."""
+    target = Path(path).expanduser()
+    _refuse_secrets([target])
+    if not target.is_file():
+        if target.is_dir():
+            raise IsADirectoryError(
+                f"{path} is a directory; files.ls({path!r}) lists it"
+            )
+        raise FileNotFoundError(_missing(target, path))
+    return target
 
 
 def _numbered(number: int, lines: Sequence[str]) -> str:
@@ -310,6 +343,8 @@ class Files:
     ) -> Text:
         """Numbered lines from start_line through end_line, at most `limit` lines.
 
+        The result is for reading: `cat` returns the text for code to change.
+
         `limit` counts lines. `max_chars` is a separate character budget (at
         most 200000) that keeps a huge window from flooding the context; when it
         stops a read early, the result says so and names the line to resume
@@ -327,14 +362,7 @@ class Files:
                 "start_line >= 1, end_line >= start_line, limit >= 1 line, "
                 "0 < max_chars <= 200000"
             )
-        target = Path(path).expanduser()
-        _refuse_secrets([target])
-        if not target.is_file():
-            if target.is_dir():
-                raise IsADirectoryError(
-                    f"{path} is a directory; files.ls({path!r}) lists it"
-                )
-            raise FileNotFoundError(_missing(target, path))
+        target = _readable(path)
         last = end_line
         if limit is not None:
             limited_last = start_line + limit - 1
@@ -382,6 +410,25 @@ class Files:
         # Release numbered rows before Text copies the joined Unicode buffer.
         body.clear()
         return Text(result)
+
+    def cat(self, path: str) -> Text:
+        """The whole file as text, unnumbered and with its line endings kept,
+        for code to transform and `write` back. Raises rather than shorten: over
+        4 MiB or not UTF-8 is a ValueError. `read` is the bounded view."""
+        target = _readable(path)
+        with target.open("rb") as source:
+            data = source.read(CAT_LIMIT + 1)
+        if len(data) > CAT_LIMIT:
+            raise ValueError(
+                f"{path} is over files.cat's {CAT_LIMIT}-byte limit; iterate "
+                "open(path), or files.read a window of it"
+            )
+        try:
+            return Text(data.decode("utf-8"))
+        except UnicodeDecodeError:
+            raise ValueError(
+                f"{path} is not UTF-8; Path(path).read_bytes() returns its bytes"
+            ) from None
 
     def ls(
         self, path: str = ".", pattern: str | None = None, *, hidden: bool = False
@@ -629,7 +676,9 @@ class Files:
 
     @hook.reported("files.write", {"path": "file_path", "content": "content"})
     def write(self, path: str, content: str) -> Text:
-        """Create or replace a whole file. Use `edit` to change part of one."""
+        """Create or replace a whole file. Use `edit` to change part of one.
+        A `read` listing is refused: `cat` returns the text to write back."""
+        refuse_listing(content)
         target = Path(path).expanduser()
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")

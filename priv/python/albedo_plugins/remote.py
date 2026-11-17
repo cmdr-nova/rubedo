@@ -39,6 +39,7 @@ from albedo_values import InvalidValue, decode
 import albedo_shell
 import albedo_ssh
 from albedo_plugins import hook
+from albedo_plugins.files import refuse_listing
 from albedo_plugins.run import NOTICE_RETRY, notice, notices
 
 CONNECT_TIMEOUT = 60  # seconds before an unreachable target gives up
@@ -1082,7 +1083,9 @@ class RemoteConnection:
     ) -> None:
         """Replace a remote file, text or binary. The content travels on
         stdin, never in the command line, which a host caps (128 KiB per
-        argument on Linux)."""
+        argument on Linux). A `files.read` listing is refused."""
+        if isinstance(content, str):
+            refuse_listing(content)
         data = content.encode() if isinstance(content, str) else bytes(content)
         shown = content if isinstance(content, str) else f"<{len(data)} bytes>"
 

@@ -352,6 +352,29 @@ class PythonToolsTests(unittest.TestCase):
         )
         self.assertIn("missing: nowhere not found", output)
 
+    def test_cat_round_trips_text_and_write_refuses_a_read_listing(self):
+        (self.app.workspace / "note.txt").write_bytes(b"a\r\n\nb\n")
+        (self.app.workspace / "latin.txt").write_bytes(b"caf\xe9\n")
+        output = self.execute(
+            "text = await files.cat('note.txt')\n"
+            "assert text == 'a\\r\\n\\nb\\n', repr(text)\n"
+            "files.write('note.txt', text.replace('b', 'c'))\n"
+            "listing = files.read('note.txt')\n"
+            "for content in (listing, listing.replace('c', 'd') + '\\nextra'):\n"
+            "    try:\n        files.write('note.txt', content)\n"
+            "    except ValueError as error:\n        print('refused:', error)\n"
+            "files.write('table.md', '1 | a\\n2 | b\\n')\n"
+            "try:\n    files.cat('latin.txt')\n"
+            "except ValueError as error:\n    print('cat:', error)"
+        )
+        self.assertEqual(output.count("refused: content is a files.read listing"), 2)
+        self.assertIn("numbered lines 1-3", output)
+        self.assertIn("cat: latin.txt is not UTF-8", output)
+        self.assertEqual((self.app.workspace / "note.txt").read_bytes(), b"a\r\n\nc\n")
+        self.assertEqual(
+            (self.app.workspace / "table.md").read_text(), "1 | a\n2 | b\n"
+        )
+
     def test_a_file_result_is_awaitable_and_offers_content_and_text(self):
         (self.app.workspace / "note.txt").write_text("hello\n")
         output = self.execute(

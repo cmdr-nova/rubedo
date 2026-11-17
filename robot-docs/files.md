@@ -19,6 +19,13 @@ identifies where to resume. `files.ls` lists one directory and excludes hidden
 entries by default. The implementation is in
 [`Files.read` and `Files.ls`](../priv/python/albedo_plugins/files.py).
 
+`files.cat(path)` returns the whole file as text, without line numbers and with
+its line endings kept, for code that transforms the text and writes it back. It
+never shortens the result: a file over 4 MiB or one that is not UTF-8 raises
+`ValueError`. Use `read` to look at a file and `cat` to compute on one. Do not
+pass a `read` result to code that writes it back, because it carries line
+numbers and may stop at `max_chars`.
+
 ## Uploaded images
 
 `await files.image(index=0, entry=None)` returns the original bytes of an image
@@ -58,6 +65,13 @@ pairs. A missing or ambiguous match fails before publication. A list is
 evaluated in memory before the file is replaced. `line_hint` can select among
 occurrences for a single edit. `files.write` creates or replaces the entire file
 and creates parent directories.
+
+`files.write` and a remote connection's `write` refuse content that is a `read`
+listing, raising `ValueError` before anything is written.
+[`refuse_listing`](../priv/python/albedo_plugins/files.py) treats content as a
+listing when more than half of its lines start with a line number in `read`'s
+format and those numbers rise, so a listing is still caught after code changed
+or added lines. `Path.write_text` writes such text when it is intended.
 
 [`_snapshot` and `_replace`](../priv/python/albedo_plugins/files.py) compare the
 file before replacement and refuse a detected concurrent change. The comparison
