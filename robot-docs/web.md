@@ -191,8 +191,11 @@ the compaction strategy menu and the image viewer's options. It owns the pane,
 the row style (`.item` buttons and links, or buttons straight in a list item), a
 row's trailing `.note`, closing on an outside press or Escape, the arrow keys,
 and giving the focus back to its button. Opening one focuses the pane, not a
-row, so a click shows no focus ring. Use it for a new dropdown instead of
-styling another pane. The fold pane of a row of controls is not a menu.
+row, so a click shows no focus ring, unless something inside already took the
+focus. `wide` gives a pane that holds its own content instead of rows, like the
+model picker's search on desktop, the same look without the row-sized width and
+height. Use it for a new dropdown instead of styling another pane. The fold pane
+of a row of controls and the phone's model sheet are not menus.
 
 ## Settings
 

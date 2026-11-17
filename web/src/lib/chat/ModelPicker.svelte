@@ -18,7 +18,8 @@
     acquireModelChoice,
     type ModelChoiceBinding,
   } from './model-choice-state.svelte';
-  import { dismissal, fit, fitted, keepFocus } from '../popover';
+  import { fit, keepFocus } from '../popover';
+  import Menu from '../Menu.svelte';
 
   // The composer's model and reasoning words share one session-bound save lane.
   // Each opens its own picker.
@@ -47,7 +48,6 @@
   let binding = $state.raw<ModelChoiceBinding | null>(null);
   let popupScope: object = {};
   let picker = $state<HTMLElement>();
-  let pane = $state<HTMLElement>();
   let tipEl = $state<HTMLElement>();
   let hoveredPill = $state(false);
 
@@ -205,14 +205,6 @@
   // Before the pane takes the focus, so closing it gives the chip its focus back.
   $effect.pre(() => {
     if (open) return keepFocus();
-  });
-
-  $effect(() => {
-    if (!open || narrow.current) return;
-    return dismissal(
-      (target) => !!pane?.contains(target) || !!target.closest('.model-chip'),
-      () => (open = false),
-    );
   });
 
   $effect(() => {
@@ -381,16 +373,17 @@
         <div class="sheet-content">{@render choiceContent()}</div>
       </dialog>
     {:else}
-      <div
-        class="pane nowheel holds-wheel"
-        class:down
-        bind:this={pane}
-        {@attach fitted(!down)}
+      <Menu
+        bind:open
+        host={modelButton}
+        label="model for this session"
         role="dialog"
-        aria-label="model for this session"
+        up={!down}
+        start
+        wide
       >
         {@render choiceContent()}
-      </div>
+      </Menu>
     {/if}
   {/if}
 {/snippet}
@@ -714,20 +707,6 @@
     color: var(--text);
     font-size: calc(11.5px * var(--ui-scale));
     font-variant-numeric: tabular-nums;
-  }
-  .pane {
-    position: absolute;
-    bottom: calc(100% + 8px);
-    left: 0;
-    z-index: 20;
-    width: min(400px, calc(100vw - 24px));
-    background: var(--surface);
-    border-radius: 14px;
-    box-shadow: var(--shadow-lg);
-  }
-  .pane.down {
-    top: calc(100% + 6px);
-    bottom: auto;
   }
   .session-details {
     padding: 10px 16px;

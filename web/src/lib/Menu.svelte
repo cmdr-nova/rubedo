@@ -13,6 +13,7 @@
     up = false,
     start = false,
     float = false,
+    wide = false,
     onclick,
     children,
   }: {
@@ -24,6 +25,8 @@
     up?: boolean;
     start?: boolean;
     float?: boolean;
+    /** for a pane that holds its own content, like a search, rather than rows */
+    wide?: boolean;
     onclick?: (event: MouseEvent) => void;
     children: Snippet;
   } = $props();
@@ -65,7 +68,10 @@
 
   // focus the pane, not a row, which would show a ring after a click
   function focusPane(node: HTMLElement) {
-    queueMicrotask(() => node.focus({ preventScroll: true }));
+    queueMicrotask(() => {
+      if (!node.contains(document.activeElement))
+        node.focus({ preventScroll: true });
+    });
   }
 
   function keys(event: KeyboardEvent) {
@@ -95,6 +101,7 @@
     class:up
     class:start
     class:float
+    class:wide
     {role}
     tabindex="-1"
     aria-label={label}
@@ -141,6 +148,13 @@
   .menu-pane.up {
     top: auto;
     bottom: calc(100% + 6px);
+  }
+  .menu-pane.wide {
+    width: min(400px, calc(100vw - 24px));
+    max-width: none;
+    max-height: none;
+    padding: 0;
+    overflow: visible;
   }
   .menu-pane.float {
     position: fixed;
