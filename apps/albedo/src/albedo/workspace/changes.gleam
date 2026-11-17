@@ -306,6 +306,7 @@ fn diff_against(
   untracked_status: Status,
 ) -> Result(#(List(FileChange), Bool), Failure) {
   let options = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M"]
+  let more_untracked = list.length(untracked) > max_files
   let untracked = list.sort(untracked, string.compare) |> list.take(max_files)
   use #(outputs, heads) <- result.try(batch(
     [
@@ -363,7 +364,10 @@ fn diff_against(
     list.zip(untracked, heads)
     |> list.map(fn(pair) { new_file(pair.0, pair.1, untracked_status) })
   let all = list.append(tracked, new) |> list.sort(by_path)
-  Ok(#(list.take(all, max_files), list.length(all) > max_files))
+  Ok(#(
+    list.take(all, max_files),
+    more_untracked || list.length(all) > max_files,
+  ))
 }
 
 /// A diff as it travels: binary or not UTF-8 is left out, as is one over

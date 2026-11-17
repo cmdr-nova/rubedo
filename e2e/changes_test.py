@@ -194,6 +194,18 @@ class ChangesTest(unittest.TestCase):
         # Reading never wrote the index.
         self.assertEqual((repo / ".git" / "index").read_bytes(), index)
 
+    def test_untracked_file_limit_reports_more_files(self):
+        sh(self.root, "git", "init", "-q", "-b", "main")
+        for index in range(1001):
+            (self.root / f"file-{index:04}.txt").touch()
+
+        found = self.answer(self.session(self.root))
+        self.assertEqual(
+            [file["path"] for file in found["files"]],
+            [f"file-{index:04}.txt" for index in range(1000)],
+        )
+        self.assertTrue(found["truncated"])
+
     def test_diffs_past_the_budget_are_left_out_in_order(self):
         repo = self.git_project()
         for name in "abcde":
