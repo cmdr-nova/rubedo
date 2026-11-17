@@ -73,10 +73,10 @@ metadata that orders live output against durable replay; reaching its limit
 marks the session lost instead of dropping the excess.
 
 `usage_update` is sent only once the window is known, because ACP requires a
-non-null size. That window is the session's configured window or its compaction
-strategy's limit, not necessarily the model catalogue's. `used` is the latest
-call's prompt tokens, its total tokens, or the daemon's estimated request size,
-clamped to the window; cost is `USD`, or `credits` for a counted statement.
+non-null size. That window is the session's override or the model's configured
+window, falling back to its catalogue window. `used` is the latest call's prompt
+tokens, its total tokens, or the daemon's estimated request size, clamped to the
+window; cost is `USD`, or `credits` for a counted statement.
 
 A compaction becomes one `compaction_update`, `completed` with the summary or
 `failed` with the error, and only when the client advertised

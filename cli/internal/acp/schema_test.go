@@ -48,6 +48,7 @@ func TestPinnedSchema(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	s.update(progressedTool("running"))
 	s.compacted(daemon.StreamEvent{Type: daemon.EventCompacted, Sequence: 4, Summary: "kept context"})
 	s.advertiseCommands()
 	s.observation = buffering

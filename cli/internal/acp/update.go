@@ -160,7 +160,7 @@ type toolCall struct {
 	ID        string     `json:"toolCallId"`
 	Title     string     `json:"title,omitempty"`
 	Name      string     `json:"name,omitempty"`
-	ToolKind  toolKind   `json:"kind"`
+	ToolKind  toolKind   `json:"kind,omitempty"`
 	Status    toolStatus `json:"status,omitempty"`
 	RawInput  any        `json:"rawInput,omitempty"`
 	RawOutput any        `json:"rawOutput,omitempty"`

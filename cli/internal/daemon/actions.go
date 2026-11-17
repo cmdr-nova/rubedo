@@ -107,13 +107,13 @@ func CompactSession(ctx context.Context, conn *Connection, id, strategy string) 
 func CompactSessionWithToken(ctx context.Context, conn *Connection, id, strategy, token string) (CompactionResult, error) {
 	body := protocol.CompactionRequest{Strategy: optionalText(strategy)}
 	var w protocol.CompactionResult
-	headers := http.Header{}
+	params := &protocol.CompactSessionParams{}
 	if token != "" {
-		headers.Set("Albedo-Attachment-Token", token)
+		params.AlbedoAttachmentToken = &token
 	}
 	err := executeMutation(ctx, conn, operation{Name: "compact session", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
-		return protocol.NewCompactSessionRequestWithBody(base, id, "application/json", body)
-	}, Body: body, Headers: headers, Policy: noRecovery, Timeout: completedActionTimeout}, []int{200}, func(data []byte, _ int) error {
+		return protocol.NewCompactSessionRequestWithBody(base, id, params, "application/json", body)
+	}, Body: body, Policy: noRecovery, Timeout: completedActionTimeout}, []int{200}, func(data []byte, _ int) error {
 		return decodeRequired(data, &w)
 	})
 	return CompactionResult(w), err

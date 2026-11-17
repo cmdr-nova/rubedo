@@ -2154,6 +2154,7 @@ class AcpUsageTests(AcpSessionCase):
         self.assertEqual(updates, [], client.messages())
 
 
+@exclusive_class
 class AcpCompactionTests(AcpSessionCase):
     """Editor-driven compaction and its ACP update."""
 
@@ -2238,6 +2239,22 @@ class AcpCompactionTests(AcpSessionCase):
             if option["id"] == "compactionStrategy"
         )
         self.assertEqual(updated["currentValue"], choices[0])
+        cleared = self.result(
+            client.request(
+                "session/set_config_option",
+                {
+                    "sessionId": session,
+                    "configId": "compactionStrategy",
+                    "value": "auto",
+                },
+            )
+        )
+        automatic = next(
+            option
+            for option in cleared["configOptions"]
+            if option["id"] == "compactionStrategy"
+        )
+        self.assertEqual(automatic["currentValue"], "auto")
 
     def test_compact_sent_during_a_turn_is_queued_not_refused(self):
         client = self.connect()

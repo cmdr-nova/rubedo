@@ -78,7 +78,7 @@ func CompactionStrategies(ctx context.Context, conn *Connection, session string)
 			continue
 		}
 		state.Strategies = append(state.Strategies, item.Name)
-		if item.Enabled && state.Current == "" {
+		if item.Enabled && item.Overridden && state.Current == "" {
 			state.Current = item.Name
 		}
 	}

@@ -297,9 +297,9 @@ func (a *adapter) setup(message request) {
 			current.withheld[id] = true
 		}
 	}
-	current.start()
 	a.mu.Lock()
 	current.compactionEnabled = a.capabilities.compaction
+	current.start()
 	a.sessions[attachment.SessionID] = current
 	a.mu.Unlock()
 	if message.Method == methodLoad {
