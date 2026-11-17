@@ -208,7 +208,8 @@ status.
 
 The [shell translator](../python/albedo_shell.py) suggests `run()` calls for
 simple shell commands. It falls back to general `run()` guidance when a pipeline
-has a missing command.
+has a missing command or when nested shell commands or multiple directory
+changes would make it lose the working directory.
 
 Bind a job before awaiting it when later calls need its handle. Start
 independent jobs before waiting for their results. Read bounded previews with

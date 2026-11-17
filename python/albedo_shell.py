@@ -148,7 +148,15 @@ def translate(script: str) -> str | None:
             if any(not stage.strip() for stage in piped):
                 return None
             words = shlex.split(piped[0])
-            if words[:1] == ["cd"] and len(words) == 2 and stages is None:
+            if words[:1] == ["cd"] and stages is None:
+                if (
+                    cwd is not None
+                    or len(piped) != 1
+                    or len(words) != 2
+                    or not words[1]
+                    or words[1].startswith("-")
+                ):
+                    return None
                 cwd = words[1]
             elif stages is None:
                 stages = piped
@@ -166,7 +174,7 @@ def translate(script: str) -> str | None:
             if inner is not None:  # a shell inside the line: read what it runs
                 return (
                     translate(inner)
-                    if len(stages) == 1 and limit is None and not env
+                    if len(stages) == 1 and limit is None and not env and cwd is None
                     else None
                 )
             call_text = call(words, cwd, env)
