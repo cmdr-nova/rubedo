@@ -625,26 +625,81 @@ fn core_tables(files: List(#(String, String))) -> Set(String) {
   |> set.from_list
 }
 
-/// The tables a source's `CREATE TABLE` and `CREATE VIRTUAL TABLE`
-/// statements name.
+/// The tables a source's `CREATE TABLE` statements name, whatever their
+/// spelling: any case and whitespace (escaped newlines included), `TEMP`,
+/// `TEMPORARY` or `VIRTUAL`, `IF NOT EXISTS`, a schema prefix, and a name
+/// quoted with `"`, `` ` `` or `[]`.
 fn created_tables(source: String) -> List(String) {
-  let lowered =
+  let words =
     string.lowercase(source)
-    |> string.replace("create virtual table ", "create table ")
-  case string.split(lowered, "create table ") {
-    [] -> []
-    [_, ..after] ->
-      list.filter_map(after, fn(piece) {
-        let name =
-          string.replace(piece, "if not exists ", "")
-          |> string.trim_start
-          |> identifier
-        case name {
-          "" -> Error(Nil)
-          name -> Ok(name)
-        }
-      })
+    // Escapes first; then every quote, bracket and separator becomes a
+    // space, so a quoted name, or one followed at once by `(`, is a word.
+    |> string.replace("\\n", " ")
+    |> string.replace("\\t", " ")
+    |> string.replace("\\r", " ")
+    |> spaced(["\n", "\t", "\r", "\\", "\"", "`", "[", "]", "(", ";", ","])
+    |> string.split(" ")
+    |> list.filter(fn(word) { word != "" })
+  created(words, [])
+}
+
+fn spaced(text: String, characters: List(String)) -> String {
+  list.fold(characters, text, fn(text, character) {
+    string.replace(text, character, " ")
+  })
+}
+
+fn created(words: List(String), found: List(String)) -> List(String) {
+  case words {
+    [] -> list.reverse(found)
+    ["create", ..rest] ->
+      case table_name(skip(rest, ["temp", "temporary", "virtual"])) {
+        Ok(#(name, rest)) -> created(rest, [name, ..found])
+        Error(Nil) -> created(rest, found)
+      }
+    [_, ..rest] -> created(rest, found)
   }
+}
+
+fn skip(words: List(String), optional: List(String)) -> List(String) {
+  case words {
+    [word, ..rest] ->
+      case list.contains(optional, word) {
+        True -> skip(rest, optional)
+        False -> words
+      }
+    [] -> []
+  }
+}
+
+/// After `create`: the name of the table, when the words go on `table`.
+fn table_name(words: List(String)) -> Result(#(String, List(String)), Nil) {
+  case words {
+    ["table", "if", "not", "exists", name, ..rest] | ["table", name, ..rest] ->
+      case unquoted(name) {
+        "" -> Error(Nil)
+        name -> Ok(#(name, rest))
+      }
+    _ -> Error(Nil)
+  }
+}
+
+/// A table name without its schema prefix.
+fn unquoted(word: String) -> String {
+  case string.split(identifier_text(word), ".") {
+    [] -> ""
+    parts -> result.unwrap(list.last(parts), "")
+  }
+}
+
+/// The identifier characters, and the dots of a schema prefix, a word starts
+/// with.
+fn identifier_text(text: String) -> String {
+  string.to_graphemes(text)
+  |> list.take_while(fn(character) {
+    string.contains("abcdefghijklmnopqrstuvwxyz0123456789_.", character)
+  })
+  |> string.concat
 }
 
 /// The identifier a string starts with.

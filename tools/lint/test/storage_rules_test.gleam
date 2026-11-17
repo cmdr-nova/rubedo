@@ -345,6 +345,38 @@ pub fn main() {
     "import albedo/harness/sdk/store.{add_columns as grow}\npub fn clean(db, s) { store.forget_session(db, [\"core_rows\"], s) }\npub fn g(db) { grow(db, \"core_rows\", []) }\npub fn set(db) { store.run(db, \"UPDATE core_rows SET a = 1\", []) }",
     3,
   )
+  // Core's schema is found however it is spelled: a quoted name, a line
+  // break after TABLE, a schema prefix, or a TEMP table.
+  let spelled = #(
+    "src/albedo/daemon/spelled.gleam",
+    "const a = \"CREATE TABLE \\\"quoted_rows\\\"(id)\"\nconst b = \"create table\nbroken_rows (id)\"\nconst c = \"CREATE TEMP TABLE IF NOT EXISTS main.prefixed_rows(id)\"",
+  )
+  check_with(
+    root,
+    table_ownership.rule,
+    [spelled],
+    "src/albedo/harness/sdk/rows.gleam",
+    "pub fn read(db) { store.rows(db, \"SELECT * FROM quoted_rows JOIN broken_rows ON 1 JOIN prefixed_rows ON 1\", [], d) }",
+    3,
+  )
+  // A table name kept in a string constant is read through the chain.
+  check_with(
+    root,
+    table_ownership.rule,
+    [core],
+    "src/albedo/harness/sdk/rows.gleam",
+    "const table = \"core_rows\"\npub fn read(db) { store.rows(db, \"SELECT * FROM \" <> table, [], d) }",
+    1,
+  )
+  // A constant built from another constant is read as well.
+  check_with(
+    root,
+    table_ownership.rule,
+    [core],
+    "src/albedo/harness/sdk/rows.gleam",
+    "const table = \"core_rows\"\nconst from = \"FROM \" <> table\npub fn again(db) { store.rows(db, \"SELECT * \" <> from, [], d) }",
+    1,
+  )
   // The check follows the SDK's module names into a workspace package.
   check_with(
     root,

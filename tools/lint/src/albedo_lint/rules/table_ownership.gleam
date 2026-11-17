@@ -233,17 +233,18 @@ fn exempt(table: String) -> Bool {
 /// to `forget_session` and `add_columns`.
 pub fn references(module: glance.Module, source: String) -> List(Reference) {
   let renamed = renamed_helpers(module)
+  let constants = string_constants(module)
   let schema =
     rule.new(name: "albedo_table_references")
     |> rule.with_simple_expression_visitor(visitor: fn(expression, span) {
-      candidates(expression, span, renamed)
+      candidates(expression, span, renamed, constants)
     })
   let found =
     list.append(
       rule.visit_module(module:, schema:, source:).0,
       list.flat_map(module.constants, fn(constant) {
         let value = constant.definition.value
-        candidates(value, value.location, renamed)
+        candidates(value, value.location, renamed, constants)
       }),
     )
   // A string inside a chain is visited again on its own: keep the chain.
@@ -283,10 +284,11 @@ fn candidates(
   expression: glance.Expression,
   span: glance.Span,
   renamed: dict.Dict(String, String),
+  constants: dict.Dict(String, String),
 ) -> List(rule.RuleError) {
   case expression {
     glance.String(_, _) | glance.BinaryOperator(_, glance.Concatenate, _, _) ->
-      case chain(expression) {
+      case chain(expression, constants) {
         Ok(text) -> [rule.error(message: "sql", details: text, location: span)]
         Error(_) -> []
       }
@@ -364,9 +366,14 @@ fn renamed_helpers(module: glance.Module) -> dict.Dict(String, String) {
 const helper_modules = ["albedo/harness/sdk/storage", "albedo/harness/sdk/store"]
 
 /// The text of a string or `<>` chain, with `?` for each part that is not a
-/// literal; an error when no part is a literal.
-fn chain(expression: glance.Expression) -> Result(String, Nil) {
-  let parts = flatten(expression)
+/// literal; an error when no part is a literal. A part naming one of the
+/// module's string constants is that constant's text, so a table name kept
+/// in a constant is still read.
+fn chain(
+  expression: glance.Expression,
+  constants: dict.Dict(String, String),
+) -> Result(String, Nil) {
+  let parts = flatten(expression, constants)
   case list.any(parts, result.is_ok) {
     True ->
       Ok(
@@ -377,12 +384,51 @@ fn chain(expression: glance.Expression) -> Result(String, Nil) {
   }
 }
 
-fn flatten(expression: glance.Expression) -> List(Result(String, Nil)) {
+fn flatten(
+  expression: glance.Expression,
+  constants: dict.Dict(String, String),
+) -> List(Result(String, Nil)) {
   case expression {
     glance.String(_, text) -> [Ok(unescape(text))]
     glance.BinaryOperator(_, glance.Concatenate, left, right) ->
-      list.append(flatten(left), flatten(right))
+      list.append(flatten(left, constants), flatten(right, constants))
+    glance.Variable(_, name) ->
+      case dict.get(constants, name) {
+        Ok(text) -> [Ok(text)]
+        Error(Nil) -> [Error(Nil)]
+      }
     _ -> [Error(Nil)]
+  }
+}
+
+/// The text of each of the module's constants that is a string, or a `<>`
+/// chain of strings and earlier such constants.
+fn string_constants(module: glance.Module) -> dict.Dict(String, String) {
+  resolve_constants(module.constants, dict.new())
+}
+
+/// Constants may name others in any order, so resolve again until a pass
+/// learns nothing new.
+fn resolve_constants(
+  constants: List(glance.Definition(glance.Constant)),
+  known: dict.Dict(String, String),
+) -> dict.Dict(String, String) {
+  let next =
+    list.fold(constants, known, fn(known, constant) {
+      let parts = flatten(constant.definition.value, known)
+      case list.all(parts, result.is_ok) {
+        True ->
+          dict.insert(
+            known,
+            constant.definition.name,
+            string.concat(result.values(parts)),
+          )
+        False -> known
+      }
+    })
+  case dict.size(next) == dict.size(known) {
+    True -> next
+    False -> resolve_constants(constants, next)
   }
 }
 
