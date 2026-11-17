@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { effortChoices, effortName } from '../modelEffort';
+  import { effortChoices, effortName, modelName } from '../modelEffort';
   import type {
     LoginProvider,
     ProviderSettings,
@@ -244,7 +244,7 @@
               value={flow.pick.model}
               onchange={(event) => flow.chooseModel(event.currentTarget.value)}
               >{#each flow.list as model (model.id)}<option value={model.id}
-                  >{model.label}</option
+                  >{modelName(model)}</option
                 >{/each}</select
             >
           {:else}<input

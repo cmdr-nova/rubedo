@@ -9,7 +9,7 @@ import {
 } from './board.svelte';
 import { boards } from './boards.svelte';
 import { layout } from './layout.svelte';
-import { readPalette, prefs } from './prefs.svelte';
+import { readModelNames, readPalette, prefs } from './prefs.svelte';
 import { leaf } from './tiles/tree';
 import { readText } from './type';
 
@@ -223,6 +223,7 @@ export function startPopup(
       if (['system', 'light', 'dark'].includes(saved.theme))
         prefs.theme = saved.theme;
       prefs.compactBars = saved.compactBars === true;
+      prefs.modelNames = readModelNames(saved.modelNames);
       prefs.closeNotes = saved.closeNotes === true;
       prefs.dots = saved.dots !== false;
       prefs.palettes = {

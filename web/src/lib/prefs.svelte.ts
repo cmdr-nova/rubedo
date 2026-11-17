@@ -7,6 +7,8 @@
 import { readText, TEXT_DEFAULTS, textScales, type Text } from './type';
 
 export type Theme = 'system' | 'light' | 'dark';
+export type ModelNames = 'ids' | 'lowercase' | 'names';
+export const MODEL_NAMES: ModelNames[] = ['ids', 'lowercase', 'names'];
 export type Mode = 'light' | 'dark';
 
 export interface Palette {
@@ -120,6 +122,8 @@ interface Saved {
   deskLeft: boolean;
   /** Whether windows have 24px title bars, a chat's chips moved under its composer. */
   compactBars: boolean;
+  /** How models and reasoning levels read: by id, or by catalog name as written or lowercased. */
+  modelNames: ModelNames;
   /** Whether notes close as soon as they are sent instead of staying faded. */
   closeNotes: boolean;
   /** Whether diffs and files wrap long lines instead of scrolling sideways. */
@@ -186,6 +190,10 @@ function readCookie(): unknown {
     : null;
 }
 
+export function readModelNames(value: unknown): ModelNames {
+  return MODEL_NAMES.find((names) => names === value) ?? 'names';
+}
+
 /** A palette from untrusted JSON: known fields with valid values, the rest from the defaults. */
 export function readPalette(value: unknown, mode: Mode): Palette {
   const given = (
@@ -227,6 +235,7 @@ function load(): Saved {
     sidebarRight: false,
     deskLeft: false,
     compactBars: false,
+    modelNames: 'names',
     closeNotes: false,
     wrapCode: false,
     collapseTraces: false,
@@ -251,6 +260,7 @@ function load(): Saved {
         sidebarRight: saved.sidebarRight === true,
         deskLeft: saved.deskLeft === true,
         compactBars: saved.compactBars === true,
+        modelNames: readModelNames(saved.modelNames),
         closeNotes: saved.closeNotes === true,
         wrapCode: saved.wrapCode === true,
         collapseTraces: saved.collapseTraces === true,
@@ -299,6 +309,7 @@ class Prefs {
   sidebarRight = $state(this.#saved.sidebarRight);
   deskLeft = $state(this.#saved.deskLeft);
   compactBars = $state(this.#saved.compactBars);
+  modelNames = $state<ModelNames>(this.#saved.modelNames);
   closeNotes = $state(this.#saved.closeNotes);
   wrapCode = $state(this.#saved.wrapCode);
   collapseTraces = $state(this.#saved.collapseTraces);
@@ -348,6 +359,7 @@ class Prefs {
           sidebarRight: this.sidebarRight,
           deskLeft: this.deskLeft,
           compactBars: this.compactBars,
+          modelNames: this.modelNames,
           closeNotes: this.closeNotes,
           wrapCode: this.wrapCode,
           collapseTraces: this.collapseTraces,

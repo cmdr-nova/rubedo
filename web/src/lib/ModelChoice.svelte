@@ -11,7 +11,7 @@
     type MatchRank,
   } from './format';
   import EffortBar from './EffortBar.svelte';
-  import { startingEffort } from './modelEffort';
+  import { modelName, startingEffort } from './modelEffort';
   import SearchCard from './SearchCard.svelte';
   import ProviderIcon, { iconFor } from './settings/ProviderIcon.svelte';
 
@@ -143,12 +143,14 @@
     mId: string,
     label: string,
     blue: boolean,
+    catalogName = '',
   ): { rank: MatchRank; hits: number[] } | null {
     const res = matchFields(
       words,
       blue ? `${label} Daybreak Blue` : label,
       mId,
       pId,
+      catalogName,
     );
     if (!res) return null;
     const whole = words.join('');
@@ -190,8 +192,9 @@
             words,
             p.id,
             m.id,
-            m.label || m.id,
+            modelName(m),
             blue || m.cyber_access?.status === 'unknown',
+            m.label ?? '',
           );
           if (matched)
             scored.push({
@@ -338,7 +341,7 @@
         >
           <span class="name">
             <span class="id">
-              {#each splitSegments(item.model.label || item.model.id, item.hits) as seg}
+              {#each splitSegments(modelName(item.model), item.hits) as seg}
                 {#if seg.hit}<mark>{seg.text}</mark>{:else}{seg.text}{/if}
               {/each}
             </span>

@@ -2,7 +2,12 @@
   import { untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { models, profiles, type Model, type Session } from '../api';
-  import { effortName, effectiveEffort, profileOverride } from '../modelEffort';
+  import {
+    effortName,
+    effectiveEffort,
+    modelName,
+    profileOverride,
+  } from '../modelEffort';
   import { settingsRevisions } from '../settings/revisions.svelte';
   import EffortBar from '../EffortBar.svelte';
   import { busy } from '../live.svelte';
@@ -118,13 +123,14 @@
     return () => controller.abort();
   });
 
-  const modelLabel = $derived(
-    (shownModel && modelEfforts?.profile === shownProfile
-      ? modelEfforts.byModel.get(shownModel)?.label
-      : null) ||
-      shownModel ||
-      'model',
-  );
+  const modelLabel = $derived.by(() => {
+    if (!shownModel) return 'model';
+    const found =
+      modelEfforts?.profile === shownProfile
+        ? modelEfforts.byModel.get(shownModel)
+        : undefined;
+    return found ? modelName(found) : shownModel;
+  });
 
   const knownEfforts = $derived(
     (shownModel && modelEfforts?.profile === shownProfile

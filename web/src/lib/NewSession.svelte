@@ -34,6 +34,7 @@
     effortChoices,
     effectiveEffort,
     choiceForLevel,
+    modelName,
     startingEffort,
   } from './modelEffort';
   import { dismissal, fitted, keepFocus } from './popover';
@@ -729,9 +730,10 @@
                 onclick={() => goto(1)}
               >
                 <span class="u"
-                  >{picked.label}{picked.cyberAccess
-                    ? ' · Daybreak Blue'
-                    : ''}</span
+                  >{modelName({
+                    id: picked.model,
+                    label: picked.label,
+                  })}{picked.cyberAccess ? ' · Daybreak Blue' : ''}</span
                 >
               </button>
               <span inert={choiceLocked}>
@@ -1020,7 +1022,10 @@
               onclick={() => lockModel(row)}
             >
               <span class="name"
-                >{row.label}{row.cyberAccess ? ' · Daybreak Blue' : ''}</span
+                >{modelName({
+                  id: row.model,
+                  label: row.label,
+                })}{row.cyberAccess ? ' · Daybreak Blue' : ''}</span
               >
               <span class="note">{row.profile}</span>
               {#if row.blueReason}<span class="availability"

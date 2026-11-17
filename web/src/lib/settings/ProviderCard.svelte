@@ -9,7 +9,12 @@
     type ProviderSettings,
     type ProviderSettingsPatch,
   } from '../api';
-  import { effortChoices, effortName, profileOverride } from '../modelEffort';
+  import {
+    effortChoices,
+    effortName,
+    modelName,
+    profileOverride,
+  } from '../modelEffort';
   import SignIn from './SignIn.svelte';
   import ProviderIcon, { iconFor } from './ProviderIcon.svelte';
   import {
@@ -440,7 +445,7 @@
                       value={p.model}>{p.model}</option
                     >{/if}
                   {#each list as model (model.id)}<option value={model.id}
-                      >{model.label}</option
+                      >{modelName(model)}</option
                     >{/each}
                 </select>
               {:else if list === undefined}<select disabled

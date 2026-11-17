@@ -165,9 +165,13 @@ Accounts, under Advanced.
 
 During session creation, selecting a model advances to the task. Its reasoning
 word opens the same menu. The model lists and composer prefer catalog display
-names, with the API ID as a fallback. IDs remain searchable and appear in model
-row tooltips. [Models](models.md#reasoning-defaults) owns persisted choices and
-provider resolution.
+names, with the API ID as a fallback. The model names browser preference picks
+IDs, lowercase names, or names as the catalog writes them, everywhere, through
+`modelName`, `effortName` and `nameCase` in
+[`modelEffort.ts`](../web/src/lib/modelEffort.ts). Only IDs join the model and
+its level with a colon. IDs and catalog names both remain searchable, and IDs
+appear in model row tooltips. [Models](models.md#reasoning-defaults) owns
+persisted choices and provider resolution.
 
 ## Settings
 

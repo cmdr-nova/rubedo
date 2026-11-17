@@ -9,6 +9,8 @@
     prefs,
     readPalette,
     SEASONS,
+    MODEL_NAMES,
+    type ModelNames,
     type Mode,
     type Palette,
     type Theme,
@@ -30,6 +32,11 @@
     { id: 'light', label: 'light' },
     { id: 'dark', label: 'dark' },
   ];
+  const namesExample: Record<ModelNames, string> = {
+    ids: 'claude-opus-5-5',
+    lowercase: 'claude opus 5.5',
+    names: 'Claude Opus 5.5',
+  };
   type Colour =
     'accent' | 'background' | 'foreground' | 'added' | 'danger' | 'you';
   const fields: {
@@ -616,6 +623,37 @@
           bind:checked={prefs.compactBars}
         />
       </label>
+      <div class="toggle choice">
+        <span>
+          <span class="label" id="model-names-label">model names</span>
+          <span class="note"
+            >how models and reasoning levels read: by id, or by catalog name.</span
+          >
+        </span>
+        <div
+          class="modes"
+          role="radiogroup"
+          aria-labelledby="model-names-label"
+          tabindex="-1"
+          onkeydown={(event) =>
+            arrows(
+              event,
+              MODEL_NAMES,
+              prefs.modelNames,
+              (names) => (prefs.modelNames = names),
+            )}
+        >
+          {#each MODEL_NAMES as names (names)}
+            <button
+              role="radio"
+              aria-checked={prefs.modelNames === names}
+              tabindex={prefs.modelNames === names ? 0 : -1}
+              onclick={() => (prefs.modelNames = names)}
+              >{namesExample[names]}</button
+            >
+          {/each}
+        </div>
+      </div>
       <label class="toggle">
         <span>
           <span class="label">close notes on send</span>
@@ -992,6 +1030,15 @@
   }
   .toggle .note {
     margin-top: 2px;
+  }
+  .choice {
+    flex-direction: column;
+    gap: 8px;
+    cursor: auto;
+  }
+  .choice .modes button {
+    padding: 0 8px;
+    white-space: nowrap;
   }
   #notification-status {
     min-height: 4.2em;

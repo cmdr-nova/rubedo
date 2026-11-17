@@ -3,6 +3,7 @@
   import {
     effortName,
     effortChoices,
+    nameCase,
     effectiveEffort,
     profileOverride,
     choiceForLevel,
@@ -68,10 +69,10 @@
   );
   const label = $derived(
     value === null
-      ? 'Previous setting'
+      ? nameCase('Previous setting')
       : effective
         ? effortName(effective)
-        : 'Provider default',
+        : nameCase('Provider default'),
   );
 
   $effect(() =>
@@ -162,7 +163,7 @@
         >
           <span
             >{level === 'inherit'
-              ? 'Provider default'
+              ? nameCase('Provider default')
               : effortName(level)}</span
           >
           <span class="annotation"

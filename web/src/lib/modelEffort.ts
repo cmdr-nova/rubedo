@@ -1,6 +1,22 @@
+import { prefs } from './prefs.svelte';
+
+export function modelName(model: {
+  id: string;
+  label?: string | null;
+}): string {
+  if (prefs.modelNames === 'ids' || !model.label) return model.id;
+  return nameCase(model.label);
+}
+
 export function effortName(level: string): string {
-  if (level === 'xhigh') return 'Extra high';
-  return level.charAt(0).toUpperCase() + level.slice(1);
+  if (prefs.modelNames === 'ids') return level;
+  if (level === 'xhigh') return nameCase('Extra high');
+  return nameCase(level.charAt(0).toUpperCase() + level.slice(1));
+}
+
+/** Words around names, like "Provider default", take the case the names do. */
+export function nameCase(text: string): string {
+  return prefs.modelNames === 'names' ? text : text.toLowerCase();
 }
 
 export function profileOverride(
