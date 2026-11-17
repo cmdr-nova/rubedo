@@ -676,6 +676,16 @@ class Builder:
             log.append(f"$ gleam {' '.join(args)}\n{result.stdout}")
             return result.returncode == 0
 
+        # Every build unpacks its Hex dependencies from gleam's shared tarball
+        # cache and downloads any that are missing. Two builds fetching the
+        # same tarball at once let one read it half written ("Unable to
+        # locate Hex package contents.tar.gz"), as on a runner whose cache
+        # starts empty, so downloads take turns; compiling stays parallel.
+        (ROOT / "build").mkdir(exist_ok=True)
+        with open(ROOT / "build" / ".hex-download.lock", "w") as downloads:
+            fcntl.flock(downloads, fcntl.LOCK_EX)
+            if not gleam("deps", "download"):
+                return False, "".join(log)
         build = ["build", "--warnings-as-errors"] if self.mode == "check" else ["build"]
         if not gleam(*build):
             return False, "".join(log)
