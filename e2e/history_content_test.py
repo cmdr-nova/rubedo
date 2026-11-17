@@ -689,9 +689,19 @@ class HistoryContentTests(IntegrationScenario):
                 + chunk(b"IEND", b"")
             )
 
-        def png_size(data):
-            self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"))
-            return struct.unpack(">II", data[16:24])
+        def webp_size(data):
+            self.assertEqual(data[:4], b"RIFF")
+            self.assertEqual(data[8:12], b"WEBP")
+            chunk = data[12:16]
+            if chunk == b"VP8 ":
+                self.assertEqual(data[23:26], b"\x9d\x01\x2a")
+                w, h = struct.unpack("<HH", data[26:30])
+                return (w & 0x3FFF, h & 0x3FFF)
+            if chunk == b"VP8X":
+                w = int.from_bytes(data[24:27], "little") + 1
+                h = int.from_bytes(data[27:30], "little") + 1
+                return (w, h)
+            self.fail(f"unexpected WebP chunk {chunk!r}")
 
         self.provider.script = lambda _: text("received")
         app = self.app_for("responses")
@@ -737,18 +747,21 @@ class HistoryContentTests(IntegrationScenario):
 
         with app.api(f"{big_url}?edge=256") as resp:
             self.assertEqual(resp.headers["cache-control"], "no-store")
-            self.assertEqual(resp.headers["content-type"], "image/png")
+            self.assertEqual(resp.headers["content-type"], "image/webp")
             fitted_256 = resp.read()
-        self.assertEqual(png_size(fitted_256), (256, 128))
+        self.assertEqual(webp_size(fitted_256), (256, 128))
         self.assertLess(len(fitted_256), len(big_png))
 
         with app.api(f"{big_url}?edge=256") as resp:
+            self.assertEqual(resp.headers["content-type"], "image/webp")
             self.assertEqual(resp.read(), fitted_256)
 
         with app.api(f"{big_url}?edge=512") as resp:
-            self.assertEqual(png_size(resp.read()), (512, 256))
+            self.assertEqual(resp.headers["content-type"], "image/webp")
+            self.assertEqual(webp_size(resp.read()), (512, 256))
 
         with app.api(f"{small_url}?edge=256") as resp:
+            self.assertEqual(resp.headers["content-type"], "image/png")
             self.assertEqual(resp.read(), small_png)
 
         for bad_query in ("?edge=300", "?edge=abc", "?edge=", "?unknown=1"):
@@ -806,16 +819,22 @@ class HistoryContentTests(IntegrationScenario):
                 if part["kind"] == "image"
             )
             with app.api(f"{url}?edge=256") as resp:
+                self.assertEqual(resp.headers["content-type"], "image/webp")
                 fitted = resp.read()
-            self.assertEqual(struct.unpack(">II", fitted[16:24]), (256, 128))
+            self.assertEqual(fitted[:4], b"RIFF")
+            self.assertEqual(fitted[8:12], b"WEBP")
+            self.assertEqual(fitted[12:16], b"VP8 ")
+            w, h = struct.unpack("<HH", fitted[26:30])
+            self.assertEqual((w & 0x3FFF, h & 0x3FFF), (256, 128))
 
             with sqlite3.connect(app.home / "albedo.sqlite") as db:
                 rows = db.execute(
                     "SELECT edge, mime_type, data FROM image_thumbnails"
                 ).fetchall()
-            self.assertEqual(rows, [(256, "image/png", fitted)])
+            self.assertEqual(rows, [(256, "image/webp", fitted)])
 
             app.restart()
             with app.api(f"{url}?edge=256") as resp:
+                self.assertEqual(resp.headers["content-type"], "image/webp")
                 after_restart = resp.read()
             self.assertEqual(after_restart, fitted)

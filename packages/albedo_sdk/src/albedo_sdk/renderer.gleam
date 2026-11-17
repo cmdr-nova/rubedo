@@ -100,6 +100,23 @@ pub fn fit_bytes(
   bytes: BitArray,
   edge: Int,
 ) -> Result(#(String, BitArray, Int, Int, Int), String) {
+  fit_with_flags(bytes, edge, [])
+}
+
+/// `bytes`, an image payload, scaled so neither edge passes `edge` and encoded
+/// as lossy WebP, as its MIME type, decoded bytes, width, height, and byte size.
+pub fn fit_webp_bytes(
+  bytes: BitArray,
+  edge: Int,
+) -> Result(#(String, BitArray, Int, Int, Int), String) {
+  fit_with_flags(bytes, edge, ["--webp"])
+}
+
+fn fit_with_flags(
+  bytes: BitArray,
+  edge: Int,
+  extra_flags: List(String),
+) -> Result(#(String, BitArray, Int, Int, Int), String) {
   let crashed = "the image could not be fitted"
   use scratch <- in_scratch("albedo-fit-", crashed)
   let input = join(scratch, "in")
@@ -107,9 +124,12 @@ pub fn fit_bytes(
     True -> Ok(Nil)
     False -> Error(crashed)
   })
-  use output <- result.try(
-    run(["--fit", int.to_string(edge), input, "--out", scratch]),
-  )
+  let args =
+    list.append(
+      ["--fit", int.to_string(edge), input, "--out", scratch],
+      extra_flags,
+    )
+  use output <- result.try(run(args))
   case parse_line(first_line(output)) {
     Image(path:, width:, height:) ->
       case read_file(path) {
@@ -131,6 +151,7 @@ fn first_line(output: BitArray) -> BitArray {
 fn mime(path: String) -> String {
   case extension(path) {
     ".jpg" -> "image/jpeg"
+    ".webp" -> "image/webp"
     _ -> "image/png"
   }
 }

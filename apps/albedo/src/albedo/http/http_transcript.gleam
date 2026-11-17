@@ -728,7 +728,7 @@ fn fitted_image(
               case stored_images.thumbnail(ledger, hash, edge) {
                 Ok(Some(cached)) -> cached
                 Ok(None) | Error(_) ->
-                  case renderer.fit_bytes(bytes, edge) {
+                  case renderer.fit_webp_bytes(bytes, edge) {
                     Ok(#(fitted_mime, fitted_bytes, _, _, _)) -> {
                       let _ =
                         stored_images.save_thumbnail(
@@ -744,7 +744,7 @@ fn fitted_image(
                   }
               }
             types.InlineData(_) ->
-              case renderer.fit_bytes(bytes, edge) {
+              case renderer.fit_webp_bytes(bytes, edge) {
                 Ok(#(fitted_mime, fitted_bytes, _, _, _)) -> #(
                   fitted_mime,
                   fitted_bytes,
