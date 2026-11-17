@@ -356,6 +356,10 @@ A bitmap at a fraction of a pixel is sampled between pixels and blurs too, and a
 canvas's pan and zoom leave windows at any position. 150 ms after a pointer,
 key, wheel or resize event, or a change of the canvas's view, the terminal
 nudges its box by under a device pixel so its canvas starts on the pixel grid.
+The window's zoom and the terminal's undoing of it multiply to a hair off 1 at
+most zooms, which Chrome smooths as a scaled bitmap, so while the zoom holds
+still the canvas is sampled nearest-neighbour (`image-rendering: pixelated`). A
+pinch in progress stays smooth.
 
 ## Moving a session
 

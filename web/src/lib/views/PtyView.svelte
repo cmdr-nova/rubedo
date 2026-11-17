@@ -304,6 +304,7 @@
   <div class="terminal-container">
     <div
       class="screen"
+      class:settled={drawn === zoom}
       bind:this={container}
       style:--zoom={drawn}
       style:transform={drawn === 1 && !nudge.x && !nudge.y
@@ -374,6 +375,12 @@
     width: calc(100% * var(--zoom));
     height: calc(100% * var(--zoom));
     transform-origin: 0 0;
+  }
+
+  /* Window zoom and its undoing multiply to a hair off 1 at most zooms, and a
+     smoothed bitmap blurs at that; at rest each pixel is copied instead. */
+  .screen.settled :global(canvas) {
+    image-rendering: pixelated;
   }
 
   :global(.terminal-container .xterm) {
