@@ -49,7 +49,8 @@ def main() -> int:
             return 0
         else:
             detail = f"verifier `{command}` failed (exit {process.returncode})"
-        out.seek(0)
+        end = out.seek(0, os.SEEK_END)
+        out.seek(max(0, end - OUTPUT_LIMIT * 2))
         excerpt = tail_excerpt(out.read(OUTPUT_LIMIT * 2).decode(errors="replace"))
     if excerpt:
         detail += f":\n{excerpt}"
