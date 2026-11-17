@@ -433,9 +433,9 @@ when JSON escaping would reach the common encoded response bound. Image fields
 are not paged. An image's metadata gives its MIME type, dimensions, byte count,
 and a reference to `GET /sessions/{session_id}/history/{entry_id}/{field}`,
 which returns the stored bytes with the image's own `Content-Type` (or, with
-optional `?edge=256|512|1024`, a daemon-fitted copy when either dimension
-exceeds that bound). Clients can reconstruct full arguments, results, and images
-without filesystem access.
+optional `?edge=256|512|1024`, a daemon-fitted lossy WebP copy when either
+dimension exceeds that bound). Clients can reconstruct full arguments, results,
+and images without filesystem access.
 
 `GET /sessions/{session_id}/history/content?entries=a,b,c` reads those parts for
 up to 200 entries in one walk, in the order `entries` names them, so a page

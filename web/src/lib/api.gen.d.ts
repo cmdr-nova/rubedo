@@ -979,7 +979,7 @@ export interface paths {
         };
         /**
          * Read one image field as its own bytes
-         * @description Image references in history point here. The body is the stored image itself, not base64, and is never content-coded. When `edge` is given and either dimension exceeds it, the response is scaled down so its longer edge equals `edge`; smaller images are returned untouched.
+         * @description Image references in history point here. The body is the stored image itself, not base64, and is never content-coded. When `edge` is given and either dimension exceeds it, the response is scaled down so its longer edge equals `edge` and encoded as lossy WebP; smaller images are returned untouched.
          */
         get: operations["getHistoryImage"];
         put?: never;

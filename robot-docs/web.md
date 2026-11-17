@@ -131,9 +131,9 @@ These previews remain visible when tool details collapse. Both message
 attachments and tool strips build thumbnail `src` and `srcset` attributes
 through `thumbnailSource` in
 [`transcript.svelte.ts`](../web/src/lib/transcript.svelte.ts), requesting
-`?edge=256` at 1x and `?edge=512` at 2x when an image is larger, and decode
-asynchronously so Chrome caches thumbnail bitmaps rather than full-resolution
-screenshots. Modified clicks and
+`?edge=256` at 1x and `?edge=512` at 2x (served as lossy WebP) when an image is
+larger, and decode asynchronously so Chrome caches thumbnail bitmaps rather than
+full-resolution screenshots. Modified clicks and
 [`ImageGallery.svelte`](../web/src/lib/chat/ImageGallery.svelte) keep the
 original full-resolution image URL; the gallery mounts only the active slide and
 its immediate neighbors. Selecting an uploaded image or tool preview opens the
