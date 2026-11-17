@@ -730,6 +730,10 @@ area's record next to that area's schema, and
 - `Images`, the payload reads and inserts of `sdk/images` on the `images` table:
   [`daemon/images`](../src/albedo/daemon/images.gleam). Core's own writes, such
   as `images.externalize`, use the same insertion.
+- `Requests`, the reads of `sdk/request_history` on `provider_requests`:
+  [`daemon/requests`](../src/albedo/daemon/requests.gleam), whose `last_turn`
+  selects the turn through the same statement. `request_history.LastTurn` names
+  `core_tables.LastTurn`.
 
 The operations reach SDK code through the storage handle, so there is one path.
 The host starts the store with the record (`store.start(path, schema, tables)`),
@@ -1041,15 +1045,14 @@ which only a transcript row names. Finding another session's ID still takes a
 
 A callback that holds a connection, from `storage.snapshot`, `storage.query`, or
 a plugin that receives one, has no handle to check. So the readers that take a
-connection and read a session's stored data are core's alone. Most live in core,
+connection and read a session's stored data are core's alone. They live in core,
 such as `session_rows.read_info` and `transcript_rows.snapshot`, which extension
-code cannot import. The ones still in the SDK or the kernel,
-`request_history.last_turn_in`, and `journal.traces_in` and `session_hashes`,
-are refused in extension code by the `albedo_extension_raw_store` lint. Read
-through their handle-taking counterparts, such as `history.get`,
-`history.snapshot`, or `request_history.last_turn`. A transfer export collects
-the images that the moved sessions' kernel cells name in core
-(`transfers.cell_images`), not in the kernel's transfer adapter.
+code cannot import. The kernel's `journal.traces_in` and `session_hashes` are
+refused in extension code by the `albedo_extension_raw_store` lint. Read through
+their handle-taking counterparts, such as `history.get`, `history.snapshot`, or
+`request_history.last_turn`. A transfer export collects the images that the
+moved sessions' kernel cells name in core (`transfers.cell_images`), not in the
+kernel's transfer adapter.
 
 `History` is separate from `Sessions` so that discovery does not imply reading.
 `links` and `worktrees` list sessions and their metadata but read no transcript.

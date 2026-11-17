@@ -1,14 +1,13 @@
 //// Request identities and the observation needed to bound a memory to the
-//// completed model call. The daemon records provider request rows.
+//// completed model call. The daemon records provider request rows and runs
+//// every statement on them (`core_tables.Requests`); these reads check the
+//// caller's session rule first.
 
+import albedo/harness/sdk/core_tables
 import albedo/harness/sdk/storage
-import albedo/harness/sdk/store
 import gleam/dict.{type Dict}
-import gleam/dynamic/decode
-import gleam/json
-import gleam/option.{type Option, None, Some}
+import gleam/option.{type Option}
 import gleam/result
-import sqlight
 
 /// What makes cache analysis possible without storing requests: the request
 /// head (instructions and tools) as a hash, how many projected inputs the
@@ -27,8 +26,11 @@ pub type Prefix {
   )
 }
 
-pub type LastTurn {
-  LastTurn(seq: Option(Int), head_hash: String, inputs: Int)
+pub type LastTurn =
+  core_tables.LastTurn
+
+fn rows(ledger: storage.Storage) -> core_tables.Requests {
+  storage.core(ledger).requests
 }
 
 /// The latest successful turn attached to the transcript, with its exact input
@@ -38,15 +40,7 @@ pub fn last_turn(
   session: String,
 ) -> Result(Option(LastTurn), String) {
   use _ <- result.try(permitted(ledger, "last_turn", session))
-  storage.snapshot(
-    ledger,
-    last_turn_in(_, session, "seq,head_hash,inputs", {
-      use seq <- decode.field(0, decode.optional(decode.int))
-      use head_hash <- decode.field(1, decode.string)
-      use inputs <- decode.field(2, decode.int)
-      decode.success(LastTurn(seq, head_hash, inputs))
-    }),
-  )
+  storage.snapshot(ledger, rows(ledger).last_turn(_, session))
 }
 
 /// The output tokens the provider reported for each of `session`'s calls
@@ -57,48 +51,8 @@ pub fn outputs(
   ids: List(Int),
 ) -> Result(Dict(Int, Int), String) {
   use _ <- result.try(permitted(ledger, "outputs", session))
-  storage.read(
-    ledger,
-    "SELECT id,output_tokens FROM provider_requests WHERE session=? AND output_tokens IS NOT NULL AND id IN (SELECT value FROM json_each(?))",
-    [
-      sqlight.text(session),
-      sqlight.text(json.to_string(json.array(ids, json.int))),
-    ],
-    {
-      use id <- decode.field(0, decode.int)
-      use tokens <- decode.field(1, decode.int)
-      decode.success(#(id, tokens))
-    },
-  )
+  storage.reading(ledger, rows(ledger).outputs(_, session, ids))
   |> result.map(dict.from_list)
-}
-
-/// The session's latest completed turn call whose response the transcript
-/// holds, read on the caller's connection as `columns` decoded by `row`.
-/// The daemon reads its full request row through this same selection.
-/// Only core calls this: it reads through a raw connection, which no
-/// capability check covers, so the `albedo_extension_raw_store` lint
-/// refuses it in extension code.
-pub fn last_turn_in(
-  db: sqlight.Connection,
-  session: String,
-  columns: String,
-  row: decode.Decoder(a),
-) -> Result(Option(a), String) {
-  store.rows(
-    db,
-    "SELECT "
-      <> columns
-      <> " FROM provider_requests WHERE session=? AND kind='turn' AND outcome='ok' AND seq IS NOT NULL ORDER BY id DESC LIMIT 1",
-    [sqlight.text(session)],
-    row,
-  )
-  |> result.map(fn(rows) {
-    case rows {
-      [] -> None
-      [turn, ..] -> Some(turn)
-    }
-  })
 }
 
 /// `storage.permit_session` for this module's `function`, which reads

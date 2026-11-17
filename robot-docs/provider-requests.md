@@ -37,8 +37,10 @@ do not prove a provider cache hit.
 [`page`](../src/albedo/daemon/requests.gleam) reads session rows with an ID
 cursor and time filter. `requests.last_turn` reads the latest completed turn row
 whose transcript sequence is attached, with the background calls that repeated
-its prefix. It selects that turn through `request_history.last_turn_in`, which
-also serves the narrower `request_history.last_turn` that extensions use. The
+its prefix. It selects that turn through the same statement as the narrower
+`request_history.last_turn` that extensions use, which reads it through core's
+`Requests` operations
+([core table operations](extensions.md#core-table-operations)). The
 [session HTTP handler](../src/albedo/daemon/http_sessions.gleam) exposes the
 request listing. The
 [usage-hours migration](../src/albedo/daemon/migrations/usage_hours.gleam)

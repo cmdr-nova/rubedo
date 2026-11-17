@@ -5,6 +5,7 @@
 import albedo/daemon/family
 import albedo/daemon/images
 import albedo/daemon/mail
+import albedo/daemon/requests
 import albedo/daemon/session_rows
 import albedo/daemon/transcript_rows
 import albedo/harness/sdk/core_tables
@@ -17,5 +18,6 @@ pub fn tables() -> core_tables.Tables {
     transcript: transcript_rows.operations(),
     mail: mail.operations(),
     images: images.operations(),
+    requests: requests.operations(),
   )
 }

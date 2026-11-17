@@ -37,6 +37,7 @@ pub type Tables {
     transcript: Transcript,
     mail: Mail,
     images: Images,
+    requests: Requests,
   )
 }
 
@@ -249,4 +250,24 @@ pub type Images {
 pub type Payload {
   Bytes(BitArray)
   Text(String)
+}
+
+/// Reads of core's `provider_requests` table, which records each model call.
+pub type Requests {
+  Requests(
+    /// The session's latest completed turn call whose response the
+    /// transcript holds.
+    last_turn: fn(Connection, String) -> Result(Option(LastTurn), String),
+    /// The output tokens each listed call of the session reported, as
+    /// `#(id, tokens)`; a call that reported none is left out.
+    outputs: fn(Connection, String, List(Int)) ->
+      Result(List(#(Int, Int)), String),
+  )
+}
+
+/// A turn call's transcript sequence and its exact input identity: the hash
+/// of its request head and how many projected inputs it carried.
+/// `sdk/request_history` names it `request_history.LastTurn`.
+pub type LastTurn {
+  LastTurn(seq: Option(Int), head_hash: String, inputs: Int)
 }

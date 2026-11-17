@@ -14,6 +14,7 @@ import albedo_clock
 
 import albedo/daemon/stream_trace
 import albedo/harness/sdk/compaction
+import albedo/harness/sdk/core_tables
 import albedo/harness/sdk/request_history.{Prefix}
 import albedo/harness/sdk/store
 import albedo_bytes/scalars
@@ -520,6 +521,70 @@ pub fn page(
   })
 }
 
+/// The reads `core_store.tables` gathers for `sdk/request_history`, which
+/// checks a caller's session rule before it calls them.
+pub fn operations() -> core_tables.Requests {
+  core_tables.Requests(last_turn: last_turn_identity, outputs:)
+}
+
+fn last_turn_identity(
+  db: sqlight.Connection,
+  session: String,
+) -> Result(Option(core_tables.LastTurn), String) {
+  last_turn_in(db, session, "seq,head_hash,inputs", {
+    use seq <- decode.field(0, decode.optional(decode.int))
+    use head_hash <- decode.field(1, decode.string)
+    use inputs <- decode.field(2, decode.int)
+    decode.success(core_tables.LastTurn(seq, head_hash, inputs))
+  })
+}
+
+fn outputs(
+  db: sqlight.Connection,
+  session: String,
+  ids: List(Int),
+) -> Result(List(#(Int, Int)), String) {
+  store.rows(
+    db,
+    "SELECT id,output_tokens FROM provider_requests WHERE session=? AND output_tokens IS NOT NULL AND id IN (SELECT value FROM json_each(?))",
+    [
+      sqlight.text(session),
+      sqlight.text(json.to_string(json.array(ids, json.int))),
+    ],
+    {
+      use id <- decode.field(0, decode.int)
+      use tokens <- decode.field(1, decode.int)
+      decode.success(#(id, tokens))
+    },
+  )
+}
+
+/// The session's latest completed turn call whose response the transcript
+/// holds, read on the caller's connection as `columns` decoded by `row`.
+/// `last_turn` reads its full row through this selection, and
+/// `sdk/request_history` its identity.
+fn last_turn_in(
+  db: sqlight.Connection,
+  session: String,
+  columns: String,
+  row: decode.Decoder(a),
+) -> Result(Option(a), String) {
+  store.rows(
+    db,
+    "SELECT "
+      <> columns
+      <> " FROM provider_requests WHERE session=? AND kind='turn' AND outcome='ok' AND seq IS NOT NULL ORDER BY id DESC LIMIT 1",
+    [sqlight.text(session)],
+    row,
+  )
+  |> result.map(fn(rows) {
+    case rows {
+      [] -> None
+      [turn, ..] -> Some(turn)
+    }
+  })
+}
+
 /// The session's latest completed turn call whose response the transcript
 /// holds, with the background calls since then that repeated its prefix
 /// (cache-warming pings), oldest first.
@@ -528,12 +593,7 @@ pub fn last_turn(
   session: String,
 ) -> Result(Option(#(Row, List(Row))), String) {
   store.snapshot(database, fn(db) {
-    use turn <- result.try(request_history.last_turn_in(
-      db,
-      session,
-      columns,
-      row_decoder(),
-    ))
+    use turn <- result.try(last_turn_in(db, session, columns, row_decoder()))
     case turn {
       None -> Ok(None)
       Some(turn) -> {

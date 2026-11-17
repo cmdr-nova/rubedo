@@ -378,7 +378,7 @@ pub fn main() {
     root,
     extension_raw_store.rule,
     "alpha/raw.gleam",
-    "import albedo/harness/sdk/request_history.{last_turn_in}\npub fn go(db) { last_turn_in(db) }",
+    "import albedo/harness/kernel/journal.{session_hashes}\nimport albedo/harness/sdk/request_history\npub fn go(db, s) { #(session_hashes, request_history.last_turn(s, \"b\")) }",
     1,
   )
   check(

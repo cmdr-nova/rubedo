@@ -183,10 +183,12 @@ reads modules under `src/albedo/harness/extensions`. It flags an import of
 `ledger`, which returns the shared store, and `core`, which returns the
 operations over core's tables. It flags the SDK readers that take a raw
 connection and read a session's stored data, which its `host_readers` constant
-lists: `request_history.last_turn_in`, and `journal.traces_in` and
-`session_hashes`. No capability check covers a connection. It finds them all
-qualified under any alias, imported unqualified, or referenced as a value. It
-flags `owned_by` from that module outside the public feature modules that
+lists: the kernel's `journal.traces_in` and `session_hashes`. The SDK has none
+left: its readers of core's tables take the handle, and core's own raw readers
+live in `albedo/daemon`, which extension code cannot import. No capability check
+covers a connection. It finds them all qualified under any alias, imported
+unqualified, or referenced as a value. It flags `owned_by` from that module
+outside the public feature modules that
 [`extension_cross_import`](../tools/lint/src/albedo_lint/rules/extension_cross_import.gleam)
 lists.
 
