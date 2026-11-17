@@ -1,10 +1,10 @@
 //// Converts durable provider output into the portable model-input subset.
 //// Raw replay remains untouched only for the provider/protocol that produced it.
 
-import albedo/harness/sdk/message_content as events
-import albedo/harness/sdk/transcript
 import albedo_model as types
 import albedo_model/replay
+import albedo_sdk/message_content as events
+import albedo_sdk/transcript
 import gleam/dict.{type Dict}
 import gleam/dynamic
 import gleam/dynamic/decode

@@ -5,8 +5,8 @@
 import albedo/harness/extensions/mcp/catalogue
 import albedo/harness/extensions/mcp/endpoint.{type Endpoint, type Owners}
 import albedo/harness/extensions/mcp/servers
-import albedo/harness/sdk/capabilities
 import albedo_protect
+import albedo_sdk/capabilities
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/list

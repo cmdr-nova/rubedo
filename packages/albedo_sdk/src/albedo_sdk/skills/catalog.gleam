@@ -2,8 +2,8 @@
 
 import albedo_env
 
-import albedo/harness/sdk/priv
-import albedo/harness/sdk/skills/files
+import albedo_sdk/priv
+import albedo_sdk/skills/files
 import gleam/bit_array
 import gleam/json
 import gleam/list

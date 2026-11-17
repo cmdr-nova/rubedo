@@ -2,8 +2,8 @@
 //// session is deleted. A session's catalog bounds how many names it can
 //// load, so a session holds at most a few hundred rows.
 
-import albedo/harness/sdk/skills/catalog
 import albedo_clock
+import albedo_sdk/skills/catalog
 import albedo_sdk/storage
 import gleam/dynamic/decode
 import gleam/json

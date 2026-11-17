@@ -85,8 +85,8 @@ as a terminal emulator. Frames count scalars, including combining marks and
 joiners, independently. Nonpositive advance, width, or row count, or a frame
 with no cells, returns no pages. `render_frames` writes every missing chunk to
 one scratch directory and renders them in one
-[`sdk/renderer`](../packages/albedo_sdk/src/albedo/harness/sdk/renderer.gleam)
-run. Input names sort in chunk order. `sdk/renderer` finds the binary, sets the
+[`sdk/renderer`](../packages/albedo_sdk/src/albedo_sdk/renderer.gleam) run.
+Input names sort in chunk order. `sdk/renderer` finds the binary, sets the
 30-second timeout and runs it through
 [`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam).
 
@@ -200,10 +200,9 @@ tool-output images with a marker while retaining their text. Unreferenced
 payloads are then released. User uploads are excluded from that cleanup. The
 same module implements age-based tool-image expiry, and runs the payload reads
 and inserts that
-[`sdk/images`](../packages/albedo_sdk/src/albedo/harness/sdk/images.gleam)
-exposes ([core table operations](extensions.md#core-table-operations)). A
-transcript row or a saved summary does not guarantee continued access to an
-image payload.
+[`sdk/images`](../packages/albedo_sdk/src/albedo_sdk/images.gleam) exposes
+([core table operations](extensions.md#core-table-operations)). A transcript row
+or a saved summary does not guarantee continued access to an image payload.
 
 ## Related pages
 

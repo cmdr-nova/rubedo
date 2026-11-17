@@ -5,19 +5,19 @@
 //// once, in albedo-render, and the copy is appended as an image fit row (see
 //// transcript.ImageFit): loading the history swaps it in for every earlier
 //// occurrence, so the transcript alone says what each request carried.
-//// `albedo/harness/sdk/image_fit` applies fit rows when history is read.
+//// `albedo_sdk/image_fit` applies fit rows when history is read.
 ////
 //// TODO: a fit is permanent, so a switch back to a looser provider keeps the
 //// copy. Fitting per edge would record the edge on the row and apply a fit
 //// only while the provider needs it, which also needs the limit each request
 //// ran under in the transcript.
 
-import albedo/harness/sdk/image
-import albedo/harness/sdk/image_fit
-import albedo/harness/sdk/renderer
-import albedo/harness/sdk/transcript
 import albedo_model as types
+import albedo_sdk/image
+import albedo_sdk/image_fit
 import albedo_sdk/note
+import albedo_sdk/renderer
+import albedo_sdk/transcript
 import gleam/int
 import gleam/list
 import gleam/option

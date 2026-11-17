@@ -7,17 +7,17 @@ See [skills extension](../src/albedo/harness/extensions/skills/extension.gleam).
 The skills catalog is part of the SDK. It is the type behind the per-session
 `skills` configuration, which the daemon handles beside `instructions` and
 `mcp`. The modules under
-[sdk/skills](../packages/albedo_sdk/src/albedo/harness/sdk/skills) own the
-catalog, frontmatter policy, prompt mentions, and the native scanner. The
-extension owns session preparation, load records, the loads service, and Python
-bindings. Core code must not import the extension's modules. The skill command
-argument list is `command.skill_arguments` in
+[sdk/skills](../packages/albedo_sdk/src/albedo_sdk/skills) own the catalog,
+frontmatter policy, prompt mentions, and the native scanner. The extension owns
+session preparation, load records, the loads service, and Python bindings. Core
+code must not import the extension's modules. The skill command argument list is
+`command.skill_arguments` in
 [command.gleam](../packages/albedo_sdk/src/albedo_sdk/command.gleam), shared by
 the extension and the daemon's input catalog.
 
 ## Discovery
 
-[`catalog.scan_at`](../packages/albedo_sdk/src/albedo/harness/sdk/skills/catalog.gleam)
+[`catalog.scan_at`](../packages/albedo_sdk/src/albedo_sdk/skills/catalog.gleam)
 scans workspace, user, and built-in sources. It reads the workspace's project
 skills from the directory its `readable` argument answers. The extension passes
 its preparation's `project_files`, which the host answers with core's
@@ -42,9 +42,9 @@ Each candidate needs a regular `SKILL.md`. Its declared name must match the
 installed directory name. Earlier valid candidates take precedence over later
 duplicates. Symlinks resolve before the file is read. Root order, filesystem
 discovery, and selection identity belong to
-[`skills/files`](../packages/albedo_sdk/src/albedo/harness/sdk/skills/files.gleam).
+[`skills/files`](../packages/albedo_sdk/src/albedo_sdk/skills/files.gleam).
 
-[`frontmatter`](../packages/albedo_sdk/src/albedo/harness/sdk/skills/frontmatter.gleam)
+[`frontmatter`](../packages/albedo_sdk/src/albedo_sdk/skills/frontmatter.gleam)
 owns frontmatter extraction and metadata validation for both discovery and
 selected-skill revalidation. The closing delimiter must fit within 65,536 bytes,
 including the delimiter lines and their counted newlines. CRLF delimiters are
@@ -68,7 +68,7 @@ well-formed metadata fields are ignored.
 `await skills.read(name, resource="SKILL.md", offset=0, limit=16384)` reads a
 bounded page with `content`, `next_offset`, and `truncated`. Failures raise
 `SkillsError`. See [skills.py](../priv/python/albedo_plugins/skills.py) and
-[catalog.gleam](../packages/albedo_sdk/src/albedo/harness/sdk/skills/catalog.gleam).
+[catalog.gleam](../packages/albedo_sdk/src/albedo_sdk/skills/catalog.gleam).
 
 The resource reader accepts at most 65,536 bytes per page and rejects resources
 larger than 16 MiB. After the existing selected-skill identity, path resolution,
@@ -77,13 +77,13 @@ and regular-file checks, it uses
 bounded byte I/O. The shared helper does not replace those checks. A read error
 returns a resource error, and EOF returns empty bytes. The response includes its
 encoding and total size. See `read_resource` in
-[files.gleam](../packages/albedo_sdk/src/albedo/harness/sdk/skills/files.gleam).
+[files.gleam](../packages/albedo_sdk/src/albedo_sdk/skills/files.gleam).
 
 Each cataloged skill has a slash command. A reserved command name uses
 `/skill:<name>`. A user invocation submits an activation as a turn. A model
 command invocation returns activation data. See `command_name` in
-[catalog.gleam](../packages/albedo_sdk/src/albedo/harness/sdk/skills/catalog.gleam)
-and `skill_command` in
+[catalog.gleam](../packages/albedo_sdk/src/albedo_sdk/skills/catalog.gleam) and
+`skill_command` in
 [extension.gleam](../src/albedo/harness/extensions/skills/extension.gleam).
 
 ## Trust and execution
@@ -100,7 +100,7 @@ loads, but a recording failure does not prevent a load. See `instructions`,
 `record`, and `skill_command` in
 [extension.gleam](../src/albedo/harness/extensions/skills/extension.gleam) and
 the activation preamble in
-[catalog.gleam](../packages/albedo_sdk/src/albedo/harness/sdk/skills/catalog.gleam).
+[catalog.gleam](../packages/albedo_sdk/src/albedo_sdk/skills/catalog.gleam).
 
 ## Related pages
 

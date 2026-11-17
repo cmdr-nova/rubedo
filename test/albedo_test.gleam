@@ -1,6 +1,6 @@
 import albedo/harness/host_install
-import albedo/harness/sdk/priv
 import albedo_ports/subprocess
+import albedo_sdk/priv
 import gleam/int
 import gleam/io
 import gleam/option.{None}

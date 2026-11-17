@@ -85,7 +85,7 @@ transcript, as typed operations the store carries
 ([core table operations](extensions.md#core-table-operations)). Core code that
 already holds a connection calls them directly, such as `session_rows.read_info`
 and `transcript_rows.snapshot`. The stored row format lives in
-[`sdk/transcript_codec`](../packages/albedo_sdk/src/albedo/harness/sdk/transcript_codec.gleam).
+[`sdk/transcript_codec`](../packages/albedo_sdk/src/albedo_sdk/transcript_codec.gleam).
 Transcript writes stay in
 [`conversation.gleam`](../src/albedo/daemon/conversation.gleam). Extensions that
 index transcript rows by position follow a fork or a cut through

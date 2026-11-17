@@ -67,8 +67,6 @@ import albedo/harness/loop
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
 import albedo/harness/runtime/state as runtime_state
-import albedo/harness/sdk/location
-import albedo/harness/sdk/transcript
 import albedo/harness/ssh
 import albedo_model as types
 import albedo_model/size
@@ -80,8 +78,10 @@ import albedo_sdk/command
 import albedo_sdk/compaction
 import albedo_sdk/extension
 import albedo_sdk/history as stored_history
+import albedo_sdk/location
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sdk/transcript
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto

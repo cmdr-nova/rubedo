@@ -1,10 +1,10 @@
 //// Optional request-history projection, not a transcript rewrite.
 
-import albedo/harness/sdk/image_codec
 import albedo_bytes/scalars
 import albedo_model as types
 import albedo_model/reasoning
 import albedo_model/size
+import albedo_sdk/image_codec
 import albedo_sdk/note
 import albedo_sdk/storage
 import albedo_sdk/store

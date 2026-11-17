@@ -1,7 +1,7 @@
-import albedo/harness/sdk/local_command.{type Runner}
-import albedo/harness/sdk/location
-import albedo/harness/sdk/worktree
 import albedo_sdk/extension
+import albedo_sdk/local_command.{type Runner}
+import albedo_sdk/location
+import albedo_sdk/worktree
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result

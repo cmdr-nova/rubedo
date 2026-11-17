@@ -8,13 +8,13 @@ import albedo/daemon/operations
 import albedo/daemon/refusal
 import albedo/daemon/session/creation
 import albedo/daemon/uploads
-import albedo/harness/sdk/location
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_json
 import albedo_sdk/context_limits
 import albedo_sdk/editor_mcp
 import albedo_sdk/http_api as sdk_http_api
+import albedo_sdk/location
 import gleam/bit_array
 import gleam/bool
 import gleam/crypto

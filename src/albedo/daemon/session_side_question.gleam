@@ -10,7 +10,6 @@ import albedo/daemon/turn
 import albedo/daemon/usage
 import albedo/harness/loop
 import albedo/harness/runtime
-import albedo/harness/sdk/transcript
 import albedo_bytes/ids
 import albedo_model as types
 import albedo_sdk/history
@@ -18,6 +17,7 @@ import albedo_sdk/note
 import albedo_sdk/profiles as configuration
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sdk/transcript
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/list

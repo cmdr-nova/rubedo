@@ -7,7 +7,6 @@
 
 import albedo/daemon/disk
 import albedo/harness/languages.{type Language}
-import albedo/harness/sdk/location
 import albedo/harness/ssh
 import albedo/harness/vcs
 import albedo_bytes/scalars
@@ -15,6 +14,7 @@ import albedo_env
 import albedo_file
 import albedo_file/info as file_info
 import albedo_sdk/hosts
+import albedo_sdk/location
 import gleam/bit_array
 import gleam/bool
 import gleam/dict.{type Dict}

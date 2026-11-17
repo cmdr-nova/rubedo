@@ -3,10 +3,6 @@ import albedo/harness/extensions/claude/accounts as claude_accounts
 import albedo/harness/extensions/claude/billing
 import albedo/harness/extensions/claude/wire
 import albedo/harness/loop
-import albedo/harness/sdk/message_content as events
-import albedo/harness/sdk/projection
-import albedo/harness/sdk/python_repair
-import albedo/harness/sdk/transcript
 import albedo_anthropic/schema as schemas
 import albedo_anthropic/stream as messages_stream
 import albedo_http/body as request_body
@@ -16,6 +12,10 @@ import albedo_model_stream.{type Reducer}
 import albedo_openai
 import albedo_openai/request
 import albedo_sdk/extension
+import albedo_sdk/message_content as events
+import albedo_sdk/projection
+import albedo_sdk/python_repair
+import albedo_sdk/transcript
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic.{type Dynamic}

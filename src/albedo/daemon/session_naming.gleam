@@ -16,7 +16,6 @@ import albedo/daemon/session_state.{type State, State, TitleJob}
 import albedo/daemon/turn
 import albedo/harness/loop
 import albedo/harness/runtime
-import albedo/harness/sdk/message_content
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_model as types
@@ -24,6 +23,7 @@ import albedo_openai
 import albedo_protect
 import albedo_sdk/command
 import albedo_sdk/history
+import albedo_sdk/message_content
 import albedo_sdk/profiles as configuration
 import albedo_sdk/storage
 import albedo_sdk/store

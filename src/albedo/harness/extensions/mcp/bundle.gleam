@@ -13,9 +13,9 @@ import albedo/harness/extensions/mcp/preparation.{type Joined}
 import albedo/harness/extensions/mcp/secrets
 import albedo/harness/extensions/mcp/servers
 import albedo/harness/extensions/mcp/watcher.{type Watcher}
-import albedo/harness/sdk/capabilities
 import albedo_clock
 import albedo_protect
+import albedo_sdk/capabilities
 import albedo_sdk/editor_mcp
 import albedo_sdk/extension
 import gleam/dynamic.{type Dynamic}

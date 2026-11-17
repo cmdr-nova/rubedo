@@ -4,7 +4,7 @@
 //// case; here each boundary is one direct read.
 
 import albedo/daemon/folders
-import albedo/harness/sdk/location
+import albedo_sdk/location
 import gleam/string
 
 @external(erlang, "albedo_runtime_test_support", "temporary_workspace")

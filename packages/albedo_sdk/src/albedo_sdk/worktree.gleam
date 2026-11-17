@@ -11,10 +11,10 @@
 //// claims a directory, and which session occupies a worktree. It hands
 //// each provider callback the runner it runs commands through.
 
-import albedo/harness/sdk/local_command
-import albedo/harness/sdk/location
 import albedo_bytes/scalars
 import albedo_file
+import albedo_sdk/local_command
+import albedo_sdk/location
 import albedo_sdk/storage
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}

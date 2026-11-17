@@ -5,12 +5,12 @@
 //// hashes it references. Regenerate it only from a codec that is known to
 //// match the rows earlier daemons wrote.
 
-import albedo/harness/sdk/image_codec
-import albedo/harness/sdk/transcript
-import albedo/harness/sdk/transcript_codec
 import albedo_bytes/digest
 import albedo_bytes/term_codec
 import albedo_model as types
+import albedo_sdk/image_codec
+import albedo_sdk/transcript
+import albedo_sdk/transcript_codec
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

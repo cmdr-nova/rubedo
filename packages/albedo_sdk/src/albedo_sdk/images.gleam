@@ -5,9 +5,9 @@
 //// elision stay with the daemon, which also runs every statement on the table
 //// (`core_tables.Images`).
 
-import albedo/harness/sdk/image_codec
 import albedo_model as types
 import albedo_sdk/core_tables.{Bytes, Text}
+import albedo_sdk/image_codec
 import albedo_sdk/storage
 import gleam/option.{Some}
 import gleam/result

@@ -5,12 +5,12 @@
 //// capability `capability` builds.
 
 import albedo/harness/local_run
-import albedo/harness/sdk/local_command
-import albedo/harness/sdk/location.{
-  type Failure, type Location, Invalid, Local, Remote, Unavailable,
-}
 import albedo/harness/ssh
 import albedo_sdk/hosts
+import albedo_sdk/local_command
+import albedo_sdk/location.{
+  type Failure, type Location, Invalid, Local, Remote, Unavailable,
+}
 import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/json.{type Json}

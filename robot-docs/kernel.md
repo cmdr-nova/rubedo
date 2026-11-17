@@ -51,7 +51,7 @@ The modules in that directory divide the work as follows:
   `python` tool: its schema, its instructions, a call's journaled execution, and
   the recovery of an interrupted call. Cell source that shows token-stream
   corruption is elided from replay before a model sees it again:
-  [`sdk/python_repair`](../packages/albedo_sdk/src/albedo/harness/sdk/python_repair.gleam)
+  [`sdk/python_repair`](../packages/albedo_sdk/src/albedo_sdk/python_repair.gleam)
   owns the verdict and the note, the loop applies it (`loop.replay_repair`) to
   the history it projects and the calls it sends back, and
   [`replay.rewrite_tool_input`](../packages/albedo_model/src/albedo_model/replay.gleam)

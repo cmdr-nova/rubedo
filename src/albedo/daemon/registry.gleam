@@ -50,7 +50,6 @@ import albedo/harness/kernel as python
 import albedo/harness/kernel/link
 import albedo/harness/kernel/migrations/cell_images
 import albedo/harness/runtime
-import albedo/harness/sdk/location
 import albedo_model as types
 import albedo_process/registry as keyed
 import albedo_protect
@@ -58,6 +57,7 @@ import albedo_sdk/credentials
 import albedo_sdk/extension
 import albedo_sdk/follow
 import albedo_sdk/history as stored_history
+import albedo_sdk/location
 import albedo_sdk/migration
 import albedo_sdk/oauth
 import albedo_sdk/profiles as configuration

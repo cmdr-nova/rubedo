@@ -4,7 +4,6 @@
 import albedo/harness/extensions/opencode_go/accounts
 import albedo/harness/extensions/opencode_go/catalog
 import albedo/harness/extensions/opencode_go/wire
-import albedo/harness/sdk/usage_feed
 import albedo_clock
 import albedo_model as types
 import albedo_sdk/credentials
@@ -13,6 +12,7 @@ import albedo_sdk/key_accounts
 import albedo_sdk/key_environment.{type KeyEnvironment}
 import albedo_sdk/oauth
 import albedo_sdk/rotation
+import albedo_sdk/usage_feed
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int

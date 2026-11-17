@@ -2,15 +2,15 @@
 
 import albedo/harness/capability_preferences
 import albedo/harness/project_files
-import albedo/harness/sdk/capabilities
-import albedo/harness/sdk/file_fingerprint
-import albedo/harness/sdk/priv
 import albedo_bytes/digest
 import albedo_bytes/term_codec
 import albedo_env
 import albedo_file
 import albedo_file/info as file_info
 import albedo_protect
+import albedo_sdk/capabilities
+import albedo_sdk/file_fingerprint
+import albedo_sdk/priv
 import albedo_sdk/settings
 import albedo_sdk/storage
 import gleam/bit_array

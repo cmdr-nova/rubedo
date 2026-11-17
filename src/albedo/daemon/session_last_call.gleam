@@ -11,10 +11,10 @@ import albedo/daemon/session_provider
 import albedo/daemon/session_state
 import albedo/harness/loop
 import albedo/harness/runtime
-import albedo/harness/sdk/transcript
 import albedo_model as types
 import albedo_sdk/compaction
 import albedo_sdk/extension
+import albedo_sdk/transcript
 import gleam/bool
 import gleam/list
 import gleam/option.{type Option, None, Some}

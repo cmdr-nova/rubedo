@@ -22,10 +22,9 @@ import albedo/harness/kernel/jobs
 import albedo/harness/kernel/journal
 import albedo/harness/kernel/resources
 import albedo/harness/locations
-import albedo/harness/sdk/capabilities
-import albedo/harness/sdk/transcript
 import albedo/harness/worktree
 import albedo_model as types
+import albedo_sdk/capabilities
 import albedo_sdk/capability
 import albedo_sdk/command
 import albedo_sdk/extension
@@ -45,6 +44,7 @@ import albedo_sdk/sessions
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/tool
+import albedo_sdk/transcript
 import albedo_sdk/transfer
 import gleam/bit_array
 import gleam/bytes_tree

@@ -2,11 +2,11 @@
 
 import albedo/harness/capability_preferences
 import albedo/harness/instruction_files
-import albedo/harness/sdk/capabilities
-import albedo/harness/sdk/skills/catalog as skills
 import albedo_bytes/digest
 import albedo_bytes/term_codec
+import albedo_sdk/capabilities
 import albedo_sdk/extension
+import albedo_sdk/skills/catalog as skills
 import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/bit_array

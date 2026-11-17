@@ -15,7 +15,6 @@
 //// Pruning spares every claimed copy, and claims and pruning take the same
 //// lock, so a boot never starts from a copy that pruning is removing.
 
-import albedo/harness/sdk/priv
 import albedo_bytes/digest
 import albedo_bytes/scalars
 import albedo_clock
@@ -23,6 +22,7 @@ import albedo_env/log
 import albedo_file
 import albedo_file/info as file_info
 import albedo_ports/subprocess
+import albedo_sdk/priv
 import albedo_sdk/settings
 import gleam/bit_array
 import gleam/crypto

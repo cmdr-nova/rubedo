@@ -12,13 +12,13 @@ import albedo/daemon/session_state
 import albedo/daemon/tool_results
 import albedo/harness/loop
 import albedo/harness/runtime
-import albedo/harness/sdk/message_content
-import albedo/harness/sdk/projection
-import albedo/harness/sdk/transcript
 import albedo_model as types
 import albedo_sdk/history
+import albedo_sdk/message_content
+import albedo_sdk/projection
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sdk/transcript
 import gleam/erlang/process
 import gleam/int
 import gleam/list

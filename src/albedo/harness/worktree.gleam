@@ -11,18 +11,18 @@
 
 import albedo/daemon/bus
 import albedo/harness/local_run
-import albedo/harness/sdk/location
-import albedo/harness/sdk/worktree.{
-  type Provider, type Repo, type VcsEntry, type Worktree, CreateSpec, Repo,
-  Worktree,
-} as contract
 import albedo_bytes/digest
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_sdk/follow
+import albedo_sdk/location
 import albedo_sdk/settings
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sdk/worktree.{
+  type Provider, type Repo, type VcsEntry, type Worktree, CreateSpec, Repo,
+  Worktree,
+} as contract
 import gleam/bit_array
 import gleam/bool
 import gleam/dynamic/decode

@@ -142,8 +142,8 @@ Do not make core depend on extension internals. Daemon, harness, and SDK modules
 reach extension behavior through plugin contracts in the active composition. The
 kernel runtime under [`albedo/harness/kernel`](../src/albedo/harness/kernel) is
 core-owned, and the skills catalog under
-[`albedo/harness/sdk/skills/`](../packages/albedo_sdk/src/albedo/harness/sdk/skills)
-is SDK-owned. Extensions import only the parts the
+[`albedo_sdk/skills/`](../packages/albedo_sdk/src/albedo_sdk/skills) is
+SDK-owned. Extensions import only the parts the
 [SDK import contract](extensions.md#sdk-imports-and-native-bindings) allows.
 
 Keep discovery read-only. A catalog read must not boot Python, allocate managed

@@ -210,7 +210,7 @@ polled for quota. Do not import a provider extension from core to reach the same
 behavior.
 
 - `QuotaPlugin` contributes a
-  [`usage_feed.Source`](../packages/albedo_sdk/src/albedo/harness/sdk/usage_feed.gleam).
+  [`usage_feed.Source`](../packages/albedo_sdk/src/albedo_sdk/usage_feed.gleam).
   `accounts` lists the extension's sign-in accounts as `Target` values.
   `profile` maps a saved profile that names the extension to one `Target`, or
   `Error(Nil)`. Both receive the runtime's key environment for key account

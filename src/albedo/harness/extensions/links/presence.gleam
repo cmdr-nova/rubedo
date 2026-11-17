@@ -1,6 +1,6 @@
-import albedo/harness/sdk/location
 import albedo_clock
 import albedo_sdk/hosts.{type Hosts}
+import albedo_sdk/location
 import gleam/erlang/process
 import gleam/int
 import gleam/list

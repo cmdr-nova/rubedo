@@ -16,11 +16,11 @@ import albedo/daemon/session_activity
 import albedo/daemon/session_lookup
 import albedo/harness/locations
 import albedo/harness/runtime
-import albedo/harness/sdk/location
 import albedo_sdk/editor_mcp
 import albedo_sdk/extension
 import albedo_sdk/history
 import albedo_sdk/http_api as sdk_http_api
+import albedo_sdk/location
 import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/bytes_tree

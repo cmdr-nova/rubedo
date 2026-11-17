@@ -4,9 +4,9 @@
 //// with the SDK's `collect`. Core callers run commands through `run`, and
 //// the worktree service hands `run` to the worktree providers it calls.
 
-import albedo/harness/sdk/local_command.{type Command, type Outcome}
 import albedo_ports
 import albedo_ports/subprocess
+import albedo_sdk/local_command.{type Command, type Outcome}
 
 /// Run `command`. `Error(Nil)` when its program is not on `PATH`.
 pub fn run(command: Command) -> Result(Outcome, Nil) {

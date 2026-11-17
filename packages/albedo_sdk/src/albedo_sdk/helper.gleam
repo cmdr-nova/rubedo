@@ -10,10 +10,10 @@
 //// opening the port, so a caller that dies at any point cancels the helper.
 //// Cancellation is one NUL byte on the helper's control stream.
 
-import albedo/harness/sdk/host_resources
 import albedo_clock
 import albedo_ports
 import albedo_protect
+import albedo_sdk/host_resources
 import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dynamic.{type Dynamic}

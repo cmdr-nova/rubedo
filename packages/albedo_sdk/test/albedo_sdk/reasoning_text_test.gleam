@@ -3,8 +3,8 @@
 //// the item's `content`, where an answer's text lives too, so the history
 //// read it as thinking and then again as a reply.
 
-import albedo/harness/sdk/message_content
 import albedo_model as types
+import albedo_sdk/message_content
 import gleam/json
 import gleam/option
 import gleeunit/should

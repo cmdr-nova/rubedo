@@ -3,15 +3,15 @@
 //// rendering and paging every such tool repeats. Searching lives in
 //// `albedo_sdk/search`.
 
-import albedo/harness/sdk/message_content
-import albedo/harness/sdk/transcript
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_model as types
 import albedo_sdk/compaction
 import albedo_sdk/extension
 import albedo_sdk/history
+import albedo_sdk/message_content
 import albedo_sdk/storage
+import albedo_sdk/transcript
 import gleam/dict
 import gleam/dynamic/decode
 import gleam/float

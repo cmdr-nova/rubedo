@@ -16,7 +16,6 @@ import albedo/daemon/mail
 import albedo/daemon/relays
 import albedo/daemon/transfers.{type Refusal, Refusal}
 import albedo/daemon/webhook_intake
-import albedo/harness/sdk/location
 import albedo/harness/ssh
 import albedo_clock
 import albedo_process/registry.{type Registry}
@@ -24,6 +23,7 @@ import albedo_sdk/extension
 import albedo_sdk/family
 import albedo_sdk/input
 import albedo_sdk/letter as mail_value
+import albedo_sdk/location
 import albedo_sdk/profiles as configuration
 import albedo_sdk/storage
 import albedo_sdk/store

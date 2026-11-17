@@ -1,7 +1,7 @@
 //// Membership captures and conditional commits share the daemon's durable owner.
 //// Revision triggers track the groups changed by these guarded mutations.
 
-import albedo/harness/sdk/links
+import albedo_sdk/links
 import albedo_sdk/storage
 import albedo_web/etag
 import gleam/dynamic/decode

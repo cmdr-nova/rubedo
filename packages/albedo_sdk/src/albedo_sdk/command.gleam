@@ -12,12 +12,12 @@
 //// `Command(Context)`, which the dispatchers here run with the handle-free
 //// `Context` the host builds for a session.
 
-import albedo/harness/sdk/skills/catalog as skills_catalog
 import albedo_protect
 import albedo_sdk/capability.{type Capability}
 import albedo_sdk/kernel
 import albedo_sdk/queue
 import albedo_sdk/selection
+import albedo_sdk/skills/catalog as skills_catalog
 import albedo_sdk/storage
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode

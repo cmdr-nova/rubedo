@@ -121,11 +121,6 @@ albedo@harness@runtime@admission
 albedo@harness@runtime@boot
 albedo@harness@runtime@measurement
 albedo@harness@runtime@state
-albedo@harness@sdk@host_resources
-albedo@harness@sdk@images
-albedo@harness@sdk@links
-albedo@harness@sdk@usage_feed
-albedo@harness@sdk@worktree
 albedo@harness@settings@projection
 albedo@harness@worktree
 albedo@shared
@@ -156,8 +151,11 @@ albedo_sdk@credentials
 albedo_sdk@extension
 albedo_sdk@family
 albedo_sdk@history
+albedo_sdk@host_resources
 albedo_sdk@http_api
+albedo_sdk@images
 albedo_sdk@key_environment
+albedo_sdk@links
 albedo_sdk@migration
 albedo_sdk@network
 albedo_sdk@network_context
@@ -171,7 +169,9 @@ albedo_sdk@startup
 albedo_sdk@storage
 albedo_sdk@store
 albedo_sdk@transfer
+albedo_sdk@usage_feed
 albedo_sdk@web_search
+albedo_sdk@worktree
 albedo_sigterm
 albedo_sqlite@checkpoint
 albedo_sqlite@readers

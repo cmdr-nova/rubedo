@@ -47,19 +47,19 @@ class HostResourcesTest(unittest.TestCase):
 
     def test_a_vm_without_an_install_gets_typed_errors(self):
         self.run_vm(
-            "none = 'albedo@harness@sdk@host_resources':assets(),"
-            " {error, nil} = 'albedo@harness@sdk@priv':directory(),"
-            " none = 'albedo@harness@sdk@priv':shipped(<<\"skills\">>),"
+            "none = 'albedo_sdk@host_resources':assets(),"
+            " {error, nil} = 'albedo_sdk@priv':directory(),"
+            " none = 'albedo_sdk@priv':shipped(<<\"skills\">>),"
             # No roots, so a TLS client fails its certificate check rather
             # than trusting roots albedo's policy would leave out.
-            " [] = 'albedo@harness@sdk@host_resources':trusted_roots(),"
+            " [] = 'albedo_sdk@host_resources':trusted_roots(),"
             ' Script = {python_script, <<"albedo_discord.py">>, <<"probe">>, [], []},'
             " {error, not_installed} ="
-            "   'albedo@harness@sdk@host_resources':open_python(Script),"
+            "   'albedo_sdk@host_resources':open_python(Script),"
             " {error, not_installed} ="
-            "   'albedo@harness@sdk@host_resources':open_kernel_script(Script),"
+            "   'albedo_sdk@host_resources':open_kernel_script(Script),"
             ' {start_failed, <<"albedo\'s host resources are not installed">>} ='
-            "   'albedo@harness@sdk@helper':run(<<\"albedo_hook_command.py\">>,"
+            "   'albedo_sdk@helper':run(<<\"albedo_hook_command.py\">>,"
             '     <<"probe">>, <<"{}">>, 1000),'
         )
 
@@ -72,8 +72,8 @@ class HostResourcesTest(unittest.TestCase):
             " nil = 'albedo@harness@host_install':install(),"
             " After = 'albedo@harness@extensions':declared(),"
             " true = Before =:= After,"
-            " {some, Assets} = 'albedo@harness@sdk@host_resources':assets(),"
-            " {ok, Assets} = 'albedo@harness@sdk@priv':directory(),"
+            " {some, Assets} = 'albedo_sdk@host_resources':assets(),"
+            " {ok, Assets} = 'albedo_sdk@priv':directory(),"
             " true = filelib:is_dir(Assets),"
         )
 

@@ -8,13 +8,13 @@ import albedo/daemon/conversation
 import albedo/daemon/history
 import albedo/daemon/migrations/transcript_classes
 import albedo/harness/runtime
-import albedo/harness/sdk/image_fit
-import albedo/harness/sdk/transcript
 import albedo_model as types
 import albedo_sdk/compaction
 import albedo_sdk/history as stored_history
+import albedo_sdk/image_fit
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sdk/transcript
 import gleam/bit_array
 import gleam/crypto
 import gleam/dynamic/decode

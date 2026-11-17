@@ -1,11 +1,11 @@
 //// Existing transcript reference and image BLOB migrations, in that order.
 
 import albedo/daemon/migrations/backup as snapshot
-import albedo/harness/sdk/image_codec
-import albedo/harness/sdk/images
-import albedo/harness/sdk/transcript_codec
+import albedo_sdk/image_codec
+import albedo_sdk/images
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sdk/transcript_codec
 import gleam/dynamic/decode
 import gleam/list
 import gleam/result

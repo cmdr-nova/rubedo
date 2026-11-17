@@ -13,11 +13,11 @@ import albedo/daemon/session_state
 import albedo/daemon/tool_progress
 import albedo/daemon/turn
 import albedo/harness/runtime
-import albedo/harness/sdk/projection
-import albedo/harness/sdk/transcript
 import albedo_bytes/scalars
 import albedo_model as types
+import albedo_sdk/projection
 import albedo_sdk/store
+import albedo_sdk/transcript
 import gleam/int
 import gleam/io
 import gleam/json

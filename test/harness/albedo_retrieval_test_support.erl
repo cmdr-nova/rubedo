@@ -13,7 +13,7 @@ measure_locked(Owner, Run) ->
     Patterns = [
         {'albedo_sdk@search', pages, 3},
         {'albedo_sdk@history', read_input, 2},
-        {'albedo@harness@sdk@transcript_codec', sourced_entry, 3}
+        {'albedo_sdk@transcript_codec', sourced_entry, 3}
     ],
     Rows = {'albedo_sdk@store', rows, 4},
     lists:foreach(fun({Module, _, _}) -> {module, Module} = code:ensure_loaded(Module) end, [
@@ -74,7 +74,7 @@ event(
 ) ->
     {counts, Pages, Decoded + 1, Sources, Nodes, Kept, Queries};
 event(
-    {trace, _, call, {'albedo@harness@sdk@transcript_codec', sourced_entry, _}},
+    {trace, _, call, {'albedo_sdk@transcript_codec', sourced_entry, _}},
     {counts, Pages, Decoded, Sources, Nodes, Kept, Queries}
 ) ->
     {counts, Pages, Decoded, Sources + 1, Nodes, Kept, Queries};

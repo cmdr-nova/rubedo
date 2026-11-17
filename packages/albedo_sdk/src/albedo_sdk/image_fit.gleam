@@ -3,8 +3,8 @@
 //// image, so a history read through any row is what the model was sent then.
 //// Producing a fit stays with the daemon's turn loop.
 
-import albedo/harness/sdk/transcript
 import albedo_model as types
+import albedo_sdk/transcript
 import gleam/bit_array
 import gleam/crypto
 import gleam/dict.{type Dict}

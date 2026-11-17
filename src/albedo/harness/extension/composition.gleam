@@ -12,7 +12,6 @@ import albedo/harness/kernel/base
 import albedo/harness/kernel/tool as cell_tool
 import albedo/harness/locations
 import albedo/harness/project_files
-import albedo/harness/sdk/worktree as sdk_worktree
 import albedo/harness/worktree
 import albedo_model as types
 import albedo_protect
@@ -24,6 +23,7 @@ import albedo_sdk/selection
 import albedo_sdk/settings
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sdk/worktree as sdk_worktree
 import gleam/bool
 import gleam/io
 import gleam/list

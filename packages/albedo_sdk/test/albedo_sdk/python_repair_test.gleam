@@ -5,10 +5,10 @@
 //// bytes do not change and a provider's prompt cache still matches. A daemon
 //// scenario sees one shape per provider; this walks them all.
 
-import albedo/harness/sdk/python_repair
 import albedo_json
 import albedo_json/fields
 import albedo_model as types
+import albedo_sdk/python_repair
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json

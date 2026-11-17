@@ -5,7 +5,7 @@
 //// `directory` answers an error and `path` resolves under a relative `priv`
 //// directory instead, while `shipped` answers that there is no such file.
 
-import albedo/harness/sdk/host_resources
+import albedo_sdk/host_resources
 import gleam/erlang/atom.{type Atom}
 import gleam/option.{type Option, None, Some}
 import gleam/string

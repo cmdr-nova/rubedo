@@ -3,8 +3,8 @@
 //// ids the helper's replies answer. Every other line reaches `on_line` raw.
 //// The reader closes its port when the process that opened it exits.
 
-import albedo/harness/sdk/host_resources
 import albedo_ports
+import albedo_sdk/host_resources
 import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dict.{type Dict}

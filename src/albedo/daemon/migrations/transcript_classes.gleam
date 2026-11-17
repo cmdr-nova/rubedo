@@ -1,8 +1,8 @@
 //// Resumable classification of old payloads before session processes start.
 
 import albedo/daemon/conversation
-import albedo/harness/sdk/transcript_codec
 import albedo_sdk/store
+import albedo_sdk/transcript_codec
 import gleam/dynamic/decode
 import gleam/list
 import gleam/result

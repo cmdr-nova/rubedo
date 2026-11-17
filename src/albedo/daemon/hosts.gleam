@@ -2,8 +2,8 @@
 //// Discovery reads cached configuration and never probes a host.
 
 import albedo/daemon/conversation
-import albedo/harness/sdk/location
 import albedo/harness/ssh
+import albedo_sdk/location
 import gleam/list
 import gleam/result
 

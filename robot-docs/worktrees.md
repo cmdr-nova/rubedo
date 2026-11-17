@@ -5,8 +5,8 @@ sessions and agents. Its
 [extension](../src/albedo/harness/extensions/worktrees/extension.gleam)
 registers host calls and managed context. The work splits in two:
 
-- [`sdk/worktree`](../packages/albedo_sdk/src/albedo/harness/sdk/worktree.gleam)
-  is the contract: the `Provider` a version-control extension contributes with
+- [`sdk/worktree`](../packages/albedo_sdk/src/albedo_sdk/worktree.gleam) is the
+  contract: the `Provider` a version-control extension contributes with
   `extension.WorktreePlugin`, the `Worktree` record, the `Worktrees` record of
   the `worktrees` [capability](extensions.md#extension-capabilities), the
   `Origins` reads linked groups take, and path, file, and command helpers for
@@ -42,7 +42,7 @@ Creation rejects remote SSH locations.
 
 A `worktree.Provider` detects a repository and implements creation, listing, and
 removal for its version-control system. Each callback receives the
-[`local_command.Runner`](../packages/albedo_sdk/src/albedo/harness/sdk/local_command.gleam)
+[`local_command.Runner`](../packages/albedo_sdk/src/albedo_sdk/local_command.gleam)
 it runs git or jj through, which the host supplies from
 [`local_run`](../src/albedo/harness/local_run.gleam), so a provider starts no
 process itself. `worktree.detect` selects a matching enabled provider.

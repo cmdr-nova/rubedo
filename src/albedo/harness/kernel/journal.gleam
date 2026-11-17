@@ -4,9 +4,9 @@ import albedo/cell_title
 import albedo/harness/kernel as python
 import albedo/harness/kernel/cell_codec
 import albedo/harness/kernel/cell_status
-import albedo/harness/sdk/images
 import albedo_bytes/ids
 import albedo_model as types
+import albedo_sdk/images
 import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/bool

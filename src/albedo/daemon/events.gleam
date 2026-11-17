@@ -15,7 +15,6 @@ import albedo/daemon/tool_progress as progress
 import albedo/daemon/usage
 import albedo/harness/extension/selection
 import albedo/harness/kernel as python
-import albedo/harness/sdk/transcript
 import albedo_clock
 import albedo_model as types
 import albedo_model/cost
@@ -23,6 +22,7 @@ import albedo_sdk/compaction
 import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/kernel as sdk_kernel
 import albedo_sdk/page
+import albedo_sdk/transcript
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json

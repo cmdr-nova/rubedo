@@ -58,7 +58,7 @@ pub fn main() {
     root,
     extension_harness_import.rule,
     "alpha/imports.gleam",
-    "import albedo_sdk/http\nimport albedo/harness/extensions/alpha/helper\nimport albedo/harness/sdk/location\nimport albedo_sdk/hosts\nimport albedo/harness/sdk/worktree\nimport albedo_sdk/compaction\nimport albedo_sdk/cache_ttl\nimport albedo/harness/sdk/capabilities\nimport albedo_sdk/kernel\nimport albedo_sdk/selection\nimport albedo/harness/sdk/skills/catalog",
+    "import albedo_sdk/http\nimport albedo/harness/extensions/alpha/helper\nimport albedo_sdk/location\nimport albedo_sdk/hosts\nimport albedo_sdk/worktree\nimport albedo_sdk/compaction\nimport albedo_sdk/cache_ttl\nimport albedo_sdk/capabilities\nimport albedo_sdk/kernel\nimport albedo_sdk/selection\nimport albedo_sdk/skills/catalog",
     0,
   )
   // Workspace and host checks and the worktree service reach extensions

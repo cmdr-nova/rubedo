@@ -6,13 +6,13 @@
 //// Paths are resolved one component at a time, following symbolic links,
 //// so a skill is identified by where its files really are.
 
-import albedo/harness/sdk/file_fingerprint
-import albedo/harness/sdk/skills/frontmatter
 import albedo_bytes/digest
 import albedo_bytes/term_codec
 import albedo_file
 import albedo_file/info as file_info
 import albedo_protect
+import albedo_sdk/file_fingerprint
+import albedo_sdk/skills/frontmatter
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

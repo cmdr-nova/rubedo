@@ -94,12 +94,12 @@ Extensions import nothing from `albedo/daemon/`. Storage is the scoped
 described in [extension storage](#extension-storage), and the HTTP contract is
 [`sdk/http_api`](../packages/albedo_sdk/src/albedo_sdk/http_api.gleam). No other
 harness module is open to extensions. A workspace location is the SDK's
-[`sdk/location`](../packages/albedo_sdk/src/albedo/harness/sdk/location.gleam)
-value, and an extension reaches the hosts workspaces live on through the `hosts`
+[`sdk/location`](../packages/albedo_sdk/src/albedo_sdk/location.gleam) value,
+and an extension reaches the hosts workspaces live on through the `hosts`
 [capability](#extension-capabilities), which core's `locations` and `ssh` serve.
 The worktree contract is
-[`sdk/worktree`](../packages/albedo_sdk/src/albedo/harness/sdk/worktree.gleam),
-and an extension reaches the host's worktree service through the `worktrees`
+[`sdk/worktree`](../packages/albedo_sdk/src/albedo_sdk/worktree.gleam), and an
+extension reaches the host's worktree service through the `worktrees`
 capability, which core's [`worktree`](../src/albedo/harness/worktree.gleam)
 serves. A preparation reads its session's project files, instruction files, and
 capability preferences through `extension.Preparation`'s `project_files`,
@@ -109,8 +109,8 @@ capability preferences through `extension.Preparation`'s `project_files`,
 [`capability_preferences`](../src/albedo/harness/capability_preferences.gleam)
 answer. They are the session's own data, not capabilities. The skills catalog is
 part of the SDK, under
-[`sdk/skills/`](../packages/albedo_sdk/src/albedo/harness/sdk/skills). Every
-kernel module is private to core, including
+[`sdk/skills/`](../packages/albedo_sdk/src/albedo_sdk/skills). Every kernel
+module is private to core, including
 [`albedo/harness/kernel`](../src/albedo/harness/kernel.gleam),
 [`kernel/journal`](../src/albedo/harness/kernel/journal.gleam),
 [`kernel/jobs`](../src/albedo/harness/kernel/jobs.gleam),
@@ -158,7 +158,7 @@ The existing SDK modules are:
   `kernel_jobs` and `kernel_resources` capabilities. The kernel runtime behind
   the handle stays in core, which builds those records (`kernel/jobs.capability`
   and `kernel/resources.capability`).
-- [`sdk/python_repair`](../packages/albedo_sdk/src/albedo/harness/sdk/python_repair.gleam):
+- [`sdk/python_repair`](../packages/albedo_sdk/src/albedo_sdk/python_repair.gleam):
   The python tool's replay repair: whether cell source shows token-stream
   corruption, and `replay_item`, which elides that source from python calls
   through `replay.rewrite_tool_input` and leaves every other item unchanged.
@@ -239,7 +239,7 @@ The existing SDK modules are:
   Shared Google token renewal.
 - [`sdk/model_lists`](../packages/albedo_sdk/src/albedo_sdk/model_lists.gleam):
   Provider model-list helpers.
-- [`sdk/usage_feed`](../packages/albedo_sdk/src/albedo/harness/sdk/usage_feed.gleam):
+- [`sdk/usage_feed`](../packages/albedo_sdk/src/albedo_sdk/usage_feed.gleam):
   Usage driver execution and bounded I/O.
 
 The SDK also provides these helpers.
@@ -260,61 +260,61 @@ The SDK also provides these helpers.
   Whole settings documents such as `creds.json`, read and committed as a group
   through the settings store. Hold `with_lock` across a read and the commit that
   depends on it. `mcp_secrets` reads the `mcp` section of `creds.json`.
-- [`sdk/host_resources`](../packages/albedo_sdk/src/albedo/harness/sdk/host_resources.gleam):
+- [`sdk/host_resources`](../packages/albedo_sdk/src/albedo_sdk/host_resources.gleam):
   What the host lends the SDK outside any session: albedo's priv directory, the
   two Python launch policies, `open_python` for a long-running helper port an
   extension reads itself and `open_kernel_script`, and the CA roots albedo's
   trust policy keeps, which `network_context` passes to every connection. See
   [host resources](runtime.md#host-resources).
-- [`sdk/priv`](../packages/albedo_sdk/src/albedo/harness/sdk/priv.gleam): Paths
-  and reads of files shipped in albedo's priv directory, as the host installed
-  it. A failed read names the path and the file error. `shipped` names a shipped
-  file only when there is an installed priv directory.
+- [`sdk/priv`](../packages/albedo_sdk/src/albedo_sdk/priv.gleam): Paths and
+  reads of files shipped in albedo's priv directory, as the host installed it. A
+  failed read names the path and the file error. `shipped` names a shipped file
+  only when there is an installed priv directory.
 - [`sdk/context_limits`](../packages/albedo_sdk/src/albedo_sdk/context_limits.gleam)
   and [`sdk/cache_ttl`](../packages/albedo_sdk/src/albedo_sdk/cache_ttl.gleam):
   The context window and prompt-cache lifetime tables, merged by
   [`sdk/layered_table`](../packages/albedo_sdk/src/albedo_sdk/layered_table.gleam)
   from the shipped default, a remote copy, and a local override. See
   [cache TTL](cache-ttl.md).
-- [`sdk/location`](../packages/albedo_sdk/src/albedo/harness/sdk/location.gleam):
-  Where a session works, a local path or `[user@]host:/path`, parsed,
-  normalized, and spelled. It reads nothing: `label` and `to_json` take the ssh
-  config lookup from their caller. See [locations](workspaces.md#locations).
+- [`sdk/location`](../packages/albedo_sdk/src/albedo_sdk/location.gleam): Where
+  a session works, a local path or `[user@]host:/path`, parsed, normalized, and
+  spelled. It reads nothing: `label` and `to_json` take the ssh config lookup
+  from their caller. See [locations](workspaces.md#locations).
 - [`sdk/hosts`](../packages/albedo_sdk/src/albedo_sdk/hosts.gleam): What a
   host's probe observed, why a host is not ready (`Failure`), and the `Hosts`
   record of the `hosts` capability. Core's `ssh` and `locations` run every
   operation.
-- [`sdk/worktree`](../packages/albedo_sdk/src/albedo/harness/sdk/worktree.gleam):
-  The worktree contract: the provider a version-control extension contributes,
-  the `Worktree` record, the `Worktrees` record of the `worktrees` capability,
-  the `Origins` reads linked groups take, and helpers for providers. See
+- [`sdk/worktree`](../packages/albedo_sdk/src/albedo_sdk/worktree.gleam): The
+  worktree contract: the provider a version-control extension contributes, the
+  `Worktree` record, the `Worktrees` record of the `worktrees` capability, the
+  `Origins` reads linked groups take, and helpers for providers. See
   [worktrees](worktrees.md).
-- [`sdk/capabilities`](../packages/albedo_sdk/src/albedo/harness/sdk/capabilities.gleam):
+- [`sdk/capabilities`](../packages/albedo_sdk/src/albedo_sdk/capabilities.gleam):
   Skill, instruction, and MCP preferences, their validation, and the precedence
   where a session's choice overrides the global default. The host loads them:
   core's
   [`capability_preferences`](../src/albedo/harness/capability_preferences.gleam)
   reads `capabilities.json` and the session's saved choices, and a preparing
   extension reads its session's through `Preparation.preferences`.
-- [`sdk/links`](../packages/albedo_sdk/src/albedo/harness/sdk/links.gleam):
-  Linked workspace groups. Each read takes the `worktree.Origins` the caller's
-  context carries. See [linked workspaces](workspaces.md#linked-workspaces).
-- [`sdk/skills/catalog`](../packages/albedo_sdk/src/albedo/harness/sdk/skills/catalog.gleam):
+- [`sdk/links`](../packages/albedo_sdk/src/albedo_sdk/links.gleam): Linked
+  workspace groups. Each read takes the `worktree.Origins` the caller's context
+  carries. See [linked workspaces](workspaces.md#linked-workspaces).
+- [`sdk/skills/catalog`](../packages/albedo_sdk/src/albedo_sdk/skills/catalog.gleam):
   The Agent Skills catalog behind each session's `skills` configuration, with
   its scanner, frontmatter policy, and prompt mentions. `scan_at` reads project
   skills from the directory its `readable` argument answers. See
   [skills](skills.md).
-- [`sdk/file_fingerprint`](../packages/albedo_sdk/src/albedo/harness/sdk/file_fingerprint.gleam):
+- [`sdk/file_fingerprint`](../packages/albedo_sdk/src/albedo_sdk/file_fingerprint.gleam):
   A file's content fingerprint.
-- [`sdk/local_command`](../packages/albedo_sdk/src/albedo/harness/sdk/local_command.gleam):
+- [`sdk/local_command`](../packages/albedo_sdk/src/albedo_sdk/local_command.gleam):
   A bounded local command, how it ended, and how its output is collected. The
   host runs it: core's [`local_run`](../src/albedo/harness/local_run.gleam)
   finds the program on `PATH` and starts it with the usage feed's environment
   allowlist. The SDK starts no process itself.
-- [`sdk/helper`](../packages/albedo_sdk/src/albedo/harness/sdk/helper.gleam):
-  Python helper subprocess execution with explicit outcomes.
-- [`sdk/renderer`](../packages/albedo_sdk/src/albedo/harness/sdk/renderer.gleam):
-  Runs of the optional `albedo-render` binary, its report lines, and a scratch
+- [`sdk/helper`](../packages/albedo_sdk/src/albedo_sdk/helper.gleam): Python
+  helper subprocess execution with explicit outcomes.
+- [`sdk/renderer`](../packages/albedo_sdk/src/albedo_sdk/renderer.gleam): Runs
+  of the optional `albedo-render` binary, its report lines, and a scratch
   directory deleted after each render.
 
 Five lint rules enforce the layer boundaries in the commit and review profiles:
@@ -358,19 +358,18 @@ helpers such as
 [workspace packages](workspace-packages.md).
 [`albedo_process/registry`](../packages/albedo_process/src/albedo_process/registry.gleam)
 holds keyed ETS registries whose tables outlive their callers.
-[`sdk/priv`](../packages/albedo_sdk/src/albedo/harness/sdk/priv.gleam) answers
-albedo's priv directory from the [host resources](runtime.md#host-resources) the
-daemon installed at boot. The daemon keeps its own handler registries in such
-tables, each behind a typed handle in the module that owns it, such as the
-coordinator in [`session_control`](../src/albedo/daemon/session_control.gleam)
-and the state closures in
-[`command_state`](../src/albedo/daemon/command_state.gleam). Extensions reach
-them only through capabilities in their context, such as `control` and
-`session_state`, that they [declare](#extension-capabilities). Do not let the
-SDK or an extension find a process, handler, or callback that carries daemon or
-extension behavior through a process-wide registration, such as a registered
-name, a registry key, a persistent term, or a named table. Pass a capability or
-opaque handle in a context instead. The one exception is the
+[`sdk/priv`](../packages/albedo_sdk/src/albedo_sdk/priv.gleam) answers albedo's
+priv directory from the [host resources](runtime.md#host-resources) the daemon
+installed at boot. The daemon keeps its own handler registries in such tables,
+each behind a typed handle in the module that owns it, such as the coordinator
+in [`session_control`](../src/albedo/daemon/session_control.gleam) and the state
+closures in [`command_state`](../src/albedo/daemon/command_state.gleam).
+Extensions reach them only through capabilities in their context, such as
+`control` and `session_state`, that they [declare](#extension-capabilities). Do
+not let the SDK or an extension find a process, handler, or callback that
+carries daemon or extension behavior through a process-wide registration, such
+as a registered name, a registry key, a persistent term, or a named table. Pass
+a capability or opaque handle in a context instead. The one exception is the
 [host resources](runtime.md#host-resources) record, which the host installs once
 per VM for work outside any session and never changes. Caches, single-flight
 claims, subscriptions, and locks may stay process-wide, because they hand out no
@@ -1140,31 +1139,30 @@ uploaded image pages, and session metadata lists. The daemon reads history
 through the same functions and keeps every transcript write and every statement
 on its tables ([core table operations](#core-table-operations)). Keep the
 captured snapshot through related reads.
-[`sdk/transcript`](../packages/albedo_sdk/src/albedo/harness/sdk/transcript.gleam)
-and
+[`sdk/transcript`](../packages/albedo_sdk/src/albedo_sdk/transcript.gleam) and
 [`sdk/session_info`](../packages/albedo_sdk/src/albedo_sdk/session_info.gleam)
 own the shared value types, including a session stage's stored spelling.
-[`sdk/transcript_codec`](../packages/albedo_sdk/src/albedo/harness/sdk/transcript_codec.gleam)
+[`sdk/transcript_codec`](../packages/albedo_sdk/src/albedo_sdk/transcript_codec.gleam)
 owns the stored row format, and
-[`sdk/image_fit`](../packages/albedo_sdk/src/albedo/harness/sdk/image_fit.gleam)
-applies image fit rows to earlier images. Producing a fit stays with the
-daemon's turn loop.
+[`sdk/image_fit`](../packages/albedo_sdk/src/albedo_sdk/image_fit.gleam) applies
+image fit rows to earlier images. Producing a fit stays with the daemon's turn
+loop.
 
 Some of these functions are public only because the daemon calls them across
 modules: the `transcript_codec` packing functions. Treat them as internal
 storage helpers. Read history through the typed `sdk/history` functions. Do not
 write the core transcript, session, or image tables from an extension. Replay
 projection, note encoding, and image validation use
-[`sdk/projection`](../packages/albedo_sdk/src/albedo/harness/sdk/projection.gleam),
+[`sdk/projection`](../packages/albedo_sdk/src/albedo_sdk/projection.gleam),
 whose caller passes the repair applied to each replay item: the host passes
 `loop.replay_repair`, the python tool's
-[`sdk/python_repair`](../packages/albedo_sdk/src/albedo/harness/sdk/python_repair.gleam),
+[`sdk/python_repair`](../packages/albedo_sdk/src/albedo_sdk/python_repair.gleam),
 and an extension that projects history, such as the proxy, passes that repair
 itself,
-[`sdk/message_content`](../packages/albedo_sdk/src/albedo/harness/sdk/message_content.gleam),
+[`sdk/message_content`](../packages/albedo_sdk/src/albedo_sdk/message_content.gleam),
 [`sdk/note`](../packages/albedo_sdk/src/albedo_sdk/note.gleam), and
-[`sdk/image`](../packages/albedo_sdk/src/albedo/harness/sdk/image.gleam), which
-reads headers through
+[`sdk/image`](../packages/albedo_sdk/src/albedo_sdk/image.gleam), which reads
+headers through
 [`albedo_image`](../packages/albedo_image/src/albedo_image.gleam).
 [`sdk/request_history`](../packages/albedo_sdk/src/albedo_sdk/request_history.gleam)
 owns the request `Prefix` type. Its `last_turn` returns the latest successful
@@ -1188,19 +1186,18 @@ Do not reach into the inbox's storage or the session's actor. See
 `host.Context.send_mail`, which is bound to the calling session. The
 [`mail.Letters`](../packages/albedo_sdk/src/albedo_sdk/mail.gleam) on
 `host.Context` and `extension.Preparation` reads the requests a session owes and
-has open.
-[`sdk/images`](../packages/albedo_sdk/src/albedo/harness/sdk/images.gleam) owns
-image payload reads and inserts. `images.store_images` and `read_in` take the
-caller's handle and connection, so they retain its transaction. The daemon keeps
-the `images` schema, release, and elision, and runs every statement on the table
-([core table operations](#core-table-operations)).
-[`sdk/image_codec`](../packages/albedo_sdk/src/albedo/harness/sdk/image_codec.gleam)
+has open. [`sdk/images`](../packages/albedo_sdk/src/albedo_sdk/images.gleam)
+owns image payload reads and inserts. `images.store_images` and `read_in` take
+the caller's handle and connection, so they retain its transaction. The daemon
+keeps the `images` schema, release, and elision, and runs every statement on the
+table ([core table operations](#core-table-operations)).
+[`sdk/image_codec`](../packages/albedo_sdk/src/albedo_sdk/image_codec.gleam)
 owns historical image row packing, validated loading with lazy readers, and
 legacy compaction fingerprints. It also owns image externalization,
 referenced-hash scans, and legacy base64 decoding. The packed shapes are private
 constructors in `image_codec` and `transcript_codec`, so rows keep the bytes
 earlier daemons wrote.
-[`transcript_codec_golden_test`](../packages/albedo_sdk/test/albedo/harness/sdk/transcript_codec_golden_test.gleam)
+[`transcript_codec_golden_test`](../packages/albedo_sdk/test/albedo_sdk/transcript_codec_golden_test.gleam)
 checks packing and the decoding of historical rows against
 [golden rows](../packages/albedo_sdk/test/fixtures/transcript-codec-golden.txt)
 from the earlier Erlang codec. Change a packed shape only with a migration, and

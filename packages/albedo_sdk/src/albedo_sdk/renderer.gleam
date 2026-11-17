@@ -4,11 +4,11 @@
 //// cannot collide. Snapcompact renders frames through it, and requests fit
 //// oversized images with `fit`.
 
-import albedo/harness/sdk/priv
 import albedo_env
 import albedo_ports
 import albedo_ports/subprocess
 import albedo_protect
+import albedo_sdk/priv
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}

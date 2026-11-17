@@ -6,14 +6,14 @@
 //// and session rule first, and keeps every read of one answer in the
 //// snapshot it shared before.
 
-import albedo/harness/sdk/image_fit
-import albedo/harness/sdk/images
-import albedo/harness/sdk/transcript.{Continue, ImageBefore, ImageFound, Stop}
-import albedo/harness/sdk/transcript_codec
 import albedo_model as types
 import albedo_sdk/core_tables
+import albedo_sdk/image_fit
+import albedo_sdk/images
 import albedo_sdk/session_info
 import albedo_sdk/storage
+import albedo_sdk/transcript.{Continue, ImageBefore, ImageFound, Stop}
+import albedo_sdk/transcript_codec
 import gleam/bool
 import gleam/int
 import gleam/list

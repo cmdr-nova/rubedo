@@ -11,11 +11,11 @@
 //// that is present but not an object, like a saved section that is not one,
 //// is `503 settings_unavailable`.
 
-import albedo/harness/sdk/capabilities
 import albedo/harness/settings/projection
 import albedo_json
 import albedo_model as types
 import albedo_protect
+import albedo_sdk/capabilities
 import albedo_sdk/credential_store
 import albedo_sdk/extension
 import albedo_sdk/key_accounts

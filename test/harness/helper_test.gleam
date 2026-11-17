@@ -2,7 +2,7 @@
 //// started. The hooks and verifier waits (660 s and 305 s) are too long for
 //// an E2E scenario, so this runs the real verifier helper with a short wait.
 
-import albedo/harness/sdk/helper
+import albedo_sdk/helper
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/int

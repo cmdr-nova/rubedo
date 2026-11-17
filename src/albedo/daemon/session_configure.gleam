@@ -16,13 +16,13 @@ import albedo/harness/extension/selection
 import albedo/harness/kernel/base
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
-import albedo/harness/sdk/transcript
 import albedo_model as types
 import albedo_sdk/context_limits
 import albedo_sdk/extension
 import albedo_sdk/profiles as configuration
 import albedo_sdk/settings_store
 import albedo_sdk/store
+import albedo_sdk/transcript
 import gleam/dict
 import gleam/list
 import gleam/option.{None, Some}

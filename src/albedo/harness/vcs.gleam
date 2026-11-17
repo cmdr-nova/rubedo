@@ -11,7 +11,7 @@
 //// answers are read by the same code below.
 
 import albedo/harness/local_run
-import albedo/harness/sdk/local_command
+import albedo_sdk/local_command
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}

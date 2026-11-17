@@ -20,7 +20,6 @@ import albedo/harness/extensions/lcm/graph
 import albedo/harness/extensions/persistent_agent/consolidation
 import albedo/harness/extensions/persistent_agent/failures
 import albedo/harness/extensions/persistent_agent/transfer
-import albedo/harness/sdk/transcript
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_model as types
@@ -34,6 +33,7 @@ import albedo_sdk/note
 import albedo_sdk/request_history as requests
 import albedo_sdk/settings
 import albedo_sdk/storage
+import albedo_sdk/transcript
 import albedo_sdk/worker
 import gleam/bool
 import gleam/dict.{type Dict}

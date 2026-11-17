@@ -1,6 +1,5 @@
 //// Dependencies captured from the active composition for one kernel's RPC routes.
 
-import albedo/harness/sdk/worktree
 import albedo_sdk/command
 import albedo_sdk/family
 import albedo_sdk/imagegen
@@ -11,6 +10,7 @@ import albedo_sdk/mail
 import albedo_sdk/session_control
 import albedo_sdk/storage
 import albedo_sdk/web_search
+import albedo_sdk/worktree
 import gleam/dynamic.{type Dynamic}
 import gleam/json.{type Json}
 import gleam/option.{type Option}

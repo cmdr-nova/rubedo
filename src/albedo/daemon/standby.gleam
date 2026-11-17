@@ -6,10 +6,10 @@
 //// the halts.
 
 import albedo/daemon/build_identity
-import albedo/harness/sdk/priv
 import albedo_clock
 import albedo_env
 import albedo_ports
+import albedo_sdk/priv
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

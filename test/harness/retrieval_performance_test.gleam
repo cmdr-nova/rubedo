@@ -9,13 +9,13 @@ import albedo/daemon/transcript_text
 import albedo/harness/extensions/agents/sessions
 import albedo/harness/extensions/lcm/graph
 import albedo/harness/runtime
-import albedo/harness/sdk/transcript_codec
 import albedo_model as types
 import albedo_sdk/history
 import albedo_sdk/search
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/tool
+import albedo_sdk/transcript_codec
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/list

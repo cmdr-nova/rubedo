@@ -4,10 +4,10 @@
 //// unescaped (JSON-escaped Go source cost 28% more tokens).
 
 import albedo/harness/kernel/tool
-import albedo/harness/sdk/message_content
-import albedo/harness/sdk/transcript
 import albedo_clock
 import albedo_model as types
+import albedo_sdk/message_content
+import albedo_sdk/transcript
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list

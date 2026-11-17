@@ -10,9 +10,9 @@
 //// replaces with measurements. `layered_table` reads the layer files and
 //// caches each revision. This module owns merging, shapes, and matching.
 
-import albedo/harness/sdk/priv
 import albedo_sdk/cached_fetch
 import albedo_sdk/layered_table
+import albedo_sdk/priv
 import albedo_sdk/profiles as configuration
 import albedo_sdk/settings
 import gleam/bit_array

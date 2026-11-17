@@ -20,10 +20,10 @@
 import albedo/harness/kernel/environment
 import albedo/harness/kernel/python_tree
 import albedo/harness/process_name
-import albedo/harness/sdk/host_resources.{type PythonScript, Resources}
 import albedo/harness/trust
 import albedo_bytes/text
 import albedo_ports
+import albedo_sdk/host_resources.{type PythonScript, Resources}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
 import gleam/erlang/charlist.{type Charlist}

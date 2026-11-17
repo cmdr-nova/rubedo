@@ -18,10 +18,6 @@ import albedo/harness/kernel/journal
 import albedo/harness/kernel/result_view as python_view
 import albedo/harness/repetition
 import albedo/harness/runtime
-import albedo/harness/sdk/message_content
-import albedo/harness/sdk/projection
-import albedo/harness/sdk/python_repair
-import albedo/harness/sdk/transcript
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_model as types
@@ -32,9 +28,13 @@ import albedo_sdk/compaction
 import albedo_sdk/context_block
 import albedo_sdk/extension
 import albedo_sdk/hook
+import albedo_sdk/message_content
 import albedo_sdk/note
+import albedo_sdk/projection
+import albedo_sdk/python_repair
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sdk/transcript
 import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}

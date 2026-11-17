@@ -11,12 +11,12 @@ import albedo/daemon/session_configuration
 import albedo/daemon/session_rows
 import albedo/daemon/shell_commands
 import albedo/daemon/usage
-import albedo/harness/sdk/message_content as events
-import albedo/harness/sdk/transcript
-import albedo/harness/sdk/transcript_codec
 import albedo_model as types
 import albedo_sdk/follow
+import albedo_sdk/message_content as events
 import albedo_sdk/store
+import albedo_sdk/transcript
+import albedo_sdk/transcript_codec
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list

@@ -12,12 +12,12 @@ import albedo/harness/kernel/cell_status
 import albedo/harness/kernel/journal
 import albedo/harness/runtime
 import albedo/harness/runtime/state as runtime_state
-import albedo/harness/sdk/location
 import albedo/harness/ssh
 import albedo_bytes/scalars
 import albedo_sdk/input
 import albedo_sdk/kernel as sdk_kernel
 import albedo_sdk/letter
+import albedo_sdk/location
 import albedo_sdk/storage
 import gleam/bool
 import gleam/erlang/process

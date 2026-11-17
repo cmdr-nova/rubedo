@@ -5,12 +5,12 @@
 import albedo/daemon/conversation
 import albedo/daemon/transcript_text
 import albedo/harness/runtime
-import albedo/harness/sdk/transcript_codec
 import albedo_model as types
 import albedo_sdk/search
 import albedo_sdk/session_info
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sdk/transcript_codec
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{type Option, None, Some}

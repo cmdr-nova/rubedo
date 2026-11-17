@@ -2,7 +2,7 @@
 
 The usage feed drives the `usage-core` executable to obtain provider account and
 limit reports.
-[`usage_feed.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/usage_feed.gleam)
+[`usage_feed.gleam`](../packages/albedo_sdk/src/albedo_sdk/usage_feed.gleam)
 owns the round loop, report types, executable resolution, and request answers.
 [`subprocess.gleam`](../packages/albedo_ports/src/albedo_ports/subprocess.gleam)
 owns the command policy, the port I/O and the stdout cap it is given, over the
@@ -18,7 +18,7 @@ owns the timeout kill. The daemon quota component consumes the report in
 and prior responses on stdin, not in arguments. The driver parses the last
 nonempty output line as a report, an error, or requests to answer. It stops
 after six rounds. See `fetch`, `loop`, and `step` in
-[`usage_feed.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/usage_feed.gleam).
+[`usage_feed.gleam`](../packages/albedo_sdk/src/albedo_sdk/usage_feed.gleam).
 
 A core error step becomes `Ok(Report(error: Some(...)))`. Driver failures,
 including missing executable, invalid output, timeout, or exceeding the round
@@ -43,19 +43,18 @@ Local commands and change listings use the same `command_environment` and
 
 The executable resolves through `ALBEDO_USAGE_CORE` when set, otherwise
 `priv/bin/usage` and then PATH. The priv directory comes from
-[`priv.directory`](../packages/albedo_sdk/src/albedo/harness/sdk/priv.gleam),
-which the daemon installs at boot as a
-[host resource](runtime.md#host-resources). An invalid override does not fall
-back to the bundled binary. Envelope and response data can contain credentials
-and must not be logged. Resolution is `resolve` in
-[`usage_feed.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/usage_feed.gleam).
+[`priv.directory`](../packages/albedo_sdk/src/albedo_sdk/priv.gleam), which the
+daemon installs at boot as a [host resource](runtime.md#host-resources). An
+invalid override does not fall back to the bundled binary. Envelope and response
+data can contain credentials and must not be logged. Resolution is `resolve` in
+[`usage_feed.gleam`](../packages/albedo_sdk/src/albedo_sdk/usage_feed.gleam).
 
 ## Report and packaging
 
 `Report` contains optional account ID, email, plan, and error, plus a list of
 `Limit` values. Limits include an ID, label, status, and optional usage, window,
 reset, and scope fields. Their decoding is in
-[`usage_feed.gleam`](../packages/albedo_sdk/src/albedo/harness/sdk/usage_feed.gleam).
+[`usage_feed.gleam`](../packages/albedo_sdk/src/albedo_sdk/usage_feed.gleam).
 The external core is pinned in [`flake.nix`](../flake.nix) and built by
 [`usage-core.nix`](../nix/packages/usage-core.nix). Provider-specific semantics
 belong to that pinned dependency, not this page.

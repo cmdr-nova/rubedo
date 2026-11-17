@@ -7,13 +7,12 @@
 import albedo/harness/extensions/agents/resources
 import albedo/harness/extensions/agents/service
 import albedo/harness/extensions/agents/sessions
-import albedo/harness/sdk/helper
-import albedo/harness/sdk/worktree.{type Worktrees}
 import albedo_bytes/scalars
 import albedo_json
 import albedo_sdk/capability
 import albedo_sdk/extension
 import albedo_sdk/family
+import albedo_sdk/helper
 import albedo_sdk/history as conversation
 import albedo_sdk/hook
 import albedo_sdk/host
@@ -26,6 +25,7 @@ import albedo_sdk/session_control as agents
 import albedo_sdk/session_identity as identity
 import albedo_sdk/sessions as session_facts
 import albedo_sdk/storage
+import albedo_sdk/worktree.{type Worktrees}
 import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/int

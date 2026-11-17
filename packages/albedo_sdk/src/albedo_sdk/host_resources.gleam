@@ -139,5 +139,5 @@ pub fn describe(error: LaunchError) -> String {
 const key = "resources"
 
 fn pins() -> pinned.Pinned(Resources) {
-  pinned.new("albedo/harness/sdk/host_resources")
+  pinned.new("albedo_sdk/host_resources")
 }

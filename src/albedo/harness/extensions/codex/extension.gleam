@@ -7,7 +7,6 @@ import albedo/harness/extensions/codex/imagegen_config
 import albedo/harness/extensions/codex/search as codex_search
 import albedo/harness/extensions/codex/wire
 import albedo/harness/extensions/models/catalogue as models
-import albedo/harness/sdk/usage_feed
 import albedo_clock
 import albedo_model as types
 import albedo_sdk/credentials
@@ -16,6 +15,7 @@ import albedo_sdk/key_environment.{type KeyEnvironment}
 import albedo_sdk/oauth
 import albedo_sdk/rotation
 import albedo_sdk/settings
+import albedo_sdk/usage_feed
 import albedo_sdk/web_search
 import gleam/bool
 import gleam/dict

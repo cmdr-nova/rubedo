@@ -12,7 +12,6 @@
 //// `max_rounds` rounds. A provider failure (a 4xx, an unknown provider, a
 //// flaky CLI) is data: it comes back as `Ok(Report(error: Some(..)))`.
 
-import albedo/harness/sdk/priv
 import albedo_env
 import albedo_http/buffered
 import albedo_http/route
@@ -20,6 +19,7 @@ import albedo_ports/subprocess
 import albedo_sdk/http
 import albedo_sdk/key_environment.{type KeyEnvironment}
 import albedo_sdk/network_context
+import albedo_sdk/priv
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/int

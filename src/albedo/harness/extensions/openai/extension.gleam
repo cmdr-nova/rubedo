@@ -3,7 +3,6 @@
 import albedo/harness/extensions/models/catalogue as models
 import albedo/harness/extensions/openai/accounts
 import albedo/harness/extensions/openai/fast
-import albedo/harness/sdk/usage_feed
 import albedo_bytes/digest
 import albedo_file
 import albedo_http/body as request_body
@@ -24,6 +23,7 @@ import albedo_sdk/profiles as configuration
 import albedo_sdk/rotation
 import albedo_sdk/settings
 import albedo_sdk/token_count
+import albedo_sdk/usage_feed
 import gleam/bool
 import gleam/dict
 import gleam/dynamic/decode

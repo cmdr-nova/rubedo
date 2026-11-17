@@ -360,5 +360,5 @@ pub fn refusal(extension: String, capability: Capability) -> String {
 }
 
 fn logged() -> memo.Memo(Bool) {
-  memo.new("albedo/harness/sdk/capability/denials", decode.bool)
+  memo.new("albedo_sdk/capability/denials", decode.bool)
 }

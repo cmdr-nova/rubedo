@@ -8,10 +8,10 @@
 //// `max_context_tokens` so `/raise-cap` and the model picker can still raise
 //// the cap to the provider's ceiling.
 
-import albedo/harness/sdk/priv
 import albedo_bytes/scalars
 import albedo_sdk/cache_ttl
 import albedo_sdk/layered_table
+import albedo_sdk/priv
 import albedo_sdk/settings
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}

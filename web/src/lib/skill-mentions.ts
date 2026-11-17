@@ -7,7 +7,7 @@ export interface SkillMention {
 const nameCharacter = (char: string) => /^[a-zA-Z0-9_-]$/.test(char);
 
 // The $name the caret is in or just after, where the daemon reads it as a skill
-// mention (packages/albedo_sdk/src/albedo/harness/sdk/skills/mentions.gleam).
+// mention (packages/albedo_sdk/src/albedo_sdk/skills/mentions.gleam).
 export function skillMentionAt(
   text: string,
   cursor: number,

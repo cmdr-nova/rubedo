@@ -17,21 +17,21 @@ import albedo/daemon/usage_hours
 import albedo/harness/cache_fade
 import albedo/harness/kernel/cell_storage
 import albedo/harness/kernel/journal
-import albedo/harness/sdk/image_fit
-import albedo/harness/sdk/images as image_store
-import albedo/harness/sdk/message_content as events
-import albedo/harness/sdk/transcript.{type FoldStep, Continue, Stop}
-import albedo/harness/sdk/transcript_codec.{type SourceRow} as codec
 import albedo_bytes/scalars
 import albedo_model as types
 import albedo_model/cost
 import albedo_sdk/context_block
 import albedo_sdk/history
+import albedo_sdk/image_fit
+import albedo_sdk/images as image_store
 import albedo_sdk/letter as mail_value
+import albedo_sdk/message_content as events
 import albedo_sdk/session_identity as identity
 import albedo_sdk/session_info.{Importing, Info, Interrupted, Model, Tool}
 import albedo_sdk/storage
 import albedo_sdk/store
+import albedo_sdk/transcript.{type FoldStep, Continue, Stop}
+import albedo_sdk/transcript_codec.{type SourceRow} as codec
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/int

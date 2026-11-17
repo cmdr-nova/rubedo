@@ -24,7 +24,6 @@ import albedo/harness/extensions/work/ledger as work
 import albedo/harness/extensions/work/transfer as work_transfer
 import albedo/harness/kernel/journal as cells
 import albedo/harness/runtime
-import albedo/harness/sdk/transcript_codec
 import albedo/harness/worktree
 import albedo/transfer/codec
 import albedo_model as types
@@ -34,6 +33,7 @@ import albedo_sdk/settings
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_sdk/tool
+import albedo_sdk/transcript_codec
 import albedo_sdk/transfer
 import gleam/dict
 import gleam/dynamic.{type Dynamic}

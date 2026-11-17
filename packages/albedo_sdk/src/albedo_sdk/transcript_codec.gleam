@@ -2,11 +2,11 @@
 //// transcript writes. Packed rows are foreign data. Decoding validates them and
 //// attaches lazy image payload readers; it does not fetch stored images.
 
-import albedo/harness/sdk/image_codec
-import albedo/harness/sdk/transcript
 import albedo_bytes/term_codec
 import albedo_model as types
 import albedo_protect
+import albedo_sdk/image_codec
+import albedo_sdk/transcript
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom

@@ -1,11 +1,11 @@
 import albedo/harness/extensions/links/ledger
 import albedo/harness/extensions/links/presence
 import albedo/harness/extensions/memory/linked
-import albedo/harness/sdk/location
 import albedo_sdk/client_api
 import albedo_sdk/extension
 import albedo_sdk/http_api as api
 import albedo_sdk/input
+import albedo_sdk/location
 import albedo_web/etag
 import gleam/dynamic/decode
 import gleam/http.{Delete, Get, Post}

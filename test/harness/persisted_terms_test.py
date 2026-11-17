@@ -36,13 +36,9 @@ READ = "fun(_) -> {error, nil} end"
 DECODERS = {
     "submission": "'albedo@daemon@turn':decode(Bytes)",
     "display": "'albedo@daemon@operations':decode_display(Bytes)",
-    "transcript": f"'albedo@harness@sdk@transcript_codec':unpack(Bytes, {READ})",
-    "transcript-fit": (
-        f"'albedo@harness@sdk@transcript_codec':unpack_fit(Bytes, {READ})"
-    ),
-    "transcript-list": (
-        f"'albedo@harness@sdk@transcript_codec':unpack_list(Bytes, {READ})"
-    ),
+    "transcript": f"'albedo_sdk@transcript_codec':unpack(Bytes, {READ})",
+    "transcript-fit": (f"'albedo_sdk@transcript_codec':unpack_fit(Bytes, {READ})"),
+    "transcript-list": (f"'albedo_sdk@transcript_codec':unpack_list(Bytes, {READ})"),
     "cell": f"'albedo@harness@kernel@cell_codec':unpack(Bytes, {READ})",
     "cell-trace": "'albedo@harness@kernel@cell_codec':unpack_trace(Bytes)",
     "mcp": "'albedo@harness@extensions@mcp@catalogue':saved({some, Bytes})",

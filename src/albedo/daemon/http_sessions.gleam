@@ -37,17 +37,17 @@ import albedo/harness/capability_catalog
 import albedo/harness/locations
 import albedo/harness/runtime
 import albedo/harness/runtime/catalog as session_catalog
-import albedo/harness/sdk/image
-import albedo/harness/sdk/location
-import albedo/harness/sdk/skills/catalog as skills
-import albedo/harness/sdk/skills/mentions
 import albedo_model as types
 import albedo_sdk/cache_ttl
 import albedo_sdk/command
 import albedo_sdk/extension
 import albedo_sdk/history
 import albedo_sdk/http_api as sdk_http_api
+import albedo_sdk/image
+import albedo_sdk/location
 import albedo_sdk/profiles as configuration
+import albedo_sdk/skills/catalog as skills
+import albedo_sdk/skills/mentions
 import albedo_sdk/storage
 import albedo_sdk/store
 import albedo_web/etag

@@ -1,10 +1,10 @@
 //// The skills a session loaded, served to clients and drawn as a sidebar.
 
 import albedo/harness/extensions/skills/loads
-import albedo/harness/sdk/skills/catalog
 import albedo_sdk/extension
 import albedo_sdk/http_api as api
 import albedo_sdk/page
+import albedo_sdk/skills/catalog
 import gleam/http.{Get}
 import gleam/http/request
 import gleam/http/response

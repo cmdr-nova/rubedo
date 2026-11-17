@@ -212,6 +212,12 @@ One package holds the contracts extensions build on.
   - Network and providers: `network`, `network_context`, `http`, `cached_fetch`,
     `model_lists`, `token_count`, `cache_ttl`, `context_limits` and
     `layered_table`.
+  - Content and helpers: `transcript`, `transcript_codec`, `image`,
+    `image_codec`, `image_fit`, `images`, `priv`, `helper`, `host_resources`,
+    `python_repair`, `projection`, `message_content`, `renderer`, `usage_feed`,
+    `skills/catalog`, `skills/files`, `skills/frontmatter`, `skills/mentions`,
+    `worktree`, `location`, `local_command`, `links`, `capabilities` and
+    `file_fingerprint`.
 
   The other modules keep their `albedo/harness/sdk/` names until their group is
   renamed. They are the one exception to the rule that a package's modules live
@@ -228,7 +234,7 @@ the listener albedo's pages. For outbound HTTP, `sdk/network` resolves a
 service's route from settings, and
 [`network_context.connection_options`](../packages/albedo_sdk/src/albedo_sdk/network_context.gleam)
 passes the current route and the trusted roots the host lends through
-[`sdk/host_resources`](../packages/albedo_sdk/src/albedo/harness/sdk/host_resources.gleam).
+[`sdk/host_resources`](../packages/albedo_sdk/src/albedo_sdk/host_resources.gleam).
 [`sdk/http`](../packages/albedo_sdk/src/albedo_sdk/http.gleam) passes those
 options to `albedo_http/buffered` on every call and words its failures. A
 parallel map's workers keep the caller's route when it passes
@@ -240,8 +246,8 @@ The other packages leave albedo's contracts to the SDK as well.
 [`sdk/store`](../packages/albedo_sdk/src/albedo_sdk/store.gleam) owns the
 writer, the schema and the store's lifecycle, and starts `albedo_sqlite`'s pools
 and checkpointer.
-[`sdk/image`](../packages/albedo_sdk/src/albedo/harness/sdk/image.gleam) applies
-the provider image limit to `albedo_image` and builds the request's
+[`sdk/image`](../packages/albedo_sdk/src/albedo_sdk/image.gleam) applies the
+provider image limit to `albedo_image` and builds the request's
 `albedo_model.Image`.
 [`sdk/http_api`](../packages/albedo_sdk/src/albedo_sdk/http_api.gleam) decides
 which representations a route offers and answers its problems, preconditions,

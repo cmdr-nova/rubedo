@@ -4,12 +4,12 @@
 //// once and keeps the result in `transcript.row_kind`. Nothing else decides
 //// by the frames; a reader asks the row.
 
-import albedo/harness/sdk/skills/catalog as skills
-import albedo/harness/sdk/transcript.{type Kind}
-import albedo/harness/sdk/transcript_codec
 import albedo_bytes/scalars
 import albedo_model as types
+import albedo_sdk/skills/catalog as skills
 import albedo_sdk/store
+import albedo_sdk/transcript.{type Kind}
+import albedo_sdk/transcript_codec
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list

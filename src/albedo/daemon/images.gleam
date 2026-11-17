@@ -4,16 +4,16 @@
 //// in `images`. Loading a session therefore reads references, and a payload is
 //// read only while a request body is written, as a deferred body part.
 //// Rows are content-addressed, so forks and repeated screenshots share one copy.
-//// Payload reads and inserts live in `albedo/harness/sdk/images`; this module
+//// Payload reads and inserts live in `albedo_sdk/images`; this module
 //// keeps the schema, externalizing writes, release, and elision.
 
 import albedo/harness/kernel/cell_codec
 import albedo/harness/kernel/cell_storage
-import albedo/harness/sdk/image_codec
-import albedo/harness/sdk/transcript_codec
 import albedo_model as types
 import albedo_sdk/core_tables
+import albedo_sdk/image_codec
 import albedo_sdk/store
+import albedo_sdk/transcript_codec
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/list

@@ -43,7 +43,6 @@ import albedo/harness/extensions
 import albedo/harness/kernel/jobs
 import albedo/harness/locations
 import albedo/harness/runtime
-import albedo/harness/sdk/usage_feed
 import albedo/harness/worktree
 import albedo_clock
 import albedo_env
@@ -55,6 +54,7 @@ import albedo_sdk/migration
 import albedo_sdk/oauth_flows
 import albedo_sdk/profiles as configuration
 import albedo_sdk/startup
+import albedo_sdk/usage_feed
 import albedo_sqlite
 import gleam/bit_array
 import gleam/bool

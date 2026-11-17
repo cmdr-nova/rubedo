@@ -3,7 +3,7 @@
 
 import albedo/daemon/core_store
 import albedo/harness/capability_preferences
-import albedo/harness/sdk/capabilities
+import albedo_sdk/capabilities
 import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/option.{None, Some}

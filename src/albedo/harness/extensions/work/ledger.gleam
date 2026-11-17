@@ -1,6 +1,6 @@
-import albedo/harness/sdk/links
-import albedo/harness/sdk/worktree.{type Origins}
+import albedo_sdk/links
 import albedo_sdk/storage
+import albedo_sdk/worktree.{type Origins}
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list

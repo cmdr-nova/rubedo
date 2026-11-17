@@ -4,7 +4,7 @@
 //// them. Core reads them for discovery and selection, and composition hands
 //// a preparing extension its session's as `extension.Preparation.preferences`.
 
-import albedo/harness/sdk/capabilities.{type Preferences}
+import albedo_sdk/capabilities.{type Preferences}
 import albedo_sdk/settings_store
 import albedo_sdk/storage
 import gleam/dict

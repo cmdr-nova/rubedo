@@ -2,15 +2,15 @@
 //// requests become albedo's request types, and turns and stream events
 //// become completion objects and chunks.
 
-import albedo/harness/sdk/image
-import albedo/harness/sdk/message_content as events
-import albedo/harness/sdk/transcript
 import albedo_bytes
 import albedo_bytes/zlib
 import albedo_env/log
 import albedo_model as types
 import albedo_model/replay
 import albedo_sdk/http_api as api
+import albedo_sdk/image
+import albedo_sdk/message_content as events
+import albedo_sdk/transcript
 import gleam/bit_array
 import gleam/dict
 import gleam/dynamic/decode

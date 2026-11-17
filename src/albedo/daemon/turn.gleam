@@ -4,9 +4,9 @@
 //// effect but the cancel latch and its wake; these functions only decide, so
 //// the rules are testable without a kernel, a provider, or an actor.
 
-import albedo/harness/sdk/skills/catalog as skills_catalog
 import albedo_sdk/letter as mail_value
 import albedo_sdk/session_info
+import albedo_sdk/skills/catalog as skills_catalog
 
 import albedo/daemon/conversation
 import albedo/daemon/operations

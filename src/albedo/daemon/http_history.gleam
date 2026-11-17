@@ -5,14 +5,14 @@ import albedo/daemon/mail
 import albedo/daemon/operations
 import albedo/daemon/shell_commands
 import albedo/daemon/tool_progress as progress
-import albedo/harness/sdk/message_content as events
-import albedo/harness/sdk/skills/catalog as skills
-import albedo/harness/sdk/transcript
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_model as types
 import albedo_sdk/http_api as sdk_http_api
 import albedo_sdk/letter as mail_value
+import albedo_sdk/message_content as events
+import albedo_sdk/skills/catalog as skills
+import albedo_sdk/transcript
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json

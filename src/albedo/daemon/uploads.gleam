@@ -4,7 +4,7 @@
 import albedo/daemon/operations
 import albedo/daemon/pastes
 import albedo/daemon/refusal.{type Refusal}
-import albedo/harness/sdk/location
+import albedo_sdk/location
 import albedo_sdk/note
 import gleam/bit_array
 import gleam/crypto

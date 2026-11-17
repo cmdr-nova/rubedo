@@ -4,7 +4,7 @@ import albedo/harness/kernel/cell_codec
 import albedo_file
 
 import albedo/harness/kernel as python
-import albedo/harness/sdk/images
+import albedo_sdk/images
 import albedo_sdk/storage as handle
 import albedo_sdk/store
 import gleam/dynamic/decode

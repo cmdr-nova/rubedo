@@ -1,7 +1,7 @@
 //// The renderer's report lines, as the Erlang parser before it read them.
 //// Snapcompact and image fitting both stop on a line this misreads.
 
-import albedo/harness/sdk/renderer.{Blank, Image, Unparseable}
+import albedo_sdk/renderer.{Blank, Image, Unparseable}
 
 pub fn report_lines_test() -> Nil {
   assert renderer.parse_line(<<>>) == Blank

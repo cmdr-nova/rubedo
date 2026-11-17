@@ -22,10 +22,10 @@ import albedo/harness/extensions/bedrock/converse_wire
 import albedo/harness/extensions/bedrock/extension as bedrock
 import albedo/harness/loop
 import albedo/harness/runtime
-import albedo/harness/sdk/transcript
 import albedo_model as types
 import albedo_sdk/extension
 import albedo_sdk/store
+import albedo_sdk/transcript
 import gleam/dict
 import gleam/erlang/process
 import gleam/json

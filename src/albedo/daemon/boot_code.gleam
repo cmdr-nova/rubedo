@@ -5,11 +5,11 @@
 //// Code paths stay character lists, as the code server keeps them.
 
 import albedo/harness/extension_cache
-import albedo/harness/sdk/priv
 import albedo_bytes/term
 import albedo_env
 import albedo_ports
 import albedo_protect
+import albedo_sdk/priv
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode

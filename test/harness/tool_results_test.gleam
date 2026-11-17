@@ -6,9 +6,9 @@
 //// fold damage this repairs is only visible at the request boundary.
 
 import albedo/daemon/tool_results
-import albedo/harness/sdk/message_content
 import albedo_model as types
 import albedo_model/replay
+import albedo_sdk/message_content
 import gleam/json
 import gleam/list
 import gleam/option.{None}

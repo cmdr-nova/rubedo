@@ -1,8 +1,8 @@
 //// Where tool results sit in a transcript: right after the calls they answer.
 
-import albedo/harness/sdk/message_content
-import albedo/harness/sdk/transcript
 import albedo_model as types
+import albedo_sdk/message_content
+import albedo_sdk/transcript
 import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/int

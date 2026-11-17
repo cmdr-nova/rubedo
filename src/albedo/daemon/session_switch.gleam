@@ -10,8 +10,8 @@ import albedo/daemon/turn
 import albedo/daemon/usage
 import albedo/harness/loop
 import albedo/harness/runtime
-import albedo/harness/sdk/transcript
 import albedo_sdk/letter as mail_value
+import albedo_sdk/transcript
 import gleam/option.{type Option, None, Some}
 import gleam/result
 

@@ -7,15 +7,15 @@ import albedo/harness/kernel/link
 import albedo/harness/kernel/python_tree
 import albedo/harness/kernel/spare
 import albedo/harness/kernel/supervision.{type Remote, Remote}
-import albedo/harness/sdk/image
-import albedo/harness/sdk/location
 import albedo/harness/ssh
 import albedo_bytes/ids
 import albedo_bytes/scalars
 import albedo_clock
 import albedo_model as types
 import albedo_sdk/hosts
+import albedo_sdk/image
 import albedo_sdk/kernel.{type Job} as sdk_kernel
+import albedo_sdk/location
 import albedo_sdk/settings
 import albedo_sdk/store
 import gleam/bool

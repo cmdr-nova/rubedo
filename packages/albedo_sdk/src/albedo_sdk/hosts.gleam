@@ -5,7 +5,7 @@
 //// capability. This module holds only the values those operations answer
 //// with. robot-docs/workspaces.md, "Locations", describes them.
 
-import albedo/harness/sdk/location.{type Location}
+import albedo_sdk/location.{type Location}
 import gleam/option.{type Option}
 
 /// Why a host is not ready for what a caller asked of it.
