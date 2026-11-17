@@ -485,9 +485,9 @@ observations use the
 Declare routes that need only context values in `ToolPlugin`. Follow the
 [checklist route](../packages/albedo_ext_checklist/src/albedo/harness/extensions/checklist/extension.gleam),
 which passes `context.storage` and `context.session` to its handler, and the
-[work route](../src/albedo/harness/extensions/work/extension.gleam), which also
-passes `context.workspace`. Use this loaded workspace instead of querying
-session settings or reading the process working directory. See the
+[work route](../packages/albedo_ext_work/src/albedo/harness/extensions/work/extension.gleam),
+which also passes `context.workspace`. Use this loaded workspace instead of
+querying session settings or reading the process working directory. See the
 [context snapshot contract](../robot-docs/plugins.md#host-route-context).
 
 Resolve providers from the supplied context. Do not capture the installation
@@ -510,16 +510,17 @@ encoding the page. See
 [client declaration checks](../robot-docs/plugins.md#client-declarations).
 
 Follow the
-[work declaration](../src/albedo/harness/extensions/work/extension.gleam) and
-its [page actions](../src/albedo/harness/extensions/work/service.gleam). Keep
-model host routes separate from HTTP operations. Read
+[work declaration](../packages/albedo_ext_work/src/albedo/harness/extensions/work/extension.gleam)
+and its
+[page actions](../packages/albedo_ext_work/src/albedo/harness/extensions/work/service.gleam).
+Keep model host routes separate from HTTP operations. Read
 [client API ownership](client-api.md) for transport, recovery, and authorization
 boundaries.
 
 ## Prepare session contributions
 
 Follow the
-[schedule extension](../src/albedo/harness/extensions/schedule/extension.gleam)
+[schedule extension](../packages/albedo_ext_schedule/src/albedo/harness/extensions/schedule/extension.gleam)
 for a managed contribution that builds a command from the supplied store and
 session ID. Start from `extension.empty()` and fill the contribution fields you
 need.
@@ -590,8 +591,8 @@ Choose a body limit for the service's operations. Implement
 `service.dispatch(daemon, path, request)` with a
 `Result(Response(mist.ResponseData), http_api.Failure)` return value. Keep route
 matching, query and body decoding, and domain error mapping there. Follow the
-[work service](../src/albedo/harness/extensions/work/service.gleam) and reuse
-the decoders in
+[work service](../packages/albedo_ext_work/src/albedo/harness/extensions/work/service.gleam)
+and reuse the decoders in
 [`albedo_sdk/http_api`](../packages/albedo_sdk/src/albedo_sdk/http_api.gleam).
 
 Read the [HTTP service contract](../robot-docs/plugins.md#http-services) for

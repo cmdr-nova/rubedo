@@ -84,6 +84,7 @@ albedo_bytes
 albedo_bytes@ids
 albedo_bytes@scalars
 albedo_bytes@term
+albedo_ext_memory_ffi
 albedo_file
 albedo_file@revision
 albedo_http
@@ -94,7 +95,6 @@ albedo_http@pool
 albedo_http@socket
 albedo_http_ffi
 albedo_json@fields
-albedo_memory
 albedo_model
 albedo_model@cost
 albedo_model@reasoning

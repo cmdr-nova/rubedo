@@ -335,9 +335,11 @@ Five lint rules enforce the layer boundaries in the commit and review profiles:
   extension directories. It has no allow-list. Use an SDK contract or a
   capability.
 - `albedo_extension_external` flags `@external(erlang, M, _)` unless `M` has an
-  `.erl` file within the same extension directory, including its subdirectories.
-  OTP modules also violate this rule. Call an SDK Gleam helper instead of its
-  native implementation, or keep feature-specific natives with their owner.
+  `.erl` file within the same extension directory, including its subdirectories,
+  or anywhere in the extension's package `src/`. OTP modules also violate this
+  rule. Call an SDK Gleam helper instead of its native implementation, or keep
+  feature-specific natives with their owner. A packaged extension's binding
+  takes the package's name, `albedo_ext_<dir>_ffi`, as memory's does.
 - `albedo_extension_cross_import` rejects every import of another extension's
   modules. Shared code lives in the
   [shared libraries](#shared-extension-libraries), and provider contributions

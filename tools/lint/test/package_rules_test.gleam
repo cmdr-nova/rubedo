@@ -351,8 +351,8 @@ fn moved_extension_rules(root: String) -> Nil {
 }
 
 /// The extensions that moved into packages, in the real checkout: the index
-/// finds each one's sources, tables, constructors and capabilities in its
-/// package as it did in albedo's `src/`.
+/// finds each one's sources, tables, constructors, capabilities and Erlang
+/// bindings in its package as it did in albedo's `src/`.
 fn real_extension_packages() -> Nil {
   let root = "../../"
   let checklist =
@@ -375,6 +375,10 @@ fn real_extension_packages() -> Nil {
   let assert [#(_, Ok(["Sessions", "Worktrees"]))] =
     index.extensions_in(indexed, "worktrees")
   let assert [#(_, Ok([]))] = index.extensions_in(indexed, "git")
+  // Memory's binding moved to its package's src/ under the package's name,
+  // so only memory may bind it, and its old name is nobody's.
+  let assert Ok("memory") = index.native_owner(indexed, "albedo_ext_memory_ffi")
+  let assert Error(Nil) = index.native_owner(indexed, "albedo_memory")
   Nil
 }
 

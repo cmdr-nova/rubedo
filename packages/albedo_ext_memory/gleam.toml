@@ -1,0 +1,19 @@
+name = "albedo_ext_memory"
+version = "0.1.0"
+description = "The memory extension: project-scoped notes the agent maintains"
+# The albedo repository's licence; see robot-docs/workspace-packages.md.
+licences = ["AGPL-3.0-only"]
+gleam = ">= 1.19.0"
+target = "erlang"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+gleam_erlang = ">= 1.3.0 and < 2.0.0"
+gleam_json = ">= 3.1.0 and < 4.0.0"
+albedo_bytes = { path = "../albedo_bytes" }
+albedo_clock = { path = "../albedo_clock" }
+albedo_file = { path = "../albedo_file" }
+albedo_sdk = { path = "../albedo_sdk" }
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

@@ -2,7 +2,7 @@
 
 The agents extension exposes session relationships and operations to Python
 code. Its routes are implemented by
-[`agents/extension.gleam`](../src/albedo/harness/extensions/agents/extension.gleam),
+[`agents/extension.gleam`](../packages/albedo_ext_agents/src/albedo/harness/extensions/agents/extension.gleam),
 with daemon operations reached through
 [`sdk/session_control`](../packages/albedo_sdk/src/albedo_sdk/session_control.gleam).
 The host passes the daemon's coordinator as a `session_control.Control` in
@@ -26,10 +26,10 @@ The [Python binding](../priv/python/albedo_plugins/agents.py) exposes
 an `Agent` handle. Spawn also accepts a verifier and cyber access choice. The
 host rejects an empty task or model, validates the name, and limits the verifier
 to 4096 Unicode scalars.
-[`dispatch`](../src/albedo/harness/extensions/agents/extension.gleam) passes the
-request to the daemon.
+[`dispatch`](../packages/albedo_ext_agents/src/albedo/harness/extensions/agents/extension.gleam)
+passes the request to the daemon.
 
-[`with_worktree`](../src/albedo/harness/extensions/agents/extension.gleam)
+[`with_worktree`](../packages/albedo_ext_agents/src/albedo/harness/extensions/agents/extension.gleam)
 handles the requested workspace before starting an agent. A workspace and its
 files are shared resources unless the chosen worktree gives the agent a separate
 directory.
@@ -43,12 +43,12 @@ on `sessions` (`pending_switch_*`), survives a restart, and clears once applied
 or replaced. `agents.models` asks for available models. `agents.cancel_all` can
 include descendants. See the
 [Python binding](../priv/python/albedo_plugins/agents.py) and
-[`service.act` and `stop_all`](../src/albedo/harness/extensions/agents/service.gleam).
+[`service.act` and `stop_all`](../packages/albedo_ext_agents/src/albedo/harness/extensions/agents/service.gleam).
 
 `agents.set_role` permits changing the caller's role or that of an owned child
 or peer. Only a child's parent can call `child.set_verifier`. `agents.progress`
 publishes a nonempty status of at most 512 Unicode scalars. These checks are in
-[`dispatch`](../src/albedo/harness/extensions/agents/extension.gleam).
+[`dispatch`](../packages/albedo_ext_agents/src/albedo/harness/extensions/agents/extension.gleam).
 
 ## Messages and resources
 
@@ -61,7 +61,7 @@ retaining idle ones; set `open_only=False` to include history.
 filters compose with `query` and `cwd`, and apply before `offset` and `limit`
 without changing activity order. See the
 [Python binding](../priv/python/albedo_plugins/agents.py) and
-[`agents/sessions.gleam`](../src/albedo/harness/extensions/agents/sessions.gleam).
+[`agents/sessions.gleam`](../packages/albedo_ext_agents/src/albedo/harness/extensions/agents/sessions.gleam).
 
 A query reads the messages only of sessions that may hold it. The
 [text index](../src/albedo/daemon/transcript_text.gleam) keeps the trigrams of
@@ -79,7 +79,7 @@ no trigram and reads every session.
 `resources.query` reports process and session resource observations through the
 [Python binding](../priv/python/albedo_plugins/agents.py). Its host
 implementation is
-[`agents/resources.gleam`](../src/albedo/harness/extensions/agents/resources.gleam).
+[`agents/resources.gleam`](../packages/albedo_ext_agents/src/albedo/harness/extensions/agents/resources.gleam).
 An observation does not guarantee that a process remains alive after the read.
 
 ## Agent workflow
@@ -90,9 +90,9 @@ returns a handle, not the child's answer. Use
 treating an idle snapshot as proof of completion.
 
 Use `child.set_verifier(command)` for an observable completion check. The
-[agents hook](../src/albedo/harness/extensions/agents/extension.gleam) checks
-normal parent submissions and stops while a reply is owed. Ask questions with
-`mail.request("parent", ...)`. Report a blocker with
+[agents hook](../packages/albedo_ext_agents/src/albedo/harness/extensions/agents/extension.gleam)
+checks normal parent submissions and stops while a reply is owed. Ask questions
+with `mail.request("parent", ...)`. Report a blocker with
 `mail.submit("parent", ..., blocker=True)` when the verifier cannot pass. Clear
 or replace a verifier whose condition is no longer relevant.
 
@@ -130,8 +130,8 @@ this policy.
 `agents.delete` refuses the request. Its error directs the user to delete
 through the session browser because deletion loses the child's work.
 `agents.close` is a separate operation. See
-[`dispatch`](../src/albedo/harness/extensions/agents/extension.gleam) and
-[session lifecycle](sessions.md).
+[`dispatch`](../packages/albedo_ext_agents/src/albedo/harness/extensions/agents/extension.gleam)
+and [session lifecycle](sessions.md).
 
 `Agent.close()` marks the family member closed before cleaning up, so new mail
 cannot enter during shutdown. It returns `True` after the kernel and its jobs

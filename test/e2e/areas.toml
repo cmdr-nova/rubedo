@@ -91,8 +91,12 @@
 "packages/albedo_process/src/albedo_process/subscriptions.gleam" = [
   "artifacts_test.py",
 ]
-"src/albedo/harness/extensions/artifacts/**" = ["artifacts_test.py"]
-"src/albedo/harness/extensions/skills/**" = ["skills_test.py"]
+"packages/albedo_ext_artifacts/src/albedo/harness/extensions/artifacts/**" = [
+  "artifacts_test.py",
+]
+"packages/albedo_ext_skills/src/albedo/harness/extensions/skills/**" = [
+  "skills_test.py",
+]
 "packages/albedo_sdk/src/albedo_sdk/skills/**" = ["skills_test.py"]
 # What a preparation reads of its session through the host: capability
 # preferences, project files (a remote workspace's mirror) and instruction
@@ -233,16 +237,26 @@
   "memory_test.py",
   "work_test.py",
 ]
-"src/albedo/harness/extensions/work/**" = [
+"packages/albedo_ext_work/src/albedo/harness/extensions/work/**" = [
   "integration_test.py",
   "context_test.py",
   "prompt_test.py",
   "worktrees_test.py",
 ]
 "src/albedo/daemon/linked_summaries.gleam" = ["links_test.py", "memory_test.py"]
-"src/albedo/harness/extensions/links/**" = ["links_test.py", "memory_test.py"]
-"src/albedo/harness/extensions/memory/**" = ["memory_test.py", "links_test.py"]
-"src/albedo/harness/extensions/agents/**" = [
+"packages/albedo_ext_links/src/albedo/harness/extensions/links/**" = [
+  "links_test.py",
+  "memory_test.py",
+]
+"packages/albedo_ext_memory/src/albedo/harness/extensions/memory/**" = [
+  "memory_test.py",
+  "links_test.py",
+]
+"packages/albedo_ext_memory/src/albedo_ext_memory_ffi.erl" = [
+  "memory_test.py",
+  "links_test.py",
+]
+"packages/albedo_ext_agents/src/albedo/harness/extensions/agents/**" = [
   "agents_test.py",
   "worktrees_test.py",
 ]
@@ -252,7 +266,7 @@
   "prompt_test.py",
   "worktrees_test.py",
 ]
-"src/albedo/harness/extensions/warm/**" = [
+"packages/albedo_ext_warm/src/albedo/harness/extensions/warm/**" = [
   "warm_test.py",
   "anthropic_api_test.py",
 ]
@@ -377,7 +391,9 @@
   "lcm_preparation_test.py",
 ]
 "src/albedo/harness/extensions/rolling/**" = ["compaction_progress_test.py"]
-"src/albedo/harness/extensions/notes/**" = ["compaction_progress_test.py"]
+"packages/albedo_ext_notes/src/albedo/harness/extensions/notes/**" = [
+  "compaction_progress_test.py",
+]
 "src/albedo/harness/extensions/persistent_agent/**" = [
   "persistent_agent_test.py",
   "compaction_progress_test.py",
@@ -724,7 +740,7 @@
   "mcp_oauth_test.py",
   "profile_rename_test.py",
 ]
-"src/albedo/harness/extensions/mcp/**" = [
+"packages/albedo_ext_mcp/src/albedo/harness/extensions/mcp/**" = [
   "integration_test.py",
   "context_test.py",
   "prompt_test.py",
@@ -867,7 +883,9 @@
   "stream_replay_test.py",
   "image_limits_test.py",
 ]
-"src/albedo/harness/extensions/imagegen/**" = ["imagegen_test.py"]
+"packages/albedo_ext_imagegen/src/albedo/harness/extensions/imagegen/**" = [
+  "imagegen_test.py",
+]
 "packages/albedo_ext_codex/src/albedo/harness/extensions/codex/imagegen*.gleam" = [
   "imagegen_test.py",
 ]
@@ -920,7 +938,7 @@
   "cell_background_test.py",
 ]
 "src/albedo/harness/kernel/resources.gleam" = ["agents_python_test.py"]
-"src/albedo/harness/extensions/run/**" = [
+"packages/albedo_ext_run/src/albedo/harness/extensions/run/**" = [
   "extension_service_test.py",
   "job_wake_test.py",
   "cell_background_test.py",

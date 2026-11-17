@@ -50,7 +50,10 @@ pub type Allowed {
 
 const sdk = "packages/albedo_sdk/src/albedo_sdk/"
 
-const extensions = "src/albedo/harness/extensions/"
+const memory_ffi = "packages/albedo_ext_memory/src/albedo_ext_memory_ffi.erl"
+
+const discord_manager =
+  "packages/albedo_ext_discord/src/albedo/harness/extensions/discord/manager.gleam"
 
 const clock = "packages/albedo_clock/src/albedo_clock.gleam"
 
@@ -238,29 +241,25 @@ pub const reviewed = [
     "pinned drops a value its owner replaced",
   ),
   Allowed(
-    extensions
-    <> "memory/albedo_memory.erl",
+    memory_ffi,
     "global:trans",
     Lock,
     "serializes writes to one memory workspace",
   ),
   Allowed(
-    extensions
-    <> "discord/manager.gleam",
+    discord_manager,
     "gleam/erlang/process.named",
     HandleName,
     "the manager handle's fresh name, its address across supervisor restarts",
   ),
   Allowed(
-    extensions
-    <> "discord/manager.gleam",
+    discord_manager,
     "gleam/erlang/process.named_subject",
     HandleName,
     "the manager handle's fresh name, its address across supervisor restarts",
   ),
   Allowed(
-    extensions
-    <> "discord/manager.gleam",
+    discord_manager,
     "gleam/otp/actor.named",
     HandleName,
     "registers the manager under its handle's fresh name",

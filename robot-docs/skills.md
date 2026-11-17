@@ -2,7 +2,8 @@
 
 The skills extension discovers instruction files and exposes a session snapshot
 as context, commands, and Python routes. It requires the `commands` extension.
-See [skills extension](../src/albedo/harness/extensions/skills/extension.gleam).
+See
+[skills extension](../packages/albedo_ext_skills/src/albedo/harness/extensions/skills/extension.gleam).
 
 The skills catalog is part of the SDK. It is the type behind the per-session
 `skills` configuration, which the daemon handles beside `instructions` and
@@ -27,7 +28,7 @@ records a diagnostic. Session preparation filters discovered skills through the
 preparation's capability `preferences`, read only when it discovered a skill,
 and keeps a snapshot for that session. The snapshot supplies
 `<available_skills>` metadata and commands. See
-[extension.gleam](../src/albedo/harness/extensions/skills/extension.gleam).
+[extension.gleam](../packages/albedo_ext_skills/src/albedo/harness/extensions/skills/extension.gleam).
 
 The native scanner checks immediate child directories under these roots in
 order:
@@ -84,7 +85,7 @@ Each cataloged skill has a slash command. A reserved command name uses
 command invocation returns activation data. See `command_name` in
 [catalog.gleam](../packages/albedo_sdk/src/albedo_sdk/skills/catalog.gleam) and
 `skill_command` in
-[extension.gleam](../src/albedo/harness/extensions/skills/extension.gleam).
+[extension.gleam](../packages/albedo_ext_skills/src/albedo/harness/extensions/skills/extension.gleam).
 
 ## Trust and execution
 
@@ -98,8 +99,8 @@ links, or grant tools. `allowed-tools` metadata is descriptive. Resolve relative
 paths from the installed skill directory. The extension attempts to record
 loads, but a recording failure does not prevent a load. See `instructions`,
 `record`, and `skill_command` in
-[extension.gleam](../src/albedo/harness/extensions/skills/extension.gleam) and
-the activation preamble in
+[extension.gleam](../packages/albedo_ext_skills/src/albedo/harness/extensions/skills/extension.gleam)
+and the activation preamble in
 [catalog.gleam](../packages/albedo_sdk/src/albedo_sdk/skills/catalog.gleam).
 
 ## Related pages

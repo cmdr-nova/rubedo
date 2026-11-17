@@ -90,7 +90,7 @@ documents keep their specialized owners and validation. See
 [persistence and recovery](#persistence-and-recovery) for the publication
 boundary and recovery limits.
 
-[`web_search/order.gleam`](../src/albedo/harness/extensions/web_search/order.gleam)
+[`web_search/order.gleam`](../packages/albedo_ext_web_search/src/albedo/harness/extensions/web_search/order.gleam)
 uses a pure update to save provider order and exclusions. It merges a caller's
 visible selection into the fresh saved values, retaining hidden provider slots
 and exclusions.

@@ -35,7 +35,7 @@ table so homes that already ran them skip them on later startups. Keep that name
 if the migration moves again. The kernel's schema is created by the
 [runtime](kernel.md#ownership), not by an extension.
 
-[Paperclips extension](../src/albedo/harness/extensions/paperclips/extension.gleam)
+[Paperclips extension](../packages/albedo_ext_paperclips/src/albedo/harness/extensions/paperclips/extension.gleam)
 contributes schema migrations alongside its table initializer. Extension-owned
 schema changes belong with their owner. See [extensions](extensions.md) and
 [paperclips](paperclips.md).
@@ -232,7 +232,7 @@ Two older rewrites run inside table initialisers and are not recorded. Every
 build with the check includes both.
 [`mail_kinds`](../src/albedo/daemon/migrations/mail_kinds.gleam) copies the mail
 table and rewrites event kinds. The webhooks `filed` upgrade in
-[the webhook ledger](../src/albedo/harness/extensions/webhooks/ledger.gleam)
+[the webhook ledger](../packages/albedo_ext_webhooks/src/albedo/harness/extensions/webhooks/ledger.gleam)
 posts inbox letters for deliveries that waited from before the inbox.
 
 [`downgrade_test.py`](../test/e2e/downgrade_test.py) opens a home this checkout
@@ -277,8 +277,8 @@ result with `let _ =`, since Gleam treats the call as pure.
 | An operation's saved display                | [`operations.decode_display`](../src/albedo/daemon/operations.gleam)                                                     | `{display, ...}` with 5 fields and one image as an option, or 5, 6 or 7 fields with an image list                                                    | None: `operations` names every tag it holds                                                                                                             | `display`                                         |
 | Transcript rows and image fit rows          | [`transcript_codec`](../packages/albedo_sdk/src/albedo_sdk/transcript_codec.gleam) `unpack`, `unpack_fit`, `unpack_list` | Version 1, `{1, Row}`. A user image row holds a list of images, or one before messages held several; a tool output holds 2 fields before tool images | `image_codec` (packed images, `{stored_data, Hash, Size}`)                                                                                              | `transcript`, `transcript-fit`, `transcript-list` |
 | Kernel cell results and traces              | [`cell_codec`](../src/albedo/harness/kernel/cell_codec.gleam) `unpack`, `unpack_trace`                                   | Version 1. An outcome holds 9 fields, 8 before timing, or 6 before images; an error is `busy`, `lost`, `{invalid, _}` or `{unavailable, _}`          | `image_codec` (packed images). `cell_codec` names the outcome, status and error tags itself                                                             | `cell`, `cell-trace`                              |
-| The MCP catalogue, `mcp_catalogues`         | [`catalogue.saved`](../src/albedo/harness/extensions/mcp/catalogue.gleam)                                                | Version 2: atom-keyed maps, whose atoms the decoder creates first                                                                                    | None                                                                                                                                                    | `mcp`                                             |
-| Memory import receipts                      | [`files.decode_receipt`](../src/albedo/harness/extensions/memory/files.gleam)                                            | Version 1: `{done, Sources}` or `{pending, Sources, Before, After}`                                                                                  | None                                                                                                                                                    | `memory`                                          |
+| The MCP catalogue, `mcp_catalogues`         | [`catalogue.saved`](../packages/albedo_ext_mcp/src/albedo/harness/extensions/mcp/catalogue.gleam)                        | Version 2: atom-keyed maps, whose atoms the decoder creates first                                                                                    | None                                                                                                                                                    | `mcp`                                             |
+| Memory import receipts                      | [`files.decode_receipt`](../packages/albedo_ext_memory/src/albedo/harness/extensions/memory/files.gleam)                 | Version 1: `{done, Sources}` or `{pending, Sources, Before, After}`                                                                                  | None                                                                                                                                                    | `memory`                                          |
 | The models.dev index beside the catalog     | [`catalog_cache.catalog`](../packages/albedo_models_dev/src/albedo_models_dev/catalog_cache.gleam)                       | Version 4, `{4, Revision, Index, Providers}`, and version 3, which kept the index and providers in a map                                             | None: tuples, binaries and the atoms `null`, `index` and `providers`                                                                                    | `models-index`                                    |
 
 Three other decoders read terms with no constructor that a move could rename, so

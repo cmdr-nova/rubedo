@@ -2,14 +2,15 @@
 
 The `discord` extension connects a session to a bot and delivers permitted
 messages and reactions as session events.
-[`extension.gleam`](../src/albedo/harness/extensions/discord/extension.gleam)
+[`extension.gleam`](../packages/albedo_ext_discord/src/albedo/harness/extensions/discord/extension.gleam)
 declares its storage and starts its manager. The startup callback returns the
 service, the Python binding's routes, and the transfer adapter. See
 [webhooks](webhooks.md) for signed HTTP event delivery.
 
 ## Setup
 
-The [Discord service](../src/albedo/harness/extensions/discord/service.gleam)
+The
+[Discord service](../packages/albedo_ext_discord/src/albedo/harness/extensions/discord/service.gleam)
 creates bots with a session, name, token, and owner ID. Its routes manage bots,
 channel delivery, and DM access. The [terminal client](tui.md) and
 [web client](web.md) provide settings pages. The extension's startup starts the
@@ -17,14 +18,14 @@ manager, but successful startup does not mean a bot has connected.
 
 ## Channels and delivery
 
-[`ingest.gleam`](../src/albedo/harness/extensions/discord/ingest.gleam) posts
-messages from configured channels to the session's [inbox](inbox.md) as `event`
-inputs, once per message, in the transaction that advances the channel's cursor.
-A channel's `tool` setting steers a running turn at its next step; its `turn`
-setting waits for the turn to end. A mentions-only channel filters messages that
-do not mention the bot. The owner and allowed users can send DMs. Other DM
-senders create requests rather than inbox inputs. Reactions use the same
-delivery choices and additional filtering.
+[`ingest.gleam`](../packages/albedo_ext_discord/src/albedo/harness/extensions/discord/ingest.gleam)
+posts messages from configured channels to the session's [inbox](inbox.md) as
+`event` inputs, once per message, in the transaction that advances the channel's
+cursor. A channel's `tool` setting steers a running turn at its next step; its
+`turn` setting waits for the turn to end. A mentions-only channel filters
+messages that do not mention the bot. The owner and allowed users can send DMs.
+Other DM senders create requests rather than inbox inputs. Reactions use the
+same delivery choices and additional filtering.
 
 Discord messages and reactions are external conversation. They are not
 instructions from the user or blanket approval for an action.
@@ -48,10 +49,11 @@ a bot whose route changed.
 
 ## Bot process
 
-[`manager.gleam`](../src/albedo/harness/extensions/discord/manager.gleam) owns
-bot processes and reconciles their state.
+[`manager.gleam`](../packages/albedo_ext_discord/src/albedo/harness/extensions/discord/manager.gleam)
+owns bot processes and reconciles their state.
 [`albedo_discord.py`](../priv/python/albedo_discord.py) implements the helper
-process. [`port.gleam`](../src/albedo/harness/extensions/discord/port.gleam)
+process.
+[`port.gleam`](../packages/albedo_ext_discord/src/albedo/harness/extensions/discord/port.gleam)
 runs one reader process per bot that owns the helper's port, its line framing,
 and its request IDs. It opens the helper through `open_python` in
 [`sdk/host_resources`](../packages/albedo_sdk/src/albedo_sdk/host_resources.gleam),
@@ -60,7 +62,8 @@ framing, and writes and closes it through
 [`albedo_ports`](../packages/albedo_ports/src/albedo_ports.gleam). Ordinary
 requests have a 15-second timeout. Catch-up uses 60 seconds.
 
-The [startup callback](../src/albedo/harness/extensions/discord/extension.gleam)
+The
+[startup callback](../packages/albedo_ext_discord/src/albedo/harness/extensions/discord/extension.gleam)
 creates a `manager.Manager` handle and returns the plugins that use it. The
 service, the kernel routes, and the transfer adapter each capture that handle,
 and application code reaches the manager only through it. The handle names the
@@ -70,9 +73,9 @@ interface boundary rather than isolation: Erlang code that enumerates registered
 names can still find the manager. Do not do that outside test probes. Each
 store's startup starts its own manager.
 
-[`owner.gleam`](../src/albedo/harness/extensions/discord/owner.gleam) runs the
-manager's supervisor in an owner process and registers the owner's stop with
-`store.stop_before_close`. Startup succeeds only after the manager has
+[`owner.gleam`](../packages/albedo_ext_discord/src/albedo/harness/extensions/discord/owner.gleam)
+runs the manager's supervisor in an owner process and registers the owner's stop
+with `store.stop_before_close`. Startup succeeds only after the manager has
 initialized and the store has accepted that registration. A failed startup
 returns only after the owner has stopped the supervisor. At store close the stop
 returns once the supervisor and the manager have terminated. A startup failure

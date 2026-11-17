@@ -46,12 +46,13 @@ can include the other members. Linking and unlinking are separate from creating
 a [worktree](worktrees.md).
 
 The links extension owns membership changes and session notifications. See its
-[service](../src/albedo/harness/extensions/links/service.gleam) and
-[ledger](../src/albedo/harness/extensions/links/ledger.gleam). Group reads also
-include managed worktrees of each origin, as `links.members` shows. Which
-worktree a workspace is and what was made from an origin are core's records, so
-every group read takes the `worktree.Origins` its caller's context carries
-(`origins` on `host.Context`, `Preparation`, `Daemon`, and a sidebar's
+[service](../packages/albedo_ext_links/src/albedo/harness/extensions/links/service.gleam)
+and
+[ledger](../packages/albedo_ext_links/src/albedo/harness/extensions/links/ledger.gleam).
+Group reads also include managed worktrees of each origin, as `links.members`
+shows. Which worktree a workspace is and what was made from an origin are core's
+records, so every group read takes the `worktree.Origins` its caller's context
+carries (`origins` on `host.Context`, `Preparation`, `Daemon`, and a sidebar's
 `extension.Sidebar`), which core's `worktree.origins` answers on the caller's
 connection. A failed read, as before the table exists, answers as if no worktree
 contained the workspace. The ledger declares `workspace_links` with its revision

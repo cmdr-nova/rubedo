@@ -2,7 +2,7 @@
 
 The `web-search` extension supplies the Python kernel's `web_search` function.
 It delegates searches to eligible provider extensions. See
-[`extension.gleam`](../src/albedo/harness/extensions/web_search/extension.gleam)
+[`extension.gleam`](../packages/albedo_ext_web_search/src/albedo/harness/extensions/web_search/extension.gleam)
 and the [web client](web.md).
 
 ## Search interface
@@ -16,18 +16,18 @@ content.
 
 ## Provider order
 
-[`order.gleam`](../src/albedo/harness/extensions/web_search/order.gleam) reads
-`order` and `off` from the `web-search` settings section. Named providers come
-first in saved order. Omitted providers follow in registry order. Providers in
-`off` are skipped.
-[`search`](../src/albedo/harness/extensions/web_search/extension.gleam) tries
-the next provider when one fails or returns an empty answer and no sources. If
-none answers, it returns an `unavailable` error with the failures or an
-instruction to enable a provider.
+[`order.gleam`](../packages/albedo_ext_web_search/src/albedo/harness/extensions/web_search/order.gleam)
+reads `order` and `off` from the `web-search` settings section. Named providers
+come first in saved order. Omitted providers follow in registry order. Providers
+in `off` are skipped.
+[`search`](../packages/albedo_ext_web_search/src/albedo/harness/extensions/web_search/extension.gleam)
+tries the next provider when one fails or returns an empty answer and no
+sources. If none answers, it returns an `unavailable` error with the failures or
+an instruction to enable a provider.
 
 ## Settings service
 
-[`service.gleam`](../src/albedo/harness/extensions/web_search/service.gleam)
+[`service.gleam`](../packages/albedo_ext_web_search/src/albedo/harness/extensions/web_search/service.gleam)
 exposes `/extensions/web-search/providers` and provider changes. The
 `/web-search` command opens the provider selection in the
 [terminal client](tui.md). The web client has a corresponding settings section.

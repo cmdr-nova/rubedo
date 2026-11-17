@@ -325,17 +325,20 @@ under that extension's handle
 rolling strategies need a store with core's tables, so their unit tests stay in
 albedo's `test/harness/`.
 
-Twenty-six extensions are workspace packages, each named `albedo_ext_<dir>` for
+Forty-five extensions are workspace packages, each named `albedo_ext_<dir>` for
 its directory. The tools are `browser`, `checklist`, `colab`, `cua`, `exa`,
 `files`, `git`, `hooks`, `instructions`, `jj`, `remote`, `view` and `worktrees`.
 The model providers are `anthropic_api`, `antigravity`, `bedrock`, `claude`,
 `codex`, `github_copilot`, `mistral`, `models`, `openai`, `opencode_go`,
-`opencode_zen`, `perplexity` and `vertex`. The other extensions still live in
-albedo's `src/`. Each package depends on `albedo_sdk` and on the general
-packages, provider wire packages, shared libraries and Hex packages its modules
-import, and on no other extension; see
-[extensions](extensions.md#sdk-imports-and-native-bindings). Its top module,
-such as
+`opencode_zen`, `perplexity` and `vertex`. The features are `agents`,
+`artifacts`, `commands`, `discord`, `imagegen`, `links`, `mail`, `mcp`,
+`memory`, `notes`, `paperclips`, `proxy`, `run`, `schedule`, `skills`, `warm`,
+`web_search`, `webhooks` and `work`. The compaction extensions `lcm`,
+`persistent_agent`, `rolling` and `snapcompact` still live in albedo's `src/`.
+Each package depends on `albedo_sdk` and on the general packages, provider wire
+packages, shared libraries and Hex packages its modules import, and on no other
+extension; see [extensions](extensions.md#sdk-imports-and-native-bindings). Its
+top module, such as
 [`albedo_ext_checklist`](../packages/albedo_ext_checklist/src/albedo_ext_checklist.gleam),
 exports the constructors the registry installs.
 
@@ -345,7 +348,16 @@ is still the module `albedo/harness/extensions/checklist/ledger`, and the atom
 `albedo@harness@extensions@checklist@ledger`. The boot and ready lists, test
 probes, persisted terms, and the lint's module paths that name them did not
 change. Renaming them to `albedo_ext_<dir>/...` is a later step, which takes the
-checks in [persisted terms](migrations.md#persisted-terms).
+checks in [persisted terms](migrations.md#persisted-terms). An extension's
+Erlang binding is the exception: it sits at the top of its package's `src/` and
+takes the package's name, as memory's
+[`albedo_ext_memory_ffi`](../packages/albedo_ext_memory/src/albedo_ext_memory_ffi.erl)
+does, so it cannot collide with another application's module. The boot list
+names that atom.
+
+An extension package that serves HTTP routes, such as `webhooks`, `links` or
+`artifacts`, depends on the patched mist under `vendor/` for the request and
+response types, as albedo and `albedo_sdk` do.
 
 An extension package reads no file of its own by path. The Python modules its
 plugins name stay in the kernel's `priv/python/albedo_plugins`, and the helper
@@ -354,11 +366,15 @@ albedo's `priv/python`; the host serves both through
 [host resources](runtime.md#host-resources), whatever application the calling
 code lives in. A unit test that needs no albedo module runs in the package's own
 `test/`, such as the hooks extension's `configured` cases, Colab's account
-choice, and the providers' wire, stream and catalog tests, with the Erlang
-fixtures only they use. A test that starts a store with core's table operations,
-installs host resources, imports several extensions, or uses albedo's shared
-test helpers stays in albedo's `test/`, such as `worktree_vcs_test` for `git`
-and `jj`, and the sign-in, rotation and Bedrock profile tests.
+choice, the providers' wire, stream and catalog tests, MCP's catalogue,
+connector, URL and parameter-header tests, memory's receipt test, and the
+imagegen admission lifecycle, with the Erlang fixtures only they use. A test
+that starts a store with core's table operations, installs host resources,
+imports several extensions, uses albedo's shared test helpers or end-to-end
+fixtures, or writes under albedo's home stays in albedo's `test/`, such as
+`worktree_vcs_test` for `git` and `jj`, the sign-in, rotation and Bedrock
+profile tests, the MCP client and ownership tests, which start
+`test/e2e/fake_mcp_server.py`, and memory's snapshot test.
 
 Two packages implement AWS protocols for the Bedrock extension.
 
