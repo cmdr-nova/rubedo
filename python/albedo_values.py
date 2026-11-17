@@ -68,10 +68,23 @@ def encode(value: object, depth: int = 0) -> object:
 
 def _load_class(marker: str) -> type[object]:
     """The class a wire marker names; both bundles are identical, so it exists."""
-    module, _, qualified = marker.rpartition(".")
-    obj: object = importlib.import_module(module)
-    for part in qualified.split("."):
-        obj = getattr(obj, part)
+    parts = marker.split(".")
+    for end in range(len(parts) - 1, 0, -1):
+        module = ".".join(parts[:end])
+        try:
+            obj: object = importlib.import_module(module)
+        except ModuleNotFoundError as error:
+            missing = error.name
+            if missing is None or not (
+                module == missing or module.startswith(missing + ".")
+            ):
+                raise
+        else:
+            for part in parts[end:]:
+                obj = getattr(obj, part)
+            break
+    else:
+        raise ModuleNotFoundError(marker)
     # Markers are expected to name classes. Preserve the constructor lookup
     # for existing peers, with the branch-specific fallback on call failure.
     return cast(type[object], obj)
