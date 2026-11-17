@@ -102,8 +102,9 @@
     <h2 title={place ? `${title} in ${place}` : title}>
       {title}{#if place}<span class="in">in {place}</span>{/if}
     </h2>
-    {#if meta && !folded}<span class="meta" bind:clientWidth={shown}
-        >{@render meta()}</span
+    {#if meta && !folded}<span class="meta"
+        ><span class="row" bind:clientWidth={shown}>{@render meta()}</span
+        ></span
       >{/if}
     {#if percent !== 100}
       <button
@@ -350,6 +351,13 @@
     gap: 6px;
     color: var(--muted);
     font-size: calc(12px * var(--canvas-scale));
+  }
+  /* folding measures this row, which has to keep the chips' full width while the bar clips them */
+  .meta .row {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
   }
   .meta:has(:global([aria-haspopup][aria-expanded='true'])) {
     overflow: visible;

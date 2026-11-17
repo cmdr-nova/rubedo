@@ -862,6 +862,7 @@
     <button
       type="button"
       class="context-chip"
+      class:down
       class:near={percent !== null &&
         compactPct !== null &&
         percent >= compactPct}
@@ -953,6 +954,14 @@
     border-radius: 4px;
     cursor: pointer;
     transition: color 120ms ease;
+  }
+  .context-chip.down {
+    background: var(--well);
+    border-radius: 8px;
+  }
+  .context-chip.down:hover,
+  .context-chip.down[aria-expanded='true'] {
+    background: var(--field);
   }
   .context-chip.cold {
     color: var(--text);

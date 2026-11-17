@@ -223,6 +223,7 @@ export function startPopup(
       if (['system', 'light', 'dark'].includes(saved.theme))
         prefs.theme = saved.theme;
       prefs.compactBars = saved.compactBars === true;
+      prefs.compactComposer = saved.compactComposer === true;
       prefs.modelNames = readModelNames(saved.modelNames);
       prefs.closeNotes = saved.closeNotes === true;
       prefs.dots = saved.dots !== false;

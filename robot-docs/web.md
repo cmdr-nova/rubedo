@@ -67,9 +67,13 @@ On phones, an empty unfocused composer shows one row with the attachment button,
 message field, and Send or Stop controls. Focusing the field expands it to show
 model and reasoning controls. Drafts, attachments, pending reads, notices, and
 edits keep it expanded. Moving focus into its toolbar or picker does not
-collapse it. Desktop composers keep their existing layout. The composer uses the
-user-message bubble color instead of a persistent outline. Model, reasoning, and
-context controls use text and icons without pill backgrounds.
+collapse it. Desktop composers keep their existing layout, unless the browser
+preferences turn on both compact title bars and the compact composer: then a
+window's composer rests the same way at any width, with the context meter still
+beside Send. The composer uses the user-message bubble color instead of a
+persistent outline. Controls in a composer use text and icons without pill
+backgrounds, including the view openers compact title bars move there. In a
+title bar, the same controls sit on chips.
 
 [`attachments.ts`](../web/src/lib/chat/attachments.ts) reads files and checks
 the browser limits in `attachmentProblem`: ten images, ten other files, and 20
@@ -145,8 +149,11 @@ extensions before any queued compaction.
 
 [`ModelPicker.svelte`](../web/src/lib/chat/ModelPicker.svelte) places the model
 and reasoning words beside the composer in canvas windows, focused chats, and
-phone chats. The title bar keeps view openers. Undocked controls use the same
-selection and save lane. Bare monochrome provider marks reuse
+phone chats. The title bar keeps view openers. The compact composer preference
+moves a window's model and context controls up to its title bar, unless title
+bars are compact too. A bar too narrow for its chips folds them into its window
+menu. Undocked controls use the same selection and save lane. Bare monochrome
+provider marks reuse
 [`ProviderIcon.svelte`](../web/src/lib/settings/ProviderIcon.svelte) and its
 extension and endpoint mapping beside the selected model and picker group
 headings. On phones the model picker opens a native modal sheet that follows the

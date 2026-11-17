@@ -448,6 +448,7 @@
 {:else}
   <span
     class="picker nodrag"
+    class:down
     class:open
     class:hovered={hoveredPill && !open}
     bind:this={picker}
@@ -507,6 +508,10 @@
     min-width: 0;
   }
 
+  .picker.down {
+    background: var(--well);
+    border-radius: 8px;
+  }
   .queue-state {
     margin-left: 6px;
     color: var(--muted);

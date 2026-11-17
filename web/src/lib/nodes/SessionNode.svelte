@@ -22,6 +22,9 @@
   const rootId = $derived(session?.root_id ?? data.sessionId);
   const reading = $derived(sessions.readings.get(data.sessionId));
   const docked = (chip: ChipKind) => !boards.board?.hasChip(id, chip);
+  // compact composer moves model and context up, unless bars are compact too, then the composer rests
+  const raised = $derived(prefs.compactComposer && !prefs.compactBars);
+  const rests = $derived(prefs.compactComposer && prefs.compactBars);
 
   $effect(() => {
     const sid = data.sessionId;
@@ -38,7 +41,7 @@
   });
 </script>
 
-<!-- Model and context live by Send. View openers stay in the title bar unless bars are compact. -->
+<!-- View openers stay in the title bar unless bars are compact; model and context live by Send unless the composer is compact. -->
 {#snippet chips(under: boolean)}
   {#if under === prefs.compactBars && docked('artifacts')}
     <span class="chip-slot nodrag" data-chip="artifacts">
@@ -110,7 +113,15 @@
       >
     </button>
   {/if}
-  {#if under && session && docked('context')}
+  {#if under !== raised && !rests}{@render context(under)}{/if}
+  {#if under !== raised && session && docked('model')}
+    <span class="chip-slot nodrag" data-chip="model">
+      <ModelPicker {session} down={!under} />
+    </span>
+  {/if}
+{/snippet}
+{#snippet context(under: boolean)}
+  {#if session && docked('context')}
     <span class="chip-slot nodrag" data-chip="context">
       <ContextChip
         {session}
@@ -118,11 +129,6 @@
         entries={reading?.entries ?? []}
         down={!under}
       />
-    </span>
-  {/if}
-  {#if under && session && docked('model')}
-    <span class="chip-slot nodrag" data-chip="model">
-      <ModelPicker {session} down={!under} />
     </span>
   {/if}
 {/snippet}
@@ -139,6 +145,7 @@
   >
 {/snippet}
 {#snippet below()}{@render chips(true)}{/snippet}
+{#snippet resting()}{@render context(true)}{/snippet}
 
 <WindowFrame
   {id}
@@ -155,7 +162,9 @@
       sessionId={data.sessionId}
       {session}
       windowId={id}
-      chips={below}
+      chips={raised ? undefined : below}
+      glance={rests ? resting : undefined}
+      {rests}
       onusage={(next, items) =>
         sessions.recordReading(data.sessionId, next, items)}
     />

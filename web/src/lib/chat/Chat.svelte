@@ -150,6 +150,8 @@
     full = false,
     handle,
     chips,
+    glance,
+    rests = false,
     onusage,
     onopen,
     onback,
@@ -162,6 +164,8 @@
     handle?: Snippet;
     /** The window's chips, to sit under the composer instead of in its title bar. */
     chips?: Snippet;
+    glance?: Snippet;
+    rests?: boolean;
     onusage?: (usage: Usage | null, entries: HistoryEntry[]) => void;
     onopen?: (panel: Panel) => void;
     /** The phone's way back to its session list, from the chat's header. */
@@ -1729,6 +1733,8 @@
     <Composer
       remote={!!session?.location?.host}
       tools={full ? tools : inline ? runLine : chips}
+      {glance}
+      {rests}
       draft={draftOf(sessionId)}
       onsend={send}
       editing={!!transcript.editing}

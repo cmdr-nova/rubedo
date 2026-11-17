@@ -44,6 +44,8 @@
     placeholder = 'message albedo…',
     attached = 0,
     tools,
+    glance,
+    rests = false,
     locked = '',
     remote = false,
     editing = false,
@@ -70,6 +72,8 @@
     attached?: number;
     /** Chips in a row under the field, after the picture button (the full-screen chat's model, jobs and terminal). */
     tools?: Snippet;
+    glance?: Snippet;
+    rests?: boolean;
     /** Why nothing can be sent, shown in the field in place of the placeholder; the field takes no input while set. */
     locked?: string;
     /** Generic file paths are usable only by a local kernel; images still work remotely. */
@@ -747,8 +751,7 @@
     }
   });
   const expanded = $derived(
-    !compact ||
-      !narrow.current ||
+    !(rests || (compact && narrow.current)) ||
       composing ||
       !!text ||
       attachmentCount > 0 ||
@@ -780,7 +783,7 @@
   class:locked={!!locked}
   class:compact
   class:stacked={!!tools}
-  class:resting={compact && !expanded}
+  class:resting={!expanded}
   onfocusout={leaveComposer}
   class:dragging
   onsubmit={(event) => (event.preventDefault(), send())}
@@ -970,7 +973,7 @@
     {#if onpopout}
       <button
         type="button"
-        class="tool"
+        class="tool popout"
         aria-label="pop out into a note"
         disabled={!!locked || reading > 0}
         title={attachmentCount
@@ -1000,6 +1003,7 @@
         ><Fold room={toolsWidth} up label="Chat tools">{@render tools()}</Fold
         ></span
       >{/if}
+    {#if glance}<span class="glance">{@render glance()}</span>{/if}
     {#if busy && onstop}
       <button
         type="button"
@@ -1478,13 +1482,20 @@
     opacity: 1;
     transition-duration: 120ms;
   }
-  .composer.compact.resting {
+  .composer.resting {
     display: grid;
-    grid-template-columns: 44px minmax(0, 1fr) auto auto;
     align-items: center;
     gap: 4px;
+  }
+  .composer.compact.resting {
+    grid-template-columns: 44px minmax(0, 1fr) auto auto;
     padding: 6px;
     border-radius: 30px;
+  }
+  /* A window's resting composer: the picture, one line, the glance and Send. */
+  .composer.resting:not(.compact) {
+    grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+    padding: 5px 6px;
   }
   .resting .editor {
     grid-area: 1 / 2;
@@ -1499,12 +1510,13 @@
   .resting .actions {
     display: contents;
   }
-  .resting .tools {
+  .resting .tools,
+  .resting .popout {
     display: none;
   }
-  .resting .tool,
-  .resting .stop,
-  .resting .send {
+  .compact.resting .tool,
+  .compact.resting .stop,
+  .compact.resting .send {
     min-width: 44px;
     height: 44px;
     border-radius: 50%;
@@ -1512,11 +1524,24 @@
   .resting .tool {
     grid-area: 1 / 1;
   }
-  .resting .stop {
+  .compact.resting .stop {
     grid-area: 1 / 3;
   }
-  .resting .send {
+  .compact.resting .send {
     grid-area: 1 / 4;
+  }
+  .glance {
+    display: inline-flex;
+    flex: none;
+  }
+  .resting .glance {
+    grid-area: 1 / 3;
+  }
+  .resting:not(.compact) .stop {
+    grid-area: 1 / 4;
+  }
+  .resting:not(.compact) .send {
+    grid-area: 1 / 5;
   }
   .hint {
     display: block;

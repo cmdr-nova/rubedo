@@ -122,6 +122,8 @@ interface Saved {
   deskLeft: boolean;
   /** Whether windows have 24px title bars, a chat's chips moved under its composer. */
   compactBars: boolean;
+  /** Whether a chat's model and context sit in its title bar, or with compact bars, the composer rests on one line. */
+  compactComposer: boolean;
   /** How models and reasoning levels read: by id, or by catalog name as written or lowercased. */
   modelNames: ModelNames;
   /** Whether notes close as soon as they are sent instead of staying faded. */
@@ -235,6 +237,7 @@ function load(): Saved {
     sidebarRight: false,
     deskLeft: false,
     compactBars: false,
+    compactComposer: false,
     modelNames: 'names',
     closeNotes: false,
     wrapCode: false,
@@ -260,6 +263,7 @@ function load(): Saved {
         sidebarRight: saved.sidebarRight === true,
         deskLeft: saved.deskLeft === true,
         compactBars: saved.compactBars === true,
+        compactComposer: saved.compactComposer === true,
         modelNames: readModelNames(saved.modelNames),
         closeNotes: saved.closeNotes === true,
         wrapCode: saved.wrapCode === true,
@@ -309,6 +313,7 @@ class Prefs {
   sidebarRight = $state(this.#saved.sidebarRight);
   deskLeft = $state(this.#saved.deskLeft);
   compactBars = $state(this.#saved.compactBars);
+  compactComposer = $state(this.#saved.compactComposer);
   modelNames = $state<ModelNames>(this.#saved.modelNames);
   closeNotes = $state(this.#saved.closeNotes);
   wrapCode = $state(this.#saved.wrapCode);
@@ -359,6 +364,7 @@ class Prefs {
           sidebarRight: this.sidebarRight,
           deskLeft: this.deskLeft,
           compactBars: this.compactBars,
+          compactComposer: this.compactComposer,
           modelNames: this.modelNames,
           closeNotes: this.closeNotes,
           wrapCode: this.wrapCode,
