@@ -798,7 +798,7 @@ fn insert(
     db,
     "DELETE FROM kernel_outbox WHERE session=?1 AND kernel=?2 AND seq IN (
       SELECT seq FROM (SELECT seq,
-        SUM(length(frame)) OVER (ORDER BY seq DESC) AS total,
+        SUM(octet_length(frame)) OVER (ORDER BY seq DESC) AS total,
         ROW_NUMBER() OVER (ORDER BY seq DESC) AS n
         FROM kernel_outbox WHERE session=?1 AND kernel=?2)
       WHERE n > ?3 OR (n > 1 AND total > ?4))",

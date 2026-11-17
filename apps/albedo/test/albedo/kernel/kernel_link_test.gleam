@@ -14,7 +14,9 @@ import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
 import gleam/json
 import gleam/option.{None}
+import gleam/string
 import gleeunit/should
+import sqlight
 
 fn recorded() -> #(store.Store, link.Record) {
   let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
@@ -45,6 +47,31 @@ pub fn a_replayed_call_is_answered_not_run_again_test() -> Nil {
   // Once the kernel has the reply, the call and its frame are gone.
   let assert Ok(_) = link.ack(ledger, record, 1)
   link.pending(ledger, record) |> should.equal([])
+  store.close(ledger)
+}
+
+pub fn the_replay_limit_counts_utf8_bytes_test() -> Nil {
+  let #(ledger, record) = recorded()
+  // Fill the outbox to 1024 bytes below its limit with eight frames.
+  let assert Ok(_) =
+    store.write(
+      ledger,
+      "WITH RECURSIVE frames(seq) AS (
+         VALUES(1) UNION ALL SELECT seq + 1 FROM frames WHERE seq < 8
+       )
+       INSERT INTO kernel_outbox(session,kernel,seq,frame)
+       SELECT ?,?,seq,printf('%.*c', 8388480, 'x') FROM frames",
+      [sqlight.text(record.session), sqlight.text(record.kernel)],
+    )
+  let frame = json.string(string.repeat("🙂", 300)) |> json.to_string
+  let assert Ok(_) = link.persist(ledger, record, 9, frame, 0, None)
+  let assert Ok([2]) =
+    store.read(
+      ledger,
+      "SELECT min(seq) FROM kernel_outbox",
+      [],
+      decode.field(0, decode.int, decode.success),
+    )
   store.close(ledger)
 }
 
