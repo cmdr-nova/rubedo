@@ -131,6 +131,13 @@ pub fn initialise(db: store.Store) -> Result(Nil, String) {
   store.query(db, fn(connection) {
     store.transaction(connection, fn() {
       use _ <- result.try(store.exec(connection, schema))
+      use positioned <- result.try(store.one(
+        connection,
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('mail') WHERE name='position')",
+        [],
+        decode.field(0, sqlight.decode_bool(), decode.success),
+        "could not read inbox queue schema",
+      ))
       use _ <- result.try(
         store.add_columns(connection, "mail", [
           #(
@@ -147,6 +154,20 @@ pub fn initialise(db: store.Store) -> Result(Nil, String) {
         ]),
       )
       use _ <- result.try(mail_kinds.apply(connection, schema))
+      use _ <- result.try(case positioned {
+        True -> Ok(Nil)
+        False ->
+          store.exec(
+            connection,
+            "WITH positions AS (
+              SELECT id, ROW_NUMBER() OVER (
+                PARTITION BY recipient ORDER BY created_at,id
+              ) AS position
+              FROM mail WHERE delivered_at IS NULL AND dropped_at IS NULL
+            )
+            UPDATE mail SET position=positions.position FROM positions WHERE mail.id=positions.id",
+          )
+      })
       store.exec(connection, indexes)
     })
   })

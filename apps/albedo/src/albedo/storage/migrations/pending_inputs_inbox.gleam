@@ -15,7 +15,7 @@ import sqlight
 
 pub fn run(ledger: store.Store) -> Result(Nil, String) {
   store.query(ledger, fn(db) {
-    store.transaction(db, fn() { move_in(db, None, True) })
+    store.transaction(db, fn() { move_in(db, None, False) })
   })
 }
 

@@ -195,6 +195,48 @@ class MigrationsTest(unittest.TestCase):
             self.assertIn("waited in the old table", said)
             self.assertIn("input_image", said)
 
+    def test_startup_orders_mail_only_when_adding_queue_positions(self):
+        provider = Provider(lambda _request: text("done"))
+        self.addCleanup(provider.close)
+        with Albedo(provider, protocol="responses") as app:
+            session = app.session()
+            app.prompt(session, "keep this session across restarts").close()
+            app.idle(session)
+            database = app.home / "albedo.sqlite"
+
+            def positioned_mail(_app):
+                with sqlite3.connect(database) as db:
+                    db.executemany(
+                        "INSERT INTO mail(id,recipient,sender_name,kind,body,created_at,"
+                        "position,deliver) VALUES(?,?,'test','note',?,?,?,'attach')",
+                        [
+                            ("earlier", session, "earlier", 10, 1),
+                            ("prepended", session, "prepended", 20, 0),
+                        ],
+                    )
+
+            def legacy_mail(_app):
+                with sqlite3.connect(database) as db:
+                    db.execute("DROP INDEX mail_waiting")
+                    db.execute("ALTER TABLE mail DROP COLUMN position")
+
+            def queue_ids():
+                with sqlite3.connect(database) as db:
+                    return [
+                        row[0]
+                        for row in db.execute(
+                            "SELECT id FROM mail WHERE recipient=?"
+                            " AND delivered_at IS NULL AND dropped_at IS NULL"
+                            " ORDER BY position,created_at,id",
+                            (session,),
+                        )
+                    ]
+
+            app.restart(crash=True, prepare=positioned_mail)
+            self.assertEqual(queue_ids(), ["prepended", "earlier"])
+            app.restart(crash=True, prepare=legacy_mail)
+            self.assertEqual(queue_ids(), ["earlier", "prepended"])
+
     def test_webhook_deliveries_waiting_before_the_inbox_are_delivered_once(self):
         provider = Provider(lambda _request: text("done"))
         self.addCleanup(provider.close)

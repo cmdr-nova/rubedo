@@ -357,7 +357,9 @@ moves inputs from the retired `pending_inputs` table into the inbox at startup,
 and again for imported sessions when a transfer activates. Mail imported from a
 daemon that already assigned queue positions keeps those positions unless the
 same session also carries legacy pending inputs. Legacy pending inputs keep
-their saved queue order even when their timestamps tie or go backwards. See
+their saved queue order even when their timestamps tie or go backwards. At
+startup, the mail schema assigns positions by arrival when it adds the position
+column. Later startups retain existing queue positions. See
 [storage migrations](migrations.md).
 
 ## Related pages
