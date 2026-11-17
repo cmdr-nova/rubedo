@@ -31,7 +31,7 @@ import sqlight.{type Connection}
 
 /// Every record of operations core injects.
 pub type Tables {
-  Tables(sessions: Sessions, family: Family, transcript: Transcript)
+  Tables(sessions: Sessions, family: Family, transcript: Transcript, mail: Mail)
 }
 
 /// Reads of core's `sessions` table, with each child's family name.
@@ -183,4 +183,45 @@ pub type Window {
 /// probe, as `#(seq, payload)` in that direction.
 pub type Hits {
   Hits(last: Int, rows: List(#(Int, BitArray)))
+}
+
+/// Reads and the one write of core's `mail` table, the daemon's inbox.
+pub type Mail {
+  Mail(
+    /// The status of each listed letter the inbox holds, in no particular
+    /// order.
+    statuses: fn(Connection, List(String)) -> Result(List(Status), String),
+    /// The letters still waiting for each listed recipient, neither
+    /// delivered nor dropped, in no particular order.
+    queued: fn(Connection, List(String)) -> Result(List(Status), String),
+    /// Up to the fifth argument's letters filed under the second, delivered
+    /// or never delivered as the third asks, with IDs after the fourth, in
+    /// ID order.
+    filed: fn(Connection, String, Bool, String, Int) ->
+      Result(List(Status), String),
+    /// The recipients of the listed letters not filed yet, each once.
+    unfiled_recipients: fn(Connection, List(String)) ->
+      Result(List(String), String),
+    /// Files the listed letters not filed yet under the second argument.
+    file: fn(Connection, String, List(String)) -> Result(Nil, String),
+    /// The recipients of the tasks and requests the sender delivered, each
+    /// once.
+    requested: fn(Connection, String) -> Result(List(String), String),
+  )
+}
+
+/// Where one letter in the daemon's inbox stands: who it is for, when it
+/// was stored, when it was delivered or dropped, how many deliveries were
+/// attempted, and the last attempt's error. Times are Unix milliseconds.
+/// `sdk/mail` names it `mail.Status`.
+pub type Status {
+  Status(
+    id: String,
+    recipient: String,
+    created_at: Int,
+    delivered_at: Option(Int),
+    dropped_at: Option(Int),
+    attempts: Int,
+    last_error: Option(String),
+  )
 }

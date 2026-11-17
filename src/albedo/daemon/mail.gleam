@@ -17,6 +17,7 @@
 import albedo/daemon/bus
 import albedo/daemon/migrations/mail_kinds
 import albedo/daemon/usage
+import albedo/harness/sdk/core_tables
 import albedo/harness/sdk/family
 import albedo/harness/sdk/input
 import albedo/harness/sdk/letter.{
@@ -294,6 +295,136 @@ fn posted(inserted: Bool, letter: Letter) -> Result(Letter, String) {
     True -> Ok(letter)
     False -> Error("recipient's inbox is full")
   }
+}
+
+/// The reads and the filing write `core_store.tables` gathers for
+/// `sdk/mail`, which checks a caller's capabilities before it calls them.
+pub fn operations() -> core_tables.Mail {
+  core_tables.Mail(
+    statuses:,
+    queued: queued_in,
+    filed:,
+    unfiled_recipients:,
+    file:,
+    requested:,
+  )
+}
+
+const status_columns =
+  "id,recipient,created_at,delivered_at,dropped_at,attempts,last_error"
+
+fn status_decoder() -> decode.Decoder(core_tables.Status) {
+  use id <- decode.field(0, decode.string)
+  use recipient <- decode.field(1, decode.string)
+  use created_at <- decode.field(2, decode.int)
+  use delivered_at <- decode.field(3, decode.optional(decode.int))
+  use dropped_at <- decode.field(4, decode.optional(decode.int))
+  use attempts <- decode.field(5, decode.int)
+  use last_error <- decode.field(6, decode.optional(decode.string))
+  decode.success(core_tables.Status(
+    id,
+    recipient,
+    created_at,
+    delivered_at,
+    dropped_at,
+    attempts,
+    last_error,
+  ))
+}
+
+fn letter_ids(ids: List(String)) -> sqlight.Value {
+  sqlight.text(json.to_string(json.array(ids, json.string)))
+}
+
+fn statuses(
+  connection: sqlight.Connection,
+  ids: List(String),
+) -> Result(List(core_tables.Status), String) {
+  store.rows(
+    connection,
+    "SELECT "
+      <> status_columns
+      <> " FROM mail WHERE id IN (SELECT value FROM json_each(?))",
+    [letter_ids(ids)],
+    status_decoder(),
+  )
+}
+
+/// A recipient holds at most `sdk_mail.pending_limit` of them.
+fn queued_in(
+  connection: sqlight.Connection,
+  recipients: List(String),
+) -> Result(List(core_tables.Status), String) {
+  store.rows(
+    connection,
+    "SELECT "
+      <> status_columns
+      <> " FROM mail WHERE recipient IN (SELECT value FROM json_each(?)) AND delivered_at IS NULL AND dropped_at IS NULL",
+    [letter_ids(recipients)],
+    status_decoder(),
+  )
+}
+
+/// An index on the grouping keeps each page to the rows it returns, however
+/// many letters the grouping or its recipient took before.
+fn filed(
+  connection: sqlight.Connection,
+  under: String,
+  delivered: Bool,
+  after: String,
+  limit: Int,
+) -> Result(List(core_tables.Status), String) {
+  let state = case delivered {
+    True -> "delivered_at IS NOT NULL"
+    False -> "delivered_at IS NULL"
+  }
+  store.rows(
+    connection,
+    "SELECT "
+      <> status_columns
+      <> " FROM mail WHERE key=? AND key IS NOT NULL AND "
+      <> state
+      <> " AND id>? ORDER BY id LIMIT ?",
+    [sqlight.text(under), sqlight.text(after), sqlight.int(limit)],
+    status_decoder(),
+  )
+}
+
+fn unfiled_recipients(
+  connection: sqlight.Connection,
+  ids: List(String),
+) -> Result(List(String), String) {
+  store.rows(
+    connection,
+    "SELECT DISTINCT recipient FROM mail WHERE key IS NULL AND id IN (SELECT value FROM json_each(?))",
+    [letter_ids(ids)],
+    decode.field(0, decode.string, decode.success),
+  )
+}
+
+/// A letter already filed keeps its grouping.
+fn file(
+  connection: sqlight.Connection,
+  under: String,
+  ids: List(String),
+) -> Result(Nil, String) {
+  store.run(
+    connection,
+    "UPDATE mail SET key=? WHERE key IS NULL AND id IN (SELECT value FROM json_each(?))",
+    [sqlight.text(under), letter_ids(ids)],
+  )
+}
+
+fn requested(
+  connection: sqlight.Connection,
+  sender: String,
+) -> Result(List(String), String) {
+  store.rows(
+    connection,
+    "SELECT DISTINCT recipient FROM mail WHERE sender=? AND kind IN ('task','request') AND delivered_at IS NOT NULL",
+    [sqlight.text(sender)],
+    decode.field(0, decode.string, decode.success),
+  )
 }
 
 /// The inbox the host hands extensions in their contexts (`sdk/input`).

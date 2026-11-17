@@ -15,14 +15,17 @@
 //// letters to the session it is bound to, and another session's only when
 //// its extension declares `Correspondence`. A host handle reaches every
 //// session's.
+////
+//// Core runs every statement on the inbox (`core_tables.Mail`); these
+//// functions check the caller's capabilities and session rule first, and
+//// `file_in` checks the recipients it found before it files, on the
+//// caller's connection inside its transaction.
 
+import albedo/harness/sdk/core_tables
 import albedo/harness/sdk/storage
-import albedo/harness/sdk/store
 import albedo_bytes/ids
-import gleam/dynamic/decode
 import gleam/json
 import gleam/list
-import gleam/option.{type Option}
 import gleam/result
 import sqlight
 
@@ -59,42 +62,11 @@ const module = "albedo/harness/sdk/mail"
 /// Where one letter in the daemon's inbox stands: who it is for, when it
 /// was stored, when it was delivered or dropped, how many deliveries were
 /// attempted, and the last attempt's error. Times are Unix milliseconds.
-pub type Status {
-  Status(
-    id: String,
-    recipient: String,
-    created_at: Int,
-    delivered_at: Option(Int),
-    dropped_at: Option(Int),
-    attempts: Int,
-    last_error: Option(String),
-  )
-}
+pub type Status =
+  core_tables.Status
 
-const status_columns =
-  "id,recipient,created_at,delivered_at,dropped_at,attempts,last_error"
-
-fn status_decoder() -> decode.Decoder(Status) {
-  use id <- decode.field(0, decode.string)
-  use recipient <- decode.field(1, decode.string)
-  use created_at <- decode.field(2, decode.int)
-  use delivered_at <- decode.field(3, decode.optional(decode.int))
-  use dropped_at <- decode.field(4, decode.optional(decode.int))
-  use attempts <- decode.field(5, decode.int)
-  use last_error <- decode.field(6, decode.optional(decode.string))
-  decode.success(Status(
-    id,
-    recipient,
-    created_at,
-    delivered_at,
-    dropped_at,
-    attempts,
-    last_error,
-  ))
-}
-
-fn id_list(ids: List(String)) -> sqlight.Value {
-  sqlight.text(json.to_string(json.array(ids, json.string)))
+fn rows(db: storage.Storage) -> core_tables.Mail {
+  storage.core(db).mail
 }
 
 /// Ok when `db` may reach the letters of each of `sessions` through
@@ -139,14 +111,7 @@ pub fn statuses_in(
   case ids {
     [] -> Ok([])
     _ ->
-      store.rows(
-        connection,
-        "SELECT "
-          <> status_columns
-          <> " FROM mail WHERE id IN (SELECT value FROM json_each(?))",
-        [id_list(ids)],
-        status_decoder(),
-      )
+      rows(db).statuses(connection, ids)
       |> result.try(permitted(db, "statuses_in", _))
   }
 }
@@ -164,15 +129,7 @@ pub fn queued_in(
   use _ <- result.try(permit_sessions(db, "queued_in", recipients))
   case recipients {
     [] -> Ok([])
-    _ ->
-      store.rows(
-        connection,
-        "SELECT "
-          <> status_columns
-          <> " FROM mail WHERE recipient IN (SELECT value FROM json_each(?)) AND delivered_at IS NULL AND dropped_at IS NULL",
-        [id_list(recipients)],
-        status_decoder(),
-      )
+    _ -> rows(db).queued(connection, recipients)
   }
 }
 
@@ -190,7 +147,7 @@ pub fn undelivered_in(
   limit: Int,
 ) -> Result(List(Status), String) {
   use _ <- result.try(storage.permit(db, module, "undelivered_in"))
-  filed_page(connection, under, "delivered_at IS NULL", after, limit)
+  rows(db).filed(connection, under, False, after, limit)
   |> result.try(permitted(db, "undelivered_in", _))
 }
 
@@ -204,27 +161,8 @@ pub fn delivered_in(
   limit: Int,
 ) -> Result(List(Status), String) {
   use _ <- result.try(storage.permit(db, module, "delivered_in"))
-  filed_page(connection, under, "delivered_at IS NOT NULL", after, limit)
+  rows(db).filed(connection, under, True, after, limit)
   |> result.try(permitted(db, "delivered_in", _))
-}
-
-fn filed_page(
-  connection: sqlight.Connection,
-  under: String,
-  state: String,
-  after: String,
-  limit: Int,
-) -> Result(List(Status), String) {
-  store.rows(
-    connection,
-    "SELECT "
-      <> status_columns
-      <> " FROM mail WHERE key=? AND key IS NOT NULL AND "
-      <> state
-      <> " AND id>? ORDER BY id LIMIT ?",
-    [sqlight.text(under), sqlight.text(after), sqlight.int(limit)],
-    status_decoder(),
-  )
 }
 
 /// Files the letters `ids` names under `under`, as `input.Filed` would have
@@ -242,18 +180,10 @@ pub fn file_in(
   case ids {
     [] -> Ok(Nil)
     _ -> {
-      use recipients <- result.try(store.rows(
-        connection,
-        "SELECT DISTINCT recipient FROM mail WHERE key IS NULL AND id IN (SELECT value FROM json_each(?))",
-        [id_list(ids)],
-        decode.field(0, decode.string, decode.success),
-      ))
+      let mail = rows(db)
+      use recipients <- result.try(mail.unfiled_recipients(connection, ids))
       use _ <- result.try(permit_sessions(db, "file_in", recipients))
-      store.run(
-        connection,
-        "UPDATE mail SET key=? WHERE key IS NULL AND id IN (SELECT value FROM json_each(?))",
-        [sqlight.text(under), id_list(ids)],
-      )
+      mail.file(connection, under, ids)
     }
   }
 }
@@ -268,10 +198,5 @@ pub fn requested(
 ) -> Result(List(String), String) {
   use _ <- result.try(storage.permit(db, module, "requested"))
   use _ <- result.try(storage.permit_session(db, module, "requested", sender))
-  storage.read(
-    db,
-    "SELECT DISTINCT recipient FROM mail WHERE sender=? AND kind IN ('task','request') AND delivered_at IS NOT NULL",
-    [sqlight.text(sender)],
-    decode.field(0, decode.string, decode.success),
-  )
+  storage.reading(db, rows(db).requested(_, sender))
 }

@@ -724,6 +724,9 @@ area's record next to that area's schema, and
   [`daemon/transcript_rows`](../src/albedo/daemon/transcript_rows.gleam). A
   search pages through `core_tables.Window`s, and core answers each window's
   `Hits`.
+- `Mail`, the reads of `sdk/mail` on the `mail` table and `file_in`'s write:
+  [`daemon/mail`](../src/albedo/daemon/mail.gleam). `mail.Status` names
+  `core_tables.Status`.
 
 The operations reach SDK code through the storage handle, so there is one path.
 The host starts the store with the record (`store.start(path, schema, tables)`),

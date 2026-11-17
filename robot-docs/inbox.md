@@ -89,10 +89,14 @@ filing adds no column a transfer would carry; partial indexes on the key hold
 the delivered and the undelivered ones apart. Choose a grouping no `Latest` key
 of the recipient can equal, such as a prefixed id. `file_in` files letters a
 producer posted before it filed them, and leaves a letter that has a key alone.
-All run on the caller's connection and need the `Inbox` capability. They keep
-the session rule of the history reads: a handle reaches the letters to the
-session it is bound to, and another session's only when its extension declares
-`Correspondence`
+All run on the caller's connection and need the `Inbox` capability. Their
+statements run in core's [`mail`](../src/albedo/daemon/mail.gleam), next to the
+inbox's schema ([core table operations](extensions.md#core-table-operations)):
+`sdk/mail` checks the capabilities and the session rule, and `file_in` checks
+the recipients of the letters it found before it files them, in the caller's
+transaction. They keep the session rule of the history reads: a handle reaches
+the letters to the session it is bound to, and another session's only when its
+extension declares `Correspondence`
 ([extension capabilities](extensions.md#extension-capabilities)). Webhooks reads
 its deliveries' letters this way
 ([extension storage](extensions.md#extension-storage)).
