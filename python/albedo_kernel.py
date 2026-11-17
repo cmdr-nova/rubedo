@@ -21,8 +21,11 @@ if sys.argv[1:2] == ["--run"]:
         os.O_WRONLY | os.O_CREAT | os.O_APPEND,
         0o600,
     )
-    os.dup2(log, 2)
-    os.close(log)
+    try:
+        os.dup2(log, 2)
+    finally:
+        if log != 2:
+            os.close(log)
 
 import albedo_cells  # noqa: E402
 

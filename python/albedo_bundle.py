@@ -18,5 +18,8 @@ def digest(root: Path = ROOT) -> str:
     hasher = hashlib.sha256()
     for path in sorted(root.rglob("*.py")):
         hasher.update(str(path.relative_to(root)).encode())
-        hasher.update(path.read_bytes())
+        with path.open("rb") as source:
+            # Keep the path/contents digest stable while bounding each read.
+            while chunk := source.read(64 * 1024):
+                hasher.update(chunk)
     return hasher.hexdigest()

@@ -19,7 +19,7 @@ import albedo_proc
 import albedo_quiescence
 import albedo_shell
 from collections.abc import Awaitable, Callable, Iterable, Sequence
-from typing import cast
+from typing import NamedTuple, cast
 from types import CodeType, FrameType, ModuleType
 import albedo_trace
 import asyncio
@@ -125,7 +125,16 @@ LAST_WORK: tuple[int, bool, bool, tuple[tuple[str, str, int], ...]] | None = Non
 # counted), and every job start and end. A snapshot at an unchanged count, to
 # an unchanged file, answers with the last one.
 CHANGES = 0
-SAVED: tuple[str, int, tuple[int, int], dict[str, object]] | None = None
+
+
+class SavedSnapshot(NamedTuple):
+    path: str
+    changes: int
+    identity: tuple[int, int]
+    report: dict[str, object]
+
+
+SAVED: SavedSnapshot | None = None
 UNCHANGING = frozenset({"snapshot", "interrupt", "introspect", "job_list", "job_read"})
 READY = threading.Event()
 
@@ -730,7 +739,7 @@ class Output:
                 pass  # a plugin's bookkeeping must not fail the read
         return result
 
-    def list(self):
+    def list(self) -> albedo_api.ReadyList:
         """Every retained channel: cells, background jobs, and 'native'.
 
         'native' holds bytes written to fd 1/2 while no cell was running; bytes a
@@ -1583,15 +1592,22 @@ def snapshot(path: str) -> dict[str, object]:
     """Save the namespace to `path`, unless nothing changed since the last save
     there: an idle kernel kept for names it cannot save writes nothing."""
     global SAVED
-    if SAVED is not None and SAVED[:2] == (path, CHANGES) and file_id(path) == SAVED[2]:
-        return SAVED[3]
+    if (
+        SAVED is not None
+        and SAVED.path == path
+        and SAVED.changes == CHANGES
+        and file_id(path) == SAVED.identity
+    ):
+        return SAVED.report
     changes = CHANGES
     kernel = save_kernel(path)
     state = albedo_state.save_state(path, NAMESPACE, DEFINITIONS, INJECTED, kernel)
     state["output_lost"] = kernel["lost"]
     written = file_id(path)
     SAVED = (
-        None if "error" in state or written is None else (path, changes, written, state)
+        None
+        if "error" in state or written is None
+        else SavedSnapshot(path, changes, written, state)
     )
     return state
 
@@ -2674,7 +2690,7 @@ def cell_timers(
     )
 
 
-async def serve():
+async def serve() -> None:
     while True:
         message = await QUEUE.get()
         if message["type"] != "execute":
@@ -2861,7 +2877,7 @@ class CellMain(ModuleType):
         return sorted(NAMESPACE)
 
 
-def main():
+def main() -> None:
     global DEATH_FD, NATIVE_FD, QUIESCENCE
     if os.getpgrp() != os.getpid():
         os.setsid()
@@ -2875,7 +2891,12 @@ def main():
         if os.environ.get("ALBEDO_REMOTE_TARGET")
         else os.path.join(tempfile.gettempdir(), "albedo-output")
     )
-    _ = os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
+    null_fd = os.open(os.devnull, os.O_RDONLY)
+    try:
+        _ = os.dup2(null_fd, 0)
+    finally:
+        if null_fd != 0:
+            os.close(null_fd)
     read_fd, write_fd = os.pipe()
     _ = os.dup2(write_fd, 1)
     _ = os.dup2(write_fd, 2)

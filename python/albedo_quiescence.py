@@ -19,7 +19,10 @@ def environment_hash() -> bytes:
     return digest.digest()
 
 
-def descriptors() -> set[tuple[int, int, int, int]] | None:
+_Descriptor = tuple[int, int, int, int]  # fd, device, inode, mode
+
+
+def descriptors() -> set[_Descriptor] | None:
     for directory in ("/proc/self/fd", "/dev/fd"):
         try:
             names = os.listdir(directory)
@@ -39,6 +42,14 @@ def descriptors() -> set[tuple[int, int, int, int]] | None:
     return None
 
 
+def _external_descriptors(
+    current: set[_Descriptor] | None, internal_fds: set[int]
+) -> set[_Descriptor] | None:
+    if current is None:
+        return None
+    return {entry for entry in current if entry[0] not in internal_fds}
+
+
 class Quiescence:
     def __init__(
         self,
@@ -53,11 +64,7 @@ class Quiescence:
         self.threads = set(threading.enumerate())
         initial = descriptors()
         _, internal_fds = internal()
-        self.descriptors = (
-            None
-            if initial is None
-            else {fd for fd in initial if fd[0] not in internal_fds}
-        )
+        self.descriptors = _external_descriptors(initial, internal_fds)
         self.tasks = asyncio.all_tasks(loop)
         self.timers = set(getattr(loop, "_scheduled", ()))
 
@@ -79,12 +86,11 @@ class Quiescence:
                 for timer in timers
             ):
                 return False
-            current = descriptors()
+            current = _external_descriptors(descriptors(), internal_fds)
             if (
                 current is None
                 or self.descriptors is None
-                or {fd for fd in current if fd[0] not in internal_fds}
-                - self.descriptors
+                or current - self.descriptors
             ):
                 return False
             return not any(check() for check in self.owns)

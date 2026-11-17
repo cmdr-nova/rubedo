@@ -13,7 +13,7 @@ import sys
 import tempfile
 import types
 from collections.abc import Callable
-from typing import Any, cast
+from typing import BinaryIO, Literal, Protocol, cast
 
 # Saved state is the session's own namespace, written by this kernel into the
 # daemon's home. Loading pickle and replaying definitions share the transcript's trust domain.
@@ -26,13 +26,23 @@ DEFINITION_MAX_VALUE = 32 * 1024
 START_PATH = list(sys.path)
 
 
-def engine() -> tuple[object, str]:
-    """dill when it is installed; pickle keeps plain data working without it."""
+class _WriteSink(Protocol):
+    def write(self, data: bytes, /) -> int: ...
+
+
+class _Serialiser(Protocol):
+    def dump(self, value: object, file: _WriteSink, /) -> None: ...
+    def load(self, file: BinaryIO, /) -> object: ...
+    def loads(self, data: bytes, /) -> object: ...
+
+
+def engine() -> tuple[_Serialiser, Literal["dill", "pickle"]]:
+    """Use optional dill for legacy snapshots and richer values when installed."""
     try:
         import dill
 
         dill.settings["recurse"] = True
-        return dill, "dill"
+        return cast(_Serialiser, dill), "dill"
     except ImportError:
         return pickle, "pickle"
 
@@ -61,7 +71,7 @@ class _Bounded:
         return b"".join(self.chunks)
 
 
-def dumps_within(serialiser: Any, value: object, limit: int) -> bytes:
+def dumps_within(serialiser: _Serialiser, value: object, limit: int) -> bytes:
     """`serialiser.dumps(value)`, or TooLarge once it passes `limit` bytes."""
     sink = _Bounded(limit)
     serialiser.dump(value, sink)
@@ -78,7 +88,7 @@ def save_state(
     """Serialise values and readable top-level definitions within fixed caps.
     `kernel` is the kernel's own state (retained output, the job book), saved
     as it is and handed back to load_state's `restore_kernel`."""
-    serialiser, kind = cast("Any", engine())
+    serialiser, kind = engine()
     payload: dict[str, bytes] = {}
     modules: dict[str, str] = {}
     skipped: list[dict[str, str]] = []
@@ -94,9 +104,7 @@ def save_state(
             # A module cannot be pickled; its import name is enough to bind it again.
             modules[name] = value.__name__
             continue
-        replayed = name in definitions and isinstance(
-            value, (types.FunctionType, type, types.ModuleType)
-        )
+        replayed = name in definitions and isinstance(value, (types.FunctionType, type))
         if replayed and kind == "pickle":
             continue
         try:
@@ -140,10 +148,11 @@ def save_state(
     except FileNotFoundError:
         # The workspace was removed under the kernel; a restore keeps its own.
         cwd = None
+    directory = os.path.dirname(path) or "."
     try:
-        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        os.makedirs(directory, exist_ok=True)
         handle, temporary = tempfile.mkstemp(
-            dir=os.path.dirname(path) or ".", prefix=os.path.basename(path) + "."
+            dir=directory, prefix=os.path.basename(path) + "."
         )
         try:
             with os.fdopen(handle, "wb") as file:
@@ -203,7 +212,7 @@ def load_state(
             "failed": [],
             "error": f"unreadable saved state: {type(error).__name__}",
         }
-    serialiser, kind = cast("Any", engine())
+    serialiser, kind = engine()
     restored: list[str] = []
     failed: list[dict[str, str]] = []
     for entry in reversed(cast(list[object], saved.get("path", []))):
@@ -229,7 +238,7 @@ def load_state(
     deferred: list[tuple[str, bytes]] = []
     for name, blob in cast(dict[str, bytes], saved.get("names", {})).items():
         try:
-            namespace[name] = cast(object, serialiser.loads(blob))
+            namespace[name] = serialiser.loads(blob)
         except AttributeError:
             deferred.append((name, blob))
         except BaseException as error:
@@ -264,7 +273,7 @@ def load_state(
             defs.append(name)
     for name, blob in deferred:
         try:
-            namespace[name] = cast(object, serialiser.loads(blob))
+            namespace[name] = serialiser.loads(blob)
         except BaseException as error:
             failed.append(
                 {"name": name, "reason": f"{type(error).__name__}: {error}"[:200]}

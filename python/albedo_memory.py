@@ -20,7 +20,7 @@ import sys
 import threading
 from collections.abc import Callable, Generator, Iterator
 from types import FrameType, TracebackType
-from typing import IO, Any
+from typing import IO, Any, ParamSpec, TypeVar
 
 from albedo_shell import CELL_PREFIX
 
@@ -218,7 +218,7 @@ def enforce() -> int | None:
 
     res = limit_resource()
     assert res is not None
-    soft, hard = resource.getrlimit(res)
+    _, hard = resource.getrlimit(res)
     target = base + LIMIT + MARGIN
     if hard != resource.RLIM_INFINITY and target > hard:
         return None
@@ -232,7 +232,7 @@ def enforce() -> int | None:
 
 
 @contextlib.contextmanager
-def lifted() -> Generator[None]:
+def lifted() -> Generator[None, None, None]:
     """The limit off, for a call that starts a process: children inherit
     the soft limit, and a build or a model they run is not the kernel's."""
     global _lifts
@@ -256,7 +256,7 @@ def lifted() -> Generator[None]:
 
 
 @contextlib.contextmanager
-def headroom() -> Generator[None]:
+def headroom() -> Generator[None, None, None]:
     """Room above the limit while a cell that hit it is reported, so the
     kernel can still build its reply."""
     global _installed
@@ -320,11 +320,18 @@ class LargeFile:
         return self._file.readlines(hint)
 
 
-def guard_open(real):  # type: ignore[no-untyped-def]
+def guard_open(
+    real: Callable[..., IO[Any]],
+) -> Callable[..., IO[Any] | LargeFile]:
     """open() that returns a LargeFile for a file past the cap opened for
     reading; every other file is returned as it is."""
 
-    def guarded(file, mode="r", *args, **kwargs):  # type: ignore[no-untyped-def]
+    def guarded(
+        file: str | bytes | os.PathLike[str] | os.PathLike[bytes] | int,
+        mode: str = "r",
+        *args: object,
+        **kwargs: object,
+    ) -> IO[Any] | LargeFile:
         opened = real(file, mode, *args, **kwargs)
         if isinstance(file, int) or "r" not in mode or "+" in mode:
             return opened
@@ -341,8 +348,12 @@ def guard_open(real):  # type: ignore[no-untyped-def]
     return guarded
 
 
-def lift_around(real):  # type: ignore[no-untyped-def]
-    def wrapped(*args, **kwargs):  # type: ignore[no-untyped-def]
+_Parameters = ParamSpec("_Parameters")
+_Result = TypeVar("_Result")
+
+
+def lift_around(real: Callable[_Parameters, _Result]) -> Callable[_Parameters, _Result]:
+    def wrapped(*args: _Parameters.args, **kwargs: _Parameters.kwargs) -> _Result:
         with lifted():
             return real(*args, **kwargs)
 
@@ -363,7 +374,8 @@ def install() -> int | None:
         for name in ("system", "posix_spawn", "posix_spawnp"):
             if hasattr(os, name):
                 setattr(os, name, lift_around(getattr(os, name)))
-    builtins.open = guard_open(builtins.open)
+    # LargeFile delegates the open file's interface with bounded reads.
+    builtins.open = guard_open(builtins.open)  # ty: ignore[invalid-assignment]
     io.open = builtins.open  # type: ignore[assignment]
     threading.excepthook = quiet_thread_hook(threading.excepthook)
     return limit

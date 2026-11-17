@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import dataclasses
 import importlib
-from typing import Any
+from typing import cast
 
 import albedo_api
 
@@ -41,18 +41,16 @@ def encode(value: object, depth: int = 0) -> object:
             },
         }
     if isinstance(value, (list, tuple)):
+        if type(value) is list:
+            return [encode(item, depth + 1) for item in value]
+        cls = type(value)
         try:
-            if type(value) is not list:
-                cls = type(value)
-                return {
-                    "__list__": cls.__module__ + "." + cls.__qualname__,
-                    "items": [encode(item, depth + 1) for item in value],
-                }
-        except Unencodable:
-            raise
+            return {
+                "__list__": cls.__module__ + "." + cls.__qualname__,
+                "items": [encode(item, depth + 1) for item in value],
+            }
         except (TypeError, ValueError):
             raise Unencodable from None
-        return [encode(item, depth + 1) for item in value]
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         cls = type(value)
         try:
@@ -68,16 +66,18 @@ def encode(value: object, depth: int = 0) -> object:
     raise Unencodable
 
 
-def _load_class(marker: str) -> type:
+def _load_class(marker: str) -> type[object]:
     """The class a wire marker names; both bundles are identical, so it exists."""
     module, _, qualified = marker.rpartition(".")
-    obj: Any = importlib.import_module(module)
+    obj: object = importlib.import_module(module)
     for part in qualified.split("."):
         obj = getattr(obj, part)
-    return obj
+    # Markers are expected to name classes. Preserve the constructor lookup
+    # for existing peers, with the branch-specific fallback on call failure.
+    return cast(type[object], obj)
 
 
-def decode(value: Any) -> Any:
+def decode(value: object) -> object:
     """Rebuild real objects from wire values, so remote results read like local ones."""
     if isinstance(value, dict):
         if set(value) == {"__bytes__"} and isinstance(value.get("__bytes__"), str):

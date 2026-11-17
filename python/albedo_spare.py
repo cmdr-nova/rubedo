@@ -7,10 +7,22 @@ import io
 import json
 import os
 import sys
+from typing import NotRequired, TypedDict, cast
 
 import albedo_bundle
 import albedo_cells
 import albedo_proc
+
+
+ADOPTION_FRAME_LIMIT = 1024 * 1024
+
+
+class _AdoptionIdentity(TypedDict):
+    cwd: str
+    run_dir: str
+    modules: str
+    token: str
+    environment: NotRequired[object]
 
 
 def preload(argv: list[str]) -> list[str]:
@@ -22,7 +34,7 @@ def preload(argv: list[str]) -> list[str]:
         isinstance(name, str) and name.isidentifier() for name in names
     ):
         raise ValueError(f"invalid spare preload list: {argv[0]!r}")
-    return names
+    return cast(list[str], names)
 
 
 def preimport(modules: list[str]) -> str:
@@ -53,10 +65,10 @@ def main(bundle: str | None = None) -> None:
         ),
         flush=True,
     )
-    line = sys.stdin.buffer.readline(1024 * 1024 + 1)
+    line = sys.stdin.buffer.readline(ADOPTION_FRAME_LIMIT + 1)
     if not line:
         return
-    if len(line) > 1024 * 1024 or not line.endswith(b"\n"):
+    if len(line) > ADOPTION_FRAME_LIMIT or not line.endswith(b"\n"):
         raise ValueError("invalid spare adoption frame")
     spec = json.loads(line)
     if bundle != albedo_bundle.digest():
@@ -65,19 +77,20 @@ def main(bundle: str | None = None) -> None:
         isinstance(spec.get(key), str) for key in ("cwd", "run_dir", "modules", "token")
     ):
         raise ValueError("invalid spare adoption identity")
-    environment = spec.get("environment")
+    identity = cast(_AdoptionIdentity, spec)
+    environment = identity.get("environment")
     if not isinstance(environment, dict) or not all(
         isinstance(key, str) and isinstance(value, str)
         for key, value in environment.items()
     ):
         raise ValueError("invalid spare adoption environment")
-    os.makedirs(spec["run_dir"], mode=0o700, exist_ok=True)
-    os.chdir(spec["cwd"])
+    os.makedirs(identity["run_dir"], mode=0o700, exist_ok=True)
+    os.chdir(identity["cwd"])
     os.environ.clear()
     os.environ.update(environment)
     # The ordinary detached handshake still reads the secret from stdin.
-    sys.stdin = io.TextIOWrapper(io.BytesIO((spec["token"] + "\n").encode()))
-    sys.argv = [sys.argv[0], "--run", spec["run_dir"], spec["modules"]]
+    sys.stdin = io.TextIOWrapper(io.BytesIO((identity["token"] + "\n").encode()))
+    sys.argv = [sys.argv[0], "--run", identity["run_dir"], identity["modules"]]
     albedo_proc.set_name("kernel")
     albedo_cells.main()
 

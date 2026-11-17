@@ -54,41 +54,42 @@ def main(path: str, modules: list[str]) -> None:
     if os.getpgrp() != os.getpid():
         os.setsid()
     bundle = albedo_spare.preimport(modules)
-    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    directory, name = os.path.split(path)
-    os.chdir(directory)
-    if os.path.exists(name):
-        os.unlink(name)
-    listener.bind(name)
-    os.chmod(name, 0o600)
-    listener.listen(64)
-    # Children are reaped by the kernel; each resets this before running code.
-    signal.signal(signal.SIGCHLD, signal.SIG_IGN)
-    gc.collect()
-    gc.freeze()
-    print(json.dumps({"ready": bundle, "pid": os.getpid()}), flush=True)
-    while True:
-        readable, _, _ = select.select([listener, 0], [], [])
-        if 0 in readable and not os.read(0, 4096):
-            return
-        if listener not in readable:
-            continue
-        connection, _ = listener.accept()
-        if albedo_bundle.digest() != bundle:
-            # Not a failure: the caller starts this spare directly.
-            with contextlib.suppress(OSError):
-                connection.sendall(json.dumps({"stale": bundle}).encode() + b"\n")
-            connection.close()
-            return
-        if os.fork() == 0:
-            listener.close()
-            try:
-                child(connection, bundle)
-            except BaseException:
-                traceback.print_exc()
-                os._exit(1)
-            os._exit(0)
-        connection.close()
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+        directory, name = os.path.split(path)
+        os.chdir(directory)
+        if os.path.exists(name):
+            os.unlink(name)
+        listener.bind(name)
+        os.chmod(name, 0o600)
+        listener.listen(64)
+        # Children are reaped by the kernel; each resets this before running code.
+        signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+        gc.collect()
+        gc.freeze()
+        print(json.dumps({"ready": bundle, "pid": os.getpid()}), flush=True)
+        while True:
+            readable, _, _ = select.select([listener, 0], [], [])
+            if 0 in readable and not os.read(0, 4096):
+                return
+            if listener not in readable:
+                continue
+            connection, _ = listener.accept()
+            with connection:
+                if albedo_bundle.digest() != bundle:
+                    # Not a failure: the caller starts this spare directly.
+                    with contextlib.suppress(OSError):
+                        connection.sendall(
+                            json.dumps({"stale": bundle}).encode() + b"\n"
+                        )
+                    return
+                if os.fork() == 0:
+                    listener.close()
+                    try:
+                        child(connection, bundle)
+                    except BaseException:
+                        traceback.print_exc()
+                        os._exit(1)
+                    os._exit(0)
 
 
 if __name__ == "__main__":
