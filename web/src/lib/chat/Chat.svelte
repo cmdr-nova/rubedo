@@ -1,4 +1,6 @@
 <script lang="ts" module>
+  import type { Virtualizer } from '@tanstack/virtual-core';
+
   /**
    * Where each window's chat was read when it unmounted (a board switch
    * remounts the whole board): the key of the row at the top of the thread
@@ -6,6 +8,16 @@
    * left at its end keeps no place.
    */
   const places = new Map<string, { block: string; share: number }>();
+
+  /**
+   * Each window's measured row heights by row key, so a chat that remounts
+   * (a board switch) lays its rows out at their size instead of measuring
+   * every one again. Rows that resize since are measured as they draw.
+   */
+  const heights = new Map<
+    string,
+    Virtualizer<HTMLElement, HTMLElement>['itemSizeCache']
+  >();
 
   type Piece = { kind: 'text' | 'quote' | 'code'; text: string };
   /** Messages split by their text: the chat draws every bubble again for each token of a reply. */
@@ -560,6 +572,9 @@
   // The chat keeps the reader's place itself as rows resize (holdAt, from the
   // page as drawn); the list moving the scroll for them too moves it twice.
   rows.virtualizer.shouldAdjustScrollPositionOnItemSizeChange = () => false;
+  // svelte-ignore state_referenced_locally
+  const known = heights.get(windowId);
+  if (known) rows.virtualizer.itemSizeCache = new Map(known);
   const drawn = $derived(
     rows.items.filter((item) => item.index < transcript.groups.length),
   );
@@ -689,6 +704,9 @@
     transcript.attach();
     return () => {
       keep();
+      heights.delete(windowId);
+      heights.set(windowId, rows.virtualizer.itemSizeCache);
+      if (heights.size > 64) heights.delete(heights.keys().next().value!);
       transcript.detach();
     };
   });
