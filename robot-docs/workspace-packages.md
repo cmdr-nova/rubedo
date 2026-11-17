@@ -552,10 +552,19 @@ reads them in place. See [persisted terms](migrations.md#persisted-terms).
 Gleam keeps the `.beam` of a module deleted from albedo's `src/`, and lists it
 in `albedo.app`. A module that moves into a package with its name kept therefore
 leaves a stale copy in `build/dev/erlang/albedo/ebin`, which comes ahead of the
-package's on a checkout's code path. Run `gleam clean` once after pulling such a
-move. [test/snapshot-daemon.sh](../test/snapshot-daemon.sh) rebuilds albedo's
-application itself when another application builds one of its modules, so the
-gate and the end-to-end harness never load a stale copy.
+package's on a checkout's code path whenever Gleam orders it so. The daemon then
+calls functions the old module never had: when `albedo_http` moved, every
+session crashed on `undefined function albedo_http:options/0` and its clients
+showed it preparing.
+
+[priv/bin/albedo-build](../priv/bin/albedo-build) builds the checkout and
+rebuilds albedo's application itself when another application builds one of its
+modules. The [checkout launcher](../priv/bin/albedo-daemon) and
+[test/snapshot-daemon.sh](../test/snapshot-daemon.sh) both build through it, so
+a daemon started from a checkout, the gate and the end-to-end harness never load
+a stale copy. Build through it in any new launcher instead of calling
+`gleam build`. A bare `gleam run` or `gleam test` does not go through it, so run
+`gleam clean` once after pulling such a move before using either.
 
 ## Nix
 

@@ -13,29 +13,9 @@ export GIT_CEILING_DIRECTORIES="$root/build${GIT_CEILING_DIRECTORIES:+:$GIT_CEIL
 # A reused directory would keep the previous beams, and `ln -s` would follow its
 # old priv link into the checkout.
 rm -rf "$out"
-# Gleam keeps the beam of a module deleted from albedo's src/, and lists it in
-# albedo.app. A module that moved into a workspace package with its name kept
-# would then load from albedo's stale copy, which comes first on the code path.
-# Two applications never build the same module otherwise. The check runs after
-# the build, once every package has built its own beams, and rebuilds albedo's
-# application if it holds one of them.
-app="$root/build/dev/erlang/albedo"
-duplicated() {
-  [[ -d $app/ebin ]] && comm -12 \
-    <(find "$app/ebin" -maxdepth 1 -name '*.beam' -printf '%f\n' | sort) \
-    <(find "$root"/build/dev/erlang/*/ebin -maxdepth 1 -name '*.beam' \
-      -not -path "$app/ebin/*" -printf '%f\n' | sort -u) | grep -q .
-}
-(cd "$root" && gleam build) >&2
-if duplicated; then
-  echo "albedo's build holds a module another application builds; rebuilding it" >&2
-  rm -rf "$app"
-  (cd "$root" && gleam build) >&2
-  if duplicated; then
-    echo "albedo's build still holds a module another application builds" >&2
-    exit 1
-  fi
-fi
+# The checkout's build step also rebuilds albedo's application when it holds a
+# stale copy of a module that moved into a workspace package.
+"$root/priv/bin/albedo-build"
 mkdir -p "$out"
 for ebin in "$root"/build/dev/erlang/*/ebin; do
   package="$(dirname "$ebin")"

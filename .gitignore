@@ -18,6 +18,7 @@ __pycache__/
 # no trailing slash: mbx leaves a symlink here
 /native/render/target
 /priv/bin/*
+!/priv/bin/albedo-build
 !/priv/bin/albedo-daemon
 /cli/bin/albedo
 

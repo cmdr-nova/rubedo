@@ -1,0 +1,43 @@
+#!/bin/sh
+# Build the checkout this script lives in, for every launcher that runs a
+# daemon from it. Build output goes to stderr, so a helper's stdout stays its
+# own.
+#
+# Gleam keeps the beam of a module deleted from albedo's src/, and lists it in
+# albedo.app. A module that moved into a workspace package with its name kept
+# would then load from albedo's stale copy whenever albedo's application comes
+# ahead of the package's on the code path, and the daemon would call functions
+# the old module never had. Two applications never build the same module
+# otherwise. The check runs after the build, once every package has built its
+# own beams, and rebuilds albedo's application if it holds one of them.
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+app="$root/build/dev/erlang/albedo"
+
+# The first module albedo's application and another one both hold, if any.
+duplicated() {
+    [ -d "$app/ebin" ] || return 0
+    for beam in "$root"/build/dev/erlang/*/ebin/*.beam; do
+        case $beam in
+        "$app"/ebin/*) continue ;;
+        esac
+        if [ -e "$app/ebin/${beam##*/}" ]; then
+            basename "$beam" .beam
+            return 0
+        fi
+    done
+}
+
+cd "$root"
+gleam build </dev/null >&2
+module=$(duplicated)
+if [ -n "$module" ]; then
+    echo "albedo's build holds $module, which another application builds; rebuilding it" >&2
+    rm -rf "$app"
+    gleam build </dev/null >&2
+    module=$(duplicated)
+    if [ -n "$module" ]; then
+        echo "albedo's build still holds $module, which another application builds" >&2
+        exit 1
+    fi
+fi

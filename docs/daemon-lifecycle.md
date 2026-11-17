@@ -193,6 +193,10 @@ startup use that bootstrap. Deliberate `ALBEDO_HOME`, `ALBEDO_TOKEN`,
 `ALBEDO_BUILD`, and `ERL_FLAGS` overrides remain available. Operator VM flags
 follow the defaults and take precedence. The local launcher filters provider
 overrides so saved daemon configuration remains the source of provider settings.
+From a source checkout the bootstrap first builds through
+[`priv/bin/albedo-build`](../priv/bin/albedo-build), which rebuilds albedo's
+application when it still holds a module that has since moved into a
+[workspace package](../robot-docs/workspace-packages.md#how-albedo-consumes-a-package).
 
 The bootstrap also starts the daemon at a lower CPU priority, raising its
 niceness by `ALBEDO_DAEMON_NICE` (default 5; 0 turns it off), so a busy turn

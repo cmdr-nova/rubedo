@@ -21,12 +21,13 @@ export ERL_FLAGS
 if [ "$#" -eq 0 ] || [ "$1" = storage ]; then
     source_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
     cd "$source_root"
+    # `gleam run` alone would load a stale beam a moved module left behind.
+    "$source_root/priv/bin/albedo-build"
     if [ "$#" -eq 0 ]; then
         exec nice -n "$niceness" gleam run
     fi
     # The helper must replace this process, so cancellation kills its VM rather
     # than a `gleam run` parent that could leave SQLite work behind.
-    gleam build </dev/null >&2
     exec nice -n "$niceness" erl -pa "$source_root"/build/dev/erlang/*/ebin -eval 'albedo@@main:run(albedo)' -noshell -extra "$@"
 fi
 exec nice -n "$niceness" "$@"

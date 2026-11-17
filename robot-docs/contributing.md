@@ -79,7 +79,8 @@ note at the top of this page says.
 The SDK is the package `albedo_sdk`, and its modules are `albedo_sdk/*`
 ([current packages](workspace-packages.md#current-packages)). A module moved out
 of albedo's `src/` with its name kept leaves a stale beam in albedo's build
-directory, so run `gleam clean` once after pulling such a move
+directory. The daemon launchers rebuild it, but a bare `gleam run` or
+`gleam test` loads it, so run `gleam clean` once after pulling such a move
 ([how albedo consumes a package](workspace-packages.md#how-albedo-consumes-a-package)).
 
 ## Reuse runtime helpers
