@@ -42,6 +42,7 @@ class Notices:
         self.route = route
         self.waiting: dict[str, ReadCheck] = {}
         self.read = asyncio.Event()
+        self._withdrawing = asyncio.Lock()
         self.watcher: asyncio.Task[None] | None = None
         self.call: Call | None = None
         routes.append(self)
@@ -65,15 +66,18 @@ class Notices:
 
     async def withdraw(self) -> None:
         """Withdraw the notices whose results were all read here."""
-        satisfied = [notice for notice, is_read in self.waiting.items() if is_read()]
-        call = self.call
-        if not satisfied or call is None:
-            return
-        # Claim the keys before awaiting so settle and the watcher send them once.
-        for notice in satisfied:
-            self.waiting.pop(notice, None)
-        with contextlib.suppress(Exception):  # a host going away keeps them
-            await call(f"{self.route}.withdraw", {"keys": satisfied})
+        # Settle waits for any withdrawal the watcher has already started.
+        async with self._withdrawing:
+            satisfied = [
+                notice for notice, is_read in self.waiting.items() if is_read()
+            ]
+            call = self.call
+            if not satisfied or call is None:
+                return
+            for notice in satisfied:
+                self.waiting.pop(notice, None)
+            with contextlib.suppress(Exception):  # a host going away keeps them
+                await call(f"{self.route}.withdraw", {"keys": satisfied})
 
     async def _watch(self) -> None:
         while self.waiting:
