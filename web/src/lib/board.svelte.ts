@@ -368,9 +368,10 @@ function stepped(percent: number, by: 1 | -1, step: number): number {
     : Math.ceil(percent / step) * step - step;
 }
 
+/** A window's zoom within WINDOW_ZOOM in 5% steps, undefined at 100%. */
 function clampWindowZoom(zoom: unknown): number | undefined {
   if (typeof zoom !== 'number' || !Number.isFinite(zoom)) return undefined;
-  const clamped = Math.round(clamp(zoom, WINDOW_ZOOM) * 100) / 100;
+  const clamped = Math.round(clamp(zoom, WINDOW_ZOOM) * 20) / 20;
   return clamped === 1 ? undefined : clamped;
 }
 
@@ -733,6 +734,8 @@ export class Board {
   #displays = new Map<string, string>();
   /** Agents windows that have grown to their tree once, and been brought into view for it. */
   #grown = new Set<string>();
+  /** The last window pinched and its zoom before rounding, so a pinch's small steps add up rather than round away. */
+  #pinched: { id: string; zoom: number } | null = null;
   #stop: () => void;
 
   constructor(id: string) {
@@ -1010,7 +1013,15 @@ export class Board {
 
   /** Multiplies one window's zoom by `factor` (trackpad pinch or Alt+scroll). */
   zoomWindowBy(id: string, factor: number) {
-    this.zoomWindow(id, this.windowZoom(id) * factor);
+    const now = this.windowZoom(id);
+    const was = this.#pinched;
+    const from =
+      was?.id === id && (clampWindowZoom(was.zoom) ?? 1) === now
+        ? was.zoom
+        : now;
+    const zoom = clamp(from * factor, WINDOW_ZOOM);
+    this.#pinched = { id, zoom };
+    this.zoomWindow(id, zoom);
   }
 
   /** Steps one window's zoom in or out by 10 points, landing on a multiple of 10. */
