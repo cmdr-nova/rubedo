@@ -52,7 +52,7 @@ CACHE_LIMIT = 32  # cached shells; the least recently used goes first
 REMOTE_TTL = 86400  # seconds a shell from a flake elsewhere (github:...) is kept
 # the capture a record's delta describes; an older one missed exports and is
 # rebuilt rather than replayed
-FORMAT = "exports"
+FORMAT = "literal-exports"
 STEP_TIMEOUT = 600  # seconds for one jj or git call, or a shellHook
 # Set by sourcing the shell script, meaningless outside the bash that did it.
 VOLATILE = {"NIX_BUILD_TOP", "TMP", "TMPDIR", "TEMP", "TEMPDIR"}
@@ -521,7 +521,7 @@ def delta(
         old = before.get(name)
         if name in VOLATILE or (old == value and name not in provided):
             continue
-        if old and value.endswith(":" + old):
+        if name not in provided and old and value.endswith(":" + old):
             prepended[name] = value[: -len(old) - 1]
         else:
             changed[name] = value

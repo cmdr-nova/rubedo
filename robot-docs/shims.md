@@ -11,9 +11,10 @@ is unset.
 When `nix` is available, the `nix` wrapper invokes
 [albedo_nix.py](../python/albedo_nix.py) with the kernel's Python. Its
 `rewritten` and `develop` paths handle supported flake commands and cached
-development shells. Any nonempty `ALBEDO_PLAIN_NIX` value bypasses that wrapper
-logic and invokes the next `nix` on `PATH`. See
-[albedo_shims.py](../python/albedo_shims.py).
+development shells. The cache keeps explicit shell exports as exact values and
+reapplies prefixes to the caller's own search paths. Any nonempty
+`ALBEDO_PLAIN_NIX` value bypasses that wrapper logic and invokes the next `nix`
+on `PATH`. See [albedo_shims.py](../python/albedo_shims.py).
 
 ## Cargo
 
