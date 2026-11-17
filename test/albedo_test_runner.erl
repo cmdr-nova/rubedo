@@ -13,8 +13,6 @@
 -define(TIMED, [
     'daemon@listener_test',
     'harness@runtime_test',
-    'harness@antigravity_errors_test',
-    'harness@bedrock_converse_http_test',
     'openai_api@stream_http_test',
     %% Writes a sealed extension cache, which swaps HOME, PATH and TMPDIR.
     'harness@extension_cache_test',

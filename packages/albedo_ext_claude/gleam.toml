@@ -1,0 +1,29 @@
+name = "albedo_ext_claude"
+version = "0.1.0"
+description = "The claude extension: Claude over Anthropic Messages with Claude Code OAuth or a Console API key"
+# The albedo repository's licence; see robot-docs/workspace-packages.md.
+licences = ["AGPL-3.0-only"]
+gleam = ">= 1.19.0"
+target = "erlang"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+gleam_json = ">= 3.1.0 and < 4.0.0"
+gleam_erlang = ">= 1.3.0 and < 2.0.0"
+gleam_crypto = ">= 1.0.0 and < 2.0.0"
+albedo_anthropic = { path = "../albedo_anthropic" }
+albedo_bytes = { path = "../albedo_bytes" }
+albedo_clock = { path = "../albedo_clock" }
+albedo_file = { path = "../albedo_file" }
+albedo_http = { path = "../albedo_http" }
+albedo_json = { path = "../albedo_json" }
+albedo_model = { path = "../albedo_model" }
+albedo_model_stream = { path = "../albedo_model_stream" }
+albedo_models_dev = { path = "../albedo_models_dev" }
+albedo_openai = { path = "../albedo_openai" }
+albedo_process = { path = "../albedo_process" }
+albedo_protect = { path = "../albedo_protect" }
+albedo_sdk = { path = "../albedo_sdk" }
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

@@ -325,13 +325,17 @@ under that extension's handle
 rolling strategies need a store with core's tables, so their unit tests stay in
 albedo's `test/harness/`.
 
-Thirteen extensions are workspace packages, each named `albedo_ext_<dir>` for
-its directory: `browser`, `checklist`, `colab`, `cua`, `exa`, `files`, `git`,
-`hooks`, `instructions`, `jj`, `remote`, `view` and `worktrees`. The other
-extensions still live in albedo's `src/`. Each package depends on `albedo_sdk`
-and on the general packages and Hex packages its modules import, and on no other
-extension; see [extensions](extensions.md#sdk-imports-and-native-bindings). Its
-top module, such as
+Twenty-six extensions are workspace packages, each named `albedo_ext_<dir>` for
+its directory. The tools are `browser`, `checklist`, `colab`, `cua`, `exa`,
+`files`, `git`, `hooks`, `instructions`, `jj`, `remote`, `view` and `worktrees`.
+The model providers are `anthropic_api`, `antigravity`, `bedrock`, `claude`,
+`codex`, `github_copilot`, `mistral`, `models`, `openai`, `opencode_go`,
+`opencode_zen`, `perplexity` and `vertex`. The other extensions still live in
+albedo's `src/`. Each package depends on `albedo_sdk` and on the general
+packages, provider wire packages, shared libraries and Hex packages its modules
+import, and on no other extension; see
+[extensions](extensions.md#sdk-imports-and-native-bindings). Its top module,
+such as
 [`albedo_ext_checklist`](../packages/albedo_ext_checklist/src/albedo_ext_checklist.gleam),
 exports the constructors the registry installs.
 
@@ -349,10 +353,12 @@ scripts it runs, such as the hooks extension's `albedo_hook_command.py`, stay in
 albedo's `priv/python`; the host serves both through
 [host resources](runtime.md#host-resources), whatever application the calling
 code lives in. A unit test that needs no albedo module runs in the package's own
-`test/`, such as the hooks extension's `configured` cases and Colab's account
-choice. A test that starts a store with core's table operations, installs host
-resources, or uses albedo's test helpers stays in albedo's `test/`, such as
-`worktree_vcs_test` for `git` and `jj`.
+`test/`, such as the hooks extension's `configured` cases, Colab's account
+choice, and the providers' wire, stream and catalog tests, with the Erlang
+fixtures only they use. A test that starts a store with core's table operations,
+installs host resources, imports several extensions, or uses albedo's shared
+test helpers stays in albedo's `test/`, such as `worktree_vcs_test` for `git`
+and `jj`, and the sign-in, rotation and Bedrock profile tests.
 
 Two packages implement AWS protocols for the Bedrock extension.
 
@@ -360,13 +366,13 @@ Two packages implement AWS protocols for the Bedrock extension.
   Version 4 for services other than S3. `sign` takes a `Request`, `Credentials`,
   a region, a service, and the signing time, and returns the headers to send.
   The Bedrock extension signs through
-  [`wire.signed_headers`](../src/albedo/harness/extensions/bedrock/wire.gleam),
+  [`wire.signed_headers`](../packages/albedo_ext_bedrock/src/albedo/harness/extensions/bedrock/wire.gleam),
   which adds Bedrock's signed `content-type`.
 - [`aws_event_stream`](../packages/aws_event_stream/src/aws_event_stream.gleam):
   the bounded incremental decoder for `application/vnd.amazon.eventstream`.
   `feed` and `finish` return a typed `FrameError`, and `describe` words it. The
   Bedrock Converse stream decodes through it in
-  [`converse_http.gleam`](../src/albedo/harness/extensions/bedrock/converse_http.gleam).
+  [`converse_http.gleam`](../packages/albedo_ext_bedrock/src/albedo/harness/extensions/bedrock/converse_http.gleam).
 
 ## Dependency direction
 

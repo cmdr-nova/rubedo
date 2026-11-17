@@ -1,0 +1,30 @@
+name = "albedo_ext_bedrock"
+version = "0.1.0"
+description = "The bedrock extension: Claude models on Amazon Bedrock with AWS credentials"
+# The albedo repository's licence; see robot-docs/workspace-packages.md.
+licences = ["AGPL-3.0-only"]
+gleam = ">= 1.19.0"
+target = "erlang"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+gleam_json = ">= 3.1.0 and < 4.0.0"
+albedo_anthropic = { path = "../albedo_anthropic" }
+albedo_bytes = { path = "../albedo_bytes" }
+albedo_clock = { path = "../albedo_clock" }
+albedo_env = { path = "../albedo_env" }
+albedo_file = { path = "../albedo_file" }
+albedo_http = { path = "../albedo_http" }
+albedo_model = { path = "../albedo_model" }
+albedo_model_stream = { path = "../albedo_model_stream" }
+albedo_models_dev = { path = "../albedo_models_dev" }
+albedo_openai = { path = "../albedo_openai" }
+albedo_ports = { path = "../albedo_ports" }
+albedo_process = { path = "../albedo_process" }
+albedo_sdk = { path = "../albedo_sdk" }
+aws_event_stream = { path = "../aws_event_stream" }
+aws_sigv4 = { path = "../aws_sigv4" }
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"
+gleam_crypto = ">= 1.0.0 and < 2.0.0"

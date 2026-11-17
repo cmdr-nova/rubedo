@@ -83,7 +83,8 @@ nothing, and each says why where its upstream is built.
 
 ## Image generation
 
-The [Codex image driver](../src/albedo/harness/extensions/codex/imagegen.gleam)
+The
+[Codex image driver](../packages/albedo_ext_codex/src/albedo/harness/extensions/codex/imagegen.gleam)
 does not record its calls through `requests.record`. Image generation is
 therefore absent from these request listings, recorded spend, and usage totals.
 Missing image usage does not establish that a call consumed no quota or incurred
@@ -198,14 +199,15 @@ routes and trusted roots.
 ## Antigravity metadata
 
 The
-[Antigravity wire encoder](../src/albedo/harness/extensions/antigravity/wire.gleam)
+[Antigravity wire encoder](../packages/albedo_ext_antigravity/src/albedo/harness/extensions/antigravity/wire.gleam)
 derives each session's cascade UUID from the Albedo session ID. Each session is
 its own root cascade, including forks and child sessions. The cascade UUID also
 starts the agent envelope's `requestId`. The
-[provider adapter](../src/albedo/harness/extensions/antigravity/extension.gleam)
+[provider adapter](../packages/albedo_ext_antigravity/src/albedo/harness/extensions/antigravity/extension.gleam)
 keeps that envelope ID across a signature-only resend.
 
-The [counter owner](../src/albedo/harness/extensions/antigravity/counter.gleam)
+The
+[counter owner](../packages/albedo_ext_antigravity/src/albedo/harness/extensions/antigravity/counter.gleam)
 stores a random trajectory UUID and the next request index in
 `antigravity_request_state`, which Antigravity declares as its table.
 `ModelContext.storage` and `web_search.Query.storage` supply Antigravity's
@@ -218,7 +220,7 @@ and exhaustion prevent that send rather than resetting the counter. Losing the
 store stops the caller through the existing store failure boundary.
 
 The row survives restarts and history projection. Session deletion removes it.
-[Transfers exclude it](../src/albedo/harness/extensions/antigravity/transfer.gleam)
+[Transfers exclude it](../packages/albedo_ext_antigravity/src/albedo/harness/extensions/antigravity/transfer.gleam)
 because the source can still send after export. A target with no local row
 starts a new trajectory at zero; an existing local row resumes its own
 trajectory and index. Cascade and session IDs stay unchanged across the move.
@@ -242,12 +244,12 @@ default to `agent`. Purpose does not select a model or change instructions,
 tools, or input. It is not a generic JSON request field for other providers.
 
 The
-[identity module](../src/albedo/harness/extensions/antigravity/identity.gleam)
+[identity module](../packages/albedo_ext_antigravity/src/albedo/harness/extensions/antigravity/identity.gleam)
 uses the hub user-agent family and the reference darwin/arm64 platform. The
 fallback release is 2.32.1, paired with build 1021296516. Only that release gets
 a `cl` field. Other cached or overridden versions omit it rather than claiming
 an unrelated build.
-[Model discovery](../src/albedo/harness/extensions/antigravity/discovery.gleam)
+[Model discovery](../packages/albedo_ext_antigravity/src/albedo/harness/extensions/antigravity/discovery.gleam)
 still refreshes the version from the public updater manifest.
 `ALBEDO_ANTIGRAVITY_VERSION` overrides the inference and sign-in version, not
 discovery's manifest version.
@@ -259,26 +261,27 @@ when changing this metadata.
 
 ## Mistral wire projection
 
-The [Mistral wire module](../src/albedo/harness/extensions/mistral/wire.gleam)
+The
+[Mistral wire module](../packages/albedo_ext_mistral/src/albedo/harness/extensions/mistral/wire.gleam)
 normalizes streamed thinking parts, projects replay for the current reasoning
 effort, and maps tool IDs before using the shared Chat Completions codec. It
 leaves stored replay unchanged. The
-[sign-in module](../src/albedo/harness/extensions/mistral/sign_in.gleam) builds
-the browser sign-in's requests and PKCE pair, checks that returned URLs stay
-under the console, builds the stored key account, and runs the status poll. See
-[sign-in ownership](auth.md#sign-in) for deadlines, input wakes, and
+[sign-in module](../packages/albedo_ext_mistral/src/albedo/harness/extensions/mistral/sign_in.gleam)
+builds the browser sign-in's requests and PKCE pair, checks that returned URLs
+stay under the console, builds the stored key account, and runs the status poll.
+See [sign-in ownership](auth.md#sign-in) for deadlines, input wakes, and
 cancellation.
 
 ## Claude image uploads
 
-[`claude/files`](../src/albedo/harness/extensions/claude/files.gleam) owns Files
-API multipart requests, response IDs and expiration, and inline fallback. It
-uses SDK HTTP requests and four linked concurrent workers. A reader or upload
-failure leaves that image inline while successful uploads remain reusable.
-Stopping the caller stops its workers. A stopped batch does not publish partial
-cache state. The provider extension still supplies the account identity,
-credential header, and approved endpoint. Uploads do not choose another
-credential destination.
+[`claude/files`](../packages/albedo_ext_claude/src/albedo/harness/extensions/claude/files.gleam)
+owns Files API multipart requests, response IDs and expiration, and inline
+fallback. It uses SDK HTTP requests and four linked concurrent workers. A reader
+or upload failure leaves that image inline while successful uploads remain
+reusable. Stopping the caller stops its workers. A stopped batch does not
+publish partial cache state. The provider extension still supplies the account
+identity, credential header, and approved endpoint. Uploads do not choose
+another credential destination.
 
 The persistent `claude-files.json` format remains an account object containing
 content keys and entries with `id`, `bytes`, and optional millisecond
