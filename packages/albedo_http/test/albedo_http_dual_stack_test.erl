@@ -246,7 +246,7 @@ inet_family(_) -> inet6.
 serve(Listen) ->
     case gen_tcp:accept(Listen) of
         {ok, Socket} ->
-            {ok, _} = gen_tcp:recv(Socket, 0, 3000),
+            _ = recv_request(fun(Timeout) -> gen_tcp:recv(Socket, 0, Timeout) end, <<>>),
             ok = gen_tcp:send(
                 Socket,
                 <<"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok">>
@@ -346,7 +346,7 @@ tls_serve(Listen, Stalled, Config, Parent, Ref, Gate) ->
         false ->
             case ssl:handshake(Socket, Config, 3000) of
                 {ok, Secure} ->
-                    {ok, Request} = ssl:recv(Secure, 0, 3000),
+                    Request = recv_request(fun(Timeout) -> ssl:recv(Secure, 0, Timeout) end, <<>>),
                     true = binary:match(Request, <<"GET ">>) =/= nomatch,
                     ok = ssl:send(
                         Secure,
@@ -356,6 +356,17 @@ tls_serve(Listen, Stalled, Config, Parent, Ref, Gate) ->
                 {error, _} ->
                     gen_tcp:close(Socket)
             end
+    end.
+
+%% The whole request head: a client may write it in more than one record, and
+%% replying and closing before it has all arrived fails its write.
+recv_request(Recv, Received) ->
+    case binary:match(Received, <<"\r\n\r\n">>) of
+        nomatch ->
+            {ok, More} = Recv(3000),
+            recv_request(Recv, <<Received/binary, More/binary>>);
+        _ ->
+            Received
     end.
 
 await_peer_close(Socket) ->
