@@ -165,7 +165,9 @@ fn gleam(
 }
 
 fn erlang_check(root: String) {
-  let sdk = "src/albedo/harness/sdk/"
+  // The SDK is a workspace package, so its natives are read there.
+  let sdk = "packages/albedo_sdk/src/albedo/harness/sdk/"
+  write(root, "packages/albedo_sdk/gleam.toml", "name = \"albedo_sdk\"\n")
   write(
     root,
     extension <> "calls.erl",

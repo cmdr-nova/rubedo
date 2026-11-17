@@ -291,37 +291,47 @@ fn text_and_tokens(root: String) -> Nil {
 }
 
 /// The capability table comes from the SDK's source wherever it lives, and
-/// missing metadata is an error rather than an empty table.
+/// missing metadata is an error rather than an empty table. The real SDK is
+/// the package `albedo_sdk`; the same sources under albedo's `src/`, where
+/// they lived before, give the same table.
 fn capability_table_moves() -> Nil {
-  let assert Ok(paths) = simplifile.get_files("../../src")
   let real =
-    list.filter_map(paths, fn(path) {
+    [
+      "src",
+      ..list.map(index.workspace_packages("../../"), fn(package) {
+        package <> "/src"
+      })
+    ]
+    |> list.flat_map(fn(directory) {
+      let assert Ok(paths) = simplifile.get_files("../../" <> directory)
+      paths
+    })
+    |> list.filter_map(fn(path) {
       case string.ends_with(path, ".gleam"), simplifile.read(path) {
         True, Ok(text) -> Ok(#(string.drop_start(path, 6), text))
         _, _ -> Error(Nil)
       }
     })
-  let moved =
+  let capability = sdk <> "capability.gleam"
+  let assert True = list.any(real, fn(file) { file.0 == capability })
+  let unmoved =
     list.map(real, fn(file) {
-      case string.starts_with(file.0, "src/albedo/harness/sdk/") {
-        True -> #("packages/albedo_sdk/" <> file.0, file.1)
+      case string.starts_with(file.0, sdk) {
+        True -> #(
+          string.drop_start(file.0, string.length("packages/albedo_sdk/")),
+          file.1,
+        )
         False -> file
       }
     })
   let assert Ok(table) = capability_table.load(real)
-  let assert Ok(relocated) = capability_table.load(moved)
+  let assert Ok(in_core) = capability_table.load(unmoved)
   let assert True =
-    capability_table.Table(..relocated, sources: table.sources) == table
+    capability_table.Table(..in_core, sources: table.sources) == table
   let assert Error(_) =
-    capability_table.load(
-      list.filter(real, fn(file) {
-        file.0 != "src/albedo/harness/sdk/capability.gleam"
-      }),
-    )
+    capability_table.load(list.filter(real, fn(file) { file.0 != capability }))
   let assert Error(_) =
-    capability_table.load([
-      #("src/albedo/harness/sdk/capability.gleam", "pub const fields = []\n"),
-    ])
+    capability_table.load([#(capability, "pub const fields = []\n")])
   Nil
 }
 

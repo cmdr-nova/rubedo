@@ -15,7 +15,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "src"
+# Albedo's own sources and each workspace package's, where the SDK lives.
+SOURCES = [ROOT / "src", *sorted(ROOT.glob("packages/*/src"))]
+
+
+def gleam_sources() -> list[Path]:
+    return sorted(path for root in SOURCES for path in root.rglob("*.gleam"))
+
 
 # Literals are joined with NUL so a table name never spans `<>` concatenation:
 # `"CREATE TABLE " <> name <> "_scoped("` (operations.scope_display_metadata,
@@ -101,7 +107,7 @@ def schemas() -> dict[str, Schema]:
     """Every table a source file creates, with the columns later code adds."""
     created: dict[str, tuple[list[str], str, int]] = {}
     added: dict[str, list[str]] = {}
-    for path in sorted(SOURCE.rglob("*.gleam")):
+    for path in gleam_sources():
         source = path.read_text()
         parts = literals(source)
         sql = _JOIN.join(text for text, _ in parts)
@@ -136,7 +142,7 @@ def schemas() -> dict[str, Schema]:
 _TOKEN = re.compile(
     r'\s+|//[^\n]*|"(?:[^"\\]|\\.)*"|<>|\d+|[A-Za-z_][\w]*(?:/[A-Za-z_]\w*)*|.', re.S
 )
-_TYPES = SOURCE / "albedo" / "harness" / "sdk" / "transfer.gleam"
+_TYPES = ROOT / "packages/albedo_sdk/src/albedo/harness/sdk/transfer.gleam"
 
 
 def _tokens(source: str) -> list[str]:
@@ -262,7 +268,7 @@ class _Declarations:
 def declarations() -> tuple[dict[str, list], dict[str, list]]:
     tables: dict[str, list] = {}
     excluded: dict[str, list] = {}
-    for path in sorted(SOURCE.rglob("*.gleam")):
+    for path in gleam_sources():
         if path == _TYPES:
             continue
         if path.name != "transfer.gleam":

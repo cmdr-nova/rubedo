@@ -48,7 +48,7 @@ pub type Allowed {
   Allowed(path: String, target: String, reason: Reason, why: String)
 }
 
-const sdk = "src/albedo/harness/sdk/"
+const sdk = "packages/albedo_sdk/src/albedo/harness/sdk/"
 
 const extensions = "src/albedo/harness/extensions/"
 

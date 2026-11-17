@@ -1,0 +1,39 @@
+name = "albedo_sdk"
+version = "0.1.0"
+description = "The contracts and shared helpers albedo's extensions build on. Its modules keep their albedo/harness/sdk names until the SDK rename steps."
+# The albedo repository's licence; see robot-docs/workspace-packages.md.
+licences = ["AGPL-3.0-only"]
+gleam = ">= 1.19.0"
+target = "erlang"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+gleam_crypto = ">= 1.0.0 and < 2.0.0"
+gleam_erlang = ">= 1.3.0 and < 2.0.0"
+gleam_http = ">= 4.4.0 and < 5.0.0"
+gleam_json = ">= 3.1.0 and < 4.0.0"
+gleam_otp = ">= 1.3.0 and < 2.0.0"
+# 6.0.3 with a first-request idle timeout; see vendor/mist/ALBEDO.md.
+mist = { path = "../../vendor/mist" }
+sqlight = ">= 1.2.0 and < 2.0.0"
+# The skills catalog parses SKILL.md frontmatter with yamerl_constr.
+yamerl = ">= 0.10.0 and < 1.0.0"
+albedo_bytes = { path = "../albedo_bytes" }
+albedo_clock = { path = "../albedo_clock" }
+albedo_env = { path = "../albedo_env" }
+albedo_file = { path = "../albedo_file" }
+albedo_http = { path = "../albedo_http" }
+albedo_image = { path = "../albedo_image" }
+albedo_json = { path = "../albedo_json" }
+albedo_model = { path = "../albedo_model" }
+albedo_model_stream = { path = "../albedo_model_stream" }
+albedo_oauth = { path = "../albedo_oauth" }
+albedo_openai = { path = "../albedo_openai" }
+albedo_ports = { path = "../albedo_ports" }
+albedo_process = { path = "../albedo_process" }
+albedo_protect = { path = "../albedo_protect" }
+albedo_sqlite = { path = "../albedo_sqlite" }
+albedo_web = { path = "../albedo_web" }
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

@@ -33,6 +33,11 @@ pub const hex_natives = [
     "esqlite",
     "the SQLite driver under sqlight, for what sqlight does not expose",
   ),
+  #(
+    "yamerl_constr",
+    "yamerl",
+    "the YAML parser the SDK's skills catalog reads SKILL.md frontmatter with; yamerl has no Gleam API",
+  ),
 ]
 
 pub fn rule(index: Index) -> rule.Rule {

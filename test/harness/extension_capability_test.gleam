@@ -300,7 +300,8 @@ fn live() -> request.Request(mist.Connection) {
 /// The constructors `command.StateOp` declares, read from its source: each
 /// line of the type's body that starts with a capital letter.
 fn declared_operations() -> List(String) {
-  let assert Ok(source) = read_file("src/albedo/harness/sdk/command.gleam")
+  let assert Ok(source) =
+    read_file("packages/albedo_sdk/src/albedo/harness/sdk/command.gleam")
   let assert Ok(source) = bit_array.to_string(source)
   let assert Ok(#(_, body)) = string.split_once(source, "pub type StateOp {\n")
   let assert Ok(#(body, _)) = string.split_once(body, "\n}\n")

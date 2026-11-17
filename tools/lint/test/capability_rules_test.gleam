@@ -5,6 +5,7 @@
 
 import albedo_lint/capability_table
 import albedo_lint/index
+import albedo_lint/layout
 import albedo_lint/rules/extension_capability
 import argv
 import glance
@@ -41,14 +42,7 @@ pub fn main() {
   // The rule reads its table from the real SDK, so the lint and the host
   // gate cannot drift apart. Every capability carries at least one field or
   // function, and every entry names a capability.
-  let assert Ok(paths) = simplifile.get_files("../../src")
-  let real =
-    list.filter_map(paths, fn(path) {
-      case string.ends_with(path, ".gleam"), simplifile.read(path) {
-        True, Ok(text) -> Ok(#(string.drop_start(path, 6), text))
-        _, _ -> Error(Nil)
-      }
-    })
+  let real = project_sources()
   let assert Ok(table) = capability_table.load(real)
   let assert 20 = list.length(table.names)
   let entries =
@@ -161,7 +155,10 @@ pub fn main() {
     <> "  LateCommand(late: List(Late(command.Invocation)))\n"
     <> "  Plain(late: Late(Int))\n"
     <> "}\n"
-  let shaped = [#("src/albedo/harness/sdk/zz_shapes.gleam", shapes), ..real]
+  let shaped = [
+    #("packages/albedo_sdk/src/albedo/harness/sdk/zz_shapes.gleam", shapes),
+    ..real
+  ]
   let assert Ok(shaped_table) = capability_table.load(shaped)
   let assert [
     #("albedo/harness/sdk/zz_shapes", "HookSecond", 0),
@@ -183,10 +180,15 @@ pub fn main() {
       "Route",
       "host.Context",
     ))
-  // The fixtures import the real SDK.
+  // The fixtures import the real SDK, in the packages it lives in.
   list.each(table.sources, fn(path) {
     let assert Ok(text) = list.key_find(real, path)
     write(root, path, text)
+    case layout.package_of(path) {
+      Ok(#(directory, name)) ->
+        write(root, directory <> "/gleam.toml", "name = \"" <> name <> "\"\n")
+      Error(Nil) -> Nil
+    }
   })
   let assert True = {
     use indexed <- index.scoped(root)
@@ -1122,4 +1124,25 @@ fn write(root: String, path: String, source: String) {
     simplifile.create_directory_all(list.reverse(parents) |> string.join("/"))
   let assert Ok(_) = simplifile.write(file, source)
   Nil
+}
+
+/// Every Gleam source of the checkout, albedo's `src/` and each workspace
+/// package's, by its path from the repository root, as the lint reads them.
+fn project_sources() -> List(#(String, String)) {
+  [
+    "src",
+    ..list.map(index.workspace_packages("../../"), fn(package) {
+      package <> "/src"
+    })
+  ]
+  |> list.flat_map(fn(directory) {
+    let assert Ok(paths) = simplifile.get_files("../../" <> directory)
+    paths
+  })
+  |> list.filter_map(fn(path) {
+    case string.ends_with(path, ".gleam"), simplifile.read(path) {
+      True, Ok(text) -> Ok(#(string.drop_start(path, 6), text))
+      _, _ -> Error(Nil)
+    }
+  })
 }
