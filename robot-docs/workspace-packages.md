@@ -100,7 +100,9 @@ package's name, so the module `albedo_process/memo` is the atom
   the garbage collector frees it, and `sqlight.close` leaves a connection open
   while one is outstanding, so `close` collects the calling process's garbage
   first. Close every connection with it, from the process that ran its queries,
-  rather than with `sqlight.close`. `albedo_sqlite/readers` is a pool of
+  rather than with `sqlight.close`. A process that ran queries on a connection
+  it borrowed calls `albedo_sqlite.release` before handing it back, so the
+  owner's close is complete too. `albedo_sqlite/readers` is a pool of
   `query_only` connections that runs queued callbacks in arrival order, and
   `albedo_sqlite/checkpoint` backfills the WAL on a connection of its own with
   passive checkpoints, never opening the `-shm` file. Both stop with the process

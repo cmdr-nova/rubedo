@@ -32,5 +32,15 @@ pub fn close(connection: sqlight.Connection) -> Result(Nil, sqlight.Error) {
   sqlight.close(connection)
 }
 
+/// Finalizes the statements the calling process left on `connection`. A
+/// process that ran queries on a connection another process owns calls it
+/// before it hands the connection back: the owner's `close` collects only the
+/// owner's garbage, so a statement left in the borrower would keep the
+/// connection open after that close returns.
+pub fn release(_connection: sqlight.Connection) -> Nil {
+  let _ = garbage_collect()
+  Nil
+}
+
 @external(erlang, "erlang", "garbage_collect")
 fn garbage_collect() -> Bool

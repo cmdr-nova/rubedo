@@ -11,6 +11,7 @@ import albedo/harness/sdk/session_info
 
 import albedo_clock
 import albedo_process/actor_call
+import albedo_sqlite
 
 import albedo/daemon/acp
 import albedo/daemon/acp_attachments
@@ -1985,7 +1986,17 @@ fn handle(
     CaptureIn(db, reply) ->
       actor.continue(answer_captures(
         session_state.State(..state, captures: [
-          fn(state) { process.send(reply, capture_in(state, db)) },
+          fn(state) {
+            let captured = capture_in(state, db)
+            // The capture lane's reader owns db; finalize the statements
+            // this actor left on it before the loan ends, so the reader's
+            // close is complete.
+            case db {
+              Some(db) -> albedo_sqlite.release(db)
+              None -> Nil
+            }
+            process.send(reply, captured)
+          },
           ..state.captures
         ]),
       ))

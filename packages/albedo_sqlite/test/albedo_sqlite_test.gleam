@@ -11,6 +11,8 @@ import albedo_sqlite/readers
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom.{type Atom}
+import gleam/erlang/charlist
+import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleeunit
@@ -52,6 +54,48 @@ pub fn close_is_complete_with_a_statement_left_to_the_collector_test() -> Nil {
   let left = query_then_close(path)
   let _ = process_flag(min_heap_size, previous)
   assert left == []
+}
+
+/// A process that borrows a connection leaves its statements in its own heap,
+/// which the owner's `close` cannot collect; `release` in the borrower
+/// finalizes them, so the owner's close is complete.
+pub fn a_borrower_releases_what_it_ran_before_the_owner_closes_test() -> Nil {
+  use path <- database
+  let _ = borrowed_then_closed(path <> ".load", True)
+  assert borrowed_then_closed(path, True) == []
+}
+
+/// Opens a WAL database at `path`, lends the connection to a live process
+/// that counts its rows, releasing it when `release` is set, then closes it
+/// from this process and answers which of its `-wal` and `-shm` files are
+/// left.
+fn borrowed_then_closed(path: String, release: Bool) -> List(String) {
+  let assert Ok(connection) = sqlight.open(path)
+  let assert Ok(Nil) =
+    sqlight.exec(
+      "PRAGMA journal_mode=WAL; CREATE TABLE items (n INTEGER); INSERT INTO items VALUES (1), (2), (3)",
+      connection,
+    )
+  let done = process.new_subject()
+  let borrower =
+    process.spawn_unlinked(fn() {
+      // A large heap keeps the borrower from collecting on its own.
+      let _ = process_flag(atom.create("min_heap_size"), 1_000_000)
+      let counted = count(connection)
+      case release {
+        True -> albedo_sqlite.release(connection)
+        False -> Nil
+      }
+      process.send(done, counted)
+      // Stay alive: an exit would free the statements too.
+      process.sleep_forever()
+    })
+  assert process.receive(done, 5000) == Ok(Ok(3))
+  let assert Ok(Nil) = albedo_sqlite.close(connection)
+  let left =
+    list.filter(["-wal", "-shm"], fn(suffix) { is_file(path <> suffix) })
+  process.kill(borrower)
+  left
 }
 
 /// Queries a new WAL database at `path`, closes it, and answers which of its
@@ -130,8 +174,12 @@ fn count(db: sqlight.Connection) -> Result(Int, sqlight.Error) {
 /// Runs `run` with a database path in a fresh directory under /tmp, and
 /// removes the directory afterwards.
 fn database(run: fn(String) -> Nil) -> Nil {
+  // The OS pid keeps directories apart across test VMs; a unique integer
+  // alone restarts in each VM.
   let home =
     "/tmp/albedo-sqlite-test-"
+    <> charlist.to_string(os_getpid())
+    <> "-"
     <> int.to_string(unique_integer([atom.create("positive")]))
   let assert True = make_dir(home) == atom.to_dynamic(atom.create("ok"))
   run(home <> "/test.db")
@@ -147,6 +195,9 @@ fn garbage_collect() -> Bool
 
 @external(erlang, "filelib", "is_file")
 fn is_file(path: String) -> Bool
+
+@external(erlang, "os", "getpid")
+fn os_getpid() -> charlist.Charlist
 
 @external(erlang, "erlang", "unique_integer")
 fn unique_integer(modifiers: List(Atom)) -> Int

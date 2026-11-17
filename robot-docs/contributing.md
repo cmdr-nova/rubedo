@@ -208,10 +208,13 @@ resource shutdown within the store's lifecycle. See
 open or the [startup check](migrations.md#refusal) finds the database's files
 final. Close a SQLite connection you open yourself with
 [`albedo_sqlite.close`](workspace-packages.md), from the process that ran its
-queries. Do not use `sqlight.close`. It leaves a connection open while a
-statement waits for the garbage collector. If that is the database's last
-connection, its close removes the `-shm` and `-wal` files later, while other
-code may be reading them.
+queries. A process that runs queries on a connection another process owns, such
+as a session actor running a capture on a lent reader, calls
+`albedo_sqlite.release` before it hands the connection back, since the owner's
+close collects only the owner's garbage. Do not use `sqlight.close`. It leaves a
+connection open while a statement waits for the garbage collector. If that is
+the database's last connection, its close removes the `-shm` and `-wal` files
+later, while other code may be reading them.
 
 For schema changes, preserve the
 [foreign-key indexing rule](migrations.md#foreign-key-indexes). Unindexed child
