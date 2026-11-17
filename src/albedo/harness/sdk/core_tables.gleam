@@ -38,6 +38,7 @@ pub type Tables {
     mail: Mail,
     images: Images,
     requests: Requests,
+    transfers: Transfers,
   )
 }
 
@@ -270,4 +271,17 @@ pub type Requests {
 /// `sdk/request_history` names it `request_history.LastTurn`.
 pub type LastTurn {
   LastTurn(seq: Option(Int), head_hash: String, inputs: Int)
+}
+
+/// Reads of core's `transfer_occurrences` table, where an import records
+/// what the daemon a session moved from ran after its export.
+pub type Transfers {
+  Transfers(
+    /// The detail of the occurrence of the kind (the second argument, as
+    /// `transfer.kind_name` spells it) under the origin and key, when the
+    /// import recorded one: `Some(None)` for one without a detail, and
+    /// `None` for none recorded.
+    occurrence: fn(Connection, String, String, String) ->
+      Result(Option(Option(String)), String),
+  )
 }

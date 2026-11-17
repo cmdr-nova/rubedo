@@ -734,6 +734,9 @@ area's record next to that area's schema, and
   [`daemon/requests`](../src/albedo/daemon/requests.gleam), whose `last_turn`
   selects the turn through the same statement. `request_history.LastTurn` names
   `core_tables.LastTurn`.
+- `Transfers`, the read of `transfer.occurred_in` on `transfer_occurrences`:
+  [`daemon/transfers`](../src/albedo/daemon/transfers.gleam). It answers the
+  recorded detail, and `sdk/transfer` builds the `Occurrence`.
 
 The operations reach SDK code through the storage handle, so there is one path.
 The host starts the store with the record (`store.start(path, schema, tables)`),

@@ -2,8 +2,7 @@
 
 import albedo/harness/sdk/input
 import albedo/harness/sdk/storage
-import gleam/dynamic/decode
-import gleam/option.{type Option, None, Some}
+import gleam/option.{type Option, None}
 import gleam/result
 import sqlight
 
@@ -248,26 +247,22 @@ pub fn declare(
 /// The occurrence of `kind` under `origin` and `key` that the daemon a
 /// session moved from ran after its export, when the import recorded one,
 /// read on the caller's connection inside its transaction. It reads no
-/// session's data, so it needs no capability.
+/// session's data, so it needs no capability. Core reads the table
+/// (`core_tables.Transfers`).
 pub fn occurred_in(
-  _db: storage.Storage,
+  db: storage.Storage,
   connection: sqlight.Connection,
   kind: TransferKind,
   origin: String,
   key: String,
 ) -> Result(Option(Occurrence), String) {
-  storage.rows(
+  storage.core(db).transfers.occurrence(
     connection,
-    "SELECT detail FROM transfer_occurrences WHERE kind=? AND origin=? AND key=?",
-    [sqlight.text(kind_name(kind)), sqlight.text(origin), sqlight.text(key)],
-    decode.field(0, decode.optional(decode.string), decode.success),
+    kind_name(kind),
+    origin,
+    key,
   )
-  |> result.map(fn(found) {
-    case found {
-      [detail, ..] -> Some(Occurrence(kind, origin, key, detail))
-      [] -> None
-    }
-  })
+  |> result.map(option.map(_, Occurrence(kind, origin, key, _)))
 }
 
 /// One immutable segment: a table's rows or one file, with its SHA-256.

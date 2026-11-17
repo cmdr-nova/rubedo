@@ -12,6 +12,7 @@ import albedo/daemon/mail
 import albedo/daemon/migrations/pending_inputs_inbox
 import albedo/daemon/transfer_files
 import albedo/harness/kernel/journal
+import albedo/harness/sdk/core_tables
 import albedo/harness/sdk/extension
 import albedo/harness/sdk/store
 import albedo/harness/sdk/transfer.{type Adapter, type Occurrence, type Segment}
@@ -175,6 +176,26 @@ pub const schema =
 /// schedule due scan, webhook intake and discord delivery skip it there.
 const occurrences_schema =
   "CREATE TABLE IF NOT EXISTS transfer_occurrences(kind TEXT NOT NULL CHECK(kind IN ('schedule','webhook','letter')),origin TEXT NOT NULL,key TEXT NOT NULL,transfer TEXT NOT NULL,detail TEXT,PRIMARY KEY(kind,origin,key)) WITHOUT ROWID;"
+
+/// The reads `core_store.tables` gathers for `sdk/transfer`.
+pub fn operations() -> core_tables.Transfers {
+  core_tables.Transfers(occurrence:)
+}
+
+fn occurrence(
+  connection: sqlight.Connection,
+  kind: String,
+  origin: String,
+  key: String,
+) -> Result(Option(Option(String)), String) {
+  store.rows(
+    connection,
+    "SELECT detail FROM transfer_occurrences WHERE kind=? AND origin=? AND key=?",
+    [sqlight.text(kind), sqlight.text(origin), sqlight.text(key)],
+    decode.field(0, decode.optional(decode.string), decode.success),
+  )
+  |> result.map(fn(found) { list.first(found) |> option.from_result })
+}
 
 /// The transfers ledger, created with the core schema; `expire` runs after it.
 pub fn initialise(ledger: store.Store) -> Result(Nil, String) {
