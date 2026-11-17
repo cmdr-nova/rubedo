@@ -426,14 +426,11 @@ def parse_remote(value: object) -> RemoteMessage:
         _mirror(message, kind)
     elif kind == "cleanup":
         _field(message, "module", str, kind)
-    elif kind == "job_stop":
+    elif kind in {"job_stop", "job_list", "job_read"}:
         _field(message, "ok", bool, kind)
-        _field(message, "error", str, kind, optional=True)
-        _field(message, "code", str, kind, optional=True)
-    elif kind in {"job_list", "job_read"}:
-        _field(message, "ok", bool, kind)
-        _field(message, "code", str, kind, optional=True)
-        _field(message, "error", str, kind, optional=True)
+        fields = ("error", "code") if kind == "job_stop" else ("code", "error")
+        for field in fields:
+            _field(message, field, str, kind, optional=True)
     elif kind == "cell_claim":
         _field(message, "id", str, kind)
         _field(message, "ok", bool, kind)

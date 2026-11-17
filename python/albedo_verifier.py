@@ -11,14 +11,15 @@ import tempfile
 from albedo_helper_lifetime import Commands, read_request
 
 OUTPUT_LIMIT = 8192
+EXCERPT_LIMIT = 4000
 TIMEOUT = 300.0
 
 
 def tail_excerpt(text: str) -> str:
     stripped = text.strip()
-    if len(stripped) <= 4000:
+    if len(stripped) <= EXCERPT_LIMIT:
         return stripped
-    return "...\n" + stripped[-4000:]
+    return "...\n" + stripped[-EXCERPT_LIMIT:]
 
 
 def main() -> int:
@@ -42,22 +43,18 @@ def main() -> int:
             timed_out = True
         finally:
             commands.finish(process)
-        out.seek(0)
-        raw = out.read(OUTPUT_LIMIT * 2).decode(errors="replace")
-        excerpt = tail_excerpt(raw)
         if timed_out:
             detail = f"verifier `{command}` timed out after {TIMEOUT:g}s"
-            if excerpt:
-                detail += f":\n{excerpt}"
-            print(detail)
-            return 1
-        if process.returncode == 0:
+        elif process.returncode == 0:
             return 0
-        detail = f"verifier `{command}` failed (exit {process.returncode})"
-        if excerpt:
-            detail += f":\n{excerpt}"
-        print(detail)
-        return 1
+        else:
+            detail = f"verifier `{command}` failed (exit {process.returncode})"
+        out.seek(0)
+        excerpt = tail_excerpt(out.read(OUTPUT_LIMIT * 2).decode(errors="replace"))
+    if excerpt:
+        detail += f":\n{excerpt}"
+    print(detail)
+    return 1
 
 
 if __name__ == "__main__":

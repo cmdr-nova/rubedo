@@ -67,7 +67,8 @@ KERNEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "albedo_kernel
 
 def start(run_dir: str, modules: str, token: str) -> socket.socket:
     os.makedirs(run_dir, mode=0o700, exist_ok=True)
-    with open(os.path.join(run_dir, "kernel.log"), "ab") as log:
+    log_path = os.path.join(run_dir, "kernel.log")
+    with open(log_path, "ab") as log:
         kernel = subprocess.Popen(
             [
                 albedo_proc.named_python(
@@ -97,11 +98,8 @@ def start(run_dir: str, modules: str, token: str) -> socket.socket:
         status = kernel.poll()
         if status is not None:
             try:
-                detail = (
-                    open(os.path.join(run_dir, "kernel.log"), encoding="utf-8")
-                    .read()
-                    .strip()
-                )
+                with open(log_path, encoding="utf-8") as log:
+                    detail = log.read().strip()
             except OSError:
                 detail = "no kernel log"
             sys.stderr.write(
@@ -120,11 +118,11 @@ def stdin(size: int) -> bytes:
     return os.read(0, size)
 
 
-def stdout(data: bytes) -> int:
+def stdout(data: bytes | memoryview) -> int:
     return os.write(1, data)
 
 
-def pump(source: Callable[[int], bytes], sink: Callable[[bytes], int | None]) -> None:
+def pump(source: Callable[[int], bytes], sink: albedo_link.FrameWriter) -> None:
     try:
         while data := source(65536):
             albedo_link.write_all(sink, data)
@@ -155,11 +153,10 @@ def main(argv: list[str]) -> None:
     mode, run_dir = argv[1], argv[2]
     if mode == "start":
         attach = albedo_link.read_frame(stdin)
-        if not isinstance(attach, dict) or not isinstance(attach.get("attach"), dict):
+        fields = albedo_link.attach_fields(attach)
+        if fields is None:
             sys.exit(2)
-        token = attach["attach"].get("token")
-        if not isinstance(token, str):
-            sys.exit(2)
+        _, token = fields
         connection = start(run_dir, argv[3], token)
         first = albedo_link.encode(attach)
     else:

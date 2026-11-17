@@ -20,7 +20,6 @@ one that is merely busy (robot-docs/kernel.md, "wedges").
 from __future__ import annotations
 
 import collections
-import albedo_identity
 import hmac
 import json
 import os
@@ -29,11 +28,13 @@ import struct
 import threading
 import time
 from collections.abc import Callable
-from typing import Any, BinaryIO
+from typing import BinaryIO
+
+import albedo_identity
 
 PROTOCOL = 1  # framing version; hello fields describe the current bundle
 MAX_FRAME = 8 * 1024 * 1024
-SOCKET = "kernel.sock"
+SOCKET = albedo_identity.SOCKET
 ATTACH_TIMEOUT = 10.0  # seconds a fresh connection has to present its token
 OUTBOX_FRAMES = 4096
 OUTBOX_BYTES = 64 * 1024 * 1024
@@ -57,14 +58,17 @@ def count_of(value: object) -> int | None:
     return None
 
 
-def write_all(write: Callable[[Any], int | None], data: bytes) -> None:
+FrameWriter = Callable[[memoryview], int | None]
+
+
+def write_all(write: FrameWriter, data: bytes) -> None:
     remaining = memoryview(data)
     while remaining:
         written = write(remaining)
         remaining = remaining[len(remaining) if written is None else written :]
 
 
-def write_frame(write: Callable[[Any], int | None], data: bytes) -> None:
+def write_frame(write: FrameWriter, data: bytes) -> None:
     write_all(write, struct.pack(">I", len(data)) + data)
 
 
@@ -85,6 +89,17 @@ def read_frame(read: Callable[[int], bytes]) -> object:
     return json.loads(read_exact(read, size))
 
 
+def attach_fields(message: object) -> tuple[dict[str, object], str] | None:
+    """Extract attach metadata and its token, leaving handshake policy to the caller."""
+    attach = message.get("attach") if isinstance(message, dict) else None
+    if not isinstance(attach, dict):
+        return None
+    token = attach.get("token")
+    if not isinstance(token, str):
+        return None
+    return attach, token
+
+
 class Outbox:
     """Frames sent and not yet acknowledged, oldest first.
 
@@ -94,7 +109,7 @@ class Outbox:
     left, and `dropped` counts every such loss for the next hello.
     """
 
-    def __init__(self, frames: int = OUTBOX_FRAMES, size: int = OUTBOX_BYTES):
+    def __init__(self, frames: int = OUTBOX_FRAMES, size: int = OUTBOX_BYTES) -> None:
         self.limit_frames = frames
         self.limit_bytes = size
         self.seq = 0
@@ -261,19 +276,22 @@ class SocketLink:
         self.threads: set[threading.Thread] = set()
         self.detached_at = time.monotonic()
         self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        # Bound relative to the run directory: sun_path holds ~104 bytes and a
-        # temporary ALBEDO_HOME alone can use most of that.
-        previous = os.getcwd()
-        os.chdir(run_dir)
         try:
-            if os.path.exists(SOCKET):
-                os.unlink(SOCKET)
-            self.listener.bind(SOCKET)
-            os.chmod(SOCKET, 0o600)
-        finally:
-            os.chdir(previous)
-        self.listener.listen(4)
-        albedo_identity.write(run_dir)
+            # Bind relative to the run directory because sun_path is short.
+            previous = os.getcwd()
+            os.chdir(run_dir)
+            try:
+                if os.path.exists(SOCKET):
+                    os.unlink(SOCKET)
+                self.listener.bind(SOCKET)
+                os.chmod(SOCKET, 0o600)
+            finally:
+                os.chdir(previous)
+            self.listener.listen(4)
+            albedo_identity.write(run_dir)
+        except BaseException:
+            self.listener.close()
+            raise
 
     def send(self, frame: dict[str, object]) -> None:
         with self.lock:
@@ -329,12 +347,11 @@ class SocketLink:
 
     def _attach(self, connection: socket.socket) -> bool:
         connection.settimeout(ATTACH_TIMEOUT)
-        message = read_frame(connection.recv)
-        attach = message.get("attach") if isinstance(message, dict) else None
-        token = attach.get("token") if isinstance(attach, dict) else None
-        if not isinstance(attach, dict) or not isinstance(token, str):
+        fields = attach_fields(read_frame(connection.recv))
+        if fields is None:
             write_frame(connection.send, encode({"refused": "expected attach"}))
             return False
+        attach, token = fields
         if not hmac.compare_digest(token.encode(), self.token.encode()):
             write_frame(connection.send, encode({"refused": "wrong token"}))
             return False

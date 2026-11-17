@@ -33,8 +33,12 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
+from typing import TYPE_CHECKING, Literal
 
 import albedo_bundle
+
+if TYPE_CHECKING:
+    import tarfile
 
 CONNECT_TIMEOUT = 10  # seconds ssh may take to reach a host
 PROBE_TIMEOUT = 30  # seconds for the whole probe command
@@ -232,7 +236,7 @@ def staged_name(digest: str | None = None) -> str:
     return f"{STAGED_DIR}/{(digest or albedo_bundle.digest())[:16]}"
 
 
-def _shipped(info):
+def _shipped(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
     """Sources only: no bytecode, and no tool cache (.ruff_cache, .mypy_cache)."""
     parts = info.name.split("/")
     skipped = any(p == "__pycache__" or p.startswith(".") and p != "." for p in parts)
@@ -242,10 +246,10 @@ def _shipped(info):
 def archive() -> bytes:
     import tarfile  # staging a host is rare; not worth every kernel's boot
 
-    data = io.BytesIO()
-    with tarfile.open(fileobj=data, mode="w") as tar:
-        tar.add(str(albedo_bundle.ROOT), arcname=".", filter=_shipped)
-    return data.getvalue()
+    with io.BytesIO() as data:
+        with tarfile.open(fileobj=data, mode="w") as tar:
+            tar.add(str(albedo_bundle.ROOT), arcname=".", filter=_shipped)
+        return data.getvalue()
 
 
 def stage_script(remote: str) -> str:
@@ -270,7 +274,7 @@ def run(
     )
 
 
-def failure(stderr: str) -> tuple[str, str]:
+def failure(stderr: str) -> tuple[Literal["needs_auth", "unreachable"], str]:
     """What ssh's own exit (255) means: a host we could reach with a person's
     help, or one we could not reach at all."""
     text = stderr.strip()

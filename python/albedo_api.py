@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
 import importlib
 import inspect
 import keyword
 from dataclasses import dataclass
-from typing import Any, Protocol, cast
+from typing import Any, Protocol, Self, TypeVar, cast
 
 from albedo_protocol import (
     Execute as Execute,
@@ -38,7 +38,10 @@ Send = Callable[[dict[str, object]], None]
 Cleanup = Callable[[], object]
 
 
-def _ready(value):
+_T = TypeVar("_T")
+
+
+def _ready(value: _T) -> Generator[None, None, _T]:
     """`await` on a value that is already here: returns it without suspending."""
     yield from ()
     return value
@@ -49,7 +52,7 @@ class Text(str):
     call reads the same with or without `await`. `.content` and `.text` are the
     text itself, for code written against a response object."""
 
-    def __await__(self):
+    def __await__(self) -> Generator[None, None, Self]:
         return _ready(self)
 
     @property
@@ -61,14 +64,14 @@ class Text(str):
         return str(self)
 
 
-class ReadyList(list):
+class ReadyList(list[_T]):
     """A list result that is ready now; like Text, it may be awaited."""
 
-    def __await__(self):
+    def __await__(self) -> Generator[None, None, Self]:
         return _ready(self)
 
 
-class Record(dict):
+class Record(dict[str, Any]):
     """A result record: `item["id"]` and `item.id` both work, it prints and
     serializes as the plain dict it is, and it may be awaited like Text."""
 
@@ -82,7 +85,7 @@ class Record(dict):
                 f"{type(self).__name__} has no field {name!r}; its fields are {', '.join(self) or 'none'}"
             ) from None
 
-    def __await__(self):
+    def __await__(self) -> Generator[None, None, Self]:
         return _ready(self)
 
 
@@ -253,7 +256,7 @@ async def load_plugins(
     nonblocking jobs. This is composition, not isolation: installed plugins
     execute trusted code.
     """
-    modules: list[str] = []
+    modules: dict[str, None] = {}
     for name in names:
         if not isinstance(name, str) or not all(
             part.isidentifier() and not keyword.iskeyword(part)
@@ -263,7 +266,7 @@ async def load_plugins(
         module = name if "." in name else "albedo_plugins." + name
         if module in modules:
             raise ValueError(f"duplicate Python plugin module: {module}")
-        modules.append(module)
+        modules[module] = None
     for module in modules:
         try:
             plugin = cast(PythonPlugin, cast(object, importlib.import_module(module)))

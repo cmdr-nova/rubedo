@@ -72,6 +72,9 @@ class Daemon:
     def call(
         self, method: str, path: str, content_type: str, body: bytes, timeout: float
     ) -> tuple[int, bytes]:
+        headers = {"Authorization": f"Bearer {self.token}"}
+        if content_type:
+            headers["Content-Type"] = content_type
         for attempt in (1, 2):
             if self.connection is None:
                 self.connection = http.client.HTTPConnection(
@@ -80,20 +83,21 @@ class Daemon:
             self.connection.timeout = timeout
             if self.connection.sock is not None:
                 self.connection.sock.settimeout(timeout)
-            headers = {"Authorization": f"Bearer {self.token}"}
-            if content_type:
-                headers["Content-Type"] = content_type
             try:
                 self.connection.request(method, path, body or None, headers)
-                response = self.connection.getresponse()
-                return response.status, response.read()
+                with self.connection.getresponse() as response:
+                    return response.status, response.read()
             except (OSError, http.client.HTTPException):
-                self.connection.close()
-                self.connection = None
+                self.close()
                 # A kept-alive connection the daemon closed fails once.
                 if attempt == 2:
                     raise
         raise AssertionError("unreachable")
+
+    def close(self) -> None:
+        if self.connection is not None:
+            self.connection.close()
+            self.connection = None
 
 
 def main() -> int:
@@ -104,30 +108,33 @@ def main() -> int:
         write_json(sink, {"error": found})
         return 0
     daemon = Daemon(*found)
-    write_json(sink, {"home": home, "port": found[0]})
-    while True:
-        header = read_frame(source)
-        body = read_frame(source)
-        if header is None or body is None:
-            return 0
-        call = json.loads(header)
-        try:
-            status, answer = daemon.call(
-                call["method"],
-                call["path"],
-                call.get("content_type", ""),
-                body,
-                float(call.get("timeout") or TIMEOUT),
-            )
-        except (OSError, http.client.HTTPException) as error:
-            write_json(
-                sink,
-                {"error": f"the albedo daemon here is not answering: {error}"},
-            )
-            write_frame(sink, b"")
-            continue
-        write_json(sink, {"status": status})
-        write_frame(sink, answer)
+    try:
+        write_json(sink, {"home": home, "port": found[0]})
+        while True:
+            header = read_frame(source)
+            body = read_frame(source)
+            if header is None or body is None:
+                return 0
+            call = json.loads(header)
+            try:
+                status, answer = daemon.call(
+                    call["method"],
+                    call["path"],
+                    call.get("content_type", ""),
+                    body,
+                    float(call.get("timeout") or TIMEOUT),
+                )
+            except (OSError, http.client.HTTPException) as error:
+                write_json(
+                    sink,
+                    {"error": f"the albedo daemon here is not answering: {error}"},
+                )
+                write_frame(sink, b"")
+                continue
+            write_json(sink, {"status": status})
+            write_frame(sink, answer)
+    finally:
+        daemon.close()
 
 
 if __name__ == "__main__":

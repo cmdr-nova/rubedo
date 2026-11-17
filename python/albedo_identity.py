@@ -11,22 +11,23 @@ import tempfile
 import albedo_proc
 
 NAME = "identity.json"
+SOCKET = "kernel.sock"
+GROUP_FIELDS = ("pid", "pgid", "leader")
 
 
 def write(run_dir: str, groups: dict[str, dict[str, object]] | None = None) -> None:
     """Publish this kernel's identity without storing its attach token."""
     directory = Path(run_dir).resolve()
+    pid = os.getpid()
     identity = {
         "home": str(directory.parent.parent),
         "run_dir": str(directory),
         "cwd": os.getcwd(),
-        "pid": os.getpid(),
+        "pid": pid,
         "pgid": os.getpgrp(),
-        "leader": albedo_proc.leader_token(os.getpid()),
+        "leader": albedo_proc.leader_token(pid),
         "groups": {
-            identity: {
-                key: group[key] for key in ("pid", "pgid", "leader") if key in group
-            }
+            identity: {key: group[key] for key in GROUP_FIELDS if key in group}
             for identity, group in (groups or {}).items()
         },
     }
@@ -36,8 +37,7 @@ def write(run_dir: str, groups: dict[str, dict[str, object]] | None = None) -> N
             json.dump(identity, target)
         os.replace(temporary, directory / NAME)
     finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+        Path(temporary).unlink(missing_ok=True)
 
 
 def discover(home: str, known: list[str]) -> list[dict[str, str]]:
@@ -52,7 +52,7 @@ def discover(home: str, known: list[str]) -> list[dict[str, str]]:
         if directory.is_symlink() or directory in excluded or not directory.is_dir():
             continue
         try:
-            if not stat.S_ISSOCK((directory / "kernel.sock").stat().st_mode):
+            if not stat.S_ISSOCK((directory / SOCKET).stat().st_mode):
                 continue
             with (directory / NAME).open() as source:
                 identity = json.loads(source.read(1024 * 1024 + 1))
@@ -74,10 +74,7 @@ def discover(home: str, known: list[str]) -> list[dict[str, str]]:
                 continue
             os.kill(pid, 0)
             owned = json.dumps(
-                {
-                    key: identity.get(key, {})
-                    for key in ("pid", "pgid", "leader", "groups")
-                }
+                {key: identity.get(key, {}) for key in (*GROUP_FIELDS, "groups")}
             )
             found.append(
                 {"run_dir": str(directory), "cwd": identity["cwd"], "owned": owned}
