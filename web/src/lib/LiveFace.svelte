@@ -2,10 +2,13 @@
   import type { Session } from './api';
   import { clock, liveFrames, liveMood } from './live.svelte';
   import { hasFastAnimation } from './moods';
+  import { prefs } from './prefs.svelte';
 
-  // The face a busy session makes, animated for what it is doing now. The
-  // widest frame sits invisibly under the current one, so the face holds its
-  // width as it moves and nothing beside it shifts.
+  // The face a busy session makes, animated for what it is doing now. Every
+  // frame is laid out once in the same cell, so the face holds its width as it
+  // moves, and a tick only changes which one has a colour: no layout and no
+  // new layers, only a repaint of the face. Changing its text or visibility
+  // instead costs the whole page a layout or a relayering twice a second.
   let {
     session,
     label = false,
@@ -15,7 +18,13 @@
     session ? liveFrames(session.id, mood, session.fast) : [],
   );
 
-  $effect(() => clock.use());
+  const now = $derived(
+    prefs.animateFaces ? clock.tick % Math.max(set.length, 1) : 0,
+  );
+
+  $effect(() => {
+    if (prefs.animateFaces) return clock.use();
+  });
 </script>
 
 {#if session}
@@ -25,10 +34,11 @@
       class="face kaomoji"
       class:speedy={session.fast && hasFastAnimation(mood)}
     >
-      {#each set as frame, index (index)}<span class="sizer" aria-hidden="true"
-          >{frame}</span
+      {#each set as frame, index (index)}<span
+          class="frame"
+          class:now={index === now}
+          aria-hidden={index !== now}>{frame}</span
         >{/each}
-      <span class="now">{set[clock.tick % set.length]}</span>
     </span>
   </span>
 {/if}
@@ -48,17 +58,18 @@
     display: inline-grid;
     font-weight: var(--weight-medium);
   }
-  .sizer,
-  .now {
+  .frame {
     grid-area: 1 / 1;
+    color: transparent;
+    user-select: none;
+  }
+  .frame.now {
+    color: inherit;
+    user-select: auto;
   }
   /* Padding reserves terminal cells; right alignment also anchors the runner
      with the proportional fallback fonts used by the browser. */
-  .speedy .sizer,
-  .speedy .now {
+  .speedy .frame {
     text-align: right;
-  }
-  .sizer {
-    visibility: hidden;
   }
 </style>

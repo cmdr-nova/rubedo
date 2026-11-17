@@ -271,6 +271,19 @@ The [HTTP API behavior guide](../docs/http-api-design.md) defines the browser
 client's ordering and recovery obligations. [OpenAPI](../docs/openapi.yaml) owns
 its wire shapes.
 
+## Motion and streaming costs
+
+A busy session's face, [`LiveFace.svelte`](../web/src/lib/LiveFace.svelte),
+steps on one shared clock in [`live.svelte.ts`](../web/src/lib/live.svelte.ts).
+Every frame of its animation sits laid out in one grid cell, and a tick only
+moves the colour to the next one. Changing the face's text instead lays out the
+whole page and makes Chrome hit-test it again for hover; toggling visibility
+skips the layout but rebuilds the compositor layers. Both cost the page a frame
+of main-thread work twice a second for every streaming session in the rail.
+Giving the face its own compositing layer does not help. The `animateFaces`
+browser preference ("animate session faces") holds every face on its first frame
+and stops the clock.
+
 ## Terminals
 
 The browser's terminal views attach over the WebSocket route in

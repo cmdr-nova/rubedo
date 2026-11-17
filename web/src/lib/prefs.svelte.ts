@@ -132,6 +132,8 @@ interface Saved {
   wrapCode: boolean;
   /** Whether thinking, tools and mid-turn prose start folded. */
   collapseTraces: boolean;
+  /** Whether a busy session's face animates rather than holding still. */
+  animateFaces: boolean;
   palettes: Record<Mode, Palette>;
   fonts: Fonts;
   text: Text;
@@ -242,6 +244,7 @@ function load(): Saved {
     closeNotes: false,
     wrapCode: false,
     collapseTraces: false,
+    animateFaces: true,
     palettes: { ...DEFAULTS },
     fonts: { ui: '', code: '' },
     text: { ...TEXT_DEFAULTS },
@@ -268,6 +271,7 @@ function load(): Saved {
         closeNotes: saved.closeNotes === true,
         wrapCode: saved.wrapCode === true,
         collapseTraces: saved.collapseTraces === true,
+        animateFaces: saved.animateFaces !== false,
         palettes: {
           light: readPalette(saved.palettes?.light, 'light'),
           dark: readPalette(saved.palettes?.dark, 'dark'),
@@ -318,6 +322,7 @@ class Prefs {
   closeNotes = $state(this.#saved.closeNotes);
   wrapCode = $state(this.#saved.wrapCode);
   collapseTraces = $state(this.#saved.collapseTraces);
+  animateFaces = $state(this.#saved.animateFaces);
   palettes = $state<Record<Mode, Palette>>(this.#saved.palettes);
   fonts = $state<Fonts>(this.#saved.fonts);
   text = $state<Text>(this.#saved.text);
@@ -369,6 +374,7 @@ class Prefs {
           closeNotes: this.closeNotes,
           wrapCode: this.wrapCode,
           collapseTraces: this.collapseTraces,
+          animateFaces: this.animateFaces,
           palettes: this.palettes,
           fonts: this.fonts,
           text: this.text,

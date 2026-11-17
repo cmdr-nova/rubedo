@@ -531,6 +531,25 @@
         >
       </div>
     </div>
+
+    <div class="group">
+      <h3>motion</h3>
+      <label class="toggle">
+        <span>
+          <span class="label">animate session faces</span>
+          <span class="note"
+            >a busy session's face moves while it works. turn this off to keep
+            it still.</span
+          >
+        </span>
+        <input
+          type="checkbox"
+          role="switch"
+          aria-label="animate session faces"
+          bind:checked={prefs.animateFaces}
+        />
+      </label>
+    </div>
   {/if}
   {#if section === 'layout'}
     <div class="group">
