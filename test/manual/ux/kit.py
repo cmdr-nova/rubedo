@@ -27,20 +27,187 @@ import json
 import os
 import re
 import shutil
+import signal
+import sys
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from seed import ROOT, daemon_env, fake_model_argv, web_build
+from seed import ROOT, daemon_env, fake_model_argv, find_cli, web_build, web_deps_argv
 from lifecycle_support import acquire_base, reserve_run
 from lifecycle_support import processes as home_processes, reap as reap_home
 
-BASE = Path(os.environ.get("ALBEDO_UX", "/tmp/albedo-review")).resolve()
-CLI = str(ROOT / "cli/bin/albedo")
-# The kernel's own bindings (run, browser, show_image); this module is not a cell.
-tools: Any = importlib.import_module("albedo")
+
+@dataclass
+class _StopReport:
+    gone: bool
+    detail: str = ""
+
+    def report(self) -> str:
+        return self.detail
+
+
+class _StandaloneJob:
+    def __init__(
+        self,
+        argv: tuple[str, ...],
+        *,
+        cwd: str | Path | None = None,
+        env: dict[str, str] | None = None,
+        timeout: float = 300,
+    ) -> None:
+        self.argv = list(argv)
+        self._cwd = str(cwd) if cwd is not None else None
+        self._env = {**os.environ, **env} if env is not None else None
+        self._timeout = timeout
+        self._proc: asyncio.subprocess.Process | None = None
+        self._lines: list[str] = []
+        self._line_event = asyncio.Event()
+        self._reader_task: asyncio.Task[None] | None = None
+        self._started = asyncio.create_task(self._launch())
+
+    async def _launch(self) -> None:
+        self._proc = await asyncio.create_subprocess_exec(
+            *self.argv,
+            cwd=self._cwd,
+            env=self._env,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+            start_new_session=True,
+        )
+        self._reader_task = asyncio.create_task(self._pump())
+
+    async def _pump(self) -> None:
+        assert self._proc is not None and self._proc.stdout is not None
+        while raw := await self._proc.stdout.readline():
+            self._lines.append(raw.decode(errors="replace"))
+            self._line_event.set()
+        self._line_event.set()
+
+    async def wait_for(self, needle: str, *, timeout: float = 60) -> str:
+        await self._started
+        assert self._proc is not None
+        seen = 0
+        async with asyncio.timeout(timeout):
+            while True:
+                while seen < len(self._lines):
+                    line = self._lines[seen]
+                    seen += 1
+                    if needle in line:
+                        return line
+                if self._proc.returncode is not None and (
+                    self._reader_task is None or self._reader_task.done()
+                ):
+                    tail = "".join(self._lines[-10:])
+                    raise RuntimeError(
+                        f"{self.argv[0]} exited {self._proc.returncode} before {needle!r}: {tail}"
+                    )
+                self._line_event.clear()
+                if seen < len(self._lines):
+                    continue
+                await self._line_event.wait()
+
+    async def text(self, *, check: bool = True) -> str:
+        await self._started
+        assert self._proc is not None
+        async with asyncio.timeout(self._timeout):
+            code = await self._proc.wait()
+            if self._reader_task is not None:
+                await self._reader_task
+        out = "".join(self._lines)
+        if check and code != 0:
+            tail = "".join(self._lines[-15:])
+            raise RuntimeError(f"{' '.join(self.argv)} exited {code}: {tail}")
+        return out
+
+    async def stop(self) -> _StopReport:
+        await self._started
+        if self._proc is None or self._proc.returncode is not None:
+            return _StopReport(True)
+        try:
+            os.killpg(self._proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return _StopReport(True)
+        try:
+            async with asyncio.timeout(5):
+                await self._proc.wait()
+        except TimeoutError:
+            try:
+                os.killpg(self._proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            try:
+                async with asyncio.timeout(5):
+                    await self._proc.wait()
+            except TimeoutError:
+                return _StopReport(False, f"pid {self._proc.pid} did not exit")
+        if self._reader_task is not None and not self._reader_task.done():
+            self._reader_task.cancel()
+        return _StopReport(True)
+
+
+class _StandaloneTools:
+    """What the kernel binds (run, browser, show_image), for running outside one as CI does."""
+
+    @property
+    def browser(self) -> Any:
+        py_dir = str(ROOT / "python")
+        if py_dir not in sys.path:
+            sys.path.insert(0, py_dir)
+        return importlib.import_module("albedo_plugins.browser").browser
+
+    def run(
+        self,
+        program: str | Path,
+        *args: str | Path,
+        cwd: str | Path | None = None,
+        env: dict[str, str] | None = None,
+        timeout: float = 300,
+    ) -> _StandaloneJob:
+        return _StandaloneJob(
+            tuple(str(x) for x in (program, *args)),
+            cwd=cwd,
+            env=env,
+            timeout=timeout,
+        )
+
+    def show_image(self, *_sources: Any) -> None:
+        return None
+
+
+def _load_tools() -> Any:
+    try:
+        return importlib.import_module("albedo")
+    except ModuleNotFoundError:
+        return _StandaloneTools()
+
+
+_IMPORT_BASE = Path(os.environ.get("ALBEDO_UX", "/tmp/albedo-review")).resolve()
+BASE = _IMPORT_BASE
+try:
+    CLI = str(find_cli(_IMPORT_BASE))
+except FileNotFoundError:
+    CLI = str(ROOT / "cli/bin/albedo")
+_IMPORT_CLI = CLI
+tools: Any = _load_tools()
+
+
+def base_dir(base: Path | str | None = None) -> Path:
+    if base is not None:
+        return Path(base).resolve()
+    if BASE != _IMPORT_BASE:
+        return Path(BASE).resolve()
+    return Path(os.environ.get("ALBEDO_UX", "/tmp/albedo-review")).resolve()
+
+
+def cli_path(base: Path | None = None) -> str:
+    """A kit.CLI the caller set wins over discovery."""
+    if CLI != _IMPORT_CLI:
+        return str(find_cli(base, explicit=CLI))
+    return str(find_cli(base))
+
 
 ALT, CTRL, META, SHIFT = 1, 2, 4, 8
 LEAST = 160  # Scenario minimum, not a refusal rule for every production drop.
@@ -191,6 +358,11 @@ class Review:
     jobs: list[Any] = field(default_factory=list)
     _at: tuple[float, float] = (0, 0)
     lease: BinaryIO | None = None
+    base: Path = field(default_factory=base_dir)
+    cli: str = ""
+    dpr: float = 1.0
+    accessibility: bool = True
+    _web_started: bool = False
 
     @property
     def home(self) -> Path:
@@ -211,7 +383,8 @@ class Review:
             {
                 "width": width,
                 "height": height,
-                "deviceScaleFactor": 1,
+                # Another dpr comes from --force-device-scale-factor: emulating it breaks WebGL canvases.
+                "deviceScaleFactor": 0 if self.dpr != 1 else 1,
                 "mobile": width <= 760,
             },
         )
@@ -247,34 +420,52 @@ class Review:
             "() => Object.fromEntries(Object.keys(localStorage).map((k) => [k, localStorage.getItem(k)]))"
         )
 
-    async def restore(self, saved: dict[str, str]) -> None:
-        """Replace localStorage with saved and reload."""
+    async def restore(self, saved: dict[str, str], *, keep: Sequence[str] = ()) -> None:
         await self.js(
-            "(s) => { localStorage.clear(); for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v); }",
+            """(s, keep) => {
+              const kept = {};
+              for (const k of keep) { const v = localStorage.getItem(k); if (v !== null) kept[k] = v; }
+              localStorage.clear();
+              for (const [k, v] of Object.entries({ ...s, ...kept })) localStorage.setItem(k, v);
+            }""",
             saved,
+            list(keep),
         )
         await self.reload()
 
-    async def fresh(self, layout: str | None = "tiles") -> None:
+    async def fresh(
+        self, layout: str | None = "tiles", *, keep: Sequence[str] = ()
+    ) -> None:
         """An empty board, in the layout given ('tiles' or 'canvas')."""
-        await self.restore({})
+        await self.restore({}, keep=keep)
         if layout:
             await self.palette(f"layout: {layout}")
 
-    async def load(self, scenario: str) -> None:
+    async def load(self, scenario: str, *, keep: Sequence[str] = ()) -> None:
         """Put the page on a prepared board (see SCENARIOS). It replaces the
-        localStorage, including unsent board notes. Daemon history remains.
-        Preference cookies are separate; use a new run for a fresh home."""
-        await self.restore(await self.built(scenario))
+        localStorage, including unsent board notes, except keys listed in keep.
+        Daemon history remains. Preference cookies are separate; use a new run
+        for a fresh home."""
+        kept = (
+            await self.js(
+                "(ks) => Object.fromEntries(ks.flatMap((k) => { const v = localStorage.getItem(k); return v === null ? [] : [[k, v]]; }))",
+                list(keep),
+            )
+            if keep
+            else {}
+        )
+        await self.restore({**(await self.built(scenario)), **kept})
 
     async def built(self, scenario: str) -> dict[str, str]:
         """The localStorage a scenario builds, cached per seed, web build and scenario source."""
         _, build = SCENARIOS[scenario]
         stamp = hashlib.sha256()
-        stamp.update(str((BASE / "seed/albedo.sqlite").stat().st_mtime_ns).encode())
+        stamp.update(
+            str((self.base / "seed/albedo.sqlite").stat().st_mtime_ns).encode()
+        )
         stamp.update(Path(self.env["ALBEDO_WEB_DIST"], "index.html").read_bytes())
         stamp.update(inspect.getsource(build).encode())
-        cache = BASE / "cache" / f"{scenario}.json"
+        cache = self.base / "cache" / f"{scenario}.json"
         if cache.exists():
             saved = json.loads(cache.read_text())
             if saved["stamp"] == stamp.hexdigest():
@@ -433,7 +624,14 @@ class Review:
         await asyncio.sleep(0.6)
 
     async def wheel(
-        self, x: float, y: float, dx: float, dy: float, *, mods: int = 0
+        self,
+        x: float,
+        y: float,
+        dx: float,
+        dy: float,
+        *,
+        mods: int = 0,
+        wait: float = 0.05,
     ) -> None:
         """Scroll at a point; on a canvas plain wheel pans and Ctrl zooms."""
         await self.page.cdp.send(
@@ -447,7 +645,8 @@ class Review:
                 "modifiers": mods,
             },
         )
-        await asyncio.sleep(0.4)
+        if wait > 0:
+            await asyncio.sleep(wait)
 
     async def key(self, k: str, mods: int = 0, *, text: str | None = None) -> None:
         """Press one key. key('k', META) is Cmd-K, key('ArrowRight', ALT | SHIFT),
@@ -648,13 +847,15 @@ class Review:
                 await self.browser.close()
             except Exception as error:
                 failures.append(error)
-        for command in ("web", "daemon"):
-            try:
-                await tools.run(CLI, command, "--stop", env=self.env, timeout=60).text(
-                    check=True
-                )
-            except Exception as error:
-                failures.append(error)
+        stop_cli = self.cli or CLI
+        if self._web_started and Path(stop_cli).is_file():
+            for command in ("web", "daemon"):
+                try:
+                    await tools.run(
+                        stop_cli, command, "--stop", env=self.env, timeout=60
+                    ).text(check=True)
+                except Exception as error:
+                    failures.append(error)
         for job in self.jobs:
             try:
                 ending = await job.stop()
@@ -689,14 +890,58 @@ async def reap(home: Path) -> list[str]:
     return await asyncio.to_thread(reap_home, home)
 
 
-async def build(dist: Path | str = BASE / "dist") -> Path:
+async def build(dist: Path | str | None = None) -> Path:
     """Build the web client into dist (never web/dist, which `albedo web` serves to dawn)."""
-    dist = Path(dist)
-    if dist.resolve() == (ROOT / "web/dist").resolve():
+    target = Path(dist) if dist is not None else base_dir() / "dist"
+    if target.resolve() == (ROOT / "web/dist").resolve():
         raise ValueError("build into a directory of your own, not web/dist")
-    job = tools.run(*web_build(dist), timeout=600)
+    deps = web_deps_argv()
+    if deps is not None:
+        await tools.run(*deps, cwd=str(ROOT), timeout=600).text(check=True)
+    job = tools.run(*web_build(target), cwd=str(ROOT), timeout=600)
     await job.text(check=True)
-    return dist
+    return target
+
+
+async def _disable_accessibility(page: Any) -> None:
+    for state in page._sessions.values():
+        await state.cdp.send("Accessibility.disable", {})
+
+
+async def open_browser(
+    ui: Review,
+    *,
+    width: int = 1440,
+    height: int = 900,
+    dark: bool = False,
+    reduced_motion: bool = False,
+    accessibility: bool | None = None,
+    dpr: float | None = None,
+    browser_args: Sequence[str] = (),
+) -> None:
+    if ui.browser is not None:
+        await ui.browser.close()
+        ui.browser = None
+        ui.page = None
+    if accessibility is not None:
+        ui.accessibility = accessibility
+    if dpr is not None:
+        ui.dpr = dpr
+    extra = list(browser_args)
+    if ui.dpr != 1 and not any(
+        a.startswith("--force-device-scale-factor") for a in extra
+    ):
+        extra.append(f"--force-device-scale-factor={ui.dpr:g}")
+    ui.browser = (
+        await tools.browser.spawn(args=extra) if extra else await tools.browser.spawn()
+    )
+    ui.page = await ui.browser.new_page()
+    if not ui.accessibility:
+        await _disable_accessibility(ui.page)
+    await ui.page.cdp.send("Page.addScriptToEvaluateOnNewDocument", {"source": ERRORS})
+    await ui.size(width, height)
+    await ui.media(dark=dark, reduced_motion=reduced_motion)
+    await ui.reload()
 
 
 async def start(
@@ -706,27 +951,52 @@ async def start(
     height: int = 900,
     dark: bool = False,
     reduced_motion: bool = False,
-    dist: Path | None = None,
+    dist: Path | str | None = None,
+    base: Path | str | None = None,
+    accessibility: bool = True,
+    dpr: float = 1.0,
+    browser_args: Sequence[str] = (),
+    unique: bool = False,
 ) -> Review:
     """Start a review run named name on a fresh copy of the seed home: the
     fake model, `albedo web` (which boots the daemon) and a Chrome page on it.
-    dist is the web build to serve; seed.py's when None."""
-    seed = BASE / "seed"
+    dist is the web build to serve; seed.py's when None. accessibility=False
+    keeps Blink from building an accessibility tree, which skews measurements."""
+    resolved_base = base_dir(base)
+    seed = resolved_base / "seed"
     if not (seed / "albedo.sqlite").exists():
         raise FileNotFoundError(
             f"no seed home in {seed}: python3 test/manual/ux/seed.py"
         )
-    lease = acquire_base(BASE, exclusive=False)
+    cli = cli_path(resolved_base)
+    lease = acquire_base(resolved_base, exclusive=False)
     try:
-        run = reserve_run(BASE, name)
+        chosen = name
+        if unique and (resolved_base / "runs" / chosen).exists():
+            suffix = 2
+            while (resolved_base / "runs" / f"{name}-{suffix:03d}").exists():
+                suffix += 1
+            chosen = f"{name}-{suffix:03d}"
+        run = reserve_run(resolved_base, chosen)
     except BaseException:
         lease.close()
         raise
     env = {
-        **daemon_env(run / "home", str(BASE / "daemon/albedo-daemon"), os.getpid()),
-        "ALBEDO_WEB_DIST": str(dist or BASE / "dist"),
+        **daemon_env(
+            run / "home", str(resolved_base / "daemon/albedo-daemon"), os.getpid()
+        ),
+        "ALBEDO_WEB_DIST": str(dist or resolved_base / "dist"),
     }
-    ui = Review(name, run, env, lease=lease)
+    ui = Review(
+        chosen,
+        run,
+        env,
+        lease=lease,
+        base=resolved_base,
+        cli=cli,
+        dpr=dpr,
+        accessibility=accessibility,
+    )
     try:
         (run / "shots").mkdir()
         shutil.copytree(
@@ -748,19 +1018,22 @@ async def start(
             path = ui.home / file
             path.write_text(path.read_text().replace(old, url.group(0)))
         # it exits once the server is up; reading it keeps its end from waking the session
-        web = tools.run(CLI, "web", "--no-open", "--port", "0", env=env, timeout=180)
+        web = tools.run(cli, "web", "--no-open", "--port", "0", env=env, timeout=180)
         ui.jobs.append(web)
+        ui._web_started = True
         link = re.search(r"https?://\S+", await web.text(check=True))
         assert link
         ui.url = link.group(0)
-        ui.browser = await tools.browser.spawn()
-        ui.page = await ui.browser.new_page()
-        await ui.page.cdp.send(
-            "Page.addScriptToEvaluateOnNewDocument", {"source": ERRORS}
+        await open_browser(
+            ui,
+            width=width,
+            height=height,
+            dark=dark,
+            reduced_motion=reduced_motion,
+            accessibility=accessibility,
+            dpr=dpr,
+            browser_args=browser_args,
         )
-        await ui.size(width, height)
-        await ui.media(dark=dark, reduced_motion=reduced_motion)
-        await ui.reload()
         return ui
     except BaseException as error:
         try:

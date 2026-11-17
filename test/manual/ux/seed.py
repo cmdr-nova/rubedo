@@ -38,12 +38,86 @@ OFFLINE = {"models": {"refreshHours": 0}, "cacheTtl": {"url": None}}
 PROFILE = "ux"
 
 
+def origin_root(root: Path = ROOT) -> Path | None:
+    jj_repo = root / ".jj/repo"
+    if jj_repo.is_file():
+        raw = Path(jj_repo.read_text().strip())
+        target = raw if raw.is_absolute() else (jj_repo.parent / raw).resolve()
+        candidate = target.parents[1]
+        if (candidate / "cli").is_dir():
+            return candidate.resolve()
+    git_entry = root / ".git"
+    if git_entry.is_file():
+        line = git_entry.read_text().strip()
+        if line.startswith("gitdir:"):
+            gitdir = Path(line.removeprefix("gitdir:").strip())
+            if not gitdir.is_absolute():
+                gitdir = (root / gitdir).resolve()
+            candidate = gitdir.parents[2]
+            if (candidate / "cli").is_dir():
+                return candidate.resolve()
+    return None
+
+
+def find_cli(base: Path | None = None, explicit: str | Path | None = None) -> Path:
+    """ALBEDO_UX_CLI, else the first built one: this checkout's, the base's, a
+    worktree's main checkout's, then the one on PATH."""
+    chosen = explicit or os.environ.get("ALBEDO_UX_CLI")
+    if chosen:
+        resolved = shutil.which(str(chosen)) or str(Path(chosen).expanduser())
+        path = Path(resolved)
+        if path.is_file() and os.access(path, os.X_OK):
+            return path.resolve()
+        raise FileNotFoundError(f"configured albedo CLI is missing: {chosen}")
+    candidates: list[Path] = [ROOT / "cli/bin/albedo"]
+    if base is not None:
+        candidates.append(base / "bin/albedo")
+    origin = origin_root()
+    if origin is not None:
+        candidates.append(origin / "cli/bin/albedo")
+    on_path = shutil.which("albedo")
+    if on_path:
+        candidates.append(Path(on_path))
+    for candidate in candidates:
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return candidate.resolve()
+    raise FileNotFoundError(
+        f"{CLI} is missing: go -C cli build -o bin/albedo ./cmd/albedo"
+    )
+
+
+def dev_argv(*argv: str | Path) -> list[str]:
+    """argv, through `nix develop -c` when its program isn't on PATH."""
+    command = [str(a) for a in argv]
+    program = command[0]
+    ready = shutil.which(program) is not None and (
+        program != "npm" or shutil.which("node") is not None
+    )
+    if ready or shutil.which("nix") is None:
+        return command
+    return ["nix", "develop", "-c", *command]
+
+
+def web_deps_argv() -> list[str] | None:
+    if (ROOT / "web/node_modules/.bin/vite").exists():
+        return None
+    return dev_argv(
+        "npm",
+        "--prefix",
+        str(ROOT / "web"),
+        "ci",
+        "--prefer-offline",
+        "--no-audit",
+        "--no-fund",
+    )
+
+
 def web_build(dist: Path) -> list[str]:
     """The command that builds the web client into dist, never web/dist."""
-    return [
+    return dev_argv(
         "npm", "--prefix", str(ROOT / "web"), "run", "build", "--",
         "--outDir", str(dist), "--emptyOutDir",
-    ]  # fmt: skip
+    )  # fmt: skip
 
 
 def daemon_env(home: Path, daemon: str, parent: int) -> dict[str, str]:
@@ -144,11 +218,11 @@ def workspace(path: Path) -> None:
 class Daemon:
     """The seed's private daemon, reached with the token in its daemon.json."""
 
-    def __init__(self, home: Path, env: dict[str, str]):
-        self.home, self.env = home, env
+    def __init__(self, home: Path, env: dict[str, str], cli: Path = CLI):
+        self.home, self.env, self.cli = home, env, cli
 
     def start(self) -> None:
-        sh(CLI, "daemon", env=self.env)
+        sh(self.cli, "daemon", env=self.env)
         connection = json.loads((self.home / "daemon.json").read_text())
         self.base = f"http://127.0.0.1:{connection['port']}"
         self.token = connection["token"]
@@ -216,7 +290,7 @@ class Daemon:
         failures: list[Exception] = []
         try:
             subprocess.run(
-                [str(CLI), "daemon", "--stop"],
+                [str(self.cli), "daemon", "--stop"],
                 env=self.env,
                 capture_output=True,
                 check=True,
@@ -281,15 +355,25 @@ def main() -> None:
 
 
 def seed(base: Path) -> None:
-    if not CLI.exists():
-        raise SystemExit(
-            f"{CLI} is missing: go -C cli build -o bin/albedo ./cmd/albedo"
-        )
+    try:
+        cli = find_cli(base)
+    except FileNotFoundError as error:
+        raise SystemExit(str(error)) from None
     base.mkdir(parents=True, exist_ok=True)
+    (base / "bin").mkdir(exist_ok=True)
+    pinned_cli = base / "bin/albedo"
+    if cli.resolve() != pinned_cli.resolve():
+        shutil.copy2(cli, pinned_cli)
     print("daemon snapshot", flush=True)
-    executable = sh(ROOT / "test/snapshot-daemon.sh", base / "daemon").strip()
+    executable = sh(
+        *dev_argv(ROOT / "test/snapshot-daemon.sh", base / "daemon"), cwd=ROOT
+    ).strip()
+    deps = web_deps_argv()
+    if deps is not None:
+        print("web dependencies", flush=True)
+        sh(*deps, cwd=ROOT)
     print("web build", flush=True)
-    sh(*web_build(base / "dist"))
+    sh(*web_build(base / "dist"), cwd=ROOT)
     for name in ("alpha", "beta"):
         workspace(base / "ws" / name)
 
@@ -311,7 +395,7 @@ def seed(base: Path) -> None:
             json.dumps({"providers": {PROFILE: provider}, "active": PROFILE})
         )
         (home / "extensions.json").write_text(json.dumps(OFFLINE))
-        daemon = Daemon(home, env)
+        daemon = Daemon(home, env, cli=pinned_cli)
         cleanup.callback(daemon.stop)
         daemon.start()
         for name, where, messages in CHATS:

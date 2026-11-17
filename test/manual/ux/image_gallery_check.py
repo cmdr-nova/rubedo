@@ -157,7 +157,7 @@ async def check(ui: kit.Review) -> list[str]:
         await ui.size(width, height)
         await frame()
         if width <= 760 and not await ui.js(
-            "() => !!document.querySelector('.pictures a')"
+            "() => !![...document.querySelectorAll('.pictures a')].some((a) => !a.closest('.window-parking'))"
         ):
             await ui.page.click_text("hello chat")
         await ui.palette("theme: " + theme)
@@ -184,8 +184,10 @@ async def check(ui: kit.Review) -> list[str]:
     original = (await state())["src"]
     await click("button", "Image options")
     shots.append(await ui.shot("gallery-menu"))
+    assert await ui.js("() => document.activeElement?.getAttribute('role') === 'menu'")
+    await ui.key("ArrowDown")
     assert await ui.js(
-        "() => document.activeElement.textContent.trim() === 'Open original'"
+        "() => document.activeElement?.textContent.trim() === 'Open original'"
     )
     targets = await ui.page.cdp.send("Target.getTargets")
     known = {target["targetId"] for target in targets["targetInfos"]}
