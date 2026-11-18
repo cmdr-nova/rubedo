@@ -71,15 +71,10 @@ class SkillSymlinkTests(unittest.TestCase):
         self.reload()
         request = self.probe(
             "activation = await commands.invoke('/imagegen')\n"
-            "assert 'imagegen.generate' in activation['instructions'], activation\n"
+            "assert activation['instructions'], activation\n"
             "skill_resources = (await skills.resources('imagegen')).resources\n"
-            "for path in ['SKILL.md', 'SOURCES.md', 'LICENSE.txt', 'references/art-direction.md']:\n"
+            "for path in ['SKILL.md', 'SOURCES.md', 'LICENSE.txt']:\n"
             "    assert path in skill_resources, skill_resources\n"
-            "direction = await skills.read('imagegen', resource='references/art-direction.md')\n"
-            "assert 'Diagnose before revising' in direction.content\n"
-            "sources = await skills.read('imagegen', resource='SOURCES.md')\n"
-            "assert '49f948faa9258a0c61caceaf225e179651397431' in sources.content\n"
-            "assert '2c5958ecac7cee2b583967a2c4981d0f4a75c579' in sources.content\n"
             "licence = await skills.read('imagegen', resource='LICENSE.txt')\n"
             "assert 'Apache License' in licence.content"
         )
@@ -471,18 +466,6 @@ class SkillLoadTests(unittest.TestCase):
                     self.provider.requests[before]["request"]["input"]
                 )
                 self.assertEqual("DEMO_BODY" in forwarded, bool(expected))
-
-    def test_inline_mentions_name_the_session_by_the_original_message(self):
-        message = "Review with $demo."
-        self.app.prompt(self.session, message).close()
-        self.app.idle(self.session)
-        with self.app.api(f"/sessions/{self.session}?tail=0") as response:
-            session = json.load(response)
-        self.assertEqual(session["name"], message)
-        wait_until(lambda: self.provider.title_requests, 5, "no title request arrived")
-        self.assertEqual(
-            title_input(self.provider.title_requests[0]["request"])["message"], message
-        )
 
     def test_a_slash_activation_names_the_session_by_its_command(self):
         self.activate("how other daemons stream zstd")

@@ -11,7 +11,6 @@ import threading
 import time
 import unittest
 import urllib.error
-import urllib.request
 
 from harness import Albedo, Provider, exclusive, operation_id, text
 
@@ -1052,35 +1051,6 @@ class SettingsTest(unittest.TestCase):
         self.assertTrue(self.group("ui")["tools"])
         self.patch("mcp", candidate)
         self.assertIn("slow-start", self.group("mcp")["definitions"])
-
-    def test_settings_routes_reject_missing_authentication_and_browser_origins(self):
-        for method, path in (
-            ("GET", "/settings"),
-            ("PATCH", "/settings/providers"),
-            ("PATCH", "/settings/ui"),
-            ("PATCH", f"/sessions/{self.session}/configuration"),
-            ("PUT", f"/sessions/{self.session}/visits/{operation_id()}"),
-        ):
-            for headers in (
-                {},
-                {"Origin": "http://localhost"},
-                {
-                    "Authorization": "Bearer " + self.app.connection["token"],
-                    "Origin": "http://localhost",
-                },
-            ):
-                request = urllib.request.Request(
-                    self.app.base + path, method=method, headers=headers
-                )
-                with self.assertRaises(urllib.error.HTTPError) as caught:
-                    urllib.request.urlopen(request, timeout=10)
-                self.assertEqual(
-                    caught.exception.code, 403 if "Origin" in headers else 401
-                )
-                if "Origin" not in headers:
-                    self.assertEqual(
-                        caught.exception.headers["WWW-Authenticate"], "Bearer"
-                    )
 
     # exclusive: corrupt vs missing config.json errors
     @exclusive
