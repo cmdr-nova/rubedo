@@ -143,6 +143,11 @@ when finished. See [web client](robot-docs/web.md) and
 
 ## Commit and publish
 
+Write clear Conventional Commits in the form `type(scope): description`, with an
+optional scope. Use a concise, imperative description that names the change,
+such as `fix(session): preserve saved intent when resuming`. Explain why the
+change is needed in the body when the subject alone is not enough.
+
 Other agents may share this checkout. Stage only the paths you changed. Do not
 stash or overwrite someone else's work.
 
