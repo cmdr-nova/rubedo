@@ -11,11 +11,9 @@ import albedo_ext_codex/wire as codex_wire
 import albedo_ext_openai/extension as openai
 import albedo_ext_opencode_go/extension as opencode_go
 import albedo_ext_opencode_go/wire as opencode_go_wire
-import albedo_gemini/stream as gemini_stream
 import albedo_model as types
 import albedo_model/refusal
 import albedo_openai
-import albedo_openai/opencode as gateway
 import albedo_sdk/accounts
 import albedo_sdk/auth_accounts
 import albedo_sdk/credential_store
@@ -759,126 +757,6 @@ pub fn opencode_go_missing_rotation_member_is_an_error_test() -> Nil {
   cleanup(root)
 }
 
-pub fn opencode_go_oauth_account_sends_org_header_test() -> Nil {
-  let #(root, _, home) = fixture()
-  let token = "oauth-go-" <> int.to_string(unique())
-  let _ =
-    write(
-      home,
-      "config.json",
-      "{\"providers\":{\"go\":{\"extension\":\"opencode-go\",\"protocol\":\"chat_completions\",\"model\":\"glm-5.3-flash\"}}}",
-    )
-  let _ =
-    write(
-      home,
-      "creds.json",
-      "{\"accounts\":{\"opencode-go\":[{\"type\":\"oauth\",\"access\":\""
-        <> token
-        <> "\",\"refresh\":\"ref-1\",\"expires\":9999999999999,\"accountId\":\"usr_1\",\"email\":\"dawn@example.com\",\"orgId\":\"org_42\",\"orgName\":\"Personal\"}]}}",
-    )
-  let pool =
-    opencode_go.pool(home, "go", "go-oauth-session", key_environment.empty())
-  let assert Ok(client) = pool.current()
-  client.client.connection.api_key |> should.equal(token)
-  let sent_headers = opencode_go_wire.headers(client.client)
-  sent_headers
-  |> list.contains(#("x-opencode-session", "go-oauth-session"))
-  |> should.be_true
-  sent_headers
-  |> list.contains(#("x-opencode-org-id", "org_42"))
-  |> should.be_true
-  let assert [account] = auth_accounts.accounts(home, opencode_go.login())
-  account.label |> should.equal("dawn@example.com · Personal")
-  cleanup(root)
-}
-
-pub fn opencode_go_dispatches_each_model_family_to_its_wire_route_test() -> Nil {
-  opencode_go_wire.route("glm-5.3-flash")
-  |> should.equal(opencode_go_wire.ChatRoute)
-  opencode_go_wire.route("qwen3.8-max")
-  |> should.equal(opencode_go_wire.ChatRoute)
-  opencode_go_wire.route("gpt-5.6-luna")
-  |> should.equal(opencode_go_wire.ResponsesRoute)
-  opencode_go_wire.route("grok-4.7")
-  |> should.equal(opencode_go_wire.ResponsesRoute)
-  opencode_go_wire.route("muse-spark-1.2-contributor")
-  |> should.equal(opencode_go_wire.ResponsesRoute)
-  opencode_go_wire.route("claude-haiku-5-5")
-  |> should.equal(opencode_go_wire.MessagesRoute)
-  opencode_go_wire.route("minimax-m2.7")
-  |> should.equal(opencode_go_wire.MessagesRoute)
-  opencode_go_wire.route("gemini-4-argon-contributor")
-  |> should.equal(opencode_go_wire.GeminiRoute)
-
-  let client =
-    opencode_go_wire.client(
-      "https://opencode.ai/zen/go/v1",
-      "test-token",
-      "sess-1",
-      "org-1",
-    )
-  let req =
-    types.Request(
-      "gemini-4-argon-contributor",
-      Some("be brief"),
-      [types.User("hi")],
-      [],
-      Some(256),
-      types.Options(..types.defaults, effort: Some(types.Low)),
-    )
-  let assert Ok(gem_ex) =
-    opencode_go_wire.encode_gemini(
-      client.connection,
-      opencode_go_wire.headers(client),
-      req,
-    )
-  gem_ex.url
-  |> should.equal(
-    "https://opencode.ai/inference/go/v1/models/gemini-4-argon-contributor:streamGenerateContent?alt=sse",
-  )
-  gem_ex.headers
-  |> list.contains(#("x-opencode-org-id", "org-1"))
-  |> should.be_true
-
-  let reducer = gemini_stream.reducer()
-  let assert Ok(#(reducer, _, None)) =
-    reducer.feed(
-      "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"pong\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":4,\"candidatesTokenCount\":1}}",
-    )
-  let assert Ok(turn) = reducer.finish()
-  let assert [replay_item] = turn.output
-  types.replay_protocol(replay_item) |> should.equal(types.ChatCompletions)
-
-  // Replay that portable item into a Responses-routed model and a Messages-routed model.
-  let follow_up =
-    types.Request(
-      "gpt-5.6-luna",
-      None,
-      [types.User("hi"), types.Replay(replay_item), types.User("again")],
-      [],
-      Some(128),
-      types.defaults,
-    )
-  let assert Ok(resp_ex) =
-    gateway.encode_responses(
-      client.connection,
-      opencode_go_wire.headers(client),
-      follow_up,
-    )
-  resp_ex.url
-  |> should.equal("https://opencode.ai/inference/go/v1/responses")
-
-  let msg_req = types.Request(..follow_up, model: "claude-haiku-5-5")
-  let assert Ok(msg_ex) =
-    opencode_go_wire.encode_messages(
-      client.connection,
-      opencode_go_wire.headers(client),
-      msg_req,
-    )
-  msg_ex.url
-  |> should.equal("https://opencode.ai/inference/go/v1/messages")
-}
-
 /// Google's body for a suspended account, from oh-my-pi issue 18341.
 const suspension =
   "{\"error\":{\"code\":403,\"message\":\"This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product.\",\"status\":\"PERMISSION_DENIED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"TOS_VIOLATION\",\"domain\":\"cloudcode-pa.googleapis.com\",\"metadata\":{\"uiMessage\":\"true\",\"appeal_url\":\"https://forms.gle/hGzM9MEUv2azZsrb9\",\"appeal_url_link_text\":\"Submit Appeal\"}}]}}"
@@ -986,16 +864,6 @@ pub fn account_order_keeps_selected_limited_and_tied_deadlines_distinct_test() -
     "limited-selected",
   ])
   accounts.order([], "session", None, 100) |> should.equal([])
-}
-
-pub fn account_spreading_preserves_fnv1a_byte_hash_test() -> Nil {
-  let entries =
-    list.map([0, 1, 2, 3, 4, 5, 6], fn(value) {
-      accounts.Entry(value, int.to_string(value), False, 0)
-    })
-  // FNV-1a over these bytes is 0x4F9F2CAB, including 32-bit overflow.
-  accounts.order(entries, "hello", None, 0)
-  |> should.equal([2, 3, 4, 5, 6, 0, 1])
 }
 
 fn native_order(

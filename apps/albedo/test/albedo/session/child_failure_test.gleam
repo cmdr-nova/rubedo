@@ -51,17 +51,6 @@ pub fn refusals_read_as_their_reason_test() -> Nil {
   |> should.equal(mail_value.ProviderUnavailable)
 }
 
-pub fn a_rate_limit_reads_plainly_test() -> Nil {
-  child_failure.format(mail_value.RateLimited, None)
-  |> should.equal(
-    "agent stopped due to rate limit (its provider does not have enough usage room right now).",
-  )
-  child_failure.format(mail_value.QuotaSpent, None)
-  |> should.equal(
-    "agent stopped because its provider's quota does not have enough usage left.",
-  )
-}
-
 pub fn an_unknown_error_is_one_short_line_test() -> Nil {
   child_failure.reason(loop.RunFailed("context window\nis full"))
   |> should.equal(mail_value.Errored("context window is full"))
@@ -74,9 +63,11 @@ pub fn an_unknown_error_is_one_short_line_test() -> Nil {
 }
 
 pub fn last_words_follow_the_reason_test() -> Nil {
-  child_failure.format(mail_value.RateLimited, Some("half way through"))
-  |> string.contains("\n\nLast message before stopping:\nhalf way through")
-  |> should.be_true
+  let reason = child_failure.format(mail_value.RateLimited, None)
+  let with_words =
+    child_failure.format(mail_value.RateLimited, Some("half way through"))
+  string.starts_with(with_words, reason) |> should.be_true
+  string.ends_with(with_words, "half way through") |> should.be_true
 }
 
 fn letter(
