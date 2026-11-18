@@ -5,20 +5,19 @@ incoming text goes to the same session. The assistant's final answer comes back
 as a regular message in that conversation. You can close the terminal while the
 daemon runs.
 
-## Use your Hermes line
+## Use an existing Photon line
 
-If Hermes already has a working Photon line, use its Spectrum project with
-Albedo. Replace the example phone number with the number you text from.
+If you already text a Photon number, point setup at a dotenv file containing
+`PHOTON_PROJECT_ID` and `PHOTON_PROJECT_SECRET`. Use the phone number you text
+from.
 
 ```sh
-albedo photon setup --phone +15551234567 --from-hermes ~/.hermes/.env
+albedo photon setup --phone +15551234567 --env-file ./project.env
 ```
 
-Albedo reads the two Photon project credentials and looks up your existing
-assigned line. It saves its own pairing in the local Albedo home. Disable
-Hermes's Photon gateway for that line when you switch over so the two agents
-don't answer the same text. Use a separate project if you want both agents
-running independently.
+Albedo reads those two values and looks up the number already assigned to your
+phone. It saves the pairing in your local Albedo home. If another app answers
+texts on that line, turn off its responder when you switch over.
 
 ## Set up a new line
 

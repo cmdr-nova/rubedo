@@ -319,67 +319,50 @@ async function createProject(home, recipient, session) {
   return pairing;
 }
 
-async function importHermes(path, recipient, session) {
+async function readProjectCredentials(path) {
   if (typeof util.parseEnv !== 'function') {
     throw new BridgeError(
-      'Importing Hermes needs the packaged helper or Node 20.12 or newer',
+      'Reading --env-file requires the packaged helper or Node 20.12 or newer',
     );
   }
   let values;
   try {
     values = util.parseEnv(await readFile(path, 'utf8'));
   } catch {
-    throw new BridgeError('Unable to read the Hermes environment file');
+    throw new BridgeError('Unable to read the credentials file');
   }
   if (!values.PHOTON_PROJECT_ID || !values.PHOTON_PROJECT_SECRET) {
     throw new BridgeError(
-      'The Hermes environment file has no Spectrum credentials',
+      'The credentials file must contain PHOTON_PROJECT_ID and PHOTON_PROJECT_SECRET',
     );
   }
   return {
     projectId: values.PHOTON_PROJECT_ID,
     projectSecret: values.PHOTON_PROJECT_SECRET,
-    recipient,
-    session,
-    assignedNumber: null,
   };
 }
 
-async function setup(
-  home,
-  { session, phone: recipient, 'from-hermes': hermesPath },
-) {
+async function setup(home, { session, phone: recipient, 'env-file': envFile }) {
   if (!session || !phonePattern.test(recipient)) {
     throw new BridgeError(
       'Photon setup requires --session and an E.164 --phone',
     );
   }
-  if (hermesPath) {
-    const pairing = await importHermes(hermesPath, recipient, session);
-    const user = await lookupUser(pairing);
-    const status = publicPairing(pairing, user);
-    if (!user || !status.assignedNumber) {
-      throw new BridgeError(
-        'The contact needs an assigned iMessage number in Hermes before import',
-      );
-    }
-    await savePairing(home, {
-      ...pairing,
-      assignedNumber: status.assignedNumber,
-    });
-    return status;
-  }
-  const previous = await readPairing(join(home, 'photon.json'));
+  const previous = envFile
+    ? null
+    : await readPairing(join(home, 'photon.json'));
   const { PHOTON_PROJECT_ID: projectId, PHOTON_PROJECT_SECRET: projectSecret } =
     process.env;
-  if (Boolean(projectId) !== Boolean(projectSecret)) {
+  if (!envFile && Boolean(projectId) !== Boolean(projectSecret)) {
     throw new BridgeError(
       'Configure both PHOTON_PROJECT_ID and PHOTON_PROJECT_SECRET',
     );
   }
-  const project = projectId
-    ? { projectId, projectSecret }
-    : (previous ?? (await createProject(home, recipient, session)));
+  const project = envFile
+    ? await readProjectCredentials(envFile)
+    : projectId
+      ? { projectId, projectSecret }
+      : (previous ?? (await createProject(home, recipient, session)));
   const sameContact =
     previous?.projectId === project.projectId &&
     previous.recipient === recipient;
@@ -389,8 +372,14 @@ async function setup(
     session,
     assignedNumber: sameContact ? previous.assignedNumber : null,
   };
-  const user = (await lookupUser(pairing)) ?? (await createUser(pairing));
+  let user = await lookupUser(pairing);
+  if (!user && !envFile) user = await createUser(pairing);
   const status = publicPairing(pairing, user);
+  if (envFile && (!user || !status.assignedNumber)) {
+    throw new BridgeError(
+      'This phone has no assigned iMessage number in the Photon project',
+    );
+  }
   await savePairing(home, {
     ...pairing,
     assignedNumber: status.assignedNumber,
@@ -406,7 +395,7 @@ export async function manage(command, args) {
       ...(command === 'setup' && {
         session: { type: 'string' },
         phone: { type: 'string' },
-        'from-hermes': { type: 'string' },
+        'env-file': { type: 'string' },
       }),
     },
   });

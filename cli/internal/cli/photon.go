@@ -31,7 +31,7 @@ func newPhoton(deps Dependencies) *cobra.Command {
 	setup := &cobra.Command{Use: "setup", Short: "connect a Photon iMessage line", Args: cobra.NoArgs}
 	setup.Flags().StringVar(&phone, "phone", "", "your iMessage phone number in E.164 form")
 	setup.Flags().StringVar(&session, "session", "", "existing session ID or prefix (default: continue the pairing or create a session here)")
-	setup.Flags().StringVar(&importFile, "from-hermes", "", "use the Photon project credentials in this Hermes .env file")
+	setup.Flags().StringVar(&importFile, "env-file", "", "reuse an existing line with Photon project credentials from a .env file")
 	setup.RunE = func(cmd *cobra.Command, _ []string) error {
 		return setupPhoton(cmd, deps, phone, session, importFile)
 	}
@@ -78,7 +78,7 @@ func setupPhoton(cmd *cobra.Command, deps Dependencies, phone, session, importFi
 	id := prepared.Selected.ID
 	args := []string{"setup", "--home", config.HomeDir(), "--session", id, "--phone", phone}
 	if importFile != "" {
-		args = append(args, "--from-hermes", importFile)
+		args = append(args, "--env-file", importFile)
 	}
 	pair, err := runPhotonHelper(cmd, helper, args...)
 	if err != nil {

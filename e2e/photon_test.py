@@ -164,12 +164,12 @@ class PhotonTests(unittest.TestCase):
             self.wait_send("first normal response")
             self.app.idle(session)
 
-            hermes_env = self.app.root / "hermes.env"
-            hermes_env.write_text(
+            credentials_file = self.app.root / "project.env"
+            credentials_file.write_text(
                 "PHOTON_PROJECT_ID=fixture-project\n"
                 'PHOTON_PROJECT_SECRET="fixture-secret"\n'
             )
-            hermes_env.chmod(0o600)
+            credentials_file.chmod(0o600)
             self.app.env["PHOTON_PROJECT_SECRET"] = "wrong-fixture-secret"
             imported = self.app.cli(
                 "photon",
@@ -178,8 +178,8 @@ class PhotonTests(unittest.TestCase):
                 RECIPIENT,
                 "--session",
                 session,
-                "--from-hermes",
-                str(hermes_env),
+                "--env-file",
+                str(credentials_file),
             )
             del self.app.env["PHOTON_PROJECT_ID"]
             del self.app.env["PHOTON_PROJECT_SECRET"]
