@@ -158,6 +158,7 @@ def save_state(
             with os.fdopen(handle, "wb") as file:
                 pickle.dump(
                     {
+                        "writer_python": sys.implementation.cache_tag,
                         "cwd": cwd,
                         "path": [
                             entry

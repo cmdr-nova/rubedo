@@ -8,6 +8,7 @@ removes a spill file between save and restore, which E2E cannot time.
 
 from pathlib import Path
 import os
+import pickle
 import sys
 import tempfile
 import unittest
@@ -42,6 +43,17 @@ class RestoreLossTest(unittest.TestCase):
 
     def restore(self) -> dict[str, object]:
         return albedo_state.load_state(self.path, {}, {}, albedo_cells.restore_kernel)
+
+    def test_snapshot_identifies_the_writer_and_legacy_snapshots_restore(self):
+        path = Path(self.path)
+        albedo_state.save_state(self.path, {"value": complex(3, 4)}, {}, set())
+        saved = pickle.loads(path.read_bytes())
+        self.assertEqual(saved.pop("writer_python"), sys.implementation.cache_tag)
+        path.write_bytes(pickle.dumps(saved))
+        namespace = {}
+        report = albedo_state.load_state(self.path, namespace, {})
+        self.assertEqual(report["failed"], [])
+        self.assertEqual(namespace["value"], complex(3, 4))
 
     def test_a_complete_restore_reports_nothing_lost(self):
         self.assertEqual(self.restore()["output_lost"], [])

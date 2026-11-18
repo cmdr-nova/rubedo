@@ -14,8 +14,11 @@ injected names. It records module import names, serializes other values with
 `dill` when available or `pickle` otherwise, and stores captured definition
 source separately. The [kernel project](../python/pyproject.toml) includes
 `dill` so its locked environment can restore values saved by older kernels that
-had `dill` installed. The snapshot also records the working directory and added
-`sys.path` entries. It writes a temporary file and replaces the destination.
+had `dill` installed. New snapshots include the writer’s CPython cache tag (for
+example, `cpython-311`) in `writer_python`. Older snapshots omit this field.
+Restore currently uses the same deserializer in both cases. The snapshot also
+records the working directory and added `sys.path` entries. It writes a
+temporary file and replaces the destination.
 
 The serialized values have a 64 MiB total limit and an 8 MiB per-value limit.
 Definition source has a 256 KiB total limit and a 32 KiB per-definition limit.
