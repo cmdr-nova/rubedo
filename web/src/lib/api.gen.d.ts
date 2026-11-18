@@ -999,7 +999,7 @@ export interface paths {
         };
         /**
          * Read one image field as its own bytes
-         * @description Image references in history point here. The body is the stored image itself, not base64, and is never content-coded. When `edge` is given and either dimension exceeds it, the response is scaled down so its longer edge equals `edge` and encoded as lossy WebP; smaller images are returned untouched.
+         * @description Image references in history point here. The body is the stored image itself, not base64, and is never content-coded. When `edge` is given and either dimension exceeds it, the response is scaled down so its longer edge equals `edge` and encoded as lossy WebP; smaller images are returned untouched. An audio or video clip is always returned untouched.
          */
         get: operations["getHistoryImage"];
         put?: never;
@@ -4440,10 +4440,10 @@ export interface components {
             kind: "acp_prompt";
             blocks: components["schemas"]["ACPPromptBlock"][];
         };
-        /** @description Strict base64; decoded dimensions and provider constraints are validated before admission. */
+        /** @description Strict base64 of a picture, or of a whole audio or video clip; decoded headers and provider constraints are validated before admission. A clip of a type the session's model does not read is refused. */
         ImageUpload: {
             /** @enum {string} */
-            mime_type: "image/png" | "image/jpeg" | "image/webp";
+            mime_type: "image/png" | "image/jpeg" | "image/webp" | "audio/wav" | "audio/mpeg" | "audio/aac" | "audio/flac" | "audio/ogg" | "audio/mp4" | "video/mp4" | "video/webm";
             data: string;
         };
         /** @description An attached file's name and decoded size; never its saved path. */
@@ -4717,6 +4717,7 @@ export interface components {
             field: string;
             bytes: components["schemas"]["Counter"];
         };
+        /** @description A picture, or an audio or video clip, whose width and height are 0. */
         ImageMetadata: {
             mime_type: string;
             width: number;
@@ -9058,7 +9059,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The decoded image, typed by its MIME type. */
+            /** @description The decoded image or clip, typed by its MIME type. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9067,6 +9068,33 @@ export interface operations {
                     "image/png": string;
                     "image/jpeg": string;
                     "image/webp": string;
+                    "audio/wav": string;
+                    "audio/mpeg": string;
+                    "audio/aac": string;
+                    "audio/flac": string;
+                    "audio/ogg": string;
+                    "audio/mp4": string;
+                    "video/mp4": string;
+                    "video/webm": string;
+                };
+            };
+            /** @description The one byte range a `Range` header asked for, with its `Content-Range`. Any other range gets the whole body. */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                    "image/jpeg": string;
+                    "image/webp": string;
+                    "audio/wav": string;
+                    "audio/mpeg": string;
+                    "audio/aac": string;
+                    "audio/flac": string;
+                    "audio/ogg": string;
+                    "audio/mp4": string;
+                    "video/mp4": string;
+                    "video/webm": string;
                 };
             };
             400: components["responses"]["Problem400"];

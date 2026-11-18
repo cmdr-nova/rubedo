@@ -17,6 +17,7 @@ import albedo_sdk/images
 import albedo_sdk/renderer
 import albedo_sdk/store
 import albedo_web/etag
+import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dynamic/decode
 import gleam/http/request
@@ -793,14 +794,69 @@ pub fn image(
       )),
     )
     let #(mime, body) = fitted_image(ledger, image, bytes, edge)
+    // a fitted picture is a rendering. a range would index the wrong bytes.
+    let #(status, headers, body) = case edge, types.media_kind(image) {
+      Some(_), types.Picture -> #(200, [], body)
+      _, _ -> ranged(request.get_header(req, "range"), body)
+    }
     Ok(
-      response.new(200)
+      list.fold(headers, response.new(status), fn(response, header) {
+        response.set_header(response, header.0, header.1)
+      })
       |> response.set_header("content-type", mime)
       |> response.set_header("cache-control", "no-store")
+      |> response.set_header("accept-ranges", "bytes")
       |> response.set_body(mist.Bytes(bytes_tree.from_bit_array(body))),
     )
   }
   http_api.answer(outcome)
+}
+
+/// safari only plays video from a server that answers byte ranges.
+fn ranged(
+  range: Result(String, Nil),
+  body: BitArray,
+) -> #(Int, List(#(String, String)), BitArray) {
+  let size = bit_array.byte_size(body)
+  let span = case range {
+    Ok("bytes=" <> spec) ->
+      case string.split(spec, "-") {
+        ["", suffix] ->
+          int.parse(suffix)
+          |> result.map(fn(suffix) { #(int.max(0, size - suffix), size - 1) })
+        [start, ""] ->
+          int.parse(start) |> result.map(fn(start) { #(start, size - 1) })
+        [start, end] ->
+          case int.parse(start), int.parse(end) {
+            Ok(start), Ok(end) -> Ok(#(start, int.min(end, size - 1)))
+            _, _ -> Error(Nil)
+          }
+        _ -> Error(Nil)
+      }
+    _ -> Error(Nil)
+  }
+  case span {
+    Ok(#(start, end)) if start >= 0 && start <= end ->
+      case bit_array.slice(body, start, end - start + 1) {
+        Ok(part) -> #(
+          206,
+          [
+            #(
+              "content-range",
+              "bytes "
+                <> int.to_string(start)
+                <> "-"
+                <> int.to_string(end)
+                <> "/"
+                <> int.to_string(size),
+            ),
+          ],
+          part,
+        )
+        Error(Nil) -> #(200, [], body)
+      }
+    _ -> #(200, [], body)
+  }
 }
 
 fn history_entry(

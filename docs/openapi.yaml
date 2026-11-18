@@ -3401,7 +3401,7 @@ paths:
         - sessions
       responses:
         '200':
-          description: The decoded image, typed by its MIME type.
+          description: The decoded image or clip, typed by its MIME type.
           content:
             image/png:
               schema:
@@ -3415,6 +3415,87 @@ paths:
               schema:
                 type: string
                 contentMediaType: image/webp
+            audio/wav:
+              schema:
+                type: string
+                contentMediaType: audio/wav
+            audio/mpeg:
+              schema:
+                type: string
+                contentMediaType: audio/mpeg
+            audio/aac:
+              schema:
+                type: string
+                contentMediaType: audio/aac
+            audio/flac:
+              schema:
+                type: string
+                contentMediaType: audio/flac
+            audio/ogg:
+              schema:
+                type: string
+                contentMediaType: audio/ogg
+            audio/mp4:
+              schema:
+                type: string
+                contentMediaType: audio/mp4
+            video/mp4:
+              schema:
+                type: string
+                contentMediaType: video/mp4
+            video/webm:
+              schema:
+                type: string
+                contentMediaType: video/webm
+        '206':
+          description:
+            The one byte range a `Range` header asked for, with its
+            `Content-Range`. Any other range gets the whole body.
+          content:
+            image/png:
+              schema:
+                type: string
+                contentMediaType: image/png
+            image/jpeg:
+              schema:
+                type: string
+                contentMediaType: image/jpeg
+            image/webp:
+              schema:
+                type: string
+                contentMediaType: image/webp
+            audio/wav:
+              schema:
+                type: string
+                contentMediaType: audio/wav
+            audio/mpeg:
+              schema:
+                type: string
+                contentMediaType: audio/mpeg
+            audio/aac:
+              schema:
+                type: string
+                contentMediaType: audio/aac
+            audio/flac:
+              schema:
+                type: string
+                contentMediaType: audio/flac
+            audio/ogg:
+              schema:
+                type: string
+                contentMediaType: audio/ogg
+            audio/mp4:
+              schema:
+                type: string
+                contentMediaType: audio/mp4
+            video/mp4:
+              schema:
+                type: string
+                contentMediaType: video/mp4
+            video/webm:
+              schema:
+                type: string
+                contentMediaType: video/webm
         '400':
           $ref: '#/components/responses/Problem400'
         '401':
@@ -3432,7 +3513,7 @@ paths:
         itself, not base64, and is never content-coded. When `edge` is given and
         either dimension exceeds it, the response is scaled down so its longer
         edge equals `edge` and encoded as lossy WebP; smaller images are
-        returned untouched.
+        returned untouched. An audio or video clip is always returned untouched.
       parameters:
         - name: session_id
           in: path
@@ -13807,13 +13888,27 @@ components:
       properties:
         mime_type:
           type: string
-          enum: [image/png, image/jpeg, image/webp]
+          enum:
+            [
+              image/png,
+              image/jpeg,
+              image/webp,
+              audio/wav,
+              audio/mpeg,
+              audio/aac,
+              audio/flac,
+              audio/ogg,
+              audio/mp4,
+              video/mp4,
+              video/webm,
+            ]
         data:
           type: string
           contentEncoding: base64
       description:
-        Strict base64; decoded dimensions and provider constraints are validated
-        before admission.
+        Strict base64 of a picture, or of a whole audio or video clip; decoded
+        headers and provider constraints are validated before admission. A clip
+        of a type the session's model does not read is refused.
       required: [mime_type, data]
       additionalProperties: false
     FileAttachment:
@@ -14536,17 +14631,19 @@ components:
       additionalProperties: false
     ImageMetadata:
       type: object
+      description:
+        A picture, or an audio or video clip, whose width and height are 0.
       properties:
         mime_type:
           type: string
           maxLength: 100
         width:
           type: integer
-          minimum: 1
+          minimum: 0
           maximum: 9007199254740991
         height:
           type: integer
-          minimum: 1
+          minimum: 0
           maximum: 9007199254740991
         original_bytes:
           $ref: '#/components/schemas/Counter'

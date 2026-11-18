@@ -946,7 +946,7 @@ fn prepare_input(
       use images <- result.try(
         list.try_map(uploaded, fn(uploaded) {
           use inspected <- result.try(
-            image.from_base64(uploaded.data)
+            image.media_from_base64(uploaded.data)
             |> result.replace_error(refusal.ImageInvalid),
           )
           case types.image_meta(inspected).0 == uploaded.mime_type {
