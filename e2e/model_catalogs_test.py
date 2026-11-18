@@ -281,6 +281,32 @@ class ModelCatalogReloadTests(unittest.TestCase):
             ["audio-chat", "legacy-chat", "plain-chat"],
         )
 
+    def test_generic_openai_refresh_drops_unreported_input_modalities(self):
+        endpoint = self.provider.url
+        [unreported] = self.listed("openai", endpoint)
+        self.provider.catalog = {
+            "data": [
+                {
+                    "id": "fixture-model",
+                    "architecture": {"input_modalities": ["text"]},
+                }
+            ]
+        }
+        self.reload("models")
+        [text_only] = self.listed("openai", endpoint)
+        self.assertEqual(text_only["input_modalities"], ["text"])
+
+        self.provider.catalog = {"data": None}
+        self.reload("models")
+        self.assertEqual(self.listed("openai", endpoint), [text_only])
+
+        self.provider.catalog = FIXTURE_MODELS
+        self.reload("models")
+        self.assertEqual(
+            self.listed("openai", endpoint)[0]["input_modalities"],
+            unreported["input_modalities"],
+        )
+
     def test_generic_openai_endpoint_answers_from_its_saved_list(self):
         gateway = Provider(lambda _request: text("ok"), catalog=GATEWAY_MODELS)
         self.addCleanup(gateway.close)

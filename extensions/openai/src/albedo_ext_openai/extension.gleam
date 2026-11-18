@@ -381,9 +381,12 @@ fn models(
   use #(status, body) <- result.try(fetch_models(home, endpoint, keys))
   case status {
     200 -> {
-      save_modalities(home, endpoint, model_catalog.input_modalities(body))
       let produces = model_catalog.output_modalities(body)
-      model_catalog.ids(body, fn(id) { is_chat_model(id, produces) })
+      use ids <- result.map(
+        model_catalog.ids(body, fn(id) { is_chat_model(id, produces) }),
+      )
+      save_modalities(home, endpoint, model_catalog.input_modalities(body))
+      ids
     }
     _ -> Error("endpoint returned HTTP " <> int.to_string(status))
   }
@@ -425,21 +428,16 @@ fn save_modalities(
   endpoint: String,
   modalities: List(#(String, List(String))),
 ) -> Nil {
-  case modalities {
-    [] -> Nil
-    _ -> {
-      let text =
-        dict.from_list(modalities)
-        |> json.dict(fn(id) { id }, json.array(_, json.string))
-        |> json.to_string
-      let _ =
-        albedo_file.write_private(
-          albedo_file.join(home, modalities_file(endpoint)),
-          <<text:utf8>>,
-        )
-      Nil
-    }
-  }
+  let text =
+    dict.from_list(modalities)
+    |> json.dict(fn(id) { id }, json.array(_, json.string))
+    |> json.to_string
+  let _ =
+    albedo_file.write_private(
+      albedo_file.join(home, modalities_file(endpoint)),
+      <<text:utf8>>,
+    )
+  Nil
 }
 
 /// One file per endpoint, named by a hash of its root url.
