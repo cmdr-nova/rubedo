@@ -337,6 +337,15 @@ its text. Besides the messages it sent itself, it edits any item the queue marks
 `editable`: a typed message whose text the queue holds whole, with no images,
 files, pasted text or skills an edit from the queue would lose.
 
+The web composer keeps the queue edit separate from the session's ordinary
+draft. It shows when a hold or save is pending and keeps the submitted edit
+visible until the save settles. Slash and shell syntax go into the edited
+message as text. A failed save returns that text and its attachments to the same
+session's draft. When the chat unmounts during an edit, it releases the hold and
+puts the edit in the draft. A save already in flight still settles for its
+original session. Reloading the page keeps the saved ordinary draft text. The
+queue edit and its attachment bytes live in memory.
+
 ## Limits
 
 The inbox holds at most 1000 waiting rows per session (`mail.pending_limit`),

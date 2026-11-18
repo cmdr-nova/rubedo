@@ -48,7 +48,8 @@
     rests = false,
     locked = '',
     remote = false,
-    editing = false,
+    onsaveedit,
+    editPending = null,
     onedit,
     oncanceledit,
   }: {
@@ -78,12 +79,19 @@
     /** Generic file paths are usable only by a local kernel; images still work remotely. */
     remote?: boolean;
     /** Editing a waiting message: Send saves it, and an empty field cancels it. */
-    editing?: boolean;
+    onsaveedit?: (
+      text: string,
+      images: Attached[],
+      files: AttachedFile[],
+    ) => void;
+    editPending?: 'holding' | 'saving' | 'releasing' | null;
     /** Up arrow in an empty field: edit the newest waiting message. */
     onedit?: () => void;
     /** Escape while editing: the message goes back as it was. */
     oncanceledit?: () => void;
   } = $props();
+  const editing = $derived(!!onsaveedit);
+  const readOnly = $derived(!!locked || (editing && editPending !== null));
   let stopping = $state(false);
   let toolsWidth = $state(0);
   const narrow = new MediaQuery('(max-width: 760px)');
@@ -93,7 +101,7 @@
   async function stop() {
     const stopTurn = onstop;
     const destination = draft;
-    if (!stopTurn || stopping) return;
+    if (!stopTurn || stopping || editPending || (editing && reading)) return;
     stopping = true;
     try {
       await stopTurn();
@@ -176,6 +184,8 @@
   const completionKey = $derived(`${caret}:${text}`);
   const completing = $derived(
     !!oncommand &&
+      !editing &&
+      !editPending &&
       !selecting &&
       completionKey !== dismissed &&
       (!!mention || /^\/\S*$/.test(text)),
@@ -203,6 +213,7 @@
 
   const ready = $derived(
     !locked &&
+      !editPending &&
       (text.trim().length > 0 ||
         attachmentCount > 0 ||
         attached > 0 ||
@@ -328,6 +339,8 @@
     source.show = show;
     const focus = () => editor?.focus();
     source.focus = focus;
+    const focused = () => document.activeElement === editor;
+    source.focused = focused;
     if (source.focusRequested) {
       source.focusRequested = false;
       focus();
@@ -338,6 +351,7 @@
       clearTimeout(hoverTimer);
       if (source.show === show) source.show = null;
       if (source.focus === focus) source.focus = null;
+      if (source.focused === focused) source.focused = null;
     };
   });
 
@@ -428,6 +442,11 @@
     // submits reach this handler, and nothing below may clear an unsendable draft.
     if (!ready || destination.reading || destination.problem) return;
     if (remote && destination.files.size) return;
+    if (onsaveedit) {
+      const message = resolve(text, images);
+      onsaveedit(message.text, message.images, [...files.values()]);
+      return;
+    }
     const submitted = text;
     const runShell = onshell;
     const shell =
@@ -479,6 +498,7 @@
   function attach(chosen: Iterable<File>) {
     const destination = draft;
     const isRemote = remote;
+    if (readOnly && !locked) return Promise.resolve();
     const blocked = locked;
     if (blocked) {
       destination.notice = blocked;
@@ -598,12 +618,14 @@
   }
 
   function remove(n: number) {
+    if (readOnly) return;
     hovered = null;
     images.delete(n);
     setText(unmark(text, n), true);
   }
 
   function keydown(event: KeyboardEvent) {
+    if (readOnly) return;
     if (menu.length) {
       const exact = mention
         ? commandLabel(menu[highlighted]) ===
@@ -636,7 +658,13 @@
       oncanceledit();
       return;
     }
-    if (event.key === 'ArrowUp' && !text && !editing && onedit) {
+    if (
+      event.key === 'ArrowUp' &&
+      !text &&
+      !editing &&
+      !editPending &&
+      onedit
+    ) {
       event.preventDefault();
       onedit();
       return;
@@ -660,6 +688,10 @@
   }
 
   function paste(event: ClipboardEvent) {
+    if (readOnly) {
+      event.preventDefault();
+      return;
+    }
     const pasted = [...(event.clipboardData?.files ?? [])];
     if (pasted.length) {
       event.preventDefault();
@@ -674,6 +706,7 @@
   }
 
   function removeFile(n: number) {
+    if (readOnly) return;
     files.delete(n);
     editor?.focus();
   }
@@ -685,7 +718,7 @@
     const options = { signal: listeners.signal };
     let depth = 0;
     const hover = (active: boolean) => {
-      dragging = active && !locked;
+      dragging = active && !readOnly;
       target.classList.toggle('file-dragging', dragging);
     };
     const reset = () => {
@@ -757,6 +790,7 @@
       attached > 0 ||
       reading > 0 ||
       editing ||
+      !!editPending ||
       dragging ||
       !!feedback,
   );
@@ -870,7 +904,7 @@
           <button
             type="button"
             class="file-remove"
-            disabled={!!locked}
+            disabled={readOnly}
             aria-label="remove {file.name}"
             title="remove file"
             onclick={() => removeFile(n)}
@@ -888,15 +922,26 @@
       {/each}
     </ul>
   {/if}
-  {#if editing}
+  {#if editing || editPending}
     <div class="editing" role="status">
       <span
-        >editing a waiting message · {text.trim()
-          ? 'enter saves'
-          : 'clear the field to cancel it'}</span
+        >{editPending === 'holding'
+          ? 'holding a waiting message…'
+          : editPending === 'saving'
+            ? 'saving the edit…'
+            : editPending === 'releasing'
+              ? 'finishing the edit…'
+              : text.trim() || attachmentCount
+                ? 'editing a waiting message · enter saves'
+                : 'enter drops the waiting message'}</span
       >
-      <button type="button" onclick={() => oncanceledit?.()}>cancel edit</button
-      >
+      {#if editing}
+        <button
+          type="button"
+          disabled={!!editPending || reading > 0}
+          onclick={() => oncanceledit?.()}>cancel edit</button
+        >
+      {/if}
     </div>
   {/if}
   {#if feedback}<span class="hint" class:reading={reading > 0} role="status"
@@ -910,11 +955,11 @@
     class:with-popout={!!onpopout}
     class:with-stop={busy && !!onstop}
     class:with-notes={attached > 0}
-    contenteditable={locked ? 'false' : 'true'}
+    contenteditable={readOnly ? 'false' : 'true'}
     role="textbox"
     aria-multiline="true"
     aria-label="message"
-    aria-disabled={!!locked}
+    aria-disabled={readOnly}
     data-placeholder={locked || placeholder}
     spellcheck="true"
     tabindex="0"
@@ -948,7 +993,7 @@
     <button
       type="button"
       class="tool"
-      disabled={!!locked}
+      disabled={readOnly}
       aria-label={remote ? 'attach images' : 'attach files'}
       title={remote
         ? 'attach images (or paste, or drop)'
@@ -1007,7 +1052,7 @@
       <button
         type="button"
         class="stop"
-        disabled={stopping}
+        disabled={stopping || !!editPending || (editing && reading > 0)}
         aria-label="Stop"
         title="stop albedo (Esc)"
         onclick={stop}
@@ -1029,8 +1074,16 @@
       class="send"
       class:notes={attached > 0}
       disabled={!ready || reading > 0 || !!held}
-      aria-label={attached ? `Send with ${notes}` : 'Send'}
-      title={attached ? `send with ${notes} (Enter)` : 'Send (Enter)'}
+      aria-label={editing
+        ? 'Save edit'
+        : attached
+          ? `Send with ${notes}`
+          : 'Send'}
+      title={editing
+        ? 'Save edit (Enter)'
+        : attached
+          ? `send with ${notes} (Enter)`
+          : 'Send (Enter)'}
     >
       {#if attached}<svg
           viewBox="0 0 16 16"

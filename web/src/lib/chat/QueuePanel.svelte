@@ -112,7 +112,9 @@
             {#if transcript.own(item.id)}<button
                 class="preview own"
                 title={item.text}
-                disabled={busy !== null || transcript.editing !== null}
+                disabled={busy !== null ||
+                  transcript.editing !== null ||
+                  transcript.editPending !== null}
                 onclick={() => transcript.beginEdit(item.id)}
                 >{preview(item)}{#if item.text_truncated}…{/if}</button
               >{:else}<span class="preview" title={item.text}
@@ -131,7 +133,9 @@
               {#if transcript.own(item.id)}<button
                   aria-label="edit"
                   title="edit"
-                  disabled={busy !== null || transcript.editing !== null}
+                  disabled={busy !== null ||
+                    transcript.editing !== null ||
+                    transcript.editPending !== null}
                   onclick={() => transcript.beginEdit(item.id)}
                   ><svg
                     viewBox="0 0 16 16"

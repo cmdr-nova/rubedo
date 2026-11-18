@@ -346,6 +346,9 @@
       ? { ...session, status: { ...session.status!, phase: transcript.phase } }
       : session,
   );
+  const composerDraft = $derived(
+    transcript.editing?.draft ?? draftOf(sessionId),
+  );
   const running = $derived(busy(view));
   // Between the session going idle and its last text committing, the footer
   // keeps its place so the sign-off can take it without the thread jumping.
@@ -953,11 +956,13 @@
 
   /** Stops the turn; messages queued behind it were cancelled, so they come back to the composer. */
   async function stop() {
-    const id = sessionId;
+    const source = transcript;
+    if (source.editPending || source.editing?.draft.reading) return;
+    const id = source.sessionId;
     // An edit ends first, so the message it held comes back through the cancel path.
     transcript.cancelEdit();
     const cancelled = await interruptSession(id);
-    const sends = transcript.take(cancelled);
+    const sends = source.take(cancelled);
     if (sends.length) draftOf(id).restore(sends);
   }
 
@@ -977,8 +982,6 @@
   });
 
   function send(text: string, images: Attached[], files: AttachedFile[]) {
-    if (transcript.editing)
-      return void transcript.saveEdit(text, images, files);
     const owed = terms.owed(session?.provider_profile);
     if (owed) held = { terms: owed, text, images, files };
     else deliver(text, images, files);
@@ -2000,32 +2003,38 @@
     {/if}
     <SideQuestion questions={sideQuestions} onopen={openContinued} />
     <QueuePanel {sessionId} {transcript} />
-    <Composer
-      remote={!!session?.location?.host}
-      tools={full ? tools : inline ? runLine : chips}
-      {glance}
-      {rests}
-      draft={draftOf(sessionId)}
-      onsend={send}
-      editing={!!transcript.editing}
-      onedit={editLatest}
-      oncanceledit={() => transcript.cancelEdit()}
-      busy={running}
-      commands={offered}
-      locked={session?.moved
-        ? `this session moved to ${session.moved.host}; new messages go to it there`
-        : ''}
-      oncommands={refreshCommands}
-      oncommand={command}
-      onshell={shell}
-      compact={inline}
-      onpopout={inline || popped ? undefined : popout}
-      onstop={stop}
-      attached={going.length}
-      placeholder={going.length
-        ? 'add a message, or just send the notes…'
-        : undefined}
-    />
+    {#key composerDraft}
+      <Composer
+        remote={!!session?.location?.host}
+        tools={full ? tools : inline ? runLine : chips}
+        {glance}
+        {rests}
+        draft={composerDraft}
+        onsend={send}
+        onsaveedit={transcript.editing
+          ? (text, images, files) =>
+              void transcript.saveEdit(text, images, files)
+          : undefined}
+        editPending={transcript.editPending}
+        onedit={editLatest}
+        oncanceledit={() => transcript.cancelEdit()}
+        busy={running}
+        commands={offered}
+        locked={session?.moved
+          ? `this session moved to ${session.moved.host}; new messages go to it there`
+          : ''}
+        oncommands={refreshCommands}
+        oncommand={command}
+        onshell={shell}
+        compact={inline}
+        onpopout={inline || popped || transcript.editing ? undefined : popout}
+        onstop={stop}
+        attached={going.length}
+        placeholder={going.length
+          ? 'add a message, or just send the notes…'
+          : undefined}
+      />
+    {/key}
   </div>
   {#if inline && shown}
     {@const open = shown}

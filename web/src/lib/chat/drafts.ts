@@ -56,15 +56,15 @@ export class Draft {
   /** The last draft attachment identity handed out. */
   next = 0;
   #text: string;
-  #session: string;
+  #session: string | undefined;
   #notice = '';
   #reading = 0;
   #additions = Promise.resolve();
   #listeners = new Set<() => void>();
 
-  constructor(session: string) {
+  constructor(session?: string) {
     this.#session = session;
-    this.#text = read(session);
+    this.#text = session === undefined ? '' : read(session);
   }
 
   get text(): string {
@@ -75,8 +75,10 @@ export class Draft {
   set text(value: string) {
     if (value === this.#text) return;
     this.#text = value;
-    unsaved.add(this);
-    timer ??= setTimeout(flush, SAVE_AFTER_MS);
+    if (this.#session !== undefined) {
+      unsaved.add(this);
+      timer ??= setTimeout(flush, SAVE_AFTER_MS);
+    }
     this.#notify();
   }
 
@@ -135,6 +137,10 @@ export class Draft {
     return this.#additions;
   }
 
+  attachmentsReady(): Promise<void> {
+    return this.#additions;
+  }
+
   #notify() {
     for (const listener of this.#listeners) listener();
   }
@@ -151,6 +157,7 @@ export class Draft {
 
   /** Focuses the editor while its composer is mounted. */
   focus: (() => void) | null = null;
+  focused: (() => boolean) | null = null;
   focusRequested = false;
 
   /**
@@ -178,6 +185,7 @@ export class Draft {
   }
 
   save() {
+    if (this.#session === undefined) return;
     try {
       const text = withoutMarkers(this.#text);
       if (text.trim())

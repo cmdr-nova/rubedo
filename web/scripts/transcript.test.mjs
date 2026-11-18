@@ -34,32 +34,41 @@ const apiURL = moduleURL(`
   export async function sendMessage(session, id, text, images, files) { inputs.push({ session, id, text, images, files }); if (inputError) throw inputError; }
   export function uuidv7() { return 'input-' + (++nextId); }
   export const held = [], released = [], edits = [], drops = [];
-  export let holdError = null, editError = null, dropError = null;
-  export async function holdInput(session, id) { held.push(id); if (holdError) throw holdError; return { lease_ms: 30000 }; }
-  export async function releaseInput(session, id) { released.push(id); }
-  export async function editInput(session, id, text, images, files) { edits.push({ id, text, images, files }); if (editError) throw editError; return { input: {} }; }
-  export async function dropQueued(session, id) { drops.push(id); if (dropError) throw dropError; return { items: [], total: 0, limit: 1000, page: null }; }
-  export function failEdits(hold, edit, drop) { holdError = hold; editError = edit; dropError = drop; }
-`);
-const draftsURL = moduleURL(`
-  export const drafts = new Map();
-  export function draftOf(session) {
-    let draft = drafts.get(session);
-    if (!draft) {
-      draft = {
-        text: '', notice: '', images: new Map(), files: new Map(), next: 0, loads: [], restores: [], focus: null, focusRequested: false,
-        snapshot() { return { text: this.text, images: new Map(this.images), files: new Map(this.files), next: this.next }; },
-        load(snapshot) { this.loads.push(snapshot); this.text = snapshot.text; this.images = new Map(snapshot.images); this.files = new Map(snapshot.files); this.next = snapshot.next; },
-        restore(sends) { this.restores.push(sends); this.text = [this.text, ...sends.map((send) => send.text)].filter(Boolean).join('\\n\\n'); },
-      };
-      drafts.set(session, draft);
-    }
-    return draft;
+  let holdAnswer, editAnswer, dropError;
+  export async function holdInput(session, id) { held.push({ session, id }); return holdAnswer ? holdAnswer() : { lease_ms: 30000 }; }
+  export async function releaseInput(session, id) { released.push({ session, id }); }
+  export async function editInput(session, id, text, images, files) { edits.push({ session, id, text, images, files }); if (editAnswer) await editAnswer(); return { input: {} }; }
+  export async function dropQueued(session, id) { drops.push({ session, id }); if (dropError) throw dropError; return { items: [], total: 0, limit: 1000, page: null }; }
+  export function failEdits(hold, edit, drop) {
+    held.length = released.length = edits.length = drops.length = 0;
+    holdAnswer = hold && (() => { throw hold; });
+    editAnswer = edit && (() => { throw edit; });
+    dropError = drop;
   }
+  export function answerEdits(hold, edit) { holdAnswer = hold; editAnswer = edit; }
 `);
-const attachmentsURL = moduleURL(`
-  export function resolve(text, images) { return { text, images: [...images.values()] }; }
-`);
+const attachmentsURL = moduleURL(
+  stripTypeScriptTypes(
+    await readFile(
+      new URL('../src/lib/chat/attachments.ts', import.meta.url),
+      'utf8',
+    ),
+  ),
+);
+const draftsURL = moduleURL(
+  stripTypeScriptTypes(
+    await readFile(
+      new URL('../src/lib/chat/drafts.ts', import.meta.url),
+      'utf8',
+    ),
+    { mode: 'transform' },
+  )
+    .replace(
+      "'svelte/reactivity'",
+      JSON.stringify(import.meta.resolve('svelte/reactivity')),
+    )
+    .replace("'./attachments'", JSON.stringify(attachmentsURL)),
+);
 const queueEditURL = moduleURL(
   stripTypeScriptTypes(
     await readFile(new URL('../src/lib/queueEdit.ts', import.meta.url), 'utf8'),
@@ -817,13 +826,13 @@ const queued = (id) => ({
   page: null,
 });
 
-async function queuedSend(text) {
-  const transcript = new Transcript('session');
+async function queuedSend(text, session = 'session') {
+  const transcript = new Transcript(session);
   await transcript.load();
   await transcript.send(text);
   const [{ id }] = transcript.pending;
   transcript.applyQueue(queued(id));
-  const draft = draftOf('session');
+  const draft = draftOf(session);
   Object.assign(draft, { text: '', notice: '' });
   return { transcript, id, draft };
 }
@@ -834,11 +843,13 @@ test('editing a queued message holds it, loads it, and saves it in place', async
   const { transcript, id, draft } = await queuedSend('fix the parser');
   draft.text = 'half typed';
   await transcript.beginEdit(id);
-  assert.deepEqual(api.held, [id]);
+  assert.deepEqual(api.held, [{ session: 'session', id }]);
   assert.equal(transcript.editing.id, id);
-  assert.equal(draft.text, 'fix the parser');
+  assert.equal(transcript.editing.draft.text, 'fix the parser');
+  assert.equal(draft.text, 'half typed');
   await transcript.saveEdit('fix the lexer', [], []);
   assert.deepEqual(api.edits.at(-1), {
+    session: 'session',
     id,
     text: 'fix the lexer',
     images: [],
@@ -855,7 +866,7 @@ test('submitting an empty edit cancels the queued message', async () => {
   const { transcript, id, draft } = await queuedSend('drop me');
   await transcript.beginEdit(id);
   await transcript.saveEdit('', [], []);
-  assert.deepEqual(api.drops, [id]);
+  assert.deepEqual(api.drops, [{ session: 'session', id }]);
   assert.equal(transcript.pending.length, 0);
   assert.equal(transcript.editing, null);
   assert.equal(draft.text, '');
@@ -887,7 +898,80 @@ test('an edit refused as already read keeps what was typed as a draft', async ()
   await transcript.saveEdit('my correction', [], []);
   assert.equal(transcript.editing, null);
   assert.match(draft.text, /my correction/);
-  assert.match(draft.notice, /already read/);
+  assert.match(draft.notice, /no longer waiting/);
+});
+
+test('a pending hold admits only one edit and releases a late hold after detach', async () => {
+  api.reset([]);
+  api.failEdits(null, null, null);
+  const original = await queuedSend('original', 'source');
+  const other = await queuedSend('unrelated', 'destination');
+  const hold = Promise.withResolvers();
+  api.answerEdits(() => hold.promise, null);
+  const opening = original.transcript.beginEdit(original.id);
+  void original.transcript.beginEdit(original.id);
+  original.draft.text = 'typed while waiting';
+  other.draft.text = 'other session';
+  original.transcript.detach();
+  hold.resolve({ lease_ms: 30000 });
+  await opening;
+  assert.deepEqual(api.held, [{ session: 'source', id: original.id }]);
+  assert.deepEqual(api.released, [{ session: 'source', id: original.id }]);
+  assert.equal(original.transcript.editing, null);
+  assert.equal(original.draft.text, 'typed while waiting');
+  assert.equal(other.draft.text, 'other session');
+});
+
+test('a late save failure restores the edit to its own session after detach', async () => {
+  api.reset([]);
+  api.failEdits(null, null, null);
+  const { transcript, id, draft } = await queuedSend('original', 'source');
+  draft.text = 'ordinary draft';
+  await transcript.beginEdit(id);
+  const answer = Promise.withResolvers();
+  api.answerEdits(null, () => answer.promise);
+  const saving = transcript.saveEdit('correction', [], []);
+  void transcript.saveEdit('duplicate', [], []);
+  transcript.cancelEdit();
+  transcript.detach();
+  draft.text = 'continued in a reopened source chat';
+  answer.reject(new Error('connection lost'));
+  await saving;
+  assert.deepEqual(
+    api.edits.map(({ session, text }) => [session, text]),
+    [['source', 'correction']],
+  );
+  assert.equal(draft.text, 'continued in a reopened source chat\n\ncorrection');
+  assert.match(draft.notice, /connection lost/);
+  assert.equal(transcript.editing, null);
+});
+
+test('save waits for an in-flight renewal of the same input', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  api.reset([]);
+  api.failEdits(null, null, null);
+  const { transcript, id, draft } = await queuedSend('original', 'renewing');
+  draft.text = 'ordinary';
+  const renewal = Promise.withResolvers();
+  api.answerEdits(
+    () => (api.held.length === 1 ? { lease_ms: 3000 } : renewal.promise),
+    null,
+  );
+  await transcript.beginEdit(id);
+  transcript.editing.draft.text = 'corrected';
+  t.mock.timers.tick(1000);
+  const saving = transcript.saveEdit('corrected', [], []);
+  await Promise.resolve();
+  assert.equal(transcript.editPending, 'saving');
+  assert.equal(transcript.editing.draft.text, 'corrected');
+  assert.equal(api.edits.length, 0);
+  renewal.resolve({ lease_ms: 3000 });
+  await saving;
+  t.mock.timers.tick(10000);
+  assert.equal(api.held.length, 2);
+  assert.equal(api.edits.length, 1);
+  assert.equal(transcript.editPending, null);
+  assert.equal(draft.text, 'ordinary');
 });
 
 test('user blocks keep mail sender metadata and do not carry user read receipts', async () => {
