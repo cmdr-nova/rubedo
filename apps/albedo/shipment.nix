@@ -9,6 +9,7 @@
   bash,
   coreutils,
   ripgrep,
+  openssh,
   makeWrapper,
   chrome-headless-shell,
   render,
@@ -61,7 +62,8 @@ in
       makeWrapper $out/lib/albedo/albedo/priv/bin/albedo-daemon $out/bin/albedo-daemon \
         --add-flags "$out/lib/albedo/entrypoint.sh run" \
         --set-default ALBEDO_BUILD $out/bin/albedo-daemon \
-        --prefix PATH : ${lib.makeBinPath [erlang python311 bash coreutils ripgrep render chrome-headless-shell]}
+        --prefix PATH : ${lib.makeBinPath [erlang python311 bash coreutils ripgrep render chrome-headless-shell]} \
+        --suffix PATH : ${lib.makeBinPath [openssh]}
       runHook postInstall
     '';
     # Sealed last: fixup rewrites shebangs and strips files under priv.
