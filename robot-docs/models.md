@@ -252,6 +252,12 @@ A model listed on several endpoints keeps the route its family usually takes
 when that is among them. Before a list has been fetched, or for a model it does
 not name, the family decides.
 
+For the same endpoint it writes `github-copilot-facts-<hash>.json`: each row's
+window, output limit and reasoning levels, which overrule models.dev's (the
+shared catalog lags the seat) and describe a model models.dev has no row for.
+Without them a model has no window to compact against, and a session inheriting
+its profile's level is refused (clients report the model as not accepted).
+
 Codex reads `codex-models.json` from the correctly encoded home path. If that
 file is absent, it checks the legacy path that treated UTF-8 bytes as Unicode
 codepoints and validates the cache before copying its bytes to the canonical

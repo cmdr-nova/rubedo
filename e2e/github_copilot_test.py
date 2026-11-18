@@ -15,6 +15,7 @@ import time
 import unittest
 import urllib.parse
 
+from acp_support import AcpClient
 from github_copilot_support import ACCESS_TOKEN, COPILOT_TOKEN, Github
 from harness import (
     Albedo,
@@ -30,6 +31,8 @@ from harness import (
 )
 
 CHAT_MODEL = "gemini-3.7-flash"
+FRESH_MODEL = "mai-code-2"  # models.dev has no row for it
+OVERLAY_MODEL = "gemini-3.8-flash"  # models.dev describes it differently
 # A name the families would send to /responses, which its list serves on
 # /chat/completions only.
 LISTED_CHAT_MODEL = "grok-code-chat"
@@ -77,6 +80,35 @@ API_MODELS = {
             },
         },
         {
+            "id": FRESH_MODEL,
+            "name": "MAI Code 2",
+            "model_picker_enabled": True,
+            "supported_endpoints": ["/chat/completions", "/responses"],
+            "capabilities": {
+                "family": "mai",
+                "limits": {
+                    "max_context_window_tokens": 1050000,
+                    "max_output_tokens": 128000,
+                },
+                "supports": {
+                    "tool_calls": True,
+                    "reasoning_effort": ["low", "medium", "high", "xhigh", "max"],
+                },
+            },
+        },
+        {
+            "id": OVERLAY_MODEL,
+            "model_picker_enabled": True,
+            "supported_endpoints": ["/chat/completions"],
+            "capabilities": {
+                "limits": {
+                    "max_context_window_tokens": 1048576,
+                    "max_output_tokens": 65536,
+                },
+                "supports": {"tool_calls": True, "reasoning_effort": ["low", "high"]},
+            },
+        },
+        {
             "id": LISTED_CHAT_MODEL,
             "name": "Grok Code",
             "version": "2026-07-15",
@@ -114,9 +146,20 @@ MODELS_DEV = {
                 "id": RESPONSES_MODEL,
                 "limit": {"context": 400000, "output": 128000},
             },
+            OVERLAY_MODEL: {
+                "id": OVERLAY_MODEL,
+                "limit": {"context": 1000000, "output": 64000},
+                "reasoning_options": [
+                    {"type": "effort", "values": ["low", "medium", "high"]}
+                ],
+            },
             MESSAGES_MODEL: {
                 "id": MESSAGES_MODEL,
                 "limit": {"context": 200000, "output": 64000},
+                # The profile's saved level must be valid on the starting model.
+                "reasoning_options": [
+                    {"type": "effort", "values": ["low", "medium", "high"]}
+                ],
             },
         },
     }
@@ -168,20 +211,21 @@ class GithubCopilotTests(unittest.TestCase):
             self.github.seen.clear()
             self.github.authorized = False
 
-    def start(self, model, replies, *, token="github-fixture-seed"):
+    def start(self, model, replies, *, token="github-fixture-seed", effort=None):
         """A Copilot profile pinned at `model` over a scripted Copilot API."""
         provider = Provider(scripting(list(replies)), catalog=API_MODELS)
         self.addCleanup(provider.close)
+        profile = {
+            "extension": "github-copilot",
+            "baseUrl": provider.url,
+            "model": model,
+            "protocol": "chat_completions",
+        }
+        if effort:
+            profile["effort"] = effort
         app = Albedo(
             provider,
-            providers={
-                "copilot": {
-                    "extension": "github-copilot",
-                    "baseUrl": provider.url,
-                    "model": model,
-                    "protocol": "chat_completions",
-                }
-            },
+            providers={"copilot": profile},
             prepare=self.prepare,
         )
         app.__enter__()
@@ -472,6 +516,83 @@ class GithubCopilotTests(unittest.TestCase):
         self.assertEqual(usage["spent"]["basis"], "counted")
         self.assertAlmostEqual(usage["spent"]["usd"], 0.0042)
 
+    def test_a_model_only_the_accounts_list_describes_is_listed_and_selectable(self):
+        """The account's list describes a model models.dev lacks, overrules it
+        where they differ, and admits the model under a profile's saved level.
+        Without those facts the write answers -32602, which an editor reports as
+        "The agent did not accept the model".
+        """
+        app, provider = self.start(
+            MESSAGES_MODEL,
+            [text("from mai")],
+            token="github-fixture-listed",
+            effort="high",
+        )
+        endpoint = urllib.parse.quote(provider.url, safe="")
+        with app.api(
+            f"/models?provider=github-copilot&endpoint={endpoint}"
+        ) as response:
+            listed = {item["id"]: item for item in json.load(response)["items"]}
+        fresh = listed[FRESH_MODEL]
+        self.assertEqual(fresh["default_context_tokens"], 1050000)
+        self.assertEqual(fresh["max_output_tokens"], 128000)
+        self.assertEqual(
+            [effort["id"] for effort in fresh["efforts"]],
+            ["low", "medium", "high", "xhigh", "max"],
+        )
+        self.assertIn("the account's model list", fresh["source"])
+        # The list wins where both describe a model.
+        overlay = listed[OVERLAY_MODEL]
+        self.assertEqual(overlay["default_context_tokens"], 1048576)
+        self.assertEqual(overlay["max_output_tokens"], 65536)
+        self.assertEqual(
+            [effort["id"] for effort in overlay["efforts"]], ["low", "high"]
+        )
+
+        client = AcpClient(app.env)
+        self.addCleanup(client.kill)
+        self.acp(client, "initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+        created = self.acp(
+            client, "session/new", {"cwd": str(app.workspace), "mcpServers": []}
+        )
+        offered = [
+            choice["value"]
+            for option in created["configOptions"]
+            if option["id"] == "model"
+            for choice in option["options"]
+        ]
+        target = [value for value in offered if value.rsplit("/", 1)[-1] == FRESH_MODEL]
+        self.assertEqual(len(target), 1, offered)
+        # The switch a saved profile level used to be refused for.
+        self.acp(
+            client,
+            "session/set_config_option",
+            {
+                "sessionId": created["sessionId"],
+                "configId": "model",
+                "value": target[0],
+            },
+        )
+        turn = self.acp(
+            client,
+            "session/prompt",
+            {
+                "sessionId": created["sessionId"],
+                "prompt": [{"type": "text", "text": "hello"}],
+            },
+        )
+        self.assertEqual(turn["stopReason"], "end_turn")
+        [request] = provider.requests
+        # Its route, at the profile's level.
+        self.assertTrue(request["path"].endswith("/responses"), request["path"])
+        self.assertEqual(request["request"]["reasoning"]["effort"], "high")
+
+    def acp(self, client, method, params):
+        """An exchange the editor accepts; an error is the refusal it shows."""
+        response = client.request(method, params).response
+        self.assertNotIn("error", response, response)
+        return response.get("result") or {}
+
     def test_the_picker_lists_only_the_models_the_account_may_pick(self):
         app, provider = self.start(CHAT_MODEL, [])
         endpoint = urllib.parse.quote(provider.url, safe="")
@@ -481,7 +602,16 @@ class GithubCopilotTests(unittest.TestCase):
             listed = json.load(response)
         self.assertEqual(
             sorted(item["id"] for item in listed["items"]),
-            sorted([CHAT_MODEL, RESPONSES_MODEL, MESSAGES_MODEL, LISTED_CHAT_MODEL]),
+            sorted(
+                [
+                    CHAT_MODEL,
+                    RESPONSES_MODEL,
+                    MESSAGES_MODEL,
+                    FRESH_MODEL,
+                    OVERLAY_MODEL,
+                    LISTED_CHAT_MODEL,
+                ]
+            ),
         )
 
     @exclusive
