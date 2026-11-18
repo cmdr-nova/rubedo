@@ -28,7 +28,13 @@
   "media_input_test.py",
   "photon_test.py",
 ]
+"apps/albedo/src/albedo/session/session_shake.gleam" = ["media_input_test.py"]
 "apps/albedo/src/albedo/runtime/media_copies.gleam" = ["media_input_test.py"]
+"apps/albedo/src/albedo/storage/images.gleam" = [
+  "media_input_test.py",
+  "compaction_test.py",
+  "image_limits_test.py",
+]
 "apps/albedo/src/albedo/lifecycle/host_install.gleam" = [
   "standby_test.py",
   "discord_test.py",

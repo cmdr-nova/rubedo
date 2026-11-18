@@ -4023,6 +4023,113 @@ paths:
             type: string
       x-albedo-audience: client
       x-albedo-recovery: safe-read
+  /sessions/{session_id}/media:
+    get:
+      operationId: getSessionMedia
+      summary: List the pictures and clips a session's history holds
+      tags:
+        - sessions
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionMedia'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+      description:
+        Each stored picture or clip once, by the first hex digits of its payload
+        hash, with every row that shows it. `clips_held` is the base64 bytes of
+        the clips the session's next request carries, as its model is sent them,
+        which `clip_budget` bounds; null when the session has no provider.
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+      x-albedo-audience: client
+      x-albedo-recovery: safe-read
+      x-albedo-problem-codes:
+        - shake_refused
+        - session_not_found
+        - request_unavailable
+  /sessions/{session_id}/media/shake:
+    post:
+      operationId: shakeSessionMedia
+      summary: Drop pictures and clips from a session's history
+      tags:
+        - sessions
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionMedia'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+      description:
+        Removes what `media` names from every row and cell result of the
+        session, which keep their text and gain a marker such as `[audio/wav
+        clip removed by shake]`, and deletes payloads no other session names.
+        Earlier messages change, so the next request misses the provider's
+        prompt cache once. A running turn goes on with the new history from its
+        next request. An unknown or ambiguous id, or a session compacting, is
+        refused with 409 shake_refused.
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShakeRequest'
+        description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
+      x-albedo-audience: client
+      x-albedo-recovery: no-automatic-replay
+      x-albedo-problem-codes:
+        - invalid_request
+        - shake_refused
+        - session_not_found
+        - request_unavailable
   /sessions/{session_id}/reload:
     post:
       operationId: reloadSession
@@ -14028,7 +14135,8 @@ components:
         headers and provider constraints are validated before admission. A clip
         of a type the session's model does not read is refused with 409
         image_rejected. Clips that would take what the session's next request
-        carries past 64 MiB of clips are refused with 409 media_budget.
+        carries past 64 MiB of clips are refused with 409 media_budget; the
+        shake route frees room.
       required: [mime_type, data]
       additionalProperties: false
     UploadReference:
@@ -16233,6 +16341,71 @@ components:
             - $ref: '#/components/schemas/SafeReason'
             - type: 'null'
       required: [state, failure]
+      additionalProperties: false
+    ShakeRequest:
+      type: object
+      properties:
+        media:
+          type: string
+          maxLength: 4096
+          description:
+            Kinds (audio, video, image, all) and ids from the listing, separated
+            by spaces or commas.
+      required: [media]
+      additionalProperties: false
+    SessionMediaItem:
+      type: object
+      properties:
+        id:
+          type: string
+          description:
+            The first hex digits of the payload hash, at least 8 and as many as
+            tell the session's payloads apart.
+        kind:
+          type: string
+          enum: [audio, video, image]
+        mime_type:
+          type: string
+        bytes:
+          type: integer
+          minimum: 0
+        places:
+          type: array
+          items:
+            type: object
+            properties:
+              row:
+                type: integer
+              from:
+                type: string
+                enum: [message, tool_result]
+              call_id:
+                type: [string, 'null']
+            required: [row, from, call_id]
+            additionalProperties: false
+      required: [id, kind, mime_type, bytes, places]
+      additionalProperties: false
+    SessionMedia:
+      type: object
+      properties:
+        media:
+          type: array
+          items:
+            $ref: '#/components/schemas/SessionMediaItem'
+        clips_held:
+          type: [integer, 'null']
+        clip_budget:
+          type: integer
+        message:
+          type: string
+        shaken:
+          type: array
+          items:
+            $ref: '#/components/schemas/SessionMediaItem'
+        rows:
+          type: integer
+          minimum: 0
+      required: [media, clips_held, clip_budget, message]
       additionalProperties: false
     ReloadRequest:
       type: object

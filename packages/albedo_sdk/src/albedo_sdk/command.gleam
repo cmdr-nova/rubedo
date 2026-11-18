@@ -98,6 +98,7 @@ pub type StateOp {
   ContextSummary
   /// Compact now; a named strategy first becomes the session's own.
   Compact(strategy: Option(String))
+  Shake(selectors: List(String))
   ContextPage(section: String, page: Int)
   Submit(display: String, text: String, client: String)
   Refresh
@@ -149,7 +150,8 @@ pub type StateOp {
 /// - Reading, dropping, or ordering the session's queue of letters needs
 ///   `Correspondence`.
 /// - Reading its context, its kernel, or its jobs, whose answers carry what
-///   the session ran and its output, needs `History`.
+///   the session ran and its output, and listing or shaking the media its
+///   history holds, need `History`.
 /// - Setting or reporting its settings, driving its turn, and starting,
 ///   stopping, or replacing its kernel or jobs, which answer no output, need
 ///   nothing more.
@@ -157,8 +159,11 @@ pub fn other_session_needs(op: StateOp) -> Option(Capability) {
   case op {
     QueueRead(..) | QueueDrop(..) | QueueArrange(..) ->
       Some(capability.Correspondence)
-    ContextSummary | ContextPage(..) | KernelJobs(..) | KernelRead(..) ->
-      Some(capability.History)
+    ContextSummary
+    | ContextPage(..)
+    | Shake(..)
+    | KernelJobs(..)
+    | KernelRead(..) -> Some(capability.History)
     ModelGet
     | ModelSelect(..)
     | EffortGet
@@ -198,6 +203,7 @@ pub fn operation_name(op: StateOp) -> String {
     NameSuggest(..) -> "NameSuggest"
     ContextSummary -> "ContextSummary"
     Compact(..) -> "Compact"
+    Shake(..) -> "Shake"
     ContextPage(..) -> "ContextPage"
     Submit(..) -> "Submit"
     Refresh -> "Refresh"

@@ -80,6 +80,26 @@ pub fn elide_images(bytes: BitArray) -> Result(BitArray, Nil) {
   }
 }
 
+/// Error(Nil) means `drop` removed nothing.
+pub fn drop_images(
+  bytes: BitArray,
+  drop: fn(List(types.Image)) -> Result(#(List(types.Image), String), Nil),
+) -> Result(BitArray, Nil) {
+  case unpack(bytes, fn(_) { Error(Nil) }) {
+    Ok(Ok(outcome)) -> {
+      use #(kept, markers) <- result.map(drop(outcome.images))
+      pack(Ok(
+        python.Outcome(
+          ..outcome,
+          output: outcome.output <> markers,
+          images: kept,
+        ),
+      ))
+    }
+    _ -> Error(Nil)
+  }
+}
+
 /// Whether a stored cell holds an inline image, the only kind a migration
 /// rewrites. Stored references need no work.
 pub fn has_inline_image(bytes: BitArray) -> Bool {

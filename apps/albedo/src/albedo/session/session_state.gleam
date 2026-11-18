@@ -95,6 +95,9 @@ pub type State(message) {
     spent: Option(types.Cost),
     activity: turn.Activity,
     pending_switch: Option(PendingSwitch),
+    history_rewritten: Bool,
+    /// a retry resends the request already built, which can still read these.
+    shaken: List(String),
     /// Admitted inputs whose receipts the store has not committed yet.
     admitting: Int,
     /// The run ended and its end is being committed; it holds the session

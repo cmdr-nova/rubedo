@@ -7,7 +7,7 @@ import albedo_sdk/command.{
   type Command, type Invocation, Accounts, Argument, Command, Compact,
   CompactAtGet, CompactAtSet, ContextPage, ContextSummary, Data, EffortGet,
   EffortSelect, ModelCall, ModelGet, ModelSelect, NameGet, NameSelect,
-  NameSuggest, Refresh, ReloadCatalogs, UserCall,
+  NameSuggest, Refresh, ReloadCatalogs, Shake, UserCall,
 }
 import albedo_sdk/context_limits
 import albedo_sdk/extension
@@ -31,6 +31,7 @@ pub fn extension() -> extension.Extension {
         reload(),
         context_inspect(),
         compact(),
+        shake(),
         compact_at(),
         raise_cap(),
         effort(),
@@ -350,6 +351,34 @@ fn compact() -> Command(Invocation) {
           state(ctx, Compact(option.from_result(dict.get(args, "strategy"))))
           |> result.map(Data)
       }
+    },
+  )
+}
+
+fn shake() -> Command(Invocation) {
+  Command(
+    "/shake",
+    "List the pictures and audio and video clips this session's history holds, or drop some from it for good: by kind (audio, video, image, all) or by id. A request carries at most 64 MiB of clips, so new ones are refused once the history holds that much. Dropping changes earlier messages, a one-time break of the provider's prompt cache.",
+    [
+      Argument(
+        "media",
+        "audio, video, image, all, or ids from the listing, separated by spaces; omit to list",
+        False,
+        ["audio", "video", "image", "all"],
+      ),
+    ],
+    True,
+    False,
+    False,
+    None,
+    fn(ctx: Invocation, _caller, args) {
+      let selectors =
+        dict.get(args, "media")
+        |> result.unwrap("")
+        |> string.replace(",", " ")
+        |> string.split(" ")
+        |> list.filter(fn(word) { word != "" })
+      state(ctx, Shake(selectors)) |> result.map(Data)
     },
   )
 }

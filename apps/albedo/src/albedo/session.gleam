@@ -55,6 +55,7 @@ import albedo/session/session_prompt
 import albedo/session/session_provider
 import albedo/session/session_run
 import albedo/session/session_salvage
+import albedo/session/session_shake
 import albedo/session/session_side_question
 import albedo/session/session_state
 import albedo/session/session_submission
@@ -295,7 +296,8 @@ pub type Message {
   /// A move of this session finished; the words name where it went.
   MovedAway(String)
   SwitchModel(String, String, String, Subject(Result(Bool, String)))
-  RequestBoundary(String, Subject(Result(Option(loop.Selection), String)))
+  RequestBoundary(String, Subject(Result(loop.Refresh, String)))
+  ShakeMedia(List(String), Subject(Result(json.Json, String)))
   ChangeConfiguration(
     session_configuration.Version,
     session_configuration.Patch,
@@ -781,6 +783,8 @@ pub fn start(
         pending_switch: option.map(saved_switch, fn(p) {
           session_state.PendingSwitch(p.0, p.1, p.2)
         }),
+        history_rewritten: False,
+        shaken: [],
         admitting: 0,
         finishing: False,
         pending_agent_close: None,
@@ -2056,6 +2060,10 @@ fn handle(
       actor.continue(
         session_state.State(..session_naming.cancel(state), moved: Some(detail)),
       )
+    ShakeMedia(selectors, reply) -> {
+      let #(state, shaken) = session_shake.shake(state, selectors)
+      answer(state, reply, shaken)
+    }
     SwitchModel(caller, provider, model, reply) -> {
       let #(state, changed) =
         session_switch.queue(state, caller, provider, model)
@@ -2065,8 +2073,14 @@ fn handle(
       case turn.live(state.activity, id) {
         False -> answer(state, reply, Error("stale run"))
         True -> {
-          let #(state, selection) = session_switch.apply_pending(state)
-          answer(arm_rest(state, id), reply, Ok(selection))
+          let #(state, refreshed) = case session_switch.apply_pending(state) {
+            #(state, Some(selection)) -> #(
+              session_state.State(..state, history_rewritten: False),
+              Ok(loop.Switched(selection)),
+            )
+            #(state, None) -> session_shake.reloaded(state)
+          }
+          answer(arm_rest(session_shake.release(state), id), reply, refreshed)
         }
       }
     }
@@ -4026,6 +4040,8 @@ fn command_op(
         ])
       })
       |> result.map_error(command.Other)
+    command.Shake(selectors) ->
+      shake(session, selectors) |> result.map_error(command.Other)
     command.Refresh ->
       reload(session)
       |> result.map(fn(reloaded) {
@@ -5029,6 +5045,15 @@ fn elide_compacted_images(state: State) -> State {
   }
 }
 
+pub fn shake(
+  session: Session,
+  selectors: List(String),
+) -> Result(json.Json, String) {
+  actor_call.try_call(session, 60_000, ShakeMedia(selectors, _))
+  |> result.replace_error("the session did not answer")
+  |> result.flatten
+}
+
 /// Wait for the compaction worker's observed outcome without retrying the action.
 pub fn compact_session(
   session: Session,
@@ -5420,6 +5445,7 @@ fn finish_turn(
   let outcome =
     failure |> result.map_error(loop.failure_message) |> result.replace(Nil)
   process.demonitor_process(run.monitor)
+  let state = session_shake.release(state)
   // A session closing for deletion keeps nothing of the turn.
   let state = case run.work, run.cancelled, outcome {
     _, _, _ if state.closing -> state

@@ -175,7 +175,7 @@ fn run_case(hold_by_hook: Bool, empty_after_reset: Bool) -> #(Int, Int) {
       fn(_) { Ok(#(1, [])) },
       0,
       0,
-      fn() { Ok(None) },
+      fn() { Ok(loop.Unchanged) },
       fn() { turn.quieted(stop) },
       fn() { turn.quieted(stop) },
       fn() { turn.unquiet(stop) },

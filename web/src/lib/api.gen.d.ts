@@ -1127,6 +1127,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the pictures and clips a session's history holds
+         * @description Each stored picture or clip once, by the first hex digits of its payload hash, with every row that shows it. `clips_held` is the base64 bytes of the clips the session's next request carries, as its model is sent them, which `clip_budget` bounds; null when the session has no provider.
+         */
+        get: operations["getSessionMedia"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/media/shake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Drop pictures and clips from a session's history
+         * @description Removes what `media` names from every row and cell result of the session, which keep their text and gain a marker such as `[audio/wav clip removed by shake]`, and deletes payloads no other session names. Earlier messages change, so the next request misses the provider's prompt cache once. A running turn goes on with the new history from its next request. An unknown or ambiguous id, or a session compacting, is refused with 409 shake_refused.
+         */
+        post: operations["shakeSessionMedia"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/reload": {
         parameters: {
             query?: never;
@@ -4460,7 +4500,7 @@ export interface components {
             kind: "acp_prompt";
             blocks: components["schemas"]["ACPPromptBlock"][];
         };
-        /** @description Strict base64 of a picture, or of a whole audio or video clip; decoded headers and provider constraints are validated before admission. A clip of a type the session's model does not read is refused with 409 image_rejected. Clips that would take what the session's next request carries past 64 MiB of clips are refused with 409 media_budget. */
+        /** @description Strict base64 of a picture, or of a whole audio or video clip; decoded headers and provider constraints are validated before admission. A clip of a type the session's model does not read is refused with 409 image_rejected. Clips that would take what the session's next request carries past 64 MiB of clips are refused with 409 media_budget; the shake route frees room. */
         ImageUpload: {
             /** @enum {string} */
             mime_type: "image/png" | "image/jpeg" | "image/webp" | "audio/wav" | "audio/mpeg" | "audio/aac" | "audio/flac" | "audio/ogg" | "audio/mp4" | "video/mp4" | "video/webm";
@@ -5218,6 +5258,32 @@ export interface components {
             /** @enum {string} */
             state: "refreshed" | "failed";
             failure: components["schemas"]["SafeReason"] | null;
+        };
+        ShakeRequest: {
+            /** @description Kinds (audio, video, image, all) and ids from the listing, separated by spaces or commas. */
+            media: string;
+        };
+        SessionMediaItem: {
+            /** @description The first hex digits of the payload hash, at least 8 and as many as tell the session's payloads apart. */
+            id: string;
+            /** @enum {string} */
+            kind: "audio" | "video" | "image";
+            mime_type: string;
+            bytes: number;
+            places: {
+                row: number;
+                /** @enum {string} */
+                from: "message" | "tool_result";
+                call_id: string | null;
+            }[];
+        };
+        SessionMedia: {
+            media: components["schemas"]["SessionMediaItem"][];
+            clips_held: number | null;
+            clip_budget: number;
+            message: string;
+            shaken?: components["schemas"]["SessionMediaItem"][];
+            rows?: number;
         };
         ReloadRequest: {
             /**
@@ -9411,6 +9477,73 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+        };
+    };
+    getSessionMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionMedia"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            409: components["responses"]["Problem409"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    shakeSessionMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+            };
+            cookie?: never;
+        };
+        /** @description UTF-8 JSON; duplicate keys and unknown fields are rejected. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShakeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionMedia"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            409: components["responses"]["Problem409"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            503: components["responses"]["Problem503"];
         };
     };
     reloadSession: {

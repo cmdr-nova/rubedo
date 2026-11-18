@@ -1261,6 +1261,7 @@ fn every_operation() -> List(command.StateOp) {
     command.Accounts,
     command.KernelRead(fn(_) { Ok(json.null()) }),
     command.ExtensionChanged("/extensions/example"),
+    command.Shake([]),
   ]
 }
 
@@ -1294,6 +1295,7 @@ fn sample_index(op: command.StateOp) -> Int {
     command.Accounts -> 25
     command.KernelRead(..) -> 26
     command.ExtensionChanged(..) -> 27
+    command.Shake(..) -> 28
   }
 }
 

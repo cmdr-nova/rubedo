@@ -206,6 +206,52 @@ encodes run at once across the daemon, each copy taking the slot its key hashes
 to, since a model switch can ask for a copy of every clip in history. A request
 that waits past twice the deadline sends the original.
 
+## Shake
+
+`/shake` drops media from a session's history for good, and the model calls it
+as `await commands.shake(...)`. Without a selector it lists each stored picture
+and clip once: an id of the first 8 hex digits of its payload hash, or more when
+two payloads share them, its kind, MIME type, size, and every row that shows it,
+a message or a tool result. `clips_held` and `clip_budget` say how full the
+requests are. Selectors are `audio`, `video`, `image`, `all`, or ids; one id
+names every row that shows the same bytes. An unknown or ambiguous id is refused
+and names the candidates. Clients reach it through
+`GET /sessions/{session_id}/media` and
+`POST /sessions/{session_id}/media/shake`; a refusal is 409 `shake_refused`.
+
+[`storage/images.shake`](../apps/albedo/src/albedo/storage/images.gleam)
+rewrites what shows the media in one transaction, the way compaction elides
+evicted tool images:
+
+- Each transcript row loses those images, and its text gains a marker for each,
+  such as `[audio/wav clip removed by shake]`. A message left with no images is
+  plain text.
+- Each Python cell result of the session loses them the same way.
+- A fit row scaled from a shaken picture, or from a copy such a row made,
+  becomes its note, so nothing keeps the scaled copies.
+- `images.release` then deletes the payloads, their thumbnails and their copies,
+  unless another row, pinned prompt or cell still names them. A fork keeps what
+  it shows until it is shaken too.
+
+[`session_shake`](../apps/albedo/src/albedo/session/session_shake.gleam) runs in
+the session actor. It drops the loaded history, so the next read loads the
+rewritten rows, and tells clients to read the session and its context again.
+While a turn runs, the turn goes on with the rewritten history from its next
+request: `RequestBoundary` answers `loop.Reloaded` with the reloaded entries.
+Until then a retry resends the request the step already built, which reads the
+shaken payloads, so the shake holds their release back (`State.shaken`) until
+that boundary or the turn's end. A daemon that stops in between keeps those
+payloads. A compaction, summary or background call reads the history without
+such a boundary, so a shake is refused while one runs.
+
+A shake changes earlier messages, so the next request misses the provider's
+prompt cache once; its answer says so. A saved compaction cut covers the user
+messages it summarized, uploads included. Shaking an upload a compaction already
+summarized changes that message, so the strategy finds the cut no longer matches
+and compacts again from the whole history. Tool results a compaction evicted
+have no images left to shake. The cut is a digest, never a payload reference, so
+it cannot keep a released payload alive or name one that is gone.
+
 ## The kernel
 
 `show_media(source, *sources)` attaches images and clips as bytes or paths,

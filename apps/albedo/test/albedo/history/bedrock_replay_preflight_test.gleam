@@ -182,6 +182,8 @@ fn state(home: String, host: runtime.Runtime) -> session_state.State(Nil) {
     spent: None,
     activity: turn.Resting,
     pending_switch: None,
+    history_rewritten: False,
+    shaken: [],
     admitting: 0,
     finishing: False,
     pending_agent_close: None,

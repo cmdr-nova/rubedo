@@ -85,8 +85,7 @@ pub type Messages(message) {
     finished: fn(String, Result(Option(String), loop.Failure)) -> message,
     collect: message,
     acquire: fn(String, Subject(Result(runtime.Session, String))) -> message,
-    boundary: fn(String, Subject(Result(Option(loop.Selection), String))) ->
-      message,
+    boundary: fn(String, Subject(Result(loop.Refresh, String))) -> message,
   )
 }
 
@@ -601,14 +600,18 @@ pub fn start(
           waiting: 30_000,
           sending: messages.boundary(run_id, _),
         )
-        |> result.map(
-          option.map(_, fn(selected) {
-            loop.Selection(
-              ..selected,
-              upstream: stoppable(selected.upstream, owner, stop),
-            )
-          }),
-        )
+        |> result.map(fn(refreshed) {
+          case refreshed {
+            loop.Switched(selected) ->
+              loop.Switched(
+                loop.Selection(
+                  ..selected,
+                  upstream: stoppable(selected.upstream, owner, stop),
+                ),
+              )
+            _ -> refreshed
+          }
+        })
       },
       {
         let exclusive = turn.exclusive(state.active_submissions)

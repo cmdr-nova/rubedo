@@ -23,6 +23,8 @@ import time
 import unittest
 import urllib.error
 
+from _imagegen_support import png
+from fake_provider import error
 from harness import (
     Albedo,
     Provider,
@@ -131,6 +133,7 @@ SHORT_MP3 = mp3(3)
 SHORT_MP3_DATA = base64.b64encode(SHORT_MP3).decode()
 # just under 20 MiB: two fill most of the 64 MiB budget as base64, a third won't fit.
 FULL_FRAMES = 50_000
+SHAKEN_WAV = "[audio/wav clip removed by shake]"
 FFMPEG = """#!/bin/sh
 tools=$(dirname "$0")
 printf '%s\\n' "$*" >> "$tools/calls"
@@ -283,6 +286,24 @@ class MediaInputTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as refused:
             call().close()
         return {"status": refused.exception.code, **json.load(refused.exception)}
+
+    def media(self, app: Albedo, session: str) -> dict:
+        with app.api(f"/sessions/{session}/media") as response:
+            return json.load(response)
+
+    def shake(self, app: Albedo, session: str, media: str):
+        return app.api(
+            f"/sessions/{session}/media/shake", {"media": media}, method="POST"
+        )
+
+    def stored(self, app: Albedo, data: bytes) -> bool:
+        """Whether the image store still holds the payload of `data`."""
+        digest = hashlib.sha256(base64.b64encode(data)).hexdigest()
+        with sqlite3.connect(app.home / "albedo.sqlite") as db:
+            [(count,)] = db.execute(
+                "SELECT count(*) FROM images WHERE hash=?", (digest,)
+            ).fetchall()
+        return count == 1
 
     def test_a_raw_upload_reaches_the_model_once(self) -> None:
         app, provider = self.start(GEMINI, lambda request: text("ok"))
@@ -952,6 +973,9 @@ class MediaInputTests(unittest.TestCase):
         refused = self.problem(lambda: self.send(app, session, "a third", uploads[2]))
         self.assertEqual((refused["status"], refused["code"]), (409, "media_budget"))
         self.assertIn("already hold 53 MiB of the 64 MiB", refused["detail"])
+        listed = self.media(app, session)
+        self.assertEqual(listed["clips_held"], 2 * len(base64.b64encode(full)))
+        self.assertEqual(listed["clip_budget"], 64 * 1024 * 1024)
 
         # past the kernel's check, the daemon holds the clip back itself.
         code = (
@@ -981,7 +1005,7 @@ class MediaInputTests(unittest.TestCase):
             )
         )
         adding = len(base64.b64encode(mp3(30_000))) / 2**20
-        room = (64 * 2**20 - 2 * len(base64.b64encode(full))) / 2**20
+        room = (64 * 2**20 - listed["clips_held"]) / 2**20
         self.assertIn(
             f"these clips take {adding:.1f} MiB as base64, and the session's next "
             f"request has room for {room:.1f} MiB more; await commands.shake()",
@@ -1072,6 +1096,139 @@ class MediaInputTests(unittest.TestCase):
         )
         refused = self.problem(lambda: self.attach(app, session, "audio/wav", WAV_DATA))
         self.assertEqual((refused["status"], refused["code"]), (409, "media_budget"))
+
+    def test_shake_drops_media_by_kind_and_by_id(self) -> None:
+        picture = png(2, 2)
+        show = (
+            "import base64\n"
+            f"show_media(base64.b64decode({WEBM_DATA!r}), base64.b64decode({WAV_DATA!r}))"
+        )
+        app, provider = self.start(
+            GEMINI,
+            lambda request: text("seen") if answered(request) else python(show),
+        )
+        session = app.session()
+        app.api(
+            f"/sessions/{session}/inputs/{operation_id()}",
+            {
+                "kind": "message",
+                "text": "look and listen",
+                "images": [
+                    {"mime_type": "audio/wav", "data": WAV_DATA},
+                    {
+                        "mime_type": "image/png",
+                        "data": base64.b64encode(picture).decode(),
+                    },
+                ],
+            },
+            method="PUT",
+        ).close()
+        app.idle(session)
+
+        listed = {item["mime_type"]: item for item in self.media(app, session)["media"]}
+        self.assertEqual(sorted(listed), ["audio/wav", "image/png", "video/webm"])
+        heard = listed["audio/wav"]
+        self.assertEqual(len(heard["id"]), 8)
+        self.assertEqual(
+            [place["from"] for place in heard["places"]], ["message", "tool_result"]
+        )
+        self.assertEqual(
+            self.refusal(lambda: self.shake(app, session, "0000ffff")),
+            (409, "shake_refused"),
+        )
+
+        with self.shake(app, session, "audio") as response:
+            shaken = json.load(response)
+        self.assertEqual([item["id"] for item in shaken["shaken"]], [heard["id"]])
+        self.assertEqual(shaken["rows"], 2)
+        self.assertIn("prompt cache", shaken["message"])
+        self.assertFalse(self.stored(app, WAV))
+        provider.script = lambda request: text("after")
+        app.prompt(session, "after the shake").close()
+        app.idle(session)
+        sent = asking(provider, "after the shake")[-1]
+        self.assertEqual(
+            sorted(mime for mime, _ in inline(sent)), ["image/png", "video/webm"]
+        )
+        self.assertEqual(json.dumps(sent).count(SHAKEN_WAV), 2)
+        history = json.dumps(app.history(session))
+        self.assertEqual(history.count(SHAKEN_WAV), 2)
+        self.assertNotIn('"audio/wav"', history)
+
+        # the fork still names the picture, so shaking it here keeps its payload.
+        checkpoint = [
+            entry["checkpoint_id"]
+            for entry in app.history(session)["items"]
+            if entry["kind"] == "user"
+        ][-1]
+        fork = operation_id()
+        app.api(
+            f"/sessions/{fork}",
+            {"kind": "fork", "source_session_id": session, "checkpoint_id": checkpoint},
+            method="PUT",
+            headers={"If-None-Match": "*"},
+        ).close()
+        self.shake(app, session, listed["image/png"]["id"]).close()
+        self.assertTrue(self.stored(app, picture))
+        self.assertIn(
+            "[image/png image removed by shake]", json.dumps(app.history(session))
+        )
+        self.shake(app, fork, "image").close()
+        self.assertFalse(self.stored(app, picture))
+        self.assertTrue(self.stored(app, WEBM))
+        self.assertEqual(
+            [item["mime_type"] for item in self.media(app, session)["media"]],
+            ["video/webm"],
+        )
+
+    def test_a_shake_between_attempts_leaves_the_retry_its_clip(self) -> None:
+        started, release = threading.Event(), threading.Event()
+        attempts = []
+
+        def script(request: dict):
+            attempts.append(request)
+            if len(attempts) == 1:
+                started.set()
+                release.wait(timeout=30)
+                return error(503)
+            return text("heard")
+
+        app, provider = self.start(GEMINI, script)
+        session = app.session()
+        self.attach(app, session, "audio/wav", WAV_DATA).close()
+        self.assertTrue(started.wait(timeout=30))
+        try:
+            with self.shake(app, session, "all") as response:
+                self.assertEqual(response.status, 200)
+        finally:
+            release.set()
+        snapshot = app.idle(session)
+        self.assertEqual(snapshot["status"]["phase"], "idle")
+        # the retry resends the request built before the shake.
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(inline(attempts[1]), [("audio/wav", WAV_DATA)])
+        history = json.dumps(app.history(session))
+        self.assertIn("heard", history)
+        self.assertIn(SHAKEN_WAV, history)
+        # with the turn over, nothing reads the payload.
+        self.assertFalse(self.stored(app, WAV))
+
+    def test_the_model_shakes_a_clip_out_of_its_own_turn(self) -> None:
+        shake = "print((await commands.shake('audio'))['message'])"
+        app, provider = self.start(
+            GEMINI,
+            lambda request: text("lighter") if answered(request) else python(shake),
+        )
+        session = app.session()
+        self.attach(app, session, "audio/wav", WAV_DATA).close()
+        app.idle(session)
+
+        before, after = asking(provider, "listen")
+        self.assertEqual(inline(before), [("audio/wav", WAV_DATA)])
+        # the turn's next request reads the history the shake rewrote.
+        self.assertEqual(inline(after), [])
+        self.assertIn(SHAKEN_WAV, json.dumps(after))
+        self.assertIn("Removed 1 audio clip(s)", json.dumps(after))
 
 
 if __name__ == "__main__":

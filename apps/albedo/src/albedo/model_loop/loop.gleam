@@ -58,6 +58,13 @@ pub type Selection {
   )
 }
 
+pub type Refresh {
+  Unchanged
+  Switched(Selection)
+  /// newest first, the same order as the turn's inputs.
+  Reloaded(inputs: List(transcript.Entry))
+}
+
 pub type Loop {
   Loop(
     model: String,
@@ -126,8 +133,7 @@ pub type Loop {
     spent: Int,
     /// Accepted timeouts already spent by this step, including salvaged attempts.
     accepted_timeouts: Int,
-    /// Returns the model switch a parent queued; `run` applies it before a request.
-    refresh: fn() -> Result(Option(Selection), String),
+    refresh: fn() -> Result(Refresh, String),
     /// Whether this step may finish without assistant text: an editor prompt,
     /// or a step the model ended quietly (`end_turn()`). Asked only when
     /// a step comes back empty.
@@ -302,10 +308,11 @@ pub fn run(
   step: Int,
 ) -> Result(Option(String), Failure) {
   use _ <- result.try(plain(checkpoint(state)))
-  use selection <- result.try(plain(state.refresh()))
-  let #(state, inputs) = case selection {
-    None -> #(state, inputs)
-    Some(selected) -> #(
+  use refreshed <- result.try(plain(state.refresh()))
+  let #(state, inputs) = case refreshed {
+    Unchanged -> #(state, inputs)
+    Reloaded(entries) -> #(Loop(..state, reported: None), entries)
+    Switched(selected) -> #(
       Loop(
         ..state,
         model: selected.model,

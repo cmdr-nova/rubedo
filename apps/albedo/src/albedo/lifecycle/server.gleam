@@ -957,6 +957,9 @@ fn daemon_route(
       http_resources.changes(registry, id, req)
     Post, ["sessions", id, "reload"] -> http_sessions.reload(registry, id, req)
     Post, ["sessions", id, "rewind"] -> http_sessions.rewind(registry, id, req)
+    Get, ["sessions", id, "media"] -> http_sessions.media(registry, id, req)
+    Post, ["sessions", id, "media", "shake"] ->
+      http_sessions.shake(registry, id, req)
     Post, ["sessions", id, "kernel", "upgrade"] ->
       http_sessions.upgrade(registry, id, req)
     Post, ["sessions", id, "kernel", "restart"] ->

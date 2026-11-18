@@ -234,6 +234,45 @@ pub fn commands() -> List(client.Command) {
       ),
     ),
     client.Command(
+      "/shake",
+      client.Read,
+      [],
+      client.Operation(
+        ..client.operation_defaults(
+          "getSessionMedia",
+          Get,
+          "/sessions/{session_id}/media",
+          200,
+        ),
+        path: [#("session_id", client.Session("/id"))],
+        result_schema: object_schema(["media", "clip_budget", "message"]),
+      ),
+    ),
+    client.Command(
+      "/shake",
+      client.Mutation,
+      [
+        field(
+          "media",
+          "Media",
+          True,
+          [],
+          "audio, video, image, all, or ids from the listing.",
+        ),
+      ],
+      client.Operation(
+        ..client.operation_defaults(
+          "shakeSessionMedia",
+          Post,
+          "/sessions/{session_id}/media/shake",
+          200,
+        ),
+        path: [#("session_id", client.Session("/id"))],
+        body: client.form_body(["media"]),
+        result_schema: object_schema(["media", "clip_budget", "message"]),
+      ),
+    ),
+    client.Command(
       "/raise-cap",
       client.Read,
       [],

@@ -1759,7 +1759,7 @@ type ImageMetadata struct {
 	Width     int64            `json:"width"`
 }
 
-// ImageUpload Strict base64 of a picture, or of a whole audio or video clip; decoded headers and provider constraints are validated before admission. A clip of a type the session's model does not read is refused with 409 image_rejected. Clips that would take what the session's next request carries past 64 MiB of clips are refused with 409 media_budget.
+// ImageUpload Strict base64 of a picture, or of a whole audio or video clip; decoded headers and provider constraints are validated before admission. A clip of a type the session's model does not read is refused with 409 image_rejected. Clips that would take what the session's next request carries past 64 MiB of clips are refused with 409 media_budget; the shake route frees room.
 type ImageUpload struct {
 	Data     string `json:"data"`
 	MimeType string `json:"mime_type"`
@@ -3525,6 +3525,31 @@ type SessionLocation struct {
 	User  *string `json:"user" nullable:"true"`
 }
 
+// SessionMedia defines model for SessionMedia.
+type SessionMedia struct {
+	ClipBudget int64              `json:"clip_budget"`
+	ClipsHeld  *int64             `json:"clips_held" nullable:"true"`
+	Media      []SessionMediaItem `json:"media"`
+	Message    string             `json:"message"`
+	Rows       *int64             `json:"rows,omitempty"`
+	Shaken     []SessionMediaItem `json:"shaken,omitempty"`
+}
+
+// SessionMediaItem defines model for SessionMediaItem.
+type SessionMediaItem struct {
+	Bytes int64 `json:"bytes"`
+
+	// ID The first hex digits of the payload hash, at least 8 and as many as tell the session's payloads apart.
+	ID       string `json:"id"`
+	Kind     string `json:"kind"`
+	MimeType string `json:"mime_type"`
+	Places   []struct {
+		CallID *string `json:"call_id" nullable:"true"`
+		From   string  `json:"from"`
+		Row    int64   `json:"row"`
+	} `json:"places"`
+}
+
 // SessionMessageEvent defines model for SessionMessageEvent.
 type SessionMessageEvent struct {
 	Data struct {
@@ -3887,6 +3912,12 @@ type SettingsPatch = json.RawMessage
 
 // SettingsRead defines model for SettingsRead.
 type SettingsRead = json.RawMessage
+
+// ShakeRequest defines model for ShakeRequest.
+type ShakeRequest struct {
+	// Media Kinds (audio, video, image, all) and ids from the listing, separated by spaces or commas.
+	Media string `json:"media"`
+}
 
 // ShellCommand defines model for ShellCommand.
 type ShellCommand struct {
@@ -5587,6 +5618,9 @@ type RestartKernelJSONRequestBody = EmptyRequest
 // UpgradeKernelJSONRequestBody defines body for UpgradeKernel for application/json ContentType.
 type UpgradeKernelJSONRequestBody = EmptyRequest
 
+// ShakeSessionMediaJSONRequestBody defines body for ShakeSessionMedia for application/json ContentType.
+type ShakeSessionMediaJSONRequestBody = ShakeRequest
+
 // MoveSessionToDaemonJSONRequestBody defines body for MoveSessionToDaemon for application/json ContentType.
 type MoveSessionToDaemonJSONRequestBody MoveSessionToDaemonJSONBody
 
@@ -7009,6 +7043,31 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /sessions/{session_id}/kernel/upgrade (the `UpgradeKernel` operationId).
 	UpgradeKernel(ctx context.Context, sessionID ID, body UpgradeKernelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetSessionMedia List the pictures and clips a session's history holds
+	//
+	// Each stored picture or clip once, by the first hex digits of its payload hash, with every row that shows it. `clips_held` is the base64 bytes of the clips the session's next request carries, as its model is sent them, which `clip_budget` bounds; null when the session has no provider.
+	//
+	// Corresponds with GET /sessions/{session_id}/media (the `GetSessionMedia` operationId).
+	GetSessionMedia(ctx context.Context, sessionID ID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ShakeSessionMediaWithBody Drop pictures and clips from a session's history
+	//
+	// Removes what `media` names from every row and cell result of the session, which keep their text and gain a marker such as `[audio/wav clip removed by shake]`, and deletes payloads no other session names. Earlier messages change, so the next request misses the provider's prompt cache once. A running turn goes on with the new history from its next request. An unknown or ambiguous id, or a session compacting, is refused with 409 shake_refused.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /sessions/{session_id}/media/shake (the `ShakeSessionMedia` operationId).
+	ShakeSessionMediaWithBody(ctx context.Context, sessionID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ShakeSessionMedia Drop pictures and clips from a session's history
+	//
+	// Removes what `media` names from every row and cell result of the session, which keep their text and gain a marker such as `[audio/wav clip removed by shake]`, and deletes payloads no other session names. Earlier messages change, so the next request misses the provider's prompt cache once. A running turn goes on with the new history from its next request. An unknown or ambiguous id, or a session compacting, is refused with 409 shake_refused.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /sessions/{session_id}/media/shake (the `ShakeSessionMedia` operationId).
+	ShakeSessionMedia(ctx context.Context, sessionID ID, body ShakeSessionMediaJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// MoveSessionToDaemonWithBody Move a session and its same-workspace descendants to another host's daemon
 	//
@@ -10439,6 +10498,61 @@ func (c *Client) UpgradeKernelWithBody(ctx context.Context, sessionID ID, conten
 // Corresponds with POST /sessions/{session_id}/kernel/upgrade (the `UpgradeKernel` operationId).
 func (c *Client) UpgradeKernel(ctx context.Context, sessionID ID, body UpgradeKernelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpgradeKernelRequest(c.Server, sessionID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetSessionMedia List the pictures and clips a session's history holds
+//
+// Each stored picture or clip once, by the first hex digits of its payload hash, with every row that shows it. `clips_held` is the base64 bytes of the clips the session's next request carries, as its model is sent them, which `clip_budget` bounds; null when the session has no provider.
+//
+// Corresponds with GET /sessions/{session_id}/media (the `GetSessionMedia` operationId).
+func (c *Client) GetSessionMedia(ctx context.Context, sessionID ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSessionMediaRequest(c.Server, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ShakeSessionMediaWithBody Drop pictures and clips from a session's history
+//
+// Removes what `media` names from every row and cell result of the session, which keep their text and gain a marker such as `[audio/wav clip removed by shake]`, and deletes payloads no other session names. Earlier messages change, so the next request misses the provider's prompt cache once. A running turn goes on with the new history from its next request. An unknown or ambiguous id, or a session compacting, is refused with 409 shake_refused.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /sessions/{session_id}/media/shake (the `ShakeSessionMedia` operationId).
+func (c *Client) ShakeSessionMediaWithBody(ctx context.Context, sessionID ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewShakeSessionMediaRequestWithBody(c.Server, sessionID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ShakeSessionMedia Drop pictures and clips from a session's history
+//
+// Removes what `media` names from every row and cell result of the session, which keep their text and gain a marker such as `[audio/wav clip removed by shake]`, and deletes payloads no other session names. Earlier messages change, so the next request misses the provider's prompt cache once. A running turn goes on with the new history from its next request. An unknown or ambiguous id, or a session compacting, is refused with 409 shake_refused.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /sessions/{session_id}/media/shake (the `ShakeSessionMedia` operationId).
+func (c *Client) ShakeSessionMedia(ctx context.Context, sessionID ID, body ShakeSessionMediaJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewShakeSessionMediaRequest(c.Server, sessionID, body)
 	if err != nil {
 		return nil, err
 	}
@@ -18221,6 +18335,87 @@ func NewUpgradeKernelRequestWithBody(server string, sessionID ID, contentType st
 	}
 
 	operationPath := fmt.Sprintf("/sessions/%s/kernel/upgrade", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetSessionMediaRequest constructs an http.Request for the GetSessionMedia method
+func NewGetSessionMediaRequest(server string, sessionID ID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/sessions/%s/media", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewShakeSessionMediaRequest calls the generic ShakeSessionMedia builder with application/json body
+func NewShakeSessionMediaRequest(server string, sessionID ID, body ShakeSessionMediaJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewShakeSessionMediaRequestWithBody(server, sessionID, "application/json", bodyReader)
+}
+
+// NewShakeSessionMediaRequestWithBody constructs an http.Request for the ShakeSessionMedia method, with any body, and a specified content type
+func NewShakeSessionMediaRequestWithBody(server string, sessionID ID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/sessions/%s/media/shake", pathParam0)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}

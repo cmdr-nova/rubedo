@@ -9,20 +9,25 @@
 //// and the copies of clips sent to models (`image_copies`) are derived from a
 //// payload and released with it.
 
+import albedo/history/image_fit
 import albedo/kernel/cell_codec
 import albedo/kernel/cell_storage
+import albedo/storage/operations
 import albedo_bytes/digest
 import albedo_clock
 import albedo_model as types
 import albedo_sdk/core_tables
 import albedo_sdk/image_codec
+import albedo_sdk/note
 import albedo_sdk/store
+import albedo_sdk/transcript
 import albedo_sdk/transcript_codec
 import gleam/bool
 import gleam/dynamic/decode
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
 import sqlight
 
 /// The partial index holds only legacy TEXT payloads, so the boot-time
@@ -395,6 +400,290 @@ fn elide_rows(
     list.flat_map(evicted, fn(row) { row.3 }) |> list.unique,
   ))
   Ok(list.length(evicted))
+}
+
+/// Where a session's history shows one stored picture or clip: the
+/// transcript row, and the call whose result it is, when it is one.
+pub type Place {
+  Place(seq: Int, call: Option(String))
+}
+
+/// One stored picture or clip a session's history shows, by payload hash,
+/// with every place that shows it, oldest first.
+pub type Media {
+  Media(
+    hash: String,
+    mime_type: String,
+    bytes: Int,
+    size: Int,
+    places: List(Place),
+  )
+}
+
+/// The stored pictures and clips a session's transcript shows, in the order
+/// they first appear. A fit row's scaled copy is not listed: it goes with the
+/// picture it was scaled from (`shake`).
+pub fn media(
+  ledger: store.Store,
+  session: String,
+) -> Result(List(Media), String) {
+  use rows <- result.map(store.read(
+    ledger,
+    "SELECT seq,payload FROM transcript WHERE session=? AND instr(payload,CAST('stored_data' AS BLOB))>0 AND row_class IS NOT 'image_fit' ORDER BY seq",
+    [sqlight.text(session)],
+    seq_payload(),
+  ))
+  rows
+  |> list.flat_map(fn(row) {
+    let #(call, images) = shown(row.1)
+    list.filter_map(images, fn(image) {
+      case types.image_data(image) {
+        types.StoredData(hash:, size:, ..) -> {
+          let #(mime_type, _, _, bytes) = types.image_meta(image)
+          Ok(Media(hash, mime_type, bytes, size, [Place(row.0, call)]))
+        }
+        types.InlineData(_) -> Error(Nil)
+      }
+    })
+  })
+  |> list.fold([], fn(found: List(Media), seen) {
+    case list.any(found, fn(media) { media.hash == seen.hash }) {
+      False -> [seen, ..found]
+      True ->
+        list.map(found, fn(media) {
+          case media.hash == seen.hash {
+            True ->
+              Media(..media, places: list.append(media.places, seen.places))
+            False -> media
+          }
+        })
+    }
+  })
+  |> list.reverse
+}
+
+/// The call a row answers, when it is a tool result, and the images it shows.
+fn shown(payload: BitArray) -> #(Option(String), List(types.Image)) {
+  case transcript_codec.unpack(payload, no_read) {
+    Ok(types.UserImage(_, images)) -> #(None, images)
+    Ok(types.ToolOutput(id, _, images)) -> #(Some(id), images)
+    _ -> #(None, [])
+  }
+}
+
+/// Drops the stored pictures and clips whose payload hashes are `hashes`
+/// from the session's history, the way compaction drops evicted tool images:
+/// each transcript row and Python cell that shows one keeps its text plus a
+/// marker naming what went, a fit row scaled from one becomes its plain note,
+/// and payloads nothing else names are released, so a fork keeps what it
+/// still shows. With `hold` none is released yet: a running turn's request
+/// may still read them (`release_unnamed`). Answers how many transcript rows
+/// changed and the payloads held back.
+pub fn shake(
+  ledger: store.Store,
+  session: String,
+  hashes: List(String),
+  hold: Bool,
+) -> Result(#(Int, List(String)), String) {
+  let drop = fn(images) {
+    shaken(images, fn(image) {
+      list.contains(hashes, types.image_identity(image))
+    })
+  }
+  store.query(ledger, fn(db) {
+    store.transaction(db, fn() {
+      use rows <- result.try(store.rows(
+        db,
+        "SELECT seq,payload FROM transcript WHERE session=? AND instr(payload,CAST('stored_data' AS BLOB))>0 AND row_class IS NOT 'image_fit'",
+        [sqlight.text(session)],
+        seq_payload(),
+      ))
+      let changed =
+        list.filter_map(rows, fn(row) {
+          shake_input(row.1, drop)
+          |> result.map(fn(shaken) { #(row.0, shaken) })
+        })
+      use _ <- result.try(
+        list.try_each(changed, fn(row) {
+          let #(seq, #(input, dropped, markers)) = row
+          use _ <- result.try(write(
+            db,
+            "transcript",
+            "seq",
+            sqlight.int(seq),
+            transcript_codec.pack(input),
+          ))
+          operations.shake_display(
+            db,
+            session,
+            seq,
+            list.map(dropped, fn(image) {
+              let #(mime_type, width, height, bytes) = types.image_meta(image)
+              operations.ImageMetadata(mime_type, width, height, bytes)
+            }),
+            markers,
+          )
+        }),
+      )
+      use fitted <- result.try(unfit(db, session, hashes))
+      use cells <- result.try(cell_storage.image_payloads_of(db, session))
+      use _ <- result.try(
+        list.try_each(cells, fn(cell) {
+          case
+            cell_codec.drop_images(cell.1, fn(images) {
+              drop(images)
+              |> result.map(fn(shaken) { #(shaken.kept, shaken.markers) })
+            })
+          {
+            Ok(shaken) -> cell_storage.write_payload(db, cell.0, shaken)
+            Error(Nil) -> Ok(Nil)
+          }
+        }),
+      )
+      let payloads = list.append(hashes, fitted.1)
+      let rows = list.length(changed) + fitted.0
+      case hold {
+        True -> Ok(#(rows, payloads))
+        False -> release(db, payloads) |> result.replace(#(rows, []))
+      }
+    })
+  })
+}
+
+/// Releases the payloads of `candidates` nothing names any more.
+pub fn release_unnamed(
+  ledger: store.Store,
+  candidates: List(String),
+) -> Result(Nil, String) {
+  store.query(ledger, fn(db) {
+    store.transaction(db, fn() { release(db, candidates) })
+  })
+}
+
+/// The row's input without the images `drop` leaves out, with their markers
+/// after its text, and the images and markers themselves; `Error` when it
+/// shows none of them.
+fn shake_input(
+  payload: BitArray,
+  drop: fn(List(types.Image)) -> Result(Shaken, Nil),
+) -> Result(#(types.Input, List(types.Image), String), Nil) {
+  case transcript_codec.unpack(payload, no_read) {
+    Ok(types.UserImage(text, images)) -> {
+      use Shaken(kept, dropped, markers) <- result.map(drop(images))
+      let input = case kept {
+        [] -> types.User(text <> markers)
+        _ -> types.UserImage(text <> markers, kept)
+      }
+      #(input, dropped, markers)
+    }
+    Ok(types.ToolOutput(id, output, images)) -> {
+      use Shaken(kept, dropped, markers) <- result.map(drop(images))
+      #(types.ToolOutput(id, output <> markers, kept), dropped, markers)
+    }
+    _ -> Error(Nil)
+  }
+}
+
+/// The images of a row a shake keeps and drops, and the markers that stand
+/// for the dropped ones.
+type Shaken {
+  Shaken(kept: List(types.Image), dropped: List(types.Image), markers: String)
+}
+
+fn shaken(
+  images: List(types.Image),
+  drop: fn(types.Image) -> Bool,
+) -> Result(Shaken, Nil) {
+  case list.partition(images, drop) {
+    #([], _) -> Error(Nil)
+    #(dropped, kept) ->
+      Ok(Shaken(kept, dropped, string.concat(list.map(dropped, marker))))
+  }
+}
+
+/// What a row shows in place of an image shaken out of it.
+fn marker(image: types.Image) -> String {
+  let #(mime_type, _, _, _) = types.image_meta(image)
+  let what = case types.media_kind(image) {
+    types.Picture -> " image"
+    _ -> " clip"
+  }
+  "\n[" <> mime_type <> what <> " removed by shake]"
+}
+
+/// Turns each fit row scaled from one of `hashes`, or from a copy such a row
+/// made, into its note, so nothing keeps the scaled copies; answers how many
+/// changed and the copies' hashes.
+fn unfit(
+  db: sqlight.Connection,
+  session: String,
+  hashes: List(String),
+) -> Result(#(Int, List(String)), String) {
+  use rows <- result.try(store.rows(
+    db,
+    "SELECT seq,payload FROM transcript WHERE session=? AND row_class='image_fit'",
+    [sqlight.text(session)],
+    seq_payload(),
+  ))
+  let fits =
+    list.filter_map(rows, fn(row) {
+      transcript_codec.unpack_fit(row.1, no_read)
+      |> result.map(fn(fit) { #(row.0, fit) })
+    })
+    |> scaled_from(hashes)
+  use _ <- result.map(
+    list.try_each(fits, fn(row) {
+      let #(seq, fit) = row
+      let kind =
+        transcript.Note(
+          image_fit.origin,
+          note.body(image_fit.origin, fit.note) |> result.unwrap(fit.note),
+        )
+      store.run(
+        db,
+        "UPDATE transcript SET payload=?,row_class='user',row_kind=? WHERE seq=?",
+        [
+          sqlight.blob(transcript_codec.pack(types.User(fit.note))),
+          sqlight.text(transcript.kind_json(kind)),
+          sqlight.int(seq),
+        ],
+      )
+    }),
+  )
+  #(
+    list.length(fits),
+    list.map(fits, fn(row) { types.image_identity({ row.1 }.image) }),
+  )
+}
+
+/// The fits made from `hashes`, then those made from their copies, and on.
+fn scaled_from(
+  fits: List(#(Int, transcript.ImageFit)),
+  hashes: List(String),
+) -> List(#(Int, transcript.ImageFit)) {
+  case
+    list.partition(fits, fn(row) { list.contains(hashes, { row.1 }.source) })
+  {
+    #([], _) -> []
+    #(found, rest) ->
+      list.append(
+        found,
+        scaled_from(
+          rest,
+          list.map(found, fn(row) { types.image_identity({ row.1 }.image) }),
+        ),
+      )
+  }
+}
+
+fn seq_payload() -> decode.Decoder(#(Int, BitArray)) {
+  use seq <- decode.field(0, decode.int)
+  use payload <- decode.field(1, decode.bit_array)
+  decode.success(#(seq, payload))
+}
+
+fn no_read(_hash: String) -> Result(String, Nil) {
+  Error(Nil)
 }
 
 /// Remove image references from the cell when its tool output is evicted.

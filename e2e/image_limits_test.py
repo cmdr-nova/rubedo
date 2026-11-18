@@ -12,6 +12,7 @@ import sqlite3
 import struct
 import unittest
 import urllib.error
+import uuid
 import zlib
 
 import harness
@@ -59,6 +60,51 @@ def cell_result(output):
         return harness.cell_result(body)
     [text] = [part["text"] for part in body if part.get("type") == "input_text"]
     return harness.cell_result(text)
+
+
+def fit_rows(app, session):
+    """The payload hashes each of the session's fit rows names."""
+    database = f"file:{app.home / 'albedo.sqlite'}?mode=ro"
+    with sqlite3.connect(database, uri=True) as db:
+        rows = db.execute(
+            "SELECT payload FROM transcript WHERE session=? AND row_class='image_fit' "
+            "ORDER BY seq",
+            (session,),
+        ).fetchall()
+    return [
+        {found.decode() for found in re.findall(rb"[0-9a-f]{64}", payload)}
+        for (payload,) in rows
+    ]
+
+
+def stored(app, hashes):
+    """Which of `hashes` the image store still holds."""
+    database = f"file:{app.home / 'albedo.sqlite'}?mode=ro"
+    with sqlite3.connect(database, uri=True) as db:
+        return {
+            found
+            for found in hashes
+            if db.execute("SELECT 1 FROM images WHERE hash=?", (found,)).fetchone()
+        }
+
+
+def switch(app, session, profile):
+    with app.api(f"/sessions/{session}/configuration") as response:
+        json.load(response)
+        revision = response.headers["ETag"]
+    app.api(
+        f"/sessions/{session}/configuration",
+        {"provider_profile": profile, "model": "fixture-model"},
+        method="PATCH",
+        headers={"If-Match": revision},
+    ).close()
+
+
+def unique_wide(height):
+    """A 1200px-wide PNG no other test's session names; scaled copies match
+    whenever the pixels do, so each caller takes its own height."""
+    data = base64.b64encode(png(1200, height, uuid.uuid4().bytes)).decode()
+    return data, hashlib.sha256(data.encode()).hexdigest()
 
 
 class ImageLimitsTest(unittest.TestCase):
@@ -361,6 +407,54 @@ print('byte overflow preserved')
                 self.assertNotIn(NOTE, json.dumps(forked))
         finally:
             provider.close()
+
+    def test_a_shake_drops_the_fits_made_from_fits(self):
+        provider = Provider(lambda request: text("ok"))
+        self.addCleanup(provider.close)
+        profile = {
+            "baseUrl": provider.url,
+            "apiKey": "fixture-key",
+            "model": "fixture-model",
+            "protocol": "responses",
+        }
+        loose, strict, stricter = (
+            f"{name}-{provider.route}" for name in ("loose", "strict", "stricter")
+        )
+        with Albedo(
+            provider,
+            protocol="responses",
+            providers={
+                loose: profile,
+                strict: dict(profile, imageEdge=1000),
+                stricter: dict(profile, imageEdge=800),
+            },
+        ) as app:
+            session = app.session()
+            data, source = unique_wide(13)
+            app.api(
+                f"/sessions/{session}/inputs/{operation_id()}",
+                {
+                    "kind": "message",
+                    "text": "look",
+                    "images": [{"mime_type": "image/png", "data": data}],
+                },
+                method="PUT",
+            ).close()
+            app.idle(session)
+            for edge, words in ((strict, "at 1000"), (stricter, "at 800")):
+                switch(app, session, edge)
+                app.prompt(session, words).close()
+                app.idle(session)
+            fits = fit_rows(app, session)
+            self.assertEqual(len(fits), 2)
+            scaled = set().union(*fits) - {source}
+            self.assertEqual(len(scaled), 2)
+
+            app.api(
+                f"/sessions/{session}/media/shake", {"media": "all"}, method="POST"
+            ).close()
+            self.assertEqual(fit_rows(app, session), [])
+            self.assertEqual(stored(app, scaled | {source}), set())
 
     def test_an_image_cut_short_is_refused_where_it_is_attached(self):
         # A PNG cut off by a capped read kept a readable header, so it was

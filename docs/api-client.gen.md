@@ -369,6 +369,31 @@ Documented HTTP problem codes:
 - `session_not_found`
 - `request_unavailable`
 
+## getSessionMedia
+
+`GET /sessions/{session_id}/media`
+
+Recovery: `safe-read`.
+
+Documented HTTP problem codes:
+
+- `shake_refused`
+- `session_not_found`
+- `request_unavailable`
+
+## shakeSessionMedia
+
+`POST /sessions/{session_id}/media/shake`
+
+Recovery: `no-automatic-replay`.
+
+Documented HTTP problem codes:
+
+- `invalid_request`
+- `shake_refused`
+- `session_not_found`
+- `request_unavailable`
+
 ## moveSessionToDaemon
 
 `POST /sessions/{session_id}/move`

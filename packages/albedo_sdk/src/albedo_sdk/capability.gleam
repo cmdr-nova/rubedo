@@ -259,6 +259,7 @@ pub const session_functions = [
   #("albedo_sdk/command", "QueueArrange", Correspondence),
   #("albedo_sdk/command", "ContextSummary", History),
   #("albedo_sdk/command", "ContextPage", History),
+  #("albedo_sdk/command", "Shake", History),
   #("albedo_sdk/command", "KernelJobs", History),
   #("albedo_sdk/command", "KernelRead", History),
   // A session's workspace: every `Sessions` listing shows it already.

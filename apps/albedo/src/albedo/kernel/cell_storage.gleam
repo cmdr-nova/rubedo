@@ -58,6 +58,19 @@ pub fn delete_session(
 pub fn image_payloads(
   db: sqlight.Connection,
 ) -> Result(List(BitArray), String) {
+  use <- when_cells(db)
+  store.rows(
+    db,
+    "SELECT payload FROM cells WHERE payload IS NOT NULL AND instr(payload,CAST('stored_data' AS BLOB))>0",
+    [],
+    decode.field(0, decode.bit_array, decode.success),
+  )
+}
+
+fn when_cells(
+  db: sqlight.Connection,
+  read: fn() -> Result(List(a), String),
+) -> Result(List(a), String) {
   use tables <- result.try(store.rows(
     db,
     "SELECT name FROM sqlite_master WHERE type='table' AND name='cells'",
@@ -66,14 +79,25 @@ pub fn image_payloads(
   ))
   case list.is_empty(tables) {
     True -> Ok([])
-    False ->
-      store.rows(
-        db,
-        "SELECT payload FROM cells WHERE payload IS NOT NULL AND instr(payload,CAST('stored_data' AS BLOB))>0",
-        [],
-        decode.field(0, decode.bit_array, decode.success),
-      )
+    False -> read()
   }
+}
+
+pub fn image_payloads_of(
+  db: sqlight.Connection,
+  session: String,
+) -> Result(List(#(String, BitArray)), String) {
+  use <- when_cells(db)
+  store.rows(
+    db,
+    "SELECT id, payload FROM cells WHERE session=? AND payload IS NOT NULL AND instr(payload,CAST('stored_data' AS BLOB))>0",
+    [sqlight.text(session)],
+    {
+      use cell_id <- decode.field(0, decode.string)
+      use payload <- decode.field(1, decode.bit_array)
+      decode.success(#(cell_id, payload))
+    },
+  )
 }
 
 /// The finished cells of one tool call: the cell with this id and its nested

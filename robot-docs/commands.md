@@ -83,6 +83,11 @@ execution must not treat its 202 admission receipt as completed work. See
 Title inference and `/retitle` are described under
 [generated titles](sessions.md#generated-titles).
 
+One slash name can carry a read and a change: `/shake` binds `getSessionMedia`
+without arguments and `shakeSessionMedia` with them, and the model calls the
+same declaration as `commands.shake`. Its state operation, `Shake`, needs
+`History` on another session. See [shake](media.md#shake).
+
 ## Related pages
 
 - [All topics](README.md)

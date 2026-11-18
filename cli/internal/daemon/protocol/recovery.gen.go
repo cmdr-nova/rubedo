@@ -243,6 +243,10 @@ func OperationRecovery(operation string) RecoveryPolicy {
 		return RecoveryPolicy("no-automatic-replay")
 	case "upgradeKernel":
 		return RecoveryPolicy("no-automatic-replay")
+	case "getSessionMedia":
+		return RecoveryPolicy("safe-read")
+	case "shakeSessionMedia":
+		return RecoveryPolicy("no-automatic-replay")
 	case "moveSessionToDaemon":
 		return RecoveryPolicy("no-automatic-replay")
 	case "reloadSession":
@@ -374,6 +378,7 @@ const (
 	ProblemRequestUnavailable   = "request_unavailable"
 	ProblemSessionBusy          = "session_busy"
 	ProblemSessionNotFound      = "session_not_found"
+	ProblemShakeRefused         = "shake_refused"
 	ProblemUnsupportedMediaType = "unsupported_media_type"
 	ProblemUploadsFull          = "uploads_full"
 	ProblemWorkspaceInvalid     = "workspace_invalid"

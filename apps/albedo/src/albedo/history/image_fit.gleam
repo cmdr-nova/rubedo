@@ -23,6 +23,8 @@ import gleam/list
 import gleam/option
 import gleam/result
 
+pub const origin = "image scaled"
+
 /// A fit for every distinct image in `inputs` over `limits`, oldest first.
 pub fn needed(
   limits: types.ImageLimits,
@@ -111,7 +113,7 @@ fn note(original: types.Image, fitted: types.Image, edge: Int) -> String {
     int.to_string(width) <> "x" <> int.to_string(height)
   }
   note.wrap(
-    "image scaled",
+    origin,
     "An earlier image was scaled from "
       <> size(original)
       <> " to "

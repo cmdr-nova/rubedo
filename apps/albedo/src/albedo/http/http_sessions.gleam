@@ -2011,6 +2011,67 @@ pub fn context_window(
   http_api.answer(outcome)
 }
 
+pub fn media(
+  registry: Subject(Message),
+  id: String,
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  http_api.answer({
+    use _ <- result.try(http_api.json_parameters(req, []))
+    shaken(registry, id, [])
+  })
+}
+
+pub fn shake(
+  registry: Subject(Message),
+  id: String,
+  req: request.Request(BitArray),
+) -> response.Response(mist.ResponseData) {
+  http_api.answer({
+    use _ <- result.try(http_api.json_parameters(req, []))
+    use _ <- result.try(http_acp.guard(registry, id))
+    use media <- result.try(
+      sdk_http_api.body(req, ["media"], {
+        use media <- decode.field(
+          "media",
+          sdk_http_api.bounded_string(4096, True),
+        )
+        decode.success(media)
+      }),
+    )
+    shaken(
+      registry,
+      id,
+      media
+        |> string.replace(",", " ")
+        |> string.split(" ")
+        |> list.filter(fn(word) { word != "" }),
+    )
+  })
+}
+
+fn shaken(
+  registry: Subject(Message),
+  id: String,
+  selectors: List(String),
+) -> Result(response.Response(mist.ResponseData), sdk_http_api.Failure) {
+  use host <- result.try(
+    registry.host(registry) |> result.map_error(refusal.failure),
+  )
+  use _ <- result.try(
+    session_lookup.info(storage.host(runtime.ledger(host)), id)
+    |> result.map_error(refusal.failure),
+  )
+  use worker <- result.try(
+    registry.lookup(registry, id) |> result.map_error(refusal.failure),
+  )
+  session.shake(worker, selectors)
+  |> result.map(sdk_http_api.reply(200, _))
+  |> result.map_error(fn(reason) {
+    sdk_http_api.Failure(409, "shake_refused", reason)
+  })
+}
+
 /// Cut a session back to before a user message. The removed tail stays in an
 /// archived session of its own, named in the answer.
 pub fn rewind(

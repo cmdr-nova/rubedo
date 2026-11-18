@@ -2,6 +2,7 @@
 //// in the tag the model reads. A reader asks the row's kind
 //// (`transcript.Note`), not this tag.
 
+import albedo_bytes/scalars
 import gleam/string
 
 /// `text` as a note from `origin`. Some producers frame their own text as an
@@ -17,6 +18,20 @@ pub fn wrap(origin: String, text: String) -> String {
 /// see only the text of the inputs they fold, so they ask this of it.
 pub fn is_from(origin: String, text: String) -> Bool {
   string.starts_with(text, open(origin)) && string.ends_with(text, close)
+}
+
+pub fn body(origin: String, text: String) -> Result(String, Nil) {
+  case is_from(origin, text) {
+    True -> {
+      let start = scalars.length(open(origin))
+      Ok(scalars.slice(
+        text,
+        start,
+        scalars.length(text) - start - scalars.length(close),
+      ))
+    }
+    False -> Error(Nil)
+  }
 }
 
 fn framed(text: String) -> Bool {

@@ -869,6 +869,42 @@ pub fn block(
   })
 }
 
+/// the caller's transaction covers this too. it lands with the transcript write
+pub fn shake_display(
+  db: sqlight.Connection,
+  session: String,
+  seq: Int,
+  dropped: List(ImageMetadata),
+  markers: String,
+) -> Result(Nil, String) {
+  use rows <- result.try(store.rows(
+    db,
+    "SELECT payload FROM submission_events WHERE session=? AND seq=?",
+    [sqlight.text(session), sqlight.int(seq)],
+    decode.field(0, decode.bit_array, decode.success),
+  ))
+  list.try_each(rows, fn(payload) {
+    let display = decode_display(payload)
+    let images =
+      list.fold(dropped, display.images, fn(images, gone) {
+        let #(before, after) =
+          list.split_while(images, fn(image) { image != gone })
+        list.append(before, list.drop(after, 1))
+      })
+    store.run(
+      db,
+      "UPDATE submission_events SET payload=? WHERE session=? AND seq=?",
+      [
+        sqlight.blob(encode_display(
+          Display(..display, text: display.text <> markers, images:),
+        )),
+        sqlight.text(session),
+        sqlight.int(seq),
+      ],
+    )
+  })
+}
+
 /// Called only within the transaction that appends these inputs.
 pub fn committed(
   db: sqlight.Connection,
