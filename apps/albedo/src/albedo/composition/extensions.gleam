@@ -17,6 +17,7 @@ import albedo_ext_exa
 import albedo_ext_files
 import albedo_ext_git
 import albedo_ext_github_copilot
+import albedo_ext_google_ai_studio
 import albedo_ext_hooks
 import albedo_ext_imagegen
 import albedo_ext_instructions
@@ -99,6 +100,7 @@ pub fn declared() -> Config {
       albedo_ext_anthropic_api.extension(),
       albedo_ext_claude.extension(),
       albedo_ext_vertex.extension(),
+      albedo_ext_google_ai_studio.extension(),
       // Ahead of models.dev: its `perplexity-agent` namespace lists a staler
       // catalog than the Agent API's own /models, and a catalog that answers
       // first is the one the picker shows.
@@ -141,10 +143,10 @@ pub fn declared() -> Config {
       "run", "work", "mail", "jj", "git", "worktrees", "agents", "schedule",
       "files", "memory", "links", "instructions", "commands", "skills",
       "paperclips", "artifacts", "models", "openai", "codex", "antigravity",
-      "opencode-go", "opencode-zen", "bedrock", "claude", "vertex", "rolling",
-      "snapcompact-memory", "lcm-memory", "notes", "remote", "browser", "warm",
-      "exa", "perplexity", "mistral", "github-copilot", "web-search",
-      "editor-mcp", "anthropic-api",
+      "opencode-go", "opencode-zen", "bedrock", "claude", "vertex",
+      "google-ai-studio", "rolling", "snapcompact-memory", "lcm-memory", "notes",
+      "remote", "browser", "warm", "exa", "perplexity", "mistral",
+      "github-copilot", "web-search", "editor-mcp", "anthropic-api",
     ],
   )
 }

@@ -37,6 +37,7 @@
     'opencode-zen': 'opencode',
     openai: 'compatible',
     'anthropic-api': 'claude',
+    'google-ai-studio': 'antigravity',
   };
   const byOption: Record<string, string> = {
     anthropic: 'claude',

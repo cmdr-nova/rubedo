@@ -8,6 +8,8 @@ package e2e
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -356,6 +358,191 @@ func TestTUILoginOpenCodeGoSignInRowSavesAKeyAccount(t *testing.T) {
 	i := slices.IndexFunc(listed.Accounts, func(a daemon.Account) bool { return a.ID == *got.AccountID })
 	if i < 0 || deref(listed.Accounts[i].Endpoint) != endpoint {
 		t.Fatalf("the saved key account is not at %s: %+v", endpoint, listed.Accounts)
+	}
+}
+
+// Exercise the ordinary key-provider flow without network access. The wizard
+// can discover models with a saved key or save a profile with no bound key
+// (the setup path for a daemon with only environment credentials).
+func TestTUILoginGoogleAIStudioAutomatic(t *testing.T) {
+	studioSetup(t, "studio-automatic", "")
+}
+
+func TestTUILoginGoogleAIStudioSavedKey(t *testing.T) {
+	studioSetup(t, "studio-saved-key", "AIza-studio-client-fixture")
+}
+
+func studioSetup(t *testing.T, name, key string) {
+	t.Helper()
+	const model = "gemini-client-fixture"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1beta/models" || r.Header.Get("x-goog-api-key") != key {
+			http.Error(w, "expected authenticated Gemini model discovery", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"models":[{"name":"models/` + model + `","supportedGenerationMethods":["generateContent"]}]}`))
+	}))
+	t.Cleanup(upstream.Close)
+	providerRoute(t, echoReply)
+	t.Setenv("ALBEDO_HOME", suite.home)
+	connection := conn(t)
+	var accountID string
+	t.Cleanup(func() {
+		if accountID != "" {
+			if err := daemon.RemoveAccount(context.Background(), connection, accountID); err != nil {
+				t.Errorf("remove the fixture account: %v", err)
+			}
+		}
+	})
+	preserveLoginState(t, name)
+	d := newTUIDriver(t)
+	expect := func(want tui.LoginStep) {
+		t.Helper()
+		if d.App.Login.Step != want {
+			t.Fatalf("the wizard is on step %v, want %v\nerror %q\n%s", d.App.Login.Step, want, d.App.Login.Error, d.View())
+		}
+	}
+	d.App.Chat.TextArea.SetValue("/login")
+	d.Dispatch(d.Key(tea.KeyEnter))
+	d.Dispatch(tui.PickerSelectMsg{ID: "keys"})
+	expect(tui.StepAddKey)
+	d.Type("Google AI Studio")
+	d.Dispatch(d.Key(tea.KeyEnter))
+	expect(tui.StepName)
+	d.App.Login.TextInput.SetValue(name)
+	d.Key(tea.KeyEnter)
+	expect(tui.StepBaseURL)
+	const nativeEndpoint = "https://generativelanguage.googleapis.com/v1beta"
+	if got := d.App.Login.TextInput.Value(); got != nativeEndpoint {
+		t.Fatalf("the wizard did not prefill the native endpoint: %q", got)
+	}
+	endpoint := nativeEndpoint
+	if key != "" {
+		endpoint = upstream.URL + "/v1beta"
+		d.App.Login.TextInput.SetValue(endpoint)
+	}
+	d.Key(tea.KeyEnter)
+	expect(tui.StepAPIKey)
+	d.App.Login.TextInput.SetValue(key)
+	d.Dispatch(d.Key(tea.KeyEnter))
+	accountID = deref(d.App.Login.Draft.AccountID)
+	expect(tui.StepModels)
+	if key != "" {
+		if !slices.Contains(d.App.Login.Catalog, model) {
+			t.Fatalf("the wizard did not offer the model from Gemini discovery\n%s", d.View())
+		}
+		d.Dispatch(tui.PickerSelectMsg{ID: "model:" + model})
+	} else {
+		d.Dispatch(tui.PickerSelectMsg{ID: "manual"})
+		d.App.Login.TextInput.SetValue(model)
+		d.Dispatch(d.Key(tea.KeyEnter))
+	}
+	if d.App.State != tui.AppStateChat || d.App.Profiles.Active != name {
+		t.Fatalf("the app did not return to chat with the selected setup: state=%v active=%q", d.App.State, d.App.Profiles.Active)
+	}
+
+	profiles, err := daemon.ProviderProfiles(t.Context(), connection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := profiles.Providers[name]
+	if got.Extension != "google-ai-studio" || got.BaseURL != endpoint || got.Model != model ||
+		got.Protocol != "chat_completions" || got.APIKey != "" || got.HasKey != (key != "") {
+		t.Fatalf("the setup lost its endpoint, credentials, or model: %+v", got)
+	}
+	if key == "" {
+		if got.AccountID != nil {
+			t.Fatalf("automatic credentials unexpectedly bound an account: %+v", got)
+		}
+		return
+	}
+	if accountID == "" || deref(got.AccountID) != accountID {
+		t.Fatalf("the setup did not bind the new key account: %+v", got)
+	}
+	listed, err := daemon.SignInList(t.Context(), connection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(listed.Accounts, func(a daemon.Account) bool { return a.ID == accountID })
+	if i < 0 || listed.Accounts[i].Provider != "google-ai-studio" ||
+		listed.Accounts[i].Kind != "key" || deref(listed.Accounts[i].Endpoint) != endpoint {
+		t.Fatalf("the setup is not bound to an endpoint-associated Gemini key: %+v", listed.Accounts)
+	}
+}
+
+// An existing profile can leave baseUrl unset. A new key still needs a
+// concrete endpoint, so credential editing asks the user to confirm one.
+func TestTUILoginGoogleAIStudioEditsADefaultEndpointKey(t *testing.T) {
+	name, key, model := "studio-default-key", "AIza-studio-default-fixture", "gemini-default-fixture"
+	providerRoute(t, echoReply)
+	t.Setenv("ALBEDO_HOME", suite.home)
+	connection := conn(t)
+	var accountID string
+	t.Cleanup(func() {
+		if accountID != "" {
+			if err := daemon.RemoveAccount(context.Background(), connection, accountID); err != nil {
+				t.Errorf("remove the fixture account: %v", err)
+			}
+		}
+	})
+	preserveLoginState(t, name)
+	profiles, err := daemon.ProviderProfiles(t.Context(), connection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = daemon.SaveProvider(t.Context(), connection, name, config.Settings{
+		Extension: "google-ai-studio",
+		Model:     model,
+		Protocol:  "chat_completions",
+	}, profiles.ETag); err != nil {
+		t.Fatalf("save extension-default setup: %v", err)
+	}
+
+	d := newTUIDriver(t)
+	d.App.Chat.TextArea.SetValue("/login")
+	d.Dispatch(d.Key(tea.KeyEnter))
+	d.Dispatch(tui.PickerSelectMsg{ID: "advanced"})
+	d.Type(name)
+	if picked, ok := d.App.Login.ChoosePicker.Highlighted(); !ok || picked.ID != "use:"+name {
+		t.Fatalf("the extension-default setup is not selectable\n%s", d.View())
+	}
+	d.Dispatch(tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl})
+	if d.App.Login.Step == tui.StepCredential {
+		d.Dispatch(tui.PickerSelectMsg{ID: "signin"})
+	}
+	const endpoint = "https://generativelanguage.googleapis.com/v1beta"
+	if d.App.Login.Step != tui.StepBaseURL || d.App.Login.TextInput.Value() != endpoint {
+		t.Fatalf("editing a setup without an endpoint did not offer the native default\n%s", d.View())
+	}
+	d.Key(tea.KeyEnter)
+	if d.App.Login.Step != tui.StepAPIKey {
+		t.Fatalf("editing the setup did not ask for its key: step=%v\n%s", d.App.Login.Step, d.View())
+	}
+	d.App.Login.TextInput.SetValue(key)
+	d.Dispatch(d.Key(tea.KeyEnter))
+	accountID = deref(d.App.Login.Draft.AccountID)
+	if d.App.Login.Step != tui.StepAdvanced || d.App.Login.Error != "" {
+		t.Fatalf("saving the default-endpoint key did not return to the provider list: step=%v error=%q\n%s", d.App.Login.Step, d.App.Login.Error, d.View())
+	}
+
+	profiles, err = daemon.ProviderProfiles(t.Context(), connection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := profiles.Providers[name]
+	if got.BaseURL != endpoint || got.Model != model || got.AccountID == nil || !got.HasKey || got.APIKey != "" {
+		t.Fatalf("editing credentials did not preserve the model and scope the key: %+v", got)
+	}
+	accountID = *got.AccountID
+	listed, err := daemon.SignInList(t.Context(), connection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(listed.Accounts, func(a daemon.Account) bool { return a.ID == accountID })
+	if i < 0 || listed.Accounts[i].Provider != "google-ai-studio" || listed.Accounts[i].Kind != "key" ||
+		deref(listed.Accounts[i].Endpoint) != endpoint {
+		t.Fatalf("the default-endpoint setup did not save a concrete Gemini key account: %+v", listed.Accounts)
 	}
 }
 

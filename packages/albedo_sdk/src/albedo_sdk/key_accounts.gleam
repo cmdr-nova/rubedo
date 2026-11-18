@@ -299,6 +299,7 @@ pub fn providers() -> List(String) {
     "perplexity",
     "mistral",
     "github-copilot",
+    "google-ai-studio",
   ]
 }
 

@@ -148,10 +148,10 @@ effort.
 - Bedrock Converse applies the same rule to its verified levels, and sends no
   reasoning fields for a model without a verified mapping.
 - The Anthropic gateway applies it to `thinking.supported_efforts`.
-- Vertex Gemini maps every level onto a budgeted model's budgets, none and
-  minimal turning thinking off where the model allows it, and to the nearest
-  named level for a model that takes levels. A model its table does not know
-  gets no thinking control.
+- Vertex and Google AI Studio map every level onto a budgeted Gemini model's
+  budgets, none and minimal turning thinking off where the model allows it, and
+  to the nearest named level for a model that takes levels. A model the shared
+  Gemini table does not know gets no thinking control.
 - Antigravity picks the nearest of the variant tiers the model lists, and takes
   the level as asked for a model listing none.
 
@@ -223,6 +223,23 @@ not model limits or thinking capabilities; the Anthropic catalog supplies those
 facts for Claude models, prefixed aliases included. The selected ID remains the
 request's model ID. See
 [custom Anthropic gateways](auth.md#custom-anthropic-gateways) for credentials.
+
+The
+[`Google AI Studio catalog`](../extensions/google_ai_studio/src/albedo_ext_google_ai_studio/catalog.gleam)
+lists `<API root>/models` with an endpoint-compatible API key and does not
+follow redirects. It follows `nextPageToken` for up to five pages. A repeated
+token or a continuation beyond the page limit fails the fetch. The catalog keeps
+entries that list `generateContent` in `supportedGenerationMethods` and returns
+sorted, unique IDs without the `models/` resource prefix. Model metadata and the
+fallback list come from models.dev's `google` namespace. A metadata lookup
+without an endpoint falls back to the shared catalogs. Discovery does not
+establish session affinity.
+
+The
+[discovery key policy](../extensions/google_ai_studio/src/albedo_ext_google_ai_studio/accounts.gleam)
+uses environment keys only at Google's native API root. A custom endpoint needs
+a key saved to that endpoint or an inline key on a matching profile. See the
+[extension README](../extensions/google_ai_studio/README.md) for setup.
 
 OpenAI-compatible lists share
 [`model_lists.fetch`](../packages/albedo_sdk/src/albedo_sdk/model_lists.gleam),

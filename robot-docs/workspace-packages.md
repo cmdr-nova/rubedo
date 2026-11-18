@@ -369,16 +369,16 @@ rolling strategies need a store with core's tables, so their unit tests stay in
 `apps/albedo/test/albedo/`, grouped by the subsystem they exercise.
 
 Every extension is a workspace package, named `albedo_ext_<dir>` for its
-directory, 49 in all. The tools are `browser`, `checklist`, `colab`, `cua`,
-`exa`, `files`, `git`, `hooks`, `instructions`, `jj`, `remote`, `view` and
-`worktrees`. The model providers are `anthropic_api`, `antigravity`, `bedrock`,
-`claude`, `codex`, `github_copilot`, `mistral`, `models`, `openai`,
+directory. The tools are `browser`, `checklist`, `colab`, `cua`, `exa`, `files`,
+`git`, `hooks`, `instructions`, `jj`, `remote`, `view` and `worktrees`. The
+model providers are `anthropic_api`, `antigravity`, `bedrock`, `claude`,
+`codex`, `github_copilot`, `google_ai_studio`, `mistral`, `models`, `openai`,
 `opencode_go`, `opencode_zen`, `perplexity` and `vertex`. The features are
 `agents`, `artifacts`, `commands`, `discord`, `imagegen`, `links`, `mail`,
-`mcp`, `memory`, `notes`, `paperclips`, `proxy`, `run`, `schedule`, `skills`,
-`warm`, `web_search`, `webhooks` and `work`. The compaction extensions are
-`lcm`, `persistent_agent`, `rolling` and `snapcompact`. Of the extension code,
-albedo's `src/` keeps only the
+`mcp`, `memory`, `notes`, `paperclips`, `photon`, `proxy`, `run`, `schedule`,
+`skills`, `warm`, `web_search`, `webhooks` and `work`. The compaction extensions
+are `lcm`, `persistent_agent`, `rolling` and `snapcompact`. Of the extension
+code, albedo's `src/` keeps only the
 [extension registry](../apps/albedo/src/albedo/composition/extensions.gleam).
 Each package depends on `albedo_sdk` and on the general packages, provider wire
 packages, shared libraries and Hex packages its modules import, and on no other
@@ -544,8 +544,8 @@ The shared libraries have these users:
 ```
 albedo_models_dev <- albedo_ext_models and the provider extensions
                      anthropic_api, antigravity, bedrock, claude, codex,
-                     github_copilot, mistral, openai, opencode_go,
-                     opencode_zen and perplexity
+                     github_copilot, google_ai_studio, mistral, openai,
+                     opencode_go, opencode_zen and perplexity
 albedo_lcm        <- albedo_ext_lcm, albedo_ext_persistent_agent
 albedo_rolling    <- albedo_ext_rolling, albedo_ext_snapcompact
 ```

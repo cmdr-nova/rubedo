@@ -68,6 +68,20 @@ func init() {
 			m.Draft, m.Name = p.draft(), p.DefaultName
 			m.askAPIKey()
 		}, typedKeys("gateway-secret-token")...)},
+		shotState{"google-ai-studio-row", loginShot(func(m *LoginModel) {
+			m.chooseKeyProvider()
+			focusLoginRow(m, "add-google-ai-studio")
+		})},
+		shotState{"google-ai-studio-endpoint", loginShot(func(m *LoginModel) {
+			p, _ := customProviderByID("add-google-ai-studio")
+			m.Draft, m.Name = p.draft(), p.DefaultName
+			m.askEndpoint()
+		})},
+		shotState{"google-ai-studio-key", loginShot(func(m *LoginModel) {
+			p, _ := customProviderByID("add-google-ai-studio")
+			m.Draft, m.Name = p.draft(), p.DefaultName
+			m.askAPIKey()
+		})},
 		shotState{"base-url", loginShot(func(m *LoginModel) { m.Name = "work"; m.askEndpoint() })},
 		shotState{"project", loginShot(func(m *LoginModel) {
 			m.Draft.Extension = "vertex"

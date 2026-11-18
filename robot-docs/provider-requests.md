@@ -74,12 +74,29 @@ asks the same path with its history bridged to Responses items. Anthropic API
 keys ask `/messages/count_tokens`. A Claude subscription asks the same on
 `api.anthropic.com` in Claude's identity encoding, with its billing block's
 placeholder digits and `AnyRefusal`. Vertex asks the model's `:countTokens` with
-the Gemini contents, system instruction and tools. Bedrock asks `CountTokens` on
-bedrock-runtime with a Converse input or Claude's InvokeModel body, signed over
-the exact body with the [`aws_sigv4`](workspace-packages.md) package.
+the Gemini contents, system instruction and tools.
+[Google AI Studio](#google-ai-studio-wire) uses the native Developer API's count
+wrapper. Bedrock asks `CountTokens` on bedrock-runtime with a Converse input or
+Claude's InvokeModel body, signed over the exact body with the
+[`aws_sigv4`](workspace-packages.md) package.
 
 Antigravity, Codex, GitHub Copilot, OpenCode Go and Zen, and Perplexity count
 nothing, and each says why where its upstream is built.
+
+## Google AI Studio wire
+
+The
+[AI Studio wire](../extensions/google_ai_studio/src/albedo_ext_google_ai_studio/wire.gleam)
+uses `models/{id}:streamGenerateContent?alt=sse` for generation. It reuses the
+[Gemini request](../packages/albedo_gemini/src/albedo_gemini/request.gleam) and
+[stream](../packages/albedo_gemini/src/albedo_gemini/stream.gleam) codecs for
+history replay, tools, images, thinking, and usage. Replay keeps assistant text
+and tool calls. It sends a placeholder instead of preserving a tool call's
+native thought signature and does not replay signed thinking parts.
+
+The `models/{id}:countTokens` request wraps the model, contents, system
+instruction, and tools in `generateContentRequest` and reads `totalTokens`. Both
+routes send the [selected key](auth.md#typed-key-accounts) in `x-goog-api-key`.
 
 ## Image generation
 

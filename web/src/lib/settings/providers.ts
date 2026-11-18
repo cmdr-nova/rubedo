@@ -41,6 +41,7 @@ const labels: Record<string, string> = {
   bedrock: 'Amazon Bedrock',
   vertex: 'Google Vertex AI',
   'github-copilot': 'GitHub Copilot',
+  'google-ai-studio': 'Google AI Studio',
 };
 
 export const providerLabel = (extension: string) =>
@@ -73,6 +74,7 @@ export const keyAccountExtensions = new Set([
   'opencode-go',
   'perplexity',
   'mistral',
+  'google-ai-studio',
 ]);
 
 /** Generic extensions always show their setups by name: each is a different service. */
@@ -168,6 +170,16 @@ const keyForms: ConnectOption[] = [
     detail: 'AWS credentials on the daemon host',
     extension: 'bedrock',
     name: 'bedrock',
+    protocol: 'chat_completions',
+    optional: true,
+  },
+  {
+    id: 'google-ai-studio',
+    label: 'Google AI Studio',
+    detail: 'API key · Gemini models',
+    extension: 'google-ai-studio',
+    name: 'google-ai-studio',
+    endpoint: 'https://generativelanguage.googleapis.com/v1beta',
     protocol: 'chat_completions',
     optional: true,
   },

@@ -96,11 +96,11 @@ endpoint produce `key_exists`. Conflicting identity content produces `conflict`.
 
 [`key_accounts.gleam`](../packages/albedo_sdk/src/albedo_sdk/key_accounts.gleam)
 selects profile-bound key accounts for OpenAI, Anthropic-compatible, Perplexity,
-and Mistral model requests. `Profile` supplies the home, credential store, and
-profile name. `select` returns an opaque `Account` snapshot with its identity,
-original endpoint, key, and label. Keep that snapshot beside the request client
-and pass it to `mark_limited` after a limit response. Do not rediscover the
-attempted account by its secret.
+Mistral, and Google AI Studio model requests. `Profile` supplies the home,
+credential store, and profile name. `select` returns an opaque `Account`
+snapshot with its identity, original endpoint, key, and label. Keep that
+snapshot beside the request client and pass it to `mark_limited` after a limit
+response. Do not rediscover the attempted account by its secret.
 
 `key_accounts.pool` pairs each account with its client; `upstream` retains that
 account's served label. Providers supply selection, client construction, and
@@ -121,9 +121,12 @@ that the caller passes in. The
 `KeyEnvironmentPlugin` lookups of every declared extension, quarantined ones
 included, and `runtime.key_environment` returns it. The models extension
 contributes the variables its cached models.dev catalog names for the endpoint
-host. Discovery combines the catalog, self-named, and profile-referenced
-variables, then sorts and deduplicates them. Without the models extension, it
-finds only the self-named and profile-referenced ones.
+host.
+[AI Studio](../extensions/google_ai_studio/src/albedo_ext_google_ai_studio/accounts.gleam)
+names `GOOGLE_API_KEY` and `GEMINI_API_KEY` for its native endpoint. Discovery
+combines the catalog, self-named, and profile-referenced variables, then sorts
+and deduplicates them. Without the models extension, it still includes variables
+named by other extensions and profile references.
 
 The value reaches each reader explicitly:
 

@@ -792,11 +792,13 @@
 "extensions/anthropic_api/src/albedo_ext_anthropic_api/**" = [
   "anthropic_api_test.py",
 ]
+"extensions/google_ai_studio/**" = ["google_ai_studio_test.py"]
 "packages/albedo_sdk/src/albedo_sdk/auth_accounts.gleam" = [
   "account_rotation_test.py",
   "accounts_test.py",
 ]
 "packages/albedo_sdk/src/albedo_sdk/key_accounts.gleam" = [
+  "google_ai_studio_test.py",
   "anthropic_api_test.py",
   "opencode_zen_test.py",
   "account_rotation_test.py",
@@ -869,6 +871,7 @@
   "provider_protocols_test.py",
 ]
 "packages/albedo_gemini/**" = [
+  "google_ai_studio_test.py",
   "integration_test.py",
   "context_test.py",
   "prompt_test.py",
@@ -1335,6 +1338,7 @@
   "opencode_zen_test.py",
 ]
 "e2e/provider_events.py" = [
+  "google_ai_studio_test.py",
   "provider_protocols_test.py",
   "integration_test.py",
   "context_test.py",
@@ -1342,4 +1346,5 @@
   "output_ceiling_test.py",
   "opencode_zen_test.py",
 ]
+"e2e/google_ai_studio_support.py" = ["google_ai_studio_test.py"]
 "e2e/*.py" = []

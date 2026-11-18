@@ -33,6 +33,7 @@ const built_in = [
   #("opencode-zen", #("providers", "opencode zen gateway")),
   #("bedrock", #("providers", "claude on amazon bedrock")),
   #("vertex", #("providers", "gemini on google vertex ai")),
+  #("google-ai-studio", #("providers", "gemini with an ai studio key")),
   #("perplexity", #("providers", "perplexity models and search")),
   #("mistral", #("providers", "mistral's own api")),
   #("models", #("providers", "models.dev catalog of limits")),
