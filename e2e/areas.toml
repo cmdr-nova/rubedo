@@ -548,6 +548,7 @@
   "kernel_state_test.py",
   "compaction_test.py",
   "integration_test.py",
+  "media_input_test.py",
 ]
 
 # What a path names: settings and secret files, skills and instruction
@@ -1034,6 +1035,7 @@
   "prompt_test.py",
   "stream_replay_test.py",
   "image_limits_test.py",
+  "media_input_test.py",
 ]
 "extensions/imagegen/src/albedo_ext_imagegen/**" = ["imagegen_test.py"]
 "extensions/codex/src/albedo_ext_codex/imagegen*.gleam" = ["imagegen_test.py"]
@@ -1186,6 +1188,7 @@
   "image_limits_test.py",
   "kernel_state_test.py",
   "compaction_test.py",
+  "media_input_test.py",
 ]
 # Image headers and canonical base64, behind every image albedo admits.
 "packages/albedo_image/**" = [
@@ -1193,6 +1196,7 @@
   "image_limits_test.py",
   "kernel_state_test.py",
   "compaction_test.py",
+  "media_input_test.py",
 ]
 "packages/albedo_sdk/src/albedo_sdk/images.gleam" = [
   "imagegen_test.py",
