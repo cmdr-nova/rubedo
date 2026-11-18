@@ -445,25 +445,6 @@ fn requested(
   )
 }
 
-/// The inbox the host hands extensions in their contexts (`sdk/input`).
-/// `withdraw` and `waiting` reach one session's letters, so they keep the
-/// session rule `capability.session_functions` lists them under.
-pub fn inbox() -> input.Inbox {
-  input.Inbox(
-    initialise: fn(handle) { initialise(storage.ledger(handle)) },
-    post: fn(handle, posted) { post_input(storage.ledger(handle), posted) },
-    post_in: post_input_in,
-    withdraw: fn(handle, session, key) {
-      use _ <- result.try(permit(handle, input_module, "withdraw", [session]))
-      withdraw(storage.ledger(handle), session, key)
-    },
-    waiting: fn(handle, session, keys) {
-      use _ <- result.try(permit(handle, input_module, "waiting", [session]))
-      still_waiting(storage.ledger(handle), session, keys)
-    },
-  )
-}
-
 /// The letter reads the host hands extensions in their contexts
 /// (`sdk/mail`). Each reads the letters of the sessions it names, so it
 /// keeps the session rule `capability.session_functions` lists it under.
@@ -488,10 +469,7 @@ pub fn letters() -> sdk_mail.Letters {
   )
 }
 
-/// The SDK modules whose `Inbox` and `Letters` fields
-/// `capability.session_functions` names.
-const input_module = "albedo_sdk/input"
-
+/// The SDK module whose letter reads are listed in `capability.session_functions`.
 const mail_module = "albedo_sdk/mail"
 
 /// Ok when `handle` may reach the letters of each of `sessions` through the

@@ -1,5 +1,6 @@
 """A paired iMessage turn can text back once, even when Photon replays it."""
 
+import base64
 import json
 from pathlib import Path
 import shutil
@@ -7,6 +8,7 @@ import subprocess
 import threading
 import unittest
 
+from _imagegen_support import png
 from harness import Albedo, Provider, exclusive, python, text, wait_until
 
 FIXTURE = Path(__file__).parent.resolve() / "fixtures" / "photon"
@@ -274,6 +276,73 @@ class PhotonTests(unittest.TestCase):
             status = self.app.cli("photon", "status")
             self.assertIn(ASSIGNED_NUMBER, status)
             self.assertNotIn("fixture-secret", status)
+
+    def test_photos_reach_model(self):
+        photo = png(200, 200, noise=True)
+        attachment = {
+            "guid": "fixture-photo",
+            "mimeType": "image/png",
+            "totalBytes": len(photo),
+        }
+        data_url = "data:image/png;base64," + base64.b64encode(photo).decode()
+
+        def respond(request):
+            parts = request["input"][-1]["content"]
+            images = [
+                part["image_url"] for part in parts if part["type"] == "input_image"
+            ]
+            if images != [data_url]:
+                return text("missing or changed image")
+            caption = any("where is the cat?" in part.get("text", "") for part in parts)
+            return text("caption and photo" if caption else "photo only")
+
+        def prepare(app):
+            self.app = app
+            self.events = []
+            self.publish()
+            (app.root / "photo").write_bytes(photo)
+            address, cloud = self.start_provider_fixture(app)
+            app.env.update(
+                PHOTON_DASHBOARD_HOST=cloud,
+                PHOTON_SPECTRUM_HOST=cloud,
+                SPECTRUM_IMESSAGE_ADDRESS=address,
+                PHOTON_PROJECT_ID="fixture-project",
+                PHOTON_PROJECT_SECRET="fixture-secret",
+            )
+
+        provider = Provider(respond)
+        self.addCleanup(provider.close)
+        with Albedo(provider, protocol="responses", prepare=prepare):
+            session = self.app.session()
+            self.app.cli("photon", "setup", "--phone", RECIPIENT, "--session", session)
+            self.publish(
+                {
+                    "guid": "wrong-sender",
+                    "sender": ASSIGNED_NUMBER,
+                    "attachments": [attachment],
+                },
+                {
+                    "guid": "photo-only",
+                    "placeholderOnly": True,
+                    "text": "\ufffc",
+                    "attachments": [attachment],
+                },
+            )
+            self.wait_send("photo only")
+            self.app.restart(
+                prepare=lambda _: self.publish(
+                    {
+                        "guid": "captioned",
+                        "text": "where is the cat?",
+                        "attachments": [attachment],
+                    }
+                )
+            )
+            self.wait_send("caption and photo")
+            self.assertEqual(
+                [c["guid"] for c in self.calls() if c["kind"] == "download"],
+                ["fixture-photo", "fixture-photo"],
+            )
 
     def wait_send(self, text):
         wait_until(

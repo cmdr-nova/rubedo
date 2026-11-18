@@ -1,7 +1,7 @@
 //// A full inbox must reject new webhook deliveries rather than silently lose mail.
 
+import albedo/session/inbox
 import albedo/storage/core_store
-import albedo/storage/mail
 import albedo_ext_webhooks/ledger as webhooks
 import albedo_ext_webhooks/transfer as webhooks_transfer
 import albedo_sdk/storage
@@ -33,7 +33,7 @@ fn database() -> storage.Storage {
       core_store.tables(),
     )
   let db = storage.new(db, "webhooks", webhooks.tables)
-  let assert Ok(Nil) = webhooks.initialise(db, mail.inbox())
+  let assert Ok(Nil) = webhooks.initialise(db, inbox.extension_inbox())
   db
 }
 
@@ -53,7 +53,7 @@ pub fn full_inbox_refuses_new_delivery_test() -> Nil {
   let body = bit_array.from_string("outage")
   webhooks.accept(
     db,
-    mail.inbox(),
+    inbox.extension_inbox(),
     hook.id,
     headers(sign(body, key)),
     body,
@@ -271,7 +271,7 @@ pub fn an_upgrade_files_each_delivery_once_test() -> Nil {
   exec(db, "DELETE FROM webhook_upgrades")
 
   let #(first, migrated) =
-    counted(db, fn() { webhooks.initialise(db, mail.inbox()) })
+    counted(db, fn() { webhooks.initialise(db, inbox.extension_inbox()) })
   migrated |> should.equal(Ok(Nil))
   // A page of 500 at a time, not a statement per delivery.
   { first < 200 } |> should.be_true
@@ -281,7 +281,7 @@ pub fn an_upgrade_files_each_delivery_once_test() -> Nil {
 
   // The next startup reads none of the history again.
   let #(again, migrated) =
-    counted(db, fn() { webhooks.initialise(db, mail.inbox()) })
+    counted(db, fn() { webhooks.initialise(db, inbox.extension_inbox()) })
   migrated |> should.equal(Ok(Nil))
   { again < 10 } |> should.be_true
   store.close(storage.ledger(db))
@@ -301,7 +301,7 @@ pub fn an_import_settles_its_sessions_deliveries_test() -> Nil {
     counted(db, fn() {
       storage.query(db, fn(connection) {
         adapter.activate(
-          transfer.Activation(["infra"], mail.inbox(), db),
+          transfer.Activation(["infra"], inbox.extension_inbox(), db),
           connection,
         )
       })

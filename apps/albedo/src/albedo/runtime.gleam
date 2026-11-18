@@ -19,10 +19,10 @@ import albedo/runtime/requests
 import albedo/runtime/shared
 import albedo/runtime/state as runtime_state
 import albedo/runtime/upgrade
+import albedo/session/inbox
 import albedo/session/session_configuration
 import albedo/settings/core_settings
 import albedo/storage/core_store
-import albedo/storage/mail
 import albedo/workspace/worktree
 import albedo_clock
 import albedo_env
@@ -278,7 +278,7 @@ pub fn start_with_config(
           default_enabled,
           [base.name, ..core_settings.names()],
           extension.Startup(
-            mail.inbox(),
+            inbox.extension_inbox(),
             bus.invalidate,
             selection.capability(installed, default_enabled),
             extension.unscoped(ledger),

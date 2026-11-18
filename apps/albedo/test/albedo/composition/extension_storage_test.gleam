@@ -16,6 +16,7 @@ import albedo/kernel/resources
 import albedo/runtime
 import albedo/session/command_state
 import albedo/session/family as daemon_family
+import albedo/session/inbox
 import albedo/session/session_control
 import albedo/session/session_fixture
 import albedo/storage/core_store
@@ -109,7 +110,7 @@ pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
       [],
       [],
       extension.Startup(
-        mail.inbox(),
+        inbox.extension_inbox(),
         fn(_, _, _) { Nil },
         selection.capability([], []),
         extension.unscoped(ledger),
@@ -138,7 +139,7 @@ pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
   // One context for the whole composition, as the kernel's routes get.
   let context =
     host.Context(
-      mail.inbox(),
+      inbox.extension_inbox(),
       mail.letters(),
       "s",
       "/tmp",
@@ -285,7 +286,7 @@ pub fn a_dependent_without_the_grant_is_refused_test() -> Nil {
       [],
       [],
       extension.Startup(
-        mail.inbox(),
+        inbox.extension_inbox(),
         fn(_, _, _) { Nil },
         selection.capability([], []),
         extension.unscoped(ledger),
@@ -386,7 +387,7 @@ pub fn commands_see_their_own_extensions_handle_bound_to_the_caller_test() -> Ni
       [],
       [],
       extension.Startup(
-        mail.inbox(),
+        inbox.extension_inbox(),
         fn(_, _, _) { Nil },
         selection.capability([], []),
         extension.unscoped(ledger),
@@ -500,7 +501,7 @@ pub fn hooks_see_their_own_extensions_handle_bound_to_the_caller_test() -> Nil {
       [],
       [],
       extension.Startup(
-        mail.inbox(),
+        inbox.extension_inbox(),
         fn(_, _, _) { Nil },
         selection.capability([], []),
         extension.unscoped(ledger),
@@ -579,7 +580,7 @@ pub fn hooks_are_asked_in_extension_order_static_or_managed_test() -> Nil {
         [],
         [],
         extension.Startup(
-          mail.inbox(),
+          inbox.extension_inbox(),
           fn(_, _, _) { Nil },
           selection.capability([], []),
           extension.unscoped(ledger),

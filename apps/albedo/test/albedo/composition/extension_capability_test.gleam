@@ -14,6 +14,7 @@ import albedo/kernel/jobs
 import albedo/kernel/journal
 import albedo/kernel/resources
 import albedo/session/family as core_family
+import albedo/session/inbox
 import albedo/storage/core_store
 import albedo/storage/mail
 import albedo/storage/transcript_text
@@ -168,7 +169,7 @@ pub fn the_host_denies_capabilities_an_extension_does_not_declare_test() -> Nil 
       [],
       [],
       extension.Startup(
-        mail.inbox(),
+        inbox.extension_inbox(),
         fn(names, _, _) { process.send(invalidated, names) },
         selection.capability([], []),
         extension.unscoped(ledger),
@@ -202,7 +203,7 @@ pub fn the_host_denies_capabilities_an_extension_does_not_declare_test() -> Nil 
   // One context for the whole composition, as the kernel's routes get.
   let context =
     host.Context(
-      mail.inbox(),
+      inbox.extension_inbox(),
       mail.letters(),
       "s",
       "/tmp",
@@ -273,7 +274,7 @@ fn find_route(
 fn daemon(ledger: store.Store) -> extension.Daemon {
   extension.Daemon(
     "/tmp",
-    mail.inbox(),
+    inbox.extension_inbox(),
     fn(_, _, _) { Error("host upstream") },
     fn(_, _) { [] },
     fn(_, _) { [] },
@@ -355,7 +356,7 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
     |> list.unique
   let host_context =
     host.Context(
-      mail.inbox(),
+      inbox.extension_inbox(),
       mail.letters(),
       "s",
       "/tmp",
@@ -392,15 +393,15 @@ pub fn the_gate_denies_exactly_the_fields_the_table_lists_test() -> Nil {
     )
   let startup =
     extension.Startup(
-      mail.inbox(),
+      inbox.extension_inbox(),
       fn(_, _, _) { Nil },
       selection.capability([], []),
       scope,
     )
-  let setup = extension.Setup(mail.inbox(), scope)
+  let setup = extension.Setup(inbox.extension_inbox(), scope)
   let bindings =
     transfer.BindingsContext(["s"], fn(_) { option.Some("url") }, scope)
-  let activation = transfer.Activation(["s"], mail.inbox(), scope)
+  let activation = transfer.Activation(["s"], inbox.extension_inbox(), scope)
   let invocation =
     command.Invocation(
       fn(_) { Ok(json.null()) },
@@ -991,7 +992,7 @@ fn mail_reads(
       #(
         "inbox.waiting",
         read(
-          mail.inbox().waiting(handle, session, [
+          inbox.extension_inbox().waiting(handle, session, [
             session <> "-loose",
             session <> "-waiting",
           ])
@@ -1104,9 +1105,10 @@ pub fn mail_reads_of_another_session_need_correspondence_test() -> Nil {
 
   // Withdrawing: a refused call leaves the letter waiting.
   let withdraw = fn(handle, session) {
-    let withdrawn = mail.inbox().withdraw(handle, session, session <> "-loose")
+    let withdrawn =
+      inbox.extension_inbox().withdraw(handle, session, session <> "-loose")
     let assert Ok(left) =
-      mail.inbox().waiting(host, session, [session <> "-loose"])
+      inbox.extension_inbox().waiting(host, session, [session <> "-loose"])
     #(withdrawn, left)
   }
   withdraw(bound, "other")
@@ -1185,7 +1187,8 @@ pub fn session_state_keeps_the_session_rule_test() -> Nil {
   let drop = command.QueueDrop(["other-loose"])
   let page = command.ContextPage("history", 0)
   let left = fn() {
-    let assert Ok(left) = mail.inbox().waiting(host, "other", ["other-loose"])
+    let assert Ok(left) =
+      inbox.extension_inbox().waiting(host, "other", ["other-loose"])
     left
   }
   let assert Ok(queued) = actor("other").state(read)
@@ -1397,7 +1400,7 @@ pub fn the_host_binds_a_routes_handle_to_its_session_test() -> Nil {
     )
   let context =
     host.Context(
-      mail.inbox(),
+      inbox.extension_inbox(),
       mail.letters(),
       "own",
       "/tmp",

@@ -1020,8 +1020,9 @@ list also names, by field, the reads of the `input.Inbox` and `mail.Letters` the
 host hands extensions that reach one session's letters: the inbox's `withdraw`
 and `waiting`, and the letters' `owed_requesters`, `owes_reply`, which reads
 both sessions it names, and `open_json`.
-[`mail.inbox` and `mail.letters`](../apps/albedo/src/albedo/storage/mail.gleam)
-check them. The inbox's `post` and `post_in` still reach any session under
+[`inbox.extension_inbox`](../apps/albedo/src/albedo/session/inbox.gleam) and
+[`mail.letters`](../apps/albedo/src/albedo/storage/mail.gleam) check them. The
+inbox's `post`, `post_in`, and `post_image_event_in` reach any session under
 `Inbox`. So an extension that declares `Inbox` posts to any session, but
 withdraws from or reads the queue of another session only when it declares
 `Correspondence` too: withdrawing can take out another producer's letter.

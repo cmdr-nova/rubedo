@@ -9,8 +9,10 @@ import albedo/storage/mail
 import albedo/usage/usage
 import albedo_bytes/scalars
 import albedo_model as types
+import albedo_sdk/input
 import albedo_sdk/letter.{type Letter, Letter} as mail_value
 import albedo_sdk/queue
+import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/bool
 import gleam/dict
@@ -18,6 +20,83 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
 import sqlight
+
+/// The inbox the host hands extensions in their contexts (`sdk/input`).
+/// `withdraw` and `waiting` reach one session's letters, so they keep the
+/// session rule `capability.session_functions` lists them under.
+pub fn extension_inbox() -> input.Inbox {
+  input.Inbox(
+    initialise: fn(handle) { mail.initialise(storage.ledger(handle)) },
+    post: fn(handle, posted) { mail.post_input(storage.ledger(handle), posted) },
+    post_in: mail.post_input_in,
+    post_image_event_in: post_image_event_in,
+    withdraw: fn(handle, session, key) {
+      use _ <- result.try(storage.permit_session(
+        handle,
+        "albedo_sdk/input",
+        "withdraw",
+        session,
+      ))
+      mail.withdraw(storage.ledger(handle), session, key)
+    },
+    waiting: fn(handle, session, keys) {
+      use _ <- result.try(storage.permit_session(
+        handle,
+        "albedo_sdk/input",
+        "waiting",
+        session,
+      ))
+      mail.still_waiting(storage.ledger(handle), session, keys)
+    },
+  )
+}
+
+fn post_image_event_in(
+  conn: sqlight.Connection,
+  event: input.ImageEvent,
+) -> Result(Bool, input.Refused) {
+  use exists <- result.try(
+    mail.exists(conn, event.key) |> result.map_error(input.Failed),
+  )
+  use <- bool.guard(exists, Ok(False))
+  use _ <- result.try(
+    mail.check(event.text, None, event.to) |> result.map_error(input.Failed),
+  )
+  let letter =
+    Letter(
+      event.key,
+      event.to,
+      None,
+      event.sender,
+      mail_value.Event,
+      event.text,
+      usage.now(),
+    )
+  let submission =
+    Submission(
+      ..letter_submission(letter, mail_value.Alone),
+      images: event.images,
+    )
+  use posted <- result.try(
+    mail.put(
+      conn,
+      letter,
+      mail.Stored(
+        None,
+        Some(turn.encode(submission)),
+        mail_value.Alone,
+        None,
+        False,
+        None,
+      ),
+    )
+    |> result.map_error(input.Failed),
+  )
+  case posted {
+    True -> Ok(True)
+    False -> Error(input.Full)
+  }
+}
 
 /// The submission a plain letter delivers.
 fn letter_submission(

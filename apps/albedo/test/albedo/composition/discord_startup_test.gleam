@@ -2,8 +2,8 @@
 //// startup. HTTP cannot hold supervisor initialization or registration
 //// acknowledgment, or prove which owned processes have terminated.
 
+import albedo/session/inbox
 import albedo/storage/core_store
-import albedo/storage/mail
 import albedo_ext_discord/ledger
 import albedo_ext_discord/manager
 import albedo_ext_discord/owner
@@ -30,7 +30,7 @@ fn tree(
         manager.start(
           gateway,
           storage.new(db, "discord", ledger.tables),
-          mail.inbox(),
+          inbox.extension_inbox(),
           fn(_, _, _) { Nil },
           fn() { True },
         )

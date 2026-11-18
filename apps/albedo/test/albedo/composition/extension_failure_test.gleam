@@ -16,7 +16,7 @@ import albedo/history/conversation
 import albedo/kernel/base
 import albedo/kernel/python_tool
 import albedo/runtime
-import albedo/storage/mail
+import albedo/session/inbox
 import albedo/workspace/worktree
 import albedo_model as types
 import albedo_sdk/client_api
@@ -1232,7 +1232,7 @@ pub fn startup_plugins_join_their_extension_or_quarantine_it_test() -> Nil {
 /// A startup context whose notifications go nowhere.
 fn startup(ledger: store.Store) -> extension.Startup {
   extension.Startup(
-    mail.inbox(),
+    inbox.extension_inbox(),
     fn(_, _, _) { Nil },
     selection.capability([], []),
     extension.unscoped(ledger),

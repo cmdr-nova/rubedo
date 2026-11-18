@@ -3,8 +3,8 @@
 //// backup propagation, disabled-but-installed owners, and failure short-circuit.
 
 import albedo/composition/selection
+import albedo/session/inbox
 import albedo/storage/core_store
-import albedo/storage/mail
 import albedo_file
 import albedo_sdk/extension
 import albedo_sdk/migration
@@ -102,7 +102,7 @@ pub fn contributed_migrations_keep_their_phases_and_stop_on_failure_test() -> Ni
       [],
       [],
       extension.Startup(
-        mail.inbox(),
+        inbox.extension_inbox(),
         fn(_, _, _) { Nil },
         selection.capability([], []),
         extension.unscoped(ledger),
@@ -175,7 +175,7 @@ pub fn breaking_migrations_are_recorded_before_they_write_test() -> Nil {
       [],
       [],
       extension.Startup(
-        mail.inbox(),
+        inbox.extension_inbox(),
         fn(_, _, _) { Nil },
         selection.capability([], []),
         extension.unscoped(ledger),

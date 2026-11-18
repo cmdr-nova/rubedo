@@ -11,7 +11,7 @@ const proto = path.resolve(
   path.dirname(fromHelper.resolve("@photon-ai/advanced-imessage")),
   "../proto",
 );
-const services = ["chat", "event", "message"].map((name) =>
+const services = ["chat", "event", "message", "attachment"].map((name) =>
   path.join(proto, "photon/imessage/v1", name + "_service.proto"),
 );
 const defs = grpc.loadPackageDefinition(
@@ -47,7 +47,7 @@ function messageFrame(event, index) {
           dateCreated: { seconds: 1 },
           guid: event.guid,
           sender: { address: event.sender ?? recipient, service: 1 },
-          content: { text: event.text },
+          content: { text: event.text, attachments: event.placeholderOnly ? [] : (event.attachments ?? []) },
           isFromMe: !!event.outgoing,
           chatGuids: [guid],
         },
@@ -84,6 +84,23 @@ server.addService(defs.ChatService.service, {
     });
   },
 });
+server.addService(defs.AttachmentService.service, {
+  downloadAttachment(call) {
+    const guid = call.request.attachmentGuid;
+    record("download", {guid});
+    if (!authorized(call) || guid !== "fixture-photo") {
+      call.emit("error", {code: grpc.status.PERMISSION_DENIED});
+      return;
+    }
+    const bytes = fs.readFileSync(path.join(state, "photo"));
+    call.write({header: {attachment: {guid, fileName: "photo.png", mimeType: "image/png", totalBytes: bytes.length}}});
+    for (let offset = 0; offset < bytes.length; offset += 32768) {
+      call.write({primaryChunk: bytes.subarray(offset, offset + 32768)});
+    }
+    call.write({companionChunk: Buffer.from("Live Photo video")});
+    call.end();
+  },
+});
 server.addService(defs.EventService.service, {
   catchUpEvents(call) {
     if (!authorized(call)) {
@@ -103,6 +120,12 @@ server.addService(defs.EventService.service, {
   },
 });
 server.addService(defs.MessageService.service, {
+  getMessage(call, done) {
+    const event = readEvents().find((item) => item.guid === call.request.messageGuid);
+    if (!authorized(call) || !event) return done({code: grpc.status.NOT_FOUND});
+    const frame = messageFrame({...event, placeholderOnly:false}, 0);
+    done(null, {message: frame.messageChanged.messageReceived.message});
+  },
   sendTextMessage(call, done) {
     if (!authorized(call)) {
       return done({ code: grpc.status.UNAUTHENTICATED });

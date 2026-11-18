@@ -1,5 +1,6 @@
 //// The checkpoint and the corresponding session input commit together.
 
+import albedo_sdk/image
 import albedo_sdk/input
 import albedo_sdk/letter
 import albedo_sdk/mail
@@ -21,7 +22,7 @@ pub type Pair {
 }
 
 pub type Text {
-  Text(guid: String, text: String)
+  Text(guid: String, text: String, images: List(String))
 }
 
 pub const tables = [
@@ -113,20 +114,33 @@ pub fn receive_event(
     None -> Ok(Nil)
     Some(text) -> {
       let key = letter_key(pair, text.guid)
-      let body = bounded_body("iMessage [" <> text.guid <> "]: " <> text.text)
+      let images = list.filter_map(text.images, image.from_base64)
+      let caption = case list.length(images) == list.length(text.images) {
+        True -> text.text
+        False -> text.text <> "\n[An image attachment could not be decoded.]"
+      }
+      let body = bounded_body("iMessage [" <> text.guid <> "]: " <> caption)
       use _ <- result.try(
-        inbox.post_in(
-          conn,
-          input.Input(
-            pair.session,
-            input.Outside("photon"),
-            letter.Event,
-            body,
-            body,
-            letter.Alone,
-            input.Once(key),
-          ),
-        )
+        case images {
+          [] ->
+            inbox.post_in(
+              conn,
+              input.Input(
+                pair.session,
+                input.Outside("photon"),
+                letter.Event,
+                body,
+                body,
+                letter.Alone,
+                input.Once(key),
+              ),
+            )
+          _ ->
+            inbox.post_image_event_in(
+              conn,
+              input.ImageEvent(pair.session, "photon", key, body, images),
+            )
+        }
         |> result.map_error(input.refused_text),
       )
       use inserted <- result.try(storage.rows(

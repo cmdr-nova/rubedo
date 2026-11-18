@@ -46,6 +46,11 @@ Photon marks the whole chat read. The manager waits for the newest accepted text
 to be delivered from the session inbox before requesting a receipt. Receipt
 failures are best effort and leave replies and replay independent.
 
+For a photo, the helper streams the primary attachment over the authenticated
+Photon connection after filtering the conversation and sender. The extension
+validates the image bytes and posts them with the caption in one isolated inbox
+event. Live Photo motion tracks are skipped.
+
 ## Reply in Messages
 
 At successful turn completion the session records its visible final answer in

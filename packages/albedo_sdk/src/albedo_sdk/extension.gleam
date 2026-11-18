@@ -1541,6 +1541,7 @@ fn gated_inbox(extension: Extension, inbox: input.Inbox) -> input.Inbox {
     initialise: fn(_) { Error(refusal()) },
     post: fn(_, _) { Error(input.Failed(refusal())) },
     post_in: fn(_, _) { Error(input.Failed(refusal())) },
+    post_image_event_in: fn(_, _) { Error(input.Failed(refusal())) },
     withdraw: fn(_, _, _) { Error(refusal()) },
     waiting: fn(_, _, _) { Error(refusal()) },
   )

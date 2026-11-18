@@ -7,6 +7,10 @@ daemon runs. When the session picks up your text for a turn, Albedo asks Photon
 to mark the conversation as read. You can see Read while the answer is still in
 progress.
 
+Send a photo on its own or with a caption. Albedo passes the still image to the
+paired model when it supports image input. On macOS it also converts iPhone HEIC
+photos to JPEG.
+
 ## Use an existing Photon line
 
 If you already text a Photon number, point setup at a dotenv file containing

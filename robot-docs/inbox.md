@@ -59,9 +59,10 @@ terms. Producers never name rows, positions, or sessions' actors.
 
 The SDK does not import the inbox's daemon module. An `input.Inbox` and a
 `mail.Letters` are records of the daemon's own functions, which
-[`mail.inbox`](../apps/albedo/src/albedo/storage/mail.gleam) and `mail.letters`
-build. The host passes them to extensions as a capability in each context that
-may post or read letters:
+[`inbox.extension_inbox`](../apps/albedo/src/albedo/session/inbox.gleam) and
+[`mail.letters`](../apps/albedo/src/albedo/storage/mail.gleam) build. The host
+passes them to extensions as a capability in each context that may post or read
+letters:
 
 - `extension.Setup.inbox` reaches initialisers. The webhooks, Discord, and mail
   extensions create the inbox tables first because their own tables refer to

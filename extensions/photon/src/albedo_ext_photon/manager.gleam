@@ -224,7 +224,12 @@ fn accept(state: State, pair: Pair, line: String) -> Result(Int, String) {
         decode.optional({
           use guid <- decode.field("guid", decode.string)
           use text <- decode.field("text", decode.string)
-          decode.success(ledger.Text(guid, text))
+          use images <- decode.optional_field(
+            "images",
+            [],
+            decode.list(decode.string),
+          )
+          decode.success(ledger.Text(guid, text, images))
         }),
       )
       case kind == "event" && sequence >= 0 {

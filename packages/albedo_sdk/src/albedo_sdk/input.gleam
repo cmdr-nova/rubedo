@@ -7,6 +7,7 @@
 //// The inbox belongs to the daemon. The host hands its operations to each
 //// extension as an `Inbox` in the context of the call.
 
+import albedo_model
 import albedo_sdk/letter.{type Delivery, type Kind}
 import albedo_sdk/storage
 import sqlight
@@ -88,6 +89,17 @@ pub fn note(
   )
 }
 
+/// One isolated external event carrying model-readable images and a replay key.
+pub type ImageEvent {
+  ImageEvent(
+    to: String,
+    sender: String,
+    key: String,
+    text: String,
+    images: List(albedo_model.Image),
+  )
+}
+
 /// The daemon's inbox, which the host hands an extension in the context of
 /// each call that may post: `extension.Setup`, `extension.Startup`,
 /// `extension.Daemon`, `extension.Preparation` and `host.Context`. Only the
@@ -106,6 +118,8 @@ pub type Inbox {
     /// the caller's own records or not at all. The session hears of it once
     /// that transaction commits.
     post_in: fn(sqlight.Connection, Input) -> Result(Bool, Refused),
+    post_image_event_in: fn(sqlight.Connection, ImageEvent) ->
+      Result(Bool, Refused),
     /// Takes the input posted under a key (the third argument) out of a
     /// session's (the second) queue while it still waits; Ok(False) when it
     /// was read or dropped already, or never posted.

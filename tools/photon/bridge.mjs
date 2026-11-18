@@ -1,11 +1,16 @@
+import { execFile } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 
 // Only messages we author may be printed in full. SDK errors can include
 // addresses, paths, or message content.
 export class BridgeError extends Error {}
 
-// Only regular incoming iMessage texts from the paired address enter the inbox.
-export function incomingText(event, chatGuid, recipient) {
+// Filter the sender and conversation before fetching any attachment.
+async function incomingMessage(client, event, chatGuid, recipient) {
   if (
     event.type !== 'message.received' ||
     event.chatGuid?.toLowerCase() !== chatGuid.toLowerCase() ||
@@ -22,17 +27,114 @@ export function incomingText(event, chatGuid, recipient) {
     message.reaction ||
     message.sender?.service !== 'iMessage' ||
     message.sender.address?.toLowerCase() !== recipient.toLowerCase() ||
-    !message.guid ||
-    !message.content?.text?.trim()
+    !message.guid
   ) {
     return null;
   }
+  let content = message.content;
+  const notes = [];
+  if (content?.text?.includes('\uFFFC') && !content.attachments?.length) {
+    // A replay can contain Apple's attachment placeholder without its metadata.
+    try {
+      const stored = await client.messages.get(message.guid);
+      if (
+        stored.guid === message.guid &&
+        !stored.isFromMe &&
+        stored.sender?.address?.toLowerCase() === recipient.toLowerCase() &&
+        stored.chatGuids?.some(
+          (guid) => guid.toLowerCase() === chatGuid.toLowerCase(),
+        )
+      ) {
+        content = stored.content;
+      }
+    } catch {
+      // Preserve the caption and continue replay even if the attachment expired.
+    }
+    if (!content?.attachments?.length)
+      notes.push('[An attachment was unavailable.]');
+  }
+  const attachments = (content?.attachments ?? []).filter(
+    (item) =>
+      item.guid && !item.isHidden && !item.isSticker && !item.isOutgoing,
+  );
+  const caption = content?.text?.replaceAll('\uFFFC', '') ?? '';
+  if (!caption.trim() && !attachments.length && !notes.length) return null;
+  const images = [];
+  let remaining = 10 * 1024 * 1024;
+  for (const item of attachments.slice(0, 8)) {
+    if (
+      !/^image\//i.test(item.mimeType) &&
+      !/\.(jpe?g|png|webp|heic|heif)$/i.test(item.fileName)
+    ) {
+      notes.push('[Non-image attachment omitted.]');
+      continue;
+    }
+    try {
+      const bytes = await downloadPhoto(client, item, remaining);
+      images.push(bytes.toString('base64'));
+      remaining -= bytes.length;
+    } catch {
+      notes.push('[An image attachment could not be loaded.]');
+    }
+  }
+  if (attachments.length > 8) notes.push('[Additional attachments omitted.]');
   return {
     guid: message.guid,
-    text: message.content.text,
-    chatGuid,
-    sender: message.sender.address,
+    text: [caption, ...notes].filter(Boolean).join('\n'),
+    images,
   };
+}
+
+const modelImageLimit = 5 * 1024 * 1024;
+const downloadLimit = 25 * 1024 * 1024;
+const run = promisify(execFile);
+
+async function downloadPhoto(client, item, remaining) {
+  if (remaining <= 0 || item.totalBytes > downloadLimit)
+    throw new BridgeError('Photo too large');
+  const stream = client.attachments.downloadStream(item.guid);
+  const timer = setTimeout(() => {
+    void stream.close();
+  }, 15000);
+  const chunks = [];
+  let size = 0;
+  try {
+    for await (const frame of stream) {
+      if (frame.type === 'companionChunk') break; // Live Photo motion track
+      if (frame.type !== 'primaryChunk') continue;
+      size += frame.data.byteLength;
+      if (size > downloadLimit) throw new BridgeError('Photo too large');
+      chunks.push(frame.data);
+    }
+  } finally {
+    clearTimeout(timer);
+    await stream.close();
+  }
+  if (!size) throw new BridgeError('Empty photo');
+  let bytes = Buffer.concat(chunks, size);
+  // ImageIO handles the iPhone camera's HEIC format and orientation on macOS.
+  if (
+    process.platform === 'darwin' &&
+    (item.mimeType !== 'image/png' || size > modelImageLimit)
+  ) {
+    const dir = await mkdtemp(join(tmpdir(), 'albedo-photon-'));
+    try {
+      const src = join(dir, 'photo');
+      const dest = join(dir, 'photo.jpg');
+      await writeFile(src, bytes);
+      await run(
+        '/usr/bin/sips',
+        ['-s', 'format', 'jpeg', '-Z', '2000', src, '--out', dest],
+        { timeout: 15000 },
+      );
+      bytes = await readFile(dest);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+  if (bytes.length > Math.min(remaining, modelImageLimit))
+    throw new BridgeError('Photo too large');
+  return bytes;
 }
 
 function validSequence(value) {
@@ -86,7 +188,10 @@ export async function replayBatch(
       }
       previous = event.sequence;
       if (sequence !== null) {
-        await publish(event.sequence, incomingText(event, chatGuid, recipient));
+        await publish(
+          event.sequence,
+          await incomingMessage(client, event, chatGuid, recipient),
+        );
       }
     }
     throw new BridgeError('Photon replay ended before its checkpoint');

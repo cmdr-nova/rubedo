@@ -34,12 +34,12 @@ import albedo/observation/stalls
 import albedo/refusal
 import albedo/runtime
 import albedo/session/command_state
+import albedo/session/inbox
 import albedo/session/registry.{type Config, type Message, Config, Shutdown}
 import albedo/session/session_control
 import albedo/session/session_provider
 import albedo/settings/settings
 import albedo/storage/active_output_store
-import albedo/storage/mail
 import albedo/transfer/moves
 import albedo/transfer/transfers
 import albedo/workspace/linked_summaries
@@ -704,7 +704,7 @@ fn daemon(
 ) -> extension.Daemon {
   extension.Daemon(
     config.home,
-    mail.inbox(),
+    inbox.extension_inbox(),
     fn(profile, model, session) {
       use provider <- result.try(
         configuration.named(config.home, profile)

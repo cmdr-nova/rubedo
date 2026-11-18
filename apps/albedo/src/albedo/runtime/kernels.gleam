@@ -12,6 +12,7 @@ import albedo/runtime/admission
 import albedo/runtime/state as runtime_state
 import albedo/session/command_state
 import albedo/session/family as daemon_family
+import albedo/session/inbox
 import albedo/session/session_control
 import albedo/storage/mail
 import albedo/transfer/forwarding
@@ -74,7 +75,7 @@ pub fn kernel_routes(
   ]
   let context =
     host.Context(
-      mail.inbox(),
+      inbox.extension_inbox(),
       mail.letters(),
       id,
       workspace,

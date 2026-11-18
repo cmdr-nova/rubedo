@@ -3,8 +3,8 @@
 //// current bundle, so both route spellings and the idle refusal stay tested here.
 
 import albedo/kernel/cells
+import albedo/session/inbox
 import albedo/storage/core_store
-import albedo/storage/mail
 import albedo_sdk/command
 import albedo_sdk/storage
 import albedo_sdk/store
@@ -30,7 +30,7 @@ pub fn both_end_turn_and_no_reply_routes_quiet_a_running_turn_test() -> Nil {
   list.each(["cells.end_turn", "cells.no_reply"], fn(method) {
     cells.handle(
       storage.host(ledger),
-      mail.inbox(),
+      inbox.extension_inbox(),
       "s",
       context(True),
       method,
@@ -39,7 +39,7 @@ pub fn both_end_turn_and_no_reply_routes_quiet_a_running_turn_test() -> Nil {
     |> should.equal(Ok(json.null()))
     cells.handle(
       storage.host(ledger),
-      mail.inbox(),
+      inbox.extension_inbox(),
       "s",
       context(False),
       method,

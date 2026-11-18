@@ -9,7 +9,7 @@
 import albedo_sdk/session_info
 
 import albedo/kernel/journal
-import albedo/storage/mail
+import albedo/session/inbox
 import albedo/storage/migrations/pending_inputs_inbox
 import albedo/transfer/codec
 import albedo/transfer/transfer_files
@@ -1730,7 +1730,7 @@ fn install(
           adapter.activate(
             transfer.Activation(
               found.manifest.sessions,
-              mail.inbox(),
+              inbox.extension_inbox(),
               extension.unscoped(ledger),
             ),
             db,
