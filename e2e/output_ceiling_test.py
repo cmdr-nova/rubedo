@@ -165,16 +165,19 @@ class OutputCeilingTests(unittest.TestCase):
         self.addCleanup(app.__exit__, None, None, None)
         return app, providers
 
-    def turn(self, app, profile, prompt="say ok"):
-        """Runs one turn on `profile` and returns the errors it ended with."""
+    def turn(self, app: Albedo, profile: str, prompt: str = "say ok") -> list[str]:
+        """Run one turn and read its errors from the session event stream."""
         app.profile = profile
         session = app.session()
+        before = app.stream_page(session, tail=0)
         app.prompt(session, prompt).close()
-        snapshot = app.idle(session)
+        app.idle(session)
+        replay = app.stream_page(session, before)
+        self.assertNotIn("reset", [event["type"] for event in replay["events"]])
         return [
-            line["text"]
-            for line in snapshot["activity"]["lines"]
-            if line["kind"] == "error"
+            event["data"]["message"]
+            for event in replay["events"]
+            if event["type"] == "error"
         ]
 
     def test_every_provider_sends_the_models_catalogued_ceiling(self):
@@ -225,7 +228,7 @@ class OutputCeilingTests(unittest.TestCase):
         app, _ = self.start(
             [("chat", "openai", "chat_completions", "unknown-model")], script=cut_off
         )
-        failure = self.turn(app, "chat")[0]
+        [failure] = self.turn(app, "chat")
         self.assertIn(f"model stopped at the {FALLBACK}-token output limit", failure)
         self.assertIn(
             f"no output limit in the model list; albedo's fallback of {FALLBACK}",
@@ -236,8 +239,7 @@ class OutputCeilingTests(unittest.TestCase):
         app, _ = self.start(
             [("chat", "openai", "chat_completions", "chat-model")], script=cut_off
         )
-        # The error's first line; the partial answer follows it.
-        failure = self.turn(app, "chat")[0]
+        [failure] = self.turn(app, "chat")
         self.assertIn(
             "model stopped at the 11111-token output limit albedo sent", failure
         )
@@ -269,7 +271,7 @@ class OutputCeilingTests(unittest.TestCase):
         app, _ = self.start(
             [("chat", "openai", "chat_completions", "tight-chat")], script=cut_off
         )
-        failure = self.turn(app, "chat", LONG_PROMPT)[0]
+        [failure] = self.turn(app, "chat", LONG_PROMPT)
         self.assertIn("clamped to fit the window", failure)
         self.assertIn("the model's ceiling is 50000", failure)
 
