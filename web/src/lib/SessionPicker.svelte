@@ -11,8 +11,14 @@
   // (pinned, then the ones opened most, then today's), everything else as a
   // list under them, and the search at the bottom where the thumb is. While
   // searching it is all list.
-  let { onnew }: { onnew?: () => void } = $props();
+  let { onnew, onselect }: { onnew?: () => void; onselect?: () => void } =
+    $props();
   let query = $state('');
+
+  function select(session: Session) {
+    boards.openSession(session);
+    onselect?.();
+  }
 
   const TILES = 6;
   const OFTEN = 3;
@@ -53,7 +59,7 @@
             <button
               class="tile"
               class:current={session.id === layout.session}
-              onclick={() => boards.openSession(session)}
+              onclick={() => select(session)}
             >
               <span class="name">{session.name || 'untitled session'}</span>
               <span class="foot">
@@ -99,7 +105,7 @@
         autocomplete="off"
         enterkeyhint="go"
         onkeydown={(event) =>
-          event.key === 'Enter' && found[0] && boards.openSession(found[0])}
+          event.key === 'Enter' && found[0] && select(found[0])}
       />
     </label>
     {#if onnew}
@@ -121,7 +127,7 @@
   <button
     class="row"
     class:current={session.id === layout.session}
-    onclick={() => boards.openSession(session)}
+    onclick={() => select(session)}
   >
     <span class="name">{session.name || 'untitled session'}</span>
     {#if session.moved}<span class="when" title={sessionPlace(session)}

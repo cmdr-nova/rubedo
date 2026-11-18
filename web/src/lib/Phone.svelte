@@ -288,7 +288,7 @@
     return () => listening.abort();
   });
 
-  // Choosing a session in the drawer closes it.
+  // A change of session, including browser history navigation, resets the drawer.
   $effect(() => {
     layout.session;
     cancelAnimationFrame(tween);
@@ -418,7 +418,7 @@
               aria-label="close sessions"
               onclick={tapClose}><span></span></button
             >
-            <SessionPicker {onnew} />
+            <SessionPicker {onnew} onselect={() => settle(false)} />
           </div>
         {/if}
       {/key}

@@ -18,6 +18,14 @@ web cookie can still make API requests, so the server's content security policy
 and the client's handling of untrusted transcript content are security
 boundaries.
 
+## Session navigation
+
+On phones, [the session picker](../web/src/lib/SessionPicker.svelte) opens the
+chosen chat and dismisses the drawer even when that chat is already visible.
+[Phone history](../web/src/lib/layout.svelte.ts) adds an entry when the
+selection changes. On desktop, [the app palette](../web/src/App.svelte) shows a
+chosen session in full screen when a full-screen chat is already open.
+
 ## Streams and artifacts
 
 [`stream.ts`](../web/src/lib/stream.ts) manages session event follows. Each
