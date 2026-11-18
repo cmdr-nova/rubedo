@@ -446,6 +446,38 @@ class RemoteKernelTests(unittest.TestCase):
         self.assertNotIn("welcome to the fake host", log)
         self.assertNotIn("you have no mail", log)
 
+    def test_pipeline_outcomes_include_failed_upstream_stages(self):
+        session = self.create(str(self.app.workspace))["id"]
+        result = self.cell(
+            session,
+            r"""import sys
+rem = await remote.connect('fakehost')
+copy = 'import sys; sys.stdout.write(sys.stdin.read())'
+producer = "print('PARTIAL'); raise SystemExit(7)"
+block = 'import signal; signal.pause()'
+try:
+    for start in (run, rem.run):
+        job = start(sys.executable, '-c', producer).pipe(sys.executable, '-c', copy)
+        assert await job.text() == 'PARTIAL\n'
+        assert (await job).exit_code == 0
+        stages = await job.stage_outcomes()
+        assert [(stage['exit_code'], stage['timed_out']) for stage in stages] == [(7, False), (0, False)], stages
+        assert stages[-1]['id'] == job.id
+        assert 'SystemExit(7)' in stages[0]['command'], stages
+
+        job = (start(sys.executable, '-c', block, timeout=0.5)
+               .pipe(sys.executable, '-c', 'pass', timeout=10))
+        await job
+        assert job.exit_code == 0 and not job.timed_out
+        stages = await job.stage_outcomes()
+        assert [stage['timed_out'] for stage in stages] == [True, False], stages
+        assert stages[-1]['exit_code'] == 0, stages
+finally:
+    await rem.close()
+""",
+        )
+        self.assertEqual(result["status"], "ok", result)
+
     def test_remote_job_output_is_not_a_silently_shortened_patch(self):
         session = self.create(str(self.app.workspace))["id"]
         spills = self.remote_home / ".albedo-remote" / "output"
@@ -469,6 +501,10 @@ for label, start in starts:
     # Byte offsets remain byte offsets, even when a page cuts through UTF-8.
     offset = expected.index('α'.encode()) + 1
     assert await job.read(offset=offset, limit=9) == expected[offset:offset+9].decode(errors='ignore'), label
+    page = await job.read(offset=expected.index('α'.encode()) - 1, limit=4)
+    assert page == ' α' and page.next_offset == offset + 1, label
+    next_page = await job.read(offset=page.next_offset, limit=4)
+    assert next_page == 'β\nl', label
     for preview in (job.head, job.tail):
         try:
             await preview(3_000_000)
@@ -566,6 +602,36 @@ print('complete output preserved for all three job kinds')
         # Spills stay in the remote user's home: a shared /tmp directory another
         # user owns would refuse them all.
         self.assertTrue(spills.is_dir() and set(spills.iterdir()) - earlier, spills)
+
+    def test_late_pipe_refusal_distinguishes_replay_from_retention(self) -> None:
+        session = self.create(str(self.app.workspace))["id"]
+        result = self.cell(
+            session,
+            r"""import sys
+rem = await remote.connect('fakehost')
+program = 'import sys; sys.stdout.buffer.write(b"x" * (int(sys.argv[1]) - 1) + b"\\xff")'
+consumer = 'import sys; print(len(sys.stdin.buffer.read()))'
+for label, start in [('local', run), ('remote', rem.run)]:
+    exact = start(sys.executable, '-c', program, 1048576)
+    await exact
+    assert (await exact.pipe(sys.executable, '-c', consumer).text()).strip() == '1048576', label
+
+    over = start(sys.executable, '-c', program, 1048577)
+    await over
+    path = await over.save(label + '-pipe.bin')
+    actual = await rem.read(path) if label == 'remote' else Path(path).read_bytes()
+    assert actual == b'x' * 1048576 + b'\xff', label
+    try:
+        await over.pipe(sys.executable, '-c', consumer)
+    except Exception as error:
+        message = str(error)
+        assert 'pipe replay limit' in message and 'job.save(path)' in message, (label, message)
+    else:
+        raise AssertionError(('accepted late pipe above the replay limit', label))
+await rem.close()
+""",
+        )
+        self.assertEqual(result["status"], "ok", result)
 
     def test_job_spill_is_live_and_failures_preserve_artifacts(self):
         session = self.create(str(self.app.workspace))["id"]

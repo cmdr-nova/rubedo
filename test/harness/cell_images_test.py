@@ -15,7 +15,7 @@ import albedo_cells as kernel
 
 def capture_state(id):
     capture = kernel.ARCHIVES[id]
-    return {'images': len(capture.images), 'text': output.read(id)}
+    return {'images': len(capture.images), 'text': str(output.read(id))}
 
 def finished_images():
     return {id: len(done['images']) for id, done in kernel.FINISHED.items()}

@@ -26,6 +26,11 @@ def encode(value: object, depth: int = 0) -> object:
     """
     if depth > 32:
         raise Unencodable
+    if isinstance(value, albedo_api.OutputPage):
+        return {
+            "__class__": "albedo_api.OutputPage",
+            "fields": {"text": str(value), "next_offset": value.next_offset},
+        }
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
     if isinstance(value, (bytes, bytearray, memoryview)):

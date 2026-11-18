@@ -1401,7 +1401,7 @@ class FallbackJob(JobOutput):
                 self.capture.write(
                     await hook.job_ended(self._hooked, self.exit_code, self.timed_out)
                 )
-            self.capture.end_spill()
+            self.capture.finish()
             self.duration = loop.time() - self.started
             _fallback_live.pop(self.id, None)
             _fallback_jobs.pop(self.id, None)

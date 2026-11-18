@@ -23,7 +23,7 @@ from __future__ import annotations
 from albedo_output import JobOutput, plain, read_window
 
 from collections import OrderedDict
-from collections.abc import Callable, Coroutine, Generator, Mapping
+from collections.abc import Callable, Coroutine, Generator, Mapping, Sequence
 from typing import NoReturn, NotRequired, TypedDict, TypeVar, cast
 from albedo_api import (
     OUTPUT_PREVIEW,
@@ -334,6 +334,13 @@ class PendingText:
         return "<job output not read yet: await job.text()>"
 
 
+class StageOutcome(TypedDict):
+    id: str
+    command: str
+    exit_code: int | None
+    timed_out: bool
+
+
 class _SavedJob(TypedDict):
     id: str
     cell: NotRequired[str | None]
@@ -351,6 +358,8 @@ class _SavedJob(TypedDict):
 
 class Job(JobOutput):
     """One background program and the process group it owns."""
+
+    _stages_unavailable: bool = False
 
     def __init__(
         self,
@@ -417,10 +426,19 @@ class Job(JobOutput):
         """A feed of this job's output for another job's stdin: what it wrote
         so far, then the rest as it comes. Piping it retires its own wake; the
         reader's notice names the pipeline."""
-        if self.capture.seen > len(self.capture.data):
+        replayable = len(self.capture.data)
+        if self.capture.seen > replayable:
+            retained = self.capture.retained
+            recovery = (
+                "All output written so far is retained. Once the job finishes, use "
+                "saved_path = await job.save(path), then pass the filename to a program on the same host."
+                if retained == self.capture.seen
+                else f"Only {retained} of {self.capture.seen} output bytes are retained."
+            )
             raise ValueError(
-                f"job {self.id} wrote more than it retains ({len(self.capture.data)} bytes); "
-                "pipe from it before it runs: run(...).pipe(...) in one expression"
+                f"job {self.id} exceeded the pipe replay limit ({replayable} bytes in memory). "
+                f"{recovery} To stream from the start, attach the pipe in the same "
+                "expression: run(...).pipe(...)."
             )
         feed = Feed(self, bytes(self.capture.data))
         self.outlet.feeds.append(feed)
@@ -439,7 +457,8 @@ class Job(JobOutput):
     ) -> Job:
         """Start a program reading this job's output, like a shell `|`:
         run("git", "log").pipe("rg", "fix"). Returns the reader's handle,
-        which keeps this job's timeout unless given its own."""
+        which keeps this job's timeout unless given its own. Await
+        stage_outcomes() on the returned handle to check every stage."""
         timeout = self.timeout if timeout is None else timeout
         return run(program, *args, cwd=cwd, env=env, stdin=self, timeout=timeout)
 
@@ -451,6 +470,37 @@ class Job(JobOutput):
             if self.source is not None
             else self.command
         )
+
+    async def stage_outcomes(self) -> list[StageOutcome]:
+        """Wait for every stage and return its status, first producer to last reader.
+
+        Each entry has id, command, exit_code (None if unavailable), and
+        timed_out. Nonzero exits and timeouts are reported, not raised.
+        Unlike an ordinary await or text(), this waits on upstream jobs too.
+        Cancelling the wait does not stop the pipeline. Restored jobs do not
+        keep stage history and raise LookupError.
+        """
+        upstream: list[Job] = []
+        source = self.source
+        while source is not None:
+            upstream.append(source)
+            source = source.source
+        upstream.reverse()
+        stages = (*upstream, self)
+        if any(job._stages_unavailable for job in stages):
+            raise LookupError(
+                "pipeline stage history is unavailable after kernel release"
+            )
+        await self._wait(upstream=upstream)
+        return [
+            StageOutcome(
+                id=job.id,
+                command=job.command,
+                exit_code=job.exit_code,
+                timed_out=job.timed_out,
+            )
+            for job in stages
+        ]
 
     def claim(self) -> albedo_proc.Group | None:
         """The group this job owns, derived again when a late spawn beat the assignment."""
@@ -525,7 +575,7 @@ class Job(JobOutput):
                     "cleanup": ending.as_json(),
                 }
             )
-            self.capture.end_spill()
+            self.capture.finish()
             release(self)
             self._owe_unread()
         return self
@@ -546,13 +596,17 @@ class Job(JobOutput):
     def __await__(self) -> Generator[object, None, Job]:
         return self._wait().__await__()
 
-    async def _wait(self) -> Job:
+    async def _wait(self, *, upstream: Sequence[Job] = ()) -> Job:
         """Wait for the job. An await cut short (an interrupted cell, a
         wait_for deadline) never delivered the result and did not stop the
         job, so the cell says so, and the job still wakes the session when it
         ends."""
         self._waiters += 1
         try:
+            # The upstream jobs already run concurrently. They owe no wakes:
+            # attaching each reader marked its source as read.
+            for job in upstream:
+                await asyncio.shield(job.task)
             await asyncio.shield(self.task)
             self._awaited = True
             notices.poke()
@@ -786,6 +840,7 @@ class Job(JobOutput):
         job = cls.__new__(cls)
         job.service, job.traced = bool(saved["service"]), bool(saved["traced"])
         job.source, job.feed, job.outlet = None, None, Outlet()
+        job._stages_unavailable = True
         job.outlet.close()
         job.id, job.capture = str(saved["id"]), capture
         job.cell = saved.get("cell")

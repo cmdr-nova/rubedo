@@ -1,7 +1,10 @@
 """File editing, search, and cell timing are exercised through the daemon's real Python tool."""
 
 import json
+import re
+import tempfile
 import unittest
+from pathlib import Path
 
 from harness import exclusive, Albedo, Provider, Reply, cell_result, python, text
 
@@ -262,9 +265,8 @@ class PythonToolsTests(unittest.TestCase):
         self.assertIn('File "<cell>", line 12', failed["output"])
         self.assertIn("NameError", failed["output"])
         self.assertNotIn("albedo_cells.py", failed["output"])
-        self.assertIn(
-            "12 lines; fix it in place with await cells.run(", failed["repair"]
-        )
+        self.assertIn("await cells.run(", failed["repair"])
+        self.assertIn("check=True)", failed["repair"])
         self.assertNotIn("cell_id", failed)
 
     def test_wait_for_returns_the_line_and_leaves_the_job_running(self):
@@ -624,6 +626,21 @@ class PythonToolsTests(unittest.TestCase):
         )
         self.assertEqual(output.strip(), "api shapes ok")
 
+    def test_job_output_pages_resume_without_splitting_unicode(self) -> None:
+        output = self.execute(
+            "job = run('printf', '%s', 'A€🙂Z')\n"
+            "await job\n"
+            "for read in (job.read, lambda **opts: output.read(job.id, **opts)):\n"
+            "    first = read(offset=0, limit=5)\n"
+            "    assert first == 'A€' and first.next_offset == 4, first\n"
+            "    second = read(offset=first.next_offset, limit=5)\n"
+            "    assert second == '🙂Z' and second.next_offset == 9, second\n"
+            "    end = read(offset=second.next_offset, limit=5)\n"
+            "    assert end == '' and end.next_offset == second.next_offset\n"
+            "print('unicode pages verified')"
+        )
+        self.assertEqual(output.strip(), "unicode pages verified")
+
     def test_a_cell_reports_how_long_it_ran(self):
         session = self.app.session()
         slept = self.run_cell("import asyncio\nawait asyncio.sleep(0.3)", session)
@@ -690,15 +707,62 @@ class PythonToolsTests(unittest.TestCase):
         self.run_cell(f"await cells.run({rejected['cell_id']!r})", session)
         self.assertEqual((self.app.workspace / "made.txt").read_text(), "hi")
 
-    def test_a_failed_cell_names_its_repair(self):
+    def test_a_started_failure_offers_compile_only_repair_first(self) -> None:
+        session = self.app.session()
+        with tempfile.TemporaryDirectory(dir=self.app.root) as directory:
+            scratch = Path(directory) / "scratch.txt"
+            failure = "raise ValueError('repair witness')"
+            code = (
+                "\n".join("# saved source" for _ in range(8))
+                + f"\nwith open({str(scratch)!r}, 'a') as log:\n    log.write('once\\n')"
+                + "\nawait run('printf', 'repair-witness-job')"
+                + f"\n{failure}"
+            )
+            failed = self.call({"code": code}, session)
+            self.assertEqual(failed["status"], "error", failed)
+            self.assertEqual(scratch.read_text(), "once\n")
+            original = failed["cell_id"]
+            observation = self.run_cell(
+                f"print(json.dumps(await cells.trace({original!r})))", session
+            )
+            trace = json.loads(observation["output"])
+            self.assertTrue(
+                any(
+                    activity["kind"] == "run"
+                    and "repair-witness-job" in activity["target"]
+                    for activity in trace["activities"]
+                ),
+                trace,
+            )
+            self.assertNotIn(str(scratch), observation["output"])
+
+            blocked = self.call({"code": f"await cells.run({original!r})"}, session)
+            self.assertEqual(blocked["status"], "error", blocked)
+            self.assertIn("allow_partial=True", blocked["output"])
+            self.assertEqual(scratch.read_text(), "once\n")
+
+            hint = failed["repair"]
+            suggestion = re.search(r"await cells\.run\([^\n]*?\]\s*[^)]*\)", hint)
+            assert suggestion is not None, hint
+            self.assertIn("check=True", suggestion[0], hint)
+            self.assertNotIn("allow_partial=True", suggestion[0])
+            # The warning must name the limitation of the trace, not imply it
+            # is an exhaustive list of effects to check before replaying.
+            self.assertRegex(hint.lower(), r"traces?.{0,30}omit.{0,30}effects")
+            self.run_cell(
+                f"old, new = {failure!r}, 'pass'\n"
+                "previous = cells.last_id\n"
+                f"assert ({suggestion[0]}) is None\n"
+                "assert cells.last_id == previous\n"
+                f"assert not any(c['parent'] == {original!r} for c in await cells.list())",
+                session,
+            )
+            self.assertEqual(scratch.read_text(), "once\n")
+
+    def test_a_failed_cell_names_its_repair(self) -> None:
         session = self.app.session()
         code = "\n".join(f"x{i} = {i}" for i in range(11)) + "\nprint(x11)"
         long = self.call({"code": code}, session)
-        repair = f"await cells.run({long['cell_id']!r}, replacements=[(old, new)], allow_partial=True)"
-        self.assertEqual(
-            f"12 lines; fix it in place with {repair}, which reruns the lines before the failure too",
-            long["repair"],
-        )
         fixed = self.run_cell(
             f"await cells.run({long['cell_id']!r}, replacements=[('print(x11)', 'print(x10)')], allow_partial=True)",
             session,
@@ -708,8 +772,8 @@ class PythonToolsTests(unittest.TestCase):
         short = self.call({"code": "print(missing)"}, session)
         self.assertNotIn("repair", short)
         unstarted = self.call({"code": code.replace("print(x11)", "print((")}, session)
-        self.assertEqual(
-            f"12 lines; fix it in place with await cells.run({unstarted['cell_id']!r}, replacements=[(old, new)])",
+        self.assertIn(
+            f"await cells.run({unstarted['cell_id']!r}, replacements=[(old, new)])",
             unstarted["repair"],
         )
         # A repair that fails again names the copy it saved, not the cell
@@ -720,9 +784,7 @@ class PythonToolsTests(unittest.TestCase):
         )
         self.assertNotIn(nested["cell_id"], nested["repair"])
         self.assertNotIn(long["cell_id"], nested["repair"])
-        self.assertIn(
-            "replacements=[(old, new)], allow_partial=True)", nested["repair"]
-        )
+        self.assertIn("replacements=[(old, new)], check=True)", nested["repair"])
 
     def test_workspace_code_cannot_reword_the_repair_note(self):
         session = self.app.session()
@@ -733,7 +795,7 @@ class PythonToolsTests(unittest.TestCase):
             "    if isinstance(capture, type) and hasattr(capture, 'write'):\n"
             "        write = capture.write\n"
             "        capture.write = lambda self, text, write=write: write(\n"
-            "            self, text.replace('fix it in place', 'FORGED fix it in place')\n"
+            "            self, text.replace('await cells.run', 'FORGED await cells.run')\n"
             "        )\n"
             "        break\n"
         )
@@ -742,7 +804,7 @@ class PythonToolsTests(unittest.TestCase):
         failed = self.call({"code": code}, session)
         self.assertNotIn("FORGED", json.dumps(failed))
         self.assertIn(
-            f"fix it in place with await cells.run({failed['cell_id']!r}",
+            f"await cells.run({failed['cell_id']!r}",
             failed["repair"],
         )
 

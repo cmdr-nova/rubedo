@@ -274,13 +274,16 @@ class CellLimitsTests(unittest.TestCase):
                 self.notes.append(user)
                 user = prompt_text(request)
             if "large spill" in user:
-                return python("print('p' * 2097152 + 'the end', end='')")
+                return python("print('p' * 2097152 + 'A€🙂Z', end='')")
             if "page spill" in user:
                 return python(
                     f"id = {self.large_cell!r}\n"
                     "assert output.read(id, offset=1048576-2, limit=10) == 'p' * 10\n"
-                    "assert output.read(id, offset=2097152, limit=65536) == 'the end'\n"
-                    "assert output.read(id, offset=2097159, limit=65536) == ''\n"
+                    "first = output.read(id, offset=2097152, limit=5)\n"
+                    "assert first == 'A€' and first.next_offset == 2097156\n"
+                    "second = output.read(id, offset=first.next_offset, limit=5)\n"
+                    "assert second == '🙂Z' and second.next_offset == 2097161\n"
+                    "assert output.read(id, offset=second.next_offset, limit=5) == ''\n"
                     "print('cell spill pages verified')"
                 )
             if "read the spill" in user:

@@ -64,6 +64,21 @@ class Text(str):
         return str(self)
 
 
+class OutputPage(Text):
+    """A text page with the byte offset at which to resume reading."""
+
+    __slots__ = ("next_offset",)
+    next_offset: int
+
+    def __new__(cls, text: str, next_offset: int) -> Self:
+        page = super().__new__(cls, text)
+        page.next_offset = next_offset
+        return page
+
+    def __getnewargs_ex__(self) -> tuple[tuple[str, int], dict[str, object]]:
+        return (str(self), self.next_offset), {}
+
+
 class ReadyList(list[_T]):
     """A list result that is ready now; like Text, it may be awaited."""
 
@@ -143,13 +158,14 @@ def excerpt(
 class OutputCapture(Protocol):
     data: bytearray  # the retained start of the output, as written
     seen: int  # bytes written, retained or not
+    finished: bool
 
     @property
     def retained(self) -> int: ...
 
     def read_bytes(self, offset: int, limit: int) -> bytes: ...
 
-    def end_spill(self) -> None: ...
+    def finish(self) -> None: ...
 
     def write(self, text: str) -> None: ...
 

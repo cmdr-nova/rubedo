@@ -70,7 +70,8 @@ class RunTest(unittest.TestCase):
             "import sys\nbig = await run(sys.executable, '-c', 'print(\"x\" * 2000000)')\n"
             "run('wc', '-c', stdin=big)"
         )
-        self.assertIn("pipe from it before it runs", done["output"])
+        self.assertEqual(done["status"], "error")
+        self.assertIn("pipe replay limit", done["output"])
 
 
 if __name__ == "__main__":

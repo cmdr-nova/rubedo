@@ -719,10 +719,12 @@ class Output:
         )
         return albedo_api.Record(cast(dict[str, object], page))
 
-    def read(self, id: str, offset: int = 0, limit: int = 4000) -> albedo_api.Text:
+    def read(
+        self, id: str, offset: int = 0, limit: int = 4000
+    ) -> albedo_api.OutputPage:
         """Read retained output by cell or job id, at most 64 KiB per call.
-        The 16 most recent cells and 64 most recent jobs keep up to 1 MiB
-        each; page through it with offset."""
+        Resume at page.next_offset. An unchanged offset means no more bytes
+        can be read yet."""
         if limit > PREVIEW:
             raise ValueError(
                 f"limit is at most {PREVIEW} per read; page through the rest with offset="
@@ -1369,7 +1371,7 @@ class Cells:
         return albedo_api.ReadyList(albedo_api.Record(cell) for cell in cells)
 
     async def trace(self, id: str) -> dict[str, object]:
-        """What the cell read, ran and changed: activities plus diffs of files it wrote.
+        """Recorded cell activity and file diffs, not a complete list of effects.
 
         Diffs can be large; inspect the fields rather than printing the whole trace.
         """
@@ -1388,8 +1390,10 @@ class Cells:
 
         check=True compiles the rewrite and returns its compile error, or None when
         it compiles; nothing is saved and nothing runs.
-        A cell that started needs allow_partial=True after inspecting its effects.
-        Syntax/compile failures are safe to repair without that override.
+        Use the compile-only check first for a cell that started. Traces can omit
+        effects; inspect relevant external state too. Use allow_partial=True only
+        if rerunning the whole cell is safe and authorized. A cell that failed to
+        compile does not need the replay override.
         """
         pairs = [tuple(pair) for pair in replacements]
         for pair in pairs:
@@ -2604,7 +2608,7 @@ def retain_cell_result(id: str, done: dict[str, object]) -> None:
     CELL_STARTS.pop(id, None)
     capture = ARCHIVES.get(id)
     if capture is not None:
-        capture.end_spill()
+        capture.finish()
         capture.images.clear()
         remember(capture)
     with BACKGROUNDED_LOCK:

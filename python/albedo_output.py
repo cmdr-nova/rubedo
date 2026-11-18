@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import codecs
 import os
 from pathlib import Path
 import re
 import tempfile
 
-from albedo_api import OUTPUT_PREVIEW, RETAIN, OutputCapture, Text, excerpt
+from albedo_api import OUTPUT_PREVIEW, RETAIN, OutputCapture, OutputPage, Text, excerpt
 
 
 def _retention_error(capture: OutputCapture) -> ValueError:
@@ -25,21 +26,34 @@ def _retention_error(capture: OutputCapture) -> ValueError:
         f"output has {capture.seen} bytes, but only the first {capture.retained} "
         "are retained; refusing incomplete output. "
         "Paginate the retained prefix with job.read(offset=0, limit=65536) "
-        "or output.read(id, offset=0, limit=65536), advancing the byte offset. "
+        "or output.read(id, offset=0, limit=65536), using each page's next_offset. "
         "Bytes beyond retention cannot be recovered by pagination. " + recovery
     )
 
 
-def read_page(capture: OutputCapture, offset: int, limit: int) -> Text:
+def read_page(capture: OutputCapture, offset: int, limit: int) -> OutputPage:
     if offset < 0 or not 0 <= limit <= OUTPUT_PREVIEW:
         raise ValueError(
             f"offset >= 0 and 0 <= limit <= {OUTPUT_PREVIEW}; page with offset="
         )
     if not limit:
-        return Text("")
-    if min(offset + limit, capture.seen) > capture.retained:
+        return OutputPage("", offset)
+    seen, retained = capture.seen, capture.retained
+    end = min(offset + limit, seen)
+    if end > retained:
         raise _retention_error(capture)
-    return Text(capture.read(offset, limit))
+    data = capture.read_bytes(offset, end - offset)
+    # Hold a partial character for the next page, including at a running writer's end.
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="ignore")
+    text = decoder.decode(
+        data, final=(capture.finished and end == seen) or end == retained < seen
+    )
+    pending, _ = decoder.getstate()
+    if pending and len(pending) == limit and end < seen:
+        raise ValueError(
+            "limit is too small for the next UTF-8 character; use at least 4 bytes"
+        )
+    return OutputPage(text, offset + len(data) - len(pending))
 
 
 # Colour and cursor codes (CSI), and terminal titles and links (OSC).
@@ -171,7 +185,8 @@ class JobOutput:
         """Complete text after completion, or a byte-offset page with explicit limit.
 
         Whole text reads are at most 1 MiB. Pages are at most 64 KiB, read spill
-        files transparently, and may read a running job. save() preserves bytes.
+        files transparently, and may read a running job. Resume at page.next_offset.
+        save() preserves bytes.
         """
         if limit is None:
             if offset < 0:
@@ -181,7 +196,7 @@ class JobOutput:
             if size > RETAIN:
                 raise ValueError(
                     "whole text reads are limited to 1 MiB; paginate with "
-                    "job.read(offset=0, limit=65536), advancing the byte offset, "
+                    "job.read(offset=0, limit=65536), using each page's next_offset, "
                     "or job.save(path) for the complete artifact. "
                     "Output past 1 MiB is automatically stored on disk (up to 16 MiB)."
                 )

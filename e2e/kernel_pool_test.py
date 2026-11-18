@@ -348,6 +348,28 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         )
         self.assertEqual(restored, ("ééééé" + "end\n", "second\n", 0, text))
 
+    def test_restored_pipeline_refuses_incomplete_stage_history(self) -> None:
+        self.boot()
+        self.ready()
+        pid, job_id, statuses = self.value(
+            "job = run('false').pipe('true')\n"
+            "stages = await job.stage_outcomes()\n"
+            "(os.getpid(), job.id, [stage['exit_code'] for stage in stages])"
+        )
+        self.assertEqual(statuses, [1, 0])
+        wait_until(lambda: not alive(pid), 15, "the resting kernel was not released")
+        restored = self.value(
+            f"job = jobs[{job_id!r}]\n"
+            "try:\n"
+            "    await job.stage_outcomes()\n"
+            "except LookupError:\n"
+            "    missing = True\n"
+            "else:\n"
+            "    missing = False\n"
+            "(job.exit_code, missing)"
+        )
+        self.assertEqual(restored, (0, True))
+
     def test_spare_is_adopted_released_once_and_refilled(self):
         self.boot()
         before = self.ready()

@@ -76,6 +76,7 @@ class Capture:
         self.data: bytearray = bytearray()
         self._tail: bytearray | None = None
         self.seen: int = 0
+        self.finished: bool = False
         self.trace: albedo_trace.Trace = albedo_trace.Trace()
         self.interruption: str = "cancelled"
         self.images: list[bytes] = []
@@ -157,6 +158,10 @@ class Capture:
         if self.spilled >= SPILL_LIMIT:
             self.end_spill()
 
+    def finish(self) -> None:
+        self.finished = True
+        self.end_spill()
+
     def end_spill(self) -> None:
         if self._spill_file is not None:
             self._spill_file.close()
@@ -222,6 +227,7 @@ class Capture:
         """Read cell/job output from disk; rehydrate the writable native channel."""
         capture = cls(str(saved["id"]), str(saved["kind"]))
         capture.seen = int(cast(int, saved["seen"]))
+        capture.finished = capture.kind != "native"
         capture.spill = cast("str | None", saved["spill"])
         capture.spilled = int(cast(int, saved["spilled"]))
         tail = saved.get("tail")

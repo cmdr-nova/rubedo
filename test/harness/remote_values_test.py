@@ -18,3 +18,7 @@ class RemoteValueTests(unittest.TestCase):
     def test_nested_dataclass_keeps_its_type_and_fields(self) -> None:
         row = self.Row(3)
         self.assertEqual(decode(json.loads(json.dumps(encode(row)))), row)
+
+    def test_plain_dict_keeps_keys_that_resemble_output_page_fields(self) -> None:
+        value = {"__output_page__": "x", "next_offset": 4}
+        self.assertEqual(decode(json.loads(json.dumps(encode(value)))), value)

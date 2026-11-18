@@ -7,6 +7,22 @@ is [`albedo_kernel.py`](../python/albedo_kernel.py), which starts
 [`albedo_cells.main`](../python/albedo_cells.py). Kernel namespace snapshots are
 described in [Python kernel state](kernel-state.md).
 
+## Read retained output
+
+[`output.read(id, offset=0, limit=4000)`](../python/albedo_cells.py) pages
+retained cell or job output.
+[`job.read(offset=0, limit=4000)`](../python/albedo_output.py) with an explicit
+limit uses the same paging rules. Each page is an awaitable string. Pass its
+`next_offset` back as `offset` rather than adding `limit`. A page can stop short
+of the byte limit to leave a UTF-8 character intact. An unchanged offset means
+no further bytes are available yet. If the writer is still running, retry from
+that offset when more output arrives.
+
+Use a positive limit of at least four bytes to fit any UTF-8 character. A page
+can read up to 64 KiB and raises if the requested bytes are no longer retained.
+Pages ignore invalid UTF-8 bytes. Use `job.save(path)` for the original job
+output bytes when the completed output is fully retained.
+
 ## Ownership
 
 The kernel and its model-facing feature are core harness code under
@@ -49,8 +65,12 @@ The modules in that directory divide the work as follows:
   owner name stays `python` for client command ids and saved selections.
 - [`kernel/python_tool`](../apps/albedo/src/albedo/kernel/python_tool.gleam) is
   the `python` tool: its schema, its instructions, a call's journaled execution,
-  and the recovery of an interrupted call. Cell source that shows token-stream
-  corruption is elided from replay before a model sees it again:
+  and the recovery of an interrupted call. When it offers a repair for a cell
+  that started, it suggests compiling the replacement with `check=True` first.
+  This does not save or execute a cell. Check relevant external state as well as
+  the trace before replaying, since traces can omit effects. Cell source that
+  shows token-stream corruption is elided from replay before a model sees it
+  again:
   [`sdk/python_repair`](../packages/albedo_sdk/src/albedo_sdk/python_repair.gleam)
   owns the verdict and the note, the loop applies it (`loop.replay_repair`) to
   the history it projects and the calls it sends back, and
@@ -217,6 +237,25 @@ independent jobs before waiting for their results. Read bounded previews with
 preview as complete output. The job and capture implementations are in
 [run.py](../python/albedo_plugins/run.py) and
 [albedo_capture.py](../python/albedo_capture.py).
+
+Attach `run(...).pipe(...)` in one expression to stream from the start. A later
+pipe can replay only the output still in memory, at most 1 MiB. This limit is
+separate from disk retention. If the complete output is retained, use
+`saved_path = await job.save(path)` after the job finishes. Pass the filename to
+a program on the same host. To stream it into another job, start with
+`run("cat", "--", saved_path).pipe(...)` locally or `rem.run` on the remote
+host.
+
+Piping jobs with `run(...).pipe(...)` or `stdin=job` leaves `await job`,
+`job.exit_code`, and `await job.text(check=True)` scoped to the last stage. Use
+`await job.stage_outcomes()` on the final handle to wait for every stage and get
+a list from the first producer to the last reader. Each entry contains `id`,
+`command`, `exit_code` (`None` if unavailable), and `timed_out`. The summary
+reports nonzero exits and timeouts without raising for them, and cancelling the
+wait does not stop the pipeline. It also works for `rem.run` with a live remote
+kernel. Kernel release does not preserve stage history, so restored job handles
+cannot report it. A pipeline passed as one shell command to degraded `rem.shell`
+is opaque and has no per-stage report.
 
 The [live output reader](../python/albedo_output.py) can page across a retained
 prefix and the recent tail when they touch or overlap. A request that crosses a
