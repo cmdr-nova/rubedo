@@ -8,6 +8,7 @@ import albedo_bytes/term
 import albedo_file/info
 import albedo_ports
 import gleam/bit_array
+import gleam/bool
 import gleam/crypto
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -207,26 +208,18 @@ pub fn append_at(
   }
   let length = bit_array.byte_size(bytes)
   let end = offset + length
-  case offset < 0, end > limit, offset > size, end <= size {
-    True, _, _, _ -> Error("offset is negative")
-    _, True, _, _ -> Error("chunk runs past the segment's length")
-    _, _, True, _ ->
-      Error("chunk leaves a gap; resume at " <> int.to_string(size))
-    _, _, _, True if length == 0 -> Ok(size)
-    _, _, _, True -> {
-      let assert Ok(input) = open(path, [Read, Raw, Binary])
-        as "partial file not readable"
-      let held = pread(input, offset, length)
-      let _ = close(input)
-      case decode.run(held, ok_bytes()) {
-        Ok(found) if found == bytes -> Ok(size)
-        _ -> Error("chunk differs from bytes already received")
-      }
-    }
-    _, _, _, False -> {
+  case offset < 0, end > limit, offset > size {
+    True, _, _ -> Error("offset is negative")
+    _, True, _ -> Error("chunk runs past the segment's length")
+    _, _, True -> Error("chunk leaves a gap; resume at " <> int.to_string(size))
+    _, _, _ -> {
+      let overlap = int.min(size - offset, length)
+      use _ <- result.try(check_overlap(path, offset, bytes, overlap))
+      use <- bool.guard(end <= size, Ok(size))
+      let assert Ok(suffix) = bit_array.slice(bytes, overlap, length - overlap)
       let assert Ok(output) = open(path, [Read, Write, Raw, Binary])
         as "partial file not writable"
-      case offset == 0 {
+      case size == 0 {
         True -> {
           let _ = change_mode(path, 0o600)
           Nil
@@ -234,11 +227,29 @@ pub fn append_at(
         False -> Nil
       }
       let stored =
-        is_ok(pwrite(output, offset, bytes)) && is_ok(datasync(output))
+        is_ok(pwrite(output, size, suffix)) && is_ok(datasync(output))
       let _ = close(output)
       let assert True = stored as "partial file not written"
       Ok(end)
     }
+  }
+}
+
+fn check_overlap(
+  path: String,
+  offset: Int,
+  bytes: BitArray,
+  overlap: Int,
+) -> Result(Nil, String) {
+  use <- bool.guard(overlap == 0, Ok(Nil))
+  let assert Ok(prefix) = bit_array.slice(bytes, 0, overlap)
+  let assert Ok(input) = open(path, [Read, Raw, Binary])
+    as "partial file not readable"
+  let held = pread(input, offset, overlap)
+  let _ = close(input)
+  case decode.run(held, ok_bytes()) {
+    Ok(found) if found == prefix -> Ok(Nil)
+    _ -> Error("chunk differs from bytes already received")
   }
 }
 

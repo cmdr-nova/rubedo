@@ -242,6 +242,41 @@ class TransferTests(unittest.TestCase):
         self.assertEqual(self.ready(transfer)["state"], "ready")
         self.assertEqual(segment["bytes"], len(good))
 
+    def test_conflicting_overlap_does_not_overwrite_a_partial_segment(self) -> None:
+        self.cells.clear()
+        session = self.app.session()
+        self.app.prompt(session, "history to transfer").close()
+        self.app.idle(session)
+        transfer = operation_id()
+        manifest_text = self.export(transfer, session)
+        manifest = json.loads(manifest_text)
+        index, _ = find_segment(manifest, "core", "transcript")
+        self.stage(transfer, manifest_text)
+        path = f"/transfers/{transfer}/import/segments/{index}"
+        good = request(
+            self.app.daemon, "GET", f"/transfers/{transfer}/export/segments/{index}"
+        )
+        self.assertGreater(len(good), 2)
+
+        def send_at(offset: int, chunk: bytes) -> list[int]:
+            response = request(
+                self.target,
+                "PUT",
+                f"{path}?offset={offset}",
+                chunk,
+                "application/octet-stream",
+            )
+            return json.loads(response)["received"]
+
+        self.assertEqual(send_at(0, good[:2])[index], 2)
+        conflict = bytes([good[1] ^ 1]) + good[2:]
+        code, problem = refusal(lambda: send_at(1, conflict))
+        self.assertEqual((code, problem["code"]), (409, "segment_conflict"))
+        self.assertEqual(send_at(0, good[:2])[index], 2)
+        self.assertEqual(send_at(1, good[1:])[index], len(good))
+        self.pump(transfer, manifest, skip={index})
+        self.assertEqual(self.ready(transfer)["state"], "ready")
+
     def test_a_table_version_the_target_does_not_know_is_refused(self):
         session = self.app.session()
         transfer = operation_id()
