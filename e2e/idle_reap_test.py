@@ -110,43 +110,6 @@ class IdleReapTests(unittest.TestCase):
         self.app.prompt(session, prompt).close()
         self.app.idle(session)
 
-    @exclusive
-    def test_idle_kernel_reaps_and_restores_variables_quietly(self):
-        app = self.app
-        existing = set(kernels(app.home))
-        session = app.session()
-        cursor = app.stream_page(session)
-        self.assertEqual(
-            set(kernels(app.home)) - existing,
-            set(),
-            "session must not eagerly open a kernel",
-        )
-        # The scaled idle window may release the cell's kernel as the turn ends;
-        # the notes below show it held the variables.
-        self.turn(session, "remember this")
-        deadline = time.monotonic() + IDLE_SECONDS * 4
-        while time.monotonic() < deadline and set(kernels(app.home)) - existing:
-            time.sleep(0.1)
-        self.assertEqual(
-            set(kernels(app.home)) - existing, set(), "idle kernel outlived its limit"
-        )
-        self.assertTrue((app.home / "kernels" / f"{session}.state").exists())
-
-        self.turn(session, "recall them")
-        prompt = latest_user(self.provider.requests[-1]["request"])
-        # A restore that lost nothing tells the model nothing.
-        self.assertEqual(prompt, "recall them")
-        self.assertTrue(
-            any(
-                "recalled 7 [1, 2, 3]" in item.get("output", "")
-                for item in self.provider.requests[-1]["request"]["input"]
-            )
-        )
-        # Nor the stream: a release that saved everything and the restore
-        # that brought it back are routine between turns.
-        notes = notes_for(app, session, cursor)
-        self.assertFalse(any("python kernel" in note for note in notes), notes)
-
     def test_idle_kernel_restores_path_imports_modules_and_job_handles(self):
         app = self.app
         existing = set(kernels(app.home))

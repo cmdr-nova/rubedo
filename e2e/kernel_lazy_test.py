@@ -133,6 +133,7 @@ class KernelLazyTests(unittest.TestCase):
         app = self.start()
         existing = set(kernels(app.home))
         session = app.session()
+        cursor = app.stream_page(session)
         self.turn(app, session, "just talk")
         self.assertEqual(set(kernels(app.home)) - existing, set())
 
@@ -177,6 +178,14 @@ class KernelLazyTests(unittest.TestCase):
             if item.get("role") == "user" and has_note(json.dumps(item))
         ]
         self.assertEqual(notices, [], after)
+        # Nor the stream: a release that saved everything and the restore that
+        # brought it back are routine between turns.
+        streamed = [
+            event["data"]["text"]
+            for event in app.stream_page(session, cursor)["events"]
+            if event.get("type") == "note"
+        ]
+        self.assertFalse(any("python kernel" in note for note in streamed), streamed)
 
     # exclusive: boots with the sweep's idle release pushed back
     @exclusive

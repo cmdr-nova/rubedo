@@ -1,69 +1,6 @@
-%% Exercise fresh-spare adoption through the real kernel/link stack.
+%% Exercise spare kernels through the real kernel/link stack.
 -module(albedo_kernel_spare_probe).
--export([run_json/3, stop_json/0, replace_json/1, stop_failure_json/2]).
-
-run_json(Id, Cwd, ChangedBundle) ->
-    [Name] = [N || N <- registered(), lists:prefix("albedo_registry", atom_to_list(N))],
-    {ok, Runtime} = 'albedo@session@registry':host('gleam@erlang@process':named_subject(Name)),
-    Ledger = 'albedo@runtime':ledger(Runtime),
-    Owner = 'albedo_sdk@store':owner(Ledger),
-    Host = fun(_, _) -> <<"{\"ok\":true,\"value\":null}">> end,
-    {ok, Spare} = 'albedo@kernel@driver':start_spare(Owner, [<<"run">>]),
-    true = 'albedo@kernel@driver':spare_current(Spare),
-    case ChangedBundle of
-        <<>> ->
-            ok;
-        PathToChange ->
-            ok = file:write_file(PathToChange, <<"\n# changed after spare import\n">>, [append])
-    end,
-    Start = erlang:monotonic_time(microsecond),
-    {ok, {Kernel, _}} = 'albedo@kernel':open_with_spare(
-        Ledger, Id, Cwd, Host, [<<"run">>], {some, Spare}
-    ),
-    AdoptUs = erlang:monotonic_time(microsecond) - Start,
-    false = 'albedo@kernel@driver':spare_current(Spare),
-    {ok, nil} = 'albedo@kernel@driver':stop_spare(Spare),
-    try
-        Defined = execute(
-            Kernel,
-            <<"define">>,
-            <<"import fractions\nanswer=7\nrows=[1,2,3]\ndef helper(x):\n    return fractions.Fraction(x,answer)\nprint('defined')">>
-        ),
-        Path = <<Cwd/binary, "/namespace.state">>,
-        {ok, _} = 'albedo@kernel':snapshot(Kernel, Path, 5000),
-        {ok, nil} = 'albedo@kernel@driver':stop(Kernel),
-        {ok, Spare2} = 'albedo@kernel@driver':start_spare(Owner, [<<"run">>]),
-        {ok, {Restored, _}} = 'albedo@kernel':open_with_spare(
-            Ledger, Id, Cwd, Host, [<<"run">>], {some, Spare2}
-        ),
-        try
-            {ok, _} = 'albedo@kernel':restore(Restored, Path, 5000),
-            Recalled = execute(
-                Restored,
-                <<"recall">>,
-                <<"assert helper(21)==3 and rows==[1,2,3]\nprint('SPARE_OK')">>
-            ),
-            WaitIdle = fun
-                Again(0) ->
-                    error(kernel_not_quiet);
-                Again(N) ->
-                    case 'albedo@kernel@driver':live_work(Restored) of
-                        {ok, Count} -> Count;
-                        _ -> receive
-                            after 10 -> Again(N - 1)
-                            end
-                    end
-            end,
-            Idle = WaitIdle(500),
-            json:encode(#{
-                defined => Defined, recalled => Recalled, live_work => Idle, adopt_us => AdoptUs
-            })
-        after
-            'albedo@kernel@driver':stop(Restored)
-        end
-    after
-        'albedo@kernel@driver':stop(Kernel)
-    end.
+-export([stop_json/0, replace_json/1, stop_failure_json/2]).
 
 replace_json(Id) ->
     [Name] = [N || N <- registered(), lists:prefix("albedo_registry", atom_to_list(N))],
@@ -176,8 +113,3 @@ stop_json() ->
     end,
     Wait(500),
     json:encode(#{stopped => true}).
-
-execute(Kernel, Id, Code) ->
-    Data = iolist_to_binary(json:encode(#{type => <<"execute">>, id => Id, code => Code})),
-    {ok, Reply} = 'albedo@kernel@driver':execute(Kernel, Id, Data, 5000, none),
-    json:decode(Reply).
