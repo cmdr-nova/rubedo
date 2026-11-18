@@ -784,6 +784,12 @@ export class Transcript {
           const answered = new Set(arrived.map((entry) => entry.input_id));
           this.pending = this.pending.filter((send) => !answered.has(send.id));
         }
+        // A poll can establish the newest-page window after opening failed or
+        // returned an empty history.
+        if (!last) {
+          this.more = page.older !== null;
+          this.error = null;
+        }
         if (!page.newer || !fresh.length) break;
       }
       // Without a stream boundary we cannot divide durable output between

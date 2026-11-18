@@ -1173,3 +1173,32 @@ test('a page split mid-turn keeps its first rows when the earlier half arrives',
   assert.equal(transcript.groups[1].steps.length, 2);
   transcript.detach();
 });
+
+test('a poll recovers a failed initial history read with earlier pages still available', async () => {
+  api.reset([]);
+  const first = message('user', 1, 1, 'first', 'first-turn');
+  const second = message('user', 2, 2, 'second', 'second-turn');
+  const third = message('user', 3, 3, 'third', 'third-turn');
+  let reachable = false;
+  api.answerHistory(async (at) => {
+    if (!reachable) throw new Error('history unavailable');
+    if (at?.before === 2) return { items: [first], older: null, newer: 2 };
+    if (at?.after === 3) return { items: [], older: null, newer: null };
+    return { items: [second, third], older: 2, newer: null };
+  });
+
+  const transcript = new Transcript('session');
+  await transcript.load();
+  assert.equal(transcript.error, 'history unavailable');
+
+  reachable = true;
+  await transcript.poll();
+  await transcript.poll();
+  await transcript.loadOlder();
+  assert.deepEqual(
+    transcript.groups.map((row) => row.key),
+    ['entry-1', 'entry-2', 'entry-3'],
+  );
+  assert.equal(transcript.error, null);
+  assert.equal(transcript.more, false);
+});

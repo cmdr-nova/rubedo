@@ -142,6 +142,10 @@ until a successful history read takes over. History can arrive ahead of the
 stream notification. The first remaining live segment’s history boundary
 determines which durable replies the chat can already show.
 
+If the first history read fails, a later successful poll can open the
+transcript. `Transcript` uses that newest page's older cursor and clears the
+load error.
+
 [`QueuePanel.svelte`](../web/src/lib/chat/QueuePanel.svelte) sits above the
 composer while anything waits in the session's [inbox](inbox.md). It lists what
 waits, in the order the session will read it, and drops, reorders, or clears it
