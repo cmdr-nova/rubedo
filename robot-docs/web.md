@@ -26,6 +26,11 @@ chosen chat and dismisses the drawer even when that chat is already visible.
 selection changes. On desktop, [the app palette](../web/src/App.svelte) shows a
 chosen session in full screen when a full-screen chat is already open.
 
+[The session store](../web/src/lib/sessions.svelte.ts) looks up records that are
+outside the session list when a chat opens. If the client learns about the
+session while that lookup is pending, the open uses the record the client
+already holds.
+
 ## Streams and artifacts
 
 [`stream.ts`](../web/src/lib/stream.ts) manages session event follows. Each

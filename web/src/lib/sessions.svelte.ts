@@ -195,11 +195,15 @@ class Sessions {
   async ensure(id: string): Promise<boolean> {
     if (this.byId.has(id)) return true;
     try {
-      this.adopt(await getSession(id));
+      const session = await getSession(id);
+      if (!this.byId.has(id)) this.adopt(session);
       return true;
     } catch (error) {
       // Only the daemon saying it has no such session makes it gone; a read that failed is no answer.
-      return !(error instanceof ApiError && error.status === 404);
+      return (
+        this.byId.has(id) ||
+        !(error instanceof ApiError && error.status === 404)
+      );
     }
   }
 

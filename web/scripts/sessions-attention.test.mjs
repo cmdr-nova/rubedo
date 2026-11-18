@@ -116,7 +116,9 @@ test('inactive-board children and older roots stay observed without mounted chat
   imports.set(
     './api',
     moduleURL(`
-    export class ApiError extends Error {}
+    export class ApiError extends Error {
+      constructor(status) { super(String(status)); this.status = status; }
+    }
     export const listSessions = async () => globalThis.__sessionAttention.roots();
     export const getSession = (id) => globalThis.__sessionAttention.read(id);
     export const configureSession = async () => {};
@@ -238,4 +240,30 @@ test('inactive-board children and older roots stay observed without mounted chat
   emit([activity('child', 'idle', 'while-hidden')]);
   assert.ok(notifications.unread.has('child'));
   assert.ok(notifications.flashing.has('child'));
+
+  await t.test(
+    'late open reads preserve a session the client has since learned about',
+    async () => {
+      const reads = [];
+      globalThis.__sessionAttention.read = () =>
+        new Promise((resolve, reject) => reads.push({ resolve, reject }));
+      for (const outcome of ['success', 'missing']) {
+        const id = `late-${outcome}`;
+        const opening = sessions.ensure(id);
+        assert.equal(sessions.byId.has(id), false);
+
+        const current = { ...session(id, root.id), name: 'renamed agent' };
+        sessions.adopt(current);
+        const read = reads.shift();
+        if (outcome === 'success') read.resolve(session(id, root.id));
+        else {
+          const { ApiError } = await import(imports.get('./api'));
+          read.reject(new ApiError(404));
+        }
+
+        assert.equal(await opening, true);
+        assert.equal(sessions.byId.get(id), current);
+      }
+    },
+  );
 });
