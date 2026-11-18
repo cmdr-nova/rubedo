@@ -99,7 +99,7 @@ def report_for(provider, credential):
                     "usedPercent": 100,
                     "windowLabel": "6 days",
                     "windowSeconds": 518400,
-                    "resetsAt": 1799999999000,
+                    "resetsAt": int(os.environ["QUOTA_FIXTURE_CLAUDE_RESET"]),
                     "status": "exceeded",
                 },
                 {
@@ -108,7 +108,7 @@ def report_for(provider, credential):
                     "usedPercent": 100,
                     "windowLabel": "6 days",
                     "windowSeconds": 518400,
-                    "resetsAt": 1799999000000,
+                    "resetsAt": int(os.environ["QUOTA_FIXTURE_GPT_OSS_RESET"]),
                     "status": "exceeded",
                 },
             ]
@@ -143,6 +143,8 @@ except Exception:
 @exclusive
 class QuotaTests(unittest.TestCase):
     def setUp(self):
+        self.claude_reset = int(time.time() * 1000) + 518_400_000
+        self.gpt_oss_reset = self.claude_reset - 999_000
         self.provider = Provider(lambda _request: text("ok"))
         self.addCleanup(self.provider.close)
         self.core = tempfile.TemporaryDirectory(prefix="quota-core-")
@@ -156,6 +158,8 @@ class QuotaTests(unittest.TestCase):
             app.env["ALBEDO_TEST_TIME_SCALE"] = "100"
             # The poller resolves the core through the daemon's environment.
             app.env["ALBEDO_USAGE_CORE"] = self.usage
+            app.env["QUOTA_FIXTURE_CLAUDE_RESET"] = str(self.claude_reset)
+            app.env["QUOTA_FIXTURE_GPT_OSS_RESET"] = str(self.gpt_oss_reset)
             app.write_extensions(
                 {
                     "quota": {
@@ -191,16 +195,16 @@ class QuotaTests(unittest.TestCase):
                             "expires": int(time.time() * 1000) + 3600000,
                             "projectId": "fixture-project",
                             "email": "antigravity@example.com",
-                            # A 429 left this weeks-long Gemini mark behind; the
+                            # A 429 left this days-long Gemini mark behind; the
                             # fake reports Gemini at 65 percent on a one-hour
                             # window, so the poll has to drop it.
                             "limitedMeters": {
-                                "gemini": 1799999999000,
+                                "gemini": self.claude_reset,
                                 "omitted": int(time.time() * 1000) + 3_600_000,
                                 "expired": int(time.time() * 1000) - 1,
                             },
                             "extension_metadata": {"keep": True},
-                            "limitedUntil": 1799999999000,
+                            "limitedUntil": self.claude_reset,
                         }
                     ],
                 },
@@ -373,7 +377,7 @@ class QuotaTests(unittest.TestCase):
         # limitedUntil is re-keyed onto the meter whose reset it matched, a
         # meter the report puts at 100 percent is marked until the reset it
         # names, and a mark the report has superseded is dropped. Gemini read
-        # 65 percent on a one-hour window here, so the weeks-long mark a 429
+        # 65 percent on a one-hour window here, so the days-long mark a 429
         # left behind has to go.
         creds_path = self.app.home / "creds.json"
 
@@ -408,9 +412,9 @@ class QuotaTests(unittest.TestCase):
         self.assertNotIn("expired", creds["limitedMeters"])
         self.assertEqual(creds["extension_metadata"], {"keep": True})
         self.assertNotIn("limitedUntil", creds)
-        self.assertEqual(creds["limitedMeters"]["claude"], 1799999999000)
+        self.assertEqual(creds["limitedMeters"]["claude"], self.claude_reset)
         # Only the poll could mark gpt-oss: no legacy mark and no 429 named it.
-        self.assertEqual(creds["limitedMeters"]["gpt-oss"], 1799999000000)
+        self.assertEqual(creds["limitedMeters"]["gpt-oss"], self.gpt_oss_reset)
 
         # Enough polls of each account to read a cadence off the intervals.
         self.wait_for(
