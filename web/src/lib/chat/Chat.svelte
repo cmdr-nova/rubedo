@@ -475,6 +475,7 @@
   const unseen = $derived(!pinned && leftAt !== null && end !== leftAt);
   let settled = $state(false);
   let older = false;
+  let readingKey = $state<string | null>(null);
 
   // Only the rows near the view are drawn: a long chat paged in whole would
   // hold tens of thousands of elements, and every one of them in memory.
@@ -545,6 +546,12 @@
   const rows = new VirtualList(() => {
     const groups = transcript.groups;
     const keep = [...tied];
+    // A prepend can put the reader's row outside the estimated range.
+    // Keep its element mounted until holdAt can use its measured position.
+    if (!pinned && readingKey !== null) {
+      const index = groups.findIndex((group) => group.key === readingKey);
+      if (index >= 0) keep.push(index);
+    }
     if (selected) {
       const [from, to] = selected.map((key) =>
         groups.findIndex((group) => group.key === key),
@@ -561,7 +568,7 @@
       overscan: 6,
       gap: listBox.gap,
       scrollMargin: listBox.margin,
-      anchorTo: 'end',
+      anchorTo: pinned ? 'end' : 'start',
       followOnAppend: true,
       scrollEndThreshold: 40,
       useAnimationFrameWithResizeObserver: true,
@@ -647,6 +654,7 @@
     // scroll. Nothing may hold against it, and the place is read where it lands.
     pinned = false;
     reading = null;
+    readingKey = null;
     rows.virtualizer.scrollToIndex(index, { align: 'center' });
     let last = NaN;
     for (let frame = 0; frame < 60; frame++) {
@@ -842,6 +850,7 @@
           top: scroller.scrollTop,
         }
       : null;
+    readingKey = reading ? block.getAttribute('data-key') : null;
   }
 
   /** Scrolls the thread so its top edge is `share` of the way through `block`. */
@@ -930,6 +939,7 @@
     pinned = true;
     leftAt = null;
     reading = null;
+    readingKey = null;
     rows.virtualizer.scrollToEnd();
   }
 

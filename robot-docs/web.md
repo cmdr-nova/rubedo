@@ -146,6 +146,10 @@ If the first history read fails, a later successful poll can open the
 transcript. `Transcript` uses that newest page's older cursor and clears the
 load error.
 
+In [the chat list](../web/src/lib/chat/Chat.svelte), the reader's current row
+stays mounted while an older page changes the virtual range. When the reader
+scrolls up, the chat uses that row's measured position to hold their place.
+
 [`QueuePanel.svelte`](../web/src/lib/chat/QueuePanel.svelte) sits above the
 composer while anything waits in the session's [inbox](inbox.md). It lists what
 waits, in the order the session will read it, and drops, reorders, or clears it
