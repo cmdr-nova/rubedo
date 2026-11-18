@@ -53,9 +53,7 @@ fn apply(
     False -> {
       let previous = runtime.peek_prompt(state.host, state.info.id)
       let previous_tools =
-        option.map(state.kernel, fn(kernel) {
-          runtime.tools(runtime.prepared(kernel))
-        })
+        option.map(session_state.composition(state), runtime.tools)
       case run() {
         runtime_state.ApplyFailed(kernel, error) -> {
           let state =
@@ -68,7 +66,7 @@ fn apply(
             )
           #(reloaded(state), Error(error))
         }
-        runtime_state.Applied(kernel, loaded_revision, runtime_warnings) -> {
+        runtime_state.Applied(kernel, tools, loaded_revision, runtime_warnings) -> {
           let state = case kernel {
             Some(kernel) ->
               session_namespace.adopt(
@@ -87,27 +85,22 @@ fn apply(
               prepared: None,
               context: session_state.unprepared(),
             )
-          let #(state, warnings) = case
-            previous_tools
-            == option.map(kernel, fn(kernel) {
-              runtime.tools(runtime.prepared(kernel))
-            })
-          {
-            False -> {
+          let #(state, warnings) = case previous_tools, kernel {
+            None, Some(_) -> #(
+              session_prompt.reset_prompt_cache(state, reason),
+              [],
+            )
+            Some(old), _ if old != tools -> {
               let state = session_prompt.reset_prompt_cache(state, reason)
-              case previous_tools, kernel {
-                Some(_), Some(_) ->
-                  case session_prompt.record_capability_change(state, reason) {
-                    Ok(state) -> #(state, [])
-                    Error(error) -> #(state, [
-                      "reloaded, but the capability notice could not be saved: "
-                      <> error,
-                    ])
-                  }
-                _, _ -> #(state, [])
+              case session_prompt.record_capability_change(state, reason) {
+                Ok(state) -> #(state, [])
+                Error(error) -> #(state, [
+                  "reloaded, but the capability notice could not be saved: "
+                  <> error,
+                ])
               }
             }
-            True ->
+            _, _ ->
               case session_prompt.pin_changed_prompt(state, previous) {
                 Ok(#(state, detail)) -> #(
                   session_state.emit(

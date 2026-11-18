@@ -519,6 +519,7 @@ fn published(
     reply,
     runtime_state.Applied(
       replacement,
+      composition.definitions(fresh.composition),
       fresh.loaded_revision,
       list.append(composition.warnings(fresh.composition), carried_warnings),
     ),

@@ -8,6 +8,7 @@ import albedo/kernel as python
 import albedo/runtime/admission
 import albedo/runtime/catalog as session_catalog
 import albedo/runtime/shared.{type Shared}
+import albedo_model
 import albedo_sdk/client_api
 import albedo_sdk/command
 import albedo_sdk/context_block.{type ContextBlock}
@@ -110,6 +111,7 @@ pub type KernelUpgrade {
 pub type Application {
   Applied(
     session: Option(Session),
+    tools: List(albedo_model.Tool),
     loaded_revision: Option(String),
     warnings: List(String),
   )

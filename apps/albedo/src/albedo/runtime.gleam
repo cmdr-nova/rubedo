@@ -635,7 +635,7 @@ fn application_result(
   outcome: runtime_state.Application,
 ) -> Result(Option(Session), String) {
   case outcome {
-    runtime_state.Applied(session, _, _) -> Ok(session)
+    runtime_state.Applied(session:, ..) -> Ok(session)
     runtime_state.ApplyFailed(_, reason) -> Error(reason)
   }
 }

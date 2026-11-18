@@ -181,6 +181,10 @@ requirement if publication fails. A session that requires an absent overlay must
 reattach before using it. Overlay contents and credentials are runtime
 configuration and must be handled accordingly.
 
+When an editor restores an overlay after restart, reload compares the tools in
+the previous prepared composition even if the session has not acquired a Python
+kernel. This lets the next model request see the restored MCP catalogue.
+
 Session preparation reaches the overlay through
 [`acp_overlay.resolve`](../apps/albedo/src/albedo/acp/acp_overlay.gleam), which
 the composition binds to `extension.Preparation.editor_overlay`. It reads the

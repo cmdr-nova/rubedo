@@ -2039,6 +2039,50 @@ class AcpMcpTests(AcpSessionCase):
             else text("done")
         )
 
+    @exclusive
+    def test_restoring_overlay_after_restart_updates_model_context(self):
+        client = self.connect()
+        self.initialize(client)
+        session, _ = self.overlay(client)
+        self.call_overlay_tool()
+        self.assertEqual(
+            self.stop_reason(self.prompt(client, session, text_block("call the tool"))),
+            "end_turn",
+        )
+        self.script = lambda request: text("ok")
+
+        def resume(editor, servers):
+            self.result(
+                editor.request(
+                    "session/resume",
+                    {
+                        "sessionId": session,
+                        "cwd": str(self.workspace),
+                        "mcpServers": servers,
+                    },
+                )
+            )
+
+        def visible(editor):
+            first = len(self.provider.requests)
+            self.assertEqual(
+                self.stop_reason(self.prompt(editor, session, text_block("check"))),
+                "end_turn",
+            )
+            return mcp_operations(self.provider.requests[first]["request"])
+
+        resume(client, [])
+        self.assertNotIn("overlay/echo", visible(client))
+        client.close()
+        self.wait_detached(session)
+        self.app.restart(crash=True)
+        reopened = self.connect()
+        self.initialize(reopened)
+        resume(reopened, [])
+        self.assertNotIn("overlay/echo", visible(reopened))
+        resume(reopened, self.overlay_servers)
+        self.assertIn("overlay/echo", visible(reopened))
+
     def test_stdio_server_accepts_null_args_and_env(self):
         client = self.connect()
         self.initialize(client)
