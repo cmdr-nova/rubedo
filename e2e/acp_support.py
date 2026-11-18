@@ -193,10 +193,10 @@ class AcpClient:
         deadline = time.monotonic() + timeout
         while True:
             value = predicate()
-            if value:
-                return value
             with self._cond:
                 self._raise_violations()
+            if value:
+                return value
             if time.monotonic() >= deadline:
                 raise AssertionError(
                     f"timed out after {timeout}s waiting for {message}\n{self.stderr()}"
