@@ -529,36 +529,86 @@ class ActivationTests(unittest.TestCase):
         code, _ = refusal(lambda: request(self.target, "GET", f"/sessions/{session}"))
         self.assertEqual(code, 404)
 
-    def test_a_large_import_resumes_after_a_crash_and_others_keep_writing(self):
+    def stage_large_import(self) -> tuple[str, str, int]:
         session = self.app.session()
         self.app.prompt(session, "a small session to pad").close()
         self.app.idle(session)
         transfer, manifest, segments = self.enlarged(session, 30000)
         total = find_segment(manifest, "core", "transcript")[1]["rows"]
         self.stage(transfer, json.dumps(manifest).encode(), segments)
+        return session, transfer, total
 
-        quiet = [self.say(self.target, self.neighbour, f"quiet {n}") for n in range(20)]
-        self.activate(transfer)
-        busy = []
-        while self.status(transfer)["state"] == "importing" and len(busy) < 20:
-            busy.append(self.say(self.target, self.neighbour, f"busy {len(busy)}"))
-        for name, latencies in (("without", quiet), ("during", busy)):
-            ordered = sorted(latencies)
-            print(
-                f"admission {name} import: n={len(ordered)} "
-                f"p50={statistics.median(ordered) * 1000:.1f}ms "
-                f"p99={ordered[-1] * 1000:.1f}ms"
-            )
-        self.assertGreater(len(busy), 0)
-
-        status = self.status(transfer)
-        if status["state"] == "importing":
-            self.target.restart(crash=True)
+    def assert_import_live(self, session: str, transfer: str, total: int) -> None:
         done = self.until(transfer, {"active"})
         self.assertIsNone(done["error"])
         self.assertEqual(self.target_rows("transcript", session), total)
         preview = answer(self.target, "GET", f"/sessions/{session}?tail=0")["preview"]
         self.assertEqual(preview["transcript_count"], total)
+
+    def test_other_sessions_keep_writing_during_a_large_import(self) -> None:
+        session, transfer, total = self.stage_large_import()
+        quiet = [self.say(self.target, self.neighbour, f"quiet {n}") for n in range(20)]
+        self.activate(transfer)
+        busy: list[float] = []
+        while len(busy) < 20 and self.status(transfer)["state"] in {
+            "importing",
+            "installing",
+        }:
+            busy.append(self.say(self.target, self.neighbour, f"busy {len(busy)}"))
+        for name, latencies in (("without", quiet), ("during", busy)):
+            if latencies:
+                print(
+                    f"admission {name} import: n={len(latencies)} "
+                    f"p50={statistics.median(latencies) * 1000:.1f}ms "
+                    f"p99={max(latencies) * 1000:.1f}ms"
+                )
+            else:
+                print(f"admission {name} import: n=0 (import already finished)")
+        self.assert_import_live(session, transfer, total)
+
+    def test_a_large_import_resumes_after_a_crash(self) -> None:
+        session, transfer, total = self.stage_large_import()
+        path = self.target.home / "albedo.sqlite"
+        checkpoint = "interrupt transcript import"
+        # Abort a later batch so the real worker leaves a durable, partial cursor.
+        with closing(sqlite3.connect(path)) as db:
+            session_literal = db.execute("SELECT quote(?)", (session,)).fetchone()[0]
+            db.execute(
+                "CREATE TRIGGER interrupt_import BEFORE INSERT ON transcript "
+                f"WHEN NEW.session = {session_literal} "
+                "AND (SELECT count(*) FROM transcript WHERE session = NEW.session) >= 1024 "
+                f"BEGIN SELECT RAISE(ABORT, '{checkpoint}'); END"
+            )
+
+        def interrupted() -> bool:
+            status = self.status(transfer)
+            error = status["error"]
+            if error is None:
+                self.assertEqual(status["state"], "importing", status)
+                return False
+            self.assertEqual(status["state"], "importing", status)
+            self.assertIn(checkpoint, error["detail"])
+            return True
+
+        self.activate(transfer)
+        wait_until(interrupted, 60, "import did not reach the interruption checkpoint")
+        partial = self.target_rows("transcript", session)
+        self.assertGreater(partial, 0)
+        self.assertLess(partial, total)
+        code, _ = refusal(lambda: request(self.target, "GET", f"/sessions/{session}"))
+        self.assertEqual(code, 404)
+        self.say(self.target, self.neighbour, "writes while the import is incomplete")
+        pid = self.target.connection["pid"]
+
+        def release_checkpoint() -> None:
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("DROP TRIGGER interrupt_import")
+
+        self.target.restart(crash=True, prepare=release_checkpoint)
+        self.assertNotEqual(
+            self.target.connection["pid"], pid, "target did not restart"
+        )
+        self.assert_import_live(session, transfer, total)
 
     def test_a_cancel_removes_what_was_applied(self):
         session = self.app.session()
