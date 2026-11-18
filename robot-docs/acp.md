@@ -32,9 +32,19 @@ daemon turn that work belongs to. Its transitions are pure and return effects,
 which [`session.go`](../cli/internal/acp/session.go) performs. Add a state to
 that value rather than a flag to `session`.
 
-`lost` is terminal: the adapter cannot prove which output the editor already
-saw, so it refuses further prompts and configuration until the editor resumes. A
-configuration write marks `preparing` for its duration.
+When an idle session loses its stream or lease, its next prompt or configuration
+request reattaches with the saved workspace and editor MCP servers. The
+[adapter](../cli/internal/acp/load.go) compares the new attachment's durable
+history cutoff with the last observed transcript position. Recovery requires an
+idle capture with no pending ACP input or unfinished output. The replacement
+stream must deliver its initial batch before the adapter admits the request. The
+adapter releases a failed replacement lease. Cancellation while a prompt waits
+for reattachment discards the waiting prompt.
+
+A disconnect during a turn or an uncertain write requires an explicit session
+load or resume. `lost` is terminal: the adapter cannot prove which output the
+editor already saw, so it refuses further prompts and configuration until the
+editor resumes. A configuration write marks `preparing` for its duration.
 
 `session/load` replays history only after the event stream is accepted. A stream
 that fails before subscribing, or that never starts within 30 seconds, answers

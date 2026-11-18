@@ -199,7 +199,7 @@ func (s *session) replayPage(ctx context.Context, events []daemon.StreamEvent) e
 func (s *session) pauseObservation() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.observation != lost {
+	if s.observation != lost && s.observation != disconnected {
 		s.observation = buffering
 	}
 }
@@ -213,7 +213,7 @@ func (s *session) resumeObservation() {
 }
 
 func (s *session) drainBufferedLocked() error {
-	if s.observation == lost {
+	if s.observation == lost || s.observation == disconnected {
 		return nil
 	}
 	s.observation = observing
@@ -228,5 +228,94 @@ func (s *session) drainBufferedLocked() error {
 		s.observe(event)
 	}
 	s.refreshResources(0)
+	return nil
+}
+
+// forInput runs in the session's ordered request queue. An idle editor may
+// retain its stdio connection across a daemon restart without issuing a load.
+func (a *adapter) forInput(id string) (*session, error) {
+	prior := a.attached(id)
+	if prior == nil {
+		return nil, noSession()
+	}
+	prior.mu.Lock()
+	needsReconnect := prior.observation == disconnected
+	prior.mu.Unlock()
+	if !needsReconnect {
+		return prior, nil
+	}
+	// Catalog is a recoverable read: it rediscovers the daemon before the
+	// attachment mutation, which must go to the current endpoint exactly once.
+	catalog, err := a.backend.Catalog(a.ctx)
+	if err != nil {
+		return nil, err
+	}
+	installed := false
+	var current *session
+	defer func() {
+		if !installed {
+			if current != nil {
+				current.stop()
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = a.backend.Release(ctx, id)
+		}
+	}()
+	attachment, err := a.backend.Resume(a.ctx, id, prior.cwd, prior.servers)
+	if err != nil {
+		return nil, err
+	}
+	if attachment.SessionID != id || attachment.HistoryCutoff != prior.observedHistory ||
+		attachment.ActiveTurn != nil || len(attachment.PendingInputIDs) != 0 || len(attachment.OutputBoundaries) != 0 {
+		return nil, uncertain("Session history changed while disconnected; load the thread from the editor's history")
+	}
+	settings, err := a.backend.Refresh(a.ctx, id, catalog)
+	if err != nil {
+		return nil, err
+	}
+	current = newSession(a, attachment)
+	current.cwd, current.servers = prior.cwd, prior.servers
+	current.settings = settings
+	current.compactionEnabled = prior.compactionEnabled
+	current.pauseObservation()
+	// Wait for a complete initial batch so a reset or protocol error is
+	// observed before this replacement can accept a mutation.
+	if a.watch == nil {
+		current.watch = current.client.StreamReady
+	}
+	current.start()
+	timer := time.NewTimer(subscribeTimeout)
+	defer timer.Stop()
+	select {
+	case <-current.ready:
+	case <-timer.C:
+		return nil, uncertain("The session stream did not reconnect; load the thread from the editor's history")
+	case <-a.ctx.Done():
+		return nil, a.ctx.Err()
+	}
+	if err := current.finishReconnect(); err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	a.sessions[id] = current
+	a.mu.Unlock()
+	installed = true
+	return current, nil
+}
+
+func (s *session) finishReconnect() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.observation == lost {
+		return s.failure
+	}
+	if err := s.drainBufferedLocked(); err != nil {
+		return err
+	}
+	if s.observation == lost {
+		return s.failure
+	}
+	s.update(configChanged(configOptions(s.settings)))
 	return nil
 }

@@ -187,3 +187,50 @@ func TestLoadFailsWhenTheStreamNeverSubscribes(t *testing.T) {
 		t.Fatalf("load without a stream: %v", err)
 	}
 }
+
+func TestCancelDuringReconnectAndRetryAfterStreamFailure(t *testing.T) {
+	a, backend := testAdapter(t)
+	ctx, cancel := context.WithCancel(a.ctx)
+	cancel()
+	a.sessions[lifecycleSession] = &session{
+		sessionState: sessionState{observation: disconnected},
+		adapter:      a, id: lifecycleSession, cwd: "/workspace", ctx: ctx, stop: cancel,
+	}
+	entered := make(chan struct{}, 1)
+	fail := make(chan struct{})
+	a.watch = func(ctx context.Context, _ func(daemon.StreamEvent) error, _ func()) error {
+		entered <- struct{}{}
+		select {
+		case <-fail:
+			return errors.New("stream rejected")
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	params, err := json.Marshal(map[string]any{"sessionId": lifecycleSession, "prompt": []map[string]string{{"type": "text", "text": "hello"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := request{ID: json.RawMessage("1"), Method: methodPrompt, Params: params}
+	a.handle(prompt, "")
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("reconnect did not start")
+	}
+	a.handle(request{Method: methodCancel, Params: lifecycleParams(lifecycleSession)}, "")
+	result := readResponse(t, backend.written, 1)["result"]
+	if result == nil || result.(map[string]any)["stopReason"] != "cancelled" {
+		t.Fatalf("cancelled prompt returned %v", result)
+	}
+	close(fail)
+	a.workers.Wait()
+	receive(t, backend.releases)
+	prompt.ID = json.RawMessage("2")
+	a.handle(prompt, "")
+	a.workers.Wait()
+	receive(t, backend.releases)
+	if failure := readResponse(t, backend.written, 2)["error"]; failure == nil {
+		t.Fatal("admitted prompt without a working stream")
+	}
+}

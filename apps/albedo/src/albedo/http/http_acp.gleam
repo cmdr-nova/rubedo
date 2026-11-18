@@ -182,11 +182,11 @@ fn state(id: String) -> json.Json {
 /// the connection already held. A published overlay stays: it is
 /// consistent on its own, as after a release.
 fn abandon_on_error(
-  outcome: Result(Nil, sdk_http_api.Failure),
+  outcome: Result(a, sdk_http_api.Failure),
   id: String,
   digest: acp.Digest,
   created: Bool,
-) -> Result(Nil, sdk_http_api.Failure) {
+) -> Result(a, sdk_http_api.Failure) {
   case outcome, created {
     Error(_), True -> {
       let _ = acp_attachments.release(id, digest)
@@ -346,9 +346,6 @@ pub fn attach(
     use worker <- result.try(
       registry.lookup(registry, id) |> result.map_error(refusal.failure),
     )
-    use capture <- result.try(
-      session.capture(worker) |> result.map_error(refusal.failure),
-    )
     let #(view, installed) = acp_attachments.read(id)
     use _ <- result.try(
       case view.attached && !acp_attachments.holds(id, digest) {
@@ -366,7 +363,10 @@ pub fn attach(
     }
     use catalogues <- result.try(case changed {
       False -> Ok([])
-      True ->
+      True -> {
+        use capture <- result.try(
+          session.capture(worker) |> result.map_error(refusal.failure),
+        )
         case capture.status.run_id, capture.status.phase {
           None, session_activity.Idle ->
             probe_overlay(extensions, servers, info.cwd)
@@ -377,6 +377,7 @@ pub fn attach(
               "the MCP servers can change only while no turn runs",
             ))
         }
+      }
     })
     use candidate <- result.try(case changed {
       False -> Ok(None)
@@ -391,7 +392,14 @@ pub fn attach(
       publish_overlay_and_reload(worker, #(digest, generation), candidate)
       |> abandon_on_error(id, digest, created),
     )
-    use active_turn <- result.try(active_turn(ledger, capture))
+    use capture <- result.try(
+      session.capture(worker)
+      |> result.map_error(refusal.failure)
+      |> abandon_on_error(id, digest, created),
+    )
+    use active_turn <- result.try(
+      active_turn(ledger, capture) |> abandon_on_error(id, digest, created),
+    )
     Ok(sdk_http_api.reply(
       200,
       encode_attachment(capture, [

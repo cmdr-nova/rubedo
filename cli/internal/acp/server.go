@@ -48,20 +48,21 @@ func AppConnector(service *app.Service) Connector {
 }
 
 type adapter struct {
-	backend         Backend
-	diagnostics     io.Writer
-	ctx             context.Context
-	cancel          context.CancelFunc
-	writer          *writer
-	connect         Connector
-	sessions        map[string]*session
-	attachmentTails map[string]chan struct{}
-	watch           streamFunc
-	token           string
-	workers         sync.WaitGroup
-	setupMu         sync.Mutex
-	mu              sync.Mutex
-	capabilities    clientCapabilities
+	backend           Backend
+	diagnostics       io.Writer
+	ctx               context.Context
+	cancel            context.CancelFunc
+	writer            *writer
+	connect           Connector
+	sessions          map[string]*session
+	attachmentTails   map[string]chan struct{}
+	recoveringPrompts map[string]*request
+	watch             streamFunc
+	token             string
+	workers           sync.WaitGroup
+	setupMu           sync.Mutex
+	mu                sync.Mutex
+	capabilities      clientCapabilities
 }
 
 func Run(ctx context.Context, input io.Reader, output, diagnostics io.Writer, version string, connect Connector) error {
@@ -211,8 +212,11 @@ func (a *adapter) response(id json.RawMessage, result any, failure error) map[st
 		if api, ok := errors.AsType[*daemon.APIError](failure); ok {
 			rpc = daemonProblem(api)
 		}
-		if _, ok := errors.AsType[*daemon.CompatibilityError](failure); ok {
-			rpc = problem(-32603, "daemon_incompatible", "Run `albedo daemon --restart` in a terminal to enable ACP.")
+		if mismatch, ok := errors.AsType[*daemon.CompatibilityError](failure); ok {
+			rpc = problem(-32603, "daemon_incompatible", mismatch.Error()+" Use matching Albedo builds for the daemon and editor, then relaunch the ACP adapter.")
+		}
+		if mismatch, ok := errors.AsType[*daemon.APIMismatchError](failure); ok {
+			rpc = problem(-32603, "daemon_incompatible", fmt.Sprintf("Daemon API %.12s differs from editor adapter API %.12s. Use matching Albedo builds, then relaunch the ACP adapter.", mismatch.Daemon, mismatch.Client))
 		}
 	}
 	message["error"] = rpc
@@ -290,6 +294,7 @@ func (a *adapter) setup(message request) {
 	}
 	a.stopPrior(attachment.SessionID)
 	current := newSession(a, attachment)
+	current.cwd, current.servers = params.cwd, servers
 	current.settings = settings
 	a.reportSettings(attachment.SessionID, settings)
 	if message.Method == methodLoad {
@@ -355,12 +360,48 @@ func (a *adapter) prompt(message request) {
 		a.respond(message.ID, nil, invalidParams(err.Error()))
 		return
 	}
-	current := a.attached(params.SessionID)
-	if current == nil {
+	// Ordinary prompts and cancellation stay on the reader. Only a prompt
+	// waiting for reattachment needs a worker and an ordered setup slot.
+	a.mu.Lock()
+	current := a.sessions[params.SessionID]
+	switch {
+	case current == nil:
+		a.mu.Unlock()
 		a.respond(message.ID, nil, noSession())
 		return
+	case a.recoveringPrompts[params.SessionID] != nil:
+		a.mu.Unlock()
+		a.respond(message.ID, nil, refuseBusy("A prompt is waiting for reconnection"))
+		return
+	case current.prompt(message, blocks):
+		a.mu.Unlock()
+		return
 	}
-	current.prompt(message, blocks)
+	if a.recoveringPrompts == nil {
+		a.recoveringPrompts = make(map[string]*request)
+	}
+	a.recoveringPrompts[params.SessionID] = &message
+	a.mu.Unlock()
+	a.workers.Go(a.reserve(message, func(a *adapter, _ request) {
+		a.mu.Lock()
+		pending := a.recoveringPrompts[params.SessionID] == &message
+		a.mu.Unlock()
+		if !pending {
+			return
+		}
+		current, err := a.forInput(params.SessionID)
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.recoveringPrompts[params.SessionID] != &message {
+			return // cancelled before admission
+		}
+		delete(a.recoveringPrompts, params.SessionID)
+		if err != nil {
+			a.respond(message.ID, nil, err)
+		} else if !current.prompt(message, blocks) {
+			a.respond(message.ID, nil, uncertain("The session disconnected again; retry this prompt"))
+		}
+	}))
 }
 
 func (a *adapter) cancelNotification(message request) {
@@ -370,7 +411,13 @@ func (a *adapter) cancelNotification(message request) {
 	if decodeParams(message.Params, &params) != nil {
 		return
 	}
-	if current := a.attached(params.SessionID); current != nil {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if pending := a.recoveringPrompts[params.SessionID]; pending != nil {
+		delete(a.recoveringPrompts, params.SessionID)
+		a.respond(pending.ID, promptCancelled(), nil)
+	}
+	if current := a.sessions[params.SessionID]; current != nil {
 		current.cancelPrompt()
 	}
 }

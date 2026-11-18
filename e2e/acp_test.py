@@ -2318,6 +2318,67 @@ class AcpRestartTests(AcpSessionCase):
             chunk_text(second.updates(session), "agent_message_chunk"), "fresh answer"
         )
 
+    def test_idle_editor_continues_the_same_thread_across_restart(self):
+        self.script = lambda request: text(latest_user(request))
+        first = self.connect()
+        self.initialize(first)
+        session = self.new_session(first)
+        self.assertEqual(
+            self.stop_reason(self.prompt(first, session, text_block("before restart"))),
+            "end_turn",
+        )
+
+        self.app.restart()
+        self.assertEqual(
+            self.stop_reason(self.prompt(first, session, text_block("fresh prompt"))),
+            "end_turn",
+        )
+        self.assertIn(
+            "fresh prompt", latest_user(self.provider.requests[-1]["request"])
+        )
+        self.assertEqual(
+            chunk_text(first.updates(session), "agent_message_chunk"),
+            "before restartfresh prompt",
+        )
+
+    def test_reconnect_requires_load_after_another_editor_changes_history(self):
+        first = self.connect()
+        self.initialize(first)
+        session = self.new_session(first)
+        self.app.restart()
+        second = self.connect()
+        self.initialize(second)
+        params = {"sessionId": session, "cwd": str(self.workspace), "mcpServers": []}
+        self.result(second.request("session/resume", params))
+        self.assertError(
+            self.prompt(first, session, text_block("while held")),
+            -32602,
+            "attachment_held",
+            codes=(-32602, -32603),
+        )
+        self.assertEqual(
+            self.stop_reason(self.prompt(second, session, text_block("other editor"))),
+            "end_turn",
+        )
+        second.close()
+        self.wait_detached(session)
+        self.assertError(
+            self.prompt(first, session, text_block("with stale history")),
+            -32603,
+            "observation_uncertain",
+        )
+        self.assertEqual(self.acp_state(session)["attachment"], "detached")
+        self.assertEqual(len(self.provider.requests), 1)
+        self.result(first.request("session/load", params))
+        self.assertIn(
+            "other editor", chunk_text(first.updates(session), "user_message_chunk")
+        )
+        self.assertEqual(
+            self.stop_reason(self.prompt(first, session, text_block("after load"))),
+            "end_turn",
+        )
+        self.assertEqual(len(self.provider.requests), 2)
+
 
 @exclusive_class
 class AcpMultipleOutputTests(AcpSessionCase):

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"albedo/cli/internal/daemon/protocol"
@@ -68,6 +69,12 @@ func (c *ChatClient) StreamWithProgress(ctx context.Context, tail int, onEvent f
 func (c *ChatClient) StreamSubscribed(ctx context.Context, onEvent func(StreamEvent) error, subscribed func()) error {
 	return c.streamSubscribed(ctx, 0, onEvent, nil, subscribed)
 }
+
+// StreamReady signals readiness after the first validated batch is consumed.
+func (c *ChatClient) StreamReady(ctx context.Context, onEvent func(StreamEvent) error, ready func()) error {
+	return c.streamSubscribed(ctx, 0, onEvent, sync.OnceFunc(ready), nil)
+}
+
 func (c *ChatClient) streamSubscribed(ctx context.Context, tail int, onEvent func(StreamEvent) error, onBatchConsumed, subscribed func()) error {
 	defer func() {
 		if ctx.Err() != nil {

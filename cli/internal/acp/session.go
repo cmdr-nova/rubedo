@@ -38,6 +38,9 @@ type session struct {
 	cursor            protocol.Cursor
 	buffered          []daemon.StreamEvent
 	lease             protocol.ACPLease
+	cwd               string
+	servers           []protocol.ACPMCPServer
+	observedHistory   int64
 	historyCutoff     int64
 	bufferedBytes     int
 	mu                sync.Mutex
@@ -47,16 +50,17 @@ type session struct {
 func newSession(a *adapter, attachment protocol.ACPAttachment) *session {
 	ctx, cancel := context.WithCancel(a.ctx)
 	current := &session{
-		adapter:       a,
-		ctx:           ctx,
-		stop:          cancel,
-		id:            attachment.SessionID,
-		cursor:        attachment.Cursor,
-		client:        a.backend.Observer(attachment.SessionID, attachment.Cursor),
-		lease:         attachment.Lease,
-		historyCutoff: attachment.HistoryCutoff,
-		reconciler:    newReconciler(),
-		watch:         a.watch,
+		adapter:         a,
+		ctx:             ctx,
+		stop:            cancel,
+		id:              attachment.SessionID,
+		cursor:          attachment.Cursor,
+		client:          a.backend.Observer(attachment.SessionID, attachment.Cursor),
+		lease:           attachment.Lease,
+		historyCutoff:   attachment.HistoryCutoff,
+		observedHistory: attachment.HistoryCutoff,
+		reconciler:      newReconciler(),
+		watch:           a.watch,
 	}
 	if current.watch == nil {
 		current.watch = current.client.StreamSubscribed
@@ -96,7 +100,12 @@ func (s *session) start() {
 		}, subscribed)
 		if s.ctx.Err() == nil {
 			s.mu.Lock()
-			s.fail(fmt.Sprintf("Session stream ended: %v", err))
+			streamErr, classified := errors.AsType[*daemon.StreamError](err)
+			if err == nil || classified && streamErr.Kind == daemon.StreamTransient {
+				s.disconnect("The session stream disconnected")
+			} else {
+				s.fail(fmt.Sprintf("Session stream ended: %v", err))
+			}
 			s.mu.Unlock()
 		}
 		// A load waits for this stream; a stream that failed before it was
@@ -118,6 +127,12 @@ func (s *session) start() {
 			case <-s.ctx.Done():
 				return
 			case <-timer.C:
+				s.mu.Lock()
+				done := s.observation == lost || s.ctx.Err() != nil
+				s.mu.Unlock()
+				if done {
+					return
+				}
 				err := s.adapter.backend.Renew(s.ctx, s.id)
 				if err == nil {
 					renewed = time.Now()
@@ -126,7 +141,7 @@ func (s *session) start() {
 				api, refused := errors.AsType[*daemon.APIError](err)
 				if (refused && api.Code == "attachment_lost") || time.Since(renewed) >= lease {
 					s.mu.Lock()
-					s.fail("The attachment was lost; resume the session")
+					s.disconnect("The attachment was lost")
 					s.mu.Unlock()
 					return
 				}
@@ -135,16 +150,35 @@ func (s *session) start() {
 	}()
 }
 
-func (s *session) prompt(message request, blocks []json.RawMessage) {
+// A fresh capture can replace an idle observation only if the durable history
+// still matches. Stop the old observer and heartbeat while the editor is away.
+func (s *session) disconnect(message string) {
+	if s.ctx.Err() != nil {
+		return
+	}
+	if s.observation == observing && s.active == nil && s.queued == nil && !s.blocked() &&
+		len(s.live) == 0 && len(s.boundaries) == 0 {
+		s.observation = disconnected
+		s.stop()
+		return
+	}
+	s.fail(message + "; reload the session history")
+}
+
+func (s *session) prompt(message request, blocks []json.RawMessage) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.observation == disconnected {
+		return false
+	}
 	if isCompactPrompt(blocks) {
 		effects, refusal := s.sessionState.acceptCompact(message)
 		s.runOrRefuse(message, effects, refusal)
-		return
+		return true
 	}
 	effects, refusal := s.sessionState.acceptPrompt(message, blocks)
 	s.runOrRefuse(message, effects, refusal)
+	return true
 }
 
 func (s *session) runOrRefuse(message request, effects []effect, refusal *rpcError) {
@@ -324,6 +358,12 @@ func (s *session) submit(a *activity) {
 		case <-s.ctx.Done():
 			return
 		}
+		s.mu.Lock()
+		eligible := s.observation != lost && s.active == a && a.phase == activityPending && s.ctx.Err() == nil
+		s.mu.Unlock()
+		if !eligible {
+			return
+		}
 		err := s.adapter.backend.Submit(s.ctx, a.handle)
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -356,6 +396,7 @@ func (s *session) observe(event daemon.StreamEvent) {
 	if event.SnapshotOrigin {
 		return
 	}
+	s.observedHistory = max(s.observedHistory, event.Position, event.Seq)
 	if event.Type == daemon.EventInvalidate && event.Invalidation != nil {
 		s.invalidateResources(*event.Invalidation)
 		return

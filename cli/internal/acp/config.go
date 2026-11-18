@@ -8,15 +8,21 @@ import (
 	"albedo/cli/internal/daemon"
 )
 
-func (s *session) configure(id json.RawMessage, setting settingID, value string) {
+func (s *session) configure(id json.RawMessage, setting settingID, value string) bool {
+	s.mu.Lock()
+	if s.observation == disconnected {
+		s.mu.Unlock()
+		return false
+	}
 	selector, refusal := s.acceptConfig(setting, value)
+	s.mu.Unlock()
 	switch {
 	case refusal != nil:
 		s.adapter.respond(id, nil, refusal)
-		return
+		return true
 	case selector == nil:
 		s.adapter.respond(id, configResult(s.options()), nil)
-		return
+		return true
 	}
 	writeErr := selector.write(s.ctx, s.adapter.backend, s.id, value)
 	var refreshed app.ACPSettings
@@ -27,9 +33,10 @@ func (s *session) configure(id json.RawMessage, setting settingID, value string)
 	options, failure := s.finishConfig(selector, value, writeErr, refreshed, refreshErr)
 	if failure != nil {
 		s.adapter.respond(id, nil, failure)
-		return
+		return true
 	}
 	s.adapter.respond(id, configResult(options), nil)
+	return true
 }
 
 func (s *session) acceptConfig(setting settingID, value string) (setting, *rpcError) {
@@ -37,8 +44,6 @@ func (s *session) acceptConfig(setting settingID, value string) (setting, *rpcEr
 	if !known {
 		return nil, invalidParams("Unknown config option")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.ctx.Err() != nil {
 		return nil, uncertain(resumeForConfig)
 	}
@@ -107,5 +112,15 @@ func (a *adapter) setConfigOption(message request) {
 		a.respond(message.ID, nil, noSession())
 		return
 	}
-	current.configure(message.ID, settingID(params.Config), value)
+	if current.configure(message.ID, settingID(params.Config), value) {
+		return
+	}
+	current, err := a.forInput(params.SessionID)
+	if err != nil {
+		a.respond(message.ID, nil, err)
+		return
+	}
+	if !current.configure(message.ID, settingID(params.Config), value) {
+		a.respond(message.ID, nil, uncertain("The session disconnected again; retry this configuration change"))
+	}
 }

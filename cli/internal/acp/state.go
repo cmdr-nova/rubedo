@@ -45,6 +45,7 @@ const (
 	observing observation = iota
 	preparing
 	buffering
+	disconnected
 	lost
 )
 
@@ -136,7 +137,7 @@ type sessionState struct {
 
 func (st *sessionState) promptRefusal() *rpcError {
 	switch st.observation {
-	case lost:
+	case lost, disconnected:
 		return uncertain(resumeForPrompt)
 	case preparing, buffering:
 		return refuseBusy("Session setup is in progress")
