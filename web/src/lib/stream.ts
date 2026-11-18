@@ -16,14 +16,13 @@ export interface Batch {
 
 const RETRY = { first: 500, most: 5000 };
 type Follow = {
-  key: string;
+  key?: string;
   kind: 'session' | 'list';
   background: boolean;
   sessionId?: string;
   onBatch: (batch: any) => void;
   onState: (connected: boolean) => void;
   after: Record<string, string>;
-  subscribed: boolean;
   delay: number;
   retry?: ReturnType<typeof setTimeout>;
   fallback?: () => void;
@@ -34,12 +33,18 @@ let socket: WebSocket | null = null;
 let socketDelay = RETRY.first;
 let reconnect: ReturnType<typeof setTimeout> | undefined;
 let websocketUnavailable = false;
-const follows = new Map<string, Follow>();
+const follows = new Set<Follow>();
+const attachments = new Map<string, Follow>();
+
+function forgetAttachment(follow: Follow) {
+  if (follow.key) attachments.delete(follow.key);
+  follow.key = undefined;
+}
 
 function disconnected(follow: Follow) {
   clearTimeout(follow.retry);
   follow.retry = undefined;
-  follow.subscribed = false;
+  forgetAttachment(follow);
   follow.onState(false);
 }
 
@@ -64,7 +69,7 @@ document.addEventListener('visibilitychange', () => {
   if (!hasActive()) closeSocket();
   else {
     for (const follow of follows.values()) {
-      if (!active(follow) && follow.subscribed) {
+      if (!active(follow) && follow.key) {
         if (socket?.readyState === WebSocket.OPEN)
           socket.send(JSON.stringify({ key: follow.key, type: 'stop' }));
         disconnected(follow);
@@ -78,18 +83,7 @@ document.addEventListener('visibilitychange', () => {
 
 function startFallback(follow: Follow) {
   if (follow.fallback) return;
-  const path =
-    follow.kind === 'list'
-      ? '/sessions?scope=all'
-      : `/sessions/${follow.sessionId}/events?tail=0`;
-  follow.fallback = sseSubscribe(
-    path,
-    () => follow.after,
-    (batch: any) => consume(follow, batch),
-    follow.onState,
-    follow.after,
-    follow.background,
-  );
+  follow.fallback = sseSubscribe(follow);
 }
 
 function ensureSocket() {
@@ -155,29 +149,37 @@ function ensureSocket() {
 function sendFollow(follow: Follow) {
   if (
     !active(follow) ||
-    follow.subscribed ||
+    follow.key ||
     !socket ||
     socket.readyState !== WebSocket.OPEN
   )
     return;
   clearTimeout(follow.retry);
   follow.retry = undefined;
+  const key = `tab-${++nextKey}`;
   const value =
     follow.kind === 'list'
-      ? { key: follow.key, type: 'sessions', scope: 'all' }
+      ? { key, type: 'sessions', scope: 'all' }
       : {
-          key: follow.key,
+          key,
           type: 'session',
           session_id: follow.sessionId,
           tail: 0,
           ...follow.after,
         };
   socket.send(JSON.stringify(value));
-  follow.subscribed = true;
+  follow.key = key;
+  attachments.set(key, follow);
 }
 
 function consume(follow: Follow, batch: any) {
-  if (!Array.isArray(batch.events)) return;
+  if (
+    !follows.has(follow) ||
+    !active(follow) ||
+    !Array.isArray(batch.events) ||
+    batch.events[0]?.type === 'failure'
+  )
+    return false;
   follow.onBatch(batch);
   if (follow.kind === 'session' && batch.generation) {
     follow.after = {
@@ -186,7 +188,8 @@ function consume(follow: Follow, batch: any) {
     };
   }
   follow.delay = RETRY.first;
-  follow.onState(true);
+  if (follows.has(follow)) follow.onState(true);
+  return true;
 }
 
 function receive(raw: string) {
@@ -197,7 +200,7 @@ function receive(raw: string) {
     return;
   }
   const follow =
-    typeof value?.key === 'string' ? follows.get(value.key) : undefined;
+    typeof value?.key === 'string' ? attachments.get(value.key) : undefined;
   if (!follow) return;
   if (value.batch && typeof value.batch === 'object') {
     consume(follow, value.batch);
@@ -208,7 +211,7 @@ function receive(raw: string) {
     follow.delay = Math.min(RETRY.most, follow.delay * 2);
     follow.retry = setTimeout(() => {
       follow.retry = undefined;
-      if (!follows.has(follow.key) || !active(follow)) return;
+      if (!follows.has(follow) || !active(follow)) return;
       ensureSocket();
       sendFollow(follow);
     }, wait);
@@ -222,27 +225,26 @@ function subscribe(
   onState: (connected: boolean) => void,
   background = false,
 ): () => void {
-  const key = `tab-${++nextKey}`;
   const follow: Follow = {
-    key,
     kind,
     background,
     sessionId,
     onBatch,
     onState,
     after: {},
-    subscribed: false,
     delay: RETRY.first,
   };
-  follows.set(key, follow);
+  follows.add(follow);
   ensureSocket();
   // onopen handles pending follows; an already-open socket needs this one now.
   sendFollow(follow);
   return () => {
-    follows.delete(key);
+    follows.delete(follow);
+    const key = follow.key;
+    forgetAttachment(follow);
     clearTimeout(follow.retry);
     follow.fallback?.();
-    if (follow.subscribed && socket?.readyState === WebSocket.OPEN) {
+    if (key && socket?.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ key, type: 'stop' }));
     }
     if (!hasActive()) closeSocket();
@@ -309,65 +311,56 @@ function release() {
   else streams -= 1;
 }
 
-/**
- * Reads server-sent events from a daemon resource until stopped, asking
- * again after an ordinary end or a failure with a growing wait. `resume`
- * names the query that continues after a handled batch. Returns the stop
- * function.
- *
- * Chat streams pause while hidden. The summary follow can stay live
- * for background completion alerts.
- */
-function sseSubscribe<T>(
-  path: string,
-  resume: (batch: T) => Record<string, string> | null,
-  onBatch: (batch: T) => void,
-  onState: (connected: boolean) => void,
-  initial: Record<string, string> = {},
-  background = false,
-): () => void {
+/** Reads a follow over SSE until stopped, resuming after each handled batch. */
+function sseSubscribe(follow: Follow): () => void {
   const controller = new AbortController();
-  let after: Record<string, string> | null = initial;
+  const path =
+    follow.kind === 'list'
+      ? '/sessions?scope=all'
+      : `/sessions/${follow.sessionId}/events?tail=0`;
+  const [base, given] = path.split('?');
   let delay = RETRY.first;
 
   const run = async () => {
     while (!controller.signal.aborted) {
-      if (document.hidden && !background) {
+      if (!active(follow)) {
         await shown(controller.signal);
         continue;
       }
-      const [base, given = ''] = path.split('?');
-      const query = new URLSearchParams(given);
-      for (const [key, value] of Object.entries(after ?? {}))
-        query.set(key, value);
-      if (!(await take(controller.signal))) return;
       const pause = new AbortController();
-      const hide = () => document.hidden && !background && pause.abort();
+      const signal = AbortSignal.any([controller.signal, pause.signal]);
+      const hide = () => {
+        if (!active(follow)) pause.abort();
+      };
       document.addEventListener('visibilitychange', hide);
+      let acquired = false;
       try {
+        acquired = await take(signal);
+        if (!acquired || signal.aborted) continue;
+        const query = new URLSearchParams(given);
+        for (const [key, value] of Object.entries(follow.after))
+          query.set(key, value);
         const response = await fetch(`/api${base}?${query}`, {
           headers: { accept: 'text/event-stream' },
-          signal: AbortSignal.any([controller.signal, pause.signal]),
+          signal,
         });
+        if (signal.aborted) continue;
         if (!response.ok || !response.body)
           throw new Error(`stream answered ${response.status}`);
-        onState(true);
-        delay = RETRY.first;
         for await (const data of frames(response.body)) {
-          const batch = JSON.parse(data) as T;
-          onBatch(batch);
-          after = resume(batch) ?? after;
+          if (signal.aborted || !consume(follow, JSON.parse(data))) break;
+          delay = RETRY.first;
         }
       } catch {
-        if (controller.signal.aborted) return;
+        // A failed connection or batch is retried from the last consumed cursor.
       } finally {
         document.removeEventListener('visibilitychange', hide);
-        release();
+        pause.abort();
+        if (acquired) release();
       }
-      onState(false);
-      // Hidden, it waits for the tab to show; an ordinary end is a restart
-      // or a deletion, and either way it asks again.
-      if (document.hidden && !background) continue;
+      if (controller.signal.aborted) return;
+      follow.onState(false);
+      if (!active(follow)) continue;
       await new Promise((resolve) => setTimeout(resolve, delay));
       delay = Math.min(RETRY.most, delay * 2);
     }

@@ -20,8 +20,14 @@ boundaries.
 
 ## Streams and artifacts
 
-[`stream.ts`](../web/src/lib/stream.ts) manages session event follows. The
-client also renders artifacts, which have a separate `/frame/` path in
+[`stream.ts`](../web/src/lib/stream.ts) manages session event follows. Each
+WebSocket attachment has its own key. On resume, the browser keeps the last
+consumed cursor and ignores frames for the stopped attachment, including its end
+acknowledgement. Terminal failure batches leave that cursor intact. With SSE
+fallback, hiding the tab cancels foreground follows waiting for a connection
+slot as well as open connections.
+
+The client also renders artifacts, which have a separate `/frame/` path in
 [`Server.ServeHTTP`](../cli/internal/webui/server.go). The frame handler applies
 sandbox headers and forwards artifact requests separately from authenticated
 `/api` requests. See [artifacts](artifacts.md) for their execution boundary.
