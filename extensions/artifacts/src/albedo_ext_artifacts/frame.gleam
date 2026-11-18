@@ -138,7 +138,7 @@ fn head_end(html: BitArray, at: Int) -> Result(Int, Nil) {
         True ->
           case next {
             62 -> Ok(at + 6)
-            _ -> close(rest, at + 6)
+            _ -> close(rest, at + 6, 0)
           }
         False -> head_end(<<h, e, a, d, next, rest:bits>>, at + 1)
       }
@@ -147,11 +147,15 @@ fn head_end(html: BitArray, at: Int) -> Result(Int, Nil) {
   }
 }
 
-fn close(html: BitArray, at: Int) -> Result(Int, Nil) {
-  case html {
-    <<62, _:bytes>> -> Ok(at + 1)
-    <<_, rest:bytes>> -> close(rest, at + 1)
-    _ -> Error(Nil)
+// A closing bracket inside a quoted attribute is part of its value.
+fn close(html: BitArray, at: Int, quote: Int) -> Result(Int, Nil) {
+  case html, quote {
+    <<62, _:bytes>>, 0 -> Ok(at + 1)
+    <<byte, rest:bytes>>, 0 if byte == 34 || byte == 39 ->
+      close(rest, at + 1, byte)
+    <<byte, rest:bytes>>, quote if byte == quote -> close(rest, at + 1, 0)
+    <<_, rest:bytes>>, _ -> close(rest, at + 1, quote)
+    _, _ -> Error(Nil)
   }
 }
 
@@ -170,7 +174,7 @@ fn doctype_end(html: BitArray) -> Result(Int, Nil) {
         && lower(p) == 112
         && lower(e) == 101
       {
-        True -> close(tail, skipped + 9)
+        True -> close(tail, skipped + 9, 0)
         False -> Error(Nil)
       }
     _ -> Error(Nil)
