@@ -107,8 +107,9 @@ def select(paths):
             continue
         if path.startswith("e2e/") and path.endswith("_test.py"):
             name = Path(path).name
-            candidates[name] = f"changed {path}"
-            must_keep.add(name)
+            if (E2E / name).is_file():
+                candidates[name] = f"changed {path}"
+                must_keep.add(name)
             continue
         for pattern, files in rules.items():
             if fnmatch.fnmatch(path, pattern):

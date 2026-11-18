@@ -35,3 +35,7 @@ class E2ESelectionTests(unittest.TestCase):
             selected, _ = e2e_select.select(["misc/schedule.gleam"])
         self.assertIn(smoke, selected)
         self.assertIn(optional, selected)
+
+    def test_deleted_test_file_is_not_requested_from_runner(self):
+        selected, _ = e2e_select.select(["e2e/retired_scenario_test.py"])
+        self.assertNotIn("retired_scenario_test.py", selected)
