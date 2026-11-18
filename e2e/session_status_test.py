@@ -44,6 +44,7 @@ class Stream:
         )
         self.response = self.connection.getresponse()
         self.batches = queue.Queue()
+        self._pending_events = iter(())
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
 
@@ -66,9 +67,12 @@ class Stream:
     def pushed(self, matches, seconds=PUSH_SECONDS):
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
-            for event in self.batch(deadline - time.monotonic())["events"]:
+            for event in self._pending_events:
                 if matches(event):
                     return event
+            self._pending_events = iter(
+                self.batch(deadline - time.monotonic())["events"]
+            )
         raise AssertionError(f"no pushed event within {seconds}s")
 
     def close(self):
