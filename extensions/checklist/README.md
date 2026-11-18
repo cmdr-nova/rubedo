@@ -20,3 +20,7 @@ example.
 ACP reads the retained checklist through the
 [session plan snapshot](../../robot-docs/acp.md#session-snapshots). Successful
 checklist writes invalidate that snapshot on the calling session's stream.
+
+The ledger keeps the last 50 completed items by first completion. Checking an
+item again leaves its completion order intact. Older rows with no recorded
+completion order precede newly completed items and retain their creation order.

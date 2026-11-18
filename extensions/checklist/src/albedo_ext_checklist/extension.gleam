@@ -14,6 +14,7 @@ import albedo_sdk/command
 import albedo_sdk/extension
 import albedo_sdk/hook
 import albedo_sdk/host
+import albedo_sdk/migration
 import albedo_sdk/rpc
 import albedo_sdk/storage
 import gleam/dict
@@ -44,6 +45,11 @@ pub fn extension() -> extension.Extension {
       // A static hook: the host asks it with the session and this
       // extension's handle, so it needs nothing prepared.
       extension.HookPlugin(remind),
+      extension.MigrationPlugin(extension.SchemaMigration(
+        "checklist_completion_order",
+        migration.Additive,
+        ledger.migrate_completion_order,
+      )),
       extension.TransferPlugin(transfer.adapter()),
       extension.CleanPlugin(ledger.forget),
     ],

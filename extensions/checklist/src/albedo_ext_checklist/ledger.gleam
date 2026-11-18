@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS checklist_items (
   session TEXT NOT NULL,
   text TEXT NOT NULL CHECK(length(trim(text)) > 0),
   done INTEGER NOT NULL DEFAULT 0 CHECK(done IN (0, 1)),
+  completion_order INTEGER,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS checklist_items_session
@@ -59,6 +60,10 @@ pub type Error {
 /// idempotent, so a daemon that already has them changes nothing.
 pub fn initialise(store: storage.Storage) -> Result(Nil, String) {
   storage.query(store, storage.exec(_, schema))
+}
+
+pub fn migrate_completion_order(db: sqlight.Connection) -> Result(Nil, String) {
+  storage.add_columns(db, "checklist_items", [#("completion_order", "INTEGER")])
 }
 
 /// Deletes `session`'s items, inside the session delete's transaction.
@@ -155,20 +160,22 @@ pub fn check(
     storage.transaction(db, fn() {
       use found <- result.try(storage.rows(
         db,
-        "UPDATE checklist_items SET done=1 WHERE id=? AND session=? RETURNING "
+        "UPDATE checklist_items SET done=1, completion_order=CASE WHEN done=0 THEN "
+          <> "(SELECT coalesce(max(completion_order), 0)+1 FROM checklist_items WHERE session=?1 AND done=1) "
+          <> "ELSE completion_order END WHERE session=?1 AND id=?2 RETURNING "
           <> columns,
-        [sqlight.int(id), sqlight.text(session)],
+        [sqlight.text(session), sqlight.int(id)],
         item(),
       ))
-      // The `(session, done, id)` index finds the newest kept checked item
-      // and the few older ones past it: one check adds at most one.
+      // Rows from older daemons have no completion order. They precede new
+      // completions and keep their relative creation order.
       use _ <- result.try(
         storage.run(
           db,
-          "DELETE FROM checklist_items WHERE session=?1 AND done=1 AND id < "
-            <> "(SELECT id FROM checklist_items WHERE session=?1 AND done=1 "
-            <> "ORDER BY id DESC LIMIT 1 OFFSET ?2)",
-          [sqlight.text(session), sqlight.int(max_done - 1)],
+          "DELETE FROM checklist_items WHERE id IN "
+            <> "(SELECT id FROM checklist_items WHERE session=? AND done=1 "
+            <> "ORDER BY completion_order DESC, id DESC LIMIT -1 OFFSET ?)",
+          [sqlight.text(session), sqlight.int(max_done)],
         ),
       )
       Ok(found)

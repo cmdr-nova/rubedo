@@ -207,22 +207,29 @@ class ChecklistTests(unittest.TestCase):
         self.assertEqual(sum(done == 0 for _, done in rows), 50)
         self.assertEqual(rows[-1], ("replacement", 0))
 
-    def test_a_session_keeps_only_its_newest_checked_items(self):
-        # 55 add-and-check rounds, then one open item: the open item stays,
-        # and only the 50 newest checked items do.
+    def test_a_session_keeps_only_its_most_recently_completed_items(self):
         self.cells = {
             "churn": (
-                "for n in range(55):\n"
-                "    await checklist.check((await checklist.add(f'done {n}'))['id'])\n"
+                "old = await checklist.add('first created, last checked')\n"
+                "for n in range(50):\n"
+                "    item = await checklist.add(f'done {n}')\n"
+                "    await checklist.check(item['id'])\n"
+                "    if n == 0:\n"
+                "        first_done = item['id']\n"
+                "await checklist.check(first_done)\n"
+                "await checklist.check(old['id'])\n"
                 "await checklist.add('still open')"
             )
         }
         session = self.session()
         self.say(session, "churn through items")
         rows = self.stored(self.app.home, session)
-        self.assertEqual(len([row for row in rows if row[1] == 1]), 50)
-        self.assertEqual(rows[0], ("done 5", 1))
-        self.assertEqual(rows[-1], ("still open", 0))
+        self.assertEqual(
+            rows,
+            [("first created, last checked", 1)]
+            + [(f"done {n}", 1) for n in range(1, 50)]
+            + [("still open", 0)],
+        )
 
     def test_deleting_a_session_deletes_its_items(self):
         self.cells = {"remember": "await checklist.add('a doomed item')"}
