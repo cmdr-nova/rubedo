@@ -330,7 +330,13 @@ def _shipped(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
         return None
     parts = info.name.split("/")
     skipped = any(p == "__pycache__" or p.startswith(".") and p != "." for p in parts)
-    return None if skipped else info
+    if skipped:
+        return None
+    if info.isdir():
+        # Nix store directories are 0555. The remote owner must be able to
+        # rename the extracted root and clean up a losing concurrent stage.
+        info.mode |= 0o700
+    return info
 
 
 def archive() -> bytes:

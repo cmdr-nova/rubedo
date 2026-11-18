@@ -4,6 +4,7 @@ shipping it changed what the host runs from."""
 
 import io
 from pathlib import Path
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -16,6 +17,29 @@ import albedo_ssh  # noqa: E402
 
 
 class ArchiveTest(unittest.TestCase):
+    def test_read_only_source_directories_can_be_staged(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch) / "bundle"
+            plugins = root / "plugins"
+            plugins.mkdir(parents=True)
+            (plugins / "example.py").write_text("x")
+            for directory in (root, plugins):
+                directory.chmod(0o555)
+            try:
+                with mock.patch.object(albedo_bundle, "ROOT", root):
+                    data = albedo_ssh.archive()
+            finally:
+                for directory in (root, plugins):
+                    directory.chmod(0o755)
+            destination = Path(scratch) / "remote" / "digest"
+            subprocess.run(
+                ["sh", "-c", albedo_ssh.stage_script(str(destination))],
+                input=data,
+                check=True,
+            )
+            self.assertEqual((destination / "plugins/example.py").read_text(), "x")
+            self.assertTrue((destination / "plugins").stat().st_mode & 0o200)
+
     def test_sources_travel_and_caches_do_not(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
