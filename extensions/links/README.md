@@ -8,7 +8,7 @@ project memory and work items.
   a client operation, and managed context for the current group.
 - [`service`](src/albedo_ext_links/service.gleam) exposes
   `/extensions/links/groups` and group changes through the SDK link operations.
-- The transfer adapter carries link membership. Each workspace keeps ownership
-  of its own data.
+- Link membership stays on the daemon that created the group. Each workspace
+  keeps ownership of its own data.
 
 See [the workspaces reference](../../robot-docs/workspaces.md).
