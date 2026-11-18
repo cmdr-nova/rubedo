@@ -39,6 +39,15 @@ def compare(result, baseline=None, budgets=None):
         rule = limits["metrics"][name]
         value = metric["value"]
         old = old_metrics.get(name)
+        metric.pop("baseline_skipped", None)
+        if old is not None and old.get("measurement", "legacy") != metric.get(
+            "measurement", "legacy"
+        ):
+            metric["baseline_skipped"] = (
+                f"measurement changed from {old.get('measurement', 'legacy')}"
+                f" to {metric.get('measurement', 'legacy')}"
+            )
+            old = None
         previous = old["value"] if old else None
         for field in ("accept", "base_commit", "regression_limit"):
             metric.pop(field, None)
@@ -95,6 +104,8 @@ def print_summary(result: dict[str, Any]) -> None:
         print(
             f"{name}: {metric['value']:.1f} {metric['verdict']} ({limits})", flush=True
         )
+        if "baseline_skipped" in metric:
+            print(f"  baseline skipped: {metric['baseline_skipped']}", flush=True)
         if metric["verdict"] == "over_budget":
             print(
                 "  review the ceiling in perf/budgets.toml; baseline acceptance cannot clear it",

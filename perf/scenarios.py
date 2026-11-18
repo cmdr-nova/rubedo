@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import http.client
+from collections.abc import Mapping
 from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
 import sys
 import time
-from typing import cast
+from typing import Any, cast
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "e2e"))
@@ -56,12 +57,13 @@ KERNEL_WORK = (
     "print(files.read('calc.py'))",
     "note = {'items': list(range(10))}\nprint(len(note['items']))",
 )
-# pool runs the product's kernel pool with its default sizes; its timers (2 min
+# pool measures a configured two-spare cohort; its timers (2 min
 # idle release, 1 min spare cool-down, 3 s model-wait release) run this many
 # times faster. 6 keeps the model-wait release at 500 ms, far above a replayed
 # reply, and puts a run's waits at about half a minute.
 POOL_TIME_SCALE = "6"
 POOL_WAIT_SECONDS = 60
+POOL_SPARES = 2
 # idle leaves a daemon with three sessions (one never used, one after a text
 # turn, one holding a kernel) alone for an hour of its timers: sweeps,
 # maintenance, kernel release and the pool's cool-down fire as they would in
@@ -87,6 +89,20 @@ def measured_turn(name, ordinal):
     else:
         return True
     return ordinal >= start and (ordinal - start) % MEASURE_EVERY == 0
+
+
+def retained_kernel_pid(
+    kernels: Mapping[str, int], session: str, previous: int | None
+) -> int:
+    """A retained-cell slope belongs to one kernel, never a replacement."""
+    current = kernels.get(session)
+    if current is None:
+        raise AssertionError("session released its kernel during cell measurement")
+    if previous is not None and current != previous:
+        raise AssertionError(
+            f"kernel changed during cell measurement: pid {previous} to {current}"
+        )
+    return current
 
 
 def cell(code):
@@ -145,6 +161,20 @@ def pool_processes(held, processes):
         for item in processes
         if item["kind"] in ("zygote", "spare", "forked") and item["pid"] not in kernels
     ]
+
+
+def pool_cohort_ready(
+    held: Mapping[str, int], processes: list[dict[str, Any]], sessions: tuple[str, ...]
+) -> bool:
+    spares = sum(
+        item["kind"] in ("spare", "forked") and item["pid"] not in held.values()
+        for item in processes
+    )
+    return (
+        set(held) == set(sessions)
+        and spares == POOL_SPARES
+        and sum(item["kind"] == "zygote" for item in processes) == 1
+    )
 
 
 def measured_read(app, proxy, path):
@@ -215,6 +245,7 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
         )
         if name == "pool":
             app.env["ALBEDO_TEST_TIME_SCALE"] = POOL_TIME_SCALE
+            app.env["ALBEDO_KERNEL_SPARES"] = str(POOL_SPARES)
         if name == "idle":
             app.env["ALBEDO_TEST_TIME_SCALE"] = str(IDLE_TIME_SCALE)
         if writes:
@@ -336,21 +367,29 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
                         for i in range(LONG_TURNS if name == "long" else 5)
                     ]
                 checkpoint("created", 0)
+                kernel_pid = None
                 for i, prompt in enumerate(prompts, 1):
                     measured = measured_turn(name, i)
                     turn(session, prompt, i, measured)
+                    if name == "kernel" and meter and i == 1:
+                        kernel_pid = retained_kernel_pid(
+                            meter.kernels()[0], session, None
+                        )
+                        # A resting kernel checkpoints after two quiet seconds.
+                        # Include serializer startup before measuring its retained
+                        # cost or the post-warm-up cell slope.
+                        state = app.home / "kernels" / f"{session}.state"
+                        harness.wait_until(
+                            state.exists, 15, "resting kernel never checkpointed state"
+                        )
                     if not measured:
                         continue
                     if name == "long" and meter and i in (WARMUP_TURNS, LONG_TURNS):
                         meter.backfilled()
                     checkpoint("turn", i)
-                    if (
-                        name == "kernel"
-                        and not record
-                        and session not in checkpoints[-1]["kernels"]
-                    ):
-                        raise AssertionError(
-                            f"session released its kernel after cell {i}"
+                    if name == "kernel" and meter:
+                        kernel_pid = retained_kernel_pid(
+                            checkpoints[-1]["kernels"], session, kernel_pid
                         )
                 if (
                     name == "coding"
@@ -430,18 +469,36 @@ def run_scenario(name, upstream=None, *, recordings_dir=None):
                 if meter:
                     await_pool(
                         meter,
-                        lambda held, procs: any(
-                            p["kind"] in ("spare", "forked")
-                            and p["pid"] not in held.values()
-                            for p in procs
-                        ),
-                        "spares warmed by a wake",
+                        lambda held, procs: pool_cohort_ready(held, procs, (first,)),
+                        "configured spare cohort warmed by a wake",
                     )
                     checkpoint("warm", 2)
+                    point = checkpoints[-1]
+                    if not pool_cohort_ready(
+                        point["kernels"], point["processes"], (first,)
+                    ):
+                        raise AssertionError(
+                            "pool sharing cohort changed at warm checkpoint"
+                        )
                 second = app.session(name="performance fixture")
                 turn(second, cell("print('adopted')"), 3)
+                if meter:
+                    await_pool(
+                        meter,
+                        lambda held, procs: pool_cohort_ready(
+                            held, procs, (first, second)
+                        ),
+                        "configured spare cohort replenished after adoption",
+                    )
                 checkpoint("adopted", 3)
                 if meter:
+                    point = checkpoints[-1]
+                    if not pool_cohort_ready(
+                        point["kernels"], point["processes"], (first, second)
+                    ):
+                        raise AssertionError(
+                            "pool sharing cohort changed at adopted checkpoint"
+                        )
                     await_pool(
                         meter,
                         lambda held, procs: (

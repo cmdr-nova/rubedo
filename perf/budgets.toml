@@ -163,10 +163,23 @@ floor = 500_000
 # namespace before it is measured: 9,190,400 -> 9,607,168 B in CI. Preloading
 # pickle in the zygote (albedo_state.py) takes about 205 KB of that back
 # (9,625,600 -> 9,420,800 B in a local replay); the rest is the save itself.
+# The locked kernel environment adds dill at e66ee558. Loading it only after
+# adoption measured 11,255,808 B in CI at f299ac26. Preloading the selected
+# serializer before the zygote's freeze shares its imported objects. Two local
+# five-sample batches using 91691972 plus serializer preloading, on Linux 7.3.1
+# (32 CPUs, 59,475 MiB), one under CPU/disk
+# stress, both measured 10,079,232 B; largest MAD 1,024 B. Use a fixed 10.5 MB
+# footprint cap for the default serializer environment. This still rejects the
+# unshared imports. Per-cell growth is checked separately; this absolute PSS
+# cost also depends on the fixture's sharing cohort and is not a leak slope.
+# Command: python3 perf/run.py --mode replay --runs 5 --scenario pool --out FILE
+# Stress wrapper: python3 test/manual/stress.py <command>
+# Artifacts: /tmp/albedo-perf-kernel-preload-pool{,-stress}.json
+# CI artifact: https://sites.wisp.place/okami.mom/albedo-perf/f299ac2/
 [metrics.kernel_forked_anon]
 kind = "memory"
-ceiling = 9_600_000
-floor = 500_000
+comparison = "absolute"
+ceiling = 10_500_000
 
 # Kernel memory kept per cell over 30 cells after warm-up. 7.8 / 8.0 / 8.1 KB,
 # MAD <= 0.3 KB, as USS; main has measured 5.0-6.9 KB since. Read from Pss_Anon

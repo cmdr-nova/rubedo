@@ -93,6 +93,10 @@ can still pass. Acceptance changes baseline eligibility, not the absolute
 ceilings in [`budgets.toml`](../budgets.toml).
 
 CI logs each selected metric's source and passes the composite to the runner.
+The comparison skips a metric when its measurement tag differs from the
+candidate's tag. Missing tags mean `legacy`. This preserves absolute ceilings
+when a workload contract changes, without comparing incompatible measurements.
+The first passing result with the new tag can supply subsequent baselines.
 Compared metrics retain `base_commit`. With no eligible ancestor baseline, only
 budgets apply. Regressed metrics carry suggested `accept` entries, printed in CI
 and shown on the run page. Review the measurement and add a reason before

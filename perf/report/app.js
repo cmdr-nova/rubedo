@@ -167,8 +167,12 @@
   // byte counts are exact (noise 0), so any change in them counts.
   // One sample has no noise estimate, so it needs a 5% move to count.
   const isSingle = (m) => Boolean(m?.singleSample || m?.single_sample);
+  const sameMeasurement = (mine, theirs) =>
+    (mine?.measurement ?? 'legacy') === (theirs?.measurement ?? 'legacy');
   function change(key, mine, theirs) {
     if (!theirs || theirs.value == null) return null;
+    if (!sameMeasurement(mine, theirs))
+      return { key, measurementChanged: true, real: false };
     const delta = mine.value - theirs.value;
     const pct = theirs.value ? delta / theirs.value : 0;
     const noise = 3 * Math.max(mine.noise ?? 0, theirs.noise ?? 0);
@@ -270,6 +274,10 @@
       node.textContent = state.other ? 'not measured there' : 'first run';
       return node;
     }
+    if (c.measurementChanged) {
+      node.textContent = 'measurement changed';
+      return node;
+    }
     if (!c.real) {
       node.textContent = 'no change';
       node.title = `${exact(c.to)} vs ${exact(c.from)}, within noise`;
@@ -312,6 +320,15 @@
         tile.append(
           el('p', 'secondary', 'Gated against its absolute ceiling only'),
         );
+      if (metric.baselineSkipped) {
+        const note = el(
+          'p',
+          'secondary',
+          'Baseline skipped; measurement changed',
+        );
+        note.title = metric.baselineSkipped;
+        tile.append(note);
+      }
       if (key === 'boot_beam' && metric.regressionLimit != null) {
         const limit = el(
           'p',
@@ -381,12 +398,15 @@
           ),
         );
       }
-      if (state.main.length >= 3) {
+      const values = state.main.map((r) => {
+        const historical = r.summary.gated[key];
+        return sameMeasurement(metric, historical)
+          ? (historical?.value ?? null)
+          : null;
+      });
+      if (values.filter((v) => v != null).length >= 3) {
         const spark = el('div', 'spark');
         tile.append(spark);
-        const values = state.main.map(
-          (r) => r.summary.gated[key]?.value ?? null,
-        );
         requestAnimationFrame(() =>
           chart(spark, {
             grid: { left: 0, right: 0, top: 4, bottom: 4 },
@@ -746,7 +766,23 @@
       });
       tabs.append(tab);
     }
-    const metricOf = (r) => r.summary.gated[historyKey] ?? {};
+    const selected = run.gated[historyKey];
+    const incompatible = state.main.filter((r) => {
+      const metric = r.summary.gated[historyKey];
+      return metric?.value != null && !sameMeasurement(selected, metric);
+    }).length;
+    if (incompatible)
+      root.append(
+        el(
+          'p',
+          'note',
+          `History omits ${incompatible} ${incompatible === 1 ? 'run' : 'runs'} with a different measurement.`,
+        ),
+      );
+    const metricOf = (r) => {
+      const metric = r.summary.gated[historyKey];
+      return sameMeasurement(selected, metric) ? (metric ?? {}) : {};
+    };
     const values = state.main.map((r) => metricOf(r).value ?? null);
     // The band is each run's own ±3×MAD: movement inside it is noise.
     const lower = state.main.map((r) =>
@@ -758,6 +794,10 @@
       metricOf(r).value == null ? null : 6 * (metricOf(r).noise ?? 0),
     );
     const known = values.filter((v) => v != null);
+    if (!known.length) {
+      root.append(el('p', 'calm', 'No main runs use this measurement yet.'));
+      return;
+    }
     const lo = Math.min(...lower.filter((v) => v != null));
     const hi = Math.max(
       ...values.map((v, i) =>
@@ -782,8 +822,10 @@
         tooltip: {
           trigger: 'axis',
           formatter: (items) => {
+            if (!items.length) return '';
             const i = items[0].dataIndex;
             const m = metricOf(state.main[i]);
+            if (m.value == null) return 'No comparable measurement';
             return `<b>${short(state.main[i].commit)}</b><br>${size(m.value)} (${exact(m.value)})<br>noise ±${size(3 * (m.noise ?? 0))}`;
           },
         },
@@ -1084,6 +1126,8 @@
             comparison: m.comparison,
             regressionLimit: m.regression_limit,
             baseCommit: m.base_commit,
+            measurement: m.measurement,
+            baselineSkipped: m.baseline_skipped,
             singleSample: Boolean(m.single_sample),
           },
         ]),

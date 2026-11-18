@@ -431,6 +431,11 @@ def derived(runs):
                 if point["label"] == "rest"
             ],
         )
+        # Older runs sampled before the first namespace checkpoint and could
+        # mix different kernel PIDs in one slope. Their baselines are not
+        # comparable to this continuously held, checkpointed workload.
+        for name in ("kernel_rest_anon", "kernel_first_anon", "kernel_cell_slope"):
+            metrics[name]["measurement"] = "rested-kernel-v2"
     return metrics
 
 
@@ -511,13 +516,20 @@ def main():
     }
     try:
         for name in names:
-            print(f"{args.mode} {name} x{args.runs} ({jobs} at a time)", flush=True)
+            # Retained-cell growth needs one continuously held kernel. Five
+            # daemons competing for the CI VM can make its model wait long
+            # enough to release and replace that kernel between checkpoints.
+            scenario_jobs = 1 if name == "kernel" else jobs
+            print(
+                f"{args.mode} {name} x{args.runs} ({scenario_jobs} at a time)",
+                flush=True,
+            )
             started = time.monotonic()
 
             def repetition(_index, name=name):
                 return run_scenario(name, args.url, recordings_dir=args.recordings_dir)
 
-            with ThreadPoolExecutor(max_workers=jobs) as pool:
+            with ThreadPoolExecutor(max_workers=scenario_jobs) as pool:
                 raw[name] = list(pool.map(repetition, range(args.runs)))
             print(f"  {name}: {time.monotonic() - started:.1f} s", flush=True)
             result["scenarios"][name] = aggregate(name, raw[name])

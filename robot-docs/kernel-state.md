@@ -83,13 +83,14 @@ file on every settled rest whose namespace changed, and if a later turn crashes
 mid-cell before settling, a restarted kernel restores from that previous rest's
 checkpoint rather than the unsettled cells.
 
-Because nearly every kernel now saves, its first checkpoint is part of its
-steady-state memory. A kernel forked from the zygote holds about 200 KB more
-anonymous memory once it has checkpointed.
-[`albedo_state.py`](../python/albedo_state.py) imports `pickle` at module load,
-so the zygote loads it and forks share its pages. Do not move that import back
-into the save path. Imported at the first save, it cost each forked kernel
-another 200 KB of private memory.
+Because nearly every kernel saves, its first checkpoint is part of its
+steady-state memory. [`albedo_state.py`](../python/albedo_state.py) imports
+`pickle` at module load. Before freezing its heap,
+[`albedo_zygote.main`](../python/albedo_zygote.py) also calls `engine` to load
+the selected serializer, including optional `dill`. Forks can then share those
+imported objects. Keep serializer imports before the freeze rather than making
+each fork pay for them at its first save. `engine` still selects the serializer
+on each save and load, preserving the pickle fallback when dill is unavailable.
 
 ## State expiry
 

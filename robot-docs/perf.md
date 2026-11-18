@@ -8,8 +8,9 @@ not production performance.
 ## Commands
 
 A full replay requires Linux `/proc` and derives gates. The default is five
-repetitions per scenario, with repetitions concurrent unless `--jobs` limits
-them.
+repetitions per scenario. Repetitions are concurrent unless `--jobs` limits
+them, except the kernel cell-growth scenario, which runs one repetition at a
+time to avoid contention causing a model wait to release its measured kernel.
 
 ```sh
 nix develop -c python3 perf/run.py --mode replay --runs 5 --out /tmp/perf/results.json
@@ -41,22 +42,40 @@ surplus response fails replay. See `request_digests` and `Recordings` in
 [`budgets.toml`](../perf/budgets.toml) defines each gate, its unit, ceiling, and
 tolerance floor. Keep workload and calibration rationale with those entries.
 
-| Family                  | Meaning and interpretation                                                                                                                                                                                                                    |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Repeated samples        | `summary` reports the median and median absolute deviation, or MAD. A single sample cannot estimate noise.                                                                                                                                    |
-| BEAM retained memory    | `beam_kept` subtracts unused process-heap space and binaries not referenced by a process from major-GC total memory. It is not process RSS or USS.                                                                                            |
-| Growth                  | `robust_slope` uses the median of pairwise slopes. Turn and kernel-cell metrics omit their configured warm-up region. Warm-up retention is reported separately.                                                                               |
-| Linux process memory    | `measurement.tree` reads PSS and private-memory counters from `smaps_rollup`. Anonymous PSS and the private estimate include `SwapPss`, so swapping does not make owned memory disappear. This is not plain resident USS.                     |
-| Kernel and pool memory  | Kernel startup, retained cell growth, fork sharing, and pool observations have different scopes. Use the named gate's definition rather than summing tiles. Some pool comparisons are diagnostic rather than gated.                           |
-| Physical disk writes    | `measurement.Writes` totals `write_bytes` minus `cancelled_write_bytes` over the tracked process tree. Reaped child counters and last observations account for exited processes.                                                              |
-| Per-file write activity | The preloaded write shim records bytes returned by intercepted write calls. It misses some writes and measures calls rather than physical page writeback. It identifies files, not an additive breakdown of physical disk totals.             |
-| Disk windows            | `write_window` applies workload-specific windows. Long-run disk gates exclude warm-up, and per-turn physical writes use a median because WAL checkpoints are lumpy. Other reports can exclude database backfill when measuring append growth. |
-| HTTP bytes              | [`transport.py`](../perf/transport.py) counts request and response bytes through the local proxy. Replay preserves response bytes, not provider latency or upstream packet timing.                                                            |
+| Family                  | Meaning and interpretation                                                                                                                                                                                                                        |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Repeated samples        | `summary` reports the median and median absolute deviation, or MAD. A single sample cannot estimate noise.                                                                                                                                        |
+| BEAM retained memory    | `beam_kept` subtracts unused process-heap space and binaries not referenced by a process from major-GC total memory. It is not process RSS or USS.                                                                                                |
+| Growth                  | `robust_slope` uses the median of pairwise slopes for retained BEAM growth. Process-memory and kernel-cell growth use least squares. Turn and kernel-cell metrics omit their configured warm-up region. Warm-up retention is reported separately. |
+| Linux process memory    | `measurement.tree` reads PSS and private-memory counters from `smaps_rollup`. Anonymous PSS and the private estimate include `SwapPss`, so swapping does not make owned memory disappear. This is not plain resident USS.                         |
+| Kernel and pool memory  | Kernel startup, retained cell growth, fork sharing, and pool observations have different scopes. Use the named gate's definition rather than summing tiles. Some pool comparisons are diagnostic rather than gated.                               |
+| Physical disk writes    | `measurement.Writes` totals `write_bytes` minus `cancelled_write_bytes` over the tracked process tree. Reaped child counters and last observations account for exited processes.                                                                  |
+| Per-file write activity | The preloaded write shim records bytes returned by intercepted write calls. It misses some writes and measures calls rather than physical page writeback. It identifies files, not an additive breakdown of physical disk totals.                 |
+| Disk windows            | `write_window` applies workload-specific windows. Long-run disk gates exclude warm-up, and per-turn physical writes use a median because WAL checkpoints are lumpy. Other reports can exclude database backfill when measuring append growth.     |
+| HTTP bytes              | [`transport.py`](../perf/transport.py) counts request and response bytes through the local proxy. Replay preserves response bytes, not provider latency or upstream packet timing.                                                                |
 
 The [scenario definitions](../perf/scenarios.py) set warm-up and scaled idle
 periods. A scaled idle experiment represents its configured duration, not an
 equal amount of wall-clock production observation. Read the metric and window
 together before comparing runs.
+
+## Kernel measurement boundaries
+
+The `kernel` scenario waits for its first resting namespace checkpoint before
+measuring memory. This includes serializer startup before the cell-growth
+warm-up. Every measured cell checkpoint must hold the same kernel PID as the
+first cell. A release or replacement invalidates the run instead of becoming a
+negative slope or an apparent improvement. The `pool` scenario configures two
+spares and waits for that sharing cohort before its warm and adopted
+checkpoints. These workload boundaries live in
+[`scenarios.py`](../perf/scenarios.py).
+
+`kernel_rest_anon`, `kernel_first_anon`, and `kernel_cell_slope` carry the
+`rested-kernel-v2` measurement tag. Older measurements could include late
+initialization or a replacement process and cannot supply their comparison
+baseline. The first passing result under this contract seeds later regression
+checks. `kernel_forked_anon` uses a fixed absolute cost cap for the configured
+sharing cohort and the default serializer environment.
 
 ## Runtime admission measurements
 
@@ -127,6 +146,12 @@ baseline for reference. Byte metrics use 1% of the baseline. Disk metrics use
 the larger of three times baseline noise and the configured floor. Other metrics
 also include 5% of the baseline in that maximum. A result over its ceiling fails
 even without a baseline. Candidate noise never widens its own tolerance.
+
+A metric's optional `measurement` tag identifies its workload contract. Missing
+tags mean `legacy`. Different tags skip the historical baseline comparison and
+print the reason, while the absolute ceiling still applies. Change a tag only
+when the measurement boundary changes, not to accept a production regression. A
+later result with the same tag uses the normal regression rules.
 
 `boot_tree_uss` uses an absolute ceiling because allocator and process-memory
 variation can move its batch median without comparable retained BEAM growth.

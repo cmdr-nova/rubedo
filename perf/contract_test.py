@@ -10,9 +10,59 @@ import unittest
 
 from compare import compare, print_summary
 from safety import SecretScanner
+from scenarios import pool_cohort_ready, retained_kernel_pid
 
 
 class PerformanceContract(unittest.TestCase):
+    def test_pool_memory_requires_both_held_kernels_and_the_sharing_cohort(self):
+        processes = [
+            {"pid": 1, "kind": "zygote"},
+            {"pid": 2, "kind": "forked"},
+            {"pid": 3, "kind": "forked"},
+            {"pid": 4, "kind": "forked"},
+            {"pid": 5, "kind": "forked"},
+        ]
+        held = {"first": 2, "second": 3}
+        self.assertTrue(pool_cohort_ready(held, processes, ("first", "second")))
+        # A released first kernel leaves the spare count unchanged but changes PSS sharing.
+        self.assertFalse(
+            pool_cohort_ready(
+                {"second": 3}, processes[0:1] + processes[2:], ("first", "second")
+            )
+        )
+        self.assertFalse(pool_cohort_ready(held, processes[1:], ("first", "second")))
+        self.assertFalse(pool_cohort_ready(held, processes[:-1], ("first", "second")))
+
+    def test_measurement_changes_reset_only_the_baseline_not_the_ceiling(self):
+        budgets = {"metrics": {"cost": {"ceiling": 200, "floor": 10, "kind": "disk"}}}
+        candidate = self.result(150)
+        candidate["gated"]["cost"]["measurement"] = "rested-v2"
+        compare(candidate, self.result(100), budgets)
+        self.assertEqual(candidate["verdict"], "pass")
+        self.assertIsNone(candidate["gated"]["cost"]["baseline"])
+        self.assertIn("baseline_skipped", candidate["gated"]["cost"])
+
+        # The first passing measurement is a usable baseline for its contract.
+        changed = self.result(161, 999)
+        changed["gated"]["cost"]["measurement"] = "rested-v2"
+        compare(changed, candidate, budgets)
+        self.assertEqual(changed["gated"]["cost"]["verdict"], "regressed")
+        self.assertNotIn("baseline_skipped", changed["gated"]["cost"])
+
+        candidate["gated"]["cost"]["value"] = 201
+        compare(candidate, self.result(100), budgets)
+        self.assertEqual(candidate["gated"]["cost"]["verdict"], "over_budget")
+
+    def test_a_replaced_kernel_cannot_be_measured_as_retained_cell_growth(self):
+        original = retained_kernel_pid({"session": 100}, "session", None)
+        self.assertEqual(
+            retained_kernel_pid({"session": 100}, "session", original), 100
+        )
+        with self.assertRaisesRegex(AssertionError, "kernel changed"):
+            retained_kernel_pid({"session": 101}, "session", original)
+        with self.assertRaisesRegex(AssertionError, "released its kernel"):
+            retained_kernel_pid({}, "session", original)
+
     def result(self, value, noise=0):
         return {
             "commit": "candidate",

@@ -28,6 +28,7 @@ import albedo_bundle
 import albedo_cells
 import albedo_proc
 import albedo_spare
+import albedo_state
 
 
 def child(connection: socket.socket, bundle: str) -> None:
@@ -54,6 +55,9 @@ def main(path: str, modules: list[str]) -> None:
     if os.getpgrp() != os.getpid():
         os.setsid()
     bundle = albedo_spare.preimport(modules)
+    # Resting kernels checkpoint their namespace. Load the selected serializer
+    # before freezing so forks share dill's imported objects as well as pickle's.
+    albedo_state.engine()
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
         directory, name = os.path.split(path)
         os.chdir(directory)
