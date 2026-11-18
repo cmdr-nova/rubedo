@@ -3,6 +3,7 @@ reorder and drop it before the session takes it."""
 
 import base64
 import json
+import re
 import threading
 import time
 import unittest
@@ -152,13 +153,15 @@ class QueueTests(unittest.TestCase):
         seen = []
         for record in self.provider.requests:
             said = json.dumps(record["request"]["input"])
-            present = [index for index in range(70) if f"queued {index:02} ." in said]
+            present = [
+                int(index) for index in re.findall(r"queued ([0-9]{2}) \.", said)
+            ]
             new = [index for index in present if index not in seen]
             # No step takes more than one batch from the inbox.
             self.assertLessEqual(len(new), 64)
             seen.extend(new)
             # What a request repeats from history keeps its order.
-            self.assertEqual(present, sorted(present))
+            self.assertEqual(present, sorted(set(present)))
         self.assertEqual(seen, list(range(70)))
 
     def test_a_held_message_waits_for_its_edit_and_keeps_its_place(self):
