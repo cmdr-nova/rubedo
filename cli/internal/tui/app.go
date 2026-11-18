@@ -414,7 +414,15 @@ func (m *AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case WebhooksPageDoneMsg, DiscordPageDoneMsg, ExtensionPickerDoneMsg,
 		TreeCancelMsg, ContextDoneMsg, CapabilityPageDoneMsg, PageCancelMsg,
-		QuotaCancelMsg, UsageCancelMsg, ConfigPageDoneMsg:
+		QuotaCancelMsg, UsageCancelMsg:
+		m.State = AppStateChat
+		return m, nil
+	case ConfigPageDoneMsg:
+		if m.Chat.Flags.AssistantName != prefs.AssistantName {
+			m.Chat.Flags.AssistantName = prefs.AssistantName
+			m.Chat.rebuildSettledLines()
+			m.Chat.refreshViewportContent()
+		}
 		m.State = AppStateChat
 		return m, nil
 

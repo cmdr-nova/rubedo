@@ -215,6 +215,15 @@
   {/if}
   {#if section === 'appearance'}
     <div class="group">
+      <label class="font"
+        ><span>Assistant name</span><input
+          bind:value={prefs.assistantName}
+          placeholder="albedo"
+          maxlength="80"
+        /></label
+      >
+    </div>
+    <div class="group">
       <h3 id="theme-label">theme</h3>
       <div
         class="themes"

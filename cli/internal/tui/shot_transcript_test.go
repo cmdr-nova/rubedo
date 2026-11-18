@@ -26,6 +26,13 @@ func init() {
 		shotState{name: "transcript", view: func(w, h int) string {
 			return renderTranscriptShot(w, h, nil, shotConversation()...)
 		}},
+		shotState{name: "assistant-name", view: func(w, h int) string {
+			return renderChatShot(w, h, func(m *ChatModel) {
+				m.Flags.AssistantName = "Luna"
+				m.rebuildSettledLines()
+				m.refreshViewportContent()
+			})
+		}},
 		shotState{name: "transcript-glances", view: func(w, h int) string {
 			return renderTranscriptShot(w, h, shotGlances(), shotConversation()...)
 		}},

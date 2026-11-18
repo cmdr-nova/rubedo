@@ -275,6 +275,9 @@ The transform has consequences for what a window holds:
 
 ## Settings
 
+In Appearance, **Assistant name** sets the sender label above replies in this
+browser. Clear it to restore `albedo`.
+
 [`Settings.svelte`](../web/src/lib/Settings.svelte) owns the settings interface.
 Its sections include [web search](web-search.md), [webhooks](webhooks.md), and
 [Discord](discord.md). Their services enforce the corresponding daemon-side

@@ -1670,7 +1670,9 @@
                 data-entry={group.key}
                 data-block={group.key}
               >
-                {#if group.plate}<span class="plate agent">albedo</span>{/if}
+                {#if group.plate}<span class="plate agent"
+                    >{prefs.assistantName.trim() || 'albedo'}</span
+                  >{/if}
                 <Markdown text={group.text} />
               </div>
             {:else if group.kind === 'shell'}

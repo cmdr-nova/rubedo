@@ -222,6 +222,8 @@ export function startPopup(
       const saved = JSON.parse(event.newValue);
       if (['system', 'light', 'dark'].includes(saved.theme))
         prefs.theme = saved.theme;
+      prefs.assistantName =
+        typeof saved.assistantName === 'string' ? saved.assistantName : '';
       prefs.compactBars = saved.compactBars === true;
       prefs.compactComposer = saved.compactComposer === true;
       prefs.modelNames = readModelNames(saved.modelNames);

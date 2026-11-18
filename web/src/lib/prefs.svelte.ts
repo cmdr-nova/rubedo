@@ -113,6 +113,7 @@ export interface Fonts {
 }
 
 interface Saved {
+  assistantName: string;
   theme: Theme;
   dots: boolean;
   /** Whether a narrow screen gets the canvas rather than one chat at a time. */
@@ -248,6 +249,7 @@ export function readPalette(value: unknown, mode: Mode): Palette {
 
 function load(): Saved {
   const fallback: Saved = {
+    assistantName: '',
     theme: 'system',
     dots: true,
     canvasOnPhone: false,
@@ -275,6 +277,8 @@ function load(): Saved {
     > | null;
     if (saved) {
       return {
+        assistantName:
+          typeof saved.assistantName === 'string' ? saved.assistantName : '',
         theme: ['system', 'light', 'dark'].includes(saved.theme)
           ? saved.theme
           : 'system',
@@ -330,6 +334,7 @@ function seedVariables(palette: Palette): Record<string, string> {
 
 class Prefs {
   #saved = load();
+  assistantName = $state(this.#saved.assistantName);
   theme = $state<Theme>(this.#saved.theme);
   dots = $state(this.#saved.dots);
   canvasOnPhone = $state(this.#saved.canvasOnPhone);
@@ -384,6 +389,7 @@ class Prefs {
         for (const [name, value] of Object.entries(textScales(this.text)))
           root.style.setProperty(name, value);
         const saved = JSON.stringify({
+          assistantName: this.assistantName,
           theme: this.theme,
           dots: this.dots,
           canvasOnPhone: this.canvasOnPhone,

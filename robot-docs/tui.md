@@ -70,10 +70,13 @@ defaults. A save replaces the file atomically and keeps keys this client does
 not know, so other versions can share the file. Do not store daemon settings or
 anything another client needs there.
 
-`/config` lists the file as its last section, under Terminal, as a choices field
-drawn with the same rows and keys as the daemon's sections. A pick there writes
-the file instead of the daemon, so it takes no settings validator. The saved
-value applies to every open screen at once, without a restart.
+`/config` lists the file as its last section, under Terminal, with fields drawn
+with the same rows and keys as the daemon's sections. A pick there writes the
+file instead of the daemon, so it takes no settings validator. The saved value
+applies to every open screen at once, without a restart.
+
+**Assistant name** sets the sender label above replies in the terminal. Press
+Ctrl+X on the field to restore `albedo`.
 
 `model names` picks `ids`, the default, `lowercase`, or `names`, which `/config`
 shows as how each writes one model, and `tui.json` stores by name. With `ids`,

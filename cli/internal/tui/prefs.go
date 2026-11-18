@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"unicode"
 
 	"albedo/cli/internal/config"
 	"albedo/cli/internal/daemon"
@@ -13,7 +15,8 @@ import (
 
 // kept in tui.json on this machine, not in the daemon's settings
 type terminalPrefs struct {
-	Names nameStyle
+	AssistantName string
+	Names         nameStyle
 }
 
 type nameStyle int
@@ -64,7 +67,13 @@ func readPrefFields() map[string]json.RawMessage {
 func prefsFrom(fields map[string]json.RawMessage) terminalPrefs {
 	var names string
 	_ = json.Unmarshal(fields["modelNames"], &names)
-	return terminalPrefs{Names: parseNameStyle(nameStyleNames[:], names)}
+	var name string
+	_ = json.Unmarshal(fields["assistantName"], &name)
+	return terminalPrefs{AssistantName: cleanAssistantName(name), Names: parseNameStyle(nameStyleNames[:], names)}
+}
+
+func cleanAssistantName(name string) string {
+	return strings.Join(strings.FieldsFunc(name, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
 }
 
 // keeps keys it doesn't know, because other versions share the file
@@ -72,6 +81,10 @@ func savePrefs(p terminalPrefs) error {
 	fields := readPrefFields()
 	if fields == nil {
 		fields = map[string]json.RawMessage{}
+	}
+	delete(fields, "assistantName")
+	if p.AssistantName != "" {
+		fields["assistantName"], _ = json.Marshal(p.AssistantName)
 	}
 	delete(fields, "modelNames")
 	if p.Names != namesIDs {
@@ -105,6 +118,11 @@ func terminalSection() daemon.ExtensionSettingsSection {
 	if prefs.Names != namesIDs {
 		saved.Map = map[string]string{prefsModelNames: nameStyleExamples[prefs.Names]}
 	}
+	var assistant daemon.SettingValue
+	if prefs.AssistantName != "" {
+		name := prefs.AssistantName
+		assistant.Text = &name
+	}
 	return daemon.ExtensionSettingsSection{
 		Name:        prefsFile,
 		Label:       "Display",
@@ -118,13 +136,30 @@ func terminalSection() daemon.ExtensionSettingsSection {
 			Rows:        []protocol.DeclaredSettingRow{{Name: prefsModelNames, Unset: nameStyleExamples[namesIDs]}},
 			Options:     nameStyleExamples[1:],
 			Saved:       saved,
+		}, {
+			Key:         "assistantName",
+			Label:       "Assistant name",
+			Description: "Name above assistant replies. Press Ctrl+X to restore albedo.",
+			Kind:        daemon.SettingText,
+			Saved:       assistant,
 		}},
 	}
 }
 
-func savePicks(value json.RawMessage) (terminalPrefs, error) {
+func saveTerminalPref(key string, value json.RawMessage) (terminalPrefs, error) {
+	p := prefsFrom(readPrefFields())
+	if key == "assistantName" {
+		var name string
+		if len(value) > 0 {
+			if err := json.Unmarshal(value, &name); err != nil {
+				return p, err
+			}
+		}
+		p.AssistantName = cleanAssistantName(name)
+		return p, savePrefs(p)
+	}
 	var picks map[string]string
 	_ = json.Unmarshal(value, &picks)
-	p := terminalPrefs{Names: parseNameStyle(nameStyleExamples[:], picks[prefsModelNames])}
+	p.Names = parseNameStyle(nameStyleExamples[:], picks[prefsModelNames])
 	return p, savePrefs(p)
 }

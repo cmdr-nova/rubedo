@@ -314,7 +314,7 @@ func (m ConfigPageModel) save(section, key string, value json.RawMessage) (Confi
 	if section == prefsFile {
 		sections := slices.DeleteFunc(slices.Clone(m.Sections), func(s daemon.ExtensionSettingsSection) bool { return s.Name == prefsFile })
 		return m, func() tea.Msg {
-			saved, err := savePicks(value)
+			saved, err := saveTerminalPref(key, value)
 			return configSavedMsg{Settings: daemon.ExtensionSettings{Sections: sections, ETag: etag}, Prefs: &saved, Err: err, Gen: gen}
 		}
 	}

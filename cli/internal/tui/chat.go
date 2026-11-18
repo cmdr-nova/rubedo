@@ -75,11 +75,11 @@ var (
 // named from, and which of them group at all.
 type burstRowsKey struct {
 	workspace string
+	flags     DisplayFlags
 	entries   int
 	evicted   int
 	epoch     int
 	width     int
-	flags     DisplayFlags
 }
 
 // liveRowsKey is what the cached rows of the reply streaming in were
@@ -317,7 +317,7 @@ func NewChatModel(session *daemon.Session, client *daemon.ChatClient) ChatModel 
 		Viewport:     vp,
 		TextArea:     ta,
 		CommandMenu:  NewCommandMenuModel(),
-		Flags:        DisplayFlags{},
+		Flags:        DisplayFlags{AssistantName: prefs.AssistantName},
 		Follow:       true,
 		transcript:   newTranscriptState(),
 		btw:          btwState{exchange: session.SideQuestion},
