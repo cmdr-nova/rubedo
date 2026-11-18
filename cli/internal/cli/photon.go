@@ -115,15 +115,18 @@ func waitForPhoton(ctx context.Context, conn *daemon.Connection, pair photonPair
 	defer ticker.Stop()
 	for {
 		status, err := daemon.GetPhotonStatus(timeout, conn)
-		if err != nil {
+		if err != nil && !errors.Is(err, context.DeadlineExceeded) {
 			return fmt.Errorf("checking the saved pairing: %w", err)
 		}
-		if status.Ready && status.Session != nil && *status.Session == pair.Session {
+		if err == nil && status.Ready && status.Session != nil && *status.Session == pair.Session {
 			return nil
 		}
 		select {
 		case <-timeout.Done():
-			return errors.New("pairing saved; still connecting to Photon. Run albedo photon status before texting")
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return errors.New("pairing saved; readiness is still unconfirmed. Run albedo photon status before texting")
 		case <-ticker.C:
 		}
 	}
