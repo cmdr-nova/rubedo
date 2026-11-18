@@ -3,9 +3,29 @@
 [Pair a contact](../docs/photon.md) to receive direct iMessage texts in an
 existing session. The
 [extension](../extensions/photon/src/albedo_ext_photon.gleam) registers its
-inbox storage and the session-scoped Python reply binding. The
-[manager](../extensions/photon/src/albedo_ext_photon/manager.gleam) owns the
-helper process and checks selection and the direct network route.
+inbox storage, external answer callback, and session-scoped Python reply
+binding. The [manager](../extensions/photon/src/albedo_ext_photon/manager.gleam)
+owns the helper process and checks selection and the direct network route.
+
+## Pairing and readiness
+
+The [setup helper](../tools/photon/spectrum.mjs) writes `photon.json` in the
+Albedo home. The
+[pairing reader](../extensions/photon/src/albedo_ext_photon/config.gleam) reads
+the session, project and contact when the manager reconciles. The helper
+exchanges the project credentials for renewable iMessage credentials. The
+[local status endpoint](../extensions/photon/src/albedo_ext_photon/status.gleam)
+reports ready after the helper finishes its first replay and the daemon
+acknowledges its checkpoint.
+
+For an existing Advanced iMessage server, leave `photon.json` absent. Set
+`ALBEDO_PHOTON_SESSION_ID`, `ALBEDO_PHOTON_ADDRESS` (`host:port`),
+`ALBEDO_PHOTON_RECIPIENT` (email or E.164 number), and either
+`ALBEDO_PHOTON_TOKEN_FILE` or `PHOTON_TOKEN` in the daemon environment. Enable
+`photon` globally and for the session. Restart to apply daemon environment
+changes. A checkout outside the development shell needs
+`npm ci --prefix tools/photon` and the checkout's `tools/photon` directory on
+the daemon's `PATH`.
 
 ## Receive a text
 
@@ -18,20 +38,28 @@ incoming text from the paired sender and chat.
 The [ledger](../extensions/photon/src/albedo_ext_photon/ledger.gleam) posts an
 external event to the [inbox](inbox.md) and advances the pairing's checkpoint in
 the same transaction. The manager acknowledges a sequence after commit. An
-incoming text waits for a running turn to finish. The inbox key includes the
-message GUID, so replay can repeat a delivery without starting a second turn.
+incoming text gets its own turn after the current turn finishes. The inbox key
+includes the message GUID, so replay can repeat a delivery without starting a
+second turn.
 
 ## Reply in Messages
 
-The agent calls `await photon.reply(message_ref, text)` with the GUID shown on
-the incoming event. The daemon checks the calling session and the saved message
-reference. The helper sends the reply to the paired chat and returns the sent
-message GUID. The agent can then call `await end_turn()`. The ledger reserves
-one reply per incoming message before sending. Repeating the same reply returns
-its stored receipt. A definite authentication or input refusal releases the
-reservation for a corrected reply. If the daemon loses the outcome of a send, it
-reports uncertain delivery and leaves the reservation in place to prevent a
-second text.
+At successful turn completion the session records its visible final answer in
+the same transaction that finishes the turn. The extension matches the
+daemon-issued inbox letter ID to its received message and queues the answer. The
+manager drains this queue when the paired transport is ready. Text from ordinary
+UI turns does not have this origin. The helper sends a regular chat message with
+a stable client message ID.
+
+An agent can also call `await photon.reply(message_ref, text)` with the GUID
+shown on the incoming event. The daemon checks the calling session and the saved
+message reference. The helper sends the reply to the paired chat and returns the
+sent message GUID. The agent can then call `await end_turn()`. The ledger
+reserves one reply per incoming message before sending. Repeating the same reply
+returns its stored receipt. The automatic and explicit paths share the
+reservation. A definite authentication or input refusal releases the reservation
+for a corrected reply. If the daemon loses the outcome of a send, it reports
+uncertain delivery and leaves the reservation in place to prevent a second text.
 
 A session move leaves its pairing, checkpoint, and reply receipts on the source.
 After the move, the source stops the helper and refuses new inputs and reply

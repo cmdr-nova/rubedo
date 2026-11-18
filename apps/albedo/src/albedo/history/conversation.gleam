@@ -454,6 +454,7 @@ pub fn creation_available_in(
 pub fn finish_turn(
   ledger: store.Store,
   completion: RunCompletion,
+  record_answer: fn(sqlight.Connection) -> Result(Nil, String),
 ) -> Result(Int, String) {
   let now = usage.now()
   store.query(ledger, fn(db) {
@@ -464,6 +465,7 @@ pub fn finish_turn(
         completion.state,
         now,
       ))
+      use _ <- result.try(record_answer(db))
       store.run(
         db,
         "UPDATE sessions SET stage=?,activity_at=?,activity_seq=(SELECT COALESCE(MAX(activity_seq),0)+1 FROM sessions) WHERE id=?",

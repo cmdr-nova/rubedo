@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
 // Only messages we author may be printed in full. SDK errors can include
 // addresses, paths, or message content.
 export class BridgeError extends Error {}
@@ -6,7 +8,7 @@ export class BridgeError extends Error {}
 export function incomingText(event, chatGuid, recipient) {
   if (
     event.type !== 'message.received' ||
-    event.chatGuid !== chatGuid ||
+    event.chatGuid?.toLowerCase() !== chatGuid.toLowerCase() ||
     event.isFromMe !== false
   ) {
     return null;
@@ -19,9 +21,9 @@ export function incomingText(event, chatGuid, recipient) {
     message.isServiceMessage ||
     message.reaction ||
     message.sender?.service !== 'iMessage' ||
-    message.sender.address.toLowerCase() !== recipient.toLowerCase() ||
+    message.sender.address?.toLowerCase() !== recipient.toLowerCase() ||
     !message.guid ||
-    !message.content.text?.trim()
+    !message.content?.text?.trim()
   ) {
     return null;
   }
@@ -41,12 +43,29 @@ function validSequence(value) {
 // become the resume cursor, including the baseline from a new pairing.
 export async function replayBatch(
   client,
-  { recipient, chatGuid, sequence, publish },
+  { recipient, chatGuid, sequence, publish, idleTimeoutMs = 15000 },
 ) {
   let previous = sequence;
   const stream = client.events.catchUp(sequence ?? undefined);
+  const iterator = stream[Symbol.asyncIterator]();
   try {
-    for await (const event of stream) {
+    for (;;) {
+      const timeout = new AbortController();
+      let next;
+      try {
+        next = await Promise.race([
+          iterator.next(),
+          delay(idleTimeoutMs, undefined, { signal: timeout.signal }).then(
+            () => {
+              throw new BridgeError('Photon replay stopped making progress');
+            },
+          ),
+        ]);
+      } finally {
+        timeout.abort();
+      }
+      if (next.done) break;
+      const event = next.value;
       if (event.type === 'catchup.complete') {
         if (
           !validSequence(event.headSequence) ||
@@ -73,5 +92,6 @@ export async function replayBatch(
     throw new BridgeError('Photon replay ended before its checkpoint');
   } finally {
     await stream.close?.();
+    await iterator.return?.();
   }
 }

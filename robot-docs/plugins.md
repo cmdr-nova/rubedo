@@ -54,6 +54,20 @@ both callbacks. `None` retains no resource or contribution. The opaque result
 prevents accidentally returning an ordinary contribution with default callbacks.
 Resource monitoring remains the allocator's responsibility.
 
+## Record an external answer
+
+`ExternalAnswerPlugin` records the final assistant text for a successful turn
+that read one outside `Event` with `Alone` delivery. The callback receives the
+session ID, the inbox row ID, and the final text. Use the row ID to look up the
+original delivery in your extension's tables.
+
+The [session's turn completion](../apps/albedo/src/albedo/session.gleam) calls
+each active recorder inside the
+[completion transaction](../apps/albedo/src/albedo/history/conversation.gleam).
+Write only your extension's tables on the supplied connection. Leave network
+delivery to a separate worker after the commit. A recorder failure rolls back
+turn completion.
+
 ## Host route context
 
 [`host.Context`](../packages/albedo_sdk/src/albedo_sdk/host.gleam) supplies the

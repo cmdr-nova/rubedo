@@ -11,6 +11,10 @@ pub fn adapter() -> transfer.Adapter {
       "Message GUIDs authorize replies on the source daemon's pairing.",
     ),
     Excluded(
+      "photon_outbox",
+      "Queued replies belong to the source daemon's configured Photon pairing.",
+    ),
+    Excluded(
       "photon_replies",
       "Reply reservations and provider receipts belong to the source daemon that submitted each send.",
     ),

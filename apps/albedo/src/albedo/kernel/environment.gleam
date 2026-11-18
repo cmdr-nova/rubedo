@@ -70,7 +70,9 @@ pub fn adopted() -> Dict(String, String) {
 pub fn blocked(name: String) -> Bool {
   case string.starts_with(name, "ALBEDO_") {
     True -> !list.contains(kept, name)
-    False -> list.any(secret_suffixes, string.ends_with(name, _))
+    False ->
+      name == "PHOTON_PROJECT_SECRET"
+      || list.any(secret_suffixes, string.ends_with(name, _))
   }
 }
 

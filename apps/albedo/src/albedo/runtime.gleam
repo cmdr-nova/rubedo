@@ -55,6 +55,7 @@ import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import gleam/result
 import gleam/string
+import sqlight
 
 /// The handle every caller holds; see `runtime/state`.
 pub type Runtime =
@@ -1956,6 +1957,30 @@ pub fn hook(prepared: Prepared, event: hook.Event) -> hook.Answer {
     composition.hooks(prepared.composition, prepared.id, prepared.cwd),
     event,
   )
+}
+
+/// Gets the durable answer recorders from the active turn's composition.
+pub fn external_answer_recorders(
+  prepared: Prepared,
+) -> List(
+  fn(sqlight.Connection, extension.ExternalAnswer) -> Result(Nil, String),
+) {
+  composition.extensions(prepared.composition)
+  |> list.flat_map(fn(owner) {
+    let name = owner.name
+    list.filter_map(owner.plugins, fn(plugin) {
+      case plugin {
+        extension.ExternalAnswerPlugin(record) ->
+          Ok(fn(conn, answer) {
+            albedo_protect.guarded(fn() { record(conn, answer) })
+            |> result.map_error(fn(error) {
+              "extension " <> name <> " could not record its answer: " <> error
+            })
+          })
+        _ -> Error(Nil)
+      }
+    })
+  })
 }
 
 /// Tells every extension this session composed about one of its events.

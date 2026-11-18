@@ -1,40 +1,56 @@
-# Text a session with iMessage
+# Text Albedo from Messages
 
-Pair one Albedo session with one iMessage contact. Text the Photon account from
-that contact in Messages. Albedo receives the text in the paired session and can
-answer in the same conversation while the daemon is running.
+Pair your phone with Albedo once, then text its assigned iMessage number. Each
+incoming text goes to the same session. The assistant's final answer comes back
+as a regular message in that conversation. You can close the terminal while the
+daemon runs.
 
-The Nix package includes the Photon helper. When running directly from a
-checkout outside the development shell, run `npm ci --prefix tools/photon` and
-add the checkout's `tools/photon` directory to the daemon's `PATH`.
+## Use your Hermes line
 
-1. Get the iMessage server address and bearer token from your Photon account.
-   Use the hosted gRPC server address in `host:port` form. See
-   [Photon's iMessage setup](https://photon.codes/docs/advanced-kits/imessage/getting-started).
-2. Choose a session with a working model provider. Run `albedo sessions --json`
-   and copy its full session ID.
-3. Set the following variables in the environment that starts the daemon. If a
-   service manager runs Albedo, configure the variables on that service.
+If Hermes already has a working Photon line, use its Spectrum project with
+Albedo. Replace the example phone number with the number you text from.
 
-   | Variable                   | Value                                                                            |
-   | -------------------------- | -------------------------------------------------------------------------------- |
-   | `ALBEDO_PHOTON_SESSION_ID` | Full ID of the session that should receive your texts                            |
-   | `ALBEDO_PHOTON_RECIPIENT`  | Your iMessage email address or E.164 phone number                                |
-   | `ALBEDO_PHOTON_ADDRESS`    | Photon's server address, such as `imessage.example.com:443`                      |
-   | `ALBEDO_PHOTON_TOKEN_FILE` | Absolute path to a file containing the bearer token, readable by the daemon user |
+```sh
+albedo photon setup --phone +15551234567 --from-hermes ~/.hermes/.env
+```
 
-   You can supply the token directly as `PHOTON_TOKEN`. A configured token file
-   takes precedence.
+Albedo reads the two Photon project credentials and looks up your existing
+assigned line. It saves its own pairing in the local Albedo home. Disable
+Hermes's Photon gateway for that line when you switch over so the two agents
+don't answer the same text. Use a separate project if you want both agents
+running independently.
 
-4. Set `enabled.photon` to `true` in the daemon's `extensions.json`. Keep it
-   enabled for the paired session. Restart the daemon with the new environment.
-   If you use outbound proxies, select the direct route for the `photon`
-   service.
-5. Send a new text from your paired address. The first connection skips existing
-   history. Later connections catch up from the saved checkpoint using the
-   events Photon still retains.
+## Set up a new line
 
-The pairing accepts plain text in direct iMessage conversations. Group chats,
-outgoing messages and reactions do not start turns. See the
-[Photon extension reference](../robot-docs/photon.md) for delivery and reply
-handling.
+Run this in the workspace where you want the agent to work. Configure a model
+with `albedo login` first if you haven't already.
+
+```sh
+albedo photon setup --phone +15551234567
+```
+
+Follow the printed device-login link and approve the code. Albedo creates a
+Photon project, registers your phone, and prints the assigned number. If you
+already have Spectrum project credentials, you can instead provide
+`PHOTON_PROJECT_ID` and `PHOTON_PROJECT_SECRET` to the setup command.
+
+Setup creates a session on the first run and reuses the saved session on later
+runs. Add `--session ID` to pair an existing session. The command enables the
+extension and reloads the paired session. The daemon must use a direct network
+route for the `photon` service.
+
+If Photon asks you to opt in, text the assigned number once from your paired
+phone. Check the line before sending your first question:
+
+```sh
+albedo photon status
+```
+
+**Ready** means the daemon has connected and established its initial replay
+checkpoint. Older messages are skipped on the first pairing. After a restart,
+the daemon catches up from its checkpoint using events still retained by Photon.
+
+Only direct texts from the paired number reach the session. A prompt you enter
+in the terminal or web client stays there. For workings and the older hosted
+server configuration, see the
+[Photon extension reference](../robot-docs/photon.md).

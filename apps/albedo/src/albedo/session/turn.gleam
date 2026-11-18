@@ -31,6 +31,7 @@ pub type Source {
   /// A letter: letters between agents steer a running turn; webhooks and
   /// events delivered after the turn wait in the queue until it ends.
   Mail(id: String, kind: mail_value.Kind)
+  IsolatedEvent(id: String)
   /// Something an extension tells the agent, such as a user's work ledger
   /// change. `origin` labels it in the transcript.
   Note(origin: String)
@@ -347,7 +348,7 @@ pub fn source_name(source: Source) -> String {
     Chat -> "chat"
     JobWake -> "job"
     Mail(_, mail_value.Webhook) -> "webhook"
-    Mail(_, mail_value.Event) -> "event"
+    Mail(_, mail_value.Event) | IsolatedEvent(_) -> "event"
     Mail(..) -> "mail"
     Note(origin) -> origin
     Shell(_) -> "shell"
@@ -364,6 +365,7 @@ pub fn kind(source: Source) -> mail_value.Kind {
     Acp -> mail_value.Input(mail_value.Editor)
     Shell(_) -> mail_value.Input(mail_value.Shelled)
     Mail(_, kind) -> kind
+    IsolatedEvent(_) -> mail_value.Event
     Note(_) -> mail_value.Note
     JobWake -> mail_value.Job
   }
@@ -371,7 +373,10 @@ pub fn kind(source: Source) -> mail_value.Kind {
 
 /// When a submission the session stores itself is read: its kind's default.
 pub fn delivery(source: Source) -> mail_value.Delivery {
-  mail_value.default_delivery(kind(source))
+  case source {
+    IsolatedEvent(_) -> mail_value.Alone
+    _ -> mail_value.default_delivery(kind(source))
+  }
 }
 
 /// One row waiting in the inbox as the queue's rules see them: its id, its
@@ -507,13 +512,21 @@ pub fn exclusive(members: List(Submission)) -> Bool {
   list.any(members, fn(submission) { submission.source == Acp })
 }
 
+/// A single external event can have its own answer, with no steering.
+pub fn isolated_event(members: List(Submission)) -> Option(String) {
+  case members {
+    [Submission(source: IsolatedEvent(id), ..)] -> Some(id)
+    _ -> None
+  }
+}
+
 /// The inbox rows these submissions deliver, for the commit that writes
 /// them. A person's input is stored under its operation id; one saved before
 /// it carried its own id has only that.
 pub fn letters(submissions: List(Submission)) -> List(String) {
   list.filter_map(submissions, fn(submission) {
     case submission.source {
-      Mail(id, _) -> Ok(id)
+      Mail(id, _) | IsolatedEvent(id) -> Ok(id)
       _ ->
         option.or(submission.submission_id, submission.operation_id)
         |> option.to_result(Nil)

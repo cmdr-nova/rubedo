@@ -198,6 +198,12 @@ Recovery: `refresh-before-edit`.
 
 Recovery: `no-automatic-replay`.
 
+## getPhotonStatus
+
+`GET /extensions/photon/status`
+
+Recovery: `safe-read`.
+
 ## createProxyCompletion
 
 `POST /extensions/proxy/v1/chat/completions`

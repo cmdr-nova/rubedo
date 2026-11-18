@@ -6,14 +6,16 @@
   web,
   render,
   usageCore,
+  photon,
 }:
 symlinkJoin {
   name = "albedo-${tui.version}";
-  paths = [tui daemon];
+  paths = [tui daemon photon];
   nativeBuildInputs = [makeBinaryWrapper];
   postBuild = ''
     rm $out/bin/albedo
     makeBinaryWrapper ${tui}/bin/albedo $out/bin/albedo --inherit-argv0 \
+      --prefix PATH : ${photon}/bin \
       --set-default ALBEDO_DAEMON ${daemon}/bin/albedo-daemon \
       --set-default ALBEDO_WEB_DIST ${web}
   '';

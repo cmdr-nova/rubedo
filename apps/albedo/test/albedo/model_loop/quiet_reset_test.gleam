@@ -180,13 +180,14 @@ fn run_case(hold_by_hook: Bool, empty_after_reset: Bool) -> #(Int, Int) {
       fn() { turn.quieted(stop) },
       fn() { turn.unquiet(stop) },
       repetition.new(),
+      True,
       False,
     )
   let initial = [
     transcript.Entry(types.User("start"), Some(1), None, None, None, None, True),
   ]
   let result = loop.run(state, "run-1", initial, 0)
-  result |> should.equal(Ok(Nil))
+  result |> should.equal(Ok(Some("done 2")))
   let call_count = drain_count(calls, 0)
   let nudge_count = drain_count(nudges, 0)
   runtime.stop(host)

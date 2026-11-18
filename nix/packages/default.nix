@@ -13,7 +13,7 @@
     photon = pkgs.callPackage ./photon.nix {};
     tui = pkgs.callPackage ./tui.nix {inherit daemon;};
     albedo = pkgs.callPackage ./albedo.nix {
-      inherit tui daemon web render usageCore;
+      inherit tui daemon web render usageCore photon;
     };
   in {
     packages = {

@@ -12,6 +12,7 @@ buildNpmPackage {
       ../../tools/photon/package-lock.json
       ../../tools/photon/albedo-photon
       ../../tools/photon/bridge.mjs
+      ../../tools/photon/spectrum.mjs
     ];
   };
   npmDepsHash = "sha256-aRRaX7EHc4p37hlj2dlZlFfdLo4eVEAEwBY/ekYGT9A=";

@@ -20,12 +20,19 @@ import gleam/result
 import sqlight
 
 /// The submission a plain letter delivers.
-fn letter_submission(letter: Letter) -> Submission {
+fn letter_submission(
+  letter: Letter,
+  delivery: mail_value.Delivery,
+) -> Submission {
+  let source = case letter.kind, delivery {
+    mail_value.Event, mail_value.Alone -> turn.IsolatedEvent(letter.id)
+    _, _ -> turn.Mail(letter.id, letter.kind)
+  }
   Submission(
     mail.display(letter),
     mail.text(letter),
     letter.id,
-    turn.Mail(letter.id, letter.kind),
+    source,
     [],
     Some(letter.id),
     None,
@@ -60,7 +67,7 @@ fn submission(row: mail.Waiting) -> Submission {
     None, mail_value.Job -> made(turn.JobWake)
     None, mail_value.Input(mail_value.Shelled) -> made(turn.Shell(letter.id))
     None, mail_value.Input(mail_value.Typed) -> made(turn.Chat)
-    None, _ -> letter_submission(letter)
+    None, _ -> letter_submission(letter, row.delivery)
   }
 }
 

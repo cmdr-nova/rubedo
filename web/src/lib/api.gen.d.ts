@@ -1841,6 +1841,23 @@ export interface paths {
         patch: operations["patchHookPermission"];
         trace?: never;
     };
+    "/extensions/photon/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the local iMessage pairing and transport readiness */
+        get: operations["getPhotonStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/extensions/discord/bots": {
         parameters: {
             query?: never;
@@ -6396,6 +6413,10 @@ export interface components {
         DiscordBotUser: {
             id: components["schemas"]["DiscordID"];
             username: string;
+        };
+        PhotonStatus: {
+            session: string | null;
+            ready: boolean;
         };
         DiscordBotPage: {
             items: components["schemas"]["DiscordBot"][];
@@ -11236,6 +11257,32 @@ export interface operations {
             413: components["responses"]["Problem413"];
             415: components["responses"]["Problem415"];
             428: components["responses"]["Problem428"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getPhotonStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotonStatus"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
             503: components["responses"]["Problem503"];
         };
     };

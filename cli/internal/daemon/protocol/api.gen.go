@@ -2567,6 +2567,12 @@ type PendingInput struct {
 	Preview Preview `json:"preview"`
 }
 
+// PhotonStatus defines model for PhotonStatus.
+type PhotonStatus struct {
+	Session *string `json:"session" nullable:"true"`
+	Ready   bool    `json:"ready"`
+}
+
 // PreferencePatch defines model for PreferencePatch.
 type PreferencePatch struct {
 	Archived PatchField[bool] `json:"archived,omitempty"`
@@ -6169,6 +6175,11 @@ type ClientInterface interface {
 	// Corresponds with PATCH /extensions/paperclips/items/{item_id} (the `PatchPaperclips` operationId).
 	PatchPaperclipsWithApplicationMergePatchPlusJSONBody(ctx context.Context, itemID ID, params *PatchPaperclipsParams, body PatchPaperclipsApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetPhotonStatus Read the local iMessage pairing and transport readiness
+	//
+	// Corresponds with GET /extensions/photon/status (the `GetPhotonStatus` operationId).
+	GetPhotonStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// CreateProxyCompletionWithBody Run a stateless OpenAI chat completion
 	//
 	// Caller supplies full history. Tool IDs carry opaque provider state and must be echoed exactly. Bearer required unless anonymous loopback policy explicitly enabled. Providers apply only representable generation options; proxy transport documentation defines these differences. No automatic replay after request admission.
@@ -8564,6 +8575,21 @@ func (c *Client) PatchPaperclipsWithBody(ctx context.Context, itemID ID, params 
 // Corresponds with PATCH /extensions/paperclips/items/{item_id} (the `PatchPaperclips` operationId).
 func (c *Client) PatchPaperclipsWithApplicationMergePatchPlusJSONBody(ctx context.Context, itemID ID, params *PatchPaperclipsParams, body PatchPaperclipsApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPatchPaperclipsRequestWithApplicationMergePatchPlusJSONBody(c.Server, itemID, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetPhotonStatus Read the local iMessage pairing and transport readiness
+//
+// Corresponds with GET /extensions/photon/status (the `GetPhotonStatus` operationId).
+func (c *Client) GetPhotonStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetPhotonStatusRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -13654,6 +13680,33 @@ func NewPatchPaperclipsRequestWithBody(server string, itemID ID, params *PatchPa
 
 		req.Header.Set("If-Match", headerParam0)
 
+	}
+
+	return req, nil
+}
+
+// NewGetPhotonStatusRequest constructs an http.Request for the GetPhotonStatus method
+func NewGetPhotonStatusRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/extensions/photon/status")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
 	}
 
 	return req, nil

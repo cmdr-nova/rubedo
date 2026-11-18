@@ -6,6 +6,7 @@ import albedo_sdk/session_info
 import albedo_sdk/sessions
 import albedo_sdk/storage
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
@@ -22,7 +23,9 @@ pub type Text {
   Text(guid: String, text: String)
 }
 
-pub const tables = ["photon_checkpoints", "photon_messages", "photon_replies"]
+pub const tables = [
+  "photon_checkpoints", "photon_messages", "photon_replies", "photon_outbox",
+]
 
 pub fn initialise(
   db: storage.Storage,
@@ -44,6 +47,11 @@ pub fn initialise(
       session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
       server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,
       text TEXT NOT NULL, sent_guid TEXT,
+      PRIMARY KEY (session, server, recipient, guid));
+    CREATE TABLE IF NOT EXISTS photon_outbox (
+      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,
+      text TEXT NOT NULL,
       PRIMARY KEY (session, server, recipient, guid));",
   ))
 }
@@ -98,11 +106,7 @@ pub fn receive_event(
   use _ <- result.try(case message {
     None -> Ok(Nil)
     Some(text) -> {
-      let key =
-        json.to_string(json.array(
-          ["photon", pair.session, pair.server, pair.recipient, text.guid],
-          json.string,
-        ))
+      let key = letter_key(pair, text.guid)
       let body = bounded_body("iMessage [" <> text.guid <> "]: " <> text.text)
       use _ <- result.try(
         inbox.post_in(
@@ -113,7 +117,7 @@ pub fn receive_event(
             letter.Event,
             body,
             body,
-            letter.AfterTurn,
+            letter.Alone,
             input.Once(key),
           ),
         )
@@ -131,6 +135,89 @@ pub fn receive_event(
     "INSERT INTO photon_checkpoints (session,server,recipient,sequence) VALUES(?,?,?,?) ON CONFLICT (session,server,recipient) DO UPDATE SET sequence=max(sequence,excluded.sequence)",
     list.append(keys(pair), [sqlight.int(sequence)]),
   )
+}
+
+fn letter_key(pair: Pair, guid: String) -> String {
+  json.to_string(json.array(
+    ["photon", pair.session, pair.server, pair.recipient, guid],
+    json.string,
+  ))
+}
+
+/// Called inside the turn completion transaction. The inbox row ID is trusted
+/// turn metadata and must match a message received by this exact pairing.
+pub fn enqueue_answer(
+  conn: sqlight.Connection,
+  session: String,
+  letter_id: String,
+  text: String,
+) -> Result(Nil, String) {
+  case json.parse(letter_id, decode.list(decode.string)) {
+    Ok(["photon", addressed, server, recipient, guid]) if addressed == session -> {
+      let pair = Pair(session, server, recipient)
+      storage.run(
+        conn,
+        "INSERT INTO photon_outbox (session,server,recipient,guid,text)
+         SELECT session,server,recipient,guid,?5 FROM photon_messages
+          WHERE session=?1 AND server=?2 AND recipient=?3 AND guid=?4
+          AND NOT EXISTS (
+           SELECT 1 FROM photon_replies r
+            WHERE r.session=?1 AND r.server=?2 AND r.recipient=?3 AND r.guid=?4
+          )
+         ON CONFLICT DO NOTHING",
+        list.append(keys(pair), [sqlight.text(guid), sqlight.text(text)]),
+      )
+    }
+    _ -> Ok(Nil)
+  }
+}
+
+fn queued_in(
+  conn: sqlight.Connection,
+  pair: Pair,
+) -> Result(List(#(String, String)), String) {
+  storage.rows(
+    conn,
+    "SELECT guid,text FROM photon_outbox
+      WHERE session=? AND server=? AND recipient=? ORDER BY rowid LIMIT 1",
+    keys(pair),
+    {
+      use guid <- decode.field(0, decode.string)
+      use text <- decode.field(1, decode.string)
+      decode.success(#(guid, text))
+    },
+  )
+}
+
+/// Consumes one queued reply and reserves it in the same transaction. A daemon
+/// crash before that commit retains the queued reply. After the commit any
+/// missing receipt is uncertain and cannot authorize another send.
+pub fn claim_queued(
+  db: storage.Storage,
+  pair: Pair,
+) -> Result(Option(#(String, String)), String) {
+  use queued <- result.try(storage.reading(db, queued_in(_, pair)))
+  use <- bool.guard(queued == [], Ok(None))
+  use conn <- storage.writing(db)
+  use <- storage.transaction(conn)
+  use _ <- result.try(require_active(db, conn, pair))
+  use queued <- result.try(queued_in(conn, pair))
+  case queued {
+    [#(guid, text)] -> {
+      let key = list.append(keys(pair), [sqlight.text(guid)])
+      use reserved <- result.try(reserve_in(conn, key, text))
+      use _ <- result.try(storage.run(
+        conn,
+        "DELETE FROM photon_outbox WHERE session=? AND server=? AND recipient=? AND guid=?",
+        key,
+      ))
+      case reserved {
+        True -> Ok(Some(#(guid, text)))
+        False -> Ok(None)
+      }
+    }
+    _ -> Ok(None)
+  }
 }
 
 // A prefix can end inside a multibyte code point. Remove only that suffix.
@@ -176,19 +263,10 @@ pub fn reserve_reply(
   use conn <- storage.writing(db)
   use <- storage.transaction(conn)
   use _ <- result.try(require_active(db, conn, pair))
-  use reserved <- result.try(storage.rows(
-    conn,
-    "
-    INSERT INTO photon_replies(session,server,recipient,guid,text)
-    SELECT session,server,recipient,guid,?5 FROM photon_messages
-     WHERE session=?1 AND server=?2 AND recipient=?3 AND guid=?4
-    ON CONFLICT DO NOTHING RETURNING 1",
-    list.append(key, [sqlight.text(text)]),
-    decode.at([0], decode.int),
-  ))
+  use reserved <- result.try(reserve_in(conn, key, text))
   case reserved {
-    [_] -> Ok(Send)
-    _ ->
+    True -> Ok(Send)
+    False ->
       previous_reply(
         conn,
         key,
@@ -197,6 +275,23 @@ pub fn reserve_reply(
       )
       |> result.map(AlreadySent)
   }
+}
+
+fn reserve_in(
+  conn: sqlight.Connection,
+  key: List(sqlight.Value),
+  text: String,
+) -> Result(Bool, String) {
+  use rows <- result.map(storage.rows(
+    conn,
+    "INSERT INTO photon_replies(session,server,recipient,guid,text)
+     SELECT session,server,recipient,guid,?5 FROM photon_messages
+      WHERE session=?1 AND server=?2 AND recipient=?3 AND guid=?4
+     ON CONFLICT DO NOTHING RETURNING 1",
+    list.append(key, [sqlight.text(text)]),
+    decode.at([0], decode.int),
+  ))
+  rows != []
 }
 
 fn previous_reply(

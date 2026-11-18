@@ -82,7 +82,7 @@ pub type Messages(message) {
     sent: fn(String, extension.SentCall, Subject(Nil)) -> message,
     shell_delivery: fn(String, List(String), Subject(Nil)) -> message,
     compacting: fn(String, compaction.ProgressUpdate, Subject(Nil)) -> message,
-    finished: fn(String, Result(Nil, loop.Failure)) -> message,
+    finished: fn(String, Result(Option(String), loop.Failure)) -> message,
     collect: message,
     acquire: fn(String, Subject(Result(runtime.Session, String))) -> message,
     boundary: fn(String, Subject(Result(Option(loop.Selection), String))) ->
@@ -617,6 +617,7 @@ pub fn start(
       fn() { turn.quieted(stop) },
       fn() { turn.unquiet(stop) },
       repetition.new(),
+      turn.isolated_event(state.active_submissions) != None,
       False,
     )
   let pid =
@@ -626,7 +627,9 @@ pub fn start(
         owner,
         messages.finished(run_id, case work {
           turn.Compaction(..) ->
-            loop.compact(worker, given) |> result.map_error(loop.RunFailed)
+            loop.compact(worker, given)
+            |> result.map_error(loop.RunFailed)
+            |> result.replace(None)
           // The session opens the turn once its inputs are committed; the
           // history read then is at least that commit's.
           turn.Turn(..) ->
@@ -663,7 +666,7 @@ pub fn start(
               loop.summarize_branch(worker, given, instructions)
                 |> result.map(fn(text) { #(text, last) }),
             )
-            Ok(Nil)
+            Ok(None)
           }
         }),
       )

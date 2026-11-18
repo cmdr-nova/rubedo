@@ -9,9 +9,10 @@ import {
   ValidationError,
 } from '@photon-ai/advanced-imessage/grpc';
 import { BridgeError, replayBatch } from './bridge.mjs';
+import { manage, managedConnection, readPairing } from './spectrum.mjs';
 
 const recipient = process.env.PHOTON_RECIPIENT;
-function connect() {
+function advancedCredentials() {
   let token = process.env.PHOTON_TOKEN;
   if (process.env.ALBEDO_PHOTON_TOKEN_FILE) {
     try {
@@ -23,8 +24,12 @@ function connect() {
   if (!token?.trim()) {
     throw new BridgeError('Configure PHOTON_TOKEN or ALBEDO_PHOTON_TOKEN_FILE');
   }
+  return { address: process.env.PHOTON_ADDRESS, token };
+}
+
+function connect({ address, token }) {
   return createGrpcClient({
-    address: process.env.PHOTON_ADDRESS,
+    address,
     token,
     // One daemon reservation authorizes one send attempt.
     retry: false,
@@ -34,8 +39,9 @@ function connect() {
   });
 }
 
-const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
-const commands = input[Symbol.asyncIterator]();
+function writeFrame(frame) {
+  process.stdout.write(JSON.stringify(frame) + '\n');
+}
 const stop = new AbortController();
 let pendingAck;
 
@@ -43,13 +49,12 @@ async function publish(sequence, message) {
   const acknowledged = new Promise((resolve) => {
     pendingAck = { sequence, resolve };
   });
-  process.stdout.write(
-    JSON.stringify({ type: 'event', sequence, message }) + '\n',
-  );
+  writeFrame({ type: 'event', sequence, message });
   await acknowledged;
 }
 
-async function receive(client, chatGuid, sequence) {
+async function receive(client, chatGuid, sequence, assignedNumber) {
+  let ready = false;
   while (!stop.signal.aborted) {
     sequence = await replayBatch(client, {
       recipient,
@@ -57,6 +62,10 @@ async function receive(client, chatGuid, sequence) {
       sequence,
       publish,
     });
+    if (!ready) {
+      writeFrame({ type: 'ready', line: assignedNumber });
+      ready = true;
+    }
     await delay(2000, undefined, { signal: stop.signal });
   }
 }
@@ -79,7 +88,7 @@ function sendFailure(error) {
     : { ok: false, error: `Photon send failed (${code})` };
 }
 
-async function handleCommands(client, chatGuid) {
+async function handleCommands(commands, client, chatGuid) {
   for await (const line of commands) {
     const command = JSON.parse(line);
     if (command.op === 'ack' && pendingAck?.sequence === command.sequence) {
@@ -96,22 +105,19 @@ async function handleCommands(client, chatGuid) {
       try {
         const sent = await client.messages.sendText(chatGuid, command.text, {
           clientMessageId: command.idempotencyKey,
-          replyTo: command.guid,
         });
         response = { ok: true, result: sent.guid };
       } catch (error) {
         response = sendFailure(error);
       }
-      process.stdout.write(
-        JSON.stringify({ type: 'reply', id: command.id, ...response }) + '\n',
-      );
+      writeFrame({ type: 'reply', id: command.id, ...response });
     } else {
       throw new BridgeError('Invalid daemon command');
     }
   }
 }
 
-async function main(client) {
+async function run(commands) {
   const first = await commands.next();
   if (first.done) return;
   const start = JSON.parse(first.value);
@@ -122,20 +128,54 @@ async function main(client) {
   ) {
     throw new BridgeError('Invalid Photon start cursor');
   }
+  const projectPath = process.env.PHOTON_PROJECT_FILE;
+  const connection = projectPath
+    ? await connectedProject(projectPath)
+    : advancedCredentials();
+  const client = connect(connection);
+  try {
+    const chatGuid = connection.directChat || (await createDirectChat(client));
+    await Promise.race([
+      receive(client, chatGuid, start.sequence, connection.assignedNumber),
+      handleCommands(commands, client, chatGuid),
+    ]);
+  } finally {
+    stop.abort();
+    await client.close();
+  }
+}
+
+async function connectedProject(path) {
+  const pair = await readPairing(path);
+  if (
+    !pair ||
+    pair.projectId !== process.env.PHOTON_PROJECT_ID ||
+    pair.recipient !== recipient
+  ) {
+    throw new BridgeError('Photon pairing changed before starting the helper');
+  }
+  return managedConnection(pair);
+}
+
+async function createDirectChat(client) {
   const { chat } = await client.chats.create([recipient]);
   if (!chat.guid || chat.isGroup !== false || chat.service !== 'iMessage') {
     throw new BridgeError('Recipient requires a direct iMessage chat');
   }
-  await Promise.race([
-    receive(client, chat.guid, start.sequence),
-    handleCommands(client, chat.guid),
-  ]);
+  return chat.guid;
 }
 
-let client;
+let input;
 try {
-  client = connect();
-  await main(client);
+  const [command, ...args] = process.argv.slice(2);
+  if (command === 'setup' || command === 'status') {
+    writeFrame(await manage(command, args));
+  } else if (command === undefined) {
+    input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+    await run(input[Symbol.asyncIterator]());
+  } else {
+    throw new BridgeError('Expected Photon setup or status');
+  }
 } catch (error) {
   // Provider diagnostics can contain message text or addresses.
   console.error(
@@ -148,8 +188,8 @@ try {
   );
   process.exitCode = 1;
 } finally {
-  stop.abort();
-  input.close();
-  process.stdin.destroy();
-  await client?.close();
+  if (input) {
+    input.close();
+    process.stdin.destroy();
+  }
 }

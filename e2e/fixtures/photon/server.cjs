@@ -2,6 +2,7 @@
 const { createRequire } = require("node:module");
 const fs = require("node:fs");
 const path = require("node:path");
+const http = require("node:http");
 const [helper, state] = process.argv.slice(2);
 const fromHelper = createRequire(helper);
 const grpc = fromHelper("@grpc/grpc-js");
@@ -18,8 +19,9 @@ const defs = grpc.loadPackageDefinition(
 ).photon.imessage.v1;
 const server = new grpc.Server();
 const recipient = "+15550101111";
+const assignedNumber = "+15550101122";
+const token = "local-fixture-token";
 const chatGuid = "any;-;" + recipient;
-const sender = { address: recipient, service: 1 };
 
 function record(kind, data) {
   fs.appendFileSync(
@@ -28,47 +30,66 @@ function record(kind, data) {
   );
 }
 
+function readEvents() {
+  return JSON.parse(fs.readFileSync(path.join(state, "events")));
+}
+
+function messageFrame(event, index) {
+  const guid = event.chatGuid ?? chatGuid;
+  return {
+    sequence: index + 1,
+    messageChanged: {
+      occurredAt: { seconds: 1 },
+      chatGuid: guid,
+      isFromMe: !!event.outgoing,
+      messageReceived: {
+        message: {
+          dateCreated: { seconds: 1 },
+          guid: event.guid,
+          sender: { address: event.sender ?? recipient, service: 1 },
+          content: { text: event.text },
+          isFromMe: !!event.outgoing,
+          chatGuids: [guid],
+        },
+      },
+    },
+  };
+}
+
+function authorized(call) {
+  return call.metadata.get("authorization")[0] === `Bearer ${token}`;
+}
+
 server.addService(defs.ChatService.service, {
   createChat(call, done) {
-    if (
-      call.metadata.get("authorization")[0] !== "Bearer local-fixture-token" ||
-      call.request.addresses?.[0] !== recipient
-    ) {
+    if (!authorized(call) || call.request.addresses?.[0] !== recipient) {
       return done({
         code: grpc.status.PERMISSION_DENIED,
         message: "invalid pairing",
       });
     }
     done(null, {
-      chat: { guid: chatGuid, service: 1, participants: [sender] },
+      chat: {
+        guid: chatGuid,
+        service: 1,
+        participants: [{ address: recipient, service: 1 }],
+      },
     });
   },
 });
 server.addService(defs.EventService.service, {
   catchUpEvents(call) {
-    const events = JSON.parse(fs.readFileSync(path.join(state, "events")));
+    if (!authorized(call)) {
+      call.destroy({ code: grpc.status.UNAUTHENTICATED });
+      return;
+    }
+    const events = readEvents();
     const after = call.request.afterSequence;
     record("poll", { after });
     for (const [index, event] of events.entries()) {
       const sequence = index + 1;
       if (sequence <= (after ?? 0)) continue;
-      const message = {
-        dateCreated: { seconds: 1 },
-        guid: event.guid,
-        sender,
-        content: { text: event.text },
-        isFromMe: !!event.outgoing,
-        chatGuids: [chatGuid],
-      };
-      call.write({
-        sequence,
-        messageChanged: {
-          occurredAt: { seconds: 1 },
-          chatGuid,
-          isFromMe: !!event.outgoing,
-          messageReceived: { message },
-        },
-      });
+      call.write(messageFrame(event, index));
     }
     call.write({ complete: { headSequence: events.length } });
     call.end();
@@ -76,6 +97,9 @@ server.addService(defs.EventService.service, {
 });
 server.addService(defs.MessageService.service, {
   sendTextMessage(call, done) {
+    if (!authorized(call)) {
+      return done({ code: grpc.status.UNAUTHENTICATED });
+    }
     record("send", call.request);
     done(null, {
       message: {
@@ -99,3 +123,57 @@ server.bindAsync(
     fs.writeFileSync(path.join(state, "address"), "127.0.0.1:" + port);
   },
 );
+
+const project = { id: "fixture-project" };
+const user = {
+  phoneNumber: recipient,
+  assignedPhoneNumber: assignedNumber,
+  meta: { opt_in: true },
+};
+let registered = false;
+const cloud = http.createServer(async (request, response) => {
+  const expected = Buffer.from("fixture-project:fixture-secret").toString(
+    "base64",
+  );
+  if (request.headers.authorization !== `Basic ${expected}`) {
+    response.writeHead(401).end();
+    return;
+  }
+  const projectPath = `/projects/${project.id}/`;
+  const route = request.method + " " + request.url;
+  let data;
+  switch (route) {
+    case `POST ${projectPath}imessage/tokens`:
+      data = { type: "shared", token, expiresIn: 3600 };
+      break;
+    case `GET ${projectPath}users/`:
+      data = registered ? [user] : [];
+      break;
+    case `POST ${projectPath}users/`: {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const input = JSON.parse(Buffer.concat(chunks));
+      if (input.type !== "shared" || input.phoneNumber !== recipient) {
+        response.writeHead(400).end();
+        return;
+      }
+      registered = true;
+      data = user;
+      break;
+    }
+    default:
+      record("unexpected-http", { route });
+      response.writeHead(404).end();
+      return;
+  }
+  record("cloud", { route });
+  response
+    .writeHead(200, { "Content-Type": "application/json" })
+    .end(JSON.stringify({ succeed: true, data }));
+});
+cloud.listen(0, "127.0.0.1", () => {
+  fs.writeFileSync(
+    path.join(state, "cloud"),
+    `http://127.0.0.1:${cloud.address().port}`,
+  );
+});

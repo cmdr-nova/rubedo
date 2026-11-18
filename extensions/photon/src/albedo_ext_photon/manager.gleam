@@ -1,5 +1,6 @@
 import albedo_clock
-import albedo_env
+import albedo_ext_photon/config
+import albedo_ext_photon/delivery
 import albedo_ext_photon/ledger.{type Pair}
 import albedo_http/route
 import albedo_ports
@@ -8,8 +9,10 @@ import albedo_sdk/extension
 import albedo_sdk/helper_port
 import albedo_sdk/host_resources
 import albedo_sdk/network
+import gleam/bool
 import gleam/dynamic/decode
 import gleam/erlang/process.{type Subject}
+import gleam/io
 import gleam/json
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
@@ -26,14 +29,15 @@ pub fn new() -> Manager {
 pub opaque type Message {
   Tick
   Line(generation: Int, line: String)
-  Lookup(reply: Subject(Option(helper_port.Helper)))
+  Lookup(pair: Pair, reply: Subject(Option(helper_port.Helper)))
 }
 
 type State {
   State(
     host: extension.Startup,
-    enabled: fn() -> Bool,
-    pair: Pair,
+    pair: Option(Pair),
+    ready: Bool,
+    sender: Option(process.Pid),
     self: Subject(Message),
     generation: Int,
     helper: Option(helper_port.Helper),
@@ -43,13 +47,11 @@ type State {
 pub fn start(
   manager: Manager,
   host: extension.Startup,
-  pair: Pair,
-  enabled: fn() -> Bool,
 ) -> Result(actor.Started(Subject(Message)), actor.StartError) {
   actor.new_with_initialiser(5000, fn(self) {
     process.send(self, Tick)
     Ok(
-      actor.initialised(State(host, enabled, pair, self, 0, None))
+      actor.initialised(State(host, None, False, None, self, 0, None))
       |> actor.returning(self),
     )
   })
@@ -58,8 +60,11 @@ pub fn start(
   |> actor.start
 }
 
-pub fn connected(manager: Manager) -> Result(helper_port.Helper, String) {
-  actor_call.try_call(process.named_subject(manager.name), 5000, Lookup)
+pub fn connected(
+  manager: Manager,
+  pair: Pair,
+) -> Result(helper_port.Helper, String) {
+  actor_call.try_call(process.named_subject(manager.name), 5000, Lookup(pair, _))
   |> result.replace_error("Photon manager is unavailable")
   |> result.try(fn(helper) {
     option.to_result(helper, "Photon is disconnected")
@@ -71,63 +76,127 @@ fn disconnect(state: State) -> State {
     Some(port) -> helper_port.close(port)
     None -> Nil
   }
-  State(..state, helper: None)
+  State(..state, helper: None, ready: False)
 }
 
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   case message {
-    Lookup(reply) -> {
-      process.send(reply, case online_allowed(state) {
+    Lookup(pair, reply) -> {
+      let available =
+        state.ready
+        && state.pair == Some(pair)
+        && configured(state.host, pair)
+        && option.map(state.helper, fn(h) {
+          process.is_alive(helper_port.pid(h))
+        })
+        == Some(True)
+      process.send(reply, case available {
         True -> state.helper
         False -> None
       })
       actor.continue(state)
     }
     Tick -> {
-      albedo_clock.send_after(state.self, 2000, Tick)
-      case online_allowed(state), state.helper {
-        False, _ -> actor.continue(disconnect(state))
-        True, Some(port) ->
-          case process.is_alive(helper_port.pid(port)) {
-            True -> actor.continue(state)
-            False -> actor.continue(disconnect(state))
-          }
-        True, None -> actor.continue(connect(state))
+      albedo_clock.send_after(state.self, 1500, Tick)
+      let pair = case state.host.selection.enabled_by_default("photon") {
+        True -> config.pair()
+        False -> None
       }
+      let state = case pair == state.pair {
+        True -> state
+        False -> State(..disconnect(state), pair:)
+      }
+      actor.continue(case pair {
+        None -> state
+        Some(current) -> reconcile(state, current)
+      })
     }
-    Line(generation, line) ->
-      case state.helper {
-        Some(port) if generation == state.generation ->
-          case accept(state, line) {
-            Ok(sequence) -> {
-              helper_port.notify(port, [
-                #("op", json.string("ack")),
-                #("sequence", json.int(sequence)),
-              ])
-              actor.continue(state)
-            }
-            Error(_) -> actor.continue(disconnect(state))
-          }
-        _ -> actor.continue(state)
+    Line(generation, line) -> {
+      let next = case state.pair, state.helper {
+        Some(pair), Some(port) if generation == state.generation -> {
+          handle_line(state, pair, port, line)
+        }
+        _, _ -> state
+      }
+      actor.continue(next)
+    }
+  }
+}
+
+fn handle_line(
+  state: State,
+  pair: Pair,
+  helper: helper_port.Helper,
+  line: String,
+) -> State {
+  use <- bool.lazy_guard(!configured(state.host, pair), fn() {
+    disconnect(state)
+  })
+  case json.parse(line, decode.field("type", decode.string, decode.success)) {
+    Ok("ready") -> State(..state, ready: True)
+    Ok("event") ->
+      case accept(state, pair, line) {
+        Ok(sequence) -> {
+          helper_port.notify(helper, [
+            #("op", json.string("ack")),
+            #("sequence", json.int(sequence)),
+          ])
+          state
+        }
+        Error(_) -> disconnect(state)
+      }
+    _ -> disconnect(state)
+  }
+}
+
+fn reconcile(state: State, pair: Pair) -> State {
+  case permitted(state.host, pair), state.helper {
+    False, _ -> disconnect(state)
+    True, None -> connect(state, pair)
+    True, Some(helper) ->
+      case process.is_alive(helper_port.pid(helper)) {
+        False -> disconnect(state)
+        True -> drain(state, pair, helper)
       }
   }
 }
 
-fn connect(state: State) -> State {
+fn drain(state: State, pair: Pair, helper: helper_port.Helper) -> State {
+  use <- bool.guard(
+    !state.ready || option.map(state.sender, process.is_alive) == Some(True),
+    state,
+  )
+  case ledger.claim_queued(state.host.storage, pair) {
+    Ok(Some(#(guid, text))) -> {
+      let db = state.host.storage
+      let pid =
+        process.spawn(fn() {
+          case delivery.send_reserved(db, pair, helper, guid, text) {
+            Ok(_) -> Nil
+            Error(reason) ->
+              io.println_error("photon: automatic reply: " <> reason)
+          }
+        })
+      State(..state, sender: Some(pid))
+    }
+    _ -> state
+  }
+}
+
+fn connect(state: State, pair: Pair) -> State {
   let generation = state.generation + 1
-  let env = [
-    #("PHOTON_ADDRESS", state.pair.server),
-    #("PHOTON_RECIPIENT", state.pair.recipient),
-    #("PHOTON_TOKEN", albedo_env.get("PHOTON_TOKEN")),
-    #("ALBEDO_PHOTON_TOKEN_FILE", albedo_env.get("ALBEDO_PHOTON_TOKEN_FILE")),
-  ]
   let opened = {
-    use after <- result.try(ledger.cursor(state.host.storage, state.pair))
+    use after <- result.try(ledger.cursor(state.host.storage, pair))
     use helper <- result.map(
       helper_port.open(
-        host_resources.PythonScript("albedo_photon.py", "photon-bridge", env, [
-          albedo_ports.Line(65_536),
-        ]),
+        host_resources.PythonScript(
+          "albedo_photon.py",
+          "photon-bridge",
+          config.environment(pair),
+          [
+            albedo_ports.Line(65_536),
+          ],
+        ),
         fn(line) { process.send(state.self, Line(generation, line)) },
       ),
     )
@@ -137,10 +206,10 @@ fn connect(state: State) -> State {
     ])
     helper
   }
-  State(..state, generation:, helper: option.from_result(opened))
+  State(..state, generation:, helper: option.from_result(opened), ready: False)
 }
 
-fn accept(state: State, line: String) -> Result(Int, String) {
+fn accept(state: State, pair: Pair, line: String) -> Result(Int, String) {
   use #(sequence, message) <- result.try(
     json.parse(line, {
       use kind <- decode.field("type", decode.string)
@@ -160,22 +229,24 @@ fn accept(state: State, line: String) -> Result(Int, String) {
     })
     |> result.replace_error("invalid photon event"),
   )
-  case online_allowed(state) {
-    True ->
-      ledger.receive_event(
-        state.host.storage,
-        state.host.inbox,
-        state.pair,
-        sequence,
-        message,
-      )
-      |> result.replace(sequence)
-    False -> Error("Photon disabled")
-  }
+  ledger.receive_event(
+    state.host.storage,
+    state.host.inbox,
+    pair,
+    sequence,
+    message,
+  )
+  |> result.replace(sequence)
 }
 
-fn online_allowed(state: State) -> Bool {
-  state.enabled()
-  && ledger.active(state.host.storage, state.pair)
+fn configured(host: extension.Startup, pair: Pair) -> Bool {
+  config.pair() == Some(pair)
+  && host.selection.enabled_by_default("photon")
+  && permitted(host, pair)
+}
+
+fn permitted(host: extension.Startup, pair: Pair) -> Bool {
+  host.selection.session_allows(host.storage, pair.session, "photon")
+  && ledger.active(host.storage, pair)
   && network.resolve(network.Extension("photon")) == Ok(route.Direct)
 }

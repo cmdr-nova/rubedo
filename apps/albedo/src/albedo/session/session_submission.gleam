@@ -63,7 +63,8 @@ fn display_source(source: turn.Source) -> operations.DisplaySource {
     turn.Chat -> operations.DisplayChat
     turn.JobWake -> operations.DisplayJob
     turn.Mail(_, mail_value.Webhook) -> operations.DisplayWebhook
-    turn.Mail(_, mail_value.Event) -> operations.DisplayEvent
+    turn.Mail(_, mail_value.Event) | turn.IsolatedEvent(_) ->
+      operations.DisplayEvent
     turn.Mail(..) -> operations.DisplayMail
     turn.Note(origin) -> operations.DisplayNote(origin)
     turn.Shell(_) -> operations.DisplayShell
@@ -165,8 +166,10 @@ fn committed(
   case submission.operation_id {
     None ->
       case submission.source, submission.submission_id {
-        turn.Mail(id, _), _ | turn.JobWake, Some(id) ->
-          Ok(operations.Commit(id, position, display(submission)))
+        turn.Mail(id, _), _
+        | turn.IsolatedEvent(id), _
+        | turn.JobWake, Some(id)
+        -> Ok(operations.Commit(id, position, display(submission)))
         _, _ -> Error(Nil)
       }
     Some(id) -> Ok(operations.Commit(id, position, display(submission)))
@@ -189,7 +192,7 @@ fn row_kind(row: List(Submission)) -> transcript.Kind {
     [] -> transcript.Said(None)
     [first, ..] ->
       case first.source {
-        turn.Mail(..) -> transcript.Letter
+        turn.Mail(..) | turn.IsolatedEvent(_) -> transcript.Letter
         turn.JobWake -> transcript.Note("job", first.display)
         turn.Continue -> transcript.Notice
         turn.Note(origin) if origin == session_namespace.notice_origin ->

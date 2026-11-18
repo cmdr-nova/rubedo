@@ -16,4 +16,5 @@ if [ -z "${APPIMAGE:-}" ]; then
   exit 1
 fi
 export ALBEDO_DAEMON="$APPIMAGE" ALBEDO_APPIMAGE_DAEMON=1 ALBEDO_WEB_DIST="${ALBEDO_WEB_DIST:-$HERE/web}"
+export PATH="$HERE/bin:$PATH"
 exec "$HERE/bin/albedo" "$@"

@@ -95,6 +95,8 @@ func OperationRecovery(operation string) RecoveryPolicy {
 		return RecoveryPolicy("refresh-before-edit")
 	case "deletePaperclips":
 		return RecoveryPolicy("no-automatic-replay")
+	case "getPhotonStatus":
+		return RecoveryPolicy("safe-read")
 	case "createProxyCompletion":
 		return RecoveryPolicy("no-automatic-replay")
 	case "listProxyModels":

@@ -1,4 +1,4 @@
-"""Text the real daemon through Photon's SDK and resume the chat after restart."""
+"""A paired iMessage turn can text back once, even when Photon replays it."""
 
 import json
 from pathlib import Path
@@ -9,6 +9,8 @@ import unittest
 from harness import Albedo, Provider, exclusive, python, text, wait_until
 
 FIXTURE = Path(__file__).parent.resolve() / "fixtures" / "photon"
+RECIPIENT = "+15550101111"
+ASSIGNED_NUMBER = "+15550101122"
 
 
 @exclusive
@@ -42,6 +44,25 @@ class PhotonTests(unittest.TestCase):
         temporary.write_text(json.dumps(self.events))
         temporary.replace(path)
 
+    def start_provider_fixture(self, app):
+        helper = shutil.which("albedo-photon")
+        assert helper is not None, "the development shell must provide albedo-photon"
+        server = subprocess.Popen(
+            ["node", FIXTURE / "server.cjs", Path(helper).resolve(), app.root]
+        )
+        self.addCleanup(server.wait)
+        self.addCleanup(server.terminate)
+        address = app.root / "address"
+        cloud = app.root / "cloud"
+        wait_until(
+            lambda: address.exists() and cloud.exists(), 10, "fixture failed to bind"
+        )
+        app.env.update(
+            SSL_CERT_FILE=str(FIXTURE / "localhost.pem"),
+            NIX_SSL_CERT_FILE=str(FIXTURE / "localhost.pem"),
+        )
+        return address.read_text(), cloud.read_text()
+
     def test_text_and_resume(self):
         provider = Provider(self.respond)
         self.addCleanup(provider.close)
@@ -49,62 +70,187 @@ class PhotonTests(unittest.TestCase):
             session = self.app.session()
             self.events = []
             self.publish({"guid": "old", "text": "before pairing"})
-            helper = shutil.which("albedo-photon")
-            assert helper is not None, (
-                "the development shell must provide albedo-photon"
+            address, _ = self.start_provider_fixture(self.app)
+            token_file = self.app.root / "photon-token"
+            token_file.write_text("local-fixture-token\n")
+            token_file.chmod(0o600)
+
+            def pair(app):
+                app.write_extensions({"enabled": {"photon": True}})
+                app.env.update(
+                    ALBEDO_PHOTON_ADDRESS=address,
+                    ALBEDO_PHOTON_TOKEN_FILE=str(token_file),
+                    ALBEDO_PHOTON_RECIPIENT=RECIPIENT,
+                    ALBEDO_PHOTON_SESSION_ID=session,
+                )
+
+            self.app.restart(prepare=pair)
+            wait_until(
+                lambda: any(c.get("after") == 1 for c in self.calls()),
+                30,
+                "no initial Photon checkpoint",
             )
-            with subprocess.Popen(
-                ["node", FIXTURE / "server.cjs", Path(helper).resolve(), self.app.root]
-            ) as server:
-                try:
-                    address = self.app.root / "address"
-                    wait_until(address.exists, 10, "fixture failed to bind")
+            self.publish(
+                {"guid": "echo", "text": "outgoing", "outgoing": True},
+                {"guid": "first-text", "text": "hello"},
+            )
+            self.wait_reply("first-text")
+            self.app.restart(
+                prepare=lambda _: self.publish(
+                    {"guid": "offline-text", "text": "hello again"}
+                )
+            )
+            self.wait_reply("offline-text")
+            sends = [c for c in self.calls() if c["kind"] == "send"]
+            self.assertEqual(
+                [c["text"] for c in sends],
+                ["answer to first-text", "answer to offline-text"],
+            )
+            self.assertEqual({c["chatGuid"] for c in sends}, {f"any;-;{RECIPIENT}"})
+            prompts = json.dumps(provider.requests)
+            self.assertNotIn("iMessage [old]", prompts)
+            self.assertNotIn("iMessage [echo]", prompts)
 
-                    token_file = self.app.root / "photon-token"
-                    token_file.write_text("local-fixture-token\n")
-                    token_file.chmod(0o600)
+    def test_spectrum_setup_and_automatic_replies(self):
+        def prepare(app):
+            self.app = app
+            self.events = []
+            self.publish({"guid": "previous", "text": "before managed pairing"})
+            address, cloud = self.start_provider_fixture(app)
+            app.env.update(
+                PHOTON_DASHBOARD_HOST=cloud,
+                PHOTON_SPECTRUM_HOST=cloud,
+                SPECTRUM_IMESSAGE_ADDRESS=address,
+                PHOTON_PROJECT_ID="fixture-project",
+                PHOTON_PROJECT_SECRET="fixture-secret",
+            )
 
-                    def pair(app):
-                        app.write_extensions({"enabled": {"photon": True}})
-                        app.env.update(
-                            ALBEDO_PHOTON_ADDRESS=address.read_text(),
-                            ALBEDO_PHOTON_TOKEN_FILE=str(token_file),
-                            ALBEDO_PHOTON_RECIPIENT="+15550101111",
-                            ALBEDO_PHOTON_SESSION_ID=session,
-                            SSL_CERT_FILE=str(FIXTURE / "localhost.pem"),
-                            NIX_SSL_CERT_FILE=str(FIXTURE / "localhost.pem"),
-                        )
+        def respond(request):
+            last = request["input"][-1]
+            if last.get("type") == "function_call_output":
+                return text("final after explicit reply")
+            prompt = json.dumps(last)
+            if "send an explicit response" in prompt:
+                return python(
+                    "assert await photon.reply('explicit', 'explicit response')"
+                    " == 'sent-guid'"
+                )
+            if "first managed text" in prompt:
+                return text("first normal response")
+            if "new text during restart" in prompt:
+                return text("second normal response")
+            return text("answer to local prompt")
 
-                    self.app.restart(prepare=pair)
-                    wait_until(
-                        lambda: any(c.get("after") == 1 for c in self.calls()),
-                        30,
-                        "no initial Photon checkpoint",
-                    )
-                    self.publish(
-                        {"guid": "echo", "text": "outgoing", "outgoing": True},
-                        {"guid": "first-text", "text": "hello"},
-                    )
-                    self.wait_reply("first-text")
-                    self.app.restart(
-                        prepare=lambda _: self.publish(
-                            {"guid": "offline-text", "text": "hello again"}
-                        )
-                    )
-                    self.wait_reply("offline-text")
-                    sends = [c for c in self.calls() if c["kind"] == "send"]
-                    self.assertEqual(
-                        [c["text"] for c in sends],
-                        ["answer to first-text", "answer to offline-text"],
-                    )
-                    self.assertEqual(
-                        {c["chatGuid"] for c in sends}, {"any;-;+15550101111"}
-                    )
-                    prompts = json.dumps(provider.requests)
-                    self.assertNotIn("iMessage [old]", prompts)
-                    self.assertNotIn("iMessage [echo]", prompts)
-                finally:
-                    server.terminate()
+        provider = Provider(respond)
+        self.addCleanup(provider.close)
+        with Albedo(provider, protocol="responses", prepare=prepare):
+            session = self.app.session()
+            other = self.app.session()
+            setup = self.app.cli(
+                "photon", "setup", "--phone", RECIPIENT, "--session", session
+            )
+            self.assertIn(ASSIGNED_NUMBER, setup)
+            self.assertNotIn("fixture-secret", setup)
+            pairing_file = self.app.home / "photon.json"
+            self.assertEqual(pairing_file.stat().st_mode & 0o777, 0o600)
+            with self.app.api("/extensions/photon/status") as response:
+                self.assertEqual(
+                    json.load(response), {"session": session, "ready": True}
+                )
+
+            # The first text is sent as soon as setup reports success. The
+            # operator should never have to guess when the replay baseline exists.
+            self.publish({"guid": "first", "text": "first managed text"})
+            self.wait_send("first normal response")
+            self.app.idle(session)
+
+            hermes_env = self.app.root / "hermes.env"
+            hermes_env.write_text(
+                "PHOTON_PROJECT_ID=fixture-project\n"
+                'PHOTON_PROJECT_SECRET="fixture-secret"\n'
+            )
+            hermes_env.chmod(0o600)
+            self.app.env["PHOTON_PROJECT_SECRET"] = "wrong-fixture-secret"
+            imported = self.app.cli(
+                "photon",
+                "setup",
+                "--phone",
+                RECIPIENT,
+                "--session",
+                session,
+                "--from-hermes",
+                str(hermes_env),
+            )
+            del self.app.env["PHOTON_PROJECT_ID"]
+            del self.app.env["PHOTON_PROJECT_SECRET"]
+            self.assertIn(ASSIGNED_NUMBER, imported)
+            self.assertNotIn("fixture-secret", imported)
+
+            for session_id in (session, other):
+                # A local turn can even resemble a Photon inbox event.
+                self.app.prompt(session_id, "iMessage [first] manual request").close()
+                self.app.idle(session_id)
+
+            self.publish(
+                {"guid": "echo", "text": "managed outgoing echo", "outgoing": True},
+                {
+                    "guid": "stranger",
+                    "text": "stranger text",
+                    "sender": ASSIGNED_NUMBER,
+                },
+                {"guid": "group", "text": "group text", "chatGuid": "any;+;group"},
+                {"guid": "explicit", "text": "send an explicit response"},
+            )
+            self.wait_send("explicit response")
+            self.app.idle(session)
+
+            self.app.restart(
+                prepare=lambda _: self.publish(
+                    {"guid": "first", "text": "replayed copy of the first text"},
+                    {"guid": "offline", "text": "new text during restart"},
+                )
+            )
+            self.wait_send("second normal response")
+            self.app.idle(session)
+            sends = [c for c in self.calls() if c["kind"] == "send"]
+            self.assertEqual(
+                [c["text"] for c in sends],
+                [
+                    "first normal response",
+                    "explicit response",
+                    "second normal response",
+                ],
+            )
+            self.assertEqual({c["chatGuid"] for c in sends}, {f"any;-;{RECIPIENT}"})
+            self.assertTrue(all(not c.get("replyTo") for c in sends))
+            self.assertEqual(
+                sum(
+                    c.get("route") == "POST /projects/fixture-project/users/"
+                    for c in self.calls()
+                ),
+                1,
+            )
+            prompts = json.dumps(provider.requests)
+            for ignored in (
+                "before managed pairing",
+                "managed outgoing echo",
+                "stranger text",
+                "group text",
+                "replayed copy of the first text",
+            ):
+                self.assertNotIn(ignored, prompts)
+            status = self.app.cli("photon", "status")
+            self.assertIn(ASSIGNED_NUMBER, status)
+            self.assertNotIn("fixture-secret", status)
+
+    def wait_send(self, text):
+        wait_until(
+            lambda: any(
+                c["kind"] == "send" and c["text"] == text for c in self.calls()
+            ),
+            30,
+            f"no iMessage with text {text!r}",
+        )
 
     def wait_reply(self, guid):
         wait_until(

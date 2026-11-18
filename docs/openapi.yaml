@@ -42,6 +42,7 @@ tags:
   - name: schedule
   - name: links
   - name: webhooks
+  - name: photon
   - name: discord
   - name: proxy
   - name: terminals
@@ -6623,6 +6624,33 @@ paths:
         description: UTF-8 JSON; duplicate keys and unknown fields are rejected.
       x-albedo-audience: extension
       x-albedo-recovery: refresh-before-edit
+  /extensions/photon/status:
+    get:
+      operationId: getPhotonStatus
+      summary: Read the local iMessage pairing and transport readiness
+      tags:
+        - photon
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PhotonStatus'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-albedo-audience: extension
+      x-albedo-recovery: safe-read
   /extensions/discord/bots:
     get:
       operationId: listDiscordBots
@@ -18901,6 +18929,19 @@ components:
           maxLength: 256
       required: [id, username]
       additionalProperties: false
+    PhotonStatus:
+      type: object
+      additionalProperties: false
+      required:
+        - session
+        - ready
+      properties:
+        session:
+          x-order: 1
+          type: [string, 'null']
+        ready:
+          x-order: 2
+          type: boolean
     DiscordBotPage:
       type: object
       properties:

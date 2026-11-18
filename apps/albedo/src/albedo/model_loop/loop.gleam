@@ -141,6 +141,8 @@ pub type Loop {
     /// Whether this turn's steps keep calling the same bindings with nearly
     /// the same code.
     repeats: repetition.Watch,
+    /// Whether this run answers an isolated external input.
+    external_answer: Bool,
     /// Whether this turn already compacted because the provider said its
     /// request did not fit; a second refusal ends the turn.
     overflowed: Bool,
@@ -298,7 +300,7 @@ pub fn run(
   id: String,
   inputs: List(transcript.Entry),
   step: Int,
-) -> Result(Nil, Failure) {
+) -> Result(Option(String), Failure) {
   use _ <- result.try(plain(checkpoint(state)))
   use selection <- result.try(plain(state.refresh()))
   let #(state, inputs) = case selection {
@@ -318,7 +320,7 @@ pub fn run(
   }
   use prompted <- result.try(plain(prompted(state, inputs, step)))
   case prompted {
-    None -> Ok(Nil)
+    None -> Ok(None)
     Some(inputs) -> {
       let state = case step {
         0 -> Loop(..state, reported: restored_usage(state, inputs))
@@ -430,7 +432,7 @@ fn converse(
   id: String,
   inputs: List(transcript.Entry),
   step: Int,
-) -> Result(Nil, Failure) {
+) -> Result(Option(String), Failure) {
   use inputs <- result.try(plain(fit_history(state, inputs)))
   let original_entries = list.reverse(inputs)
   let original = list.map(original_entries, fn(entry) { entry.input })
@@ -707,10 +709,33 @@ fn stop_or_continue(
   output: List(types.ReplayItem),
   batches: List(List(transcript.Entry)),
   steering: List(transcript.Entry),
-) -> Result(Nil, Failure) {
+) -> Result(Option(String), Failure) {
   use held <- result.try(plain(stopping(state, output)))
   case held, steering {
-    [], [] -> Ok(Nil)
+    [], [] -> {
+      let answer = case state.external_answer && !state.quieted() {
+        False -> None
+        True ->
+          output
+          |> list.map(types.Replay)
+          |> list.filter_map(fn(item) {
+            case message_content.assistant_phase(item, Some("final")) {
+              Some("final") ->
+                message_content.visible_assistant_text(item)
+                |> option.to_result(Nil)
+              _ -> Error(Nil)
+            }
+          })
+          |> string.join("\n\n")
+          |> fn(text) {
+            case string.trim(text) {
+              "" -> None
+              _ -> Some(text)
+            }
+          }
+      }
+      Ok(answer)
+    }
     _, _ -> {
       state.unquiet()
       let state = case held {
@@ -1693,8 +1718,8 @@ fn overflowed(
   inputs: List(transcript.Entry),
   step: Int,
   called: Result(a, Failure),
-  otherwise: fn() -> Result(Nil, Failure),
-) -> Result(Nil, Failure) {
+  otherwise: fn() -> Result(Option(String), Failure),
+) -> Result(Option(String), Failure) {
   case called, state.overflowed {
     Error(ProviderFailed(types.Refused(types.ContextTooLong, ..), _) as failure),
       False
@@ -1738,8 +1763,8 @@ fn go_on(
   inputs: List(transcript.Entry),
   step: Int,
   called: Attempt(a),
-  answered: fn(a) -> Result(Nil, Failure),
-) -> Result(Nil, Failure) {
+  answered: fn(a) -> Result(Option(String), Failure),
+) -> Result(Option(String), Failure) {
   case called {
     Answered(value) -> answered(value)
     Resumed(timestamp, kept, next, accepted_timeouts) -> {

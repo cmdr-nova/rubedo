@@ -306,6 +306,10 @@ pub type Started {
   StartedTransfer(adapter: transfer.Adapter)
 }
 
+pub type ExternalAnswer {
+  ExternalAnswer(session: String, letter_id: String, text: String)
+}
+
 /// What a session reports to its managed extensions as it works, in order.
 /// `observe` runs inside the session actor, so it must only send and return.
 pub type SessionEvent {
@@ -682,6 +686,11 @@ pub type Plugin {
   /// managed contribution's hook. Use a managed contribution only when the
   /// hook needs something prepared, such as `Preparation.letters`.
   HookPlugin(hook: fn(hook.Context, hook.Event) -> hook.Verdict)
+  /// Records a final answer to an isolated external input. The callback runs
+  /// inside the turn completion transaction and may only write its own tables.
+  ExternalAnswerPlugin(
+    record: fn(sqlight.Connection, ExternalAnswer) -> Result(Nil, String),
+  )
   CompactionPlugin(strategy: compaction.Strategy)
   /// A layer over whichever compaction strategy is active.
   NotesPlugin(notes: compaction.Notes)

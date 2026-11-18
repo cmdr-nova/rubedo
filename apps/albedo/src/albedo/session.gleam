@@ -483,7 +483,7 @@ pub type Message {
     Subject(Nil),
   )
   ReadContext(Subject(context_snapshot.Snapshot))
-  Finished(String, Result(Nil, loop.Failure))
+  Finished(String, Result(Option(String), loop.Failure))
   Down(process.Down)
   Idle(Subject(Report))
   /// An automatic release keeps a kernel whose save missed names; the sweep
@@ -3018,7 +3018,9 @@ fn handle(
     // waits for the turn to end stays there and starts the next one.
     DrainSteering(id, answer, ack) -> {
       process.send(ack, Nil)
-      let exclusive = turn.exclusive(state.active_submissions)
+      let exclusive =
+        turn.exclusive(state.active_submissions)
+        || turn.isolated_event(state.active_submissions) != None
       let #(state, taken) = case turn.live(state.activity, id) {
         False -> #(state, Error(Nil))
         True ->
@@ -4835,7 +4837,7 @@ fn failed_queued(state: State, error: String) -> State {
 fn answer_parent(
   state: State,
   run_id: String,
-  outcome: Result(Nil, loop.Failure),
+  outcome: Result(Option(String), loop.Failure),
 ) -> #(State, Option(fn() -> List(Result(mail_value.Letter, String)))) {
   let db = runtime.ledger(state.host)
   let owed = case queue_starts(state) {
@@ -5339,9 +5341,10 @@ fn turn_state(
 fn finish_run(
   state: State,
   run: turn.Run,
-  failure: Result(Nil, loop.Failure),
+  failure: Result(Option(String), loop.Failure),
 ) -> actor.Next(State, Message) {
-  let outcome = result.map_error(failure, loop.failure_message)
+  let outcome =
+    failure |> result.map_error(loop.failure_message) |> result.replace(Nil)
   case run.work {
     // A background call holds the session like a compaction run does, but
     // commits nothing and never reaches the transcript.
@@ -5363,10 +5366,11 @@ fn finish_run(
 fn finish_turn(
   state: State,
   run: turn.Run,
-  failure: Result(Nil, loop.Failure),
+  failure: Result(Option(String), loop.Failure),
 ) -> actor.Next(State, Message) {
   use <- bool.guard(state.finishing, actor.continue(state))
-  let outcome = result.map_error(failure, loop.failure_message)
+  let outcome =
+    failure |> result.map_error(loop.failure_message) |> result.replace(Nil)
   process.demonitor_process(run.monitor)
   // A session closing for deletion keeps nothing of the turn.
   let state = case run.work, run.cancelled, outcome {
@@ -5385,11 +5389,27 @@ fn finish_turn(
       turn.final_stage(run, outcome),
       turn_state(run, outcome),
     )
+  let record_answer = case
+    run.work,
+    run.cancelled,
+    state.closing,
+    failure,
+    turn.isolated_event(state.active_submissions),
+    session_state.composition(state)
+  {
+    turn.Turn(..), False, False, Ok(Some(text)), Some(letter_id), Some(prepared)
+    -> {
+      let answer = extension.ExternalAnswer(state.info.id, letter_id, text)
+      let recorders = runtime.external_answer_recorders(prepared)
+      fn(conn) { list.try_each(recorders, fn(record) { record(conn, answer) }) }
+    }
+    _, _, _, _, _, _ -> fn(_) { Ok(Nil) }
+  }
   // The run holds the session until its end is durable, so nothing starts
   // behind a turn the store still calls running.
   session_state.State(..state, finishing: True)
   |> session_state.write_then(
-    fn() { conversation.finish_turn(ledger, completion) },
+    fn() { conversation.finish_turn(ledger, completion, record_answer) },
     fn(state, persisted) {
       // Its requesters' answers are posted before the session reads idle, so
       // whoever waits on it sees them once it does.
