@@ -10,7 +10,7 @@ import json
 import unittest
 from urllib.parse import urlencode
 
-from harness import Albedo, Provider, python, text
+from harness import Albedo, Provider, cell_output, python, text
 
 
 class TurnHistoryTests(unittest.TestCase):
@@ -83,16 +83,19 @@ class TurnHistoryTests(unittest.TestCase):
             app.prompt(session, "fourth-5150").close()
             app.idle(session)
             first = requests[sent_before]["input"]
-            calls = {i["call_id"] for i in first if i.get("type") == "function_call"}
-            outputs = {
-                i["call_id"]: json.dumps(i["output"])
+            tool_items = [
+                i
                 for i in first
-                if i.get("type") == "function_call_output"
-            }
-            self.assertTrue(calls, first)
-            self.assertEqual(calls, set(outputs), first)
-            for output in outputs.values():
-                self.assertIn("cell-out-6612", output)
+                if i.get("type") in ("function_call", "function_call_output")
+            ]
+            self.assertEqual(
+                [i["type"] for i in tool_items],
+                ["function_call", "function_call_output"],
+                first,
+            )
+            call, output = tool_items
+            self.assertEqual(call["call_id"], output["call_id"])
+            self.assertEqual(cell_output(output["output"]), "cell-out-6612\n")
             sent = json.dumps(first)
             self.assertNotIn("interrupted, no output", sent)
             self.assertNotIn("third-8841", sent)
