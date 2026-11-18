@@ -33,6 +33,7 @@ class AgentsSwarmTests(unittest.TestCase):
             with Albedo(provider) as app:
                 roots = [app.session() for _ in range(ROOTS)]
                 children = []
+                children_by_root = {root: [] for root in roots}
                 started = time.monotonic()
                 for root in roots:
                     for number in range(CHILDREN):
@@ -52,6 +53,7 @@ class AgentsSwarmTests(unittest.TestCase):
                         ) as response:
                             self.assertEqual(json.load(response)["id"], child)
                         children.append(child)
+                        children_by_root[root].append(child)
                 self.assertLess(
                     time.monotonic() - started, 30, "spawn must not await kernel boot"
                 )
@@ -71,10 +73,14 @@ class AgentsSwarmTests(unittest.TestCase):
                         with app.api(f"/sessions/{child}?tail=0") as response:
                             json.load(response)
                     slowest = max(slowest, time.monotonic() - tick)
-                    if sum(answers) == ROOTS * CHILDREN:
+                    if sum(map(len, answers)) >= ROOTS * CHILDREN:
                         break
                     time.sleep(0.5)
-                self.assertEqual(self.answers(app, roots), [CHILDREN] * ROOTS)
+                for session in children + roots:
+                    app.idle(session)
+                for root, senders in zip(roots, self.answers(app, roots)):
+                    with self.subTest(root=root):
+                        self.assertCountEqual(senders, children_by_root[root])
                 self.assertLess(
                     slowest, 5, "status and tree calls must stay responsive"
                 )
@@ -122,15 +128,16 @@ class AgentsSwarmTests(unittest.TestCase):
 
     @staticmethod
     def answers(app, roots):
-        counts = []
+        answers = []
         for root in roots:
             with app.api(f"/sessions/{root}/history?limit=200") as response:
                 items = json.load(response)["items"]
-            counts.append(
-                sum(
-                    item["kind"] == "user"
-                    and (item.get("mail") or {}).get("kind") == "unreviewed"
+            answers.append(
+                [
+                    item["mail"]["sender_session_id"]
                     for item in items
-                )
+                    if item["kind"] == "user"
+                    and (item.get("mail") or {}).get("kind") == "unreviewed"
+                ]
             )
-        return counts
+        return answers
