@@ -8,10 +8,16 @@
     workspace = inputs.uv2nix.lib.workspace.loadWorkspace {workspaceRoot = ./.;};
     pythonSet =
       (pkgs.callPackage inputs.pyproject-nix.build.packages {inherit python;}).overrideScope
-      (lib.composeManyExtensions [
-        inputs.pyproject-build-systems.overlays.wheel
-        (workspace.mkPyprojectOverlay {sourcePreference = "wheel";})
-      ]);
+      (lib.composeManyExtensions ([
+          inputs.pyproject-build-systems.overlays.wheel
+          (workspace.mkPyprojectOverlay {sourcePreference = "wheel";})
+        ]
+        ++ lib.optional (lib.versionAtLeast python.version "3.15") (final: prev: {
+          # The pinned source archive uses the setuptools build backend.
+          dill = prev.dill.overrideAttrs (old: {
+            nativeBuildInputs = (old.nativeBuildInputs or []) ++ final.resolveBuildSystem {setuptools = [];};
+          });
+        })));
   in {
     packages.albedo-kernel-python = (pythonSet.mkVirtualEnv "albedo-kernel-python" workspace.deps.default).overrideAttrs {
       # The loopback SSH tests install from these same wheels without network.

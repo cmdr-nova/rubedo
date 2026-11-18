@@ -1,23 +1,50 @@
 version = 1
 revision = 5
 requires-python = ">=3.11"
+resolution-markers = [
+    "python_full_version >= '3.15'",
+    "python_full_version < '3.15'",
+]
 
 [[package]]
 name = "albedo-kernel"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
-    { name = "dill" },
+    { name = "dill", version = "0.4.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15'" },
+    { name = "dill", version = "0.4.2.dev0", source = { url = "https://github.com/uqfoundation/dill/archive/2308ffb0d0c605b9c050fa4c9fd5793d65c67022.tar.gz" }, marker = "python_full_version >= '3.15'" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "dill", specifier = ">=0.4.1" }]
+requires-dist = [
+    { name = "dill", marker = "python_full_version < '3.15'", specifier = ">=0.4.1" },
+    { name = "dill", marker = "python_full_version >= '3.15'", url = "https://github.com/uqfoundation/dill/archive/2308ffb0d0c605b9c050fa4c9fd5793d65c67022.tar.gz" },
+]
 
 [[package]]
 name = "dill"
 version = "0.4.1"
 source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version < '3.15'",
+]
 sdist = { url = "https://files.pythonhosted.org/packages/81/e1/56027a71e31b02ddc53c7d65b01e68edf64dea2932122fe7746a516f75d5/dill-0.4.1.tar.gz", hash = "sha256:423092df4182177d4d8ba8290c8a5b640c66ab35ec7da59ccfa00f6fa3eea5fa", size = 187315, upload-time = "2026-01-19T02:36:56.85Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/1e/77/dc8c558f7593132cf8fefec57c4f60c83b16941c574ac5f619abb3ae7933/dill-0.4.1-py3-none-any.whl", hash = "sha256:1e1ce33e978ae97fcfcff5638477032b801c46c7c65cf717f95fbc2248f79a9d", size = 120019, upload-time = "2026-01-19T02:36:55.663Z" },
 ]
+
+[[package]]
+name = "dill"
+version = "0.4.2.dev0"
+source = { url = "https://github.com/uqfoundation/dill/archive/2308ffb0d0c605b9c050fa4c9fd5793d65c67022.tar.gz" }
+resolution-markers = [
+    "python_full_version >= '3.15'",
+]
+sdist = { hash = "sha256:2e4d6816d0999107ad05c0920a9bc9aa127b82a291df2128be1102ed9c4a5c83" }
+
+[package.metadata]
+requires-dist = [
+    { name = "gprof2dot", marker = "extra == 'profile'", specifier = ">=2022.7.29" },
+    { name = "objgraph", marker = "extra == 'graph'", specifier = ">=1.7.2" },
+]
+provides-extras = ["readline", "graph", "profile"]
