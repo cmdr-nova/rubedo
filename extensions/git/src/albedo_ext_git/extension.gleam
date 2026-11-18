@@ -157,7 +157,12 @@ fn entry(
     path: Some(path),
     revision: field(block, "HEAD") |> option.map(scalars.take(_, 8)),
     branch: field(block, "branch")
-      |> option.map(string.replace(_, "refs/heads/", "")),
+      |> option.map(fn(ref) {
+        case ref {
+          "refs/heads/" <> name -> name
+          _ -> ref
+        }
+      }),
   )
 }
 
