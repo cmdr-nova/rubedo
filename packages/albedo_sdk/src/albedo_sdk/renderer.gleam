@@ -12,6 +12,7 @@ import albedo_sdk/priv
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom.{type Atom}
+import gleam/erlang/charlist.{type Charlist}
 import gleam/int
 import gleam/list
 import gleam/option
@@ -159,32 +160,35 @@ fn mime(path: String) -> String {
 /// Runs `render` with a new scratch directory under `TMPDIR` named from
 /// `prefix`, then deletes the directory and everything in it. When the
 /// directory cannot be made, or `render` crashes, the result is
-/// `Error(crashed)`.
+/// `Error(crashed)`, and a directory this call did not make is left alone.
 pub fn in_scratch(
   prefix: String,
   crashed: String,
   render: fn(String) -> Result(a, String),
 ) -> Result(a, String) {
   let directory = scratch(prefix)
-  let outcome =
-    albedo_protect.attempt(fn() {
-      case make_dir(directory) == ok() {
-        True -> render(directory)
-        False -> Error(crashed)
-      }
-    })
-    |> result.map_error(fn(_) { crashed })
-    |> result.flatten
-  let _ = del_dir_r(directory)
-  outcome
+  case make_dir(directory) == ok() {
+    False -> Error(crashed)
+    True -> {
+      let outcome =
+        albedo_protect.attempt(fn() { render(directory) })
+        |> result.map_error(fn(_) { crashed })
+        |> result.flatten
+      let _ = del_dir_r(directory)
+      outcome
+    }
+  }
 }
 
-/// A unique path under `TMPDIR`, or `/tmp` when it is unset.
+/// unique_integer restarts in every VM. the pid keeps daemons apart
 fn scratch(prefix: String) -> String {
   let temporary = option.unwrap(albedo_env.lookup("TMPDIR"), "/tmp")
   join(
     temporary,
-    prefix <> int.to_string(unique_integer([atom.create("positive")])),
+    prefix
+      <> charlist.to_string(os_pid())
+      <> "-"
+      <> int.to_string(unique_integer([atom.create("positive")])),
   )
 }
 
@@ -249,6 +253,9 @@ fn binary_split(subject: BitArray, pattern: BitArray) -> List(BitArray)
 
 @external(erlang, "erlang", "unique_integer")
 fn unique_integer(options: List(Atom)) -> Int
+
+@external(erlang, "os", "getpid")
+fn os_pid() -> Charlist
 
 @external(erlang, "file", "make_dir")
 fn make_dir(path: String) -> Dynamic
