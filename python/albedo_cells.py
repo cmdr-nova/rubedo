@@ -9,7 +9,7 @@ import albedo_bundle
 import albedo_state
 from albedo_values import Unencodable, decode, encode
 import albedo_capture
-from albedo_capture import Capture, CELL_PREVIEW, PREVIEW, clip_type
+from albedo_capture import Capture, CELL_PREVIEW, PREVIEW
 import albedo_link
 import albedo_memory
 import albedo_notices
@@ -557,14 +557,10 @@ def resend_clips(done: dict[str, object]) -> None:
             LINK.resend_blob(str(done["id"]), digest)
 
 
-def attach_image(data: bytes) -> str:
-    """Attach image bytes to the running cell; plugins reach this as api.attach_image."""
+def attach_media(data: bytes) -> str:
+    """Attach a picture's or clip's bytes to the running cell; plugins reach
+    this as api.attach_media."""
     return _image_capture().attach(bytes(data))
-
-
-def attach_clip(data: bytes) -> str:
-    """Attach clip bytes to the running cell; plugins reach this as api.attach_clip."""
-    return _image_capture().attach_clip(bytes(data))
 
 
 def require_images() -> None:
@@ -582,39 +578,27 @@ def _image_capture() -> Capture:
     return capture
 
 
-def show_image(
-    source: bytes | bytearray | memoryview | str | os.PathLike[str],
-    *sources: bytes | bytearray | memoryview | str | os.PathLike[str],
-) -> albedo_api.Text:
-    """Show PNG/JPEG/WebP bytes or paths, several at once, after the cell finishes.
-
-    At most 4 attachments per cell, images 5 MiB together, within the model's
-    edge limit. Overflow is saved to paths named in the result; a single image
-    over 5 MiB raises.
-    """
-    capture = _image_capture()
-    return _show("show_image", "image", capture.attach, (source, *sources))
-
-
 def show_media(
     source: bytes | bytearray | memoryview | str | os.PathLike[str],
     *sources: bytes | bytearray | memoryview | str | os.PathLike[str],
 ) -> albedo_api.Text:
-    """Show audio or video clips, as bytes or paths, after the cell finishes.
+    """Show images and audio or video clips, as bytes or paths, several at
+    once, after the cell finishes.
 
-    A clip is a whole WAV, MP3, AAC, FLAC, Ogg, MP4 or WebM file of a type the
-    model reads; others raise. Each clip may be up to 20 MiB and a cell's clips
-    40 MiB together, within the 4 attachments a cell shares with show_image.
-    Overflow is saved to paths named in the result; a single clip over 20 MiB
-    raises.
+    Images are PNG, JPEG or WebP within the model's edge limit, 5 MiB
+    together. A clip is a whole WAV, MP3, AAC, FLAC, Ogg, MP4 or WebM file of a
+    type the model reads, up to 20 MiB, and a cell's clips 40 MiB together. At
+    most 4 attachments per cell; overflow is saved to paths named in the
+    result. A single image over 5 MiB or clip over 20 MiB raises.
     """
     capture = _image_capture()
-    return _show("show_media", "clip", capture.attach_clip, (source, *sources))
+    return _show(capture.attach, (source, *sources))
+
+
+show_image = show_media
 
 
 def _show(
-    name: str,
-    what: str,
     attach: Callable[[bytes | os.PathLike[str]], str],
     items: tuple[bytes | bytearray | memoryview | str | os.PathLike[str], ...],
 ) -> albedo_api.Text:
@@ -626,7 +610,7 @@ def _show(
             data = pathlib.Path(item)
         else:
             raise TypeError(
-                f"{name} takes {what} bytes or a path, not {type(item).__name__}"
+                f"show_media takes bytes or a path, not {type(item).__name__}"
             )
         results.append(attach(data))
     return albedo_api.Text("\n".join(results))
@@ -1520,10 +1504,7 @@ class Cells:
                 )
                 for image in capture.images:
                     try:
-                        if clip_type(image) is None:
-                            _ = outer.attach(image)
-                        else:
-                            _ = outer.attach_clip(image)
+                        _ = outer.attach(image)
                     except ValueError as dropped:
                         outer.write(
                             f"[image from cell {cell['id']} dropped: {dropped}]\n"
@@ -3009,8 +2990,8 @@ def main() -> None:
         background_handle=HANDLES.append,
         modules=modules,
         watch_output=watch_output,
-        attach_image=attach_image,
-        attach_clip=attach_clip,
+        attach_media=attach_media,
+        attach_image=attach_media,
         require_images=require_images,
         on_stop_job=STOP_HANDLERS.append,
         cell=current_cell,

@@ -30,7 +30,7 @@ CALL_TIMEOUT = 60.0
 STDERR_TAIL = 8192
 STREAM_LIMIT = 16 * 1024 * 1024  # 16 MiB per JSON-RPC line
 
-attach_image: Callable[[bytes], str] | None = None
+attach_media: Callable[[bytes], str] | None = None
 configured: dict[str, str | None] = {}
 
 
@@ -731,9 +731,9 @@ def _attach_from_result(
             if isinstance(b64, str) and b64:
                 with contextlib.suppress(Exception):
                     raw = base64.b64decode(b64)
-    if raw and attach_image is not None:
+    if raw and attach_media is not None:
         with contextlib.suppress(Exception):
-            attach_image(raw)
+            attach_media(raw)
     return raw
 
 
@@ -2065,8 +2065,8 @@ async def _cleanup() -> None:
 
 
 def setup(api: PythonApi) -> dict[str, object]:
-    global attach_image
-    attach_image = api.attach_image
+    global attach_media
+    attach_media = api.attach_media
     api.on_shutdown(_cleanup)
     if api.owns_resources is not None:
         api.owns_resources(_CLIENT._running)

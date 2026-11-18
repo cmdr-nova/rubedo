@@ -248,7 +248,7 @@ class MediaInputTests(unittest.TestCase):
     def test_a_cell_shows_clips_to_a_model_that_reads_them(self) -> None:
         code = (
             "import base64\n"
-            f"print(show_media(base64.b64decode({WAV_DATA!r}), base64.b64decode({WEBM_DATA!r})))"
+            f"print(show_image(base64.b64decode({WAV_DATA!r}), base64.b64decode({WEBM_DATA!r})))"
         )
 
         app, provider = self.start(

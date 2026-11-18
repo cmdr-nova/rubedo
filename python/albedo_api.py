@@ -216,14 +216,14 @@ class PythonApi:
     # Drops one retained output channel, so work a plugin runs for itself (a
     # search job, say) never crowds the model's own output out of retention.
     forget_output: Callable[[str], None] | None = None
-    # Attaches PNG, JPEG, or WebP bytes to the running cell's result, so the
-    # model sees the image; returns a description or an overflow file path.
-    # Invalid images raise ValueError. Absent when the host pre-dates images.
+    # Attaches an image or an audio or video clip to the running cell's
+    # result, as show_media does, so the model sees it; returns a description
+    # or an overflow file path. Invalid bytes raise ValueError.
+    attach_media: Callable[[bytes], str] | None = None
+    # attach_media under the name it had before clips, for extensions that
+    # still call it.
     attach_image: Callable[[bytes], str] | None = None
-    # Attaches an audio or video clip the model reads, as show_media does.
-    # Absent when the host pre-dates clips.
-    attach_clip: Callable[[bytes], str] | None = None
-    # Raises the error attach_image would before a plugin renders anything,
+    # Raises the error attach_media would for an image before a plugin renders anything,
     # e.g. for a model that reads text only. Absent when the host pre-dates it.
     require_images: Callable[[], None] | None = None
     # A host call that blocks until its answer, for synchronous APIs over

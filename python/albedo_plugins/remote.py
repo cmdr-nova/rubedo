@@ -34,7 +34,7 @@ from typing import Any, NotRequired, TypedDict, cast
 
 from albedo_protocol import RemoteCall, RemoteMessage, parse_remote
 
-from albedo_capture import MAX_CLIP_BYTES, MAX_IMAGE_BYTES
+from albedo_capture import MAX_CLIP_BYTES
 from albedo_api import OutputCapture, PythonApi, ReadyList, Text, check_timeout, excerpt
 import albedo_notices
 from albedo_values import InvalidValue, decode
@@ -51,15 +51,14 @@ COMMAND_TIMEOUT = 120  # degraded-mode command default
 MAX_FRAME = 8 * 1024 * 1024  # control-frame ceiling, as in the kernel
 STDERR_TAIL = 65536  # bytes of ssh diagnostics kept for failures
 # One past what a cell attaches, as local reads, so an oversized file still raises.
-READS = {"show_image": MAX_IMAGE_BYTES + 1, "show_media": MAX_CLIP_BYTES + 1}
+READ = MAX_CLIP_BYTES + 1
 
 loop: asyncio.AbstractEventLoop
 host_call: Any
 HostErrorType: type[Exception]
 capture_factory: Any
 send_frame: Any
-attach_image: Any
-attach_clip: Any = None
+attach_media: Any = None
 session_modules: list[str] = []
 current_cell: Callable[[], str | None] | None = None
 
@@ -1024,41 +1023,32 @@ class RemoteConnection:
         except UnicodeDecodeError:
             return data
 
-    async def show_image(
-        self,
-        source: bytes | str | os.PathLike[str],
-        *,
-        timeout: float = COMMAND_TIMEOUT,
-    ) -> str:
-        """Return a remote image to yourself with this cell's result, under the
-        same limits as local show_image. The remote kernel has no cell of its
-        own to carry one, so the bytes come here over the control connection."""
-        if attach_image is None:
-            raise RemoteError("this kernel cannot attach images")
-        return attach_image(await self._attachment(source, "show_image", timeout))
-
     async def show_media(
         self,
         source: bytes | str | os.PathLike[str],
         *,
         timeout: float = COMMAND_TIMEOUT,
     ) -> str:
-        """Return a remote audio or video clip to yourself with this cell's
-        result, under the same limits as local show_media."""
-        if attach_clip is None:
-            raise RemoteError("this kernel cannot attach clips")
-        return attach_clip(await self._attachment(source, "show_media", timeout))
+        """Return a remote image or audio or video clip to yourself with this
+        cell's result, under the same limits as local show_media. The remote
+        kernel has no cell of its own to carry one, so the bytes come here over
+        the control connection."""
+        if attach_media is None:
+            raise RemoteError("this kernel cannot attach images or clips")
+        return attach_media(await self._attachment(source, timeout))
+
+    show_image = show_media
 
     async def _attachment(
-        self, source: bytes | str | os.PathLike[str], name: str, timeout: float
+        self, source: bytes | str | os.PathLike[str], timeout: float
     ) -> bytes:
         if isinstance(source, (bytes, bytearray, memoryview)):
             return bytes(source)
         if isinstance(source, (str, os.PathLike)):
             remote = shlex.quote(_remote_path(self, os.fspath(source)))
-            return await self._ssh(f"head -c {READS[name]} {remote}", timeout)
+            return await self._ssh(f"head -c {READ} {remote}", timeout)
         raise TypeError(
-            f"{name} takes bytes or a remote path, not {type(source).__name__}"
+            f"show_media takes bytes or a remote path, not {type(source).__name__}"
         )
 
     async def _ssh(
@@ -1650,12 +1640,11 @@ def cell_jobs(cell: str) -> list[tuple[str, str]]:
 
 def setup(api: PythonApi) -> dict[str, object]:
     global loop, host_call, HostErrorType, capture_factory, send_frame
-    global attach_image, attach_clip, session_modules, current_cell
+    global attach_media, session_modules, current_cell
     loop, host_call = api.loop, api.host
     HostErrorType, capture_factory = api.HostError, api.capture
     send_frame = api.send
-    attach_image = api.attach_image
-    attach_clip = api.attach_clip
+    attach_media = api.attach_media
     session_modules = list(api.modules)
     api.on_shutdown(Remote.close_all)
     if api.owns_resources is not None:

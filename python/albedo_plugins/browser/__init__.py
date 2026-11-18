@@ -145,7 +145,7 @@ def owns_resources() -> bool:
 
 
 def setup(api: PythonApi) -> dict[str, object]:
-    hooks.attach_image = api.attach_image
+    hooks.attach_media = api.attach_media
     hooks.unobserved = albedo_trace.unobserved
     api.on_shutdown(_cleanup)
     if api.owns_resources is not None:

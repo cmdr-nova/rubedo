@@ -68,7 +68,7 @@ class ImageLimitsTest(unittest.TestCase):
 images = [base64.b64decode(image) for image in {small!r}]
 notice = str(show_image(*images))
 print(notice)
-paths = re.findall(r"saved to (.*?); show_image", notice)
+paths = re.findall(r"saved to (.*?); show_media", notice)
 assert [Path(path).read_bytes() for path in paths] == images[4:], notice
 print('six images preserved')
 """
@@ -116,7 +116,7 @@ image = png(2, 3, b'x' * (3 * 1024 * 1024))
 other = png(2, 3, b'y' * (3 * 1024 * 1024))
 notice = str(show_image(image, other))
 print(notice)
-path = re.search(r"saved to (.*?); show_image", notice)[1]
+path = re.search(r"saved to (.*?); show_media", notice)[1]
 assert Path(path).read_bytes() == other
 large = png(2, 3, b'x' * (6 * 1024 * 1024))
 original = Path('large.png')

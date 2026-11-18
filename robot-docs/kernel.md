@@ -210,7 +210,7 @@ is smaller.
 send code and a deadline to the kernel. Code is limited to 1 MiB and the timeout
 to 1 through 3,600,000 milliseconds. An outcome has an ID, status, text output,
 value, truncation flag, images, image errors, and an optional duration. Its
-images hold what `show_image` and `show_media` attached, pictures and
+images hold what `show_media` (or its alias `show_image`) attached, pictures and
 [audio and video clips](media.md) alike. Status is `ok`, `error`, `interrupted`,
 or `backgrounded`.
 

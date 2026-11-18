@@ -109,10 +109,11 @@ encoders send a tool result's clips in the following user turn, labelled
 
 ## The kernel
 
-`show_media(source, *sources)` attaches clips as bytes or paths, like
-`show_image`. Each call refuses a picture, a clip cut short, or a clip of a type
-the model does not read. A nested `cells.run` passes its clips on to the outer
-cell. Plugins attach a clip with `api.attach_clip`, and `rem.show_media(path)`
+`show_media(source, *sources)` attaches images and clips as bytes or paths,
+telling them apart by their headers; `show_image` is the same function. Each
+call refuses a file cut short or a clip of a type the model does not read. A
+nested `cells.run` passes its attachments on to the outer cell. Plugins attach
+either with `api.attach_media`, and `rem.show_media(path)` (or `rem.show_image`)
 reads one from a remote host, up to the same 20 MiB. `files.image(index)`
 returns an uploaded clip's bytes too. The daemon sends the model's types to the
 kernel in each `execute` message as `media`.

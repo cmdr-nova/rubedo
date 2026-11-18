@@ -24,7 +24,7 @@ IMAGES = 4  # the kernel's per-cell image limit
 
 def setup(api: PythonApi) -> dict[str, object]:
     # getattr: a kernel can load this plugin beside an older albedo_api.
-    attach = api.attach_image
+    attach = api.attach_media
     require_images = getattr(api, "require_images", None)
 
     def view_code(

@@ -281,14 +281,27 @@ class Capture:
             raise ValueError(TEXT_ONLY)
 
     def attach(self, data: bytes | os.PathLike[str]) -> str:
-        """Queue one image, or save overflow that would fit in an empty cell."""
-        self.accept_images()
-        data = self._read(data, "image")
+        """Queue one picture or audio or video clip, or save overflow that
+        would fit in an empty cell."""
+        data = self._read(data)
         mime = image_type(data)
+        if mime is not None:
+            return self._picture(data, mime)
+        mime = clip_type(data)
         if mime is None:
-            clip = clip_type(data)
-            hint = f"; this is {clip}, which show_media takes" if clip else ""
-            raise ValueError(f"image must be PNG, JPEG, or WebP bytes{hint}")
+            raise ValueError(
+                "attach a PNG, JPEG or WebP image, or a whole WAV, MP3, AAC (ADTS), "
+                "FLAC, Ogg, MP4 or WebM clip; a file cut short is refused, so read "
+                "the whole file"
+            )
+        if mime not in self.media:
+            reads = ", ".join(self.media) if self.media else "no audio or video"
+            raise ValueError(f"this model does not read {mime}; it reads {reads}")
+        return self._queue(data, mime)
+
+    def _picture(self, data: bytes, mime: str) -> str:
+        self.accept_images()
+        self._check_bytes(len(data), "image", MAX_IMAGE_BYTES)
         found = image_header(data)
         # A header this parser cannot read is left for the daemon to judge.
         if found is not None:
@@ -302,32 +315,16 @@ class Capture:
                 raise ValueError(
                     f"{width}x{height} image is over this model's {self.max_edge}px edge limit"
                 )
-        return self._queue(data, mime, "show_image")
+        return self._queue(data, mime)
 
-    def attach_clip(self, data: bytes | os.PathLike[str]) -> str:
-        """Queue one audio or video clip the model reads, or save overflow
-        that would fit in an empty cell."""
-        data = self._read(data, "clip")
-        mime = clip_type(data)
-        if mime is None:
-            if image_type(data) is not None:
-                raise ValueError("this is an image, which show_image takes")
-            raise ValueError(
-                "a clip must be a whole WAV, MP3, AAC (ADTS), FLAC, Ogg, MP4 or "
-                "WebM file; a clip cut short is refused, so read the whole file"
-            )
-        if mime not in self.media:
-            reads = ", ".join(self.media) if self.media else "no audio or video"
-            raise ValueError(f"this model does not read {mime}; it reads {reads}")
-        return self._queue(data, mime, "show_media")
-
-    def _read(self, data: bytes | os.PathLike[str], what: str) -> bytes:
-        limit = MAX_IMAGE_BYTES if what == "image" else MAX_CLIP_BYTES
+    def _read(self, data: bytes | os.PathLike[str]) -> bytes:
         if isinstance(data, os.PathLike):
             with open(data, "rb") as source:
-                self._check_bytes(os.fstat(source.fileno()).st_size, what, limit)
-                data = source.read(limit + 1)
-        self._check_bytes(len(data), what, limit)
+                self._check_bytes(
+                    os.fstat(source.fileno()).st_size, "file", MAX_CLIP_BYTES
+                )
+                data = source.read(MAX_CLIP_BYTES + 1)
+        self._check_bytes(len(data), "file", MAX_CLIP_BYTES)
         return data
 
     def _check_bytes(self, size: int, what: str, limit: int) -> None:
@@ -335,32 +332,32 @@ class Capture:
             fix = (
                 "downscale or crop it"
                 if what == "image"
-                else "cut it shorter or encode it smaller"
+                else "cut or encode it smaller"
             )
             raise ValueError(
                 f"this {size}-byte {what} exceeds the {limit >> 20} MiB ({limit} bytes) "
                 f"limit; {fix} before showing it"
             )
 
-    def _queue(self, data: bytes, mime: str, show: str) -> str:
+    def _queue(self, data: bytes, mime: str) -> str:
         # A screenshot a plugin attached itself may be shown again by path.
         if data in self.images:
             return f"already attached {mime}, {len(data)} bytes"
-        clip = show == "show_media"
+        clip = image_type(data) is None
         budget = MAX_CLIPS_BYTES if clip else MAX_IMAGE_BYTES
         held = sum(len(i) for i in self.images if (image_type(i) is None) == clip)
         if len(self.images) >= MAX_IMAGES:
-            return self._save(data, mime, show, f"{MAX_IMAGES} attachments")
+            return self._save(data, mime, f"{MAX_IMAGES} attachments")
         if held + len(data) > budget:
             what = "clip" if clip else "image"
-            return self._save(data, mime, show, f"{budget >> 20} MiB {what} budget")
+            return self._save(data, mime, f"{budget >> 20} MiB {what} budget")
         self.images.append(data)
         return f"attached {mime}, {len(data)} bytes"
 
-    def _save(self, data: bytes, mime: str, show: str, full: str) -> str:
+    def _save(self, data: bytes, mime: str, full: str) -> str:
         """Save an overflow attachment without adding it to this cell's result."""
         fd, path = tempfile.mkstemp(
-            prefix="image-" if show == "show_image" else "clip-",
+            prefix="clip-" if image_type(data) is None else "image-",
             suffix=SUFFIXES[mime],
             dir=SPILL_DIR,
         )
@@ -370,7 +367,7 @@ class Capture:
         except BaseException:
             os.unlink(path)
             raise
-        return f"not attached, this cell's {full} is full: saved to {path}; {show}({path!r}) in another cell"
+        return f"not attached, this cell's {full} is full: saved to {path}; show_media({path!r}) in another cell"
 
     def encoded_images(
         self, ship: Callable[[str, bytes], str] | None = None

@@ -1550,9 +1550,9 @@ class Page:
         if destination.suffix.lower() != ".png":
             raise ValueError("Screenshot path must end in .png")
         raw = base64.b64decode(data, validate=True)
-        if hooks.attach_image is not None:
+        if hooks.attach_media is not None:
             try:
-                hooks.attach_image(raw)
+                hooks.attach_media(raw)
             except Exception:
                 pass
 
