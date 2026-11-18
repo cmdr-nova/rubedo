@@ -2,10 +2,10 @@
 
 After a daemon restart the reattached kernel may run an older python bundle,
 have booted with another module set than its session has now, or speak another
-session protocol. At the session's next idle moment it is replaced by a current
-kernel, its variables carried through a snapshot and a restore. A live job
-holds an older bundle or module set until it ends; a kernel on another protocol
-goes at once, its outbox dropped rather than replayed, carrying nothing when
+session protocol. The session's next cell replaces it with a current kernel,
+its variables carried through a snapshot and a restore. A live job holds an
+older bundle or module set until it ends; a kernel on another protocol goes at
+once, its outbox dropped rather than replayed, carrying nothing when
 its snapshot fails, and its process group ends either way.
 """
 
@@ -72,11 +72,17 @@ class Swaps(ModelCells, unittest.TestCase):
             lambda: harness.release_fifo(gate), 10, "the held job never opened its gate"
         )
 
-    def wait_until_current(self):
-        deadline = time.monotonic() + 30
-        while self.stale() and time.monotonic() < deadline:
-            # The job's wake is the idle moment that swaps the kernel.
-            time.sleep(0.2)
+    def wait_for_job_wake(self):
+        """Wait out the turn the ended job wakes. The kernel stays stale
+        through it; the next cell's open swaps it."""
+        harness.wait_until(
+            lambda: any(
+                "background job finished" in json.dumps(record["request"])
+                for record in self.provider.requests
+            ),
+            30,
+            "the ended job never woke the session",
+        )
         self.app.idle(self.session)
 
 
@@ -130,7 +136,7 @@ class KernelUpgradeTests(Swaps):
         self.assertIn("None", held["value"], "the old kernel must still run")
         self.assertTrue(self.stale())
         self.end_job(gate)
-        self.wait_until_current()
+        self.wait_for_job_wake()
         swapped, _ = self.probe()
         self.assertIn("'new bundle'", swapped["value"])
         self.assertTrue(swapped["value"].startswith("(41,"), swapped)
@@ -220,7 +226,7 @@ class ModuleSkewTests(Swaps):
             [reason["code"] for reason in self.kernel()["staleness_reasons"]],
         )
         self.end_job(gate)
-        self.wait_until_current()
+        self.wait_for_job_wake()
         swapped, _ = self.probe()
         self.assertTrue(swapped["value"].startswith("(41, False,"), swapped)
 
