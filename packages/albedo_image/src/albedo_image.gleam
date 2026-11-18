@@ -10,6 +10,7 @@
 //// a JPEG has its end-of-image marker after the frame header, and WebP's
 //// RIFF size covers the file.
 
+import albedo_image/clip
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
@@ -35,6 +36,21 @@ pub fn inspect(data: String, max_bytes: Int) -> Result(Image, Nil) {
   }
 }
 
+/// clips have no dimensions. width and height are 0.
+pub fn inspect_media(data: String, max_bytes: Int) -> Result(Image, Nil) {
+  use size <- result.try(canonical_size(data, max_bytes))
+  let bytes = decode_base64(data)
+  case header(bytes) {
+    Ok(#(mime, width, height, rest)) ->
+      case complete(mime, rest) {
+        True -> Ok(Image(mime, width, height, size))
+        False -> Error(Nil)
+      }
+    Error(Nil) ->
+      clip.mime(bytes) |> result.map(fn(mime) { Image(mime, 0, 0, size) })
+  }
+}
+
 /// Whether `data` is canonical base64 of `image.bytes` bytes, at most
 /// `max_bytes`, with the header `image` describes. For data checked often,
 /// such as stored rows read on every load: it decodes only a header prefix
@@ -43,6 +59,8 @@ pub fn inspect(data: String, max_bytes: Int) -> Result(Image, Nil) {
 /// past the prefix, so those decode in full.
 pub fn matches(data: String, image: Image, max_bytes: Int) -> Bool {
   case canonical_size(data, max_bytes) {
+    Ok(size) if size == image.bytes && image.width == 0 && image.height == 0 ->
+      clip.kind(decode_base64(prefix(data))) == Ok(image.mime_type)
     Ok(size) if size == image.bytes ->
       header_dimensions(data)
       == Ok(#(image.mime_type, image.width, image.height))
@@ -68,6 +86,13 @@ fn header_dimensions(data: String) -> Result(#(String, Int, Int), Nil) {
         found -> found
       }
     _ -> dimensions(decode_base64(data))
+  }
+}
+
+fn prefix(data: String) -> String {
+  case <<data:utf8>> {
+    <<prefix:bytes-size(header_chars), _:bytes>> -> as_text(prefix)
+    _ -> data
   }
 }
 

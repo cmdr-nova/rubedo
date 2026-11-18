@@ -1,6 +1,7 @@
 //// Each format's header gives its MIME type and dimensions, and an image cut
 //// short or encoded loosely is refused. albedo's kernel reads the same
-//// headers in Python; albedo's parity test holds the two to one answer.
+//// headers in Python; albedo's parity tests hold the two to one answer, for
+//// clips over fixtures from real encoders.
 
 import albedo_image.{Image}
 import gleam/bit_array
@@ -127,5 +128,30 @@ pub fn the_decoded_size_limit_is_inclusive_test() -> Nil {
   assert albedo_image.inspect(bit_array.base64_encode(bytes, True), small)
     == Ok(Image("image/png", 2, 3, small))
   assert albedo_image.inspect(bit_array.base64_encode(bytes, True), small - 1)
+    == Error(Nil)
+}
+
+pub fn a_clip_is_read_only_where_media_may_go_and_matches_when_stored_test() -> Nil {
+  let format = <<1:little-size(16), 1:little-size(16), 8000:little-size(32)>>
+  let format = <<format:bits, 16_000:little-size(32), 2:little-size(16)>>
+  let format = <<format:bits, 16:little-size(16)>>
+  let chunks = <<
+    "fmt ":utf8,
+    16:little-size(32),
+    format:bits,
+    "data":utf8,
+    4:little-size(32),
+    0:size(32),
+  >>
+  let wav = <<"RIFF":utf8, 40:little-size(32), "WAVE":utf8, chunks:bits>>
+  let data = bit_array.base64_encode(wav, True)
+  assert albedo_image.inspect_media(data, limit)
+    == Ok(Image("audio/wav", 0, 0, 48))
+  assert albedo_image.inspect(data, limit) == Error(Nil)
+  assert albedo_image.inspect_media(data, 47) == Error(Nil)
+  assert albedo_image.matches(data, Image("audio/wav", 0, 0, 48), limit)
+  assert !albedo_image.matches(data, Image("audio/mpeg", 0, 0, 48), limit)
+  let cut = <<"RIFF":utf8, 44:little-size(32), "WAVE":utf8, chunks:bits>>
+  assert albedo_image.inspect_media(bit_array.base64_encode(cut, True), limit)
     == Error(Nil)
 }
