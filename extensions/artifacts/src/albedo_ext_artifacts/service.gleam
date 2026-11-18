@@ -197,14 +197,7 @@ fn dispatch(
       )
       use <- bool.lazy_guard(
         path == "" && string.contains(found.entry, "/"),
-        fn() {
-          Ok(redirect(
-            found.entry
-            |> string.split("/")
-            |> list.map(uri.percent_encode)
-            |> string.join("/"),
-          ))
-        },
+        fn() { Ok(redirect(frame.encoded_path(found.entry))) },
       )
       let path = case path, string.ends_with(req.path, "/") {
         "", _ -> found.entry

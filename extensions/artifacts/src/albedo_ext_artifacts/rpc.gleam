@@ -1,6 +1,7 @@
 //// The host calls behind the Python `artifacts` module: uploading files by
 //// hash, saving versions, and reading back what the agent and the page made.
 
+import albedo_ext_artifacts/frame
 import albedo_ext_artifacts/ledger
 import albedo_ext_artifacts/waiting
 import albedo_sdk/rpc
@@ -246,12 +247,7 @@ fn dispatch(
       use id <- result.try(known(id))
       use artifact <- result.try(ledger.get(store, id))
       use found <- result.try(ledger.version(store, id, version))
-      let capability = "/frame/" <> artifact.id <> "." <> artifact.key <> "/"
-      // Without a version, the address that follows the newest.
-      let path = case version {
-        None -> capability <> "latest/"
-        Some(_) -> capability <> int_text(found.version) <> "/" <> found.entry
-      }
+      let path = frame.address(artifact, option.map(version, fn(_) { found }))
       Ok(json.object([#("path", json.string(path))]))
     }
     _ -> Error(ledger.Invalid("unknown host operation"))

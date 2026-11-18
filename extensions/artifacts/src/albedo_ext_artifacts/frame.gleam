@@ -3,10 +3,37 @@
 
 import albedo_ext_artifacts/ledger
 import gleam/bit_array
+import gleam/int
 import gleam/json
 import gleam/list
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import gleam/uri
+
+/// A version's entry address, or the address that follows the latest version.
+pub fn address(
+  artifact: ledger.Artifact,
+  version: Option(ledger.Version),
+) -> String {
+  let root = "/frame/" <> artifact.id <> "." <> artifact.key <> "/"
+  case version {
+    None -> root <> "latest/"
+    Some(version) ->
+      root
+      <> int.to_string(version.version)
+      <> "/"
+      <> encoded_path(version.entry)
+  }
+}
+
+/// Escape a manifest path for an address, preserving its folder separators.
+pub fn encoded_path(path: String) -> String {
+  path
+  |> string.split("/")
+  |> list.map(uri.percent_encode)
+  |> string.join("/")
+}
 
 /// The content type a browser needs for a file, from its extension.
 pub fn content_type(path: String) -> String {
