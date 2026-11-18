@@ -4,7 +4,7 @@
 
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
-use image::{DynamicImage, ImageFormat, ImageReader};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 use std::io::Cursor;
 use webp::{Encoder, WebPConfig};
 
@@ -64,9 +64,7 @@ fn decode_and_resize(bytes: &[u8], edge: u32) -> Result<(ImageFormat, DynamicIma
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
     let format = reader.format().ok_or("not a PNG, JPEG, or WebP image")?;
-    let image = reader
-        .decode()
-        .map_err(|e| format!("cannot decode the image: {e}"))?;
+    let image = decode_oriented(reader).map_err(|e| format!("cannot decode the image: {e}"))?;
     let (width, height) = scaled(image.width(), image.height(), edge);
     let resized = if (width, height) == (image.width(), image.height()) {
         image
@@ -74,6 +72,18 @@ fn decode_and_resize(bytes: &[u8], edge: u32) -> Result<(ImageFormat, DynamicIma
         image.resize_exact(width, height, FilterType::Lanczos3)
     };
     Ok((format, resized))
+}
+
+fn decode_oriented(reader: ImageReader<Cursor<&[u8]>>) -> image::ImageResult<DynamicImage> {
+    let mut decoder = reader.into_decoder()?;
+    // Account for the decoded pixels against the same budget as ImageReader::decode.
+    let mut limits = Limits::default();
+    limits.reserve(decoder.total_bytes())?;
+    decoder.set_limits(limits)?;
+    let orientation = decoder.orientation()?;
+    let mut image = DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    Ok(image)
 }
 
 fn encode_webp(image: &DynamicImage) -> Result<Vec<u8>, String> {
@@ -145,6 +155,33 @@ mod tests {
         assert_eq!((fitted.width, fitted.height), (16383, 1));
         assert_eq!((decoded.width(), decoded.height()), (16383, 1));
         assert_eq!(fit(&input, 16384).unwrap().width, 16384);
+    }
+
+    #[test]
+    fn fitting_a_camera_jpeg_keeps_its_display_orientation() {
+        use image::ImageEncoder;
+
+        let source = ImageBuffer::from_fn(40, 20, |x, _| {
+            let shade: u8 = if x < 20 { 32 } else { 224 };
+            image::Rgb([shade; 3])
+        });
+        let mut jpeg = Vec::new();
+        let mut encoder = JpegEncoder::new_with_quality(&mut jpeg, 90);
+        // A little-endian TIFF IFD containing only EXIF orientation 6 (90° clockwise).
+        encoder
+            .set_exif_metadata(
+                b"II\x2a\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0".to_vec(),
+            )
+            .unwrap();
+        encoder.encode_image(&source).unwrap();
+
+        for fitted in [fit(&jpeg, 20).unwrap(), fit_webp(&jpeg, 20).unwrap()] {
+            let decoded = image::load_from_memory(&fitted.bytes).unwrap().to_rgb8();
+            assert_eq!((fitted.width, fitted.height), (10, 20));
+            assert_eq!(decoded.dimensions(), (10, 20));
+            assert!(decoded.get_pixel(5, 2)[0] < 128);
+            assert!(decoded.get_pixel(5, 17)[0] > 128);
+        }
     }
 
     #[test]
