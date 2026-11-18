@@ -1514,6 +1514,10 @@ fn gated_selection(
       let _ = refusal()
       False
     },
+    session_allows: fn(_, _, _) {
+      let _ = refusal()
+      False
+    },
     raised_caps: fn() {
       let _ = refusal()
       []

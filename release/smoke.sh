@@ -43,6 +43,9 @@ if [ -e /dev/fuse ]; then fuse=(--device /dev/fuse --cap-add SYS_ADMIN); fi
     kernel_python="$(tr "\0" "\n" </proc/$pid/environ | sed -n "s/^ALBEDO_KERNEL_PYTHON=//p")"
     test -n "$kernel_python"
     "$kernel_python" -I -c "import dill; assert dill.loads(dill.dumps(lambda value: value + 1))(41) == 42"
+    # Load the shipped Node runtime and Photon SDK without opening a connection.
+    release_root="$(dirname "$(dirname "$(dirname "$kernel_python")")")"
+    PHOTON_TOKEN=smoke PHOTON_ADDRESS=localhost:443 "$release_root/bin/albedo-photon" </dev/null
     albedo daemon --stop
     for _ in $(seq 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
     if kill -0 "$pid" 2>/dev/null; then echo "daemon $pid still running"; exit 1; fi

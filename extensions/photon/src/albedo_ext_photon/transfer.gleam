@@ -1,0 +1,18 @@
+import albedo_sdk/transfer.{Excluded}
+
+pub fn adapter() -> transfer.Adapter {
+  transfer.declare("photon", [], [
+    Excluded(
+      "photon_checkpoints",
+      "The checkpoint belongs to this daemon's configured Photon connection. A new pairing starts at the current head.",
+    ),
+    Excluded(
+      "photon_messages",
+      "Message GUIDs authorize replies on the source daemon's pairing.",
+    ),
+    Excluded(
+      "photon_replies",
+      "Reply reservations and provider receipts belong to the source daemon that submitted each send.",
+    ),
+  ])
+}

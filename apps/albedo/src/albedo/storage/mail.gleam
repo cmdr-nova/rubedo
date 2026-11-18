@@ -54,9 +54,6 @@ pub type Delivery =
 pub type Letter =
   mail_value.Letter
 
-/// The largest body, matching the largest chat message.
-const body_limit = 1_048_576
-
 const schema =
   "
 CREATE TABLE IF NOT EXISTS mail (
@@ -604,7 +601,7 @@ pub fn check(
   recipient: String,
 ) -> Result(Nil, String) {
   let empty = string.trim(body) == ""
-  let oversize = string.byte_size(body) > body_limit
+  let oversize = string.byte_size(body) > input.max_body_bytes
   case empty, oversize, sender == Some(recipient) {
     True, _, _ -> Error("mail body is empty")
     _, True, _ ->

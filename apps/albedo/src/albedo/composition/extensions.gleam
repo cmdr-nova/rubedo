@@ -35,6 +35,7 @@ import albedo_ext_opencode_zen
 import albedo_ext_paperclips
 import albedo_ext_perplexity
 import albedo_ext_persistent_agent
+import albedo_ext_photon
 import albedo_ext_proxy
 import albedo_ext_remote
 import albedo_ext_rolling
@@ -129,6 +130,7 @@ pub fn declared() -> Config {
       albedo_ext_proxy.extension(),
       albedo_ext_webhooks.extension(),
       albedo_ext_discord.extension(),
+      albedo_ext_photon.extension(),
       albedo_ext_hooks.extension(),
       albedo_ext_warm.extension(),
       albedo_ext_exa.extension(),

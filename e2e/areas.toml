@@ -1,6 +1,11 @@
 # Ordered path-to-E2E mapping for the local fast gate. First matching rule wins.
 # An unmapped daemon change uses the smoke set in e2e/e2e_select.py.
 [areas]
+"extensions/photon/*" = ["photon_test.py"]
+"tools/photon/*" = ["photon_test.py"]
+"e2e/fixtures/photon/*" = ["photon_test.py"]
+"python/albedo_photon.py" = ["photon_test.py"]
+"python/albedo_plugins/photon.py" = ["photon_test.py"]
 # Specific core owners precede subsystem defaults; fnmatch * also spans /.
 "apps/albedo/src/albedo/storage/migrations/session_titles.gleam" = [
   "session_name_test.py",

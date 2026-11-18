@@ -6,6 +6,7 @@
   beamPackages,
   rebar3,
   kernelPython,
+  photon,
   bash,
   coreutils,
   ripgrep,
@@ -68,7 +69,7 @@ in
         --add-flags "$out/lib/albedo/entrypoint.sh run" \
         --set-default ALBEDO_BUILD $out/bin/albedo-daemon \
         --set ALBEDO_KERNEL_PYTHON ${kernelPython}/bin/python3 \
-        --prefix PATH : ${lib.makeBinPath [erlang kernelPython bash coreutils ripgrep render chrome-headless-shell]} \
+        --prefix PATH : ${lib.makeBinPath [erlang photon kernelPython bash coreutils ripgrep render chrome-headless-shell]} \
         --suffix PATH : ${lib.makeBinPath [openssh]}
       runHook postInstall
     '';

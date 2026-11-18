@@ -379,5 +379,6 @@ column. Later startups retain existing queue positions. See
 - [Session attachment](sessions.md)
 - [Agents](agent-sessions.md)
 - [Webhooks](webhooks.md)
+- [Photon iMessage](photon.md)
 - [Discord](discord.md)
 - [Plugins](plugins.md)

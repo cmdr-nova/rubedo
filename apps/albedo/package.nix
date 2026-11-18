@@ -15,6 +15,7 @@
       package = pkgs.callPackage ./shipment.nix {
         inherit beamPackages gleam;
         kernelPython = config.packages.albedo-kernel-python;
+        photon = config.packages.albedo-photon;
         rebar3 = gleamRebar3;
         inherit (config.packages) chrome-headless-shell render usageCore;
       };

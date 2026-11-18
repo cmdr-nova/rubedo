@@ -15,10 +15,10 @@ hold(Bot) ->
     {state, _Store, _Inbox, _Invalidate, _Enabled, _Subject, Bots, _ManagerGeneration} = sys:get_state(
         Manager
     ),
-    {live, _Token, _Route, {some, {bot, Reader, _Commands}}, _Generation, _Status, _Failures,
-        _RetryAt, _Fatal} = maps:get(
+    {live, _Token, _Route, {some, Helper}, _Generation, _Status, _Failures, _RetryAt, _Fatal} = maps:get(
         Bot, Bots
     ),
+    Reader = 'albedo_sdk@helper_port':pid(Helper),
     Parent = self(),
     Holder = spawn(fun() ->
         true = erlang:suspend_process(Reader),

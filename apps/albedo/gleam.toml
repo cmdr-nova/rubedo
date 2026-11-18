@@ -42,6 +42,7 @@ albedo_ext_codex = { path = "../../extensions/codex" }
 albedo_ext_colab = { path = "../../extensions/colab" }
 albedo_ext_commands = { path = "../../extensions/commands" }
 albedo_ext_cua = { path = "../../extensions/cua" }
+albedo_ext_photon = { path = "../../extensions/photon" }
 albedo_ext_discord = { path = "../../extensions/discord" }
 albedo_ext_exa = { path = "../../extensions/exa" }
 albedo_ext_files = { path = "../../extensions/files" }

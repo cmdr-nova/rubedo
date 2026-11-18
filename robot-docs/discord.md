@@ -55,8 +55,10 @@ a bot whose route changed.
 owns bot processes and reconciles their state.
 [`albedo_discord.py`](../python/albedo_discord.py) implements the helper
 process. [`port.gleam`](../extensions/discord/src/albedo_ext_discord/port.gleam)
-runs one reader process per bot that owns the helper's port, its line framing,
-and its request IDs. It opens the helper through `open_python` in
+uses the shared
+[helper port](../packages/albedo_sdk/src/albedo_sdk/helper_port.gleam) to run
+one reader process per bot that owns the helper's port, its line framing, and
+its request IDs. It opens the helper through `open_python` in
 [`sdk/host_resources`](../packages/albedo_sdk/src/albedo_sdk/host_resources.gleam),
 with the bot's credentials added to the daemon's trusted environment and line
 framing, and writes and closes it through
@@ -74,9 +76,10 @@ interface boundary rather than isolation: Erlang code that enumerates registered
 names can still find the manager. Do not do that outside test probes. Each
 store's startup starts its own manager.
 
-[`owner.gleam`](../extensions/discord/src/albedo_ext_discord/owner.gleam) runs
-the manager's supervisor in an owner process and registers the owner's stop with
-`store.stop_before_close`. Startup succeeds only after the manager has
+The shared
+[supervisor owner](../packages/albedo_sdk/src/albedo_sdk/supervisor_owner.gleam)
+runs the manager's supervisor in an owner process and registers the owner's stop
+with `store.stop_before_close`. Startup succeeds only after the manager has
 initialized and the store has accepted that registration. A failed startup
 returns only after the owner has stopped the supervisor. At store close the stop
 returns once the supervisor and the manager have terminated. A startup failure

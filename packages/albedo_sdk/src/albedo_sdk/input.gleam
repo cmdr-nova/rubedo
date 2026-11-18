@@ -11,6 +11,9 @@ import albedo_sdk/letter.{type Delivery, type Kind}
 import albedo_sdk/storage
 import sqlight
 
+/// Maximum UTF-8 byte size of a posted inbox body.
+pub const max_body_bytes = 1_048_576
+
 pub type From {
   /// The person the session works for.
   Person

@@ -181,6 +181,12 @@ pub fn capability(
     enabled_by_default: fn(name) {
       list.contains(defaults_among(strategies, default_enabled), name)
     },
+    session_allows: fn(db, session, name) {
+      case overrides(db, session) {
+        Ok(choices) -> !list.contains(choices, #(name, False))
+        Error(_) -> False
+      }
+    },
     raised_caps:,
     raise_cap:,
   )

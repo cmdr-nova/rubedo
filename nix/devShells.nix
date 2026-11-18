@@ -29,6 +29,7 @@ _: {
           beamPackages.erlang
           (beamPackages.rebar3WithPlugins {plugins = [beamPackages.pc];})
           config.packages.albedo-lint
+          config.packages.albedo-photon
           config.packages.chrome-headless-shell
           config.packages.tg
         ]

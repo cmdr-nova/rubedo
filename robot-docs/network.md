@@ -45,10 +45,10 @@ reachable from the machine that connects.
 }
 ```
 
-The service ids are `discord`, `colab`, `mcp`, `models` (the models.dev
-catalog), and each provider or search extension's id, such as `claude`, `codex`,
-`openai`, or `exa`; an unknown id is refused. Tool jobs, SSH commands, and the
-browser opened for OAuth are not routed.
+The service ids are `photon`, `discord`, `colab`, `mcp`, `models` (the
+models.dev catalog), and each provider or search extension's id, such as
+`claude`, `codex`, `openai`, or `exa`; an unknown id is refused. Tool jobs, SSH
+commands, and the browser opened for OAuth are not routed.
 
 ## Failures
 
@@ -104,6 +104,8 @@ The Discord helper and Colab's SSH bridge get the route as
 
 - [Persisted settings](settings.md)
 - [Provider requests](provider-requests.md)
+- [Photon iMessage](photon.md) requires a direct route. A proxy route pauses the
+  connection.
 - [Discord](discord.md)
 - [Colab](colab.md)
 - [MCP](mcp.md)

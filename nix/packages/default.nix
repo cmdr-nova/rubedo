@@ -10,6 +10,7 @@
     tg = pkgs.callPackage "${inputs.tg}/nix/tg.nix" {};
     daemon = config.packages.albedo-server;
     web = pkgs.callPackage ./web.nix {};
+    photon = pkgs.callPackage ./photon.nix {};
     tui = pkgs.callPackage ./tui.nix {inherit daemon;};
     albedo = pkgs.callPackage ./albedo.nix {
       inherit tui daemon web render usageCore;
@@ -18,6 +19,7 @@
     packages = {
       inherit chrome-headless-shell render usageCore albedo tg;
       albedo-client = tui;
+      albedo-photon = photon;
       albedo-web = web;
       inherit daemon;
       default = albedo;

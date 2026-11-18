@@ -52,6 +52,8 @@ const sdk = "packages/albedo_sdk/src/albedo_sdk/"
 
 const discord_manager = "extensions/discord/src/albedo_ext_discord/manager.gleam"
 
+const photon_manager = "extensions/photon/src/albedo_ext_photon/manager.gleam"
+
 const clock = "packages/albedo_clock/src/albedo_clock.gleam"
 
 const memo = "packages/albedo_process/src/albedo_process/memo.gleam"
@@ -71,6 +73,18 @@ const http_pool = "packages/albedo_http/src/albedo_http/pool.gleam"
 
 /// Reviewed uses that hand out no daemon or extension behavior.
 pub const reviewed = [
+  Allowed(
+    photon_manager,
+    "gleam/otp/actor.named",
+    HandleName,
+    "registers the manager under its per-store handle's fresh name",
+  ),
+  Allowed(
+    photon_manager,
+    "gleam/erlang/process.named_subject",
+    HandleName,
+    "the Photon tool route captures the manager handle across supervisor restarts",
+  ),
   Allowed(
     sdk
     <> "accounts.gleam",

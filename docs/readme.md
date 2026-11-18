@@ -7,6 +7,7 @@ Start with the [project README](../README.md) for installation and basic usage.
 - [Install](install.md): with Nix or from source, then the first run.
 - [Web client](web.md): open the canvas in a browser and reach it from your
   other devices.
+- [iMessage](photon.md): text a session through Photon.
 - [Discord](discord.md): connect a Discord bot, configure channels and mentions,
   and manage DM requests.
 - [Webhooks](webhooks.md): accept signed HTTP webhooks, verify signatures, and

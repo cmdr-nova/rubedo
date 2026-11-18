@@ -32,7 +32,7 @@ There are no prebuilt packages yet, so this builds from source. You need:
 - [Gleam](https://gleam.run) 1.19 or newer, with Erlang/OTP 29
 - [Go](https://go.dev) 1.26 or newer
 - Python 3.11 or newer and `uv`
-- Node.js, only for the [web client](web.md)
+- Node.js for the [web client](web.md) or [Photon iMessage](photon.md)
 
 ```sh
 git clone https://tangled.org/okami.mom/albedo

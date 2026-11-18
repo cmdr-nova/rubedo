@@ -33,7 +33,7 @@
         # pyproject.nix's launcher rewrites argv[0] to pythonX.Y. Use CPython's
         # normal venv link so named processes retain their role and prefix.
         ln -sfn "${python.interpreter}" "$out/bin/${python.executable}"
-        for role in bridge colab discord hook kernel pty signal spare ssh verifier watchdog zygote; do
+        for role in bridge colab discord hook kernel photon-bridge pty signal spare ssh verifier watchdog zygote; do
           ln -s python3 "$out/bin/albedo-$role"
         done
       '';
