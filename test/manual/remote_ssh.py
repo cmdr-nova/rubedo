@@ -1,4 +1,4 @@
-"""Opt-in: a real ssh target end to end. Needs key auth and python3 remotely.
+"""Opt-in: a real ssh target end to end. Needs working SSH key authentication.
 
     python3 test/manual/remote_ssh.py [user@host]
 

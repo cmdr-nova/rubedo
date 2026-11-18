@@ -5,7 +5,7 @@
   gleam,
   beamPackages,
   rebar3,
-  python311,
+  kernelPython,
   bash,
   coreutils,
   ripgrep,
@@ -25,7 +25,12 @@
       ../../apps/albedo/src
       ../../vendor
       workspace.sources
-      (lib.fileset.fileFilter (file: !file.hasExt "pyc") ../../python)
+      (lib.fileset.difference
+        (lib.fileset.fileFilter (file: !file.hasExt "pyc") ../../python)
+        (lib.fileset.unions [
+          ../../python/package.nix
+          (lib.fileset.maybeMissing ../../python/.venv)
+        ]))
       (lib.fileset.fileFilter (file: !file.hasExt "pyc") ../../apps/albedo/priv)
     ];
   };
@@ -54,7 +59,7 @@ in
       # Kernels import this python from the read-only store, where Python
       # cannot cache bytecode, so each would compile it again (megabytes per
       # kernel). Hash-checked, because the store resets every mtime.
-      ${python311}/bin/python3 -m compileall -q --invalidation-mode checked-hash \
+      ${kernelPython}/bin/python3 -m compileall -q --invalidation-mode checked-hash \
         $out/lib/albedo/albedo/priv/python
       mkdir -p $out/lib/albedo/albedo/priv/bin
       ln -s ${render}/bin/albedo-render $out/lib/albedo/albedo/priv/bin/albedo-render
@@ -62,7 +67,8 @@ in
       makeWrapper $out/lib/albedo/albedo/priv/bin/albedo-daemon $out/bin/albedo-daemon \
         --add-flags "$out/lib/albedo/entrypoint.sh run" \
         --set-default ALBEDO_BUILD $out/bin/albedo-daemon \
-        --prefix PATH : ${lib.makeBinPath [erlang python311 bash coreutils ripgrep render chrome-headless-shell]} \
+        --set ALBEDO_KERNEL_PYTHON ${kernelPython}/bin/python3 \
+        --prefix PATH : ${lib.makeBinPath [erlang kernelPython bash coreutils ripgrep render chrome-headless-shell]} \
         --suffix PATH : ${lib.makeBinPath [openssh]}
       runHook postInstall
     '';

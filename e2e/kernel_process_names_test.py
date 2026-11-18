@@ -50,17 +50,28 @@ class ProcessNameTests(ModelCells, unittest.TestCase):
             method="DELETE",
             headers={"If-Match": validator},
         ).close()
-        listing = subprocess.check_output(["ps", "-axo", "pid=,command="], text=True)
-        helpers = [
-            int(line.split(None, 1)[0])
-            for line in listing.splitlines()
-            if str(self.app.home / "bin" / "albedo-signal") in line
-            and "albedo_signal.py" in line
-        ]
+        listing = subprocess.check_output(
+            ["ps", "-axo", "pid=,ppid=,command="], text=True
+        )
+        parents: dict[int, int] = {}
+        helpers = []
+        for line in listing.splitlines():
+            pid_text, parent_text, command = line.split(None, 2)
+            child = int(pid_text)
+            parents[child] = int(parent_text)
+            if "albedo_signal.py --serve" in command:
+                helpers.append(child)
+        daemon = self.app.connection["pid"]
+
+        def belongs_to_daemon(child: int) -> bool:
+            while child > 1 and child in parents and child != daemon:
+                child = parents[child]
+            return child == daemon
+
+        helpers = [pid for pid in helpers if belongs_to_daemon(pid)]
         self.assertEqual(len(helpers), 1, listing)
         self.assertEqual(process_name(helpers[0]), "albedo-signal")
         print("signal comm:", process_name(helpers[0]))
-        self.assertTrue((self.app.home / "bin" / "albedo-kernel").is_symlink())
 
     def test_unwritable_alias_directory_keeps_kernel_launch_working(self):
         def prepare(app):

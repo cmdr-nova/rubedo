@@ -11,7 +11,6 @@ import albedo_bytes/scalars
 import albedo_clock
 import albedo_file
 import albedo_file/info as file_info
-import albedo_sdk/hosts
 import albedo_sdk/location
 import albedo_sdk/settings
 import gleam/bit_array
@@ -48,7 +47,12 @@ fn mirrored(mirror: String) -> Bool {
 /// The directory to read `workspace`'s project files from, or why there is
 /// none right now (a host out of reach), which the readers report as a
 /// warning while the home directories still count.
-pub fn readable(workspace: String) -> Result(String, String) {
+/// Use the running kernel's installed bundle when recorded, so preparation
+/// can read project inputs without provisioning another environment.
+pub fn readable(
+  workspace: String,
+  run_dir: Option(String),
+) -> Result(String, String) {
   case location.parse(workspace) {
     Ok(location.Remote(path:, ..) as at) -> {
       use target <- result.try(
@@ -57,7 +61,7 @@ pub fn readable(workspace: String) -> Result(String, String) {
       let mirror = settings.home() <> "/mirror/" <> mirror_name(workspace)
       case fresh(mirror, fresh_ms) {
         True -> Ok(mirror)
-        False -> refresh(target, path, mirror)
+        False -> refresh(target, path, mirror, run_dir)
       }
     }
     _ -> Ok(workspace)
@@ -70,16 +74,14 @@ fn refresh(
   target: String,
   path: String,
   mirror: String,
+  run_dir: Option(String),
 ) -> Result(String, String) {
-  use host <- result.try(
-    ssh.ready(target, 10_000) |> result.map_error(hosts.describe(target, _)),
-  )
   let request =
     json.object([
       #("route", json.string("project")),
       #("dir", json.string(path)),
     ])
-  use answer <- result.try(ssh.gather(host, request, 20_000))
+  use answer <- result.try(ssh.gather_project(target, run_dir, request, 20_000))
   let decoder = {
     use directory <- decode.field("directory", decode.bool)
     use files <- decode.optional_field(

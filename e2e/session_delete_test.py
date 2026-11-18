@@ -295,7 +295,7 @@ STUBBORN = (
 )
 
 
-# exclusive: cold boots without spares or the zygote, through a user site hook
+# exclusive: cold boots without spares or the zygote, through an interpreter startup hook
 @exclusive
 class KernelDeleteTests(unittest.TestCase):
     gate: Path
@@ -312,18 +312,13 @@ class KernelDeleteTests(unittest.TestCase):
         self.addCleanup(self.provider.close)
 
         def prepare(app):
-            base = app.root / "userbase"
-            for site in ["lib/python/site-packages"] + [
-                f"lib/python3.{minor}/site-packages" for minor in range(9, 16)
-            ]:
-                (base / site).mkdir(parents=True)
-                (base / site / "usercustomize.py").write_text(BOOT_GATE)
+            hooks = app.root / "boot-hook"
+            hooks.mkdir()
+            (hooks / "sitecustomize.py").write_text(BOOT_GATE)
             self.gate = app.root / "boot-gate"
             self.gate.write_text("held")
-            # The nix dev shell turns the user site off.
-            app.env.pop("PYTHONNOUSERSITE", None)
             app.env.update(
-                PYTHONUSERBASE=str(base),
+                PYTHONPATH=str(hooks),
                 TEST_KERNEL_BOOT_GATE=str(self.gate),
                 ALBEDO_KERNEL_SPARES="0",
                 ALBEDO_KERNEL_ZYGOTE="0",

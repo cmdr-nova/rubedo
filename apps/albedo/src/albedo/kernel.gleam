@@ -125,14 +125,6 @@ pub type Outcome {
   )
 }
 
-/// A remote workspace's host as a boot finds it: probed now, or out of reach
-/// and known only by name, which still lets a recorded kernel be attached
-/// once ssh is back.
-type Reach {
-  Probed(Remote)
-  Unprobed(target: String)
-}
-
 fn start_native(boot: driver.Boot) -> Result(Kernel, Error) {
   driver.start(boot) |> result.map_error(from_driver)
 }
@@ -435,7 +427,13 @@ pub fn stop_recorded_instance(
   store: store.Store,
   record: link.Record,
 ) -> Result(Nil, String) {
-  let remote = case location.parse(record.cwd) {
+  use remote <- result.try(recorded_remote(record))
+  use _ <- result.try(stop_recorded_native(record, remote))
+  link.forget(store, record)
+}
+
+fn recorded_remote(record: link.Record) -> Result(Option(Remote), String) {
+  case location.parse(record.cwd) {
     Ok(location.Remote(..) as at) -> {
       use target <- result.try(
         location.ssh_target(at)
@@ -445,15 +443,12 @@ pub fn stop_recorded_instance(
         string.split_once(record.run_dir, remote_runs <> "/")
         |> result.replace_error("invalid recorded remote run directory"),
       )
-      ssh.offline(target, home)
+      ssh.offline(target, home, Some(record.run_dir))
       |> result.map(fn(commands) { Some(Remote(commands, target)) })
     }
     Ok(location.Local(_)) -> Ok(None)
     Error(_) -> Error("invalid recorded kernel location")
   }
-  use remote <- result.try(remote)
-  use _ <- result.try(stop_recorded_native(record, remote))
-  link.forget(store, record)
 }
 
 /// End the kernels orphaned for at least the idle limit (scaled like the
@@ -471,7 +466,10 @@ pub fn reap_orphans(store: store.Store, idle_ms: Int) -> Nil {
     case surplus || now - orphaned_at >= limit {
       False -> Nil
       True -> {
-        let stopped = stop_recorded_native(record, None)
+        let stopped = {
+          use remote <- result.try(recorded_remote(record))
+          stop_recorded_native(record, remote)
+        }
         io.println_error(
           "kernel orphan "
           <> record.kernel
@@ -675,15 +673,13 @@ fn open_inner(
     reconcile_stages(store, session) |> result.map_error(Unavailable),
   )
   let wanted = modules
-  use #(modules, runs, boot) <- result.try(booter_with_spare(
-    store,
-    cwd,
-    host,
-    modules,
-    spare,
-    paths(),
-  ))
-  case reattach(store, session, cwd, modules, boot) {
+  use #(python, bridge) <- result.try(paths())
+  let encoded = json.to_string(json.array(modules, json.string))
+  case
+    reattach(store, session, cwd, encoded, fn(record) {
+      attach(store, record, host, encoded, python, bridge)
+    })
+  {
     Ok(kernel) -> Ok(#(kernel, Attached))
     Error(Nil) -> {
       // Read first: the new kernel's record clears what these hold.
@@ -699,6 +695,14 @@ fn open_inner(
       let booted = fn(value: #(Kernel, link.Record), fallback) {
         #(value.0, Booted(lost_jobs, loss_reason, unreachable, fallback))
       }
+      use #(modules, runs, boot) <- result.try(booter_with_spare(
+        store,
+        cwd,
+        host,
+        modules,
+        spare,
+        Ok(#(python, bridge)),
+      ))
       case boot_fresh(store, session, cwd, modules, runs, boot, False) {
         Ok(value) -> Ok(booted(value, None))
         Error(Unavailable(reason)) as failed ->
@@ -739,14 +743,7 @@ fn fallback_booter(
   cwd: String,
   host: fn(String, Dynamic) -> String,
   modules: List(String),
-) -> Result(
-  #(
-    String,
-    Result(String, Error),
-    fn(link.Record, Bool) -> Result(Kernel, Error),
-  ),
-  Nil,
-) {
+) -> Result(#(String, String, fn(link.Record) -> Result(Kernel, Error)), Nil) {
   case location.parse(cwd) {
     Ok(location.Remote(..)) -> Error(Nil)
     _ -> {
@@ -755,12 +752,12 @@ fn fallback_booter(
         booter_with_spare(store, cwd, host, modules, None, Ok(found))
         |> result.replace_error(Nil),
       )
-      #(modules, runs, fn(record: link.Record, fresh) {
+      #(modules, runs, fn(record: link.Record) {
         use _ <- result.try(
           python_tree.claim(found.1, record.run_dir)
           |> result.map_error(Unavailable),
         )
-        boot(record, fresh)
+        boot(record)
       })
     }
   }
@@ -786,11 +783,10 @@ fn boot_fresh(
   session: String,
   cwd: String,
   modules: String,
-  runs: Result(String, Error),
-  boot: fn(link.Record, Bool) -> Result(Kernel, Error),
+  runs: String,
+  boot: fn(link.Record) -> Result(Kernel, Error),
   staged: Bool,
 ) -> Result(#(Kernel, link.Record), Error) {
-  use runs <- result.try(runs)
   let kernel = scalars.take(ids.random_hex(16), 16)
   let record =
     link.Record(
@@ -810,7 +806,7 @@ fn boot_fresh(
     }
     |> result.map_error(Unavailable),
   )
-  case boot(record, True) {
+  case boot(record) {
     Ok(kernel) -> Ok(#(kernel, record))
     Error(error) -> {
       let cleanup = {
@@ -839,9 +835,14 @@ pub fn resume(
   host: fn(String, Dynamic) -> String,
   modules: List(String),
 ) -> Option(Kernel) {
-  case booter(store, cwd, host, modules) {
-    Ok(#(modules, _, boot)) ->
-      reattach(store, session, cwd, modules, boot) |> option.from_result
+  case paths() {
+    Ok(#(python, bridge)) -> {
+      let modules = json.to_string(json.array(modules, json.string))
+      reattach(store, session, cwd, modules, fn(record) {
+        attach(store, record, host, modules, python, bridge)
+      })
+      |> option.from_result
+    }
     Error(_) -> None
   }
 }
@@ -854,7 +855,7 @@ pub fn recorded(store: store.Store) -> List(#(String, String)) {
   |> list.map(fn(record) { #(record.session, record.cwd) })
 }
 
-/// How to start or attach to a kernel for this workspace and module set,
+/// How to start a fresh kernel for this workspace and module set,
 /// with the modules as the record stores them and the directory new run
 /// directories go under (an error when a fresh kernel can't boot there now).
 fn booter(
@@ -862,14 +863,7 @@ fn booter(
   cwd: String,
   host: fn(String, Dynamic) -> String,
   modules: List(String),
-) -> Result(
-  #(
-    String,
-    Result(String, Error),
-    fn(link.Record, Bool) -> Result(Kernel, Error),
-  ),
-  Error,
-) {
+) -> Result(#(String, String, fn(link.Record) -> Result(Kernel, Error)), Error) {
   booter_with_spare(store, cwd, host, modules, None, paths())
 }
 
@@ -880,39 +874,58 @@ fn booter_with_spare(
   modules: List(String),
   spare: Option(Spare),
   paths: Result(#(String, String), Error),
-) -> Result(
-  #(
-    String,
-    Result(String, Error),
-    fn(link.Record, Bool) -> Result(Kernel, Error),
-  ),
-  Error,
-) {
+) -> Result(#(String, String, fn(link.Record) -> Result(Kernel, Error)), Error) {
   use #(python, bridge) <- result.try(paths)
-  use #(path, runs, reach) <- result.try(place(cwd))
+  use #(path, runs, remote) <- result.try(fresh_place(cwd))
   let modules = json.to_string(json.array(modules, json.string))
   Ok(
-    #(modules, runs, fn(record: link.Record, fresh) {
-      use remote <- result.try(reached(reach, record))
-      start_native(driver.Boot(
-        owner: store.owner(store),
-        python: python,
-        bridge: bridge,
-        cwd: path,
-        host: host,
-        modules: modules,
-        link: link.bind(store, record),
-        run_dir: record.run_dir,
-        kernel: record.kernel,
-        token: record.token,
-        grace: grace(),
-        out_seq: record.out_seq,
-        owned: record.owned,
-        fresh: fresh,
-        remote: remote,
-        spare: spare,
-      ))
+    #(modules, runs, fn(record) {
+      let boot = recorded_boot(store, record, host, modules, python, bridge)
+      start_native(driver.Boot(..boot, cwd: path, remote:, spare:, fresh: True))
     }),
+  )
+}
+
+fn attach(
+  store: store.Store,
+  record: link.Record,
+  host: fn(String, Dynamic) -> String,
+  modules: String,
+  python: String,
+  bridge: String,
+) -> Result(Kernel, Error) {
+  use remote <- result.try(
+    recorded_remote(record) |> result.map_error(Unavailable),
+  )
+  let boot = recorded_boot(store, record, host, modules, python, bridge)
+  start_native(driver.Boot(..boot, remote:))
+}
+
+fn recorded_boot(
+  store: store.Store,
+  record: link.Record,
+  host: fn(String, Dynamic) -> String,
+  modules: String,
+  python: String,
+  bridge: String,
+) -> driver.Boot {
+  driver.Boot(
+    owner: store.owner(store),
+    python: python,
+    bridge: bridge,
+    cwd: record.cwd,
+    host: host,
+    modules: modules,
+    link: link.bind(store, record),
+    run_dir: record.run_dir,
+    kernel: record.kernel,
+    token: record.token,
+    grace: grace(),
+    out_seq: record.out_seq,
+    owned: record.owned,
+    fresh: False,
+    remote: None,
+    spare: None,
   )
 }
 
@@ -923,12 +936,12 @@ fn reattach(
   session: String,
   cwd: String,
   modules: String,
-  boot: fn(link.Record, Bool) -> Result(Kernel, Error),
+  boot: fn(link.Record) -> Result(Kernel, Error),
 ) -> Result(Kernel, Nil) {
   case link.find(store, session) {
     None -> Error(Nil)
     Some(record) ->
-      case boot(record, False) {
+      case boot(record) {
         // Gone: no kernel at its socket, or one that refused its token. The
         // port owner forgets what it found gone. Any other failure proves
         // nothing, so the record stays for the kernel's next attach.
@@ -964,62 +977,29 @@ fn reattach(
   }
 }
 
-/// Where a workspace's kernel runs: the directory it starts in, the root
-/// its run directories go under, and the host when that is not this
-/// machine. A remote host is probed (or its recent probe reused) first, so
-/// the bundle is staged there before the bridge needs it. A host out of
-/// reach still lets a recorded kernel be attached; only a fresh boot needs
-/// it now, and one that can never run a kernel refuses outright.
-fn place(
+/// Provision a remote environment only when starting a new kernel.
+fn fresh_place(
   cwd: String,
-) -> Result(#(String, Result(String, Error), Option(Reach)), Error) {
+) -> Result(#(String, String, Option(Remote)), Error) {
   case location.parse(cwd) {
     Ok(location.Remote(path:, ..) as at) -> {
       use target <- result.try(
         location.ssh_target(at)
         |> result.replace_error(Invalid("not a remote location")),
       )
-      case ssh.ready(target, ssh.boot_wait_ms) {
-        Ok(host) -> {
-          let remote = Remote(host.commands, target)
-          Ok(#(path, Ok(host.home <> remote_runs), Some(Probed(remote))))
-        }
-        Error(hosts.Unsupported(_) as failure) ->
-          Error(Unavailable(hosts.describe(target, failure)))
-        Error(failure) -> {
-          let fresh = Error(Unavailable(hosts.describe(target, failure)))
-          Ok(#(path, fresh, Some(Unprobed(target))))
-        }
-      }
-    }
-    _ -> Ok(#(cwd, Ok(settings.home() <> "/run"), None))
-  }
-}
-
-/// Run directories under a remote home.
-const remote_runs = "/.albedo-remote/run"
-
-/// The remote a boot uses. A host out of reach is rebuilt from the record:
-/// its run directory names the home, so the commands need no probe, and
-/// the port owner keeps trying until ssh is back.
-fn reached(
-  reach: Option(Reach),
-  record: link.Record,
-) -> Result(Option(Remote), Error) {
-  case reach {
-    None -> Ok(None)
-    Some(Probed(remote)) -> Ok(Some(remote))
-    Some(Unprobed(target)) -> {
-      use #(home, _) <- result.try(
-        string.split_once(record.run_dir, remote_runs <> "/")
-        |> result.replace_error(Unavailable("can't reach " <> target)),
+      use host <- result.try(
+        ssh.ready(target, ssh.boot_wait_ms)
+        |> result.map_error(fn(failure) {
+          Unavailable(hosts.describe(target, failure))
+        }),
       )
-      ssh.offline(target, home)
-      |> result.map(fn(commands) { Some(Remote(commands, target)) })
-      |> result.map_error(Unavailable)
+      Ok(#(path, host.home <> remote_runs, Some(Remote(host.commands, target))))
     }
+    _ -> Ok(#(cwd, settings.home() <> "/run", None))
   }
 }
+
+const remote_runs = "/.albedo-remote/run"
 
 /// Whether the session has a kernel on record, which a turn may wait to
 /// attach to again even while its host is out of reach.

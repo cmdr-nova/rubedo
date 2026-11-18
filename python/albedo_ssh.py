@@ -7,7 +7,7 @@ that needs a passphrase, a second factor or a new host key answers
 `needs_auth`, and the tui opens the master in the terminal instead.
 
     albedo_ssh.py probe <[user@]host>
-    albedo_ssh.py commands <[user@]host> <home>
+    albedo_ssh.py commands <[user@]host> <home> [<run_dir>]
     albedo_ssh.py hosts
 
 `probe` prints `{"step": "staging"}` on a line of its own before it copies
@@ -15,14 +15,16 @@ the bundle over, so a waiting client can say so, then one JSON object:
 `{state, detail, os, arch, home, cpus, python}` and, once the home is known,
 the `commands` answer: `{argv, control, bundle, bridge, signal, remove,
 gather, relay, auth_sock}`, the complete remote commands the daemon runs there.
-state is ready, needs_auth, unreachable or unsupported. A ready probe has checked python >= 3.11 and staged the content-hashed bundle
-under `~/.albedo-remote/<digest>`. `commands` needs no network, for a host
-known only from a kernel's record while ssh is down. `hosts` lists the `Host`
+state is ready, needs_auth, unreachable or unsupported. A ready probe has prepared
+Python and staged the content-hashed bundle under `~/.albedo-remote/<digest>`.
+`commands` needs no network. It uses helpers already uploaded to the host,
+including bundles staged before managed environments. `hosts` lists the `Host`
 names of ~/.ssh/config and its includes, patterns left out.
 """
 
 from __future__ import annotations
 
+import hashlib
 import glob
 import io
 import json
@@ -36,6 +38,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Literal
 
 import albedo_bundle
+import albedo_uv
 
 if TYPE_CHECKING:
     import tarfile
@@ -43,7 +46,7 @@ if TYPE_CHECKING:
 CONNECT_TIMEOUT = 10  # seconds ssh may take to reach a host
 PROBE_TIMEOUT = 30  # seconds for the whole probe command
 STAGE_TIMEOUT = 120  # seconds to move the bundle over one ssh stream
-MINIMUM_PYTHON = (3, 11)
+ENV_TIMEOUT = 180
 # host -> (ssh -o values, environment) for hosts named by alias()
 ALIASES: dict[str, tuple[list[str], dict[str, str]]] = {}
 STAGED_DIR = ".albedo-remote"
@@ -200,35 +203,120 @@ def in_login_shell(script: str) -> str:
     return f"/bin/sh -c {shlex.quote(outer)}"
 
 
-def commands(target: str, home: str) -> dict[str, object]:
-    """Everything the daemon runs on a host whose home is known, as complete
-    remote commands: it never quotes anything itself. Variable inputs travel
-    on stdin (the bridge's first frame, the ladder's request line, the run
-    directory to remove), never in the command line."""
-    bundle = f"{home}/{staged_name()}"
-    python = "exec python3 -u "
+def selector(bundle: str, candidate: str, remote_cwd: str | None) -> str:
+    request = candidate
+    if remote_cwd and "/" in candidate and not candidate.startswith("/"):
+        request = f"{remote_cwd}\0{candidate}"
+    key = hashlib.sha256(request.encode()).hexdigest()[:16]
+    return f"{bundle}.env/{key}/current"
+
+
+def commands(target: str, home: str, run_dir: str | None = None) -> dict[str, object]:
+    """Build read-only recovery commands without contacting the host."""
+    return _commands(target, home, run_dir=run_dir)
+
+
+def _commands(
+    target: str,
+    home: str,
+    *,
+    bundle: str | None = None,
+    executable: str | None = None,
+    run_dir: str | None = None,
+) -> dict[str, object]:
+    def launch(script: str, *args: str) -> str:
+        if bundle is not None and executable is not None:
+            return in_login_shell(
+                "exec "
+                + shlex.join([executable, "-E", "-u", f"{bundle}/{script}", *args])
+            )
+        return existing_helper(home, script, args, run_dir)
+
     control, persist = multiplexing(target)
     answer: dict[str, object] = {
         "host": target,
         "argv": [*options(control, persist), target],
         "control": control,
-        "bundle": bundle,
-        "bridge": in_login_shell(
-            python + shlex.quote(f"{bundle}/albedo_bridge.py") + " --frame"
-        ),
-        "signal": in_login_shell(
-            python + shlex.quote(f"{bundle}/albedo_signal.py") + " -"
-        ),
-        "remove": in_login_shell('read -r run && rm -rf -- "$run"'),
-        "gather": in_login_shell(python + shlex.quote(f"{bundle}/albedo_gather.py")),
-        "relay": in_login_shell(
-            python + shlex.quote(f"{bundle}/albedo_transfer_relay.py")
-        ),
+        "bridge": launch("albedo_bridge.py", "--frame"),
+        "signal": launch("albedo_signal.py", "-"),
+        "remove": in_login_shell('IFS= read -r run && rm -rf -- "$run"'),
+        "gather": launch("albedo_gather.py"),
+        "relay": launch("albedo_transfer_relay.py"),
     }
+    if bundle is not None:
+        answer["bundle"] = bundle
     socket = agent_socket()
     if socket is not None:
         answer["auth_sock"] = socket
     return answer
+
+
+def existing_helper(
+    home: str, script: str, args: tuple[str, ...], run_dir: str | None
+) -> str:
+    """Run an already uploaded helper without preparing an environment.
+
+    The attach bridge forwards the frozen framing protocol and the signal
+    helper uses the standard library. Older stages ran both under python3.
+    The interpreter check reads no input, leaving stdin with the selected helper.
+    """
+    root = shlex.quote(f"{home}/{STAGED_DIR}") if home else f'"$HOME/{STAGED_DIR}"'
+    check = shlex.quote(
+        "import os, runpy, sys; "
+        "assert sys.version_info >= (3, 11); "
+        "sys.path.insert(0, os.path.dirname(sys.argv[1])); "
+        "runpy.run_path(sys.argv[1]); print('ready')"
+    )
+    arguments = shlex.join(args)
+    recorded = ""
+    if run_dir is not None:
+        path = shlex.quote(f"{run_dir}/bridge-launch")
+        recorded = f"""
+if [ -f {path} ]; then
+  if IFS= read -r python && IFS= read -r bundle; then
+    case "$python" in
+      /*) case "$bundle" in
+            /*) if helper_ready "$python" "$bundle/{script}"; then
+                  exec "$python" -E -u "$bundle/{script}" {arguments} <&3
+                fi ;;
+          esac ;;
+    esac
+  fi 3<&0 <{path}
+fi
+"""
+
+    return in_login_shell(
+        f"""
+helper_ready() {{
+  [ -f "$2" ] &&
+    [ "$("$1" -E -B -c {check} "$2" </dev/null 2>/dev/null)" = ready ]
+}}
+{recorded}
+root={root}
+unset found chosen
+for helper in "$root"/*/{script}; do
+  [ -f "$helper" ] || continue
+  bundle=${{helper%/*}}; digest=${{bundle##*/}}
+  case "$digest" in *[!0-9a-f]*) continue ;; esac
+  [ "${{#digest}}" -eq 16 ] || continue
+  if [ -n "${{found:-}}" ] && [ ! "$helper" -nt "$found" ]; then continue; fi
+  for python in "$bundle.env"/*/current/bin/python \
+                "$bundle.env"/*/*/env-*/bin/python \
+                "$bundle.env"/*/*/bin/python; do
+    [ -x "$python" ] && [ -f "${{python%/bin/python}}/.ready" ] || continue
+    if helper_ready "$python" "$helper"; then
+      found="$helper"; chosen="$python"; break
+    fi
+  done
+  if [ "$helper" != "${{found:-}}" ] && helper_ready python3 "$helper"; then
+    found="$helper"; chosen=python3
+  fi
+done
+if [ -n "${{found:-}}" ]; then exec "$chosen" -E -u "$found" {arguments}; fi
+echo "no staged Albedo helper and usable Python found" >&2
+exit 1
+"""
+    )
 
 
 def staged_name(digest: str | None = None) -> str:
@@ -238,6 +326,8 @@ def staged_name(digest: str | None = None) -> str:
 
 def _shipped(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
     """Sources only: no bytecode, and no tool cache (.ruff_cache, .mypy_cache)."""
+    if info.name == "./package.nix":
+        return None
     parts = info.name.split("/")
     skipped = any(p == "__pycache__" or p.startswith(".") and p != "." for p in parts)
     return None if skipped else info
@@ -256,8 +346,12 @@ def stage_script(remote: str) -> str:
     """Unpack beside the target, then move into place, so a bundle directory
     that exists is always complete."""
     return (
-        f'mkdir -p "{remote}.part.$$" && tar -C "{remote}.part.$$" -xf - && '
-        f'{{ mv "{remote}.part.$$" "{remote}" 2>/dev/null || rm -rf "{remote}.part.$$"; }}'
+        f'dest="{remote}"; '
+        "parent=${dest%/*}; name=${dest##*/}; "
+        'set -eu; mkdir -p "$parent"; tmp=$(mktemp -d "$dest.part.XXXXXX"); '
+        """trap 'rm -rf "$tmp"' EXIT; mkdir "$tmp/$name"; """
+        'tar -C "$tmp/$name" -xf -; '
+        'mv "$tmp/$name" "$parent/" 2>/dev/null || test -f "$dest/albedo_bridge.py"'
     )
 
 
@@ -270,7 +364,7 @@ def run(
         stdin=None if data is not None else subprocess.DEVNULL,
         capture_output=True,
         timeout=timeout,
-        env=env(),
+        env=env(target),
     )
 
 
@@ -294,17 +388,45 @@ def failure(stderr: str) -> tuple[Literal["needs_auth", "unreachable"], str]:
     return "unreachable", detail
 
 
+def python_floor() -> tuple[int, int]:
+    """The kernel project's inclusive major/minor floor also selects a fallback."""
+    import tomllib
+
+    with (albedo_bundle.ROOT / "pyproject.toml").open("rb") as project:
+        requirement = tomllib.load(project)["project"]["requires-python"]
+    match = re.fullmatch(r">=([0-9]+)\.([0-9]+)", requirement)
+    if match is None:
+        raise ValueError(
+            f"expected an inclusive Python major/minor floor, got {requirement!r}"
+        )
+    return int(match[1]), int(match[2])
+
+
+def supports_python(version: str, floor: tuple[int, int]) -> bool:
+    parts = version.split(".")
+    return (
+        len(parts) == 2
+        and all(p.isascii() and p.isdigit() for p in parts)
+        and tuple(map(int, parts)) >= floor
+    )
+
+
 PROBE = (
     "uname -s; uname -m; printf '%s\\n' \"$HOME\"; "
     "getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 1; "
-    "python3 -c 'import sys; print(\"%d.%d\" % sys.version_info[:2])' 2>/dev/null "
-    "|| echo none; "
+    "if {directory}true; then "
+    "{interpreter} -c 'import sys; print(\"%d.%d\" % sys.version_info[:2])' || echo none; "
+    "else echo invalid-cwd; fi; "
     'test -f "$HOME/{bundle}/albedo_bridge.py" && echo staged || echo missing'
 )
 
 
 def probe(
-    target: str, step: Callable[[str], None] = lambda _: None
+    target: str,
+    step: Callable[[str], None] = lambda _: None,
+    candidate: str | None = None,
+    *,
+    remote_cwd: str | None = None,
 ) -> dict[str, object]:
     control, persist = multiplexing(target)
     answer: dict[str, object] = {
@@ -313,8 +435,19 @@ def probe(
         "control": control,
     }
     bundle = staged_name()
+    command = candidate if candidate is not None else "python3"
+    interpreter = shlex.quote(command)
+    directory = f"CDPATH= cd -- {shlex.quote(remote_cwd)} && " if remote_cwd else ""
     try:
-        done = run(target, in_login_shell(PROBE.format(bundle=bundle)), PROBE_TIMEOUT)
+        done = run(
+            target,
+            in_login_shell(
+                PROBE.format(
+                    bundle=bundle, interpreter=interpreter, directory=directory
+                )
+            ),
+            PROBE_TIMEOUT,
+        )
     except subprocess.TimeoutExpired:
         return {**answer, "state": "unreachable", "detail": "ssh timed out"}
     except OSError as error:
@@ -325,27 +458,32 @@ def probe(
         return {**answer, "state": state, "detail": detail}
     system, arch, home, cpus, python, staged = (field.strip() for field in fields)
     answer.update(
-        commands(target, home),
         os=system,
         arch=arch,
         home=home,
         cpus=int(cpus) if cpus.isdigit() and int(cpus) > 0 else 1,
         python=python,
     )
-    version = (
-        tuple(int(part) for part in python.split(".")) if python[:1].isdigit() else None
-    )
-    if version is None:
+    floor = python_floor()
+    fallback = ".".join(map(str, floor))
+    supported = supports_python(python, floor)
+    if python == "invalid-cwd":
+        stderr = done.stderr.decode(errors="replace").strip()[-500:]
         return {
             **answer,
             "state": "unsupported",
-            "detail": "needs python >= 3.11 (python3 not found)",
+            "detail": f"cannot enter remote working directory {remote_cwd!r}: {stderr}",
         }
-    if version < MINIMUM_PYTHON:
+    if candidate is not None and not supported:
+        stderr = done.stderr.decode(errors="replace").strip()[-500:]
+        if python == "none":
+            detail = stderr or "no Python version returned"
+        else:
+            detail = f"found Python {python}; need Python {fallback} or newer"
         return {
             **answer,
             "state": "unsupported",
-            "detail": f"needs python >= 3.11 (found {python})",
+            "detail": f"requested remote Python {candidate!r}: {detail}",
         }
     if staged != "staged":
         step("staging")
@@ -358,6 +496,8 @@ def probe(
             )
         except subprocess.TimeoutExpired:
             return {**answer, "state": "unreachable", "detail": "staging timed out"}
+        except OSError as error:
+            return {**answer, "state": "unreachable", "detail": f"staging: {error}"}
         if staging.returncode != 0:
             detail = staging.stderr.decode(errors="replace").strip()[-500:]
             return {
@@ -365,6 +505,58 @@ def probe(
                 "state": "unreachable",
                 "detail": f"staging failed: {detail}",
             }
+    root = f"{home}/{bundle}"
+    current = selector(root, command, remote_cwd)
+    source = "host" if supported else "managed"
+    setup = shlex.join([f"{root}/albedo_remote_env.py", current, source])
+    if supported:
+        check = f"{directory}{interpreter} {setup}"
+    else:
+        cached = shlex.quote(current)
+        check = (
+            f"if envdir=$(CDPATH= cd -P {cached} 2>/dev/null && pwd -P); then "
+            f'"$envdir/bin/python" -E {setup} 2>/dev/null || echo cold; else echo cold; fi'
+        )
+    try:
+        prepared = run(target, in_login_shell(check), PROBE_TIMEOUT)
+        if prepared.stdout.strip() == b"cold" and prepared.returncode == 0:
+            step("staging")
+            tool = shlex.quote(albedo_uv.ensure_uv(target, system, arch, home))
+            if not supported:
+                interpreter = (
+                    f"export UV_PYTHON_INSTALL_DIR={shlex.quote(home + '/' + STAGED_DIR + '/python')}; "
+                    f"{tool} --no-config python install --no-bin {fallback} >&2 && "
+                    f'py=$({tool} --no-config python find --managed-python {fallback}) && "$py"'
+                )
+            prepared = run(
+                target,
+                in_login_shell(f"{directory}{interpreter} {setup} {tool}"),
+                ENV_TIMEOUT,
+            )
+        if prepared.returncode == 255:
+            state, detail = failure(prepared.stderr.decode(errors="replace"))
+            return {**answer, "state": state, "detail": detail}
+        executable = prepared.stdout.decode().strip()
+        if prepared.returncode or not executable.startswith("/"):
+            detail = prepared.stderr.decode(errors="replace").strip()[-1600:]
+            if not detail:
+                detail = (
+                    f"preparation exited with status {prepared.returncode}"
+                    if prepared.returncode
+                    else "preparation returned no interpreter path"
+                )
+            return {
+                **answer,
+                "state": "unsupported",
+                "detail": f"kernel environment: {detail}",
+            }
+        answer.update(
+            _commands(target, home, bundle=root, executable=executable),
+            executable=executable,
+            python=python if supported else fallback,
+        )
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        return {**answer, "state": "unsupported", "detail": str(error)}
     return {**answer, "state": "ready", "detail": ""}
 
 
@@ -439,8 +631,8 @@ def main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[1] == "hosts":
         print(json.dumps(config_hosts()))
         return 0
-    if len(argv) == 4 and argv[1] == "commands":
-        print(json.dumps(commands(argv[2], argv[3])))
+    if len(argv) in (4, 5) and argv[1] == "commands":
+        print(json.dumps(commands(*argv[2:])))
         return 0
     print(
         "usage: albedo_ssh.py probe <[user@]host> | commands <[user@]host> <home>",

@@ -202,6 +202,7 @@ class DaemonTest(unittest.TestCase):
             )
             wrapper.chmod(0o755)
             app.env.update(
+                ALBEDO_KERNEL_PYTHON=str(wrapper),
                 PATH=f"{directory}{os.pathsep}{app.env['PATH']}",
                 ALBEDO_KERNEL_SPARES="0",
             )

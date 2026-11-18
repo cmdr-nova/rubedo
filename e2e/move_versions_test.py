@@ -45,6 +45,7 @@ from _transfer_support import (
 )
 from harness import (
     OFFLINE,
+    ROOT,
     Provider,
     fresh_prompt,
     operation_id,
@@ -120,6 +121,7 @@ class MixedVersionMoves(unittest.TestCase):
             (daemon.home / "extensions.json").write_text(
                 json.dumps({**OFFLINE, "enabled": {"webhooks": True}})
             )
+            daemon.env["PYTHONPATH"] = str(ROOT / "test/fixtures/uv_release")
             daemon.env["PATH"] = self.ssh_path(daemon.env["PATH"])
 
         def prepare_reference(daemon):

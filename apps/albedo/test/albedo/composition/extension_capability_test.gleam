@@ -186,6 +186,7 @@ pub fn the_host_denies_capabilities_an_extension_does_not_declare_test() -> Nil 
       ledger,
       "s",
       "/tmp",
+      Ok("/tmp"),
       selection.capability([], []),
       worktree.capability([], []),
     )
@@ -1390,6 +1391,7 @@ pub fn the_host_binds_a_routes_handle_to_its_session_test() -> Nil {
       ledger,
       "own",
       "/tmp",
+      Ok("/tmp"),
       selection.capability([], []),
       worktree.capability([], []),
     )

@@ -223,9 +223,11 @@ this identity. The `ALBEDO_BUILD` label remains available for launcher identity.
 
 Each application's `ebin` and optional `priv` trees contribute every regular
 file. This includes application metadata, Python files, native helpers, and
-other assets. Symlinks are followed, including directory links and external
-helper targets, but their logical relative paths are hashed. Paths use `/`,
-start with the output application name, and sort by UTF-8 bytes. SHA-256
+other assets. Both walkers skip the source checkout's generated
+`albedo/priv/python/.venv` directory. The Python project and its lockfile
+contribute to the digest. Symlinks are followed, including directory links and
+external helper targets, but their logical relative paths are hashed. Paths use
+`/`, start with the output application name, and sort by UTF-8 bytes. SHA-256
 consumes each path's bytes followed immediately by that file's bytes, in that
 order, without separators, timestamps, permissions, or absolute paths. The
 shared [fixtures](../apps/albedo/test/fixtures/build-digest) pin this recipe in

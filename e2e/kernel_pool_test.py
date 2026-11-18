@@ -28,7 +28,7 @@ from inspect_support import Inspection
 from kernel_support import MARKER, ModelCells, editable_daemon, process_name
 
 # An ssh that runs its command here with no environment of its own. Host
-# `oldhost` reaches a python too old for a kernel, so remote.connect degrades
+# `oldhost` reaches an unsupported platform with old Python, so remote.connect degrades
 # to command mode: a connection that holds no process or descriptor.
 FAKE_SSH = """#!/bin/sh
 while [ $# -gt 0 ]; do
@@ -87,11 +87,19 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
                     FAKE_SSH.format(path=path, old=old, home=home)
                 )
                 (old / "python3").write_text("#!/bin/sh\necho 3.9\n")
+                (old / "uname").write_text(
+                    '#!/bin/sh\n[ "$1" = -m ] && echo unsupported || echo Linux\n'
+                )
                 # A login shell that sources no profile, which could reset PATH.
                 (old / "loginsh").write_text(
                     '#!/bin/sh\n[ "$1" = -l ] && shift\nexec /bin/sh "$@"\n'
                 )
-                for script in (local / "ssh", old / "python3", old / "loginsh"):
+                for script in (
+                    local / "ssh",
+                    old / "python3",
+                    old / "uname",
+                    old / "loginsh",
+                ):
                     script.chmod(0o755)
                 app.daemon.env["PATH"] = f"{local}{os.pathsep}{path}"
 

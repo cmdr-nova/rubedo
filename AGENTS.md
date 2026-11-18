@@ -58,8 +58,9 @@ overrides, and dependency artifact reuse.
 
 Use the tools supplied by `nix develop`. In particular, keep Go and gopls from
 the same pinned toolchain. The declared versions and settings live in
-[gleam.toml](apps/albedo/gleam.toml), [pyproject.toml](pyproject.toml), and the
-[Nix development shell](nix/devShells.nix).
+[gleam.toml](apps/albedo/gleam.toml), the
+[kernel project](python/pyproject.toml), [Python tooling](pyproject.toml), and
+the [Nix development shell](nix/devShells.nix).
 
 Run `nix fmt` before committing any change, including prose-only changes. It
 runs every formatter configured in [nix/treefmt.nix](nix/treefmt.nix), and CI

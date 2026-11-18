@@ -47,7 +47,7 @@ pub type Resources {
     /// Albedo's shipped priv directory, with a link resolved to its target
     /// when the host installed it, or `None` for a build without one.
     assets: Option(String),
-    /// Starts `assets/python/<script>` under `python3` from `PATH`, in the
+    /// Starts `assets/python/<script>` under the kernel interpreter, in the
     /// script's directory, with the daemon's trusted environment: a
     /// long-running helper an extension reads itself. The error says why it
     /// could not start, such as `python3 not found on PATH`.

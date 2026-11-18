@@ -30,12 +30,21 @@ Then talk to your agent the way you would on your own machine:
 
 ## What the host needs
 
-- **SSH that already works for you.** Albedo connects the way your terminal
-  does, with your config, keys, and agent.
-- **Python 3.11 or newer** as `python3`.
+SSH must already work from the machine running Albedo. Albedo connects with your
+SSH config, keys, and agent.
 
-On the first visit Albedo copies its kernel to `~/.albedo-remote` on the host,
-and Albedo says it is copying while that happens. Later visits reuse it.
+On the first visit, Albedo stages its kernel under `~/.albedo-remote`. The
+daemon fetches the latest stable `uv` release for the remote platform and sends
+it over SSH. This supports x86-64 and ARM64 hosts on Linux and macOS. The remote
+`uv` creates the kernel environment and installs the locked dependencies.
+
+Albedo uses the host's `python3` if it is Python 3.11 or newer. Otherwise `uv`
+downloads Python 3.11 on the remote host. Later visits reuse the prepared
+environment without looking up a new `uv` release. When a daemon update changes
+the kernel code or its dependency lockfile, Albedo prepares a separate
+environment for the replacement kernel. Reconnecting to a running kernel or
+stopping it uses helpers already present on the host. If the replacement cannot
+be prepared, the existing kernel and its jobs can continue.
 
 Albedo never answers a passphrase, a second factor, or a host key question for
 you. When a host needs one, Albedo says the host needs you to sign in. The

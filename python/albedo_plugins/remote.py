@@ -26,6 +26,8 @@ import shlex
 import struct
 import time
 import secrets
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from collections.abc import Callable, Generator, Iterator
 from typing import Any, NotRequired, TypedDict, cast
@@ -33,7 +35,6 @@ from typing import Any, NotRequired, TypedDict, cast
 from albedo_protocol import RemoteCall, RemoteMessage, parse_remote
 
 from albedo_api import OutputCapture, PythonApi, ReadyList, Text, check_timeout, excerpt
-import albedo_bundle
 import albedo_notices
 from albedo_values import InvalidValue, decode
 import albedo_shell
@@ -44,7 +45,6 @@ from albedo_plugins.run import NOTICE_RETRY, notice, notices
 
 CONNECT_TIMEOUT = 60  # seconds before an unreachable target gives up
 HANDSHAKE_TIMEOUT = 60  # seconds for the remote kernel to say ready
-STAGE_TIMEOUT = 120  # seconds to move the bundle over one ssh stream
 INVOKE_TIMEOUT = 3600  # anti-wedge bound; the cell deadline is the real limit
 COMMAND_TIMEOUT = 120  # degraded-mode command default
 MAX_FRAME = 8 * 1024 * 1024  # control-frame ceiling, as in the kernel
@@ -269,33 +269,6 @@ async def ssh_run(
             f"ssh command did not finish in {timeout:g}s: {script}"
         ) from None
     return process.returncode, stdout, stderr.decode(errors="replace")
-
-
-_BUNDLE: dict[str, str] = {}
-
-
-def bundle() -> dict[str, str]:
-    """Content hash of the packaged python tree, so both sides run the same code."""
-    if not _BUNDLE:
-        root = albedo_bundle.ROOT
-        digest = albedo_bundle.digest(root)
-        _BUNDLE["id"] = digest
-        _BUNDLE["root"] = str(root)
-        _BUNDLE["remote"] = f"$HOME/{albedo_ssh.staged_name(digest)}"
-    return _BUNDLE
-
-
-async def stage(target: str) -> None:
-    """Move the bundle over one ssh stream, as the daemon's host probe does."""
-    script = albedo_ssh.stage_script(bundle()["remote"])
-    code, _, stderr = await ssh_run(
-        target,
-        in_login_shell(script),
-        timeout=STAGE_TIMEOUT,
-        stdin=albedo_ssh.archive(),
-    )
-    if code != 0:
-        raise RemoteBootError(f"staging failed ({code}): {stderr.strip()[:500]}")
 
 
 def _revive(value: Any) -> Any:
@@ -621,28 +594,34 @@ class RemoteConnection:
         self, modules: list[str] | None = None, timeout: float = HANDSHAKE_TIMEOUT
     ) -> None:
         """Stage, spawn, and wait for ready; a failure raises RemoteBootError."""
-        remote_root = bundle()["remote"]
-        script_path = f"{remote_root}/albedo_kernel.py"
-        code, _, _ = await ssh_run(
+        # A persistent executor thread would keep the kernel from going idle.
+        executor = ThreadPoolExecutor(max_workers=1)
+        probe = partial(
+            albedo_ssh.probe,
             self.host,
-            in_login_shell(f'test -f "{script_path}"'),
-            timeout=CONNECT_TIMEOUT,
+            candidate=self.target.get("python"),
+            remote_cwd=self.target.get("remote_cwd"),
         )
-        if code != 0:
-            await stage(self.host)
-        python = self.target.get("python") or "python3"
+        try:
+            prepared = await asyncio.get_running_loop().run_in_executor(executor, probe)
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
+        python = prepared.get("executable")
+        if prepared["state"] != "ready" or not isinstance(python, str):
+            raise RemoteBootError(str(prepared["detail"]))
+        script_path = f"{prepared['bundle']}/albedo_kernel.py"
         # The stamp reaches the remote kernel's plugins, so a finished remote
         # job's wake notice names the machine it ran on.
         inner = (
             f"ALBEDO_REMOTE_TARGET={shlex.quote(self.host)} exec "
-            + f'{shlex.quote(python)} -u "{script_path}" '
+            + f"{shlex.quote(python)} -E -u {shlex.quote(script_path)} "
             + shlex.quote(
                 json.dumps(modules if modules is not None else default_modules())
             )
         )
         remote_cwd = self.target.get("remote_cwd")
         if remote_cwd:
-            inner = f"cd {shlex.quote(remote_cwd)} && {inner}"
+            inner = f"CDPATH= cd -- {shlex.quote(remote_cwd)} && {inner}"
         script = in_login_shell(inner)
         self._handshake = loop.create_future()
         self._process = await asyncio.create_subprocess_exec(

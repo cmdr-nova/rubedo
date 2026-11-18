@@ -54,6 +54,7 @@ class StateExpiryTests(unittest.TestCase):
                 ALBEDO_TEST_TIME_SCALE="100",
                 ALBEDO_IDLE_SECONDS=str(IDLE_SECONDS),
                 ALBEDO_STATE_EXPIRY_SECONDS=str(EXPIRY_SECONDS),
+                ALBEDO_KERNEL_PYTHON=str(python3),
                 PATH=f"{slow}{os.pathsep}{app.env['PATH']}",
             ),
         )

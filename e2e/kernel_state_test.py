@@ -24,6 +24,7 @@ DEFINE = (
     "class Box:\n    def __init__(self, v):\n        self.v = v\n"
     "boxed = Box(9)\n"
     "answer = 7\n"
+    "double = lambda x: x * 2\n"
     "def rebound():\n    return 1\n"
     "if answer:\n    rebound = 5\n" + BIG_DEFINITION + "blob = bytes(9 * 1024 * 1024)\n"
 )
@@ -39,7 +40,8 @@ RECALL = (
     "assert pickle.loads(pickle.dumps(Box(11))).v == 11\n"
     "print('RESULT', helper(21), Box(3).v, boxed.v, json.dumps([1]), answer, rebound,\n"
     "      survivor(), os.path.basename('a/b'), xml.dom.__name__,\n"
-    "      'big' in globals(), 'blob' in globals(), 'never_ran' in globals())"
+    "      'big' in globals(), 'blob' in globals(), 'never_ran' in globals())\n"
+    "print('LAMBDA', double(21))"
 )
 
 
@@ -156,8 +158,11 @@ class KernelStateTests(unittest.TestCase):
         self.released(session)
         self.turn(session, "recall")
         output = self.outputs()
-        self.assertIn("RESULT 42 3 9 [1] 7 5 alive b xml.dom False False False", output)
-        # Every definition re-ran, so the restore is lossless and silent.
+        # Dill keeps big() even though its source exceeds the definition cap.
+        self.assertIn("RESULT 42 3 9 [1] 7 5 alive b xml.dom True False False", output)
+        # Lambdas have no saved definition source to replay.
+        self.assertIn("LAMBDA 42", output)
+        # The second restore has no new losses to report.
         self.assertEqual(latest_user(self.provider.requests[-2]["request"]), "recall")
 
     def test_decorated_definitions_keep_behavior_after_release(self):

@@ -5,7 +5,7 @@ the "remote" host's ALBEDO_HOME set to the peer daemon's home (or to a fake
 older daemon's), so the relay the move stages and runs over ssh reads that
 daemon's daemon.json and calls it, as it would on vassago. Its login shell
 reads no profile, so the PATH the ssh sets is the host's. A host named `gone`
-cannot be reached, and `oldpy` has only python 3.9. A test that creates the `stall` switch holds the
+cannot be reached, and `oldpy` has only Python 3.9 on an unsupported CPU. A test that creates the `stall` switch holds the
 relay at the first segment it forwards, so the source daemon can be stopped
 mid-copy.
 """
@@ -38,6 +38,7 @@ from _transfer_support import (
 from harness import (
     Albedo,
     Provider,
+    ROOT,
     exclusive,
     exclusive_class,
     operation_id,
@@ -152,6 +153,10 @@ class MoveTests(unittest.TestCase):
             remote = remote_bin(root / "remote-bin")
             oldpy = root / "oldpy-bin"
             oldpy.mkdir()
+            executable(
+                oldpy / "uname",
+                '#!/bin/sh\n[ "$1" = -m ] && echo unsupported || echo Linux\n',
+            )
             executable(oldpy / "python3", "#!/bin/sh\necho 3.9\n")
             hold = root / "hold.py"
             hold.write_text(
@@ -172,6 +177,7 @@ class MoveTests(unittest.TestCase):
                     login=login,
                 ),
             )
+            app.daemon.env["PYTHONPATH"] = str(ROOT / "test/fixtures/uv_release")
             app.daemon.env["PATH"] = f"{local}{os.pathsep}{path}"
 
         self.provider = Provider(lambda _request: text("done"))
@@ -395,7 +401,7 @@ class MoveTests(unittest.TestCase):
         self.assertEqual(found["target_daemon"]["host"], "gone")
         self.assertIsNone(found["target_daemon"]["protocol"])
 
-    def test_a_host_too_old_for_albedo_fails_the_move_saying_so(self):
+    def test_a_host_without_a_supported_runtime_fails_the_move_saying_so(self):
         session = self.session()
         transfer = operation_id()
         self.move(session, transfer, f"oldpy:{self.destination}")
@@ -404,7 +410,7 @@ class MoveTests(unittest.TestCase):
         self.assertEqual(failed["error"]["code"], "host_unsupported")
         self.assertEqual(
             failed["error"]["detail"],
-            "oldpy can't run albedo's kernel: needs python >= 3.11 (found 3.9)",
+            "oldpy can't run albedo's kernel: no Albedo uv bootstrap for Linux unsupported",
         )
         self.assertEqual(self.exported(transfer), 0)
 

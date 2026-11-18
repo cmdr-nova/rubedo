@@ -649,6 +649,8 @@
 "python/albedo_helper_lifetime.py" = ["hooks_test.py", "agents_python_test.py"]
 "python/albedo_hook_command.py" = ["hooks_test.py"]
 "python/albedo_verifier.py" = ["agents_python_test.py"]
+"python/uv.lock" = ["kernel_state_test.py", "remote_kernels_test.py"]
+"python/pyproject.toml" = ["kernel_state_test.py", "remote_kernels_test.py"]
 "python/**" = ["python_test.py", "cell_limits_test.py", "prompt_test.py"]
 # Compaction progress crosses the shared loop and strategy boundaries.
 "packages/albedo_sdk/src/albedo_sdk/compaction.gleam" = [

@@ -323,6 +323,7 @@ pub type State {
     asking: Dict(String, Asker),
     /// The bundle the bridge announced, or the relay hashed.
     bundle: Option(String),
+    expected_bundle: Option(String),
     /// The bundle the kernel's hello names.
     kernel_bundle: Option(String),
     retries: Int,
@@ -391,6 +392,7 @@ pub fn detached(
     stopping: dict.new(),
     asking: dict.new(),
     bundle: None,
+    expected_bundle: None,
     kernel_bundle: None,
     retries: 0,
     reattach: None,
@@ -1110,6 +1112,12 @@ fn boot_driver(boot: Boot, reply: Subject(Result(Kernel, Error))) -> Nil {
       table: Some(own_table()),
       grace: boot.grace,
       out: boot.out_seq,
+      // An attach may use any compatible staged bridge. Compare the kernel
+      // with the daemon's build even when the current bundle is not staged.
+      expected_bundle: case boot.remote, boot.fresh {
+        Some(_), False -> python_tree.digest(native.dirname(boot.bridge))
+        _, _ -> None
+      },
     )
   let mode = case boot.fresh {
     True -> StartMode
@@ -2354,10 +2362,14 @@ fn identity_fields(target: Proc, epoch: Option(Int)) -> Dynamic {
 fn skew(greeting: Dynamic, state: State) -> State {
   let declared_protocol =
     decode.run(greeting, decode.at(["protocol"], decode.int))
+  let expected = case state.expected_bundle {
+    Some(_) as expected -> expected
+    None -> state.bundle
+  }
   let found = case declared_protocol, field_string(greeting, "bundle") {
     Ok(declared), _ if declared != protocol -> Some(Protocol)
     Error(_), _ -> Some(Protocol)
-    _, bundle if bundle != state.bundle -> Some(Bundle)
+    _, bundle if bundle != expected -> Some(Bundle)
     _, _ -> None
   }
   case found {

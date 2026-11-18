@@ -231,7 +231,7 @@ class KernelLazyTests(unittest.TestCase):
     @exclusive
     def test_a_restore_with_no_variables_says_nothing_unless_it_lost_one(self):
         # Pressed (a budget of 0), so the idle sweep releases the kernel that
-        # holds a lock it cannot save; unpressed it would keep that kernel.
+        # holds a generator it cannot save; unpressed it would keep that kernel.
         app = self.start(ALBEDO_KERNEL_BUDGET_MB="0")
         existing = set(kernels(app.home))
         session = app.session()
@@ -254,11 +254,11 @@ class KernelLazyTests(unittest.TestCase):
         # Saved with no variables and nothing missed: a lossless restore.
         self.assertEqual(released_then("again", "print('again')"), [])
         # Saved with no variables but one it could not keep: still a loss.
-        self.cells["unpicklable"] = "import threading\nlock = threading.Lock()"
+        self.cells["unpicklable"] = "stream = (n for n in range(2))"
         self.turn(app, session, "unpicklable")
-        notes = released_then("after the lock", "print('after')")
+        notes = released_then("after the generator", "print('after')")
         self.assertEqual(len(notes), 1, notes)
-        self.assertIn("lock", notes[0])
+        self.assertIn("stream", notes[0])
 
     # exclusive: boots an edited kernel bundle
     @exclusive
@@ -458,14 +458,13 @@ class KernelLazyTests(unittest.TestCase):
     def test_an_unsavable_value_keeps_the_kernel_during_model_and_idle_waits(self):
         app = self.start()
         session = app.session()
-        self.cells["keep a lock"] = (
-            "import threading\nlock = threading.Lock()\n"
-            "pid = os.getpid()\nprint('lock ready')"
+        self.cells["keep a generator"] = (
+            "stream = (n for n in range(2))\npid = os.getpid()\nprint('stream ready')"
         )
-        self.follow["keep a lock"] = [
-            (True, "assert os.getpid() == pid\nassert lock.acquire(False)")
+        self.follow["keep a generator"] = [
+            (True, "assert os.getpid() == pid\nassert next(stream) == 0")
         ]
-        app.prompt(session, "keep a lock").close()
+        app.prompt(session, "keep a generator").close()
         self.assertTrue(self.model_waiting.wait(30))
         state = app.home / "kernels" / f"{session}.state"
         self.assertTrue(wait_until(state.exists))
@@ -473,14 +472,14 @@ class KernelLazyTests(unittest.TestCase):
         app.idle(session)
         # Idle sweeps must keep the same unsavable namespace too.
         time.sleep(1)
-        self.cells["check lock"] = (
-            "assert os.getpid() == pid\nassert lock.locked()\nprint('lock kept')"
+        self.cells["check generator"] = (
+            "assert os.getpid() == pid\nassert next(stream) == 1\nprint('stream kept')"
         )
-        self.turn(app, session, "check lock")
+        self.turn(app, session, "check generator")
         request = inputs(self.provider.requests[-1])
         self.assertFalse(any(is_note(item) for item in request), request)
         self.assertTrue(
-            any("lock kept" in item.get("output", "") for item in request), request
+            any("stream kept" in item.get("output", "") for item in request), request
         )
         self.assertFalse(
             any("AssertionError" in item.get("output", "") for item in request), request

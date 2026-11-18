@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Smoke-test one release artifact on a clean distro: install it the way a user
 # would, then the CLI runs, `albedo daemon` starts a daemon that outlives the
-# CLI, the daemon answers, and `albedo daemon --stop` ends it.
+# CLI, the daemon answers, its Python can serialize a lambda, and
+# `albedo daemon --stop` ends it.
 # Usage: release/smoke.sh <artifact> <image>
 #   AppImage: any image; .deb: Debian/Ubuntu; .rpm: Fedora; .pkg.tar.zst: Arch
 set -euo pipefail
@@ -39,6 +40,9 @@ if [ -e /dev/fuse ]; then fuse=(--device /dev/fuse --cap-add SYS_ADMIN); fi
     test -n "$pid" && kill -0 "$pid"
     echo "daemon $pid outlived the CLI: $(tr "\0" " " </proc/$pid/cmdline | cut -c1-90)"
     albedo sessions
+    kernel_python="$(tr "\0" "\n" </proc/$pid/environ | sed -n "s/^ALBEDO_KERNEL_PYTHON=//p")"
+    test -n "$kernel_python"
+    "$kernel_python" -I -c "import dill; assert dill.loads(dill.dumps(lambda value: value + 1))(41) == 42"
     albedo daemon --stop
     for _ in $(seq 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
     if kill -0 "$pid" 2>/dev/null; then echo "daemon $pid still running"; exit 1; fi

@@ -1,5 +1,5 @@
 //// Remote hosts as albedo reaches them over ssh: one probe opens the
-//// ControlMaster, checks python >= 3.11 and stages the bundle, and answers
+//// ControlMaster, prepares the kernel environment, stages the bundle, and answers
 //// what the host is. The daemon's kernels, the `/hosts` routes and the
 //// model's own `remote.connect()` share the same control sockets.
 //// robot-docs/kernel.md has the remote section.
@@ -62,9 +62,8 @@ pub type Commands {
   )
 }
 
-/// Seconds a caller that needs the host waits for its probe: connecting,
-/// and staging the bundle the first time.
-pub const boot_wait_ms = 150_000
+/// Allow the probe helper to finish and the cache to deliver its answer.
+pub const boot_wait_ms = 610_000
 
 /// The host, probed now unless a recent answer is cached.
 pub fn ready(target: String, wait_ms: Int) -> Result(Host, Failure) {
@@ -169,9 +168,13 @@ fn decoded(answer: String) -> Result(Host, Failure) {
 
 /// The commands for a host whose home is already known, without reaching
 /// it: a kernel recorded there can be attached again once ssh is back.
-pub fn offline(target: String, home: String) -> Result(Commands, String) {
+pub fn offline(
+  target: String,
+  home: String,
+  run_dir: Option(String),
+) -> Result(Commands, String) {
   use answer <- result.try(
-    local_commands(target, home)
+    helper(["commands", target, home, ..option.values([run_dir])], 30_000, None)
     |> result.replace_error("albedo_ssh.py could not build the commands"),
   )
   json.parse(answer, commands_decoder())
@@ -208,7 +211,52 @@ pub fn gather(
   request: Json,
   timeout_ms: Int,
 ) -> Result(String, String) {
-  let commands = host.commands
+  gather_with(host.target, host.commands, request, timeout_ms)
+}
+
+/// Read project inputs through helpers already on the host. A first visit
+/// still provisions the bundle to obtain those helpers.
+pub fn gather_project(
+  target: String,
+  run_dir: Option(String),
+  request: Json,
+  timeout_ms: Int,
+) -> Result(String, String) {
+  let gather_existing = fn() {
+    use commands <- result.try(offline(target, "", run_dir))
+    gather_with(target, commands, request, timeout_ms)
+  }
+  case run_dir {
+    Some(_) -> gather_existing()
+    None -> {
+      let cached = case observe_cached(target, False) {
+        Ok(answer) -> decoded(answer)
+        Error(_) -> Error(Warming)
+      }
+      case cached {
+        Ok(host) -> gather(host, request, timeout_ms)
+        Error(_) ->
+          case gather_existing() {
+            Ok(_) as existing -> existing
+            Error(_) -> {
+              use host <- result.try(
+                ready(target, 10_000)
+                |> result.map_error(hosts.describe(target, _)),
+              )
+              gather(host, request, timeout_ms)
+            }
+          }
+      }
+    }
+  }
+}
+
+fn gather_with(
+  target: String,
+  commands: Commands,
+  request: Json,
+  timeout_ms: Int,
+) -> Result(String, String) {
   exec(
     commands.argv,
     commands.gather,
@@ -217,7 +265,7 @@ pub fn gather(
     timeout_ms,
   )
   |> result.map_error(fn(why) {
-    "gathering on " <> host.target <> " failed: " <> why
+    "gathering on " <> target <> " failed: " <> why
   })
 }
 
@@ -284,8 +332,10 @@ const ready_ms = 60_000
 
 const failed_ms = 5000
 
-/// The helper's own probe and staging deadlines, and some.
-const helper_ms = 170_000
+/// A cold provision can probe the host, upload the bundle, fetch and stage
+/// uv, then install Python and build the environment. The per-step limits
+/// in albedo_ssh.py and albedo_uv.py total nine minutes before SSH setup.
+const helper_ms = 600_000
 
 /// How long a cache question other than `probe` waits for the cache.
 const call_ms = 5000
@@ -339,12 +389,6 @@ pub fn step(target: String) -> String {
 /// The `Host` names of ~/.ssh/config and its includes, as a JSON list.
 fn config_hosts_json() -> Result(String, Nil) {
   helper(["hosts"], 15_000, None) |> result.replace_error(Nil)
-}
-
-/// The commands for a host whose home is known, built locally (no network).
-fn local_commands(target: String, home: String) -> Result(String, Nil) {
-  helper(["commands", target, home], 30_000, None)
-  |> result.replace_error(Nil)
 }
 
 /// The cache, started by whichever caller needs it first. It is unlinked,

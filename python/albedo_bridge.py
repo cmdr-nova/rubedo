@@ -65,8 +65,17 @@ def connect(run_dir: str) -> socket.socket | None:
 KERNEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "albedo_kernel.py")
 
 
-def start(run_dir: str, modules: str, token: str) -> socket.socket:
+def start(
+    run_dir: str, modules: str, token: str, *, remote: bool = False
+) -> socket.socket:
     os.makedirs(run_dir, mode=0o700, exist_ok=True)
+    if remote:
+        # Recovery starts this same interpreter and bridge after daemon
+        # upgrades. Record both before the kernel can start owning jobs.
+        path = os.path.join(run_dir, "bridge-launch")
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as launch:
+            launch.write(f"{sys.executable}\n{os.path.dirname(KERNEL)}\n")
     log_path = os.path.join(run_dir, "kernel.log")
     with open(log_path, "ab") as log:
         kernel = subprocess.Popen(
@@ -74,6 +83,7 @@ def start(run_dir: str, modules: str, token: str) -> socket.socket:
                 albedo_proc.named_python(
                     "kernel", os.path.dirname(os.path.dirname(os.path.abspath(run_dir)))
                 ),
+                *(["-E"] if remote else []),
                 "-u",
                 KERNEL,
                 "--run",
@@ -148,7 +158,8 @@ def framed() -> list[str]:
 
 
 def main(argv: list[str]) -> None:
-    if argv[1:] == ["--frame"]:
+    remote = argv[1:] == ["--frame"]
+    if remote:
         argv = framed()
     mode, run_dir = argv[1], argv[2]
     if mode == "start":
@@ -157,7 +168,7 @@ def main(argv: list[str]) -> None:
         if fields is None:
             sys.exit(2)
         _, token = fields
-        connection = start(run_dir, argv[3], token)
+        connection = start(run_dir, argv[3], token, remote=remote)
         first = albedo_link.encode(attach)
     else:
         found = connect(run_dir)

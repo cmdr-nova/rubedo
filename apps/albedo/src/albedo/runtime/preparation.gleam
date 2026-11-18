@@ -5,6 +5,7 @@
 import albedo/composition/composition
 import albedo/composition/selection
 import albedo/kernel as python
+import albedo/kernel/link
 import albedo/observation/bus
 import albedo/runtime/admission
 import albedo/runtime/catalog as session_catalog
@@ -18,6 +19,7 @@ import albedo/workspace/worktree
 import albedo_sdk/command
 import albedo_sdk/context_block
 import albedo_sdk/extension
+import albedo_sdk/location
 import albedo_sdk/settings
 import gleam/dict
 import gleam/erlang/process.{type Subject}
@@ -47,7 +49,15 @@ pub fn build_cached(
 ) -> Result(runtime_state.Cached, String) {
   // Actual preparation refreshes the remote mirror before capturing its basis.
   // Observation paths only read an existing mirror and never contact a host.
-  let _ = project_files.readable(cwd)
+  let run_dir = case location.parse(cwd) {
+    Ok(location.Remote(..)) ->
+      case link.find(inventory.ledger, id) {
+        Some(record) if record.cwd == cwd -> Some(record.run_dir)
+        _ -> None
+      }
+    _ -> None
+  }
+  let project = project_files.readable(cwd, run_dir)
   use basis <- result.try(observation.composition_basis(inventory, id, retained))
   use selected <- result.try(case selected {
     Some(value) -> Ok(value)
@@ -67,6 +77,7 @@ pub fn build_cached(
       inventory.ledger,
       id,
       cwd,
+      project,
       selection.capability(inventory.installed, inventory.defaults),
       worktree.capability(
         extension.worktree_providers(selected),
@@ -90,13 +101,13 @@ pub fn build_cached(
   let prompts = {
     let home = instruction_files.home()
     use replacement <- result.try(instruction_files.named(
-      cwd,
+      project,
       home,
       "SYSTEM.md",
       instruction_files.First,
     ))
     use appended <- result.try(instruction_files.named(
-      cwd,
+      project,
       home,
       "APPEND_SYSTEM.md",
       instruction_files.All,

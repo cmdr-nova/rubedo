@@ -41,7 +41,10 @@ over the selection's providers and every declared extension's followers, and the
 kernel's routes get one over the composed extensions' providers.
 
 [`preparation.build_cached`](../apps/albedo/src/albedo/runtime/preparation.gleam)
-keys the session's inputs before it composes and again after, with
+refreshes the project mirror once and shares that result with extensions and
+prompt readers. For a recorded remote kernel, the refresh uses the helpers from
+its run directory and can report failure without requesting a new environment.
+It keys the session's inputs before it composes and again after, with
 [`catalog.inputs`](../apps/albedo/src/albedo/runtime/catalog.gleam): the saved
 choices and settings, the skill and instruction files, and the link group of the
 session's workspace, which extensions such as memory read while they prepare.
@@ -242,13 +245,13 @@ scaled.
 holds what the host lends the SDK outside any session: `assets`, albedo's priv
 directory, two launch policies for Python scripts, and `trusted_roots`, the CA
 roots albedo's TLS clients verify against. `open_python` starts
-`assets/python/<script>` under `python3` from `PATH`, in the script's directory,
-with the daemon's trusted environment. `open_kernel_script` starts a script of
-the kernel's own Python tree under the daemon's interpreter with the cleaned
-environment that one-shot helpers get. Each launch takes a `PythonScript`: the
-script, the process label (`albedo-<label>`), variables added to the policy's
-environment, and port settings. The calling process owns the port. A launch that
-fails answers `LaunchFailed` with its reason, such as
+`assets/python/<script>` under the kernel interpreter, in the script's
+directory, with the daemon's trusted environment. `open_kernel_script` starts a
+script of the kernel's own Python tree under the daemon's interpreter with the
+cleaned environment that one-shot helpers get. Each launch takes a
+`PythonScript`: the script, the process label (`albedo-<label>`), variables
+added to the policy's environment, and port settings. The calling process owns
+the port. A launch that fails answers `LaunchFailed` with its reason, such as
 `python3 not found on PATH`.
 [`host_install`](../apps/albedo/src/albedo/lifecycle/host_install.gleam) builds
 the record, resolving a checkout's priv link to its target once, and installs it

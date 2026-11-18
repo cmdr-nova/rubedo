@@ -24,14 +24,28 @@ for ebin in "$root"/apps/albedo/build/dev/erlang/*/ebin; do
   cp -R "$ebin" "$out/$name/ebin"
   # A sealed snapshot owns its priv tree too; later source edits cannot change it.
   if [ -d "$package/priv" ]; then
-    cp -RL "$package/priv" "$out/$name/priv"
+    mkdir -p "$out/$name/priv"
+    tar -chf - --exclude='./python/.venv' --exclude='./python/package.nix' -C "$package/priv" . | tar -xf - -C "$out/$name/priv"
   fi
 done
+# The interpreter stays outside the sealed tree. Keep the build's selection
+# as the launcher default so it also works when started outside the dev shell.
+python="${ALBEDO_KERNEL_PYTHON:-}"
+if [[ -z $python && -x "$root/python/.venv/bin/python" ]]; then
+  python="$root/python/.venv/bin/python"
+fi
+if [[ -n $python ]]; then
+  printf '%s\n' "$python" >"$out/kernel-python"
+fi
 # Python caches are build artifacts, not changes to a sealed snapshot.
-python3 -m compileall -q -f --invalidation-mode checked-hash "$out/albedo/priv/python"
+"${python:-python3}" -m compileall -q -f --invalidation-mode checked-hash "$out/albedo/priv/python"
 ALBEDO_BUILD_APP="$out/albedo" "$root/apps/albedo/priv/bin/albedo-daemon" erl -pa "$out"/*/ebin -noshell -eval 'application:ensure_all_started(crypto), {ok, nil} = albedo@lifecycle@build_identity:seal_build(unicode:characters_to_binary(os:getenv("ALBEDO_BUILD_APP"))), halt().'
 cat >"$out/albedo-daemon" <<EOF
 #!/bin/sh
+if [ -z "\${ALBEDO_KERNEL_PYTHON:-}" ] && [ -f "$out/kernel-python" ]; then
+  IFS= read -r ALBEDO_KERNEL_PYTHON <"$out/kernel-python"
+  export ALBEDO_KERNEL_PYTHON
+fi
 exec "$root/apps/albedo/priv/bin/albedo-daemon" erl -pa "$out"/*/ebin -eval 'albedo@@main:run(albedo)' -noshell -extra "\$@"
 EOF
 chmod +x "$out/albedo-daemon"

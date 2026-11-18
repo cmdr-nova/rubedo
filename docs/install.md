@@ -31,12 +31,13 @@ There are no prebuilt packages yet, so this builds from source. You need:
 
 - [Gleam](https://gleam.run) 1.19 or newer, with Erlang/OTP 29
 - [Go](https://go.dev) 1.26 or newer
-- Python 3.11 or newer
+- Python 3.11 or newer and `uv`
 - Node.js, only for the [web client](web.md)
 
 ```sh
 git clone https://tangled.org/okami.mom/albedo
 cd albedo
+uv sync --locked --project python
 (cd apps/albedo && gleam build)
 go -C cli install -ldflags "-X main.buildRoot=$(pwd)" ./cmd/albedo
 albedo
@@ -45,7 +46,9 @@ albedo
 `go install` puts `albedo` in `~/go/bin`, so that directory must be on your
 `PATH`. The `-ldflags` part tells the client where the checkout is, because the
 daemon runs from it: keep the checkout, and keep `gleam` on your `PATH`. If you
-move the checkout, set `ALBEDO_ROOT` to its new path.
+move the checkout, set `ALBEDO_ROOT` to its new path. Run
+`uv sync --locked --project python` again when an update changes the kernel
+lockfile.
 
 ## First run
 

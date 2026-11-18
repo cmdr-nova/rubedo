@@ -4,5 +4,6 @@
 # erl there), then the shipment's entry point. ALBEDO_DAEMON names this file.
 set -eu
 root="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+export ALBEDO_KERNEL_PYTHON="$root/python/bin/python3"
 export PATH="$root/bin:$root/python/bin:$root/erlang/lib/erlang/bin:$PATH"
 exec "$root/lib/albedo/albedo/priv/bin/albedo-daemon" "$root/lib/albedo/entrypoint.sh" run "$@"

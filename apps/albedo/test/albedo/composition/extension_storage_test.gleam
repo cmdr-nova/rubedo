@@ -128,6 +128,7 @@ pub fn every_callback_sees_its_own_extensions_storage_test() -> Nil {
       ledger,
       "s",
       "/tmp",
+      Ok("/tmp"),
       selection.capability([], []),
       worktree.capability([], []),
     )
@@ -399,6 +400,7 @@ pub fn commands_see_their_own_extensions_handle_bound_to_the_caller_test() -> Ni
       ledger,
       "s",
       "/tmp",
+      Ok("/tmp"),
       selection.capability([], []),
       worktree.capability([], []),
     )
@@ -512,6 +514,7 @@ pub fn hooks_see_their_own_extensions_handle_bound_to_the_caller_test() -> Nil {
       ledger,
       "s",
       "/tmp",
+      Ok("/tmp"),
       selection.capability([], []),
       worktree.capability([], []),
     )
@@ -590,6 +593,7 @@ pub fn hooks_are_asked_in_extension_order_static_or_managed_test() -> Nil {
         ledger,
         "s",
         "/tmp",
+        Ok("/tmp"),
         selection.capability([], []),
         worktree.capability([], []),
       )

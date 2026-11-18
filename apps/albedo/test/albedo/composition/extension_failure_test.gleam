@@ -459,6 +459,7 @@ pub fn a_failed_bundle_removes_all_capabilities_and_dependents_test() -> Nil {
       ledger,
       "s",
       "/tmp",
+      Ok("/tmp"),
       selection.capability([], []),
       worktree.capability([], []),
     )
@@ -509,6 +510,7 @@ pub fn context_failure_never_prepares_the_rest_of_the_bundle_test() -> Nil {
       ledger,
       "s",
       "/tmp",
+      Ok("/tmp"),
       selection.capability([], []),
       worktree.capability([], []),
     )
@@ -563,6 +565,7 @@ pub fn registry_order_resolves_whole_bundle_collisions_test() -> Nil {
       ledger,
       "s",
       "/tmp",
+      Ok("/tmp"),
       selection.capability([], []),
       worktree.capability([], []),
     )
@@ -598,6 +601,7 @@ pub fn only_a_shared_python_module_may_come_from_two_extensions_test() -> Nil {
       ledger,
       "s",
       "/tmp",
+      Ok("/tmp"),
       selection.capability([], []),
       worktree.capability([], []),
     )
@@ -938,6 +942,7 @@ pub fn a_later_owned_prepare_failure_terminates_the_first_resource_test() -> Nil
       ledger,
       "s",
       "/tmp",
+      Ok("/tmp"),
       selection.capability([], []),
       worktree.capability([], []),
     )
@@ -974,6 +979,7 @@ pub fn a_later_adoption_refusal_terminates_earlier_adopted_resources_test() -> N
       ledger,
       "s",
       "/tmp",
+      Ok("/tmp"),
       selection.capability([], []),
       worktree.capability([], []),
     )
@@ -1007,6 +1013,7 @@ pub fn collision_and_dependency_rejections_never_adopt_resources_test() -> Nil {
       ledger,
       "s",
       "/tmp",
+      Ok("/tmp"),
       selection.capability([], []),
       worktree.capability([], []),
     )
@@ -1055,6 +1062,7 @@ pub fn preparer_death_during_second_plugin_terminates_accumulated_resource_test(
           ledger,
           "s",
           "/tmp",
+          Ok("/tmp"),
           selection.capability([], []),
           worktree.capability([], []),
         )

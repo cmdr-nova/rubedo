@@ -5,6 +5,7 @@
 //// Code paths stay character lists, as the code server keeps them.
 
 import albedo/composition/extension_cache
+import albedo/kernel/python_tree
 import albedo_bytes/term
 import albedo_env
 import albedo_ports
@@ -312,7 +313,10 @@ fn clone_paths(
   let python = case os_type() {
     #(_, family) ->
       case atom.to_string(family) {
-        "darwin" -> albedo_ports.find_executable("python3")
+        "darwin" ->
+          python_tree.local_paths()
+          |> result.map(fn(paths) { paths.0 })
+          |> result.replace_error(Nil)
         _ -> Error(Nil)
       }
   }

@@ -235,8 +235,11 @@ fn walk(
     False -> Ok(Nil)
   })
   use names <- result.try(list_dir(directory) |> result.replace_error(Nil))
-  list.try_fold(names, files, fn(files, name) {
-    let name = characters_to_binary(name)
+  list.map(names, characters_to_binary)
+  |> list.filter(fn(name) {
+    relative != "albedo/priv/python" || name != ".venv"
+  })
+  |> list.try_fold(files, fn(files, name) {
     let path = join(directory, name)
     let child = relative <> "/" <> name
     case read_file_info(path) {

@@ -4192,15 +4192,13 @@ fn check_workspace_ready_values(
       case location.ssh_target(at) {
         Error(Nil) -> Ok(Nil)
         Ok(target) -> {
-          let recorded = python.recorded_for(runtime.ledger(host), session_id)
+          // A record can be attached even when provisioning a new bundle fails.
+          use <- bool.guard(
+            python.recorded_for(runtime.ledger(host), session_id),
+            Ok(Nil),
+          )
           case ssh.ready(target, 3000) {
             Ok(_) | Error(hosts.Warming) -> Ok(Nil)
-            // A kernel on record is attached again in the background, and the
-            // turn waits for it like any reattach.
-            Error(hosts.NeedsAuth(..))
-              | Error(hosts.Unreachable(_))
-              if recorded
-            -> Ok(Nil)
             // The turn waits blocked with ssh's words, and a sign-in (the
             // tui's ctrl+l) lets the next try through.
             Error(failure) -> Error(Rejected(hosts.describe(target, failure)))

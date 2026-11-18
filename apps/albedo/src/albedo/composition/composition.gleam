@@ -11,7 +11,6 @@ import albedo/settings/capability_preferences
 import albedo/storage/mail
 import albedo/workspace/instruction_files
 import albedo/workspace/locations
-import albedo/workspace/project_files
 import albedo/workspace/worktree
 import albedo_model as types
 import albedo_protect
@@ -73,6 +72,7 @@ pub fn compose(
   ledger: store.Store,
   session: String,
   workspace: String,
+  project: Result(String, String),
   selection: selection.Selection,
   worktrees: sdk_worktree.Worktrees,
 ) -> Composition {
@@ -88,6 +88,7 @@ pub fn compose(
             ledger,
             session,
             workspace,
+            project,
             worktrees,
           ))
         _ -> #([], [])
@@ -567,12 +568,13 @@ pub fn routes(composition: Composition) -> List(extension.Route) {
 /// Prepare every session-owned plugin in registry order. A plugin that fails
 /// or crashes contributes its warning and nothing else; it must close any
 /// resources it started itself.
-pub fn prepare(
+fn prepare(
   installed: List(extension.Extension),
   owner: extension.PreparationOwner,
   ledger: store.Store,
   session: String,
   workspace: String,
+  project: Result(String, String),
   worktrees: sdk_worktree.Worktrees,
 ) -> List(Result(extension.Prepared, extension.Prepared)) {
   list.flat_map(installed, fn(candidate) {
@@ -592,9 +594,9 @@ pub fn prepare(
               option.Some(#(storage.host(ledger), session)),
             )
           },
-          fn() { project_files.readable(workspace) },
+          fn() { project },
           fn(home) {
-            instruction_files.load_selected(workspace, home, #(
+            instruction_files.load_selected(project, home, #(
               storage.host(ledger),
               session,
             ))

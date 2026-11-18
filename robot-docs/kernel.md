@@ -7,6 +7,29 @@ is [`albedo_kernel.py`](../python/albedo_kernel.py), which starts
 [`albedo_cells.main`](../python/albedo_cells.py). Kernel namespace snapshots are
 described in [Python kernel state](kernel-state.md).
 
+## Kernel Python environment
+
+The [kernel project](../python/pyproject.toml) declares the Python version and
+package requirements. Its [lockfile](../python/uv.lock) pins their resolution.
+Outside Nix, run `uv sync --locked --project python` after pulling changes to
+the lockfile. Local launches use the absolute interpreter in
+`ALBEDO_KERNEL_PYTHON` when set, then the kernel project's `.venv/bin/python`
+when present, otherwise `python3` on `PATH`. Packaged launches set the
+interpreter. The [Nix development shell](../nix/devShells.nix) defaults to its
+built kernel environment.
+[Local launch selection](../apps/albedo/src/albedo/kernel/python_tree.gleam)
+also supplies the interpreter for the kernel's local helpers.
+
+[SSH staging](../python/albedo_ssh.py) selects the remote host's Python when it
+meets the project's minimum. To prepare a new environment, Albedo
+[fetches the latest stable `uv` release](../python/albedo_uv.py) for the target
+platform and copies it over SSH. If the host interpreter is missing or too old,
+the remote `uv` installs Python at the project's minimum major and minor
+version. [Environment preparation](../python/albedo_remote_env.py) runs
+`uv sync --locked` for either interpreter. A prepared environment can be reused
+without checking for a newer `uv`. See
+[Remote kernels](../docs/remote-kernels.md) for host requirements.
+
 ## Read retained output
 
 [`output.read(id, offset=0, limit=4000)`](../python/albedo_cells.py) pages
@@ -328,11 +351,23 @@ claim another daemon's processes.
 ## Opening and replacing kernels
 
 [`open_inner`](../apps/albedo/src/albedo/kernel.gleam) reconciles staged records
-and tries to reattach before starting a fresh kernel. For a local fresh boot, if
-the current Python tree fails to start, it can try the last tree that booted
-successfully, after recorded cleanup of the failed launch succeeds. A remote
-kernel uses a staged bundle and does not have that local fallback. Opening with
-a spare also requires spare cleanup to succeed.
+and tries to reattach before starting a fresh kernel. For a recorded remote
+kernel, [the SSH helper](../python/albedo_ssh.py) reads the bundle and
+interpreter that [the starting bridge](../python/albedo_bridge.py) saved in the
+run directory. For older records without those paths, it looks for an already
+uploaded helper and an existing prepared interpreter or the host's Python 3.11
+or newer. Remote turn admission lets the recorded kernel reconnect even if a
+probe cannot prepare a new environment.
+
+The driver compares the reattached kernel's build with the daemon's Python tree.
+Replacing an older build prepares the new remote environment before starting the
+replacement. If preparation fails, the existing kernel stays available with its
+namespace and jobs.
+
+For a local fresh boot, if the current Python tree fails to start, it can try
+the last tree that booted successfully, after recorded cleanup of the failed
+launch succeeds. A remote kernel uses a staged bundle and does not have that
+local fallback. Opening with a spare also requires spare cleanup to succeed.
 
 [`python_tree`](../apps/albedo/src/albedo/kernel/python_tree.gleam) owns the
 saved trees under `kernel-bundles` in the home. Each fresh local kernel that

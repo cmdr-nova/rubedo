@@ -25,7 +25,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-from harness import operation_id
+from harness import ROOT, operation_id
 
 # An ssh whose every connection fails, as an unreachable host's does, while
 # the `down` switch exists.
@@ -113,6 +113,7 @@ def loopback_ssh(app, root):
             login=login_shell(local),
         ),
     )
+    app.daemon.env["PYTHONPATH"] = str(ROOT / "test/fixtures/uv_release")
     app.daemon.env["PATH"] = f"{local}{os.pathsep}{path}"
     return loopback
 

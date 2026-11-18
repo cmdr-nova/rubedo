@@ -1,0 +1,8 @@
+[project]
+name = "albedo-kernel"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["dill>=0.4.1"]
+
+[tool.uv]
+package = false

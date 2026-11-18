@@ -12,7 +12,9 @@ take a path and timeout and return a `Saved` report. A busy kernel answers
 [`save_state`](../python/albedo_state.py) excludes names beginning with `_` and
 injected names. It records module import names, serializes other values with
 `dill` when available or `pickle` otherwise, and stores captured definition
-source separately. The snapshot also records the working directory and added
+source separately. The [kernel project](../python/pyproject.toml) includes
+`dill` so its locked environment can restore values saved by older kernels that
+had `dill` installed. The snapshot also records the working directory and added
 `sys.path` entries. It writes a temporary file and replaces the destination.
 
 The serialized values have a 64 MiB total limit and an 8 MiB per-value limit.

@@ -164,6 +164,9 @@ func appendTreePaths(paths []string, dir, rel string, depth int) ([]string, erro
 	}
 	for _, entry := range entries {
 		childRel := rel + "/" + entry.Name()
+		if childRel == "albedo/priv/python/.venv" {
+			continue
+		}
 		child := filepath.Join(dir, entry.Name())
 		info, err := os.Stat(child) // follows symlinks, like the daemon's walker
 		if err != nil {

@@ -628,8 +628,10 @@ a stale copy. Build through it in any new launcher instead of calling
 ## Nix
 
 [flake.nix](../flake.nix) uses the pinned `import-tree` input to discover only
-`package.nix` modules under `apps/`, `packages/`, `extensions/`, and `tools/`.
-Each module sits beside its project's `gleam.toml` and calls
+`package.nix` modules under `apps/`, `packages/`, `extensions/`, `tools/`, and
+`python/`. The [kernel module](../python/package.nix) builds the locked Python
+environment from the project in its own directory. Each Gleam module sits beside
+its project's `gleam.toml` and calls
 [mkGleamPackage](../nix/lib/mkGleamPackage.nix). The helper reads the package
 name from `gleam.toml` unless the module supplies a compatible output name.
 [nix/lib/default.nix](../nix/lib/default.nix) supplies the shared builder

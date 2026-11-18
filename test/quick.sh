@@ -13,6 +13,7 @@ source test/resources.sh
 # It rewrites what it fixes and fails when it had to, so commit the result.
 nix fmt -- --fail-on-change --no-cache
 ty check
+uv lock --check --offline --no-python-downloads --project python
 test/gleam-lint.sh
 test/packages.sh check
 go -C cli/tools/apigen run . -check

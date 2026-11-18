@@ -1,6 +1,6 @@
 //// Role aliases change the OS process name of a Python child without
-//// changing Python's arguments: `$ALBEDO_HOME/bin/albedo-ROLE` is a symbolic
-//// link to the interpreter, and the child is started through it.
+//// changing Python's arguments. The alias lives in the virtual environment's
+//// bin directory, or in `$ALBEDO_HOME/bin` for other interpreters.
 
 import albedo_sdk/settings
 import gleam/dynamic.{type Dynamic}
@@ -16,14 +16,28 @@ const link_hops = 40
 /// A named executable for `python` in `role`, or the interpreter path when
 /// naming is unavailable.
 pub fn python(python: String, role: String) -> String {
-  let python = interpreter(python)
+  let venv = in_venv(python)
+  let python = interpreter(python, venv)
   let name = case role, darwin() {
     "spare", True -> "albedo-kernel"
     _, _ -> "albedo-" <> role
   }
-  let path = absname(join(join(settings.home(), "bin"), name))
+  // CPython looks for pyvenv.cfg beside the invoked executable or its
+  // parent. An alias outside the venv would silently lose its dependencies.
+  let bin = case venv {
+    True -> dirname(python)
+    False -> join(settings.home(), "bin")
+  }
+  let path = absname(join(bin, name))
   case read_link(path) {
-    Ok(target) if target == python -> path
+    Ok(link) if link == python -> path
+    Ok(link) if venv ->
+      case
+        target(absname_from(link, bin), link_hops) == target(python, link_hops)
+      {
+        True -> path
+        False -> refresh(python, path)
+      }
     _ -> refresh(python, path)
   }
 }
@@ -31,16 +45,18 @@ pub fn python(python: String, role: String) -> String {
 /// A macOS framework's bin/python is a stub that re-execs Python.app's
 /// executable, which then shows as "Python". The alias points at that one
 /// instead. A venv keeps its stub, which tells the interpreter where it is.
-fn interpreter(python: String) -> String {
-  let bin = dirname(python)
-  let venv =
-    is_regular(join(bin, "pyvenv.cfg"))
-    || is_regular(join(dirname(bin), "pyvenv.cfg"))
+fn interpreter(python: String, venv: Bool) -> String {
   let app = join(dirname(dirname(target(python, link_hops))), framework_app)
   case darwin() && !venv && is_regular(app) {
     True -> app
     False -> python
   }
+}
+
+fn in_venv(python: String) -> Bool {
+  let bin = dirname(python)
+  is_regular(join(bin, "pyvenv.cfg"))
+  || is_regular(join(dirname(bin), "pyvenv.cfg"))
 }
 
 fn target(path: String, hops: Int) -> String {

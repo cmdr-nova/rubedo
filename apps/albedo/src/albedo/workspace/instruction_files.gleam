@@ -1,7 +1,6 @@
 //// Instruction file discovery, selection, prompt precedence, and rendering.
 
 import albedo/settings/capability_preferences
-import albedo/workspace/project_files
 import albedo_bytes/digest
 import albedo_bytes/term_codec
 import albedo_env
@@ -238,12 +237,12 @@ type ReadLimit {
 /// `All` concatenates matches. Missing files return `None`. Named prompt files
 /// have no size limit; ordinary instruction files retain their 1 MiB limit.
 pub fn named(
-  workspace: String,
+  project: Result(String, String),
   home: String,
   name: String,
   selection: Selection,
 ) -> Result(Option(String), String) {
-  use files <- result.try(discover_named(project(workspace).0, home, name))
+  use files <- result.try(discover_named(result.unwrap(project, ""), home, name))
   let files = ordered(files)
   let selected = case selection {
     First -> list.take(files, 1)
@@ -263,11 +262,14 @@ pub fn home() -> String {
 
 /// The selected files' context and any warnings about skipped files.
 pub fn load_selected(
-  workspace: String,
+  project: Result(String, String),
   home: String,
   scope: #(storage.Storage, String),
 ) -> Result(#(String, List(String)), String) {
-  let #(project, skipped) = project(workspace)
+  let #(project, skipped) = case project {
+    Ok(dir) -> #(dir, [])
+    Error(why) -> #("", ["project instruction files skipped: " <> why])
+  }
   use files <- result.try(discover_instructions(project, home))
   case files {
     // An empty selection must not read or validate capability preferences.
@@ -281,17 +283,6 @@ pub fn load_selected(
       use #(loaded, warnings) <- result.try(read(selected, Instructions))
       Ok(#(render(loaded), list.append(skipped, warnings)))
     }
-  }
-}
-
-/// The directory to look for project files in (a remote workspace's mirror,
-/// see project_files), and the warning when there is none right now: then
-/// only the home directories count (native discovery takes "" as no
-/// project).
-fn project(workspace: String) -> #(String, List(String)) {
-  case project_files.readable(workspace) {
-    Ok(dir) -> #(dir, [])
-    Error(why) -> #("", ["project instruction files skipped: " <> why])
   }
 }
 

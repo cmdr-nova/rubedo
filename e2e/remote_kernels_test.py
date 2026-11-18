@@ -3,10 +3,11 @@
 The daemon's PATH holds a loopback ssh that runs each command locally under
 its own "remote" HOME, so remote paths, the staged bundle and the run
 directories are all distinct from the daemon's. Hosts named `oldhost`,
-`locked` and `gone` stand for a python that is too old, a host that needs a
+`locked` and `gone` stand for an unsupported platform with old Python, a host that needs a
 person to sign in, and one that cannot be reached.
 """
 
+import ast
 import base64
 import json
 import os
@@ -23,10 +24,12 @@ import unittest
 import urllib.error
 import urllib.parse
 from pathlib import Path
+from typing import Any
 
 from harness import (
     Albedo,
     Provider,
+    ROOT,
     exclusive,
     exclusive_class,
     operation_id,
@@ -35,6 +38,8 @@ from harness import (
 )
 
 from image_limits_test import png
+from kernel_support import editable_daemon
+
 
 FAKE_SSH = """#!/bin/sh
 printf '%s\\n' "$*" >> {log}
@@ -86,11 +91,18 @@ case "$target" in
     ;;
 esac
 case "$*" in
+  *albedo_gather.py*) [ -e {gather_down} ] && exit 1 ;;
   *.part.*) [ -e {slow} ] && sleep 3 ;;
 esac
 path={path}
-[ "$target" = oldhost ] && path={old}:$path
-exec env -i HOME={home} PATH="$path" SHELL={bin}/loginsh /bin/sh -c "$*"
+home={home}
+case "$target" in
+  oldhost) path={old}:$path; home={old} ;;
+  bootstrap) path={bootstrap}:$path; home={bootstrap} ;;
+esac
+pythonpath=
+if [ -d "$home/pythonpath" ]; then pythonpath="$home/pythonpath"; fi
+exec env -i HOME="$home" PATH="$path" PYTHONPATH="$pythonpath" SHELL={bin}/loginsh /bin/sh -c "$*"
 """
 
 # A login shell whose "profile" greets on stdout and stderr, as many do, and
@@ -199,6 +211,11 @@ HOLD = "hold = run('sleep', '120')\n"
 # test points the wrappers at a fake host of its own
 @exclusive_class
 class RemoteKernelTests(unittest.TestCase):
+    bootstrap: Path
+    gather_down: Path
+    bridge_source: str
+    legacy_bridge: Path
+    uv_down: Path
     remote_home: Path
     ssh_log: Path
     mux: Path
@@ -266,6 +283,7 @@ class RemoteKernelTests(unittest.TestCase):
             self.release_probe = root / "release-probe"
             self.probe_started = root / "probe-started"
             self.slow_stage = root / "slow-stage"
+            self.gather_down = root / "gather-down"
             self.linked_events = root / "linked-events.log"
             self.barrier = root / "linked-barrier"
             self.mux = root / "cm-muxed"
@@ -277,14 +295,18 @@ class RemoteKernelTests(unittest.TestCase):
             )
             for directory in (local, remote, old):
                 directory.mkdir(exist_ok=True)
+            self.bootstrap = root / "bootstrap"
+            self.bootstrap.mkdir()
             write(
                 local / "ssh",
                 FAKE_SSH.format(
                     log=self.ssh_log,
                     bin=remote,
                     old=old,
+                    bootstrap=self.bootstrap,
                     home=self.remote_home,
                     down=self.down,
+                    gather_down=self.gather_down,
                     release=self.release_probe,
                     probe_started=self.probe_started,
                     slow=self.slow_stage,
@@ -311,7 +333,22 @@ class RemoteKernelTests(unittest.TestCase):
                 "known-box,100.64.0.9 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI\n"
                 "|1|hashed=|hashed= ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI\n"
             )
+            write(
+                old / "uname",
+                '#!/bin/sh\n[ "$1" = -m ] && echo unsupported || echo Linux\n',
+            )
             write(old / "python3", "#!/bin/sh\necho 3.9\n")
+            # Emulate a host with an old system interpreter on a supported CPU.
+            write(
+                self.bootstrap / "uname",
+                '#!/bin/sh\n[ "$1" = -m ] && echo x86_64 || echo Linux\n',
+            )
+            write(self.bootstrap / "python3", "#!/bin/sh\necho 3.9\n")
+            self.uv_down = app.root / "uv-down"
+            self.uv_down.unlink(missing_ok=True)
+            app.daemon.env["UV_TEST_RELEASE_UNAVAILABLE_FILE"] = str(self.uv_down)
+            app.daemon.env["ALBEDO_KERNEL_PYTHON"] = str(local / "python3")
+            app.daemon.env["PYTHONPATH"] = str(ROOT / "test/fixtures/uv_release")
             app.daemon.env["PATH"] = f"{local}{os.pathsep}{app.daemon.env['PATH']}"
 
         self.provider = Provider(script)
@@ -445,6 +482,24 @@ class RemoteKernelTests(unittest.TestCase):
         log = (self.app.home / "daemon.log").read_text(errors="replace")
         self.assertNotIn("welcome to the fake host", log)
         self.assertNotIn("you have no mail", log)
+
+    def test_remote_kernel_preserves_pythonpath_after_locked_dependencies(self) -> None:
+        ambient = self.remote_home / "pythonpath"
+        ambient.mkdir()
+        (ambient / "dill.py").write_text(
+            "raise RuntimeError('ambient dill was loaded')\n"
+        )
+        (ambient / "ambient_fixture.py").write_text("value = 'project import'\n")
+        session = self.create(f"fakehost:{self.project}")["id"]
+        result = self.cell(
+            session,
+            "import sys, dill, ambient_fixture\n"
+            "from pathlib import Path\n"
+            "assert Path(dill.__file__).is_relative_to(sys.prefix), dill.__file__\n"
+            "(ambient_fixture.value, (await run('printenv', 'PYTHONPATH').text()).strip())",
+        )
+        self.assertEqual(result["status"], "ok", result)
+        self.assertEqual(result["value"], repr(("project import", str(ambient))))
 
     def test_pipeline_outcomes_include_failed_upstream_stages(self):
         session = self.create(str(self.app.workspace))["id"]
@@ -789,11 +844,95 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
 
     @exclusive
     def test_a_remote_kernel_outlives_a_daemon_restart(self):
+        session = self.create(f"bootstrap:{self.project}")["id"]
+        first = self.cell(
+            session,
+            HOLD + "import os, sys\nsurvivor = 41\n(sys.executable, os.getpid())",
+        )
+        self.assertEqual(first["status"], "ok", first)
+        executable, pid = ast.literal_eval(first["value"])
+
+        def lose_preparation_cache(_app):
+            # The recorded interpreter can still serve the live kernel. A
+            # fresh probe cannot recover it through the environment selector.
+            (Path(executable).parent.parent / ".ready").unlink()
+            self.uv_down.touch()
+            self.gather_down.touch()
+            self.ssh_log.write_text("")
+
+        self.app.restart(crash=True, prepare=lose_preparation_cache)
+        after = self.cell(
+            session, "survivor += 1\n(survivor, sys.executable, os.getpid())"
+        )
+        self.assertEqual(after["status"], "ok", after)
+        self.assertEqual(ast.literal_eval(after["value"]), (42, executable, pid))
+        self.assertNotIn("albedo_remote_env.py", self.ssh_log.read_text())
+
+    @exclusive
+    def test_a_legacy_kernel_survives_failed_provisioning_and_can_be_deleted(self):
+        def prepare_legacy(app):
+            launcher, bundle = editable_daemon(app.root)
+            app.env["ALBEDO_DAEMON"] = str(launcher)
+            # Before remote environments, the bridge launched the kernel with
+            # the host interpreter. Keep the same wire protocol and record.
+            bridge = bundle / "albedo_bridge.py"
+            self.bridge_source = bridge.read_text()
+            bridge.write_text(
+                self.bridge_source.replace(
+                    'if __name__ == "__main__":',
+                    'if __name__ == "__main__":\n'
+                    "    import shutil\n"
+                    "    albedo_proc.named_python = lambda *_: shutil.which('python3')",
+                )
+            )
+            self.legacy_bridge = bridge
+
+        self.app.restart(prepare=prepare_legacy)
         session = self.create(f"fakehost:{self.project}")["id"]
-        first = self.cell(session, HOLD + "import os\nsurvivor = 41\nos.getpid()")
-        self.app.restart(crash=True)
-        after = self.cell(session, "survivor += 1\n(survivor, os.getpid())")
-        self.assertEqual(after["value"], f"(42, {first['value']})")
+        first = self.cell(
+            session,
+            HOLD + "import os, sys\nassert sys.prefix == sys.base_prefix\n"
+            "survivor = 41\nos.getpid()",
+        )
+        self.assertEqual(first["status"], "ok", first)
+        staged = self.remote_home / ".albedo-remote"
+        (legacy_environment,) = staged.glob("*.env")
+        (run_dir,) = (staged / "run").iterdir()
+
+        def deny_provisioning(_app):
+            self.legacy_bridge.write_text(self.bridge_source)
+            shutil.rmtree(legacy_environment)
+            (run_dir / "bridge-launch").unlink(missing_ok=True)
+            self.uv_down.touch()
+
+        self.app.restart(crash=True, prepare=deny_provisioning)
+        refused = self.warm("fakehost")
+        self.assertEqual(refused["state"], "unsupported", refused)
+        self.assertIn("fixture uv release unavailable", str(refused))
+        with self.app.api(f"/sessions/{session}/kernel/upgrade", {}) as response:
+            upgrade = json.load(response)
+        self.assertEqual(upgrade["state"], "failed", upgrade)
+        self.assertIn("fixture uv release unavailable", str(upgrade))
+        self.assertEqual(upgrade["stopped_jobs"], [], upgrade)
+
+        after = self.cell(
+            session,
+            "check = await run('printf', 'alive').text()\n(survivor, os.getpid(), check)",
+        )
+        self.assertEqual(after["status"], "ok", after)
+        self.assertEqual(after["value"], f"(41, {first['value']}, 'alive')")
+
+        with self.app.api(f"/sessions/{session}/configuration") as response:
+            response.read()
+            revision = response.headers["ETag"]
+        with self.app.api(
+            f"/sessions/{session}",
+            method="DELETE",
+            headers={"If-Match": revision},
+        ) as response:
+            self.assertEqual(json.load(response)["state"], "complete")
+        self.assertFalse(run_dir.exists())
+        self.assertIn("albedo_signal.py", self.ssh_log.read_text())
 
     @exclusive
     def test_a_kernel_survives_ssh_being_down_while_the_daemon_restarts(self):
@@ -818,11 +957,12 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         session = self.create(remote)["id"]
         result = self.cell(
             session,
-            "memory.append('the gate runs on fakehost')\nimport sys\nsys.orig_argv[0]",
+            "memory.append('the gate runs on fakehost')\nimport sys\n"
+            "from pathlib import Path\n"
+            "assert sys.prefix != sys.base_prefix\n"
+            "sys.orig_argv[0] == str(Path(sys.prefix, 'bin', 'albedo-kernel'))",
         )
-        alias = self.remote_home / ".albedo-remote" / "bin" / "albedo-kernel"
-        self.assertEqual(result["value"], repr(str(alias)))
-        self.assertTrue(alias.is_symlink())
+        self.assertEqual(result.get("value"), "True", result)
         slug = re.sub(r"[^A-Za-z0-9]", "-", remote)
         written = self.app.home / "memories" / slug / "memory.md"
         self.assertEqual(written.read_text(), "the gate runs on fakehost\n")
@@ -927,30 +1067,46 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         self.assertEqual(refused.exception.code, 503)
         self.assertIn("Connection refused", refused.exception.read().decode())
 
-    def test_hosts_report_what_ssh_found(self):
-        def warm(host):
-            with self.app.api(f"/hosts/{host}/probe", {}) as response:
-                self.assertEqual(response.status, 202)
-                observation = json.load(response)
-            deadline = time.monotonic() + 15
-            while observation["state"] == "probing" and time.monotonic() < deadline:
-                time.sleep(0.05)
-                observation = self.host(host)
-            self.assertNotEqual(observation["state"], "probing", observation)
-            return observation
+    def test_an_old_remote_python_boots_a_kernel_using_the_managed_environment(self):
+        session = self.create(f"bootstrap:{self.project}")["id"]
+        result = self.cell(
+            session,
+            "import os, sys\n"
+            "assert sys.base_prefix != sys.prefix\n"
+            "(os.environ['HOME'], os.getcwd())",
+        )
+        self.assertEqual(
+            result.get("value"), repr((str(self.bootstrap), str(self.project))), result
+        )
+        self.assertTrue((self.bootstrap / "installed").is_file())
+        self.uv_down.touch()
+        reprobed = self.warm("bootstrap")
+        self.assertEqual(reprobed["state"], "ready", reprobed)
 
-        ready = warm("fakehost")
+    def warm(self, host: str) -> dict[str, Any]:
+        with self.app.api(f"/hosts/{host}/probe", {}) as response:
+            self.assertEqual(response.status, 202)
+            observation = json.load(response)
+        deadline = time.monotonic() + 15
+        while observation["state"] == "probing" and time.monotonic() < deadline:
+            time.sleep(0.05)
+            observation = self.host(host)
+        self.assertNotEqual(observation["state"], "probing", observation)
+        return observation
+
+    def test_hosts_report_what_ssh_found(self):
+        ready = self.warm("fakehost")
         self.assertEqual(ready["state"], "ready", ready)
         self.assertEqual(ready["home"], str(self.remote_home))
         self.assertTrue(ready["os"] and ready["architecture"])
-        old = warm("oldhost")
+        old = self.warm("oldhost")
         self.assertEqual(old["state"], "unsupported", old)
-        self.assertIn("python >= 3.11", old["detail"]["detail"])
-        self.assertEqual(warm("locked")["state"], "needs_auth")
-        self.assertEqual(warm("gone")["state"], "unreachable")
+        self.assertIn("unsupported", old["detail"]["detail"])
+        self.assertEqual(self.warm("locked")["state"], "needs_auth")
+        self.assertEqual(self.warm("gone")["state"], "unreachable")
         # A host whose ssh config names a ControlPath rides that master, so the
         # user's own ssh and albedo share one sign-in.
-        self.assertEqual(warm("muxed")["state"], "ready")
+        self.assertEqual(self.warm("muxed")["state"], "ready")
         muxed = [
             line
             for line in self.ssh_log.read_text().splitlines()

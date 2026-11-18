@@ -13,18 +13,25 @@ import struct
 import os
 import sys
 import tempfile
+import tarfile
+import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib.request import build_opener
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
 from albedo_api import PythonApi  # noqa: E402
 from albedo_capture import Capture  # noqa: E402
+import albedo_ssh  # noqa: E402
+import albedo_uv  # noqa: E402
+
 from albedo_plugins import remote  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "test"))
 import scratch  # noqa: E402
+from fixtures.uv_release.uv_release_support import UvRelease  # noqa: E402
 
 # Temporary workspaces and homes go under this run's scratch directory, which
 # is removed at exit.
@@ -95,17 +102,16 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
             os.environ,
             {
                 "HOME": self.home,
+                "PATH": str(Path(FAKE_SSH).parent) + os.pathsep + os.environ["PATH"],
                 "ALBEDO_HOME": os.path.join(self.home, ".albedo"),
                 "ALBEDO_SSH": "loopback",
                 "SHELL": "/bin/sh",
             },
         )
+        self.enterContext(patch("urllib.request._opener", build_opener(UvRelease())))
         self.environment.start()
         self.addCleanup(self.environment.stop)
         self.addCleanup(os.chdir, ROOT)
-        self.fake_ssh = patch.object(remote, "ssh_base", lambda target: [FAKE_SSH])
-        self.fake_ssh.start()
-        self.addCleanup(self.fake_ssh.stop)
 
     async def asyncSetUp(self):
         self.loop = asyncio.get_running_loop()
@@ -166,6 +172,32 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
                 stream.feed_data(wire)
                 stream.feed_eof()
                 await self.assert_reader_lost(connection, call)
+
+    def test_uv_staging_when_ssh_loses_remote_exit_status(self) -> None:
+        # Some SSH routes return success even when the remote test -x failed.
+        ssh = Path(self.home) / "ssh"
+        ssh.write_text(f'#!/bin/sh\n"{FAKE_SSH}" "$@"\nexit 0\n')
+        ssh.chmod(0o755)
+        data = io.BytesIO()
+        payload = b"#!/bin/sh\necho staged-uv\n"
+        with tarfile.open(fileobj=data, mode="w:gz") as archive:
+            member = tarfile.TarInfo("uv-x86_64-unknown-linux-musl/uv")
+            member.size = len(payload)
+            archive.addfile(member, io.BytesIO(payload))
+        with (
+            patch.dict(
+                os.environ, {"PATH": self.home + os.pathsep + os.environ["PATH"]}
+            ),
+            patch.object(
+                albedo_uv, "latest_release", side_effect=["1.2.3", "1.2.3", "1.2.4"]
+            ),
+            patch.object(albedo_uv, "_archive", return_value=data.getvalue()) as fetch,
+        ):
+            for release in ("1.2.3", "1.2.3", "1.2.4"):
+                path = albedo_uv.ensure_uv("loopback", "Linux", "x86_64", self.home)
+                self.assertIn(release, Path(path).parts)
+                self.assertEqual(subprocess.check_output([path]), b"staged-uv\n")
+            self.assertEqual(fetch.call_count, 2)
 
     def reader_connection(self):
         connection = remote.RemoteConnection({"host": "loopback"})
@@ -266,6 +298,175 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
             remote.parse_target("ssh://box:2222"),
             {"host": "ssh://box:2222", "remote_cwd": None},
         )
+
+    async def test_workspace_python_sees_host_packages_after_locked_packages(
+        self,
+    ) -> None:
+        workspace = Path(self.workspace, "working directory")
+        workspace.mkdir()
+        host_env = workspace / "host venv"
+        subprocess.run(
+            ["uv", "venv", "--python", sys.executable, str(host_env)],
+            check=True,
+            capture_output=True,
+        )
+        host_python = host_env / "bin/python"
+        site = Path(
+            subprocess.check_output(
+                [
+                    host_python,
+                    "-c",
+                    "import sysconfig; print(sysconfig.get_path('purelib'))",
+                ],
+                text=True,
+            ).strip()
+        )
+        (site / "host_only.py").write_text("value = 'from selected venv'\n")
+        (site / "dill.py").write_text("raise RuntimeError('unlocked host dill')\n")
+        extra_site = workspace / "nix packages" / "site-packages"
+        extra_site.mkdir(parents=True)
+        (extra_site / "nix_only.py").write_text(
+            "value = 'from another site directory'\n"
+        )
+        (site / "nix_paths.pth").write_text(
+            f"import site; site.addsitedir({str(extra_site)!r})\n"
+        )
+        candidate = "./host venv/bin/python"
+        rem = await self.remote.connect(python=candidate, remote_cwd=str(workspace))
+        self.addAsyncCleanup(rem.close)
+        self.assertIsNone(rem.degraded)
+        result = await asyncio.to_thread(
+            albedo_ssh.probe, "loopback", candidate=candidate, remote_cwd=str(workspace)
+        )
+        self.assertEqual(result["state"], "ready", result)
+        job = rem.run(
+            str(result["executable"]),
+            "-c",
+            "import os, dill, host_only, nix_only; "
+            "print(os.getcwd(), host_only.value, nix_only.value, dill.__file__, sep=chr(10))",
+        )
+        await job
+        cwd, host_value, extra_value, dill_file = job.tail().splitlines()
+        self.assertEqual(Path(cwd), workspace.resolve())
+        self.assertEqual(host_value, "from selected venv")
+        self.assertEqual(extra_value, "from another site directory")
+        env = Path(str(result["executable"])).parents[1]
+        self.assertTrue(Path(dill_file).is_relative_to(env), dill_file)
+
+    async def test_ambient_pythonpath_keeps_project_imports_behind_locked_dill(
+        self,
+    ) -> None:
+        ambient = Path(self.workspace, "ambient")
+        package = ambient / "ambient_fixture"
+        package.mkdir(parents=True)
+        (ambient / "dill.py").write_text(
+            "raise RuntimeError('ambient dill was loaded')\n"
+        )
+        (package / "check.py").write_text(
+            "from pathlib import Path\n"
+            "import sys, dill\n"
+            "def setup(api):\n"
+            "    assert Path(dill.__file__).is_relative_to(sys.prefix), dill.__file__\n"
+            "    return {}\n"
+        )
+        with patch.dict(os.environ, PYTHONPATH=str(ambient), UV_LINK_MODE="symlink"):
+            rem = await self.connect(modules=["run", "ambient_fixture.check"])
+            self.addAsyncCleanup(rem.close)
+            self.assertIsNone(rem.degraded)
+            job = rem.run("printenv", "PYTHONPATH")
+            await job
+            self.assertEqual(job.tail().strip(), str(ambient))
+
+    async def test_previous_healthy_interpreter_is_reused_without_uv_lookup(
+        self,
+    ) -> None:
+        workspace = Path(self.workspace)
+        venvs = [workspace / name for name in ("first", "second")]
+        for venv in venvs:
+            subprocess.run(
+                ["uv", "venv", "--python", sys.executable, str(venv)],
+                check=True,
+                capture_output=True,
+            )
+        candidate = workspace / "selected-python"
+
+        def select(venv: Path) -> None:
+            candidate.write_text(f'#!/bin/sh\nexec "{venv}/bin/python" "$@"\n')
+            candidate.chmod(0o755)
+
+        def probe() -> dict[str, object]:
+            return albedo_ssh.probe("loopback", candidate=str(candidate))
+
+        select(venvs[0])
+        first = probe()
+        self.assertEqual(first["state"], "ready", first)
+        select(venvs[1])
+        second = probe()
+        self.assertEqual(second["state"], "ready", second)
+        self.assertNotEqual(first["executable"], second["executable"])
+        select(venvs[0])
+        with patch.object(
+            albedo_uv, "ensure_uv", side_effect=OSError("uv unavailable")
+        ) as ensure:
+            warm = await asyncio.gather(*(asyncio.to_thread(probe) for _ in range(3)))
+        ensure.assert_not_called()
+        for result in warm:
+            self.assertEqual(result["state"], "ready", result)
+            self.assertEqual(result["executable"], first["executable"])
+
+    async def test_explicit_missing_python_or_cwd_explains_degraded_boot(self) -> None:
+        cases = [
+            (
+                "./missing-python",
+                self.workspace,
+                "requested remote Python './missing-python'",
+            ),
+            (
+                sys.executable,
+                str(Path(self.workspace, "missing cwd")),
+                "cannot enter remote working directory",
+            ),
+        ]
+        for python, cwd, expected in cases:
+            with self.subTest(python=python, cwd=cwd):
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    rem = await self.remote.connect(python=python, remote_cwd=cwd)
+                self.addAsyncCleanup(rem.close)
+                self.assertIsNotNone(rem.degraded)
+                self.assertIn(expected, output.getvalue())
+
+    def test_failed_repair_reports_uv_error_and_preserves_previous_environment(
+        self,
+    ) -> None:
+        def probe() -> dict[str, object]:
+            return albedo_ssh.probe("loopback", candidate=sys.executable)
+
+        first = probe()
+        self.assertEqual(first["state"], "ready", first)
+        previous = Path(str(first["executable"])).parents[1]
+        # An interrupted or damaged publication can leave a launcher and a
+        # marker while the locked package itself is unusable.
+        dill = next(previous.glob("lib*/python*/site-packages/dill/__init__.py"))
+        dill.rename(dill.with_suffix(".broken"))
+        uv = Path(self.home, "uv-fails-sync")
+        uv.write_text(
+            "#!/bin/sh\n"
+            'if [ "$1" = sync ]; then echo "fixture wheel unavailable" >&2; exit 42; fi\n'
+            'exec uv "$@"\n'
+        )
+        uv.chmod(0o755)
+        with patch.object(albedo_uv, "ensure_uv", return_value=str(uv)):
+            failed = probe()
+        self.assertEqual(failed["state"], "unsupported", failed)
+        self.assertIn("uv sync exited with status 42", str(failed["detail"]))
+        self.assertIn("fixture wheel unavailable", str(failed["detail"]))
+
+        repaired = probe()
+        self.assertEqual(repaired["state"], "ready", repaired)
+        self.assertNotEqual(repaired["executable"], first["executable"])
+        self.assertTrue((previous / "bin/python").exists())
+        self.assertTrue(dill.with_suffix(".broken").exists())
+        self.assertEqual(probe()["executable"], repaired["executable"])
 
     async def test_a_host_that_needs_a_sign_in_names_the_command_for_it(self):
         locked = Path(tempfile.mkdtemp(prefix="albedo-locked-ssh-")) / "ssh"

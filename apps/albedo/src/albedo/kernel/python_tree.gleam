@@ -18,6 +18,7 @@
 import albedo_bytes/digest
 import albedo_bytes/scalars
 import albedo_clock
+import albedo_env
 import albedo_env/log
 import albedo_file
 import albedo_file/info as file_info
@@ -49,15 +50,36 @@ pub type Missing {
   Unavailable(String)
 }
 
-/// The `python3` on `PATH` and the packaged kernel script.
+/// The kernel's interpreter and absolute script path. Packaged launches pin
+/// the interpreter, and source checkouts can sync the project's environment.
 pub fn local_paths() -> Result(#(String, String), Missing) {
-  use python <- result.try(
-    subprocess.on_path("python3")
-    |> result.replace_error(Unavailable("python3 not found on PATH")),
-  )
   case priv.shipped("python/albedo_kernel.py") {
-    Some(script) -> Ok(#(python, absname(script)))
     None -> Error(Unavailable("albedo's priv directory is missing"))
+    Some(script) -> {
+      let script = absname(script)
+      let development = join(dirname(script), ".venv/bin/python")
+      let path = case albedo_env.lookup("ALBEDO_KERNEL_PYTHON") {
+        Some(path) -> {
+          case string.starts_with(path, "/") {
+            True ->
+              subprocess.on_path(path)
+              |> result.replace_error(Unavailable(
+                "kernel interpreter is not executable: " <> path,
+              ))
+            False ->
+              Error(Unavailable("ALBEDO_KERNEL_PYTHON must be an absolute path"))
+          }
+        }
+        None ->
+          case albedo_file.is_regular(development) {
+            True -> Ok(development)
+            False ->
+              subprocess.on_path("python3")
+              |> result.replace_error(Unavailable("python3 not found on PATH"))
+          }
+      }
+      result.map(path, fn(python) { #(python, script) })
+    }
   }
 }
 
@@ -168,7 +190,7 @@ pub fn keep(bridge: String, bundle: String) -> Nil {
   }
 }
 
-/// `albedo_bundle.digest()` of the tree at `root`: SHA-256 over each `.py`
+/// `albedo_bundle.digest()` of the tree at `root`: SHA-256 over each Python source or root lock
 /// file's relative path and bytes, ordered by path components as pathlib
 /// sorts, in lowercase hex. `None` when the tree cannot be read.
 pub fn digest(root: String) -> Option(String) {
@@ -196,12 +218,17 @@ fn python_files(
   use names <- result.try(
     file_info.list(join_all(root, directory)) |> result.replace_error(Nil),
   )
-  list.try_map(names, fn(name) {
+  list.filter(names, fn(name) { name != ".venv" })
+  |> list.try_map(fn(name) {
     let parts = list.append(directory, [name])
     case is_dir(join_all(root, parts)) {
       True -> python_files(root, parts)
       False ->
-        case string.ends_with(name, ".py") {
+        case
+          string.ends_with(name, ".py")
+          || parts == ["pyproject.toml"]
+          || parts == ["uv.lock"]
+        {
           True -> Ok([parts])
           False -> Ok([])
         }
@@ -308,7 +335,7 @@ fn copy_tree(from: String, to: String) -> Result(Nil, Saved) {
     let source = join(from, name)
     let destination = join(to, name)
     case name {
-      "__pycache__" | ".ruff_cache" -> Ok(Nil)
+      "__pycache__" | ".ruff_cache" | ".venv" -> Ok(Nil)
       _ ->
         case is_dir(source) {
           True -> {

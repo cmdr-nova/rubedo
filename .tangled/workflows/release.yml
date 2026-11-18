@@ -17,7 +17,7 @@ environment:
   ALBEDO_RELEASE_CACHE: .release-cache
 
 cache:
-  # Downloads and the compiled OTP; inside.sh pins every version it fetches.
+  # Downloads and the compiled OTP. The build fetches the latest uv separately.
   - key: release-tools
     hash: [release/inside.sh]
     paths: [.release-cache]

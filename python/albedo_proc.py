@@ -35,16 +35,28 @@ def named_python(role: str, home: str | None = None) -> str:
     executable = sys.executable
     if os.path.basename(executable).startswith("albedo-"):
         try:
-            executable = os.readlink(executable)
+            executable = os.path.join(
+                os.path.dirname(executable), os.readlink(executable)
+            )
         except OSError:
             pass
     executable = framework_app(executable)
     if home is None:
         home = os.environ.get("ALBEDO_HOME", os.path.expanduser("~/.albedo"))
     path = os.path.abspath(os.path.join(home, "bin", "albedo-" + role))
+    if sys.prefix != sys.base_prefix:
+        # CPython locates pyvenv.cfg relative to the executable it was given.
+        path = os.path.join(sys.prefix, "bin", "albedo-" + role)
     temporary = None
     try:
-        if os.path.islink(path) and os.readlink(path) == executable:
+        if os.path.islink(path) and (
+            os.readlink(path) == executable
+            or (
+                sys.prefix != sys.base_prefix
+                and os.path.exists(path)
+                and os.path.samefile(path, executable)
+            )
+        ):
             return path
         os.makedirs(os.path.dirname(path), exist_ok=True)
         fd, temporary = tempfile.mkstemp(prefix=".albedo-", dir=os.path.dirname(path))

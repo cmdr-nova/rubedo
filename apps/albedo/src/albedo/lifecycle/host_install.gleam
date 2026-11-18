@@ -36,7 +36,7 @@ pub fn install() -> Nil {
   let assets = priv_directory()
   host_resources.install(Resources(
     assets:,
-    open_python: fn(request) { open_python(assets, request) },
+    open_python:,
     open_kernel_script:,
     trusted_roots: trust.cacerts,
   ))
@@ -61,19 +61,14 @@ fn priv_directory() -> Option(String) {
   }
 }
 
-/// Starts `assets/python/<script>` under `python3` from `PATH`, in the
+/// Starts `assets/python/<script>` under the kernel interpreter, in the
 /// script's directory, with the request's variables added to the daemon's
 /// trusted environment.
-fn open_python(
-  assets: Option(String),
-  request: PythonScript,
-) -> Result(Port, String) {
-  case albedo_ports.find_executable("python3"), assets {
-    Error(Nil), _ -> Error("python3 not found on PATH")
-    _, None -> Error("albedo priv directory not found")
-    Ok(python), Some(priv) -> {
-      let path =
-        filename_absname(filename_join(priv, "python/" <> request.script))
+fn open_python(request: PythonScript) -> Result(Port, String) {
+  case python_tree.local_paths() {
+    Error(python_tree.Unavailable(reason)) -> Error(reason)
+    Ok(#(python, kernel)) -> {
+      let path = filename_join(filename_dirname(kernel), request.script)
       let environment =
         list.append(
           list.map(trust.environment(), fn(entry) {
@@ -137,9 +132,6 @@ fn filename_join(directory: String, name: String) -> String
 
 @external(erlang, "filename", "dirname")
 fn filename_dirname(path: String) -> String
-
-@external(erlang, "filename", "absname")
-fn filename_absname(path: String) -> String
 
 @external(erlang, "erlang", "binary_to_list")
 fn binary_to_list(text: String) -> Charlist

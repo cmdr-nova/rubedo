@@ -8,11 +8,13 @@ _: {
     ...
   }: {
     devShells.default = pkgs.mkShell {
+      UV_TEST_WHEELS = config.packages.albedo-kernel-python.testWheels;
       packages =
-        (with pkgs; [
+        [config.packages.albedo-kernel-python]
+        ++ (with pkgs; [
           go
           gopls
-          python311
+          uv
           pre-commit
           ruff
           ty
@@ -36,6 +38,7 @@ _: {
       # which every worktree shares, and once rewrote its origin and core.bare.
       # Git stops looking at build/.
       shellHook = ''
+        export ALBEDO_KERNEL_PYTHON="''${ALBEDO_KERNEL_PYTHON:-${config.packages.albedo-kernel-python}/bin/python3}"
         if top="$(git rev-parse --show-toplevel 2>/dev/null)"; then
           export GIT_CEILING_DIRECTORIES="$top/apps/albedo/build''${GIT_CEILING_DIRECTORIES:+:$GIT_CEILING_DIRECTORIES}"
         fi

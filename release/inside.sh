@@ -88,6 +88,7 @@ rm -rf "$tree" && mkdir -p "$tree/bin" "$tree/lib"
   exit 1
 }
 cp -RL apps/albedo/build/erlang-shipment "$tree/lib/albedo"
+rm -f "$tree/lib/albedo/albedo/priv/python/package.nix"
 install -m 755 /work/release/albedo-daemon "$tree/bin/albedo-daemon"
 
 mkdir -p "$tree/erlang/lib/erlang/lib"
@@ -111,6 +112,14 @@ rm -rf "$py"/{test,idlelib,tkinter,turtledemo,ensurepip,lib2to3} "$py"/config-3.
   "$tree"/python/lib/{tcl,tk,itcl,thread}* "$py"/lib-dynload/_tkinter* \
   "$py"/lib-dynload/_crypt.* # crypt (removed in 3.13) needs the host's libcrypt.so.1
 find "$py" -name tests -type d -prune -exec rm -rf {} +
+
+# Install the same locked dependencies as SSH and Nix kernels into the
+# relocatable interpreter that all four non-Nix package formats carry.
+curl -fsSL --retry 3 https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-unknown-linux-musl.tar.gz |
+  tar -xzOf - uv-x86_64-unknown-linux-musl/uv >/tools/bin/uv
+chmod +x /tools/bin/uv
+uv export --project python --locked --no-dev --no-emit-project --python "$tree/python/bin/python3" --output-file /tmp/kernel-requirements.txt >/dev/null
+uv pip install --system --python "$tree/python/bin/python3" --require-hashes --no-deps -r /tmp/kernel-requirements.txt
 
 CGO_ENABLED=0 go -C cli build -trimpath -ldflags "-s -w" -o "$tree/bin/albedo" ./cmd/albedo
 (cd web && npm ci --no-audit --no-fund >/tmp/npm.log 2>&1 && npm run build >>/tmp/npm.log 2>&1) ||

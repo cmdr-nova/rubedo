@@ -15,6 +15,22 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    pyproject-nix = {
+      url = "github:pyproject-nix/pyproject.nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    uv2nix = {
+      url = "github:pyproject-nix/uv2nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.pyproject-nix.follows = "pyproject-nix";
+    };
+    pyproject-build-systems = {
+      url = "github:pyproject-nix/build-system-pkgs";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.uv2nix.follows = "uv2nix";
+      inputs.pyproject-nix.follows = "pyproject-nix";
+    };
+
     # Pinned Zig usage CLI consumed by the daemon as a non-flake archive.
     # Spelled as attributes: Lix reads a bare URL's query string as fetcher
     # attributes and refuses `format`.
@@ -26,7 +42,7 @@
 
     # tg, the Tangled CLI, for the dev shell.
     # A source input built with its own nix/tg.nix: its flake would bring
-    # uv2nix and git-hooks into this lock for one Go binary.
+    # its own development tooling into this lock for one Go binary.
     tg = {
       url = "git+https://tangled.org/aly.codes/tg";
       flake = false;
@@ -42,7 +58,7 @@
       ];
 
       imports = [
-        (inputs.import-tree.filter (path: builtins.baseNameOf path == "package.nix") [./apps ./packages ./extensions ./tools])
+        (inputs.import-tree.filter (path: builtins.baseNameOf path == "package.nix") [./apps ./packages ./extensions ./tools ./python])
         ./nix
         inputs.treefmt-nix.flakeModule
       ];

@@ -297,7 +297,7 @@ func hermeticEnv(root, home, userHome, scratch, daemonExe, sshBin string) []stri
 	var env []string
 	for _, kv := range os.Environ() {
 		name, value, _ := strings.Cut(kv, "=")
-		if providerEnvironment(name) || name == "HOME" || name == "TMPDIR" || name == "ERL_FLAGS" || strings.HasPrefix(name, "ALBEDO_") {
+		if providerEnvironment(name) || name == "HOME" || name == "TMPDIR" || name == "ERL_FLAGS" || name == "PYTHONPATH" || strings.HasPrefix(name, "ALBEDO_") {
 			continue
 		}
 		if name == "PATH" {
@@ -307,6 +307,7 @@ func hermeticEnv(root, home, userHome, scratch, daemonExe, sshBin string) []stri
 	}
 	return append(env,
 		"HOME="+userHome,
+		"PYTHONPATH="+filepath.Join(root, "test", "fixtures", "uv_release"),
 		"TMPDIR="+scratch,
 		"ALBEDO_HOME="+home,
 		"ALBEDO_PARENT_PID="+strconv.Itoa(os.Getpid()),
@@ -354,10 +355,13 @@ while [ $# -gt 0 ]; do
 done
 target=$1
 shift
+host_home="` + suite.remoteHome + `"
 case "$target" in
   stage-ready|stage-failure)
     [ $# -eq 0 ] && exit 0
-    gate="` + suite.remoteHome + `/$target"
+    gate="$host_home/$target"
+    host_home="$gate.home"
+    mkdir -p "$host_home"
     case "$*" in
       *"tar -C"*)
         touch "$gate.staging"
@@ -367,13 +371,12 @@ case "$target" in
       *"uname -s"*)
         touch "$gate.connecting"
         while [ ! -f "$gate.release-connect" ]; do sleep 0.02; done
-        printf 'Linux\nx86_64\n` + suite.remoteHome + `\n1\n3.11.17\nmissing\n'
-        exit 0 ;;
+        ;;
     esac ;;
   nohost) echo "ssh: connect to host nohost port 22: Connection refused" >&2; exit 255 ;;
   lockedhost) echo "lockedhost: Permission denied (publickey)." >&2; exit 255 ;;
 esac
-exec env -i HOME=` + suite.remoteHome + ` PATH=` + remotePath + ` SHELL=` + remoteBin + `/loginsh /bin/sh -c "$*"
+exec env -i HOME="$host_home" PATH=` + remotePath + ` SHELL=` + remoteBin + `/loginsh /bin/sh -c "$*"
 `
 	// a login shell that sources no profile, which would put the system
 	// python ahead of the linked one
