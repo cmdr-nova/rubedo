@@ -145,9 +145,10 @@ fn models(
   ))
   case status {
     200 -> {
+      use ids <- result.map(chat_model_ids(body))
       save_endpoints(home, access.session.endpoint, listed_endpoints(body))
       save_facts(home, access.session.endpoint, listed_facts(body))
-      chat_model_ids(body)
+      ids
     }
     401 -> Error("GitHub Copilot refused the credential")
     _ -> Error("endpoint returned HTTP " <> int.to_string(status))

@@ -244,6 +244,9 @@ class GithubCopilotTests(unittest.TestCase):
         return app, provider
 
     def prepare(self, app):
+        # An explicit reload also fetches models.dev. The fixture returns 404
+        # so the daemon keeps the seeded shared catalog.
+        app.write_extensions({"models": {"url": self.github.url + "/models.json"}})
         (app.home / "models.json").write_text(json.dumps(MODELS_DEV))
         app.env["COPILOT_GITHUB_WEB"] = self.github.url
         app.env["COPILOT_GITHUB_API"] = self.github.url
@@ -379,6 +382,35 @@ class GithubCopilotTests(unittest.TestCase):
         [request] = provider.requests
         self.assertTrue(request["path"].endswith("/chat/completions"), request["path"])
         self.assertIn("messages", request["request"])
+
+    def test_rejected_refresh_preserves_copilot_limits_and_routes(self):
+        app, provider = self.start(LISTED_CHAT_MODEL, [text("still on chat")])
+        path = "/models?" + urllib.parse.urlencode(
+            {"provider": "github-copilot", "endpoint": provider.url}
+        )
+
+        def context_window():
+            with app.api(path) as response:
+                models = json.load(response)["items"]
+            return next(
+                row["default_context_tokens"]
+                for row in models
+                if row["id"] == LISTED_CHAT_MODEL
+            )
+
+        self.assertEqual(context_window(), 256000)
+        provider.catalog = {"data": None}
+        session = app.session()
+        with app.api(f"/sessions/{session}/reload", {"target": "models"}) as response:
+            outcomes = json.load(response)["models"]
+        self.assertIn(
+            ("github-copilot", "failed"),
+            [(item["provider"], item["state"]) for item in outcomes],
+        )
+        self.assertEqual(context_window(), 256000)
+        self.ask(app, app.session(), "hello")
+        [request] = provider.requests
+        self.assertTrue(request["path"].endswith("/chat/completions"), request["path"])
 
     def test_gemini_reasoning_text_with_usage_is_saved_and_replayed_to_compaction(self):
         thought = "compare the two routes"
