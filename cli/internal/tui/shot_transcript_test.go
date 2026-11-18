@@ -97,6 +97,13 @@ func init() {
 				m.TextArea.SetValue("why does the footer wrap here " + m.Images.add(pastedImage{ImageAttachment: image}))
 			})
 		}},
+		shotState{name: "clip-attached", view: func(w, h int) string {
+			return renderChatShot(w, h, func(m *ChatModel) {
+				image := daemon.ImageAttachment{ImageMetadata: daemon.ImageMetadata{MimeType: "image/png", Width: 1280, Height: 720}}
+				clip := daemon.ImageAttachment{ImageMetadata: daemon.ImageMetadata{MimeType: "audio/mpeg"}}
+				m.TextArea.SetValue("does the hum start before the click " + m.Images.add(pastedImage{ImageAttachment: image}) + " " + m.Images.add(pastedImage{ImageAttachment: clip}))
+			})
+		}},
 		shotState{name: "notice", view: func(w, h int) string {
 			return renderChatShot(w, h, func(m *ChatModel) {
 				m.AddNotice("Recovered the created session 01a172c2")

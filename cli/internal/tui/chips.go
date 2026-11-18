@@ -44,13 +44,18 @@ func (m ChatModel) chips() []chip {
 }
 
 func (m ChatModel) imageChip(n int, image pastedImage) chip {
-	content := []string{"", DefaultStyles.Faint.Render("image")}
+	kind, caption := "image", fmt.Sprintf("%d×%d", image.Width, image.Height)
+	// a clip has no picture or dimensions. it shows its mime type.
+	if clip, _, found := strings.Cut(string(image.MimeType), "/"); found && clip != "image" {
+		kind, caption = clip, string(image.MimeType)
+	}
+	content := []string{"", DefaultStyles.Faint.Render(kind)}
 	if image.thumb != nil {
 		content = placeholderRows(*image.thumb)
 	}
 	return chip{
 		title:   "image #" + strconv.Itoa(n),
-		caption: fmt.Sprintf("%d×%d", image.Width, image.Height),
+		caption: caption,
 		content: content,
 	}
 }
