@@ -6,8 +6,8 @@
 # A test daemon stops when the suite that started it exits, through
 # ALBEDO_PARENT_PID. A daemon that a scenario starts as a service drops that
 # variable by design, so it outlives a suite that dies before its cleanup runs.
-# Such a daemon, and its kernels, name the snapshot directory in their command
-# lines, which is how this finds them.
+# Daemons and kernels execute code from the snapshot. A command line that
+# only mentions a path under it is not sufficient to identify a workload.
 #
 # test.sh runs this for its own snapshot when the gate ends. Run it by hand on
 # the scratch root to clear what an older or interrupted run left. That also
@@ -28,41 +28,53 @@ while [[ -n $parent && $parent != 0 ]]; do
   read -r parent < <(ps -o ppid= -p "$parent") || break
 done
 
+process_reader="$(dirname "$0")/snapshot_processes.py"
 running() {
   local pid
+  local -a candidates=()
   for pid in $(pgrep -f -- "$pattern" || true); do
     if [[ $ancestors != *" $pid "* && $pid != "$BASHPID" ]]; then
-      echo "$pid"
+      candidates+=("$pid")
     fi
   done
+  if ((${#candidates[@]} > 0)); then
+    python3 "$process_reader" "$under" "${candidates[@]}"
+  fi
 }
 
 for ((waited = 0; waited < wait_seconds; waited++)); do
-  if [[ -z "$(running)" ]]; then
+  pending="$(running)" || exit 1
+  if [[ -z $pending ]]; then
     exit 0
   fi
   sleep 1
 done
 
-mapfile -t leaked < <(running)
-if ((${#leaked[@]} == 0)); then
+pending="$(running)" || exit 1
+if [[ -z $pending ]]; then
   exit 0
 fi
+mapfile -t leaked <<<"$pending"
 echo "processes outlived their test run under $under:" >&2
 for pid in "${leaked[@]}"; do
   # The home names the scenario that started a leaked daemon.
-  home="$(tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | sed -n 's/^ALBEDO_HOME=//p')"
-  echo "  $pid ${home:-$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | cut -c1-160)}" >&2
+  home=""
+  if [[ -r /proc/$pid/environ ]]; then
+    home="$(tr '\0' '\n' 2>/dev/null <"/proc/$pid/environ" | sed -n 's/^ALBEDO_HOME=//p')"
+  fi
+  echo "  $pid ${home:-$(ps -ww -p "$pid" -o args= | cut -c1-160)}" >&2
 done
 kill "${leaked[@]}" 2>/dev/null
 for ((waited = 0; waited < 5; waited++)); do
-  if [[ -z "$(running)" ]]; then
+  pending="$(running)" || exit 1
+  if [[ -z $pending ]]; then
     exit 1
   fi
   sleep 1
 done
-mapfile -t stubborn < <(running)
-if ((${#stubborn[@]} > 0)); then
+pending="$(running)" || exit 1
+if [[ -n $pending ]]; then
+  mapfile -t stubborn <<<"$pending"
   kill -9 "${stubborn[@]}" 2>/dev/null
 fi
 exit 1
