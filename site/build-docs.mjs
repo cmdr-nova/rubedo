@@ -33,6 +33,7 @@ const pages = [
   { file: 'install.md', group: 'guide', label: 'install' },
   { file: 'web.md', group: 'guide', label: 'web client' },
   { file: 'discord.md', group: 'guide', label: 'discord' },
+  { file: 'photon.md', group: 'guide', label: 'photon' },
   { file: 'webhooks.md', group: 'guide', label: 'webhooks' },
   { file: 'skills.md', group: 'guide', label: 'skills & instructions' },
   { file: 'mcp.md', group: 'guide', label: 'mcp servers' },
