@@ -97,6 +97,7 @@ pub type Snapshot {
     compaction: Compaction,
     sections: List(Section),
     retained_tool_calls: List(String),
+    retained_clips: List(String),
   )
 }
 
@@ -236,6 +237,7 @@ fn ready(
     compaction,
     sections,
     [],
+    [],
   )
 }
 
@@ -269,6 +271,15 @@ pub fn from_request(
         _ -> Error(Nil)
       }
     })
+  let clips =
+    list.flat_map(request.input, fn(input) {
+      case input {
+        types.UserImage(_, images) | types.ToolOutput(_, _, images) -> images
+        _ -> []
+      }
+    })
+    |> list.filter(fn(image) { types.media_kind(image) != types.Picture })
+    |> list.map(types.image_identity)
   let sections =
     [
       instructions_section(request.instructions),
@@ -287,7 +298,8 @@ pub fn from_request(
       sections,
     )
   {
-    Ready(..) as snapshot -> Ready(..snapshot, retained_tool_calls: calls)
+    Ready(..) as snapshot ->
+      Ready(..snapshot, retained_tool_calls: calls, retained_clips: clips)
     pending -> pending
   }
 }
@@ -359,6 +371,18 @@ fn instructions_section(instructions: Option(String)) -> Option(Section) {
         instructions,
         None,
       ))
+  }
+}
+
+pub fn retained_clips(
+  snapshot: Snapshot,
+  model: String,
+) -> Option(#(Int, List(String))) {
+  case snapshot {
+    Ready(captured_at: Some(at), model: prepared, retained_clips: clips, ..)
+      if prepared == model
+    -> Some(#(at, clips))
+    _ -> None
   }
 }
 
@@ -509,6 +533,7 @@ pub fn summary(snapshot: Snapshot) -> json.Json {
       context_window_tokens,
       compacted,
       sections,
+      _,
       _,
     ) ->
       // Optional detail fields lead the wire order; absent ones are omitted.

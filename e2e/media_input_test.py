@@ -36,10 +36,16 @@ from harness import (
 GEMINI = "gemini-media-fixture"
 CLAUDE = "claude-media-fixture"
 CHAT = "glm-media-fixture"
+# unpriced clips cost a token per 400 bytes, so a full budget needs a big window.
+GEMINI_LONG = "gemini-long-media-fixture"
+CHAT_LONG = "glm-long-media-fixture"
+LONG = (GEMINI_LONG, CHAT_LONG)
 MODALITIES = {
     GEMINI: ["text", "image", "audio", "video"],
+    GEMINI_LONG: ["text", "image", "audio", "video"],
     CLAUDE: ["text", "image"],
     CHAT: ["text", "audio"],
+    CHAT_LONG: ["text", "audio"],
 }
 MODELS_DEV = {
     "fixture": {
@@ -48,7 +54,10 @@ MODELS_DEV = {
         "api": "http://127.0.0.1",
         "models": {
             model: {
-                "limit": {"context": 200000, "output": 4096},
+                "limit": {
+                    "context": 2_000_000 if model in LONG else 200000,
+                    "output": 4096,
+                },
                 "modalities": {"input": modalities, "output": ["text"]},
             }
             for model, modalities in MODALITIES.items()
@@ -120,6 +129,8 @@ SPOKEN_WAV = wav(200_000)
 SPOKEN_WAV_DATA = base64.b64encode(SPOKEN_WAV).decode()
 SHORT_MP3 = mp3(3)
 SHORT_MP3_DATA = base64.b64encode(SHORT_MP3).decode()
+# just under 20 MiB: two fill most of the 64 MiB budget as base64, a third won't fit.
+FULL_FRAMES = 50_000
 FFMPEG = """#!/bin/sh
 tools=$(dirname "$0")
 printf '%s\\n' "$*" >> "$tools/calls"
@@ -252,10 +263,26 @@ class MediaInputTests(unittest.TestCase):
             method="PUT",
         )
 
+    def send_all(self, app: Albedo, session: str, words: str, uploads: list[str]):
+        return app.api(
+            f"/sessions/{session}/inputs/{operation_id()}",
+            {
+                "kind": "message",
+                "text": words,
+                "images": [{"upload": upload} for upload in uploads],
+            },
+            method="PUT",
+        )
+
     def refusal(self, call) -> tuple[int, str]:
         with self.assertRaises(urllib.error.HTTPError) as refused:
             call().close()
         return refused.exception.code, json.load(refused.exception)["code"]
+
+    def problem(self, call) -> dict:
+        with self.assertRaises(urllib.error.HTTPError) as refused:
+            call().close()
+        return {"status": refused.exception.code, **json.load(refused.exception)}
 
     def test_a_raw_upload_reaches_the_model_once(self) -> None:
         app, provider = self.start(GEMINI, lambda request: text("ok"))
@@ -851,6 +878,43 @@ class MediaInputTests(unittest.TestCase):
             json.dumps(asking(provider, "on chat")[-1]),
         )
 
+    def cell_results(self, request: dict) -> list[dict]:
+        return [
+            cell_result(part["functionResponse"]["response"]["output"])
+            for content in request["contents"]
+            for part in content["parts"]
+            if "functionResponse" in part
+        ]
+
+    def test_show_media_holds_to_the_room_only_the_clips_it_attaches(self) -> None:
+        # room for one wav, and a clip shown twice still takes it once.
+        code = (
+            "import albedo_cells\n"
+            f"albedo_cells.CELL.get().clip_room = {len(WAV_DATA)}\n"
+            f"print(show_media({WAV!r}, {WAV!r}))\n"
+            f"show_media({png(2, 2)!r}, {png(3, 3)!r}, {png(4, 4)!r})\n"
+            f"print(show_media({wav(50)!r}))\n"
+        )
+        app, provider = self.start(
+            GEMINI, lambda request: text("done") if answered(request) else python(code)
+        )
+        session = app.session()
+        app.prompt(session, "show them").close()
+        app.idle(session)
+        sent = asking(provider, "show them")[-1]
+        [result] = self.cell_results(sent)
+        self.assertEqual(result["status"], "ok", result["output"])
+        self.assertIn(
+            f"attached audio/wav, {len(WAV)} bytes\n"
+            f"already attached audio/wav, {len(WAV)} bytes\n",
+            result["output"],
+        )
+        self.assertIn(
+            "not attached, this cell's 4 attachments is full: saved to",
+            result["output"],
+        )
+        self.assertEqual(len(inline(sent)), 4)
+
     def test_chat_completions_sends_audio_as_input_audio(self) -> None:
         app, provider = self.start(CHAT, lambda request: text("ok"))
         session = app.session()
@@ -869,6 +933,145 @@ class MediaInputTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as refused:
             self.attach(app, session, "video/webm", WEBM_DATA).close()
         self.assertEqual(refused.exception.code, 409)
+
+    def test_clips_past_the_request_budget_are_refused_where_they_arrive(self) -> None:
+        app, provider = self.start(GEMINI_LONG, lambda request: text("ok"))
+        session = app.session()
+        full = mp3(FULL_FRAMES)
+        uploads = [operation_id() for _ in range(3)]
+        for upload in uploads:
+            self.upload(app, session, upload, "audio/mpeg", full).close()
+
+        refused = self.problem(lambda: self.send_all(app, session, "all", uploads))
+        self.assertEqual((refused["status"], refused["code"]), (409, "media_budget"))
+        self.assertIn("/shake", refused["detail"])
+        self.send_all(app, session, "these two", uploads[:2]).close()
+        app.idle(session)
+        self.assertEqual(len(inline(asking(provider, "these two")[-1])), 2)
+        # the history's clips count toward the budget too.
+        refused = self.problem(lambda: self.send(app, session, "a third", uploads[2]))
+        self.assertEqual((refused["status"], refused["code"]), (409, "media_budget"))
+        self.assertIn("already hold 53 MiB of the 64 MiB", refused["detail"])
+
+        # past the kernel's check, the daemon holds the clip back itself.
+        code = (
+            f"{inspect.getsource(mp3)}\n"
+            "try:\n    show_media(mp3(30_000))\n"
+            "except ValueError as refused:\n    print(refused)\n"
+            "import albedo_cells\n"
+            "albedo_cells.CELL.get().clip_room = None\n"
+            "show_media(mp3(30_000))\n"
+        )
+        provider.script = lambda request: (
+            text("done") if answered(request) else python(code)
+        )
+        provider.requests.clear()
+        app.prompt(session, "one more").close()
+        app.idle(session)
+        [sent] = [
+            request for request in asking(provider, "one more") if answered(request)
+        ]
+        self.assertEqual(len(inline(sent)), 2)
+        result = cell_result(
+            next(
+                part["functionResponse"]["response"]["output"]
+                for content in sent["contents"]
+                for part in content["parts"]
+                if "functionResponse" in part
+            )
+        )
+        adding = len(base64.b64encode(mp3(30_000))) / 2**20
+        room = (64 * 2**20 - 2 * len(base64.b64encode(full))) / 2**20
+        self.assertIn(
+            f"these clips take {adding:.1f} MiB as base64, and the session's next "
+            f"request has room for {room:.1f} MiB more; await commands.shake()",
+            result["output"],
+        )
+        [kept_back] = result["image_errors"]
+        self.assertTrue(kept_back.startswith("audio/mpeg clip not attached: "))
+        self.assertIn("await commands.shake()", kept_back)
+
+    def test_clips_a_compaction_left_out_free_their_room(self) -> None:
+        app, provider = self.start(GEMINI_LONG, lambda request: text("ok"))
+        session = app.session()
+        clips = [mp3(FULL_FRAMES + index) for index in range(3)]
+        uploads = [operation_id() for _ in clips]
+        for upload, clip in zip(uploads, clips):
+            self.upload(app, session, upload, "audio/mpeg", clip).close()
+        for index in range(2):
+            self.send(app, session, f"clip {index}", uploads[index]).close()
+            app.idle(session)
+        held = sum(len(base64.b64encode(clip)) for clip in clips[:2])
+        self.assertEqual(self.media(app, session)["clips_held"], held)
+        for index in range(4):
+            app.prompt(session, f"filler {index} " + "words " * 50).close()
+            app.idle(session)
+        self.assertEqual(app.compact(session)["state"], "compacted")
+        room = "import albedo_cells\nprint(albedo_cells.CELL.get().clip_room)"
+        provider.script = lambda request: (
+            text("done") if answered(request) else python(room)
+        )
+        app.prompt(session, "after compaction").close()
+        app.idle(session)
+        [first, sent] = asking(provider, "after compaction")
+        self.assertEqual(inline(first), [])
+        [result] = self.cell_results(sent)
+        self.assertEqual(result["output"].strip(), str(64 * 1024 * 1024))
+        self.assertEqual(self.media(app, session)["clips_held"], 0)
+        provider.script = lambda request: text("ok")
+
+        # after a restart every clip counts until the next request is prepared.
+        app.restart()
+        self.assertEqual(self.media(app, session)["clips_held"], held)
+        refused = self.problem(lambda: self.send(app, session, "a third", uploads[2]))
+        self.assertEqual((refused["status"], refused["code"]), (409, "media_budget"))
+        app.prompt(session, "after the restart").close()
+        app.idle(session)
+        with self.send(app, session, "a third", uploads[2]) as response:
+            self.assertEqual(response.status, 202)
+
+    def test_a_history_past_the_budget_after_a_switch_is_trimmed_the_same_each_time(
+        self,
+    ) -> None:
+        app, provider = self.start(CHAT_LONG, lambda request: text("ok"))
+        # chat is sent small copies, so three long wavs fit beside each other.
+        self.encodes(app, "mp3", mp3(3))
+        session = app.session()
+        clips = [wav(10_400_000 + index) for index in range(3)]
+        for index, clip in enumerate(clips):
+            upload = operation_id()
+            self.upload(app, session, upload, "audio/wav", clip).close()
+            with self.send(app, session, f"clip {index}", upload) as response:
+                self.assertEqual(response.status, 202)
+            app.idle(session)
+
+        # with the copies gone, gemini is sent the originals, past the budget.
+        (app.root / "media-tools" / "encoded.mp3").unlink()
+        self.use(app, session, GEMINI_LONG)
+        provider.requests.clear()
+        for words in ("first after", "second after"):
+            app.prompt(session, words).close()
+            app.idle(session)
+        first, second = (
+            asking(provider, "first after")[0],
+            asking(provider, "second after")[-1],
+        )
+
+        def digests(clips: list[bytes]) -> list[str]:
+            return [hashlib.sha256(clip).hexdigest() for clip in clips]
+
+        sent = [base64.b64decode(data) for _, data in inline(first)]
+        self.assertEqual(digests(sent), digests(clips[1:]))
+        self.assertIn(
+            "[1 clip(s) omitted: newer clips fill this request's media budget]",
+            json.dumps(first["contents"][0]),
+        )
+        # nothing joins a history past the budget, so the trim stays put.
+        self.assertEqual(
+            second["contents"][: len(first["contents"])], first["contents"]
+        )
+        refused = self.problem(lambda: self.attach(app, session, "audio/wav", WAV_DATA))
+        self.assertEqual((refused["status"], refused["code"]), (409, "media_budget"))
 
 
 if __name__ == "__main__":

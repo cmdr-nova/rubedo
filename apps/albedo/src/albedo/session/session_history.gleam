@@ -8,6 +8,7 @@ import albedo/history/tool_results
 import albedo/http/http_history
 import albedo/model_loop/loop
 import albedo/observation/active_output
+import albedo/observation/context_snapshot
 import albedo/observation/events as view
 import albedo/runtime
 import albedo/session/session_state
@@ -122,12 +123,59 @@ pub fn unanswered(state: session_state.State(message)) -> List(types.ToolCall) {
 }
 
 pub fn recover_pending(
-  host: runtime.Runtime,
+  state: session_state.State(message),
   calls: List(types.ToolCall),
   kernel: runtime.Session,
   images: types.ImageLimits,
 ) -> List(#(types.Input, Bool)) {
-  runtime.recover_all(host, kernel, calls, images)
+  runtime.recover_all(
+    state.host,
+    kernel,
+    calls,
+    images,
+    clip_room(state, images),
+  )
+}
+
+pub fn clip_room(
+  state: session_state.State(message),
+  limits: types.ImageLimits,
+) -> Int {
+  let held = case state.history {
+    Some(entries) ->
+      runtime.clips_held(state.host, limits, carried(state, entries))
+    None -> 0
+  }
+  types.request_clip_budget - held
+}
+
+fn carried(
+  state: session_state.State(message),
+  entries: List(transcript.Entry),
+) -> List(types.Input) {
+  case context_snapshot.retained_clips(state.context, state.info.model) {
+    None -> list.map(entries, fn(entry) { entry.input })
+    Some(#(prepared_at, kept)) ->
+      list.map(entries, fn(entry) {
+        case entry.timestamp {
+          Some(at) if at >= prepared_at -> entry.input
+          _ ->
+            types.UserImage(
+              "",
+              list.filter(shown(entry.input), fn(image) {
+                list.contains(kept, types.image_identity(image))
+              }),
+            )
+        }
+      })
+  }
+}
+
+fn shown(input: types.Input) -> List(types.Image) {
+  case input {
+    types.UserImage(_, images) | types.ToolOutput(_, _, images) -> images
+    _ -> []
+  }
 }
 
 /// What a kernel adopting the session learns of a transcript it holds.

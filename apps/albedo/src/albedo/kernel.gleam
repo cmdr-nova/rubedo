@@ -136,14 +136,25 @@ pub fn execute(
   code: String,
   timeout_ms: Int,
 ) -> Result(Outcome, Error) {
-  run(kernel, id, code, timeout_ms, False, types.any_images, False, None)
+  run(
+    kernel,
+    id,
+    code,
+    timeout_ms,
+    False,
+    types.any_images,
+    types.request_clip_budget,
+    False,
+    None,
+  )
   |> result.map(fn(ran) { ran.0 })
 }
 
 /// `images` are the session provider's limits: `show_image` refuses an image
 /// over them, or any image for a model that reads text only, and `show_media`
 /// a clip of a type the model does not read, at the call, so the cell fails
-/// where the model can see why.
+/// where the model can see why. `show_media` also refuses clips past
+/// `clip_room`, the base64 bytes the session's next request has room for.
 /// A failed cell also names the saved cell the error came from, which is a
 /// `cells.run` copy when the failure was nested. With `save`, the cell row is
 /// written in the commit that saves the frame executing it instead of before.
@@ -153,6 +164,7 @@ pub fn execute_saved(
   code: String,
   timeout_ms: Int,
   images: types.ImageLimits,
+  clip_room: Int,
   snapshots: Bool,
   save: Bool,
 ) -> Result(#(Outcome, Option(String)), Error) {
@@ -160,7 +172,7 @@ pub fn execute_saved(
     True -> Some(code)
     False -> None
   }
-  run(kernel, id, code, timeout_ms, True, images, snapshots, save)
+  run(kernel, id, code, timeout_ms, True, images, clip_room, snapshots, save)
 }
 
 fn run(
@@ -170,6 +182,7 @@ fn run(
   timeout_ms: Int,
   durable: Bool,
   images: types.ImageLimits,
+  clip_room: Int,
   snapshots: Bool,
   save: Option(String),
 ) -> Result(#(Outcome, Option(String)), Error) {
@@ -188,6 +201,7 @@ fn run(
           #("text_only", json.bool(images.max_images == Some(0))),
           #("media", json.array(images.media, json.string)),
           #("max_fps", json.nullable(images.fidelity.max_fps, json.float)),
+          #("clip_room", json.int(int.max(clip_room, 0))),
           #("snapshots", json.bool(snapshots)),
           #("timeout_ms", json.int(timeout_ms)),
         ])

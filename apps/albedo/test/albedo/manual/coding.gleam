@@ -146,6 +146,7 @@ fn run(
                 session,
                 call,
                 types.any_images,
+                types.request_clip_budget,
               ))
               case output {
                 types.ToolOutput(_, text, _) ->

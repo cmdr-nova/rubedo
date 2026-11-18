@@ -67,6 +67,8 @@ pub type Context {
     /// What the session's provider takes, so a tool never hands the model
     /// an image its next request would be refused for.
     images: types.ImageLimits,
+    /// negative when the session's clips already exceed the request budget
+    clip_room: Int,
     /// The store scoped to the extension whose tool runs. The composition
     /// sets it before the tool is invoked.
     storage: storage.Storage,

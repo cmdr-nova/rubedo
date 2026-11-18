@@ -73,15 +73,15 @@ class Capture:
         text_only: bool = False,
         media: tuple[str, ...] = (),
         max_fps: float | None = None,
+        clip_room: int | None = None,
     ) -> None:
         self.id: str = id
         self.kind: str = kind
-        # The session model's image limits, the clip types it reads, and the
-        # most frames a second it samples a video at, sent per cell.
         self.max_edge: int | None = max_edge
         self.text_only: bool = text_only
         self.media: tuple[str, ...] = media
         self.max_fps: float | None = max_fps
+        self.clip_room: int | None = clip_room
         self.data: bytearray = bytearray()
         self._tail: bytearray | None = None
         self.seen: int = 0
@@ -299,6 +299,7 @@ class Capture:
         typed = [(data, self._type(data, fps)) for data in read]
         for data in read:
             self._check_shown(data, fps)
+        self._check_room(read)
         return [
             self._picture(data, mime)
             if image_type(data) is not None
@@ -322,6 +323,37 @@ class Capture:
         if fps is not None and not mime.startswith("video/"):
             raise ValueError(f"fps is for a video, not {mime}; show it without fps")
         return mime
+
+    def room_left(self) -> int | None:
+        """The base64 bytes of clips the session's next request still has
+        room for beside the ones this cell attached, if the daemon said."""
+        if self.clip_room is None:
+            return None
+        clips = [i for i in self.images if image_type(i) is None]
+        return self.clip_room - sum(encoded_size(len(i)) for i in clips)
+
+    def _check_room(self, items: list[bytes]) -> None:
+        """Refuse `items` when the clips among them this cell would attach,
+        rather than find attached already or save as overflow, do not fit."""
+        room = self.room_left()
+        if room is None:
+            return
+        attached = list(self.images)
+        adding = 0
+        for data in items:
+            if data in attached or self._full(attached, data) is not None:
+                continue
+            attached.append(data)
+            if image_type(data) is None:
+                adding += encoded_size(len(data))
+        if adding <= room:
+            return
+        raise ValueError(
+            f"these clips take {adding / MIB:.1f} MiB as base64, and the session's "
+            f"next request has room for {max(room, 0) / MIB:.1f} MiB more; "
+            "await commands.shake() lists the session's media and drops what it "
+            "no longer needs"
+        )
 
     def _check_shown(self, data: bytes, fps: float | None) -> None:
         """Refuse a video this cell already holds at another rate: one
@@ -394,14 +426,9 @@ class Capture:
         # A screenshot a plugin attached itself may be shown again by path.
         if data in self.images:
             return f"already attached {mime}, {len(data)} bytes"
-        clip = image_type(data) is None
-        budget = MAX_CLIPS_BYTES if clip else MAX_IMAGE_BYTES
-        held = sum(len(i) for i in self.images if (image_type(i) is None) == clip)
-        if len(self.images) >= MAX_IMAGES:
-            return self._save(data, mime, f"{MAX_IMAGES} attachments")
-        if held + len(data) > budget:
-            what = "clip" if clip else "image"
-            return self._save(data, mime, f"{budget >> 20} MiB {what} budget")
+        full = self._full(self.images, data)
+        if full is not None:
+            return self._save(data, mime, full)
         self.images.append(data)
         self.fps.append(None if fps is None else float(fps))
         if fps is None:
@@ -411,6 +438,18 @@ class Capture:
     def clear_images(self) -> None:
         self.images.clear()
         self.fps.clear()
+
+    @staticmethod
+    def _full(images: list[bytes], data: bytes) -> str | None:
+        """What of a cell holding `images` that `data` would overflow, if any."""
+        clip = image_type(data) is None
+        budget = MAX_CLIPS_BYTES if clip else MAX_IMAGE_BYTES
+        held = sum(len(i) for i in images if (image_type(i) is None) == clip)
+        if len(images) >= MAX_IMAGES:
+            return f"{MAX_IMAGES} attachments"
+        if held + len(data) > budget:
+            return f"{budget >> 20} MiB {'clip' if clip else 'image'} budget"
+        return None
 
     def _save(self, data: bytes, mime: str, full: str) -> str:
         """Save an overflow attachment without adding it to this cell's result."""
@@ -451,6 +490,14 @@ class Capture:
         if fps is not None:
             entry["fps"] = fps
         return entry
+
+
+MIB = 1 << 20
+
+
+def encoded_size(size: int) -> int:
+    """The bytes of `size` bytes as base64, as the daemon counts a clip."""
+    return 4 * ((size + 2) // 3)
 
 
 def image_size(data: bytes) -> tuple[str, int, int] | None:

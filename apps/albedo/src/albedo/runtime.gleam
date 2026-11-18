@@ -979,6 +979,7 @@ pub fn execute(
       code,
       timeout_ms,
       types.any_images,
+      types.request_clip_budget,
       False,
       False,
     )
@@ -1791,6 +1792,7 @@ fn tool_call(
   session: Session,
   call: types.ToolCall,
   images: types.ImageLimits,
+  clip_room: Int,
 ) -> Result(#(extension.Tool, extension.Context), Nil) {
   composition.tool(session.composition, call.name)
   |> result.map(fn(tool) {
@@ -1802,21 +1804,22 @@ fn tool_call(
         call.id,
         session.cwd,
         images,
+        clip_room,
         extension.unscoped(runtime.ledger),
       ),
     )
   })
 }
 
-/// Runs `call`; `images` are what the provider its result goes to accepts.
 pub fn invoke(
   runtime: Runtime,
   session: Session,
   call: types.ToolCall,
   images: types.ImageLimits,
+  clip_room: Int,
 ) -> Result(#(types.Input, Bool), String) {
   use _ <- result.try(owned_by(runtime, session.owner))
-  case tool_call(runtime, session, call, images) {
+  case tool_call(runtime, session, call, images, clip_room) {
     Error(_) ->
       Ok(#(
         refusal(
@@ -1913,12 +1916,13 @@ pub fn recover_all(
   session: Session,
   calls: List(types.ToolCall),
   images: types.ImageLimits,
+  clip_room: Int,
 ) -> List(#(types.Input, Bool)) {
   case calls {
     [] -> []
     _ -> {
       python.open_claims(session.kernel)
-      list.map(calls, recover(runtime, session, _, images))
+      list.map(calls, recover(runtime, session, _, images, clip_room))
     }
   }
 }
@@ -1928,8 +1932,9 @@ fn recover(
   session: Session,
   call: types.ToolCall,
   images: types.ImageLimits,
+  clip_room: Int,
 ) -> #(types.Input, Bool) {
-  let saved = case tool_call(runtime, session, call, images) {
+  let saved = case tool_call(runtime, session, call, images, clip_room) {
     Ok(#(tool, context)) -> extension.recover(tool, context)
     Error(_) -> None
   }
@@ -2680,10 +2685,10 @@ fn media_read() -> memo.Memo(List(String)) {
 const media_read_ms = 604_800_000
 
 /// Every request leaves without what the upstream cannot read, whoever built
-/// it, so a clip in history never reaches a model that would refuse it, and
-/// a history of clips never grows a request past what a provider takes. A
+/// it, so a clip in history never reaches a model that would refuse it. A
 /// clip goes as the copy its model takes in (`media_copies`), so the budget
-/// counts what is sent.
+/// counts what is sent. Admission keeps a history's clips within the budget
+/// (`clips_held`); the trim here only bounds one that is past it already.
 fn readable_requests(
   upstream: extension.Upstream,
   ledger: store.Store,
@@ -2726,6 +2731,15 @@ fn readable_requests(
       }
     }),
   )
+}
+
+/// before the budget trim, which readable_requests applies on send.
+pub fn clips_held(
+  runtime: Runtime,
+  limits: types.ImageLimits,
+  inputs: List(types.Input),
+) -> Int {
+  media_copies.held(ledger(runtime), limits, inputs)
 }
 
 fn capacity(info: Option(extension.ModelInfo)) -> Option(compaction.Capacity) {

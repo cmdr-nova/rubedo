@@ -1473,6 +1473,7 @@ class Cells:
             text_only=outer is not None and outer.text_only,
             media=() if outer is None else outer.media,
             max_fps=None if outer is None else outer.max_fps,
+            clip_room=None if outer is None else outer.room_left(),
         )
         remember(capture)
         capture.trace.snapshots = outer is not None and outer.trace.snapshots
@@ -2759,6 +2760,7 @@ async def serve() -> None:
             text_only=message.get("text_only", False),
             media=tuple(message.get("media", [])),
             max_fps=message.get("max_fps"),
+            clip_room=message.get("clip_room"),
         )
         capture.trace.snapshots = message.get("snapshots", False)
         capture.interruption = ""

@@ -92,20 +92,56 @@ A new clip is refused where it arrives:
 - A message's image is refused with 409 `image_rejected` by the session's
   `refused_image` check, whether it came inline or as an upload.
 
-`types.within_clip_budget` keeps a request's clips newest first within
-`types.request_clip_budget` (64 MiB of base64). Older clips past it become
-`[N clip(s) omitted: newer clips fill this request's media budget]`, so a
-session that keeps attaching clips is not refused for its size. `runtime`'s
-wrapper applies `readable_input` to each message, swaps clips for
-[copies](#copies-a-model-takes-in), then applies the budget. Antigravity
-answered a 100 MB request with a 75 MiB WAV inline; no other wire's ceiling has
-been measured, so the budget is one constant rather than a per-wire limit.
-
 Gemini nests only pictures in a function response. The
 [Gemini](../packages/albedo_gemini/src/albedo_gemini/request.gleam) and
 [Antigravity](../extensions/antigravity/src/albedo_ext_antigravity/wire.gleam)
 encoders send a tool result's clips in the following user turn, labelled
 `Tool result media:`.
+
+### The clip budget
+
+A request carries at most `types.request_clip_budget` (64 MiB) of clips as
+base64. Antigravity answered a 100 MB request with a 75 MiB WAV inline; no other
+wire's ceiling has been measured, so the budget is one constant rather than a
+per-wire limit.
+
+The budget is kept where clips arrive, so a request never has to leave an older
+clip out to make room for a newer one. That would change an earlier message and
+miss the provider's prompt cache from there on. What a session holds is
+`runtime.clips_held` over the clips its next request carries, as its current
+model receives them, after `readable_input`, each counted as its
+[copy](#copies-a-model-takes-in) when an `image_copies` row has one and as it is
+otherwise. It reads the sizes stored references carry and the copy rows, never a
+payload. A compaction leaves the clips of the messages it summarized out of the
+request, so admission counts an entry from before the last prepared request only
+for the clips that request carried (`context_snapshot.retained_clips`), and
+every clip after it. Without a request prepared on the current model, after a
+restart or a switch, every clip in the history counts until the next one. A clip
+that would take that past the budget is refused:
+
+- A message is refused with 409 `media_budget`, inline images and uploads alike,
+  by the same `refused_image` check, so the upload waits for the next try. Its
+  detail says how much the session holds, the limit, and that `/shake` frees
+  room. A new clip counts as it is, since no copy of it exists yet.
+- A cell's clips are checked against the room left. The loop sums the step's
+  prepared history, which leaves out what a compaction summarized, before its
+  tool calls and passes the room to each call (`extension.Context.clip_room`),
+  less what the calls before it attached. The daemon sends it in each `execute`
+  message as `clip_room`, `show_media` raises when the call's clips do not fit,
+  and the python tool keeps back the clips past it with an `image_errors` entry
+  that names `commands.shake`.
+
+Inputs already waiting in the queue are not counted, so two messages queued
+behind a running turn can together pass the budget.
+
+A history can still hold more than the budget: after a switch to a model that is
+sent larger copies or the originals, or once ffmpeg is gone. Then
+`types.within_clip_budget` keeps a request's clips newest first within it, and
+the older ones become
+`[N clip(s) omitted: newer clips fill this request's media budget]`. While the
+history is past the budget every new clip is refused, so each request trims it
+the same way and its prefix stays cached. `runtime`'s wrapper applies
+`readable_input` to each message, swaps clips for copies, then applies the trim.
 
 ### Copies a model takes in
 
@@ -179,7 +215,8 @@ nested `cells.run` passes its attachments on to the outer cell. Plugins attach
 either with `api.attach_media`, and `rem.show_media(path)` (or `rem.show_image`)
 reads one from a remote host, up to the same 20 MiB. `files.image(index)`
 returns an uploaded clip's bytes too. The daemon sends the model's types to the
-kernel in each `execute` message as `media`.
+kernel in each `execute` message as `media`, and the room the session's requests
+have left for clips as `clip_room` ([the clip budget](#the-clip-budget)).
 
 ### Frame rates
 

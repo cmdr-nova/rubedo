@@ -33,6 +33,7 @@ class Execute(TypedDict):
     text_only: NotRequired[bool]
     media: NotRequired[list[str]]
     max_fps: NotRequired[float | None]
+    clip_room: NotRequired[int]
     timeout_ms: NotRequired[int]
 
 
@@ -428,6 +429,7 @@ def parse_incoming(value: object) -> Incoming:
                 "text_only": "bool",
                 "media": "str_list",
                 "max_fps": "float_or_none",
+                "clip_room": "int",
                 "timeout_ms": "int",
             },
         )

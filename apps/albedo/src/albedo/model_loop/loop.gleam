@@ -629,18 +629,37 @@ fn converse(
           ))
       }
     calls -> {
-      use ran <- result.try(
+      let limits = state.upstream.images
+      let held = runtime.clips_held(state.host, limits, history)
+      use #(ran, _) <- result.try(
         plain(
-          list.try_map(calls, fn(call) {
+          list.try_fold(calls, #([], held), fn(acc, call) {
+            let #(ran, held) = acc
             let output_index =
               list.find(turn.call_indices, fn(binding) { binding.0 == call.id })
             case output_index {
-              Ok(binding) -> run_tool(state, id, step, attempt, binding.1, call)
+              Ok(binding) -> {
+                let room = types.request_clip_budget - held
+                use item <- result.map(run_tool(
+                  state,
+                  id,
+                  step,
+                  attempt,
+                  binding.1,
+                  call,
+                  room,
+                ))
+                #(
+                  [item, ..ran],
+                  held + runtime.clips_held(state.host, limits, [item.0.input]),
+                )
+              }
               Error(_) ->
                 Error("provider completed a tool call without its output index")
             }
           }),
-        ),
+        )
+        |> result.map(fn(folded) { #(list.reverse(folded.0), folded.1) }),
       )
       let results = list.map(ran, fn(item) { item.0 })
       let #(repeats, repeated) =
@@ -973,6 +992,7 @@ fn run_tool(
   attempt: Int,
   output_index: Int,
   call: types.ToolCall,
+  clip_room: Int,
 ) -> Result(
   #(transcript.Entry, List(Told), Result(repetition.Cell, Nil)),
   String,
@@ -988,7 +1008,7 @@ fn run_tool(
   case state.progress_running(step, attempt, output_index, call.id, call.name) {
     False -> Error("cancelled before tool execution")
     True -> {
-      let invoked = invoke(state, call)
+      let invoked = invoke(state, call, clip_room)
       // Drop the running projection before committing the result. A reset
       // racing with that commit must not snapshot the just-finished call.
       state.progress_finish(progress_id)
@@ -1119,7 +1139,11 @@ type Invoked {
   )
 }
 
-fn invoke(state: Loop, call: types.ToolCall) -> Result(Invoked, String) {
+fn invoke(
+  state: Loop,
+  call: types.ToolCall,
+  clip_room: Int,
+) -> Result(Invoked, String) {
   // Before the hooks, so they judge the cell that runs.
   let call = runtime.as_cell(state.prepared, call)
   let asked = hook.Call(call.id, call.name, call.arguments, None)
@@ -1141,7 +1165,13 @@ fn invoke(state: Loop, call: types.ToolCall) -> Result(Invoked, String) {
         // next checkpoint.
         Error(why) -> Ok(#(refused(call, why), True))
         Ok(kernel) ->
-          runtime.invoke(state.host, kernel, call, state.upstream.images)
+          runtime.invoke(
+            state.host,
+            kernel,
+            call,
+            state.upstream.images,
+            clip_room,
+          )
       }
   })
   let body = case output {

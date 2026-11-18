@@ -4935,25 +4935,62 @@ fn family_closed(state: State) -> Result(Bool, String) {
 
 /// Why the session's provider would refuse one of the submission's images or
 /// clips, so it is turned away before the transcript keeps it rather than
-/// failing every request after.
+/// failing every request after; or why its clips would take the session's
+/// next request past its clip budget, so no later request has to leave an
+/// older clip out and change what the provider cached.
 fn refused_image(
   state: State,
   submission: Submission,
-) -> #(State, Option(String)) {
+) -> #(State, Option(operations.Rejection)) {
   case submission.images {
     [] -> #(state, None)
     images ->
       case session_provider.configured_client(state) {
         // Without a provider the turn is refused on its own when it starts.
         Error(_) -> #(state, None)
-        Ok(#(state, client)) -> #(
-          state,
-          list.find_map(images, fn(image) {
-            types.media_refusal(client.images, image) |> option.to_result(Nil)
-          })
-            |> option.from_result,
-        )
+        Ok(#(state, client)) ->
+          case
+            list.find_map(images, fn(image) {
+              types.media_refusal(client.images, image) |> option.to_result(Nil)
+            })
+          {
+            Ok(reason) -> #(
+              state,
+              Some(operations.Rejection(409, "image_rejected", reason)),
+            )
+            Error(Nil) -> over_clip_budget(state, client.images, images)
+          }
       }
+  }
+}
+
+fn over_clip_budget(
+  state: State,
+  limits: types.ImageLimits,
+  images: List(types.Image),
+) -> #(State, Option(operations.Rejection)) {
+  let adding =
+    runtime.clips_held(state.host, limits, [types.UserImage("", images)])
+  use <- bool.guard(adding == 0, #(state, None))
+  case session_history.ensure_history(state) {
+    // an unreadable history fails the turn when it starts instead.
+    Error(_) -> #(state, None)
+    Ok(state) -> {
+      let held =
+        types.request_clip_budget - session_history.clip_room(state, limits)
+      #(
+        state,
+        types.clip_budget_refusal(held, adding)
+          |> option.map(fn(reason) {
+            operations.Rejection(
+              409,
+              "media_budget",
+              reason
+                <> "; /shake lists the session's media and drops what it no longer needs",
+            )
+          }),
+      )
+    }
   }
 }
 
@@ -5185,7 +5222,7 @@ fn prepare_turn_pipeline(
     Some(_) if state.results_settled -> []
     Some(held) ->
       session_history.recover_pending(
-        state.host,
+        state,
         session_history.unanswered(state),
         held,
         client.images,
@@ -6519,8 +6556,7 @@ fn admit_operation(
           Some(session_creation.rejection(
             refusal.AttachmentWorkspaceUnsupported,
           ))
-        _, Some(reason), _ ->
-          Some(operations.Rejection(409, "image_rejected", reason))
+        _, Some(rejection), _ -> Some(rejection)
         _, _, turn.Reject(turn.Oversized) ->
           Some(operations.Rejection(
             413,

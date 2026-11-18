@@ -69,8 +69,10 @@ pub const max_clip_bytes = 20_971_520
 pub const max_clip_encoded_bytes = 27_962_028
 
 /// The most base64 bytes of clips one request carries: Antigravity took a
-/// 100 MB request, and two clips at the bound fit with room for the rest.
-/// Older clips past it become a note, so a session full of clips still sends.
+/// 100 MB request, and two clips at the bound fit with room for the rest. A
+/// clip that would take a session's history past it is refused where it
+/// arrives, so a clip in history is never dropped from a later request to
+/// make room for a newer one (`within_clip_budget`).
 pub const request_clip_budget = 67_108_864
 
 pub const max_image_edge = 16_384
@@ -322,7 +324,11 @@ fn sampled(most: Option(Float), image: Image) -> #(Image, String) {
 }
 
 /// `inputs`, oldest first, with the newest clips within
-/// `request_clip_budget` and the older ones a note in their message.
+/// `request_clip_budget` and the older ones a note in their message. Clips
+/// are refused where they arrive once they would not fit, so this trims only
+/// a history already past the budget: after a switch to a model that is sent
+/// larger copies or the originals, or once ffmpeg is gone. Nothing joins such
+/// a history until it fits again, so every request trims it the same way.
 pub fn within_clip_budget(inputs: List(Input)) -> List(Input) {
   inputs
   |> list.reverse
@@ -368,6 +374,29 @@ fn budgeted(spent: Int, images: List(Image)) -> #(Int, List(Image), String) {
       <> " clip(s) omitted: newer clips fill this request's media budget]"
   }
   #(spent, kept, note)
+}
+
+/// Why clips of `adding` base64 bytes do not join a history whose clips
+/// already hold `held` bytes of `request_clip_budget`, or `None` when they fit.
+pub fn clip_budget_refusal(held: Int, adding: Int) -> Option(String) {
+  case adding > 0 && held + adding > request_clip_budget {
+    False -> None
+    True ->
+      Some(
+        "these clips take "
+        <> mebibytes(adding)
+        <> ", and the session's clips already hold "
+        <> mebibytes(held)
+        <> " of the "
+        <> mebibytes(request_clip_budget)
+        <> " one request carries",
+      )
+  }
+}
+
+/// `bytes` in MiB to one decimal, without a trailing `.0`.
+pub fn mebibytes(bytes: Int) -> String {
+  decimal(float.to_precision(int.to_float(bytes) /. 1_048_576.0, 1)) <> " MiB"
 }
 
 /// The images a provider held to `limits` reads, and the note that stands

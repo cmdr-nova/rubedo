@@ -135,6 +135,7 @@ fn invoke(
             code,
             timeout_ms,
             context.images,
+            context.clip_room,
             case conversation.acp_marker(context.storage, context.session) {
               Ok(Some(_)) -> True
               _ -> False
@@ -186,8 +187,9 @@ fn invoke(
 }
 
 /// The cell's JSON result with its images beside it. An image or clip the
-/// provider would refuse stays back and is reported with the unreadable ones,
-/// so the model can show a smaller one, or one it reads, instead.
+/// provider would refuse, or a clip past the room the session's requests have
+/// left, stays back and is reported with the unreadable ones, so the model
+/// can show a smaller one, or one it reads, instead.
 fn outcome_output(
   context: extension.Context,
   id: String,
@@ -204,10 +206,11 @@ fn outcome_output(
             None -> #([image, ..kept.0], kept.1)
           }
         })
+      let #(images, over) = within_room(images, context.clip_room)
       python.Outcome(
         ..outcome,
         images: images,
-        image_errors: list.append(outcome.image_errors, refusals),
+        image_errors: list.flatten([outcome.image_errors, refusals, over]),
       )
     })
   let images = case outcome {
@@ -239,6 +242,36 @@ fn outcome_output(
       _ -> True
     },
   )
+}
+
+/// The images whose clips, in order, fit in `room` base64 bytes, and why
+/// each clip past it stays back.
+pub fn within_room(
+  images: List(types.Image),
+  room: Int,
+) -> #(List(types.Image), List(String)) {
+  let held = types.request_clip_budget - room
+  let #(_, kept, over) =
+    list.fold(images, #(0, [], []), fn(acc, image) {
+      let #(adding, kept, over) = acc
+      let size = types.image_size(image)
+      let #(mime_type, _, _, _) = types.image_meta(image)
+      case types.media_kind(image) {
+        types.Picture -> #(adding, [image, ..kept], over)
+        _ ->
+          case types.clip_budget_refusal(held, adding + size) {
+            None -> #(adding + size, [image, ..kept], over)
+            Some(reason) -> #(adding, kept, [
+              mime_type
+                <> " clip not attached: "
+                <> reason
+                <> "; await commands.shake() lists the session's media and drops what it no longer needs",
+              ..over
+            ])
+          }
+      }
+    })
+  #(list.reverse(kept), list.reverse(over))
 }
 
 fn outcome_json(

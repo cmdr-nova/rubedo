@@ -6,6 +6,7 @@ import albedo/kernel/cell_codec
 import albedo/kernel/cell_status
 import albedo/kernel/journal as cells
 import albedo/kernel/migrations/cell_images
+import albedo/kernel/python_tool
 import albedo/storage/core_store
 import albedo/storage/images
 import albedo_model as types
@@ -182,4 +183,24 @@ fn unpack_cell(
   bytes: BitArray,
 ) -> Result(Result(python.Outcome, python.Error), Nil) {
   cell_codec.unpack(bytes, fn(_) { Error(Nil) })
+}
+
+/// current kernels refuse at the call, and only an older kernel reaches this check.
+pub fn clips_past_the_room_stay_back_test() -> Nil {
+  let clip = fn(size) {
+    let assert Ok(image) =
+      types.stored_image("audio/wav", "h", size, fn() { Error(Nil) }, 0, 0, 1)
+    image
+  }
+  let assert Ok(picture) =
+    types.stored_image("image/png", "p", 900, fn() { Error(Nil) }, 2, 3, 600)
+  let #(kept, errors) =
+    python_tool.within_room([clip(60), picture, clip(50), clip(40)], 100)
+  kept |> should.equal([clip(60), picture, clip(40)])
+  let assert [error] = errors
+  let assert True =
+    error
+    == "audio/wav clip not attached: these clips take 0 MiB, and the session's clips already hold 64 MiB of the 64 MiB one request carries; await commands.shake() lists the session's media and drops what it no longer needs"
+  let #(kept, _) = python_tool.within_room([clip(60)], 0)
+  kept |> should.equal([])
 }

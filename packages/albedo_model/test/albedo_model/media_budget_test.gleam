@@ -1,8 +1,10 @@
-//// A history of clips is sent newest first within the request's clip
-//// budget, so a long session's request never outgrows what a provider takes.
+//// Clips past a request's clip budget are refused where they arrive; a
+//// history already past it, after a model switch, is sent newest first
+//// within it.
 
 import albedo_model as types
 import gleam/list
+import gleam/option.{None, Some}
 
 fn clip(hash: String) -> types.Image {
   let assert Ok(image) =
@@ -51,4 +53,17 @@ pub fn a_message_left_without_images_is_text_test() -> Nil {
     ])
   assert text
     == "old\n[1 clip(s) omitted: newer clips fill this request's media budget]"
+}
+
+pub fn clips_that_fill_the_budget_exactly_fit_test() -> Nil {
+  assert types.clip_budget_refusal(types.request_clip_budget - 10, 10) == None
+  assert types.clip_budget_refusal(types.request_clip_budget + 5, 0) == None
+  let assert Some(reason) =
+    types.clip_budget_refusal(types.request_clip_budget - 10, 11)
+  assert reason
+    == "these clips take 0 MiB, and the session's clips already hold 64 MiB of the 64 MiB one request carries"
+  let assert Some(reason) =
+    types.clip_budget_refusal(40 * 1_048_576, types.max_clip_encoded_bytes)
+  assert reason
+    == "these clips take 26.7 MiB, and the session's clips already hold 40 MiB of the 64 MiB one request carries"
 }

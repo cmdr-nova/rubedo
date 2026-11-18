@@ -89,6 +89,45 @@ pub fn apply(
   })
 }
 
+/// The base64 bytes of the clips `inputs` hold as `limits`' model receives
+/// them: each as the copy made for it, or as it is when none was. It reads no
+/// payload and encodes nothing, so admission can sum a whole history.
+pub fn held(
+  ledger: store.Store,
+  limits: types.ImageLimits,
+  inputs: List(types.Input),
+) -> Int {
+  list.fold(inputs, 0, fn(total, input) {
+    case types.readable_input(limits, input) {
+      types.UserImage(_, images) | types.ToolOutput(_, _, images) ->
+        list.fold(images, total, fn(total, image) {
+          case types.media_kind(image) {
+            types.Picture -> total
+            _ -> total + sent_size(ledger, limits, image)
+          }
+        })
+      _ -> total
+    }
+  })
+}
+
+/// A stored clip's copy may already be made; an inline one is new.
+fn sent_size(
+  ledger: store.Store,
+  limits: types.ImageLimits,
+  image: types.Image,
+) -> Int {
+  let copied = case types.image_data(image), plan(limits, image) {
+    types.StoredData(hash:, ..), Some(plan) ->
+      case stored_images.copy(ledger, hash, plan.profile) {
+        Ok(Some(stored_images.Copied(bytes:, ..))) -> Some(base64_size(bytes))
+        _ -> None
+      }
+    _, _ -> None
+  }
+  option.unwrap(copied, types.image_size(image))
+}
+
 fn swap(
   ledger: store.Store,
   limits: types.ImageLimits,
@@ -230,7 +269,7 @@ fn copied(
       types.stored_image(
         mime_type,
         hash,
-        4 * { { bytes + 2 } / 3 },
+        base64_size(bytes),
         fn() { stored_images.copy_payload(ledger, source, plan.profile) },
         0,
         0,
@@ -333,6 +372,10 @@ fn readable(
       Error("ffmpeg wrote " <> read <> ", not " <> mime_type)
     Error(Nil) -> Error("ffmpeg wrote a clip albedo cannot read")
   }
+}
+
+fn base64_size(bytes: Int) -> Int {
+  4 * { { bytes + 2 } / 3 }
 }
 
 fn payload(image: types.Image) -> Result(BitArray, Nil) {

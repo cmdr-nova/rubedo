@@ -479,6 +479,7 @@ pub fn context(snapshot: context_snapshot.Snapshot) -> json.Json {
       compacted,
       sections,
       _,
+      _,
     ) ->
       json.object([
         #("state", json.string("ready")),

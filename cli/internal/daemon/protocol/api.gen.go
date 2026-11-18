@@ -1759,7 +1759,7 @@ type ImageMetadata struct {
 	Width     int64            `json:"width"`
 }
 
-// ImageUpload Strict base64 of a picture, or of a whole audio or video clip; decoded headers and provider constraints are validated before admission. A clip of a type the session's model does not read is refused.
+// ImageUpload Strict base64 of a picture, or of a whole audio or video clip; decoded headers and provider constraints are validated before admission. A clip of a type the session's model does not read is refused with 409 image_rejected. Clips that would take what the session's next request carries past 64 MiB of clips are refused with 409 media_budget.
 type ImageUpload struct {
 	Data     string `json:"data"`
 	MimeType string `json:"mime_type"`
@@ -4475,7 +4475,7 @@ type Upload struct {
 	Width int64 `json:"width"`
 }
 
-// UploadReference A picture or clip uploaded to this session beforehand. An upload that is unknown, expired or taken by an earlier message is refused with 409 upload_unknown.
+// UploadReference A picture or clip uploaded to this session beforehand. An upload that is unknown, expired or taken by an earlier message is refused with 409 upload_unknown. It is checked as an ImageUpload is.
 type UploadReference struct {
 	// Upload Client-generated lowercase UUIDv7. Retained decisions are checked before timestamp expiry.
 	Upload UUIDv7 `json:"upload"`
