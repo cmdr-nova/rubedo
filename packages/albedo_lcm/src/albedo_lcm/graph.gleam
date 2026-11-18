@@ -304,7 +304,7 @@ pub fn follow(
       )
     follow.Truncated(session, keep_through) ->
       truncate(db, session, keep_through)
-    follow.WorktreeRemoved(..) -> Ok(Nil)
+    follow.WorktreeRemoved(..) | follow.WorktreeCreated -> Ok(Nil)
   }
 }
 

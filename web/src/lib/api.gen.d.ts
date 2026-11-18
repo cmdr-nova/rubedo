@@ -1691,7 +1691,7 @@ export interface paths {
         };
         /**
          * Read linked membership and presence
-         * @description Only configuration view has the canonical membership ETag. Presence does not change that validator.
+         * @description Only configuration view has the canonical membership ETag. Presence does not change that validator. A managed worktree uses its recorded origin's membership and validator. Unresolved legacy membership conflicts return 409 link_migration_conflict.
          */
         get: operations["getLinkGroup"];
         put?: never;
@@ -10749,6 +10749,7 @@ export interface operations {
             403: components["responses"]["Problem403"];
             405: components["responses"]["Problem405"];
             406: components["responses"]["Problem406"];
+            409: components["responses"]["Problem409"];
             503: components["responses"]["Problem503"];
         };
     };

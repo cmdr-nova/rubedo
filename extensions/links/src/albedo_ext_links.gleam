@@ -5,6 +5,8 @@
 import albedo_ext_links/extension as links
 import albedo_sdk/extension
 
-pub fn extension() -> extension.Extension {
-  links.extension()
+import albedo_sdk/worktree.{type Origins}
+
+pub fn extension(origins: Origins) -> extension.Extension {
+  links.extension(origins)
 }

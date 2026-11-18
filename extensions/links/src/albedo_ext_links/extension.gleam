@@ -7,24 +7,43 @@ import albedo_sdk/client_api
 import gleam/http
 
 import albedo_ext_links/ledger
+import albedo_ext_links/legacy
 import albedo_ext_links/presence.{type Presence, Gone}
 import albedo_ext_links/service
 import albedo_ext_links/transfer
 import albedo_sdk/capability
 import albedo_sdk/command.{Argument}
 import albedo_sdk/extension
+import albedo_sdk/follow
 import albedo_sdk/hosts.{type Hosts}
 import albedo_sdk/links
+import albedo_sdk/migration
 import albedo_sdk/service as http_service
+import albedo_sdk/worktree.{type Origins}
 import gleam/list
+import gleam/result
 import gleam/string
 
-pub fn extension() -> extension.Extension {
+pub fn extension(origins: Origins) -> extension.Extension {
   extension.Extension(
     "links",
     "Workspaces linked into one project share memory and work items.",
     [],
     [
+      extension.MigrationPlugin(
+        extension.DataMigration(
+          "links.inherit_worktree_groups",
+          migration.Additive,
+          fn(storage, _) { ledger.migrate(storage, origins) },
+        ),
+      ),
+      extension.FollowPlugin(fn(db, change) {
+        case change {
+          follow.WorktreeCreated | follow.WorktreeRemoved(..) ->
+            legacy.reconcile(db, origins) |> result.map(fn(_) { Nil })
+          follow.Forked(..) | follow.Truncated(..) -> Ok(Nil)
+        }
+      }),
       extension.TransferPlugin(transfer.adapter()),
       extension.CommandPlugin([
         command.resource(

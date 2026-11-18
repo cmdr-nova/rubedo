@@ -160,13 +160,15 @@ with `runtime.followers`.
   [`history.fork_in`](../apps/albedo/src/albedo/history/history.gleam).
 - `Truncated` follows a rewind, after the transcript tail is deleted. See
   [`history.remove_tail`](../apps/albedo/src/albedo/history/history.gleam).
-- `WorktreeRemoved` follows worktree removal, after the checkout is deleted and
-  before its record is. See
-  [`worktree.remove`](../apps/albedo/src/albedo/workspace/worktree.gleam), which
-  extensions reach through the `worktrees` capability.
+- `WorktreeCreated` follows a newly recorded worktree.
+- `WorktreeRemoved` follows worktree removal, after the checkout and its record
+  are deleted. See
+  [the worktree service](../apps/albedo/src/albedo/workspace/worktree.gleam),
+  which extensions reach through the `worktrees` capability.
 
 `lcm-memory` follows forks and truncations for the LCM graph. `work` follows
-worktree removal for the work ledger.
+worktree removal for the work ledger. `links` checks legacy memberships after
+either change.
 
 `LinkedSummaryPlugin` tells a session what an extension knows about workspaces
 that just joined its workspace's [link group](workspaces.md#linked-workspaces).

@@ -75,10 +75,12 @@ existence state. `query` supports filters. `list` returns the matching records.
 `worktree.remove` refuses the main checkout and paths outside the managed base.
 Without `force`, it refuses a worktree occupied by a running session. Removal
 deletes the checkout, then runs every declared extension's `WorktreeRemoved`
-[follower](plugins.md#daemon-contributions) in the transaction that deletes the
-record. The capability binds those followers. The work extension's follower
-moves work-ledger entries to the origin checkout. Closing an agent does not
-automatically delete its worktree. See
+[follower](plugins.md#daemon-contributions) after deleting the record in the
+same transaction. Creating a record runs `WorktreeCreated` in the transaction
+that inserts it. The links extension follows both changes to reconcile
+[linked membership](workspaces.md#linked-workspaces). The capability binds those
+followers. The work extension's follower moves work-ledger entries to the origin
+checkout. Closing an agent does not automatically delete its worktree. See
 [`remove`](../apps/albedo/src/albedo/workspace/worktree.gleam) and the
 [extension instructions](../extensions/worktrees/src/albedo_ext_worktrees/extension.gleam).
 

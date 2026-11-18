@@ -76,6 +76,7 @@ fn follow_history(
         _ -> Error("could not inspect installed rolling storage")
       }
     }
-    follow.Forked(..) | follow.WorktreeRemoved(..) -> Ok(Nil)
+    follow.Forked(..) | follow.WorktreeRemoved(..) | follow.WorktreeCreated ->
+      Ok(Nil)
   }
 }

@@ -46,6 +46,7 @@ pub fn capability(
       create(
         ledger,
         chosen,
+        followers,
         request.origin,
         request.name,
         request.revision,
@@ -55,7 +56,7 @@ pub fn capability(
       )
     },
     create_for_agent: fn(ledger, origin, agent, created_by) {
-      create_for_agent(ledger, providers, origin, agent, created_by)
+      create_for_agent(ledger, providers, followers, origin, agent, created_by)
     },
     attach_session:,
     get: fn(ledger, cwd, target) { get(ledger, providers, cwd, target) },
@@ -245,6 +246,7 @@ pub fn detect(
 pub fn create(
   ledger: storage.Storage,
   providers: List(Provider),
+  followers: List(follow.Follower),
   origin_cwd: String,
   name: Option(String),
   revision: Option(String),
@@ -298,7 +300,7 @@ pub fn create(
       session: session,
       exists: contract.is_dir(path),
     )
-  case record(ledger, wt, created_by) {
+  case record(ledger, followers, wt, created_by) {
     Ok(Nil) -> Ok(wt)
     Error(err) -> {
       let _ = provider.remove(local_run.run, repo, chosen_name, path, True)
@@ -311,6 +313,7 @@ pub fn create(
 pub fn create_for_agent(
   ledger: storage.Storage,
   providers: List(Provider),
+  followers: List(follow.Follower),
   origin_cwd: String,
   agent_name: String,
   created_by: String,
@@ -332,6 +335,7 @@ pub fn create_for_agent(
   create(
     ledger,
     providers,
+    followers,
     origin_cwd,
     Some(chosen),
     None,
@@ -520,12 +524,16 @@ pub fn remove(
   use _ <- result.try(
     storage.query(ledger, fn(db) {
       store.transaction(db, fn() {
-        use _ <- result.try(follow.apply(
+        use _ <- result.try(
+          store.run(db, "DELETE FROM worktrees WHERE id=?", [
+            sqlight.text(wt.id),
+          ]),
+        )
+        follow.apply(
           followers,
           db,
           follow.WorktreeRemoved(wt.workspace, wt.path, wt.origin),
-        ))
-        store.run(db, "DELETE FROM worktrees WHERE id=?", [sqlight.text(wt.id)])
+        )
       })
     }),
   )
@@ -645,12 +653,16 @@ fn row_decoder() -> decode.Decoder(Worktree) {
 
 fn record(
   ledger: storage.Storage,
+  followers: List(follow.Follower),
   wt: Worktree,
   created_by: Option(String),
 ) -> Result(Nil, String) {
-  storage.write(
-    ledger,
-    "INSERT INTO worktrees(id,name,path,workspace,repo,origin,kind,revision,branch,session,created_by,created_at)
+  storage.query(ledger, fn(db) {
+    store.transaction(db, fn() {
+      use _ <- result.try(
+        store.run(
+          db,
+          "INSERT INTO worktrees(id,name,path,workspace,repo,origin,kind,revision,branch,session,created_by,created_at)
      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
      ON CONFLICT(id) DO UPDATE SET
        path=excluded.path,
@@ -660,21 +672,25 @@ fn record(
        revision=COALESCE(excluded.revision,worktrees.revision),
        branch=COALESCE(excluded.branch,worktrees.branch),
        session=COALESCE(excluded.session,worktrees.session)",
-    [
-      sqlight.text(wt.id),
-      sqlight.text(wt.name),
-      sqlight.text(wt.path),
-      sqlight.text(wt.workspace),
-      sqlight.text(wt.repo),
-      sqlight.text(wt.origin),
-      sqlight.text(wt.kind),
-      sqlight.nullable(sqlight.text, wt.revision),
-      sqlight.nullable(sqlight.text, wt.branch),
-      sqlight.nullable(sqlight.text, wt.session),
-      sqlight.nullable(sqlight.text, created_by),
-      sqlight.int(albedo_clock.system_seconds()),
-    ],
-  )
+          [
+            sqlight.text(wt.id),
+            sqlight.text(wt.name),
+            sqlight.text(wt.path),
+            sqlight.text(wt.workspace),
+            sqlight.text(wt.repo),
+            sqlight.text(wt.origin),
+            sqlight.text(wt.kind),
+            sqlight.nullable(sqlight.text, wt.revision),
+            sqlight.nullable(sqlight.text, wt.branch),
+            sqlight.nullable(sqlight.text, wt.session),
+            sqlight.nullable(sqlight.text, created_by),
+            sqlight.int(albedo_clock.system_seconds()),
+          ],
+        ),
+      )
+      follow.apply(followers, db, follow.WorktreeCreated)
+    })
+  })
 }
 
 fn resolve_origin(ledger: storage.Storage, origin_dir: String) -> String {

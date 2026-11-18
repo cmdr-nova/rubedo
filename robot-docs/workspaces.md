@@ -58,6 +58,27 @@ contained the workspace. The ledger declares `workspace_links` with its revision
 tables, because the extension's initialiser creates it through `links.apply` and
 its ledger writes it.
 
+The links API uses the recorded origin for a managed checkout, its workspace,
+and paths inside the checkout. An unrecorded checkout is its own workspace. The
+configuration response identifies the origin and lists explicit members. It
+shares its ETag and pagination tokens with requests made directly to the origin.
+For a merge, the query workspace and the peer path each resolve to their origin.
+For an unlink, both the query workspace and the member resolve to their origin.
+Unlinking a managed path detaches its origin from the group. The ledger resolves
+paths again in the write transaction before checking the observed validators.
+
+At startup and when the daemon records or removes a managed worktree, the ledger
+checks legacy explicit memberships. It replaces a managed path with its origin
+when the replacement preserves the group's peer relationships. Multiple rows
+that resolve to the same workspace count once. When two groups would claim the
+same origin with different peer sets, the ledger keeps the stored rows and
+returns `409 link_migration_conflict` for the affected groups. The error names a
+managed path and its origin. Runtime readers still follow the origin and ignore
+explicit managed paths in another group. Resolve a conflict by removing the
+managed worktree record through the worktrees extension, or by reconciling the
+conflicting membership rows offline with a backup before restarting the daemon.
+A session transfer carries no links, link revisions, or migration conflicts.
+
 A change to a group posts a note to every session on this daemon in a member
 workspace or in a managed worktree of a member. The note for a join names the
 workspaces that joined, and the host adds what each recipient's own active

@@ -79,6 +79,7 @@ fn lifecycle(provider: contract.Provider, repo: String, branch: String) -> Nil {
     worktree.create(
       storage.host(ledger),
       providers,
+      [],
       sub,
       Some("one"),
       None,
@@ -103,6 +104,7 @@ fn lifecycle(provider: contract.Provider, repo: String, branch: String) -> Nil {
     worktree.create(
       storage.host(ledger),
       providers,
+      [],
       first.workspace,
       Some("two"),
       None,
@@ -220,6 +222,7 @@ pub fn origin_keeps_the_symlinked_spelling_test() -> Nil {
     worktree.create(
       storage.host(ledger),
       [git.provider()],
+      [],
       link,
       Some("linked"),
       None,
@@ -248,6 +251,7 @@ pub fn git_remove_protects_detached_commits_test() -> Nil {
     worktree.create(
       storage.host(ledger),
       providers,
+      [],
       repo,
       Some("det"),
       None,
@@ -301,6 +305,7 @@ pub fn an_agent_worktree_accepts_a_free_form_peer_name_test() -> Nil {
     worktree.create_for_agent(
       storage.host(ledger),
       providers,
+      [],
       repo,
       "My Peer.1",
       "tester",
@@ -319,6 +324,7 @@ pub fn an_agent_worktree_accepts_a_free_form_peer_name_test() -> Nil {
     worktree.create_for_agent(
       storage.host(ledger),
       providers,
+      [],
       repo,
       ".My Peer.1",
       "tester",

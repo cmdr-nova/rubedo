@@ -6016,7 +6016,7 @@ type ClientInterface interface {
 
 	// GetLinkGroup Read linked membership and presence
 	//
-	// Only configuration view has the canonical membership ETag. Presence does not change that validator.
+	// Only configuration view has the canonical membership ETag. Presence does not change that validator. A managed worktree uses its recorded origin's membership and validator. Unresolved legacy membership conflicts return 409 link_migration_conflict.
 	//
 	// Corresponds with GET /extensions/links/groups (the `GetLinkGroup` operationId).
 	GetLinkGroup(ctx context.Context, params *GetLinkGroupParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -8231,7 +8231,7 @@ func (c *Client) UnlinkWorkspace(ctx context.Context, params *UnlinkWorkspacePar
 
 // GetLinkGroup Read linked membership and presence
 //
-// Only configuration view has the canonical membership ETag. Presence does not change that validator.
+// Only configuration view has the canonical membership ETag. Presence does not change that validator. A managed worktree uses its recorded origin's membership and validator. Unresolved legacy membership conflicts return 409 link_migration_conflict.
 //
 // Corresponds with GET /extensions/links/groups (the `GetLinkGroup` operationId).
 func (c *Client) GetLinkGroup(ctx context.Context, params *GetLinkGroupParams, reqEditors ...RequestEditorFn) (*http.Response, error) {

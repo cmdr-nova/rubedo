@@ -1,8 +1,10 @@
 //// Membership captures and conditional commits share the daemon's durable owner.
 //// Revision triggers track the groups changed by these guarded mutations.
 
+import albedo_ext_links/legacy
 import albedo_sdk/links
 import albedo_sdk/storage
+import albedo_sdk/worktree.{type Origins}
 import albedo_web/etag
 import gleam/dynamic/decode
 import gleam/int
@@ -16,6 +18,7 @@ pub type Failure {
   Changed
   AlreadyLinked
   MemberNotLinked
+  MigrationConflict(String, String)
   Storage(String)
 }
 
@@ -31,19 +34,63 @@ pub type Group {
 
 /// The tables links keeps: the groups `sdk/links` creates and
 /// reads, and the revisions that version them.
-pub const tables = ["workspace_links", "link_revision_clock", "link_revisions"]
+pub const tables = [
+  "workspace_links", "link_revision_clock", "link_revisions",
+  "link_migration_conflicts",
+]
 
 pub fn initialise(handle: storage.Storage) -> Result(Nil, String) {
   storage.query(handle, fn(db) {
     use _ <- result.try(links.apply(db))
     storage.exec(
       db,
-      "CREATE TABLE IF NOT EXISTS link_revision_clock (id INTEGER PRIMARY KEY CHECK(id=1), value INTEGER NOT NULL); INSERT OR IGNORE INTO link_revision_clock VALUES(1,1); CREATE TABLE IF NOT EXISTS link_revisions (workspace TEXT PRIMARY KEY, revision INTEGER NOT NULL);
+      "CREATE TABLE IF NOT EXISTS link_migration_conflicts (workspace TEXT PRIMARY KEY, origin TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS link_revision_clock (id INTEGER PRIMARY KEY CHECK(id=1), value INTEGER NOT NULL); INSERT OR IGNORE INTO link_revision_clock VALUES(1,1); CREATE TABLE IF NOT EXISTS link_revisions (workspace TEXT PRIMARY KEY, revision INTEGER NOT NULL);
 CREATE TRIGGER IF NOT EXISTS link_revision_insert AFTER INSERT ON workspace_links BEGIN UPDATE link_revision_clock SET value=value+1 WHERE id=1; INSERT OR REPLACE INTO link_revisions SELECT workspace,(SELECT value FROM link_revision_clock WHERE id=1) FROM workspace_links WHERE grp=NEW.grp; END;
 CREATE TRIGGER IF NOT EXISTS link_revision_update AFTER UPDATE OF grp ON workspace_links BEGIN UPDATE link_revision_clock SET value=value+1 WHERE id=1; INSERT OR REPLACE INTO link_revisions SELECT workspace,(SELECT value FROM link_revision_clock WHERE id=1) FROM workspace_links WHERE grp IN (OLD.grp,NEW.grp); END;
 CREATE TRIGGER IF NOT EXISTS link_revision_delete AFTER DELETE ON workspace_links BEGIN UPDATE link_revision_clock SET value=value+1 WHERE id=1; INSERT OR REPLACE INTO link_revisions SELECT workspace,(SELECT value FROM link_revision_clock WHERE id=1) FROM workspace_links WHERE grp=OLD.grp; INSERT OR REPLACE INTO link_revisions VALUES(OLD.workspace,(SELECT value FROM link_revision_clock WHERE id=1)); END;",
     )
   })
+}
+
+pub fn migrate(
+  handle: storage.Storage,
+  origins: Origins,
+) -> Result(Int, String) {
+  storage.query(handle, fn(db) {
+    storage.transaction(db, fn() { legacy.reconcile(db, origins) })
+  })
+}
+
+fn canonical(
+  db: sqlight.Connection,
+  origins: Origins,
+  workspace: String,
+) -> Result(String, Failure) {
+  let root = origins.origin(db, workspace)
+  use conflicts <- result.try(
+    storage.rows(
+      db,
+      "SELECT conflict.workspace, conflict.origin
+     FROM link_migration_conflicts AS conflict
+     JOIN workspace_links AS alias ON alias.workspace=conflict.workspace
+     LEFT JOIN workspace_links AS origin ON origin.workspace=conflict.origin
+     WHERE conflict.origin=?1 OR alias.grp=(SELECT grp FROM workspace_links WHERE workspace=?1)
+       OR origin.grp=(SELECT grp FROM workspace_links WHERE workspace=?1)
+     ORDER BY conflict.workspace",
+      [sqlight.text(root)],
+      {
+        use alias <- decode.field(0, decode.string)
+        use origin <- decode.field(1, decode.string)
+        decode.success(#(alias, origin))
+      },
+    )
+    |> result.map_error(Storage),
+  )
+  case list.first(conflicts) {
+    Ok(#(alias, origin)) -> Error(MigrationConflict(alias, origin))
+    Error(Nil) -> Ok(root)
+  }
 }
 
 fn metadata(
@@ -90,25 +137,30 @@ fn capture(db: sqlight.Connection, workspace: String) -> Result(Group, String) {
 
 pub fn read(
   handle: storage.Storage,
+  origins: Origins,
   workspace: String,
 ) -> Result(Group, Failure) {
-  storage.snapshot(handle, metadata(_, workspace))
-  |> result.map_error(Storage)
+  storage.snapshot(handle, fn(db) {
+    use root <- result.try(canonical(db, origins, workspace))
+    metadata(db, root) |> result.map_error(Storage)
+  })
 }
 
 /// Reads the bounded page and its metadata in one snapshot.
 pub fn page(
   handle: storage.Storage,
+  origins: Origins,
   workspace: String,
-  revision: Int,
+  observed: Group,
   offset: Int,
   limit: Int,
 ) -> Result(Group, Failure) {
   storage.snapshot(handle, fn(db) {
+    use workspace <- result.try(canonical(db, origins, workspace))
     use group <- result.try(
       metadata(db, workspace) |> result.map_error(Storage),
     )
-    use _ <- result.try(case group.revision == revision && offset >= 0 {
+    use _ <- result.try(case etag(group) == etag(observed) && offset >= 0 {
       True -> Ok(Nil)
       False -> Error(PageChanged)
     })
@@ -135,6 +187,7 @@ pub fn etag(group: Group) -> String {
 
 pub fn merge(
   handle: storage.Storage,
+  origins: Origins,
   workspace: String,
   observed: String,
   other: String,
@@ -142,7 +195,9 @@ pub fn merge(
 ) -> Result(#(Group, Group, Group), Failure) {
   storage.query(handle, fn(db) {
     storage.transaction_with(db, Storage, fn() {
+      use workspace <- result.try(canonical(db, origins, workspace))
       use own <- result.try(capture(db, workspace) |> result.map_error(Storage))
+      use other <- result.try(canonical(db, origins, other))
       use theirs <- result.try(capture(db, other) |> result.map_error(Storage))
       use _ <- result.try(
         case etag(own) == observed && etag(theirs) == other_observed {
@@ -211,17 +266,20 @@ pub fn merge(
 
 pub fn unlink(
   handle: storage.Storage,
+  origins: Origins,
   workspace: String,
   observed: String,
   member: String,
-) -> Result(#(Group, Group), Failure) {
+) -> Result(#(Group, Group, String), Failure) {
   storage.query(handle, fn(db) {
     storage.transaction_with(db, Storage, fn() {
+      use workspace <- result.try(canonical(db, origins, workspace))
       use own <- result.try(capture(db, workspace) |> result.map_error(Storage))
       use _ <- result.try(case etag(own) == observed {
         True -> Ok(Nil)
         False -> Error(Changed)
       })
+      let member = origins.origin(db, member)
       use _ <- result.try(
         case
           list.length(own.members) > 1 && list.contains(own.members, member)
@@ -247,7 +305,7 @@ pub fn unlink(
       use changed <- result.try(
         capture(db, workspace) |> result.map_error(Storage),
       )
-      Ok(#(own, changed))
+      Ok(#(own, changed, member))
     })
   })
 }

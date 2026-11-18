@@ -65,6 +65,7 @@ fn explicit_members(
       decode.field(0, decode.string, decode.success),
     )
     |> result.unwrap([])
+    |> list.filter(fn(member) { origins.origin(db, member) == member })
   [root, ..linked]
 }
 

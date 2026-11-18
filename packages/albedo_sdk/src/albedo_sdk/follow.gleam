@@ -19,6 +19,8 @@ pub type Change {
   )
   /// `session` lost every row after `keep_through`.
   Truncated(session: String, keep_through: Int)
+  /// A managed worktree record was added. Origin reads now see it.
+  WorktreeCreated
   /// A worktree was removed. Records kept for its `workspace` or its `path`
   /// now belong to `origin`, the checkout it was made from.
   WorktreeRemoved(workspace: String, path: String, origin: String)

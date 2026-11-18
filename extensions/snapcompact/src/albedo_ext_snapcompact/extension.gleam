@@ -393,7 +393,9 @@ pub fn memory() -> extension.Extension {
         case change {
           // The user-only cut can match again after replay with new replies.
           follow.Truncated(session, _) -> forget_archive(db, session)
-          follow.Forked(..) | follow.WorktreeRemoved(..) -> Ok(Nil)
+          follow.Forked(..)
+          | follow.WorktreeRemoved(..)
+          | follow.WorktreeCreated -> Ok(Nil)
         }
       }),
       extension.ToolPlugin(

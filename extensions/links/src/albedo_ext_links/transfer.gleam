@@ -5,6 +5,10 @@ import albedo_sdk/transfer
 pub fn adapter() -> transfer.Adapter {
   transfer.declare("links", [], [
     transfer.Excluded(
+      "link_migration_conflicts",
+      "legacy conflicts concern this daemon's worktree origins",
+    ),
+    transfer.Excluded(
       "workspace_links",
       "link groups name this daemon's workspaces; a move does not relink them",
     ),

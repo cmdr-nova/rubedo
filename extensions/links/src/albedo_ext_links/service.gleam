@@ -28,6 +28,15 @@ fn failure(error: ledger.Failure) -> api.Failure {
     ledger.Changed -> api.Failure(412, "precondition_failed", "links changed")
     ledger.AlreadyLinked -> api.Failure(409, "already_linked", "already linked")
     ledger.MemberNotLinked -> api.Failure(404, "not_found", "member not linked")
+    ledger.MigrationConflict(alias, origin) ->
+      api.Failure(
+        409,
+        "link_migration_conflict",
+        "Legacy membership for "
+          <> alias
+          <> " conflicts with the group for "
+          <> origin,
+      )
     ledger.Storage(detail) -> api.Failure(503, "storage_failed", detail)
   }
 }
@@ -61,7 +70,8 @@ pub fn dispatch(
     |> result.try(workspace),
   )
   use group <- result.try(
-    ledger.read(daemon.storage, own) |> result.map_error(failure),
+    ledger.read(daemon.storage, daemon.origins, own)
+    |> result.map_error(failure),
   )
   case req.method, path {
     Get, ["groups"] -> {
@@ -70,7 +80,8 @@ pub fn dispatch(
         True -> Ok(Nil)
         False -> Error(api.invalid("limit must be positive"))
       })
-      let binding = "links:" <> own <> ":" <> int.to_string(group.revision)
+      let binding =
+        "links:" <> group.workspace <> ":" <> int.to_string(group.revision)
       use offset <- result.try(case list.key_find(query, "next") {
         Error(_) -> Ok(0)
         Ok(token) ->
@@ -82,7 +93,7 @@ pub fn dispatch(
           })
       })
       use group <- result.try(
-        ledger.page(daemon.storage, own, group.revision, offset, limit)
+        ledger.page(daemon.storage, daemon.origins, own, group, offset, limit)
         |> result.map_error(failure),
       )
       let members =
@@ -171,7 +182,14 @@ pub fn dispatch(
         |> result.map_error(fn(failure) { api.invalid(failure.detail) }),
       )
       use changed <- result.try(
-        ledger.merge(daemon.storage, own, ledger.etag(group), other, fields.1)
+        ledger.merge(
+          daemon.storage,
+          daemon.origins,
+          own,
+          ledger.etag(group),
+          other,
+          fields.1,
+        )
         |> result.map_error(failure),
       )
       let notifications =
@@ -188,9 +206,16 @@ pub fn dispatch(
         |> result.try(workspace),
       )
       use changed <- result.try(
-        ledger.unlink(daemon.storage, own, ledger.etag(group), member)
+        ledger.unlink(
+          daemon.storage,
+          daemon.origins,
+          own,
+          ledger.etag(group),
+          member,
+        )
         |> result.map_error(failure),
       )
+      let member = changed.2
       let rest = list.filter(changed.0.members, fn(value) { value != member })
       let notes = [
         Note(
@@ -300,8 +325,7 @@ fn notification_targets(
     |> list.map(fn(info) { info.cwd })
     |> list.unique
     |> list.filter_map(fn(workspace) {
-      dict.get(notes, workspace)
-      |> result.lazy_or(fn() { dict.get(notes, origins.origin(db, workspace)) })
+      dict.get(notes, origins.origin(db, workspace))
       |> result.map(fn(note) { #(workspace, note) })
     })
     |> dict.from_list

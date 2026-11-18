@@ -74,7 +74,8 @@ pub fn extension() -> harness_extension.Extension {
         case change {
           follow.WorktreeRemoved(workspace, path, origin) ->
             work.reattribute_workspace(db, workspace, path, origin)
-          follow.Forked(..) | follow.Truncated(..) -> Ok(Nil)
+          follow.Forked(..) | follow.Truncated(..) | follow.WorktreeCreated ->
+            Ok(Nil)
         }
       }),
       harness_extension.ToolPlugin(

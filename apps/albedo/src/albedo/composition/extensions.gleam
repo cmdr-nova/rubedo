@@ -1,4 +1,5 @@
 import albedo/composition/extension_cache
+import albedo/workspace/worktree
 import albedo_ext_agents
 import albedo_ext_anthropic_api
 import albedo_ext_antigravity
@@ -83,7 +84,7 @@ pub fn declared() -> Config {
       albedo_ext_artifacts.extension(),
       albedo_ext_files.extension(),
       albedo_ext_memory.extension(),
-      albedo_ext_links.extension(),
+      albedo_ext_links.extension(worktree.origins()),
       albedo_ext_instructions.extension(),
       albedo_ext_commands.extension(),
       albedo_ext_skills.extension(),
