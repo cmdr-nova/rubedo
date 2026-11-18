@@ -430,7 +430,8 @@ finished.
 Output capture is bounded and reports truncation. Direct reads and session
 snapshots use smaller previews than retained output. Clients use the
 output-paging operation for the complete retained prefix rather than assuming a
-preview is complete.
+preview is complete. The capture strips terminal control sequences, including
+character-set designations, before storage.
 
 Session reads, resets, and `shell_command` events carry uncommitted outcomes.
 After idle commitment, a history entry of kind `shell_command` carries the

@@ -68,7 +68,9 @@ class Sanitizer:
 
     def __init__(self) -> None:
         self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        self.state: Literal["text", "esc", "csi", "string", "string_esc"] = "text"
+        self.state: Literal[
+            "text", "esc", "esc_intermediate", "csi", "string", "string_esc"
+        ] = "text"
 
     def feed(self, data: bytes, final: bool = False) -> str:
         text = self.decoder.decode(data, final)
@@ -91,9 +93,21 @@ class Sanitizer:
                     self.state = "string"
             elif self.state == "esc":
                 char = text[at]
-                self.state = (
-                    "csi" if char == "[" else "string" if char in "]PX^_" else "text"
-                )
+                if char == "[":
+                    self.state = "csi"
+                elif char in "]PX^_":
+                    self.state = "string"
+                elif " " <= char <= "/":
+                    self.state = "esc_intermediate"
+                else:
+                    self.state = "text"
+            elif self.state == "esc_intermediate":
+                char = text[at]
+                # ESC intermediates can repeat before an ASCII final byte.
+                if not " " <= char <= "/":
+                    self.state = "text"
+                    if not "0" <= char <= "~":
+                        continue
             elif self.state == "csi":
                 found = self.CSI_END.search(text, at)
                 if not found:

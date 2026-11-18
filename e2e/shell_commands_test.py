@@ -294,25 +294,30 @@ class ShellCommandTests(unittest.TestCase):
         )
         self.assertEqual(self.provider.requests, [])
 
-    def test_utf8_output_pages_are_complete_and_terminal_controls_are_inert(self):
+    def test_utf8_output_pages_are_complete_and_terminal_controls_are_inert(
+        self,
+    ) -> None:
         command_id = operation_id()
         visible = "α🌙z" * 12
-        source = f'import sys; sys.stdout.write({visible!r}); sys.stdout.flush(); sys.stdout.buffer.write(b"\\x1b]52;c;Zm9v\\x07")'
+        raw = visible.encode() + b"\x1b]52;c;Zm9v\x07\x1b(B" + b"end"
+        expected = visible + "end"
+        source = f"import sys; sys.stdout.buffer.write({raw!r})"
         self.put(command_id, python_command(source))
         result = self.done(command_id)
+        self.assertEqual(result["status"], "completed")
         pieces, offset = [], 0
         while True:
-            page = self.output_page(command_id, offset, 7)
+            page = self.output_page(command_id, offset, 6)
             pieces.append(page["text"])
+            size = len(page["text"].encode())
+            self.assertLessEqual(size, 6)
             if page["next_offset"] is None:
                 break
-            self.assertGreater(page["next_offset"], offset)
+            self.assertGreater(size, 0)
+            self.assertEqual(page["next_offset"], offset + size)
             offset = page["next_offset"]
-        full = "".join(pieces)
-        self.assertIn(visible, full)
-        self.assertNotIn("\x1b", full)
-        self.assertNotIn("\x07", full)
-        self.assertEqual(result["output_bytes"], len(full.encode()))
+        self.assertEqual("".join(pieces), expected)
+        self.assertEqual(result["output_bytes"], len(expected.encode()))
         self.assertFalse(result["truncated"])
 
     def test_large_capture_is_bounded_but_retained_end_is_reachable(self):
