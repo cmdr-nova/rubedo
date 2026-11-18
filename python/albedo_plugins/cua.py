@@ -748,7 +748,7 @@ class _DriverClient:
         self._next_id = 0
         self._stderr_tail = bytearray()
         self._stderr_task: asyncio.Task[None] | None = None
-        self.session_name = f"albedo-{uuid.uuid4().hex[:8]}"
+        self._session_name = f"albedo-{uuid.uuid4().hex[:8]}"
 
     def _running(self) -> bool:
         return self._process is not None and self._process.returncode is None
@@ -773,7 +773,7 @@ class _DriverClient:
         ):
             return
         await self._stop_process()
-        self.session_name = f"albedo-{uuid.uuid4().hex[:8]}"
+        self._session_name = f"albedo-{uuid.uuid4().hex[:8]}"
         argv = [executable, "mcp"]
         if socket is not None:
             argv.extend(["--socket", socket])
@@ -906,13 +906,23 @@ class _DriverClient:
         arguments: dict[str, Any] | None = None,
         *,
         timeout: float = CALL_TIMEOUT,
+        session_scoped: bool = True,
     ) -> tuple[dict[str, Any], Record]:
         args = dict(arguments or {})
 
         async def call(given: dict[str, object]) -> dict[str, Any]:
-            return await self.request(
-                "tools/call", {"name": tool, "arguments": given}, timeout=timeout
-            )
+            check_timeout(timeout)
+            async with self._lock:
+                await self._ensure_started(timeout)
+                # Starting or replacing the driver creates a new session name.
+                arguments = dict(given)
+                if session_scoped:
+                    arguments.setdefault("session", self._session_name)
+                return await self._rpc(
+                    "tools/call",
+                    {"name": tool, "arguments": arguments},
+                    timeout=timeout,
+                )
 
         envelope = await albedo_trace.noted(
             "cua",
@@ -978,7 +988,7 @@ class _DriverClient:
                         "tools/call",
                         {
                             "name": "end_session",
-                            "arguments": {"session": self.session_name},
+                            "arguments": {"session": self._session_name},
                         },
                         timeout=2.0,
                     )
@@ -1174,19 +1184,20 @@ class Cua:
     ) -> Record:
         """Call any `cua-driver` tool by name; keyword arguments merge into `arguments`."""
         merged = {**(arguments or {}), **kwargs}
-        if "session" not in merged and tool not in (
-            "list_apps",
-            "list_windows",
-            "list_sessions",
-        ):
-            merged["session"] = _CLIENT.session_name
-        envelope, record = await _CLIENT.call_tool(tool, merged, timeout=timeout)
+        envelope, record = await _CLIENT.call_tool(
+            tool,
+            merged,
+            timeout=timeout,
+            session_scoped=tool not in ("list_apps", "list_windows", "list_sessions"),
+        )
         _attach_from_result(envelope)
         return record
 
     async def apps(self, *, timeout: float = CALL_TIMEOUT) -> list[Record]:
         """List running and launchable desktop applications (`list_apps`)."""
-        _, result = await _CLIENT.call_tool("list_apps", {}, timeout=timeout)
+        _, result = await _CLIENT.call_tool(
+            "list_apps", {}, timeout=timeout, session_scoped=False
+        )
         items = result.get("apps")
         return list(items) if isinstance(items, list) else []
 
@@ -1206,7 +1217,9 @@ class Cua:
             args["pid"] = int(pid)
         if on_screen_only is not None:
             args["on_screen_only"] = bool(on_screen_only)
-        _, result = await _CLIENT.call_tool("list_windows", args, timeout=timeout)
+        _, result = await _CLIENT.call_tool(
+            "list_windows", args, timeout=timeout, session_scoped=False
+        )
         items = result.get("windows")
         if not isinstance(items, list):
             return []
@@ -1320,7 +1333,9 @@ class Cua:
             )
         if additional_arguments is not None:
             args["additional_arguments"] = list(additional_arguments)
-        _, result = await _CLIENT.call_tool("launch_app", args, timeout=timeout)
+        _, result = await _CLIENT.call_tool(
+            "launch_app", args, timeout=timeout, session_scoped=False
+        )
         if (
             isinstance(result.get("pid"), int)
             and isinstance(result.get("windows"), list)
@@ -1354,7 +1369,6 @@ class Cua:
         args: dict[str, Any] = {
             "pid": pid,
             "window_id": wid,
-            "session": _CLIENT.session_name,
             "include_screenshot": bool(include_screenshot),
             "include_accessibility_tree": bool(include_accessibility_tree),
             "tree_format": tree_format,
@@ -1403,7 +1417,7 @@ class Cua:
         timeout: float = CALL_TIMEOUT,
     ) -> Observation:
         """Capture the primary desktop (`get_desktop_state`) and attach its screenshot."""
-        args: dict[str, Any] = {"session": _CLIENT.session_name}
+        args: dict[str, Any] = {}
         if max_image_dimension is not None:
             args["max_image_dimension"] = int(max_image_dimension)
         with albedo_trace.unobserved():
@@ -1452,7 +1466,6 @@ class Cua:
                 "y1": float(y1),
                 "x2": float(x2),
                 "y2": float(y2),
-                "session": _CLIENT.session_name,
             },
             timeout=timeout,
         )
@@ -1468,7 +1481,7 @@ class Cua:
     ) -> Record:
         """Bring an application or window to the foreground (`bring_to_front`)."""
         pid, wid = _pid_and_optional_wid(target, window_id)
-        args: dict[str, Any] = {"pid": pid, "session": _CLIENT.session_name}
+        args: dict[str, Any] = {"pid": pid}
         if wid is not None:
             args["window_id"] = wid
         _, result = await _CLIENT.call_tool("bring_to_front", args, timeout=timeout)
@@ -1484,7 +1497,7 @@ class Cua:
         pid, _ = _pid_and_optional_wid(target)
         _, result = await _CLIENT.call_tool(
             "kill_app",
-            {"pid": pid, "session": _CLIENT.session_name},
+            {"pid": pid},
             timeout=timeout,
         )
         return result
@@ -1504,12 +1517,11 @@ class Cua:
                 "clipboard_read",
                 {
                     "include_text": bool(include_text),
-                    "session": _CLIENT.session_name,
                 },
                 timeout=timeout,
             )
             return result
-        args: dict[str, Any] = {"session": _CLIENT.session_name}
+        args: dict[str, Any] = {}
         if text is not None:
             args["text"] = str(text)
         if file_path is not None:
@@ -1529,7 +1541,6 @@ class Cua:
         """Inspect Accessibility and Screen Recording grants (`check_permissions`)."""
         args: dict[str, Any] = {
             "prompt": bool(prompt),
-            "session": _CLIENT.session_name,
         }
         if probe_direct_capture is not None:
             args["probe_direct_capture"] = bool(probe_direct_capture)
@@ -1544,7 +1555,7 @@ class Cua:
         timeout: float = CALL_TIMEOUT,
     ) -> Record:
         """Run `cua-driver` health checks (`health_report`)."""
-        args: dict[str, Any] = {"session": _CLIENT.session_name}
+        args: dict[str, Any] = {}
         if include is not None:
             args["include"] = [str(item) for item in include]
         if skip is not None:
@@ -1567,7 +1578,6 @@ class Cua:
             "output_dir": resolved_dir,
             "record_video": bool(record_video),
             "include_accessibility_tree": bool(include_accessibility_tree),
-            "session": _CLIENT.session_name,
         }
         if state_timeout_ms is not None:
             args["state_timeout_ms"] = int(state_timeout_ms)
@@ -1578,7 +1588,7 @@ class Cua:
         """Stop active trajectory/video recording and flush artifacts (`stop_recording`)."""
         _, result = await _CLIENT.call_tool(
             "stop_recording",
-            {"session": _CLIENT.session_name},
+            {},
             timeout=timeout,
         )
         return result
@@ -1587,7 +1597,7 @@ class Cua:
         """Inspect current trajectory/video recording status (`get_recording_state`)."""
         _, result = await _CLIENT.call_tool(
             "get_recording_state",
-            {"session": _CLIENT.session_name},
+            {},
             timeout=timeout,
         )
         return result
@@ -1623,7 +1633,6 @@ class Cua:
             **options,
             "target": spec,
             "delivery_mode": _default_delivery(spec, delivery_mode),
-            "session": _CLIENT.session_name,
         }
         token = element_token or _element_token(element_or_x)
         if token is not None:
@@ -1676,7 +1685,6 @@ class Cua:
             **options,
             "pid": int(spec["pid"]),
             "delivery_mode": _default_delivery(spec, delivery_mode),
-            "session": _CLIENT.session_name,
         }
         token = element_token or _element_token(element_or_x)
         if token is not None:
@@ -1760,7 +1768,6 @@ class Cua:
             "target": spec,
             "x": float(x),
             "y": float(y),
-            "session": _CLIENT.session_name,
         }
         _, result = await _CLIENT.call_tool("move_cursor", args, timeout=timeout)
         return result
@@ -1789,7 +1796,6 @@ class Cua:
             "from_y": float(from_y),
             "to_x": float(to_x),
             "to_y": float(to_y),
-            "session": _CLIENT.session_name,
         }
         if delivery_mode is not None:
             args["delivery_mode"] = _default_delivery(spec, delivery_mode)
@@ -1823,7 +1829,6 @@ class Cua:
             "x": float(x),
             "y": float(y),
             "direction": direction,
-            "session": _CLIENT.session_name,
         }
         if amount is not None:
             args["amount"] = int(amount)
@@ -1853,7 +1858,6 @@ class Cua:
             **options,
             "target": spec,
             "text": str(text),
-            "session": _CLIENT.session_name,
         }
         token = element_token or _element_token(element)
         if token is not None:
@@ -1880,7 +1884,6 @@ class Cua:
         args: dict[str, Any] = {
             **options,
             "value": str(value),
-            "session": _CLIENT.session_name,
         }
         token = element_token or _element_token(element) or _element_token(target)
         if token is not None:
@@ -1914,7 +1917,6 @@ class Cua:
             **options,
             "target": spec,
             "key": str(key),
-            "session": _CLIENT.session_name,
         }
         if modifiers is not None:
             args["modifiers"] = [str(m) for m in modifiers]
@@ -1945,7 +1947,6 @@ class Cua:
             **options,
             "target": spec,
             "keys": flat,
-            "session": _CLIENT.session_name,
         }
         if delivery_mode is not None:
             args["delivery_mode"] = _default_delivery(spec, delivery_mode)
@@ -1975,7 +1976,6 @@ class Cua:
                 "pid": pid,
                 "window_id": wid,
                 "path": flat,
-                "session": _CLIENT.session_name,
             },
             timeout=timeout,
         )
@@ -2003,7 +2003,6 @@ class Cua:
                 "y": float(y),
                 "width": float(width),
                 "height": float(height),
-                "session": _CLIENT.session_name,
             },
             timeout=timeout,
         )
@@ -2030,7 +2029,6 @@ class Cua:
             "window_id": wid,
             "expect": predicates,
             "include_screenshot": bool(include_screenshot),
-            "session": _CLIENT.session_name,
         }
         if timeout_ms is not None:
             args["timeout_ms"] = int(timeout_ms)

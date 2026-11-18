@@ -236,6 +236,74 @@ class CuaTests(unittest.TestCase):
             reloaded = json.load(response)
         self.assertEqual(reloaded["session"]["state"], "applied", reloaded)
 
+    def test_calls_use_the_driver_session_that_close_ends(self):
+        cell_code = ""
+
+        def script(request):
+            if request["input"][-1].get("type") == "function_call_output":
+                return text("done")
+            return python(cell_code)
+
+        provider = Provider(script)
+        self.addCleanup(provider.close)
+        with Albedo(provider, protocol="responses") as app:
+            session = app.session()
+            self._enable_cua(app, session)
+            driver = app.workspace / "cua-driver"
+            driver.write_text(FAKE_DRIVER, encoding="utf-8")
+            driver.chmod(0o755)
+            cell_code = f"""
+cua.configure(executable={str(driver)!r})
+await cua.call("health_report")
+await cua.health()
+await cua.call("health_report", session="caller-session")
+await cua.call("list_apps")
+await cua.close()
+await cua.health()
+await cua.call("health_report")
+await cua.close()
+"""
+            app.prompt(session, "check and reopen the driver").close()
+            app.idle(session)
+
+            entries = [
+                json.loads(line)
+                for line in driver.with_name("calls.jsonl").read_text().splitlines()
+            ]
+            self.assertEqual(sum(e["method"] == "initialize" for e in entries), 2)
+            calls = [e["params"] for e in entries if e["method"] == "tools/call"]
+            self.assertEqual(
+                [call["name"] for call in calls],
+                [
+                    "health_report",
+                    "health_report",
+                    "health_report",
+                    "list_apps",
+                    "end_session",
+                    "health_report",
+                    "health_report",
+                    "end_session",
+                ],
+            )
+            sessions = [call["arguments"].get("session") for call in calls]
+            first, reopened = sessions[4], sessions[7]
+            self.assertTrue(first)
+            self.assertTrue(reopened)
+            self.assertNotEqual(first, reopened)
+            self.assertEqual(
+                sessions,
+                [
+                    first,
+                    first,
+                    "caller-session",
+                    None,
+                    first,
+                    reopened,
+                    reopened,
+                    reopened,
+                ],
+            )
+
     def test_cua_workflow_attaches_screenshots_and_surfaces_structured_refusals(self):
         cell_code = ""
 
