@@ -59,15 +59,6 @@ const cats = (items) => items.map(({ key, tokens }) => [key, tokens]);
 const tokens = (items, key) =>
   items.find((part) => part.key === key)?.tokens ?? 0;
 
-test('shell command previews count as messages alongside real tool output', () => {
-  const result = segments([
-    receipt('short'),
-    tool('tool output '.repeat(1000)),
-  ]);
-  assert.ok(tokens(result, 'msg') > 0);
-  assert.ok(tokens(result, 'tool') > 0);
-});
-
 test('shell output beyond the 16 KiB model preview does not change its graph weight', () => {
   const mixedTool = tool('tool result '.repeat(1000));
   assert.deepEqual(

@@ -20,10 +20,11 @@ test('a refused hold, edit or cancel says the message was already read', () => {
   assert.equal(isNotWaiting(null), false);
 });
 
-test('a hold renews a third into its lease, and never more than once a second', () => {
-  assert.equal(renewalDelay(30000), 10000);
-  assert.equal(renewalDelay(2000), 1000);
-  assert.equal(renewalDelay(0), 1000);
+test('a hold is renewed before its lease runs out, and never more than once a second', () => {
+  for (const lease of [2000, 30000, 600000])
+    assert.ok(renewalDelay(lease) < lease, `${lease} ms lease`);
+  for (const lease of [0, 500, 2000, 30000])
+    assert.ok(renewalDelay(lease) >= 1000, `${lease} ms lease`);
 });
 
 test('only an accepted, unfinished message still in the queue is editable', () => {

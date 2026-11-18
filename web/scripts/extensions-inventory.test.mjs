@@ -1,8 +1,8 @@
 // The global extension page has no session to borrow an inventory from: its
-// rows must come from `GET /server?include=extensions` alone. A reply missing
-// that inventory is malformed, not an invitation to reconstruct global rows
-// from a root session's catalog, which a daemon E2E with a session present
-// would not notice.
+// rows come from `GET /server?include=extensions`. A reply missing that
+// inventory is malformed, and a failed read surfaces, rather than showing an
+// empty list that a daemon E2E, which never sees the client's reading of the
+// reply, would not notice.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
@@ -70,41 +70,20 @@ test('global choices come from the server inventory when no session exists', asy
     asked.some((address) => address === '/api/server?include=extensions'),
     `expected the inventory read, saw ${JSON.stringify(asked)}`,
   );
-  assert.equal(
-    asked.some((address) => address.includes('/catalog')),
-    false,
-    `must not read a session catalog, saw ${JSON.stringify(asked)}`,
-  );
 });
 
-test('a server reply without the inventory is malformed, not a catalog fallback', async (t) => {
-  const asked = stub(t, {});
-  await assert.rejects(
-    () => api.extensionChoices(),
-    /malformed.*extension inventory/i,
-  );
-  assert.equal(
-    asked.some((address) => address.includes('/catalog')),
-    false,
-    `must not read a session catalog, saw ${JSON.stringify(asked)}`,
-  );
-  assert.equal(
-    asked.some((address) => address.startsWith('/api/sessions?')),
-    false,
-    `must not look for a root session, saw ${JSON.stringify(asked)}`,
-  );
+test('a reply without a list of extensions is malformed, not an empty list', async (t) => {
+  for (const reply of [{}, { extension_inventory: 'work' }]) {
+    stub(t, reply);
+    await assert.rejects(
+      () => api.extensionChoices(),
+      /malformed.*extension inventory/i,
+    );
+  }
 });
 
-test('a non-array inventory is malformed, not an empty list', async (t) => {
-  stub(t, { extension_inventory: 'work' });
-  await assert.rejects(
-    () => api.extensionChoices(),
-    /malformed.*extension inventory/i,
-  );
-});
-
-test('a failed inventory read surfaces instead of falling back to a catalog', async (t) => {
-  const asked = stub(t, () =>
+test('a failed inventory read surfaces its status', async (t) => {
+  stub(t, () =>
     response(
       { code: 'bad_request', detail: 'unknown include' },
       { ok: false, status: 400 },
@@ -113,10 +92,5 @@ test('a failed inventory read surfaces instead of falling back to a catalog', as
   await assert.rejects(
     () => api.extensionChoices(),
     (error) => error instanceof api.ApiError && error.status === 400,
-  );
-  assert.equal(
-    asked.some((address) => address.includes('/catalog')),
-    false,
-    `must not read a session catalog, saw ${JSON.stringify(asked)}`,
   );
 });

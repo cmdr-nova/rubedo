@@ -17,11 +17,6 @@ export const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 export const HEADER = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 export const ENV = /^[A-Za-z_][A-Za-z_0-9]*$/;
 
-// Where the daemon's OAuth callback lands (sign_in.gleam:16); a browser on
-// another device ends on an error page at this address, whose URL finishes
-// the sign-in when pasted.
-export const CALLBACK = 'http://127.0.0.1:33418/callback';
-
 export const DEFAULT_STARTUP_MS = 20_000;
 export const DEFAULT_CALL_MS = 60_000;
 
