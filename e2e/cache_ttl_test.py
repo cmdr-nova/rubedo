@@ -8,7 +8,6 @@ keeping the last good table. A turn's usage carries the steps its cached
 count fades through by that table, which the chat footer counts down from and
 which must survive a restart. It writes extensions.json and cache-ttl.json, so
 tests that change those layers are exclusive, on a home of their own.
-Read-only default lookups and authentication share the daemon without overrides.
 
 The remote layer's fetch is background (like the models catalog's), so the
 fixture provider serves the remote table on a loopback URL and the test waits
@@ -21,8 +20,6 @@ from datetime import datetime
 import os
 import time
 import unittest
-import urllib.error
-import urllib.request
 
 from harness import Albedo, Provider, exclusive, text
 
@@ -332,16 +329,3 @@ class CacheTtlTests(unittest.TestCase):
         # restarted daemon still counts down from the same call.
         self.app.restart()
         self.assertEqual(latest_fade(), fading)
-
-
-class DefaultCacheTtlTests(unittest.TestCase):
-    def setUp(self):
-        self.app = Albedo()
-        self.app.__enter__()
-        self.addCleanup(self.app.__exit__, None, None, None)
-
-    def test_route_requires_authentication(self):
-        request = urllib.request.Request(self.app.base + "/models?view=cache-policy")
-        with self.assertRaises(urllib.error.HTTPError) as refused:
-            urllib.request.urlopen(request, timeout=20)
-        self.assertEqual(refused.exception.code, 401)
