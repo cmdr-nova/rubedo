@@ -198,7 +198,7 @@ class Artifacts:
             return await _save({"id": id, "title": title})
         if directory is not None:
             tree = _walk(directory)
-            self._check(tree, entry or "index.html")
+            self._check(tree, entry)
             manifest = await _upload(tree)
             return await _save(
                 {"id": id, "title": title, "entry": entry, "files": manifest}

@@ -24,6 +24,25 @@ CELLS = {
     "revise script": "a = await artifacts.update(ID, files={'app.js': 'console.log(2)', 'img/dot.bin': None})\nprint(json.dumps(a))",
     "revise page": "a = await artifacts.update(ID, '<p>second page</p>', title='release timeline, revised')\nprint(json.dumps({**a, 'page': await artifacts.read(ID), 'first': (await artifacts.get(ID, 1)).files}))",
     "read back": "print(json.dumps({'state': await artifacts.state(ID), 'errors': await artifacts.errors(ID), 'mine': [a.id for a in await artifacts.list(session='current')]}))",
+    "replace directory entry": """
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+made = await artifacts.create("custom entry", files={"home.html": "original", "old.js": "old"}, entry="home.html")
+with TemporaryDirectory(dir=".") as directory:
+    root = Path(directory)
+    (root / "home.html").write_text("inherited")
+    inherited = await artifacts.update(made.id, directory=directory)
+    (root / "home.html").rename(root / "new.html")
+    (root / "new.html").write_text("explicit")
+    explicit = await artifacts.update(made.id, directory=directory, entry="new.html")
+
+print(json.dumps({
+    "versions": [(item.version, item.entry) for item in (made, inherited, explicit)],
+    "pages": [await artifacts.read(made.id, version=i) for i in (1, 2, 3)],
+    "files": [sorted((await artifacts.get(made.id, i)).files) for i in (1, 2, 3)],
+}))
+""",
     "make plain": "a = await artifacts.create('counter', files={'index.html': '<p>one</p>', 'app.js': '1'})\nprint(json.dumps(a))",
     "update plain": "a = await artifacts.update(ID, files={'index.html': '<p>two</p>', 'app.js': '2'})\nprint(json.dumps(a))",
     "refused": """for make in (
@@ -243,6 +262,17 @@ class ArtifactsTest(unittest.TestCase):
             self.refused(f"/extensions/artifacts/items/{self.artifact}"), 404
         )
         self.assertEqual(self.refused(frame + "/1/app.js"), 404)
+
+    def test_directory_update_inherits_or_replaces_the_entry(self) -> None:
+        output, _ = self.run_cell(self.app.session(), "replace directory entry")
+        self.assertEqual(
+            json.loads(output),
+            {
+                "versions": [[1, "home.html"], [2, "home.html"], [3, "new.html"]],
+                "pages": ["original", "inherited", "explicit"],
+                "files": [["home.html", "old.js"], ["home.html"], ["new.html"]],
+            },
+        )
 
     def boot(self, page):
         found = re.search(rb"window.__albedo=(.*?);\n", page)
