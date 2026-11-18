@@ -96,6 +96,7 @@ pub type ImageEvent {
     sender: String,
     key: String,
     text: String,
+    display: String,
     images: List(albedo_model.Image),
   )
 }

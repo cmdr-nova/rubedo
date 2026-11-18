@@ -75,6 +75,7 @@ fn post_image_event_in(
   let submission =
     Submission(
       ..letter_submission(letter, mail_value.Alone),
+      display: event.display,
       images: event.images,
     )
   use posted <- result.try(
@@ -82,7 +83,7 @@ fn post_image_event_in(
       conn,
       letter,
       mail.Stored(
-        None,
+        Some(event.display),
         Some(turn.encode(submission)),
         mail_value.Alone,
         None,
@@ -146,7 +147,13 @@ fn submission(row: mail.Waiting) -> Submission {
     None, mail_value.Job -> made(turn.JobWake)
     None, mail_value.Input(mail_value.Shelled) -> made(turn.Shell(letter.id))
     None, mail_value.Input(mail_value.Typed) -> made(turn.Chat)
-    None, _ -> letter_submission(letter, row.delivery)
+    None, _ -> {
+      let submission = letter_submission(letter, row.delivery)
+      Submission(
+        ..submission,
+        display: option.unwrap(row.display, submission.display),
+      )
+    }
   }
 }
 

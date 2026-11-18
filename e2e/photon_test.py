@@ -198,6 +198,8 @@ class PhotonTests(unittest.TestCase):
             self.wait_send("first normal response")
             self.app.idle(session)
 
+            self.assertEqual(self.photon_captions(session), ["first managed text"])
+
             credentials_file = self.app.root / "project.env"
             credentials_file.write_text(
                 "PHOTON_PROJECT_ID=fixture-project\n"
@@ -339,10 +341,25 @@ class PhotonTests(unittest.TestCase):
                 )
             )
             self.wait_send("caption and photo")
+            self.assertCountEqual(
+                self.photon_captions(session), ["", "where is the cat?"]
+            )
             self.assertEqual(
                 [c["guid"] for c in self.calls() if c["kind"] == "download"],
                 ["fixture-photo", "fixture-photo"],
             )
+
+    def photon_captions(self, session):
+        with self.app.api(f"/sessions/{session}/history") as response:
+            items = json.load(response)["items"]
+        return [
+            part["text"]
+            for item in items
+            if item["kind"] == "user"
+            and (item["mail"] or {}).get("sender_label") == "photon"
+            for part in item["content"]
+            if part.get("kind") == "text"
+        ]
 
     def wait_send(self, text):
         wait_until(

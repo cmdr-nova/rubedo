@@ -120,6 +120,7 @@ pub fn receive_event(
         False -> text.text <> "\n[An image attachment could not be decoded.]"
       }
       let body = bounded_body("iMessage [" <> text.guid <> "]: " <> caption)
+      let display = bounded_body(caption)
       use _ <- result.try(
         case images {
           [] ->
@@ -130,7 +131,7 @@ pub fn receive_event(
                 input.Outside("photon"),
                 letter.Event,
                 body,
-                body,
+                display,
                 letter.Alone,
                 input.Once(key),
               ),
@@ -138,7 +139,14 @@ pub fn receive_event(
           _ ->
             inbox.post_image_event_in(
               conn,
-              input.ImageEvent(pair.session, "photon", key, body, images),
+              input.ImageEvent(
+                pair.session,
+                "photon",
+                key,
+                body,
+                display,
+                images,
+              ),
             )
         }
         |> result.map_error(input.refused_text),

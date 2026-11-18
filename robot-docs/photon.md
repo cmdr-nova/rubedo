@@ -61,14 +61,15 @@ UI turns does not have this origin. The helper sends a regular chat message with
 a stable client message ID.
 
 An agent can also call `await photon.reply(message_ref, text)` with the GUID
-shown on the incoming event. The daemon checks the calling session and the saved
-message reference. The helper sends the reply to the paired chat and returns the
-sent message GUID. The agent can then call `await end_turn()`. The ledger
-reserves one reply per incoming message before sending. Repeating the same reply
-returns its stored receipt. The automatic and explicit paths share the
-reservation. A definite authentication or input refusal releases the reservation
-for a corrected reply. If the daemon loses the outcome of a send, it reports
-uncertain delivery and leaves the reservation in place to prevent a second text.
+included in the model input. The transcript shows the sender’s caption. The
+daemon checks the calling session and the saved message reference. The helper
+sends the reply to the paired chat and returns the sent message GUID. The agent
+can then call `await end_turn()`. The ledger reserves one reply per incoming
+message before sending. Repeating the same reply returns its stored receipt. The
+automatic and explicit paths share the reservation. A definite authentication or
+input refusal releases the reservation for a corrected reply. If the daemon
+loses the outcome of a send, it reports uncertain delivery and leaves the
+reservation in place to prevent a second text.
 
 A session move leaves its pairing, checkpoint, and reply receipts on the source.
 After the move, the source stops the helper and refuses new inputs and reply

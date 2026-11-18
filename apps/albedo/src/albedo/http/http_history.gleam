@@ -367,11 +367,11 @@ fn user_view(
   case ownership.display {
     Some(display) ->
       case display.source {
+        operations.DisplayEvent -> Some(#("user", display.text, None))
         operations.DisplayChat
         | operations.DisplayAcp
         | operations.DisplayMail
         | operations.DisplayWebhook
-        | operations.DisplayEvent
         | operations.DisplayContinue ->
           Some(#(
             "user",
