@@ -33,14 +33,22 @@ def setup(api: PythonApi) -> dict[str, object]:
         end_line: int | None = None,
         *,
         columns: int = 79,
+        start_row: int = 1,
     ) -> Search[Text]:
         """See lines start_line through end_line (default: as far as fits) as
         syntax-highlighted images, returned to you with this cell's result.
         Lines wrap at `columns`. At most 4 images of 80 display rows each; a
         wrapped line takes several rows, so wrap-heavy code fits fewer source
         lines per image. The text names the lines each image shows and the
-        call that continues. Await it: `await view_code(path, 40, 120)`."""
-        _check_range(start_line, end_line, columns)
+        call that continues. `start_row` is the 1-based display row within
+        `start_line`. Await it: `await view_code(path, 40, 120)`."""
+        _check_range(start_line, end_line, columns, start_row)
+
+        def resume(line: int, row: int) -> str:
+            end = f", {end_line}" if end_line is not None else ""
+            width = f", columns={columns}" if columns != 79 else ""
+            offset = f", start_row={row}" if row != 1 else ""
+            return f"view_code({path!r}, {line}{end}{width}{offset})"
 
         async def run() -> Text:
             renderer, target = _renderer(attach, require_images), _existing(path)
@@ -58,24 +66,34 @@ def setup(api: PythonApi) -> dict[str, object]:
                 end_line,
                 columns,
                 [],
-                lambda line: f"view_code({path!r}, {line})",
+                resume,
+                start_row=start_row,
             )
 
         return Search("view_code", run, "images")
 
     def view_diff(
-        path: str = ".", start_line: int = 1, *, staged: bool = False, columns: int = 80
+        path: str = ".",
+        start_line: int = 1,
+        *,
+        staged: bool = False,
+        columns: int = 80,
+        start_row: int = 1,
     ) -> Search[Text]:
         """See your uncommitted changes under `path` (git diff; staged=True for
         the index) as highlighted images: each hunk with its surrounding lines,
         + for added and - for removed. `columns` is 80 so a 79-column line and
         its mark fit. Files git does not track yet are not included; view them
         with view_code. start_line counts lines of the diff, to continue where
-        a call stopped. Await it: `await view_diff()`."""
-        _check_range(start_line, None, columns)
+        a call stopped. `start_row` is the 1-based display row within
+        `start_line`. Await it: `await view_diff()`."""
+        _check_range(start_line, None, columns, start_row)
 
-        def resume(line: int) -> str:
-            return f"view_diff({path!r}, {line}{', staged=True' if staged else ''})"
+        def resume(line: int, row: int) -> str:
+            index = ", staged=True" if staged else ""
+            width = f", columns={columns}" if columns != 80 else ""
+            offset = f", start_row={row}" if row != 1 else ""
+            return f"view_diff({path!r}, {line}{index}{width}{offset})"
 
         async def run() -> Text:
             renderer, target = _renderer(attach, require_images), _existing(path)
@@ -139,6 +157,7 @@ def setup(api: PythonApi) -> dict[str, object]:
                     columns,
                     ["--language", "diff", "--no-line-numbers"],
                     resume,
+                    start_row=start_row,
                 )
 
         return Search("view_diff", run, "images")
@@ -155,9 +174,13 @@ def _jj_without_git(start: Path) -> bool:
     return False
 
 
-def _check_range(start_line: int, end_line: int | None, columns: int) -> None:
+def _check_range(
+    start_line: int, end_line: int | None, columns: int, start_row: int
+) -> None:
     if start_line < 1 or (end_line is not None and end_line < start_line):
         raise ValueError("start_line >= 1 and end_line >= start_line")
+    if start_row < 1:
+        raise ValueError("start_row >= 1")
     if not 20 <= columns <= 400:
         raise ValueError("20 <= columns <= 400")
 
@@ -198,10 +221,12 @@ async def _render(
     end_line: int | None,
     columns: int,
     options: list[str],
-    resume: Callable[[int], str],
+    resume: Callable[[int, int], str],
+    *,
+    start_row: int,
 ) -> Text:
-    """Render `file` and attach its pages to the cell; `resume` names the call
-    that continues from a line."""
+    """Render `file` and attach its pages to the cell. `resume` names the call
+    that continues from a display row within a source line."""
     with tempfile.TemporaryDirectory(prefix="albedo-view-") as out:
         command = " ".join(
             shlex.quote(part)
@@ -221,6 +246,7 @@ async def _render(
                 "--max-images",
                 str(IMAGES),
                 *options,
+                *(["--start-row", str(start_row)] if start_row != 1 else []),
             ]
         )
         status, output, _ = await _run(command)
@@ -235,14 +261,15 @@ async def _render(
                 if failure
                 else f"albedo-render did not finish: {output.strip()[-400:]}"
             )
-        return _attach_pages(attach, label, output, resume)
+        return _attach_pages(attach, label, output, resume, (start_line, start_row))
 
 
 def _attach_pages(
     attach: Callable[[bytes], str],
     label: str,
     report: str,
-    resume: Callable[[int], str],
+    resume: Callable[[int, int], str],
+    start: tuple[int, int],
 ) -> Text:
     """Attach each page the renderer wrote, in order, and say what was shown."""
     language, shown, rest = "plain", [], None
@@ -254,16 +281,19 @@ def _attach_pages(
             file, first, last, size = fields.rsplit(" ", 3)
             shown.append((file, int(first), int(last), size))
         elif kind == "remaining":
-            rest = int(fields.split()[0])
+            first, _, *row = fields.split()
+            rest = (int(first), int(row[0]) if row else 1)
     notes = [f"{label} ({language})"]
     for number, (file, first, last, size) in enumerate(shown, 1):
         try:
             _ = attach(Path(file).read_bytes())
         except ValueError as full:
             notes.append(f"image {number} not attached: {full}")
-            rest = first
+            rest = start if first == start[0] else (first, 1)
             break
         notes.append(f"image {number}: lines {first}-{last}, {size}")
     if rest is not None:
-        notes.append(f"not shown from line {rest}: {resume(rest)}")
+        line, row = rest
+        display_row = f", display row {row}" if row != 1 else ""
+        notes.append(f"not shown from line {line}{display_row}: {resume(line, row)}")
     return Text("\n".join(notes))

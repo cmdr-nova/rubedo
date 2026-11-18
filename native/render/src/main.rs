@@ -2,16 +2,17 @@
 //!
 //! albedo-render FILE --start N --end N --out DIR [--columns 79]
 //!     [--tab-width 4] [--language NAME] [--max-rows 80] [--max-images 4]
-//!     [--no-line-numbers]
+//!     [--no-line-numbers] [--start-row N]
 //!
 //! Writes DIR/view-1.png onward and prints one line per fact, for the caller
 //! to parse from text output:
 //!
 //!   language rust            (or: language plain [reason])
 //!   image DIR/view-1.png FIRST LAST WIDTHxHEIGHT
-//!   remaining FIRST LAST     (lines left for another call, if any)
+//!   remaining FIRST LAST [ROW]  (pass FIRST and ROW to --start and --start-row)
 //!
-//! A line split across pages appears in both. Errors go to stderr, exit 1.
+//! A line split across pages appears in both. ROW is the 1-based display row
+//! within FIRST and defaults to 1. Errors go to stderr, exit 1.
 //!
 //! albedo-render --snapcompact[-dir] PATH --out DIR --advance N --pitch N
 //!     --width N: dense pixel-font frames, one `image PATH WxH` stdout line
@@ -37,6 +38,7 @@ const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 struct Request {
     file: PathBuf,
     start: usize,
+    start_row: usize,
     end: usize,
     out: PathBuf,
     columns: usize,
@@ -83,6 +85,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Request, String> {
     let mut request = Request {
         file: PathBuf::new(),
         start: 0,
+        start_row: 1,
         end: 0,
         out: PathBuf::new(),
         columns: 79,
@@ -113,6 +116,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Request, String> {
         };
         match arg.as_str() {
             "--start" => request.start = number(1, usize::MAX)?,
+            "--start-row" => request.start_row = number(1, usize::MAX)?,
             "--end" => request.end = number(1, usize::MAX)?,
             "--columns" => request.columns = number(20, 400)?,
             "--tab-width" => request.tab_width = number(1, 16)?,
@@ -264,7 +268,17 @@ fn run(request: &Request) -> Result<String, String> {
         request.columns,
         request.tab_width,
     );
-    let pages = layout::pages(&rows, request.max_rows);
+    let first_row = request.start_row - 1;
+    if rows
+        .get(first_row)
+        .is_none_or(|row| row.line != request.start)
+    {
+        return Err(format!(
+            "{shown}: --start-row {} is past the end of line {}",
+            request.start_row, request.start
+        ));
+    }
+    let pages = layout::pages(&rows[first_row..], request.max_rows);
 
     let mut report = match &colors.language {
         Language::Highlighted(name) => format!("language {name}\n"),
@@ -278,7 +292,7 @@ fn run(request: &Request) -> Result<String, String> {
         false => 1,
     };
     for (index, range) in pages.iter().take(request.max_images).enumerate() {
-        let page = &rows[range.clone()];
+        let page = &rows[first_row + range.start..first_row + range.end];
         let path = request.out.join(format!("view-{}.png", index + 1));
         let png = painter.png(&raster::Page {
             rows: page,
@@ -295,7 +309,15 @@ fn run(request: &Request) -> Result<String, String> {
         report += &format!("image {} {first} {last} {width}x{height}\n", path.display());
     }
     if let Some(rest) = pages.get(request.max_images) {
-        report += &format!("remaining {} {end}\n", rows[rest.start].line);
+        let next = first_row + rest.start;
+        let line = rows[next].line;
+        let line_start = rows.partition_point(|row| row.line < line);
+        let next_row = next - line_start + 1;
+        if next_row == 1 {
+            report += &format!("remaining {line} {end}\n");
+        } else {
+            report += &format!("remaining {line} {end} {next_row}\n");
+        }
     }
     Ok(report)
 }

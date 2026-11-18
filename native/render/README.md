@@ -25,6 +25,13 @@ starts inside a comment or string keeps its syntax colors. The default width is
 fewest images possible and aims for an even row count across them. A line taller
 than the limit starts on a fresh image and continues across images.
 
+When the image limit stops a range, `remaining FIRST LAST` gives the range for
+the next call. If it stops within a wrapped line, the report includes a third
+field, `remaining FIRST LAST ROW`. Pass `FIRST` and `LAST` as `--start` and
+`--end`, and pass `ROW` as `--start-row`. The display row counts from 1 within
+the first source line. Keep the source and wrapping options the same when
+resuming.
+
 ![Lines 86-104 of src/layout.rs, rendered; line 97 wraps](example.png)
 
 [`install.sh`](install.sh) builds with Cargo and installs the binary in

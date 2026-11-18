@@ -197,3 +197,54 @@ fn a_page_fits_inside_an_edge_and_keeps_its_aspect() {
     let (ok, _, error) = render(&file, &scratch.0, &["--webp", "--start", "1", "--end", "1"]);
     assert!(!ok && error.contains("--webp requires --fit"));
 }
+
+#[test]
+fn a_capped_range_resumes_inside_a_wrapped_line() {
+    let scratch = Scratch::new("resume");
+    let file = scratch.file("source.txt", b"aaaaaaaaaaaaaaaaaaaab\nc\n");
+    let full = scratch.0.join("full");
+    let chunk = scratch.0.join("chunk");
+    std::fs::create_dir(&full).unwrap();
+    std::fs::create_dir(&chunk).unwrap();
+    let options = ["--columns", "20", "--max-rows", "1"];
+    let (ok, _, error) = render(
+        &file,
+        &full,
+        &[&options[..], &["--start", "1", "--end", "2"]].concat(),
+    );
+    assert!(ok, "{error}");
+
+    let mut start = "1".to_owned();
+    let mut start_row = "1".to_owned();
+    for page in 1..=3 {
+        let mut args = [
+            &options[..],
+            &["--start", &start, "--end", "2", "--max-images", "1"],
+        ]
+        .concat();
+        if start_row != "1" {
+            args.extend(["--start-row", &start_row]);
+        }
+        let (ok, report, error) = render(&file, &chunk, &args);
+        assert!(ok, "{error}");
+        let actual = image::open(chunk.join("view-1.png")).unwrap().to_rgb8();
+        let expected = image::open(full.join(format!("view-{page}.png")))
+            .unwrap()
+            .to_rgb8();
+        assert!(
+            actual == expected,
+            "resumed page {page} renders different rows"
+        );
+        let remaining = report
+            .lines()
+            .find_map(|line| line.strip_prefix("remaining "));
+        if page == 3 {
+            assert_eq!(remaining, None);
+        } else {
+            let mut fields = remaining.unwrap().split_whitespace();
+            start = fields.next().unwrap().to_owned();
+            assert_eq!(fields.next(), Some("2"));
+            start_row = fields.next().unwrap_or("1").to_owned();
+        }
+    }
+}
