@@ -209,8 +209,10 @@ is smaller.
 [`kernel.execute` and `execute_saved`](../apps/albedo/src/albedo/kernel.gleam)
 send code and a deadline to the kernel. Code is limited to 1 MiB and the timeout
 to 1 through 3,600,000 milliseconds. An outcome has an ID, status, text output,
-value, truncation flag, images, image errors, and an optional duration. Status
-is `ok`, `error`, `interrupted`, or `backgrounded`.
+value, truncation flag, images, image errors, and an optional duration. Its
+images hold what `show_image` and `show_media` attached, pictures and
+[audio and video clips](media.md) alike. Status is `ok`, `error`, `interrupted`,
+or `backgrounded`.
 
 The interface also reports `Unavailable`, `Busy`, `Lost`, `Invalid`, and
 `Detached` errors. `Detached` means a cell exceeded its deadline while the

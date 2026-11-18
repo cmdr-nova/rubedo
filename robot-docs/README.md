@@ -68,6 +68,8 @@ and the [repository agent instructions](../AGENTS.md).
 
 - [Authentication](auth.md): provider credentials and sign-in.
 - [Models](models.md): catalogs, model selection, and limits.
+- [Audio and video input](media.md): clip formats, which models read them, and
+  the request gate.
 - [Provider requests](provider-requests.md): transport, recorded attempts, and
   usage.
 - [Outbound proxies](network.md): direct or proxied outbound routes per service.

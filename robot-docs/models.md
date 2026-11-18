@@ -232,11 +232,13 @@ by
 in `openai-modalities-<hash>.json` per endpoint, and its catalog lookup answers
 with them, completed from models.dev. A model that reports only text input then
 gets its images projected out instead of sent to a server that would refuse
-them. Each successful refresh replaces the saved input modalities for that
-endpoint. An omitted field falls back to the usual catalog lookup. The
-extension's picker keeps a model that reports `architecture.output_modalities`
-(read by `catalog.output_modalities`) when it lists `text`, and hides one that
-does not; only a listed model without that field is judged by its ID's name. The
+them. A model reads audio or video clips only when its modalities list `audio`
+or `video` (see [audio and video input](media.md)). Each successful refresh
+replaces the saved input modalities for that endpoint. An omitted field falls
+back to the usual catalog lookup. The extension's picker keeps a model that
+reports `architecture.output_modalities` (read by `catalog.output_modalities`)
+when it lists `text`, and hides one that does not; only a listed model without
+that field is judged by its ID's name. The
 [ordinary HTTP client](../packages/albedo_sdk/src/albedo_sdk/http.gleam)
 preserves response headers for conditional catalog requests. Mixed-credential
 catalog reads do not establish model-session affinity.

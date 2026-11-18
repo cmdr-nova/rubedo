@@ -187,9 +187,11 @@ transcript's pending rows and shows only in the queue until it is committed.
 
 [`WorkSteps.svelte`](../web/src/lib/chat/WorkSteps.svelte) also renders images
 from tool results, including `show_image`, using their history image references.
-These previews remain visible when tool details collapse. Both message
-attachments and tool strips build thumbnail `src` and `srcset` attributes
-through `thumbnailSource` in
+Audio and video clips, in messages and tool results, play in
+[`Clips.svelte`](../web/src/lib/chat/Clips.svelte) instead (see
+[audio and video input](media.md)). These previews remain visible when tool
+details collapse. Both message attachments and tool strips build thumbnail `src`
+and `srcset` attributes through `thumbnailSource` in
 [`transcript.svelte.ts`](../web/src/lib/transcript.svelte.ts), requesting
 `?edge=256` at 1x and `?edge=512` at 2x (served as lossy WebP) when an image is
 larger, and decode asynchronously so Chrome caches thumbnail bitmaps rather than
