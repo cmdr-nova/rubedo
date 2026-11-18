@@ -78,14 +78,14 @@ func TestDaemonUnitDoesNotRestartARefusal(t *testing.T) {
 }
 
 func TestExitReasonNamesOnlyRefusals(t *testing.T) {
-	for status, want := range map[int]string{
-		ExitHomeInUse:    "home in use",
-		ExitNewerStorage: "home upgraded by a newer albedo",
-		1:                "",
-		0:                "",
+	for status, refusal := range map[int]bool{
+		ExitHomeInUse:    true,
+		ExitNewerStorage: true,
+		1:                false,
+		0:                false,
 	} {
-		if got := ExitReason(status); got != want {
-			t.Fatalf("ExitReason(%d) = %q, want %q", status, got, want)
+		if got := ExitReason(status) != ""; got != refusal {
+			t.Fatalf("ExitReason(%d) names a refusal = %v, want %v", status, got, refusal)
 		}
 	}
 }

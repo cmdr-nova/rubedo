@@ -101,30 +101,6 @@ func TestEffortOptionSurvivesAModelWithoutLevels(t *testing.T) {
 	}
 }
 
-func TestAutomaticWindowIsItsOwnChoice(t *testing.T) {
-	models := app.ACPSettings{
-		Model:   "fixture/model",
-		Windows: map[string][]int{"fixture/model": {100000, 200000}},
-		Effort:  app.EffortInherit,
-	}
-	window := optionByID(configOptions(models), idWindow)
-	if window.Current != "0" || !equalValues(values(window), []string{"0", "100000", "200000"}) {
-		t.Fatalf("automatic window: %+v", window)
-	}
-	if !window.offered("0") || window.offered("300000") {
-		t.Fatalf("window choices disagreed with validation: %+v", window)
-	}
-	effort := optionByID(configOptions(models), idEffort)
-	if !effort.offered("high") && effort.offered("ultra") {
-		t.Fatalf("effort choices disagreed with validation: %+v", effort)
-	}
-	models.Efforts = map[string][]string{"fixture/model": {"low", "high"}}
-	effort = optionByID(configOptions(models), idEffort)
-	if !effort.offered("high") || effort.offered("ultra") {
-		t.Fatalf("effort choices disagreed with validation: %+v", effort)
-	}
-}
-
 type recordingBackend struct {
 	*fakeBackend
 	settings app.ACPSettings

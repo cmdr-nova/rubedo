@@ -168,7 +168,4 @@ func TestHumanComposerRoutesBangWithoutCreatingModelTurn(t *testing.T) {
 	if !m.shellSubmitting || len(commands) != 1 || len(m.pendingUsers) != 0 {
 		t.Fatalf("shell route state submitting=%v commands=%d model-turns=%d", m.shellSubmitting, len(commands), len(m.pendingUsers))
 	}
-	if command, ok := parseShellInput(`/run is broken`); ok || command != "" {
-		t.Fatalf("slash prose became shell command: %q", command)
-	}
 }

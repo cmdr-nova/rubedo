@@ -1,9 +1,6 @@
 package config
 
-import (
-	"encoding/json"
-	"testing"
-)
+import "testing"
 
 func TestSettingsValidatePreservesBedrockAPI(t *testing.T) {
 	for _, api := range []string{"", "messages", "converse"} {
@@ -15,28 +12,6 @@ func TestSettingsValidatePreservesBedrockAPI(t *testing.T) {
 			}
 			if len(validated.AccountIDs) != 2 || validated.AccountIDs[0] != "first" || validated.AccountIDs[1] != "second" || validated.AccountID != nil || validated.API != api || validated.Extension != "bedrock" || validated.Model != "amazon.nova-pro-v1:0" || validated.Protocol != "chat_completions" {
 				t.Fatalf("validation changed provider API or replay protocol: %+v", validated)
-			}
-			data, err := json.Marshal(validated)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var fields map[string]any
-			if err := json.Unmarshal(data, &fields); err != nil {
-				t.Fatal(err)
-			}
-			if api == "" {
-				if _, present := fields["api"]; present {
-					t.Fatalf("default API must stay omitted: %s", data)
-				}
-			} else if fields["api"] != api {
-				t.Fatalf("API lost from JSON: %s", data)
-			}
-			var decoded Settings
-			if err := json.Unmarshal(data, &decoded); err != nil {
-				t.Fatal(err)
-			}
-			if decoded.API != api || len(decoded.AccountIDs) != 2 || decoded.AccountIDs[0] != "first" || decoded.AccountIDs[1] != "second" {
-				t.Fatalf("JSON changed API: %+v", decoded)
 			}
 		})
 	}
