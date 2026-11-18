@@ -60,6 +60,12 @@ pub const max_image_bytes = 5_242_880
 
 pub const max_image_encoded_bytes = 6_990_508
 
+/// Clips run longer than pictures need: 20 MiB holds minutes of compressed
+/// audio or a short video.
+pub const max_clip_bytes = 20_971_520
+
+pub const max_clip_encoded_bytes = 27_962_028
+
 pub const max_image_edge = 16_384
 
 const max_image_pixels = 40_000_000
@@ -275,12 +281,28 @@ pub fn image(
   use _ <- result.try(image_error(
     mime_type,
     string.byte_size(data) > 0
-      && string.byte_size(data) <= max_image_encoded_bytes,
+      && string.byte_size(data) <= max_encoded_bytes(mime_type),
     width,
     height,
     bytes,
   ))
   Ok(Image(mime_type, InlineData(data), width, height, bytes))
+}
+
+/// The most decoded bytes an image of `mime_type` may hold.
+pub fn max_bytes(mime_type: String) -> Int {
+  case list.contains(clip_types, mime_type) {
+    True -> max_clip_bytes
+    False -> max_image_bytes
+  }
+}
+
+/// The most base64 bytes an image of `mime_type` may take.
+pub fn max_encoded_bytes(mime_type: String) -> Int {
+  case list.contains(clip_types, mime_type) {
+    True -> max_clip_encoded_bytes
+    False -> max_image_encoded_bytes
+  }
 }
 
 /// The validity contract of `image` and `stored_image`: an allowed MIME type,
@@ -310,7 +332,7 @@ fn image_error(
     || clip,
     payload,
     dimensions,
-    bytes > 0 && bytes <= max_image_bytes
+    bytes > 0 && bytes <= max_bytes(mime_type)
   {
     False, _, _, _ ->
       Error(InvalidRequest(
@@ -336,7 +358,7 @@ pub fn stored_image(
 ) -> Result(Image, Error) {
   use _ <- result.try(image_error(
     mime_type,
-    size > 0 && size <= max_image_encoded_bytes,
+    size > 0 && size <= max_encoded_bytes(mime_type),
     width,
     height,
     bytes,

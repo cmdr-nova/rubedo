@@ -49,11 +49,12 @@ MODELS_DEV = {
 }
 
 
-def wav() -> bytes:
-    """A whole 16-bit mono WAV of four silent samples."""
+def wav(samples: int = 4) -> bytes:
+    """A whole 16-bit mono WAV of silent samples."""
     fmt = struct.pack("<HHIIHH", 1, 1, 8000, 16000, 2, 16)
-    chunks = b"fmt " + struct.pack("<I", 16) + fmt + b"data" + struct.pack("<I", 8)
-    chunks += b"\x00" * 8
+    data = b"\x00" * (2 * samples)
+    chunks = b"fmt " + struct.pack("<I", 16) + fmt + b"data"
+    chunks += struct.pack("<I", len(data)) + data
     return b"RIFF" + struct.pack("<I", 4 + len(chunks)) + b"WAVE" + chunks
 
 
@@ -73,6 +74,9 @@ def webm() -> bytes:
 
 WAV, WEBM = wav(), webm()
 WAV_DATA = base64.b64encode(WAV).decode()
+# Past a picture's 5 MiB bound, within a clip's 20 MiB.
+LONG_WAV = wav(3_500_000)
+LONG_WAV_DATA = base64.b64encode(LONG_WAV).decode()
 WEBM_DATA = base64.b64encode(WEBM).decode()
 OMITTED = "[1 clip(s) omitted: this model does not read audio/wav]"
 
@@ -249,13 +253,17 @@ class MediaInputTests(unittest.TestCase):
         with self.attach(app, session, "video/webm", WEBM_DATA) as response:
             self.assertEqual(response.status, 202)
         app.idle(session)
+        self.attach(app, session, "audio/wav", LONG_WAV_DATA).close()
+        app.idle(session)
 
-        entry = next(
-            entry for entry in app.history(session)["items"] if entry["kind"] == "user"
-        )
-        [image] = [
-            part["image"] for part in entry["content"] if part["kind"] == "image"
+        [image, long] = [
+            part["image"]
+            for entry in app.history(session)["items"]
+            if entry["kind"] == "user"
+            for part in entry["content"]
+            if part["kind"] == "image"
         ]
+        self.assertEqual(long["original_bytes"], len(LONG_WAV))
         self.assertEqual(
             (
                 image["mime_type"],
@@ -282,10 +290,13 @@ class MediaInputTests(unittest.TestCase):
         app.prompt(session, "once more").close()
         app.idle(session)
         self.assertEqual(
-            inline(asking(provider, "once more")[-1]), [("video/webm", WEBM_DATA)]
+            inline(asking(provider, "once more")[-1]),
+            [("video/webm", WEBM_DATA), ("audio/wav", LONG_WAV_DATA)],
         )
         with app.api(url) as response:
             self.assertEqual(response.read(), WEBM)
+        with app.api(long["reference"]["url"]) as response:
+            self.assertEqual(response.read(), LONG_WAV)
 
     def test_chat_completions_sends_audio_as_input_audio(self) -> None:
         app, provider = self.start(CHAT, lambda request: text("ok"))

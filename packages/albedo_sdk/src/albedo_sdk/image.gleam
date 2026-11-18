@@ -41,7 +41,7 @@ pub fn from_base64(data: String) -> Result(types.Image, String) {
 /// A picture as `from_base64` reads it, or a whole audio or video clip of a
 /// type in `types.clip_types`, read from its container.
 pub fn media_from_base64(data: String) -> Result(types.Image, String) {
-  albedo_image.inspect_media(data, types.max_image_bytes)
+  albedo_image.inspect_media(data, types.max_clip_bytes)
   |> result.replace_error(
     "not a PNG, JPEG or WebP image, or a whole WAV, MP3, AAC, FLAC, Ogg, MP4 or WebM clip albedo can read",
   )

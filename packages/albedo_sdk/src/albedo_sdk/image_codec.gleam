@@ -96,12 +96,13 @@ pub fn load(
   use width <- result.try(integer(width))
   use height <- result.try(integer(height))
   use bytes <- result.try(integer(bytes))
+  let max_size = types.max_encoded_bytes(mime)
   case term_codec.tagged(data) {
     Ok(#("stored_data", [hash, size])) ->
       case binary_text(hash), integer(size) {
         Ok(hash), Ok(size)
           if size > 0
-          && size <= types.max_image_encoded_bytes
+          && size <= max_size
           && bytes > 0
           && size == 4 * { { bytes + 2 } / 3 }
         ->
@@ -118,7 +119,7 @@ pub fn load(
             albedo_image.matches(
               data,
               albedo_image.Image(mime, width, height, bytes),
-              types.max_image_bytes,
+              types.max_bytes(mime),
             )
           {
             True ->

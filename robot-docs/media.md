@@ -34,9 +34,11 @@ where a clip may arrive and `image.from_base64` where only a picture may, as
 image generation references and the proxy's `image_url` parts do. A stored clip
 read again is matched by `albedo_image.matches` against its first bytes only.
 
-A clip shares the image bounds: at most `types.max_image_bytes` (5 MiB) decoded.
-In a cell, `show_image` and `show_media` share one budget of 4 items and 5 MiB,
-which keeps a result inside the kernel's 8 MiB frame. The kernel's
+A clip holds at most `types.max_clip_bytes` (20 MiB) decoded, a picture
+`types.max_image_bytes` (5 MiB); `types.max_bytes(mime)` picks the bound, and
+validation, uploads and stored rows all read it. In a cell, `show_image` and
+`show_media` still share one budget of 4 items and 5 MiB, which keeps a result
+inside the kernel's 8 MiB frame. The kernel's
 [`clip_type`](../python/albedo_capture.py) ports the Gleam reader so the cell
 fails at the call.
 [`clip_header_parity_test`](../apps/albedo/test/albedo/composition/clip_header_parity_test.gleam)
