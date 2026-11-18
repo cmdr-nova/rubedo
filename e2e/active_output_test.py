@@ -128,10 +128,15 @@ class PausedOutput:
                             self.ready.set()
                         for event in batch["events"]:
                             self.events.append(event)
-                            if event["type"] == "text":
+                            if event["type"] == "text" and not self.observed.is_set():
                                 now = time.perf_counter()
                                 self.first_text_at = self.first_text_at or now
-                                text_chars += len(event["data"]["text"])
+                                part = event["data"]["text"]
+                                if not self.prefix.startswith(part, text_chars):
+                                    raise AssertionError(
+                                        f"streamed prefix differs at offset {text_chars}"
+                                    )
+                                text_chars += len(part)
                                 if text_chars == len(self.prefix):
                                     self.prefix_at = now
                                     self.observed.set()
@@ -163,6 +168,11 @@ class PausedOutput:
         self.thread.join(10)
         test.assertFalse(self.thread.is_alive(), "subscriber did not see completion")
         test.assertFalse(self.errors)
+        test.assertEqual(
+            self.events[-1]["type"],
+            "turn_completed",
+            "stream ended before turn_completed",
+        )
 
 
 class ActiveOutputTest(unittest.TestCase):
