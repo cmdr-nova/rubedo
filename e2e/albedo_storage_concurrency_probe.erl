@@ -92,13 +92,17 @@ run(readers, Ledger, Callback) ->
 run(snapshot, Ledger, Callback) ->
     'albedo_sdk@store':snapshot(Ledger, Callback);
 run(writer, Ledger, Callback) ->
+    Released = <<"writer gate released">>,
     'albedo_sdk@store':query(Ledger, fun(Db) ->
-        {ok, nil} = 'albedo_sdk@store':exec(Db, <<"BEGIN IMMEDIATE">>),
-        {ok, nil} = 'albedo_sdk@store':exec(
-            Db, <<"UPDATE sessions SET title='uncommitted storage gate'">>
-        ),
-        Callback(Db),
-        {ok, nil} = 'albedo_sdk@store':exec(Db, <<"ROLLBACK">>)
+        %% A queued run may already share a batch transaction. The Gleam owner
+        %% chooses a nested savepoint and rolls back only this gate's update.
+        {error, Released} = 'albedo_sdk@store':transaction(Db, fun() ->
+            {ok, nil} = 'albedo_sdk@store':exec(
+                Db, <<"UPDATE sessions SET title='uncommitted storage gate'">>
+            ),
+            Callback(Db),
+            {error, Released}
+        end)
     end).
 
 %% Measure cache growth after schema loading, not the writer's fixture allocation.
