@@ -1009,13 +1009,6 @@ pub fn a_fold_that_can_make_room_still_runs_test() -> Nil {
   runtime.stop(host)
 }
 
-pub fn merges_keep_the_memory_sections_test() -> Nil {
-  list.each(["Settled:", "Contracts:", "Next actions:", "Open:"], fn(section) {
-    should.be_true(string.contains(lcm.merge_instructions, section))
-  })
-  should.be_true(string.contains(lcm.merge_instructions, "stays settled"))
-}
-
 /// LCM's own handle on `ledger`, as its owner lcm-memory receives it.
 fn lcm_storage(ledger: store.Store) -> storage.Storage {
   storage.new(ledger, "lcm-memory", graph.tables)

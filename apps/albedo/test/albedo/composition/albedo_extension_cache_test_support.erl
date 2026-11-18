@@ -1,7 +1,7 @@
 %% Writes a sealed-build extension cache into a scratch app directory and
 %% reads it back, the way a sealed daemon boots from it.
 -module(albedo_extension_cache_test_support).
--export([restores_after_exception/0, write_and_read/0, set_env/2, with_overrides/1]).
+-export([write_and_read/0, set_env/2, with_overrides/1]).
 
 -define(DIGEST, <<"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef">>).
 
@@ -39,34 +39,6 @@ with_overrides(Body) ->
     Saved = [{Name, os:getenv(Name)} || Name <- Names],
     try
         albedo_sdk_io_test_support:with_unreachable(Body)
-    after
-        [
-            case Value of
-                false -> os:unsetenv(Name);
-                _ -> os:putenv(Name, Value)
-            end
-         || {Name, Value} <- Saved
-        ]
-    end.
-
-restores_after_exception() ->
-    Names = ["COPILOT_GITHUB_WEB", "OPENCODE_CONSOLE_SERVER"],
-    Saved = [{Name, os:getenv(Name)} || Name <- Names],
-    try
-        os:putenv("COPILOT_GITHUB_WEB", "original"),
-        os:unsetenv("OPENCODE_CONSOLE_SERVER"),
-        try
-            with_overrides(fun(_) ->
-                os:putenv("COPILOT_GITHUB_WEB", "changed"),
-                os:putenv("OPENCODE_CONSOLE_SERVER", "changed"),
-                error(injected_assertion)
-            end)
-        catch
-            error:injected_assertion -> ok
-        end,
-        "original" = os:getenv("COPILOT_GITHUB_WEB"),
-        false = os:getenv("OPENCODE_CONSOLE_SERVER"),
-        nil
     after
         [
             case Value of

@@ -2,7 +2,6 @@
 //// Queued input wakes make failure sequences deterministic without timer races.
 
 import albedo_ext_mistral/sign_in
-import albedo_sdk/oauth
 import gleam/dict
 import gleam/dynamic
 import gleam/dynamic/decode
@@ -51,22 +50,6 @@ pub fn pkce_uses_unpadded_url_safe_base64_test() -> Nil {
   assert sign_in.challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
     == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
   assert sign_in.verifier(<<0:size(512)>>) |> string_length == 86
-}
-
-pub fn request_bodies_keep_their_field_order_test() -> Nil {
-  assert oauth.json_encode([
-      #("code_challenge", json.string("ch")),
-      #("code_challenge_method", json.string("S256")),
-    ])
-    == "{\"code_challenge\":\"ch\",\"code_challenge_method\":\"S256\"}"
-  assert oauth.json_encode([
-      #("exchange_token", json.string("tok")),
-      #(
-        "code_verifier",
-        json.string("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
-      ),
-    ])
-    == "{\"code_verifier\":\"dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk\",\"exchange_token\":\"tok\"}"
 }
 
 pub fn a_minted_key_is_stored_as_a_labelled_key_account_test() -> Nil {

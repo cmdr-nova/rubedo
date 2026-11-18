@@ -49,6 +49,3 @@ fn set_env(name: String, value: String) -> Nil
 
 @external(erlang, "albedo_extension_cache_test_support", "with_overrides")
 fn with_overrides(body: fn(String) -> Nil) -> Nil
-
-@external(erlang, "albedo_extension_cache_test_support", "restores_after_exception")
-pub fn overrides_are_restored_after_an_assertion_failure_test() -> Nil

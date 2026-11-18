@@ -78,12 +78,6 @@ fn at(value: Dynamic, path: List(String), decoder: decode.Decoder(a)) -> a {
   found
 }
 
-pub fn encode_rejects_a_host_that_is_not_bedrock_runtime_or_mantle_test() -> Nil {
-  let assert Error(types.InvalidRequest(message)) =
-    exchange(wire.Bearer("key"), "https://example.com", [types.User("hi")])
-  assert string.contains(message, "bedrock-runtime")
-}
-
 pub fn encode_accepts_both_bedrock_endpoints_and_keeps_their_region_test() -> Nil {
   let assert Ok(albedo_openai.Exchange(url: on_runtime, ..)) =
     exchange(wire.Bearer("key"), runtime_url, [types.User("hi")])

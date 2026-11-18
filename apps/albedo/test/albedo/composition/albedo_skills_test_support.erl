@@ -1,5 +1,5 @@
 -module(albedo_skills_test_support).
--export([fixture/0, write/3, replace_with_symlink/3, exists/2, chmod/3, cleanup/1]).
+-export([fixture/0, write/3, replace_with_symlink/3, chmod/3, cleanup/1]).
 
 fixture() ->
     Root = filename:join(
@@ -26,9 +26,6 @@ replace_with_symlink(Base0, TargetRelative0, LinkRelative0) ->
     ok = file:delete(Link),
     ok = file:make_symlink(Target, Link),
     nil.
-
-exists(Base0, Relative0) ->
-    filelib:is_file(filename:join(text(Base0), text(Relative0))).
 
 chmod(Base, Relative, Mode) ->
     ok = file:change_mode(filename:join(text(Base), text(Relative)), Mode),

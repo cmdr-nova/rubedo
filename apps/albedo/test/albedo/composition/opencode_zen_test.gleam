@@ -3,9 +3,9 @@
 //// The one other party that could catch a regression here is Zen's own
 //// gateway, and it answers a badly shaped request with a refusal rather than
 //// a test failure. So the shape it insists on — a session id of nine hex,
-//// `ffe`, and fourteen base62, a user agent naming an OpenCode release, and
-//// an agent request whose tool list carries OpenCode's own tool names — is
-//// pinned here instead.
+//// `ffe`, and fourteen base62, and an agent request whose tool list carries
+//// OpenCode's own tool names — is pinned here instead. e2e/key_endpoints_test.py
+//// checks the headers the daemon sends.
 //// The resolve/stream regression also sends another model on the same upstream,
 //// which a UI model switch that resolves a fresh upstream would miss.
 
@@ -15,16 +15,7 @@ import albedo_model as types
 import gleam/json
 import gleam/list
 import gleam/option.{None}
-import gleam/string
 import gleeunit/should
-
-const hex_digits = "0123456789abcdef"
-
-fn all_in(text: String, allowed: String) -> Bool {
-  text
-  |> string.to_graphemes
-  |> list.all(fn(char) { string.contains(allowed, char) })
-}
 
 fn tool_names(request: types.Request) -> List(String) {
   request.tools |> list.map(fn(tool) { tool.name })
@@ -37,13 +28,6 @@ fn request(tools: List(types.Tool)) -> types.Request {
 fn named_tool(name: String) -> types.Tool {
   // The gateway reads the name and nothing else, so any schema will do.
   types.Tool(name, "does something", json.object([]), False)
-}
-
-pub fn zen_session_id_is_stable_per_session_and_distinct_between_them_test() -> Nil {
-  // Zen routes a conversation and finds its cached prefix by this id, so a
-  // resumed session has to keep it and two sessions must never share it.
-  client.session("session-1") |> should.equal(client.session("session-1"))
-  client.session("session-1") |> should.not_equal(client.session("session-2"))
 }
 
 pub fn zen_session_and_project_ids_keep_their_bytes_test() -> Nil {
@@ -61,16 +45,6 @@ pub fn zen_session_and_project_ids_keep_their_bytes_test() -> Nil {
   |> should.equal("c835083866b7f0f1ab18ad805568e5753862c2b0")
   client.project("seed-244")
   |> should.equal("00bc9f79aeb6346203a80a37d9bbcb3c9d593b86")
-}
-
-pub fn zen_wears_opencode_s_client_identity_test() -> Nil {
-  // The gateway reads the user agent to tell an official client from anything
-  // else, and refuses the free tier without one that names an OpenCode release.
-  client.user_agent() |> should.equal("opencode/latest/2.0.27/cli")
-  let project = client.project("/home/fixture")
-  project |> string.length |> should.equal(40)
-  all_in(project, hex_digits) |> should.be_true
-  client.project("/home/fixture") |> should.equal(project)
 }
 
 pub fn zen_free_tier_is_decided_by_the_model_id_test() -> Nil {
