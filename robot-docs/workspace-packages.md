@@ -177,6 +177,7 @@ Two packages hold albedo's outbound HTTP client.
     the body is written, and one `digest(init, update, emit, placeholder)` part,
     computed over the whole body with its placeholder in its place. `zstd` and
     `gzip` ask for compression, which a body with a deferred part never gets.
+    For an empty plain body, the request head is the final socket write.
     `materialize` returns the exact bytes, and a broken rule is a typed
     `Invalid`.
 

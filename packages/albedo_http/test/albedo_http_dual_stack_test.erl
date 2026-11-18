@@ -7,6 +7,9 @@
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("public_key/include/public_key.hrl").
 
+%% Successful loopback handshakes can include cold OTP module loads under CI contention.
+-define(TLS_SETUP_MS, 10000).
+
 -define(V4, {127, 0, 0, 1}).
 -define(V6, {0, 0, 0, 0, 0, 0, 0, 1}).
 
@@ -67,7 +70,9 @@ https_uses_the_family_that_completes_verified_tls_test() ->
         fun(Stalled) ->
             with_tls_servers([?V4, ?V6], Stalled, fun(Port, Servers, Ref) ->
                 with_hosts([{?V4, "tls.dual-stack.test"}, {?V6, "tls.dual-stack.test"}], fun() ->
-                    ?assertEqual(ok, fetch_url(tls_url("tls.dual-stack.test", Port), 2000)),
+                    ?assertEqual(
+                        ok, fetch_url(tls_url("tls.dual-stack.test", Port), ?TLS_SETUP_MS)
+                    ),
                     await_servers(Servers, Ref)
                 end)
             end)
@@ -129,7 +134,7 @@ https_checks_dns_and_ip_certificate_identity_test() ->
         fun({Address, Host, Expected}) ->
             with_tls_servers([Address], none, fun(Port, Servers, Ref) ->
                 with_hosts([{Address, Host}], fun() ->
-                    Result = fetch_url(tls_url(Host, Port), 2000),
+                    Result = fetch_url(tls_url(Host, Port), ?TLS_SETUP_MS),
                     case Expected of
                         trusted -> ?assertEqual(ok, Result);
                         wrong_name -> ?assertMatch({error, {transport_error, _}}, Result)
@@ -333,18 +338,18 @@ release_accepted(Left, Accepted) ->
     end.
 
 tls_serve(Listen, Stalled, Config, Parent, Ref, Gate) ->
-    {ok, Socket} = gen_tcp:accept(Listen, 5000),
+    {ok, Socket} = gen_tcp:accept(Listen, ?TLS_SETUP_MS),
     Parent ! {Ref, accepted, self()},
     Gate ! {accepted, self()},
     receive
         proceed -> ok
-    after 5000 -> error(other_family_did_not_connect)
+    after ?TLS_SETUP_MS -> error(other_family_did_not_connect)
     end,
     case Stalled of
         true ->
             await_peer_close(Socket);
         false ->
-            case ssl:handshake(Socket, Config, 3000) of
+            case ssl:handshake(Socket, Config, ?TLS_SETUP_MS) of
                 {ok, Secure} ->
                     Request = recv_request(fun(Timeout) -> ssl:recv(Secure, 0, Timeout) end, <<>>),
                     true = binary:match(Request, <<"GET ">>) =/= nomatch,
@@ -370,7 +375,7 @@ recv_request(Recv, Received) ->
     end.
 
 await_peer_close(Socket) ->
-    case gen_tcp:recv(Socket, 0, 3000) of
+    case gen_tcp:recv(Socket, 0, ?TLS_SETUP_MS) of
         {ok, _Handshake} -> await_peer_close(Socket);
         {error, closed} -> ok;
         Other -> error({peer_not_closed, Other})

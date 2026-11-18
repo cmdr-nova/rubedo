@@ -23,6 +23,14 @@ pub fn main() -> Nil {
   gleeunit.main()
 }
 
+pub fn empty_request_body_finishes_without_a_socket_write_test() -> Nil {
+  let assert Ok(#(0, prepared)) = request_body.prepare(string_tree.new())
+  request_body.write(prepared, fn(_) {
+    panic as "the peer can close after receiving the request head"
+  })
+  |> should.equal(Ok(Nil))
+}
+
 type Fixture
 
 type Owner

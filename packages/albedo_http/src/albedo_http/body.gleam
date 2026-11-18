@@ -166,6 +166,7 @@ type Hasher {
 
 /// A body ready to write.
 pub opaque type Prepared {
+  EmptyBody
   PlainBody(body: StringTree)
   SegmentedBody(segments: List(Segment), hasher: Hasher)
 }
@@ -182,7 +183,11 @@ pub type WriteFailure {
 /// breaks.
 pub fn prepare(body: StringTree) -> Result(#(Int, Prepared), Invalid) {
   case segments(body) {
-    Ok(Plain) -> Ok(#(iolist_size(body), PlainBody(body)))
+    Ok(Plain) ->
+      case iolist_size(body) {
+        0 -> Ok(#(0, EmptyBody))
+        length -> Ok(#(length, PlainBody(body)))
+      }
     Ok(Segmented(segments, length, digest)) ->
       Ok(#(length, SegmentedBody(segments, hasher(digest))))
     Error(invalid) -> Error(invalid)
@@ -217,6 +222,7 @@ pub fn write(
     }
   }
   case body {
+    EmptyBody -> Ok(Nil)
     PlainBody(body) -> send(coerce(body))
     SegmentedBody(segments, hasher) -> write_segments(send, segments, hasher)
   }
