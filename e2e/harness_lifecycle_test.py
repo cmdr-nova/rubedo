@@ -25,16 +25,26 @@ print('started')
             )
         )
         self.addCleanup(provider.close)
-        with Albedo(provider) as app:
+        with Albedo(provider) as app, Albedo() as neighbor:
             root = app.session()
+            other_root = neighbor.session()
+            other_workspace = app.workspace / "other"
+            other_workspace.mkdir()
             direct = operation_id()
-            with app.api(
-                f"/sessions/{direct}",
-                {"kind": "new", "workspace": str(app.workspace)},
-                method="PUT",
-                headers={"If-None-Match": "*"},
-            ) as response:
-                self.assertEqual(json.load(response)["id"], direct)
+            untracked = operation_id()
+            # Explicit ownership must cover a root outside the fixture's
+            # default workspace, while discovery catches daemon-side roots.
+            for api, identity, workspace in (
+                (app.api, direct, other_workspace),
+                (app.daemon.api, untracked, app.workspace),
+            ):
+                with api(
+                    f"/sessions/{identity}",
+                    {"kind": "new", "workspace": str(workspace)},
+                    method="PUT",
+                    headers={"If-None-Match": "*"},
+                ) as response:
+                    self.assertEqual(json.load(response)["id"], identity)
             app.prompt(root, "start a job").close()
             app.idle(root)
             kernel = int((app.workspace / "kernel.pid").read_text())
@@ -48,7 +58,9 @@ print('started')
                 "fixture processes survived cleanup",
             )
             self.assertFalse(app.workspace.exists())
-            for identity in (root, direct):
+            for identity in (root, direct, untracked):
                 with self.assertRaises(urllib.error.HTTPError) as caught:
                     app.api(f"/sessions/{identity}?tail=0")
                 self.assertIn(caught.exception.code, (404, 410))
+            with neighbor.api(f"/sessions/{other_root}?tail=0") as response:
+                self.assertEqual(json.load(response)["id"], other_root)
