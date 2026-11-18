@@ -141,32 +141,50 @@ fn storage_files(
   use files <- result.map(
     list.try_fold(names, StorageFiles(0, [], 0, 0), fn(files, name) {
       let path = disk.join(dir, name)
-      use info <- result.map(entry_info(path))
+      use info <- result.try(entry_info(path))
       case info.kind {
         disk.Regular -> {
           let size = info.size
           let total = files.total + size
-          case
-            eligible(kind, name, known),
-            info.modified_seconds < cutoff,
-            kind
-          {
-            True, True, _ ->
-              StorageFiles(..files, total:, old: [
-                FileBytes(path, size),
-                ..files.old
-              ])
-            True, False, Backup ->
-              StorageFiles(
-                total:,
-                old: files.old,
-                recent_bytes: files.recent_bytes + size,
-                recent_count: files.recent_count + 1,
-              )
-            _, _, _ -> StorageFiles(..files, total:)
-          }
+          Ok(
+            case
+              eligible(kind, name, known),
+              info.modified_seconds < cutoff,
+              kind
+            {
+              True, True, _ ->
+                StorageFiles(..files, total:, old: [
+                  FileBytes(path, size),
+                  ..files.old
+                ])
+              True, False, Backup ->
+                StorageFiles(
+                  total:,
+                  old: files.old,
+                  recent_bytes: files.recent_bytes + size,
+                  recent_count: files.recent_count + 1,
+                )
+              _, _, _ -> StorageFiles(..files, total:)
+            },
+          )
         }
-        _ -> files
+        disk.Directory if kind == Kernel -> {
+          use <- bool.guard(
+            !string.ends_with(name, ".state.originals"),
+            Ok(files),
+          )
+          use entries <- result.try(sorted_names(path))
+          use bytes <- result.map(
+            entries
+            |> list.filter(string.ends_with(_, ".state"))
+            |> list.try_fold(0, fn(total, entry) {
+              size_if_regular(disk.join(path, entry))
+              |> result.map(fn(size) { total + size })
+            }),
+          )
+          StorageFiles(..files, total: files.total + bytes)
+        }
+        _ -> Ok(files)
       }
     }),
   )

@@ -73,6 +73,18 @@ pub fn ready(target: String, wait_ms: Int) -> Result(Host, Failure) {
   }
 }
 
+/// Bring an original snapshot into the daemon's archive before the old
+/// remote run directory is removed. The helper verifies its digest on disk.
+pub fn fetch_snapshot(
+  target: String,
+  source: String,
+  archive: String,
+  digest: String,
+) -> Result(Nil, String) {
+  helper(["fetch-snapshot", target, source, archive, digest], 125_000, None)
+  |> result.replace(Nil)
+}
+
 /// The host as a recent probe found it, without waiting: a stale or missing
 /// answer starts a probe in the background and reads as still warming.
 pub fn known(target: String) -> Result(Host, Failure) {

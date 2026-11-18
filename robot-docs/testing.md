@@ -9,6 +9,13 @@ Run repository scripts from the repository root inside `nix develop`. Run the
 daemon's `gleam test` from `apps/albedo`, or use
 `nix develop -c sh -c 'cd apps/albedo && gleam test'` from the root.
 
+The [kernel state upgrade scenario](../e2e/kernel_state_test.py) can run the
+replacement daemon’s kernel on a second CPython minor. Set
+`ALBEDO_TEST_UPGRADE_PYTHON` to its absolute interpreter path, with the locked
+kernel dependencies installed, when running the scenario or the full gate.
+Without that setting the test exercises different and missing writer tags on the
+development shell’s interpreter.
+
 ## Gate and resource limits
 
 [test/quick.sh](../test/quick.sh) runs formatting, type, lint, generated-code,

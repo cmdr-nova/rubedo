@@ -5,12 +5,16 @@ turn opens a new one, so these scenarios run through the real daemon: the
 restore path lives in the kernel and the notice in the daemon.
 """
 
+import hashlib
 import os
+import pickle
 import signal
 import sqlite3
+import subprocess
+import sys
 import unittest
 
-from harness import alive, before_note, latest_user, wait_until
+from harness import alive, before_note, latest_user, turn_notes, wait_until
 from harness import Albedo, Provider, exclusive, python, text
 
 IDLE_SECONDS = 1
@@ -96,7 +100,7 @@ RECALL_DECORATED = (
 @exclusive
 class KernelStateTests(unittest.TestCase):
     def setUp(self):
-        cells = {
+        self.cells = {
             "define": DEFINE,
             "fail": FAIL,
             "recall": RECALL,
@@ -107,8 +111,8 @@ class KernelStateTests(unittest.TestCase):
         def script(request):
             if request["input"][-1].get("role") == "user":
                 prompt = before_note(latest_user(request))
-                if prompt in cells:
-                    return python(cells[prompt])
+                if prompt in self.cells:
+                    return python(self.cells[prompt])
             return text("ok")
 
         self.provider = Provider(script)
@@ -164,6 +168,85 @@ class KernelStateTests(unittest.TestCase):
         self.assertIn("LAMBDA 42", output)
         # The second restore has no new losses to report.
         self.assertEqual(latest_user(self.provider.requests[-2]["request"]), "recall")
+
+    def test_upgrade_recovers_source_and_preserves_the_original_after_checkpoint(self):
+        self.cells.update(
+            {
+                "seed": (
+                    "answer = 41\n"
+                    "double = lambda x: x * 2\n"
+                    "def increment(x):\n    return x + 1"
+                ),
+                "same minor": "print('SAME', double(21))",
+                "recover": (
+                    "import sys\n"
+                    "print('RECOVER', sys.implementation.cache_tag, increment(answer), "
+                    "'double' in globals())\n"
+                    "new_answer = answer + 1"
+                ),
+                "next turn": "print('ALIVE', new_answer)",
+            }
+        )
+        sessions = [self.app.session(), self.app.session()]
+        for session in sessions:
+            self.turn(session, "seed")
+            self.released(session)
+        self.turn(sessions[0], "same minor")
+        self.assertIn("SAME 42", self.outputs())
+        self.released(sessions[0])
+
+        # Point the replacement daemon at a second Python to run this same
+        # scenario across actual minors. Single-interpreter CI can still
+        # exercise the stored-format boundary by changing the writer tag.
+        replacement = os.environ.get("ALBEDO_TEST_UPGRADE_PYTHON")
+        reader = replacement or os.environ.get("ALBEDO_KERNEL_PYTHON", sys.executable)
+        tag = subprocess.check_output(
+            [reader, "-c", "import sys; print(sys.implementation.cache_tag)"], text=True
+        ).strip()
+        originals = {}
+
+        def upgrade(app):
+            app.env["ALBEDO_KERNEL_PYTHON"] = reader
+            app.env["ALBEDO_IDLE_SECONDS"] = "600"
+            app.env["ALBEDO_KERNEL_BUDGET_MB"] = "1024"
+            for i, session in enumerate(sessions):
+                path = self.state(session)
+                original = path.read_bytes()
+                saved = pickle.loads(original)
+                if replacement:
+                    self.assertNotEqual(saved["writer_python"], tag)
+                if i == 1:
+                    del saved["writer_python"]
+                    original = pickle.dumps(saved)
+                elif not replacement:
+                    saved["writer_python"] = "cpython-310"
+                    original = pickle.dumps(saved)
+                path.write_bytes(original)
+                originals[session] = original
+
+        self.app.restart(prepare=upgrade)
+        for session in sessions:
+            with self.subTest(session=session):
+                self.turn(session, "recover")
+                self.assertIn(f"RECOVER {tag} 42 False", self.outputs())
+                notes = turn_notes(self.provider.requests[-1]["request"])
+                self.assertIn("double", " ".join(notes))
+                path = self.state(session)
+                original = originals[session]
+                wait_until(
+                    lambda: path.read_bytes() != original,
+                    15,
+                    "resting kernel never checkpointed its recovered state",
+                )
+                checkpoint = pickle.loads(path.read_bytes())
+                self.assertEqual(checkpoint["writer_python"], tag)
+                self.assertIn("new_answer", checkpoint["names"])
+                self.assertNotIn("double", checkpoint["names"])
+                digest = hashlib.sha256(original).hexdigest()
+                backup = path.with_name(path.name + ".originals") / f"{digest}.state"
+                self.assertEqual(backup.read_bytes(), original)
+                self.turn(session, "next turn")
+                self.assertIn("ALIVE 42", self.outputs())
 
     def test_decorated_definitions_keep_behavior_after_release(self):
         session = self.app.session()

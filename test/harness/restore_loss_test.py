@@ -55,6 +55,50 @@ class RestoreLossTest(unittest.TestCase):
         self.assertEqual(report["failed"], [])
         self.assertEqual(namespace["value"], complex(3, 4))
 
+    def test_custom_plugin_value_requires_a_matching_writer(self):
+        # Plugin hooks can return objects directly in the outer pickle.
+        path = Path(self.path)
+        value = Path("plugin-state")
+        albedo_state.save_state(self.path, {}, {}, set(), value)
+        seen = []
+
+        def restore_kernel(state):
+            seen.append(state)
+            return []
+
+        self.assertEqual(
+            albedo_state.load_state(self.path, {}, {}, restore_kernel)["failed"], []
+        )
+        self.assertEqual(seen, [value])
+        saved = pickle.loads(path.read_bytes())
+        saved["writer_python"] = "cpython-foreign"
+        path.write_bytes(pickle.dumps(saved))
+        self.assertIn(
+            "error", albedo_state.load_state(self.path, {}, {}, restore_kernel)
+        )
+        self.assertEqual(seen, [value])
+
+    def test_checkpoint_waits_for_a_failed_original_copy(self):
+        path = Path(self.path)
+        saved = pickle.loads(path.read_bytes())
+        del saved["writer_python"]
+        original = pickle.dumps(saved)
+        path.write_bytes(original)
+        archive = path.with_suffix(".state.originals")
+        archive.touch()
+        self.assertIn("error", self.restore())
+        self.assertIn("error", albedo_state.save_state(self.path, {}, {}, set()))
+        self.assertEqual(path.read_bytes(), original)
+
+        archive.unlink()
+        self.assertNotIn("error", albedo_state.save_state(self.path, {}, {}, set()))
+        (copy,) = archive.glob("*.state")
+        self.assertEqual(copy.read_bytes(), original)
+        self.assertEqual(
+            pickle.loads(path.read_bytes())["writer_python"],
+            sys.implementation.cache_tag,
+        )
+
     def test_a_complete_restore_reports_nothing_lost(self):
         self.assertEqual(self.restore()["output_lost"], [])
         self.assertEqual(albedo_cells.retained("cell-1").read(0, 100), "kept output\n")

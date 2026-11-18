@@ -43,18 +43,21 @@ type Chunk {
 /// The names of the regular files directly in `directory`, sorted. A missing
 /// directory has none.
 pub fn regular_files(directory: String) -> Result(List(String), String) {
-  case list_dir(directory) {
-    Ok(names) ->
-      names
-      |> list.map(characters_to_binary)
-      |> list.filter(fn(name) { is_regular(join(directory, name)) })
-      |> term.sort
-      |> Ok
-    Error(reason) ->
-      case reason == enoent() {
-        True -> Ok([])
-        False -> Error(reason_text(directory, reason))
-      }
+  case info.read_link(directory) {
+    Error(info.Missing) -> Ok([])
+    Error(error) ->
+      Error(directory <> ": " <> atom.to_string(info.reason(error)))
+    Ok(info.Info(kind: info.Directory, ..)) ->
+      info.list(directory)
+      |> result.map_error(fn(error) {
+        directory <> ": " <> atom.to_string(info.reason(error))
+      })
+      |> result.map(fn(names) {
+        names
+        |> list.filter(fn(name) { is_regular(join(directory, name)) })
+        |> term.sort
+      })
+    Ok(_) -> Error(directory <> " is not a directory")
   }
 }
 
@@ -594,12 +597,6 @@ fn info_size(info: Dynamic) -> Int {
 fn bytes_text(bytes: BitArray) -> String {
   unsafe_text(bytes)
 }
-
-@external(erlang, "file", "list_dir")
-fn list_dir(directory: String) -> Result(List(Dynamic), Dynamic)
-
-@external(erlang, "unicode", "characters_to_binary")
-fn characters_to_binary(name: Dynamic) -> String
 
 @external(erlang, "filename", "join")
 fn join(directory: String, name: String) -> String

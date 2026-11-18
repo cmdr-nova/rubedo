@@ -98,11 +98,21 @@ class StateExpiryTests(unittest.TestCase):
         old, young = kernels / "orphan-old.state", kernels / "orphan-young.state"
         for path in (old, young):
             path.write_bytes(b"x")
+        kept = Path(f"{young}.originals")
+        with_primary = Path(f"{old}.originals")
+        archive_only = kernels / "retired-swap.state.originals"
+        for folder in (kept, with_primary, archive_only):
+            folder.mkdir()
+            (folder / "original.state").write_bytes(b"original")
         two_days_ago = time.time() - 2 * 86400
+        os.utime(archive_only, (two_days_ago, two_days_ago))
         os.utime(old, (two_days_ago, two_days_ago))
         self.app.restart()
         self.assertFalse(old.exists(), "an old orphan survived startup")
         self.assertTrue(young.exists(), "a young orphan was deleted")
+        self.assertTrue((kept / "original.state").exists())
+        self.assertFalse(with_primary.exists())
+        self.assertFalse(archive_only.exists())
 
 
 # exclusive: changes daemon retention/idle timing and restarts the daemon

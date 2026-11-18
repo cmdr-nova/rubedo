@@ -8,6 +8,7 @@
 import albedo/kernel.{type Kernel}
 import albedo/kernel/driver
 import albedo/kernel/job_window
+import albedo/kernel/state_file
 import albedo_bytes/scalars
 import albedo_sdk/kernel.{
   type JobFailure, type JobPage, type JobRecord, Exited, JobPage, JobRecord,
@@ -20,7 +21,6 @@ import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
-import gleam/string
 
 fn parse_state(name: String) -> Result(sdk_kernel.JobState, Nil) {
   case name {
@@ -180,14 +180,13 @@ type Saved {
 }
 
 fn saved(home: String, session: String) -> Result(List(Saved), JobFailure) {
-  // session_namespace.state_path's rule: an id that is no file name has none.
-  use <- bool.guard(
-    session == ""
-      || string.contains(session, "/")
-      || string.contains(session, ".."),
-    Ok([]),
-  )
-  let state_path = home <> "/kernels/" <> session <> ".state"
+  case state_file.path(home, session) {
+    None -> Ok([])
+    Some(path) -> read_saved(path)
+  }
+}
+
+fn read_saved(state_path: String) -> Result(List(Saved), JobFailure) {
   let job = {
     use record <- decode.then(record())
     use spill <- decode.field("spill", decode.optional(decode.string))

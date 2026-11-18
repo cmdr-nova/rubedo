@@ -6,6 +6,7 @@ import albedo_sdk/session_info
 import albedo/attachments/pastes
 import albedo/history/conversation
 import albedo/kernel as python
+import albedo/kernel/state_file
 import albedo/lifecycle/reaper
 import albedo/runtime
 import albedo/session
@@ -24,6 +25,7 @@ import gleam/io
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
+import gleam/string
 
 pub type Sweep {
   Sweep(
@@ -443,32 +445,53 @@ fn reclaim_files(
 ) -> #(Int, Int) {
   let folder = disk.join(home, "kernels")
   let now = albedo_clock.system_seconds()
+  let due = fn(id, modified) {
+    case list.contains(expired, id) {
+      True -> !list.contains(protected, id)
+      False -> !list.contains(known, id) && now - modified >= 86_400
+    }
+  }
   list.fold(disk.list(folder), #(0, 0), fn(total, name) {
-    case filename_extension(name) == ".state" {
-      False -> total
-      True -> {
+    let path = disk.join(folder, name)
+    case filename_extension(name) {
+      ".state" -> {
         let id = filename_rootname(name, ".state")
-        let path = disk.join(folder, name)
         case disk.regular_file(path) {
-          Error(Nil) -> total
-          Ok(file) -> {
-            let old_orphan =
-              !list.contains(expired, id)
-              && !list.contains(known, id)
-              && now - file.modified_seconds >= 86_400
-            let target =
-              { list.contains(expired, id) && !list.contains(protected, id) }
-              || old_orphan
-            case target && disk.delete(path) {
+          Ok(file) ->
+            case due(id, file.modified_seconds) && disk.delete(path) {
               True -> {
-                let _ = disk.delete(path <> ".jobs.json")
+                state_file.discard_sidecars(path)
                 #(total.0 + 1, total.1 + file.size)
               }
               False -> total
             }
-          }
+          Error(Nil) -> total
         }
       }
+      ".originals" -> {
+        // A live kernel swap can archive an original before its first
+        // ordinary checkpoint, leaving the session with just the archive.
+        let primary = filename_rootname(path, ".originals")
+        case
+          string.ends_with(name, ".state.originals"),
+          disk.link_info(primary),
+          disk.link_info(path)
+        {
+          True,
+            Error("enoent"),
+            Ok(disk.LinkInfo(disk.Directory, _, modified, _, _))
+          -> {
+            let id = filename_rootname(name, ".state.originals")
+            case due(id, modified) {
+              True -> state_file.discard_sidecars(primary)
+              False -> Nil
+            }
+          }
+          _, _, _ -> Nil
+        }
+        total
+      }
+      _ -> total
     }
   })
 }

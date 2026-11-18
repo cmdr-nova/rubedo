@@ -15,10 +15,9 @@ injected names. It records module import names, serializes other values with
 source separately. The [kernel project](../python/pyproject.toml) includes
 `dill` so its locked environment can restore values saved by older kernels that
 had `dill` installed. New snapshots include the writer’s CPython cache tag (for
-example, `cpython-311`) in `writer_python`. Older snapshots omit this field.
-Restore currently uses the same deserializer in both cases. The snapshot also
-records the working directory and added `sys.path` entries. It writes a
-temporary file and replaces the destination.
+example, `cpython-311`) in `writer_python`. Older snapshots omit this field. The
+snapshot also records the working directory and added `sys.path` entries. It
+writes a temporary file and replaces the destination.
 
 The serialized values have a 64 MiB total limit and an 8 MiB per-value limit.
 Definition source has a 256 KiB total limit and a 32 KiB per-definition limit.
@@ -33,6 +32,26 @@ kernel state, serialized values, and definition source. It retries values
 deferred by an `AttributeError` after replaying definitions. It reports failures
 and prior skips. If the saved working directory still exists, restore changes to
 it.
+
+When the saved writer matches the running interpreter, restore can load
+functions serialized by that interpreter. Across CPython minors, the same
+bytecode can decode as different instructions. A function can appear to restore
+successfully and then crash the kernel on its first call.
+
+For a different or unknown writer, restore reads portable data and recompiles
+captured definitions from source with the running interpreter. A lambda with
+only a serialized code object cannot be recovered this way. Restore reports its
+name so the session can recreate it from the original cell. If the outer
+snapshot itself requires an unsupported constructor, restore reports an error.
+
+Before reading a different or unknown writer’s state, the kernel copies the
+original bytes into the session’s `<session>.state.originals/` directory. The
+SHA-256 of the contents names the copy. Later checkpoints can replace the active
+snapshot while the original remains available. Local session transfers carry
+these copies alongside the active state. A
+[live kernel upgrade](../apps/albedo/src/albedo/kernel.gleam) saves into the old
+run directory. On SSH, the daemon fetches the original from that host and
+verifies its SHA-256 before it retires the old kernel.
 
 Loading uses pickle and executes saved definition source. A state file therefore
 belongs to the session's trust domain and must not be treated as safe untrusted
@@ -90,7 +109,10 @@ The
 handles expired unloaded sessions and a separate orphan policy. Orphans are
 state files for IDs absent from the known-session list, with a file modification
 time at least one day old. This policy is distinct from session activity
-retention. Successful state-file deletion also removes its jobs sidecar.
+retention. Successful state-file deletion also removes its jobs sidecar and
+originals directory. A live swap can create an originals directory before the
+first ordinary checkpoint. The sweep applies the same expiry rules to that
+directory using its own modification time when the state file is absent.
 
 ## Saved pastes and uploads
 

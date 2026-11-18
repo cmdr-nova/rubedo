@@ -442,6 +442,15 @@ class ActivationTests(unittest.TestCase):
     def test_a_folded_session_goes_live_numbered_after_the_targets_rows(self):
         session = self.folded_session()
         before = self.history(self.app.daemon, session)
+        original_bytes = b"snapshot from the previous Python interpreter"
+        original = (
+            Path("kernels")
+            / f"{session}.state.originals"
+            / f"{sha256(original_bytes).hexdigest()}.state"
+        )
+        source = self.app.daemon.home / original
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(original_bytes)
         transfer, manifest, _ = self.moved(session)
         # Ready is still inert.
         code, _ = refusal(lambda: request(self.target, "GET", f"/sessions/{session}"))
@@ -454,6 +463,8 @@ class ActivationTests(unittest.TestCase):
         self.assertEqual(done["session_id"], session)
         self.assertEqual(done["rows"]["done"], done["rows"]["total"])
         self.assertEqual(self.activate(transfer)["state"], "active")
+
+        self.assertEqual((self.target.home / original).read_bytes(), original_bytes)
 
         # One offset per sequence, recorded; the staged segments are gone.
         offsets = {

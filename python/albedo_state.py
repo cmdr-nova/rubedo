@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import io
 import os
 
 # Every resting kernel checkpoints its namespace, so every kernel needs pickle.
@@ -78,6 +79,34 @@ def dumps_within(serialiser: _Serialiser, value: object, limit: int) -> bytes:
     return sink.getvalue()
 
 
+# A restore that could not preserve its input may still be followed by an
+# automatic checkpoint. Retry the copy before replacing that same path.
+_PENDING_ORIGINALS: dict[str, str] = {}
+
+
+def preserve_original(path: str, file: BinaryIO, archive: str) -> str:
+    """Publish the opened snapshot by content hash before a partial restore."""
+    import hashlib
+
+    key = os.path.abspath(path)
+    archive = os.path.abspath(archive)
+    _PENDING_ORIGINALS[key] = archive
+    os.makedirs(archive, mode=0o700, exist_ok=True)
+    digest = hashlib.sha256()
+    fd, temporary = tempfile.mkstemp(dir=archive, prefix=".copy-")
+    try:
+        with os.fdopen(fd, "wb") as out:
+            while chunk := file.read(256 * 1024):
+                digest.update(chunk)
+                out.write(chunk)
+        os.replace(temporary, os.path.join(archive, digest.hexdigest() + ".state"))
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    del _PENDING_ORIGINALS[key]
+    return digest.hexdigest()
+
+
 def save_state(
     path: str,
     namespace: dict[str, object],
@@ -150,6 +179,9 @@ def save_state(
         cwd = None
     directory = os.path.dirname(path) or "."
     try:
+        if archive := _PENDING_ORIGINALS.get(os.path.abspath(path)):
+            with open(path, "rb") as original:
+                preserve_original(path, original, archive)
         os.makedirs(directory, exist_ok=True)
         handle, temporary = tempfile.mkstemp(
             dir=directory, prefix=os.path.basename(path) + "."
@@ -158,6 +190,7 @@ def save_state(
             with os.fdopen(handle, "wb") as file:
                 pickle.dump(
                     {
+                        # Keep this first so restore can select a decoder before loading plugin state.
                         "writer_python": sys.implementation.cache_tag,
                         "cwd": cwd,
                         "path": [
@@ -192,18 +225,85 @@ def save_state(
     }
 
 
+def snapshot_writer(file: BinaryIO) -> str | None:
+    """Read the writer's first dict key without executing the snapshot."""
+    import pickletools
+
+    prefix = file.read(128)
+    file.seek(0)
+    # save_state uses the default binary pickle protocol. Only its leading
+    # dictionary/key/value instructions can identify a compatible writer.
+    operations = (
+        (op.name, arg)
+        for op, arg, _ in pickletools.genops(prefix)
+        if op.name not in {"PROTO", "FRAME", "MEMOIZE", "MARK"}
+    )
+    try:
+        if next(operations) != ("EMPTY_DICT", None):
+            return None
+        if next(operations) != ("SHORT_BINUNICODE", "writer_python"):
+            return None
+        opcode, tag = next(operations)
+    except (StopIteration, ValueError):
+        return None
+    return tag if opcode == "SHORT_BINUNICODE" and isinstance(tag, str) else None
+
+
+class IncompatibleValue(pickle.UnpicklingError):
+    """A foreign or unknown writer used an interpreter-specific encoding."""
+
+
+def _portable_type(name: str) -> type:
+    # dill records some builtin data constructors through its _load_type
+    # reducer. Resolve these here without calling that open-ended resolver.
+    if name == "complex":
+        return complex
+    if name == "bytearray":
+        return bytearray
+    raise IncompatibleValue(f"unsupported serialized type {name}")
+
+
+class _PortableUnpickler(pickle.Unpickler):
+    def find_class(self, module: str, name: str) -> object:
+        if module == "builtins" and name in {"complex", "bytearray"}:
+            return _portable_type(name)
+        if (module, name) == ("dill._dill", "_load_type"):
+            return _portable_type
+        raise IncompatibleValue(f"requires {module}.{name}")
+
+
+def _load_portable(file: BinaryIO) -> object:
+    import pickletools
+
+    # EXT opcodes can fetch previously cached globals without find_class.
+    for opcode, _, _ in pickletools.genops(file):
+        if opcode.name in {"EXT1", "EXT2", "EXT4"}:
+            raise IncompatibleValue("requires a registered pickle extension")
+    file.seek(0)
+    return _PortableUnpickler(file).load()
+
+
 def load_state(
     path: str,
     namespace: dict[str, object],
     definitions: dict[str, str],
     restore_kernel: Callable[[object], list[str]] | None = None,
+    archive: str | None = None,
 ) -> dict[str, object]:
     """Restore the added sys.path entries and modules, the kernel's own state,
     then pickled values (which may refer to it), then replay definitions in
     their saved order."""
+    original = None
     try:
         with open(path, "rb") as file:
-            saved = cast(dict[str, object], pickle.load(file))
+            writer = snapshot_writer(file)
+            compatible = writer is not None and writer == sys.implementation.cache_tag
+            if compatible:
+                saved = cast(dict[str, object], pickle.load(file))
+            else:
+                original = preserve_original(path, file, archive or path + ".originals")
+                file.seek(0)
+                saved = cast(dict[str, object], _load_portable(file))
     except FileNotFoundError:
         return {"restored": [], "defs": [], "failed": [], "error": "no saved state"}
     except BaseException as error:
@@ -211,7 +311,7 @@ def load_state(
             "restored": [],
             "defs": [],
             "failed": [],
-            "error": f"unreadable saved state: {type(error).__name__}",
+            "error": f"unreadable saved state: {type(error).__name__}: {error}"[:300],
         }
     serialiser, kind = engine()
     restored: list[str] = []
@@ -236,18 +336,32 @@ def load_state(
             output_lost = restore_kernel(saved["kernel"])
         except BaseException as error:
             output_lost = [f"<kernel> {type(error).__name__}: {error}"[:200]]
+    incompatible: dict[str, str] = {}
     deferred: list[tuple[str, bytes]] = []
     for name, blob in cast(dict[str, bytes], saved.get("names", {})).items():
         try:
-            namespace[name] = serialiser.loads(blob)
-        except AttributeError:
-            deferred.append((name, blob))
+            if compatible:
+                namespace[name] = serialiser.loads(blob)
+            else:
+                namespace[name] = _load_portable(io.BytesIO(blob))
+        except IncompatibleValue as error:
+            incompatible[name] = f"snapshot writer {writer or 'unknown'}: {error}"[:200]
+        except AttributeError as error:
+            if compatible:
+                deferred.append((name, blob))
+            else:
+                failed.append({"name": name, "reason": str(error)[:200]})
         except BaseException as error:
             failed.append(
                 {"name": name, "reason": f"{type(error).__name__}: {error}"[:200]}
             )
         else:
             restored.append(name)
+    # A single captured import may bind more names than its definition key.
+    # A pre-existing binding is not evidence that replay recovered a value.
+    before_replay = {
+        name: namespace[name] for name in incompatible if name in namespace
+    }
     defs: list[str] = []
     for item in cast(list[object], saved.get("definitions", [])):
         if (
@@ -281,6 +395,13 @@ def load_state(
             )
         else:
             restored.append(name)
+    for name, reason in incompatible.items():
+        if name in namespace and (
+            name not in before_replay or namespace[name] is not before_replay[name]
+        ):
+            restored.append(name)
+        else:
+            failed.append({"name": name, "reason": reason})
     directory = saved.get("cwd")
     if isinstance(directory, str) and os.path.isdir(directory):
         os.chdir(directory)
@@ -292,6 +413,8 @@ def load_state(
         "skipped": saved.get("skipped", []),
         "engine": kind,
     }
+    if original is not None:
+        result["original_sha256"] = original
     if output_lost is not None:
         result["output_lost"] = output_lost
     return result

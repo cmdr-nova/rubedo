@@ -4,6 +4,7 @@ import albedo/history/conversation
 import albedo/kernel as python
 import albedo/kernel/cell_status
 import albedo/kernel/journal
+import albedo/kernel/state_file
 import albedo/observation/events as view
 import albedo/runtime
 import albedo/runtime/state as runtime_state
@@ -255,14 +256,6 @@ pub const state_timeout = 30_000
 
 pub const close_state_timeout = 5000
 
-/// Saved state lives beside the transcript, one file per session.
-pub fn state_path(home: String, id: String) -> Option(String) {
-  case id == "" || string.contains(id, "/") || string.contains(id, "..") {
-    True -> None
-    False -> Some(home <> "/kernels/" <> id <> ".state")
-  }
-}
-
 pub fn save_state(
   home: String,
   id: String,
@@ -277,7 +270,7 @@ pub fn save_state_within(
   kernel: runtime.Session,
   timeout_ms: Int,
 ) -> Result(python.Saved, String) {
-  case state_path(home, id) {
+  case state_file.path(home, id) {
     None -> Error("session has no state file")
     Some(path) ->
       runtime.save_state(kernel, path, timeout_ms)
@@ -961,7 +954,7 @@ fn revive_saved(
 ) -> session_state.State(message) {
   let #(state, ended) = end_unfinished(state)
   let jobs = list.map(lost_jobs, fn(job) { #(job.0, short(job.1)) }) |> labels
-  let revived = case state_path(state.home, state.info.id) {
+  let revived = case state_file.path(state.home, state.info.id) {
     Some(path) -> runtime.load_state(kernel, path, state_timeout)
     None -> Error(python.Invalid("session has no state file"))
   }

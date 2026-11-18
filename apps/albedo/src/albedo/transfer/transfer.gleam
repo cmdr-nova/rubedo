@@ -5,6 +5,7 @@
 //// which `kernel/transfer` declares. Extensions declare their own tables
 //// through `extension.TransferPlugin`.
 
+import albedo/kernel/state_file
 import albedo/kernel/transfer as kernel_transfer
 import albedo/runtime
 import albedo/transfer/transfer_files
@@ -254,24 +255,38 @@ fn shifts() -> List(transfer.Shift) {
 /// The namespace is best effort: a target that cannot restore it starts fresh.
 fn files(scope: transfer.Scope) -> Result(List(transfer.File), String) {
   list.try_map(scope.sessions, fn(session) {
-    let captures = scope.home <> "/shell-output/" <> session
-    use names <- result.try(transfer_files.regular_files(captures))
-    let state = scope.home <> "/kernels/" <> session <> ".state"
-    let kernel = case transfer_files.is_regular(state) {
-      True -> [transfer.OnDisk("kernels/" <> session <> ".state", state)]
+    let state = "kernels/" <> session <> ".state"
+    use captures <- result.try(directory_files(
+      scope.home,
+      "shell-output/" <> session,
+      "",
+    ))
+    use originals <- result.try(directory_files(
+      scope.home,
+      state_file.originals(state),
+      ".state",
+    ))
+    let kernel = case transfer_files.is_regular(scope.home <> "/" <> state) {
+      True -> [transfer.OnDisk(state, scope.home <> "/" <> state)]
       False -> []
     }
-    Ok(list.append(
-      list.map(names, fn(name) {
-        transfer.OnDisk(
-          "shell-output/" <> session <> "/" <> name,
-          captures <> "/" <> name,
-        )
-      }),
-      kernel,
-    ))
+    Ok(list.flatten([captures, kernel, originals]))
   })
   |> result.map(list.flatten)
+}
+
+fn directory_files(
+  home: String,
+  folder: String,
+  suffix: String,
+) -> Result(List(transfer.File), String) {
+  use names <- result.map(transfer_files.regular_files(home <> "/" <> folder))
+  names
+  |> list.filter(string.ends_with(_, suffix))
+  |> list.map(fn(name) {
+    let path = folder <> "/" <> name
+    transfer.OnDisk(path, home <> "/" <> path)
+  })
 }
 
 /// Places shell captures and saved kernel state where the target's daemon

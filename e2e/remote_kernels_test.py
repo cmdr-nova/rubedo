@@ -9,8 +9,10 @@ person to sign in, and one that cannot be reached.
 
 import ast
 import base64
+import hashlib
 import json
 import os
+import pickle
 import re
 import shlex
 import shutil
@@ -92,6 +94,7 @@ case "$target" in
 esac
 case "$*" in
   *albedo_gather.py*) [ -e {gather_down} ] && exit 1 ;;
+  *namespace.state.originals/*) [ -e {home}/corrupt-snapshot ] && echo truncated && exit 0 ;;
   *.part.*) [ -e {slow} ] && sleep 3 ;;
 esac
 path={path}
@@ -215,6 +218,8 @@ class RemoteKernelTests(unittest.TestCase):
     gather_down: Path
     bridge_source: str
     legacy_bridge: Path
+    writer: Path
+    current_writer: str
     uv_down: Path
     remote_home: Path
     ssh_log: Path
@@ -867,6 +872,58 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         self.assertEqual(after["status"], "ok", after)
         self.assertEqual(ast.literal_eval(after["value"]), (42, executable, pid))
         self.assertNotIn("albedo_remote_env.py", self.ssh_log.read_text())
+
+    @exclusive
+    def test_an_ssh_upgrade_archives_the_original_in_the_daemon_home(self):
+        def legacy_writer(app):
+            launcher, bundle = editable_daemon(app.root)
+            app.env["ALBEDO_DAEMON"] = str(launcher)
+            self.writer = bundle / "albedo_state.py"
+            self.current_writer = self.writer.read_text()
+            self.writer.write_text(
+                self.current_writer.replace(
+                    '"writer_python": sys.implementation.cache_tag,', ""
+                )
+            )
+
+        self.app.restart(prepare=legacy_writer)
+        session = self.create(f"fakehost:{self.project}")["id"]
+        old = self.cell(
+            session, HOLD + "import os\nvalue = 42\nf = lambda: 17\nos.getpid()"
+        )
+        self.assertEqual(old["status"], "ok", old)
+        self.app.restart(
+            crash=True, prepare=lambda _: self.writer.write_text(self.current_writer)
+        )
+        corrupt = self.remote_home / "corrupt-snapshot"
+        corrupt.touch()
+        with self.app.api(f"/sessions/{session}/kernel/upgrade", {}) as response:
+            failed = json.load(response)
+        self.assertEqual(failed["state"], "failed", failed)
+        self.assertEqual(failed["stopped_jobs"], [])
+        alive = self.cell(session, "(f(), os.getpid())")
+        self.assertEqual(ast.literal_eval(alive["value"]), (17, int(old["value"])))
+        archive = self.app.home / "kernels" / f"{session}.state.originals"
+        self.assertEqual(list(archive.iterdir()), [])
+
+        corrupt.unlink()
+        with self.app.api(f"/sessions/{session}/kernel/upgrade", {}) as response:
+            result = json.load(response)
+        self.assertEqual(len(result["stopped_jobs"]), 1, result)
+        after = self.cell(session, "(value, 'f' in globals(), os.getpid())")
+        self.assertEqual(after["status"], "ok", after)
+        value, restored_function, pid = ast.literal_eval(after["value"])
+        self.assertEqual((value, restored_function), (42, False))
+        self.assertNotEqual(pid, int(old["value"]))
+        self.assertIn(
+            f"cat < {self.remote_home}/.albedo-remote/run/", self.ssh_log.read_text()
+        )
+        (original,) = archive.glob("*.state")
+        data = original.read_bytes()
+        self.assertEqual(original.stem, hashlib.sha256(data).hexdigest())
+        envelope = pickle.loads(data)
+        self.assertNotIn("writer_python", envelope)
+        self.assertIn("f", envelope["names"])
 
     @exclusive
     def test_a_legacy_kernel_survives_failed_provisioning_and_can_be_deleted(self):

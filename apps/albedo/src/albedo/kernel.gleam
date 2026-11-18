@@ -6,6 +6,7 @@ import albedo/kernel/environment
 import albedo/kernel/link
 import albedo/kernel/python_tree
 import albedo/kernel/spare
+import albedo/kernel/state_file
 import albedo/kernel/supervision.{type Remote, Remote}
 import albedo/workspace/ssh
 import albedo_bytes/ids
@@ -271,6 +272,7 @@ pub type Saved {
     /// Retained cell output and job book that did not come back; `None` for a
     /// state saved before the kernel reported it.
     output_lost: Option(List(String)),
+    original_sha256: Option(String),
   )
 }
 
@@ -280,7 +282,7 @@ pub fn snapshot(
   path: String,
   timeout_ms: Int,
 ) -> Result(Saved, Error) {
-  state(kernel, "snapshot", path, timeout_ms)
+  state(kernel, "snapshot", path, timeout_ms, [])
 }
 
 /// Revive a namespace written earlier. A missing file is an ordinary Invalid error.
@@ -289,7 +291,7 @@ pub fn restore(
   path: String,
   timeout_ms: Int,
 ) -> Result(Saved, Error) {
-  state(kernel, "restore", path, timeout_ms)
+  state(kernel, "restore", path, timeout_ms, [])
 }
 
 fn state(
@@ -297,12 +299,14 @@ fn state(
   kind: String,
   path: String,
   timeout_ms: Int,
+  fields: List(#(String, json.Json)),
 ) -> Result(Saved, Error) {
   let command =
     json.object([
       #("type", json.string(kind)),
       #("id", json.string(kind)),
       #("path", json.string(path)),
+      ..fields
     ])
     |> json.to_string
   use response <- result.try(execute_native(
@@ -346,6 +350,11 @@ fn saved_decoder() -> decode.Decoder(Result(Saved, Error)) {
     None,
     decode.map(names, Some),
   )
+  use original <- decode.optional_field(
+    "original_sha256",
+    None,
+    decode.map(decode.string, Some),
+  )
   use failure <- decode.optional_field("error", "", decode.string)
   decode.success(case failure {
     "" ->
@@ -356,6 +365,7 @@ fn saved_decoder() -> decode.Decoder(Result(Saved, Error)) {
         defs,
         largest,
         output_lost,
+        original,
       ))
     message -> Error(Invalid(message))
   })
@@ -1097,17 +1107,47 @@ pub fn upgrade(
           [],
           [],
           None,
+          None,
         ))
-      Some(snapshot) ->
-        restore(kernel, path, state_timeout)
-        |> result.map(fn(restored) {
+      Some(snapshot) -> {
+        // The old run directory is removed when its kernel stops. Keep its
+        // original alongside the durable session checkpoint across that swap.
+        use durable <- result.try(
+          state_file.path(settings.home(), session)
+          |> option.to_result(Invalid("session has no state file")),
+        )
+        let archive = state_file.originals(durable)
+        let target =
+          location.parse(cwd)
+          |> result.replace_error(Nil)
+          |> result.try(location.ssh_target)
+          |> option.from_result
+        let fields = case target {
+          None -> [#("originals", json.string(archive))]
+          Some(_) -> []
+        }
+        use restored <- result.try(state(
+          kernel,
+          "restore",
+          path,
+          state_timeout,
+          fields,
+        ))
+        use _ <- result.try(case target, restored.original_sha256 {
+          Some(target), Some(digest) ->
+            ssh.fetch_snapshot(target, path, archive, digest)
+            |> result.map_error(Unavailable)
+          _, _ -> Ok(Nil)
+        })
+        Ok(
           Saved(
             ..restored,
             // The restore reports the save's skips again.
             missed: list.unique(list.append(snapshot.missed, restored.missed)),
             largest: snapshot.largest,
-          )
-        })
+          ),
+        )
+      }
     })
     use _ <- result.try(
       link.ready(store, staged) |> result.map_error(Unavailable),

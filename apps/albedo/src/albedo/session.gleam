@@ -24,6 +24,7 @@ import albedo/history/history
 import albedo/http/http_history
 import albedo/kernel as python
 import albedo/kernel/link
+import albedo/kernel/state_file
 import albedo/model_loop/loop
 import albedo/observation/active_output
 import albedo/observation/bus
@@ -1108,7 +1109,7 @@ fn context_page(
 
 /// Remove the saved variables after a session has stopped.
 pub fn discard_state(home: String, id: String) -> Nil {
-  case session_namespace.state_path(home, id) {
+  case state_file.path(home, id) {
     Some(path) -> discard(path)
     None -> Nil
   }
@@ -4314,12 +4315,10 @@ pub fn live(id: String) -> Option(Session) {
   }
 }
 
-/// Delete a kernel state file and the saved job book (`.jobs.json`,
-/// robot-docs/kernel.md) that goes with it.
+/// Delete the namespace checkpoint and its session-owned sidecars.
 fn discard(path: String) -> Nil {
   let _ = delete_file(path)
-  let _ = delete_file(path <> ".jobs.json")
-  Nil
+  state_file.discard_sidecars(path)
 }
 
 @external(erlang, "file", "delete")

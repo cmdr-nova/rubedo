@@ -1632,7 +1632,9 @@ def state_reply(
         state = (
             snapshot(path)
             if message["type"] == "snapshot"
-            else albedo_state.load_state(path, NAMESPACE, DEFINITIONS, restore_kernel)
+            else albedo_state.load_state(
+                path, NAMESPACE, DEFINITIONS, restore_kernel, message.get("originals")
+            )
         )
     return {
         "type": "done",

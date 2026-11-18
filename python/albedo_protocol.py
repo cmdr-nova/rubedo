@@ -75,6 +75,7 @@ class State(TypedDict):
     type: Literal["snapshot", "restore"]
     id: str
     path: str
+    originals: NotRequired[str]
 
 
 class JobStop(TypedDict):
@@ -346,6 +347,7 @@ def parse_incoming(value: object) -> Incoming:
         _field(message, "handle", str, kind)
     elif kind in {"snapshot", "restore"}:
         _field(message, "path", str, kind)
+        _field(message, "originals", str, kind, optional=True)
     elif kind == "job_read":
         _field(message, "job", str, kind)
         _field(message, "offset", int, kind, optional=True)

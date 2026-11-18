@@ -624,7 +624,36 @@ def announce(step: str) -> None:
     print(json.dumps({"step": step}), flush=True)
 
 
+def fetch_snapshot(target: str, source: str, archive: str, digest: str) -> None:
+    """Copy the original from an SSH kernel before retiring its run directory."""
+    if re.fullmatch("[0-9a-f]{64}", digest) is None:
+        raise ValueError("invalid snapshot digest")
+    original = os.path.join(source + ".originals", digest + ".state")
+    os.makedirs(archive, mode=0o700, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(dir=archive, prefix=".copy-")
+    try:
+        with os.fdopen(fd, "w+b") as out:
+            subprocess.run(
+                [*base(target), target, "cat < " + shlex.quote(original)],
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                check=True,
+                timeout=STAGE_TIMEOUT,
+                env=env(target),
+            )
+            out.seek(0)
+            if hashlib.file_digest(out, "sha256").hexdigest() != digest:
+                raise ValueError("incomplete or changed remote snapshot")
+        os.replace(temporary, os.path.join(archive, digest + ".state"))
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
 def main(argv: list[str]) -> int:
+    if len(argv) == 6 and argv[1] == "fetch-snapshot":
+        fetch_snapshot(argv[2], argv[3], argv[4], argv[5])
+        return 0
     if len(argv) == 3 and argv[1] == "probe":
         print(json.dumps(probe(argv[2], announce)))
         return 0
