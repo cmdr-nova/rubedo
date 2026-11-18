@@ -97,7 +97,7 @@ def durations():
 
 def select(paths):
     rules = tomllib.loads((E2E / "areas.toml").read_text())["areas"]
-    selected, reasons = set(SMOKE), {name: "required smoke coverage" for name in SMOKE}
+    reasons = {name: "required smoke coverage" for name in SMOKE}
     candidates = {}
     must_keep = set()
     for path in paths:
@@ -123,23 +123,17 @@ def select(paths):
                 candidates.setdefault(
                     test.name, f"token match {', '.join(sorted(shared))} from {path}"
                 )
-    selected.update(candidates)
-    selected = {
-        name
-        for name in selected
-        if ":" in name or not any(target.startswith(name + ":") for target in selected)
-    }
-    must_keep = {
-        name
-        for name in must_keep
-        if not any(target.startswith(name + ":") for target in selected)
-    }
+    # A required whole file already includes its smoke method. Keep smoke
+    # narrow for files that only matched heuristically.
+    smoke = {name for name in SMOKE if name.split(":", 1)[0] not in must_keep}
+    smoke_files = {name.split(":", 1)[0] for name in smoke}
+    selected = smoke | (candidates.keys() - smoke_files)
     if not candidates and not paths:
         print("no changed paths; using smoke coverage", file=sys.stderr)
     timing = durations()
     total = sum(timing.get(name.split(":", 1)[0], 0) for name in selected)
     if total > CAP_SECONDS:
-        kept = set(SMOKE) | must_keep
+        kept = smoke | must_keep
         budget = max(
             0, CAP_SECONDS - sum(timing.get(name.split(":", 1)[0], 0) for name in kept)
         )
