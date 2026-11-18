@@ -27,8 +27,11 @@ pub fn lines(source: &str) -> Vec<(usize, &str)> {
     let mut offset = 0;
     let mut lines = Vec::new();
     for line in source.split_inclusive('\n') {
-        let text = line.strip_suffix('\n').unwrap_or(line);
-        lines.push((offset, text.strip_suffix('\r').unwrap_or(text)));
+        let text = line
+            .strip_suffix("\r\n")
+            .or_else(|| line.strip_suffix('\n'))
+            .unwrap_or(line);
+        lines.push((offset, text));
         offset += line.len();
     }
     lines
@@ -167,6 +170,13 @@ mod tests {
         );
         assert_eq!(lines("a\n"), vec![(0, "a")]);
         assert!(lines("").is_empty());
+    }
+
+    #[test]
+    fn bare_carriage_return_at_eof_is_visible() {
+        let rows = plain("a\r\nb\r", 79);
+        assert_eq!(text(&rows[0]), "a");
+        assert_eq!(text(&rows[1]), "b\u{FFFD}");
     }
 
     #[test]

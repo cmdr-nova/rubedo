@@ -20,10 +20,11 @@ See [compaction](../../robot-docs/compaction.md) for frame use.
 
 The renderer colors the whole file before selecting a range, so a range that
 starts inside a comment or string keeps its syntax colors. The default width is
-79 columns. Long lines wrap with an arrow. A source line that fits within
-`--max-rows` stays on one image. When every line fits, the renderer uses the
-fewest images possible and aims for an even row count across them. A line taller
-than the limit starts on a fresh image and continues across images.
+79 columns. LF and CRLF end source lines. The renderer displays a bare carriage
+return as a replacement glyph. Long lines wrap with an arrow. A source line that
+fits within `--max-rows` stays on one image. When every line fits, the renderer
+uses the fewest images possible and aims for an even row count across them. A
+line taller than the limit starts on a fresh image and continues across images.
 
 When the image limit stops a range, `remaining FIRST LAST` gives the range for
 the next call. If it stops within a wrapped line, the report includes a third
