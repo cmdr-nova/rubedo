@@ -24,3 +24,14 @@ class E2ESelectionTests(unittest.TestCase):
                 selected, _ = e2e_select.select(["e2e/daemon_test.py"])
                 self.assertIn(module, selected)
                 self.assertNotIn(smoke, selected)
+
+    def test_smoke_method_charges_only_its_own_duration(self):
+        module = "daemon_test.py"
+        smoke = next(name for name in e2e_select.SMOKE if name.startswith(module + ":"))
+        optional = "schedule_test.py"
+        with patch.object(
+            e2e_select, "durations", return_value={module: 200, smoke: 2, optional: 5}
+        ):
+            selected, _ = e2e_select.select(["misc/schedule.gleam"])
+        self.assertIn(smoke, selected)
+        self.assertIn(optional, selected)

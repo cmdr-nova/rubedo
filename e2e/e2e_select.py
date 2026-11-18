@@ -131,18 +131,16 @@ def select(paths):
     if not candidates and not paths:
         print("no changed paths; using smoke coverage", file=sys.stderr)
     timing = durations()
-    total = sum(timing.get(name.split(":", 1)[0], 0) for name in selected)
+    total = sum(timing.get(name, 0) for name in selected)
     if total > CAP_SECONDS:
         kept = smoke | must_keep
-        budget = max(
-            0, CAP_SECONDS - sum(timing.get(name.split(":", 1)[0], 0) for name in kept)
-        )
+        budget = max(0, CAP_SECONDS - sum(timing.get(name, 0) for name in kept))
         ranked = sorted(
             (name for name in selected if name not in kept),
-            key=lambda name: timing.get(name.split(":", 1)[0], 0),
+            key=lambda name: timing.get(name, 0),
         )
         for name in ranked:
-            cost = timing.get(name.split(":", 1)[0], 0)
+            cost = timing.get(name, 0)
             if cost <= budget or not timing:
                 kept.add(name)
                 budget -= cost
