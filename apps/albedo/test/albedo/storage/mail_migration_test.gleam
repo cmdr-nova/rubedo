@@ -153,3 +153,42 @@ pub fn main_event_kinds_split_into_kind_and_delivery_test() -> Nil {
   )
   store.close(db)
 }
+
+pub fn startup_repairs_remote_letters_left_pointing_at_a_retired_mail_table_test() -> Nil {
+  let assert Ok(db) = store.start(":memory:", main_schema, core_store.tables())
+  mail.initialise(db) |> should.equal(Ok(Nil))
+  store.query(db, fn(connection) {
+    store.exec(
+      connection,
+      "DROP TABLE mail_remote;
+      CREATE TABLE mail_remote (
+        letter TEXT PRIMARY KEY REFERENCES mail_old_kinds(id) ON DELETE CASCADE,
+        sender TEXT NOT NULL, peer TEXT NOT NULL, host TEXT NOT NULL
+      ) WITHOUT ROWID;",
+    )
+  })
+  |> should.equal(Ok(Nil))
+  mail.initialise(db) |> should.equal(Ok(Nil))
+  store.write(
+    db,
+    "INSERT INTO mail_remote VALUES('a','far-session','peer','host')",
+    [],
+  )
+  |> should.equal(Ok(Nil))
+  mail.initialise(db) |> should.equal(Ok(Nil))
+  store.read(
+    db,
+    "SELECT [table] FROM pragma_foreign_key_list('mail_remote') WHERE [from]='letter'",
+    [],
+    decode.field(0, decode.string, decode.success),
+  )
+  |> should.equal(Ok(["mail"]))
+  store.read(
+    db,
+    "SELECT letter FROM mail_remote",
+    [],
+    decode.field(0, decode.string, decode.success),
+  )
+  |> should.equal(Ok(["a"]))
+  store.close(db)
+}

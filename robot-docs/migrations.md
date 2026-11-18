@@ -235,7 +235,9 @@ refusal protects only rollbacks to builds that include it.
 Two older rewrites run inside table initialisers and are not recorded. Every
 build with the check includes both.
 [`mail_kinds`](../apps/albedo/src/albedo/storage/migrations/mail_kinds.gleam)
-copies the mail table and rewrites event kinds. The webhooks `filed` upgrade in
+copies the mail table and rewrites event kinds. Startup also repairs remote mail
+references left pointing to the retired table by older upgrades. The webhooks
+`filed` upgrade in
 [the webhook ledger](../extensions/webhooks/src/albedo_ext_webhooks/ledger.gleam)
 posts inbox letters for deliveries that waited from before the inbox.
 
