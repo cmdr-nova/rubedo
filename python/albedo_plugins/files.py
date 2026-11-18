@@ -301,7 +301,8 @@ class Files:
     """Workspace file access with the diagnostics an exact edit needs."""
 
     async def image(self, index: int = 0, *, entry: int | None = None) -> bytes:
-        """Original bytes of this session's uploaded image, ready for an image library.
+        """Original bytes of this session's uploaded image, ready for an image library,
+        or of an uploaded audio or video clip.
 
         Index is zero-based. Without entry, use the latest user message with
         images, looking past later text-only messages. Otherwise entry is that

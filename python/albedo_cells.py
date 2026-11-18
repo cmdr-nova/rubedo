@@ -9,7 +9,7 @@ import albedo_bundle
 import albedo_state
 from albedo_values import Unencodable, decode, encode
 import albedo_capture
-from albedo_capture import Capture, CELL_PREVIEW, PREVIEW
+from albedo_capture import Capture, CELL_PREVIEW, PREVIEW, clip_type
 import albedo_link
 import albedo_memory
 import albedo_notices
@@ -535,6 +535,11 @@ def attach_image(data: bytes) -> str:
     return _image_capture().attach(bytes(data))
 
 
+def attach_clip(data: bytes) -> str:
+    """Attach clip bytes to the running cell; plugins reach this as api.attach_clip."""
+    return _image_capture().attach_clip(bytes(data))
+
+
 def require_images() -> None:
     """Raise before costly work when the running cell cannot return images."""
     _image_capture().accept_images()
@@ -560,17 +565,39 @@ def show_image(
     Overflow is saved to paths named in the result; a single image over 5 MiB raises.
     """
     capture = _image_capture()
+    return _show("show_image", "image", capture.attach, (source, *sources))
+
+
+def show_media(
+    source: bytes | bytearray | memoryview | str | os.PathLike[str],
+    *sources: bytes | bytearray | memoryview | str | os.PathLike[str],
+) -> albedo_api.Text:
+    """Show audio or video clips, as bytes or paths, after the cell finishes.
+
+    A clip is a whole WAV, MP3, AAC, FLAC, Ogg, MP4 or WebM file of a type the
+    model reads; others raise. Clips share show_image's 4-item, 5 MiB budget.
+    """
+    capture = _image_capture()
+    return _show("show_media", "clip", capture.attach_clip, (source, *sources))
+
+
+def _show(
+    name: str,
+    what: str,
+    attach: Callable[[bytes | os.PathLike[str]], str],
+    items: tuple[bytes | bytearray | memoryview | str | os.PathLike[str], ...],
+) -> albedo_api.Text:
     results = []
-    for item in (source, *sources):
+    for item in items:
         if isinstance(item, (bytes, bytearray, memoryview)):
             data = bytes(item)
         elif isinstance(item, (str, os.PathLike)):
             data = pathlib.Path(item)
         else:
             raise TypeError(
-                f"show_image takes image bytes or a path, not {type(item).__name__}"
+                f"{name} takes {what} bytes or a path, not {type(item).__name__}"
             )
-        results.append(capture.attach(data))
+        results.append(attach(data))
     return albedo_api.Text("\n".join(results))
 
 
@@ -1423,6 +1450,7 @@ class Cells:
             cell["id"],
             max_edge=None if outer is None else outer.max_edge,
             text_only=outer is not None and outer.text_only,
+            media=() if outer is None else outer.media,
         )
         remember(capture)
         capture.trace.snapshots = outer is not None and outer.trace.snapshots
@@ -1461,7 +1489,10 @@ class Cells:
                 )
                 for image in capture.images:
                     try:
-                        _ = outer.attach(image)
+                        if clip_type(image) is None:
+                            _ = outer.attach(image)
+                        else:
+                            _ = outer.attach_clip(image)
                     except ValueError as dropped:
                         outer.write(
                             f"[image from cell {cell['id']} dropped: {dropped}]\n"
@@ -2706,6 +2737,7 @@ async def serve() -> None:
             message["id"],
             max_edge=message.get("max_edge"),
             text_only=message.get("text_only", False),
+            media=tuple(message.get("media", [])),
         )
         capture.trace.snapshots = message.get("snapshots", False)
         capture.interruption = ""
@@ -2946,6 +2978,7 @@ def main() -> None:
         modules=modules,
         watch_output=watch_output,
         attach_image=attach_image,
+        attach_clip=attach_clip,
         require_images=require_images,
         on_stop_job=STOP_HANDLERS.append,
         cell=current_cell,
@@ -2960,6 +2993,7 @@ def main() -> None:
         cells=Cells(),
         output=Output(),
         show_image=show_image,
+        show_media=show_media,
         display=display,
         parallel=parallel,
         end_turn=end_turn,

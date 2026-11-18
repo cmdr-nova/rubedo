@@ -117,7 +117,6 @@ pub type Outcome {
     output: String,
     value: String,
     truncated: Bool,
-    /// Images the cell returned with show_image, read from their own headers.
     images: List(types.Image),
     /// Why an image the kernel sent could not be read; it is never sent on.
     image_errors: List(String),
@@ -142,8 +141,9 @@ pub fn execute(
 }
 
 /// `images` are the session provider's limits: `show_image` refuses an image
-/// over them, or any image for a model that reads text only, at the call, so
-/// the cell fails where the model can see why.
+/// over them, or any image for a model that reads text only, and `show_media`
+/// a clip of a type the model does not read, at the call, so the cell fails
+/// where the model can see why.
 /// A failed cell also names the saved cell the error came from, which is a
 /// `cells.run` copy when the failure was nested. With `save`, the cell row is
 /// written in the commit that saves the frame executing it instead of before.
@@ -186,6 +186,7 @@ fn run(
           #("durable", json.bool(durable)),
           #("max_edge", json.int(images.max_edge)),
           #("text_only", json.bool(images.max_images == Some(0))),
+          #("media", json.array(images.media, json.string)),
           #("snapshots", json.bool(snapshots)),
           #("timeout_ms", json.int(timeout_ms)),
         ])
@@ -574,7 +575,7 @@ fn read_images(encoded: List(String)) -> #(List(types.Image), List(String)) {
   let #(images, errors) =
     encoded
     |> list.index_map(fn(data, index) {
-      image.from_base64(data)
+      image.media_from_base64(data)
       |> result.map_error(fn(reason) {
         "image " <> int.to_string(index + 1) <> ": " <> reason
       })

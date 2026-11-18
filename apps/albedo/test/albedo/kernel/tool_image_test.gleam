@@ -59,8 +59,8 @@ pub fn the_kernel_decoder_reads_images_at_the_boundary_test() -> Result(
   |> should.equal([#(2, 3), #(5, 3)])
   mixed.image_errors
   |> should.equal([
-    "image 2: not a PNG, JPEG, or WebP albedo can read",
-    "image 4: not a PNG, JPEG, or WebP albedo can read",
+    "image 2: not a PNG, JPEG or WebP image, or a whole WAV, MP3, AAC, FLAC, Ogg, MP4 or WebM clip albedo can read",
+    "image 4: not a PNG, JPEG or WebP image, or a whole WAV, MP3, AAC, FLAC, Ogg, MP4 or WebM clip albedo can read",
   ])
   // A wrong shape is a broken kernel, not an unreadable image.
   let assert Error(_) =

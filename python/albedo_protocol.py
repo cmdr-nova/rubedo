@@ -31,6 +31,7 @@ class Execute(TypedDict):
     snapshots: NotRequired[bool]
     max_edge: NotRequired[int]
     text_only: NotRequired[bool]
+    media: NotRequired[list[str]]
     timeout_ms: NotRequired[int]
 
 
@@ -412,6 +413,7 @@ def parse_incoming(value: object) -> Incoming:
                 "snapshots": "bool",
                 "max_edge": "int",
                 "text_only": "bool",
+                "media": "str_list",
                 "timeout_ms": "int",
             },
         )

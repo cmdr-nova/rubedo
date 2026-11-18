@@ -57,6 +57,7 @@ HostErrorType: type[Exception]
 capture_factory: Any
 send_frame: Any
 attach_image: Any
+attach_clip: Any = None
 session_modules: list[str] = []
 current_cell: Callable[[], str | None] | None = None
 
@@ -1032,16 +1033,31 @@ class RemoteConnection:
         own to carry one, so the bytes come here over the control connection."""
         if attach_image is None:
             raise RemoteError("this kernel cannot attach images")
+        return attach_image(await self._attachment(source, "show_image", timeout))
+
+    async def show_media(
+        self,
+        source: bytes | str | os.PathLike[str],
+        *,
+        timeout: float = COMMAND_TIMEOUT,
+    ) -> str:
+        """Return a remote audio or video clip to yourself with this cell's
+        result, under the same limits as local show_media."""
+        if attach_clip is None:
+            raise RemoteError("this kernel cannot attach clips")
+        return attach_clip(await self._attachment(source, "show_media", timeout))
+
+    async def _attachment(
+        self, source: bytes | str | os.PathLike[str], name: str, timeout: float
+    ) -> bytes:
         if isinstance(source, (bytes, bytearray, memoryview)):
-            data = bytes(source)
-        elif isinstance(source, (str, os.PathLike)):
+            return bytes(source)
+        if isinstance(source, (str, os.PathLike)):
             remote = shlex.quote(_remote_path(self, os.fspath(source)))
-            data = await self._ssh(f"head -c {IMAGE_READ} {remote}", timeout)
-        else:
-            raise TypeError(
-                f"show_image takes image bytes or a remote path, not {type(source).__name__}"
-            )
-        return attach_image(data)
+            return await self._ssh(f"head -c {IMAGE_READ} {remote}", timeout)
+        raise TypeError(
+            f"{name} takes bytes or a remote path, not {type(source).__name__}"
+        )
 
     async def _ssh(
         self, script: str, timeout: float, stdin: bytes | None = None
@@ -1632,11 +1648,12 @@ def cell_jobs(cell: str) -> list[tuple[str, str]]:
 
 def setup(api: PythonApi) -> dict[str, object]:
     global loop, host_call, HostErrorType, capture_factory, send_frame
-    global attach_image, session_modules, current_cell
+    global attach_image, attach_clip, session_modules, current_cell
     loop, host_call = api.loop, api.host
     HostErrorType, capture_factory = api.HostError, api.capture
     send_frame = api.send
     attach_image = api.attach_image
+    attach_clip = api.attach_clip
     session_modules = list(api.modules)
     api.on_shutdown(Remote.close_all)
     if api.owns_resources is not None:

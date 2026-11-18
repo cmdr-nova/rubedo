@@ -220,6 +220,9 @@ class PythonApi:
     # model sees the image; returns a description or an overflow file path.
     # Invalid images raise ValueError. Absent when the host pre-dates images.
     attach_image: Callable[[bytes], str] | None = None
+    # Attaches an audio or video clip the model reads, as show_media does.
+    # Absent when the host pre-dates clips.
+    attach_clip: Callable[[bytes], str] | None = None
     # Raises the error attach_image would before a plugin renders anything,
     # e.g. for a model that reads text only. Absent when the host pre-dates it.
     require_images: Callable[[], None] | None = None

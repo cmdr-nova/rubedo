@@ -67,12 +67,15 @@ class Capture:
         kind: str = "cell",
         max_edge: int | None = None,
         text_only: bool = False,
+        media: tuple[str, ...] = (),
     ) -> None:
         self.id: str = id
         self.kind: str = kind
-        # The session model's image limits, sent per cell.
+        # The session model's image limits and the clip types it reads, sent
+        # per cell.
         self.max_edge: int | None = max_edge
         self.text_only: bool = text_only
+        self.media: tuple[str, ...] = media
         self.data: bytearray = bytearray()
         self._tail: bytearray | None = None
         self.seen: int = 0
@@ -276,14 +279,12 @@ class Capture:
     def attach(self, data: bytes | os.PathLike[str]) -> str:
         """Queue one image, or save overflow that would fit in an empty cell."""
         self.accept_images()
-        if isinstance(data, os.PathLike):
-            with open(data, "rb") as source:
-                self._check_image_bytes(os.fstat(source.fileno()).st_size)
-                data = source.read(MAX_IMAGE_BYTES + 1)
-        self._check_image_bytes(len(data))
+        data = self._read(data, "image")
         mime = image_type(data)
         if mime is None:
-            raise ValueError("image must be PNG, JPEG, or WebP bytes")
+            clip = clip_type(data)
+            hint = f"; this is {clip}, which show_media takes" if clip else ""
+            raise ValueError(f"image must be PNG, JPEG, or WebP bytes{hint}")
         found = image_header(data)
         # A header this parser cannot read is left for the daemon to judge.
         if found is not None:
@@ -297,6 +298,46 @@ class Capture:
                 raise ValueError(
                     f"{width}x{height} image is over this model's {self.max_edge}px edge limit"
                 )
+        return self._queue(data, mime, "show_image")
+
+    def attach_clip(self, data: bytes | os.PathLike[str]) -> str:
+        """Queue one audio or video clip the model reads, or save overflow
+        that would fit in an empty cell."""
+        data = self._read(data, "clip")
+        mime = clip_type(data)
+        if mime is None:
+            if image_type(data) is not None:
+                raise ValueError("this is an image, which show_image takes")
+            raise ValueError(
+                "a clip must be a whole WAV, MP3, AAC (ADTS), FLAC, Ogg, MP4 or "
+                "WebM file; a clip cut short is refused, so read the whole file"
+            )
+        if mime not in self.media:
+            reads = ", ".join(self.media) if self.media else "no audio or video"
+            raise ValueError(f"this model does not read {mime}; it reads {reads}")
+        return self._queue(data, mime, "show_media")
+
+    def _read(self, data: bytes | os.PathLike[str], what: str) -> bytes:
+        if isinstance(data, os.PathLike):
+            with open(data, "rb") as source:
+                self._check_bytes(os.fstat(source.fileno()).st_size, what)
+                data = source.read(MAX_IMAGE_BYTES + 1)
+        self._check_bytes(len(data), what)
+        return data
+
+    def _check_bytes(self, size: int, what: str) -> None:
+        if size > MAX_IMAGE_BYTES:
+            fix = (
+                "downscale or crop it"
+                if what == "image"
+                else "cut it shorter or encode it smaller"
+            )
+            raise ValueError(
+                f"this {size}-byte {what} exceeds the 5 MiB ({MAX_IMAGE_BYTES} bytes) "
+                f"per-cell limit; {fix} before showing it"
+            )
+
+    def _queue(self, data: bytes, mime: str, show: str) -> str:
         # A screenshot a plugin attached itself may be shown again by path.
         if data in self.images:
             return f"already attached {mime}, {len(data)} bytes"
@@ -304,30 +345,24 @@ class Capture:
             len(self.images) >= MAX_IMAGES
             or sum(map(len, self.images)) + len(data) > MAX_IMAGE_BYTES
         ):
-            return self._save_image(data, mime)
+            return self._save(data, mime, show)
         self.images.append(data)
         return f"attached {mime}, {len(data)} bytes"
 
-    def _check_image_bytes(self, size: int) -> None:
-        if size > MAX_IMAGE_BYTES:
-            raise ValueError(
-                f"this {size}-byte image exceeds the 5 MiB ({MAX_IMAGE_BYTES} bytes) "
-                "per-cell limit; downscale or crop it before showing it"
-            )
-
-    def _save_image(self, data: bytes, mime: str) -> str:
-        """Save an overflow image without adding it to this cell's result."""
-        suffix = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}[
-            mime
-        ]
-        fd, path = tempfile.mkstemp(prefix="image-", suffix=suffix, dir=SPILL_DIR)
+    def _save(self, data: bytes, mime: str, show: str) -> str:
+        """Save an overflow attachment without adding it to this cell's result."""
+        fd, path = tempfile.mkstemp(
+            prefix="image-" if show == "show_image" else "clip-",
+            suffix=SUFFIXES[mime],
+            dir=SPILL_DIR,
+        )
         try:
             with os.fdopen(fd, "wb") as destination:
                 destination.write(data)
         except BaseException:
             os.unlink(path)
             raise
-        return f"not attached, this cell's image count or 5 MiB budget is full: saved to {path}; show_image({path!r}) in another cell"
+        return f"not attached, this cell's attachment count or 5 MiB budget is full: saved to {path}; {show}({path!r}) in another cell"
 
     def encoded_images(self) -> list[str]:
         return [base64.b64encode(image).decode("ascii") for image in self.images]
@@ -444,4 +479,213 @@ def image_type(data: bytes) -> str | None:
         return "image/jpeg"
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "image/webp"
+    return None
+
+
+SUFFIXES = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/webp": ".webp",
+    "audio/wav": ".wav",
+    "audio/mpeg": ".mp3",
+    "audio/aac": ".aac",
+    "audio/flac": ".flac",
+    "audio/ogg": ".ogg",
+    "audio/mp4": ".m4a",
+    "video/mp4": ".mp4",
+    "video/webm": ".webm",
+}
+
+CLIP_TYPES = (
+    "audio/wav",
+    "audio/mpeg",
+    "audio/aac",
+    "audio/flac",
+    "audio/ogg",
+    "audio/mp4",
+    "video/mp4",
+    "video/webm",
+)
+
+
+def clip_type(data: bytes) -> str | None:
+    """The MIME type of the whole audio or video clip `data` holds, or None. A
+    port of `mime` in albedo_image/clip.gleam, which stays the authority: the
+    daemon checks every clip again, and image_header_parity_test holds the two
+    equal."""
+    if data[:4] == b"RIFF" and data[8:12] == b"WAVE" and len(data) >= 12:
+        size = struct.unpack("<I", data[4:8])[0]
+        return "audio/wav" if size + 8 == len(data) and _riff_format(data, 12) else None
+    if data[:4] == b"fLaC":
+        return _flac(data)
+    if data[:4] == b"OggS":
+        return _ogg(data)
+    if data[4:8] == b"ftyp":
+        return _mp4(data)
+    if data[:4] == b"\x1a\x45\xdf\xa3":
+        return _webm(data, 4)
+    return _mpeg_audio(data, _skip_id3(data))
+
+
+def _riff_format(data: bytes, at: int) -> bool:
+    while at + 8 <= len(data):
+        kind = data[at : at + 4]
+        size = struct.unpack("<I", data[at + 4 : at + 8])[0]
+        if kind == b"fmt ":
+            return size >= 16
+        at += 8 + size + size % 2
+    return False
+
+
+def _flac(data: bytes) -> str | None:
+    at = 4
+    if len(data) < 8 or data[at] & 0x7F != 0 or int.from_bytes(data[5:8], "big") != 34:
+        return None
+    while at + 4 <= len(data):
+        last = data[at] & 0x80
+        at += 4 + int.from_bytes(data[at + 1 : at + 4], "big")
+        if at > len(data):
+            return None
+        if last:
+            frame = data[at : at + 2]
+            return (
+                "audio/flac"
+                if len(frame) == 2 and frame[0] == 0xFF and frame[1] & 0xFE == 0xF8
+                else None
+            )
+    return None
+
+
+OGG_AUDIO = (b"OpusHead", b"\x01vorbis", b"\x7fFLAC", b"Speex   ")
+
+
+def _ogg(data: bytes) -> str | None:
+    at, first = 0, True
+    while at < len(data):
+        if data[at : at + 5] != b"OggS\x00" or at + 27 > len(data):
+            return None
+        count = data[at + 26]
+        table = data[at + 27 : at + 27 + count]
+        if len(table) != count:
+            return None
+        body = at + 27 + count
+        if first and not data[body:].startswith(OGG_AUDIO):
+            return None
+        first = False
+        at = body + sum(table)
+    return "audio/ogg" if at == len(data) else None
+
+
+def _mp4_type(brand: bytes) -> str | None:
+    if brand in (b"M4A ", b"M4B "):
+        return "audio/mp4"
+    return None if brand == b"qt  " else "video/mp4"
+
+
+def _mp4(data: bytes) -> str | None:
+    mime = _mp4_type(data[8:12]) if len(data) >= 12 else None
+    at, movie = 0, False
+    while mime is not None and at < len(data):
+        if at + 8 > len(data):
+            return None
+        size, kind = struct.unpack(">I4s", data[at : at + 8])
+        movie = movie or kind == b"moov"
+        if size == 0:
+            return mime if movie else None
+        if size == 1:
+            if at + 16 > len(data):
+                return None
+            size = struct.unpack(">Q", data[at + 8 : at + 16])[0]
+            if size < 16:
+                return None
+        elif size < 8:
+            return None
+        at += size
+    return mime if mime is not None and at == len(data) and movie else None
+
+
+def _vint(data: bytes, at: int) -> tuple[int | None, int] | None:
+    """An EBML size and where its body starts; None for an unknown size."""
+    if at >= len(data) or data[at] == 0:
+        return None
+    length = 8 - data[at].bit_length() + 1
+    if at + length > len(data):
+        return None
+    value = int.from_bytes(data[at : at + length], "big") & ((1 << (7 * length)) - 1)
+    return (None if value == (1 << (7 * length)) - 1 else value), at + length
+
+
+def _known(data: bytes, at: int) -> tuple[int, int] | None:
+    found = _vint(data, at)
+    if found is None or found[0] is None or found[1] + found[0] > len(data):
+        return None
+    return found[1], found[1] + found[0]
+
+
+def _webm(data: bytes, at: int) -> str | None:
+    header = _known(data, at)
+    if header is None:
+        return None
+    start, end = header
+    doctype = False
+    while start < end and not doctype:
+        if data[start : start + 2] == b"\x42\x82":
+            body = _known(data[:end], start + 2)
+            doctype = body is not None and data[body[0] : body[1]] == b"webm"
+            if body is None:
+                return None
+            start = body[1]
+            continue
+        if start >= end or data[start] < 0x10:
+            return None
+        start += 8 - data[start].bit_length() + 1
+        body = _known(data[:end], start)
+        if body is None:
+            return None
+        start = body[1]
+    if not doctype or data[end : end + 4] != b"\x18\x53\x80\x67":
+        return None
+    segment = _vint(data, end + 4)
+    if segment is None:
+        return None
+    size, body = segment
+    return "video/webm" if size is None or body + size == len(data) else None
+
+
+def _skip_id3(data: bytes) -> int:
+    if data[:3] != b"ID3" or len(data) < 10 or any(b & 0x80 for b in data[6:10]):
+        return 0
+    size = (data[6] << 21) | (data[7] << 14) | (data[8] << 7) | data[9]
+    size += 10 if data[5] & 0x10 else 0
+    return 10 + size if 10 + size <= len(data) else len(data)
+
+
+def _frame_type(second: int) -> str | None:
+    version, layer = (second >> 3) & 3, (second >> 1) & 3
+    if second & 0xE0 != 0xE0:
+        return None
+    if layer == 0 and version in (2, 3):
+        return "audio/aac"
+    return "audio/mpeg" if layer == 1 and version != 1 else None
+
+
+def _mpeg_audio(data: bytes, at: int) -> str | None:
+    if at + 4 > len(data) or data[at] != 0xFF:
+        return None
+    mime = _frame_type(data[at + 1])
+    if mime == "audio/mpeg":
+        rate, sample = data[at + 2] >> 4, (data[at + 2] >> 2) & 3
+        return mime if rate != 15 and sample != 3 else None
+    if mime == "audio/aac":
+        while at < len(data):
+            frame = data[at : at + 7]
+            if len(frame) < 7 or frame[0] != 0xFF or frame[1] & 0xF6 != 0xF0:
+                return None
+            if (frame[2] >> 2) & 0xF >= 13:
+                return None
+            length = ((frame[3] & 3) << 11) | (frame[4] << 3) | (frame[5] >> 5)
+            if length < 7:
+                return None
+            at += length
+        return mime if at == len(data) else None
     return None
