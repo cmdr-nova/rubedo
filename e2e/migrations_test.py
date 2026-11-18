@@ -636,15 +636,20 @@ class MigrationsTest(unittest.TestCase):
                 )
                 self.assertEqual(
                     backup.execute(
-                        "SELECT payload FROM transcript WHERE seq=?", (seqs[0],)
-                    ).fetchone()[0],
-                    LEGACY_TRANSCRIPT,
+                        "SELECT seq,payload FROM transcript WHERE session=? ORDER BY seq",
+                        (session,),
+                    ).fetchall(),
+                    [(seq, LEGACY_TRANSCRIPT) for seq in seqs],
                 )
                 self.assertEqual(
                     backup.execute(
-                        "SELECT payload FROM cells WHERE id=?", (cell_ids[0],)
-                    ).fetchone()[0],
-                    legacy_cell(cell_ids[0]),
+                        "SELECT id,source,payload FROM cells WHERE session=? ORDER BY id",
+                        (session,),
+                    ).fetchall(),
+                    [
+                        (cell_id, "legacy source", legacy_cell(cell_id))
+                        for cell_id in sorted(cell_ids)
+                    ],
                 )
 
             def migrated_state():

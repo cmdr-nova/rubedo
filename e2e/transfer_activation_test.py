@@ -10,6 +10,7 @@ expansion, the moved memory note, and a new turn.
 """
 
 from contextlib import closing
+import base64
 import hashlib
 import hmac
 import json
@@ -439,7 +440,9 @@ class ActivationTests(unittest.TestCase):
         self.assertTrue(any(said for _, said in shape(after)))
         image = re.search(r'"(/sessions/[^"]+/history/\d+/image-0)"', json.dumps(after))
         assert image is not None
-        self.assertGreater(len(request(self.target, "GET", image.group(1))), 0)
+        self.assertEqual(
+            request(self.target, "GET", image.group(1)), base64.b64decode(PNG)
+        )
         moved = [i["position"] - offsets["transcript"] for i in after]
         self.assertEqual(moved, [i["position"] for i in before])
         configuration = answer(self.target, "GET", f"/sessions/{session}/configuration")
