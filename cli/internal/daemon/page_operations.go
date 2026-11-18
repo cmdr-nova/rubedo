@@ -275,6 +275,7 @@ func executeBoundOperation(ctx context.Context, conn *Connection, declared proto
 func extensionResult(data []byte) CommandResult {
 	result := CommandResult{Result: data, Message: "Saved."}
 	var envelope struct {
+		Message           string                        `json:"message"`
 		Notification      *protocol.Notification        `json:"notification"`
 		Page              *protocol.PageDescriptor      `json:"page"`
 		Notifications     []protocol.TargetNotification `json:"notifications"`
@@ -282,6 +283,9 @@ func extensionResult(data []byte) CommandResult {
 		Truncated         bool                          `json:"truncated"`
 	}
 	if json.Unmarshal(data, &envelope) == nil {
+		if envelope.Message != "" {
+			result.Message = envelope.Message
+		}
 		if envelope.Notification != nil && envelope.Notification.State == "failed" {
 			result.Message = "Saved; notification failed: " + value(envelope.Notification.Detail)
 		}

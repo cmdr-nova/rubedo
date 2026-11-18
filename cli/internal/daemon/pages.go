@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 
 	"albedo/cli/internal/daemon/protocol"
 )
@@ -124,7 +125,14 @@ func readResultPage(data []byte, name, description string) (*PageDocument, error
 	if err != nil {
 		return nil, err
 	}
-	return &PageDocument{Title: name, Summary: description, Rows: []PageRow{{ID: "result", Text: "Result", Detail: string(formatted), Tone: TonePlain}}, Actions: []PageAction{}}, nil
+	rows := []PageRow{{ID: "result", Text: "Result", Detail: string(formatted), Tone: TonePlain}}
+	if object, ok := result.(map[string]any); ok {
+		if message, ok := object["message"].(string); ok && message != "" {
+			summary, _, _ := strings.Cut(message, "\n")
+			rows = append([]PageRow{{ID: "message", Text: summary, Detail: message, Tone: TonePlain}}, rows...)
+		}
+	}
+	return &PageDocument{Title: name, Summary: description, Rows: rows, Actions: []PageAction{}}, nil
 }
 
 func dynamicValue(data []byte) (any, error) {

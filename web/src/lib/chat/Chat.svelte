@@ -1128,7 +1128,9 @@
         answer = {
           name: chosen.slash_name,
           text:
-            chosen.delivery === 'mutation' ? 'done' : describe(outcome.result),
+            chosen.delivery === 'mutation'
+              ? changed(outcome.result)
+              : describe(outcome.result),
           failed: false,
         };
       else pinned = true;
@@ -1285,6 +1287,11 @@
       .catch(() => {});
     return () => controller.abort();
   });
+
+  function changed(result: unknown): string {
+    const message = (result as Record<string, unknown> | null)?.message;
+    return typeof message === 'string' ? message : 'done';
+  }
 
   /** A command's answer as text: its message when it has one, else the JSON. */
   function describe(result: unknown): string {
