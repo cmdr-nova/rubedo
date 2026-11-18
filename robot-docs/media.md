@@ -167,9 +167,11 @@ across every session hold at most 256 MiB; past that a new one is refused with
 already taken is refused with 409 `upload_unknown`.
 
 The [web client](web.md) takes clips in the composer and plays them in messages
-and tool results with [`Clips.svelte`](../web/src/lib/chat/Clips.svelte). A clip
-keeps an `[Image #n]` marker like an image. The [terminal client](tui.md) labels
-a restored clip's card with its kind and type.
+and tool results with [`Clips.svelte`](../web/src/lib/chat/Clips.svelte). A
+clip's marker names its kind, `[Audio #n]` or `[Video #n]`, numbered with the
+pictures' `[Image #n]`, so the model reads which attachment each one is. The
+daemon does not parse markers; both clients write them, and the
+[terminal client](tui.md) titles a clip's card with its kind and type.
 
 ## Related pages
 

@@ -17,8 +17,11 @@ const source = stripTypeScriptTypes(
 const {
   chooseAttachment,
   collectAttachments,
+  marker,
   readFile: readAttachedFile,
+  resolve,
   splitForNote,
+  unmark,
 } = await import(
   `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
 );
@@ -167,6 +170,26 @@ test('popping prose into a note keeps marked images in the composer and every li
     text: '[Image #5] ',
   });
   assert.equal(images.get(5), image);
+});
+
+test('a clip is marked by its kind and numbered with the pictures', () => {
+  const picture = { mime_type: 'image/png', data: 'YQ==', preview: '' };
+  const song = { mime_type: 'audio/mpeg', data: 'YQ==', preview: '' };
+  const film = { mime_type: 'video/webm', data: 'YQ==', preview: '' };
+  assert.equal(marker(2, song.mime_type), '[Audio #2]');
+  const images = new Map([
+    [3, picture],
+    [5, song],
+    [8, film],
+  ]);
+  assert.deepEqual(
+    resolve('hear [Audio #5] over [Image #3], then [Video #8]', images),
+    {
+      text: 'hear [Audio #1] over [Image #2], then [Video #3]',
+      images: [song, picture, film],
+    },
+  );
+  assert.equal(unmark('hear [Audio #5] now', 5), 'hear now');
 });
 
 test('reader results preserve empty files and reject malformed or incomplete payloads before send', async () => {

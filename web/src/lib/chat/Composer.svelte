@@ -223,8 +223,8 @@
   );
   const notes = $derived(`${attached} ${attached === 1 ? 'note' : 'notes'}`);
 
-  const MARKER_SPLIT = /(\[Image #\d+\])/g;
-  const MARKER_EXACT = /^\[Image #(\d+)\]$/;
+  const MARKER_SPLIT = /(\[(?:Image|Audio|Video) #\d+\])/g;
+  const MARKER_EXACT = /^\[(?:Image|Audio|Video) #(\d+)\]$/;
 
   function makeTile(n: number, image: Attached): HTMLSpanElement {
     const tile = document.createElement('span');
@@ -237,7 +237,7 @@
       face = document.createElement('span');
       face.className = 'tile-clip';
       face.textContent = kind;
-      face.title = `${marker(n)}: ${image.mime_type}`;
+      face.title = `${marker(n, image.mime_type)}: ${image.mime_type}`;
     } else {
       const img = document.createElement('img');
       img.src = image.preview;
@@ -288,7 +288,7 @@
       } else if (node instanceof HTMLElement) {
         const imgN = node.dataset.image;
         if (imgN) {
-          out += marker(Number(imgN));
+          out += marker(Number(imgN), images.get(Number(imgN))?.mime_type);
         } else if (node.tagName === 'BR') {
           // A trailing <br> added by the browser at the end of a block is not an extra newline.
           if (i < children.length - 1 || root !== editor) out += '\n';
@@ -402,7 +402,7 @@
       const image =
         node instanceof HTMLElement ? Number(node.dataset.image) : 0;
       const length = image
-        ? marker(image).length
+        ? marker(image, images.get(image)?.mime_type).length
         : (node.textContent?.length ?? 0);
       if (remaining <= length) {
         if (node instanceof Text) range.setStart(node, remaining);
@@ -560,7 +560,7 @@
   /** Inserts an inline tile at the caret (or at the end of the field), spaced from neighbours. */
   function insertTile(n: number, image: Attached, destination: Draft) {
     if (!mounted || !editor || document.activeElement !== editor) {
-      appendAttachment(marker(n), destination);
+      appendAttachment(marker(n, image.mime_type), destination);
       return;
     }
     const sel = document.getSelection();

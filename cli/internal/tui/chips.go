@@ -54,7 +54,7 @@ func (m ChatModel) imageChip(n int, image pastedImage) chip {
 		content = placeholderRows(*image.thumb)
 	}
 	return chip{
-		title:   "image #" + strconv.Itoa(n),
+		title:   kind + " #" + strconv.Itoa(n),
 		caption: caption,
 		content: content,
 	}

@@ -16,10 +16,10 @@ const (
 )
 
 var (
-	imageMarker = regexp.MustCompile(`\[Image #(\d+)\]`)
+	imageMarker = regexp.MustCompile(`\[(?:Image|Audio|Video) #(\d+)\]`)
 	pasteMarker = regexp.MustCompile(`\[Paste #(\d+)(?:, [^\]\n]*)?\]`)
 	// anyMarker is what one backspace or delete removes whole.
-	anyMarker = regexp.MustCompile(`\[(?:Image|Paste) #\d+(?:, [^\]\n]*)?\]`)
+	anyMarker = regexp.MustCompile(`\[(?:Image|Audio|Video|Paste) #\d+(?:, [^\]\n]*)?\]`)
 )
 
 // markerKind says how one kind of attachment is marked in the prompt.
@@ -49,8 +49,15 @@ type imageKind struct{}
 
 func (imageKind) pattern() *regexp.Regexp { return imageMarker }
 
-func (imageKind) marker(n int, _ pastedImage) string {
-	return "[Image #" + strconv.Itoa(n) + "]"
+func (imageKind) marker(n int, image pastedImage) string {
+	word := "Image"
+	switch kind, _, _ := strings.Cut(string(image.MimeType), "/"); kind {
+	case "audio":
+		word = "Audio"
+	case "video":
+		word = "Video"
+	}
+	return "[" + word + " #" + strconv.Itoa(n) + "]"
 }
 
 type pasteKind struct{}

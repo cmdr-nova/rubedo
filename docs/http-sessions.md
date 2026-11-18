@@ -265,13 +265,14 @@ inventories, image limits, and file limits belong to OpenAPI.
 A message requires nonblank text, an image, or a file. Images accept PNG, JPEG,
 and WebP, subject to decoding, dimension, and selected-provider bounds. The
 model receives the text, then the images in upload order. The CLI marks where
-each was attached with `[Image #N]` in the text, numbered from 1 in upload
-order. Pastes are marked the same way, `[Paste #N, …]` for the Nth paste. The
-model receives a paste under 100 lines and 32 KiB in place of its marker. A
-longer one is saved to `$ALBEDO_HOME/pastes/<session>/<input>-<n>.md` and its
-marker names that file. History shows the text as sent, markers intact. The
-daemon preserves original upload metadata and the full durable payload.
-Provider-specific fitting stays daemon-owned and appears in durable history.
+each was attached with `[Image #N]` in the text, `[Audio #N]` or `[Video #N]`
+for a clip, numbered together from 1 in upload order. Pastes are marked the same
+way, `[Paste #N, …]` for the Nth paste. The model receives a paste under 100
+lines and 32 KiB in place of its marker. A longer one is saved to
+`$ALBEDO_HOME/pastes/<session>/<input>-<n>.md` and its marker names that file.
+History shows the text as sent, markers intact. The daemon preserves original
+upload metadata and the full durable payload. Provider-specific fitting stays
+daemon-owned and appears in durable history.
 
 An `images` entry is either inline base64 or `{"upload": id}`, naming bytes the
 client sent beforehand with `PUT /sessions/{session_id}/uploads/{upload_id}`.

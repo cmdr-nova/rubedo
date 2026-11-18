@@ -10,7 +10,7 @@ import type { FileUpload, ImageUpload } from '../api';
 export const MAX_IMAGES = 10;
 export const MAX_FILES = 10;
 export const MAX_BYTES = 20 * 1024 * 1024;
-const MARKER = /\[Image #(\d+)\]/g;
+const MARKER = /\[(?:Image|Audio|Video) #(\d+)\]/g;
 const TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 const CLIPS = [
   'audio/wav',
@@ -161,8 +161,15 @@ export function attachmentBytes(image: Attached): Blob {
   return new Blob([Uint8Array.from(atob(image.data), (c) => c.charCodeAt(0))]);
 }
 
-export function marker(n: number): string {
-  return `[Image #${n}]`;
+export function marker(n: number, mime?: string): string {
+  const kind = clipKind(mime);
+  const word =
+    kind === 'audio' ? 'Audio' : kind === 'video' ? 'Video' : 'Image';
+  return `[${word} #${n}]`;
+}
+
+function renumber(found: string, n: number): string {
+  return found.replace(/\d+/, String(n));
 }
 
 export function attachable(file: Pick<File, 'type'>): boolean {
@@ -265,7 +272,9 @@ export function resolve(
   const renumbered = new Map(numbers.map((n, index) => [n, index + 1]));
   return {
     text: text.replace(MARKER, (found, n) =>
-      renumbered.has(Number(n)) ? marker(renumbered.get(Number(n))!) : found,
+      renumbered.has(Number(n))
+        ? renumber(found, renumbered.get(Number(n))!)
+        : found,
     ),
     images: numbers.map((n) => images.get(n)!),
   };
@@ -286,7 +295,7 @@ export function splitForNote(
     new RegExp(` ?${MARKER.source}`, 'g'),
     (found, n) => {
       if (!images.has(Number(n))) return found;
-      retained.add(marker(Number(n)));
+      retained.add(found.trim());
       return '';
     },
   );
@@ -296,7 +305,10 @@ export function splitForNote(
 
 /** The text without one image's markers. */
 export function unmark(text: string, n: number): string {
-  return text.replaceAll(` ${marker(n)}`, '').replaceAll(marker(n), '');
+  return text.replace(
+    new RegExp(` ?\\[(?:Image|Audio|Video) #${n}\\]`, 'g'),
+    '',
+  );
 }
 
 /** The text with each image marker it backs renumbered; other text is left alone. */
@@ -305,6 +317,6 @@ export function remapMarkers(
   images: Map<number, number>,
 ): string {
   return text.replace(MARKER, (found, n) =>
-    images.has(Number(n)) ? marker(images.get(Number(n))!) : found,
+    images.has(Number(n)) ? renumber(found, images.get(Number(n))!) : found,
   );
 }
