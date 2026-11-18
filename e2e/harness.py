@@ -1010,11 +1010,19 @@ def finish_test():
                 shutil.rmtree(fixture.workspace, ignore_errors=True)
         else:
             daemon.discard()
+    except Exception as error:
+        failures.append(error)
     finally:
         for peer in _current.peers:
-            peer.discard()
+            try:
+                peer.discard()
+            except Exception as error:
+                failures.append(error)
         for provider in _current.providers:
-            provider.release()
+            try:
+                provider.release()
+            except Exception as error:
+                failures.append(error)
     if failures:
         raise ExceptionGroup("fixture teardown failed", failures)
 
