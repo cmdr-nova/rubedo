@@ -2,9 +2,13 @@
 //! kept; provider fits keep JPEG as JPEG and turn anything else into PNG, while
 //! thumbnail fits encode lossy WebP.
 
+use image::buffer::ConvertBuffer;
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
+use image::{
+    DynamicImage, GenericImageView, ImageBuffer, ImageDecoder, ImageFormat, ImageReader, Limits,
+    Pixel, Primitive, Rgba, Rgba32FImage,
+};
 use std::io::Cursor;
 use webp::{Encoder, WebPConfig};
 
@@ -69,7 +73,7 @@ fn decode_and_resize(bytes: &[u8], edge: u32) -> Result<(ImageFormat, DynamicIma
     let resized = if (width, height) == (image.width(), image.height()) {
         image
     } else {
-        image.resize_exact(width, height, FilterType::Lanczos3)
+        resize(&image, width, height)
     };
     Ok((format, resized))
 }
@@ -84,6 +88,75 @@ fn decode_oriented(reader: ImageReader<Cursor<&[u8]>>) -> image::ImageResult<Dyn
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
     Ok(image)
+}
+
+fn resize(image: &DynamicImage, width: u32, height: u32) -> DynamicImage {
+    match image {
+        DynamicImage::ImageLumaA8(pixels) => resize_with_alpha(pixels, width, height).into(),
+        DynamicImage::ImageLumaA16(pixels) => resize_with_alpha(pixels, width, height).into(),
+        DynamicImage::ImageRgba8(pixels) => resize_with_alpha(pixels, width, height).into(),
+        DynamicImage::ImageRgba16(pixels) => resize_with_alpha(pixels, width, height).into(),
+        DynamicImage::ImageRgba32F(pixels) => resize_with_alpha(pixels, width, height).into(),
+        _ => image.resize_exact(width, height, FilterType::Lanczos3),
+    }
+}
+
+fn resize_with_alpha<P>(
+    pixels: &ImageBuffer<P, Vec<P::Subpixel>>,
+    width: u32,
+    height: u32,
+) -> ImageBuffer<P, Vec<P::Subpixel>>
+where
+    P: Pixel,
+    P::Subpixel: Into<f32>,
+    Rgba32FImage: ConvertBuffer<ImageBuffer<P, Vec<P::Subpixel>>>,
+{
+    // Lanczos samples channels independently. Associate color with alpha
+    // during sampling so invisible source colors cannot tint visible edges.
+    let mut resized =
+        image::imageops::resize(&Premultiplied(pixels), width, height, FilterType::Lanczos3);
+    for pixel in resized.pixels_mut() {
+        let [red, green, blue, alpha] = pixel.0;
+        *pixel = if alpha > 0.0 {
+            Rgba([red / alpha, green / alpha, blue / alpha, alpha])
+        } else {
+            Rgba([0.0; 4])
+        };
+    }
+    resized.convert()
+}
+
+// Present premultiplied samples without allocating another full-size input.
+struct Premultiplied<'a, P: Pixel>(&'a ImageBuffer<P, Vec<P::Subpixel>>);
+
+impl<P: Pixel> GenericImageView for Premultiplied<'_, P>
+where
+    P::Subpixel: Into<f32>,
+{
+    type Pixel = Rgba<f32>;
+
+    fn dimensions(&self) -> (u32, u32) {
+        self.0.dimensions()
+    }
+
+    fn get_pixel(&self, x: u32, y: u32) -> Self::Pixel {
+        let scale = P::Subpixel::DEFAULT_MAX_VALUE.into();
+        let [red, green, blue, alpha] = self
+            .0
+            .get_pixel(x, y)
+            .to_rgba()
+            .0
+            .map(|sample| sample.into() / scale);
+        Rgba([red * alpha, green * alpha, blue * alpha, alpha])
+    }
+
+    fn buffer_with_dimensions(&self, width: u32, height: u32) -> Rgba32FImage {
+        let mut buffer = Rgba32FImage::new(width, height);
+        buffer
+            .set_color_space(self.0.color_space())
+            .expect("color space from an image buffer is RGB");
+        buffer
+    }
 }
 
 fn encode_webp(image: &DynamicImage) -> Result<Vec<u8>, String> {
@@ -131,7 +204,6 @@ fn scaled(width: u32, height: u32, edge: u32) -> (u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::{ImageBuffer, Rgba};
 
     #[test]
     fn the_longer_edge_lands_on_the_limit() {
@@ -181,6 +253,39 @@ mod tests {
             assert_eq!(decoded.dimensions(), (10, 20));
             assert!(decoded.get_pixel(5, 2)[0] < 128);
             assert!(decoded.get_pixel(5, 17)[0] > 128);
+        }
+    }
+
+    #[test]
+    fn transparent_source_colors_do_not_bleed_into_visible_pixels() {
+        let png = |hidden_red| {
+            let image = DynamicImage::ImageRgba8(ImageBuffer::from_fn(32, 8, |x, _| {
+                if x < 16 {
+                    Rgba([0, 0, 0, 255])
+                } else {
+                    Rgba([hidden_red, 0, 0, 0])
+                }
+            }));
+            let mut bytes = Cursor::new(Vec::new());
+            image.write_to(&mut bytes, ImageFormat::Png).unwrap();
+            bytes.into_inner()
+        };
+
+        for fit in [fit, fit_webp] {
+            let decode = |hidden_red| {
+                let output = fit(&png(hidden_red), 16).unwrap();
+                image::load_from_memory(&output.bytes).unwrap().to_rgba8()
+            };
+            let clean = decode(0);
+            let tinted = decode(255);
+            assert!(clean.pixels().any(|pixel| (1..255).contains(&pixel[3])));
+            assert!(
+                clean
+                    .pixels()
+                    .zip(tinted.pixels())
+                    .all(|(a, b)| { a[3] == b[3] && (a[3] == 0 || a == b) }),
+                "hidden RGB affected the fitted pixels"
+            );
         }
     }
 
