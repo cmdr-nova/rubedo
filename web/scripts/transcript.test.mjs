@@ -215,7 +215,7 @@ test('history shows file cards only from entry metadata and keeps label-like wor
   };
   attached.content.push({
     kind: 'image',
-    image: { reference: { url: '/image-one' } },
+    image: { mime_type: 'image/png', reference: { url: '/image-one' } },
   });
   api.reset([literal, attached]);
   const transcript = new Transcript('session');
@@ -228,7 +228,12 @@ test('history shows file cards only from entry metadata and keeps label-like wor
   assert.equal(second.text, 'inspect [Image #1]');
   assert.deepEqual(second.files, [{ name: 'report.pdf', size: 12 }]);
   assert.deepEqual(second.images, [
-    { src: '/api/image-one', width: undefined, height: undefined },
+    {
+      src: '/api/image-one',
+      width: undefined,
+      height: undefined,
+      mime: 'image/png',
+    },
   ]);
 });
 

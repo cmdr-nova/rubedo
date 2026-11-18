@@ -95,6 +95,7 @@
   import { compose, drafts, finishNotes } from '../notes';
   import { draftOf } from './drafts';
   import {
+    clipKind,
     filenameParts,
     formatSize,
     type Attached,
@@ -112,6 +113,7 @@
     type Displayed,
     type Group,
     type Made,
+    type Picture,
   } from '../transcript.svelte';
   import { traceLink } from '../tracelink.svelte';
   import {
@@ -121,6 +123,7 @@
   import { VirtualList } from './virtual.svelte';
   import Composer from './Composer.svelte';
   import QueuePanel from './QueuePanel.svelte';
+  import Clips from './Clips.svelte';
   import ImageGallery from './ImageGallery.svelte';
   import Markdown from './Markdown.svelte';
   import Receipt from './Receipt.svelte';
@@ -1501,6 +1504,14 @@
               )}
               {@const senderLabel =
                 (group.from?.trim() || null) ?? (agentRole ? 'agent' : null)}
+              {@const pictures = group.images.filter(
+                (picture) => !clipKind(picture.mime),
+              )}
+              {@const clips = group.images.filter((picture) =>
+                clipKind(picture.mime),
+              )}
+              {@const number = (picture: Picture) =>
+                group.images.indexOf(picture) + 1}
               <div
                 class="user"
                 class:incoming={agentRole !== null}
@@ -1554,11 +1565,11 @@
                       >{/if}</span
                   >
                 {/if}
-                {#if group.images.length}
+                {#if pictures.length}
                   <div class="pictures" class:unseen>
-                    <ImageGallery pictures={group.images} label="Image">
+                    <ImageGallery {pictures} label="Image">
                       {#snippet children(open)}
-                        {#each group.images as picture, index (index)}
+                        {#each pictures as picture, index (index)}
                           {@const thumb = thumbnailSource(picture)}
                           <a
                             href={picture.src}
@@ -1569,12 +1580,12 @@
                             }}
                             target="_blank"
                             rel="noopener noreferrer"
-                            title="Image #{index + 1}"
+                            title="Image #{number(picture)}"
                           >
                             <img
                               src={thumb.src}
                               srcset={thumb.srcset}
-                              alt="Image #{index + 1}"
+                              alt="Image #{number(picture)}"
                               width={picture.width}
                               height={picture.height}
                               loading="lazy"
@@ -1584,6 +1595,16 @@
                         {/each}
                       {/snippet}
                     </ImageGallery>
+                  </div>
+                {/if}
+                {#if clips.length}
+                  <div class="clips" class:unseen>
+                    <Clips
+                      {clips}
+                      label="Image"
+                      numbers={clips.map(number)}
+                      end
+                    />
                   </div>
                 {/if}
                 {#if group.files.length}
@@ -2715,6 +2736,7 @@
   }
   .bubble.unseen,
   .pictures.unseen,
+  .clips.unseen,
   .attached-files.unseen {
     opacity: 0.6;
   }

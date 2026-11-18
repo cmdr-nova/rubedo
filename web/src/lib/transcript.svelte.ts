@@ -255,11 +255,12 @@ const AWAY_MS = 30 * 60_000;
 /** A turn's run of thinking and tool use, drawn as one collapsible step list. */
 export type Group = { kind: 'work'; key: string; steps: Block[] } | Block;
 
-/** An image in a message: where to load it, and its size when known. */
+/** an audio or video clip uses this too, told apart by `mime`. */
 export interface Picture {
   src: string;
   width?: number;
   height?: number;
+  mime?: string;
 }
 
 /**
@@ -304,6 +305,7 @@ export const picturesOf = perEntry((entry: HistoryEntry): Picture[] =>
             src: `/api${part.image.reference.url}`,
             width: part.image.width,
             height: part.image.height,
+            mime: part.image.mime_type,
           },
         ]
       : [],
@@ -1713,7 +1715,10 @@ export class Transcript {
     for (const send of this.pending) {
       if (send.continuation && !send.error) continue;
       if (!send.error && waiting.has(send.id)) continue;
-      const images = send.images.map((image) => ({ src: image.preview }));
+      const images = send.images.map((image) => ({
+        src: image.preview,
+        mime: image.mime_type,
+      }));
       blocks.push({
         kind: 'user',
         key: `pending:${send.id}`,

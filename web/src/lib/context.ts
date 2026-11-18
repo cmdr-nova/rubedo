@@ -263,8 +263,11 @@ function measureEntry(entry: HistoryEntry): EntryCost {
   if (isTool || isMsg) {
     for (const part of entry.content) {
       if (part.kind === 'image') {
+        // clips have no dimensions. bytes / 400 mirrors the daemon's estimate.
         imgTokens +=
-          estimateImageTokens(part.image.width, part.image.height) + 20;
+          (part.image.width
+            ? estimateImageTokens(part.image.width, part.image.height)
+            : Math.floor(part.image.original_bytes / 400)) + 20;
       } else if (part.kind === 'reference') {
         if (
           entry.kind === 'shell_command' &&

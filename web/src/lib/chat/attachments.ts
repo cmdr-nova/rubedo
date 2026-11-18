@@ -12,6 +12,28 @@ export const MAX_FILES = 10;
 export const MAX_BYTES = 20 * 1024 * 1024;
 const MARKER = /\[Image #(\d+)\]/g;
 const TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const CLIPS = [
+  'audio/wav',
+  'audio/mpeg',
+  'audio/aac',
+  'audio/flac',
+  'audio/ogg',
+  'audio/mp4',
+  'video/mp4',
+  'video/webm',
+];
+// the daemon wants its own type names. browser aliases map to them
+// an audio-only browser recording is still webm. audio/webm is video/webm
+const CLIP_ALIASES: Record<string, string> = {
+  'audio/x-wav': 'audio/wav',
+  'audio/wave': 'audio/wav',
+  'audio/vnd.wave': 'audio/wav',
+  'audio/mp3': 'audio/mpeg',
+  'audio/x-flac': 'audio/flac',
+  'audio/x-m4a': 'audio/mp4',
+  'audio/m4a': 'audio/mp4',
+  'audio/webm': 'video/webm',
+};
 
 export interface Attached extends ImageUpload {
   /** A data URL, for the thumbnail. */
@@ -139,9 +161,22 @@ export function marker(n: number): string {
   return `[Image #${n}]`;
 }
 
-/** Whether a file is an image the daemon accepts. */
 export function attachable(file: Pick<File, 'type'>): boolean {
-  return TYPES.includes(file.type);
+  return TYPES.includes(file.type) || CLIPS.includes(clipType(file.type));
+}
+
+export const ACCEPTED = [...TYPES, ...CLIPS, ...Object.keys(CLIP_ALIASES)].join(
+  ',',
+);
+
+export function clipKind(mime: string | undefined): 'audio' | 'video' | null {
+  if (mime?.startsWith('audio/')) return 'audio';
+  if (mime?.startsWith('video/')) return 'video';
+  return null;
+}
+
+function clipType(mime: string): string {
+  return CLIP_ALIASES[mime] ?? mime;
 }
 
 function readDataURL(file: File): Promise<{ preview: string; data: string }> {
@@ -192,7 +227,7 @@ function readDataURL(file: File): Promise<{ preview: string; data: string }> {
 export async function readImage(file: File): Promise<Attached> {
   const image = await readDataURL(file);
   return {
-    mime_type: file.type as ImageUpload['mime_type'],
+    mime_type: clipType(file.type) as ImageUpload['mime_type'],
     ...image,
     name: file.name,
     size: file.size,

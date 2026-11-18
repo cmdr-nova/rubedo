@@ -13,6 +13,8 @@
     type Made,
     type Transcript,
   } from '../transcript.svelte';
+  import { clipKind } from './attachments';
+  import Clips from './Clips.svelte';
   import ImageGallery from './ImageGallery.svelte';
   import Markdown from './Markdown.svelte';
   import LiveFace from '../LiveFace.svelte';
@@ -94,7 +96,9 @@
   const tools = $derived(
     steps.flatMap((step) => (step.kind === 'tool' ? [step.entry] : [])),
   );
-  const pictures = $derived(tools.flatMap(picturesOf));
+  const attached = $derived(tools.flatMap(picturesOf));
+  const pictures = $derived(attached.filter((item) => !clipKind(item.mime)));
+  const clips = $derived(attached.filter((item) => clipKind(item.mime)));
   const summary = $derived(
     summarize(
       steps.flatMap((step): Step[] => {
@@ -388,6 +392,9 @@
         {/snippet}
       </ImageGallery>
     </div>
+  {/if}
+  {#if clips.length}
+    <Clips {clips} label="Tool clip" />
   {/if}
 </div>
 

@@ -4,8 +4,10 @@
   import { parse, suggest, type Command } from '../commands';
   import { skillMentionAt } from '../skill-mentions';
   import {
+    ACCEPTED,
     attachmentSize,
     chooseAttachment,
+    clipKind,
     collectAttachments,
     filenameParts,
     formatSize,
@@ -229,13 +231,23 @@
     tile.className = 'inline-tile';
     tile.contentEditable = 'false';
     tile.dataset.image = String(n);
-    const img = document.createElement('img');
-    img.src = image.preview;
-    img.alt = marker(n);
+    const kind = clipKind(image.mime_type);
+    let face: HTMLElement;
+    if (kind) {
+      face = document.createElement('span');
+      face.className = 'tile-clip';
+      face.textContent = kind;
+      face.title = `${marker(n)}: ${image.mime_type}`;
+    } else {
+      const img = document.createElement('img');
+      img.src = image.preview;
+      img.alt = marker(n);
+      face = img;
+    }
     const num = document.createElement('span');
     num.className = 'tile-num';
     num.textContent = `#${n}`;
-    tile.append(img, num);
+    tile.append(face, num);
     tile.addEventListener('pointerenter', () => showHover(n, tile));
     tile.addEventListener('pointerleave', scheduleHideHover);
     tile.addEventListener('click', (event) => {
@@ -847,6 +859,7 @@
   {/if}
 
   {#if hovered && images.has(hovered.n)}
+    {@const shown = images.get(hovered.n)!}
     <div
       class="tile-loupe"
       role="group"
@@ -856,7 +869,14 @@
       onpointerenter={() => clearTimeout(hoverTimer)}
       onpointerleave={scheduleHideHover}
     >
-      <img src={images.get(hovered.n)!.preview} alt={marker(hovered.n)} />
+      {#if clipKind(shown.mime_type) === 'video'}
+        <!-- svelte-ignore a11y_media_has_caption (an attachment, not authored media) -->
+        <video src={shown.preview} controls preload="metadata"></video>
+      {:else if clipKind(shown.mime_type)}
+        <audio src={shown.preview} controls preload="metadata"></audio>
+      {:else}
+        <img src={shown.preview} alt={marker(hovered.n)} />
+      {/if}
       <span class="loupe-num">#{hovered.n}</span>
       <button
         type="button"
@@ -975,7 +995,7 @@
   <input
     bind:this={picker}
     type="file"
-    accept={remote ? 'image/png,image/jpeg,image/gif,image/webp' : undefined}
+    accept={remote ? ACCEPTED : undefined}
     multiple
     hidden
     onchange={(event) => {
@@ -1348,6 +1368,17 @@
     object-fit: cover;
     border-radius: inherit;
   }
+  .editor :global(.tile-clip) {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: var(--type-2xs);
+    background: var(--surface);
+    border-radius: inherit;
+  }
   .editor :global(.tile-num) {
     position: absolute;
     right: -3px;
@@ -1379,12 +1410,17 @@
     box-shadow: var(--shadow-lg);
     transform: translateX(-50%);
   }
-  .tile-loupe img {
+  .tile-loupe img,
+  .tile-loupe video {
     display: block;
     width: 148px;
     height: 98px;
     object-fit: cover;
     border-radius: 7px;
+  }
+  .tile-loupe audio {
+    display: block;
+    width: 240px;
   }
   .loupe-num {
     position: absolute;
