@@ -368,9 +368,9 @@ fn read_tail(
 /// Delete the rows from `cut` on and everything indexed by their positions.
 /// Markers follow the rule a fork applies: one anchored at the last row kept
 /// belongs to the input after it, which is gone. Provider request records stay
-/// for usage and lose the link to a row that no longer exists. Notes and
-/// archives check their own fingerprint against the history. Declared
-/// extensions update their derived state through `follow.Truncated`.
+/// for usage and lose the link to a row that no longer exists. Extensions can
+/// check their own fingerprints and follow the cut through `follow.Truncated`.
+/// Every declared follower receives the change, including quarantined ones.
 fn remove_tail(
   db: sqlight.Connection,
   followers: List(follow.Follower),

@@ -370,6 +370,51 @@ class ActivationTests(unittest.TestCase):
         self.assertIsNone(self.until(transfer, {"active"})["error"])
         self.assertEqual(queue_ids(), ["prepended", "earlier"])
 
+    def test_rewind_after_move_does_not_reuse_an_archive_of_replaced_replies(self):
+        session = self.app.session()
+        prompts = [f"snapcompact rewind turn {i} " + "x" * 6000 for i in range(4)]
+        for prompt in prompts:
+            self.say(self.app.daemon, session, prompt)
+        compact = self.app.compact(session, {"strategy": "snapcompact"})
+        self.assertEqual(compact["state"], "compacted")
+
+        transfer, _, _ = self.moved(session)
+        self.activate(transfer)
+        self.until(transfer, {"active"})
+
+        def request_after(prompt):
+            start = len(self.provider.requests)
+            self.say(self.target, session, prompt)
+            return self.provider.requests[start]["request"]["input"]
+
+        def has_frame(inputs):
+            return any(
+                part.get("type") == "input_image"
+                for item in inputs
+                if isinstance(item.get("content"), list)
+                for part in item["content"]
+            )
+
+        self.assertTrue(has_frame(request_after("read the transferred archive")))
+        checkpoints = answer(
+            self.target, "GET", f"/sessions/{session}/history?view=checkpoints"
+        )["items"]
+        cut = next(
+            row["checkpoint_id"]
+            for row in checkpoints
+            if row["preview"]["text"].startswith("snapcompact rewind turn 0")
+        )
+        answer(
+            self.target, "POST", f"/sessions/{session}/rewind", {"checkpoint_id": cut}
+        )
+
+        self.script["snapcompact rewind turn 0"] = "print('replacement reply')"
+        for prompt in prompts:
+            request_after(prompt)
+        replayed = request_after("read the replacement history")
+        self.assertFalse(has_frame(replayed), "the old archive came back after replay")
+        self.assertIn("replacement reply", json.dumps(replayed))
+
     def test_moved_rows_still_link_to_the_calls_that_produced_and_sent_them(self):
         session = self.app.session(name="links transfer")
         self.app.prompt(session, "a call made on the source").close()

@@ -17,6 +17,7 @@ import albedo_model/size
 import albedo_rolling as rolling
 import albedo_sdk/compaction
 import albedo_sdk/extension
+import albedo_sdk/follow
 import albedo_sdk/renderer
 import albedo_sdk/settings
 import albedo_sdk/storage
@@ -359,7 +360,7 @@ pub fn extension() -> extension.Extension {
     ["snapcompact-memory"],
     [
       extension.SettingsPlugin(settings.declaration(config_section())),
-      clean_plugin(),
+      extension.CleanPlugin(forget_archive),
       extension.FeaturePlugin(rolling.owner()),
       ..compaction_plugins()
     ],
@@ -371,10 +372,11 @@ pub fn extension() -> extension.Extension {
 
 /// The archive goes with its session. Frames are cached by content, not
 /// session, so they stay.
-fn clean_plugin() -> extension.Plugin {
-  extension.CleanPlugin(fn(db, session) {
-    storage.forget_session(db, ["snapcompact_archive"], session)
-  })
+fn forget_archive(
+  db: sqlight.Connection,
+  session: String,
+) -> Result(Nil, String) {
+  storage.forget_session(db, ["snapcompact_archive"], session)
 }
 
 /// The saved archive and the transcript binding stay available after a switch
@@ -387,6 +389,13 @@ pub fn memory() -> extension.Extension {
     [
       extension.FeaturePlugin(rolling.owner()),
       extension.TransferPlugin(transfer.adapter()),
+      extension.FollowPlugin(fn(db, change) {
+        case change {
+          // The user-only cut can match again after replay with new replies.
+          follow.Truncated(session, _) -> forget_archive(db, session)
+          follow.Forked(..) | follow.WorktreeRemoved(..) -> Ok(Nil)
+        }
+      }),
       extension.ToolPlugin(
         "Earlier conversation may be archived as rendered frames or serialized text; the durable transcript keeps every row. await transcript.grep(pattern, limit=10, offset=0, after_seq=None, before_seq=None) finds a case-insensitive literal term in the text of messages and tool calls, oldest first (limit at most 20), naming each row's seq and kind; the cell that runs it is not counted. await transcript.read(seq, through=None, offset=0, limit=4000) reads rows as text from seq on, each starting with a `[row #N · timestamp]` header, through that row when given; offset and limit count characters (limit at most 8000) and next_offset continues the page. Image payloads stay in the transcript.",
         [],

@@ -83,6 +83,11 @@ that states no image count); snapcompact reads only that, never a provider or
 model name. Settings validation requires
 `0 < tailPercent < triggerPercent < 100` and `0 < archivePercent < 100`.
 
+Session transfer carries the saved archive. The destination renders its frames
+from the transferred text as needed. A rewind clears the saved archive in the
+same transaction that cuts the transcript, so replaying the same prompts cannot
+bring back frames of the old replies.
+
 Snapcompact's Gleam extension owns archive normalization and pagination. It
 expands tabs to four spaces and folds adjacent CR/LF runs into full-block cells.
 Escape removal consumes whole Unicode scalars; malformed legacy bytes become
