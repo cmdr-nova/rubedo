@@ -112,6 +112,8 @@ class JobWakeTests(JobWakeCase):
         self.app.prompt(session, "start a slow job").close()
         self.app.idle(session)
         self.assertEqual(len(self.users()), 2)
+        [job] = self.job_api(session, "recent")["items"]
+        job_id = job["id"]
         before = self.app.stream_page(session)
 
         wait_for(lambda: release_fifo(gate))
@@ -120,8 +122,8 @@ class JobWakeTests(JobWakeCase):
         self.assertEqual(len(self.users()), 3)
         wake = self.users()[2]
         self.assertIn("background job finished", wake)
-        self.assertIn("jobs[", wake)
-        self.assertIn("output.read", wake)
+        self.assertIn(f"jobs[{job_id!r}].tail()", wake)
+        self.assertIn(f"output.read({job_id!r})", wake)
         live = self.app.stream_page(session, before)["events"]
         notices = [
             event["data"]["entry"]
