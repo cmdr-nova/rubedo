@@ -6,6 +6,7 @@ import albedo_ext_antigravity/catalog.{type Model}
 import albedo_ext_antigravity/family
 import albedo_ext_antigravity/identity
 import albedo_ext_antigravity/schema
+import albedo_gemini/request as gemini_request
 import albedo_model.{
   type Error, type Input, type Request, Assistant, InvalidRequest, Replay,
   ToolOutput, User, UserImage,
@@ -238,7 +239,7 @@ fn add(
       // An empty text carries no part: compaction frames follow the archive
       // prompt as bare images in one user content, and Claude routes reject
       // the empty text part Cloud Code Assist translates for them.
-      let images = list.map(images, inline)
+      let images = list.map(images, gemini_request.inline_part)
       let parts = case text {
         "" -> images
         _ -> [text_part(text), ..images]
@@ -269,7 +270,10 @@ fn add(
           #("response", json.object([#("output", json.string(text))])),
         ]
         |> when(catalog.correlates_calls(model), #("id", json.string(id)))
-        |> when(nested, #("parts", json.array(pictures, inline)))
+        |> when(nested, #(
+          "parts",
+          json.array(pictures, gemini_request.inline_part),
+        ))
       let history =
         push(history, "user", [
           json.object([#("functionResponse", json.object(response))]),
@@ -283,7 +287,7 @@ fn add(
         _ ->
           push(history, "user", [
             text_part(types.attached_label(following)),
-            ..list.map(following, inline)
+            ..list.map(following, gemini_request.inline_part)
           ])
       })
     }
@@ -397,19 +401,6 @@ fn push(history: History, role: String, parts: List(Json)) -> History {
 
 fn text_part(text: String) -> Json {
   json.object([#("text", json.string(text))])
-}
-
-fn inline(image: types.Image) -> Json {
-  let #(mime_type, _, _, _) = types.image_meta(image)
-  json.object([
-    #(
-      "inlineData",
-      json.object([
-        #("mimeType", json.string(mime_type)),
-        #("data", types.base64_string(types.image_data(image))),
-      ]),
-    ),
-  ])
 }
 
 /// Output tokens a thinking budget leaves for the answer.

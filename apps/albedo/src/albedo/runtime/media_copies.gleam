@@ -152,7 +152,7 @@ fn plan(limits: types.ImageLimits, image: types.Image) -> Option(Plan) {
     types.Video, _, Some(video) ->
       case list.contains(limits.media, "video/mp4") {
         True -> {
-          let fps = video.fps
+          let fps = option.unwrap(types.clip_fps(image), video.fps)
           Some(
             Plan(
               profile: string.join(
@@ -199,13 +199,13 @@ fn copy(
 ) -> Result(types.Image, Nil) {
   let source = types.image_identity(image)
   case stored_images.copy(ledger, source, plan.profile) {
-    Ok(Some(found)) -> copied(ledger, source, plan, found)
+    Ok(Some(found)) -> copied(ledger, image, source, plan, found)
     Ok(None) ->
       case transcode.available() {
         True -> {
           make(ledger, image, source, plan)
           case stored_images.copy(ledger, source, plan.profile) {
-            Ok(Some(found)) -> copied(ledger, source, plan, found)
+            Ok(Some(found)) -> copied(ledger, image, source, plan, found)
             _ -> Error(Nil)
           }
         }
@@ -216,9 +216,10 @@ fn copy(
 }
 
 /// The copy as a stored image, whose payload is read only while a request
-/// body is written.
+/// body is written, asking for the frame rate `image` does.
 fn copied(
   ledger: store.Store,
+  image: types.Image,
   source: String,
   plan: Plan,
   found: stored_images.Copy,
@@ -235,6 +236,7 @@ fn copied(
         0,
         bytes,
       )
+      |> result.try(types.with_fps(_, types.clip_fps(image)))
       |> result.replace_error(Nil)
   }
 }

@@ -229,6 +229,10 @@ fn transcripts() -> Nil {
   pack("tool-output-images", types.ToolOutput("call-1", "done", [stored]))
   pack("tool-output-plain", types.ToolOutput("call-2", "done", []))
   pack(
+    "tool-output-clip-fps",
+    types.ToolOutput("call-4", "shown", [sampled_clip(), stored]),
+  )
+  pack(
     "replay-responses",
     types.Replay(types.replay_item(
       types.Responses,
@@ -300,6 +304,11 @@ fn cells() -> Nil {
       duration: Some(1.5),
     )
   write("cell", "succeeded", cell_codec.pack(Ok(outcome)))
+  write(
+    "cell",
+    "succeeded-clip-fps",
+    cell_codec.pack(Ok(python.Outcome(..outcome, images: [sampled_clip()]))),
+  )
   write(
     "cell",
     "failed",
@@ -484,6 +493,22 @@ fn stored_image() -> types.Image {
       1,
       bytes,
     )
+  image
+}
+
+fn sampled_clip() -> types.Image {
+  let bytes = 20
+  let assert Ok(image) =
+    types.stored_image(
+      "video/webm",
+      hash,
+      4 * { { bytes + 2 } / 3 },
+      fn() { Error(Nil) },
+      0,
+      0,
+      bytes,
+    )
+  let assert Ok(image) = types.with_fps(image, Some(5.0))
   image
 }
 

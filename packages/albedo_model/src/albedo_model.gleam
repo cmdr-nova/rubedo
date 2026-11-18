@@ -233,15 +233,23 @@ pub fn attached_label(images: List(Image)) -> String {
 }
 
 /// Why a provider held to `limits` refuses `image`: a picture over its edge,
-/// or a clip of a type it does not read. `None` when it takes it.
+/// a clip of a type it does not read, or a video asking for a frame rate it
+/// does not take. `None` when it takes it.
 pub fn media_refusal(limits: ImageLimits, image: Image) -> Option(String) {
-  case media_kind(image) {
-    Picture -> image_refusal(limits, image)
-    _ ->
-      case list.contains(limits.media, image.mime_type) {
-        True -> None
-        False -> Some("this model does not read " <> image.mime_type)
-      }
+  let readable = list.contains(limits.media, image.mime_type)
+  case media_kind(image), clip_fps(image), limits.fidelity.max_fps {
+    Picture, _, _ -> image_refusal(limits, image)
+    _, _, _ if !readable -> Some("this model does not read " <> image.mime_type)
+    _, None, _ -> None
+    _, Some(_), None -> Some("this model takes no fps for a video")
+    _, Some(fps), Some(most) if fps >. most ->
+      Some(
+        "this model samples a video at "
+        <> decimal(most)
+        <> " fps at most, not "
+        <> decimal(fps),
+      )
+    _, Some(_), Some(_) -> None
   }
 }
 
@@ -260,17 +268,56 @@ pub fn decimal(value: Float) -> String {
 pub fn readable_input(limits: ImageLimits, input: Input) -> Input {
   case input {
     UserImage(text, images) ->
-      case unreadable(limits, images) {
+      case readable_images(limits, images) {
         #(_, "") -> input
         #([], note) -> User(text <> note)
         #(kept, note) -> UserImage(text <> note, kept)
       }
     ToolOutput(id, output, images) ->
-      case unreadable(limits, images) {
+      case readable_images(limits, images) {
         #(_, "") -> input
         #(kept, note) -> ToolOutput(id, output <> note, kept)
       }
     _ -> input
+  }
+}
+
+/// The images of one message a provider held to `limits` reads, each video
+/// at a frame rate it takes, and the notes that say what changed.
+fn readable_images(
+  limits: ImageLimits,
+  images: List(Image),
+) -> #(List(Image), String) {
+  let #(kept, note) = unreadable(limits, images)
+  let #(notes, kept) =
+    list.map_fold(kept, [], fn(notes, image) {
+      case sampled(limits.fidelity.max_fps, image) {
+        #(image, "") -> #(notes, image)
+        #(image, note) -> #([note, ..notes], image)
+      }
+    })
+  #(kept, note <> string.concat(list.reverse(notes)))
+}
+
+/// A video asked to be sampled faster than `most` is sent at `most`, and to
+/// a model that takes no rate, without one; the note says which.
+fn sampled(most: Option(Float), image: Image) -> #(Image, String) {
+  case clip_fps(image), most {
+    Some(fps), Some(most) if fps >. most -> #(
+      result.unwrap(with_fps(image, Some(most)), image),
+      "\n[1 video sent at "
+        <> decimal(most)
+        <> " fps, this model's most; asked for "
+        <> decimal(fps)
+        <> "]",
+    )
+    Some(fps), None -> #(
+      result.unwrap(with_fps(image, None), image),
+      "\n[1 video sent without its "
+        <> decimal(fps)
+        <> " fps: this model samples at its own rate]",
+    )
+    _, _ -> #(image, "")
   }
 }
 
@@ -383,6 +430,53 @@ pub fn image_refusal(limits: ImageLimits, image: Image) -> Option(String) {
 /// decode proof.
 pub opaque type Image {
   Image(mime_type: String, data: ImageData, width: Int, height: Int, bytes: Int)
+  /// A clip with options every request repeats beside it. Pictures and
+  /// plain clips stay `Image`, so the terms earlier daemons stored for them
+  /// keep their bytes (robot-docs/migrations.md, "Persisted terms").
+  Clip(
+    mime_type: String,
+    data: ImageData,
+    width: Int,
+    height: Int,
+    bytes: Int,
+    options: ClipOptions,
+  )
+}
+
+/// How a request asks a model to read a clip: a video sampled at `fps`
+/// frames a second, above 0.
+pub type ClipOptions {
+  ClipOptions(fps: Float)
+}
+
+/// The frames a second `image`, a video, asks to be sampled at.
+pub fn clip_fps(image: Image) -> Option(Float) {
+  case image {
+    Clip(options: ClipOptions(fps), ..) -> Some(fps)
+    Image(..) -> None
+  }
+}
+
+/// `image`, a video, sampled at `fps` frames a second, or at the model's own
+/// rate with `None`. Whether a model takes that rate is `media_refusal`'s to
+/// say.
+pub fn with_fps(image: Image, fps: Option(Float)) -> Result(Image, Error) {
+  let plain =
+    Image(image.mime_type, image.data, image.width, image.height, image.bytes)
+  case fps, media_kind(image) {
+    None, _ -> Ok(plain)
+    Some(fps), Video if fps >. 0.0 ->
+      Ok(Clip(
+        image.mime_type,
+        image.data,
+        image.width,
+        image.height,
+        image.bytes,
+        ClipOptions(fps),
+      ))
+    Some(_), Video -> Error(InvalidRequest("fps must be above 0"))
+    Some(_), _ -> Error(InvalidRequest("only a video takes fps"))
+  }
 }
 
 /// Where an image's base64 payload lives. A saved image is a content hash into
@@ -504,8 +598,7 @@ pub fn image_identity(image: Image) -> String {
 
 /// MIME type, width, height, and decoded byte count.
 pub fn image_meta(image: Image) -> #(String, Int, Int, Int) {
-  let Image(mime_type, _, width, height, bytes) = image
-  #(mime_type, width, height, bytes)
+  #(image.mime_type, image.width, image.height, image.bytes)
 }
 
 pub fn image_data(image: Image) -> ImageData {

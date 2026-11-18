@@ -108,7 +108,7 @@ pub fn hashes(bytes: BitArray) -> List(String) {
           True ->
             decode.run(images, decode.list(decode.dynamic))
             |> result.replace_error(Nil)
-            |> result.map(list.filter_map(_, stored_hash))
+            |> result.map(list.filter_map(_, image_codec.stored_hash))
           False -> Error(Nil)
         }
       _ -> Error(Nil)
@@ -267,25 +267,6 @@ fn unpack_duration(value: Dynamic) -> Result(Option(Float), Nil) {
         _ -> Error(Nil)
       }
     }
-  }
-}
-
-/// The hash of a packed `{image, _, {stored_data, Hash, _}, _, _, _}`.
-fn stored_hash(image: Dynamic) -> Result(String, Nil) {
-  use fields <- result.try(term_codec.tuple(image))
-  case fields {
-    [name, _, data, _, _, _] -> {
-      use <- guard(is_atom(name, "image"))
-      use parts <- result.try(term_codec.tuple(data))
-      case parts {
-        [kind, hash, _] -> {
-          use <- guard(is_atom(kind, "stored_data"))
-          run(hash, decode.string)
-        }
-        _ -> Error(Nil)
-      }
-    }
-    _ -> Error(Nil)
   }
 }
 

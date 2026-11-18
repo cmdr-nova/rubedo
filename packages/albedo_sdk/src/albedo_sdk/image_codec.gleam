@@ -4,7 +4,9 @@
 ////
 //// Image payloads live in the `images` table, keyed by the SHA-256 of their
 //// base64 text. Transcript rows keep only that hash and the image metadata.
-//// A packed image is `{image, Mime, Data, Width, Height, Bytes}`. `Data` is
+//// A packed image is `{image, Mime, Data, Width, Height, Bytes}`, or for a
+//// clip with options `{clip, Mime, Data, Width, Height, Bytes, Options}`,
+//// where `Options` is `{clip_options, Fps}`. `Data` is
 //// `{stored_data, Hash, Size}`, or the legacy bare base64 binary. In memory,
 //// `Data` is a `types.ImageData`, whose stored form carries its reader.
 ////
@@ -22,6 +24,7 @@ import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/list
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/set
 import gleam/string
@@ -34,9 +37,6 @@ pub fn preload() -> Nil {
   Nil
 }
 
-/// `{image, Mime, Data, Width, Height, Bytes}`: a packed image when `data`
-/// is a packed payload, and the representation of `types.Image` when `data`
-/// is a `types.ImageData`.
 type ImageTerm {
   Image(
     mime: String,
@@ -45,6 +45,18 @@ type ImageTerm {
     height: Dynamic,
     bytes: Dynamic,
   )
+  Clip(
+    mime: String,
+    data: Dynamic,
+    width: Dynamic,
+    height: Dynamic,
+    bytes: Dynamic,
+    options: ClipOptions,
+  )
+}
+
+type ClipOptions {
+  ClipOptions(fps: Float)
 }
 
 /// `{stored_data, Hash, Size}`, a packed stored payload.
@@ -65,13 +77,28 @@ pub fn pack(image: types.Image) -> Dynamic {
     types.InlineData(data) -> dynamic.string(data)
     types.StoredData(hash, size, _) -> coerce(StoredData(hash, size))
   }
-  coerce(Image(
-    mime,
-    data,
+  term(mime, data, width, height, bytes, types.clip_fps(image))
+}
+
+/// a clip without a frame rate stays an Image, the shape earlier daemons wrote
+fn term(
+  mime: String,
+  data: Dynamic,
+  width: Int,
+  height: Int,
+  bytes: Int,
+  fps: Option(Float),
+) -> Dynamic {
+  let #(width, height, bytes) = #(
     dynamic.int(width),
     dynamic.int(height),
     dynamic.int(bytes),
-  ))
+  )
+  case fps {
+    None -> coerce(Image(mime, data, width, height, bytes))
+    Some(fps) ->
+      coerce(Clip(mime, data, width, height, bytes, ClipOptions(fps)))
+  }
 }
 
 /// Validate and decode every packed image, failing the whole list on malformed
@@ -91,11 +118,14 @@ pub fn load(
   packed: Dynamic,
   read: fn(String) -> Result(String, Nil),
 ) -> Result(types.Image, Nil) {
-  use #(mime, data, width, height, bytes) <- result.try(image_fields(packed))
+  use #(mime, data, width, height, bytes, options) <- result.try(image_fields(
+    packed,
+  ))
   use mime <- result.try(binary_text(mime))
   use width <- result.try(integer(width))
   use height <- result.try(integer(height))
   use bytes <- result.try(integer(bytes))
+  use fps <- result.try(clip_fps(options, mime))
   let max_size = types.max_encoded_bytes(mime)
   case term_codec.tagged(data) {
     Ok(#("stored_data", [hash, size])) ->
@@ -107,7 +137,8 @@ pub fn load(
           && size == 4 * { { bytes + 2 } / 3 }
         ->
           case bit_array.byte_size(<<hash:utf8>>) == 64 {
-            True -> Ok(stored(mime, hash, size, read, width, height, bytes))
+            True ->
+              Ok(stored(mime, hash, size, read, width, height, bytes, fps))
             False -> Error(Nil)
           }
         _, _ -> Error(Nil)
@@ -124,17 +155,36 @@ pub fn load(
           {
             True ->
               Ok(
-                coerce(Image(
+                coerce(term(
                   mime,
                   coerce(types.InlineData(data)),
-                  dynamic.int(width),
-                  dynamic.int(height),
-                  dynamic.int(bytes),
+                  width,
+                  height,
+                  bytes,
+                  fps,
                 )),
               )
             False -> Error(Nil)
           }
         Error(Nil) -> Error(Nil)
+      }
+  }
+}
+
+fn clip_fps(
+  options: Option(Dynamic),
+  mime: String,
+) -> Result(Option(Float), Nil) {
+  case options {
+    None -> Ok(None)
+    Some(options) ->
+      case term_codec.tagged(options), mime {
+        Ok(#("clip_options", [fps])), "video/" <> _ ->
+          case decode.run(fps, decode.float) {
+            Ok(fps) if fps >. 0.0 -> Ok(Some(fps))
+            _ -> Error(Nil)
+          }
+        _, _ -> Error(Nil)
       }
   }
 }
@@ -147,13 +197,15 @@ fn stored(
   width: Int,
   height: Int,
   bytes: Int,
+  fps: Option(Float),
 ) -> types.Image {
-  coerce(Image(
+  coerce(term(
     mime,
     coerce(types.StoredData(hash, size, fn() { read(hash) })),
-    dynamic.int(width),
-    dynamic.int(height),
-    dynamic.int(bytes),
+    width,
+    height,
+    bytes,
+    fps,
   ))
 }
 
@@ -202,7 +254,8 @@ fn store(
       {
         True -> {
           let hash = payload_hash(data)
-          #(stored(mime, hash, size, read, width, height, bytes), [
+          let fps = types.clip_fps(image)
+          #(stored(mime, hash, size, read, width, height, bytes, fps), [
             #(hash, data),
           ])
         }
@@ -287,6 +340,20 @@ fn transform(
     Ok(#("image", [mime, data, width, height, bytes])), _ ->
       case binary_text(mime), payload(data) {
         Ok(mime), Ok(payload) -> replace(#(mime, payload, width, height, bytes))
+        _, _ -> transform_elements(term, replace)
+      }
+    Ok(#("clip", [mime, data, width, height, bytes, options])), _ ->
+      case binary_text(mime), payload(data) {
+        Ok(mime), Ok(payload) -> {
+          use image <- result.try(
+            replace(#(mime, payload, width, height, bytes)),
+          )
+          use fields <- result.map(term_codec.tuple(image))
+          list_to_tuple([
+            tag_of("clip"),
+            ..list.append(list.drop(fields, 1), [options])
+          ])
+        }
         _, _ -> transform_elements(term, replace)
       }
     _, Ok(_) -> transform_elements(term, replace)
@@ -384,9 +451,8 @@ fn stored_hashes(images: Dynamic) -> List(String) {
   }
 }
 
-/// The hash of `{image, _, {stored_data, Hash, _}, _, _, _}`.
-fn stored_hash(image: Dynamic) -> Result(String, Nil) {
-  use #(_, data, _, _, _) <- result.try(image_fields(image))
+pub fn stored_hash(image: Dynamic) -> Result(String, Nil) {
+  use #(_, data, _, _, _, _) <- result.try(image_fields(image))
   case term_codec.tagged(data) {
     Ok(#("stored_data", [hash, _])) -> Ok(coerce(hash))
     _ -> Error(Nil)
@@ -416,13 +482,17 @@ pub fn elision_marker(text: String) -> String {
   text <> "\n[image elided and is no longer available]"
 }
 
-/// The fields of a 6-tuple tagged `image`.
 fn image_fields(
   value: Dynamic,
-) -> Result(#(Dynamic, Dynamic, Dynamic, Dynamic, Dynamic), Nil) {
+) -> Result(
+  #(Dynamic, Dynamic, Dynamic, Dynamic, Dynamic, Option(Dynamic)),
+  Nil,
+) {
   case term_codec.tagged(value) {
     Ok(#("image", [mime, data, width, height, bytes])) ->
-      Ok(#(mime, data, width, height, bytes))
+      Ok(#(mime, data, width, height, bytes, None))
+    Ok(#("clip", [mime, data, width, height, bytes, options])) ->
+      Ok(#(mime, data, width, height, bytes, Some(options)))
     _ -> Error(Nil)
   }
 }

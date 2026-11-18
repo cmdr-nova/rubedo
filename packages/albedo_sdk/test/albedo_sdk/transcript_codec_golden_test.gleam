@@ -16,6 +16,7 @@ import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
 import gleam/list
+import gleam/option
 import gleam/result
 import gleam/string
 
@@ -131,6 +132,126 @@ pub fn stored_images_read_lazily_test() -> Nil {
   assert reader() == Ok(payload)
 }
 
+pub fn clips_with_options_take_their_own_layout_test() -> Nil {
+  let golden = golden()
+  let plain = stored_clip()
+  let assert Ok(sampled) = types.with_fps(plain, option.Some(5.0))
+  let ref = #(atom.create("stored_data"), clip_hash(), 28)
+  let packed_plain =
+    transcript_codec.pack(types.ToolOutput("call_4", "shown", [plain]))
+  assert packed_plain
+    == term_codec.encode(#(
+      1,
+      #(atom.create("tool_output"), "call_4", "shown", [
+        #(atom.create("image"), "video/webm", ref, 0, 0, 20),
+      ]),
+    ))
+  let packed =
+    transcript_codec.pack(types.ToolOutput("call_4", "shown", [sampled]))
+  assert packed
+    == term_codec.encode(#(
+      1,
+      #(atom.create("tool_output"), "call_4", "shown", [
+        #(
+          atom.create("clip"),
+          "video/webm",
+          ref,
+          0,
+          0,
+          20,
+          #(atom.create("clip_options"), 5.0),
+        ),
+      ]),
+    ))
+  assert hex(packed) == value(golden, "pack.tool_clip_fps")
+  let assert Ok(types.ToolOutput(_, _, [loaded])) =
+    transcript_codec.unpack(packed, read)
+  assert types.clip_fps(loaded) == option.Some(5.0)
+  assert transcript_codec.pack(types.ToolOutput("call_4", "shown", [loaded]))
+    == packed
+  assert image_codec.hashes(packed) == [clip_hash()]
+  let assert Ok(#(_, _, [elided])) = transcript_codec.elide_tool_images(packed)
+  assert elided == clip_hash()
+}
+
+pub fn clip_options_that_cannot_hold_are_refused_test() -> Nil {
+  let ref = #(atom.create("stored_data"), clip_hash(), 28)
+  let row = fn(mime, options) {
+    term_codec.encode(#(
+      1,
+      #(atom.create("tool_output"), "call_5", "shown", [
+        #(atom.create("clip"), mime, ref, 0, 0, 20, options),
+      ]),
+    ))
+  }
+  let fps = fn(value) { coerce(#(atom.create("clip_options"), value)) }
+  assert transcript_codec.unpack(
+      row("video/webm", fps(dynamic.float(5.0))),
+      read,
+    )
+    != Error(Nil)
+  assert transcript_codec.unpack(
+      row("video/webm", fps(dynamic.float(0.0))),
+      read,
+    )
+    == Error(Nil)
+  assert transcript_codec.unpack(
+      row("audio/wav", fps(dynamic.float(5.0))),
+      read,
+    )
+    == Error(Nil)
+  assert transcript_codec.unpack(row("video/webm", fps(dynamic.int(5))), read)
+    == Error(Nil)
+  assert transcript_codec.unpack(row("video/webm", dynamic.float(5.0)), read)
+    == Error(Nil)
+}
+
+pub fn fingerprints_keep_a_clips_options_test() -> Nil {
+  let assert Ok(sampled) = types.with_fps(stored_clip(), option.Some(5.0))
+  let assert Ok(faster) = types.with_fps(stored_clip(), option.Some(10.0))
+  let canonical = fn(image) {
+    image_codec.canonical(types.ToolOutput("i", "t", [image]))
+  }
+  assert canonical(sampled) == canonical(sampled)
+  assert canonical(sampled) != canonical(faster)
+  assert canonical(sampled) != canonical(stored_clip())
+  assert canonical(sampled)
+    == coerce(
+      #(atom.create("tool_output"), "i", "t", [
+        #(
+          atom.create("clip"),
+          "video/webm",
+          #(atom.create("sha256"), clip_hash()),
+          0,
+          0,
+          20,
+          #(atom.create("clip_options"), 5.0),
+        ),
+      ]),
+    )
+}
+
+/// a 20-byte webm: an ebml header naming it, then a segment of padding.
+const clip = "GkXfo4dCgoR3ZWJtGFOAZ4PsgQA="
+
+fn stored_clip() -> types.Image {
+  let assert Ok(image) =
+    types.stored_image(
+      "video/webm",
+      clip_hash(),
+      28,
+      fn() { read(clip_hash()) },
+      0,
+      0,
+      20,
+    )
+  image
+}
+
+fn clip_hash() -> String {
+  digest.hex(digest.sha256(<<clip:utf8>>))
+}
+
 fn inputs() -> List(#(String, types.Input)) {
   let reasoning =
     dynamic.properties([
@@ -176,9 +297,10 @@ fn hash() -> String {
 }
 
 fn read(key: String) -> Result(String, Nil) {
-  case key == hash() {
-    True -> Ok(payload)
-    False -> Error(Nil)
+  case key == hash(), key == clip_hash() {
+    True, _ -> Ok(payload)
+    _, True -> Ok(clip)
+    _, _ -> Error(Nil)
   }
 }
 
