@@ -4,6 +4,7 @@ use arborium::Highlighter;
 use arborium_highlight::{FlatToken, spans_to_flat_tokens};
 use arborium_theme::highlights;
 use arborium_theme::theme::{Color, Theme};
+use std::borrow::Cow;
 
 /// Which grammar colored the file, or why none did.
 pub enum Language {
@@ -44,7 +45,15 @@ impl Colors {
             }
             Err(error) => return plain(Language::Failed(error.to_string())),
         };
-        let tokens = spans_to_flat_tokens(source, spans)
+        // Arborium trims trailing newlines when flattening tokens. Keep its
+        // byte limit past every span without changing what the grammar parsed.
+        let visible_end = source.trim_end_matches('\n').len();
+        let token_source = if spans.iter().any(|span| span.end as usize > visible_end) {
+            Cow::Owned(format!("{source} "))
+        } else {
+            Cow::Borrowed(source)
+        };
+        let tokens = spans_to_flat_tokens(&token_source, spans)
             .into_iter()
             .filter_map(|token| tag_color(theme, token.tag).map(|color| (token, color)))
             .collect();
@@ -96,4 +105,20 @@ fn tag_color(theme: &Theme, tag: &str) -> Option<Color> {
             .then(|| tag_color(theme, parent))
             .flatten()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn yaml_block_scalar_keeps_its_color_at_end_of_file() {
+        let theme = arborium_theme::theme::builtin::github_light();
+        let source = "k: |\n  é\n";
+        let colors = Colors::new(source, Some("yaml"), &theme);
+        let string_color = tag_color(&theme, "s").unwrap();
+
+        let scalar = "k: |\n  ".len();
+        assert_eq!(colors.cursor(scalar).at(scalar), string_color);
+    }
 }
