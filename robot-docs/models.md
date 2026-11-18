@@ -259,6 +259,10 @@ rejected model list preserves the previous facts and endpoints. Without them a
 model has no window to compact against, and a session inheriting its profile's
 level is refused (clients report the model as not accepted).
 
+Copilot ignores blank model IDs. When a hidden row and a selectable row share an
+ID after trimming whitespace and folding case, only selectable rows supply that
+model's facts and routes.
+
 Codex reads `codex-models.json` from the correctly encoded home path. If that
 file is absent, it checks the legacy path that treated UTF-8 bytes as Unicode
 codepoints and validates the cache before copying its bytes to the canonical

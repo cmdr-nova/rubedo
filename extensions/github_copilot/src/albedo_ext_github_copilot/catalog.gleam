@@ -27,6 +27,7 @@ import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/set
 import gleam/string
 
 pub const provider_name = "github-copilot"
@@ -145,10 +146,28 @@ fn models(
   ))
   case status {
     200 -> {
-      use ids <- result.map(chat_model_ids(body))
-      save_endpoints(home, access.session.endpoint, listed_endpoints(body))
-      save_facts(home, access.session.endpoint, listed_facts(body))
-      ids
+      use rows <- result.try(
+        json.parse_bits(body, decode.at(["data"], decode.list(decode.dynamic)))
+        |> result.replace_error("unexpected /models response shape"),
+      )
+      let #(selectable, hidden) =
+        list.filter_map(rows, model_row)
+        |> list.partition(fn(row) { usable_model(row.data) })
+      use <- bool.guard(
+        selectable == [],
+        Error("endpoint listed no chat models"),
+      )
+      let keys = list.map(selectable, fn(row) { row.key }) |> set.from_list
+      let described =
+        list.filter(hidden, fn(row) { !set.contains(keys, row.key) })
+        |> list.append(selectable)
+      save_endpoints(home, access.session.endpoint, listed_endpoints(described))
+      save_facts(home, access.session.endpoint, listed_facts(described))
+      Ok(
+        list.map(selectable, fn(row) { row.id })
+        |> list.sort(string.compare)
+        |> list.unique,
+      )
     }
     401 -> Error("GitHub Copilot refused the credential")
     _ -> Error("endpoint returned HTTP " <> int.to_string(status))
@@ -157,18 +176,14 @@ fn models(
 
 /// The endpoints each model is served on, by `wire.served_key`, as the list's
 /// `supported_endpoints` give them. A model whose row names none is left out.
-fn listed_endpoints(body: BitArray) -> Dict(String, List(String)) {
-  let row = {
-    use id <- decode.field("id", decode.string)
-    use endpoints <- decode.field(
-      "supported_endpoints",
-      decode.list(decode.string),
-    )
-    decode.success(#(wire.served_key(id), endpoints))
-  }
-  json.parse_bits(body, decode.at(["data"], decode.list(decode.dynamic)))
-  |> result.unwrap([])
-  |> list.filter_map(fn(item) { decode.run(item, row) })
+fn listed_endpoints(rows: List(ModelRow)) -> Dict(String, List(String)) {
+  list.filter_map(rows, fn(row) {
+    use endpoints <- result.map(decode.run(
+      row.data,
+      decode.at(["supported_endpoints"], decode.list(decode.string)),
+    ))
+    #(row.key, endpoints)
+  })
   |> dict.from_list
 }
 
@@ -220,19 +235,12 @@ fn facts_file(api: String) -> String {
 
 /// What each row states about its model, by `wire.served_key`. Rows that state
 /// nothing, or cannot be read, are left out.
-fn listed_facts(body: BitArray) -> Dict(String, Facts) {
-  json.parse_bits(body, decode.at(["data"], decode.list(decode.dynamic)))
-  |> result.unwrap([])
-  |> list.filter_map(listed_facts_row)
-  |> dict.from_list
+fn listed_facts(rows: List(ModelRow)) -> Dict(String, Facts) {
+  list.filter_map(rows, listed_facts_row) |> dict.from_list
 }
 
-fn listed_facts_row(item: Dynamic) -> Result(#(String, Facts), Nil) {
-  use id <- result.try(
-    decode.run(item, decode.at(["id"], decode.string))
-    |> result.replace_error(Nil),
-  )
-  use <- bool.guard(id == "", Error(Nil))
+fn listed_facts_row(row: ModelRow) -> Result(#(String, Facts), Nil) {
+  let item = row.data
   let facts =
     Facts(
       context_tokens: positive(item, [
@@ -245,7 +253,7 @@ fn listed_facts_row(item: Dynamic) -> Result(#(String, Facts), Nil) {
     )
   case facts == Facts(None, None, []) {
     True -> Error(Nil)
-    False -> Ok(#(wire.served_key(id), facts))
+    False -> Ok(#(row.key, facts))
   }
 }
 
@@ -261,31 +269,19 @@ fn texts(row: Dynamic, path: List(String)) -> List(String) {
   |> result.unwrap([])
 }
 
-/// The usable ids, sorted and deduplicated. Invalid JSON and a body without a
-/// `data` list are both refused as the wrong shape.
-fn chat_model_ids(body: BitArray) -> Result(List(String), String) {
-  use rows <- result.try(
-    json.parse_bits(body, decode.at(["data"], decode.list(decode.dynamic)))
-    |> result.replace_error("unexpected /models response shape"),
-  )
-  case
-    list.filter_map(rows, model_id) |> list.sort(string.compare) |> list.unique
-  {
-    [] -> Error("endpoint listed no chat models")
-    ids -> Ok(ids)
-  }
+type ModelRow {
+  ModelRow(id: String, key: String, data: Dynamic)
 }
 
-fn model_id(row: Dynamic) -> Result(String, Nil) {
-  // A disabled model or one that cannot call tools cannot run a session.
-  use <- bool.guard(!usable_model(row), Error(Nil))
+fn model_row(data: Dynamic) -> Result(ModelRow, Nil) {
   use id <- result.try(
-    decode.run(row, decode.at(["id"], decode.string))
+    decode.run(data, decode.at(["id"], decode.string))
     |> result.replace_error(Nil),
   )
-  case id {
+  let key = wire.served_key(id)
+  case key {
     "" -> Error(Nil)
-    _ -> Ok(id)
+    _ -> Ok(ModelRow(id, key, data))
   }
 }
 

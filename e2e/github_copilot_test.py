@@ -366,6 +366,18 @@ class GithubCopilotTests(unittest.TestCase):
         app, provider = self.start(
             LISTED_CHAT_MODEL, [text("from the list")], token="github-fixture-listed"
         )
+        provider.catalog = {
+            "data": [
+                *API_MODELS["data"],
+                {
+                    "id": " " + LISTED_CHAT_MODEL.upper() + " ",
+                    "policy": {"state": "disabled"},
+                    "supported_endpoints": ["/responses"],
+                    "capabilities": {"limits": {"max_context_window_tokens": 91000}},
+                },
+                {"id": " "},
+            ]
+        }
         # Until the list has been fetched the model's family decides; the
         # picker's fetch keeps what the list says each model is served on.
         with app.api(
@@ -374,8 +386,9 @@ class GithubCopilotTests(unittest.TestCase):
                 {"provider": "github-copilot", "endpoint": provider.url}
             )
         ) as response:
-            listed = [item["id"] for item in json.load(response)["items"]]
-        self.assertIn(LISTED_CHAT_MODEL, listed)
+            listed = {item["id"]: item for item in json.load(response)["items"]}
+        self.assertNotIn(" ", listed)
+        self.assertEqual(listed[LISTED_CHAT_MODEL]["default_context_tokens"], 256000)
 
         session = app.session()
         self.ask(app, session, "hello")
