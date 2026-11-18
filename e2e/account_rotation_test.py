@@ -427,8 +427,11 @@ class AccountRotationTest(unittest.TestCase):
         used = []
         sessions = [app.session(name=f"spread {index}") for index in range(3)]
         for session in sessions + sessions[:1]:
+            start = len(self.provider.requests)
             self.turn(app, session)
-            used.append(self.provider.requests[-1]["authorization"])
+            requests = self.provider.requests[start:]
+            self.assertEqual(len(requests), 1, f"expected one request for {session}")
+            used.append(requests[0]["authorization"])
         # Sessions take turns, and a session's later turns keep its key.
         self.assertEqual(used[0], used[2])
         self.assertNotEqual(used[0], used[1])
