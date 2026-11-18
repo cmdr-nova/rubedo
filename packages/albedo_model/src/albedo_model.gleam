@@ -69,8 +69,15 @@ const max_image_pixels = 40_000_000
 /// provider applies as a conversation grows, not the one for a lone image.
 /// `max_images` is how many one request may carry, when the provider says.
 /// `vision` is what a renderer needs to size images for the provider.
+/// `media` names the audio and video types (`clip_types`) it reads; it is
+/// sent no clip of any other type.
 pub type ImageLimits {
-  ImageLimits(max_edge: Int, max_images: Option(Int), vision: VisionProfile)
+  ImageLimits(
+    max_edge: Int,
+    max_images: Option(Int),
+    vision: VisionProfile,
+    media: List(String),
+  )
 }
 
 /// How a provider reads and carries images, beyond what it refuses:
@@ -101,7 +108,7 @@ pub const gemini_vision = VisionProfile(GeminiGeometry, False, 200)
 
 /// The bounds albedo itself validates images against, for a provider that
 /// states none of its own.
-pub const any_images = ImageLimits(max_image_edge, None, default_vision)
+pub const any_images = ImageLimits(max_image_edge, None, default_vision, [])
 
 /// Anthropic takes an 8000px image alone, but once a request carries more
 /// than 20 images every one of them, old turns and tool results included,
@@ -109,7 +116,119 @@ pub const any_images = ImageLimits(max_image_edge, None, default_vision)
 /// bound an image is held to from the start. A request carries at most 100.
 /// It is Anthropic's rule, so it follows the model family to every route.
 pub const anthropic_images =
-  ImageLimits(max_edge: 2000, max_images: Some(100), vision: anthropic_vision)
+  ImageLimits(
+    max_edge: 2000,
+    max_images: Some(100),
+    vision: anthropic_vision,
+    media: [],
+  )
+
+/// The audio and video types an image may hold besides pictures, as
+/// `albedo_image/clip` reads them from their containers.
+pub const clip_types = [
+  "audio/wav", "audio/mpeg", "audio/aac", "audio/flac", "audio/ogg", "audio/mp4",
+  "video/mp4", "video/webm",
+]
+
+/// Gemini reads every clip type inline.
+pub const gemini_clips = clip_types
+
+/// Chat Completions' `input_audio` takes WAV and MP3.
+pub const chat_audio = ["audio/wav", "audio/mpeg"]
+
+/// What an image holds: a picture, or an audio or video clip.
+pub type MediaKind {
+  Picture
+  Audio
+  Video
+}
+
+pub fn media_kind(image: Image) -> MediaKind {
+  case image.mime_type {
+    "audio/" <> _ -> Audio
+    "video/" <> _ -> Video
+    _ -> Picture
+  }
+}
+
+/// The text that introduces a tool result's attachments where a wire sends
+/// them after the result, naming clips once there are any.
+pub fn attached_label(images: List(Image)) -> String {
+  case list.all(images, fn(image) { media_kind(image) == Picture }) {
+    True -> "Tool result image:"
+    False -> "Tool result media:"
+  }
+}
+
+/// Why a provider held to `limits` refuses `image`: a picture over its edge,
+/// or a clip of a type it does not read. `None` when it takes it.
+pub fn media_refusal(limits: ImageLimits, image: Image) -> Option(String) {
+  case media_kind(image) {
+    Picture -> image_refusal(limits, image)
+    _ ->
+      case list.contains(limits.media, image.mime_type) {
+        True -> None
+        False -> Some("this model does not read " <> image.mime_type)
+      }
+  }
+}
+
+/// `input` as a provider held to `limits` reads it: every picture of a model
+/// that reads text only, and every clip it does not read, becomes a note in
+/// its message. The transcript keeps them for a model that reads them.
+pub fn readable_input(limits: ImageLimits, input: Input) -> Input {
+  case input {
+    UserImage(text, images) ->
+      case unreadable(limits, images) {
+        #(_, "") -> input
+        #([], note) -> User(text <> note)
+        #(kept, note) -> UserImage(text <> note, kept)
+      }
+    ToolOutput(id, output, images) ->
+      case unreadable(limits, images) {
+        #(_, "") -> input
+        #(kept, note) -> ToolOutput(id, output <> note, kept)
+      }
+    _ -> input
+  }
+}
+
+/// The images a provider held to `limits` reads, and the note that stands
+/// for the rest.
+fn unreadable(
+  limits: ImageLimits,
+  images: List(Image),
+) -> #(List(Image), String) {
+  let #(kept, dropped) =
+    list.partition(images, fn(image) {
+      case media_kind(image) {
+        Picture -> limits.max_images != Some(0)
+        _ -> list.contains(limits.media, image.mime_type)
+      }
+    })
+  let #(pictures, clips) =
+    list.partition(dropped, fn(image) { media_kind(image) == Picture })
+  let pictures_note = case pictures {
+    [] -> ""
+    _ ->
+      "\n["
+      <> int.to_string(list.length(pictures))
+      <> " image(s) omitted: this model reads text only]"
+  }
+  let clips_note = case clips {
+    [] -> ""
+    _ ->
+      "\n["
+      <> int.to_string(list.length(clips))
+      <> " clip(s) omitted: this model does not read "
+      <> string.join(
+        list.unique(list.map(clips, fn(clip) { clip.mime_type })),
+        ", ",
+      )
+      <> "]"
+  }
+  #(kept, pictures_note <> clips_note)
+}
 
 /// Why a provider held to `limits` refuses `image`, or `None` when it takes it.
 pub fn image_refusal(limits: ImageLimits, image: Image) -> Option(String) {
@@ -128,8 +247,10 @@ pub fn image_refusal(limits: ImageLimits, image: Image) -> Option(String) {
   }
 }
 
-/// A bounded, header-validated image. The daemon revalidates decoded bytes before
-/// constructing this value; dimensions are display metadata, not decode proof.
+/// A bounded, header-validated image: a picture, or an audio or video clip
+/// (`media_kind`), which has no dimensions. The daemon revalidates decoded
+/// bytes before constructing this value; dimensions are display metadata, not
+/// decode proof.
 pub opaque type Image {
   Image(mime_type: String, data: ImageData, width: Int, height: Int, bytes: Int)
 }
@@ -164,6 +285,7 @@ pub fn image(
 
 /// The validity contract of `image` and `stored_image`: an allowed MIME type,
 /// a nonempty bounded payload, bounded dimensions, and a bounded byte count.
+/// A clip has no dimensions, so its width and height are 0.
 fn image_error(
   mime_type: String,
   payload: Bool,
@@ -171,19 +293,29 @@ fn image_error(
   height: Int,
   bytes: Int,
 ) -> Result(Nil, Error) {
+  let clip = list.contains(clip_types, mime_type)
+  let dimensions = case clip {
+    True -> width == 0 && height == 0
+    False ->
+      width > 0
+      && height > 0
+      && width <= max_image_edge
+      && height <= max_image_edge
+      && width * height <= max_image_pixels
+  }
   case
     mime_type == "image/png"
     || mime_type == "image/jpeg"
-    || mime_type == "image/webp",
+    || mime_type == "image/webp"
+    || clip,
     payload,
-    width > 0
-    && height > 0
-    && width <= max_image_edge
-    && height <= max_image_edge
-    && width * height <= max_image_pixels,
+    dimensions,
     bytes > 0 && bytes <= max_image_bytes
   {
-    False, _, _, _ -> Error(InvalidRequest("image must be PNG, JPEG, or WebP"))
+    False, _, _, _ ->
+      Error(InvalidRequest(
+        "image must be PNG, JPEG, or WebP, or a clip of a type albedo carries",
+      ))
     _, False, _, _ -> Error(InvalidRequest("invalid image payload size"))
     _, _, False, _ -> Error(InvalidRequest("invalid image dimensions"))
     _, _, _, False -> Error(InvalidRequest("invalid decoded image size"))

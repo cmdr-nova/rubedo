@@ -29,6 +29,7 @@ import albedo_env
 import albedo_model as types
 import albedo_model/size
 import albedo_process
+import albedo_process/memo
 import albedo_protect
 import albedo_sdk/command
 import albedo_sdk/compaction
@@ -2618,7 +2619,19 @@ pub fn upstream(
       )
     False -> upstream
   }
-  case edge {
+  let upstream =
+    extension.Upstream(
+      ..upstream,
+      images: types.ImageLimits(
+        ..upstream.images,
+        media: read_media(
+          info,
+          upstream.images.media,
+          upstream.endpoint <> "\n" <> model,
+        ),
+      ),
+    )
+  let upstream = case edge {
     None -> upstream
     Some(edge) ->
       extension.Upstream(
@@ -2629,6 +2642,61 @@ pub fn upstream(
         ),
       )
   }
+  readable_requests(upstream)
+}
+
+/// a model missing from the catalog keeps its last clip types, not none.
+fn read_media(
+  info: Option(extension.ModelInfo),
+  media: List(String),
+  route: String,
+) -> List(String) {
+  case info {
+    None ->
+      memo.get(media_read(), route)
+      |> result.unwrap([])
+      |> list.filter(list.contains(media, _))
+    Some(info) -> {
+      let read =
+        list.filter(media, fn(mime) {
+          case mime {
+            "audio/" <> _ -> list.contains(info.input_modalities, "audio")
+            "video/" <> _ -> list.contains(info.input_modalities, "video")
+            _ -> False
+          }
+        })
+      memo.put_for(media_read(), route, read, media_read_ms)
+      read
+    }
+  }
+}
+
+fn media_read() -> memo.Memo(List(String)) {
+  memo.new("runtime/media_read", decode.list(decode.string))
+}
+
+/// longer than a model can stay out of the catalog.
+const media_read_ms = 604_800_000
+
+/// Every request leaves without what the upstream cannot read, whoever built
+/// it, so a clip in history never reaches a model that would refuse it.
+fn readable_requests(upstream: extension.Upstream) -> extension.Upstream {
+  let limits = upstream.images
+  let readable = fn(request: types.Request) {
+    types.Request(
+      ..request,
+      input: list.map(request.input, types.readable_input(limits, _)),
+    )
+  }
+  extension.Upstream(
+    ..upstream,
+    stream: fn(request, on_event) {
+      upstream.stream(readable(request), on_event)
+    },
+    count: option.map(upstream.count, fn(count) {
+      fn(request) { count(readable(request)) }
+    }),
+  )
 }
 
 fn capacity(info: Option(extension.ModelInfo)) -> Option(compaction.Capacity) {

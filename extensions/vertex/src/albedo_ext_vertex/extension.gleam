@@ -74,7 +74,12 @@ fn resolve(
       explain,
       fn() { None },
       fn(_) { [] },
-      types.ImageLimits(types.max_image_edge, None, types.gemini_vision),
+      types.ImageLimits(
+        types.max_image_edge,
+        None,
+        types.gemini_vision,
+        types.gemini_clips,
+      ),
       extension.NoCeiling,
       None,
       Some(fn(request) {

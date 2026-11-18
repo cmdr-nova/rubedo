@@ -4933,9 +4933,9 @@ fn family_closed(state: State) -> Result(Bool, String) {
   families.closed(storage.host(runtime.ledger(state.host)), state.info.id)
 }
 
-/// Why the session's provider would refuse one of the submission's images,
-/// so it is turned away before the transcript keeps it rather than failing
-/// every request after.
+/// Why the session's provider would refuse one of the submission's images or
+/// clips, so it is turned away before the transcript keeps it rather than
+/// failing every request after.
 fn refused_image(
   state: State,
   submission: Submission,
@@ -4949,7 +4949,7 @@ fn refused_image(
         Ok(#(state, client)) -> #(
           state,
           list.find_map(images, fn(image) {
-            types.image_refusal(client.images, image) |> option.to_result(Nil)
+            types.media_refusal(client.images, image) |> option.to_result(Nil)
           })
             |> option.from_result,
         )

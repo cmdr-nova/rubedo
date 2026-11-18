@@ -321,9 +321,19 @@ fn crude_input(input: types.Input) -> Int {
 
 fn crude_images(images: List(types.Image)) -> Int {
   list.fold(images, 0, fn(sum, image) {
-    let #(_, width, height, _) = types.image_meta(image)
-    sum + 20 + image_tiles(width, height)
+    let #(_, width, height, bytes) = types.image_meta(image)
+    case types.media_kind(image) {
+      types.Picture -> sum + 20 + image_tiles(width, height)
+      _ -> sum + 20 + clip_tokens(bytes)
+    }
   })
+}
+
+// A clip's tokens follow its duration, which its header does not give.
+// Gemini counts 32 a second of audio and about 300 of video; a token per 400
+// bytes sits between compressed speech and a lightly compressed video.
+fn clip_tokens(bytes: Int) -> Int {
+  bytes / 400
 }
 
 fn image_tiles(width: Int, height: Int) -> Int {

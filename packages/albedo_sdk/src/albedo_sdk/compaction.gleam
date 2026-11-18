@@ -1129,12 +1129,16 @@ fn render_replay(item: types.ReplayItem) -> String {
 
 fn describe_image(image: types.Image) -> String {
   let #(mime, width, height, bytes) = types.image_meta(image)
-  "image "
-  <> mime
-  <> " "
-  <> int.to_string(width)
-  <> "x"
-  <> int.to_string(height)
+  case types.media_kind(image) {
+    types.Picture ->
+      "image "
+      <> mime
+      <> " "
+      <> int.to_string(width)
+      <> "x"
+      <> int.to_string(height)
+    _ -> "clip " <> mime
+  }
   <> ", "
   <> int.to_string(bytes)
   <> " bytes"

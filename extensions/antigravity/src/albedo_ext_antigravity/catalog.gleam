@@ -365,9 +365,11 @@ pub fn lookup_in(home: String, id: String) -> Option(extension.ModelInfo) {
         |> option.then(fn(model) { base_display_name(model.name) }),
       context_tokens: Some(variant.context_tokens),
       max_output_tokens: Some(variant.max_output_tokens),
-      input_modalities: case variant.images {
-        True -> ["text", "image"]
-        False -> ["text"]
+      // discovery only names images. audio and video are listed by hand.
+      input_modalities: case variant.images, family(variant) {
+        False, _ -> ["text"]
+        True, family.Gemini -> ["text", "image", "audio", "video"]
+        True, _ -> ["text", "image"]
       },
       endpoint: Some(endpoint),
       source: "antigravity model discovery cached in " <> home,

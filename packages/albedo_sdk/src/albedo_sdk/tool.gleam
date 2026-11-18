@@ -150,10 +150,10 @@ fn arguments_text(arguments: String) -> String {
 fn image_description(image: types.Image) -> String {
   let #(mime, width, height, _) = types.image_meta(image)
   mime
-  <> " "
-  <> int.to_string(width)
-  <> "x"
-  <> int.to_string(height)
+  <> case types.media_kind(image) {
+    types.Picture -> " " <> int.to_string(width) <> "x" <> int.to_string(height)
+    _ -> " clip"
+  }
   <> " #"
   <> scalars.take(types.image_identity(image), 8)
 }

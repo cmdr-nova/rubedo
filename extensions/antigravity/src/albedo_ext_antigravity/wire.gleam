@@ -257,24 +257,33 @@ fn add(
         "", [_, ..] -> "(see attached image)"
         _, _ -> output
       }
-      let nested = images != [] && catalog.images_in_tool_results(model)
+      // function responses only nest pictures. clips follow as user parts.
+      let #(pictures, clips) =
+        list.partition(images, fn(image) {
+          types.media_kind(image) == types.Picture
+        })
+      let nested = pictures != [] && catalog.images_in_tool_results(model)
       let response =
         [
           #("name", json.string(name)),
           #("response", json.object([#("output", json.string(text))])),
         ]
         |> when(catalog.correlates_calls(model), #("id", json.string(id)))
-        |> when(nested, #("parts", json.array(images, inline)))
+        |> when(nested, #("parts", json.array(pictures, inline)))
       let history =
         push(history, "user", [
           json.object([#("functionResponse", json.object(response))]),
         ])
-      Ok(case images, nested {
-        [], _ | _, True -> history
-        _, False ->
+      let following = case nested {
+        True -> clips
+        False -> images
+      }
+      Ok(case following {
+        [] -> history
+        _ ->
           push(history, "user", [
-            text_part("Tool result image:"),
-            ..list.map(images, inline)
+            text_part(types.attached_label(following)),
+            ..list.map(following, inline)
           ])
       })
     }

@@ -298,7 +298,32 @@ fn text_part(protocol: Protocol, text: String) -> Json {
   json.object([#("type", json.string(kind)), #("text", json.string(text))])
 }
 
+/// input_audio takes only wav and mp3. other clips become a note here
 fn image_part(protocol: Protocol, image: types.Image) -> Json {
+  let #(mime_type, _, _, _) = types.image_meta(image)
+  case types.media_kind(image), protocol, mime_type {
+    types.Picture, _, _ -> picture_part(protocol, image)
+    _, ChatCompletions, "audio/wav" -> audio_part(image, "wav")
+    _, ChatCompletions, "audio/mpeg" -> audio_part(image, "mp3")
+    _, _, _ ->
+      text_part(protocol, "[" <> mime_type <> " clip omitted: not sent here]")
+  }
+}
+
+fn audio_part(image: types.Image, format: String) -> Json {
+  json.object([
+    #("type", json.string("input_audio")),
+    #(
+      "input_audio",
+      json.object([
+        #("data", types.base64_string(types.image_data(image))),
+        #("format", json.string(format)),
+      ]),
+    ),
+  ])
+}
+
+fn picture_part(protocol: Protocol, image: types.Image) -> Json {
   let #(mime_type, _, _, _) = types.image_meta(image)
   let url = data_url(mime_type, types.image_data(image))
   case protocol {

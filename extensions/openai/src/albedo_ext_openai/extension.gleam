@@ -151,6 +151,10 @@ fn resolve(
         int.min(config.image_edge, types.max_image_edge),
         None,
         vision_profile(connection.client.base_url),
+        case connection.client.protocol {
+          types.ChatCompletions -> types.chat_audio
+          types.Responses -> []
+        },
       ),
       output: output_ceiling(connection.client.base_url),
       count: case connection.client.protocol {

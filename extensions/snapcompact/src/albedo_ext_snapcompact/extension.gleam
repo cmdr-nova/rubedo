@@ -871,15 +871,19 @@ fn image_notes(images: List(types.Image)) -> String {
 }
 
 fn image_note(image: types.Image) -> String {
-  let #(_, width, height, _) = types.image_meta(image)
-  let hash = image_hash(image)
-  "[image "
-  <> scalars.take(hash, 8)
-  <> " "
-  <> int.to_string(width)
-  <> "x"
-  <> int.to_string(height)
-  <> "]"
+  let #(mime, width, height, _) = types.image_meta(image)
+  let hash = scalars.take(image_hash(image), 8)
+  case types.media_kind(image) {
+    types.Picture ->
+      "[image "
+      <> hash
+      <> " "
+      <> int.to_string(width)
+      <> "x"
+      <> int.to_string(height)
+      <> "]"
+    _ -> "[clip " <> hash <> " " <> mime <> "]"
+  }
 }
 
 fn image_hash(image: types.Image) -> String {

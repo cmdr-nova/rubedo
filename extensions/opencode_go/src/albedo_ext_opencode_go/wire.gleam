@@ -85,6 +85,15 @@ pub fn route(model: String) -> Route {
   }
 }
 
+/// what the route takes; the model's catalog still has to say it reads them
+pub fn media(model: String) -> List(String) {
+  case route(model) {
+    GeminiRoute -> types.gemini_clips
+    ChatRoute -> types.chat_audio
+    ResponsesRoute | MessagesRoute -> []
+  }
+}
+
 /// Send a request using the route and reducer selected for its model.
 pub fn stream(
   client: Client,

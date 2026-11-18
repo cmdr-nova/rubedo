@@ -1998,33 +1998,15 @@ fn readable(
   instructions: String,
   history: List(types.Input),
 ) -> #(String, List(types.Input)) {
+  let history = list.map(history, types.readable_input(images, _))
   case images.max_images {
-    Some(0) -> #(
-      instructions <> "\n\n" <> text_only,
-      list.map(history, without_images),
-    )
+    Some(0) -> #(instructions <> "\n\n" <> text_only, history)
     _ -> #(instructions, history)
   }
 }
 
 const text_only =
   "This model reads text only, so no image reaches it: show_image, view_diff and view_code raise, and screenshots come back without the picture. Review changes with `git diff` and read code with files.read instead."
-
-fn without_images(input: types.Input) -> types.Input {
-  case input {
-    types.UserImage(text, [_, ..] as images) ->
-      types.User(text <> omitted_images(images))
-    types.ToolOutput(id, output, [_, ..] as images) ->
-      types.ToolOutput(id, output <> omitted_images(images), [])
-    _ -> input
-  }
-}
-
-fn omitted_images(images: List(types.Image)) -> String {
-  "\n["
-  <> int.to_string(list.length(images))
-  <> " image(s) omitted: this model reads text only]"
-}
 
 fn request_entries(
   entries: List(transcript.Entry),
@@ -2040,10 +2022,7 @@ fn request_entries(
         cells,
       )
     })
-  case images.max_images {
-    Some(0) -> list.map(stamped, without_images)
-    _ -> stamped
-  }
+  list.map(stamped, types.readable_input(images, _))
 }
 
 fn request_for(

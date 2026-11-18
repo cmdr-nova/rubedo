@@ -225,7 +225,8 @@ fn rows(
 
 fn row_images(row: transcript.SourcedEntry) -> List(types.Image) {
   case row.entry.input {
-    types.UserImage(_, images) | types.ToolOutput(_, _, images) -> images
+    types.UserImage(_, images) | types.ToolOutput(_, _, images) ->
+      list.filter(images, fn(image) { types.media_kind(image) == types.Picture })
     _ -> []
   }
 }

@@ -299,7 +299,7 @@ fn add(history: History, input: Input) -> Result(History, Error) {
         [] -> history
         _ ->
           push(history, "user", [
-            text_part("Tool result image:"),
+            text_part(types.attached_label(images)),
             ..list.map(images, inline_part)
           ])
       })
