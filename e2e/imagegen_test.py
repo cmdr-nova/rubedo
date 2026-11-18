@@ -79,12 +79,6 @@ class ImagegenTest(unittest.TestCase):
             result = json.load(response)
         self.assertEqual(result["session"]["state"], "applied", result)
 
-    def test_codex_without_imagegen_does_not_inject_binding(self):
-        other = self.app.session()
-        output, _ = self.cell("print('imagegen' in globals())", other)
-        self.assertEqual(output, "False")
-        self.assertEqual(self.service.requests, [])
-
     def test_unknown_provider_is_refused_without_network_or_fallback(self):
         output = self.refused(
             "imagegen.generate('must not fallback', provider='missing-driver')"

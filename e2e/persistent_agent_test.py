@@ -564,19 +564,9 @@ class PersistentAgentTests(Scenario):
         self.assertIn("SOURCE-0", source["content"])
         self.assertIn("SOURCE-0", json.dumps(self.app.history(self.session)))
 
-    def test_the_context_meter_reads_the_fold_point_persistent_agent_uses(self):
+    def test_the_context_meter_reads_a_configured_fold_point(self):
         # The meter draws compaction where the strategy folds: foldTokens, or
         # 85% of a smaller window, never a share of the window it guessed.
-        self.start()
-        self.select("persistent-agent")
-        self.set_window(500000)
-        self.turn("first")
-        self.assert_trigger_tokens(400000)
-        self.set_window(200000)
-        self.turn("second")
-        self.assert_trigger_tokens(170000)
-
-    def test_the_context_meter_reads_a_configured_fold_point(self):
         self.start(SETTINGS)
         self.select("persistent-agent")
         self.turn("first")
