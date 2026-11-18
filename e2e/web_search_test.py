@@ -10,6 +10,7 @@ The order and the Exa key are global settings, so each scenario has its own
 daemon."""
 
 import ast
+from concurrent.futures import ThreadPoolExecutor
 import json
 import threading
 import unittest
@@ -242,6 +243,25 @@ class WebSearchTests(unittest.TestCase):
         self.assertEqual(names[:2], ["exa", "perplexity"])
         self.assertEqual(len(names), len(set(names)), names)
         self.assertEqual([row["id"] for row in page["rows"]], names)
+
+    def test_simultaneous_toggles_both_take_effect(self):
+        app = self.start([])
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            for _ in range(16):
+                ready = threading.Barrier(2)
+
+                def toggle():
+                    ready.wait(timeout=5)
+                    return self.change(app, "exa", "toggle")["enabled"]
+
+                first, second = (pool.submit(toggle) for _ in range(2))
+                self.assertEqual(
+                    sorted((first.result(), second.result())), [False, True]
+                )
+
+        providers, _ = self.providers(app)
+        exa = next(row for row in providers if row["name"] == "exa")
+        self.assertTrue(exa["enabled"])
 
     def test_page_reorders_and_turns_off_providers(self):
         app = self.start([FAILING])

@@ -28,13 +28,13 @@ pub fn dispatch(
     daemon.searches()
     |> result.map_error(api.Failure(503, "settings_failed", _)),
   )
-  use ranked <- result.try(
-    order.load()
-    |> result.map(order.ranked(providers, _))
-    |> result.map_error(fn(error) { api.Failure(503, "settings_failed", error) }),
-  )
   case req.method, path {
     Get, ["providers"] -> {
+      use ranked <- result.try(
+        order.load()
+        |> result.map(order.ranked(providers, _))
+        |> result.map_error(api.Failure(503, "settings_failed", _)),
+      )
       let entries = list.index_map(ranked, fn(entry, index) { #(entry, index) })
       use client_page <- result.try(
         page(entries)
@@ -65,7 +65,7 @@ pub fn dispatch(
         }),
       )
       use changed <- result.try(
-        order.apply(ranked, name, change)
+        order.apply(providers, name, change)
         |> result.map_error(fn(refusal) {
           case refusal {
             order.Unknown ->

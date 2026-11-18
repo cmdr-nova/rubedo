@@ -80,29 +80,37 @@ pub fn tried(ranked: List(Ranked)) -> List(web_search.Provider) {
   |> list.map(fn(entry) { entry.provider })
 }
 
-/// `ranked` after `change` to the provider called `name`, saved.
+/// Apply one change against the saved preference under the settings lock.
 pub fn apply(
-  ranked: List(Ranked),
+  providers: List(web_search.Provider),
   name: String,
   change: Change,
 ) -> Result(List(Ranked), Refusal) {
-  use index <- result.try(
-    list.index_map(ranked, fn(entry, index) { #(entry.provider.name, index) })
-    |> list.key_find(name)
+  use _ <- result.try(
+    list.find(providers, fn(provider) { provider.name == name })
     |> result.replace_error(Unknown),
   )
-  let changed = case change {
-    Up -> swap(ranked, index - 1)
-    Down -> swap(ranked, index)
-    Toggle ->
-      list.map(ranked, fn(entry) {
-        case entry.provider.name == name {
-          True -> Ranked(..entry, on: !entry.on)
-          False -> entry
-        }
-      })
-  }
-  save(changed) |> result.map_error(Unsaved) |> result.replace(changed)
+  settings.update(section(), encode, fn(prior) {
+    let current = ranked(providers, prior)
+    let index =
+      current
+      |> list.take_while(fn(entry) { entry.provider.name != name })
+      |> list.length
+    let changed = case change {
+      Up -> swap(current, index - 1)
+      Down -> swap(current, index)
+      Toggle ->
+        list.map(current, fn(entry) {
+          case entry.provider.name == name {
+            True -> Ranked(..entry, on: !entry.on)
+            False -> entry
+          }
+        })
+    }
+    Ok(preference_for(prior, changed))
+  })
+  |> result.map(ranked(providers, _))
+  |> result.map_error(Unsaved)
 }
 
 /// `ranked` with the entries at `index` and `index + 1` traded places; the
@@ -115,19 +123,16 @@ fn swap(ranked: List(Ranked), index: Int) -> List(Ranked) {
   }
 }
 
-fn save(ranked: List(Ranked)) -> Result(Nil, String) {
+fn preference_for(prior: Preference, ranked: List(Ranked)) -> Preference {
   let names = list.map(ranked, fn(entry) { entry.provider.name })
-  settings.update(section(), encode, fn(prior) {
-    let order = replace_visible(prior.order, names, names)
-    let hidden_off =
-      list.filter(prior.off, fn(name) { !list.contains(names, name) })
-    let selected_off =
-      ranked
-      |> list.filter(fn(entry) { !entry.on })
-      |> list.map(fn(entry) { entry.provider.name })
-    Ok(Preference(order, list.append(hidden_off, selected_off)))
-  })
-  |> result.replace(Nil)
+  let order = replace_visible(prior.order, names, names)
+  let hidden_off =
+    list.filter(prior.off, fn(name) { !list.contains(names, name) })
+  let selected_off =
+    ranked
+    |> list.filter(fn(entry) { !entry.on })
+    |> list.map(fn(entry) { entry.provider.name })
+  Preference(order, list.append(hidden_off, selected_off))
 }
 
 fn encode(preference: Preference) -> List(settings.Edit) {
@@ -137,8 +142,8 @@ fn encode(preference: Preference) -> List(settings.Edit) {
   ]
 }
 
-// Replace only visible slots in the fresh saved order. The caller's ranked
-// selection can be stale; hidden providers keep their positions and exclusions.
+// Replace visible slots in the saved order. Hidden providers keep their
+// positions.
 fn replace_visible(
   prior: List(String),
   remaining: List(String),
