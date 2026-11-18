@@ -275,10 +275,6 @@ cat <<'RC'
             self.assertEqual(change["prepend"]["PATH"], "/shell/bin")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class SelfExclusionTest(unittest.TestCase):
     """A shim that does not recognise its own directory on PATH runs itself
     forever. A symlinked home spells that directory two ways: PATH names
@@ -339,3 +335,7 @@ class SelfExclusionTest(unittest.TestCase):
 
     def test_the_python_shim_skips_its_own_directory_under_another_name(self):
         self.assertIn("REAL-NIX --version", self.run_shim())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -6,7 +6,6 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
-import contextlib
 import os
 import shutil
 import sys
@@ -20,8 +19,9 @@ sys.path.insert(0, str(ROOT / "python"))
 
 from albedo_plugins.browser import spawn, render, one  # noqa: E402
 from albedo_plugins.browser.errors import NotActionable  # noqa: E402
-from albedo_plugins.browser import hooks, paths  # noqa: E402
-from albedo_plugins.browser.launch import OwnedChrome, _command  # noqa: E402
+from albedo_plugins.browser import paths  # noqa: E402
+from albedo_plugins.browser.launch import _command  # noqa: E402
+from remote_kernel_test import OwnerChannel  # noqa: E402
 
 
 class BrowserIntegrationTest(unittest.IsolatedAsyncioTestCase):
@@ -224,25 +224,26 @@ class ScreenshotCacheTest(unittest.TestCase):
 class BookkeepingTest(unittest.TestCase):
     """The browser's own files stay out of a cell's file-change trace."""
 
-    def test_profile_setup_runs_unobserved(self):
-        entered: list[bool] = []
-        original = hooks.unobserved
-
-        @contextlib.contextmanager
-        def unobserved():
-            entered.append(True)
-            yield
-
-        hooks.unobserved = unobserved
-        try:
-            chrome = OwnedChrome(None)
-            try:
-                self.assertTrue(entered)
-                self.assertTrue((chrome.profile / ".albedo-browser-profile").exists())
-            finally:
-                chrome._release()
-        finally:
-            hooks.unobserved = original
+    def test_profile_setup_leaves_no_change_in_the_cells_trace(self):
+        channel = OwnerChannel(["browser"])
+        self.addCleanup(channel.close)
+        self.assertEqual(channel.recv()["type"], "ready")
+        channel.send(
+            {
+                "type": "execute",
+                "id": "profile",
+                "code": (
+                    "from albedo_plugins.browser.launch import OwnedChrome\n"
+                    "OwnedChrome('profile')._release()\n"
+                    "open('note.txt', 'w').write('x')\n"
+                ),
+            }
+        )
+        trace = channel.wait_for(
+            lambda f: f["type"] == "trace" and f["id"] == "profile"
+        )
+        changed = [Path(change["path"]).name for change in trace["trace"]["changes"]]
+        self.assertEqual(changed, ["note.txt"])
 
 
 if __name__ == "__main__":

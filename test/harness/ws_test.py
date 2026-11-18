@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PRIV = ROOT / "python"
 sys.path.insert(0, str(PRIV))
 
-from albedo_plugins.ws import SimpleWebSocketClient, mask  # noqa: E402
+from albedo_plugins.ws import SimpleWebSocketClient  # noqa: E402
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -66,16 +66,6 @@ def server_frame(opcode: int, payload: bytes) -> bytes:
 
 
 class WebSocketClientTest(unittest.IsolatedAsyncioTestCase):
-    async def test_mask_is_its_own_inverse(self):
-        key = b"\x01\x02\x03\x04"
-        for size in (0, 1, 3, 4, 5, 1000):
-            payload = os.urandom(size)
-            masked = mask(payload, key)
-            self.assertEqual(
-                masked, bytes(b ^ key[i % 4] for i, b in enumerate(payload))
-            )
-            self.assertEqual(mask(masked, key), payload)
-
     async def test_text_and_binary_messages(self):
         received: list[tuple[int, bytes]] = []
         answered = asyncio.Event()

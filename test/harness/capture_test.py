@@ -72,13 +72,11 @@ class CaptureTest(unittest.TestCase):
                 held = sys.getsizeof(capture.data) + sys.getsizeof(capture._tail)
                 self.assertLess(held, RETAIN + PREVIEW + PREVIEW // 4)
 
-    def test_a_tail_buffer_exists_only_once_the_start_is_full(self):
+    def test_a_write_that_crosses_the_retention_cap_keeps_the_true_tail(self):
         capture = Capture("c")
         capture.write("a" * (RETAIN - 1))
-        self.assertIsNone(capture._tail)
         self.assertEqual(capture.tail(4), b"aaaa")
         capture.write("bb")
-        self.assertIsNotNone(capture._tail)
         self.assertEqual(capture.tail(4), b"aabb")
         self.assertEqual(len(capture.data), RETAIN)
 

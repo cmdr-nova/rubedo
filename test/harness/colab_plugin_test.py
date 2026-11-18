@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import socket
 import sys
 import tempfile
 import threading
@@ -383,14 +384,14 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
         (Path(self.home) / ".ssh" / "id_ed25519.pub").write_text(
             "ssh-ed25519 AAAA test"
         )
-        live = instance(url="https://vm", token="secret")
+        with socket.socket() as closed:
+            closed.bind(("127.0.0.1", 0))
+            url = f"http://127.0.0.1:{closed.getsockname()[1]}"
+        live = instance(url=url, token="secret")
         original = colab.RemoteError("original")
         with (
             patch.object(colab, "instances", AsyncMock(return_value=[live])),
             patch.object(colab.remote, "connect", AsyncMock(side_effect=original)),
-            patch.object(
-                colab, "_ssh_session_occupied", side_effect=OSError("probe failure")
-            ),
         ):
             with self.assertRaises(colab.RemoteError) as caught:
                 await colab.connect(live)
@@ -400,14 +401,16 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
         (Path(self.home) / ".ssh" / "id_ed25519.pub").write_text(
             "ssh-ed25519 AAAA test"
         )
-        live = instance(url="https://vm", token="secret")
-        with (
-            patch.object(colab, "instances", AsyncMock(return_value=[live])),
-            patch.object(colab.remote, "connect", AsyncMock(return_value="connection")),
-            patch.object(colab, "_ssh_session_occupied") as probe,
-        ):
-            self.assertEqual(await colab.connect(live), "connection")
-        probe.assert_not_called()
+        with runtime_proxy(101, b"") as (url, requests):
+            live = instance(url=url, token="secret")
+            with (
+                patch.object(colab, "instances", AsyncMock(return_value=[live])),
+                patch.object(
+                    colab.remote, "connect", AsyncMock(return_value="connection")
+                ),
+            ):
+                self.assertEqual(await colab.connect(live), "connection")
+        self.assertEqual(requests, [])
 
     async def test_runtime_helpers_refresh_and_quote_paths_without_ssh(self):
         response = {"type": "file", "content": "hello"}

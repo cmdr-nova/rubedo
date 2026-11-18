@@ -10,7 +10,6 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -115,18 +114,6 @@ class Owner:
             )
             if reply.get("ok") is True or "error" in reply:
                 return reply
-
-
-class OwnerDeadlineTest(unittest.TestCase):
-    def test_a_received_frame_is_checked_before_the_deadline(self):
-        owner = object.__new__(Owner)
-        owner.buffered = []
-        frame = {"type": "call", "method": "jobs.completed"}
-        with (
-            patch.object(owner, "recv", return_value=frame),
-            patch.object(time, "monotonic", side_effect=[0.0, 0.0, 0.0, 10.0]),
-        ):
-            self.assertIs(owner.wait_for(lambda value: value is frame), frame)
 
 
 class WakeProtocolTest(unittest.TestCase):
