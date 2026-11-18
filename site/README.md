@@ -23,5 +23,11 @@ documentation background. The pages follow the system's light or dark theme. The
 landing page uses Paper Mono under the [OFL](fonts/OFL.txt) and still images
 when JavaScript is off.
 
-Deploy with `wispctl deploy okami.mom --path site --site albedo --yes` from the
-repository root. The `albedo.sh` domain points at the `albedo` site.
+[The docs workflow](../.tangled/workflows/docs.yml) does this on every push to
+`main`: it runs [`test/docs_drift.py`](../test/docs_drift.py), which checks the
+links, commands, flags, defaults and paths the pages name against the tree,
+builds the site, and deploys it when the repository has a `WISPCTL_APP_PASSWORD`
+secret. To deploy by hand, run
+`wispctl deploy okami.mom --path site --site albedo --yes` from the repository
+root. [`.wispignore`](.wispignore) keeps the sources and `node_modules` out of
+the deploy. The `albedo.sh` domain points at the `albedo` site.
