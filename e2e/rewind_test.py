@@ -9,7 +9,7 @@ import sqlite3
 import urllib.error
 import urllib.parse
 
-from harness import Provider, operation_id, text
+from harness import Albedo, Provider, operation_id, text
 
 from integration_support import IntegrationScenario, contents, script
 
@@ -130,6 +130,38 @@ class RewindTest(IntegrationScenario):
             self.user_texts(self.history(app, session))[-1],
             "continue from branch again",
         )
+
+    def test_replaying_a_rewound_turn_does_not_revive_its_rolling_summary(self):
+        reply = "original answer"
+        summary = "summary of the original answer"
+
+        def route(request):
+            if "keeping notes for yourself" in request.get("instructions", ""):
+                return text("fixture notes")
+            if "<newly-evicted-history>" in self.sent(request):
+                return text(summary)
+            return text(reply)
+
+        with (
+            closing(Provider(route)) as provider,
+            Albedo(provider, protocol="responses") as app,
+        ):
+            session = app.session()
+            first = "first question"
+            self.send(app, session, first)
+            self.send(app, session, "second question")
+            result = app.compact(session, {"strategy": "rolling"})
+            self.assertEqual(result["state"], "compacted")
+            self.send(app, session, "check the summary before rewinding")
+            self.assertIn(summary, self.sent(provider.requests[-1]["request"]))
+
+            self.rewind(app, session, self.checkpoint(app, session, first))
+            reply = "replacement answer"
+            self.send(app, session, first)
+            self.send(app, session, "continue after the replacement")
+            sent = self.sent(provider.requests[-1]["request"])
+            self.assertIn(reply, sent)
+            self.assertNotIn(summary, sent)
 
     def test_rewind_refuses_what_it_cannot_cut(self):
         app = self.app_for("responses")

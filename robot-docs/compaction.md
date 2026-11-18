@@ -107,6 +107,13 @@ its text fallback, and that strategy keeps its summary in rolling's table under
 rolling's storage handle. See
 [shared library tables](extensions.md#shared-library-tables).
 
+Rolling keeps a summary and fingerprints the user messages it covers, so the
+same cut can survive provider switches and transfers. A rewind clears the saved
+rolling summary in the transcript transaction. Replaying the same user messages
+can produce different answers, and a matching user fingerprint would otherwise
+bring back the old summary. See the
+[rolling history follower](../extensions/rolling/src/albedo_ext_rolling/extension.gleam).
+
 `coding-lcm` and `persistent-agent` share the LCM summary graph. The
 [`lcm-memory`](../extensions/lcm/src/albedo_ext_lcm/memory.gleam) extension
 follows forks and rewinds for that graph through a
