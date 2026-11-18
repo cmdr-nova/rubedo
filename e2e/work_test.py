@@ -97,3 +97,30 @@ class WorkTests(unittest.TestCase):
             with app.api(f"/extensions/work/items?{query}") as response:
                 items = json.load(response)["items"]
             self.assertEqual([item["value"]["title"] for item in items], ["original"])
+
+    def test_session_deletion_keeps_work_assigned_to_another_session(self):
+        provider = Provider(lambda _: text("unused"))
+        self.addCleanup(provider.close)
+        with Albedo(provider) as app:
+            owner = app.session()
+            other = app.session()
+            query = urlencode({"workspace": str(app.workspace)})
+            path = f"/extensions/work/items?{query}"
+
+            def create(fields):
+                with app.api(path, fields, method="POST") as response:
+                    return json.load(response)["resource"]["value"]
+
+            parent = create({"title": "Parent", "session_id": owner})
+            child = create(
+                {"title": "Child", "session_id": other, "parent_id": parent["id"]}
+            )
+
+            outcome = app.delete_tree(owner)
+            self.assertEqual(outcome["state"], "complete", outcome)
+            with app.api(path) as response:
+                (kept,) = [item["value"] for item in json.load(response)["items"]]
+            self.assertEqual(kept["id"], child["id"])
+            self.assertEqual(kept["session_id"], other)
+            self.assertIsNone(kept["parent_id"])
+            self.assertEqual(int(kept["revision"]), int(child["revision"]) + 1)

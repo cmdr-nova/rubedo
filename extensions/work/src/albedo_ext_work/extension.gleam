@@ -8,7 +8,6 @@ import albedo_sdk/follow
 import albedo_sdk/host
 import albedo_sdk/migration
 import albedo_sdk/service as http_service
-import albedo_sdk/storage
 import gleam/http
 
 import albedo_ext_work/service
@@ -70,9 +69,7 @@ pub fn extension() -> harness_extension.Extension {
         migration.Additive,
         cwd.apply,
       )),
-      harness_extension.CleanPlugin(fn(db, session) {
-        storage.forget_session(db, ["work"], session)
-      }),
+      harness_extension.CleanPlugin(work.forget_session),
       harness_extension.FollowPlugin(fn(db, change) {
         case change {
           follow.WorktreeRemoved(workspace, path, origin) ->

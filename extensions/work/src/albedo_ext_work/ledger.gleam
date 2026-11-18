@@ -400,6 +400,22 @@ pub fn initialise(store: storage.Storage) -> Result(Nil, String) {
   storage.query(store, storage.exec(_, schema))
 }
 
+/// Removes the session's items inside the deletion transaction. Children
+/// assigned elsewhere or unassigned remain in their workspace as root items.
+pub fn forget_session(
+  db: sqlight.Connection,
+  session: String,
+) -> Result(Nil, String) {
+  use _ <- result.try(
+    storage.run(
+      db,
+      "UPDATE work SET parent=NULL,revision=revision+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE parent IN (SELECT id FROM work WHERE session=?1) AND session IS NOT ?1",
+      [sqlight.text(session)],
+    ),
+  )
+  storage.forget_session(db, ["work"], session)
+}
+
 /// The sidebar reads only the twelve active records it can display.
 pub fn active(
   store: storage.Storage,
