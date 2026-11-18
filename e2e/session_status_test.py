@@ -70,9 +70,10 @@ class Stream:
             for event in self._pending_events:
                 if matches(event):
                     return event
-            self._pending_events = iter(
-                self.batch(deadline - time.monotonic())["events"]
-            )
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            self._pending_events = iter(self.batch(remaining)["events"])
         raise AssertionError(f"no pushed event within {seconds}s")
 
     def close(self):
