@@ -45,6 +45,7 @@ pub const max_message_pastes = 20
 
 pub type ImageUpload {
   ImageUpload(mime_type: String, data: String)
+  UploadReference(id: String)
 }
 
 pub type Input {
@@ -907,14 +908,22 @@ pub fn input(
             "images",
             [],
             decode.list(
-              sdk_http_api.object(["mime_type", "data"], {
-                use mime_type <- decode.field(
-                  "mime_type",
-                  sdk_http_api.bounded_string(256, True),
-                )
-                use data <- decode.field("data", decode.string)
-                decode.success(ImageUpload(mime_type, data))
-              }),
+              decode.one_of(
+                sdk_http_api.object(["mime_type", "data"], {
+                  use mime_type <- decode.field(
+                    "mime_type",
+                    sdk_http_api.bounded_string(256, True),
+                  )
+                  use data <- decode.field("data", decode.string)
+                  decode.success(ImageUpload(mime_type, data))
+                }),
+                [
+                  sdk_http_api.object(["upload"], {
+                    use id <- decode.field("upload", upload_id())
+                    decode.success(UploadReference(id))
+                  }),
+                ],
+              ),
             ),
           )
           use pastes <- decode.optional_field(
@@ -993,6 +1002,28 @@ pub fn input(
   }
 }
 
+/// only the shape is checked, the clock window errors fall through to success
+fn upload_id() -> decode.Decoder(String) {
+  use id <- decode.then(decode.string)
+  case sdk_http_api.validate_id(id, 0) {
+    Error(sdk_http_api.IdentityInvalid) -> decode.failure(id, "UUIDv7")
+    _ -> decode.success(id)
+  }
+}
+
+pub fn upload_references(input: Input) -> List(String) {
+  case input {
+    MessageInput(images:, ..) ->
+      list.filter_map(images, fn(image) {
+        case image {
+          UploadReference(id) -> Ok(id)
+          ImageUpload(..) -> Error(Nil)
+        }
+      })
+    _ -> []
+  }
+}
+
 fn at_most(limit: Int, what: String) -> sdk_http_api.Failure {
   sdk_http_api.invalid(
     "a message carries at most " <> int.to_string(limit) <> " " <> what,
@@ -1029,7 +1060,16 @@ pub fn input_intent(input: Input) -> json.Json {
         operations.message_intent(
           text,
           pastes,
-          list.map(images, fn(image) { #(image.mime_type, image.data) }),
+          list.map(images, fn(image) {
+            case image {
+              ImageUpload(mime_type, data) ->
+                json.object([
+                  #("mime_type", json.string(mime_type)),
+                  #("data", json.string(data)),
+                ])
+              UploadReference(id) -> json.object([#("upload", json.string(id))])
+            }
+          }),
         )
       case files {
         [] -> message

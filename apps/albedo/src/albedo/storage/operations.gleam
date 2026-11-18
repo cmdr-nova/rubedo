@@ -35,21 +35,13 @@ pub fn fingerprint(encoded: String) -> String {
 pub fn message_intent(
   text: String,
   pastes: List(String),
-  images: List(#(String, String)),
+  images: List(json.Json),
 ) -> json.Json {
   json.object([
     #("kind", json.string("message")),
     #("text", json.string(text)),
     #("pastes", json.array(pastes, json.string)),
-    #(
-      "images",
-      json.array(images, fn(image) {
-        json.object([
-          #("mime_type", json.string(image.0)),
-          #("data", json.string(image.1)),
-        ])
-      }),
-    ),
+    #("images", json.preprocessed_array(images)),
   ])
 }
 

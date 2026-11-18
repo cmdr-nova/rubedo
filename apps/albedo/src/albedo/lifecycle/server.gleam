@@ -19,6 +19,7 @@ import albedo/http/http_side_questions
 import albedo/http/http_terminals
 import albedo/http/http_transcript
 import albedo/http/http_transfers
+import albedo/http/http_uploads
 import albedo/http/http_wire
 import albedo/http/listener
 import albedo/http/request_guard
@@ -498,6 +499,7 @@ fn routed(
     Put, ["transfers", _, "import"] | Post, ["transfers", "check"] ->
       http_transfers.manifest_limit
     Put, ["transfers", _, "import", "segments", _] -> http_transfers.chunk_limit
+    Put, ["sessions", _, "uploads", _] -> http_uploads.body_limit
     _, _ -> http_api.ordinary_body_limit
   }
   admitted(
@@ -873,6 +875,8 @@ fn daemon_route(
       http_shell_commands.output(registry, id, command_id, req)
     Put, ["sessions", id, "inputs", input_id] ->
       http_sessions.input(config, registry, id, input_id, req)
+    Put, ["sessions", id, "uploads", upload_id] ->
+      http_uploads.put(config, registry, id, upload_id, req)
     Get, ["sessions", id, "inputs", input_id] ->
       http_sessions.input_read(registry, id, input_id, req)
     Post, ["sessions", id, "inputs", input_id, "cancel"] ->
@@ -1122,6 +1126,7 @@ fn protocol_method(path: List(String)) -> response.Response(mist.ResponseData) {
     ["sessions", _, "shell-commands", _, "output"] -> Some("GET")
     ["sessions", _, "shell-commands", _, "stop"] -> Some("POST")
     ["sessions", _, "inputs", _] -> Some("GET, PUT")
+    ["sessions", _, "uploads", _] -> Some("PUT")
     ["sessions", _, "inputs", _, "hold"] -> Some("POST, DELETE")
     ["sessions", _, "visits", _] -> Some("PUT")
     ["sessions", _, "history"]

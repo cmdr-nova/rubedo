@@ -157,11 +157,11 @@ rules.
 
 Ordinary JSON request bodies have a 64 KiB limit. Input admission has a
 100,200,000-byte limit, room for ten encoded images and 20 MiB of decoded
-generic files. JSON responses and SSE data frames have a 1 MiB limit. The limits
-on each OpenAPI operation apply as well. HTTP body framing accepts valid
-fixed-length and chunked requests, enforcing the same byte limit while reading.
-Ambiguous framing, unsupported content encoding, and incomplete bodies fail
-without executing the operation.
+generic files. A raw media upload has a 20 MiB limit. JSON responses and SSE
+data frames have a 1 MiB limit. The limits on each OpenAPI operation apply as
+well. HTTP body framing accepts valid fixed-length and chunked requests,
+enforcing the same byte limit while reading. Ambiguous framing, unsupported
+content encoding, and incomplete bodies fail without executing the operation.
 
 zstd is the one content coding. A JSON or text response of at least 1 KiB is
 compressed when `Accept-Encoding` admits `zstd`, and so is a session or

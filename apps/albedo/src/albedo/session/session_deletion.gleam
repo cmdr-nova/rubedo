@@ -4,6 +4,7 @@ import albedo_bytes/scalars
 import albedo_clock
 
 import albedo/acp/acp_attachments
+import albedo/attachments/media_uploads
 import albedo/commands/shell_commands
 import albedo/history/conversation
 import albedo/observation/bus
@@ -197,6 +198,7 @@ fn remove(
     runtime.cleaners(deletion.host),
   ))
   session.discard_state(deletion.home, id)
+  media_uploads.forget(deletion.home, id)
   account_pools.forget_session(id)
   // A file left behind by a failure here is swept at the next start.
   let _ = shell_commands.remove_session(runtime.ledger(deletion.host), id)

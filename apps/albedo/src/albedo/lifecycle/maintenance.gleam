@@ -3,6 +3,7 @@
 import albedo/lifecycle/host_memory
 import albedo_sdk/session_info
 
+import albedo/attachments/media_uploads
 import albedo/attachments/pastes
 import albedo/history/conversation
 import albedo/kernel as python
@@ -79,6 +80,7 @@ pub fn run(sweep: Sweep) -> Nil {
     True -> {
       expire(reports, sweep)
       prune_pastes(sweep)
+      prune_uploads(sweep)
       expire_images(sweep)
     }
     False -> Nil
@@ -118,6 +120,15 @@ fn prune_pastes(sweep: Sweep) -> Nil {
     0 -> Nil
     count ->
       io.println("paste expiry: deleted " <> int.to_string(count) <> " files")
+  }
+}
+
+/// unsent uploads are drafts with their own retention, not the state one.
+fn prune_uploads(sweep: Sweep) -> Nil {
+  case media_uploads.prune(sweep.home, albedo_clock.system_seconds()) {
+    0 -> Nil
+    count ->
+      io.println("upload expiry: deleted " <> int.to_string(count) <> " files")
   }
 }
 

@@ -762,6 +762,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/uploads/{upload_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Upload a picture or clip as its own bytes
+         * @description Upload ID is UUIDv7. The body is the whole file, at most 20 MiB, and Content-Type its MIME type, which must match what its header says; a picture holds at most 5 MiB. A message names it with an `upload` entry in `images`, and the session's model is checked then, not here. The upload waits under the session until a message the session accepts takes it, or for a day; a message it refuses leaves it for the next one. Uploads no message has taken hold 256 MiB across every session.
+         */
+        put: operations["putUpload"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/inputs/{input_id}/cancel": {
         parameters: {
             query?: never;
@@ -4446,6 +4466,23 @@ export interface components {
             mime_type: "image/png" | "image/jpeg" | "image/webp" | "audio/wav" | "audio/mpeg" | "audio/aac" | "audio/flac" | "audio/ogg" | "audio/mp4" | "video/mp4" | "video/webm";
             data: string;
         };
+        /** @description A picture or clip uploaded to this session beforehand. An upload that is unknown, expired or taken by an earlier message is refused with 409 upload_unknown. */
+        UploadReference: {
+            upload: components["schemas"]["UUIDv7"];
+        };
+        MessageImage: components["schemas"]["ImageUpload"] | components["schemas"]["UploadReference"];
+        Upload: {
+            id: components["schemas"]["UUIDv7"];
+            /** @enum {string} */
+            mime_type: "image/png" | "image/jpeg" | "image/webp" | "audio/wav" | "audio/mpeg" | "audio/aac" | "audio/flac" | "audio/ogg" | "audio/mp4" | "video/mp4" | "video/webm";
+            /** @description Pixels; 0 for a clip. */
+            width: number;
+            /** @description Pixels; 0 for a clip. */
+            height: number;
+            /** @description Bytes. */
+            size: number;
+            expires_at: components["schemas"]["Timestamp"];
+        };
         /** @description An attached file's name and decoded size; never its saved path. */
         FileAttachment: {
             name: string;
@@ -4470,7 +4507,7 @@ export interface components {
             kind: "message";
             text: string;
             /** @description Attached in order; the text's numbered image markers say where each was attached. */
-            images?: components["schemas"]["ImageUpload"][];
+            images?: components["schemas"]["MessageImage"][];
             /** @description Local-workspace files, appended as quoted filename and saved-path pairs to the model's text only. The text stays as sent; history reports each file's name and size in HistoryEntry.files. At most 20 MiB decoded in total. */
             files?: components["schemas"]["FileUpload"][];
             /** @description Pasted text the text marks by number; a long one is saved to a file the model reads. */
@@ -8594,6 +8631,56 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            503: components["responses"]["Problem503"];
+        };
+    };
+    putUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: components["schemas"]["ID"];
+                upload_id: components["schemas"]["UUIDv7"];
+            };
+            cookie?: never;
+        };
+        /** @description The file's bytes, never content-coded except by zstd. */
+        requestBody: {
+            content: {
+                "image/png": string;
+                "image/jpeg": string;
+                "image/webp": string;
+                "audio/wav": string;
+                "audio/mpeg": string;
+                "audio/aac": string;
+                "audio/flac": string;
+                "audio/ogg": string;
+                "audio/mp4": string;
+                "video/mp4": string;
+                "video/webm": string;
+            };
+        };
+        responses: {
+            /** @description The upload, kept for a message to name. A repeat with the same bytes answers the same upload. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Upload"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            405: components["responses"]["Problem405"];
+            406: components["responses"]["Problem406"];
+            409: components["responses"]["Problem409"];
+            410: components["responses"]["Problem410"];
+            413: components["responses"]["Problem413"];
+            415: components["responses"]["Problem415"];
+            429: components["responses"]["Problem429"];
             503: components["responses"]["Problem503"];
         };
     };

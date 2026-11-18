@@ -453,6 +453,24 @@ Recovery: `safe-read`.
 
 Recovery: `no-automatic-replay`.
 
+## putUpload
+
+`PUT /sessions/{session_id}/uploads/{upload_id}`
+
+Recovery: `repeat-identical-intent`.
+
+Documented HTTP problem codes:
+
+- `invalid_request`
+- `identity_invalid`
+- `identity_expired`
+- `id_conflict`
+- `image_invalid`
+- `unsupported_media_type`
+- `uploads_full`
+- `session_not_found`
+- `request_unavailable`
+
 ## recordVisit
 
 `PUT /sessions/{session_id}/visits/{visit_id}`

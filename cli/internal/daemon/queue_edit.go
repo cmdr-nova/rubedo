@@ -38,9 +38,9 @@ func (c *ChatClient) ReleaseQueuedInput(ctx context.Context, id string) error {
 
 // EditQueuedInput replaces a waiting message in place with the message sent.
 func (c *ChatClient) EditQueuedInput(ctx context.Context, id, text string, images []ImageAttachment, pastes []string) error {
-	uploaded := make([]protocol.ImageUpload, len(images))
-	for i, image := range images {
-		uploaded[i] = protocol.ImageUpload{MimeType: string(image.MimeType), Data: image.Data}
+	uploaded, err := messageImages(images)
+	if err != nil {
+		return err
 	}
 	body := protocol.MessageInputRequest{Kind: "message", Text: text, Images: uploaded, Pastes: pastes}
 	var result struct {

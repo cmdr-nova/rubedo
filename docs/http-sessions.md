@@ -273,6 +273,13 @@ marker names that file. History shows the text as sent, markers intact. The
 daemon preserves original upload metadata and the full durable payload.
 Provider-specific fitting stays daemon-owned and appears in durable history.
 
+An `images` entry is either inline base64 or `{"upload": id}`, naming bytes the
+client sent beforehand with `PUT /sessions/{session_id}/uploads/{upload_id}`.
+Admission reads the upload and applies the same checks. Accepting the message
+takes the upload; refusing it leaves the upload for another message. An upload
+no message takes expires after a day. See
+[raw uploads](../robot-docs/media.md#raw-uploads).
+
 A message can also carry generic `files`, each a name and base64 data. A message
 with only files needs no text. Files require a local workspace, because the
 daemon saves them on its own host. A remote workspace rejects them with

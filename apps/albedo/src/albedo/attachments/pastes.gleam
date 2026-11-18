@@ -111,11 +111,14 @@ pub fn save(path: String, bytes: BitArray) -> Result(Nil, String) {
 }
 
 /// Deletes saved pastes older than `retention` seconds; returns how many.
-/// Every file under `home/pastes/<session>/` last written `retention` seconds
-/// ago or earlier goes, then each session folder left empty.
 pub fn prune(home: String, retention: Int) -> Int {
-  let root = disk.join(home, "pastes")
-  let cutoff = albedo_clock.system_seconds() - retention
+  prune_tree(
+    disk.join(home, "pastes"),
+    albedo_clock.system_seconds() - retention,
+  )
+}
+
+pub fn prune_tree(root: String, cutoff: Int) -> Int {
   list.fold(disk.list(root), 0, fn(count, session) {
     let folder = disk.join(root, session)
     let deleted =

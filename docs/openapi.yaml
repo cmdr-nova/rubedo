@@ -2731,6 +2731,124 @@ paths:
         - input_unknown
         - input_conflict
         - request_unavailable
+  /sessions/{session_id}/uploads/{upload_id}:
+    put:
+      operationId: putUpload
+      summary: Upload a picture or clip as its own bytes
+      tags:
+        - sessions
+      responses:
+        '200':
+          description:
+            The upload, kept for a message to name. A repeat with the same bytes
+            answers the same upload.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Upload'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '406':
+          $ref: '#/components/responses/Problem406'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      description:
+        Upload ID is UUIDv7. The body is the whole file, at most 20 MiB, and
+        Content-Type its MIME type, which must match what its header says; a
+        picture holds at most 5 MiB. A message names it with an `upload` entry
+        in `images`, and the session's model is checked then, not here. The
+        upload waits under the session until a message the session accepts takes
+        it, or for a day; a message it refuses leaves it for the next one.
+        Uploads no message has taken hold 256 MiB across every session.
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/ID'
+        - name: upload_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUIDv7'
+      requestBody:
+        required: true
+        content:
+          image/png:
+            schema:
+              type: string
+              contentMediaType: image/png
+          image/jpeg:
+            schema:
+              type: string
+              contentMediaType: image/jpeg
+          image/webp:
+            schema:
+              type: string
+              contentMediaType: image/webp
+          audio/wav:
+            schema:
+              type: string
+              contentMediaType: audio/wav
+          audio/mpeg:
+            schema:
+              type: string
+              contentMediaType: audio/mpeg
+          audio/aac:
+            schema:
+              type: string
+              contentMediaType: audio/aac
+          audio/flac:
+            schema:
+              type: string
+              contentMediaType: audio/flac
+          audio/ogg:
+            schema:
+              type: string
+              contentMediaType: audio/ogg
+          audio/mp4:
+            schema:
+              type: string
+              contentMediaType: audio/mp4
+          video/mp4:
+            schema:
+              type: string
+              contentMediaType: video/mp4
+          video/webm:
+            schema:
+              type: string
+              contentMediaType: video/webm
+        description: The file's bytes, never content-coded except by zstd.
+      x-albedo-audience: client
+      x-albedo-recovery: repeat-identical-intent
+      x-albedo-problem-codes:
+        - invalid_request
+        - identity_invalid
+        - identity_expired
+        - id_conflict
+        - image_invalid
+        - unsupported_media_type
+        - uploads_full
+        - session_not_found
+        - request_unavailable
   /sessions/{session_id}/inputs/{input_id}/cancel:
     post:
       operationId: cancelInput
@@ -13911,6 +14029,59 @@ components:
         of a type the session's model does not read is refused.
       required: [mime_type, data]
       additionalProperties: false
+    UploadReference:
+      type: object
+      properties:
+        upload:
+          $ref: '#/components/schemas/UUIDv7'
+      description:
+        A picture or clip uploaded to this session beforehand. An upload that is
+        unknown, expired or taken by an earlier message is refused with 409
+        upload_unknown.
+      required: [upload]
+      additionalProperties: false
+    MessageImage:
+      oneOf:
+        - $ref: '#/components/schemas/ImageUpload'
+        - $ref: '#/components/schemas/UploadReference'
+    Upload:
+      type: object
+      properties:
+        id:
+          $ref: '#/components/schemas/UUIDv7'
+        mime_type:
+          type: string
+          enum:
+            [
+              image/png,
+              image/jpeg,
+              image/webp,
+              audio/wav,
+              audio/mpeg,
+              audio/aac,
+              audio/flac,
+              audio/ogg,
+              audio/mp4,
+              video/mp4,
+              video/webm,
+            ]
+        width:
+          type: integer
+          minimum: 0
+          description: Pixels; 0 for a clip.
+        height:
+          type: integer
+          minimum: 0
+          description: Pixels; 0 for a clip.
+        size:
+          type: integer
+          minimum: 1
+          maximum: 20971520
+          description: Bytes.
+        expires_at:
+          $ref: '#/components/schemas/Timestamp'
+      required: [id, mime_type, width, height, size, expires_at]
+      additionalProperties: false
     FileAttachment:
       type: object
       description:
@@ -13962,7 +14133,7 @@ components:
             Attached in order; the text's numbered image markers say where each
             was attached.
           items:
-            $ref: '#/components/schemas/ImageUpload'
+            $ref: '#/components/schemas/MessageImage'
           maxItems: 10
         files:
           type: array

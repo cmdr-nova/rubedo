@@ -54,6 +54,13 @@ pub type Refusal {
   AttachmentInvalid(detail: String)
   AttachmentsTooLarge
   AttachmentWorkspaceUnsupported
+  /// A message names an upload the session does not hold: never made,
+  /// expired, or taken by a message it accepted.
+  UploadUnknown
+  /// The uploads no message has taken yet hold their bound.
+  UploadsFull
+  /// An upload without the Content-Type that names its MIME type.
+  UploadUntyped
   MessageEmpty
   InputNotWaiting
   InputNotEditable
@@ -278,6 +285,24 @@ pub fn failure(refusal: Refusal) -> sdk_http_api.Failure {
       sdk_http_api.Failure(400, "image_invalid", "image payload is invalid")
     AttachmentInvalid(detail) ->
       sdk_http_api.Failure(400, "attachment_invalid", detail)
+    UploadUnknown ->
+      sdk_http_api.Failure(
+        409,
+        "upload_unknown",
+        "the upload is unknown, expired or already sent; upload it again",
+      )
+    UploadsFull ->
+      sdk_http_api.Failure(
+        429,
+        "uploads_full",
+        "uploads waiting to be sent hold 256 MiB; send them or wait a day for them to expire",
+      )
+    UploadUntyped ->
+      sdk_http_api.Failure(
+        415,
+        "unsupported_media_type",
+        "an upload needs a Content-Type naming its MIME type",
+      )
     AttachmentsTooLarge ->
       sdk_http_api.Failure(
         413,

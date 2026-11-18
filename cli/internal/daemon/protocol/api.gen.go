@@ -2230,6 +2230,9 @@ type MailMetadata struct {
 	SenderSessionID   *ID     `json:"sender_session_id" nullable:"true"`
 }
 
+// MessageImage defines model for MessageImage.
+type MessageImage = json.RawMessage
+
 // MessageInputRequest Examples: {"client_id":"draft-1","kind":"message","text":"Fix the parser."}
 type MessageInputRequest struct {
 	ClientID *string `json:"client_id,omitempty"`
@@ -2238,8 +2241,8 @@ type MessageInputRequest struct {
 	Files []FileUpload `json:"files,omitempty"`
 
 	// Images Attached in order; the text's numbered image markers say where each was attached.
-	Images []ImageUpload `json:"images,omitempty"`
-	Kind   string        `json:"kind"`
+	Images []MessageImage `json:"images,omitempty"`
+	Kind   string         `json:"kind"`
 
 	// Pastes Pasted text the text marks by number; a long one is saved to a file the model reads.
 	Pastes []string `json:"pastes,omitempty"`
@@ -4452,6 +4455,31 @@ type UISettingsResource struct {
 
 // UUIDv7 Client-generated lowercase UUIDv7. Retained decisions are checked before timestamp expiry.
 type UUIDv7 = string
+
+// Upload defines model for Upload.
+type Upload struct {
+	// ExpiresAt UTC RFC 3339.
+	ExpiresAt Timestamp `json:"expires_at"`
+
+	// Height Pixels; 0 for a clip.
+	Height int64 `json:"height"`
+
+	// ID Client-generated lowercase UUIDv7. Retained decisions are checked before timestamp expiry.
+	ID       UUIDv7 `json:"id"`
+	MimeType string `json:"mime_type"`
+
+	// Size Bytes.
+	Size int64 `json:"size"`
+
+	// Width Pixels; 0 for a clip.
+	Width int64 `json:"width"`
+}
+
+// UploadReference A picture or clip uploaded to this session beforehand. An upload that is unknown, expired or taken by an earlier message is refused with 409 upload_unknown.
+type UploadReference struct {
+	// Upload Client-generated lowercase UUIDv7. Retained decisions are checked before timestamp expiry.
+	Upload UUIDv7 `json:"upload"`
+}
 
 // Usage defines model for Usage.
 type Usage struct {
@@ -7120,6 +7148,15 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /sessions/{session_id}/title-generation (the `GenerateSessionTitle` operationId).
 	GenerateSessionTitle(ctx context.Context, sessionID ID, body GenerateSessionTitleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutUploadWithBody Upload a picture or clip as its own bytes
+	//
+	// Upload ID is UUIDv7. The body is the whole file, at most 20 MiB, and Content-Type its MIME type, which must match what its header says; a picture holds at most 5 MiB. A message names it with an `upload` entry in `images`, and the session's model is checked then, not here. The upload waits under the session until a message the session accepts takes it, or for a day; a message it refuses leaves it for the next one. Uploads no message has taken hold 256 MiB across every session.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /sessions/{session_id}/uploads/{upload_id} (the `PutUpload` operationId).
+	PutUploadWithBody(ctx context.Context, sessionID ID, uploadID UUIDv7, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RecordVisitWithBody Count one deliberate opening
 	//
@@ -10751,6 +10788,25 @@ func (c *Client) GenerateSessionTitleWithBody(ctx context.Context, sessionID ID,
 // Corresponds with POST /sessions/{session_id}/title-generation (the `GenerateSessionTitle` operationId).
 func (c *Client) GenerateSessionTitle(ctx context.Context, sessionID ID, body GenerateSessionTitleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGenerateSessionTitleRequest(c.Server, sessionID, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutUploadWithBody Upload a picture or clip as its own bytes
+//
+// Upload ID is UUIDv7. The body is the whole file, at most 20 MiB, and Content-Type its MIME type, which must match what its header says; a picture holds at most 5 MiB. A message names it with an `upload` entry in `images`, and the session's model is checked then, not here. The upload waits under the session until a message the session accepts takes it, or for a day; a message it refuses leaves it for the next one. Uploads no message has taken hold 256 MiB across every session.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /sessions/{session_id}/uploads/{upload_id} (the `PutUpload` operationId).
+func (c *Client) PutUploadWithBody(ctx context.Context, sessionID ID, uploadID UUIDv7, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutUploadRequestWithBody(c.Server, sessionID, uploadID, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -18872,6 +18928,49 @@ func NewGenerateSessionTitleRequestWithBody(server string, sessionID ID, content
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewPutUploadRequestWithBody constructs an http.Request for the PutUpload method, with any body, and a specified content type
+func NewPutUploadRequestWithBody(server string, sessionID ID, uploadID UUIDv7, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session_id", sessionID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "upload_id", uploadID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/sessions/%s/uploads/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}

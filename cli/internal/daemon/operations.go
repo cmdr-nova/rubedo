@@ -42,6 +42,19 @@ func operationID() (string, error) {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:]), nil
 }
 
+// messageImages sends each image inline, as base64 in the message.
+func messageImages(images []ImageAttachment) ([]protocol.MessageImage, error) {
+	encoded := make([]protocol.MessageImage, len(images))
+	for i, image := range images {
+		data, err := json.Marshal(protocol.ImageUpload{MimeType: string(image.MimeType), Data: image.Data})
+		if err != nil {
+			return nil, err
+		}
+		encoded[i] = data
+	}
+	return encoded, nil
+}
+
 func NewSubmission(session string, fields SubmissionRequest) (*OperationHandle, error) {
 	id := fields.SubmissionID
 	if id == "" {
@@ -61,9 +74,9 @@ func NewSubmission(session string, fields SubmissionRequest) (*OperationHandle, 
 		if fields.Content == nil {
 			return nil, errors.New("message input requires text")
 		}
-		uploaded := make([]protocol.ImageUpload, len(fields.Images))
-		for i, image := range fields.Images {
-			uploaded[i] = protocol.ImageUpload{MimeType: string(image.MimeType), Data: image.Data}
+		uploaded, err := messageImages(fields.Images)
+		if err != nil {
+			return nil, err
 		}
 		body = protocol.MessageInputRequest{Kind: kind, Text: *fields.Content, Images: uploaded, Pastes: fields.Pastes, ClientID: optionalText(fields.ClientID)}
 	case "continue":

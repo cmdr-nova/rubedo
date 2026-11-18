@@ -269,6 +269,8 @@ func OperationRecovery(operation string) RecoveryPolicy {
 		return RecoveryPolicy("safe-read")
 	case "generateSessionTitle":
 		return RecoveryPolicy("no-automatic-replay")
+	case "putUpload":
+		return RecoveryPolicy("repeat-identical-intent")
 	case "recordVisit":
 		return RecoveryPolicy("no-automatic-replay")
 	case "moveSessionWorkspace":
@@ -363,6 +365,7 @@ const (
 	ProblemIdConflict           = "id_conflict"
 	ProblemIdentityExpired      = "identity_expired"
 	ProblemIdentityInvalid      = "identity_invalid"
+	ProblemImageInvalid         = "image_invalid"
 	ProblemInputConflict        = "input_conflict"
 	ProblemInputUnknown         = "input_unknown"
 	ProblemInvalidRequest       = "invalid_request"
@@ -371,6 +374,8 @@ const (
 	ProblemRequestUnavailable   = "request_unavailable"
 	ProblemSessionBusy          = "session_busy"
 	ProblemSessionNotFound      = "session_not_found"
+	ProblemUnsupportedMediaType = "unsupported_media_type"
+	ProblemUploadsFull          = "uploads_full"
 	ProblemWorkspaceInvalid     = "workspace_invalid"
 	ProblemWorkspaceUnavailable = "workspace_unavailable"
 )

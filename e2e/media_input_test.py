@@ -159,6 +159,90 @@ class MediaInputTests(unittest.TestCase):
             method="PUT",
         )
 
+    def upload(self, app: Albedo, session: str, upload: str, mime: str, data: bytes):
+        return app.api(
+            f"/sessions/{session}/uploads/{upload}",
+            data,
+            method="PUT",
+            headers={"Content-Type": mime},
+        )
+
+    def send(self, app: Albedo, session: str, words: str, upload: str):
+        return app.api(
+            f"/sessions/{session}/inputs/{operation_id()}",
+            {"kind": "message", "text": words, "images": [{"upload": upload}]},
+            method="PUT",
+        )
+
+    def refusal(self, call) -> tuple[int, str]:
+        with self.assertRaises(urllib.error.HTTPError) as refused:
+            call().close()
+        return refused.exception.code, json.load(refused.exception)["code"]
+
+    def test_a_raw_upload_reaches_the_model_once(self) -> None:
+        app, provider = self.start(GEMINI, lambda request: text("ok"))
+        session = app.session()
+        upload = operation_id()
+        with self.upload(app, session, upload, "audio/mpeg", LONG_MP3) as response:
+            kept = json.load(response)
+        self.assertEqual(
+            (kept["id"], kept["mime_type"], kept["size"], kept["width"]),
+            (upload, "audio/mpeg", len(LONG_MP3), 0),
+        )
+        with self.upload(app, session, upload, "audio/mpeg", LONG_MP3) as response:
+            self.assertEqual(json.load(response), kept)
+        self.assertEqual(
+            self.refusal(lambda: self.upload(app, session, upload, "audio/wav", WAV)),
+            (409, "id_conflict"),
+        )
+        for mime, data in (("audio/wav", WAV[:-1]), ("video/webm", WAV)):
+            self.assertEqual(
+                self.refusal(
+                    lambda: self.upload(app, session, operation_id(), mime, data)
+                ),
+                (400, "image_invalid"),
+            )
+
+        sent = {"kind": "message", "text": "listen up", "images": [{"upload": upload}]}
+        operation = operation_id()
+        with app.api(
+            f"/sessions/{session}/inputs/{operation}", sent, method="PUT"
+        ) as response:
+            self.assertEqual(response.status, 202)
+        app.idle(session)
+        # a client that lost the answer re-sends, and the model gets the clip once.
+        self.upload(app, session, upload, "audio/mpeg", LONG_MP3).close()
+        app.api(f"/sessions/{session}/inputs/{operation}", sent, method="PUT").close()
+        self.assertFalse((app.home / "uploads" / session / upload).exists())
+        self.assertEqual(
+            inline(asking(provider, "listen up")[-1]), [("audio/mpeg", LONG_MP3_DATA)]
+        )
+        for name in (upload, operation_id()):
+            self.assertEqual(
+                self.refusal(lambda: self.send(app, session, "again", name)),
+                (409, "upload_unknown"),
+            )
+
+        self.upload(app, session, operation_id(), "audio/mpeg", LONG_MP3).close()
+        app.delete_tree(session)
+        self.assertFalse((app.home / "uploads" / session).exists())
+
+    def test_an_upload_waits_out_a_model_that_cannot_hear_it(self) -> None:
+        app, provider = self.start(CLAUDE, lambda request: text("ok"))
+        session = app.session()
+        upload = operation_id()
+        self.upload(app, session, upload, "audio/wav", WAV).close()
+        self.assertEqual(
+            self.refusal(lambda: self.send(app, session, "hear this", upload)),
+            (409, "image_rejected"),
+        )
+        self.use(app, session, GEMINI)
+        self.send(app, session, "hear this", upload).close()
+        app.idle(session)
+        self.assertEqual(
+            inline(asking(provider, "hear this")[-1]), [("audio/wav", WAV_DATA)]
+        )
+
     def test_a_cell_shows_clips_to_a_model_that_reads_them(self) -> None:
         code = (
             "import base64\n"

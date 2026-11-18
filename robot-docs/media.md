@@ -87,8 +87,8 @@ A new clip is refused where it arrives:
 - `show_media` raises in the cell, naming the types the model reads. The daemon
   checks a cell's clips again with `types.media_refusal` and reports the ones it
   drops in `image_errors`.
-- An upload is refused with 409 `image_rejected` by the session's
-  `refused_image` check.
+- A message's image is refused with 409 `image_rejected` by the session's
+  `refused_image` check, whether it came inline or as an upload.
 
 `types.readable_request` applies `readable_input` to a whole request, then keeps
 clips newest first within `types.request_clip_budget` (64 MiB of base64). Older
@@ -133,6 +133,36 @@ The history image route serves a clip with its own `Content-Type`. It ignores
 `edge` for a clip, and answers one `Range: bytes=` range with a 206, which media
 players use to seek. The [OpenAPI](../docs/openapi.yaml) `ImageUpload` enum
 lists the clip types.
+
+### Raw uploads
+
+`PUT /sessions/{session_id}/uploads/{upload_id}` takes a picture or clip as its
+own bytes, its `Content-Type` naming the MIME type, so a 20 MiB clip does not
+travel as base64 inside a message.
+[`http_uploads`](../apps/albedo/src/albedo/http/http_uploads.gleam) admits the
+route with a body limit of `types.max_clip_bytes`, and
+[`media_uploads`](../apps/albedo/src/albedo/attachments/media_uploads.gleam)
+checks the bytes with `image.media_from_base64` against the declared type, then
+keeps them in `$ALBEDO_HOME/uploads/<session>/<upload_id>`. A repeat with the
+same bytes answers the same upload; other bytes under that ID are `id_conflict`,
+even when both arrive at once: saves to one home take turns under an
+[`albedo_process/lock`](../packages/albedo_process/src/albedo_process/lock.gleam),
+which also keeps two uploads from both taking the last room under the bound. A
+message names it with `{"upload": id}` in `images`, beside inline
+`{mime_type, data}` entries, which the terminal and ACP clients still send. The
+message reads and checks the bytes again at admission, so the model's gate
+applies to the model the session has then.
+
+An upload waits until a message the session accepts takes it, which deletes the
+file. A resend of that message, from a client that lost its answer and uploaded
+again, deletes it again. A message the session refuses, a clip its model cannot
+read among them, leaves the upload for the next try. One no message takes
+expires a day after it was written: reads past that treat it as gone, each new
+upload deletes expired ones first, and the maintenance sweep deletes the rest.
+Deleting a session deletes its uploads with it. Together, the uploads waiting
+across every session hold at most 256 MiB; past that a new one is refused with
+429 `uploads_full`. A message naming an upload that is unknown, expired or
+already taken is refused with 409 `upload_unknown`.
 
 The [web client](web.md) takes clips in the composer and plays them in messages
 and tool results with [`Clips.svelte`](../web/src/lib/chat/Clips.svelte). A clip

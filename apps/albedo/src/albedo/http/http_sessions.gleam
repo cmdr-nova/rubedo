@@ -3,6 +3,7 @@
 import albedo/acp/acp
 import albedo/acp/acp_attachments
 import albedo/acp/acp_session
+import albedo/attachments/media_uploads
 import albedo/attachments/pastes
 import albedo/attachments/uploads
 import albedo/composition/capability_catalog
@@ -38,13 +39,12 @@ import albedo/storage/requests
 import albedo/transfer/moves
 import albedo/usage/usage
 import albedo/workspace/locations
-import albedo_model as types
+import albedo_clock
 import albedo_sdk/cache_ttl
 import albedo_sdk/command
 import albedo_sdk/extension
 import albedo_sdk/history
 import albedo_sdk/http_api as sdk_http_api
-import albedo_sdk/image
 import albedo_sdk/location
 import albedo_sdk/profiles as configuration
 import albedo_sdk/skills/catalog as skills
@@ -855,6 +855,13 @@ pub fn input(
     )
     use token <- result.try(http_api.attachment_token(req))
     use _ <- result.try(case prior {
+      // a lost-answer retry re-uploads clips the first send already took.
+      Some(operations.Receipt(status: operations.Accepted, ..)) ->
+        Ok(media_uploads.consume(
+          config.home,
+          id,
+          http_api.upload_references(input),
+        ))
       Some(_) -> Ok(Nil)
       None -> {
         use _ <- result.try(case moves.moved(ledger, id) {
@@ -894,6 +901,12 @@ pub fn input(
           }
         }
         case prepared {
+          Ok(operations.Receipt(status: operations.Accepted, ..)) ->
+            Ok(media_uploads.consume(
+              config.home,
+              id,
+              http_api.upload_references(input),
+            ))
           Ok(_) -> Ok(Nil)
           Error(reason) -> {
             let failure = refusal.failure(reason)
@@ -945,13 +958,16 @@ fn prepare_input(
     http_api.MessageInput(text, uploaded, pasted, files, _) -> {
       use images <- result.try(
         list.try_map(uploaded, fn(uploaded) {
-          use inspected <- result.try(
-            image.media_from_base64(uploaded.data)
-            |> result.replace_error(refusal.ImageInvalid),
-          )
-          case types.image_meta(inspected).0 == uploaded.mime_type {
-            True -> Ok(inspected)
-            False -> Error(refusal.ImageInvalid)
+          case uploaded {
+            http_api.ImageUpload(mime_type, data) ->
+              media_uploads.media(mime_type, data)
+            http_api.UploadReference(upload) ->
+              media_uploads.read(
+                config.home,
+                session_id,
+                upload,
+                albedo_clock.system_seconds(),
+              )
           }
         }),
       )
@@ -1385,6 +1401,7 @@ pub fn edit(
       session.edit_input(worker, submission)
       |> result.map_error(refusal.failure),
     )
+    media_uploads.consume(config.home, id, http_api.upload_references(input))
     use edited <- result.try(input_outcome(runtime.ledger(host), id, input_id))
     Ok(sdk_http_api.reply(
       200,

@@ -588,7 +588,13 @@ class Daemon:
         connection = self._connection()
         assert self.connection is not None
         connection.used_at = time.monotonic()
-        payload = None if body is None else json.dumps(body).encode()
+        payload = (
+            None
+            if body is None
+            else body
+            if isinstance(body, bytes)
+            else json.dumps(body).encode()
+        )
         try:
             connection.request(
                 method or ("GET" if payload is None else "POST"),
