@@ -32,6 +32,7 @@ class Execute(TypedDict):
     max_edge: NotRequired[int]
     text_only: NotRequired[bool]
     media: NotRequired[list[str]]
+    max_fps: NotRequired[float | None]
     timeout_ms: NotRequired[int]
 
 
@@ -426,6 +427,7 @@ def parse_incoming(value: object) -> Incoming:
                 "max_edge": "int",
                 "text_only": "bool",
                 "media": "str_list",
+                "max_fps": "float_or_none",
                 "timeout_ms": "int",
             },
         )

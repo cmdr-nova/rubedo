@@ -1027,15 +1027,17 @@ class RemoteConnection:
         self,
         source: bytes | str | os.PathLike[str],
         *,
+        fps: float | None = None,
         timeout: float = COMMAND_TIMEOUT,
     ) -> str:
         """Return a remote image or audio or video clip to yourself with this
-        cell's result, under the same limits as local show_media. The remote
-        kernel has no cell of its own to carry one, so the bytes come here over
-        the control connection."""
+        cell's result, under the same limits as local show_media, a video
+        sampled at `fps` frames a second when given. The remote kernel has no
+        cell of its own to carry one, so the bytes come here over the control
+        connection."""
         if attach_media is None:
             raise RemoteError("this kernel cannot attach images or clips")
-        return attach_media(await self._attachment(source, timeout))
+        return attach_media(await self._attachment(source, timeout), fps)
 
     show_image = show_media
 

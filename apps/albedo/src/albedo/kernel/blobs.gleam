@@ -3,8 +3,9 @@
 //// `blob` frame with its cell's `id`, the clip's sha256 `digest`, `part` and
 //// `parts`; `wire.decode` puts its bytes in `data`. A cell's result, the
 //// `cells.finish` call journaling one, or a claim's `done` names a clip
-//// among its images as `{"clip": digest}`, and `resolve` puts the clip's
-//// base64 there, or `{"error": reason}` when its parts did not all arrive.
+//// among its images as `{"clip": digest}`, with the `fps` a video asks for,
+//// and `resolve` puts the clip's base64 there, as `{"data": base64, "fps": N}`
+//// when it has one, or `{"error": reason}` when its parts did not all arrive.
 ////
 //// Parts the kernel saw acknowledged are gone from its outbox, but it keeps
 //// the clips it sent last and sends their parts again ahead of a claim's
@@ -151,11 +152,21 @@ fn place(blobs: Blobs, id: String, image: Dynamic) -> #(Blobs, Dynamic) {
     Ok(digest) -> {
       let key = #(id, digest)
       let placed = case dict.get(blobs.held, key) {
-        Ok(held) if held.got == held.parts ->
-          list.reverse(held.data)
-          |> bit_array.concat
-          |> bit_array.base64_encode(True)
-          |> dynamic.string
+        Ok(held) if held.got == held.parts -> {
+          let data =
+            list.reverse(held.data)
+            |> bit_array.concat
+            |> bit_array.base64_encode(True)
+            |> dynamic.string
+          case decode.run(image, decode.at(["fps"], decode.dynamic)) {
+            Ok(fps) ->
+              dynamic.properties([
+                #(dynamic.string("data"), data),
+                #(dynamic.string("fps"), fps),
+              ])
+            Error(_) -> data
+          }
+        }
         _ ->
           dynamic.properties([
             #(

@@ -557,10 +557,11 @@ def resend_clips(done: dict[str, object]) -> None:
             LINK.resend_blob(str(done["id"]), digest)
 
 
-def attach_media(data: bytes) -> str:
-    """Attach a picture's or clip's bytes to the running cell; plugins reach
-    this as api.attach_media."""
-    return _image_capture().attach(bytes(data))
+def attach_media(data: bytes, fps: float | None = None) -> str:
+    """Attach a picture's or clip's bytes, a video sampled at `fps` frames a
+    second when given, to the running cell; plugins reach this as
+    api.attach_media."""
+    return _image_capture().attach(bytes(data), fps)
 
 
 def require_images() -> None:
@@ -581,6 +582,7 @@ def _image_capture() -> Capture:
 def show_media(
     source: bytes | bytearray | memoryview | str | os.PathLike[str],
     *sources: bytes | bytearray | memoryview | str | os.PathLike[str],
+    fps: float | None = None,
 ) -> albedo_api.Text:
     """Show images and audio or video clips, as bytes or paths, several at
     once, after the cell finishes.
@@ -590,30 +592,34 @@ def show_media(
     type the model reads, up to 20 MiB, and a cell's clips 40 MiB together. At
     most 4 attachments per cell; overflow is saved to paths named in the
     result. A single image over 5 MiB or clip over 20 MiB raises.
+
+    fps asks the model to sample the videos of this call at that many frames
+    a second, above 0 and within what the model takes; it raises for a model
+    that takes none, or when any item is not a video.
     """
     capture = _image_capture()
-    return _show(capture.attach, (source, *sources))
+    return _show(capture, (source, *sources), fps)
 
 
 show_image = show_media
 
 
 def _show(
-    attach: Callable[[bytes | os.PathLike[str]], str],
+    capture: Capture,
     items: tuple[bytes | bytearray | memoryview | str | os.PathLike[str], ...],
+    fps: float | None,
 ) -> albedo_api.Text:
-    results = []
+    sources: list[bytes | os.PathLike[str]] = []
     for item in items:
         if isinstance(item, (bytes, bytearray, memoryview)):
-            data = bytes(item)
+            sources.append(bytes(item))
         elif isinstance(item, (str, os.PathLike)):
-            data = pathlib.Path(item)
+            sources.append(pathlib.Path(item))
         else:
             raise TypeError(
                 f"show_media takes bytes or a path, not {type(item).__name__}"
             )
-        results.append(attach(data))
-    return albedo_api.Text("\n".join(results))
+    return albedo_api.Text("\n".join(capture.attach_all(sources, fps)))
 
 
 def display(
@@ -1466,6 +1472,7 @@ class Cells:
             max_edge=None if outer is None else outer.max_edge,
             text_only=outer is not None and outer.text_only,
             media=() if outer is None else outer.media,
+            max_fps=None if outer is None else outer.max_fps,
         )
         remember(capture)
         capture.trace.snapshots = outer is not None and outer.trace.snapshots
@@ -1502,9 +1509,9 @@ class Cells:
                 outer.write(
                     "[cell " + cell["id"] + "]\n" + capture.read(0, CELL_PREVIEW)
                 )
-                for image in capture.images:
+                for image, fps in zip(capture.images, capture.fps):
                     try:
-                        _ = outer.attach(image)
+                        _ = outer.attach(image, fps)
                     except ValueError as dropped:
                         outer.write(
                             f"[image from cell {cell['id']} dropped: {dropped}]\n"
@@ -1525,7 +1532,7 @@ class Cells:
                 },
             },
         )
-        capture.images.clear()
+        capture.clear_images()
         if error is not None:
             raise error
         return value
@@ -2655,7 +2662,7 @@ def retain_cell_result(id: str, done: dict[str, object]) -> None:
     capture = ARCHIVES.get(id)
     if capture is not None:
         capture.finish()
-        capture.images.clear()
+        capture.clear_images()
         remember(capture)
     with BACKGROUNDED_LOCK:
         if (entry := BACKGROUNDED.get(id)) and entry["state"] == "running":
@@ -2751,6 +2758,7 @@ async def serve() -> None:
             max_edge=message.get("max_edge"),
             text_only=message.get("text_only", False),
             media=tuple(message.get("media", [])),
+            max_fps=message.get("max_fps"),
         )
         capture.trace.snapshots = message.get("snapshots", False)
         capture.interruption = ""

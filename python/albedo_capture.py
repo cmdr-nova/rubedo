@@ -9,7 +9,7 @@ import re
 import struct
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import BinaryIO, cast
 
 import albedo_api
@@ -72,14 +72,16 @@ class Capture:
         max_edge: int | None = None,
         text_only: bool = False,
         media: tuple[str, ...] = (),
+        max_fps: float | None = None,
     ) -> None:
         self.id: str = id
         self.kind: str = kind
-        # The session model's image limits and the clip types it reads, sent
-        # per cell.
+        # The session model's image limits, the clip types it reads, and the
+        # most frames a second it samples a video at, sent per cell.
         self.max_edge: int | None = max_edge
         self.text_only: bool = text_only
         self.media: tuple[str, ...] = media
+        self.max_fps: float | None = max_fps
         self.data: bytearray = bytearray()
         self._tail: bytearray | None = None
         self.seen: int = 0
@@ -87,6 +89,7 @@ class Capture:
         self.trace: albedo_trace.Trace = albedo_trace.Trace()
         self.interruption: str = "cancelled"
         self.images: list[bytes] = []
+        self.fps: list[float | None] = []
         # The file holding the whole output once it passed the preview, and
         # how much of it is there; `spill` stays set after the file closes.
         self.spill: str | None = None
@@ -280,24 +283,72 @@ class Capture:
         if self.text_only:
             raise ValueError(TEXT_ONLY)
 
-    def attach(self, data: bytes | os.PathLike[str]) -> str:
-        """Queue one picture or audio or video clip, or save overflow that
-        would fit in an empty cell."""
-        data = self._read(data)
+    def attach(self, data: bytes | os.PathLike[str], fps: float | None = None) -> str:
+        """Queue one picture or audio or video clip, a video sampled at `fps`
+        frames a second when given, or save overflow that would fit in an
+        empty cell."""
+        return self.attach_all((data,), fps)[0]
+
+    def attach_all(
+        self, items: Sequence[bytes | os.PathLike[str]], fps: float | None = None
+    ) -> list[str]:
+        """Attach each of `items` as `attach` does, after checking them all, so
+        an fps one of them cannot take attaches none."""
+        self._check_fps(fps)
+        read = [self._read(data) for data in items]
+        typed = [(data, self._type(data, fps)) for data in read]
+        for data in read:
+            self._check_shown(data, fps)
+        return [
+            self._picture(data, mime)
+            if image_type(data) is not None
+            else self._queue(data, mime, fps)
+            for data, mime in typed
+        ]
+
+    def _type(self, data: bytes, fps: float | None) -> str:
         mime = image_type(data)
-        if mime is not None:
-            return self._picture(data, mime)
-        mime = clip_type(data)
         if mime is None:
+            mime = clip_type(data)
+            if mime is None:
+                raise ValueError(
+                    "attach a PNG, JPEG or WebP image, or a whole WAV, MP3, AAC (ADTS), "
+                    "FLAC, Ogg, MP4 or WebM clip; a file cut short is refused, so read "
+                    "the whole file"
+                )
+            if mime not in self.media:
+                reads = ", ".join(self.media) if self.media else "no audio or video"
+                raise ValueError(f"this model does not read {mime}; it reads {reads}")
+        if fps is not None and not mime.startswith("video/"):
+            raise ValueError(f"fps is for a video, not {mime}; show it without fps")
+        return mime
+
+    def _check_shown(self, data: bytes, fps: float | None) -> None:
+        """Refuse a video this cell already holds at another rate: one
+        attachment carries one rate."""
+        if data not in self.images:
+            return
+        held = self.fps[self.images.index(data)]
+        if held != (None if fps is None else float(fps)):
+            rate = "its model's own rate" if held is None else f"{held:g} fps"
             raise ValueError(
-                "attach a PNG, JPEG or WebP image, or a whole WAV, MP3, AAC (ADTS), "
-                "FLAC, Ogg, MP4 or WebM clip; a file cut short is refused, so read "
-                "the whole file"
+                f"this video is already attached at {rate} in this cell; "
+                "show it once per cell"
             )
-        if mime not in self.media:
-            reads = ", ".join(self.media) if self.media else "no audio or video"
-            raise ValueError(f"this model does not read {mime}; it reads {reads}")
-        return self._queue(data, mime)
+
+    def _check_fps(self, fps: float | None) -> None:
+        if fps is None:
+            return
+        if isinstance(fps, bool) or not isinstance(fps, (int, float)) or not fps > 0:
+            raise ValueError(f"fps must be a number above 0, not {fps!r}")
+        if self.max_fps is None:
+            raise ValueError(
+                "this model takes no fps for a video; it samples video at its own rate"
+            )
+        if fps > self.max_fps:
+            raise ValueError(
+                f"this model samples a video at {self.max_fps:g} fps at most, not {fps:g}"
+            )
 
     def _picture(self, data: bytes, mime: str) -> str:
         self.accept_images()
@@ -339,7 +390,7 @@ class Capture:
                 f"limit; {fix} before showing it"
             )
 
-    def _queue(self, data: bytes, mime: str) -> str:
+    def _queue(self, data: bytes, mime: str, fps: float | None = None) -> str:
         # A screenshot a plugin attached itself may be shown again by path.
         if data in self.images:
             return f"already attached {mime}, {len(data)} bytes"
@@ -352,7 +403,14 @@ class Capture:
             what = "clip" if clip else "image"
             return self._save(data, mime, f"{budget >> 20} MiB {what} budget")
         self.images.append(data)
-        return f"attached {mime}, {len(data)} bytes"
+        self.fps.append(None if fps is None else float(fps))
+        if fps is None:
+            return f"attached {mime}, {len(data)} bytes"
+        return f"attached {mime}, {len(data)} bytes, sampled at {fps:g} fps"
+
+    def clear_images(self) -> None:
+        self.images.clear()
+        self.fps.clear()
 
     def _save(self, data: bytes, mime: str, full: str) -> str:
         """Save an overflow attachment without adding it to this cell's result."""
@@ -374,13 +432,25 @@ class Capture:
     ) -> list[object]:
         """The result's images: base64 pictures, and each clip as
         `{"clip": digest}` once `ship` sent its bytes for this cell, else base64
-        too."""
+        too. A video with a frame rate is `{"clip": digest, "fps": fps}`, or
+        `{"data": base64, "fps": fps}`."""
         return [
-            {"clip": ship(self.id, image)}
-            if ship is not None and image_type(image) is None
-            else base64.b64encode(image).decode("ascii")
-            for image in self.images
+            self._encoded(image, fps, ship) for image, fps in zip(self.images, self.fps)
         ]
+
+    def _encoded(
+        self, image: bytes, fps: float | None, ship: Callable[[str, bytes], str] | None
+    ) -> object:
+        entry: dict[str, object]
+        if ship is not None and image_type(image) is None:
+            entry = {"clip": ship(self.id, image)}
+        elif fps is None:
+            return base64.b64encode(image).decode("ascii")
+        else:
+            entry = {"data": base64.b64encode(image).decode("ascii")}
+        if fps is not None:
+            entry["fps"] = fps
+        return entry
 
 
 def image_size(data: bytes) -> tuple[str, int, int] | None:

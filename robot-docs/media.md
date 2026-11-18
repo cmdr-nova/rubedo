@@ -181,6 +181,37 @@ reads one from a remote host, up to the same 20 MiB. `files.image(index)`
 returns an uploaded clip's bytes too. The daemon sends the model's types to the
 kernel in each `execute` message as `media`.
 
+### Frame rates
+
+`show_media(..., fps=N)`, `rem.show_media(path, fps=N)` and
+`api.attach_media(data, fps)` ask the model to sample the call's videos at `N`
+frames a second. A wire that can ask declares its bound as
+`types.Fidelity.max_fps`: the Gemini wires (Vertex, Antigravity's Gemini models
+and OpenCode Go's Gemini route) declare 24, the bound Google Cloud's reference
+gives `videoMetadata.fps`. Every other wire declares none. The daemon sends the
+bound in each `execute` message as `max_fps`. The call raises, attaching
+nothing, when the model takes no rate, when `N` is not above 0 or is past the
+bound, or when any item of the call is a picture or audio.
+
+The rate travels with the clip: a base64 result entry is
+`{"data": base64, "fps": N}` and a raw part's is `{"clip": digest, "fps": N}`,
+which [`blobs`](../apps/albedo/src/albedo/kernel/blobs.gleam) keeps when it puts
+the bytes in. The daemon reads it with `types.with_fps`, which takes a rate
+above 0 for a video only, and `types.media_refusal` turns a rate the model does
+not take into an `image_errors` entry. The clip is stored with its rate, so
+every later request repeats it.
+
+`types.readable_input` sends a stored rate as it is within the model's bound.
+Above it the clip goes at the bound, with
+`[1 video sent at 10 fps, this model's most; asked for 20]` in its message. To a
+model that takes no rate it goes without one, with
+`[1 video sent without its 5 fps: this model samples at its own rate]`. Only the
+call refuses.
+[`albedo_gemini/request`](../packages/albedo_gemini/src/albedo_gemini/request.gleam)
+`inline_part`, which Vertex, OpenCode Go and Antigravity's wire encode clips
+with, puts `videoMetadata: {fps}` on the clip's part. A video copy is encoded at
+the rate its request asks for, or 1 when it asks for none.
+
 ## Storage
 
 A clip is stored as an image: its payload in the `images` table under its
@@ -189,9 +220,26 @@ content hash, and the transcript row or cell result keeps the packed
 in [Persisted terms](migrations.md#persisted-terms), so no migration runs. A
 loaded history reads stored clips lazily, like stored images.
 
+A clip with a frame rate is `types.Image`'s `Clip` constructor, packed as
+`{clip, Mime, Data, 0, 0, Bytes, {clip_options, Fps}}` by
+[`image_codec`](../packages/albedo_sdk/src/albedo_sdk/image_codec.gleam). Only
+such a clip takes the new layout: pictures and plain clips keep `{image, ...}`
+and the bytes earlier daemons wrote, in rows, cell results, inbox submissions
+and compaction fingerprints. The decoder reads both and refuses options on a
+picture or audio, or a rate that is not a float above 0. `image_codec.hashes`
+finds the payload hash in either, so deleting a session releases a clip's
+payload with it.
+
 A build from before clips loads a stored clip row without checking its type and
 sends it to its provider as an image, which the provider refuses. A session that
 holds a clip fails on such a build until a newer one opens it again.
+
+A build from before frame rates cannot read a row or cell result that holds a
+clip with one. Opening the session fails with `invalid saved transcript item`,
+and reading the cell fails. A row that build finds unindexed at startup is
+healed: replaced with a note that it could not be read, its bytes moved to
+`transcript_quarantine`, and a newer build does not put it back. Rows without a
+frame rate read as before.
 
 ## Clients
 

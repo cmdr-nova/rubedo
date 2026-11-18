@@ -377,7 +377,8 @@ A frame is at most 8 MiB, which a cell's base64 pictures fit. A clip that
 MiB, sent just before the frame that names it: a result, the `cells.finish` call
 that journals one, or a claim's `done`. Such a frame is a binary packet, a zero
 byte and the envelope's length ahead of the envelope and the bytes. The result
-lists the clip among its images as `{"clip": digest}`.
+lists the clip among its images as `{"clip": digest}`, with the `fps` a video
+asks for ([frame rates](media.md#frame-rates)).
 [`kernel/blobs`](../apps/albedo/src/albedo/kernel/blobs.gleam) holds the parts
 in the driver, at most 64 MiB of them, and puts the clip's base64 in its place
 when the result arrives. The kernel keeps the clips it sent last, at most 64

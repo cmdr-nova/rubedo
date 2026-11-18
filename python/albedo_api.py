@@ -155,6 +155,10 @@ def excerpt(
     return Text("".join(kept[-lines:] if end else kept[:lines]) if lines else "")
 
 
+class AttachMedia(Protocol):
+    def __call__(self, data: bytes, fps: float | None = None, /) -> str: ...
+
+
 class OutputCapture(Protocol):
     data: bytearray  # the retained start of the output, as written
     seen: int  # bytes written, retained or not
@@ -217,12 +221,13 @@ class PythonApi:
     # search job, say) never crowds the model's own output out of retention.
     forget_output: Callable[[str], None] | None = None
     # Attaches an image or an audio or video clip to the running cell's
-    # result, as show_media does, so the model sees it; returns a description
-    # or an overflow file path. Invalid bytes raise ValueError.
-    attach_media: Callable[[bytes], str] | None = None
+    # result, as show_media does, so the model sees it, a video sampled at
+    # `fps` when given; returns a description or an overflow file path.
+    # Invalid bytes raise ValueError.
+    attach_media: AttachMedia | None = None
     # attach_media under the name it had before clips, for extensions that
     # still call it.
-    attach_image: Callable[[bytes], str] | None = None
+    attach_image: AttachMedia | None = None
     # Raises the error attach_media would for an image before a plugin renders anything,
     # e.g. for a model that reads text only. Absent when the host pre-dates it.
     require_images: Callable[[], None] | None = None

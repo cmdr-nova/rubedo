@@ -4,12 +4,14 @@ import albedo/kernel as python
 import albedo/kernel/blobs
 import albedo/kernel/frame as kernel_frame
 import albedo/kernel/wire
+import albedo_model as types
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
 import gleam/list
+import gleam/option.{Some}
 import gleam/string
 
 fn part(
@@ -123,4 +125,44 @@ pub fn held_parts_stay_within_the_outbox_bound_test() -> Nil {
   let assert [newest, oldest] = outcome.image_errors
   assert !string.contains(newest, "did not reach")
   assert string.contains(oldest, "clip d0 did not reach albedo whole")
+}
+
+pub fn a_video_keeps_the_fps_it_was_shown_at_test() -> Nil {
+  let webm = <<
+    0x1a, 0x45, 0xdf, 0xa3, 0x87, 0x42, 0x82, 0x84, "webm":utf8, 0x18, 0x53,
+    0x80, 0x67, 0x83, 0xec, 0x81, 0x00,
+  >>
+  let held =
+    blobs.new()
+    |> blobs.add(part("c1", "d1", 0, 1, webm))
+  let shown =
+    json.object([#("clip", json.string("d1")), #("fps", json.float(5.0))])
+  let inline = fn(data, fps) {
+    json.object([
+      #("data", json.string(bit_array.base64_encode(data, True))),
+      #("fps", fps),
+    ])
+  }
+  let wav = <<
+    "RIFF":utf8, 44:little-size(32), "WAVEfmt ":utf8, 16:little-size(32),
+    1:little-size(16), 1:little-size(16), 8000:little-size(32),
+    16_000:little-size(32), 2:little-size(16), 16:little-size(16), "data":utf8,
+    8:little-size(32), 0:size(64),
+  >>
+  let #(resolved, _) =
+    blobs.resolve(
+      held,
+      done("c1", [
+        shown,
+        inline(webm, json.int(2)),
+        inline(wav, json.float(1.0)),
+        inline(webm, json.string("fast")),
+      ]),
+    )
+  let assert Ok(outcome) = decode.run(resolved.body, python.outcome_decoder())
+  let assert [first, second] = outcome.images
+  assert types.clip_fps(first) == Some(5.0)
+  assert types.clip_fps(second) == Some(2.0)
+  assert outcome.image_errors
+    == ["image 3: only a video takes fps", "image 4: fps must be a number"]
 }

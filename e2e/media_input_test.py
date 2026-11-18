@@ -19,6 +19,7 @@ import json
 import os
 import sqlite3
 import struct
+import time
 import unittest
 import urllib.error
 
@@ -79,6 +80,29 @@ def webm() -> bytes:
     )
 
 
+def long_webm(size: int) -> bytes:
+    """A WebM whose segment, of unknown size, runs `size` bytes."""
+    doctype = b"\x42\x82\x84webm"
+    return (
+        b"\x1a\x45\xdf\xa3"
+        + bytes([0x80 | len(doctype)])
+        + doctype
+        + b"\x18\x53\x80\x67\x01\xff\xff\xff\xff\xff\xff\xff"
+        + b"\x00" * size
+    )
+
+
+def mp4() -> bytes:
+    """An ISO BMFF file of brand isom: an ftyp box and an empty moov."""
+    return (
+        struct.pack(">I", 20)
+        + b"ftypisom"
+        + struct.pack(">I", 0)
+        + b"isom"
+        + (struct.pack(">I", 8) + b"moov")
+    )
+
+
 def mp3(frames: int) -> bytes:
     """MPEG-1 layer III frames at 128 kbps and 44.1 kHz, silent."""
     return (b"\xff\xfb\x90\x64" + b"\x00" * 413) * frames
@@ -123,13 +147,21 @@ def asking(provider: Provider, words: str) -> list[dict]:
     ]
 
 
+def inline_parts(request: dict) -> list[dict]:
+    """Every Gemini part of a request that carries inline data."""
+    return [
+        part
+        for content in request["contents"]
+        for part in content["parts"]
+        if "inlineData" in part
+    ]
+
+
 def inline(request: dict) -> list[tuple[str, str]]:
     """Every Gemini inline part of a request, as (MIME type, base64)."""
     return [
         (part["inlineData"]["mimeType"], part["inlineData"]["data"])
-        for content in request["contents"]
-        for part in content["parts"]
-        if "inlineData" in part
+        for part in inline_parts(request)
     ]
 
 
@@ -602,6 +634,222 @@ class MediaInputTests(unittest.TestCase):
         app.idle(session)
         self.assertEqual(self.encoded(app), [])
         self.assertIn(LONG_MP3_DATA, json.dumps(asking(provider, "listen")[-1]))
+
+    def test_a_video_shown_at_an_fps_keeps_it_across_a_restart(self) -> None:
+        video = long_webm(300_000)
+        code = f"{inspect.getsource(long_webm)}\nprint(show_media(long_webm(300_000), fps=5))"
+        app, provider = self.start(
+            GEMINI,
+            lambda request: text("seen") if answered(request) else python(code),
+        )
+        self.encodes(app, "mp4", mp4())
+        session = app.session()
+        app.prompt(session, "watch it").close()
+        app.idle(session)
+        app.restart()
+        provider.script = lambda request: text("still seen")
+        app.prompt(session, "after the restart").close()
+        app.idle(session)
+
+        copied = {
+            "inlineData": {
+                "mimeType": "video/mp4",
+                "data": base64.b64encode(mp4()).decode(),
+            },
+            "videoMetadata": {"fps": 5},
+        }
+        note = (
+            "[1 clip(s) sent re-encoded as H.264 MP4 at 5 fps within 768 px, "
+            "with 16 kHz mono sound]"
+        )
+        shown = next(
+            request for request in asking(provider, "watch it") if answered(request)
+        )
+        for sent in (shown, asking(provider, "after the restart")[-1]):
+            self.assertEqual(inline_parts(sent), [copied])
+            self.assertIn(note, json.dumps(sent))
+        [run] = self.encoded(app)
+        self.assertIn("-vf fps=5.0,scale=w='min(768,iw)'", run)
+        self.assertIn("-c:v libx264", run)
+        self.assertIn("-ac 1 -ar 16000 -c:a aac -b:a 32k", run)
+        [clip] = [
+            part["image"]
+            for entry in app.history(session)["items"]
+            if entry["kind"] == "tool_result"
+            for part in entry["content"]
+            if part["kind"] == "image"
+        ]
+        self.assertEqual(
+            (clip["mime_type"], clip["original_bytes"]), ("video/webm", len(video))
+        )
+        with app.api(clip["reference"]["url"]) as response:
+            self.assertEqual(response.read(), video)
+
+    def test_a_clip_a_cell_shows_while_albedo_is_down_survives_its_recovery(
+        self,
+    ) -> None:
+        # the kernel holds the parts in its outbox while no daemon listens.
+        video = long_webm(5 * 1024 * 1024)
+        app, provider = self.start(GEMINI, lambda request: text("ok"))
+        clip, started, release = (
+            app.root / "down.webm",
+            app.root / "down.started",
+            app.root / "down.release",
+        )
+        clip.write_bytes(video)
+        code = (
+            "import asyncio, pathlib\n"
+            f"pathlib.Path({str(started)!r}).touch()\n"
+            f"while not pathlib.Path({str(release)!r}).exists():\n"
+            "    await asyncio.sleep(0.05)\n"
+            f"show_media({str(clip)!r})\n"
+            "print('shown while albedo was down')"
+        )
+        provider.script = lambda request: (
+            text("seen") if answered(request) else python(code)
+        )
+        session = app.session()
+        app.prompt(session, "show it while down").close()
+        deadline = time.monotonic() + 30
+        while not started.exists():
+            self.assertLess(time.monotonic(), deadline, "the cell never started")
+            time.sleep(0.05)
+
+        def finish(_: Albedo) -> None:
+            release.touch()
+            time.sleep(2)
+
+        app.restart(crash=True, prepare=finish)
+        app.idle(session)
+
+        [entry] = [
+            entry
+            for entry in app.history(session)["items"]
+            if entry["kind"] == "tool_result"
+        ]
+        result = cell_result(
+            next(part["value"] for part in entry["content"] if part["kind"] == "json")
+        )
+        self.assertEqual(result["status"], "ok")
+        self.assertIn("shown while albedo was down", result["output"])
+        self.assertEqual(result.get("image_errors", []), [])
+        [shown] = [
+            part["image"] for part in entry["content"] if part["kind"] == "image"
+        ]
+        with app.api(shown["reference"]["url"]) as response:
+            self.assertEqual(response.read(), video)
+
+    def test_a_clip_a_restart_interrupts_survives_its_recovery(self) -> None:
+        # the old daemon acks the parts before it stops, the new one claims the result.
+        video = long_webm(5 * 1024 * 1024)
+        app, provider = self.start(GEMINI, lambda request: text("ok"))
+        clip, shown = app.root / "stopped.webm", app.root / "stopped.shown"
+        clip.write_bytes(video)
+        code = (
+            "import asyncio, pathlib\n"
+            f"show_media({str(clip)!r})\n"
+            f"pathlib.Path({str(shown)!r}).touch()\n"
+            "await asyncio.sleep(60)"
+        )
+        provider.script = lambda request: (
+            text("seen") if answered(request) else python(code)
+        )
+        session = app.session()
+        app.prompt(session, "show it, then stop").close()
+        deadline = time.monotonic() + 30
+        while not shown.exists():
+            self.assertLess(time.monotonic(), deadline, "the cell never showed it")
+            time.sleep(0.05)
+        app.restart()
+        app.idle(session)
+
+        [entry] = [
+            entry
+            for entry in app.history(session)["items"]
+            if entry["kind"] == "tool_result"
+        ]
+        result = cell_result(
+            next(part["value"] for part in entry["content"] if part["kind"] == "json")
+        )
+        self.assertEqual(result.get("image_errors", []), [])
+        [image] = [
+            part["image"] for part in entry["content"] if part["kind"] == "image"
+        ]
+        with app.api(image["reference"]["url"]) as response:
+            self.assertEqual(response.read(), video)
+
+    def test_show_media_refuses_an_fps_the_model_cannot_take(self) -> None:
+        tries = [
+            ("wav", f"base64.b64decode({WAV_DATA!r})", 5),
+            ("over", f"base64.b64decode({WEBM_DATA!r})", 25),
+            ("zero", f"base64.b64decode({WEBM_DATA!r})", 0),
+            (
+                "mixed",
+                f"base64.b64decode({WEBM_DATA!r}), base64.b64decode({WAV_DATA!r})",
+                5,
+            ),
+        ]
+        code = "import base64\n" + "".join(
+            f"try:\n    show_media({items}, fps={fps})\n"
+            f"except ValueError as refused:\n    print({name!r}, refused)\n"
+            for name, items, fps in tries
+        )
+        # past the kernel's check, the daemon refuses the rate itself.
+        code += (
+            "import albedo_cells\n"
+            "albedo_cells.CELL.get().max_fps = 100\n"
+            f"show_media(base64.b64decode({WEBM_DATA!r}), fps=30)\n"
+            # one attachment carries one rate, so the same bytes at another are refused.
+            f"try:\n    show_media(base64.b64decode({WEBM_DATA!r}), fps=10)\n"
+            "except ValueError as refused:\n    print('again', refused)\n"
+        )
+        app, provider = self.start(
+            GEMINI,
+            lambda request: text("done") if answered(request) else python(code),
+        )
+        session = app.session()
+        app.prompt(session, "try them").close()
+        app.idle(session)
+        [sent] = [
+            request for request in asking(provider, "try them") if answered(request)
+        ]
+        self.assertEqual(inline_parts(sent), [])
+        result = cell_result(
+            next(
+                part["functionResponse"]["response"]["output"]
+                for content in sent["contents"]
+                for part in content["parts"]
+                if "functionResponse" in part
+            )
+        )
+        self.assertEqual(
+            result["image_errors"],
+            ["this model samples a video at 24 fps at most, not 30"],
+        )
+        self.assertEqual(
+            result["output"].splitlines(),
+            [
+                "wav fps is for a video, not audio/wav; show it without fps",
+                "over this model samples a video at 24 fps at most, not 25",
+                "zero fps must be a number above 0, not 0",
+                "mixed fps is for a video, not audio/wav; show it without fps",
+                "again this video is already attached at 30 fps in this cell; "
+                "show it once per cell",
+            ],
+        )
+
+        self.use(app, session, CHAT)
+        show = f"import base64\nshow_media(base64.b64decode({WAV_DATA!r}), fps=1)"
+        provider.script = lambda request: (
+            text("done") if request["messages"][-1]["role"] == "tool" else python(show)
+        )
+        app.prompt(session, "on chat").close()
+        app.idle(session)
+        self.assertIn(
+            "ValueError: this model takes no fps for a video; "
+            "it samples video at its own rate",
+            json.dumps(asking(provider, "on chat")[-1]),
+        )
 
     def test_chat_completions_sends_audio_as_input_audio(self) -> None:
         app, provider = self.start(CHAT, lambda request: text("ok"))

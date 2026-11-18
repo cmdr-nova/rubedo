@@ -187,6 +187,7 @@ fn run(
           #("max_edge", json.int(images.max_edge)),
           #("text_only", json.bool(images.max_images == Some(0))),
           #("media", json.array(images.media, json.string)),
+          #("max_fps", json.nullable(images.fidelity.max_fps, json.float)),
           #("snapshots", json.bool(snapshots)),
           #("timeout_ms", json.int(timeout_ms)),
         ])
@@ -569,10 +570,21 @@ pub fn outcome_decoder() -> decode.Decoder(Outcome) {
   }
 }
 
-/// An image's base64, or why the driver could not put a clip in its place
-/// (`kernel/blobs`).
-fn image_entry() -> decode.Decoder(Result(String, String)) {
-  decode.one_of(decode.map(decode.string, Ok), [
+fn image_entry() -> decode.Decoder(Result(#(String, Option(Float)), String)) {
+  let sampled = {
+    use data <- decode.field("data", decode.string)
+    use fps <- decode.optional_field(
+      "fps",
+      Ok(None),
+      decode.one_of(decode.map(decode.float, fn(fps) { Ok(Some(fps)) }), [
+        decode.map(decode.int, fn(fps) { Ok(Some(int.to_float(fps))) }),
+        decode.map(decode.dynamic, fn(_) { Error("fps must be a number") }),
+      ]),
+    )
+    decode.success(result.map(fps, fn(fps) { #(data, fps) }))
+  }
+  decode.one_of(decode.map(decode.string, fn(data) { Ok(#(data, None)) }), [
+    sampled,
     decode.at(["error"], decode.string) |> decode.map(Error),
     decode.at(["clip"], decode.string)
       |> decode.map(fn(_) { Error("the clip's bytes did not reach albedo") }),
@@ -582,12 +594,22 @@ fn image_entry() -> decode.Decoder(Result(String, String)) {
 /// One unreadable image costs only itself, not the cell's whole result.
 /// Both lists keep the order the cell showed its images in.
 fn read_images(
-  encoded: List(Result(String, String)),
+  encoded: List(Result(#(String, Option(Float)), String)),
 ) -> #(List(types.Image), List(String)) {
   let #(images, errors) =
     encoded
     |> list.index_map(fn(entry, index) {
-      result.try(entry, image.media_from_base64)
+      {
+        use #(data, fps) <- result.try(entry)
+        use image <- result.try(image.media_from_base64(data))
+        types.with_fps(image, fps)
+        |> result.map_error(fn(error) {
+          case error {
+            types.InvalidRequest(reason) -> reason
+            _ -> "invalid fps"
+          }
+        })
+      }
       |> result.map_error(fn(reason) {
         "image " <> int.to_string(index + 1) <> ": " <> reason
       })
