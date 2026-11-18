@@ -326,9 +326,12 @@ Settings → Layout) recently visited open boards parked in its off-screen
 switches instead of unmounting them. Chats, scroll offsets, iframes, and WebGL
 terminals survive board switches and reattach with `moveBefore`; closing a
 window, closing a board tab, or deleting a board drops them so `#collect`
-unmounts them on the next frame. Hosted windows read their owning board via
-`windowBoard()` in [`boards.svelte.ts`](../web/src/lib/boards.svelte.ts)
-(`BOARD_CONTEXT` set in
+unmounts them on the next frame. A parked host also carries its own
+`visibility: hidden`, cleared after it moves back into a slot. Without that,
+Chrome can keep the parking's inherited `visibility: hidden` on a host that
+`moveBefore` returns to its slot, and the window stays invisible. Hosted windows
+read their owning board via `windowBoard()` in
+[`boards.svelte.ts`](../web/src/lib/boards.svelte.ts) (`BOARD_CONTEXT` set in
 [`WindowSlot.svelte`](../web/src/lib/tiles/WindowSlot.svelte)) rather than
 `boards.board`, so parked windows stay isolated from the active board.
 

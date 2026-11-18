@@ -111,16 +111,14 @@ class Hosts {
     }
     entry.slot = slot;
     this.#slots.set(window, slot);
-    const show = (host: HTMLElement) => {
-      host.style.width = host.style.height = '100%';
-      moveInto(slot, host);
-    };
     // A slot svelte is still building joins the page within the task; moved in
     // before that, the window would leave the page and lose its scroll.
-    if (slot.isConnected || !entry.host.isConnected) return show(entry.host);
+    if (slot.isConnected || !entry.host.isConnected)
+      return this.#show(entry.host, slot);
     const waiting = entry;
     queueMicrotask(() => {
-      if (waiting.slot === slot && slot.isConnected) show(waiting.host);
+      if (waiting.slot === slot && slot.isConnected)
+        this.#show(waiting.host, slot);
     });
   }
 
@@ -145,15 +143,14 @@ class Hosts {
     parked.forEach((entry, at) => {
       entry.host.style.width = `${sizes[at][0]}px`;
       entry.host.style.height = `${sizes[at][1]}px`;
-      moveInto(this.#park(), entry.host);
+      this.#hide(entry.host);
     });
     this.#settle();
     queueMicrotask(() => {
       for (const entry of parked) {
         if (!entry.slot?.isConnected || entry.host.parentElement === entry.slot)
           continue;
-        entry.host.style.width = entry.host.style.height = '100%';
-        moveInto(entry.slot, entry.host);
+        this.#show(entry.host, entry.slot);
       }
     });
   }
@@ -173,7 +170,7 @@ class Hosts {
       entry.host.style.height = `${height || lastHeight}px`;
     }
     entry.slot = null;
-    moveInto(this.#park(), entry.host);
+    this.#hide(entry.host);
     this.#settle();
     this.#sweep ||= requestAnimationFrame(() => this.#collect());
   }
@@ -229,6 +226,24 @@ class Hosts {
   dropBoard(board: string) {
     if (!this.#keptBoards.delete(board)) return;
     this.#sweep ||= requestAnimationFrame(() => this.#collect());
+  }
+
+  #show(host: HTMLElement, slot: HTMLElement) {
+    host.style.width = host.style.height = '100%';
+    moveInto(slot, host);
+    host.style.visibility = '';
+  }
+
+  /**
+   * Parks `host`, hidden by its own style as well as by the parking's. Chrome
+   * can keep the `visibility: hidden` a laid-out host inherited in the parking
+   * after moveBefore takes it back to a slot, even when its style changed
+   * just before the move, leaving the window invisible there. Clearing the
+   * host's own visibility after the move makes it inherit from the slot again.
+   */
+  #hide(host: HTMLElement) {
+    host.style.visibility = 'hidden';
+    moveInto(this.#park(), host);
   }
 
   /**
