@@ -42,6 +42,10 @@ incoming text gets its own turn after the current turn finishes. The inbox key
 includes the message GUID, so replay can repeat a delivery without starting a
 second turn.
 
+Photon marks the whole chat read. The manager waits for the newest accepted text
+to be delivered from the session inbox before requesting a receipt. Receipt
+failures are best effort and leave replies and replay independent.
+
 ## Reply in Messages
 
 At successful turn completion the session records its visible final answer in

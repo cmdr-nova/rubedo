@@ -61,6 +61,13 @@ function authorized(call) {
 }
 
 server.addService(defs.ChatService.service, {
+  markChatRead(call, done) {
+    if (!authorized(call) || call.request.chatGuid !== chatGuid) {
+      return done({ code: grpc.status.PERMISSION_DENIED });
+    }
+    record("read", { chatGuid: call.request.chatGuid });
+    done(null, {});
+  },
   createChat(call, done) {
     if (!authorized(call) || call.request.addresses?.[0] !== recipient) {
       return done({

@@ -2,6 +2,7 @@
 
 import albedo_sdk/input
 import albedo_sdk/letter
+import albedo_sdk/mail
 import albedo_sdk/session_info
 import albedo_sdk/sessions
 import albedo_sdk/storage
@@ -25,6 +26,7 @@ pub type Text {
 
 pub const tables = [
   "photon_checkpoints", "photon_messages", "photon_replies", "photon_outbox",
+  "photon_pending_reads",
 ]
 
 pub fn initialise(
@@ -48,6 +50,10 @@ pub fn initialise(
       server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,
       text TEXT NOT NULL, sent_guid TEXT,
       PRIMARY KEY (session, server, recipient, guid));
+    CREATE TABLE IF NOT EXISTS photon_pending_reads (
+      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      server TEXT NOT NULL, recipient TEXT NOT NULL, letter_id TEXT NOT NULL,
+      PRIMARY KEY (session, server, recipient));
     CREATE TABLE IF NOT EXISTS photon_outbox (
       session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
       server TEXT NOT NULL, recipient TEXT NOT NULL, guid TEXT NOT NULL,
@@ -123,10 +129,18 @@ pub fn receive_event(
         )
         |> result.map_error(input.refused_text),
       )
+      use inserted <- result.try(storage.rows(
+        conn,
+        "INSERT INTO photon_messages (session,server,recipient,guid) VALUES(?,?,?,?) ON CONFLICT DO NOTHING RETURNING 1",
+        list.append(keys(pair), [sqlight.text(text.guid)]),
+        decode.at([0], decode.int),
+      ))
+      use <- bool.guard(inserted == [], Ok(Nil))
       storage.run(
         conn,
-        "INSERT INTO photon_messages (session,server,recipient,guid) VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
-        list.append(keys(pair), [sqlight.text(text.guid)]),
+        "INSERT INTO photon_pending_reads(session,server,recipient,letter_id) VALUES(?,?,?,?)
+         ON CONFLICT(session,server,recipient) DO UPDATE SET letter_id=excluded.letter_id",
+        list.append(keys(pair), [sqlight.text(key)]),
       )
     }
   })
@@ -135,6 +149,39 @@ pub fn receive_event(
     "INSERT INTO photon_checkpoints (session,server,recipient,sequence) VALUES(?,?,?,?) ON CONFLICT (session,server,recipient) DO UPDATE SET sequence=max(sequence,excluded.sequence)",
     list.append(keys(pair), [sqlight.int(sequence)]),
   )
+}
+
+/// Photon marks a whole chat read. Wait until the newest received text has
+/// left the session inbox, including when earlier texts are already in a turn.
+pub fn take_read(db: storage.Storage, pair: Pair) -> Result(Bool, String) {
+  let pending = {
+    use conn <- storage.reading(db)
+    use ids <- result.try(storage.rows(
+      conn,
+      "SELECT letter_id FROM photon_pending_reads WHERE session=? AND server=? AND recipient=?",
+      keys(pair),
+      decode.at([0], decode.string),
+    ))
+    use states <- result.map(mail.statuses_in(db, conn, ids))
+    case states {
+      [status] if status.delivered_at != None -> Some(status.id)
+      _ -> None
+    }
+  }
+  use pending <- result.try(pending)
+  case pending {
+    None -> Ok(False)
+    Some(id) -> {
+      use conn <- storage.writing(db)
+      use rows <- result.map(storage.rows(
+        conn,
+        "DELETE FROM photon_pending_reads WHERE session=? AND server=? AND recipient=? AND letter_id=? RETURNING 1",
+        list.append(keys(pair), [sqlight.text(id)]),
+        decode.at([0], decode.int),
+      ))
+      rows != []
+    }
+  }
 }
 
 fn letter_key(pair: Pair, guid: String) -> String {

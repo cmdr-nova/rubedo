@@ -3,7 +3,9 @@
 Pair your phone with Albedo once, then text its assigned iMessage number. Each
 incoming text goes to the same session. The assistant's final answer comes back
 as a regular message in that conversation. You can close the terminal while the
-daemon runs.
+daemon runs. When the session picks up your text for a turn, Albedo asks Photon
+to mark the conversation as read. You can see Read while the answer is still in
+progress.
 
 ## Use an existing Photon line
 

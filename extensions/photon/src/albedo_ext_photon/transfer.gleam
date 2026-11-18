@@ -7,6 +7,10 @@ pub fn adapter() -> transfer.Adapter {
       "The checkpoint belongs to this daemon's configured Photon connection. A new pairing starts at the current head.",
     ),
     Excluded(
+      "photon_pending_reads",
+      "Read receipts belong to the source daemon's paired chat.",
+    ),
+    Excluded(
       "photon_messages",
       "Message GUIDs authorize replies on the source daemon's pairing.",
     ),

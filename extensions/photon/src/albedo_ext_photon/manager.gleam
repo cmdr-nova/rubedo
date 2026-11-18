@@ -162,8 +162,13 @@ fn reconcile(state: State, pair: Pair) -> State {
 }
 
 fn drain(state: State, pair: Pair, helper: helper_port.Helper) -> State {
+  use <- bool.guard(!state.ready, state)
+  case ledger.take_read(state.host.storage, pair) {
+    Ok(True) -> helper_port.notify(helper, [#("op", json.string("read"))])
+    _ -> Nil
+  }
   use <- bool.guard(
-    !state.ready || option.map(state.sender, process.is_alive) == Some(True),
+    option.map(state.sender, process.is_alive) == Some(True),
     state,
   )
   case ledger.claim_queued(state.host.storage, pair) {

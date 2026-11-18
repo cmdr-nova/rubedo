@@ -20,7 +20,11 @@ import gleam/result
 import gleam/string
 import sqlight
 
-pub const uses = [capability.Selection, capability.Inbox]
+pub const uses = [
+  capability.Selection,
+  capability.Inbox,
+  capability.Correspondence,
+]
 
 pub fn extension() -> extension.Extension {
   extension.Extension(

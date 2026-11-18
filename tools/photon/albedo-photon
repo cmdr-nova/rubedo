@@ -94,6 +94,11 @@ async function handleCommands(commands, client, chatGuid) {
     if (command.op === 'ack' && pendingAck?.sequence === command.sequence) {
       pendingAck.resolve();
       pendingAck = undefined;
+    } else if (command.op === 'read') {
+      // Presence is best effort. Keep consuming replay ACKs and reply commands.
+      void client.chats.markRead(chatGuid).catch(() => {
+        console.error('Photon could not mark the paired chat as read');
+      });
     } else if (
       command.op === 'reply' &&
       Number.isSafeInteger(command.id) &&

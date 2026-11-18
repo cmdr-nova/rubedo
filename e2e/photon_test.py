@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import threading
 import unittest
 
 from harness import Albedo, Provider, exclusive, python, text, wait_until
@@ -112,6 +113,10 @@ class PhotonTests(unittest.TestCase):
             self.assertNotIn("iMessage [echo]", prompts)
 
     def test_spectrum_setup_and_automatic_replies(self):
+        local_turn_started = threading.Event()
+        release_local_turn = threading.Event()
+        release_answer = threading.Event()
+
         def prepare(app):
             self.app = app
             self.events = []
@@ -135,7 +140,16 @@ class PhotonTests(unittest.TestCase):
                     "assert await photon.reply('explicit', 'explicit response')"
                     " == 'sent-guid'"
                 )
+            if "hold this local turn" in prompt:
+                local_turn_started.set()
+                if not release_local_turn.wait(25):
+                    raise TimeoutError("local turn was never released")
+                return text("local turn finished")
             if "first managed text" in prompt:
+                if not release_answer.wait(20):
+                    raise TimeoutError(
+                        "read receipt missing while the model was answering"
+                    )
                 return text("first normal response")
             if "new text during restart" in prompt:
                 return text("second normal response")
@@ -158,9 +172,27 @@ class PhotonTests(unittest.TestCase):
                     json.load(response), {"session": session, "ready": True}
                 )
 
-            # The first text is sent as soon as setup reports success. The
-            # operator should never have to guess when the replay baseline exists.
-            self.publish({"guid": "first", "text": "first managed text"})
+            self.assertFalse(any(c["kind"] == "read" for c in self.calls()))
+            self.app.prompt(session, "hold this local turn").close()
+            self.assertTrue(local_turn_started.wait(10))
+            try:
+                self.publish({"guid": "first", "text": "first managed text"})
+                wait_until(
+                    lambda: sum(c.get("after") == 2 for c in self.calls()) >= 2,
+                    15,
+                    "Photon did not checkpoint the queued text",
+                )
+                self.assertFalse(any(c["kind"] == "read" for c in self.calls()))
+            finally:
+                release_local_turn.set()
+            try:
+                wait_until(
+                    lambda: any(c["kind"] == "read" for c in self.calls()),
+                    15,
+                    "missing read receipt",
+                )
+            finally:
+                release_answer.set()
             self.wait_send("first normal response")
             self.app.idle(session)
 
