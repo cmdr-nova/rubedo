@@ -10,7 +10,8 @@ executable.
 - `--snapcompact PATH` and `--snapcompact-dir PATH` render dense text frames
   with the supplied advance, pitch, and width.
 - `--fit EDGE IMAGE --out DIR` resizes a PNG, JPEG, or WebP input to fit the
-  requested edge limit.
+  requested edge limit. With `--webp`, the lossy WebP output also fits the
+  codec's 16,383-pixel edge limit.
 - Standard output reports image paths and dimensions. Code-range output also
   reports language and remaining lines. Errors go to standard error.
 

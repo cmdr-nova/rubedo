@@ -10,6 +10,7 @@ use webp::{Encoder, WebPConfig};
 
 const WEBP_QUALITY: f32 = 85.0;
 const WEBP_METHOD: i32 = 6;
+const WEBP_MAX_EDGE: u32 = 16383;
 
 pub struct Fitted {
     pub bytes: Vec<u8>,
@@ -46,7 +47,7 @@ pub fn fit(bytes: &[u8], edge: u32) -> Result<Fitted, String> {
 }
 
 pub fn fit_webp(bytes: &[u8], edge: u32) -> Result<Fitted, String> {
-    let (_, resized) = decode_and_resize(bytes, edge)?;
+    let (_, resized) = decode_and_resize(bytes, edge.min(WEBP_MAX_EDGE))?;
     let width = resized.width();
     let height = resized.height();
     let webp_bytes = encode_webp(&resized)?;
@@ -128,6 +129,22 @@ mod tests {
         assert_eq!(scaled(1000, 8000, 2000), (250, 2000));
         assert_eq!(scaled(1200, 800, 2000), (1200, 800));
         assert_eq!(scaled(9000, 1, 2000), (2000, 1));
+    }
+
+    #[test]
+    fn webp_fit_respects_the_codec_limit() {
+        let mut png = Cursor::new(Vec::new());
+        DynamicImage::new_rgb8(16384, 1)
+            .write_to(&mut png, ImageFormat::Png)
+            .unwrap();
+        let input = png.into_inner();
+
+        let fitted = fit_webp(&input, 16384).unwrap();
+        let decoded =
+            image::load_from_memory_with_format(&fitted.bytes, ImageFormat::WebP).unwrap();
+        assert_eq!((fitted.width, fitted.height), (16383, 1));
+        assert_eq!((decoded.width(), decoded.height()), (16383, 1));
+        assert_eq!(fit(&input, 16384).unwrap().width, 16384);
     }
 
     #[test]
