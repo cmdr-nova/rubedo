@@ -2679,13 +2679,14 @@ fn media_read() -> memo.Memo(List(String)) {
 const media_read_ms = 604_800_000
 
 /// Every request leaves without what the upstream cannot read, whoever built
-/// it, so a clip in history never reaches a model that would refuse it.
+/// it, so a clip in history never reaches a model that would refuse it, and
+/// a history of clips never grows a request past what a provider takes.
 fn readable_requests(upstream: extension.Upstream) -> extension.Upstream {
   let limits = upstream.images
   let readable = fn(request: types.Request) {
     types.Request(
       ..request,
-      input: list.map(request.input, types.readable_input(limits, _)),
+      input: types.readable_request(limits, request.input),
     )
   }
   extension.Upstream(

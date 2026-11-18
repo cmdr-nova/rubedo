@@ -20,6 +20,7 @@ import gleam/json.{type Json}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/order
+import gleam/pair
 import gleam/result
 import gleam/string
 
@@ -65,6 +66,11 @@ pub const max_image_encoded_bytes = 6_990_508
 pub const max_clip_bytes = 20_971_520
 
 pub const max_clip_encoded_bytes = 27_962_028
+
+/// The most base64 bytes of clips one request carries: Antigravity took a
+/// 100 MB request, and two clips at the bound fit with room for the rest.
+/// Older clips past it become a note, so a session full of clips still sends.
+pub const request_clip_budget = 67_108_864
 
 pub const max_image_edge = 16_384
 
@@ -197,6 +203,60 @@ pub fn readable_input(limits: ImageLimits, input: Input) -> Input {
       }
     _ -> input
   }
+}
+
+/// `inputs`, oldest first, as a provider held to `limits` reads them: each as
+/// `readable_input` leaves it, then the newest clips within
+/// `request_clip_budget`, the older ones a note in their message.
+pub fn readable_request(
+  limits: ImageLimits,
+  inputs: List(Input),
+) -> List(Input) {
+  inputs
+  |> list.map(readable_input(limits, _))
+  |> list.reverse
+  |> list.map_fold(0, fn(spent, input) {
+    case input {
+      UserImage(text, images) ->
+        case budgeted(spent, images) {
+          #(spent, _, "") -> #(spent, input)
+          #(spent, [], note) -> #(spent, User(text <> note))
+          #(spent, kept, note) -> #(spent, UserImage(text <> note, kept))
+        }
+      ToolOutput(id, output, images) ->
+        case budgeted(spent, images) {
+          #(spent, _, "") -> #(spent, input)
+          #(spent, kept, note) -> #(spent, ToolOutput(id, output <> note, kept))
+        }
+      _ -> #(spent, input)
+    }
+  })
+  |> pair.second
+  |> list.reverse
+}
+
+/// The images of one message kept once `spent` clip bytes are already in the
+/// request, newest first, with the bytes spent after them and the note that
+/// stands for the clips left out.
+fn budgeted(spent: Int, images: List(Image)) -> #(Int, List(Image), String) {
+  let #(spent, kept, dropped) =
+    list.fold(list.reverse(images), #(spent, [], 0), fn(acc, image) {
+      let #(spent, kept, dropped) = acc
+      let size = image_size(image)
+      case media_kind(image), spent + size <= request_clip_budget {
+        Picture, _ -> #(spent, [image, ..kept], dropped)
+        _, True -> #(spent + size, [image, ..kept], dropped)
+        _, False -> #(spent, kept, dropped + 1)
+      }
+    })
+  let note = case dropped {
+    0 -> ""
+    _ ->
+      "\n["
+      <> int.to_string(dropped)
+      <> " clip(s) omitted: newer clips fill this request's media budget]"
+  }
+  #(spent, kept, note)
 }
 
 /// The images a provider held to `limits` reads, and the note that stands

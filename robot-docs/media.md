@@ -90,6 +90,15 @@ A new clip is refused where it arrives:
 - An upload is refused with 409 `image_rejected` by the session's
   `refused_image` check.
 
+`types.readable_request` applies `readable_input` to a whole request, then keeps
+clips newest first within `types.request_clip_budget` (64 MiB of base64). Older
+clips past it become
+`[N clip(s) omitted: newer clips fill this request's media budget]`, so a
+session that keeps attaching clips is not refused for its size. `runtime`'s
+wrapper is where the budget applies. Antigravity answered a 100 MB request with
+a 75 MiB WAV inline; no other wire's ceiling has been measured, so the budget is
+one constant rather than a per-wire limit.
+
 Gemini nests only pictures in a function response. The
 [Gemini](../packages/albedo_gemini/src/albedo_gemini/request.gleam) and
 [Antigravity](../extensions/antigravity/src/albedo_ext_antigravity/wire.gleam)
