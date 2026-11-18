@@ -19,6 +19,7 @@
   } from '../prefs.svelte';
   import { SIZE_MAX, SIZE_MIN, TEXT_DEFAULTS } from '../type';
 
+  const assistantNameId = $props.id();
   let { section }: { section: 'appearance' | 'layout' | 'notifications' } =
     $props();
   let editing = $state<Mode>(prefs.resolved);
@@ -215,13 +216,14 @@
   {/if}
   {#if section === 'appearance'}
     <div class="group">
-      <label class="font"
-        ><span>Assistant name</span><input
-          bind:value={prefs.assistantName}
-          placeholder="albedo"
-          maxlength="80"
-        /></label
-      >
+      <label class="field-heading" for={assistantNameId}>assistant name</label>
+      <input
+        id={assistantNameId}
+        class="text-field"
+        bind:value={prefs.assistantName}
+        placeholder="albedo"
+        maxlength="80"
+      />
     </div>
     <div class="group">
       <h3 id="theme-label">theme</h3>
@@ -809,7 +811,8 @@
     display: grid;
     gap: 8px;
   }
-  h3 {
+  h3,
+  .field-heading {
     margin: 0 0 8px;
     font-size: calc(var(--type-md) * var(--ui-scale));
     font-weight: var(--weight-strong);
@@ -864,7 +867,8 @@
     margin-top: 8px;
     font-size: calc(var(--type-md) * var(--ui-scale));
   }
-  .font input {
+  .font input,
+  .text-field {
     width: 100%;
     min-width: 0;
     height: 30px;
@@ -876,7 +880,8 @@
     border-radius: 8px;
     outline: 0;
   }
-  .font input:focus-visible {
+  .font input:focus-visible,
+  .text-field:focus-visible {
     box-shadow: 0 0 0 2px var(--focus-ring);
   }
   .sample {
@@ -1179,6 +1184,7 @@
     outline-offset: 2px;
   }
   @media (max-width: 760px) {
+    .text-field,
     .font input,
     .hex {
       font-size: max(16px, calc(var(--type-md) * var(--ui-scale)));
