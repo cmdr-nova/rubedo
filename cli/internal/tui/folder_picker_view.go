@@ -71,7 +71,7 @@ func (m FolderPicker) View() string {
 	if !m.browse {
 		heading, title = "move session", DefaultStyles.Faint.Render(sessionTitle(m.session))
 	}
-	return listFrame{
+	frame := listFrame{
 		title:     brand("albedo") + " " + DefaultStyles.Muted.Render(heading),
 		right:     title,
 		filter:    promptLead() + m.input.View(),
@@ -85,7 +85,11 @@ func (m FolderPicker) View() string {
 			return pane
 		},
 		footer: m.footer(width),
-	}.view(m.Width, m.Height)
+	}
+	if m.waitingForFolders() {
+		frame.pane = nil
+	}
+	return frame.view(m.Width, m.Height)
 }
 
 // narrowKeys is the width the full keys need beside a status; less than that
@@ -187,7 +191,11 @@ func tailFit(s string, w int) string {
 // list is the section rule over the rows, at exactly width × height.
 func (m FolderPicker) list(width, height int) []string {
 	if len(m.rows) == 0 {
-		return scrollWindow([]string{sectionRule(m.section, 0, width), DefaultStyles.Faint.Render("   " + m.emptyNote())}, 1, width, height)
+		rule := sectionRule(m.section, 0, width)
+		if m.waitingForFolders() {
+			rule = plainRule("opening "+m.homed(m.listed), width)
+		}
+		return scrollWindow([]string{rule, DefaultStyles.Faint.Render("   " + m.emptyNote())}, 1, width, height)
 	}
 	here := m.workspace()
 	tagW := 0
@@ -217,6 +225,14 @@ func (m FolderPicker) list(width, height int) []string {
 		row := m.rows[r]
 		return m.row(row, r == m.cursor, row.path == here, width, tagW, now)
 	}, selectedAt, width, height)
+}
+
+func (m FolderPicker) waitingForFolders() bool {
+	if len(m.rows) != 0 || m.listed == "" || m.listings[m.listed] != nil {
+		return false
+	}
+	host := m.typedHost()
+	return host.hostKey == "" || m.probe(host.hostKey).State == "warming"
 }
 
 // typedHost is the host a remote listing is typed for, as a row.

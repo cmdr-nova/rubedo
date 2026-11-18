@@ -47,6 +47,12 @@ func init() {
 		shotState{"retry-missing", folderShot(func() FolderPicker {
 			return NewFolderPicker(remoteFolders("ready", ""), session, &WorkspaceRetry{Missing: "/Users/dawn/proj/gone", Prompt: "fix the bug"})
 		}, "", nil)},
+		shotState{"opening-host", folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("ready", ""), shotHere, "") }, "chernobog:", func(m *FolderPicker) {
+			delete(m.listings, m.listed)
+			host := m.typedHost().hostKey
+			m.probes[host] = daemon.HostStatus{Host: host, State: "warming", Step: "staging"}
+			m.rebuild()
+		})},
 		shotState{"listing-host", folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("ready", ""), shotHere, "") }, "chernobog:", nil)},
 		shotState{"hosts", folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("ready", ""), shotHere, "") }, "@", nil)},
 		shotState{"listing-failed", folderShot(func() FolderPicker { return NewFolderBrowser(remoteFolders("ready", ""), shotHere, "") }, "/nowhere/", nil)},

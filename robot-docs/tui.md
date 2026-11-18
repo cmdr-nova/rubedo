@@ -116,6 +116,10 @@ The advanced row opens the setups list in
 selection, editing, renaming, removal, account pins, and the setup forms. Do not
 show profiles or setups in the main accounts list.
 
+The folder picker shows connection progress across the full list while a remote
+folder listing waits for host setup. Folder counts appear once the listing
+arrives.
+
 ## Moving a session
 
 `/cd` to another host's folder opens the
