@@ -209,7 +209,11 @@ pub fn journal(
           Found(_, size) -> size
           _ -> 0
         }
-        write(path, entry(size, note))
+        let entry = entry(size, note)
+        case size + string.byte_size(entry) > max_file {
+          True -> Error("journal file cannot exceed 1 MiB")
+          False -> write(path, entry)
+        }
       })
     }
   }

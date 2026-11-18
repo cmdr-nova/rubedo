@@ -3,6 +3,7 @@
 import json
 import re
 import unittest
+from datetime import date, timedelta
 
 from harness import Albedo, Provider, python, strip_timestamp, text
 
@@ -85,4 +86,48 @@ class MemoryTests(unittest.TestCase):
             app.idle(isolated)
             self.assertNotIn(
                 "VioletStore", json.dumps(provider.requests[-1]["request"])
+            )
+
+    def test_journal_rejects_overflow_without_hiding_earlier_entries(self):
+        def script(request):
+            last = request["input"][-1]
+            if last.get("role") == "user":
+                return python(
+                    "print(memory.journal('boundary marker'))\n"
+                    "try:\n"
+                    "    memory.journal('overflow marker')\n"
+                    "except Exception as error:\n"
+                    "    print(error)\n"
+                    "print(memory.grep('boundary marker'))"
+                )
+            return text("done")
+
+        provider = Provider(script)
+        self.addCleanup(provider.close)
+        with Albedo(provider, protocol="responses") as app:
+            slug = re.sub(r"[^A-Za-z0-9]", "-", str(app.workspace))
+            journal = app.home / "memories" / slug / "journal"
+            journal.mkdir(parents=True)
+            # Seed every possible local day for this fixture, so the model
+            # binding can pick its own date even when the test spans midnight.
+
+            size = 1024 * 1024
+            existing = b"x" * (size - len(b"\nboundary marker\n"))
+            for offset in (-1, 0, 1):
+                day = date.today() + timedelta(days=offset)
+                (journal / f"{day}.md").write_bytes(existing)
+            session = app.session()
+            app.prompt(session, "write journal").close()
+            app.idle(session)
+            output = next(
+                json.loads(part["value"])["output"]
+                for entry in app.history(session)["items"]
+                if entry["kind"] == "tool_result"
+                for part in entry["content"]
+                if part["kind"] == "json" and part["field"] == "result"
+            )
+            self.assertIn("journal file cannot exceed 1 MiB", output)
+            self.assertIn(".md:2: boundary marker", output)
+            self.assertEqual(
+                max(path.stat().st_size for path in journal.iterdir()), size
             )

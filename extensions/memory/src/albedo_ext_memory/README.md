@@ -21,8 +21,9 @@ not assume collision-free workspace isolation.
 
 ## Validation and transfer identity
 
-Each source file and merged target file is limited to 1 MiB. Snapshot contents
-are limited to 16 MiB. Export fails on unreadable or oversized files rather than
+Each source file and merged target file is limited to 1 MiB. Journal appends
+that would exceed 1 MiB leave the existing file intact. Snapshot contents are
+limited to 16 MiB. Export fails on unreadable or oversized files rather than
 skipping them. Import validates paths, duplicates, UTF-8 bodies, and snapshot
 limits before writing. Journal paths must match the date-shaped filename
 pattern, which does not check calendar validity.
