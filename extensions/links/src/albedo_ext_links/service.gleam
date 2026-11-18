@@ -5,6 +5,7 @@ import albedo_sdk/extension
 import albedo_sdk/http_api as api
 import albedo_sdk/input
 import albedo_sdk/location
+import albedo_sdk/storage
 import albedo_web/etag
 import gleam/dict
 import gleam/dynamic/decode
@@ -285,6 +286,32 @@ fn told(
   |> list.fold(note.text, fn(text, summary) { text <> " " <> summary })
 }
 
+fn notification_targets(
+  daemon: extension.Daemon,
+  notes: List(Note),
+) -> List(#(String, Note)) {
+  let sessions = daemon.sessions()
+  let notes =
+    dict.from_list(list.map(notes, fn(note) { #(note.workspace, note) }))
+  let origins = daemon.origins
+  let by_workspace = {
+    use db <- storage.snapshot(daemon.storage)
+    sessions
+    |> list.map(fn(info) { info.cwd })
+    |> list.unique
+    |> list.filter_map(fn(workspace) {
+      dict.get(notes, workspace)
+      |> result.lazy_or(fn() { dict.get(notes, origins.origin(db, workspace)) })
+      |> result.map(fn(note) { #(workspace, note) })
+    })
+    |> dict.from_list
+  }
+  list.filter_map(sessions, fn(info) {
+    dict.get(by_workspace, info.cwd)
+    |> result.map(fn(note) { #(info.id, note) })
+  })
+}
+
 fn change(
   daemon: extension.Daemon,
   group: ledger.Group,
@@ -295,12 +322,7 @@ fn change(
     |> api.bounded_items(100_000, 0, json.string)
     |> list.map(fn(item) { item.0 })
   daemon.invalidate(list.map(notes, fn(note) { url(note.workspace) }), [], True)
-  let targets =
-    daemon.sessions()
-    |> list.filter_map(fn(info) {
-      list.find(notes, fn(note) { note.workspace == info.cwd })
-      |> result.map(fn(note) { #(info.id, note) })
-    })
+  let targets = notification_targets(daemon, notes)
   // One host call answers every recipient within its deadline, so a slow
   // summary for one session holds back no other session's note.
   let summaries =

@@ -9,11 +9,12 @@ unlinking deletes nothing.
 import json
 import re
 import shutil
+import subprocess
 import unittest
 import urllib.error
 import urllib.parse
 
-from harness import Albedo, Provider, python, text
+from harness import Albedo, Provider, exclusive, python, text
 
 
 class LinkTests(unittest.TestCase):
@@ -234,6 +235,50 @@ class LinkTests(unittest.TestCase):
         told, _ = self.next_request(quiet)
         self.assertIn("linked this workspace with " + str(laptop), told)
         self.assertNotIn("the cache key", told)
+
+    @exclusive
+    def test_a_loaded_worktree_session_hears_when_its_origin_group_changes(self):
+        origin = self.app.workspace
+        peer = self.app.root / "peer"
+        peer.mkdir()
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=origin, check=True)
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.com",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "fixture",
+            ],
+            cwd=origin,
+            check=True,
+        )
+        created = self.cell(
+            self.app.session(origin),
+            "print((await worktrees.create('links-fixture')).workspace)",
+        )
+        worktree = created["output"].strip()
+        child = self.app.session(worktree)
+        self.cell(child, "1")
+        self.cell(self.app.session(peer), "memory.append('peer memory marker')")
+
+        joined = self.merge(origin, peer)
+        self.assertIn(child, {row["session_id"] for row in joined["notifications"]})
+        told, _ = self.next_request(child)
+        self.assertIn("linked this workspace with " + str(peer), told)
+        self.assertIn("peer memory marker", told)
+
+        left = self.unlink(origin, peer)
+        self.assertIn(child, {row["session_id"] for row in left["notifications"]})
+        told, _ = self.next_request(child)
+        self.assertIn("The user unlinked " + str(peer), told)
 
     def test_a_link_is_refused_for_this_workspace_and_missing_folders(self):
         workspace = self.app.root / "alone"

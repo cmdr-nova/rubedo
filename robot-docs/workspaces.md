@@ -59,20 +59,20 @@ tables, because the extension's initialiser creates it through `links.apply` and
 its ledger writes it.
 
 A change to a group posts a note to every session on this daemon in a member
-workspace. The note for a join names the workspaces that joined, and the host
-adds what each recipient's own active extensions say about them through
-`Daemon.linked_summaries` ([plugins](plugins.md#daemon-contributions)). A
-session with memory active hears the memory its next snapshot will hold for
-them; a session without memory, or whose memory is quarantined, hears only the
-change. A session preparing when the link commits usually has that preparation
-refused, with "composition inputs changed during preparation", and its next
-preparation holds the new group in its snapshot. In a narrow window it can still
-publish the group it read; it then reads the new group at its next open or
-reload. The host collects every recipient's summaries under one deadline of a
-few seconds, so a slow or failing summary drops only itself. When the host
-cannot read a session's composition, its note goes without summaries, and a
-session already loaded then sees the joined memory only after it reloads. Links
-itself reads no memory.
+workspace or in a managed worktree of a member. The note for a join names the
+workspaces that joined, and the host adds what each recipient's own active
+extensions say about them through `Daemon.linked_summaries`
+([plugins](plugins.md#daemon-contributions)). A session with memory active hears
+the memory its next snapshot will hold for them; a session without memory, or
+whose memory is quarantined, hears only the change. A session preparing when the
+link commits usually has that preparation refused, with "composition inputs
+changed during preparation", and its next preparation holds the new group in its
+snapshot. In a narrow window it can still publish the group it read; it then
+reads the new group at its next open or reload. The host collects every
+recipient's summaries under one deadline of a few seconds, so a slow or failing
+summary drops only itself. When the host cannot read a session's composition,
+its note goes without summaries, and a session already loaded then sees the
+joined memory only after it reloads. Links itself reads no memory.
 
 ## Moving a session
 
