@@ -57,12 +57,13 @@ async function request<T>(
     headers?: Record<string, string>;
   } = {},
 ): Promise<T> {
+  const raw = init.body instanceof Blob;
   const response = await fetch(`/api${path}`, {
     method,
     signal: init.signal,
     headers: {
       accept: 'application/json',
-      ...(init.body === undefined
+      ...(init.body === undefined || raw
         ? {}
         : {
             'content-type':
@@ -72,7 +73,10 @@ async function request<T>(
           }),
       ...init.headers,
     },
-    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    body:
+      init.body === undefined || raw
+        ? (init.body as Blob | undefined)
+        : JSON.stringify(init.body),
   });
   if (!response.ok) throw await failure(response);
   if (
@@ -1434,7 +1438,22 @@ export function cancelLogin(id: string): Promise<void> {
 }
 
 export type ImageUpload = components['schemas']['ImageUpload'];
+export type MessageImage = components['schemas']['MessageImage'];
+export type Upload = components['schemas']['Upload'];
 export type FileUpload = components['schemas']['FileUpload'];
+
+/** a repeat with the same bytes answers the same upload. */
+export function uploadMedia(
+  sessionId: string,
+  uploadId: string,
+  bytes: Blob,
+  mimeType: ImageUpload['mime_type'],
+): Promise<Upload> {
+  return request('PUT', `/sessions/${sessionId}/uploads/${uploadId}`, {
+    body: bytes,
+    headers: { 'content-type': mimeType },
+  });
+}
 
 /** Sends a slash command or skill as an input, with its arguments as a form. */
 export function sendCommand(
@@ -1450,7 +1469,7 @@ export function sendCommand(
 
 function messageBody(
   text: string,
-  images: ImageUpload[] = [],
+  images: MessageImage[] = [],
   files: FileUpload[] = [],
 ) {
   return {
@@ -1465,7 +1484,7 @@ export function sendMessage(
   sessionId: string,
   inputId: string,
   text: string,
-  images: ImageUpload[] = [],
+  images: MessageImage[] = [],
   files: FileUpload[] = [],
 ): Promise<unknown> {
   return request('PUT', `/sessions/${sessionId}/inputs/${inputId}`, {
@@ -1506,7 +1525,7 @@ export function editInput(
   sessionId: string,
   inputId: string,
   text: string,
-  images: ImageUpload[] = [],
+  images: MessageImage[] = [],
   files: FileUpload[] = [],
 ): Promise<InputEdit> {
   return request('POST', `/sessions/${sessionId}/inputs/${inputId}/edit`, {

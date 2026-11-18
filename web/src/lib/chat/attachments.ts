@@ -157,6 +157,10 @@ export function formatSize(size: number): string {
   return `${(size / scale).toLocaleString(undefined, { maximumFractionDigits: 1 })} ${scale === 1024 ? 'KiB' : 'MiB'}`;
 }
 
+export function attachmentBytes(image: Attached): Blob {
+  return new Blob([Uint8Array.from(atob(image.data), (c) => c.charCodeAt(0))]);
+}
+
 export function marker(n: number): string {
   return `[Image #${n}]`;
 }

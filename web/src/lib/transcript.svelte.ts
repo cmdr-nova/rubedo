@@ -11,10 +11,12 @@ import {
   releaseInput,
   sendContinue,
   sendMessage,
+  uploadMedia,
   uuidv7,
   type CompactionProgress,
   type ContentPart,
   type HistoryEntry,
+  type MessageImage,
   type Phase,
   type QueueCollection,
   type QueueItem,
@@ -23,7 +25,12 @@ import {
   type ShellCommand,
 } from './api';
 import { oneLine, type Trace } from './burst';
-import { resolve, type Attached, type AttachedFile } from './chat/attachments';
+import {
+  attachmentBytes,
+  resolve,
+  type Attached,
+  type AttachedFile,
+} from './chat/attachments';
 import { Draft, draftOf } from './chat/drafts';
 import type { Usage } from './context';
 import { follow, type Batch } from './stream';
@@ -1211,7 +1218,7 @@ export class Transcript {
           this.sessionId,
           edit.id,
           text,
-          images.map(({ mime_type, data }) => ({ mime_type, data })),
+          await this.#upload(images),
           files.map(({ name, data }) => ({ name, data })),
         );
         this.pending = this.pending.map((send) =>
@@ -1407,6 +1414,25 @@ export class Transcript {
     }
   }
 
+  /** one id per image, kept so a retried send names the same uploads. */
+  #uploads = new WeakMap<Attached, string>();
+
+  #upload(images: Attached[]): Promise<MessageImage[]> {
+    return Promise.all(
+      images.map(async (image) => {
+        let id = this.#uploads.get(image);
+        if (!id) this.#uploads.set(image, (id = uuidv7()));
+        await uploadMedia(
+          this.sessionId,
+          id,
+          attachmentBytes(image),
+          image.mime_type,
+        );
+        return { upload: id };
+      }),
+    );
+  }
+
   async #deliver(send: Pending) {
     try {
       if (send.continuation) await sendContinue(this.sessionId, send.id);
@@ -1415,7 +1441,7 @@ export class Transcript {
           this.sessionId,
           send.id,
           send.text,
-          send.images.map(({ mime_type, data }) => ({ mime_type, data })),
+          await this.#upload(send.images),
           send.files.map(({ name, data }) => ({ name, data })),
         );
       this.pending = this.pending.map((candidate) =>

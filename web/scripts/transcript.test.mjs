@@ -11,8 +11,8 @@ import { compileModule } from 'svelte/compiler';
 const moduleURL = (code) =>
   `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
 const apiURL = moduleURL(`
-  export let page, fields, reads, batches = 0, shells = new Map(), shellReads = [], continues = [], nextId = 0, history, inputs = [], inputError = null;
-  export function reset(items, content = {}) { page = { items, older: null }; fields = content; reads = []; batches = 0; shells = new Map(); shellReads = []; continues = []; nextId = 0; history = null; inputs = []; inputError = null; }
+  export let page, fields, reads, batches = 0, shells = new Map(), shellReads = [], continues = [], nextId = 0, history, inputs = [], uploads = [], inputError = null;
+  export function reset(items, content = {}) { page = { items, older: null }; fields = content; reads = []; batches = 0; shells = new Map(); shellReads = []; continues = []; nextId = 0; history = null; inputs = []; uploads = []; inputError = null; }
   export function failInput(error) { inputError = error; }
   export function answerHistory(read) { history = read; }
   export async function getShellCommand(session, id, signal) { shellReads.push({ id, signal }); if (!shells.has(id)) throw new Error("missing test receipt"); return shells.get(id); }
@@ -32,6 +32,7 @@ const apiURL = moduleURL(`
   export async function readQueue() { return { items: [], total: 0, limit: 1000 }; }
   export async function sendContinue(session, id) { continues.push({ session, id }); }
   export async function sendMessage(session, id, text, images, files) { inputs.push({ session, id, text, images, files }); if (inputError) throw inputError; }
+  export async function uploadMedia(session, id, bytes, mime) { uploads.push({ session, id, mime, bytes: [...new Uint8Array(await bytes.arrayBuffer())] }); }
   export function uuidv7() { return 'input-' + (++nextId); }
   export const held = [], released = [], edits = [], drops = [];
   let holdAnswer, editAnswer, dropError;
@@ -167,7 +168,7 @@ const conversation = () => [
   message('assistant', 2, 2, 'ready'),
 ];
 
-test('retry keeps file bytes and input identity; cancellation hands both attachment kinds back to the draft', async () => {
+test('retry keeps file bytes, upload and input identity; cancellation hands both attachment kinds back to the draft', async () => {
   api.reset([]);
   api.failInput(new Error('offline'));
   const transcript = new Transcript('session');
@@ -191,13 +192,21 @@ test('retry keeps file bytes and input identity; cancellation hands both attachm
   api.failInput(null);
   await transcript.retry(id);
   assert.deepEqual(api.inputs[0], api.inputs[1]);
+  const [{ upload }] = api.inputs[1].images;
   assert.deepEqual(api.inputs[1], {
     session: 'session',
     id,
     text,
-    images: [{ mime_type: 'image/png', data: 'AA==' }],
+    images: [{ upload }],
     files: [{ name: 'binary.dat', data: 'AP8=' }],
   });
+  const sent = {
+    session: 'session',
+    id: upload,
+    mime: 'image/png',
+    bytes: [0],
+  };
+  assert.deepEqual(api.uploads, [sent, sent]);
   assert.deepEqual(
     transcript
       .take([id])

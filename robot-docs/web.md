@@ -154,12 +154,16 @@ composer accepts images and refuses other files. The daemon rejects them too.
 [`Transcript`](../web/src/lib/transcript.svelte.ts) keeps a pending send's
 payloads in memory. A reload drops that copy, including a failed send that was
 waiting for retry. Retry resends the same input ID with the same text and
-attachments. When a stop cancels queued sends, `Transcript.take` returns them
-and `Draft.restore` appends their text and attachments to the draft. A restored
-selection can exceed the limits, so Send stays blocked until the user removes
-some. A committed message shows file cards only from the history entry's `files`
-metadata, never from its text. Images use the entry's image references. Saved
-bytes can expire while the history remains. See
+attachments. `Transcript` uploads each image or clip as its own bytes through
+`uploadMedia` before the message that names it, keeping one upload ID per
+attachment so a retry repeats the same intent. A failed upload fails the send
+like a refused message. See [media uploads](media.md#raw-uploads). When a stop
+cancels queued sends, `Transcript.take` returns them and `Draft.restore` appends
+their text and attachments to the draft. A restored selection can exceed the
+limits, so Send stays blocked until the user removes some. A committed message
+shows file cards only from the history entry's `files` metadata, never from its
+text. Images use the entry's image references. Saved bytes can expire while the
+history remains. See
 [saved pastes and uploads](kernel-state.md#saved-pastes-and-uploads) and the
 [uploaded-file rules](contributing.md#handle-uploaded-files).
 
