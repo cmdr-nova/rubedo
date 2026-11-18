@@ -148,7 +148,9 @@ load error.
 
 In [the chat list](../web/src/lib/chat/Chat.svelte), the reader's current row
 stays mounted while an older page changes the virtual range. When the reader
-scrolls up, the chat uses that row's measured position to hold their place.
+scrolls up, the chat uses that row's measured position to hold their place. When
+a chat remounts, it loads pages until it finds the saved row, mounts that row,
+and returns to the saved fraction of its height.
 
 [`QueuePanel.svelte`](../web/src/lib/chat/QueuePanel.svelte) sits above the
 composer while anything waits in the session's [inbox](inbox.md). It lists what

@@ -31,22 +31,29 @@ PAGE_BACK = r"""
     .find(row => row.querySelector('.name').textContent.trim() === 'a huge chat')
     .click();
   const view = () => document.querySelector('.scroller');
-  await wait(() => view()?.scrollTop > 500 && view().querySelector('.thread:not(.waiting)')); await frame(); await frame();
+  await wait(() => view()?.scrollTop > 500 && view().querySelector('.thread:not(.waiting)'));
+  await frame();
+  await frame();
   const read = () => {
     const box = view().getBoundingClientRect();
     const rows = [...view().querySelectorAll('.rows > [data-key]')].map(element => {
       const row = element.getBoundingClientRect();
       return {id: element.dataset.key, top: row.top-box.top, bottom:row.bottom-box.top};
     });
-    return {y:view().scrollTop, height:view().clientHeight,mounted:rows.length,unique:new Set(rows.map(row=>row.id)).size===rows.length,visible:rows.filter(row=>row.bottom>0&&row.top<box.height)};
+    return {
+      unique: new Set(rows.map(row => row.id)).size === rows.length,
+      visible: rows.filter(row => row.bottom > 0 && row.top < box.height),
+    };
   };
-  view().scrollTop=160; view().dispatchEvent(new Event('scroll'));
-  await frame(); await frame();
+  view().scrollTop = 160;
+  view().dispatchEvent(new Event('scroll'));
+  await frame();
+  await frame();
   const before = read();
   release();
   await wait(() => sizes.some(([query])=>query.includes('before=')));
   await wait(() => !view().querySelector('.quiet'));
-  for(let count=0;count<10;count++) await frame();
+  for (let count = 0; count < 10; count++) await frame();
   const after=read();
   return {before,after,sizes};
 })()
@@ -69,3 +76,78 @@ async def check(ui: Review) -> None:
     assert before_ids == ["97"], result
     assert after_ids == before_ids, result
     assert abs(before["visible"][0]["top"] - after["visible"][0]["top"]) <= 1, result
+
+
+SWITCH_CHATS = r"""
+(async () => {
+  const frame = () => new Promise(requestAnimationFrame);
+  const wait = async (condition) => {
+    const deadline = performance.now() + 6500;
+    while (!condition()) {
+      if (performance.now() > deadline) throw new Error('browser condition not reached');
+      await frame();
+    }
+  };
+  const view = () => [...document.querySelectorAll('.scroller')]
+    .find(element => element.getBoundingClientRect().left === 0);
+  const ready = () => view()?.querySelector('.thread:not(.waiting)');
+  const read = () => {
+    const scroller = view();
+    const box = scroller.getBoundingClientRect();
+    const rows = [...scroller.querySelectorAll('.rows > [data-key]')];
+    const visible = rows.filter(element => {
+      const row = element.getBoundingClientRect();
+      return row.bottom > box.top && row.top < box.bottom;
+    });
+    return {
+      ids: visible.map(element => element.dataset.key),
+      top: visible[0]?.getBoundingClientRect().top - box.top,
+      unique: new Set(rows.map(element => element.dataset.key)).size === rows.length,
+    };
+  };
+  const open = async (name) => {
+    const button = () => [...document.querySelectorAll('button.tile,button.row')]
+      .find(element => element.innerText.includes(name));
+    await wait(button);
+    button().click();
+    await wait(ready);
+  };
+  const back = async () => {
+    document.querySelector('button[aria-label="back to sessions"]').click();
+    await wait(() => !view());
+  };
+
+  await open('a huge chat');
+  await wait(() => view().scrollTop > 500);
+  const scroller = view();
+  scroller.scrollTop = 160;
+  scroller.dispatchEvent(new Event('scroll'));
+  await wait(() => !scroller.querySelector('.quiet'));
+  for (let count = 0; count < 12; count++) await frame();
+  const initial = read();
+
+  await back();
+  await open('hello chat');
+  await wait(() => read().ids.length > 0);
+  const other = read();
+  await back();
+  await open('a huge chat');
+  for (let count = 0; count < 12; count++) await frame();
+  return { initial, other, restored: read() };
+})()
+"""
+
+
+async def check_phone_switch(ui: Review) -> None:
+    """Switch away from a paged-in reply and return to the same visible rows."""
+    await ui.size(390, 844)
+    await ui.fresh(None)
+    result = await ui.js(SWITCH_CHATS)
+    initial = result["initial"]
+    other = result["other"]
+    restored = result["restored"]
+    assert initial["unique"] and other["unique"] and restored["unique"], result
+    assert initial["ids"][0] == "97", result
+    assert other["ids"][:2] == ["1", "2"], result
+    assert restored["ids"] == initial["ids"], result
+    assert abs(restored["top"] - initial["top"]) <= 1, result

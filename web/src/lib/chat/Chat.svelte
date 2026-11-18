@@ -754,19 +754,21 @@
     // Off its end while it goes back, or a resize sends it there and the
     // row it went to is no longer drawn.
     pinned = false;
+    readingKey = place.block;
     await tick();
-    await settleOn(index);
     const block = list?.querySelector(
       `:scope > [data-key="${CSS.escape(place.block)}"]`,
     );
-    if (!block) return toBottom();
+    if (!block) {
+      pinned = true;
+      readingKey = null;
+      return toBottom();
+    }
+    reading = { block, share: place.share, top: scroller.scrollTop };
     holdAt(block, place.share);
     pinned =
       scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
-    if (!pinned) {
-      mark();
-      leftAt = end;
-    }
+    if (!pinned) leftAt = end;
   }
 
   // The stream says when history grows. Polling is the fallback while it is
