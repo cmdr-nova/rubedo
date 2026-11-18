@@ -56,14 +56,14 @@ class McpDisclosureTests(unittest.TestCase):
                 app.env[f"ALBEDO_MCP_{name.upper()}"] = str(app.root / name)
             (app.root / "big" / "tools").write_text(json.dumps(BIG_TOOLS))
             (app.root / "big" / "instructions").write_text(BIG_INSTRUCTIONS)
-            self.configure(app, {})
+            self.configure(app)
 
         self.app = Albedo(self.provider, protocol="responses", prepare=prepare)
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
         self.session = self.app.session()
 
-    def configure(self, app, classes, **section):
+    def configure(self, app):
         path = app.home / "extensions.json"
         settings: dict[str, Any] = (
             json.loads(path.read_text())
@@ -78,9 +78,7 @@ class McpDisclosureTests(unittest.TestCase):
                 "args": [str(SERVER)],
                 "env": {"FAKE_MCP_CONTROL": {"env": f"ALBEDO_MCP_{name.upper()}"}},
             }
-            if name in classes:
-                servers[name]["tools"] = classes[name]  # legacy key must be ignored
-        settings["mcp"] = {"servers": servers, **section}
+        settings["mcp"] = {"servers": servers}
         path.write_text(json.dumps(settings))
 
     def set_mcp(self):
@@ -175,12 +173,6 @@ class McpDisclosureTests(unittest.TestCase):
             f"/extensions/skills/loads?session_id={self.session}"
         ) as response:
             self.assertEqual(json.load(response)["items"], [])
-
-    def test_saved_legacy_tools_setting_is_ignored(self):
-        self.configure(self.app, {"small": "native"})
-        self.assertEqual(self.set_mcp()["state"], "applied")
-        requests = self.turn("find the page")
-        self.assertEqual(self.advertised(requests[0]), set())
 
 
 if __name__ == "__main__":

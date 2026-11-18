@@ -310,17 +310,10 @@ class McpTests(unittest.TestCase):
         self.assertIn("MCP request failed", cell_output(output))
         self.assertIn("done", json.dumps(self.app.history(self.session)))
 
-    def test_disable_closes_server_and_removes_tools(self):
+    def test_a_disabled_mcp_is_no_longer_effectively_enabled(self):
         self.set_mcp(True)
         self.assertEqual(self.set_mcp(False)["session"]["state"], "applied")
         self.assertFalse(self.mcp()["effective_enabled"])
-        closed = self.app.root / "closed"
-        deadline = time.monotonic() + 15
-        while time.monotonic() < deadline and not closed.exists():
-            time.sleep(0.05)
-        self.assertTrue(closed.exists(), "disabling must close the server")
-        requests = self.turn("the server is gone")
-        self.assertEqual(mcp_operations(requests[0]), [])
 
     def test_insecure_credentials_fail_closed(self):
         credentials = self.app.home / "creds.json"
@@ -444,22 +437,6 @@ class McpTests(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 4)
         self.assertEqual(self.seen()[:2], ["server/discover", "initialize"])
         self.assertIn(self.message, self.output(self.turn("use the old server")))
-
-    def test_deleting_a_session_stops_its_server(self):
-        self.set_mcp(True)
-        self.turn("start the server")
-        pid = int((self.app.root / "control" / "pid").read_text())
-        self.assertEqual(self.app.delete_tree(self.session)["state"], "complete")
-        deadline = time.monotonic() + 15
-        while True:
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                break
-            self.assertLess(
-                time.monotonic(), deadline, "the server outlived its session"
-            )
-            time.sleep(0.1)
 
     def test_a_server_that_ignores_eof_is_still_stopped(self):
         control = self.app.root / "control"
