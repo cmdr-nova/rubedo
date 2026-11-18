@@ -44,3 +44,22 @@ class ReapDaemonsTests(unittest.TestCase):
                     if process.poll() is None:
                         process.terminate()
                     process.wait(timeout=5)
+
+    def test_calling_process_may_name_a_path_under_the_snapshot(self) -> None:
+        script = Path(__file__).resolve().parents[1] / "reap-daemons.sh"
+        with tempfile.TemporaryDirectory(prefix="reaper-caller-") as directory:
+            root = Path(directory)
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    "import subprocess, sys; sys.exit(subprocess.call(sys.argv[1:3]))",
+                    str(script),
+                    str(root),
+                    str(root / "launcher"),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)

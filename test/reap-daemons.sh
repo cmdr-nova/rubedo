@@ -19,11 +19,19 @@ wait_seconds="${2:-0}"
 # pgrep takes an extended regular expression; snapshot paths are literal.
 pattern="$(printf '%s/' "${under%/}" | sed 's/[][\\.^$*+?(){}|]/\\&/g')"
 
-# Processes whose command line names a path under $under, except this script.
+# A shell or other caller can name the snapshot in its arguments. It owns
+# this reaper, so exclude it and the rest of our process ancestry.
+ancestors=" $$ "
+parent="$PPID"
+while [[ -n $parent && $parent != 0 ]]; do
+  ancestors+="$parent "
+  read -r parent < <(ps -o ppid= -p "$parent") || break
+done
+
 running() {
   local pid
   for pid in $(pgrep -f -- "$pattern" || true); do
-    if [[ $pid != "$$" && $pid != "$BASHPID" ]]; then
+    if [[ $ancestors != *" $pid "* && $pid != "$BASHPID" ]]; then
       echo "$pid"
     fi
   done
