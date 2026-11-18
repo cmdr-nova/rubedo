@@ -965,8 +965,7 @@ def _seed_fresh_base(base: Path) -> Path:
     import seed as seed_mod
     from lifecycle_support import acquire_base
 
-    local_cli = seed_mod.ROOT / "cli/bin/albedo"
-    if not local_cli.is_file():
+    if not os.environ.get("ALBEDO_UX_CLI"):
         print("cli build", flush=True)
         seed_mod.sh(
             *seed_mod.dev_argv(
@@ -998,7 +997,7 @@ def _run_check_cli(argv: list[str]) -> int:
     parser.add_argument(
         "--seed",
         action="store_true",
-        help="Build CLI if needed and seed --base (or $ALBEDO_UX) before checking",
+        help="Build this checkout's CLI and seed --base (or $ALBEDO_UX) before checking",
     )
     parser.add_argument("--idle-seconds", type=float, default=2.0)
     parser.add_argument("--out", type=Path, default=None, help="Write JSON report")

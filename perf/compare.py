@@ -6,6 +6,7 @@ import argparse
 import json
 from pathlib import Path
 import tomllib
+from typing import Any
 from urllib.request import urlopen
 from urllib.error import HTTPError
 from safety import SecretScanner
@@ -39,23 +40,34 @@ def compare(result, baseline=None, budgets=None):
         value = metric["value"]
         old = old_metrics.get(name)
         previous = old["value"] if old else None
+        for field in ("accept", "base_commit", "regression_limit"):
+            metric.pop(field, None)
         metric.update(baseline=previous, budget=rule["ceiling"], verdict="pass")
+        metric["comparison"] = rule.get("comparison", "regression")
+        if metric["comparison"] not in ("absolute", "regression"):
+            raise ValueError(
+                f"unknown comparison policy for {name}: {metric['comparison']}"
+            )
         if old and "commit" in old:
             metric["base_commit"] = old["commit"]
-        if value > rule["ceiling"]:
-            metric["verdict"] = "over_budget"
-        elif old is not None and previous is not None:
+        tolerance = None
+        if (
+            metric["comparison"] == "regression"
+            and old is not None
+            and previous is not None
+        ):
             if rule["kind"] == "bytes":
                 tolerance = abs(previous) * 0.01
             elif rule["kind"] == "disk":
-                # Page counts, not allocator steps: no 5% share, or 10 KB more
-                # per 450 KB turn would pass.
+                # Page counts, not allocator steps: no percentage share.
                 tolerance = max(old["noise"] * 3, rule["floor"])
             else:
-                # The baseline's noise, not this run's: the deliberate leak
-                # raised per-turn BEAM MAD from 1.5 KB to 11 KB, which would
-                # have widened its own margin past the leak.
+                # Candidate noise must never widen its own margin.
                 tolerance = max(old["noise"] * 3, abs(previous) * 0.05, rule["floor"])
+            metric["regression_limit"] = previous + tolerance
+        if value > rule["ceiling"]:
+            metric["verdict"] = "over_budget"
+        elif tolerance is not None:
             if value > previous + tolerance:
                 metric["verdict"] = "regressed"
                 metric["accept"] = accept_line(name, result["commit"], value)
@@ -65,6 +77,34 @@ def compare(result, baseline=None, budgets=None):
     result["base_commit"] = baseline["commit"] if baseline else None
     result["verdict"] = "fail" if failed else "pass"
     return result
+
+
+def print_summary(result: dict[str, Any]) -> None:
+    """Keep the verdict and its limits ahead of potentially truncated raw logs."""
+    print(f"performance verdict: {result['verdict']}", flush=True)
+    for name, metric in result["gated"].items():
+        limits = f"ceiling {metric['budget']:.1f}"
+        if metric.get("regression_limit") is not None:
+            limits += (
+                f", regression limit {metric['regression_limit']:.1f}"
+                f", baseline {metric['baseline']:.1f}"
+                f" from {metric.get('base_commit') or result.get('base_commit')}"
+            )
+        elif metric.get("comparison") == "absolute":
+            limits += ", absolute only"
+        print(
+            f"{name}: {metric['value']:.1f} {metric['verdict']} ({limits})", flush=True
+        )
+        if metric["verdict"] == "over_budget":
+            print(
+                "  review the ceiling in perf/budgets.toml; baseline acceptance cannot clear it",
+                flush=True,
+            )
+        elif "accept" in metric:
+            print(
+                f"  to accept in perf/accepted.toml after review: {metric['accept']}",
+                flush=True,
+            )
 
 
 def main():
@@ -82,10 +122,7 @@ def main():
         tomllib.loads(args.budgets.read_text()),
     )
     SecretScanner().write_json(args.results, result)
-    for name, metric in result["gated"].items():
-        print(
-            f"{name}: {metric['value']:.1f} {metric['verdict']} (baseline {metric['baseline']}, budget {metric['budget']})"
-        )
+    print_summary(result)
     return int(result["verdict"] == "fail")
 
 

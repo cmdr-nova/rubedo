@@ -249,6 +249,7 @@ def derived(runs):
         add(
             "boot_tree_uss", [run["checkpoints"][0]["tree_uss"] for run in runs["boot"]]
         )
+        add("boot_beam", [beam_kept(run["checkpoints"][0]) for run in runs["boot"]])
         # USS, not PSS: PSS splits shared library pages with whatever other
         # process maps the same files (another BEAM on the host moved it 8 MB).
         for label, field in (("tree_uss", "tree_uss"), ("beam", "beam")):

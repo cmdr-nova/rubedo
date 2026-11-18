@@ -30,6 +30,11 @@
   const TILES = [
     ['boot_tree_uss', 'Memory at boot', "the empty daemon's private memory"],
     [
+      'boot_beam',
+      'BEAM memory kept at boot',
+      'the empty daemon without unused process heap space or unreferenced binaries',
+    ],
+    [
       'idle_session_tree_uss',
       'Memory per idle session',
       'what each extra idle session costs',
@@ -303,6 +308,19 @@
       );
       if (isSingle(metric))
         tile.append(el('p', 'secondary', 'one run, no noise estimate'));
+      if (metric.comparison === 'absolute')
+        tile.append(
+          el('p', 'secondary', 'Gated against its absolute ceiling only'),
+        );
+      if (key === 'boot_beam' && metric.regressionLimit != null) {
+        const limit = el(
+          'p',
+          'secondary',
+          `Regression limit ${size(metric.regressionLimit)}`,
+        );
+        limit.title = `${exact(metric.regressionLimit)}; baseline ${exact(metric.baseline)}${metric.baseCommit ? ` from ${metric.baseCommit}` : ''}`;
+        tile.append(limit);
+      }
       if (key === 'retained_turn_beam') {
         const notes = el('div', 'secondary');
         const process = run.gated.retained_turn_tree_uss;
@@ -1063,6 +1081,9 @@
             budget: m.budget,
             verdict: m.verdict,
             accept: m.accept,
+            comparison: m.comparison,
+            regressionLimit: m.regression_limit,
+            baseCommit: m.base_commit,
             singleSample: Boolean(m.single_sample),
           },
         ]),

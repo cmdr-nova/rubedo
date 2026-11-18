@@ -5,6 +5,7 @@ Route tests run routes.js under node, the code the site itself runs.
 """
 
 import contextlib
+import io
 import json
 from pathlib import Path
 import shutil
@@ -72,9 +73,20 @@ class PublicationIsolationTest(unittest.TestCase):
                 sandbox.close()
         self.assertFalse(sandbox.closed)
 
-    def test_publication_follows_verified_cleanup_and_failure_blocks_it(self):
-        for failed in (False, True):
-            with self.subTest(cleanup_failed=failed):
+    def test_publication_follows_verified_cleanup_and_preserves_failures(self):
+        for failed, measurement, verdict, publication in (
+            (False, 0, "pass", 0),
+            (True, 0, "pass", 0),
+            (False, 1, "pass", 0),
+            (False, 0, "fail", 0),
+            (False, 0, "pass", 1),
+        ):
+            with self.subTest(
+                cleanup_failed=failed,
+                measurement=measurement,
+                verdict=verdict,
+                publication=publication,
+            ):
                 events = []
                 sandbox = mock.Mock()
 
@@ -93,19 +105,27 @@ class PublicationIsolationTest(unittest.TestCase):
                     if argv[0] == "nix":
                         self.assertEqual(events, ["cleanup"])
                         events.append("publish")
-                    return subprocess.CompletedProcess(argv, 0)
+                    return subprocess.CompletedProcess(
+                        argv, publication if argv[0] == "nix" else 0
+                    )
 
                 with (
                     mock.patch.object(ci, "measuring", measuring),
-                    mock.patch.object(ci, "replay", return_value=0),
+                    mock.patch.object(ci, "replay", return_value=measurement),
                     mock.patch.object(
                         ci,
                         "read_result",
-                        return_value={"gated": {"boot": {}}, "verdict": "pass"},
+                        return_value={
+                            "gated": {
+                                "boot": {"value": 1, "budget": 2, "verdict": "pass"}
+                            },
+                            "verdict": verdict,
+                        },
                     ),
                     mock.patch.object(ci, "build_site"),
                     mock.patch.object(ci.subprocess, "run", side_effect=run),
                     mock.patch.dict(ci.os.environ, {"WISP_APP_PASSWORD": "fixture"}),
+                    contextlib.redirect_stdout(io.StringIO()) as output,
                 ):
                     if failed:
                         with self.assertRaises(isolation.IsolationError):
@@ -113,7 +133,21 @@ class PublicationIsolationTest(unittest.TestCase):
                     else:
                         with self.assertRaises(SystemExit) as stopped:
                             ci.main()
-                        self.assertEqual(stopped.exception.code, 0)
+                        self.assertEqual(
+                            bool(stopped.exception.code),
+                            bool(measurement or verdict != "pass" or publication),
+                        )
+                log = output.getvalue()
+                self.assertLess(
+                    log.index(f"performance verdict: {verdict}"),
+                    log.index('"gated"'),
+                )
+                status = (
+                    "performance report failed: fixture cleanup failure"
+                    if failed
+                    else f"publication process exit: {publication}"
+                )
+                self.assertLess(log.index(status), log.index('"gated"'))
                 self.assertEqual(
                     events, ["cleanup"] if failed else ["cleanup", "publish"]
                 )

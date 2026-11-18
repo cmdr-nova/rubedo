@@ -121,10 +121,32 @@ isolation. Inspect the script's prerequisites before running it on another host.
 A full replay derives metrics in [`run.py`](../perf/run.py).
 [`compare.py`](../perf/compare.py) applies ceilings and, when a baseline is
 supplied, regression tolerances from [`budgets.toml`](../perf/budgets.toml).
-Byte metrics use 1% of the baseline. Disk metrics use the larger of three times
-baseline noise and the configured floor. Other metrics also include 5% of the
-baseline in that maximum. A result over its ceiling fails even without a
-baseline.
+Each metric defaults to `comparison = "regression"`. A metric with
+`comparison = "absolute"` checks only its ceiling and retains the historical
+baseline for reference. Byte metrics use 1% of the baseline. Disk metrics use
+the larger of three times baseline noise and the configured floor. Other metrics
+also include 5% of the baseline in that maximum. A result over its ceiling fails
+even without a baseline. Candidate noise never widens its own tolerance.
+
+`boot_tree_uss` uses an absolute ceiling because allocator and process-memory
+variation can move its batch median without comparable retained BEAM growth.
+`boot_beam` compares retained BEAM at the same empty checkpoint using
+`beam_kept`. These gates bound the process footprint and detect retained-memory
+growth separately. Older records without `boot_beam` supply no baseline for that
+metric, so its first comparison uses only the ceiling.
+
+`disk_written_boot` has an explicit fresh-home initialization allowance. Its
+schema and migration writes accumulate as the supported database grows. The
+baseline regression check still detects large increases. Steady-state turn,
+append, backfill, and idle writes have their own limits. Review an
+initialization increase against its schema changes and measured writes. Do not
+raise steady-state limits to accommodate it or let an initialization ceiling
+follow each passing measurement automatically.
+
+The comparison output records each regression limit and prints the verdict,
+values, and limits before CI's full result JSON. A ceiling failure requires
+review of the budget. An entry in `accepted.toml` changes baseline eligibility
+and cannot clear a ceiling failure.
 
 The allocator peak from [`albedo_perf_probe`](../perf/albedo_perf_probe.erl)
 sums each allocator instance's high-water mark. Those maxima need not occur

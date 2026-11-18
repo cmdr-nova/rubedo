@@ -121,10 +121,18 @@ def web_build(dist: Path) -> list[str]:
 
 
 def daemon_env(home: Path, daemon: str, parent: int) -> dict[str, str]:
-    """What a review daemon needs on top of the caller's environment."""
+    """Create a private user home and return the review's environment overrides."""
+    user_home = home.parent / "user-home"
+    user_home.mkdir(parents=True, exist_ok=True)
     return {
+        "HOME": str(user_home),
+        "XDG_CONFIG_HOME": str(user_home / ".config"),
         "ALBEDO_HOME": str(home),
         "ALBEDO_DAEMON": daemon,
+        # Match the E2E harness: private daemons never consult the host's user
+        # manager, which may be unavailable in CI or control a developer's daemon.
+        "ALBEDO_SYSTEMCTL": str(user_home / "no-systemctl"),
+        "ALBEDO_LAUNCHCTL": str(user_home / "no-launchctl"),
         "ALBEDO_PARENT_PID": str(parent),
         "ALBEDO_NO_BROWSER": "1",
         "ALBEDO_PRELOAD": "0",
@@ -188,9 +196,17 @@ def operation_id() -> str:
 
 
 def sh(*argv: str | Path, **kwargs) -> str:
-    return subprocess.run(
-        [str(a) for a in argv], check=True, capture_output=True, text=True, **kwargs
-    ).stdout
+    try:
+        return subprocess.run(
+            [str(a) for a in argv], check=True, capture_output=True, text=True, **kwargs
+        ).stdout
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        for label, output in (("stdout", error.stdout), ("stderr", error.stderr)):
+            if output:
+                if isinstance(output, bytes):
+                    output = output.decode(errors="replace")
+                error.add_note(f"{label}:\n{output}")
+        raise
 
 
 def workspace(path: Path) -> None:
@@ -289,13 +305,7 @@ class Daemon:
     def stop(self) -> None:
         failures: list[Exception] = []
         try:
-            subprocess.run(
-                [str(self.cli), "daemon", "--stop"],
-                env=self.env,
-                capture_output=True,
-                check=True,
-                timeout=60,
-            )
+            sh(self.cli, "daemon", "--stop", env=self.env, timeout=60)
         except Exception as error:
             failures.append(error)
         try:

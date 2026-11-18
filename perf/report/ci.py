@@ -11,6 +11,7 @@ import tempfile
 from isolation import IsolationError, Sandbox
 from records import Repo, accepted, baseline as compose, is_main_push
 from render import SCANNER, build_site, read_result
+from compare import print_summary
 
 SHARED_ROOT = "/dev/shm" if Path("/dev/shm").is_dir() else "/tmp"
 WISP = "github:WaveringAna/wisp.place-monorepo/c85fdc2ff4568018defcb05c08adfc527918144c#wispctl"
@@ -143,36 +144,43 @@ def main():
             raise SystemExit(
                 f"replay did not finish (scenarios done: {scenarios}); nothing published"
             )
-        # Logs remain useful on fork PRs where no site can be published.
-        print(json.dumps(result, indent=2), flush=True)
-        # Publication can expose a password in argv. End the model-controlled
-        # uid before starting the publisher, even when scenario teardown succeeded.
-        sandbox.close()
-        # Build here too, so a site that cannot be built fails without secrets.
-        build_site(root / "site")
+        print(f"replay process exit: {measurement}", flush=True)
+        print(
+            f"measurement environment: {json.dumps(result.get('runner', {}), sort_keys=True)}",
+            flush=True,
+        )
+        print_summary(result)
         publication = 0
-        if os.environ.get("WISP_APP_PASSWORD"):
-            publication = subprocess.run(
-                [
-                    "nix",
-                    "shell",
-                    WISP,
-                    "-c",
-                    "python3",
-                    "perf/report/publish.py",
-                    "replay",
-                    str(result_path),
-                ]
-            ).returncode
-        else:
-            print("publish skipped: WISP_APP_PASSWORD is unset", flush=True)
-        lines = [m["accept"] for m in result["gated"].values() if "accept" in m]
-        if lines:
-            print(
-                "to accept a regression as the new baseline, add its line to "
-                "perf/accepted.toml with the reason:\n" + "\n".join(lines),
-                flush=True,
-            )
+        try:
+            # Publication can expose a password in argv. End the model-controlled
+            # uid before starting the publisher, even after scenario teardown.
+            sandbox.close()
+            print("measurement cleanup: complete", flush=True)
+            # Build here too, so a site that cannot be built fails without secrets.
+            build_site(root / "site")
+            print("report build: complete", flush=True)
+            if os.environ.get("WISP_APP_PASSWORD"):
+                publication = subprocess.run(
+                    [
+                        "nix",
+                        "shell",
+                        WISP,
+                        "-c",
+                        "python3",
+                        "perf/report/publish.py",
+                        "replay",
+                        str(result_path),
+                    ]
+                ).returncode
+                print(f"publication process exit: {publication}", flush=True)
+            else:
+                print("publish skipped: WISP_APP_PASSWORD is unset", flush=True)
+        except Exception as error:
+            print(f"performance report failed: {error}", flush=True)
+            raise
+        finally:
+            # Preserve fork-PR raw data after every outcome's compact diagnostics.
+            print(json.dumps(result, indent=2), flush=True)
         # Neither a successful deploy nor an unavailable publisher can hide red.
         raise SystemExit(measurement or (result["verdict"] != "pass") or publication)
 

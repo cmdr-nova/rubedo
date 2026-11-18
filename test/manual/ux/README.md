@@ -36,6 +36,11 @@ code, tables, thinking, tools, file edits, and failure. Seeding replaces these
 builds, workspaces, and the seed home. Repeat it after daemon changes. For a web
 change alone, use a separate build as shown below.
 
+Seed and review daemons use a private user home and configuration directory.
+They disable host service-manager access, so an unavailable user bus in CI does
+not prevent direct daemon startup or shutdown. Failed seed commands retain their
+captured stdout and stderr in the exception, including cleanup failures.
+
 Reviews hold a shared base lock. Seeding requires an exclusive lock and refuses
 bases with unfinished `.active` run markers. Do not reseed while reviews use the
 base. Workspaces are shared across its runs: a fresh home does not undo file
@@ -192,8 +197,9 @@ helper before using it to understand which state it changes.
     runs the standalone count and wheel-scroll budget gate across `huge_chat`,
     `tiles-basic` (focused and unfocused terminal), and `dense`. Without
     `--dist`, it builds this checkout's `web/` into a temporary directory so a
-    stale `<base>/dist` is never tested by accident; `--seed` builds the CLI if
-    needed and seeds a fresh base first (used by `perf-web.yml` in CI).
+    stale `<base>/dist` is never tested by accident; `--seed` rebuilds this
+    checkout's CLI and seeds a fresh base first (used by `perf-web.yml` in CI).
+    `ALBEDO_UX_CLI` selects an explicit prebuilt CLI instead.
   - In an Albedo kernel, run long benchmark loops directly in a cell (which
     backgrounds at 60 s and wakes the session on completion) rather than via
     `asyncio.ensure_future` or `asyncio.create_task`, which never wake an idle

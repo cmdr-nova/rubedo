@@ -1,10 +1,21 @@
+"""Keep UI review fixtures independent of host services and stale build artifacts.
+
+Daemon scenarios use an already isolated environment and cannot exercise the
+manual kit's environment selection or expose its captured subprocess errors.
+"""
+
 from __future__ import annotations
 
+import json
+import importlib
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
+import traceback
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 for extra in (ROOT / "test", ROOT / "test/manual/ux"):
@@ -47,6 +58,85 @@ class WorktreeDiscoveryTest(unittest.TestCase):
             pinned.write_text("#!/bin/sh\nexit 0\n")
             pinned.chmod(0o755)
             self.assertEqual(seed.find_cli(base, explicit=pinned), pinned.resolve())
+
+
+class ReviewFixtureTest(unittest.TestCase):
+    @unittest.skipUnless(sys.platform in ("linux", "darwin"), "user service managers")
+    def test_fixture_ignores_an_unavailable_inherited_user_manager(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            base = Path(raw)
+            home = base / "home"
+            home.mkdir()
+            marker = base / "manager-called"
+            manager = base / "manager"
+            manager.write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 1\n")
+            manager.chmod(0o755)
+            environment = {
+                **os.environ,
+                "HOME": str(base / "caller-home"),
+                "XDG_CONFIG_HOME": str(base / "caller-config"),
+                "ALBEDO_HOME": str(home),
+                "ALBEDO_SYSTEMCTL": str(manager),
+                "ALBEDO_LAUNCHCTL": str(manager),
+            }
+            cli = os.environ.get("ALBEDO_TEST_CLI", str(ROOT / "cli/bin/albedo"))
+
+            def status() -> dict[str, object]:
+                output = subprocess.check_output(
+                    [cli, "daemon", "status", "--json"],
+                    env=environment,
+                    text=True,
+                    timeout=30,
+                )
+                return json.loads(output)
+
+            self.assertEqual(status()["class"], "manager_unavailable")
+            self.assertTrue(marker.exists())
+            marker.unlink()
+            environment.update(seed.daemon_env(home, "/bin/false", os.getpid()))
+            self.assertEqual(status()["class"], "standalone")
+            self.assertFalse(marker.exists())
+
+    def test_seed_start_and_cleanup_errors_show_captured_diagnostics(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw)
+            cli = home / "albedo"
+            cli.write_text(
+                "#!/bin/sh\necho startup-progress\necho refusal-details >&2\nexit 1\n"
+            )
+            cli.chmod(0o755)
+            daemon = seed.Daemon(home, dict(os.environ), cli)
+            with self.assertRaises(subprocess.CalledProcessError) as startup:
+                daemon.start()
+            with self.assertRaises(ExceptionGroup) as cleanup:
+                daemon.stop()
+            for error in (startup.exception, cleanup.exception):
+                diagnostic = "".join(traceback.format_exception(error))
+                self.assertIn("startup-progress", diagnostic)
+                self.assertIn("refusal-details", diagnostic)
+
+    def test_seed_rebuilds_an_existing_checkout_cli(self) -> None:
+        seed_mod = importlib.import_module("seed")
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            cli = root / "cli/bin/albedo"
+            cli.parent.mkdir(parents=True)
+            cli.write_text("stale build")
+            command = [
+                sys.executable,
+                "-c",
+                "from pathlib import Path; Path('cli/bin/albedo').write_text('current build')",
+            ]
+            with (
+                mock.patch.dict(os.environ, {"ALBEDO_UX_CLI": ""}),
+                mock.patch.object(seed_mod, "ROOT", root),
+                mock.patch.object(seed_mod, "dev_argv", return_value=command),
+                mock.patch.object(seed_mod, "seed") as seed_home,
+            ):
+                perf._seed_fresh_base(root / "review")
+            seed_home.assert_called_once_with(root / "review")
+            self.assertEqual(cli.read_text(), "current build")
 
 
 class PerfHelpersTest(unittest.IsolatedAsyncioTestCase):

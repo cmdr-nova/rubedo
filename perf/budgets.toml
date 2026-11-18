@@ -2,9 +2,10 @@
 # replay batches on valefar at CI size (12 CPUs, 12 GiB): two with repetitions
 # concurrent (C, D) and one sequential (S), on e79fc951's recordings.
 #
-# ceiling: an absolute limit, about 10% above the highest batch median (more
-# for small slopes, whose noise is a larger share). Raising one is a reviewed
-# commit that says why; a rolling baseline alone would let creep through.
+# ceiling: an absolute limit. Most are about 10% above the highest batch median
+# (more for small slopes); explicit policy allowances are explained below.
+# Raising one is a reviewed commit that says why; a rolling baseline alone
+# would let creep through.
 # floor: the smallest change vs the baseline that counts as a regression, at
 # least three times the largest batch MAD and the spread between batch medians.
 # Byte counts regress at 1% instead of a floor.
@@ -19,11 +20,35 @@
 # medians of 31.67 / 32.24 / 32.49 / 32.07 MB, and the same BEAM total
 # (26.09 to 26.20 MB): USS noise outside the BEAM's own allocations, not
 # code. The ceiling is about 10% above the 32-33 MB upper medians; the 2 MB
-# floor against the baseline still catches real growth.
+# floor against the baseline previously tried to catch growth too. In CI,
+# b0acb577 and cee4d394 measured 35.20 and 34.80 MB against a 32.27 MB baseline,
+# while their retained BEAM medians were 26.54 and 26.59 MB. At 4d7385aa USS
+# returned to 31.75 MB with retained BEAM still 26.59 MB. Keep USS as an absolute
+# process-footprint bound; boot_beam owns the precise retained-memory comparison.
+# Five-sample CI replay artifacts:
+# https://sites.wisp.place/okami.mom/albedo-perf/b0acb57/
+# https://sites.wisp.place/okami.mom/albedo-perf/cee4d39/
+# https://sites.wisp.place/okami.mom/albedo-perf/4d7385a/
 [metrics.boot_tree_uss]
 kind = "memory"
+comparison = "absolute"
 ceiling = 36_000_000
-floor = 2_000_000
+
+# Retained BEAM at the same empty checkpoint, after major GC and excluding heap
+# slack and unowned binaries. The five-sample CI replay at 4d7385aa measured
+# 26,592,448 B, versus 26,532,998 B at f250f763 after the workspace migration.
+# The 30 MB ceiling bounds retained boot cost independently of USS variation;
+# baseline noise, 5%, and this floor still bound increases between revisions.
+# Three unchanged-code five-sample batches at e66ee558, including CPU/disk
+# stress on Linux 7.3.1 (32 CPUs, 59,475 MiB, two BEAM schedulers), had retained
+# BEAM medians 26,481,492 / 26,480,996 / 26,481,500 B with MAD <= 648 B.
+# Command: python3 perf/run.py --mode replay --runs 5 --scenario boot --out FILE
+# Stress wrapper: python3 test/manual/stress.py <command>
+# Local artifacts: /tmp/albedo-memory-policy-boot-{1,2,3-stress}.json
+[metrics.boot_beam]
+kind = "memory"
+ceiling = 30_000_000
+floor = 1_000_000
 
 # Per idle session (slope over 20 sessions). 315 / 329 / 333 KB, MAD <= 23 KB.
 [metrics.idle_session_tree_uss]
@@ -199,9 +224,17 @@ floor = 1_000_000
 # 2,289,664 B (MAD 0). Accept this measured boot cost with about 40 KB of
 # headroom; the 200 KB regression floor is unchanged. This calibration does
 # not attribute the increase to a particular schema or build change.
+# The next links migration (cee4d394) adds link_migration_conflicts and migration
+# bookkeeping: all five CI samples at 4d7385aa measured 2,347,008 B, up 28,672 B
+# from b0acb577. A fresh home's schema cost grows as supported migrations and
+# tables accumulate. Set an explicit 3 MB initialization allowance instead of
+# repeatedly leaving only a few WAL pages of headroom. This is a policy bound,
+# not a noise calibration. The 200 KB regression floor still catches large
+# increases; steady-state turn, append, backfill and idle limits are separate.
+# Replay artifact: https://sites.wisp.place/okami.mom/albedo-perf/4d7385a/
 [metrics.disk_written_boot]
 kind = "disk"
-ceiling = 2_330_000
+ceiling = 3_000_000
 floor = 200_000
 
 # Median turn of long after warm-up, the home flushed between turns.

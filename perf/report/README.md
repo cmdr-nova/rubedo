@@ -20,14 +20,21 @@ The orchestration has separate outcomes:
 - A failed replay can leave a partial result. A failure before its first
   completed scenario can leave no result. CI does not publish results without
   gated metrics.
-- A completed result is printed as JSON and the site is built even without
-  publishing credentials. This keeps fork-PR logs useful when secrets are
-  unavailable.
+- A completed result prints the replay process exit status and a compact gate
+  summary before the full JSON. The summary names each failed metric and its
+  ceiling or regression limit. It includes baseline sources and acceptance
+  guidance where applicable, so a truncated raw log still explains the verdict.
+  The site is built even without publishing credentials. This keeps fork-PR logs
+  useful when secrets are unavailable.
 - Without `WISP_APP_PASSWORD`, publication is skipped. Public baseline reads
   still require network access.
 - With credentials, CI publishes before returning the gate verdict. Measurement
   failure, a failed verdict, or publication failure makes the job fail. A green
   measurement can therefore have a failed job because publication failed.
+
+The log also prints the publication process exit status. A skipped publication
+reports that credentials are absent. Daemon build, startup, isolation, and
+unfinished replay failures exit before the completed-result summary.
 
 The deployment setup uses `WISP_APP_PASSWORD`, an app password for `okami.mom`,
 under repository **Settings → Pipelines → Secrets**. It authorizes record writes
