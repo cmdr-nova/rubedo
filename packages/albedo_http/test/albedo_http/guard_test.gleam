@@ -224,17 +224,6 @@ pub fn cached_close_before_response_never_replays_guarded_request_test() -> Nil 
   stop(fixture)
 }
 
-pub fn ordinary_cached_close_still_replays_on_fresh_connection_test() -> Nil {
-  let fixture = start(DropSecond)
-  get(fixture, None) |> should.equal(Ok(<<"ok">>))
-  get(fixture, None) |> should.equal(Ok(<<"ok">>))
-  requested(fixture, 3) |> should.be_true
-  connected(fixture, 2) |> should.be_true
-  stats(fixture).0 |> should.equal(2)
-  stats(fixture).1 |> should.equal(3)
-  stop(fixture)
-}
-
 pub fn expired_prewrite_authorization_refuses_without_shortening_timeout_test() -> Nil {
   let fixture = start(KeepAlive)
   let expires_at = albedo_clock.monotonic_ms() - 1

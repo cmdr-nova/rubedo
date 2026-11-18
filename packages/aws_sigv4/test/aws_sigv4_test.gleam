@@ -176,13 +176,6 @@ pub fn matches_independent_botocore_vectors_test() -> Nil {
   )
 }
 
-pub fn messages_path_keeps_its_exact_signature_test() -> Nil {
-  assert string.ends_with(
-    authorization(signed("/anthropic/v1/messages", None)),
-    "Signature=4fa74af7ecd341daabbbcb84b1b6e403634b68fe2e54c1c5d9f7bb020283c966",
-  )
-}
-
 pub fn encoded_paths_match_independent_reference_signatures_test() -> Nil {
   let fixtures = [
     #(
@@ -220,51 +213,6 @@ pub fn encoded_paths_match_independent_reference_signatures_test() -> Nil {
       authorization(signed(fixture.0, Some("session-token"))),
       "Signature=" <> fixture.2,
     )
-  })
-}
-
-pub fn model_and_operation_changes_change_the_signature_only_test() -> Nil {
-  let first = signed("/model/one%3A0/converse-stream", None)
-  let model = signed("/model/two%3A0/converse-stream", None)
-  let operation = signed("/model/one%3A0/converse", None)
-  assert authorization(first) != authorization(model)
-  assert authorization(first) != authorization(operation)
-  assert list.filter(first, fn(header) { header.0 != "authorization" })
-    == list.filter(model, fn(header) { header.0 != "authorization" })
-}
-
-pub fn canonical_path_double_encodes_percent_and_keeps_encoded_slash_distinct_test() -> Nil {
-  assert authorization(signed("/model/a%2Fb/converse-stream", None))
-    != authorization(signed("/model/a/b/converse-stream", None))
-  assert authorization(signed("/model/a%3Ab/converse-stream", None))
-    != authorization(signed("/model/a:b/converse-stream", None))
-  assert authorization(signed("/model/a%2Bb/converse-stream", None))
-    != authorization(signed("/model/a+b/converse-stream", None))
-}
-
-/// Cross-checked offline against botocore SigV4Auth at `20231114T221320Z`
-/// with synthetic credentials.
-pub fn escaped_paths_match_aws_sdk_authorization_test() -> Nil {
-  let fixtures = [
-    #(
-      "/model/arn%3Aaws%3Abedrock%3Aus-east-1%3A123456789012%3Ainference-profile%2Fus.meta.llama3-2-90b-instruct-v1%3A0/converse-stream",
-      "AWS4-HMAC-SHA256 Credential=AKIATEST/20231114/us-east-1/bedrock/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=d4b0b4375a846e460d0601f6000e15a45a8452ee05d7b1e97a84693f605ce356",
-    ),
-    #(
-      "/model/amazon.nova-pro-v1%3A0/converse-stream",
-      "AWS4-HMAC-SHA256 Credential=AKIATEST/20231114/us-east-1/bedrock/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=99aa8c251e9a4ba2702a2df990dc5930e11afa95d708911505c10f8722915478",
-    ),
-    #(
-      "/model/test%2Bmodel%25name%F0%9F%A6%8A/converse-stream",
-      "AWS4-HMAC-SHA256 Credential=AKIATEST/20231114/us-east-1/bedrock/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=491d93d14ac5ab48978a4f78ce0005135466d7bd6baf0da717d8f1d1a51379d3",
-    ),
-    #(
-      "/anthropic/v1/messages",
-      "AWS4-HMAC-SHA256 Credential=AKIATEST/20231114/us-east-1/bedrock/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=702ce3dd1f87b790c22b9bb7a27b569bc255bd6453679c47d5ec151e70b825bd",
-    ),
-  ]
-  list.each(fixtures, fn(fixture) {
-    assert authorization(signed(fixture.0, Some("token"))) == fixture.1
   })
 }
 

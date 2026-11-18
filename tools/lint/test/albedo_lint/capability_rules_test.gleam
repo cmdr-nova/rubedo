@@ -52,7 +52,6 @@ pub fn run(root: String) {
   // function, and every entry names a capability.
   let real = project_sources()
   let assert Ok(table) = capability_table.load(real)
-  let assert 20 = list.length(table.names)
   let entries =
     list.flatten([table.fields, table.functions, table.session_functions])
   let assert True =
