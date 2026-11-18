@@ -66,10 +66,19 @@ floor = 8_000
 
 # Process memory per turn after warm-up; includes the SQLite writer cache
 # still filling (robot-docs/perf.md). 16.4 / 11.2 / 10.5 KB, MAD <= 5 KB.
+# CI's f299ac26 and c0e7fcf0 measured 3,809 and 28,535 B/turn while retained
+# BEAM stayed at 1,054 and 932 B/turn. These full five-sample replays used
+# Linux 6.18.35, 10 CPUs and 3915 MiB. A low process-memory batch must not
+# tighten the leak comparison: unused allocator space and SQLite cache pages
+# also move this slope. Keep its fixed 32 KB ceiling and use the separately
+# gated retained_turn_beam for precise retained BEAM growth.
+# Command: python3 perf/report/ci.py
+# Reports: https://sites.wisp.place/okami.mom/albedo-perf/f299ac2/
+#          https://sites.wisp.place/okami.mom/albedo-perf/c0e7fcf/
 [metrics.retained_turn_tree_uss]
 kind = "memory"
+comparison = "absolute"
 ceiling = 32_000
-floor = 24_000
 
 # BEAM per turn after warm-up, the precise leak gate, counted like
 # idle_session_beam. Six batches: 0.3 to 2.0 KB, MAD <= 3.4 KB.

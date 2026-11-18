@@ -160,6 +160,12 @@ variation can move its batch median without comparable retained BEAM growth.
 growth separately. Older records without `boot_beam` supply no baseline for that
 metric, so its first comparison uses only the ceiling.
 
+`retained_turn_tree_uss` also uses its fixed absolute ceiling. Unused allocator
+space and the SQLite writer cache can change its process-memory slope without
+matching retained BEAM growth. `retained_turn_beam` keeps its regression
+comparison and its ceiling as the precise retained-BEAM leak check. The idle
+session and transient peak comparisons retain their calibrated tolerances.
+
 `disk_written_boot` has an explicit fresh-home initialization allowance. Its
 schema and migration writes accumulate as the supported database grows. The
 baseline regression check still detects large increases. Steady-state turn,
