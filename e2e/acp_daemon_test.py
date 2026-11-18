@@ -376,6 +376,7 @@ class AcpAttachmentTest(unittest.TestCase):
                     "invalid_request",
                 )
 
+    @exclusive
     def test_media_prompt_retry_requires_the_same_payload_and_metadata(self):
         editor = AcpClient(self.app)
         session_id, _ = editor.create()

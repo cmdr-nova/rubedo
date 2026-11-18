@@ -62,7 +62,7 @@ owner(Session) ->
         receive
             start -> ok
         end,
-        nil = 'albedo@observation@bus_queues':register_progress(Session, self(), fun(_) -> nil end),
+        nil = 'albedo@observation@bus_queues':register_owner(Session, self(), fun(_) -> nil end),
         nil = 'albedo@observation@bus_queues':mark_running(Session, true),
         Parent ! {ready, self()},
         owner_loop(Session)

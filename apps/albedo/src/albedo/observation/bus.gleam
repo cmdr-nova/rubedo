@@ -79,15 +79,25 @@ pub fn closed(session: String) -> Nil {
 /// An agent's ephemeral note belongs to its session owner, so the actor's
 /// stream, snapshot, and collection tail observe the same publication.
 pub fn progress(session: String, text: String) -> Nil {
-  bus_queues.progress(session, text)
+  bus_queues.notify_owner(session, bus_queues.Progress(text))
 }
 
-pub fn register_progress(
+pub fn catalog_loaded(session: String) -> Nil {
+  bus_queues.notify_owner(session, bus_queues.CatalogLoaded)
+}
+
+pub fn register_owner(
   session: String,
   owner: process.Pid,
-  publish: fn(String) -> Nil,
+  progress: fn(String) -> Nil,
+  catalog_loaded: fn() -> Nil,
 ) -> Nil {
-  bus_queues.register_progress(session, owner, publish)
+  bus_queues.register_owner(session, owner, fn(notice) {
+    case notice {
+      bus_queues.Progress(text) -> progress(text)
+      bus_queues.CatalogLoaded -> catalog_loaded()
+    }
+  })
 }
 
 pub fn mailed(

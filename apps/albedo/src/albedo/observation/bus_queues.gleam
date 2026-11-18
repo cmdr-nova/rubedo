@@ -436,10 +436,15 @@ pub fn forget(session: String, owner: Pid) -> Nil {
 /// Model progress is published by the same session owner as all other live
 /// observations. A bus publisher cannot capture another actor's status or
 /// tail.
-pub fn register_progress(
+pub type OwnerNotice {
+  Progress(String)
+  CatalogLoaded
+}
+
+pub fn register_owner(
   session: String,
   owner: Pid,
-  publish: fn(String) -> Nil,
+  publish: fn(OwnerNotice) -> Nil,
 ) -> Nil {
   registry.register(progress_rows(), session, #(owner, publish))
   process.spawn_unlinked(fn() {
@@ -461,11 +466,11 @@ pub fn register_progress(
   Nil
 }
 
-pub fn progress(session: String, text: String) -> Nil {
+pub fn notify_owner(session: String, notice: OwnerNotice) -> Nil {
   case registry.lookup(progress_rows(), session) {
     Ok(#(owner, publish)) -> {
       case process.is_alive(owner) {
-        True -> publish(text)
+        True -> publish(notice)
         False -> Nil
       }
     }
@@ -497,8 +502,8 @@ fn running_rows() -> Registry(String, Pid) {
 }
 
 /// The table `albedo_session_progress`: each session's owner and the closure
-/// that publishes its model progress.
-fn progress_rows() -> Registry(String, #(Pid, fn(String) -> Nil)) {
+/// that forwards observations to its actor.
+fn progress_rows() -> Registry(String, #(Pid, fn(OwnerNotice) -> Nil)) {
   registry.new(atom.create("albedo_session_progress"))
 }
 

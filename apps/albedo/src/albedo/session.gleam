@@ -400,6 +400,7 @@ pub type Message {
   Unwatch(process.Pid, String)
   Consumed(process.Pid, String, Cursor, Bool)
   Publish(String, view.Event, Subject(Bool))
+  CatalogLoaded
   AgentProgress(String)
   ToolProgressDelta(String, Int, Int, Int, String, String, Subject(Bool))
   ToolProgressRunning(String, Int, Int, Int, String, String, Subject(Bool))
@@ -833,9 +834,12 @@ pub fn start(
     command_state.register(info.id, fn(op) {
       command_op(self, host, home, info.id, op)
     })
-    bus.register_progress(info.id, process.self(), fn(text) {
-      process.send(self, AgentProgress(text))
-    })
+    bus.register_owner(
+      info.id,
+      process.self(),
+      fn(text) { process.send(self, AgentProgress(text)) },
+      fn() { process.send(self, CatalogLoaded) },
+    )
     // Whoever stores a row in this session's inbox, it hears after the
     // commit.
     let actor_pid = process.self()
@@ -2695,6 +2699,11 @@ fn handle(
       answer(state, reply, page)
     }
 
+    CatalogLoaded -> {
+      let url = "/sessions/" <> state.info.id <> "/catalog"
+      bus.invalidate([url], [state.info.id], False)
+      actor.continue(session_state.invalidate(state, view.StaleCatalog, url))
+    }
     AgentProgress(text) ->
       actor.continue(session_state.emit(
         state,

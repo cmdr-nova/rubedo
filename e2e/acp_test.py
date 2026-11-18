@@ -513,6 +513,41 @@ class AcpCreationTests(AcpSessionCase):
             if message.startswith(f"/{slash}\n"):
                 self.assertIn("check the prefix", submitted)
 
+    def test_first_prompt_invalidates_newly_loaded_skill_commands(self) -> None:
+        skill = self.workspace / ".agents" / "skills" / "discovery-skill" / "SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text(
+            "---\nname: discovery-skill\ndescription: Original description\n---\nReview.\n"
+        )
+        client = self.connect()
+        self.initialize(client)
+        session = self.new_session(client)
+        client.wait_for(
+            lambda: any(
+                command["description"] == "Original description"
+                for update in chunks(
+                    client.updates(session), "available_commands_update"
+                )
+                for command in update["availableCommands"]
+            )
+        )
+        skill.write_text(
+            "---\nname: discovery-skill\ndescription: Updated description\n---\nReview.\n"
+        )
+        self.assertEqual(
+            self.stop_reason(self.prompt(client, session, text_block("start a turn"))),
+            "end_turn",
+        )
+        client.wait_for(
+            lambda: any(
+                command["description"] == "Updated description"
+                for update in chunks(
+                    client.updates(session), "available_commands_update"
+                )
+                for command in update["availableCommands"]
+            )
+        )
+
     def test_relative_cwd_is_rejected_before_any_session_exists(self):
         client = self.connect()
         self.initialize(client)

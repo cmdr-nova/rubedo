@@ -125,7 +125,8 @@ command is still offered if the first command read fails. See
 [`resources.go`](../cli/internal/acp/resources.go).
 
 - `available_commands_update` contains eligible skill commands and `compact`. A
-  catalog reload can add, remove, or change a command. See [skills](skills.md).
+  first preparation or catalog reload can add, remove, or change a command. See
+  [skills](skills.md).
 - `session_info_update` carries the daemon's effective display title, with
   `null` for no title. Changes can arrive while the session is idle. See
   [generated titles](sessions.md#generated-titles).

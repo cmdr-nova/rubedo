@@ -5,6 +5,7 @@
 import albedo/composition/composition
 import albedo/composition/selection
 import albedo/kernel as python
+import albedo/observation/bus
 import albedo/runtime/admission
 import albedo/runtime/catalog as session_catalog
 import albedo/runtime/kernels
@@ -356,6 +357,7 @@ pub fn composed(
               compositions: dict.insert(state.compositions, id, cached),
             )
             |> finish_commands(id, Ok(cached))
+          bus.catalog_loaded(id)
           case work {
             runtime_state.AttachRecorded(reply) ->
               runtime_state.State(
