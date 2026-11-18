@@ -65,3 +65,13 @@ func TestLoadedPageUsesDeclaredReadWhenDiscoveryFails(t *testing.T) {
 		t.Fatalf("retained aliased page unavailable: %#v, %v", page, err)
 	}
 }
+
+func TestColdCommandsReportDiscoveryFailure(t *testing.T) {
+	conn := controlledConnection(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"discovery":null,"discovery_failure":{"code":"discovery_unavailable","detail":"unavailable"},"loaded":{"revision":null,"next":null,"commands":[]}}`))
+	})
+	_, err := ListSessionCommands(t.Context(), conn, "s")
+	if _, ok := errors.AsType[*CatalogDiscoveryError](err); !ok {
+		t.Fatalf("want discovery error, got %v", err)
+	}
+}

@@ -65,7 +65,7 @@ func readCapabilityCatalog(ctx context.Context, conn *Connection, session string
 			if catalog.DiscoveryFailure.Code == "" || catalog.DiscoveryFailure.Detail == "" {
 				return CapabilityCatalog{}, fieldError("catalog discovery failure")
 			}
-			if withDiscovery {
+			if withDiscovery || catalog.Loaded.Revision == nil {
 				return CapabilityCatalog{}, &CatalogDiscoveryError{Code: catalog.DiscoveryFailure.Code, Detail: catalog.DiscoveryFailure.Detail}
 			}
 		}
