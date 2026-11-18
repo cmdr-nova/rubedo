@@ -162,6 +162,10 @@ pub fn adapter() -> transfer.Adapter {
           "derived thumbnail variants rebuilt on demand from images",
         ),
         transfer.Excluded(
+          "image_copies",
+          "derived copies of clips sent to models, made again on demand",
+        ),
+        transfer.Excluded(
           "breaking_migrations",
           "upgrades this home ran that older daemons cannot read; the target records its own",
         ),

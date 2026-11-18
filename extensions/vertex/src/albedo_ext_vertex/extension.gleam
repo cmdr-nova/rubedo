@@ -79,6 +79,7 @@ fn resolve(
         None,
         types.gemini_vision,
         types.gemini_clips,
+        types.gemini_fidelity,
       ),
       extension.NoCeiling,
       None,

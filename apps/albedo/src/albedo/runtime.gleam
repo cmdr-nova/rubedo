@@ -13,6 +13,7 @@ import albedo/runtime/admission
 import albedo/runtime/boot
 import albedo/runtime/catalog as session_catalog
 import albedo/runtime/kernels
+import albedo/runtime/media_copies
 import albedo/runtime/preparation
 import albedo/runtime/reload
 import albedo/runtime/requests
@@ -2642,7 +2643,7 @@ pub fn upstream(
         ),
       )
   }
-  readable_requests(upstream)
+  readable_requests(upstream, ledger(runtime))
 }
 
 /// a model missing from the catalog keeps its last clip types, not none.
@@ -2680,22 +2681,49 @@ const media_read_ms = 604_800_000
 
 /// Every request leaves without what the upstream cannot read, whoever built
 /// it, so a clip in history never reaches a model that would refuse it, and
-/// a history of clips never grows a request past what a provider takes.
-fn readable_requests(upstream: extension.Upstream) -> extension.Upstream {
+/// a history of clips never grows a request past what a provider takes. A
+/// clip goes as the copy its model takes in (`media_copies`), so the budget
+/// counts what is sent.
+fn readable_requests(
+  upstream: extension.Upstream,
+  ledger: store.Store,
+) -> extension.Upstream {
   let limits = upstream.images
   let readable = fn(request: types.Request) {
-    types.Request(
-      ..request,
-      input: types.readable_request(limits, request.input),
-    )
+    let input =
+      request.input
+      |> list.map(types.readable_input(limits, _))
+      |> media_copies.apply(ledger, limits, _)
+      |> types.within_clip_budget
+    types.Request(..request, input:)
   }
   extension.Upstream(
     ..upstream,
     stream: fn(request, on_event) {
       upstream.stream(readable(request), on_event)
     },
+    // counting would send each clip again, which is why requests with clips skip it.
     count: option.map(upstream.count, fn(count) {
-      fn(request) { count(readable(request)) }
+      fn(request: types.Request) {
+        let carried =
+          list.map(request.input, types.readable_input(limits, _))
+          |> list.flat_map(fn(input) {
+            case input {
+              types.UserImage(_, images) | types.ToolOutput(_, _, images) ->
+                images
+              _ -> []
+            }
+          })
+        case
+          list.any(carried, fn(image) {
+            types.media_kind(image) != types.Picture
+          })
+        {
+          True ->
+            Error(types.Unsupported("a request with clips is not counted"))
+          False -> count(readable(request))
+        }
+      }
     }),
   )
 }

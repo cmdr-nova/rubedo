@@ -94,6 +94,14 @@ pub fn media(model: String) -> List(String) {
   }
 }
 
+pub fn fidelity(model: String) -> types.Fidelity {
+  case route(model) {
+    GeminiRoute -> types.gemini_fidelity
+    ChatRoute -> types.chat_fidelity
+    ResponsesRoute | MessagesRoute -> types.full_fidelity
+  }
+}
+
 /// Send a request using the route and reducer selected for its model.
 pub fn stream(
   client: Client,

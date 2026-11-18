@@ -6,13 +6,18 @@ spans the kernel, uploads, the transcript and each wire, and a model switch
 reaches it with clips already saved. OpenCode Go is the adapter because it
 picks the Gemini, Chat Completions or Messages wire from the model's name;
 the models.dev catalogue says which of them reads audio and video. The
-catalogue is daemon-wide, so the class is exclusive.
+catalogue is daemon-wide, so the class is exclusive. A fake ffmpeg on the
+daemon's PATH, ahead of any real one, stands in for the encoder that copies
+clips to what each model takes in: it logs its arguments and answers the file
+a test left for the output's extension, or fails when there is none.
 """
 
 import base64
 import hashlib
 import inspect
 import json
+import os
+import sqlite3
 import struct
 import unittest
 import urllib.error
@@ -74,13 +79,32 @@ def webm() -> bytes:
     )
 
 
+def mp3(frames: int) -> bytes:
+    """MPEG-1 layer III frames at 128 kbps and 44.1 kHz, silent."""
+    return (b"\xff\xfb\x90\x64" + b"\x00" * 413) * frames
+
+
 WAV, WEBM = wav(), webm()
 WAV_DATA = base64.b64encode(WAV).decode()
-# Past a picture's 5 MiB bound, within a clip's 20 MiB.
-LONG_WAV = wav(3_500_000)
-LONG_WAV_DATA = base64.b64encode(LONG_WAV).decode()
 WEBM_DATA = base64.b64encode(WEBM).decode()
 OMITTED = "[1 clip(s) omitted: this model does not read audio/wav]"
+# past a picture's 5 MiB bound, within a clip's 20 MiB.
+LONG_MP3 = mp3(15_000)
+LONG_MP3_DATA = base64.b64encode(LONG_MP3).decode()
+# past the 256 KiB floor, so it gets a copy.
+SPOKEN_WAV = wav(200_000)
+SPOKEN_WAV_DATA = base64.b64encode(SPOKEN_WAV).decode()
+SHORT_MP3 = mp3(3)
+SHORT_MP3_DATA = base64.b64encode(SHORT_MP3).decode()
+FFMPEG = """#!/bin/sh
+tools=$(dirname "$0")
+printf '%s\\n' "$*" >> "$tools/calls"
+[ -f "$tools/slow" ] && sleep 2
+for out; do :; done
+[ -f "$tools/encoded.${out##*.}" ] || exit 1
+cp "$tools/encoded.${out##*.}" "$out"
+touch "$tools/finished"
+"""
 
 
 def answered(request: dict) -> bool:
@@ -121,6 +145,11 @@ class MediaInputTests(unittest.TestCase):
             (app.home / "models.json").write_text(json.dumps(MODELS_DEV))
             (app.home / "models.json.index").unlink(missing_ok=True)
             app.write_extensions({"models": {"refreshHours": 0}})
+            tools = app.root / "media-tools"
+            tools.mkdir(exist_ok=True)
+            (tools / "ffmpeg").write_text(FFMPEG)
+            (tools / "ffmpeg").chmod(0o755)
+            app.env["PATH"] = str(tools) + os.pathsep + app.env["PATH"]
 
         app = Albedo(
             provider,
@@ -137,7 +166,22 @@ class MediaInputTests(unittest.TestCase):
         )
         app.__enter__()
         self.addCleanup(app.__exit__, None, None, None)
+        # tests on one daemon share its fake ffmpeg, so start clears what was left.
+        tools = app.root / "media-tools"
+        for left in [tools / "calls", tools / "slow", tools / "finished"]:
+            left.unlink(missing_ok=True)
+        for left in tools.glob("encoded.*"):
+            left.unlink(missing_ok=True)
         return app, provider
+
+    def encodes(self, app: Albedo, extension: str, data: bytes) -> None:
+        """Make the fake ffmpeg answer `data` for an output of `extension`."""
+        (app.root / "media-tools" / f"encoded.{extension}").write_bytes(data)
+
+    def encoded(self, app: Albedo) -> list[str]:
+        """The arguments of every ffmpeg run so far."""
+        calls = app.root / "media-tools" / "calls"
+        return calls.read_text().splitlines() if calls.exists() else []
 
     def use(self, app: Albedo, session: str, model: str) -> None:
         with app.api(f"/sessions/{session}/configuration") as response:
@@ -366,7 +410,7 @@ class MediaInputTests(unittest.TestCase):
         with self.attach(app, session, "video/webm", WEBM_DATA) as response:
             self.assertEqual(response.status, 202)
         app.idle(session)
-        self.attach(app, session, "audio/wav", LONG_WAV_DATA).close()
+        self.attach(app, session, "audio/mpeg", LONG_MP3_DATA).close()
         app.idle(session)
 
         [image, long] = [
@@ -376,7 +420,7 @@ class MediaInputTests(unittest.TestCase):
             for part in entry["content"]
             if part["kind"] == "image"
         ]
-        self.assertEqual(long["original_bytes"], len(LONG_WAV))
+        self.assertEqual(long["original_bytes"], len(LONG_MP3))
         self.assertEqual(
             (
                 image["mime_type"],
@@ -404,12 +448,160 @@ class MediaInputTests(unittest.TestCase):
         app.idle(session)
         self.assertEqual(
             inline(asking(provider, "once more")[-1]),
-            [("video/webm", WEBM_DATA), ("audio/wav", LONG_WAV_DATA)],
+            [("video/webm", WEBM_DATA), ("audio/mpeg", LONG_MP3_DATA)],
         )
         with app.api(url) as response:
             self.assertEqual(response.read(), WEBM)
         with app.api(long["reference"]["url"]) as response:
-            self.assertEqual(response.read(), LONG_WAV)
+            self.assertEqual(response.read(), LONG_MP3)
+
+    def test_each_model_is_sent_its_own_copy_of_a_long_wav(self) -> None:
+        app, provider = self.start(GEMINI, lambda request: text("ok"))
+        gemini_copy, chat_copy = mp3(3), mp3(4)
+        self.encodes(app, "mp3", gemini_copy)
+        session = app.session()
+        self.attach(app, session, "audio/wav", SPOKEN_WAV_DATA).close()
+        app.idle(session)
+        app.prompt(session, "again").close()
+        app.idle(session)
+
+        heard = "[1 clip(s) sent re-encoded as 16 kHz mono MP3]"
+        first, second = asking(provider, "listen")[0], asking(provider, "again")[-1]
+        for sent in (first, second):
+            self.assertEqual(
+                inline(sent), [("audio/mpeg", base64.b64encode(gemini_copy).decode())]
+            )
+        self.assertIn(heard, json.dumps(first["contents"][0]))
+        # the turn after sends the same bytes, so the cached prefix holds.
+        self.assertEqual(first["contents"][0], second["contents"][0])
+        [run] = self.encoded(app)
+        self.assertIn("-ac 1 -ar 16000 -c:a libmp3lame -b:a 32k", run)
+
+        self.encodes(app, "mp3", chat_copy)
+        self.use(app, session, CHAT)
+        app.prompt(session, "on chat").close()
+        app.idle(session)
+        sent = asking(provider, "on chat")[-1]
+        [part] = [
+            part
+            for message in sent["messages"]
+            if isinstance(message["content"], list)
+            for part in message["content"]
+            if part["type"] == "input_audio"
+        ]
+        self.assertEqual(
+            part["input_audio"],
+            {"data": base64.b64encode(chat_copy).decode(), "format": "mp3"},
+        )
+        self.assertIn(
+            "[1 clip(s) sent re-encoded as 24 kHz mono MP3]", json.dumps(sent)
+        )
+        self.assertNotIn(heard, json.dumps(sent))
+        self.assertIn("-ac 1 -ar 24000 -c:a libmp3lame -b:a 64k", self.encoded(app)[-1])
+
+        self.use(app, session, GEMINI)
+        app.prompt(session, "back again").close()
+        app.idle(session)
+        self.assertEqual(
+            asking(provider, "back again")[-1]["contents"][0], first["contents"][0]
+        )
+        self.assertEqual(len(self.encoded(app)), 2)
+        [clip] = [
+            part["image"]
+            for entry in app.history(session)["items"]
+            if entry["kind"] == "user"
+            for part in entry["content"]
+            if part["kind"] == "image"
+        ]
+        self.assertEqual(
+            (clip["mime_type"], clip["original_bytes"]), ("audio/wav", len(SPOKEN_WAV))
+        )
+        with app.api(clip["reference"]["url"]) as response:
+            self.assertEqual(response.read(), SPOKEN_WAV)
+
+        source = hashlib.sha256(SPOKEN_WAV_DATA.encode()).hexdigest()
+        copies = "SELECT source, profile FROM image_copies"
+        with sqlite3.connect(app.home / "albedo.sqlite") as db:
+            self.assertEqual(
+                sorted(db.execute(copies).fetchall()),
+                [(source, "1:mp3:16000:32"), (source, "1:mp3:24000:64")],
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT count(*) FROM images WHERE hash=?", (source,)
+                ).fetchone(),
+                (1,),
+            )
+        app.delete_tree(session)
+        with sqlite3.connect(app.home / "albedo.sqlite") as db:
+            self.assertEqual(db.execute(copies).fetchall(), [])
+
+    def test_a_copy_finished_after_its_clip_is_deleted_is_not_kept(self) -> None:
+        app, provider = self.start(GEMINI, lambda request: text("ok"))
+        self.encodes(app, "mp3", mp3(3))
+        tools = app.root / "media-tools"
+        (tools / "slow").touch()
+        session = app.session()
+        self.attach(app, session, "audio/wav", SPOKEN_WAV_DATA).close()
+        deadline = time.monotonic() + 20
+        while not self.encoded(app) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(len(self.encoded(app)), 1)
+        app.delete_tree(session)
+        while not (tools / "finished").exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue((tools / "finished").exists())
+        time.sleep(1)
+        with sqlite3.connect(app.home / "albedo.sqlite") as db:
+            self.assertEqual(
+                db.execute("SELECT count(*) FROM image_copies").fetchone(), (0,)
+            )
+
+    def test_a_model_the_catalog_forgets_keeps_its_clips(self) -> None:
+        app, provider = self.start(GEMINI, lambda request: text("ok"))
+        session = app.session()
+        self.attach(app, session, "audio/wav", WAV_DATA).close()
+        app.idle(session)
+        catalog = app.home / "models.json"
+        kept = catalog.read_bytes()
+        self.addCleanup(catalog.write_bytes, kept)
+        forgot = json.loads(kept)
+        del forgot["fixture"]["models"][GEMINI]
+        catalog.write_text(json.dumps(forgot))
+        (app.home / "models.json.index").unlink(missing_ok=True)
+        app.prompt(session, "still there").close()
+        app.idle(session)
+        self.assertEqual(
+            inline(asking(provider, "still there")[-1]), [("audio/wav", WAV_DATA)]
+        )
+
+    def test_a_clip_with_no_copy_is_sent_as_it_is(self) -> None:
+        app, provider = self.start(GEMINI, lambda request: text("ok"))
+        session = app.session()
+        # under the 256 KiB floor, so no copy is tried.
+        self.attach(app, session, "audio/mpeg", SHORT_MP3_DATA).close()
+        app.idle(session)
+        self.assertEqual(self.encoded(app), [])
+        # the failed encode is kept and never tried again.
+        self.attach(app, session, "audio/wav", SPOKEN_WAV_DATA).close()
+        app.idle(session)
+        app.prompt(session, "still there").close()
+        app.idle(session)
+        self.assertEqual(
+            inline(asking(provider, "still there")[-1]),
+            [("audio/mpeg", SHORT_MP3_DATA), ("audio/wav", SPOKEN_WAV_DATA)],
+        )
+        self.assertNotIn("re-encoded", json.dumps(provider.requests))
+        self.assertEqual(len(self.encoded(app)), 1)
+
+    def test_chat_copies_only_lossless_audio(self) -> None:
+        app, provider = self.start(CHAT, lambda request: text("ok"))
+        self.encodes(app, "mp3", mp3(3))
+        session = app.session()
+        self.attach(app, session, "audio/mpeg", LONG_MP3_DATA).close()
+        app.idle(session)
+        self.assertEqual(self.encoded(app), [])
+        self.assertIn(LONG_MP3_DATA, json.dumps(asking(provider, "listen")[-1]))
 
     def test_chat_completions_sends_audio_as_input_audio(self) -> None:
         app, provider = self.start(CHAT, lambda request: text("ok"))

@@ -5,10 +5,14 @@
 //// read only while a request body is written, as a deferred body part.
 //// Rows are content-addressed, so forks and repeated screenshots share one copy.
 //// Payload reads and inserts live in `albedo_sdk/images`; this module
-//// keeps the schema, externalizing writes, release, and elision.
+//// keeps the schema, externalizing writes, release, and elision. Thumbnails
+//// and the copies of clips sent to models (`image_copies`) are derived from a
+//// payload and released with it.
 
 import albedo/kernel/cell_codec
 import albedo/kernel/cell_storage
+import albedo_bytes/digest
+import albedo_clock
 import albedo_model as types
 import albedo_sdk/core_tables
 import albedo_sdk/image_codec
@@ -24,7 +28,7 @@ import sqlight
 /// The partial index holds only legacy TEXT payloads, so the boot-time
 /// conversion check reads an empty index instead of every image row.
 pub const schema =
-  "CREATE TABLE IF NOT EXISTS images(hash TEXT PRIMARY KEY,data BLOB NOT NULL); CREATE INDEX IF NOT EXISTS images_text_data ON images(hash) WHERE typeof(data)='text'; CREATE TABLE IF NOT EXISTS image_thumbnails(hash TEXT NOT NULL REFERENCES images(hash) ON DELETE CASCADE,edge INTEGER NOT NULL,mime_type TEXT NOT NULL,data BLOB NOT NULL,PRIMARY KEY(hash,edge)); CREATE TABLE IF NOT EXISTS migrations(name TEXT PRIMARY KEY,applied_at INTEGER NOT NULL);"
+  "CREATE TABLE IF NOT EXISTS images(hash TEXT PRIMARY KEY,data BLOB NOT NULL); CREATE INDEX IF NOT EXISTS images_text_data ON images(hash) WHERE typeof(data)='text'; CREATE TABLE IF NOT EXISTS image_thumbnails(hash TEXT NOT NULL REFERENCES images(hash) ON DELETE CASCADE,edge INTEGER NOT NULL,mime_type TEXT NOT NULL,data BLOB NOT NULL,PRIMARY KEY(hash,edge)); CREATE TABLE IF NOT EXISTS image_copies(source TEXT NOT NULL REFERENCES images(hash) ON DELETE CASCADE,profile TEXT NOT NULL,mime_type TEXT,hash TEXT,data BLOB,failure TEXT,retry_at INTEGER,PRIMARY KEY(source,profile)); CREATE TABLE IF NOT EXISTS migrations(name TEXT PRIMARY KEY,applied_at INTEGER NOT NULL);"
 
 /// The reads and writes `core_store.tables` gathers for `sdk/images`.
 pub fn operations() -> core_tables.Images {
@@ -106,6 +110,107 @@ pub fn save_thumbnail(
   )
 }
 
+/// What became of a clip copied to one profile (`runtime/media_copies`).
+pub type Copy {
+  /// The copy, whose base64 has the SHA-256 `hash`; `copy_payload` reads it.
+  Copied(mime_type: String, hash: String, bytes: Int)
+  /// ffmpeg failed or made nothing smaller, so the clip is sent as it is
+  /// rather than encoded again for every request.
+  Uncopied(reason: String)
+}
+
+/// The copy of the clip with payload hash `source` made to `profile`, when one
+/// was tried and is not due to be tried again.
+pub fn copy(
+  ledger: store.Store,
+  source: String,
+  profile: String,
+) -> Result(Option(Copy), String) {
+  store.read(
+    ledger,
+    "SELECT mime_type, hash, length(data), failure FROM image_copies WHERE source=? AND profile=? AND (retry_at IS NULL OR retry_at>?)",
+    [
+      sqlight.text(source),
+      sqlight.text(profile),
+      sqlight.int(albedo_clock.system_ms()),
+    ],
+    {
+      use mime_type <- decode.field(0, decode.optional(decode.string))
+      use hash <- decode.field(1, decode.optional(decode.string))
+      use bytes <- decode.field(2, decode.optional(decode.int))
+      use failure <- decode.field(3, decode.optional(decode.string))
+      decode.success(case mime_type, hash, bytes {
+        Some(mime_type), Some(hash), Some(bytes) ->
+          Copied(mime_type, hash, bytes)
+        _, _, _ -> Uncopied(option.unwrap(failure, "no copy"))
+      })
+    },
+  )
+  |> result.map(fn(found) { list.first(found) |> option.from_result })
+}
+
+/// The base64 of a copy `copy` found.
+pub fn copy_payload(
+  ledger: store.Store,
+  source: String,
+  profile: String,
+) -> Result(String, Nil) {
+  store.read(
+    ledger,
+    "SELECT data FROM image_copies WHERE source=? AND profile=? AND data IS NOT NULL",
+    [sqlight.text(source), sqlight.text(profile)],
+    decode.field(0, decode.bit_array, decode.success),
+  )
+  |> result.replace_error(Nil)
+  |> result.try(list.first)
+  |> result.map(image_codec.encode_base64)
+}
+
+/// Records what copying `source` to `profile` came to, keeping a row already
+/// there unless it was due to be tried again, so every request after the
+/// first sends the same bytes. A failure with `retry_at` is tried again from
+/// then: an encode cut short says nothing about the clip. A copy of a payload
+/// released meanwhile is refused, so an encode that outlives its clip leaves
+/// nothing behind.
+pub fn save_copy(
+  ledger: store.Store,
+  source: String,
+  profile: String,
+  made: Result(#(String, BitArray), String),
+  retry_at: Option(Int),
+) -> Result(Nil, String) {
+  let #(mime_type, hash, data, failure) = case made {
+    Ok(#(mime_type, data)) -> #(
+      sqlight.text(mime_type),
+      sqlight.text(
+        digest.hex(digest.sha256(<<image_codec.encode_base64(data):utf8>>)),
+      ),
+      sqlight.blob(data),
+      sqlight.null(),
+    )
+    Error(reason) -> #(
+      sqlight.null(),
+      sqlight.null(),
+      sqlight.null(),
+      sqlight.text(reason),
+    )
+  }
+  store.write(
+    ledger,
+    "INSERT INTO image_copies(source,profile,mime_type,hash,data,failure,retry_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(source,profile) DO UPDATE SET mime_type=excluded.mime_type,hash=excluded.hash,data=excluded.data,failure=excluded.failure,retry_at=excluded.retry_at WHERE image_copies.retry_at<=?",
+    [
+      sqlight.text(source),
+      sqlight.text(profile),
+      mime_type,
+      hash,
+      data,
+      failure,
+      sqlight.nullable(sqlight.int, retry_at),
+      sqlight.int(albedo_clock.system_ms()),
+    ],
+  )
+}
+
 /// Live writes and the legacy transcript migration share this insertion.
 fn insert(
   db: sqlight.Connection,
@@ -176,6 +281,11 @@ pub fn release(
   |> list.try_each(fn(hash) {
     use _ <- result.try(
       store.run(db, "DELETE FROM image_thumbnails WHERE hash=?", [
+        sqlight.text(hash),
+      ]),
+    )
+    use _ <- result.try(
+      store.run(db, "DELETE FROM image_copies WHERE source=?", [
         sqlight.text(hash),
       ]),
     )

@@ -3,7 +3,6 @@
 
 import albedo_model as types
 import gleam/list
-import gleam/option
 
 fn clip(hash: String) -> types.Image {
   let assert Ok(image) =
@@ -25,21 +24,13 @@ fn picture() -> types.Image {
   image
 }
 
-const limits =
-  types.ImageLimits(
-    types.max_image_edge,
-    option.None,
-    types.gemini_vision,
-    types.gemini_clips,
-  )
-
 pub fn older_clips_past_the_budget_become_a_note_test() -> Nil {
   let assert [
     types.UserImage(first, first_images),
     types.User(_),
     types.ToolOutput(_, output, kept),
   ] =
-    types.readable_request(limits, [
+    types.within_clip_budget([
       types.UserImage("first", [clip("a"), picture()]),
       types.User("between"),
       types.ToolOutput("call", "out", [clip("b"), clip("c")]),
@@ -53,7 +44,7 @@ pub fn older_clips_past_the_budget_become_a_note_test() -> Nil {
 
 pub fn a_message_left_without_images_is_text_test() -> Nil {
   let assert [types.User(text), _, _] =
-    types.readable_request(limits, [
+    types.within_clip_budget([
       types.UserImage("old", [clip("a")]),
       types.UserImage("new", [clip("b")]),
       types.UserImage("newest", [clip("c")]),

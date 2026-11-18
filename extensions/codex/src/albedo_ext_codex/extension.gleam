@@ -262,7 +262,13 @@ fn resolve(
         profile_failure(context.home, context.profile, client, error)
       },
       account_label,
-      types.ImageLimits(types.max_image_edge, None, types.openai_vision, []),
+      types.ImageLimits(
+        types.max_image_edge,
+        None,
+        types.openai_vision,
+        [],
+        types.full_fidelity,
+      ),
     )
   // The ChatGPT backend answers `Unsupported parameter: max_output_tokens`
   // and applies its own ceiling.

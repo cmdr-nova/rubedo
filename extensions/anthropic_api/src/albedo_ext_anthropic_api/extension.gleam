@@ -121,6 +121,7 @@ fn resolve(
       types.anthropic_images.max_images,
       types.anthropic_vision,
       [],
+      types.full_fidelity,
     ),
     output: extension.NoCeiling,
     cache_marks: messages.cache_marks(_, wire.cache_ttl_seconds),

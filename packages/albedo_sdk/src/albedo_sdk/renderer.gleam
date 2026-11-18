@@ -163,9 +163,9 @@ fn mime(path: String) -> String {
 /// `Error(crashed)`, and a directory this call did not make is left alone.
 pub fn in_scratch(
   prefix: String,
-  crashed: String,
-  render: fn(String) -> Result(a, String),
-) -> Result(a, String) {
+  crashed: e,
+  render: fn(String) -> Result(a, e),
+) -> Result(a, e) {
   let directory = scratch(prefix)
   case make_dir(directory) == ok() {
     False -> Error(crashed)

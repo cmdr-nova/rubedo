@@ -92,20 +92,83 @@ A new clip is refused where it arrives:
 - A message's image is refused with 409 `image_rejected` by the session's
   `refused_image` check, whether it came inline or as an upload.
 
-`types.readable_request` applies `readable_input` to a whole request, then keeps
-clips newest first within `types.request_clip_budget` (64 MiB of base64). Older
-clips past it become
+`types.within_clip_budget` keeps a request's clips newest first within
+`types.request_clip_budget` (64 MiB of base64). Older clips past it become
 `[N clip(s) omitted: newer clips fill this request's media budget]`, so a
 session that keeps attaching clips is not refused for its size. `runtime`'s
-wrapper is where the budget applies. Antigravity answered a 100 MB request with
-a 75 MiB WAV inline; no other wire's ceiling has been measured, so the budget is
-one constant rather than a per-wire limit.
+wrapper applies `readable_input` to each message, swaps clips for
+[copies](#copies-a-model-takes-in), then applies the budget. Antigravity
+answered a 100 MB request with a 75 MiB WAV inline; no other wire's ceiling has
+been measured, so the budget is one constant rather than a per-wire limit.
 
 Gemini nests only pictures in a function response. The
 [Gemini](../packages/albedo_gemini/src/albedo_gemini/request.gleam) and
 [Antigravity](../extensions/antigravity/src/albedo_ext_antigravity/wire.gleam)
 encoders send a tool result's clips in the following user turn, labelled
 `Tool result media:`.
+
+### Copies a model takes in
+
+A clip is sent with every request after it, and a model often takes in less of
+it than the file holds. Each wire declares how much in `types.ImageLimits`
+`fidelity`, beside the types it reads:
+
+| Wire                               | Audio copy                              | Video copy                                                                            |
+| ---------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------- |
+| Gemini (`types.gemini_fidelity`)   | Any audio as mono 16 kHz MP3 at 32 kbps | H.264 MP4 at the request's frame rate, within 768 px, with mono 16 kHz AAC at 32 kbps |
+| Chat Completions (`chat_fidelity`) | WAV as mono 24 kHz MP3 at 64 kbps       | None                                                                                  |
+| Every other wire (`full_fidelity`) | None                                    | None                                                                                  |
+
+Gemini reduces audio to 16 kbps and merges its channels
+([audio](https://ai.google.dev/gemini-api/docs/audio)), and samples video at 1
+frame a second unless a request asks for another rate
+([video](https://ai.google.dev/gemini-api/docs/video-understanding)). A Gemini 3
+frame costs 70 tokens at default media resolution and 280 at high
+([media resolution](https://ai.google.dev/gemini-api/docs/generate-content/media-resolution)).
+Gemini 2 counted a 768 px picture tile as 258, so frames at that edge keep what
+even the high setting reads. OpenAI documents no sample rate for `input_audio`,
+so only a WAV, the lossless type it reads, is copied, at the 24 kHz its Realtime
+API takes. An MP3 may already be all the model hears.
+
+[`runtime/media_copies`](../apps/albedo/src/albedo/runtime/media_copies.gleam)
+swaps each clip for its copy in `runtime`'s request wrapper, after the type gate
+and before the budget, so every request to the upstream carries the same clips,
+and the budget counts what is sent. A route's `count` is not asked about a
+request that carries clips: each sizing would upload them again, so the usage
+earlier requests reported and the estimate size it instead. A clip of at least
+256 KiB is copied when its wire names a copy for it and reads the copy's type.
+The copy is used only when it is a valid clip of the planned type at most three
+quarters of the original's size. The message that carries it gains a note, such
+as `[1 clip(s) sent re-encoded as 16 kHz mono MP3]`. The transcript, history
+reads, the history image route and stored rows keep the original, so a session
+that switches to a model that takes more sends the original again.
+
+Copies are kept in `image_copies`, keyed by the original payload's hash and a
+profile naming the encoder version and its bounds, such as `1:mp3:16000:32`. The
+table is derived: a row references its source payload, goes with it when
+`images.release` deletes it, and is left out of transfers. A copy that finishes
+after its source was released is not kept. A failed encode, an unreadable copy,
+and one too large to use are recorded too, and a recorded row is kept, so a
+request on the same model sends the same bytes every turn and a clip ffmpeg
+cannot shrink is not encoded again. An encode cut short, by its deadline, a
+signal, or a scratch directory that could not be made, says nothing about the
+clip: its row carries a `retry_at` ten minutes on, the clip is sent as it is
+until then, and the next request after it encodes again and replaces the row. A
+copy's payload is read only while a request body is written. Without `ffmpeg` on
+the daemon's `PATH` nothing is recorded and the clip is sent as it is. A later
+request that finds ffmpeg copies it then, which changes that request's prefix
+once.
+
+[`albedo_sdk/transcode`](../packages/albedo_sdk/src/albedo_sdk/transcode.gleam)
+runs ffmpeg with a deadline of two minutes, killing it there, in a scratch
+directory that goes with the call. Each copy is encoded in a process of its own
+under an
+[`albedo_process/lock`](../packages/albedo_process/src/albedo_process/lock.gleam)
+held per copy: a second request that wants it waits for the first and reads its
+row, and a request cancelled meanwhile does not cancel the encode. At most two
+encodes run at once across the daemon, each copy taking the slot its key hashes
+to, since a model switch can ask for a copy of every clip in history. A request
+that waits past twice the deadline sends the original.
 
 ## The kernel
 

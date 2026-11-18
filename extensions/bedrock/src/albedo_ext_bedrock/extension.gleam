@@ -219,7 +219,13 @@ fn resolve(
       fn(_) { [] },
       case config.api {
         "converse" ->
-          types.ImageLimits(8000, Some(20), types.anthropic_vision, [])
+          types.ImageLimits(
+            8000,
+            Some(20),
+            types.anthropic_vision,
+            [],
+            types.full_fidelity,
+          )
         _ -> types.anthropic_images
       },
       extension.NoCeiling,

@@ -15,6 +15,7 @@ import gleam/bool
 import gleam/crypto
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/float
 import gleam/int
 import gleam/json.{type Json}
 import gleam/list
@@ -82,15 +83,72 @@ const max_image_pixels = 40_000_000
 /// `max_images` is how many one request may carry, when the provider says.
 /// `vision` is what a renderer needs to size images for the provider.
 /// `media` names the audio and video types (`clip_types`) it reads; it is
-/// sent no clip of any other type.
+/// sent no clip of any other type. `fidelity` is how much of a clip its model
+/// takes in.
 pub type ImageLimits {
   ImageLimits(
     max_edge: Int,
     max_images: Option(Int),
     vision: VisionProfile,
     media: List(String),
+    fidelity: Fidelity,
   )
 }
+
+/// How much of a clip a provider's model takes in, which a wire declares
+/// beside the types it reads. A clip is sent with every request after it, so
+/// one past what the model uses goes out as a smaller copy made to these
+/// bounds (`runtime/media_copies`). `max_fps` is the most frames a second a
+/// request may ask a video to be sampled at; `None` when the wire cannot ask.
+pub type Fidelity {
+  Fidelity(
+    audio: Option(AudioCopy),
+    video: Option(VideoCopy),
+    max_fps: Option(Float),
+  )
+}
+
+/// Audio copied as mono MP3 at `rate` Hz and `kbps`, from clips of the
+/// `sources` types.
+pub type AudioCopy {
+  AudioCopy(sources: List(String), rate: Int, kbps: Int)
+}
+
+/// Video copied as H.264 MP4 with its longer side at most `edge` pixels and
+/// its sound as `audio`, at the frame rate its request samples it at: `fps`
+/// unless the request asks for another.
+pub type VideoCopy {
+  VideoCopy(edge: Int, fps: Float, audio: AudioCopy)
+}
+
+/// A model that takes every clip whole, or a wire nobody measured.
+pub const full_fidelity = Fidelity(None, None, None)
+
+/// Gemini reduces audio to 16 kbps and merges its channels
+/// (ai.google.dev/gemini-api/docs/audio), so a 16 kHz mono MP3 at 32 kbps
+/// keeps all it hears. It samples video at 1 fps unless a request asks
+/// otherwise (ai.google.dev/gemini-api/docs/video-understanding), at 70
+/// tokens a frame by default and 280 at high media resolution; Gemini 2
+/// counted a 768 px tile of a picture as 258, so frames at that edge keep
+/// what even the high setting reads. Google Cloud's reference types
+/// `videoMetadata.fps` as a double above 0 and at most 24; ai.google.dev
+/// states no range.
+pub const gemini_fidelity =
+  Fidelity(
+    Some(AudioCopy(gemini_audio_sources, 16_000, 32)),
+    Some(VideoCopy(768, 1.0, AudioCopy([], 16_000, 32))),
+    Some(24.0),
+  )
+
+const gemini_audio_sources = [
+  "audio/wav", "audio/mpeg", "audio/aac", "audio/flac", "audio/ogg", "audio/mp4",
+]
+
+/// OpenAI documents no sample rate for `input_audio`, so only a WAV, the
+/// lossless type it reads, is copied, at 64 kbps and 24 kHz mono, the rate its
+/// Realtime API takes audio at; an MP3 may already be all the model hears.
+pub const chat_fidelity =
+  Fidelity(Some(AudioCopy(["audio/wav"], 24_000, 64)), None, None)
 
 /// How a provider reads and carries images, beyond what it refuses:
 /// `geometry` is the vision stack whose glyph legibility frames are sized for,
@@ -120,7 +178,8 @@ pub const gemini_vision = VisionProfile(GeminiGeometry, False, 200)
 
 /// The bounds albedo itself validates images against, for a provider that
 /// states none of its own.
-pub const any_images = ImageLimits(max_image_edge, None, default_vision, [])
+pub const any_images =
+  ImageLimits(max_image_edge, None, default_vision, [], full_fidelity)
 
 /// Anthropic takes an 8000px image alone, but once a request carries more
 /// than 20 images every one of them, old turns and tool results included,
@@ -133,6 +192,7 @@ pub const anthropic_images =
     max_images: Some(100),
     vision: anthropic_vision,
     media: [],
+    fidelity: full_fidelity,
   )
 
 /// The audio and video types an image may hold besides pictures, as
@@ -185,6 +245,15 @@ pub fn media_refusal(limits: ImageLimits, image: Image) -> Option(String) {
   }
 }
 
+/// `value` as a person writes it, without a trailing `.0`.
+pub fn decimal(value: Float) -> String {
+  let whole = float.truncate(value)
+  case int.to_float(whole) == value {
+    True -> int.to_string(whole)
+    False -> float.to_string(value)
+  }
+}
+
 /// `input` as a provider held to `limits` reads it: every picture of a model
 /// that reads text only, and every clip it does not read, becomes a note in
 /// its message. The transcript keeps them for a model that reads them.
@@ -205,15 +274,10 @@ pub fn readable_input(limits: ImageLimits, input: Input) -> Input {
   }
 }
 
-/// `inputs`, oldest first, as a provider held to `limits` reads them: each as
-/// `readable_input` leaves it, then the newest clips within
-/// `request_clip_budget`, the older ones a note in their message.
-pub fn readable_request(
-  limits: ImageLimits,
-  inputs: List(Input),
-) -> List(Input) {
+/// `inputs`, oldest first, with the newest clips within
+/// `request_clip_budget` and the older ones a note in their message.
+pub fn within_clip_budget(inputs: List(Input)) -> List(Input) {
   inputs
-  |> list.map(readable_input(limits, _))
   |> list.reverse
   |> list.map_fold(0, fn(spent, input) {
     case input {

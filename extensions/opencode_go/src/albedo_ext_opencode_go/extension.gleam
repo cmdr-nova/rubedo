@@ -103,7 +103,11 @@ fn resolve(
       fn(client) {
         rotation.key_label(accounts.access(credentials.value(client.account)))
       },
-      types.ImageLimits(..types.any_images, media: wire.media(context.model)),
+      types.ImageLimits(
+        ..types.any_images,
+        media: wire.media(context.model),
+        fidelity: wire.fidelity(context.model),
+      ),
     )
   // Claude models are served on the Messages route, which caches only the
   // prefixes a request marks; the gateway's other routes cache on their own.
