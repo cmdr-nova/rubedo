@@ -58,7 +58,9 @@ pub fn ranked(
   preference: Preference,
 ) -> List(Ranked) {
   let named =
-    list.filter_map(preference.order, fn(name) {
+    preference.order
+    |> list.unique
+    |> list.filter_map(fn(name) {
       list.find(providers, fn(provider) { provider.name == name })
     })
   let rest =

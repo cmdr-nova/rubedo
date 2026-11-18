@@ -230,6 +230,19 @@ class WebSearchTests(unittest.TestCase):
             (body["query"], body["numResults"]), ("latest gleam release", 2)
         )
 
+    def test_duplicate_saved_order_lists_each_provider_once(self):
+        app = self.start([])
+        path = app.home / "extensions.json"
+        settings = json.loads(path.read_text())
+        settings["web-search"] = {"order": ["exa", "perplexity", "exa"]}
+        path.write_text(json.dumps(settings))
+
+        providers, page = self.providers(app)
+        names = [entry["name"] for entry in providers]
+        self.assertEqual(names[:2], ["exa", "perplexity"])
+        self.assertEqual(len(names), len(set(names)), names)
+        self.assertEqual([row["id"] for row in page["rows"]], names)
+
     def test_page_reorders_and_turns_off_providers(self):
         app = self.start([FAILING])
         listed, page = self.providers(app)
