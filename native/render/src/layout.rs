@@ -56,7 +56,7 @@ pub fn rows(
         let mut column = 0;
         for (at, ch) in text.char_indices() {
             let color = cursor.at(offset + at);
-            let (ch, width) = match ch {
+            let (glyph, mut width) = match ch {
                 '\t' => (' ', tab_width - column % tab_width),
                 ch if ch.is_control() => ('\u{FFFD}', 1),
                 // Combining marks have no cell of their own; they are dropped.
@@ -75,9 +75,16 @@ pub fn rows(
                     },
                 ));
                 column = 0;
+                if ch == '\t' {
+                    width = tab_width;
+                }
             }
-            if ch != ' ' {
-                row.glyphs.push(Glyph { column, ch, color });
+            if glyph != ' ' {
+                row.glyphs.push(Glyph {
+                    column,
+                    ch: glyph,
+                    color,
+                });
             }
             column += width.min(columns);
         }
@@ -184,6 +191,12 @@ mod tests {
         let rows = plain("a\tb\n\tc", 79);
         assert_eq!(text(&rows[0]), "a   b");
         assert_eq!(text(&rows[1]), "    c");
+    }
+
+    #[test]
+    fn wrapped_tab_uses_the_continuation_rows_first_stop() {
+        let rows = plain(&format!("{}\tb", "a".repeat(21)), 21);
+        assert_eq!(text(&rows[1]), "    b");
     }
 
     #[test]

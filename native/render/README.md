@@ -33,6 +33,9 @@ field, `remaining FIRST LAST ROW`. Pass `FIRST` and `LAST` as `--start` and
 the first source line. Keep the source and wrapping options the same when
 resuming.
 
+Tab stops are measured from the start of each display row. A tab that wraps
+advances to the first tab stop on the continuation row.
+
 ![Lines 86-104 of src/layout.rs, rendered; line 97 wraps](example.png)
 
 [`install.sh`](install.sh) builds with Cargo and installs the binary in
