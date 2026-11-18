@@ -1,0 +1,62 @@
+gui/@UID@/@LABEL@ = {
+	active count = 1
+	path = @PATH@
+	type = LaunchAgent
+	state = running
+
+	program = @PROGRAM@
+	arguments = {
+		@PROGRAM@
+		daemon
+		--serve
+	}
+
+	stdout path = @LOG@
+	stderr path = @LOG@
+	inherited environment = {
+		SSH_AUTH_SOCK => /private/tmp/com.apple.launchd.99PVQRNYH0/Listeners
+	}
+
+	default environment = {
+		PATH => /usr/bin:/bin:/usr/sbin:/sbin
+	}
+
+	environment = {
+		PATH => /usr/bin:/bin
+		ALBEDO_HOME => @HOME@
+		XPC_SERVICE_NAME => @LABEL@
+	}
+
+	domain = gui/@UID@ [100016]
+	asid = 100016
+	minimum runtime = 10
+	exit timeout = 45
+	runs = 1
+	pid = 1279
+	immediate reason = speculative
+	forks = 3
+	execs = 11
+	initialized = 1
+	trampolined = 1
+	started suspended = 0
+	proxy started suspended = 0
+	last exit code = (never exited)
+
+	semaphores = {
+		successful exit => 0
+	}
+
+	spawn type = daemon (3)
+	jetsam priority = 40
+	jetsam memory limit (active) = (unlimited)
+	jetsam memory limit (inactive) = (unlimited)
+	jetsamproperties category = daemon
+	jetsam thread limit = 32
+	cpumon = default
+	probabilistic guard malloc policy = {
+		activation rate = 1/1000
+		sample rate = 1/0
+	}
+
+	properties = runatload | abandon process group | inferred program
+}

@@ -90,6 +90,37 @@ func TestLaunchdRejectsAutomaticRestartTriggers(t *testing.T) {
 	}
 }
 
+// macOS 15 injects no OSLogRateLimit and prints a probabilistic guard malloc
+// policy block; see testdata/launchd/README.md.
+func TestLaunchdParsesMacOS15Running(t *testing.T) {
+	job, err := fixtureUnit.parseLaunchd(nativeCapture(t, "macos15"))
+	if err != nil || job.State != "running" || job.PID != 1279 || !job.NeverExited || job.Runs != 1 {
+		t.Fatalf("macOS 15: %+v %v", job, err)
+	}
+	if job.Definition.Environment["ALBEDO_HOME"] != fixtureUnit.home {
+		t.Fatalf("macOS 15 environment: %+v", job.Definition)
+	}
+}
+
+// Edited macOS 15 output must stay rejected in the same dimensions as the
+// native captures: wrong guard values, extra or removed policy entries, and
+// injected log rate limits are hostilities, not shapes.
+func TestLaunchdRejectsMacOS15Edits(t *testing.T) {
+	base := nativeCapture(t, "macos15")
+	for name, input := range map[string]string{
+		"wrong guard activation": strings.Replace(base, "activation rate = 1/1000", "activation rate = 1/999", 1),
+		"extra guard entry":      strings.Replace(base, "\t\tsample rate = 1/0", "\t\tsample rate = 1/0\n\t\textra rate = 1/0", 1),
+		"removed guard entry":    strings.Replace(base, "\t\tsample rate = 1/0\n", "", 1),
+		"wrong oslog rate limit": strings.Replace(base, "\t\tPATH => /usr/bin:/bin", "\t\tPATH => /usr/bin:/bin\n\t\tOSLogRateLimit => 100", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := fixtureUnit.parseLaunchd(input); err == nil {
+				t.Fatal("edited macOS 15 manager output accepted")
+			}
+		})
+	}
+}
+
 func TestLaunchdEnvironmentErrorDoesNotExposeValue(t *testing.T) {
 	input := strings.Replace(nativeCapture(t, "idle"), "OSLogRateLimit => 64", "ERL_FLAGS => secret\n\t\tOSLogRateLimit => 64", 1)
 	_, err := fixtureUnit.parseLaunchd(input)

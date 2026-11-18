@@ -511,7 +511,10 @@ func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 			}
 			switch key {
 			case "environment":
-				if values["OSLogRateLimit"] != "64" || values["XPC_SERVICE_NAME"] != s.name {
+				if value, ok := values["OSLogRateLimit"]; ok && value != "64" {
+					return invalid(key)
+				}
+				if values["XPC_SERVICE_NAME"] != s.name {
 					return invalid(key)
 				}
 				delete(values, "OSLogRateLimit")
@@ -534,6 +537,12 @@ func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 				if len(values) != 1 || values["successful exit"] != "0" {
 					return invalid(key)
 				}
+			}
+		case "probabilistic guard malloc policy":
+			// macOS 15 prints this fixed two-entry policy block.
+			values, e := blockAssignments(lines, " = ")
+			if e != nil || len(values) != 2 || values["activation rate"] != "1/1000" || values["sample rate"] != "1/0" {
+				return invalid(key)
 			}
 		case "resource coalition", "jetsam coalition":
 			values, e := blockAssignments(lines, " = ")
