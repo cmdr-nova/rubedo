@@ -109,7 +109,13 @@ type Block {
 fn block_decoder() -> decode.Decoder(Block) {
   use kind <- decode.field("type", decode.string)
   case kind {
-    "server_tool_use" -> decode.success(Searching)
+    "server_tool_use" -> {
+      use name <- decode.field("name", decode.string)
+      case name {
+        "web_search" -> decode.success(Searching)
+        _ -> decode.success(Silent)
+      }
+    }
     "web_search_tool_result" -> {
       // An error result is an object, not a list: it found nothing.
       use found <- decode.optional_field(

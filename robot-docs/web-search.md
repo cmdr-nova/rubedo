@@ -24,6 +24,11 @@ tries the next provider when one fails or returns an empty answer and no
 sources. If none answers, it returns an `unavailable` error with the failures or
 an instruction to enable a provider.
 
+The [Claude adapter](../extensions/claude/src/albedo_ext_claude/search.gleam)
+requires a server tool call named `web_search` before it accepts the answer. It
+lists cited sources first, followed by search results in stream order. It keeps
+the first source for each URL and applies the caller's limit.
+
 ## Settings service
 
 [`service.gleam`](../extensions/web_search/src/albedo_ext_web_search/service.gleam)

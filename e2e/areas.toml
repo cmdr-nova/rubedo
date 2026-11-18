@@ -824,6 +824,9 @@
   "web_search_test.py",
   "key_endpoints_test.py",
 ]
+"extensions/claude/src/albedo_ext_claude/search.gleam" = ["web_search_test.py"]
+"e2e/_claude_search_support.py" = ["web_search_test.py"]
+"e2e/fixtures/claude_search/**" = ["web_search_test.py"]
 "extensions/anthropic_api/src/albedo_ext_anthropic_api/**" = [
   "anthropic_api_test.py",
   "key_endpoints_test.py",

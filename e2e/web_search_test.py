@@ -2,9 +2,8 @@
 back down the order only when one fails, and the /web-search page must
 reorder providers and turn them off for every later search.
 
-Exa is the one provider a test can stand in for: its endpoint is a setting,
-so a local fake answers it. The subscription providers have no sign-in on the
-test daemon, so each fails at once without reaching the network.
+Exa's endpoint is configurable. The Claude scenario uses a local TLS
+server and a fixture sign-in to drive its hosted-search stream.
 
 The order and the Exa key are global settings, so each scenario has its own
 daemon."""
@@ -17,7 +16,16 @@ import unittest
 import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from harness import Albedo, Provider, daemon_resource, exclusive_class, python, text
+from _claude_search_support import HostedSearch
+from harness import (
+    Albedo,
+    Provider,
+    daemon_resource,
+    exclusive,
+    exclusive_class,
+    python,
+    text,
+)
 
 COLLECTION = "/extensions/web-search/providers"
 
@@ -305,6 +313,47 @@ class WebSearchTests(unittest.TestCase):
                     app.api(f"{COLLECTION}/{name}", body).close()
                 refused.exception.close()
                 self.assertEqual(refused.exception.code, status)
+
+
+@exclusive
+class ClaudeHostedSearchTests(unittest.TestCase):
+    def test_another_server_tool_cannot_ground_a_search_answer(self):
+        hosted = HostedSearch(
+            [
+                {
+                    "type": "content_block_start",
+                    "index": 0,
+                    "content_block": {
+                        "type": "server_tool_use",
+                        "id": "srvtoolu_fetch",
+                        "name": "web_fetch",
+                        "input": {},
+                    },
+                },
+                {"type": "content_block_stop", "index": 0},
+                {
+                    "type": "content_block_start",
+                    "index": 1,
+                    "content_block": {
+                        "type": "text",
+                        "text": "Claude answered the query.",
+                    },
+                },
+                {"type": "content_block_stop", "index": 1},
+                {"type": "message_stop"},
+            ]
+        )
+        self.addCleanup(hosted.close)
+        provider = scripting([FAILING])
+        self.addCleanup(provider.close)
+        with Albedo(provider, prepare=hosted.prepare) as app:
+            session = app.session()
+            app.prompt(session, "search the web").close()
+            app.idle(session)
+            self.assertEqual([path for path, _ in hosted.requests], ["/v1/messages"])
+            self.assertIn(
+                "Claude answered without searching the web", last_output(app, session)
+            )
 
 
 if __name__ == "__main__":
