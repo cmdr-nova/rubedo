@@ -546,7 +546,7 @@ pub fn outcome_decoder() -> decode.Decoder(Outcome) {
   use output <- decode.field("output", decode.string)
   use value <- decode.field("value", decode.string)
   use truncated <- decode.field("truncated", decode.bool)
-  use encoded <- decode.optional_field("images", [], decode.list(decode.string))
+  use encoded <- decode.optional_field("images", [], decode.list(image_entry()))
   use duration <- decode.optional_field(
     "duration",
     None,
@@ -569,13 +569,25 @@ pub fn outcome_decoder() -> decode.Decoder(Outcome) {
   }
 }
 
+/// An image's base64, or why the driver could not put a clip in its place
+/// (`kernel/blobs`).
+fn image_entry() -> decode.Decoder(Result(String, String)) {
+  decode.one_of(decode.map(decode.string, Ok), [
+    decode.at(["error"], decode.string) |> decode.map(Error),
+    decode.at(["clip"], decode.string)
+      |> decode.map(fn(_) { Error("the clip's bytes did not reach albedo") }),
+  ])
+}
+
 /// One unreadable image costs only itself, not the cell's whole result.
 /// Both lists keep the order the cell showed its images in.
-fn read_images(encoded: List(String)) -> #(List(types.Image), List(String)) {
+fn read_images(
+  encoded: List(Result(String, String)),
+) -> #(List(types.Image), List(String)) {
   let #(images, errors) =
     encoded
-    |> list.index_map(fn(data, index) {
-      image.media_from_base64(data)
+    |> list.index_map(fn(entry, index) {
+      result.try(entry, image.media_from_base64)
       |> result.map_error(fn(reason) {
         "image " <> int.to_string(index + 1) <> ": " <> reason
       })

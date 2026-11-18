@@ -99,6 +99,7 @@ def python_frame_literals() -> set[str]:
     kinds: set[str] = set()
     for path in (
         "albedo_cells.py",
+        "albedo_link.py",
         "albedo_plugins/run.py",
         "albedo_plugins/remote.py",
     ):

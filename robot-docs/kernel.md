@@ -370,9 +370,28 @@ call started by an earlier daemon whose effects are unknown. The latter is not
 evidence that the call had no effect.
 
 The outbox retains at most 2,048 frames and 67,108,864 bytes per kernel. Past
-either limit it drops the oldest frames. The database record also identifies the
-daemon home that owns the kernel, so a daemon using a copied database does not
-claim another daemon's processes.
+either limit it drops the oldest frames.
+
+A frame is at most 8 MiB, which a cell's base64 pictures fit. A clip that
+`show_media` attaches crosses in raw `blob` frames instead, each part at most 4
+MiB, sent just before the frame that names it: a result, the `cells.finish` call
+that journals one, or a claim's `done`. Such a frame is a binary packet, a zero
+byte and the envelope's length ahead of the envelope and the bytes. The result
+lists the clip among its images as `{"clip": digest}`.
+[`kernel/blobs`](../apps/albedo/src/albedo/kernel/blobs.gleam) holds the parts
+in the driver, at most 64 MiB of them, and puts the clip's base64 in its place
+when the result arrives. The kernel keeps the clips it sent last, at most 64
+MiB, under `clips` in its run directory, and sends a kept clip's parts again
+ahead of a claim's `done`, a result it replays for a resent `execute`, and a
+`cells.finish` it sends again. A daemon restart that lost parts the kernel had
+seen acknowledged therefore costs a finished cell nothing. A clip whose parts
+did not all arrive becomes an image error the model reads. That happens when
+newer clips pushed it out of what the kernel keeps, or when the outbox dropped
+its parts while detached and the result arrives replayed rather than claimed.
+The bridge copies the packets unread, and the hello, snapshot and shutdown
+messages are unchanged. The database record also identifies the daemon home that
+owns the kernel, so a daemon using a copied database does not claim another
+daemon's processes.
 
 ## Checked messages
 

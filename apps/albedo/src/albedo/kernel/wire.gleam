@@ -4,6 +4,8 @@
 //// after a reattach, and `ack` is the highest sequence the sender has seen
 //// from the other side. Acks, pings, the hello, the bridge's bundle and a
 //// refusal travel unwrapped. The driver owns the sequence state.
+////
+//// a zero first byte marks a binary packet, since json text never starts with one.
 
 import albedo_protect
 import gleam/dynamic.{type Dynamic}
@@ -33,6 +35,22 @@ pub type Incoming {
 }
 
 pub fn decode(data: BitArray) -> Incoming {
+  case data {
+    <<0, size:size(32), envelope:bytes-size(size), payload:bytes>> ->
+      case parse(envelope) {
+        Framed(seq, ack, frame) ->
+          Framed(
+            seq,
+            ack,
+            maps_put(dynamic.string("data"), dynamic.bit_array(payload), frame),
+          )
+        _ -> Invalid
+      }
+    _ -> parse(data)
+  }
+}
+
+fn parse(data: BitArray) -> Incoming {
   // `json:decode` raises on malformed input, and a malformed packet must not
   // crash the driver.
   case albedo_protect.attempt(fn() { json.parse_bits(data, decode.dynamic) }) {
@@ -122,3 +140,6 @@ pub fn ping(seq: Int) -> String {
 
 @external(erlang, "erlang", "is_map")
 fn is_map(value: Dynamic) -> Bool
+
+@external(erlang, "maps", "put")
+fn maps_put(key: Dynamic, value: Dynamic, map: Dynamic) -> Dynamic

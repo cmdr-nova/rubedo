@@ -36,9 +36,11 @@ read again is matched by `albedo_image.matches` against its first bytes only.
 
 A clip holds at most `types.max_clip_bytes` (20 MiB) decoded, a picture
 `types.max_image_bytes` (5 MiB); `types.max_bytes(mime)` picks the bound, and
-validation, uploads and stored rows all read it. In a cell, `show_image` and
-`show_media` still share one budget of 4 items and 5 MiB, which keeps a result
-inside the kernel's 8 MiB frame. The kernel's
+validation, uploads and stored rows all read it. A cell attaches at most 4
+pictures and clips together. Its pictures hold 5 MiB together, which keeps the
+result inside the kernel link's 8 MiB frame. Each clip may hold 20 MiB and a
+cell's clips 40 MiB together, because clips cross the link in raw parts beside
+the result (see [Kernel](kernel.md#session-layer)). The kernel's
 [`clip_type`](../python/albedo_capture.py) ports the Gleam reader so the cell
 fails at the call.
 [`clip_header_parity_test`](../apps/albedo/test/albedo/composition/clip_header_parity_test.gleam)
@@ -111,9 +113,9 @@ encoders send a tool result's clips in the following user turn, labelled
 `show_image`. Each call refuses a picture, a clip cut short, or a clip of a type
 the model does not read. A nested `cells.run` passes its clips on to the outer
 cell. Plugins attach a clip with `api.attach_clip`, and `rem.show_media(path)`
-reads one from a remote host. `files.image(index)` returns an uploaded clip's
-bytes too. The daemon sends the model's types to the kernel in each `execute`
-message as `media`.
+reads one from a remote host, up to the same 20 MiB. `files.image(index)`
+returns an uploaded clip's bytes too. The daemon sends the model's types to the
+kernel in each `execute` message as `media`.
 
 ## Storage
 

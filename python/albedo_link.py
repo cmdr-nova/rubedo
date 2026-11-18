@@ -10,6 +10,11 @@ drops any daemon frame it has already seen, so a reconnect neither loses nor
 repeats a message. A kernel run over plain stdio (the remote plugin's targets)
 keeps the raw frames and ends with its pipe.
 
+A `blob` frame carries raw bytes, a part of a clip at most MAX_PART long, in a
+binary packet: a zero byte, the envelope's length as 4 bytes, the envelope,
+then the bytes. A clip the cell result names goes in parts before it, so no
+packet nears MAX_FRAME and the bytes cross without base64.
+
 Beside the sequenced frames the owner may write ``{"ping": n}``, which the
 reader thread answers with ``{"pong": n}`` without touching the loop. The
 answer proves the interpreter can still run Python; its absence is how the
@@ -20,6 +25,7 @@ one that is merely busy (robot-docs/kernel.md, "wedges").
 from __future__ import annotations
 
 import collections
+import hashlib
 import hmac
 import json
 import os
@@ -27,17 +33,21 @@ import socket
 import struct
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import BinaryIO
 
 import albedo_identity
+from albedo_protocol import Blob
 
 PROTOCOL = 1  # framing version; hello fields describe the current bundle
 MAX_FRAME = 8 * 1024 * 1024
+MAX_PART = 4 * 1024 * 1024
 SOCKET = albedo_identity.SOCKET
 ATTACH_TIMEOUT = 10.0  # seconds a fresh connection has to present its token
 OUTBOX_FRAMES = 4096
 OUTBOX_BYTES = 64 * 1024 * 1024
+# the owner can lose acked parts. sent clips stay on disk for resend_blob
+KEPT_CLIP_BYTES = 64 * 1024 * 1024
 # Frames whose newest copy supersedes every older unacknowledged one, by the
 # field naming what they describe. Everything else must be delivered.
 COALESCE = {"mirror": "handle", "trace": "id", "jobs": None, "cells": None}
@@ -49,6 +59,14 @@ def encode(value: object) -> bytes:
 
 def envelope(seq: int, ack: int, frame: bytes) -> bytes:
     return b'{"seq":%d,"ack":%d,"frame":%s}' % (seq, ack, frame)
+
+
+def packet(seq: int, ack: int, frame: bytes, payload: bytes | None) -> bytes:
+    """A sequenced frame as written to the owner, binary when it carries bytes."""
+    wrapped = envelope(seq, ack, frame)
+    if payload is None:
+        return wrapped
+    return b"\x00" + struct.pack(">I", len(wrapped)) + wrapped + payload
 
 
 def count_of(value: object) -> int | None:
@@ -115,12 +133,14 @@ class Outbox:
         self.seq = 0
         self.size = 0
         self.dropped = 0
-        self.entries: collections.OrderedDict[int, tuple[bytes, object]] = (
-            collections.OrderedDict()
-        )
+        self.entries: collections.OrderedDict[
+            int, tuple[bytes, bytes | None, object]
+        ] = collections.OrderedDict()
         self.keys: dict[object, int] = {}
 
-    def add(self, frame: dict[str, object]) -> tuple[int, bytes]:
+    def add(
+        self, frame: Mapping[str, object], payload: bytes | None = None
+    ) -> tuple[int, bytes]:
         data = encode(frame)
         self.seq += 1
         kind = frame.get("type")
@@ -131,8 +151,8 @@ class Outbox:
             older = self.keys.pop(key, None)
             if older is not None:
                 self._remove(older)
-        self.entries[self.seq] = (data, key)
-        self.size += len(data)
+        self.entries[self.seq] = (data, payload, key)
+        self.size += len(data) + len(payload or b"")
         if key is not None:
             self.keys[key] = self.seq
         self._bound()
@@ -145,15 +165,17 @@ class Outbox:
                 return
             self._remove(seq)
 
-    def pending(self) -> list[tuple[int, bytes]]:
-        return [(seq, data) for seq, (data, _) in self.entries.items()]
+    def pending(self) -> list[tuple[int, bytes, bytes | None]]:
+        return [
+            (seq, data, payload) for seq, (data, payload, _) in self.entries.items()
+        ]
 
     def _remove(self, seq: int) -> None:
         entry = self.entries.pop(seq, None)
         if entry is None:
             return
-        data, key = entry
-        self.size -= len(data)
+        data, payload, key = entry
+        self.size -= len(data) + len(payload or b"")
         if key is not None and self.keys.get(key) == seq:
             del self.keys[key]
 
@@ -271,6 +293,7 @@ class SocketLink:
         self.outbox = Outbox()
         self.inbound = Inbound()
         self.jobs = JobBook()
+        self.kept: collections.OrderedDict[str, int] = collections.OrderedDict()
         self.epoch = 0
         self.connection: socket.socket | None = None
         self.threads: set[threading.Thread] = set()
@@ -300,6 +323,68 @@ class SocketLink:
                 albedo_identity.write(self.run_dir, self.jobs.started)
             seq, data = self.outbox.add(frame)
             self._write(envelope(seq, self.inbound.last, data))
+
+    def send_blob(self, id: str, data: bytes) -> str:
+        """Send `data` in parts for cell `id`'s result; returns its digest,
+        which the result names in the clip's place."""
+        digest = hashlib.sha256(data).hexdigest()
+        self._keep(digest, data)
+        self._send_parts(id, digest, data)
+        return digest
+
+    def resend_blob(self, id: str, digest: str) -> None:
+        """Send a kept clip's parts again for cell `id`; a clip no longer kept
+        reaches the owner as an image error."""
+        try:
+            with open(self._kept_path(digest), "rb") as kept:
+                data = kept.read()
+        except OSError:
+            return
+        if hashlib.sha256(data).hexdigest() == digest:
+            self._send_parts(id, digest, data)
+
+    def _send_parts(self, id: str, digest: str, data: bytes) -> None:
+        parts = max(1, -(-len(data) // MAX_PART))
+        for part in range(parts):
+            frame: Blob = {
+                "type": "blob",
+                "id": id,
+                "digest": digest,
+                "part": part,
+                "parts": parts,
+            }
+            payload = data[part * MAX_PART : (part + 1) * MAX_PART]
+            with self.lock:
+                seq, header = self.outbox.add(frame, payload)
+                self._write(packet(seq, self.inbound.last, header, payload))
+
+    def _kept_path(self, digest: str) -> str:
+        return os.path.join(self.run_dir, "clips", digest)
+
+    def _keep(self, digest: str, data: bytes) -> None:
+        """Keep a clip on disk, dropping the ones sent longest ago past
+        KEPT_CLIP_BYTES. A clip that cannot be written is only not kept."""
+        path = self._kept_path(digest)
+        with self.lock:
+            if digest in self.kept:
+                self.kept.move_to_end(digest)
+                return
+        try:
+            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+            part = f"{path}.{threading.get_ident()}"
+            with open(part, "wb") as kept:
+                kept.write(data)
+            os.replace(part, path)
+        except OSError:
+            return
+        with self.lock:
+            self.kept[digest] = len(data)
+            while sum(self.kept.values()) > KEPT_CLIP_BYTES and len(self.kept) > 1:
+                old, _ = self.kept.popitem(last=False)
+                try:
+                    os.unlink(self._kept_path(old))
+                except OSError:
+                    pass
 
     def attached(self) -> bool:
         return self.connection is not None
@@ -383,8 +468,10 @@ class SocketLink:
                 "dropped": self.outbox.dropped,
             }
             write_frame(connection.send, encode({"hello": hello}))
-            for seq, data in self.outbox.pending():
-                write_frame(connection.send, envelope(seq, self.inbound.last, data))
+            for seq, data, payload in self.outbox.pending():
+                write_frame(
+                    connection.send, packet(seq, self.inbound.last, data, payload)
+                )
         return True
 
     def _session(

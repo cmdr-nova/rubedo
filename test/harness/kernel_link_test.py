@@ -4,12 +4,14 @@ Sequence, acknowledgement, and replay rules decide whether a reconnect loses
 or repeats a message, and E2E cannot choose where a connection drops. These
 tests drive albedo_link directly: the outbox's coalescing and bounds, replayed
 daemon frames, token checks, newest-attach-wins, and resending what the daemon
-never acknowledged.
+never acknowledged, and a clip's raw parts, kept to be sent again.
 """
 
 from collections.abc import Callable
 from pathlib import Path
 import ctypes
+import hashlib
+import json
 import os
 import shutil
 import socket
@@ -31,7 +33,7 @@ class OutboxTest(unittest.TestCase):
         for n in range(4):
             outbox.add({"type": "call", "id": str(n)})
         outbox.ack(2)
-        self.assertEqual([seq for seq, _ in outbox.pending()], [3, 4])
+        self.assertEqual([seq for seq, _, _ in outbox.pending()], [3, 4])
 
     def test_mirrors_and_traces_keep_only_their_newest_copy(self):
         outbox = albedo_link.Outbox()
@@ -39,7 +41,7 @@ class OutboxTest(unittest.TestCase):
         outbox.add({"type": "mirror", "handle": "b", "tail": "1"})
         outbox.add({"type": "done", "id": "c1"})
         outbox.add({"type": "mirror", "handle": "a", "tail": "2"})
-        frames = [data for _, data in outbox.pending()]
+        frames = [data for _, data, _ in outbox.pending()]
         self.assertEqual(len(frames), 3)
         self.assertIn(b'"tail":"2"', frames[-1])
         self.assertNotIn(b'"handle":"a","tail":"1"', b"".join(frames))
@@ -50,13 +52,13 @@ class OutboxTest(unittest.TestCase):
         outbox.add({"type": "mirror", "handle": "a"})
         outbox.add({"type": "call", "id": "x"})
         outbox.add({"type": "job", "id": "j"})
-        kinds = [data for _, data in outbox.pending()]
+        kinds = [data for _, data, _ in outbox.pending()]
         self.assertEqual(len(kinds), 3)
         self.assertFalse(any(b"mirror" in data for data in kinds))
         self.assertEqual(outbox.dropped, 0)
         outbox.add({"type": "done", "id": "c2"})
         self.assertEqual(outbox.dropped, 1)
-        self.assertNotIn(b'"c1"', b"".join(data for _, data in outbox.pending()))
+        self.assertNotIn(b'"c1"', b"".join(data for _, data, _ in outbox.pending()))
 
     def test_the_bound_sheds_the_oldest_coalescing_frame_first(self):
         outbox = albedo_link.Outbox(frames=3)
@@ -64,7 +66,7 @@ class OutboxTest(unittest.TestCase):
         outbox.add({"type": "mirror", "handle": "b"})
         outbox.add({"type": "done", "id": "c1"})
         outbox.add({"type": "mirror", "handle": "c"})
-        frames = b"".join(data for _, data in outbox.pending())
+        frames = b"".join(data for _, data, _ in outbox.pending())
         self.assertNotIn(b'"handle":"a"', frames)
         self.assertIn(b'"handle":"b"', frames)
         self.assertIn(b'"handle":"c"', frames)
@@ -163,6 +165,44 @@ class SocketLinkTest(unittest.TestCase):
         self.assertEqual(len(self.received), 1)
         self.assertEqual(self.link.outbox.pending(), [])
 
+    def test_a_clip_crosses_in_raw_parts_that_a_reattach_resends(self):
+        clip = os.urandom(albedo_link.MAX_PART * 2 + 12345)
+        first, _ = self.attach()
+        digests = []
+        sender = threading.Thread(
+            target=lambda: digests.append(self.link.send_blob("c1", clip))
+        )
+        sender.start()
+        sent = parts_after(first, 3)
+        sender.join(5)
+        digest = hashlib.sha256(clip).hexdigest()
+        self.assertEqual(digests, [digest])
+
+        self.assertEqual(
+            [(e["seq"], e["frame"]["part"], e["frame"]["parts"]) for e, _ in sent],
+            [(1, 0, 3), (2, 1, 3), (3, 2, 3)],
+        )
+        self.assertEqual({e["frame"]["digest"] for e, _ in sent}, {digest})
+        self.assertTrue(all(len(data) <= albedo_link.MAX_PART for _, data in sent))
+        self.assertEqual(b"".join(data for _, data in sent), clip)
+        second, _ = self.attach(ack=1)
+        self.assertEqual(first.recv(1), b"")
+        resent = [(e["seq"], data) for e, data in parts_after(second, 2)]
+        self.assertEqual(resent, [(e["seq"], data) for e, data in sent[1:]])
+
+    def test_a_kept_clip_goes_again_until_newer_ones_push_it_out(self):
+        old, new = os.urandom(300), os.urandom(200)
+        with patch.object(albedo_link, "KEPT_CLIP_BYTES", 400):
+            old_digest = self.link.send_blob("c1", old)
+            # the owner can lose parts it acked, so the clip is sent again.
+            self.link.outbox.ack(1)
+            self.link.resend_blob("c1", old_digest)
+            new_digest = self.link.send_blob("c2", new)
+            self.link.resend_blob("c1", old_digest)
+        sent = [(seq, payload) for seq, _, payload in self.link.outbox.pending()]
+        self.assertEqual(sent, [(2, old), (3, new)])
+        self.assertEqual(os.listdir(os.path.join(self.run_dir, "clips")), [new_digest])
+
     def test_frames_sent_while_detached_wait_for_the_next_attach(self):
         self.link.send({"type": "done", "id": "c1"})
         self.assertGreater(self.link.idle_for(), 0)
@@ -170,6 +210,18 @@ class SocketLinkTest(unittest.TestCase):
         (done,) = self.frames(connection, 1)
         self.assertEqual(done["frame"], {"type": "done", "id": "c1"})
         self.assertEqual(self.link.idle_for(), 0)
+
+
+def parts_after(connection, count):
+    """`count` binary packets: each envelope and the bytes it carries."""
+    read = []
+    for _ in range(count):
+        size = struct.unpack(">I", albedo_link.read_exact(connection.recv, 4))[0]
+        packet = albedo_link.read_exact(connection.recv, size)
+        assert packet[0] == 0, packet[:16]
+        length = struct.unpack(">I", packet[1:5])[0]
+        read.append((json.loads(packet[5 : 5 + length]), packet[5 + length :]))
+    return read
 
 
 class LivenessProbeTest(unittest.TestCase):

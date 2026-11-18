@@ -331,10 +331,19 @@ def receive(frame: object) -> None:
         answer.append(message["value"])
         arrived.set()
     elif message["type"] == "cell_claim":
-        # Here rather than on the loop, which a cell's own code may hold.
-        send(claim_reply(message))
+        # off the loop, which a cell's code may hold, and off this reader, which
+        # must keep reading while the claim's clips go out.
+        threading.Thread(target=answer_claim, args=(message,), daemon=True).start()
     else:
         _ = LOOP.call_soon_threadsafe(deliver, message)
+
+
+def answer_claim(message: albedo_api.CellClaim) -> None:
+    reply = claim_reply(message)
+    done = reply.get("done")
+    if isinstance(done, dict):
+        resend_clips(cast(dict[str, object], done))
+    send(reply)
 
 
 def claim_reply(message: albedo_api.CellClaim) -> dict[str, object]:
@@ -458,6 +467,7 @@ def deliver(message: albedo_api.Incoming) -> None:
         # A namespace mid-cell is no state to carry: the owner tries again later.
         send(state_reply(message, {"error": "a cell is still running"}))
     elif message["type"] == "execute" and message["id"] in FINISHED:
+        resend_clips(FINISHED[message["id"]])
         send(FINISHED[message["id"]])
     elif message["type"] == "execute" and message["id"] in EXECUTING:
         pass  # already queued or running; its done frame answers both
@@ -530,6 +540,23 @@ def host_now(method: str, args: dict[str, object]) -> object:
     raise WorkError(answer["code"], answer["message"])
 
 
+def result_images(capture: Capture) -> list[object]:
+    """A result's images, each clip's bytes sent beside it where the link
+    carries raw parts."""
+    ship = LINK.send_blob if isinstance(LINK, albedo_link.SocketLink) else None
+    return capture.encoded_images(ship)
+
+
+def resend_clips(done: dict[str, object]) -> None:
+    """Send again the parts of the clips a kept result names, which the
+    owner may have lost since they first went out."""
+    if not isinstance(LINK, albedo_link.SocketLink):
+        return
+    for image in cast(list[object], done.get("images", [])):
+        if isinstance(image, dict) and isinstance(digest := image.get("clip"), str):
+            LINK.resend_blob(str(done["id"]), digest)
+
+
 def attach_image(data: bytes) -> str:
     """Attach image bytes to the running cell; plugins reach this as api.attach_image."""
     return _image_capture().attach(bytes(data))
@@ -561,8 +588,9 @@ def show_image(
 ) -> albedo_api.Text:
     """Show PNG/JPEG/WebP bytes or paths, several at once, after the cell finishes.
 
-    At most 4 images and 5 MiB attach per cell, within the model's edge limit.
-    Overflow is saved to paths named in the result; a single image over 5 MiB raises.
+    At most 4 attachments per cell, images 5 MiB together, within the model's
+    edge limit. Overflow is saved to paths named in the result; a single image
+    over 5 MiB raises.
     """
     capture = _image_capture()
     return _show("show_image", "image", capture.attach, (source, *sources))
@@ -575,7 +603,10 @@ def show_media(
     """Show audio or video clips, as bytes or paths, after the cell finishes.
 
     A clip is a whole WAV, MP3, AAC, FLAC, Ogg, MP4 or WebM file of a type the
-    model reads; others raise. Clips share show_image's 4-item, 5 MiB budget.
+    model reads; others raise. Each clip may be up to 20 MiB and a cell's clips
+    40 MiB together, within the 4 attachments a cell shares with show_image.
+    Overflow is saved to paths named in the result; a single clip over 20 MiB
+    raises.
     """
     capture = _image_capture()
     return _show("show_media", "clip", capture.attach_clip, (source, *sources))
@@ -1509,7 +1540,7 @@ class Cells:
                     "output": capture.preview(status),
                     "value": text,
                     "truncated": capture.seen > CELL_PREVIEW,
-                    "images": capture.encoded_images(),
+                    "images": result_images(capture),
                 },
             },
         )
@@ -2445,7 +2476,7 @@ async def execute_cell(
             "output": capture.preview(status) + capture.spill_note(),
             "value": value,
             "truncated": capture.seen > CELL_PREVIEW,
-            "images": capture.encoded_images(),
+            "images": result_images(capture),
             "failed": failed,
         }
         tail.close()
@@ -2528,6 +2559,7 @@ async def journal_result(id: str, done: dict[str, object]) -> str | None:
             if error.code != "unknown" or retried:
                 return str(error)
             retried = True
+            resend_clips(done)
         except Exception as error:
             return str(error)
 
@@ -2628,8 +2660,8 @@ def retain_cell_result(id: str, done: dict[str, object]) -> None:
         READ_CELLS.discard(old)
     budget = FINISHED_IMAGE_BYTES
     for result in reversed(FINISHED.values()):
-        images = cast(list[str], result.get("images", []))
-        budget -= sum(map(len, images))
+        images = cast(list[object], result.get("images", []))
+        budget -= sum(len(image) for image in images if isinstance(image, str))
         if budget < 0 and images:
             result["images"] = []
             result["output"] = (
@@ -2819,7 +2851,7 @@ def background_reply(
         ),
         "value": "",
         "truncated": capture.seen > CELL_PREVIEW,
-        "images": capture.encoded_images(),
+        "images": result_images(capture),
     }
 
 

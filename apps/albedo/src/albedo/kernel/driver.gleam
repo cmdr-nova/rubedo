@@ -29,6 +29,7 @@
 //// The last observation it published is in a protected ETS table other
 //// processes read without waiting for the driver.
 
+import albedo/kernel/blobs
 import albedo/kernel/cell_status.{type CellStatus}
 import albedo/kernel/cell_title
 import albedo/kernel/environment as child_environment
@@ -314,6 +315,7 @@ pub type State {
     table: Option(Table),
     grace: Int,
     in_seq: Int,
+    blobs: blobs.Blobs,
     acked: Int,
     kack: Int,
     kdropped: Int,
@@ -384,6 +386,7 @@ pub fn detached(
     table: None,
     grace: 0,
     in_seq: 0,
+    blobs: blobs.new(),
     acked: 0,
     kack: 0,
     kdropped: 0,
@@ -2192,17 +2195,23 @@ type Wired {
   WInvalid
 }
 
-/// One message from the connection, decoded and unwrapped (`wire.gleam`).
 fn read_wire(data: BitArray, state: State) -> Wired {
   case wire.decode(data) {
     wire.Framed(seq, ack, frame) -> {
       let next = acknowledged(ack, state)
       case seq > next.in_seq {
-        True ->
-          WFrame(
-            kernel_frame.read(frame),
-            schedule_ack(State(..next, in_seq: seq)),
-          )
+        True -> {
+          let next = schedule_ack(State(..next, in_seq: seq))
+          let received = kernel_frame.read(frame)
+          case received.kind {
+            kernel_frame.Blob ->
+              WSkip(State(..next, blobs: blobs.add(next.blobs, frame)))
+            _ -> {
+              let #(received, held) = blobs.resolve(next.blobs, received)
+              WFrame(received, State(..next, blobs: held))
+            }
+          }
+        }
         False -> WSkip(schedule_ack(next))
       }
     }

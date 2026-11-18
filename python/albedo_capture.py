@@ -9,6 +9,7 @@ import re
 import struct
 import tempfile
 import time
+from collections.abc import Callable
 from typing import BinaryIO, cast
 
 import albedo_api
@@ -20,8 +21,11 @@ PREVIEW = albedo_api.OUTPUT_PREVIEW
 CELL_PREVIEW = 32 * 1024
 RETAIN = albedo_api.RETAIN
 MAX_IMAGES = 4
-# Base64 growth and the output preview must fit the 8 MiB result frame.
+# pictures go as base64 in the result frame. 5 MiB raw still fits its 8 MiB
+# clips go as raw parts, and a cell's clips stay inside the 64 MiB link outbox
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
+MAX_CLIP_BYTES = 20 * 1024 * 1024
+MAX_CLIPS_BYTES = 40 * 1024 * 1024
 # Cells spill past the preview, jobs past RETAIN. Files have the same disk cap
 # and lifetime; the kernel sets the directory and prunes files past SPILL_KEEP.
 SPILL_LIMIT = 16 * 1024 * 1024
@@ -318,38 +322,42 @@ class Capture:
         return self._queue(data, mime, "show_media")
 
     def _read(self, data: bytes | os.PathLike[str], what: str) -> bytes:
+        limit = MAX_IMAGE_BYTES if what == "image" else MAX_CLIP_BYTES
         if isinstance(data, os.PathLike):
             with open(data, "rb") as source:
-                self._check_bytes(os.fstat(source.fileno()).st_size, what)
-                data = source.read(MAX_IMAGE_BYTES + 1)
-        self._check_bytes(len(data), what)
+                self._check_bytes(os.fstat(source.fileno()).st_size, what, limit)
+                data = source.read(limit + 1)
+        self._check_bytes(len(data), what, limit)
         return data
 
-    def _check_bytes(self, size: int, what: str) -> None:
-        if size > MAX_IMAGE_BYTES:
+    def _check_bytes(self, size: int, what: str, limit: int) -> None:
+        if size > limit:
             fix = (
                 "downscale or crop it"
                 if what == "image"
                 else "cut it shorter or encode it smaller"
             )
             raise ValueError(
-                f"this {size}-byte {what} exceeds the 5 MiB ({MAX_IMAGE_BYTES} bytes) "
-                f"per-cell limit; {fix} before showing it"
+                f"this {size}-byte {what} exceeds the {limit >> 20} MiB ({limit} bytes) "
+                f"limit; {fix} before showing it"
             )
 
     def _queue(self, data: bytes, mime: str, show: str) -> str:
         # A screenshot a plugin attached itself may be shown again by path.
         if data in self.images:
             return f"already attached {mime}, {len(data)} bytes"
-        if (
-            len(self.images) >= MAX_IMAGES
-            or sum(map(len, self.images)) + len(data) > MAX_IMAGE_BYTES
-        ):
-            return self._save(data, mime, show)
+        clip = show == "show_media"
+        budget = MAX_CLIPS_BYTES if clip else MAX_IMAGE_BYTES
+        held = sum(len(i) for i in self.images if (image_type(i) is None) == clip)
+        if len(self.images) >= MAX_IMAGES:
+            return self._save(data, mime, show, f"{MAX_IMAGES} attachments")
+        if held + len(data) > budget:
+            what = "clip" if clip else "image"
+            return self._save(data, mime, show, f"{budget >> 20} MiB {what} budget")
         self.images.append(data)
         return f"attached {mime}, {len(data)} bytes"
 
-    def _save(self, data: bytes, mime: str, show: str) -> str:
+    def _save(self, data: bytes, mime: str, show: str, full: str) -> str:
         """Save an overflow attachment without adding it to this cell's result."""
         fd, path = tempfile.mkstemp(
             prefix="image-" if show == "show_image" else "clip-",
@@ -362,10 +370,20 @@ class Capture:
         except BaseException:
             os.unlink(path)
             raise
-        return f"not attached, this cell's attachment count or 5 MiB budget is full: saved to {path}; {show}({path!r}) in another cell"
+        return f"not attached, this cell's {full} is full: saved to {path}; {show}({path!r}) in another cell"
 
-    def encoded_images(self) -> list[str]:
-        return [base64.b64encode(image).decode("ascii") for image in self.images]
+    def encoded_images(
+        self, ship: Callable[[str, bytes], str] | None = None
+    ) -> list[object]:
+        """The result's images: base64 pictures, and each clip as
+        `{"clip": digest}` once `ship` sent its bytes for this cell, else base64
+        too."""
+        return [
+            {"clip": ship(self.id, image)}
+            if ship is not None and image_type(image) is None
+            else base64.b64encode(image).decode("ascii")
+            for image in self.images
+        ]
 
 
 def image_size(data: bytes) -> tuple[str, int, int] | None:

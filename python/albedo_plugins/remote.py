@@ -34,6 +34,7 @@ from typing import Any, NotRequired, TypedDict, cast
 
 from albedo_protocol import RemoteCall, RemoteMessage, parse_remote
 
+from albedo_capture import MAX_CLIP_BYTES, MAX_IMAGE_BYTES
 from albedo_api import OutputCapture, PythonApi, ReadyList, Text, check_timeout, excerpt
 import albedo_notices
 from albedo_values import InvalidValue, decode
@@ -49,7 +50,8 @@ INVOKE_TIMEOUT = 3600  # anti-wedge bound; the cell deadline is the real limit
 COMMAND_TIMEOUT = 120  # degraded-mode command default
 MAX_FRAME = 8 * 1024 * 1024  # control-frame ceiling, as in the kernel
 STDERR_TAIL = 65536  # bytes of ssh diagnostics kept for failures
-IMAGE_READ = 5 * 1024 * 1024 + 1  # one past a cell's image bytes, as local reads
+# One past what a cell attaches, as local reads, so an oversized file still raises.
+READS = {"show_image": MAX_IMAGE_BYTES + 1, "show_media": MAX_CLIP_BYTES + 1}
 
 loop: asyncio.AbstractEventLoop
 host_call: Any
@@ -1054,7 +1056,7 @@ class RemoteConnection:
             return bytes(source)
         if isinstance(source, (str, os.PathLike)):
             remote = shlex.quote(_remote_path(self, os.fspath(source)))
-            return await self._ssh(f"head -c {IMAGE_READ} {remote}", timeout)
+            return await self._ssh(f"head -c {READS[name]} {remote}", timeout)
         raise TypeError(
             f"{name} takes bytes or a remote path, not {type(source).__name__}"
         )

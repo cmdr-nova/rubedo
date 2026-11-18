@@ -40,6 +40,7 @@ pub type Kind {
   Cells
   Jobs
   Trace
+  Blob
   /// The kernel's answer to an ask.
   Answer(AskKind)
   /// A frame the driver has no part in; plugins and tools use these.
@@ -68,6 +69,7 @@ fn kind(body: Dynamic) -> Kind {
     Some("cells") -> Cells
     Some("jobs") -> Jobs
     Some("trace") -> Trace
+    Some("blob") -> Blob
     Some("job_list") -> Answer(JobList)
     Some("job_read") -> Answer(JobRead)
     Some("cell_claim") -> Answer(CellClaim)

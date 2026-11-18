@@ -100,7 +100,7 @@ class CellFinalizationTest(unittest.TestCase):
         done = self.done(
             "unbuildable",
             "import albedo_cells as kernel\n"
-            "def boom(self):\n"
+            "def boom(self, ship=None):\n"
             "    raise RuntimeError('forced result fault')\n"
             "kernel.Capture.encoded_images = boom\n"
             "kept = 41\n",
@@ -109,7 +109,7 @@ class CellFinalizationTest(unittest.TestCase):
         self.assertIn("forced result fault", done["output"])
         self.done(
             "repair",
-            "kernel.Capture.encoded_images = lambda self: []\n",
+            "kernel.Capture.encoded_images = lambda self, ship=None: []\n",
         )
         self.assert_kernel_continues()
 
@@ -120,14 +120,14 @@ class CellFinalizationTest(unittest.TestCase):
                     "bad-" + expression,
                     "class Bad(Exception):\n"
                     "    def __repr__(self): raise RuntimeError('repr failed')\n"
-                    "def boom(self):\n"
+                    "def boom(self, ship=None):\n"
                     f"    raise {expression}\n"
                     "kernel.Capture.encoded_images = boom\nkept = 41\n",
                 )
                 self.assertEqual(done["status"], "error", done)
                 self.done(
                     "repair-" + expression,
-                    "kernel.Capture.encoded_images = lambda self: []",
+                    "kernel.Capture.encoded_images = lambda self, ship=None: []",
                 )
                 self.assert_kernel_continues()
 

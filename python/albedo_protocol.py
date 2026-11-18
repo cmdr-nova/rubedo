@@ -256,6 +256,17 @@ class CellClaimReply(TypedDict):
     done: NotRequired[dict[str, object]]
 
 
+class Blob(TypedDict):
+    """One part of a clip a cell result names by digest; its bytes follow the
+    envelope in a binary packet (albedo_link.send_blob)."""
+
+    type: Literal["blob"]
+    id: str
+    digest: str
+    part: int
+    parts: int
+
+
 RemoteMessage = (
     Ready
     | StartupError
@@ -268,6 +279,7 @@ RemoteMessage = (
     | JobStopReply
     | JobViewReply
     | CellClaimReply
+    | Blob
 )
 
 
@@ -525,6 +537,10 @@ def parse_remote(value: object) -> RemoteMessage:
         )
     elif kind == "cell_claim":
         _fields(message, kind, {"id": "str", "ok": "bool"}, {"done": "dict"})
+    elif kind == "blob":
+        _fields(
+            message, kind, {"id": "str", "digest": "str", "part": "int", "parts": "int"}
+        )
     elif kind in {"job_start", "job", "trace", "done"}:
         _fields(message, kind, {"id": "str"}, {"service": "bool"})
     elif kind == "cells":

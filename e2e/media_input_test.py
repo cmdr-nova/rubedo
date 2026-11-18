@@ -10,6 +10,8 @@ catalogue is daemon-wide, so the class is exclusive.
 """
 
 import base64
+import hashlib
+import inspect
 import json
 import struct
 import unittest
@@ -271,6 +273,33 @@ class MediaInputTests(unittest.TestCase):
             if "functionResponse" in part
         )
         self.assertIn("attached audio/wav, 52 bytes", cell_result(result)["output"])
+
+    def test_a_cell_shows_a_clip_larger_than_a_result_frame(self) -> None:
+        # past the kernel link's 8 MiB frame, so the clip crosses in raw parts.
+        frames = 31_000
+        code = f"{inspect.getsource(mp3)}\nprint(show_media(mp3({frames})))"
+        app, provider = self.start(
+            GEMINI,
+            lambda request: text("heard it") if answered(request) else python(code),
+        )
+        session = app.session()
+        app.prompt(session, "play the long one").close()
+        app.idle(session)
+
+        [sent] = [
+            request
+            for request in asking(provider, "play the long one")
+            if answered(request)
+        ]
+        clip = mp3(frames)
+        self.assertGreater(len(clip), 12 * 1024 * 1024)
+        self.assertEqual(
+            [
+                (mime, hashlib.sha256(base64.b64decode(data)).hexdigest())
+                for mime, data in inline(sent)
+            ],
+            [("audio/mpeg", hashlib.sha256(clip).hexdigest())],
+        )
 
     def test_a_switch_away_from_clips_leaves_a_note_and_refuses_new_ones(self) -> None:
         app, provider = self.start(GEMINI, lambda request: text("ok"))
