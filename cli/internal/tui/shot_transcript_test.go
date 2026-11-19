@@ -104,6 +104,12 @@ func init() {
 				m.TextArea.SetValue("does the hum start before the click " + m.Images.add(pastedImage{ImageAttachment: image}) + " " + m.Images.add(pastedImage{ImageAttachment: clip}))
 			})
 		}},
+		shotState{name: "paste-refused", view: func(w, h int) string {
+			return renderChatShot(w, h, func(m *ChatModel) {
+				m.TextArea.SetValue("what is in this recording ")
+				m.AddError("Could not paste: notes.txt is not a picture or clip albedo reads")
+			})
+		}},
 		shotState{name: "notice", view: func(w, h int) string {
 			return renderChatShot(w, h, func(m *ChatModel) {
 				m.AddNotice("Recovered the created session 01a172c2")

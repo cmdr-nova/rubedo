@@ -224,6 +224,10 @@ func (m *ChatModel) finishTerminalClipboard(err error) tea.Cmd {
 			return clipboardImagePasted(sessionID, gen, nil, err)
 		}
 		if len(data) == 0 {
+			// a file copied on this machine never reaches the terminal. read it from disk
+			if pasted, ok := pasteClipboardFile(sessionID, gen); ok {
+				return pasted
+			}
 			return clipboardImagePasted(sessionID, gen, nil, errors.New("the local clipboard has no PNG or JPEG image"))
 		}
 		img, err := clipboardImage(data)

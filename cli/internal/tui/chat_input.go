@@ -309,10 +309,10 @@ func (m *ChatModel) handleInput(msg tea.Msg) (tea.Cmd, bool) {
 		}
 		switch {
 		case msg.Err != nil:
-			m.AddError(fmt.Sprintf("Could not paste the image: %v", msg.Err))
+			m.AddError(fmt.Sprintf("Could not paste: %v", msg.Err))
 		case msg.Image == nil:
 		case len(m.Images.referenced(m.TextArea.Value())) >= MaxPromptImages:
-			m.AddError(fmt.Sprintf("A prompt can attach at most %d images.", MaxPromptImages))
+			m.AddError(fmt.Sprintf("A prompt can attach at most %d images and clips.", MaxPromptImages))
 		default:
 			m.TextArea.InsertString(m.Images.add(pastedImage{*msg.Image, msg.thumb}))
 			m.CopyStatus = msg.hint

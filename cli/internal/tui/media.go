@@ -1,0 +1,86 @@
+package tui
+
+import (
+	"albedo/cli/internal/daemon"
+	"bytes"
+	"encoding/base64"
+	"fmt"
+	"image"
+	"io"
+	"os"
+	"path/filepath"
+)
+
+// must match the daemon's max_clip_bytes.
+const MaxClipBytes = 20 * 1024 * 1024
+
+func mediaFile(path string) (*daemon.ImageAttachment, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, MaxClipBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	name := filepath.Base(path)
+	if len(data) > MaxClipBytes {
+		return nil, fmt.Errorf("%s is over the %d MiB a clip may hold", name, MaxClipBytes>>20)
+	}
+	if mime := clipType(data); mime != "" {
+		return &daemon.ImageAttachment{
+			ImageMetadata: daemon.ImageMetadata{MimeType: daemon.ImageMimeType(mime), Bytes: len(data)},
+			Data:          base64.StdEncoding.EncodeToString(data),
+		}, nil
+	}
+	if _, _, err := image.DecodeConfig(bytes.NewReader(data)); err != nil {
+		return nil, fmt.Errorf("%s is not a picture or clip albedo reads", name)
+	}
+	return clipboardImage(data)
+}
+
+// mirrors albedo_image/clip.gleam. change both together.
+func clipType(data []byte) string {
+	switch {
+	case len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WAVE":
+		return "audio/wav"
+	case bytes.HasPrefix(data, []byte("fLaC")):
+		return "audio/flac"
+	case bytes.HasPrefix(data, []byte("OggS")):
+		return "audio/ogg"
+	case len(data) >= 12 && string(data[4:8]) == "ftyp":
+		switch string(data[8:12]) {
+		case "M4A ", "M4B ":
+			return "audio/mp4"
+		case "qt  ":
+			return ""
+		}
+		return "video/mp4"
+	case bytes.HasPrefix(data, []byte{0x1a, 0x45, 0xdf, 0xa3}):
+		return "video/webm"
+	}
+	at := skipID3(data)
+	if at+2 > len(data) || data[at] != 0xff || data[at+1]&0xe0 != 0xe0 {
+		return ""
+	}
+	version, layer := (data[at+1]>>3)&3, (data[at+1]>>1)&3
+	switch {
+	case layer == 0 && (version == 2 || version == 3):
+		return "audio/aac"
+	case layer == 1 && version != 1:
+		return "audio/mpeg"
+	}
+	return ""
+}
+
+func skipID3(data []byte) int {
+	if len(data) < 10 || string(data[:3]) != "ID3" || (data[6]|data[7]|data[8]|data[9])&0x80 != 0 {
+		return 0
+	}
+	size := int(data[6])<<21 | int(data[7])<<14 | int(data[8])<<7 | int(data[9])
+	if data[5]&0x10 != 0 {
+		size += 10
+	}
+	return min(10+size, len(data))
+}

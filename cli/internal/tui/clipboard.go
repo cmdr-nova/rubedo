@@ -12,6 +12,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"runtime"
@@ -101,22 +102,8 @@ func ClipboardHasImage() bool {
 		return strings.Contains(s, "«class PNGf»") || strings.Contains(s, "JPEG picture") || strings.Contains(s, "TIFF picture")
 
 	case "linux":
-		// Wayland first: under a compositor both may be set.
-		probes := []struct {
-			env, tool string
-			args      []string
-		}{
-			{"WAYLAND_DISPLAY", "wl-paste", []string{"--list-types"}},
-			{"DISPLAY", "xclip", []string{"-selection", "clipboard", "-t", "TARGETS", "-o"}},
-		}
-		for _, probe := range probes {
-			if os.Getenv(probe.env) == "" {
-				continue
-			}
-			if _, err := exec.LookPath(probe.tool); err != nil {
-				continue
-			}
-			out, err := execClipboardCommand(ctx, probe.tool, probe.args...)
+		for _, tool := range linuxClipboards() {
+			out, err := execClipboardCommand(ctx, tool.name, tool.types...)
 			if err == nil && strings.Contains(string(out), "image/") {
 				return true
 			}
@@ -125,6 +112,67 @@ func ClipboardHasImage() bool {
 	}
 
 	return false
+}
+
+type linuxClipboard struct {
+	read  func(mime string) []string
+	name  string
+	types []string
+}
+
+// wayland first, since a compositor usually sets DISPLAY for xwayland too.
+func linuxClipboards() []linuxClipboard {
+	tools := []struct {
+		env string
+		linuxClipboard
+	}{
+		{"WAYLAND_DISPLAY", linuxClipboard{func(mime string) []string { return []string{"-t", mime} }, "wl-paste", []string{"--list-types"}}},
+		{"DISPLAY", linuxClipboard{func(mime string) []string {
+			return []string{"-selection", "clipboard", "-t", mime, "-o"}
+		}, "xclip", []string{"-selection", "clipboard", "-t", "TARGETS", "-o"}}},
+	}
+	var found []linuxClipboard
+	for _, tool := range tools {
+		if os.Getenv(tool.env) == "" {
+			continue
+		}
+		if _, err := exec.LookPath(tool.name); err == nil {
+			found = append(found, tool.linuxClipboard)
+		}
+	}
+	return found
+}
+
+func clipboardFile(ctx context.Context) string {
+	switch runtime.GOOS {
+	case "darwin":
+		info, err := execClipboardCommand(ctx, "osascript", "-e", "clipboard info")
+		if err != nil || !strings.Contains(string(info), "«class furl»") {
+			return ""
+		}
+		out, err := execClipboardCommand(ctx, "osascript", "-e", "POSIX path of (the clipboard as «class furl»)")
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	case "linux":
+		for _, tool := range linuxClipboards() {
+			types, err := execClipboardCommand(ctx, tool.name, tool.types...)
+			if err != nil || !strings.Contains(string(types), "text/uri-list") {
+				continue
+			}
+			list, err := execClipboardCommand(ctx, tool.name, tool.read("text/uri-list")...)
+			if err != nil {
+				continue
+			}
+			for line := range strings.Lines(string(list)) {
+				if uri, err := url.Parse(strings.TrimSpace(line)); err == nil && uri.Scheme == "file" {
+					return uri.Path
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func parseAppleScriptHex(out []byte) ([]byte, error) {
@@ -171,13 +219,11 @@ func ReadClipboardImage() (*daemon.ImageAttachment, error) {
 		}
 
 	case "linux":
-		if os.Getenv("WAYLAND_DISPLAY") != "" {
-			data, err = execClipboardCommand(ctx, "wl-paste", "-t", "image/png")
-		} else if os.Getenv("DISPLAY") != "" {
-			data, err = execClipboardCommand(ctx, "xclip", "-selection", "clipboard", "-t", "image/png", "-o")
-		} else {
+		tools := linuxClipboards()
+		if len(tools) == 0 {
 			return nil, errors.New("no display or clipboard tool available")
 		}
+		data, err = execClipboardCommand(ctx, tools[0].name, tools[0].read("image/png")...)
 
 	default:
 		return nil, fmt.Errorf("clipboard images are not supported on %s", runtime.GOOS)
@@ -245,6 +291,9 @@ type ClipboardImagePastedMsg struct {
 
 func PasteClipboardImageCmd(sessionID string, gen int64) tea.Cmd {
 	return func() tea.Msg {
+		if pasted, ok := pasteClipboardFile(sessionID, gen); ok {
+			return pasted
+		}
 		if !ClipboardHasImage() {
 			return ClipboardImagePastedMsg{SessionID: sessionID, Generation: gen}
 		}
@@ -253,9 +302,25 @@ func PasteClipboardImageCmd(sessionID string, gen int64) tea.Cmd {
 	}
 }
 
+// over ssh this reads the host's clipboard, not the one you copied on.
+func pasteClipboardFile(sessionID string, gen int64) (ClipboardImagePastedMsg, bool) {
+	if isRemote() {
+		return ClipboardImagePastedMsg{}, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	path := clipboardFile(ctx)
+	if path == "" {
+		return ClipboardImagePastedMsg{}, false
+	}
+	img, err := mediaFile(path)
+	return clipboardImagePasted(sessionID, gen, img, err), true
+}
+
 func clipboardImagePasted(sessionID string, gen int64, img *daemon.ImageAttachment, err error) ClipboardImagePastedMsg {
 	msg := ClipboardImagePastedMsg{SessionID: sessionID, Generation: gen, Image: img, Err: err}
-	if img != nil {
+	// a clip has width 0 and no picture to thumbnail.
+	if img != nil && img.Width > 0 {
 		g := terminalGraphics()
 		if thumb, transmit, ok := transmitThumbnail(g, *img); ok {
 			msg.thumb, msg.transmit = &thumb, transmit

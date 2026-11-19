@@ -360,9 +360,12 @@ even when both arrive at once: saves to one home take turns under an
 [`albedo_process/lock`](../packages/albedo_process/src/albedo_process/lock.gleam),
 which also keeps two uploads from both taking the last room under the bound. A
 message names it with `{"upload": id}` in `images`, beside inline
-`{mime_type, data}` entries, which the terminal and ACP clients still send. The
-message reads and checks the bytes again at admission, so the model's gate
-applies to the model the session has then.
+`{mime_type, data}` entries, which ACP clients still send. The web and terminal
+clients upload every picture and clip; the terminal's
+[`daemon` client](../cli/internal/daemon/operations.go) keeps the upload IDs on
+the message's operation, so a resend repeats the same uploads. The message reads
+and checks the bytes again at admission, so the model's gate applies to the
+model the session has then.
 
 An upload waits until a message the session accepts takes it, which deletes the
 file. A resend of that message, from a client that lost its answer and uploaded
@@ -380,7 +383,10 @@ and tool results with [`Clips.svelte`](../web/src/lib/chat/Clips.svelte). A
 clip's marker names its kind, `[Audio #n]` or `[Video #n]`, numbered with the
 pictures' `[Image #n]`, so the model reads which attachment each one is. The
 daemon does not parse markers; both clients write them, and the
-[terminal client](tui.md) titles a clip's card with its kind and type.
+[terminal client](tui.md) titles a clip's card with its kind and type. In the
+terminal, Ctrl+V attaches a picture, audio or video file copied in a file
+manager, read from the local disk, or else an image on the clipboard; over ssh
+the clipboard names files on another machine, so only images paste there.
 
 ## Related pages
 
