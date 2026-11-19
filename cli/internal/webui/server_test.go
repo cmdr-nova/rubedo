@@ -712,3 +712,31 @@ func TestTheSignInCookieIsSecureWhenTheBrowserIsOnHTTPS(t *testing.T) {
 		})
 	}
 }
+
+// TestAPublishedIPv6OriginMatchesTheBrowsersForm pins that a --public-url
+// naming an IPv6 literal in any valid spelling matches what a browser sends:
+// it writes the literal compressed and in lower case in both Host and Origin.
+func TestAPublishedIPv6OriginMatchesTheBrowsersForm(t *testing.T) {
+	for _, written := range []string{"http://[0:0::1]:8080", "http://[0000:0:0:0:0:0:0:0001]:8080", "http://[::1]:8080"} {
+		t.Run(written, func(t *testing.T) {
+			var reached atomic.Bool
+			server, _ := newServer(t, func(http.ResponseWriter, *http.Request) { reached.Store(true) })
+			public, err := ParseOrigin(written)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := public.String(); got != "http://[::1]:8080" {
+				t.Errorf("ParseOrigin(%q) = %q, want http://[::1]:8080", written, got)
+			}
+			server.Publish(public)
+			call := request(http.MethodPost, "/api/sessions", server.key)
+			call.Host = "[::1]:8080"
+			call.Header.Set("Origin", "http://[::1]:8080")
+			response := httptest.NewRecorder()
+			server.ServeHTTP(response, call)
+			if response.Code != http.StatusOK || !reached.Load() {
+				t.Fatalf("answered %d, reached %v", response.Code, reached.Load())
+			}
+		})
+	}
+}

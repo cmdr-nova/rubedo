@@ -83,3 +83,28 @@ func TestSameOriginIgnoresHowTheOriginWasWritten(t *testing.T) {
 		t.Error("nil is no origin")
 	}
 }
+
+// TestOriginHostsTakeTheBrowsersIPv6Form checks every spelling of an IPv6
+// address against the form the URL Standard serializes: the longest run of two
+// or more zero pieces compressed (the first on a tie), lower-case hex without
+// leading zeros, and an embedded IPv4 address written as hex pieces.
+func TestOriginHostsTakeTheBrowsersIPv6Form(t *testing.T) {
+	for written, want := range map[string]string{
+		"[::1]":                   "[::1]",
+		"[0:0::1]":                "[::1]",
+		"[0:0:0:0:0:0:0:0]":       "[::]",
+		"[2001:DB8:0:0:1:0:0:1]":  "[2001:db8::1:0:0:1]",
+		"[2001:db8:0:1:1:1:1:1]":  "[2001:db8:0:1:1:1:1:1]",
+		"[::ffff:127.0.0.1]":      "[::ffff:7f00:1]",
+		"[::127.0.0.1]":           "[::7f00:1]",
+		"[fe80:0:0:0:0:0:0:abcd]": "[fe80::abcd]",
+	} {
+		parsed, err := ParseOrigin("http://" + written)
+		if err != nil {
+			t.Fatalf("ParseOrigin(%q): %v", written, err)
+		}
+		if parsed.Host != want {
+			t.Errorf("ParseOrigin(%q).Host = %q, want %q", written, parsed.Host, want)
+		}
+	}
+}
