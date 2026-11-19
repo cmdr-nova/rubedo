@@ -1,6 +1,6 @@
 // What the context meter says, as the terminal footer's does: how full the
 // context is, how much of the prompt a request would read from cache, and
-// how the prepared context splits across system, messages, tool output, and images.
+// how the prepared context splits across system, messages, tool output, and media.
 
 import type { components } from './api.gen';
 
@@ -8,6 +8,7 @@ export type Usage = components['schemas']['Usage'];
 export type ContextSummary = components['schemas']['ContextSummary'];
 export type HistoryEntry = components['schemas']['HistoryEntry'];
 export type Size = components['schemas']['Size'];
+export type MediaTokens = components['schemas']['ContextMediaTokens'];
 
 export type EffortTone = 'none' | 'low' | 'medium' | 'high' | 'xhigh';
 
@@ -35,7 +36,7 @@ export function effortTone(
   }
 }
 
-export type SegmentKey = 'sys' | 'msg' | 'tool' | 'img';
+export type SegmentKey = 'sys' | 'msg' | 'tool' | 'img' | 'audio' | 'video';
 
 export interface ContextSegment {
   key: SegmentKey;
@@ -49,7 +50,7 @@ export interface ContextSegment {
 interface EntryCost {
   msgBytes: number;
   toolBytes: number;
-  imgTokens: number;
+  media: MediaTokens;
 }
 
 const entryCostCache = new WeakMap<HistoryEntry, EntryCost>();
@@ -250,7 +251,7 @@ function measureEntry(entry: HistoryEntry): EntryCost {
 
   let msgBytes = 0;
   let toolBytes = 0;
-  let imgTokens = 0;
+  const media: MediaTokens = { images: 0, audio: 0, video: 0 };
   const isTool = entry.kind === 'tool_call' || entry.kind === 'tool_result';
   const isMsg =
     entry.kind === 'user' ||
@@ -263,11 +264,15 @@ function measureEntry(entry: HistoryEntry): EntryCost {
   if (isTool || isMsg) {
     for (const part of entry.content) {
       if (part.kind === 'image') {
-        // clips have no dimensions. bytes / 400 mirrors the daemon's estimate.
-        imgTokens +=
-          (part.image.width
-            ? estimateImageTokens(part.image.width, part.image.height)
-            : Math.floor(part.image.original_bytes / 400)) + 20;
+        // only a daemon without media_tokens leaves this to the browser, which
+        // cannot read how long a clip plays.
+        const kind = part.image.mime_type.split('/')[0];
+        if (kind === 'audio' || kind === 'video') {
+          media[kind] += Math.floor(part.image.original_bytes / 400) + 20;
+        } else {
+          media.images +=
+            estimateImageTokens(part.image.width, part.image.height) + 20;
+        }
       } else if (part.kind === 'reference') {
         if (
           entry.kind === 'shell_command' &&
@@ -276,7 +281,7 @@ function measureEntry(entry: HistoryEntry): EntryCost {
           // Shell receipts are selectively hydrated by transcript loading. Their
           // reference byte count is serialized receipt size, not model preview size.
         } else if (part.reference.field.startsWith('image-')) {
-          imgTokens += 765;
+          media.images += 765;
         } else if (part.reference.field !== 'trace') {
           if (isTool) toolBytes += part.reference.bytes;
           else msgBytes += part.reference.bytes;
@@ -295,7 +300,7 @@ function measureEntry(entry: HistoryEntry): EntryCost {
     }
   }
 
-  const cost: EntryCost = { msgBytes, toolBytes, imgTokens };
+  const cost: EntryCost = { msgBytes, toolBytes, media };
   if (!incompleteShell) entryCostCache.set(entry, cost);
   if (!incompleteShell && entry.id) {
     if (entryIdCostCache.size >= 4000) entryIdCostCache.clear();
@@ -305,10 +310,11 @@ function measureEntry(entry: HistoryEntry): EntryCost {
 }
 
 /**
- * Splits `totalTokens` into `system`, `messages`, `tool output`, and `images`
- * in prompt order (`system` first), keeping `system` anchored to the prepared
- * instructions + tool schemas byte count and splitting the remaining history
- * tokens across `messages`, `tool output`, and `images`.
+ * Splits `totalTokens` into `system`, `messages`, `tool output`, `images`,
+ * `audio`, and `video` in prompt order (`system` first), keeping `system`
+ * anchored to the prepared instructions + tool schemas byte count and
+ * splitting the remaining history tokens across the rest. Media is weighed by
+ * the tokens the daemon priced for the prepared request when it sent them.
  */
 export function computeSegments(
   totalTokens: number,
@@ -340,33 +346,31 @@ export function computeSegments(
 
   let msgBytes = 0;
   let toolBytes = 0;
-  let imgTokens = 0;
+  const estimated: MediaTokens = { images: 0, audio: 0, video: 0 };
   for (const entry of entries) {
     const c = measureEntry(entry);
     msgBytes += c.msgBytes;
     toolBytes += c.toolBytes;
-    imgTokens += c.imgTokens;
+    estimated.images += c.media.images;
+    estimated.audio += c.media.audio;
+    estimated.video += c.media.video;
   }
+  const media =
+    summary?.state === 'ready' && summary.media_tokens
+      ? summary.media_tokens
+      : estimated;
 
   let msgRaw = Math.ceil(msgBytes / 4);
-  let toolRaw = Math.ceil(toolBytes / 4);
-  const imgRaw = imgTokens;
-  if (msgRaw === 0 && toolRaw === 0 && imgRaw === 0 && historyBudget > 0) {
+  const toolRaw = Math.ceil(toolBytes / 4);
+  const mediaRaw = media.images + media.audio + media.video;
+  if (msgRaw === 0 && toolRaw === 0 && mediaRaw === 0 && historyBudget > 0) {
     msgRaw = historyBudget;
   }
 
-  const histRawSum = msgRaw + toolRaw + imgRaw || 1;
-  const msgTokens =
-    historyBudget > 0 && msgRaw > 0
-      ? Math.max(1, Math.round((msgRaw / histRawSum) * historyBudget))
-      : 0;
-  const toolTokens =
-    historyBudget > 0 && toolRaw > 0
-      ? Math.max(1, Math.round((toolRaw / histRawSum) * historyBudget))
-      : 0;
-  const imgScaled =
-    historyBudget > 0 && imgRaw > 0
-      ? Math.max(1, Math.round((imgRaw / histRawSum) * historyBudget))
+  const histRawSum = msgRaw + toolRaw + mediaRaw || 1;
+  const scaled = (raw: number) =>
+    historyBudget > 0 && raw > 0
+      ? Math.max(1, Math.round((raw / histRawSum) * historyBudget))
       : 0;
 
   const rawList: {
@@ -376,14 +380,36 @@ export function computeSegments(
     color: string;
   }[] = [
     { key: 'sys', label: 'system', tokens: sysTokens, color: 'var(--c-sys)' },
-    { key: 'msg', label: 'messages', tokens: msgTokens, color: 'var(--c-msg)' },
+    {
+      key: 'msg',
+      label: 'messages',
+      tokens: scaled(msgRaw),
+      color: 'var(--c-msg)',
+    },
     {
       key: 'tool',
       label: 'tool output',
-      tokens: toolTokens,
+      tokens: scaled(toolRaw),
       color: 'var(--c-tool)',
     },
-    { key: 'img', label: 'images', tokens: imgScaled, color: 'var(--c-img)' },
+    {
+      key: 'img',
+      label: 'images',
+      tokens: scaled(media.images),
+      color: 'var(--c-img)',
+    },
+    {
+      key: 'audio',
+      label: 'audio',
+      tokens: scaled(media.audio),
+      color: 'var(--c-audio)',
+    },
+    {
+      key: 'video',
+      label: 'video',
+      tokens: scaled(media.video),
+      color: 'var(--c-video)',
+    },
   ];
 
   const nonZero = rawList.filter((item) => item.tokens > 0);

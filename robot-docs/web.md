@@ -224,7 +224,9 @@ context popup and undocked context meter. Its strategy menu selects a
 [compaction strategy](compaction.md) and independently toggles the notes layer
 for that session. These choices do not change global defaults. Changes made
 during a turn queue until the session is idle, then save and reload its
-extensions before any queued compaction.
+extensions before any queued compaction. Its breakdown splits media into images,
+audio and video by the context summary's `media_tokens`
+([context inspector](context.md#request-composition)).
 
 ## Reasoning controls
 
@@ -491,5 +493,6 @@ checks are separate from the automated gate.
 - [All topics](README.md)
 - [Change guidance](contributing.md)
 - [Terminal client](tui.md)
+- [Context inspector](context.md)
 - [Artifacts](artifacts.md)
 - [Workspaces](workspaces.md)

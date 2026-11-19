@@ -975,6 +975,8 @@
     --c-msg: var(--you);
     --c-tool: var(--accent);
     --c-img: oklch(from var(--accent) 0.78 0.16 calc(h + 38));
+    --c-audio: oklch(from var(--accent) 0.76 0.14 calc(h + 110));
+    --c-video: oklch(from var(--accent) 0.74 0.11 calc(h + 160));
     position: relative;
     display: inline-flex;
     flex: none;
@@ -988,6 +990,8 @@
     --c-msg: var(--you);
     --c-tool: var(--accent);
     --c-img: oklch(from var(--accent) 0.52 0.18 calc(h + 38));
+    --c-audio: oklch(from var(--accent) 0.5 0.15 calc(h + 110));
+    --c-video: oklch(from var(--accent) 0.48 0.12 calc(h + 160));
   }
   .context-chip {
     display: inline-flex;

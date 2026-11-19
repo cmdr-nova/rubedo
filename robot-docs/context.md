@@ -40,7 +40,10 @@ pricer sizing uses: pictures by tiles, clips by how long they play where the
 wire publishes a rate (see [media](media.md#formats-and-limits)). The numbers
 are before any correction. Only what the request carries counts: clips a
 compaction summarized or a model does not read are left out. A client cannot
-price a clip itself, since it does not know how long the clip plays.
+price a clip itself, since it does not know how long the clip plays. The web
+context meter weighs its images, audio and video slices by these numbers, and
+falls back to its own estimate from the history only for a daemon that does not
+send them.
 
 ## Local API
 
