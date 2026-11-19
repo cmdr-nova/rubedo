@@ -11,6 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 import ctypes
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -128,6 +129,19 @@ class UnreadableFrameTest(unittest.TestCase):
     def test_text_outside_ascii_still_crosses(self):
         frame = {"type": "call", "id": "c", "args": {"x": "é\u2028😀"}}
         self.assertEqual(json.loads(albedo_link.encode(frame)), frame)
+
+
+class DeepFrameTest(unittest.TestCase):
+    def test_a_frame_nested_past_the_reader_is_refused_as_invalid(self):
+        """A host reply holding deeply nested data is valid JSON the daemon
+        writes, but Python's reader recurses on it. Its RecursionError would
+        escape the session, which handles only the errors of a bad stream."""
+        depth = 100_000
+        data = b'{"seq":1,"ack":0,"frame":{"type":"reply","id":"r","value":'
+        data += b'{"ok":true,"value":' + b"[" * depth + b"]" * depth + b"}}}"
+        stream = io.BytesIO(struct.pack(">I", len(data)) + data)
+        with self.assertRaises(ValueError):
+            albedo_link.read_frame(stream.read)
 
 
 class SocketLinkTest(unittest.TestCase):

@@ -113,7 +113,13 @@ def read_frame(read: Callable[[int], bytes]) -> object:
     size = struct.unpack(">I", read_exact(read, 4))[0]
     if size > MAX_FRAME:
         raise ValueError("control frame too large")
-    return json.loads(read_exact(read, size))
+    data = read_exact(read, size)
+    try:
+        return json.loads(data)
+    except RecursionError:
+        # Valid JSON nested deeper than Python's reader recurses. Refuse it
+        # like any other frame this reader cannot take.
+        raise ValueError("control frame nests too deeply") from None
 
 
 def attach_fields(message: object) -> tuple[dict[str, object], str] | None:
