@@ -53,7 +53,12 @@ loads static contributions and prepares managed contributions for the harness
 base and then each selected extension. `composition.extensions` lists only the
 selected extensions. A failed load, failed preparation, module clash, or
 duplicate tool, command, or route leaves that extension inactive and adds a
-warning. Dependents whose requirements are inactive are removed as well.
+warning. Extensions compose in registry order, except that each one composes
+after the selected extensions it requires. An extension whose requirement is
+unselected or already inactive is left out before it loads or prepares, so it
+claims no tool, command, or route name that a later extension could use. A
+requirement cycle composes in registry order, and its members are removed
+afterwards if any requirement ends up inactive.
 
 A composition is immutable. A refresh prepares a replacement, and the host
 closes the composition that loses. Managed resources close in reverse

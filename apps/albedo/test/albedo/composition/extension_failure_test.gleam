@@ -478,8 +478,8 @@ pub fn a_failed_bundle_removes_all_capabilities_and_dependents_test() -> Nil {
   string.contains(instructions, "must disappear") |> should.be_false
   string.ends_with(instructions, python_tool.instructions) |> should.be_true
   process.receive(closed, 100) |> should.equal(Ok("prepared"))
-  process.receive(closed, 100) |> should.equal(Ok("transitive"))
-  process.receive(closed, 100) |> should.equal(Ok("dependent"))
+  // Dependents of the broken bundle are never prepared, so none closes.
+  process.receive(closed, 0) |> should.equal(Error(Nil))
   composition.close(composed)
   process.receive(closed, 0) |> should.equal(Error(Nil))
   store.close(ledger)
@@ -1020,11 +1020,11 @@ pub fn collision_and_dependency_rejections_never_adopt_resources_test() -> Nil {
       worktree.capability([], []),
     )
   let assert Ok(collision) = process.receive(allocated, 1000)
-  let assert Ok(dependent) = process.receive(allocated, 1000)
+  // The dependent's requirement is absent, so it is never prepared.
+  process.receive(allocated, 0) |> should.equal(Error(Nil))
   composition.adopt(composed) |> should.equal(Ok(Nil))
   process.receive(adopted, 0) |> should.equal(Error(Nil))
   resource_down(collision) |> should.be_true
-  resource_down(dependent) |> should.be_true
   store.close(ledger)
 }
 
@@ -1239,4 +1239,139 @@ fn startup(ledger: store.Store) -> extension.Startup {
     selection.capability([], []),
     extension.unscoped(ledger),
   )
+}
+
+/// One generated extension: whether its preparation fails, whether it owns
+/// the shared tool `t`, and the names it requires.
+type Spec {
+  Spec(name: String, fails: Bool, owns: Bool, requires: List(String))
+}
+
+/// An extension built from `spec` that reports each preparation on `prepared`.
+fn specified(
+  spec: Spec,
+  prepared: process.Subject(String),
+) -> extension.Extension {
+  extension.Extension(
+    ..plugin_only(
+      spec.name,
+      extension.ManagedPlugin(fn(_) {
+        process.send(prepared, spec.name)
+        case spec.fails, spec.owns {
+          True, _ -> Error("refused")
+          False, True ->
+            Ok(extension.Managed(..extension.empty(), tools: [answering("t")]))
+          False, False -> Ok(extension.empty())
+        }
+      }),
+    ),
+    requires: spec.requires,
+  )
+}
+
+/// The composition contract for extensions listed after their requirements:
+/// one whose requirement is not active is neither prepared nor claims a name;
+/// otherwise it is prepared, and kept unless it fails or its tool is taken.
+fn expected(specs: List(Spec)) -> #(List(String), List(String), List(String)) {
+  let #(active, prepared, tools) =
+    list.fold(specs, #([], [], []), fn(state, spec) {
+      let #(active, prepared, tools) = state
+      case list.all(spec.requires, list.contains(active, _)) {
+        False -> state
+        True -> {
+          let prepared = [spec.name, ..prepared]
+          case spec.fails || spec.owns && list.contains(tools, "t") {
+            True -> #(active, prepared, tools)
+            False -> #([spec.name, ..active], prepared, case spec.owns {
+              True -> ["t", ..tools]
+              False -> tools
+            })
+          }
+        }
+      }
+    })
+  #(list.reverse(active), list.reverse(prepared), tools)
+}
+
+fn drain(subject: process.Subject(String), seen: List(String)) -> List(String) {
+  case process.receive(subject, 0) {
+    Ok(name) -> drain(subject, [name, ..seen])
+    Error(Nil) -> list.reverse(seen)
+  }
+}
+
+fn composed(
+  specs: List(Spec),
+  ledger: store.Store,
+) -> #(List(String), List(String), List(String)) {
+  let prepared = process.new_subject()
+  let composed =
+    composition.compose(
+      base.contribution(),
+      list.map(specs, specified(_, prepared)),
+      extension.preparation_owner(process.self()),
+      ledger,
+      "s",
+      "/tmp",
+      Ok("/tmp"),
+      selection.capability([], []),
+      worktree.capability([], []),
+    )
+  let active =
+    list.map(composition.extensions(composed), fn(item) { item.name })
+  let tools =
+    composition.tools(composed)
+    |> list.map(fn(tool) { tool.definition.name })
+    |> list.filter(fn(name) { name == "t" })
+  composition.close(composed)
+  #(active, drain(prepared, []), tools)
+}
+
+/// Every subset of `items`.
+fn subsets(items: List(a)) -> List(List(a)) {
+  case items {
+    [] -> [[]]
+    [first, ..rest] ->
+      list.flat_map(subsets(rest), fn(subset) { [subset, [first, ..subset]] })
+  }
+}
+
+/// Every spec for `name` whose requirements come from `pool`.
+fn variants(name: String, pool: List(String)) -> List(Spec) {
+  use requires <- list.flat_map(subsets(pool))
+  use fails <- list.flat_map([False, True])
+  use owns <- list.map([False, True])
+  Spec(name, fails, owns, requires)
+}
+
+/// Exhaustive over three extensions that share one tool name, fail or not,
+/// and require any earlier extension or an absent one: the composition keeps
+/// exactly the model's extensions, prepares exactly the model's, and a
+/// dependent that is dropped never takes a name from a later extension.
+pub fn composition_matches_the_dependency_model_for_every_small_selection_test() -> Nil {
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let selections = {
+    use first <- list.flat_map(variants("e0", ["absent"]))
+    use second <- list.flat_map(variants("e1", ["e0"]))
+    use third <- list.map(variants("e2", ["e0", "e1"]))
+    [first, second, third]
+  }
+  list.each(selections, fn(specs) {
+    #(specs, composed(specs, ledger)) |> should.equal(#(specs, expected(specs)))
+  })
+  store.close(ledger)
+}
+
+/// A requirement listed after its dependent is composed first, so its
+/// failure also stops the dependent before it claims a name.
+pub fn a_dependent_of_a_failed_requirement_claims_no_name_test() -> Nil {
+  let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
+  let dependent = Spec("a", False, True, ["x"])
+  let rival = Spec("b", False, True, [])
+  let failed = Spec("x", True, False, [])
+  composed([failed, dependent, rival], ledger)
+  |> should.equal(#(["b"], ["x", "b"], ["t"]))
+  composed([dependent, rival, failed], ledger)
+  |> should.equal(#(["b"], ["b", "x"], ["t"]))
+  store.close(ledger)
 }
