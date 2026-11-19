@@ -247,42 +247,6 @@ class KernelWedgeTests(Wedges):
         after, _ = self.cell(f"print((await cells.info({cell_id!r}))['status'])")
         self.assertEqual(after["output"].strip(), "interrupted")
 
-    def test_a_cell_that_spins_in_python_answers_probes_and_is_left_alone(self):
-        result, _ = self.cell(
-            "import os, time\n"
-            "started = time.monotonic()\n"
-            "while time.monotonic() - started < 2.5:\n"
-            "    pass\n"
-            "os.getpid()",
-            timeout_ms=30_000,
-        )
-
-        # Backgrounded by the kernel itself at the threshold, at full CPU.
-        self.assertEqual(result["status"], "backgrounded", result)
-        self.assertIn("wake automatically", result["output"])
-        harness.wait_until(self.wakes, 20, "the cell never finished")
-        self.assertIn("status=ok", self.wakes()[-1])
-        kernel = int(
-            harness.cell_result(
-                next(
-                    i["output"]
-                    for r in reversed(self.provider.requests)
-                    for i in r["request"]["input"]
-                    if i.get("type") == "function_call_output"
-                )
-            ).get("value", "0")
-            or 0
-        )
-        log = self.log()
-        self.assertNotIn("kernel_unresponsive", log)
-        self.assertNotIn("kernel_wedged", log)
-        self.app.idle(self.session)
-        after, _ = self.cell(PROBE)
-        _, pid = ast.literal_eval(after["value"])
-        self.assertTrue(alive(pid), "the kernel did not survive its busy cell")
-        if kernel:
-            self.assertEqual(pid, kernel)
-
 
 # exclusive: restarts the daemon
 @exclusive

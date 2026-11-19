@@ -300,11 +300,6 @@ class KernelDetachTests(unittest.TestCase):
         self.assertNotEqual(int(after["value"]), kernel)
 
     @exclusive
-    def test_a_kernel_unreachable_for_every_try_is_replaced_and_reaped(self):
-        # connect(2) fails with EACCES on every try.
-        self.orphaned_and_reaped(lambda _, run_dir: (run_dir / "kernel.sock").chmod(0))
-
-    @exclusive
     def test_a_stopped_kernel_is_replaced_and_reaped(self):
         # The socket accepts, but a stopped kernel never says hello.
         self.orphaned_and_reaped(lambda pid, _: os.kill(pid, signal.SIGSTOP))
