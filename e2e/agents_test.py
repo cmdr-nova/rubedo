@@ -43,7 +43,7 @@ def wait_for(predicate, timeout=40):
     raise AssertionError("agent event never arrived")
 
 
-REMINDER = "You have not answered your parent yet."
+REMINDER = "You have not answered your parent yet"
 
 
 class AgentsTests(unittest.TestCase):
@@ -623,8 +623,8 @@ for target, model in [({child!r}, 'no-such-switch-model'),
         forwarded = wait_for(lambda: self.asked('kind="unreviewed"'))[0]
         self.assertIn('from="coder"', forwarded)
         self.assertIn("answered: map every wake path", forwarded)
-        # Asked once to answer before it stopped; the forward is the fallback.
-        self.assertEqual(len(self.asked(REMINDER)), 1)
+        # Asked three times to answer before it stopped; the forward is the fallback.
+        self.assertEqual(len(set(self.asked(REMINDER))), 3)
         self.app.idle(parent)
         self.app.idle(child["id"])
         self.assertEqual(

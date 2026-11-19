@@ -91,7 +91,10 @@ idle snapshot as proof of completion.
 Use `child.set_verifier(command)` for an observable completion check. The
 [agents hook](../extensions/agents/src/albedo_ext_agents/extension.gleam) checks
 normal parent submissions and stops while a reply is owed. Ask questions with
-`mail.request("parent", ...)`. Report a blocker with
+`mail.request("parent", ...)`. A child that ends its turn without answering its
+parent is kept going up to three times, and each reminder says that a submission
+means the task is finished. Only after the third does its last message reach the
+parent marked unreviewed. Report a blocker with
 `mail.submit("parent", ..., blocker=True)` when the verifier cannot pass. Clear
 or replace a verifier whose condition is no longer relevant.
 
