@@ -220,13 +220,8 @@ class PythonApi:
     # Drops one retained output channel, so work a plugin runs for itself (a
     # search job, say) never crowds the model's own output out of retention.
     forget_output: Callable[[str], None] | None = None
-    # Attaches an image or an audio or video clip to the running cell's
-    # result, as show_media does, so the model sees it, a video sampled at
-    # `fps` when given; returns a description or an overflow file path.
-    # Invalid bytes raise ValueError.
+    # bad bytes raise ValueError, and overflow comes back as a file path
     attach_media: AttachMedia | None = None
-    # attach_media under the name it had before clips, for extensions that
-    # still call it.
     attach_image: AttachMedia | None = None
     # Raises the error attach_media would for an image before a plugin renders anything,
     # e.g. for a model that reads text only. Absent when the host pre-dates it.

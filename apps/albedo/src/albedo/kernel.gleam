@@ -151,10 +151,8 @@ pub fn execute(
 }
 
 /// `images` are the session provider's limits: `show_image` refuses an image
-/// over them, or any image for a model that reads text only, and `show_media`
-/// a clip of a type the model does not read, at the call, so the cell fails
-/// where the model can see why. `show_media` also refuses clips past
-/// `clip_room`, the base64 bytes the session's next request has room for.
+/// over them, or any image for a text-only model, and `show_media` a clip the
+/// model does not read, and the cell fails there, where the model can see why.
 /// A failed cell also names the saved cell the error came from, which is a
 /// `cells.run` copy when the failure was nested. With `save`, the cell row is
 /// written in the commit that saves the frame executing it instead of before.

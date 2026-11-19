@@ -2684,11 +2684,7 @@ fn media_read() -> memo.Memo(List(String)) {
 /// longer than a model can stay out of the catalog.
 const media_read_ms = 604_800_000
 
-/// Every request leaves without what the upstream cannot read, whoever built
-/// it, so a clip in history never reaches a model that would refuse it. A
-/// clip goes as the copy its model takes in (`media_copies`), so the budget
-/// counts what is sent. Admission keeps a history's clips within the budget
-/// (`clips_held`); the trim here only bounds one that is past it already.
+/// admission keeps history within the clip budget. this trim is only a backstop.
 fn readable_requests(
   upstream: extension.Upstream,
   ledger: store.Store,

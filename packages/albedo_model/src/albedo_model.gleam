@@ -62,17 +62,12 @@ pub const max_image_bytes = 5_242_880
 
 pub const max_image_encoded_bytes = 6_990_508
 
-/// Clips run longer than pictures need: 20 MiB holds minutes of compressed
-/// audio or a short video.
+/// 20 MiB holds minutes of compressed audio or a short video.
 pub const max_clip_bytes = 20_971_520
 
 pub const max_clip_encoded_bytes = 27_962_028
 
-/// The most base64 bytes of clips one request carries: Antigravity took a
-/// 100 MB request, and two clips at the bound fit with room for the rest. A
-/// clip that would take a session's history past it is refused where it
-/// arrives, so a clip in history is never dropped from a later request to
-/// make room for a newer one (`within_clip_budget`).
+/// antigravity took a 100 MB request. clips may take 64 MiB of it.
 pub const request_clip_budget = 67_108_864
 
 pub const max_image_edge = 16_384
@@ -84,9 +79,6 @@ const max_image_pixels = 40_000_000
 /// provider applies as a conversation grows, not the one for a lone image.
 /// `max_images` is how many one request may carry, when the provider says.
 /// `vision` is what a renderer needs to size images for the provider.
-/// `media` names the audio and video types (`clip_types`) it reads; it is
-/// sent no clip of any other type. `fidelity` is how much of a clip its model
-/// takes in.
 pub type ImageLimits {
   ImageLimits(
     max_edge: Int,
@@ -97,12 +89,7 @@ pub type ImageLimits {
   )
 }
 
-/// How much of a clip a provider's model takes in, which a wire declares
-/// beside the types it reads. A clip is sent with every request after it, so
-/// one past what the model uses goes out as a smaller copy made to these
-/// bounds (`runtime/media_copies`). `max_fps` is the most frames a second a
-/// request may ask a video to be sampled at; `None` when the wire cannot ask.
-/// `tokens` is what the model is billed for a clip, when its provider says.
+/// clips are resent with each request. ones past these bounds go as copies.
 pub type Fidelity {
   Fidelity(
     audio: Option(AudioCopy),
@@ -112,38 +99,23 @@ pub type Fidelity {
   )
 }
 
-/// Tokens for a second of `audio` and for each video `frame` sampled.
 pub type ClipTokens {
   ClipTokens(audio: Int, frame: Int)
 }
 
-/// Audio copied as mono MP3 at `rate` Hz and `kbps`, from clips of the
-/// `sources` types.
 pub type AudioCopy {
   AudioCopy(sources: List(String), rate: Int, kbps: Int)
 }
 
-/// Video copied as H.264 MP4 with its longer side at most `edge` pixels and
-/// its sound as `audio`, at the frame rate its request samples it at: `fps`
-/// unless the request asks for another.
 pub type VideoCopy {
   VideoCopy(edge: Int, fps: Float, audio: AudioCopy)
 }
 
-/// A model that takes every clip whole, or a wire nobody measured.
+/// unmeasured wires get this too and send their clips whole.
 pub const full_fidelity = Fidelity(None, None, None, None)
 
-/// Gemini reduces audio to 16 kbps and merges its channels
-/// (ai.google.dev/gemini-api/docs/audio), so a 16 kHz mono MP3 at 32 kbps
-/// keeps all it hears. It samples video at 1 fps unless a request asks
-/// otherwise (ai.google.dev/gemini-api/docs/video-understanding), at 70
-/// tokens a frame by default and 280 at high media resolution; Gemini 2
-/// counted a 768 px tile of a picture as 258, so frames at that edge keep
-/// what even the high setting reads. Google Cloud's reference types
-/// `videoMetadata.fps` as a double above 0 and at most 24; ai.google.dev
-/// states no range. Audio costs 32 tokens a second
-/// (ai.google.dev/gemini-api/docs/audio) and a frame 70
-/// (ai.google.dev/gemini-api/docs/media-resolution).
+/// 16 kHz mono at 32 kbps keeps all the audio gemini hears, and 768 px frames
+/// keep what even gemini's high media resolution reads.
 pub const gemini_fidelity =
   Fidelity(
     Some(AudioCopy(gemini_audio_sources, 16_000, 32)),
@@ -156,9 +128,7 @@ const gemini_audio_sources = [
   "audio/wav", "audio/mpeg", "audio/aac", "audio/flac", "audio/ogg", "audio/mp4",
 ]
 
-/// OpenAI documents no sample rate for `input_audio`, so only a WAV, the
-/// lossless type it reads, is copied, at 64 kbps and 24 kHz mono, the rate its
-/// Realtime API takes audio at; an MP3 may already be all the model hears.
+/// openai gives no sample rate for input_audio. copies use 24 kHz.
 pub const chat_fidelity =
   Fidelity(Some(AudioCopy(["audio/wav"], 24_000, 64)), None, None, None)
 
@@ -207,20 +177,16 @@ pub const anthropic_images =
     fidelity: full_fidelity,
   )
 
-/// The audio and video types an image may hold besides pictures, as
-/// `albedo_image/clip` reads them from their containers.
+/// has to match what `albedo_image/clip` reads from its containers.
 pub const clip_types = [
   "audio/wav", "audio/mpeg", "audio/aac", "audio/flac", "audio/ogg", "audio/mp4",
   "video/mp4", "video/webm",
 ]
 
-/// Gemini reads every clip type inline.
 pub const gemini_clips = clip_types
 
-/// Chat Completions' `input_audio` takes WAV and MP3.
 pub const chat_audio = ["audio/wav", "audio/mpeg"]
 
-/// What an image holds: a picture, or an audio or video clip.
 pub type MediaKind {
   Picture
   Audio
@@ -235,8 +201,6 @@ pub fn media_kind(image: Image) -> MediaKind {
   }
 }
 
-/// The text that introduces a tool result's attachments where a wire sends
-/// them after the result, naming clips once there are any.
 pub fn attached_label(images: List(Image)) -> String {
   case list.all(images, fn(image) { media_kind(image) == Picture }) {
     True -> "Tool result image:"
@@ -244,9 +208,6 @@ pub fn attached_label(images: List(Image)) -> String {
   }
 }
 
-/// Why a provider held to `limits` refuses `image`: a picture over its edge,
-/// a clip of a type it does not read, or a video asking for a frame rate it
-/// does not take. `None` when it takes it.
 pub fn media_refusal(limits: ImageLimits, image: Image) -> Option(String) {
   let readable = list.contains(limits.media, image.mime_type)
   case media_kind(image), clip_fps(image), limits.fidelity.max_fps {
@@ -265,7 +226,6 @@ pub fn media_refusal(limits: ImageLimits, image: Image) -> Option(String) {
   }
 }
 
-/// `value` as a person writes it, without a trailing `.0`.
 pub fn decimal(value: Float) -> String {
   let whole = float.truncate(value)
   case int.to_float(whole) == value {
@@ -274,9 +234,7 @@ pub fn decimal(value: Float) -> String {
   }
 }
 
-/// `input` as a provider held to `limits` reads it: every picture of a model
-/// that reads text only, and every clip it does not read, becomes a note in
-/// its message. The transcript keeps them for a model that reads them.
+/// the request gets the notes, the transcript keeps the images.
 pub fn readable_input(limits: ImageLimits, input: Input) -> Input {
   case input {
     UserImage(text, images) ->
@@ -294,8 +252,6 @@ pub fn readable_input(limits: ImageLimits, input: Input) -> Input {
   }
 }
 
-/// The images of one message a provider held to `limits` reads, each video
-/// at a frame rate it takes, and the notes that say what changed.
 fn readable_images(
   limits: ImageLimits,
   images: List(Image),
@@ -311,8 +267,6 @@ fn readable_images(
   #(kept, note <> string.concat(list.reverse(notes)))
 }
 
-/// A video asked to be sampled faster than `most` is sent at `most`, and to
-/// a model that takes no rate, without one; the note says which.
 fn sampled(most: Option(Float), image: Image) -> #(Image, String) {
   case clip_fps(image), most {
     Some(fps), Some(most) if fps >. most -> #(
@@ -333,12 +287,8 @@ fn sampled(most: Option(Float), image: Image) -> #(Image, String) {
   }
 }
 
-/// `inputs`, oldest first, with the newest clips within
-/// `request_clip_budget` and the older ones a note in their message. Clips
-/// are refused where they arrive once they would not fit, so this trims only
-/// a history already past the budget: after a switch to a model that is sent
-/// larger copies or the originals, or once ffmpeg is gone. Nothing joins such
-/// a history until it fits again, so every request trims it the same way.
+/// clips are refused on arrival. this trims only a history already over the
+/// budget, after a switch to larger copies or originals, or with ffmpeg gone.
 pub fn within_clip_budget(inputs: List(Input)) -> List(Input) {
   inputs
   |> list.reverse
@@ -362,9 +312,6 @@ pub fn within_clip_budget(inputs: List(Input)) -> List(Input) {
   |> list.reverse
 }
 
-/// The images of one message kept once `spent` clip bytes are already in the
-/// request, newest first, with the bytes spent after them and the note that
-/// stands for the clips left out.
 fn budgeted(spent: Int, images: List(Image)) -> #(Int, List(Image), String) {
   let #(spent, kept, dropped) =
     list.fold(list.reverse(images), #(spent, [], 0), fn(acc, image) {
@@ -386,8 +333,6 @@ fn budgeted(spent: Int, images: List(Image)) -> #(Int, List(Image), String) {
   #(spent, kept, note)
 }
 
-/// Why clips of `adding` base64 bytes do not join a history whose clips
-/// already hold `held` bytes of `request_clip_budget`, or `None` when they fit.
 pub fn clip_budget_refusal(held: Int, adding: Int) -> Option(String) {
   case adding > 0 && held + adding > request_clip_budget {
     False -> None
@@ -404,13 +349,10 @@ pub fn clip_budget_refusal(held: Int, adding: Int) -> Option(String) {
   }
 }
 
-/// `bytes` in MiB to one decimal, without a trailing `.0`.
 pub fn mebibytes(bytes: Int) -> String {
   decimal(float.to_precision(int.to_float(bytes) /. 1_048_576.0, 1)) <> " MiB"
 }
 
-/// The images a provider held to `limits` reads, and the note that stands
-/// for the rest.
 fn unreadable(
   limits: ImageLimits,
   images: List(Image),
@@ -463,15 +405,10 @@ pub fn image_refusal(limits: ImageLimits, image: Image) -> Option(String) {
   }
 }
 
-/// A bounded, header-validated image: a picture, or an audio or video clip
-/// (`media_kind`), which has no dimensions. The daemon revalidates decoded
-/// bytes before constructing this value; dimensions are display metadata, not
-/// decode proof.
+/// width and height are display metadata, not proof the bytes decode.
 pub opaque type Image {
   Image(mime_type: String, data: ImageData, width: Int, height: Int, bytes: Int)
-  /// A clip with options every request repeats beside it. Pictures and
-  /// plain clips stay `Image`, so the terms earlier daemons stored for them
-  /// keep their bytes (robot-docs/migrations.md, "Persisted terms").
+  /// pictures and plain clips stay `Image`, since saved sessions store that.
   Clip(
     mime_type: String,
     data: ImageData,
@@ -482,16 +419,10 @@ pub opaque type Image {
   )
 }
 
-/// How a request asks a model to read a clip: a video sampled at `fps`
-/// frames a second, above 0.
 pub type ClipOptions {
   ClipOptions(fps: Float)
 }
 
-/// The tokens `fidelity`'s model is billed for `clip`, which plays for
-/// `duration_ms`: its seconds of sound, and for a video its frames at the
-/// rate the clip asks for or the wire samples at by default. `None` for a
-/// picture, or when the wire publishes no rate.
 pub fn clip_tokens(
   fidelity: Fidelity,
   clip: Image,
@@ -515,7 +446,6 @@ pub fn clip_tokens(
   }
 }
 
-/// The frames a second `image`, a video, asks to be sampled at.
 pub fn clip_fps(image: Image) -> Option(Float) {
   case image {
     Clip(options: ClipOptions(fps), ..) -> Some(fps)
@@ -523,9 +453,7 @@ pub fn clip_fps(image: Image) -> Option(Float) {
   }
 }
 
-/// `image`, a video, sampled at `fps` frames a second, or at the model's own
-/// rate with `None`. Whether a model takes that rate is `media_refusal`'s to
-/// say.
+/// whether a model takes the rate is checked by media_refusal, not here.
 pub fn with_fps(image: Image, fps: Option(Float)) -> Result(Image, Error) {
   let plain =
     Image(image.mime_type, image.data, image.width, image.height, image.bytes)
@@ -573,7 +501,6 @@ pub fn image(
   Ok(Image(mime_type, InlineData(data), width, height, bytes))
 }
 
-/// The most decoded bytes an image of `mime_type` may hold.
 pub fn max_bytes(mime_type: String) -> Int {
   case list.contains(clip_types, mime_type) {
     True -> max_clip_bytes
@@ -581,7 +508,6 @@ pub fn max_bytes(mime_type: String) -> Int {
   }
 }
 
-/// The most base64 bytes an image of `mime_type` may take.
 pub fn max_encoded_bytes(mime_type: String) -> Int {
   case list.contains(clip_types, mime_type) {
     True -> max_clip_encoded_bytes
@@ -591,7 +517,6 @@ pub fn max_encoded_bytes(mime_type: String) -> Int {
 
 /// The validity contract of `image` and `stored_image`: an allowed MIME type,
 /// a nonempty bounded payload, bounded dimensions, and a bounded byte count.
-/// A clip has no dimensions, so its width and height are 0.
 fn image_error(
   mime_type: String,
   payload: Bool,

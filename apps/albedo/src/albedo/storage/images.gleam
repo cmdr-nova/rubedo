@@ -115,17 +115,11 @@ pub fn save_thumbnail(
   )
 }
 
-/// What became of a clip copied to one profile (`runtime/media_copies`).
 pub type Copy {
-  /// The copy, whose base64 has the SHA-256 `hash`; `copy_payload` reads it.
   Copied(mime_type: String, hash: String, bytes: Int)
-  /// ffmpeg failed or made nothing smaller, so the clip is sent as it is
-  /// rather than encoded again for every request.
   Uncopied(reason: String)
 }
 
-/// The copy of the clip with payload hash `source` made to `profile`, when one
-/// was tried and is not due to be tried again.
 pub fn copy(
   ledger: store.Store,
   source: String,
@@ -154,7 +148,6 @@ pub fn copy(
   |> result.map(fn(found) { list.first(found) |> option.from_result })
 }
 
-/// The base64 of a copy `copy` found.
 pub fn copy_payload(
   ledger: store.Store,
   source: String,
@@ -171,12 +164,8 @@ pub fn copy_payload(
   |> result.map(image_codec.encode_base64)
 }
 
-/// Records what copying `source` to `profile` came to, keeping a row already
-/// there unless it was due to be tried again, so every request after the
-/// first sends the same bytes. A failure with `retry_at` is tried again from
-/// then: an encode cut short says nothing about the clip. A copy of a payload
-/// released meanwhile is refused, so an encode that outlives its clip leaves
-/// nothing behind.
+/// a failure without retry_at sticks, since only a due row gets replaced
+/// an encode that outlives its clip is refused by the foreign key
 pub fn save_copy(
   ledger: store.Store,
   source: String,
@@ -402,8 +391,6 @@ fn elide_rows(
   Ok(list.length(evicted))
 }
 
-/// Which of `hashes` no row of the session's history shows any more, so a
-/// fit made from one has nothing left to stand in for.
 fn not_shown(
   db: sqlight.Connection,
   session: String,
@@ -420,14 +407,10 @@ fn not_shown(
   list.filter(hashes, fn(hash) { !list.contains(shown, hash) })
 }
 
-/// Where a session's history shows one stored picture or clip: the
-/// transcript row, and the call whose result it is, when it is one.
 pub type Place {
   Place(seq: Int, call: Option(String))
 }
 
-/// One stored picture or clip a session's history shows, by payload hash,
-/// with every place that shows it, oldest first.
 pub type Media {
   Media(
     hash: String,
@@ -438,9 +421,6 @@ pub type Media {
   )
 }
 
-/// The stored pictures and clips a session's transcript shows, in the order
-/// they first appear. A fit row's scaled copy is not listed: it goes with the
-/// picture it was scaled from (`shake`).
 pub fn media(
   ledger: store.Store,
   session: String,
@@ -480,7 +460,6 @@ pub fn media(
   |> list.reverse
 }
 
-/// The call a row answers, when it is a tool result, and the images it shows.
 fn shown(payload: BitArray) -> #(Option(String), List(types.Image)) {
   case transcript_codec.unpack(payload, no_read) {
     Ok(types.UserImage(_, images)) -> #(None, images)
@@ -489,14 +468,8 @@ fn shown(payload: BitArray) -> #(Option(String), List(types.Image)) {
   }
 }
 
-/// Drops the stored pictures and clips whose payload hashes are `hashes`
-/// from the session's history, the way compaction drops evicted tool images:
-/// each transcript row and Python cell that shows one keeps its text plus a
-/// marker naming what went, a fit row scaled from one becomes its plain note,
-/// and payloads nothing else names are released, so a fork keeps what it
-/// still shows. With `hold` none is released yet: a running turn's request
-/// may still read them (`release_unnamed`). Answers how many transcript rows
-/// changed and the payloads held back.
+/// with hold the payloads wait for release_unnamed,
+/// since a running request may still read them
 pub fn shake(
   ledger: store.Store,
   session: String,
@@ -568,7 +541,6 @@ pub fn shake(
   })
 }
 
-/// Releases the payloads of `candidates` nothing names any more.
 pub fn release_unnamed(
   ledger: store.Store,
   candidates: List(String),
@@ -578,9 +550,6 @@ pub fn release_unnamed(
   })
 }
 
-/// The row's input without the images `drop` leaves out, with their markers
-/// after its text, and the images and markers themselves; `Error` when it
-/// shows none of them.
 fn shake_input(
   payload: BitArray,
   drop: fn(List(types.Image)) -> Result(Shaken, Nil),
@@ -602,8 +571,6 @@ fn shake_input(
   }
 }
 
-/// The images of a row a shake keeps and drops, and the markers that stand
-/// for the dropped ones.
 type Shaken {
   Shaken(kept: List(types.Image), dropped: List(types.Image), markers: String)
 }
@@ -619,7 +586,6 @@ fn shaken(
   }
 }
 
-/// What a row shows in place of an image shaken out of it.
 fn marker(image: types.Image) -> String {
   let #(mime_type, _, _, _) = types.image_meta(image)
   let what = case types.media_kind(image) {
@@ -629,9 +595,6 @@ fn marker(image: types.Image) -> String {
   "\n[" <> mime_type <> what <> " removed by shake]"
 }
 
-/// Turns each fit row scaled from one of `hashes`, or from a copy such a row
-/// made, into its note, so nothing keeps the scaled copies; answers how many
-/// changed and the copies' hashes.
 fn unfit(
   db: sqlight.Connection,
   session: String,
@@ -674,7 +637,6 @@ fn unfit(
   )
 }
 
-/// The fits made from `hashes`, then those made from their copies, and on.
 fn scaled_from(
   fits: List(#(Int, transcript.ImageFit)),
   hashes: List(String),

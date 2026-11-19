@@ -186,10 +186,6 @@ fn invoke(
   }
 }
 
-/// The cell's JSON result with its images beside it. An image or clip the
-/// provider would refuse, or a clip past the room the session's requests have
-/// left, stays back and is reported with the unreadable ones, so the model
-/// can show a smaller one, or one it reads, instead.
 fn outcome_output(
   context: extension.Context,
   id: String,
@@ -244,8 +240,7 @@ fn outcome_output(
   )
 }
 
-/// The images whose clips, in order, fit in `room` base64 bytes, and why
-/// each clip past it stays back.
+/// room counts base64 bytes, the way image_size does
 pub fn within_room(
   images: List(types.Image),
   room: Int,

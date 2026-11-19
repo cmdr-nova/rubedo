@@ -1,7 +1,3 @@
-//// Clips past a request's clip budget are refused where they arrive; a
-//// history already past it, after a model switch, is sent newest first
-//// within it.
-
 import albedo_model as types
 import gleam/list
 import gleam/option.{None, Some}

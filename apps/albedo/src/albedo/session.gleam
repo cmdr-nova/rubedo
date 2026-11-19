@@ -4949,11 +4949,8 @@ fn family_closed(state: State) -> Result(Bool, String) {
   families.closed(storage.host(runtime.ledger(state.host)), state.info.id)
 }
 
-/// Why the session's provider would refuse one of the submission's images or
-/// clips, so it is turned away before the transcript keeps it rather than
-/// failing every request after; or why its clips would take the session's
-/// next request past its clip budget, so no later request has to leave an
-/// older clip out and change what the provider cached.
+/// refused before a bad image reaches the transcript, or every request fails.
+/// a clip past the budget is refused, never trimmed for a newer one.
 fn refused_image(
   state: State,
   submission: Submission,

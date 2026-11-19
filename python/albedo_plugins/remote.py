@@ -50,7 +50,7 @@ INVOKE_TIMEOUT = 3600  # anti-wedge bound; the cell deadline is the real limit
 COMMAND_TIMEOUT = 120  # degraded-mode command default
 MAX_FRAME = 8 * 1024 * 1024  # control-frame ceiling, as in the kernel
 STDERR_TAIL = 65536  # bytes of ssh diagnostics kept for failures
-# One past what a cell attaches, as local reads, so an oversized file still raises.
+# one byte past the clip limit. an oversized file comes back over it.
 READ = MAX_CLIP_BYTES + 1
 
 loop: asyncio.AbstractEventLoop

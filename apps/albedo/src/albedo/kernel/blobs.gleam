@@ -1,18 +1,4 @@
-//// Clips a kernel sends as raw bytes, in parts ahead of the frame that
-//// names them (`send_blob` in `albedo_link.py`). Each part is a sequenced
-//// `blob` frame with its cell's `id`, the clip's sha256 `digest`, `part` and
-//// `parts`; `wire.decode` puts its bytes in `data`. A cell's result, the
-//// `cells.finish` call journaling one, or a claim's `done` names a clip
-//// among its images as `{"clip": digest}`, with the `fps` a video asks for,
-//// and `resolve` puts the clip's base64 there, as `{"data": base64, "fps": N}`
-//// when it has one, or `{"error": reason}` when its parts did not all arrive.
-////
-//// Parts the kernel saw acknowledged are gone from its outbox, but it keeps
-//// the clips it sent last and sends their parts again ahead of a claim's
-//// `done`, a replayed result, or a resent `cells.finish`. A clip it no longer
-//// keeps, or whose parts an outbox that overflowed while detached dropped,
-//// is short: its later parts are dropped as they come, and the result that
-//// names it reads it as an image error.
+//// a clip's parts come ahead of the frame that names it. resolve finds them held
 
 import albedo/kernel/cell_status
 import albedo/kernel/frame.{type Frame, Frame}

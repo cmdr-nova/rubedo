@@ -54,17 +54,12 @@ pub type Refusal {
   AttachmentInvalid(detail: String)
   AttachmentsTooLarge
   AttachmentWorkspaceUnsupported
-  /// The session's model does not read one of a message's images or clips.
   ImageRejected(detail: String)
-  /// A message's clips would take the session's next request past its clip
-  /// budget.
   MediaBudget(detail: String)
-  /// A message names an upload the session does not hold: never made,
-  /// expired, or taken by a message it accepted.
+  /// never made, expired, or already taken by a message.
   UploadUnknown
-  /// The uploads no message has taken yet hold their bound.
+  /// untaken uploads across every session share the bound.
   UploadsFull
-  /// An upload without the Content-Type that names its MIME type.
   UploadUntyped
   MessageEmpty
   InputNotWaiting
