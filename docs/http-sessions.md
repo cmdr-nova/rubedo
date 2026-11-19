@@ -405,7 +405,8 @@ interrupt request does not mean all external tools stopped.
 
 The result contains `run_id`, `state: "requested"|"already_ended"`,
 `cancelled_input_ids`, and warnings. Interruption prevents new inputs joining
-the captured run. Live status reports `interrupting` until the run ends.
+the captured run. Live status reports `interrupting` until the run ends. A run
+waiting out a provider retry backoff ends at once instead of finishing the wait.
 
 ## Human shell commands
 
