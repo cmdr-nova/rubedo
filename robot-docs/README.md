@@ -96,7 +96,8 @@ and the [repository agent instructions](../AGENTS.md).
 
 ## Development and release
 
-- [Testing](testing.md): concurrency, fixtures, and cleanup.
+- [Testing](testing.md): test tiers, property seeds and budgets, cross-language
+  contracts, discovery runs, concurrency, fixtures, and cleanup.
 - [Gleam checks](gleam-lint.md): lint rules and review profiles.
 - [Workspace packages](workspace-packages.md): Gleam libraries under `packages/`
   and extensions under `extensions/`, their dependency direction, and how to add

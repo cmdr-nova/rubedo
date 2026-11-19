@@ -12,6 +12,12 @@ snapshots, and supplies shared test infrastructure and manual experiments.
 - [`python_test_runner.py`](python_test_runner.py) runs the Python fixture
   suites under [`harness`](harness). Real-daemon scenarios live in
   [`e2e`](../e2e/README.md).
+- [`contract/run.py`](contract/run.py) checks the wire formats two languages
+  share, in batches through one peer per side. [`beams.py`](beams.py) finds
+  built beams for any test that runs its own `erl`.
+- [`hypothesis_profiles.py`](hypothesis_profiles.py) loads the Hypothesis
+  profiles for the seed and budget convention. [`discovery.sh`](discovery.sh)
+  runs every property suite with fresh seeds outside the gate.
 - [`manual/README.md`](manual/README.md) lists opt-in provider, PTY, and
   diagnostic experiments.
 

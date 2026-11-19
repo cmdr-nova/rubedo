@@ -16,6 +16,131 @@ kernel dependencies installed, when running the scenario or the full gate.
 Without that setting the test exercises different and missing writer tags on the
 development shell’s interpreter.
 
+## Test tiers
+
+The [test policy](../.agents/skills/writing-tests/SKILL.md) puts each check in
+the cheapest tier that can observe its defect. This table maps a tier to where
+it runs.
+
+| Tier                           | What it checks                                   | Where it lives                                                             | Gate suite                                                                        |
+| ------------------------------ | ------------------------------------------------ | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| 1. Pure logic                  | One function, by example or property             | `apps/albedo/test`, each package's `test/`, Go `_test.go`, `native/render` | `gleam test`, `workspace packages`, `go test`, the `cargo test` before the suites |
+| 2. State machines in process   | Operation sequences against a model              | the same places                                                            | the same suites                                                                   |
+| 3. Contracts across a boundary | One language's encoder against another's decoder | [test/contract](../test/contract)                                          | `contracts`                                                                       |
+| 4. The real daemon             | Wiring only the assembled system has             | [e2e](../e2e/README.md), `cli/test/e2e`                                    | `python e2e`, `go e2e`                                                            |
+
+## Seeds and budgets
+
+Every property library runs under one convention, through its own mechanism:
+
+- `ALBEDO_PROPERTY_SEED` unset runs the gate's fixed seed, so the gate tries the
+  same cases on every run. `random` draws a fresh seed. An integer runs that
+  seed.
+- `ALBEDO_PROPERTY_CASES` sets the cases per property. Unset, each property runs
+  its own small gate budget.
+- A failure prints the seed with the shrunk counterexample, so the log alone
+  reproduces it.
+
+The libraries are the ones the project allows. Do not add another.
+
+- Gleam:
+  [`albedo_property.run`](../packages/albedo_property/src/albedo_property.gleam)
+  wraps `qcheck.run` and takes the property's gate budget. Add `albedo_property`
+  and `qcheck` under a package's `[dev_dependencies]`, then run
+  `test/packages.sh sync <name>` to lock them. Its failure message starts with
+  `ALBEDO_PROPERTY_SEED=<n> ALBEDO_PROPERTY_CASES=<n>`.
+- Python: import [test/hypothesis_profiles.py](../test/hypothesis_profiles.py)
+  before using Hypothesis. It loads the `gate` profile, derandomized with no
+  example database, or the `discovery` profile, with its example database under
+  `$ALBEDO_TEST_TMP/hypothesis` and never in the tree. Set a smaller gate budget
+  with `@settings(max_examples=hypothesis_profiles.cases(n))`. Hypothesis is a
+  test-only dependency group of the [kernel project](../python/pyproject.toml).
+  The development shell's `python3` has it, and the shipped kernel environment
+  does not ([python/package.nix](../python/package.nix)).
+- Go: call [`property.Check`](../cli/internal/property/property.go) in place of
+  `rapid.Check`, and import it only from `_test.go` files. It maps the variables
+  to rapid's `-rapid.seed` and `-rapid.checks`, which win when given, and turns
+  off rapid's fail files. rapid prints the seed and the shrunk value.
+- Rust: build a property's config with `crate::property::config(gate_cases)`
+  from [native/render/src/property.rs](../native/render/src/property.rs). It
+  sets proptest's `rng_seed` and `cases` and turns off `proptest-regressions`
+  files. It prints the seed, which `cargo test` shows only for a failing test.
+
+### Counterexamples
+
+Commit each shrunk counterexample as a named example test beside the property,
+in the cheapest tier that fails on it. Do not commit a library's own failure
+store: Hypothesis's database, rapid's `testdata/rapid` fail files, or proptest's
+`proptest-regressions`. A later generator change may stop producing the case,
+and the named test still checks it.
+
+## Cross-language contracts
+
+[test/contract/run.py](../test/contract/run.py) checks each wire format that two
+languages share. The gate runs it as the `contracts` suite. Run
+`python3 test/contract/run.py [contract ...]` from the repository root inside
+`nix develop`.
+
+Each side runs one peer process for the whole run, and generated cases cross in
+batches, one round trip per batch:
+
+- The Gleam-driven properties run in one `erl` from
+  [`albedo/contract/runner`](../apps/albedo/test/albedo/contract/runner.gleam).
+  They start one Python peer, [test/contract/peer.py](../test/contract/peer.py).
+- The Python-driven properties are the `test/contract/*_test.py` files. Each
+  module starts one Gleam peer, `runner.serve`, through
+  [test/contract/support.py](../test/contract/support.py).
+
+The two peers frame each JSON message with a 4-byte length.
+[support.py](../test/contract/support.py) describes the requests. Shrinking also
+runs against the live peer. The runner loads beams from
+[test/beams.py](../test/beams.py). That module returns the gate's daemon
+snapshot when `ALBEDO_TEST_DAEMON` names one. Otherwise it builds the checkout
+through `albedo-build` first. Use it in any test that runs its own `erl`, so a
+test never loads beams older than the source.
+
+The `kernel_frames` contract checks the kernel link. The daemon's frames come
+from `wire.encode` inside `wire.envelope`
+([wire.gleam](../apps/albedo/src/albedo/kernel/wire.gleam)). The kernel reads
+them as its link session does, with `albedo_link.read_frame` and
+`albedo_protocol.parse_incoming`. The kernel's packets come from `albedo_link`
+and are read by `wire.decode` and `frame.read`. The contract checks four things:
+
+- The kernel accepts every daemon frame and packet. Its re-encoding reads back
+  as the same value.
+- The daemon reads every kernel frame type with its sequence, ack, kind, and
+  binary payload. The frame's value survives the daemon's decode and encode.
+- A daemon frame with a required field missing or mistyped, an unknown type, a
+  cut, or an oversized length is rejected by the kernel. The kernel does not
+  crash on it.
+- No packet a kernel never writes crashes the daemon's reader. Such packets
+  include truncation, wrong binary sizes, NaN, lone surrogates, deep nesting,
+  and trailing bytes.
+
+To add a contract, follow these steps:
+
+1. Give it a Gleam module under `apps/albedo/test/albedo/contract/`, with its
+   properties and its `ops`, and list both in `runner.gleam`.
+2. Add a Python module `test/contract/<name>.py` with `PYTHON_OPS` and its
+   strategies.
+3. Add a `test/contract/<name>_test.py` file for the Python-driven direction.
+
+Do not name a Gleam contract module `_test`. `gleam test` would then start the
+peers inside its build lock.
+
+## Discovery runs
+
+[test/discovery.sh](../test/discovery.sh) runs the property suites with fresh
+seeds and a large budget until a time budget runs out:
+`test/discovery.sh [seconds] [cases]`. The defaults are one hour and 2000 cases
+per property. The suites are `gleam test`, the workspace packages, the
+contracts, the renderer, the Python suites that import `hypothesis_profiles`,
+and the Go packages that import `property`. Each round sets one integer
+`ALBEDO_PROPERTY_SEED` for every suite. A failing suite's log stays under
+`/tmp/albedo-discovery/<start>/` with a `summary.txt` that names its seed. The
+gate does not run it. Turn each confirmed failure into a named regression test
+and a fix.
+
 ## Gate and resource limits
 
 [test/quick.sh](../test/quick.sh) runs formatting, type, lint, generated-code,

@@ -149,6 +149,13 @@ package's name, so the module `albedo_process/memo` is the atom
   [`albedo_web/etag`](../packages/albedo_web/src/albedo_web/etag.gleam) makes
   strong entity tags.
 
+One package holds test support. Name it under `[dev_dependencies]` only.
+
+- [`albedo_property`](../packages/albedo_property/src/albedo_property.gleam):
+  `run` checks a qcheck property under the repository's seed and budget
+  convention, and a failure names its seed with qcheck's shrunk value. See
+  [seeds and budgets](testing.md#seeds-and-budgets).
+
 Two packages hold albedo's outbound HTTP client.
 
 - [`albedo_http`](../packages/albedo_http/src/albedo_http.gleam): a streaming
@@ -502,6 +509,7 @@ albedo_http      -> albedo_protect, albedo_clock, albedo_bytes
 albedo_sse       -> albedo_bytes
 albedo_oauth     -> albedo_clock
 albedo_jwt       -> albedo_protect
+albedo_property  -> albedo_env, albedo_protect
 aws_sigv4           (none)
 aws_event_stream    (none)
 albedo_model     -> albedo_http, albedo_json, albedo_process, albedo_protect
