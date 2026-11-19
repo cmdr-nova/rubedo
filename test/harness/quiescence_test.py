@@ -21,6 +21,7 @@ import socket
 import sys
 import tempfile
 import threading
+from typing import cast
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -74,18 +75,18 @@ class Resources:
         return None
 
     def close(self, kind: str, slot: int, resource: object) -> None:
-        if kind == "thread":
-            gate, worker = resource  # type: ignore[misc]
+        if isinstance(resource, tuple):
+            gate, worker = cast(tuple[threading.Event, threading.Thread], resource)
             gate.set()
             worker.join()
-        elif kind == "socket":
-            resource.close()  # type: ignore[attr-defined]
-        elif kind == "timer":
-            resource.cancel()  # type: ignore[attr-defined]
-        elif kind == "task":
-            resource.cancel()  # type: ignore[attr-defined]
+        elif isinstance(resource, socket.socket):
+            resource.close()
+        elif isinstance(resource, asyncio.TimerHandle):
+            resource.cancel()
+        elif isinstance(resource, asyncio.Task):
+            resource.cancel()
             self.loop.run_until_complete(
-                asyncio.gather(resource, return_exceptions=True)  # type: ignore[arg-type]
+                asyncio.gather(resource, return_exceptions=True)
             )
         elif kind == "environment":
             del os.environ[f"ALBEDO_QUIESCENCE_TEST_{slot}"]
@@ -198,7 +199,7 @@ class PluginOwnershipTest(unittest.TestCase):
     def owned(self, kernel: Kernel) -> bool:
         done = kernel.execute(OWNED)
         self.assertEqual(done["status"], "ok", done)
-        return done["output"].strip() == "True"
+        return str(done["output"]).strip() == "True"
 
     def run_ok(self, kernel: Kernel, code: str) -> None:
         done = kernel.execute(code, timeout=60)
