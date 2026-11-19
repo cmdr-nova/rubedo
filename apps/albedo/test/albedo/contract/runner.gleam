@@ -1,0 +1,94 @@
+//// Entry points for `test/contract/run.py` (robot-docs/testing.md#cross-language-contracts).
+////
+//// `main` runs the Gleam-driven properties of every contract, each against
+//// one Python peer the run shares, then halts the VM with 0 when all pass.
+//// `ALBEDO_CONTRACTS`, a comma-separated list of contract names, selects
+//// some. `serve` answers the Python-driven properties' batches.
+////
+//// To add a contract, give it a module here with its properties and `ops`,
+//// and list both below. The module name is not `_test`, so `gleam test`
+//// does not start the Python peer.
+
+import albedo/contract/kernel_frames
+import albedo/contract/peer.{type Peer}
+import albedo_env
+import albedo_protect
+import gleam/dynamic/decode
+import gleam/erlang/atom
+import gleam/io
+import gleam/list
+import gleam/string
+
+fn properties() -> List(#(String, String, fn(Peer) -> Nil)) {
+  [
+    #(
+      kernel_frames.contract,
+      "the kernel reads every daemon packet",
+      kernel_frames.the_kernel_reads_every_daemon_packet,
+    ),
+    #(
+      kernel_frames.contract,
+      "the kernel refuses broken daemon frames",
+      kernel_frames.the_kernel_refuses_broken_daemon_frames,
+    ),
+  ]
+}
+
+fn ops() -> List(peer.Op) {
+  kernel_frames.ops()
+}
+
+pub fn main() -> Nil {
+  let selected = case albedo_env.get("ALBEDO_CONTRACTS") {
+    "" -> fn(_) { True }
+    names -> {
+      let names = string.split(names, ",")
+      fn(name) { list.contains(names, name) }
+    }
+  }
+  let python = peer.start()
+  let failed =
+    properties()
+    |> list.filter(fn(property) { selected(property.0) })
+    |> list.filter(fn(property) {
+      let #(contract, name, run) = property
+      case albedo_protect.rescue(fn() { run(python) }) {
+        Ok(Nil) -> {
+          io.println("ok      " <> contract <> ": " <> name)
+          False
+        }
+        Error(crash) -> {
+          let report =
+            decode.run(
+              crash.reason,
+              decode.at([atom.create("message")], decode.string),
+            )
+          io.println(
+            "FAILED  "
+            <> contract
+            <> ": "
+            <> name
+            <> "\n"
+            <> case report {
+              Ok(message) -> message
+              Error(_) -> albedo_protect.describe(crash.reason)
+            },
+          )
+          True
+        }
+      }
+    })
+  peer.stop(python)
+  halt(case failed {
+    [] -> 0
+    _ -> 1
+  })
+}
+
+pub fn serve() -> Nil {
+  peer.serve(ops())
+  halt(0)
+}
+
+@external(erlang, "erlang", "halt")
+fn halt(status: Int) -> Nil

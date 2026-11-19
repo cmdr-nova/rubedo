@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import base64
 import concurrent.futures
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -27,6 +26,9 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "test"))
+import beams  # noqa: E402
+
 FIXTURES = ROOT / "apps/albedo/test/fixtures/persisted-terms"
 
 READ = "fun(_) -> {error, nil} end"
@@ -76,17 +78,6 @@ LOAD_ALL = (
 )
 
 
-def ebins() -> list[str]:
-    # The gate's sealed snapshot when there is one: `gleam test` may be
-    # rebuilding build/dev while this runs.
-    snapshot = os.environ.get("ALBEDO_TEST_DAEMON")
-    root = Path(snapshot).parent if snapshot else ROOT / "apps/albedo/build/dev/erlang"
-    found = sorted(str(path) for path in root.glob("*/ebin"))
-    if not found:
-        raise RuntimeError(f"no compiled applications under {root}")
-    return found
-
-
 def fixtures() -> list[tuple[str, Path]]:
     found = [(path.parent.name, path) for path in sorted(FIXTURES.glob("*/*.etf"))]
     unknown = {family for family, _ in found} - DECODERS.keys()
@@ -113,7 +104,16 @@ def decode(family: str, fixture: Path, *, load_all: bool) -> str:
             " [deterministic]))), halt()."
         )
         result = subprocess.run(
-            ["erl", "+S", "2:2", "-noshell", "-pa", *ebins(), "-eval", expression],
+            [
+                "erl",
+                "+S",
+                "2:2",
+                "-noshell",
+                "-pa",
+                *beams.ebins(),
+                "-eval",
+                expression,
+            ],
             capture_output=True,
             text=True,
             timeout=120,

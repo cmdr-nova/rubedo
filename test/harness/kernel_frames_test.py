@@ -86,12 +86,12 @@ def daemon_frames() -> tuple[set[str], set[str]]:
     frame = (NATIVE / "frame.gleam").read_text()
     # frame.kind reads every kind the driver handles; ask_name names its asks.
     consumed |= set(re.findall(r'Some\("([a-z_]+)"\) ->', frame))
-    produced = set(re.findall(r'#\("type", json.string\("([a-z_]+)"\)\)', driver))
+    # wire.encode writes every frame the daemon sends.
+    wire = (NATIVE / "wire.gleam").read_text()
+    produced = set(re.findall(r'#\("type", json.string\("([a-z_]+)"\)\)', wire))
+    produced |= set(re.findall(r'typed\("([a-z_]+)"', wire))
     produced |= set(re.findall(r'^\s*\w+ -> "([a-z_]+)"$', frame, re.M))
-    produced |= set(re.findall(r'\\"type\\":\\"([a-z_]+)\\"', driver))
-    gleam = (ROOT / "apps/albedo/src/albedo/kernel.gleam").read_text()
-    produced |= set(re.findall(r'#\("type", json.string\("([a-z_]+)"\)\)', gleam))
-    produced |= set(re.findall(r'state\(kernel, "([a-z_]+)"', gleam))
+    produced |= set(re.findall(r'\\"type\\":\\"([a-z_]+)\\"', wire))
     return produced, consumed
 
 

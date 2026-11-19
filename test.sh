@@ -110,6 +110,9 @@ suite "lint rules" tools/lint/test.sh
 suite "python harness" python3 test/python_test_runner.py --jobs "$ALBEDO_TEST_HARNESS_JOBS" test/harness/*_test.py
 suite "go test" go -C cli test ./internal/... ./cmd/...
 suite "API contract" go -C cli/tools/apigen test .
+# Each wire format two languages share, both directions, batched through one
+# peer process per side (test/contract/run.py). It loads the snapshot's beams.
+suite "contracts" python3 test/contract/run.py
 suite "web client" node --test web/scripts/*.test.mjs
 # the Go e2e suite builds its own CLI and boots a hermetic daemon, so it must
 # never reuse a cached run. Bound parallel scenarios while the other suites run.

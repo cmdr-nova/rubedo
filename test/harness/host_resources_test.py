@@ -8,28 +8,19 @@ declarations a daemon does. Neither shows in a daemon scenario: every daemon
 installs before it does anything else.
 """
 
-import os
 from pathlib import Path
 import subprocess
+import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-
-
-def ebins() -> list[str]:
-    # The gate's sealed snapshot when there is one: `gleam test` may be
-    # rebuilding build/dev while this runs.
-    snapshot = os.environ.get("ALBEDO_TEST_DAEMON")
-    root = Path(snapshot).parent if snapshot else ROOT / "apps/albedo/build/dev/erlang"
-    found = sorted(str(path) for path in root.glob("*/ebin"))
-    if not found:
-        raise RuntimeError(f"no compiled applications under {root}")
-    return found
+sys.path.insert(0, str(ROOT / "test"))
+import beams  # noqa: E402
 
 
 def fresh_vm(expression: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["erl", "+S", "2:2", "-noshell", "-pa", *ebins(), "-eval", expression],
+        ["erl", "+S", "2:2", "-noshell", "-pa", *beams.ebins(), "-eval", expression],
         capture_output=True,
         text=True,
         timeout=120,

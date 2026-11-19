@@ -17,11 +17,11 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
+sys.path.insert(0, str(ROOT / "test"))
+import beams  # noqa: E402
 import albedo_capture  # noqa: E402
 from albedo_capture import PREVIEW, RETAIN, Capture  # noqa: E402
 from albedo_output import JobOutput, read_window  # noqa: E402
-
-EBIN = ROOT / "apps/albedo/build/dev/erlang/albedo/ebin"
 
 
 class Ended(JobOutput):
@@ -44,8 +44,7 @@ def erlang_windows(cases: list[dict]) -> list[object]:
         "io:put_chars(json:encode(Out)), halt()."
     )
     result = subprocess.run(
-        ["erl", "-noshell", "-pa", *map(str, EBIN.parent.parent.glob("*/ebin"))]
-        + ["-eval", script],
+        ["erl", "-noshell", "-pa", *beams.ebins()] + ["-eval", script],
         capture_output=True,
         text=True,
         check=True,
@@ -63,11 +62,8 @@ def outcome(read, capture: Capture) -> object:
 
 class SavedJobWindowTest(unittest.TestCase):
     def setUp(self):
-        if (
-            shutil.which("erl") is None
-            or not (EBIN / "albedo@kernel@job_window.beam").exists()
-        ):
-            self.skipTest("needs erl and a built daemon")
+        if shutil.which("erl") is None:
+            self.skipTest("needs erl")
         self.spills = tempfile.mkdtemp(prefix="saved-window-")
         self.addCleanup(shutil.rmtree, self.spills)
         previous = albedo_capture.SPILL_DIR

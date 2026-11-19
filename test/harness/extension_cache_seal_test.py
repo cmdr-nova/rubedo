@@ -10,14 +10,16 @@ build that was sealed once.
 """
 
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "test"))
+import beams  # noqa: E402
 
 # Every function in a term, through tuples, lists and maps.
 FUNCTIONS = (
@@ -29,18 +31,13 @@ FUNCTIONS = (
 )
 
 
-def applications() -> Path:
-    # The gate's sealed snapshot when there is one: `gleam test` may be
-    # rebuilding build/dev while this runs.
-    snapshot = os.environ.get("ALBEDO_TEST_DAEMON")
-    return Path(snapshot).parent if snapshot else ROOT / "apps/albedo/build/dev/erlang"
-
-
 class ExtensionCacheSealTest(unittest.TestCase):
     def setUp(self):
         self.out = Path(tempfile.mkdtemp(prefix="cache-seal-"))
         self.addCleanup(shutil.rmtree, self.out)
-        found = [app for app in applications().iterdir() if (app / "ebin").is_dir()]
+        found = [
+            app for app in beams.applications().iterdir() if (app / "ebin").is_dir()
+        ]
         self.assertIn("albedo_sdk", [app.name for app in found])
         for app in found:
             target = self.out / app.name

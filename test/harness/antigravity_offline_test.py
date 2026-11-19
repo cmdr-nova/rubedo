@@ -15,14 +15,8 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
 from antigravity_support import INFERENCE, compile_offline
 
-EBINS = [
-    str(path)
-    for path in sorted(
-        (Path(__file__).resolve().parents[2] / "apps/albedo/build/dev/erlang").glob(
-            "*/ebin"
-        )
-    )
-]
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "test"))
+import beams  # noqa: E402
 
 
 class AntigravityOfflineTests(unittest.TestCase):
@@ -91,7 +85,7 @@ class AntigravityOfflineTests(unittest.TestCase):
                     "+S",
                     "2:2",
                     "-pa",
-                    *EBINS,
+                    *beams.ebins(),
                     str(root),
                     "-noshell",
                     "-eval",
