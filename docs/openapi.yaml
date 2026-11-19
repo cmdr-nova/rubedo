@@ -1149,7 +1149,9 @@ paths:
 
         Session replay and tail validation match GET /sessions/{session_id} SSE.
 
-        Subscribing an existing key replaces that follow. after_seq accepts an
+        Subscribing an existing key releases that follow first, so a refused
+
+        replacement leaves the key without one. after_seq accepts an
 
         integer or its decimal string; tail defaults to 100 and is at most 200.
 
@@ -1165,7 +1167,9 @@ paths:
         {key,end:true}.
 
         Invalid commands and admission refusals send
-        {key,failure:{code,detail}};
+        {key,failure:{code,detail}}, which ends
+
+        the key like an end frame;
 
         malformed commands without a usable key use an empty key. Session
         failures

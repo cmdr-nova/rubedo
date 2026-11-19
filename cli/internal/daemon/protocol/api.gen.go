@@ -5885,13 +5885,15 @@ type ClientInterface interface {
 	// after_generation?,after_seq?}, {key,type:"sessions",scope:"roots"},
 	// {key,type:"stop"}, or {type:"ping"}. Keys contain 1 to 128 UTF-8 bytes.
 	// Session replay and tail validation match GET /sessions/{session_id} SSE.
-	// Subscribing an existing key replaces that follow. after_seq accepts an
+	// Subscribing an existing key releases that follow first, so a refused
+	// replacement leaves the key without one. after_seq accepts an
 	// integer or its decimal string; tail defaults to 100 and is at most 200.
 	// Server text frames are {key,batch:<unchanged SSE batch>}: session batches
 	// carry generation,cursor,events and optional snapshot; collection batches
 	// carry events. A successful send acknowledges its session cursor. A follow
 	// ending (including stop, deletion, failure or overflow) sends {key,end:true}.
-	// Invalid commands and admission refusals send {key,failure:{code,detail}};
+	// Invalid commands and admission refusals send {key,failure:{code,detail}}, which ends
+	// the key like an end frame;
 	// malformed commands without a usable key use an empty key. Session failures
 	// and collection overflow retain their SSE batch before the end frame.
 	// Ping replies and 15-second keepalives are {type:"pong"}. Commands are at
@@ -7859,13 +7861,15 @@ func (c *Client) CreateLogin(ctx context.Context, loginID UUIDv7, body CreateLog
 // after_generation?,after_seq?}, {key,type:"sessions",scope:"roots"},
 // {key,type:"stop"}, or {type:"ping"}. Keys contain 1 to 128 UTF-8 bytes.
 // Session replay and tail validation match GET /sessions/{session_id} SSE.
-// Subscribing an existing key replaces that follow. after_seq accepts an
+// Subscribing an existing key releases that follow first, so a refused
+// replacement leaves the key without one. after_seq accepts an
 // integer or its decimal string; tail defaults to 100 and is at most 200.
 // Server text frames are {key,batch:<unchanged SSE batch>}: session batches
 // carry generation,cursor,events and optional snapshot; collection batches
 // carry events. A successful send acknowledges its session cursor. A follow
 // ending (including stop, deletion, failure or overflow) sends {key,end:true}.
-// Invalid commands and admission refusals send {key,failure:{code,detail}};
+// Invalid commands and admission refusals send {key,failure:{code,detail}}, which ends
+// the key like an end frame;
 // malformed commands without a usable key use an empty key. Session failures
 // and collection overflow retain their SSE batch before the end frame.
 // Ping replies and 15-second keepalives are {type:"pong"}. Commands are at
