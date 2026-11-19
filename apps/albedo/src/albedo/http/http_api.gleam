@@ -112,6 +112,29 @@ pub fn bounded_catalog(
   |> result.map(fn(items) { list.map(items, fn(item) { item.1 }) })
 }
 
+/// A request body, and whether the client had already sent bytes past it.
+/// Those bytes are pipelined requests, which mist cannot keep for its next
+/// read, so the daemon answers this request and closes the connection.
+pub type Body {
+  Body(bytes: BitArray, pipelined: Bool)
+}
+
+/// A body of exactly `length` bytes, which the caller has checked against its
+/// limit. Mist reads a body it has buffered whole as everything after the
+/// head, so a buffer longer than the body is split here.
+pub fn read_fixed(
+  req: request.Request(mist.Connection),
+  length: Int,
+) -> Result(Body, mist.ReadError) {
+  case body_source(req.body) {
+    Ok(#(<<body:bytes-size(length), rest:bytes>>, _)) if rest != <<>> ->
+      Ok(Body(body, True))
+    _ ->
+      mist.read_body(req, length)
+      |> result.map(fn(read) { Body(read.body, False) })
+  }
+}
+
 /// A chunked request body of at most `limit` bytes. Mist 6's whole-body
 /// chunked reader does not enforce its byte limit, so this decodes the framing
 /// itself and refuses an oversized chunk before reading its payload. The whole
@@ -119,14 +142,14 @@ pub fn bounded_catalog(
 pub fn read_chunked(
   connection: mist.Connection,
   limit: Int,
-) -> Result(BitArray, mist.ReadError) {
-  case chunked_source(connection) {
+) -> Result(Body, mist.ReadError) {
+  case body_source(connection) {
     Error(Nil) -> Error(mist.MalformedBody)
     Ok(#(buffered, receive)) -> {
       let source = Source(receive, albedo_clock.monotonic_ms() + 15_000)
       case chunks(source, buffered, limit, []) {
-        Ok(#(body, <<>>)) -> Ok(body)
-        Ok(_) | Error(Malformed) -> Error(mist.MalformedBody)
+        Ok(#(body, rest)) -> Ok(Body(body, rest != <<>>))
+        Error(Malformed) -> Error(mist.MalformedBody)
         Error(TooLarge) -> Error(mist.ExcessBody)
       }
     }
@@ -352,8 +375,8 @@ fn erlang_binary_match(bytes: BitArray, pattern: BitArray) -> Dynamic
 
 /// The bytes mist buffered past the request head and a reader for more, for
 /// a request whose body mist has not started reading.
-@external(erlang, "albedo_http_api", "chunked_source")
-fn chunked_source(
+@external(erlang, "albedo_http_api", "body_source")
+fn body_source(
   connection: mist.Connection,
 ) -> Result(#(BitArray, fn(Int, Int) -> Result(BitArray, Dynamic)), Nil)
 

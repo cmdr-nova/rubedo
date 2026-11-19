@@ -561,31 +561,39 @@ fn admitted(
             Error(refusal) -> refusal
             Ok(length) -> {
               let read = case length {
-                Some(_) ->
-                  mist.read_body(req, admission.body_limit)
-                  |> result.map(fn(read) { read.body })
+                Some(length) -> http_api.read_fixed(req, length)
                 None -> {
                   use _ <- result.try(mist.stream(req))
                   http_api.read_chunked(req.body, admission.body_limit)
                 }
               }
               case read {
-                Ok(body) -> {
-                  let size = bit_array.byte_size(body)
-                  case length, compressed {
-                    Some(length), _ if size != length ->
-                      failure(400, "invalid_request", "invalid request body")
-                    _, False -> next(request.set_body(req, body))
-                    _, True ->
-                      case http_coding.decompress(body, admission.body_limit) {
-                        Ok(body) -> next(request.set_body(req, body))
-                        Error(_) ->
-                          failure(
-                            400,
-                            "invalid_request",
-                            "request body does not decode within its limit",
-                          )
-                      }
+                Ok(http_api.Body(bytes: body, pipelined:)) -> {
+                  let answer = {
+                    let size = bit_array.byte_size(body)
+                    case length, compressed {
+                      Some(length), _ if size != length ->
+                        failure(400, "invalid_request", "invalid request body")
+                      _, False -> next(request.set_body(req, body))
+                      _, True ->
+                        case
+                          http_coding.decompress(body, admission.body_limit)
+                        {
+                          Ok(body) -> next(request.set_body(req, body))
+                          Error(_) ->
+                            failure(
+                              400,
+                              "invalid_request",
+                              "request body does not decode within its limit",
+                            )
+                        }
+                    }
+                  }
+                  // The pipelined requests are gone with the bytes read past
+                  // this one, so the client must resend them on a new connection.
+                  case pipelined {
+                    True -> response.set_header(answer, "connection", "close")
+                    False -> answer
                   }
                 }
                 Error(mist.MalformedBody) ->
