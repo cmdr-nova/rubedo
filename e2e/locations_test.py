@@ -1,19 +1,18 @@
-"""Sessions at remote locations: `[user@]host:/abs/path` workspaces.
+"""Moving a session between a local and a remote location.
 
-A remote location is a stored key the daemon parses and labels without
-connecting to the host. These cover what a client sees: the canonical
-spelling and parsed `location`, rejected forms, and moving between local and
-remote. What needs
-the host itself (kernels, `~`, folders, project files) is
-remote_kernels_test.py, over a loopback ssh.
+The location grammar, canonical keys and refused spellings are checked by
+property in apps/albedo/test/albedo/workspace/location_test.gleam, and the
+CLI's pass-through of remote workspaces by cli/internal/app/workspace_test.go.
+What stays here is the move route's wiring: it stores the parsed, canonical
+location and refuses an unusable one. The session area replaces this with a
+session_workspace test and deletes the file.
 """
 
 import json
 import unittest
 import urllib.error
-import urllib.parse
 
-from harness import Albedo, exclusive, operation_id
+from harness import Albedo
 
 HOST = "albedo-e2e-nowhere"
 
@@ -27,23 +26,6 @@ class LocationsTest(unittest.TestCase):
         with self.app.api(path, body, **options) as response:
             return json.load(response)
 
-    def failure(self, path, body=None, **options):
-        with self.assertRaises(urllib.error.HTTPError) as caught:
-            self.api(path, body, **options)
-        return caught.exception.code, json.load(caught.exception)["detail"]
-
-    def create(self, workspace):
-        return self.api(
-            f"/sessions/{operation_id()}",
-            {
-                "kind": "new",
-                "workspace": workspace,
-                "provider_profile": self.app.profile,
-            },
-            method="PUT",
-            headers={"If-None-Match": "*"},
-        )
-
     def move(self, session, workspace):
         snapshot = self.api(f"/sessions/{session}?tail=0")
         resource = snapshot["configuration_resource"]
@@ -53,76 +35,6 @@ class LocationsTest(unittest.TestCase):
             method="POST",
             headers={"If-Match": resource["etag"]},
         )["session"]
-
-    def test_remote_workspace_is_stored_canonically_with_its_location(self):
-        created = self.create(f"mayer@{HOST}:/home/mayer//proj/./albedo/")
-        canonical = f"mayer@{HOST}:/home/mayer/proj/albedo"
-        self.assertEqual(created["workspace"], canonical)
-        location = created["location"]
-        self.assertEqual(
-            (location["host"], location["user"], location["path"]),
-            (HOST, "mayer", "/home/mayer/proj/albedo"),
-        )
-        query = urllib.parse.urlencode({"workspace": canonical})
-        listed = next(
-            s
-            for s in self.api("/sessions?" + query)["items"]
-            if s["id"] == created["id"]
-        )
-        self.assertEqual(listed["workspace"], canonical)
-
-        local = self.create(str(self.app.workspace))
-        self.assertEqual(local["workspace"], str(self.app.workspace))
-        self.assertEqual(
-            local["location"],
-            {
-                "host": None,
-                "user": None,
-                "path": str(self.app.workspace),
-                "label": None,
-            },
-        )
-
-    def test_remote_workspace_normalization_clamps_parent_segments_at_root(self):
-        created = self.create(f"{HOST}:/../../one//two/.././")
-        self.assertEqual(created["workspace"], f"{HOST}:/one")
-        self.assertEqual(created["location"]["path"], "/one")
-
-        root = self.create(f"{HOST}:/one/../../")
-        self.assertEqual(root["workspace"], f"{HOST}:/")
-        self.assertEqual(root["location"]["path"], "/")
-
-    # `albedo new` takes the active profile, which other tests on the shared
-    # daemon rewrite; a daemon of its own keeps that profile this fixture's.
-    # exclusive: CLI new depends on the active provider profile other fixtures rewrite
-    @exclusive
-    def test_the_cli_starts_a_remote_session_without_resolving_it_locally(self):
-        session = json.loads(self.app.cli("new", f"{HOST}:/srv/cli"))["session"]
-        listed = next(s for s in self.api("/sessions")["items"] if s["id"] == session)
-        self.assertEqual(listed["workspace"], f"{HOST}:/srv/cli")
-
-    def test_unusable_locations_are_rejected(self):
-        for workspace, said in (
-            (f"{HOST}:proj", "must be absolute"),
-            (f"{HOST}:", "must be absolute"),
-            ("-oProxyCommand=touch:/tmp", "not a valid host"),
-            (f"-l@{HOST}:/srv", "not a valid user"),
-            ("relative/path", "absolute path or host:/absolute/path"),
-            ("dir/with:colon", "absolute path or host:/absolute/path"),
-        ):
-            with self.subTest(workspace=workspace):
-                status, message = self.failure(
-                    f"/sessions/{operation_id()}",
-                    {
-                        "kind": "new",
-                        "workspace": workspace,
-                        "provider_profile": self.app.profile,
-                    },
-                    method="PUT",
-                    headers={"If-None-Match": "*"},
-                )
-                self.assertEqual(status, 400)
-                self.assertIn(said, message)
 
     def test_a_session_moves_to_a_remote_location_and_back(self):
         session = self.app.session()
