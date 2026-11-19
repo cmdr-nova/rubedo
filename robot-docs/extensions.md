@@ -635,8 +635,8 @@ are supported only from an older daemon to a newer one, and a move to an older
 daemon whose tables lack the column is refused at staging. See
 [moves between versions](workspaces.md#moves-between-versions). Settle an
 owner's imported rows in its transfer adapter's `activate`, which runs as the
-import goes live. `schedule` reads its first 25 due jobs and reads again without
-any importing session's, so those jobs never crowd out others.
+import goes live. `schedule` reads every due job and leaves out any importing
+session's, so neither those jobs nor ones a tick leaves due crowd out others.
 
 The host gives each extension a
 [`storage.Storage`](../packages/albedo_sdk/src/albedo_sdk/storage.gleam) handle
