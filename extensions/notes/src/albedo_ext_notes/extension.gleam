@@ -178,20 +178,41 @@ fn refresh(
 }
 
 /// What the strategy took out of the request: `history` without the verbatim
-/// tail it kept, which is the longest run of history that ends `kept`. The
-/// cut moves forward to a user message, so a unit is never split.
+/// tail it kept, which is the longest run of history that ends `kept`. A
+/// projection may rewrite the newest input (an elided image, a repaired
+/// replay), so that one counts as kept when the rest of the tail matches
+/// before it. The cut moves forward to a user message, so a unit is never
+/// split: a strategy that kept nothing, or kept no user message, evicted the
+/// whole history.
 fn evicted_prefix(
   history: List(types.Input),
   kept: List(types.Input),
 ) -> List(types.Input) {
-  let shared = compaction.common_suffix(history, kept)
-  let #(before, tail) = list.split(history, list.length(history) - shared)
+  let #(before, tail) =
+    list.split(history, list.length(history) - kept_tail(history, kept))
   let #(partial, units) =
     list.split_while(tail, fn(input) { !compaction.is_user(input) })
   case units {
-    [] -> []
+    [] -> history
     _ -> list.append(before, partial)
   }
+}
+
+/// How many of `history`'s newest inputs `kept` ends with, the newest one
+/// counted when only a projection's rewrite of it differs.
+fn kept_tail(history: List(types.Input), kept: List(types.Input)) -> Int {
+  case compaction.common_suffix(history, kept) {
+    0 ->
+      case compaction.common_suffix(drop_last(history), drop_last(kept)) {
+        0 -> 0
+        matched -> matched + 1
+      }
+    matched -> matched
+  }
+}
+
+fn drop_last(inputs: List(a)) -> List(a) {
+  list.take(inputs, list.length(inputs) - 1)
 }
 
 /// The notes rewritten from the previous ones and `fresh`. While the

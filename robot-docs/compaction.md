@@ -209,7 +209,11 @@ Consumers must handle failure as well as progress. A compacted request is a
 projection, not a replacement for the durable transcript.
 
 The [notes layer](../extensions/notes/src/albedo_ext_notes/extension.gleam) can
-rewrite notes when newly evicted history extends beyond its saved cut. A
+rewrite notes when newly evicted history extends beyond its saved cut. The
+evicted history is what the strategy's kept tail does not match, counting a
+newest input the projection rewrote as kept, and moved forward to a user
+message. A strategy that kept nothing, or kept no user message, evicted the
+whole history, so a compaction never leaves the notes silently unwritten. A
 summarizer failure keeps the previous notes and adds a failure observation.
 Configuration, storage reads, or saving rewritten notes can still fail
 preparation after the strategy commits.
