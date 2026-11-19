@@ -54,7 +54,16 @@ COALESCE = {"mirror": "handle", "trace": "id", "jobs": None, "cells": None}
 
 
 def encode(value: object) -> bytes:
-    return json.dumps(value, ensure_ascii=True, separators=(",", ":")).encode()
+    """`value` as JSON the daemon can read.
+
+    The daemon reads frames with OTP's `json`, which refuses NaN, Infinity and
+    the escape of a lone surrogate, and it abandons a kernel whose frame it
+    cannot read. Those raise ValueError here instead, before the frame is
+    sequenced: a NaN through `allow_nan`, a lone surrogate when the text is
+    encoded as UTF-8.
+    """
+    text = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    return text.encode()
 
 
 def envelope(seq: int, ack: int, frame: bytes) -> bytes:

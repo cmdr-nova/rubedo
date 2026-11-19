@@ -508,8 +508,9 @@ async def _host(method: str, args: dict[str, object]) -> object:
     key = secrets.token_hex(16)
     future: asyncio.Future[albedo_api.HostReply] = LOOP.create_future()
     PENDING[key] = future
-    send({"type": "call", "id": key, "method": method, "args": args})
     try:
+        # Arguments the daemon could not read raise ValueError here.
+        send({"type": "call", "id": key, "method": method, "args": args})
         answer = await future
     finally:
         _ = PENDING.pop(key, None)
@@ -526,8 +527,8 @@ def host_now(method: str, args: dict[str, object]) -> object:
     arrived = threading.Event()
     answers: list[albedo_api.HostReply] = []
     WAITING[key] = (arrived, answers)
-    send({"type": "call", "id": key, "method": method, "args": args})
     try:
+        send({"type": "call", "id": key, "method": method, "args": args})
         if not arrived.wait(HOST_NOW_TIMEOUT):
             raise WorkError(
                 "timeout", f"{method} had no answer within {HOST_NOW_TIMEOUT:.0f}s"

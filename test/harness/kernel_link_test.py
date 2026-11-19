@@ -98,6 +98,38 @@ class OutboxTest(unittest.TestCase):
         self.assertEqual(book.external_jobs, [])
 
 
+class UnreadableFrameTest(unittest.TestCase):
+    """The daemon reads frames with OTP's `json`, which refuses NaN, Infinity
+    and a string escape of a lone surrogate, and the driver abandons a kernel
+    whose frame it cannot read. A host call whose arguments hold one, such as a
+    path decoded with surrogateescape, must fail that call instead."""
+
+    UNREADABLE = [
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        b"/tmp/\xff".decode("utf-8", "surrogateescape"),
+    ]
+
+    def test_the_encoder_refuses_what_the_daemon_cannot_read(self):
+        for value in self.UNREADABLE:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                albedo_link.encode({"type": "call", "id": "c", "args": {"x": value}})
+
+    def test_a_refused_frame_leaves_the_outbox_unchanged(self):
+        outbox = albedo_link.Outbox()
+        outbox.add({"type": "call", "id": "a"})
+        with self.assertRaises(ValueError):
+            outbox.add({"type": "call", "id": "b", "args": {"x": float("nan")}})
+        seq, _ = outbox.add({"type": "call", "id": "c"})
+        self.assertEqual(seq, 2)
+        self.assertEqual([seq for seq, _, _ in outbox.pending()], [1, 2])
+
+    def test_text_outside_ascii_still_crosses(self):
+        frame = {"type": "call", "id": "c", "args": {"x": "é\u2028😀"}}
+        self.assertEqual(json.loads(albedo_link.encode(frame)), frame)
+
+
 class SocketLinkTest(unittest.TestCase):
     def setUp(self):
         self.run_dir = tempfile.mkdtemp(prefix="link-")
