@@ -179,6 +179,11 @@
         (c.home.activation ? albedoHome)
         (
           if isLinux
+          then lib.any (lib.hasSuffix ":/run/current-system/sw/bin\"") c.systemd.user.services.albedo-web.Service.Environment
+          else lib.hasSuffix ":/run/current-system/sw/bin" c.launchd.agents.albedo-web.config.EnvironmentVariables.PATH
+        )
+        (
+          if isLinux
           then lib.hasSuffix "\"4317\"" (lib.concatStringsSep " " c.systemd.user.services.albedo-web.Service.ExecStart)
           else lib.last c.launchd.agents.albedo-web.config.ProgramArguments == "4317"
         )

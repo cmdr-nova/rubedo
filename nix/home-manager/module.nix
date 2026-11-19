@@ -149,6 +149,7 @@
     ALBEDO_HOME = albedoHome;
     PATH = servicePath;
   };
+  webEnvironment = environment // {PATH = "${servicePath}:/run/current-system/sw/bin";};
   # systemd and the CLI's unit renderer reject newlines and NUL in service values.
   homeHasControlCharacters = builtins.match ".*[[:cntrl:]].*" albedoHome != null;
   logPath = "${albedoHome}/daemon.log";
@@ -312,7 +313,7 @@ in {
         Service = {
           Type = "exec";
           ExecStart = ":" + lib.concatMapStringsSep " " quoteSystemdWord webArgs;
-          Environment = lib.mapAttrsToList (name: value: quoteSystemdWord "${name}=${value}") environment;
+          Environment = lib.mapAttrsToList (name: value: quoteSystemdWord "${name}=${value}") webEnvironment;
           Restart = "on-failure";
           RestartSec = 3;
           KillMode = "process";
@@ -328,7 +329,7 @@ in {
         config = {
           Label = "systems.albedo.web";
           ProgramArguments = webArgs;
-          EnvironmentVariables = environment;
+          EnvironmentVariables = webEnvironment;
           RunAtLoad = true;
           KeepAlive.SuccessfulExit = false;
           AbandonProcessGroup = true;
