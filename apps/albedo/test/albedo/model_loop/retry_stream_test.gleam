@@ -221,14 +221,14 @@ fn drain(effects: Subject(Effect), acc: List(Effect)) -> List(Effect) {
   }
 }
 
-pub fn the_retry_ladder_follows_its_documented_policy_test() {
+pub fn the_retry_ladder_follows_its_documented_policy_test() -> Nil {
   use case_ <- albedo_property.run(500, case_())
   assert run(case_) == model(case_)
 }
 
 /// A provider that never answers gets the whole ladder: eight attempts and
 /// seven doubling waits, about 32 s.
-pub fn a_provider_that_never_answers_gets_eight_attempts_test() {
+pub fn a_provider_that_never_answers_gets_eight_attempts_test() -> Nil {
   let silent = Fails(types.Timeout(types.AwaitingHeaders, 1000), Nothing)
   let #(effects, outcome) = run(Case(list.repeat(silent, 9), 1, 0, 0))
   assert outcome == Failed(types.Timeout(types.AwaitingHeaders, 1000))
@@ -252,7 +252,7 @@ fn is_ran(effect: Effect) -> Bool {
 
 /// A call the provider accepted and then went silent on is sent once more,
 /// and a salvaged broken stream in between keeps that budget spent.
-pub fn a_silent_accepted_call_is_retried_once_across_a_salvage_test() {
+pub fn a_silent_accepted_call_is_retried_once_across_a_salvage_test() -> Nil {
   let silent = Fails(types.Timeout(types.AwaitingFirstEvent, 1000), Nothing)
   let broken = Fails(types.UnexpectedEnd, Kept)
   let #(_, outcome) = run(Case([silent, broken], 1, 0, 0))

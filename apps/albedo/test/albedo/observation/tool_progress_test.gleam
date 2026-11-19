@@ -360,7 +360,7 @@ fn stream_call(
   #(projection, list.reverse(published))
 }
 
-pub fn preview_matches_decoded_arguments_however_they_are_split_test() {
+pub fn preview_matches_decoded_arguments_however_they_are_split_test() -> Nil {
   let generator = qcheck.tuple2(document(), cuts())
   use #(document, cuts) <- albedo_property.run(300, generator)
   let arguments = serialize(document)
@@ -378,7 +378,7 @@ pub fn preview_matches_decoded_arguments_however_they_are_split_test() {
 
 /// Every watcher of a session reads the one projection the actor keeps, so
 /// its memory must stay bounded however long the arguments grow.
-pub fn projection_memory_is_bounded_by_the_window_test() {
+pub fn projection_memory_is_bounded_by_the_window_test() -> Nil {
   let line = "# " <> string.repeat("x", 1000) <> "\\n"
   let projection_after = fn(lines) {
     let arguments =
@@ -397,7 +397,7 @@ pub fn projection_memory_is_bounded_by_the_window_test() {
 @external(erlang, "erts_debug", "flat_size")
 fn flat_size(term: a) -> Int
 
-pub fn escaped_keys_and_deep_nesting_disable_the_preview_test() {
+pub fn escaped_keys_and_deep_nesting_disable_the_preview_test() -> Nil {
   // An escaped key, or nesting deeper than 64 levels counting the argument
   // object itself, is outside the scanner's subset. Up to 64 levels, the
   // preview must survive.
@@ -616,7 +616,19 @@ fn apply(
         dict.has_key(model.calls, index) || dict.size(model.calls) < max_calls
       {
         True -> track(model, index, call)
-        False -> model
+        // A call that starts running past the limit disables previews for
+        // the attempt and is still tracked.
+        False ->
+          track(
+            Model(
+              ..model,
+              enabled: False,
+              calls: dict.new(),
+              expected: dict.new(),
+            ),
+            index,
+            call,
+          )
       }
       #(#(update.projection, model), update.snapshot)
     }
@@ -658,7 +670,7 @@ fn model_snapshots(model: Model) -> List(Snapshot) {
   |> list.map(fn(entry) { entry.1 })
 }
 
-pub fn interleaved_calls_keep_their_identity_and_previews_test() {
+pub fn interleaved_calls_keep_their_identity_and_previews_test() -> Nil {
   // Up to 40 call indexes and rare retries, so many histories pass the
   // 32-call limit.
   let generator =
@@ -676,13 +688,7 @@ pub fn interleaved_calls_keep_their_identity_and_previews_test() {
       // The first appearance and the start of execution publish at once.
       case op, snapshot {
         Run(index), Some(published) -> {
-          // CURRENT BEHAVIOR, suspected defect: with 32 calls tracked, a new
-          // call that starts running still publishes a running snapshot, but
-          // the projection does not track it, so no later snapshot, reset, or
-          // finish mentions it again.
-          let call =
-            dict.get(model.calls, index)
-            |> result_or(ModelCall(0, Running, native_id(index)))
+          let assert Ok(call) = dict.get(model.calls, index)
           assert published == expected_snapshot(index, call, model.attempt)
         }
         Run(_), None -> panic as "running published nothing"
@@ -691,4 +697,42 @@ pub fn interleaved_calls_keep_their_identity_and_previews_test() {
       state
     })
   Nil
+}
+
+/// With 32 calls already generating, a further call that starts running was
+/// published but not tracked, so a client attaching later never saw it while
+/// live subscribers kept its row.
+pub fn a_running_call_past_the_limit_stays_tracked_test() -> Nil {
+  let projection =
+    list.fold(list.repeat(Nil, 32), #(tool_progress.new(), 0), fn(acc, _) {
+      let #(projection, index) = acc
+      let update =
+        tool_progress.update(
+          projection,
+          generation: "g",
+          run_id: "r",
+          step: 1,
+          attempt: 1,
+          output_index: index,
+          incoming_name: "python",
+          fragment: "{\"code\":\"print(" <> int.to_string(index) <> ")",
+        )
+      #(update.projection, index + 1)
+    }).0
+  let update =
+    tool_progress.running(
+      projection,
+      generation: "g",
+      run_id: "r",
+      step: 1,
+      attempt: 1,
+      output_index: 32,
+      tool_call_id: "call-32",
+      name: "python",
+    )
+  let assert Some(published) = update.snapshot
+  assert tool_progress.snapshots(update.projection) == [published]
+  // The 32 generating previews it displaced are cleared, as on overflow.
+  assert update.invalidates_progress
+  assert !tool_progress.enabled(update.projection)
 }
