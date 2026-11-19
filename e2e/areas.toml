@@ -114,7 +114,6 @@
   "prompt_test.py",
 ]
 "apps/albedo/src/albedo/transfer/codec.gleam" = [
-  "transfer_test.py",
   "transfer_activation_test.py",
   "move_versions_test.py",
 ]
@@ -263,7 +262,6 @@
   "python_test.py",
 ]
 "apps/albedo/src/albedo/kernel/transfer.gleam" = [
-  "transfer_test.py",
   "transfer_activation_test.py",
   "move_test.py",
   "move_forward_test.py",
@@ -292,7 +290,6 @@
   "acp_daemon_test.py",
 ]
 "apps/albedo/src/albedo/http/http_moves.gleam" = [
-  "transfer_test.py",
   "transfer_activation_test.py",
   "move_test.py",
   "move_forward_test.py",
@@ -402,7 +399,6 @@
   "lifecycle_test.py",
 ]
 "apps/albedo/src/albedo/transfer/*" = [
-  "transfer_test.py",
   "transfer_activation_test.py",
   "move_test.py",
   "move_forward_test.py",
@@ -499,7 +495,6 @@
 "python/albedo_plugins/proxy.py" = ["discord_test.py", "browser_test.py"]
 # The adapter contract every owner declares what a move carries through.
 "packages/albedo_sdk/src/albedo_sdk/transfer.gleam" = [
-  "transfer_test.py",
   "transfer_activation_test.py",
   "move_test.py",
   "move_forward_test.py",
@@ -508,7 +503,6 @@
 ]
 # What a transfer carries, and the reference build moves are checked against.
 "extensions/*/src/albedo_ext_*/transfer.gleam" = [
-  "transfer_test.py",
   "transfer_activation_test.py",
   "move_test.py",
   "move_forward_test.py",
@@ -518,7 +512,6 @@
 "test/reference-daemon.sh" = ["move_versions_test.py", "downgrade_test.py"]
 "e2e/reference_support.py" = ["move_versions_test.py", "downgrade_test.py"]
 "e2e/_transfer_support.py" = [
-  "transfer_test.py",
   "transfer_activation_test.py",
   "checklist_test.py",
   "move_test.py",
@@ -564,7 +557,6 @@
   "skills_test.py",
   "prompt_test.py",
   "folders_test.py",
-  "transfer_test.py",
   "mcp_test.py",
   "python_test.py",
 ]
