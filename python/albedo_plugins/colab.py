@@ -23,6 +23,15 @@ from albedo_plugins import proxy as albedo_proxy
 import albedo_ssh
 from albedo_api import Host, PythonApi, Record
 from albedo_plugins.remote import RemoteError, remote
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    TypeAdapter,
+    ValidationError,
+)
 
 API_BASE = "https://colab.research.google.com"
 CONNECT_TIMEOUT = 60.0
@@ -117,6 +126,92 @@ class ColabStatus(Record):
     __repr__ = __str__
 
 
+class _RuntimeProxyInfo(BaseModel):
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+
+    url: str | None = None
+    token: SecretStr | None = None
+    token_expires_in: int | None = Field(
+        default=None,
+        validation_alias=AliasChoices("tokenExpiresInSeconds", "token_expires_in"),
+    )
+
+
+class _AssignmentPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+
+    endpoint: str | None = None
+    id: str | None = None
+    name: str | None = None
+    variant: str = "GPU"
+    accelerator: str | None = None
+    shape: str = "standard"
+    status: str = "active"
+    runtime_proxy_info: _RuntimeProxyInfo | None = Field(
+        default=None,
+        validation_alias=AliasChoices("runtimeProxyInfo", "runtime_proxy_info"),
+    )
+
+
+class _AssignmentsPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+
+    assignments: list[_AssignmentPayload]
+
+
+_AssignmentListAdapter: TypeAdapter[list[_AssignmentPayload]] = TypeAdapter(
+    list[_AssignmentPayload]
+)
+
+
+def _format_loc(loc: tuple[Any, ...]) -> str:
+    text = ""
+    for part in loc:
+        if isinstance(part, int):
+            text += f"[{part}]"
+        else:
+            text += f".{part}" if text else str(part)
+    return text or "assignment"
+
+
+def _validation_error(
+    error: ValidationError, context: str, prefix: tuple[Any, ...] = ()
+) -> ColabError:
+    # Never include input values or context: they may carry the proxy token.
+    details = "; ".join(
+        f"{_format_loc(prefix + tuple(err['loc']))}: {err['msg']}"
+        for err in error.errors(
+            include_url=False, include_context=False, include_input=False
+        )
+    )
+    return ColabError(f"invalid {context}: {details}")
+
+
+def _instance_from_payload(
+    payload: _AssignmentPayload, raw: dict[str, Any], *, location: str = "endpoint"
+) -> ColabInstance:
+    endpoint = payload.endpoint or payload.id or ""
+    if not endpoint:
+        raise ColabError(
+            f"invalid Colab assignment: {location}: Field required "
+            "(provide 'endpoint' or its alias 'id')"
+        )
+    proxy = payload.runtime_proxy_info
+    return ColabInstance(
+        id=endpoint,
+        endpoint=endpoint,
+        name=payload.name,
+        variant=payload.variant,
+        accelerator=payload.accelerator,
+        shape=payload.shape,
+        status=payload.status,
+        url=proxy.url if proxy else None,
+        token=proxy.token.get_secret_value() if proxy and proxy.token else None,
+        token_expires_in=proxy.token_expires_in if proxy else None,
+        raw=raw,
+    )
+
+
 host_call: Host | None = None
 HostErrorType: type[Exception] = Exception
 
@@ -205,22 +300,48 @@ async def _request(
 
 
 def _parse_instance(item: dict[str, Any]) -> ColabInstance:
-    endpoint = str(item.get("endpoint") or item.get("id") or "")
-    proxy = item.get("runtimeProxyInfo")
-    if not isinstance(proxy, dict):
-        proxy = {}
-    return ColabInstance(
-        id=endpoint,
-        endpoint=endpoint,
-        name=item.get("name"),
-        variant=item.get("variant", "GPU"),
-        accelerator=item.get("accelerator"),
-        shape=item.get("shape", "standard"),
-        status=item.get("status", "active"),
-        url=proxy.get("url"),
-        token=proxy.get("token"),
-        token_expires_in=proxy.get("tokenExpiresInSeconds"),
-        raw=item,
+    if not isinstance(item, dict):
+        raise ColabError(
+            "invalid Colab assignment: assignment: Input should be a valid object"
+        )
+    try:
+        payload = _AssignmentPayload.model_validate(item)
+    except ValidationError as error:
+        raise _validation_error(error, "Colab assignment") from None
+    return _instance_from_payload(payload, item)
+
+
+def _parse_assignments(data: Any) -> list[ColabInstance]:
+    if isinstance(data, dict):
+        try:
+            envelope = _AssignmentsPayload.model_validate(data)
+        except ValidationError as error:
+            raise _validation_error(error, "Colab assignments response") from None
+        raw_items = data["assignments"]
+        return [
+            _instance_from_payload(
+                payload, raw, location=f"assignments[{index}].endpoint"
+            )
+            for index, (payload, raw) in enumerate(
+                zip(envelope.assignments, raw_items, strict=True)
+            )
+        ]
+    if isinstance(data, list):
+        try:
+            payloads = _AssignmentListAdapter.validate_python(data)
+        except ValidationError as error:
+            raise _validation_error(
+                error, "Colab assignments response", prefix=("assignments",)
+            ) from None
+        return [
+            _instance_from_payload(
+                payload, raw, location=f"assignments[{index}].endpoint"
+            )
+            for index, (payload, raw) in enumerate(zip(payloads, data, strict=True))
+        ]
+    raise ColabError(
+        "invalid Colab assignments response: assignments: "
+        "Input should be a valid object with an 'assignments' list or a list"
     )
 
 
@@ -235,10 +356,7 @@ def _find(candidates: list[ColabInstance], ref: str | ColabInstance) -> ColabIns
 async def instances() -> list[ColabInstance]:
     """Active Google Colab runtimes."""
     data = await _request("GET", "/tun/m/assignments", query={"authuser": "0"})
-    items = data.get("assignments") if isinstance(data, dict) else data
-    if not isinstance(items, list):
-        return []
-    return [_parse_instance(item) for item in items if isinstance(item, dict)]
+    return _parse_assignments(data)
 
 
 async def status(id: str | None = None) -> ColabStatus | ColabInstance:
@@ -305,9 +423,15 @@ async def launch(
             timeout=timeout,
         )
     if not isinstance(answer, dict):
-        raise ColabError(f"unexpected response from Colab assign: {answer}")
+        raise ColabError(
+            "invalid Colab assignment: assignment: Input should be a valid object"
+        )
 
     assignment = answer.get("assignment", answer)
+    if not isinstance(assignment, dict):
+        raise ColabError(
+            "invalid Colab assignment: assignment: Input should be a valid object"
+        )
     assignment.setdefault("variant", kind)
     if accelerator:
         assignment.setdefault("accelerator", accelerator)

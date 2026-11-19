@@ -2926,7 +2926,6 @@ def main() -> None:
                 0o600,
             )
             faulthandler.enable(DEATH_FD)
-    _ = albedo_memory.install()
     _ = signal.signal(signal.SIGINT, interrupt)
     _ = signal.signal(signal.SIGTERM, fatal_signal)
     _ = signal.signal(signal.SIGHUP, fatal_signal)
@@ -2973,6 +2972,12 @@ def main() -> None:
         flush(5.0)
         die()
         return
+    # Set the allocation limit only now: it is measured from the current
+    # address space, and plugin imports (Pydantic through a plugin, the
+    # protocol adapters on the first frame) grow that space after startup.
+    # Measured earlier, the limit left a cell no room for its own imports
+    # and a worker thread's stack on top of the memory it allocates.
+    _ = albedo_memory.install()
     # Match an interactive Python session only after loading trusted plugins.
     sys.path[0] = ""
     # Plugin bindings and session objects are rebuilt on every start, never saved.

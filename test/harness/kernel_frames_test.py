@@ -137,21 +137,15 @@ class KernelFramesTest(unittest.TestCase):
                     handled |= strings(value)
         # state_reply treats the non-snapshot branch as restore.
         self.assertEqual(handled, incoming - {"restore"})
-        protocol = ast.parse((PYTHON / "albedo_protocol.py").read_text())
-        parser = next(
-            node
-            for node in protocol.body
-            if isinstance(node, ast.FunctionDef) and node.name == "parse_incoming"
+        # Inbound validation is the discriminated union over `Incoming`
+        # itself, so its members cannot drift from the types above.
+        protocol = (PYTHON / "albedo_protocol.py").read_text()
+        self.assertRegex(
+            protocol, r'Annotated\[Incoming, Field\(discriminator="type"\)\]'
         )
-        whitelist = next(
-            node.comparators[0]
-            for node in ast.walk(parser)
-            if isinstance(node, ast.Compare)
-            and isinstance(node.left, ast.Name)
-            and node.left.id == "kind"
-            and isinstance(node.ops[0], ast.NotIn)
+        self.assertRegex(
+            protocol, r'Annotated\[_RemoteWire, Field\(discriminator="type"\)\]'
         )
-        self.assertEqual(strings(whitelist), incoming)
 
     def test_daemon_consumers_have_python_types(self):
         _, outgoing = typed_frames()

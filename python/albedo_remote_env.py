@@ -16,14 +16,15 @@ from typing import Literal
 
 Source = Literal["host", "managed"]
 
-# The locked dill dependency must load from the prepared environment. The
+# The locked dependencies must load from the prepared environment. The
 # interpreter can otherwise start after its venv or installed files are lost.
 _CHECK = (
-    "from pathlib import Path; import sys, dill; "
+    "from pathlib import Path; import sys, dill, pydantic; "
     "prefix = Path(sys.prefix).resolve(); "
     "assert prefix == Path(sys.argv[1]); "
     # uv may link a wheel from its cache. Check where Python found the module.
-    "assert Path(dill.__file__).is_relative_to(prefix)"
+    "assert Path(dill.__file__).is_relative_to(prefix); "
+    "assert Path(pydantic.__file__).is_relative_to(prefix)"
 )
 
 

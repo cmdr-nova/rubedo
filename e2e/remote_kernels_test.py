@@ -40,7 +40,7 @@ from harness import (
 )
 
 from image_limits_test import png
-from kernel_support import editable_daemon
+from kernel_support import MARKER, editable_daemon
 
 
 FAKE_SSH = """#!/bin/sh
@@ -216,8 +216,8 @@ HOLD = "hold = run('sleep', '120')\n"
 class RemoteKernelTests(unittest.TestCase):
     bootstrap: Path
     gather_down: Path
-    bridge_source: str
-    legacy_bridge: Path
+    legacy_source: str
+    legacy_bundle_file: Path
     writer: Path
     current_writer: str
     uv_down: Path
@@ -505,6 +505,33 @@ class RemoteKernelTests(unittest.TestCase):
         )
         self.assertEqual(result["status"], "ok", result)
         self.assertEqual(result["value"], repr(("project import", str(ambient))))
+
+    def test_remote_kernel_bundled_pydantic_v2_is_available_in_cells(self) -> None:
+        session = self.create(f"fakehost:{self.project}")["id"]
+        result = self.cell(
+            session,
+            "import sys\n"
+            "from pathlib import Path\n"
+            "import pydantic\n"
+            "from pydantic import BaseModel, Field, ValidationError\n"
+            "assert pydantic.VERSION.startswith('2.'), pydantic.VERSION\n"
+            "assert Path(pydantic.__file__).is_relative_to(Path(sys.prefix).resolve()), pydantic.__file__\n"
+            "class Item(BaseModel):\n"
+            "    name: str\n"
+            "    count: int = Field(ge=0)\n"
+            "item = Item(name='widget', count='3')\n"
+            "print(item.model_dump_json())\n"
+            "try:\n"
+            "    Item(name='x', count=-1)\n"
+            "except ValidationError as error:\n"
+            "    print('validation:', error.errors()[0]['type'])",
+        )
+        self.assertEqual(result["status"], "ok", result)
+        self.assertIn('{"name":"widget","count":3}', result["output"])
+        self.assertIn("validation: greater_than_equal", result["output"])
+        reused = self.cell(session, "print(item.name, item.count)")
+        self.assertEqual(reused["status"], "ok", reused)
+        self.assertIn("widget 3", reused["output"])
 
     def test_pipeline_outcomes_include_failed_upstream_stages(self):
         session = self.create(str(self.app.workspace))["id"]
@@ -930,26 +957,25 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         def prepare_legacy(app):
             launcher, bundle = editable_daemon(app.root)
             app.env["ALBEDO_DAEMON"] = str(launcher)
-            # Before remote environments, the bridge launched the kernel with
-            # the host interpreter. Keep the same wire protocol and record.
-            bridge = bundle / "albedo_bridge.py"
-            self.bridge_source = bridge.read_text()
-            bridge.write_text(
-                self.bridge_source.replace(
-                    'if __name__ == "__main__":',
-                    'if __name__ == "__main__":\n'
-                    "    import shutil\n"
-                    "    albedo_proc.named_python = lambda *_: shutil.which('python3')",
-                )
-            )
-            self.legacy_bridge = bridge
+            # The staged bundle carries a marker the daemon's bundle is
+            # restored without below, so the surviving kernel's build is an
+            # older one the daemon will try (and fail) to replace.
+            self.legacy_bundle_file = bundle / "albedo_bundle.py"
+            self.legacy_source = self.legacy_bundle_file.read_text()
+            with self.legacy_bundle_file.open("a") as source:
+                source.write(MARKER)
 
+        # A legacy kernel is old code already running when a new daemon
+        # arrives: it has no prepared environment and no recorded launch.
+        # Launching the *current* kernel on the bare host interpreter does
+        # not simulate that (its first frame needs the managed environment's
+        # Pydantic), so start a normal kernel here and manufacture the
+        # legacy record shape below, before the crash restart.
         self.app.restart(prepare=prepare_legacy)
         session = self.create(f"fakehost:{self.project}")["id"]
         first = self.cell(
             session,
-            HOLD + "import os, sys\nassert sys.prefix == sys.base_prefix\n"
-            "survivor = 41\nos.getpid()",
+            HOLD + "import os\nsurvivor = 41\nos.getpid()",
         )
         self.assertEqual(first["status"], "ok", first)
         staged = self.remote_home / ".albedo-remote"
@@ -957,7 +983,12 @@ print('live spill pages, disk failures, atomic saves, and pruning verified')
         (run_dir,) = (staged / "run").iterdir()
 
         def deny_provisioning(_app):
-            self.legacy_bridge.write_text(self.bridge_source)
+            # The legacy shape: no prepared environment to reuse and no
+            # recorded launch to reattach through, and provisioning a new
+            # environment is refused (the fixture uv release is down). The
+            # surviving kernel must still be reached by the host-only
+            # bridge helpers, which run on the host's bare `python3`.
+            self.legacy_bundle_file.write_text(self.legacy_source)
             shutil.rmtree(legacy_environment)
             (run_dir / "bridge-launch").unlink(missing_ok=True)
             self.uv_down.touch()

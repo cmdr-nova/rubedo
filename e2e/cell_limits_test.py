@@ -209,17 +209,21 @@ while True:
 # a private anonymous mapping, not a bytearray: bytearray(n) zero-fills, so the
 # cap could interrupt the cell before any thread held it, and a shared mapping
 # swapped out would no longer count. Allocate only the cap itself: the
-# existing kernel footprint takes it over the cap, while leaving room below
-# the allocation limit for imports and the worker stack.
+# existing kernel footprint takes it over the cap. Start the worker before
+# allocating, as the kernel documentation directs for allocation-heavy work:
+# after the mapping, the room below the allocation limit no longer fits a
+# new thread stack (the first frame's imports alone can take it).
 STUCK_THREAD = f"""
 import asyncio, mmap, os, threading, time
 print("pid", os.getpid())
 gate = threading.Lock()
 gate.acquire()
-def hold(chunk):
+held = []
+def hold(box):
     gate.acquire()
+threading.Thread(target=hold, args=(held,), daemon=True).start()
 chunk = mmap.mmap(-1, {CAP}, flags=mmap.MAP_PRIVATE)  # counts once touched, below
-threading.Thread(target=hold, args=(chunk,), daemon=True).start()
+held.append(chunk)
 time.sleep(0.2)
 chunk[::4096] = b"\\1" * len(chunk[::4096])
 del chunk

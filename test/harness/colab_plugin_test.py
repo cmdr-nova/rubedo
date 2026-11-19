@@ -311,6 +311,124 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("no ssh public key", str(cm.exception))
         self.assertEqual(albedo_ssh.ALIASES, {})
 
+    def test_parse_instance_preserves_aliases_defaults_and_raw(self):
+        full = colab._parse_instance(
+            {
+                "endpoint": "gpu-1",
+                "name": "dev",
+                "variant": "TPU",
+                "accelerator": "v5e1",
+                "shape": "highmem",
+                "status": "active",
+                "runtimeProxyInfo": {
+                    "url": "https://vm",
+                    "token": "proxy-tok",
+                    "tokenExpiresInSeconds": 3600,
+                },
+                "unknownServerField": {"kept": True},
+            }
+        )
+        self.assertIsInstance(full, colab.ColabInstance)
+        self.assertEqual((full.id, full.endpoint), ("gpu-1", "gpu-1"))
+        self.assertEqual(full.tpu, "v5e1")
+        self.assertEqual(full.mem, "high")
+        self.assertEqual(full.token, "proxy-tok")
+        self.assertEqual(full.token_expires_in, 3600)
+        self.assertEqual(full.raw["unknownServerField"], {"kept": True})
+
+        minimal = colab._parse_instance({"id": "only-id"})
+        self.assertEqual(minimal.id, "only-id")
+        self.assertEqual(minimal.variant, "GPU")
+        self.assertEqual(minimal.shape, "standard")
+        self.assertEqual(minimal.status, "active")
+        self.assertIsNone(minimal.name)
+        self.assertIsNone(minimal.url)
+        self.assertIsNone(minimal.token)
+        self.assertEqual(
+            colab._parse_instance({"endpoint": "", "id": "fallback"}).id,
+            "fallback",
+        )
+
+    def test_malformed_assignment_is_field_specific_and_never_leaks_token(self):
+        secret = "proxy-secret-never-in-error"
+        cases = (
+            ({"endpoint": 123}, "endpoint"),
+            ({"name": "no-id"}, "endpoint"),
+            ({"endpoint": "e", "variant": 42}, "variant"),
+            ({"endpoint": "e", "accelerator": ["T4"]}, "accelerator"),
+            (
+                {
+                    "endpoint": "e",
+                    "runtimeProxyInfo": {
+                        "token": secret,
+                        "tokenExpiresInSeconds": "not-a-number",
+                    },
+                },
+                "runtimeProxyInfo.tokenExpiresInSeconds",
+            ),
+            (
+                {"endpoint": "e", "runtimeProxyInfo": ["not-an-object"]},
+                "runtimeProxyInfo",
+            ),
+            (
+                {
+                    "endpoint": "e",
+                    "runtimeProxyInfo": {"token": {"value": secret}},
+                },
+                "runtimeProxyInfo.token",
+            ),
+        )
+        for payload, field in cases:
+            with self.subTest(field=field):
+                with self.assertRaises(colab.ColabError) as cm:
+                    colab._parse_instance(payload)
+                self.assertIn(field, str(cm.exception))
+                self.assertNotIn(secret, str(cm.exception))
+
+    async def test_instances_reject_malformed_payloads(self):
+        bodies = (
+            ({"assignments": "not-a-list"}, "assignments"),
+            ({"noAssignments": []}, "assignments"),
+            ({"assignments": [{"endpoint": "e", "shape": 1}]}, "assignments[0].shape"),
+            ({"assignments": [42]}, "assignments[0]"),
+            ({"assignments": [{"name": "no-id"}]}, "assignments[0].endpoint"),
+            ([{"endpoint": "e", "status": {}}], "assignments[0].status"),
+            ("not-an-object", "assignments"),
+        )
+        for payload, field in bodies:
+            with self.subTest(field=field):
+                body = b")]}'\n" + json.dumps(payload).encode()
+                with patch.object(colab, "_send", return_value=(200, body)):
+                    with self.assertRaises(colab.ColabError) as cm:
+                        await colab.instances()
+                self.assertIn(field, str(cm.exception))
+                self.assertNotIn("test-token", str(cm.exception))
+
+        bare = b")]}'\n" + json.dumps([{"id": "bare-1"}]).encode()
+        with patch.object(colab, "_send", return_value=(200, bare)):
+            found = await colab.instances()
+        self.assertEqual([inst.id for inst in found], ["bare-1"])
+        self.assertEqual(found[0].variant, "GPU")
+
+    async def test_launch_rejects_malformed_assignment_without_leaking_token(self):
+        secret = "launch-secret-never-in-error"
+        assigned = json.dumps(
+            {
+                "assignment": {
+                    "endpoint": "gpu-1",
+                    "runtimeProxyInfo": {
+                        "token": secret,
+                        "tokenExpiresInSeconds": {},
+                    },
+                }
+            }
+        ).encode()
+        with patch.object(colab, "_send", return_value=(200, assigned)):
+            with self.assertRaises(colab.ColabError) as cm:
+                await colab.launch(gpu="T4")
+        self.assertIn("runtimeProxyInfo.tokenExpiresInSeconds", str(cm.exception))
+        self.assertNotIn(secret, str(cm.exception))
+
     def test_setup_exports(self):
         loop = asyncio.new_event_loop()
         api = PythonApi(

@@ -5,6 +5,7 @@ requires-python = ">=3.11"
 dependencies = [
   "dill>=0.4.1; python_version < '3.15'",
   "dill @ https://github.com/uqfoundation/dill/archive/2308ffb0d0c605b9c050fa4c9fd5793d65c67022.tar.gz ; python_version >= '3.15'",
+  "pydantic>=2,<3",
 ]
 
 [tool.uv]

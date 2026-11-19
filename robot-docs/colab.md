@@ -12,6 +12,29 @@ access token and email to the kernel. The kernel does not need to read
 [accounts.gleam](../extensions/colab/src/albedo_ext_colab/accounts.gleam) owns
 account selection and token handling.
 
+## Assignment validation
+
+[The Python plugin](../python/albedo_plugins/colab.py) validates each assignment
+payload with private Pydantic v2 models before it builds a `ColabInstance`.
+Valid server fields keep their current names and aliases. `endpoint` wins over
+its `id` alias, and an empty `endpoint` falls back to `id`. Missing `variant`,
+`shape`, and `status` keep their defaults of `GPU`, `standard`, and `active`.
+`runtimeProxyInfo` supplies `url`, `token`, and `tokenExpiresInSeconds`. Unknown
+fields are ignored by the models and kept only in `ColabInstance.raw`, which
+holds the original payload.
+
+Callers should treat a malformed payload as a failed request, not as an empty
+listing. `instances` accepts an object with an `assignments` list or a bare
+list, and `launch` accepts an assignment object or one nested under
+`assignment`. A wrong type, a non-object `runtimeProxyInfo`, a missing
+`endpoint` and `id`, or a non-list `assignments` value raises `ColabError`. The
+message names the field path, such as
+`assignments[0].runtimeProxyInfo.tokenExpiresInSeconds`. It does not include
+submitted values, so a proxy token in the payload does not leak through the
+error. Do not log the raw payload to work around this.
+[Plugin tests](../test/harness/colab_plugin_test.py) cover the valid shapes, the
+field paths, and the token check.
+
 ## Runtimes and connections
 
 [The Python plugin](../python/albedo_plugins/colab.py) provides `instances`,

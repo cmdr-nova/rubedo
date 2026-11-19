@@ -1,6 +1,33 @@
-"""Checked JSON messages at the kernel and remote connection boundaries."""
+"""Checked JSON messages at the kernel and remote connection boundaries.
 
-from typing import Literal, NotRequired, TypedDict, cast
+The `TypedDict` classes below are the wire contract: producers and consumers
+keep using plain dictionaries. `parse_incoming` and `parse_remote` validate an
+untrusted dictionary against that contract before it reaches the event loop,
+using a Pydantic discriminated union (on `type`) in strict mode, so a JSON
+number never stands in for a boolean, a boolean never stands in for an
+integer, and numeric strings are never coerced. Unknown fields are kept:
+several frames carry fields their `TypedDict` only partly describes (a `done`
+frame's result, a job view's rows), and dropping them would change the wire.
+
+Validation is built lazily on first use. Importing this module, as every
+kernel bootstrap does, therefore does not pay for Pydantic's import or schema
+build; a long-lived kernel pays that once, on its first frame. Importing it
+requires no third-party package, so a bootstrap can import it before the
+managed environment exists. Validation errors hide their input values: a
+frame can carry cell source or a token, and neither may appear in an error
+string.
+"""
+
+import threading
+from collections.abc import Callable
+from typing import Annotated, Literal, cast
+
+try:
+    # Pydantic rejects `typing.TypedDict` before Python 3.12, and the managed
+    # environment always carries this as a Pydantic dependency.
+    from typing_extensions import NotRequired, TypedDict
+except ImportError:  # a bare host interpreter, before any environment exists
+    from typing import NotRequired, TypedDict
 
 
 class Execute(TypedDict):
@@ -250,195 +277,101 @@ RemoteMessage = (
 )
 
 
-def _object(value: object, context: str) -> dict[str, object]:
-    if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
-        raise ValueError(f"{context}: expected an object")
-    return cast(dict[str, object], value)
+class _CellsObservation(TypedDict):
+    """A kernel's cell-count observation: counted by its owner, never typed.
+
+    It has no `RemoteMessage` fields, but a remote kernel publishes it to the
+    same reader, so remote validation accepts and passes it through.
+    """
+
+    type: Literal["cells"]
 
 
-def _field(
-    message: dict[str, object],
-    field: str,
-    expected: type | tuple[type, ...],
-    context: str,
-    *,
-    optional: bool = False,
-) -> None:
-    if optional and field not in message:
-        return
-    if field not in message:
-        raise ValueError(f"{context}.{field}: required field")
-    value = message[field]
-    if not isinstance(value, expected) or (
-        isinstance(value, bool)
-        and expected is not bool
-        and (expected is int or isinstance(expected, tuple) and int in expected)
-    ):
-        raise ValueError(f"{context}.{field}: invalid field type")
+# What `parse_remote` accepts: the typed replies plus the count observation.
+_RemoteWire = RemoteMessage | _CellsObservation
 
 
-def _envelope(value: object) -> tuple[dict[str, object], str]:
-    message = _object(value, "message")
-    _field(message, "type", str, "message")
-    return message, cast(str, message["type"])
+_Validate = Callable[[object], dict[str, object]]
+
+_adapters_lock = threading.Lock()
+# `(incoming, remote, ValidationError)` validators once built; see `_adapters`.
+_adapters_cache: tuple[_Validate, _Validate, type[Exception]] | None = None
+
+
+def _adapters() -> tuple[_Validate, _Validate, type[Exception]]:
+    """Build the strict discriminated adapters on first use, once.
+
+    Pydantic and its schema build stay out of the import path of every kernel
+    bootstrap (`albedo_kernel`, the spare, and the zygote all import this
+    module through `albedo_cells`); the first frame a kernel receives pays
+    for them, and every later frame reuses the compiled schemas.
+    """
+    global _adapters_cache
+    cached = _adapters_cache
+    if cached is not None:
+        return cached
+    with _adapters_lock:
+        if _adapters_cache is not None:
+            return _adapters_cache
+        from pydantic import ConfigDict, Field, TypeAdapter, ValidationError
+
+        strict = ConfigDict(strict=True, extra="allow", hide_input_in_errors=True)
+        incoming = TypeAdapter(
+            Annotated[Incoming, Field(discriminator="type")], config=strict
+        )
+        remote = TypeAdapter(
+            Annotated[_RemoteWire, Field(discriminator="type")], config=strict
+        )
+        _adapters_cache = (
+            cast(_Validate, incoming.validate_python),
+            cast(_Validate, remote.validate_python),
+            ValidationError,
+        )
+        return _adapters_cache
+
+
+def _validated(
+    validate: _Validate, error_type: type[Exception], value: object
+) -> dict[str, object]:
+    try:
+        return validate(value)
+    except error_type as error:
+        # Callers at both boundaries already treat ValueError as a bad frame.
+        raise ValueError(str(error)) from error
 
 
 def parse_incoming(value: object) -> Incoming:
     """Validate a kernel request before it reaches the event loop."""
-    message, kind = _envelope(value)
-    if kind not in {
-        "execute",
-        "reply",
-        "interrupt",
-        "shutdown",
-        "invoke",
-        "introspect",
-        "release",
-        "snapshot",
-        "restore",
-        "job_stop",
-        "job_list",
-        "job_read",
-        "cell_claim",
-    }:
-        raise ValueError(f"{kind}.type: unknown message type")
-    if kind not in {"shutdown", "release"}:
-        _field(message, "id", str, kind)
-    if kind == "execute":
-        _field(message, "code", str, kind)
-        _field(message, "durable", bool, kind, optional=True)
-        _field(message, "max_edge", int, kind, optional=True)
-        _field(message, "text_only", bool, kind, optional=True)
-        _field(message, "timeout_ms", int, kind, optional=True)
-    elif kind == "reply":
-        reply = _object(message.get("value"), "reply.value")
-        _field(reply, "ok", bool, "reply.value")
-        if reply["ok"]:
-            _field(reply, "value", object, "reply.value")
-        else:
-            _field(reply, "code", str, "reply.value")
-            _field(reply, "message", str, "reply.value")
-    elif kind == "interrupt":
-        _field(message, "reason", str, kind, optional=True)
-        if "reason" in message and message["reason"] not in (
-            "deadline",
-            "cancelled",
-            "memory",
-        ):
-            raise ValueError("interrupt.reason: expected deadline, cancelled or memory")
-    elif kind == "invoke":
-        for field, expected in (
-            ("name", str),
-            ("args", list),
-            ("kwargs", dict),
-            ("await", bool),
-        ):
-            _field(message, field, expected, kind, optional=True)
-        if "kwargs" in message:
-            _object(message["kwargs"], "invoke.kwargs")
-        if "target" in message:
-            target = _object(message["target"], "invoke.target")
-            if set(target) not in ({"handle"}, {"pending"}):
-                raise ValueError(
-                    "invoke.target: expected exactly one handle or pending"
-                )
-            _field(target, next(iter(target)), str, "invoke.target")
-    elif kind == "release":
-        _field(message, "handle", str, kind)
-    elif kind in {"snapshot", "restore"}:
-        _field(message, "path", str, kind)
-        _field(message, "originals", str, kind, optional=True)
-    elif kind == "job_read":
-        _field(message, "job", str, kind)
-        _field(message, "offset", int, kind, optional=True)
-        _field(message, "limit", int, kind)
-    elif kind == "cell_claim":
-        _field(message, "cell", str, kind)
+    incoming, _, validation_error = _adapters()
+    message = _validated(incoming, validation_error, value)
+    if message.get("type") == "reply":
+        # `1` satisfies `Literal[True]` by equality (and is normalised to
+        # `True` in the validated copy), so the nested reply's flag needs
+        # the boolean check on the original value the union cannot express.
+        reply = value.get("value") if isinstance(value, dict) else None
+        if not isinstance(reply, dict) or not isinstance(reply.get("ok"), bool):
+            raise ValueError("reply.value.ok: invalid field type")
+    if message.get("type") == "invoke" and "target" in message:
+        # A target names exactly one live handle or one pending call; the
+        # dictionary shape alone cannot say that.
+        target = message["target"]
+        if not isinstance(target, dict) or set(target) not in ({"handle"}, {"pending"}):
+            raise ValueError("invoke.target: expected exactly one handle or pending")
     return cast(Incoming, message)
-
-
-def _mirror(value: object, context: str) -> None:
-    state = _object(value, context)
-    for field, expected in (
-        ("job", (str, type(None))),
-        ("seen", int),
-        ("tail", str),
-        ("tail_bytes", int),
-        ("exit_code", (int, type(None))),
-        ("timed_out", bool),
-        ("duration", (int, float, type(None))),
-    ):
-        _field(state, field, expected, context, optional=True)
 
 
 def parse_remote(value: object) -> RemoteMessage:
     """Validate remote replies and the event fields the owner consumes."""
-    message, kind = _envelope(value)
-    if kind in {
-        "invoked",
-        "introspected",
-        "call",
-        "job_start",
-        "job",
-        "trace",
-        "done",
-        "job_list",
-        "job_read",
-    }:
-        _field(message, "id", str, kind)
-    if kind == "ready":
-        _field(message, "pid", int, kind)
-        _field(message, "pgid", (int, type(None)), kind)
-        _field(message, "leader", (str, type(None)), kind)
-    elif kind == "startup_error":
-        _field(message, "message", str, kind)
-    elif kind == "call":
-        _field(message, "method", str, kind)
-        _object(message.get("args"), "call.args")
-    elif kind == "invoked":
-        _field(message, "ok", bool, kind)
-        _field(message, "handle", str, kind, optional=True)
-        _field(message, "cancelled", bool, kind, optional=True)
-        if "state" in message:
-            _mirror(message["state"], "invoked.state")
-        if "error" in message or not message["ok"]:
-            error = _object(message.get("error"), "invoked.error")
-            _field(error, "ename", str, "invoked.error")
-            _field(error, "evalue", str, "invoked.error")
-            _field(error, "traceback", list, "invoked.error")
-            if not all(
-                isinstance(line, str) for line in cast(list[object], error["traceback"])
-            ):
-                raise ValueError("invoked.error.traceback: expected strings")
-        if message["ok"] and "handle" not in message and "value" not in message:
-            raise ValueError("invoked.value: required without handle")
-    elif kind == "introspected":
-        _field(message, "names", list, kind)
-        if not all(
-            isinstance(name, str) for name in cast(list[object], message["names"])
+    _, remote, validation_error = _adapters()
+    message = _validated(remote, validation_error, value)
+    if message.get("type") == "invoked":
+        # Two relationships the dictionary shape alone cannot say: a failed
+        # call carries its error, and a successful one carries a value or a
+        # handle for the value it kept.
+        if ("error" in message or not message.get("ok")) and not isinstance(
+            message.get("error"), dict
         ):
-            raise ValueError("introspected.names: expected strings")
-        _field(message, "handles", list, kind)
-        for item in cast(list[object], message["handles"]):
-            handle = _object(item, "introspected.handles")
-            _field(handle, "id", str, "introspected.handles")
-            _field(handle, "repr", str, "introspected.handles")
-    elif kind == "mirror":
-        _field(message, "handle", str, kind)
-        _mirror(message, kind)
-    elif kind == "cleanup":
-        _field(message, "module", str, kind)
-    elif kind in {"job_stop", "job_list", "job_read"}:
-        _field(message, "ok", bool, kind)
-        fields = ("error", "code") if kind == "job_stop" else ("code", "error")
-        for field in fields:
-            _field(message, field, str, kind, optional=True)
-    elif kind == "cell_claim":
-        _field(message, "id", str, kind)
-        _field(message, "ok", bool, kind)
-        _field(message, "done", dict, kind, optional=True)
-    # A remote kernel publishes its cell count and quiescence for a local
-    # owner; over a remote connection nothing reads them.
-    elif kind not in {"job_start", "job", "trace", "done", "cells"}:
-        raise ValueError(f"{kind}.type: unknown message type")
+            raise ValueError("invoked.error: expected an object")
+        if message.get("ok") and "handle" not in message and "value" not in message:
+            raise ValueError("invoked.value: required without handle")
     return cast(RemoteMessage, message)

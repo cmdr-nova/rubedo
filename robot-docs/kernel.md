@@ -20,15 +20,35 @@ built kernel environment.
 [Local launch selection](../apps/albedo/src/albedo/kernel/python_tree.gleam)
 also supplies the interpreter for the kernel's local helpers.
 
+The project owns every package a cell may rely on: `dill` and Pydantic v2
+(`pydantic>=2,<3`, with its `pydantic-core`, `annotated-types`,
+`typing-extensions`, and `typing-inspection` dependencies) are declared in that
+project and pinned in its lockfile, so agent cells can `import pydantic` and use
+`BaseModel`, validation, and serialisation without installing anything or
+relying on host site-packages. Do not add a cell dependency anywhere else, and
+do not vendor it: change the project, re-lock with `uv lock --project python`,
+and let both launch paths pick it up. The [Nix package](../python/package.nix)
+builds the same locked set as a virtual environment (Python 3.11 there) and
+exposes its wheels as `testWheels` for the offline loopback SSH tests. The
+Python floor stays at 3.11; the lock also resolves on newer interpreters the
+project already supports, including 3.15 where the pinned `dill` source build
+applies.
+
 [SSH staging](../python/albedo_ssh.py) selects the remote host's Python when it
 meets the project's minimum. To prepare a new environment, Albedo
 [fetches the latest stable `uv` release](../python/albedo_uv.py) for the target
 platform and copies it over SSH. If the host interpreter is missing or too old,
 the remote `uv` installs Python at the project's minimum major and minor
 version. [Environment preparation](../python/albedo_remote_env.py) runs
-`uv sync --locked` for either interpreter. A prepared environment can be reused
-without checking for a newer `uv`. See
-[Remote kernels](../docs/remote-kernels.md) for host requirements.
+`uv sync --locked` for either interpreter, and its startup check requires both
+`dill` and `pydantic` to load from the prepared environment, so a stale or
+partly installed environment is rebuilt rather than reused. A prepared
+environment can be reused without checking for a newer `uv`. See
+[Remote kernels](../docs/remote-kernels.md) for host requirements. Real-cell
+coverage for the bundled Pydantic lives in
+[`python_test.py`](../e2e/python_test.py) locally and in
+[`remote_kernels_test.py`](../e2e/remote_kernels_test.py) over SSH; both assert
+the import resolves inside the kernel interpreter's prefix.
 
 ## Read retained output
 
@@ -220,7 +240,11 @@ values to disk and replace them with `Paged` handles when memory remains high.
 `albedo_memory.enforce` also sets a soft allocation limit above the starting
 allocation size plus the cap and a platform margin, when supported. It uses
 `RLIMIT_DATA` on Linux and `RLIMIT_AS` on Darwin. This backstop and the sampled
-measurement cover different memory; neither is a sandbox.
+measurement cover different memory; neither is a sandbox. The kernel installs
+that limit after its plugins have loaded, so the starting size is the loaded
+kernel's: imports a plugin or the first frame brings in grow the address space,
+and a limit measured before them leaves a cell no room for its own allocations
+on top.
 
 Thread interruption is best-effort. A thread blocked in a C call receives the
 exception only when that call returns, and a thread can catch `BaseException`.
@@ -347,6 +371,33 @@ The outbox retains at most 2,048 frames and 67,108,864 bytes per kernel. Past
 either limit it drops the oldest frames. The database record also identifies the
 daemon home that owns the kernel, so a daemon using a copied database does not
 claim another daemon's processes.
+
+## Checked messages
+
+[`albedo_protocol.py`](../python/albedo_protocol.py) owns the dictionary shape
+of every frame at the kernel and remote boundaries. Its `TypedDict` classes are
+the contract producers and consumers use, and `parse_incoming` (kernel requests)
+and `parse_remote` (remote replies and events) validate an untrusted frame
+against a Pydantic discriminated union on `type` in strict mode before it
+reaches an event loop: numbers are not booleans, booleans are not integers, and
+strings are never coerced. Unknown fields are kept, because frames such as
+`done` and job views carry payloads their types only partly describe. Two
+relationships need a check beside the shape: an `invoke` target names exactly
+one handle or pending call, and an `invoked` result carries its error when it
+failed and a value or handle when it succeeded. The adapters are built lazily on
+a kernel's first frame, so importing the module in the kernel, spare, and zygote
+bootstraps does not pay for Pydantic's import or schema build, and importing it
+needs no third-party package. Validation hides input values
+(`hide_input_in_errors`), so an error string never echoes cell source or a token
+from the frame it refused. The host-only helpers that reattach to a kernel (the
+bridge, signal, gather, and relay helpers) import only the standard library, so
+they still run on a host's bare `python3` when no prepared environment or
+recorded launch survives; a current kernel itself always runs from the managed
+environment. Strict validation now also checks `execute.snapshots` as a boolean;
+it was declared but unchecked, so any truthy value used to enable trace
+snapshots. Behaviour is covered by
+[`protocol_test.py`](../test/harness/protocol_test.py), which E2E cannot reach
+because it only ever sends valid frames.
 
 ## Opening and replacing kernels
 

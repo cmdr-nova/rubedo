@@ -70,6 +70,36 @@ class PythonToolsTests(unittest.TestCase):
         self.assertNotIn("old_text", change)
         self.assertNotIn("new_text", change)
 
+    def test_bundled_pydantic_v2_is_available_in_cells(self):
+        session = self.app.session()
+        output = self.run_cell(
+            "import sys\n"
+            "from pathlib import Path\n"
+            "import pydantic\n"
+            "from pydantic import BaseModel, Field, ValidationError\n"
+            "assert pydantic.VERSION.startswith('2.'), pydantic.VERSION\n"
+            "assert Path(pydantic.__file__).is_relative_to(Path(sys.prefix).resolve()), pydantic.__file__\n"
+            "class Item(BaseModel):\n"
+            "    name: str\n"
+            "    count: int = Field(ge=0)\n"
+            "item = Item(name='widget', count='3')\n"
+            "print(item.model_dump_json())\n"
+            "try:\n"
+            "    Item(name='x', count=-1)\n"
+            "except ValidationError as error:\n"
+            "    print('validation:', error.errors()[0]['type'])\n"
+            "print(pydantic.TypeAdapter(list[Item]).validate_python([{'name': 'a', 'count': 1}])[0].name)",
+            session,
+        )["output"]
+        self.assertIn('{"name":"widget","count":3}', output)
+        self.assertIn("validation: greater_than_equal", output)
+        self.assertIn("a", output.splitlines()[-1])
+        # The model class and instance stay in the session namespace.
+        reused = self.run_cell(
+            "print(item.name, item.count, type(item).__name__)", session
+        )["output"]
+        self.assertIn("widget 3 Item", reused)
+
     def test_interrupted_cell_reports_failure_live_and_in_history(self):
         self.assert_cell_failure({"code": "raise KeyboardInterrupt()"})
 
