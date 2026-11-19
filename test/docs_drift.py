@@ -128,7 +128,7 @@ def check_guides(problems: list[str]) -> None:
     for page in guide_pages():
         text = page.read_text()
         for command in sorted(
-            set(re.findall(r"`(/[a-z][a-z-]*)", text)) - PLACEHOLDERS
+            set(re.findall(r"`(/[a-z][a-z-]*)(?=[`\s])", text)) - PLACEHOLDERS
         ):
             if f'"{command}"' not in commands and f'"{command[1:]}"' not in commands:
                 problems.append(
