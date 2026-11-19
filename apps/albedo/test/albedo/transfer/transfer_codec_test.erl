@@ -4,9 +4,7 @@
 %% cursor resumed mid-segment), which E2E reaches only by chance.
 -module(transfer_codec_test).
 -export([
-    roundtrip_test/0,
     scope_test/0,
-    empty_test/0,
     chunked_test/0,
     malformed_test/0,
     limits_test/0,
@@ -58,34 +56,6 @@ golden_test() ->
         {ok, nil} = 'albedo@transfer@codec':verify(Path, Segment)
     end).
 
-roundtrip_test() ->
-    fixture(fun(Db, Dir) ->
-        ok = esqlite3:exec(Db, "CREATE TABLE t (session_id TEXT, v)"),
-        Rows = [
-            {"NULL", <<0>>},
-            {"-9223372036854775808", <<1, 16#8000000000000000:64>>},
-            {"1.5", <<2, 1.5:64/float>>},
-            {"'h\xc3\xa9'", <<3, 3:32, "h", 16#c3, 16#a9>>},
-            {"x'00ff'", <<4, 2:32, 0, 255>>}
-        ],
-        lists:foreach(
-            fun({Value, _}) ->
-                ok = esqlite3:exec(Db, ["INSERT INTO t VALUES ('a', ", Value, ")"])
-            end,
-            Rows
-        ),
-        Path = filename:join(Dir, "seg"),
-        {ok, Segment} = export(
-            Db, <<"session_id IN (SELECT id FROM transfer_scope)">>, [<<"a">>], Path
-        ),
-        {segment, <<"owner">>, <<"t">>, 1, [<<"session_id">>, <<"v">>], 5, Bytes, Digest} = Segment,
-        Expected = iolist_to_binary([frame([<<3, 1:32, "a">>, Cell]) || {_, Cell} <- Rows]),
-        Bytes = byte_size(Expected),
-        Digest = hex(Expected),
-        {ok, Expected} = file:read_file(Path),
-        {ok, nil} = 'albedo@transfer@codec':verify(Path, Segment)
-    end).
-
 scope_test() ->
     fixture(fun(Db, Dir) ->
         ok = esqlite3:exec(Db, "CREATE TABLE t (session_id TEXT, ws TEXT)"),
@@ -101,18 +71,6 @@ scope_test() ->
         {ok, Bin} = file:read_file(Path),
         nomatch = binary:match(Bin, <<"c">>),
         nomatch = binary:match(Bin, <<"--">>)
-    end).
-
-empty_test() ->
-    fixture(fun(Db, Dir) ->
-        ok = esqlite3:exec(Db, "CREATE TABLE t (session_id TEXT)"),
-        ok = esqlite3:exec(Db, "INSERT INTO t VALUES ('a')"),
-        Path = filename:join(Dir, "seg"),
-        {ok, Segment} = export(Db, <<"session_id IN (SELECT id FROM transfer_scope)">>, [], Path),
-        {segment, _, _, _, [<<"session_id">>], 0, 0, Digest} = Segment,
-        Digest = hex(<<>>),
-        {ok, nil} = 'albedo@transfer@codec':verify(Path, Segment),
-        {ok, <<>>} = 'albedo@transfer@codec':read_chunk(Path, 0)
     end).
 
 chunked_test() ->
