@@ -31,7 +31,7 @@ func (s *Access) Share(networks []*net.IPNet, addresses []string) []string {
 	var shared []string
 	for _, address := range addresses {
 		if ip := net.ParseIP(address); ip != nil && inside(networks, ip) {
-			s.hosts[address] = true
+			s.hosts[hostKey(address)] = true
 			shared = append(shared, address)
 		}
 	}
@@ -42,7 +42,7 @@ func (s *Access) Share(networks []*net.IPNet, addresses []string) []string {
 // this machine is reached by on a network it shares to (Tailscale's MagicDNS).
 func (s *Access) Answer(names ...string) {
 	for _, name := range names {
-		s.hosts[strings.ToLower(name)] = true
+		s.hosts[hostKey(name)] = true
 	}
 }
 
@@ -80,7 +80,7 @@ func (s *Access) secure(r *http.Request) bool {
 	if err != nil {
 		host = r.Host
 	}
-	return strings.EqualFold(strings.Trim(host, "[]"), s.public.Hostname()) || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	return hostKey(host) == hostKey(s.public.Hostname()) || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
 // allowed refuses other names that resolve here (DNS rebinding).
@@ -89,7 +89,7 @@ func (s *Access) allowed(hostport string) bool {
 	if err != nil {
 		host = hostport
 	}
-	return s.hosts[strings.ToLower(strings.Trim(host, "[]"))]
+	return s.hosts[hostKey(host)]
 }
 
 // client lets this machine in, and devices on the shared networks. Unshared,

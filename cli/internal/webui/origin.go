@@ -3,6 +3,7 @@ package webui
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -43,7 +44,7 @@ func ParseOrigin(text string) (*url.URL, error) {
 // canonicalHost is u's host as a browser writes an origin: lower case, without
 // the scheme's default port, and an IPv6 literal in brackets.
 func canonicalHost(u *url.URL) string {
-	host := strings.ToLower(u.Hostname())
+	host := hostKey(u.Hostname())
 	if port := u.Port(); port != "" && port != defaultPort(u.Scheme) {
 		return net.JoinHostPort(host, port)
 	}
@@ -51,6 +52,56 @@ func canonicalHost(u *url.URL) string {
 		return "[" + host + "]"
 	}
 	return host
+}
+
+// hostKey is a host as a browser writes it in Host and Origin, without
+// brackets: lower case, and an IPv6 literal in the URL Standard's form, so
+// [0:0::1] written in a flag is the [::1] a browser sends.
+func hostKey(host string) string {
+	host = strings.ToLower(strings.Trim(host, "[]"))
+	if !strings.Contains(host, ":") {
+		return host
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil || !addr.Is6() || addr.Zone() != "" {
+		return host
+	}
+	return serializeIPv6(addr.As16())
+}
+
+// serializeIPv6 writes an address as the URL Standard does: lower-case hex
+// pieces without leading zeros, the first longest run of two or more zero
+// pieces compressed, and an embedded IPv4 address as hex pieces, which
+// netip's RFC 5952 form writes dotted.
+func serializeIPv6(bytes [16]byte) string {
+	var pieces [8]uint16
+	for i := range pieces {
+		pieces[i] = uint16(bytes[2*i])<<8 | uint16(bytes[2*i+1])
+	}
+	start, length := -1, 1
+	for i := 0; i < len(pieces); {
+		run := 0
+		for i+run < len(pieces) && pieces[i+run] == 0 {
+			run++
+		}
+		if run > length {
+			start, length = i, run
+		}
+		i += max(run, 1)
+	}
+	var out strings.Builder
+	for i := 0; i < len(pieces); i++ {
+		if i == start {
+			out.WriteString("::")
+			i += length - 1
+			continue
+		}
+		if i > 0 && i != start+length {
+			out.WriteByte(':')
+		}
+		out.WriteString(strconv.FormatUint(uint64(pieces[i]), 16))
+	}
+	return out.String()
 }
 
 // defaultPort is the port a browser leaves out of an origin for scheme.
@@ -75,7 +126,7 @@ func SameOrigin(a, b *url.URL) bool {
 		return a == nil && b == nil
 	}
 	return a.Scheme == b.Scheme &&
-		strings.EqualFold(a.Hostname(), b.Hostname()) &&
+		hostKey(a.Hostname()) == hostKey(b.Hostname()) &&
 		originPort(a) == originPort(b)
 }
 

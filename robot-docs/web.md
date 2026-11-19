@@ -11,7 +11,10 @@ the same options when invoked directly.
 [`webui.Server`](../cli/internal/webui/server.go) serves the built client and
 uses a launch key to sign a browser in with an HTTP-only, same-site cookie.
 `--new-link` rotates the key. The server checks the request host and checks the
-origin of API requests.
+origin of API requests. Hosts and origins compare in the form a browser writes
+them ([origin.go](../cli/internal/webui/origin.go)): lower case, without the
+scheme's default port, and an IPv6 literal in the URL Standard's compressed
+form, so a `--public-url` naming `[0:0::1]` matches the `[::1]` a browser sends.
 
 The browser calls `/api`. The server removes that prefix, strips browser
 credentials and origin headers, and adds the daemon bearer token before
