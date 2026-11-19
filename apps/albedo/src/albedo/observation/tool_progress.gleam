@@ -4,6 +4,7 @@ import albedo/kernel/cell_title
 import albedo/kernel/tool as cell_tool
 import albedo_bytes/scalars
 import albedo_model as types
+import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/int
 import gleam/list
@@ -664,9 +665,10 @@ fn unicode_escape(scanner: Scanner, character: String) -> Scanner {
   case scalars.length(digits) == 4 {
     False -> Scanner(..scanner, code_escape: Unicode(digits))
     True ->
-      case int.base_parse(digits, 16) {
-        Error(_) -> disable_scanner(scanner)
-        Ok(value) -> add_unicode_codepoint(scanner, value)
+      // JSON allows hex digits only; `int.base_parse` would accept a sign.
+      case bit_array.base16_decode(digits) {
+        Ok(<<value:16>>) -> add_unicode_codepoint(scanner, value)
+        _ -> disable_scanner(scanner)
       }
   }
 }
