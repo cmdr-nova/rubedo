@@ -1058,29 +1058,191 @@ def _open_read_target(node: ast.AST) -> str | None:
     return None
 
 
+TRUNCATION_GUIDANCE = (
+    "open(path, 'w') truncates the file before evaluating .write(...) arguments; "
+    "read the file into a variable first, or use files.edit(path, old, new)"
+)
+
+
 def _guard_truncate_before_read(source: str, tree: ast.Module, filename: str) -> None:
-    for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr in ("write", "writelines")
-        ):
-            target = _open_write_target(node.func.value)
-            if target is None:
-                continue
-            for arg in [*node.args, *(kw.value for kw in node.keywords)]:
-                if any(
-                    _open_read_target(sub) == target
-                    for sub in ast.walk(arg)
-                    if isinstance(sub, ast.Call)
+    """Refuse a write whose arguments read the file being truncated.
+
+    The truncate lands before the write's arguments evaluate, whatever binds
+    the writer: an inline call, a name a with statement or an assignment
+    binds, or a with-bound reader the arguments read through. Statements are
+    visited in order, and only provable shapes are refused: any other
+    binding of a tracked name drops it, so a refusal never invents a
+    relationship the source does not state.
+    """
+
+    def dropped(name: str, *tables: dict[str, str]) -> None:
+        for table in tables:
+            table.pop(name, None)
+
+    def check(call: ast.Call, target: str | None, readers: dict[str, str]) -> None:
+        if target is None:
+            return
+        for arg in [*call.args, *(kw.value for kw in call.keywords)]:
+            for sub in ast.walk(arg):
+                if not isinstance(sub, ast.Call):
+                    continue
+                read = (
+                    _open_read_target(sub.value)
+                    if isinstance(sub, ast.NamedExpr)
+                    else None
+                )
+                if read is None:
+                    read = _open_read_target(sub)
+                if (
+                    read is None
+                    and isinstance(sub.func, ast.Attribute)
+                    and isinstance(sub.func.value, ast.Name)
                 ):
-                    _raise_syntax(
-                        source,
-                        filename,
-                        node,
-                        "open(path, 'w') truncates the file before evaluating .write(...) arguments; "
-                        "read the file into a variable first, or use files.edit(path, old, new)",
-                    )
+                    # `reader.read()` through a tracked with- or reader-bound
+                    # name reads the file that name was bound to.
+                    read = readers.get(sub.func.value.id)
+                if read == target:
+                    _raise_syntax(source, filename, call, TRUNCATION_GUIDANCE)
+
+    def write_calls(node: ast.AST, writers: dict[str, str], readers: dict[str, str]):
+        for call in ast.walk(node):
+            if not (
+                isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Attribute)
+                and call.func.attr in ("write", "writelines")
+            ):
+                continue
+            holder = call.func.value
+            if isinstance(holder, ast.Name):
+                target = writers.get(holder.id)
+            elif isinstance(holder, ast.NamedExpr):
+                target = _open_write_target(holder.value)
+            else:
+                target = _open_write_target(holder)
+            yield call, target
+
+    def scan(
+        statements: list[ast.stmt], writers: dict[str, str], readers: dict[str, str]
+    ) -> None:
+        for statement in statements:
+            if isinstance(statement, (ast.With, ast.AsyncWith)):
+                for item in statement.items:
+                    for call, target in write_calls(
+                        item.context_expr, writers, readers
+                    ):
+                        check(call, target, readers)
+                    _bind_item(item, writers, readers)
+                scan(list(statement.body), writers, readers)
+            elif isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for dec in statement.decorator_list:
+                    for call, target in write_calls(dec, writers, readers):
+                        check(call, target, readers)
+                dropped(statement.name, writers, readers)
+                shared = {
+                    name
+                    for node in ast.walk(statement)
+                    if isinstance(node, (ast.Global, ast.Nonlocal))
+                    for name in node.names
+                }
+                for name in shared:
+                    dropped(name, writers, readers)
+                scan(list(statement.body), {}, {})
+            elif isinstance(statement, ast.ClassDef):
+                for dec in statement.decorator_list:
+                    for call, target in write_calls(dec, writers, readers):
+                        check(call, target, readers)
+                for base in statement.bases:
+                    for call, target in write_calls(base, writers, readers):
+                        check(call, target, readers)
+                dropped(statement.name, writers, readers)
+                scan(list(statement.body), {}, {})
+            elif isinstance(statement, (ast.If, ast.While)):
+                for call, target in write_calls(statement.test, writers, readers):
+                    check(call, target, readers)
+                scan(list(statement.body), writers, readers)
+                scan(list(statement.orelse), writers, readers)
+            elif isinstance(statement, (ast.For, ast.AsyncFor)):
+                for call, target in write_calls(statement.iter, writers, readers):
+                    check(call, target, readers)
+                for name in _bound_names(statement.target):
+                    dropped(name, writers, readers)
+                scan(list(statement.body), writers, readers)
+                scan(list(statement.orelse), writers, readers)
+            elif isinstance(statement, (ast.Try, ast.TryStar)):
+                scan(list(statement.body), writers, readers)
+                for handler in statement.handlers:
+                    if handler.name:
+                        dropped(handler.name, writers, readers)
+                    scan(list(handler.body), writers, readers)
+                scan(list(statement.orelse), writers, readers)
+                scan(list(statement.finalbody), writers, readers)
+            elif isinstance(statement, ast.Match):
+                for call, target in write_calls(statement.subject, writers, readers):
+                    check(call, target, readers)
+                for case in statement.cases:
+                    for name in _bound_names(case.pattern):
+                        dropped(name, writers, readers)
+                    scan(list(case.body), writers, readers)
+            else:
+                for call, target in write_calls(statement, writers, readers):
+                    check(call, target, readers)
+                _bind(statement, writers, readers)
+
+    def _bind_item(
+        item: ast.withitem, writers: dict[str, str], readers: dict[str, str]
+    ) -> None:
+        handle = item.optional_vars
+        if handle is None:
+            return
+        if not isinstance(handle, ast.Name):
+            for name in _bound_names(handle):
+                dropped(name, writers, readers)
+            return
+        writer = _open_write_target(item.context_expr)
+        if writer is not None:
+            writers[handle.id] = writer
+            return
+        reader = _open_read_target(item.context_expr)
+        if reader is not None:
+            readers[handle.id] = reader
+            return
+        dropped(handle.id, writers, readers)
+
+    def _bind(
+        statement: ast.stmt, writers: dict[str, str], readers: dict[str, str]
+    ) -> None:
+        if isinstance(statement, ast.Assign):
+            writer = _open_write_target(statement.value)
+            reader = (
+                _open_read_target(statement.value.value)
+                if isinstance(statement.value, ast.NamedExpr)
+                else _open_read_target(statement.value)
+            )
+            for target in statement.targets:
+                if isinstance(target, ast.Name):
+                    if writer is not None:
+                        writers[target.id] = writer
+                    elif reader is not None:
+                        readers[target.id] = reader
+                    else:
+                        dropped(target.id, writers, readers)
+                else:
+                    for name in _bound_names(target):
+                        dropped(name, writers, readers)
+            return
+        if isinstance(statement, ast.AnnAssign) and isinstance(
+            statement.target, ast.Name
+        ):
+            writer = _open_write_target(statement.value) if statement.value else None
+            if writer is not None:
+                writers[statement.target.id] = writer
+            else:
+                dropped(statement.target.id, writers, readers)
+            return
+        for name in _bound_names(statement):
+            dropped(name, writers, readers)
+
+    scan(tree.body, {}, {})
 
 
 def _guard_tools(source: str, tree: ast.Module, filename: str) -> None:
