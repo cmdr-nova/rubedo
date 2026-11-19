@@ -1,0 +1,325 @@
+//// The pure rules that decide when a kernel is ended, forgotten, or kept:
+//// the verdict on a silent kernel, reattach and grace bookkeeping, and
+//// whether the signal helper confirmed cleanup. A wrong rule ends a kernel
+//// holding a namespace, or leaves an orphan running. End-to-end runs reach
+//// one case of each, and the boundaries and timers they cannot place are
+//// checked here as properties over small domains.
+
+import albedo/kernel/process_probe.{
+  type Sample, Halted, Live, Unsampled, Vanished,
+}
+import albedo/kernel/recovery
+import albedo/kernel/termination
+import albedo/kernel/wedge
+import albedo_property
+import gleam/dict
+import gleam/dynamic.{type Dynamic}
+import gleam/int
+import gleam/list
+import gleam/option.{None, Some}
+import qcheck.{type Generator}
+
+// The verdict on a silent kernel.
+
+fn sample() -> Generator(Sample) {
+  let cpu = qcheck.option_from(qcheck.bounded_int(0, 3000))
+  qcheck.from_generators(qcheck.map(cpu, Live), [
+    qcheck.map(cpu, Halted),
+    qcheck.return(Vanished),
+    qcheck.return(Unsampled),
+  ])
+}
+
+/// A window, a CPU reading, and a time that put `20·used` within a few
+/// milliseconds of the elapsed window, where Asleep turns into Spinning.
+fn near_the_boundary() -> Generator(#(Int, Int, Int, Int)) {
+  use #(since, first, elapsed, wobble) <- qcheck.map(qcheck.tuple4(
+    qcheck.bounded_int(0, 100),
+    qcheck.bounded_int(0, 1000),
+    qcheck.bounded_int(0, 20_000),
+    qcheck.bounded_int(-2, 2),
+  ))
+  let used = int.max(0, elapsed / 20 + wobble)
+  #(since, first, since + elapsed, first + used)
+}
+
+pub fn a_silent_local_process_is_asleep_only_under_a_twentieth_of_the_cpu_test() -> Nil {
+  use #(since, first, now, cpu) <- albedo_property.run(300, near_the_boundary())
+  let verdict =
+    wedge.classify(False, Live(Some(cpu)), Some(#(since, first)), now)
+  let elapsed = now - since
+  let expected = case elapsed {
+    // No time has passed since the window opened: nothing to compare.
+    0 -> wedge.Unresponsive
+    _ ->
+      case { cpu - first } * 20 < elapsed {
+        True -> wedge.Asleep
+        False -> wedge.Spinning
+      }
+  }
+  assert verdict == expected
+  // More CPU across the same window never makes a spinning kernel asleep.
+  case verdict {
+    wedge.Spinning -> {
+      assert wedge.classify(
+          False,
+          Live(Some(cpu + 1)),
+          Some(#(since, first)),
+          now,
+        )
+        == wedge.Spinning
+    }
+    _ -> Nil
+  }
+}
+
+pub fn only_a_local_live_sample_with_a_window_is_judged_by_cpu_test() -> Nil {
+  use #(remote, sample, window, now) <- albedo_property.run(
+    300,
+    qcheck.tuple4(
+      qcheck.bool(),
+      sample(),
+      qcheck.option_from(qcheck.tuple2(
+        qcheck.bounded_int(0, 50),
+        qcheck.bounded_int(0, 3000),
+      )),
+      qcheck.bounded_int(0, 100),
+    ),
+  )
+  let verdict = wedge.classify(remote, sample, window, now)
+  case remote, sample, window {
+    // A remote pid is another machine's: no reading here explains it.
+    True, _, _ -> {
+      assert verdict == wedge.Unresponsive
+    }
+    False, Vanished, _ -> {
+      assert verdict == wedge.Gone
+    }
+    False, Halted(_), _ -> {
+      assert verdict == wedge.Stopped
+    }
+    False, Live(Some(_)), Some(#(since, _)) if now > since -> {
+      assert verdict == wedge.Asleep || verdict == wedge.Spinning
+    }
+    False, _, _ -> {
+      assert verdict == wedge.Unresponsive
+    }
+  }
+}
+
+pub fn the_cpu_window_opens_once_at_the_first_reading_test() -> Nil {
+  use samples <- albedo_property.run(
+    200,
+    qcheck.generic_list(sample(), qcheck.bounded_int(0, 6)),
+  )
+  let #(window, _) =
+    list.fold(samples, #(None, 0), fn(state, sample) {
+      let #(window, now) = state
+      #(wedge.window(window, sample, now), now + 1)
+    })
+  // The window is the first sample that carried a CPU time, at its time.
+  let first =
+    list.index_fold(samples, None, fn(found, sample, at) {
+      case found, sample {
+        None, Live(Some(cpu)) | None, Halted(Some(cpu)) -> Some(#(at, cpu))
+        _, _ -> found
+      }
+    })
+  assert window == first
+}
+
+pub fn ps_cpu_times_are_read_in_every_format_it_prints_test() -> Nil {
+  assert process_probe.cpu_ms("0:00.05") == Some(50)
+  assert process_probe.cpu_ms("0:01.23") == Some(1230)
+  assert process_probe.cpu_ms("12:34.56") == Some(754_560)
+  assert process_probe.cpu_ms("1:02:03.45") == Some(3_723_450)
+  assert process_probe.cpu_ms("00:00:07") == Some(7000)
+  assert process_probe.cpu_ms("soon") == None
+}
+
+// Reattaching a lost kernel.
+
+fn place() -> Generator(recovery.Place) {
+  qcheck.from_generators(qcheck.return(recovery.Local), [
+    qcheck.return(recovery.Remote),
+  ])
+}
+
+pub fn only_a_local_kernel_out_of_attempts_is_orphaned_test() -> Nil {
+  use #(place, attempts, give_up, now) <- albedo_property.run(
+    300,
+    qcheck.tuple4(
+      place(),
+      qcheck.bounded_int(30, 50),
+      qcheck.option_from(qcheck.bounded_int(0, 20)),
+      qcheck.bounded_int(0, 20),
+    ),
+  )
+  let decision = recovery.reattach(place, attempts, give_up, now)
+  case place, give_up {
+    // Losing SSH alone does not prove the kernel died: only its grace
+    // deadline ends a remote kernel, however many attempts failed.
+    recovery.Remote, Some(deadline) -> {
+      assert decision
+        == case now >= deadline {
+          True -> recovery.Expire
+          False -> recovery.AttachAgain
+        }
+    }
+    _, _ -> {
+      assert decision
+        == case attempts >= 40 {
+          True -> recovery.Orphan
+          False -> recovery.AttachAgain
+        }
+    }
+  }
+}
+
+pub fn repeated_losses_never_extend_a_remote_grace_deadline_test() -> Nil {
+  use #(place, grace, losses) <- albedo_property.run(
+    200,
+    qcheck.tuple3(
+      place(),
+      qcheck.bounded_int(0, 120),
+      qcheck.generic_list(
+        qcheck.bounded_int(0, 1_000_000),
+        qcheck.bounded_int(1, 5),
+      ),
+    ),
+  )
+  let losses = list.sort(losses, int.compare)
+  let deadline =
+    list.fold(losses, None, fn(deadline, now) {
+      recovery.lost_at(place, deadline, grace, now)
+    })
+  let assert [first, ..] = losses
+  assert deadline
+    == case place {
+      recovery.Remote -> Some(first + { grace + 60 } * 1000)
+      recovery.Local -> None
+    }
+}
+
+pub fn reattach_backoff_grows_and_stays_bounded_test() -> Nil {
+  use #(place, attempts) <- albedo_property.run(
+    200,
+    qcheck.tuple2(place(), qcheck.bounded_int(0, 60)),
+  )
+  let wait = recovery.backoff(place, attempts)
+  let bound = case place {
+    recovery.Local -> 2000
+    recovery.Remote -> 30_000
+  }
+  assert wait > 0 && wait <= bound
+  assert recovery.backoff(place, attempts + 1) >= wait
+}
+
+pub fn only_the_armed_timer_of_a_closed_connection_is_accepted_test() -> Nil {
+  use #(armed, open, fired) <- albedo_property.run(
+    100,
+    qcheck.tuple3(
+      qcheck.option_from(qcheck.bounded_int(0, 2)),
+      qcheck.bool(),
+      qcheck.bounded_int(0, 2),
+    ),
+  )
+  let accepted =
+    recovery.accepts_timer(
+      recovery.ReattachTimer(armed:, connection_open: open),
+      fired,
+    )
+  assert accepted == { armed == Some(fired) && !open }
+}
+
+pub fn only_a_dead_process_with_no_local_trace_is_confirmed_gone_test() -> Nil {
+  // A bridge's "gone" is believed only where no local process contradicts it.
+  assert !recovery.confirmed_gone(recovery.Local, True)
+  assert recovery.confirmed_gone(recovery.Local, False)
+  assert recovery.confirmed_gone(recovery.Remote, True)
+  assert recovery.no_hello(recovery.Busy) == recovery.AwaitHello
+  assert recovery.no_hello(recovery.Stopped) == recovery.RetryConnection
+  assert recovery.no_hello(recovery.Gone) == recovery.ConfirmLoss
+  assert recovery.hello_deadline(recovery.Local, True, 100, 200) == 100
+  assert recovery.hello_deadline(recovery.Local, False, 100, 200) == 200
+  assert recovery.hello_deadline(recovery.Remote, True, 100, 200) == 200
+}
+
+pub fn a_claim_waits_for_what_is_left_of_the_window_test() -> Nil {
+  use #(claims_by, now) <- albedo_property.run(
+    200,
+    qcheck.tuple2(qcheck.bounded_int(0, 20), qcheck.bounded_int(0, 20)),
+  )
+  let wait = recovery.claim_wait(claims_by, now)
+  assert wait
+    == case claims_by > now {
+      True -> Ok(claims_by - now)
+      False -> Error(Nil)
+    }
+}
+
+// Confirming cleanup.
+
+type Verdict {
+  Verdict(label: String, gone: Bool)
+  Malformed
+}
+
+fn label() -> Generator(String) {
+  qcheck.from_generators(qcheck.return("kernel"), [
+    qcheck.return("job a"),
+    qcheck.return("job b"),
+    qcheck.return(""),
+  ])
+}
+
+fn verdict() -> Generator(Verdict) {
+  qcheck.from_weighted_generators(
+    #(9, qcheck.map2(label(), qcheck.bool(), Verdict)),
+    [#(1, qcheck.return(Malformed))],
+  )
+}
+
+pub fn cleanup_is_confirmed_only_by_one_gone_verdict_per_target_test() -> Nil {
+  use #(expected, verdicts) <- albedo_property.run(
+    400,
+    qcheck.tuple2(
+      qcheck.generic_list(label(), qcheck.bounded_int(0, 3)),
+      qcheck.generic_list(verdict(), qcheck.bounded_int(0, 4)),
+    ),
+  )
+  let counts =
+    list.fold(verdicts, dict.new(), fn(counts, verdict) {
+      case verdict {
+        Verdict(label:, ..) ->
+          dict.upsert(counts, label, fn(n) { option.unwrap(n, 0) + 1 })
+        Malformed -> counts
+      }
+    })
+  let confirmed =
+    list.all(expected, fn(label) { dict.get(counts, label) == Ok(1) })
+    && list.all(verdicts, fn(verdict) {
+      case verdict {
+        Verdict(gone:, ..) -> gone
+        Malformed -> False
+      }
+    })
+  let outcome = termination.judge(expected, list.map(verdicts, to_dynamic))
+  assert { outcome == termination.ConfirmedTermination } == confirmed
+}
+
+fn to_dynamic(verdict: Verdict) -> Dynamic {
+  case verdict {
+    Verdict(label:, gone:) ->
+      dynamic.properties([
+        #(dynamic.string("label"), dynamic.string(label)),
+        #(dynamic.string("gone"), dynamic.bool(gone)),
+        #(dynamic.string("pgid"), dynamic.int(7)),
+      ])
+    Malformed ->
+      dynamic.properties([
+        #(dynamic.string("label"), dynamic.string("kernel")),
+        #(dynamic.string("gone"), dynamic.string("yes")),
+      ])
+  }
+}

@@ -16,38 +16,6 @@ import gleam/json
 import gleam/option.{None, Some}
 import gleam/string
 
-pub fn missing_group_confirmation_retains_cleanup_test() -> Nil {
-  let assert termination.UnconfirmedCleanup(_) =
-    termination.assess(["kernel", "job late"], [#("kernel", True, "")])
-  let assert termination.UnconfirmedCleanup(_) =
-    termination.assess(["kernel"], [])
-  Nil
-}
-
-pub fn duplicate_confirmation_is_not_an_acknowledgment_test() -> Nil {
-  let assert termination.UnconfirmedCleanup(_) =
-    termination.assess(["kernel"], [
-      #("kernel", True, ""),
-      #("kernel", True, ""),
-    ])
-  Nil
-}
-
-pub fn repeated_stop_requires_fresh_complete_confirmation_test() -> Nil {
-  let targets = ["kernel", "job late"]
-  let assert termination.UnconfirmedCleanup("job survived KILL") =
-    termination.assess(targets, [
-      #("kernel", True, ""),
-      #("job late", False, "job survived KILL"),
-    ])
-  let assert termination.ConfirmedTermination =
-    termination.assess(targets, [
-      #("kernel", True, ""),
-      #("job late", True, ""),
-    ])
-  Nil
-}
-
 /// A job transfer ordered after shutdown cannot be scheduled reliably in
 /// E2E. This drives the real driver loop behind a stand-in relay, and the
 /// real helper checks an absent process group.
