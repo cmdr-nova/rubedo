@@ -127,6 +127,76 @@ pub fn envelope(seq: Int, ack: Int, frame: String) -> StringTree {
   ])
 }
 
+/// The deepest a host reply's arrays and objects may nest. Python's
+/// `json.loads` recurses once per level and raises near 1000 (992 in a 3.11
+/// reader thread); the link reader refuses such a frame and detaches, and the
+/// unacknowledged reply would come back on every reattach. 512 leaves room for
+/// the frame's own two levels and the reader's stack, and stays far above
+/// what `albedo_values` writes, which caps a value at 32 levels.
+pub const max_reply_depth = 512
+
+/// The frame answering host call `id` with `value`, the host's reply as JSON
+/// text. The reply is spliced in as it came, not decoded and encoded again.
+/// A reply nested deeper than `max_reply_depth` is replaced by a failed one,
+/// so the kernel's call raises and its link stays up.
+pub fn reply(id: String, value: String) -> String {
+  let value = case nesting_depth(value) > max_reply_depth {
+    True ->
+      failed_reply(
+        "too_deep",
+        "the host reply nests deeper than "
+          <> int.to_string(max_reply_depth)
+          <> " levels, more than a kernel reads",
+      )
+    False -> value
+  }
+  "{\"type\":\"reply\",\"id\":"
+  <> json.to_string(json.string(id))
+  <> ",\"value\":"
+  <> value
+  <> "}"
+}
+
+/// A failed host reply, as `sdk/rpc.reply` writes one. The kernel modules sit
+/// below the SDK, so they cannot call that.
+pub fn failed_reply(code: String, message: String) -> String {
+  json.object([
+    #("ok", json.bool(False)),
+    #("code", json.string(code)),
+    #("message", json.string(message)),
+  ])
+  |> json.to_string
+}
+
+/// How deeply `text`'s arrays and objects nest, counting brackets outside
+/// string literals. One linear pass over the bytes; it does not validate the
+/// JSON.
+pub fn nesting_depth(text: String) -> Int {
+  scan_depth(<<text:utf8>>, 0, 0)
+}
+
+fn scan_depth(data: BitArray, depth: Int, deepest: Int) -> Int {
+  case data {
+    <<"\"":utf8, rest:bytes>> -> scan_depth(skip_string(rest), depth, deepest)
+    <<"[":utf8, rest:bytes>> | <<"{":utf8, rest:bytes>> ->
+      scan_depth(rest, depth + 1, int.max(deepest, depth + 1))
+    <<"]":utf8, rest:bytes>> | <<"}":utf8, rest:bytes>> ->
+      scan_depth(rest, depth - 1, deepest)
+    <<_, rest:bytes>> -> scan_depth(rest, depth, deepest)
+    _ -> deepest
+  }
+}
+
+/// The bytes after the string literal `data` starts inside.
+fn skip_string(data: BitArray) -> BitArray {
+  case data {
+    <<"\\":utf8, _, rest:bytes>> -> skip_string(rest)
+    <<"\"":utf8, rest:bytes>> -> rest
+    <<_, rest:bytes>> -> skip_string(rest)
+    _ -> <<>>
+  }
+}
+
 /// An ack of everything up to `seq`.
 pub fn ack_frame(seq: Int) -> String {
   json.object([#("ack", json.int(seq))]) |> json.to_string

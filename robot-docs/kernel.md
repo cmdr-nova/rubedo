@@ -372,6 +372,24 @@ evidence that the call had no effect.
 The outbox retains at most 2,048 frames and 67,108,864 bytes per kernel. Past
 either limit it drops the oldest frames.
 
+A host call's reply nests at most 512 levels of arrays and objects, counting the
+reply's own `{"ok", ...}` object. `wire.reply` in
+[`wire.gleam`](../apps/albedo/src/albedo/kernel/wire.gleam) owns that limit as
+`max_reply_depth`. The daemon splices the host's reply text into the `reply`
+frame unparsed, but the kernel's `json.loads` recurses once per level and fails
+near 1,000. `albedo_link.read_frame` refuses such a frame as invalid and the
+session detaches. The daemon would then resend the unacknowledged reply on every
+reattach, so the call would never end. Before it sends a reply, the daemon
+therefore scans the reply's bracket depth outside strings. A deeper reply goes
+out as a failed reply with code `too_deep`, so the kernel's call raises and the
+link stays up. The limit leaves room for the frame's own levels and the reader's
+stack. It is far above the 32 levels that
+[`albedo_values`](../python/albedo_values.py) encodes for a value crossing a
+kernel connection. That separate limit governs values a kernel encodes, not the
+plain JSON a host replies with. The reply is the only daemon frame that carries
+host data unparsed. Other frames are built from typed fields, so their depth is
+fixed.
+
 A frame is at most 8 MiB, which a cell's base64 pictures fit. A clip that
 `show_media` attaches crosses in raw `blob` frames instead, each part at most 4
 MiB, sent just before the frame that names it: a result, the `cells.finish` call

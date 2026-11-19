@@ -2524,7 +2524,7 @@ pub fn handle_frame(received: kernel_frame.Frame, state: State) -> State {
             link.Unknown ->
               host_reply(
                 id,
-                host_error(
+                wire.failed_reply(
                   "unknown",
                   "albedo restarted while this call ran; its outcome is unknown",
                 ),
@@ -2533,7 +2533,7 @@ pub fn handle_frame(received: kernel_frame.Frame, state: State) -> State {
             link.Unavailable ->
               host_reply(
                 id,
-                host_error(
+                wire.failed_reply(
                   "unavailable",
                   "the kernel ledger is unavailable; could not verify call state",
                 ),
@@ -2620,7 +2620,12 @@ fn handle_call(
       })
       State(..state, calls: dict.insert(state.calls, id, replayable))
     }
-    _, _ -> host_reply(id, host_error("invalid", "invalid host request"), state)
+    _, _ ->
+      host_reply(
+        id,
+        wire.failed_reply("invalid", "invalid host request"),
+        state,
+      )
   }
 }
 
@@ -2628,12 +2633,7 @@ fn handle_call(
 /// directly.
 pub fn host_reply(id: String, reply: String, state: State) -> State {
   let seq = state.out + 1
-  let frame =
-    "{\"type\":\"reply\",\"id\":"
-    <> json.to_string(json.string(id))
-    <> ",\"value\":"
-    <> reply
-    <> "}"
+  let frame = wire.reply(id, reply)
   let persisted = case dict.get(state.calls, id) {
     // Lost with the daemon, it is answered again when the kernel resends.
     Ok(True) -> Ok(Nil)
@@ -2662,19 +2662,8 @@ fn host_call(
 ) -> String {
   case albedo_protect.attempt(fn() { host(method, args) }) {
     Ok(answer) -> answer
-    Error(_) -> host_error("unavailable", "runtime unavailable")
+    Error(_) -> wire.failed_reply("unavailable", "runtime unavailable")
   }
-}
-
-/// A failed host reply, as `sdk/rpc.reply` writes one. The driver sits below
-/// the SDK, so it cannot call that.
-fn host_error(code: String, message: String) -> String {
-  json.object([
-    #("ok", json.bool(False)),
-    #("code", json.string(code)),
-    #("message", json.string(message)),
-  ])
-  |> json.to_string
 }
 
 /// Job ownership bookkeeping shared by the loop and the startup and shutdown
