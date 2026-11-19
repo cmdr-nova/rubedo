@@ -9,6 +9,7 @@ strict validation exists to refuse.
 """
 
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 
@@ -204,6 +205,25 @@ class ParseIncomingTest(unittest.TestCase):
             "future_field": {"a": 1},
         }
         self.assertEqual(parse_incoming(message), message)
+
+
+class LightweightValidationTest(unittest.TestCase):
+    def test_validation_does_not_import_pydantic(self) -> None:
+        # Every kernel pays for what its first frame imports. Validation must
+        # stay lightweight: Pydantic is bundled for cells, not for the wire.
+        code = (
+            "import sys\n"
+            f"sys.path.insert(0, {str(ROOT / 'python')!r})\n"
+            "from albedo_protocol import parse_incoming, parse_remote\n"
+            "parse_incoming({'type': 'execute', 'id': 'c1', 'code': 'x = 1'})\n"
+            "parse_remote({'type': 'ready', 'pid': 1, 'pgid': None, 'leader': None})\n"
+            "assert 'pydantic' not in sys.modules, 'protocol validation imported pydantic'\n"
+            "assert 'pydantic_core' not in sys.modules\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class ParseRemoteTest(unittest.TestCase):

@@ -16,6 +16,7 @@ import socket
 import sys
 import tempfile
 import threading
+import subprocess
 import urllib.parse
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -310,6 +311,22 @@ class ColabPluginTest(unittest.IsolatedAsyncioTestCase):
                 await colab.connect("gpu-t4-1")
         self.assertIn("no ssh public key", str(cm.exception))
         self.assertEqual(albedo_ssh.ALIASES, {})
+
+    def test_importing_the_plugin_does_not_import_pydantic(self):
+        # Loading the plugin at kernel startup must not pay for Pydantic;
+        # its models build lazily on the first assignment parse.
+        code = (
+            "import sys\n"
+            f"sys.path.insert(0, {str(ROOT / 'python')!r})\n"
+            "from albedo_plugins import colab\n"
+            "assert 'pydantic' not in sys.modules, 'colab import loaded pydantic'\n"
+            "colab._parse_instance({'endpoint': 'e1'})\n"
+            "assert 'pydantic' in sys.modules, 'assignment parse should build its models'\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_parse_instance_preserves_aliases_defaults_and_raw(self):
         full = colab._parse_instance(

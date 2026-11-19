@@ -378,26 +378,28 @@ claim another daemon's processes.
 of every frame at the kernel and remote boundaries. Its `TypedDict` classes are
 the contract producers and consumers use, and `parse_incoming` (kernel requests)
 and `parse_remote` (remote replies and events) validate an untrusted frame
-against a Pydantic discriminated union on `type` in strict mode before it
+against that contract with strict standard-library checks on `type` before it
 reaches an event loop: numbers are not booleans, booleans are not integers, and
 strings are never coerced. Unknown fields are kept, because frames such as
 `done` and job views carry payloads their types only partly describe. Two
 relationships need a check beside the shape: an `invoke` target names exactly
 one handle or pending call, and an `invoked` result carries its error when it
-failed and a value or handle when it succeeded. The adapters are built lazily on
-a kernel's first frame, so importing the module in the kernel, spare, and zygote
-bootstraps does not pay for Pydantic's import or schema build, and importing it
-needs no third-party package. Validation hides input values
-(`hide_input_in_errors`), so an error string never echoes cell source or a token
-from the frame it refused. The host-only helpers that reattach to a kernel (the
-bridge, signal, gather, and relay helpers) import only the standard library, so
-they still run on a host's bare `python3` when no prepared environment or
-recorded launch survives; a current kernel itself always runs from the managed
-environment. Strict validation now also checks `execute.snapshots` as a boolean;
-it was declared but unchecked, so any truthy value used to enable trace
-snapshots. Behaviour is covered by
-[`protocol_test.py`](../test/harness/protocol_test.py), which E2E cannot reach
-because it only ever sends valid frames.
+failed and a value or handle when it succeeded. Validation imports no
+third-party package, so importing the module and validating a kernel's first
+frame in the kernel, spare, and zygote bootstraps do not pay for Pydantic's
+import or schema build. Pydantic stays bundled in the kernel environment for
+cells that import it, not for this wire. Do not route wire validation through
+Pydantic again without measuring the kernel anonymous-memory budgets in
+[performance budgets](../perf/budgets.toml). Validation errors name fields only,
+so an error string never echoes cell source or a token from the frame it
+refused. The host-only helpers that reattach to a kernel (the bridge, signal,
+gather, and relay helpers) import only the standard library, so they still run
+on a host's bare `python3` when no prepared environment or recorded launch
+survives; a current kernel itself always runs from the managed environment.
+Strict validation now also checks `execute.snapshots` as a boolean; it was
+declared but unchecked, so any truthy value used to enable trace snapshots.
+Behaviour is covered by [`protocol_test.py`](../test/harness/protocol_test.py),
+which E2E cannot reach because it only ever sends valid frames.
 
 ## Opening and replacing kernels
 

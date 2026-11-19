@@ -137,15 +137,30 @@ class KernelFramesTest(unittest.TestCase):
                     handled |= strings(value)
         # state_reply treats the non-snapshot branch as restore.
         self.assertEqual(handled, incoming - {"restore"})
-        # Inbound validation is the discriminated union over `Incoming`
-        # itself, so its members cannot drift from the types above.
-        protocol = (PYTHON / "albedo_protocol.py").read_text()
-        self.assertRegex(
-            protocol, r'Annotated\[Incoming, Field\(discriminator="type"\)\]'
-        )
-        self.assertRegex(
-            protocol, r'Annotated\[_RemoteWire, Field\(discriminator="type"\)\]'
-        )
+        # Inbound validation dispatches on `type` in the two parsers, so
+        # their branches must cover the typed members above (plus `cells`).
+        _, outgoing = typed_frames()
+        protocol_tree = ast.parse((PYTHON / "albedo_protocol.py").read_text())
+
+        def branch_kinds(function_name: str) -> set[str]:
+            kinds: set[str] = set()
+            for node in ast.walk(protocol_tree):
+                if isinstance(node, ast.FunctionDef) and node.name == function_name:
+                    for child in ast.walk(node):
+                        if (
+                            isinstance(child, ast.Compare)
+                            and isinstance(child.left, ast.Name)
+                            and child.left.id == "kind"
+                            and any(
+                                isinstance(operator, (ast.Eq, ast.In))
+                                for operator in child.ops
+                            )
+                        ):
+                            kinds |= strings(child)
+            return kinds - {"type"}
+
+        self.assertEqual(branch_kinds("parse_incoming"), incoming)
+        self.assertEqual(branch_kinds("parse_remote"), outgoing | {"cells"})
 
     def test_daemon_consumers_have_python_types(self):
         _, outgoing = typed_frames()

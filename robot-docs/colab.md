@@ -15,13 +15,16 @@ account selection and token handling.
 ## Assignment validation
 
 [The Python plugin](../python/albedo_plugins/colab.py) validates each assignment
-payload with private Pydantic v2 models before it builds a `ColabInstance`.
-Valid server fields keep their current names and aliases. `endpoint` wins over
-its `id` alias, and an empty `endpoint` falls back to `id`. Missing `variant`,
-`shape`, and `status` keep their defaults of `GPU`, `standard`, and `active`.
-`runtimeProxyInfo` supplies `url`, `token`, and `tokenExpiresInSeconds`. Unknown
-fields are ignored by the models and kept only in `ColabInstance.raw`, which
-holds the original payload.
+payload with private Pydantic v2 models before it builds a `ColabInstance`. It
+builds those models lazily on the first assignment parse, so loading the plugin
+at kernel startup does not pay for Pydantic's import or model build. Keep the
+models behind that first parse: a kernel that never uses Colab must not carry
+them. Valid server fields keep their current names and aliases. `endpoint` wins
+over its `id` alias, and an empty `endpoint` falls back to `id`. Missing
+`variant`, `shape`, and `status` keep their defaults of `GPU`, `standard`, and
+`active`. `runtimeProxyInfo` supplies `url`, `token`, and
+`tokenExpiresInSeconds`. Unknown fields are ignored by the models and kept only
+in `ColabInstance.raw`, which holds the original payload.
 
 Callers should treat a malformed payload as a failed request, not as an empty
 listing. `instances` accepts an object with an `assignments` list or a bare

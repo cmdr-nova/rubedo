@@ -2973,8 +2973,7 @@ def main() -> None:
         die()
         return
     # Set the allocation limit only now: it is measured from the current
-    # address space, and plugin imports (Pydantic through a plugin, the
-    # protocol adapters on the first frame) grow that space after startup.
+    # address space, and plugin imports grow that space after startup.
     # Measured earlier, the limit left a cell no room for its own imports
     # and a worker thread's stack on top of the memory it allocates.
     _ = albedo_memory.install()
