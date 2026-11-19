@@ -52,6 +52,11 @@ known context limit, reports an output limit only when known limits agree, and
 intersects reported modalities and efforts. `select_provider` instead requires
 the named provider.
 
+[`extension.model_info`](../packages/albedo_sdk/src/albedo_sdk/extension.gleam)
+applies a matching `context` entry of the [model facts](model-facts.md) to each
+catalog answer as its default window
+([context windows](model-facts.md#context-windows)).
+
 When a model is missing, the
 [catalogue lookup](../packages/albedo_models_dev/src/albedo_models_dev.gleam)
 can infer low, medium, and high reasoning efforts from certain model names. That
@@ -277,5 +282,6 @@ this migration.
 - [All topics](README.md)
 - [Change guidance](contributing.md)
 - [Model authentication](auth.md)
+- [Model facts](model-facts.md)
 - [Compaction](compaction.md)
 - [Image generation](imagegen.md): driver selection and image model settings.

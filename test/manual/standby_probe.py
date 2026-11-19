@@ -45,7 +45,10 @@ def main():
         homes.append(home)
         (home / "extensions.json").write_text(
             json.dumps(
-                {"models": {"refreshHours": 0, "url": None}, "cacheTtl": {"url": None}}
+                {
+                    "models": {"refreshHours": 0, "url": None},
+                    "modelFacts": {"url": None},
+                }
             )
         )
         env = dict(base, ALBEDO_HOME=str(home), **extra)

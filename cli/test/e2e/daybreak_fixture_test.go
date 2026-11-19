@@ -78,7 +78,7 @@ func newBlueFixture(t *testing.T) *blueFixture {
 		"unpinned": map[string]any{"extension": "codex", "model": "fixture-codex", "protocol": "responses"},
 	}})
 	writeBlueJSON(t, f.home, "models.json", map[string]any{})
-	writeBlueJSON(t, f.home, "extensions.json", map[string]any{"models": map[string]any{"refreshHours": 0, "url": suite.provider.server.URL + "/models-dev"}, "cacheTtl": map[string]any{"url": nil}})
+	writeBlueJSON(t, f.home, "extensions.json", map[string]any{"models": map[string]any{"refreshHours": 0, "url": suite.provider.server.URL + "/models-dev"}, "modelFacts": map[string]any{"url": nil}})
 	if _, stderr, err := f.run("sessions"); err != nil {
 		t.Fatalf("boot private Blue fixture: %v %s", err, stderr)
 	}

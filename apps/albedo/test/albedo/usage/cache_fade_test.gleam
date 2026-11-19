@@ -11,6 +11,7 @@ import albedo/storage/requests
 import albedo/usage/cache_fade.{Fade, Step}
 import albedo_model as types
 import albedo_sdk/cache_ttl
+import albedo_sdk/model_facts
 import albedo_sdk/request_history
 import gleam/option.{type Option, None, Some}
 import gleeunit/should
@@ -33,7 +34,7 @@ fn claude() -> cache_ttl.Entry {
   cache_ttl.Entry(
     id: "claude",
     layer: "default",
-    match: cache_ttl.Match(None, None, None),
+    match: model_facts.anything,
     policy: cache_ttl.Refresh,
     clock: cache_ttl.Request,
     tiers: Some([

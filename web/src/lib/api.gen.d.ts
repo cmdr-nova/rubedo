@@ -5386,7 +5386,7 @@ export interface components {
         CachePolicyEntry: {
             id: components["schemas"]["ID"];
             /** @enum {string} */
-            layer: "default" | "remote" | "local";
+            layer: "default" | "remote" | "cache-ttl" | "context-limits" | "local";
             match: {
                 extension: string[] | null;
                 host: string[] | null;
@@ -5413,7 +5413,7 @@ export interface components {
         };
         CachePolicyLayer: {
             /** @enum {string} */
-            name: "default" | "remote" | "local";
+            name: "default" | "remote" | "cache-ttl" | "context-limits" | "local";
             path: string;
             loaded: boolean;
             error: components["schemas"]["SafeReason"] | null;

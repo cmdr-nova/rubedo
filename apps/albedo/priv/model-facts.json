@@ -6,19 +6,21 @@
       "match": {
         "extension": "claude"
       },
-      "policy": "refresh",
-      "clock": "request",
-      "tiers": [
-        {
-          "seconds": 300,
-          "write": 1.25
-        },
-        {
-          "seconds": 3600,
-          "write": 2.0
-        }
-      ],
-      "read": 0.1,
+      "cache": {
+        "policy": "refresh",
+        "clock": "request",
+        "tiers": [
+          {
+            "seconds": 300,
+            "write": 1.25
+          },
+          {
+            "seconds": 3600,
+            "write": 2.0
+          }
+        ],
+        "read": 0.1
+      },
       "evidence": "documented",
       "source": "https://code.claude.com/docs/en/prompt-caching",
       "note": "Claude OAuth. Albedo's Claude requests use the 1h cache-write TTL for subscription and usage-credit paths; the provider still reports 5m writes for other clients. Lifetime counts from request start, so streaming time uses it up.",
@@ -29,19 +31,21 @@
       "match": {
         "host": "api.anthropic.com"
       },
-      "policy": "refresh",
-      "clock": "request",
-      "tiers": [
-        {
-          "seconds": 300,
-          "write": 1.25
-        },
-        {
-          "seconds": 3600,
-          "write": 2.0
-        }
-      ],
-      "read": 0.1,
+      "cache": {
+        "policy": "refresh",
+        "clock": "request",
+        "tiers": [
+          {
+            "seconds": 300,
+            "write": 1.25
+          },
+          {
+            "seconds": 3600,
+            "write": 2.0
+          }
+        ],
+        "read": 0.1
+      },
       "evidence": "documented",
       "source": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching",
       "note": "Every hit refreshes for free. 1h entries must precede 5m entries in one request. Minimum prefix is model-dependent (512-4096 tokens).",
@@ -53,19 +57,21 @@
         "host": "bedrock-runtime.*.amazonaws.com",
         "model": "*claude*"
       },
-      "policy": "refresh",
-      "clock": "request",
-      "tiers": [
-        {
-          "seconds": 300,
-          "write": 1.25
-        },
-        {
-          "seconds": 3600,
-          "write": 2.0
-        }
-      ],
-      "read": 0.1,
+      "cache": {
+        "policy": "refresh",
+        "clock": "request",
+        "tiers": [
+          {
+            "seconds": 300,
+            "write": 1.25
+          },
+          {
+            "seconds": 3600,
+            "write": 2.0
+          }
+        ],
+        "read": 0.1
+      },
       "evidence": "documented",
       "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html",
       "note": "Resets with each successful hit. Cross-region inference can route to a cold region and force extra writes.",
@@ -76,10 +82,12 @@
       "match": {
         "extension": "codex"
       },
-      "policy": "evict",
-      "survival": {
-        "typical": 1800,
-        "max": 86400
+      "cache": {
+        "policy": "evict",
+        "survival": {
+          "typical": 1800,
+          "max": 86400
+        }
       },
       "evidence": "folklore",
       "source": "https://developers.openai.com/api/docs/guides/prompt-caching",
@@ -92,14 +100,16 @@
         "host": "api.openai.com",
         "model": ["gpt-5.6*", "gpt-6*"]
       },
-      "policy": "refresh",
-      "tiers": [
-        {
-          "seconds": 1800,
-          "write": 1.25
-        }
-      ],
-      "read": 0.1,
+      "cache": {
+        "policy": "refresh",
+        "tiers": [
+          {
+            "seconds": 1800,
+            "write": 1.25
+          }
+        ],
+        "read": 0.1
+      },
       "evidence": "documented",
       "source": "https://developers.openai.com/api/docs/guides/prompt-caching",
       "note": "prompt_cache_options.ttl \"30m\" is the only value and the default; a minimum, OpenAI may retain longer. Minimum prefix 1024 tokens.",
@@ -110,10 +120,12 @@
       "match": {
         "host": "api.openai.com"
       },
-      "policy": "evict",
-      "survival": {
-        "typical": 450,
-        "max": 3600
+      "cache": {
+        "policy": "evict",
+        "survival": {
+          "typical": 450,
+          "max": 3600
+        }
       },
       "evidence": "documented",
       "source": "https://developers.openai.com/api/docs/guides/prompt-caching",
@@ -128,10 +140,12 @@
           "*aiplatform.googleapis.com"
         ]
       },
-      "policy": "evict",
-      "survival": {
-        "typical": 240,
-        "max": 86400
+      "cache": {
+        "policy": "evict",
+        "survival": {
+          "typical": 240,
+          "max": 86400
+        }
       },
       "evidence": "folklore",
       "source": "https://ai.google.dev/gemini-api/docs/caching",
@@ -144,14 +158,16 @@
         "extension": "antigravity",
         "model": "*flash*"
       },
-      "policy": "refresh",
-      "tiers": [
-        {
-          "seconds": 120,
-          "write": 1.0
-        }
-      ],
-      "read": 0.1,
+      "cache": {
+        "policy": "refresh",
+        "tiers": [
+          {
+            "seconds": 120,
+            "write": 1.0
+          }
+        ],
+        "read": 0.1
+      },
       "evidence": "measured",
       "source": "provider_requests and quota_sample: 17k gemini-3.8-flash calls over 8k tokens, and 1.4k gemini-meter polls against the requests between them",
       "note": "Cloud Code Assist flash: every access keeps a prefix alive. After a hit the next call hits 98% within 2 min, 74% at 2-3 min, 17% past 3; calls under 90s apart still hit 98% 25 min after the last miss. A prefix only just written is flaky (58% at under 30s). Each variant id (-low, -medium, -high) caches apart. The gemini meter charges a cached token 0.1 of an uncached one and nothing extra for a write.",
@@ -163,14 +179,16 @@
         "extension": "antigravity",
         "model": "*argon*"
       },
-      "policy": "refresh",
-      "tiers": [
-        {
-          "seconds": 240,
-          "write": 1.0
-        }
-      ],
-      "read": 0.05,
+      "cache": {
+        "policy": "refresh",
+        "tiers": [
+          {
+            "seconds": 240,
+            "write": 1.0
+          }
+        ],
+        "read": 0.05
+      },
       "evidence": "measured",
       "source": "provider_requests: 625 gemini-4-argon calls, hit rate by gap after a call that hit",
       "note": "Cloud Code Assist argon: after a hit the next call hit every time up to 7 min (535 of 539 under 30s, 35 of 35 from 1 to 7 min), missed the only two past 7 min. Few samples past 2 min, so the tier stays short of what was seen. Google documents a 95% discount on argon cache hits, and the quota fit puts a cached token at 0.03-0.1 of an uncached one. Each variant id caches apart.",
@@ -181,10 +199,12 @@
       "match": {
         "extension": "antigravity"
       },
-      "policy": "unknown",
-      "survival": {
-        "typical": 240,
-        "max": 600
+      "cache": {
+        "policy": "unknown",
+        "survival": {
+          "typical": 240,
+          "max": 600
+        }
       },
       "evidence": "unknown",
       "source": "https://ai.google.dev/gemini-api/docs/caching",
@@ -196,10 +216,12 @@
       "match": {
         "host": "api.deepseek.com"
       },
-      "policy": "evict",
-      "survival": {
-        "typical": 14400,
-        "max": 259200
+      "cache": {
+        "policy": "evict",
+        "survival": {
+          "typical": 14400,
+          "max": 259200
+        }
       },
       "evidence": "documented",
       "source": "https://api-docs.deepseek.com/guides/kv_cache",
@@ -211,12 +233,14 @@
       "match": {
         "host": ["*.aliyuncs.com", "*.aliyun.com"]
       },
-      "policy": "evict",
-      "survival": {
-        "typical": 300,
-        "max": 3600
+      "cache": {
+        "policy": "evict",
+        "read": 0.2,
+        "survival": {
+          "typical": 300,
+          "max": 3600
+        }
       },
-      "read": 0.2,
       "evidence": "documented",
       "source": "https://www.alibabacloud.com/help/en/model-studio/context-cache",
       "note": "Implicit cache (albedo sends no cache_control): validity \"indeterminate\", periodically cleared; hits 20%, writes 100%. Explicit markers would give a 5m refresh-on-hit clock at 1.25x write, 0.1x read. The typical and max are placeholders.",
@@ -227,19 +251,21 @@
       "match": {
         "extension": "github-copilot"
       },
-      "policy": "refresh",
-      "clock": "request",
-      "tiers": [
-        {
-          "seconds": 300,
-          "write": 1.25
-        },
-        {
-          "seconds": 3600,
-          "write": 2.0
-        }
-      ],
-      "read": 0.1,
+      "cache": {
+        "policy": "refresh",
+        "clock": "request",
+        "tiers": [
+          {
+            "seconds": 300,
+            "write": 1.25
+          },
+          {
+            "seconds": 3600,
+            "write": 2.0
+          }
+        ],
+        "read": 0.1
+      },
       "evidence": "measured",
       "source": "probe of POST https://api.githubcopilot.com/v1/messages on 2026-11-09",
       "note": "Claude models: the Messages route caches only the prefixes a request marks with cache_control, and honours the 1h lease (a marked request wrote ephemeral_1h entries and the next identical one read them back). Gemini, and the models on the chat and responses routes, cache implicitly (the chat route reported 21.2M cached of 21.6M prompt tokens). Copilot bills a subscription's premium requests, not tokens.",
@@ -251,12 +277,14 @@
         "extension": "opencode-go",
         "host": "opencode.ai"
       },
-      "policy": "evict",
-      "survival": {
-        "typical": 300,
-        "max": 3600
+      "cache": {
+        "policy": "evict",
+        "read": 0.1,
+        "survival": {
+          "typical": 300,
+          "max": 3600
+        }
       },
-      "read": 0.1,
       "evidence": "documented",
       "source": "https://opencode.ai/docs/go/",
       "note": "OpenCode Go routes conversations by x-opencode-session to keep prefixes on the same upstream cache; individual model families (Qwen, GLM, Kimi, DeepSeek, MiMo, MiniMax) apply their own implicit or explicit caching rules. Claude models on its /messages route cache only marked prefixes, and keep five-minute entries whatever lease is asked for: a marked probe on 2026-11-09 wrote ephemeral_5m entries even with the hour-long beta.",
@@ -268,12 +296,14 @@
         "extension": "opencode-zen",
         "host": "opencode.ai"
       },
-      "policy": "evict",
-      "survival": {
-        "typical": 300,
-        "max": 3600
+      "cache": {
+        "policy": "evict",
+        "read": 0.1,
+        "survival": {
+          "typical": 300,
+          "max": 3600
+        }
       },
-      "read": 0.1,
       "evidence": "documented",
       "source": "https://opencode.ai/docs/zen/",
       "note": "OpenCode Zen routes conversations by x-opencode-session to keep prefixes on the same upstream cache; the free tier and the paid model families apply their own implicit or explicit caching rules.",
@@ -284,10 +314,12 @@
       "match": {
         "host": ["api.z.ai", "open.bigmodel.cn"]
       },
-      "policy": "unknown",
-      "survival": {
-        "typical": 300,
-        "max": 3600
+      "cache": {
+        "policy": "unknown",
+        "survival": {
+          "typical": 300,
+          "max": 3600
+        }
       },
       "evidence": "unknown",
       "source": "https://docs.z.ai/guides/capabilities/cache",
@@ -299,10 +331,12 @@
       "match": {
         "host": "api.kimi.com"
       },
-      "policy": "evict",
-      "survival": {
-        "typical": 300,
-        "max": 1800
+      "cache": {
+        "policy": "evict",
+        "survival": {
+          "typical": 300,
+          "max": 1800
+        }
       },
       "evidence": "measured",
       "source": "https://github.com/Leechael/pi-provider-kimi-code/blob/main/docs/caching.md",
@@ -314,15 +348,17 @@
       "match": {
         "host": ["api.moonshot.ai", "api.moonshot.cn"]
       },
-      "policy": "refresh",
-      "tiers": [
-        {
-          "seconds": 300
-        },
-        {
-          "seconds": 3600
-        }
-      ],
+      "cache": {
+        "policy": "refresh",
+        "tiers": [
+          {
+            "seconds": 300
+          },
+          {
+            "seconds": 3600
+          }
+        ]
+      },
       "evidence": "documented",
       "source": "https://platform.kimi.ai/docs/guide/context-caching",
       "note": "5m unless prompt_cache_options.ttl asks for 1h; each hit renews under the TTL locked at first write. Organisation-scoped.",
@@ -333,9 +369,11 @@
       "match": {
         "host": "api.x.ai"
       },
-      "policy": "evict",
-      "survival": {
-        "typical": 300
+      "cache": {
+        "policy": "evict",
+        "survival": {
+          "typical": 300
+        }
       },
       "evidence": "documented",
       "source": "https://docs.x.ai/developers/advanced-api-usage/prompt-caching/best-practices",
@@ -347,12 +385,14 @@
       "match": {
         "host": "api.groq.com"
       },
-      "policy": "refresh",
-      "tiers": [
-        {
-          "seconds": 7200
-        }
-      ],
+      "cache": {
+        "policy": "refresh",
+        "tiers": [
+          {
+            "seconds": 7200
+          }
+        ]
+      },
       "evidence": "documented",
       "source": "https://console.groq.com/docs/prompt-caching",
       "note": "Expires after 2 hours without use.",
@@ -363,10 +403,12 @@
       "match": {
         "host": "openrouter.ai"
       },
-      "policy": "unknown",
-      "survival": {
-        "typical": 300,
-        "max": 3600
+      "cache": {
+        "policy": "unknown",
+        "survival": {
+          "typical": 300,
+          "max": 3600
+        }
       },
       "evidence": "documented",
       "source": "https://openrouter.ai/docs/guides/best-practices/prompt-caching",
@@ -378,10 +420,12 @@
       "match": {
         "host": "hyper.charm.land"
       },
-      "policy": "unknown",
-      "survival": {
-        "typical": 300,
-        "max": 3600
+      "cache": {
+        "policy": "unknown",
+        "survival": {
+          "typical": 300,
+          "max": 3600
+        }
       },
       "evidence": "unknown",
       "source": "https://hyper.charm.land/docs/models.html",

@@ -25,7 +25,8 @@ warms like any other request.
 
 Explicit cache marks supply their shortest TTL. Without marks, the first clock
 tier of a matching `Refresh` or `Fixed` entry supplies it. See the
-[TTL table](cache-ttl.md) for matching and layer precedence.
+[TTL table](cache-ttl.md) and the [model facts](model-facts.md) for matching and
+layer precedence.
 
 ## Scheduling and stopping
 

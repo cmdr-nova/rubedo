@@ -76,7 +76,9 @@ and the [repository agent instructions](../AGENTS.md).
 - [Proxy](proxy.md): the OpenAI-compatible endpoint and request translation.
 - [Quota](quota.md): account readings and polling.
 - [Usage feed](usage-feed.md): the usage-core driver and consumers.
-- [Cache TTL](cache-ttl.md): policy data, precedence, and refresh.
+- [Model facts](model-facts.md): the per-model facts table, its layers,
+  matching, and refresh.
+- [Cache TTL](cache-ttl.md): prompt-cache policy data and lookup.
 - [Cache warming](cache-warming.md): background requests and stop conditions.
 
 ## Clients and integrations

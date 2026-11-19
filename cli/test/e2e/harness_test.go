@@ -125,7 +125,7 @@ func bootSuite() (func() (string, bool), error) {
 	suite.provider = newFakeProvider()
 	// Both explicit and background catalogue refreshes stay within the
 	// fixture. An empty catalogue leaves native model inference observable.
-	extensionConfig, marshalErr := json.Marshal(map[string]any{"models": map[string]any{"refreshHours": 0, "url": suite.provider.server.URL + "/models-dev"}, "cacheTtl": map[string]any{"url": nil}})
+	extensionConfig, marshalErr := json.Marshal(map[string]any{"models": map[string]any{"refreshHours": 0, "url": suite.provider.server.URL + "/models-dev"}, "modelFacts": map[string]any{"url": nil}})
 	if marshalErr != nil {
 		return teardown, marshalErr
 	}

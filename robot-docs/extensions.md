@@ -284,12 +284,14 @@ The SDK also provides these helpers.
   reads of files shipped in albedo's priv directory, as the host installed it. A
   failed read names the path and the file error. `shipped` names a shipped file
   only when there is an installed priv directory.
-- [`sdk/context_limits`](../packages/albedo_sdk/src/albedo_sdk/context_limits.gleam)
-  and [`sdk/cache_ttl`](../packages/albedo_sdk/src/albedo_sdk/cache_ttl.gleam):
-  The context window and prompt-cache lifetime tables, merged by
+- [`sdk/model_facts`](../packages/albedo_sdk/src/albedo_sdk/model_facts.gleam):
+  Albedo's own facts about models, merged by
   [`sdk/layered_table`](../packages/albedo_sdk/src/albedo_sdk/layered_table.gleam)
-  from the shipped default, a remote copy, and a local override. See
-  [cache TTL](cache-ttl.md).
+  from the shipped default, a remote copy, and local overrides.
+  [`sdk/context_limits`](../packages/albedo_sdk/src/albedo_sdk/context_limits.gleam)
+  and [`sdk/cache_ttl`](../packages/albedo_sdk/src/albedo_sdk/cache_ttl.gleam)
+  read its context window and prompt-cache lifetime sections. See
+  [model facts](model-facts.md).
 - [`sdk/location`](../packages/albedo_sdk/src/albedo_sdk/location.gleam): Where
   a session works, a local path or `[user@]host:/path`, parsed, normalized, and
   spelled. It reads nothing: `label` and `to_json` take the ssh config lookup

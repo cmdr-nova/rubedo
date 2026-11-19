@@ -112,8 +112,8 @@ PROVIDER_ENVIRONMENT = (
     "GOOGLE_VERTEX_LOCATION",
 )
 # Extension settings that keep a daemon off the network: the models catalog
-# never refreshes by itself and the cache-TTL table fetches no remote copy.
-OFFLINE = {"models": {"refreshHours": 0}, "cacheTtl": {"url": None}}
+# never refreshes by itself and the model facts fetch no remote copy.
+OFFLINE = {"models": {"refreshHours": 0}, "modelFacts": {"url": None}}
 
 
 def operation_id(timestamp=None):
@@ -349,11 +349,11 @@ class Daemon:
 
     def settings(self):
         """The global settings a test may change, by file name. Left out are
-        config.json, which every fixture writes for itself, and the model and
-        cache-TTL catalogs the daemon refreshes on its own."""
+        config.json, which every fixture writes for itself, and the model
+        catalogs and model facts the daemon refreshes on its own."""
         settings = {}
         for path in self.home.glob("*.json"):
-            if path.name in ("config.json", "daemon.json", "cache-ttl-remote.json"):
+            if path.name in ("config.json", "daemon.json", "model-facts-remote.json"):
                 continue
             if path.name == "models.json" or path.name.endswith("-models.json"):
                 continue

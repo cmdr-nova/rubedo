@@ -16737,6 +16737,8 @@ components:
           enum:
             - default
             - remote
+            - cache-ttl
+            - context-limits
             - local
         match:
           type: object
@@ -16860,6 +16862,8 @@ components:
           enum:
             - default
             - remote
+            - cache-ttl
+            - context-limits
             - local
         path:
           type: string
@@ -16888,7 +16892,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CachePolicyLayer'
-          maxItems: 3
+          maxItems: 5
         matched:
           anyOf:
             - $ref: '#/components/schemas/CachePolicyEntry'

@@ -33,8 +33,8 @@ from lifecycle_support import acquire_base, reap
 ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent
 CLI = ROOT / "cli/bin/albedo"
-# Disable remote model-list refreshes and cache-TTL requests.
-OFFLINE = {"models": {"refreshHours": 0}, "cacheTtl": {"url": None}}
+# Disable remote model-list refreshes and model-facts requests.
+OFFLINE = {"models": {"refreshHours": 0}, "modelFacts": {"url": None}}
 PROFILE = "ux"
 
 
