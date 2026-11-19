@@ -71,7 +71,8 @@ async function incomingMessage(client, event, chatGuid, recipient) {
       continue;
     }
     try {
-      const bytes = await downloadPhoto(client, item, remaining);
+      const ready = await transferred(client, item);
+      const bytes = await downloadPhoto(client, ready, remaining);
       images.push(bytes.toString('base64'));
       remaining -= bytes.length;
     } catch {
@@ -88,7 +89,28 @@ async function incomingMessage(client, event, chatGuid, recipient) {
 
 const modelImageLimit = 5 * 1024 * 1024;
 const downloadLimit = 25 * 1024 * 1024;
+const transferWaitMs = 30_000;
+const transferPollMs = 500;
 const run = promisify(execFile);
+
+// A transfer still in flight has no bytes to fetch. Admission advances the
+// daemon's checkpoint, so downloading one now would turn a temporary state
+// into a permanently missing photo. Wait for the transfer instead; only a
+// failed transfer is final.
+async function transferred(client, item) {
+  let info = item;
+  let state = info.transferState;
+  const deadline = Date.now() + transferWaitMs;
+  while (state === 'pending' || state === 'transferring') {
+    if (Date.now() >= deadline)
+      throw new BridgeError('Photo transfer did not finish');
+    await delay(transferPollMs);
+    info = await client.attachments.get(item.guid);
+    state = info.transferState;
+  }
+  if (state === 'failed') throw new BridgeError('Photo transfer failed');
+  return info;
+}
 
 async function downloadPhoto(client, item, remaining) {
   if (remaining <= 0 || item.totalBytes > downloadLimit)

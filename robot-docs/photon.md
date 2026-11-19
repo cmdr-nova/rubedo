@@ -50,9 +50,12 @@ to be delivered from the session inbox before requesting a receipt. Receipt
 failures are best effort and leave replies and replay independent.
 
 For a photo, the helper streams the primary attachment over the authenticated
-Photon connection after filtering the conversation and sender. The extension
-validates the image bytes and posts them with the caption in one isolated inbox
-event. Live Photo motion tracks are skipped.
+Photon connection after filtering the conversation and sender. A transfer still
+pending or in progress is awaited briefly before admission, because the message
+checkpoint advances with the event and a photo omitted here would never be
+retried; a failed transfer becomes a note. The extension validates the image
+bytes and posts them with the caption in one isolated inbox event. Live Photo
+motion tracks are skipped.
 
 ## Reply in Messages
 

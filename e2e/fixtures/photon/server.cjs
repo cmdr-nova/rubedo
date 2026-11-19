@@ -60,6 +60,26 @@ function authorized(call) {
   return call.metadata.get("authorization")[0] === `Bearer ${token}`;
 }
 
+// The default is a finished transfer, so tests that do not exercise one need
+// no state file. A test writes "pending" or "finished" to `transfer` to move it.
+function transferState() {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(state, "transfer"), "utf8"));
+  } catch {
+    return "finished";
+  }
+}
+
+function photoInfo(guid) {
+  return {
+    guid,
+    fileName: "photo.png",
+    mimeType: "image/png",
+    totalBytes: fs.statSync(path.join(state, "photo")).size,
+    transferState: transferState() === "finished" ? 5 : 0,
+  };
+}
+
 server.addService(defs.ChatService.service, {
   markChatRead(call, done) {
     if (!authorized(call) || call.request.chatGuid !== chatGuid) {
@@ -85,6 +105,14 @@ server.addService(defs.ChatService.service, {
   },
 });
 server.addService(defs.AttachmentService.service, {
+  getAttachmentInfo(call, done) {
+    const guid = call.request.attachmentGuid;
+    if (!authorized(call) || guid !== "fixture-photo") {
+      return done({code: grpc.status.PERMISSION_DENIED});
+    }
+    record("info", {guid});
+    done(null, {attachment: photoInfo(guid)});
+  },
   downloadAttachment(call) {
     const guid = call.request.attachmentGuid;
     record("download", {guid});
@@ -92,8 +120,12 @@ server.addService(defs.AttachmentService.service, {
       call.emit("error", {code: grpc.status.PERMISSION_DENIED});
       return;
     }
+    if (transferState() !== "finished") {
+      call.emit("error", {code: grpc.status.FAILED_PRECONDITION});
+      return;
+    }
     const bytes = fs.readFileSync(path.join(state, "photo"));
-    call.write({header: {attachment: {guid, fileName: "photo.png", mimeType: "image/png", totalBytes: bytes.length}}});
+    call.write({header: {attachment: photoInfo(guid)}});
     for (let offset = 0; offset < bytes.length; offset += 32768) {
       call.write({primaryChunk: bytes.subarray(offset, offset + 32768)});
     }

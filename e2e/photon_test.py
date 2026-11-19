@@ -285,6 +285,7 @@ class PhotonTests(unittest.TestCase):
             "guid": "fixture-photo",
             "mimeType": "image/png",
             "totalBytes": len(photo),
+            "transferState": 5,
         }
         data_url = "data:image/png;base64," + base64.b64encode(photo).decode()
 
@@ -347,6 +348,60 @@ class PhotonTests(unittest.TestCase):
             self.assertEqual(
                 [c["guid"] for c in self.calls() if c["kind"] == "download"],
                 ["fixture-photo", "fixture-photo"],
+            )
+
+    def test_pending_photo_waits_for_the_transfer(self):
+        photo = png(200, 200, noise=True)
+        attachment = {
+            "guid": "fixture-photo",
+            "mimeType": "image/png",
+            "totalBytes": len(photo),
+            "transferState": 0,
+        }
+        data_url = "data:image/png;base64," + base64.b64encode(photo).decode()
+
+        def respond(request):
+            parts = request["input"][-1]["content"]
+            images = [
+                part["image_url"] for part in parts if part["type"] == "input_image"
+            ]
+            return text("photo only" if images == [data_url] else "missing image")
+
+        def prepare(app):
+            self.app = app
+            self.events = []
+            (app.root / "transfer").write_text(json.dumps("pending"))
+            self.publish()
+            (app.root / "photo").write_bytes(photo)
+            address, cloud = self.start_provider_fixture(app)
+            app.env.update(
+                PHOTON_DASHBOARD_HOST=cloud,
+                PHOTON_SPECTRUM_HOST=cloud,
+                SPECTRUM_IMESSAGE_ADDRESS=address,
+                PHOTON_PROJECT_ID="fixture-project",
+                PHOTON_PROJECT_SECRET="fixture-secret",
+            )
+
+        provider = Provider(respond)
+        self.addCleanup(provider.close)
+        with Albedo(provider, protocol="responses", prepare=prepare):
+            session = self.app.session()
+            self.app.cli("photon", "setup", "--phone", RECIPIENT, "--session", session)
+            self.publish({"guid": "pending-photo", "attachments": [attachment]})
+            wait_until(
+                lambda: any(c["kind"] == "info" for c in self.calls()),
+                15,
+                "the helper did not wait for the photo transfer",
+            )
+            self.assertFalse(
+                any(c["kind"] == "download" for c in self.calls()),
+                "the helper downloaded a photo whose transfer was still pending",
+            )
+            (self.app.root / "transfer").write_text(json.dumps("finished"))
+            self.wait_send("photo only")
+            self.assertEqual(
+                [c["guid"] for c in self.calls() if c["kind"] == "download"],
+                ["fixture-photo"],
             )
 
     def photon_captions(self, session):
