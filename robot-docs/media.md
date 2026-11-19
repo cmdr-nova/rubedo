@@ -327,9 +327,11 @@ picture or audio, or a rate that is not a float above 0. `image_codec.hashes`
 finds the payload hash in either, so deleting a session releases a clip's
 payload with it.
 
-A build from before clips loads a stored clip row without checking its type and
-sends it to its provider as an image, which the provider refuses. A session that
-holds a clip fails on such a build until a newer one opens it again.
+A build from before clips reads a stored clip of at most 5 MiB as an image of
+its type, which Gemini takes and other providers refuse. It cannot load a larger
+clip: the session's history answers 503 `invalid saved transcript item`, and a
+new message is accepted but never sent. Opening the session on a newer build
+again works for both.
 
 A build from before frame rates cannot read a row or cell result that holds a
 clip with one. Opening the session fails with `invalid saved transcript item`,
