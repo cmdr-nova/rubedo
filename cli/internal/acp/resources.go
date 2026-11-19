@@ -8,6 +8,8 @@ import (
 
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
+
+	sdk "github.com/coder/acp-go-sdk"
 )
 
 type resourceMask uint8
@@ -23,8 +25,8 @@ const (
 // Both the dirty mask and the last emitted values are protected by session.mu.
 type sessionResources struct {
 	title    string
-	commands []command
-	plan     []planEntry
+	commands []sdk.AvailableCommand
+	plan     []sdk.PlanEntry
 	pending  resourceMask
 	sent     resourceMask
 	reading  bool
@@ -130,26 +132,30 @@ func (s *session) publishTitle(title string) {
 	}
 	s.resources.title = title
 	s.resources.sent |= titleResource
-	update := sessionInfoUpdate{Kind: updateSessionInfo}
+	update := sdk.SessionSessionInfoUpdate{SessionUpdate: string(updateSessionInfo)}
 	if title != "" {
-		update.Title = &title
+		update.Title = sdk.PatchSet(title)
 	}
 	s.update(update)
 }
 
 func (s *session) advertiseCommands(skills []daemon.SessionCommand) {
-	commands := []command{{Name: compactCommand, Description: "Compact this session's context and keep a summary"}}
+	commands := []sdk.AvailableCommand{{Name: compactCommand, Description: "Compact this session's context and keep a summary"}}
 	for _, skill := range skills {
 		if skill.SkillName != "" {
-			commands = append(commands, command{Name: strings.TrimPrefix(skill.Name, "/"), Description: skill.Description, Input: &commandInput{Hint: "instructions"}})
+			commands = append(commands, sdk.AvailableCommand{
+				Name:        strings.TrimPrefix(skill.Name, "/"),
+				Description: skill.Description,
+				Input:       &sdk.AvailableCommandInput{Unstructured: &sdk.UnstructuredCommandInput{Hint: "instructions"}},
+			})
 		}
 	}
 	// Discovery and loaded catalogs can present the same skills in different
 	// orders. Keep the local command first and sort the skill commands.
-	slices.SortFunc(commands[1:], func(a, b command) int {
+	slices.SortFunc(commands[1:], func(a, b sdk.AvailableCommand) int {
 		return strings.Compare(a.Name, b.Name)
 	})
-	if slices.EqualFunc(s.resources.commands, commands, func(a, b command) bool {
+	if slices.EqualFunc(s.resources.commands, commands, func(a, b sdk.AvailableCommand) bool {
 		// Input is fixed for each non-compact command.
 		return a.Name == b.Name && a.Description == b.Description
 	}) {
@@ -157,22 +163,24 @@ func (s *session) advertiseCommands(skills []daemon.SessionCommand) {
 	}
 	s.resources.commands = commands
 	s.resources.sent |= commandsResource
-	s.update(commandsUpdate{Kind: updateCommands, Commands: commands})
+	s.update(sdk.SessionAvailableCommandsUpdate{SessionUpdate: string(updateCommands), AvailableCommands: commands})
 }
 
 func (s *session) publishPlan(plan protocol.ACPPlan) {
-	entries := make([]planEntry, 0, len(plan.Items))
+	entries := make([]sdk.PlanEntry, 0, len(plan.Items))
 	for _, item := range plan.Items {
-		status := "pending"
+		status := sdk.PlanEntryStatusPending
 		if item.Done {
-			status = "completed"
+			status = sdk.PlanEntryStatusCompleted
 		}
-		entries = append(entries, planEntry{Content: item.Text, Priority: "medium", Status: status})
+		entries = append(entries, sdk.PlanEntry{Content: item.Text, Priority: sdk.PlanEntryPriorityMedium, Status: status})
 	}
-	if s.resources.sent&planResource != 0 && slices.Equal(s.resources.plan, entries) {
+	if s.resources.sent&planResource != 0 && slices.EqualFunc(s.resources.plan, entries, func(a, b sdk.PlanEntry) bool {
+		return a.Content == b.Content && a.Status == b.Status && a.Priority == b.Priority
+	}) {
 		return
 	}
 	s.resources.plan = entries
 	s.resources.sent |= planResource
-	s.update(planUpdate{Kind: updatePlan, Entries: entries})
+	s.update(sdk.SessionUpdatePlan{SessionUpdate: string(updatePlan), Entries: entries})
 }

@@ -14,6 +14,8 @@ import (
 	"albedo/cli/internal/app"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/daemon/protocol"
+
+	sdk "github.com/coder/acp-go-sdk"
 )
 
 // streamFunc subscribes to one session's events and calls subscribed once the
@@ -268,17 +270,17 @@ func (s *session) emitUsage(pending []*daemon.Usage) {
 	}
 }
 
-func usageOf(info *daemon.Usage, window int) usageUpdate {
-	update := usageUpdate{Kind: updateUsage, Size: window, Used: usedTokens(info)}
-	if window > 0 && update.Used > window {
-		update.Used = window
+func usageOf(info *daemon.Usage, window int) sdk.SessionUsageUpdate {
+	update := sdk.SessionUsageUpdate{SessionUpdate: string(updateUsage), Size: int64(window), Used: int64(usedTokens(info))}
+	if window > 0 && update.Used > update.Size {
+		update.Used = update.Size
 	}
 	if info.Spent != nil && info.Spent.Usd >= 0 {
 		currency := currencyUSD
 		if info.Spent.Basis == daemon.BasisCounted {
 			currency = currencyCredits
 		}
-		update.Cost = &cost{Amount: info.Spent.Usd, Currency: currency}
+		update.Cost = &sdk.Cost{Amount: info.Spent.Usd, Currency: currency}
 	}
 	return update
 }
@@ -299,13 +301,13 @@ func (s *session) compacted(event daemon.StreamEvent) {
 	if !s.compactionEnabled || !event.Replayed && event.Sequence == 0 {
 		return
 	}
-	update := compactionUpdate{Kind: updateCompaction, ID: s.compactionID(event), Status: compactionCompleted}
+	update := sdk.SessionCompactionUpdate{SessionUpdate: string(updateCompaction), CompactionId: sdk.CompactionId(s.compactionID(event)), Status: sdk.CompactionStatusCompleted}
 	if summary := strings.TrimSpace(event.Summary); summary != "" {
 		const maxSummary = 128 * 1024
 		if len(summary) > maxSummary {
 			summary = boundedText(summary, maxSummary) + "\n[albedo: compaction summary truncated]"
 		}
-		update.Summary = []textBlock{textContent(summary)}
+		update.Summary = sdk.PatchSet([]sdk.ContentBlock{sdk.TextBlock(summary)})
 	}
 	s.update(update)
 }

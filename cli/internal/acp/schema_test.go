@@ -9,12 +9,14 @@ import (
 
 	"albedo/cli/internal/app"
 	"albedo/cli/internal/daemon"
+
+	sdk "github.com/coder/acp-go-sdk"
 )
 
 func intPointer(value int) *int { return &value }
 
 func TestPinnedSchema(t *testing.T) {
-	data, err := os.ReadFile("testdata/acp-schema-v1.32.0.json")
+	data, err := os.ReadFile("testdata/acp-schema-v" + sdk.SchemaVersion + ".json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +55,7 @@ func TestPinnedSchema(t *testing.T) {
 	s.advertiseCommands([]daemon.SessionCommand{{Name: "/research", SkillName: "research", Description: "Research a topic"}})
 	s.publishTitle("Test title")
 	s.publishTitle("")
-	s.update(planUpdate{Kind: updatePlan, Entries: []planEntry{{Content: "Test updates", Priority: "medium", Status: "pending"}}})
+	s.update(sdk.SessionUpdatePlan{SessionUpdate: string(updatePlan), Entries: []sdk.PlanEntry{{Content: "Test updates", Priority: "medium", Status: "pending"}}})
 	s.observation = buffering
 	if err := s.load(request{ID: json.RawMessage("2")}); err != nil {
 		t.Fatal(err)

@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+
 	"io"
 	"sync"
+
+	sdk "github.com/coder/acp-go-sdk"
 )
 
 const maxUnsent = 4 * 1024 * 1024
@@ -19,7 +22,7 @@ type textChunk struct {
 
 func (chunk textChunk) message() map[string]any {
 	return map[string]any{
-		"jsonrpc": "2.0", "method": "session/update",
+		"jsonrpc": "2.0", "method": sdk.ClientMethodSessionUpdate,
 		"params": map[string]any{
 			"sessionId": chunk.SessionID,
 			"update":    chunk.Chunk,

@@ -384,11 +384,13 @@ class AcpWireTests(AcpCase):
             {"list", "resume", "close", "delete"}
             <= capabilities["sessionCapabilities"].keys()
         )
-        self.assertEqual(
-            capabilities["promptCapabilities"],
-            {"image": True, "embeddedContext": True, "audio": False},
-        )
-        self.assertEqual(capabilities["mcpCapabilities"], {"http": True, "sse": False})
+        prompt = capabilities["promptCapabilities"]
+        self.assertTrue(prompt["image"])
+        self.assertTrue(prompt["embeddedContext"])
+        self.assertFalse(prompt.get("audio", False))
+        mcp = capabilities["mcpCapabilities"]
+        self.assertTrue(mcp["http"])
+        self.assertFalse(mcp.get("sse", False))
         self.assertEqual(initialized["authMethods"], [])
         # The adapter exits before close returns, and it answers initialize
         # without contacting the daemon, so nothing can start after this.
