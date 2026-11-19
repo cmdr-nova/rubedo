@@ -139,7 +139,7 @@
   staticSettings);
   albedoHome = "${config.home.homeDirectory}/.albedo";
   defaultServicePath = lib.makeBinPath (
-    [config.home.profileDirectory] ++ lib.optional (config.nix.package != null) config.nix.package
+    [config.home.profileDirectory] ++ lib.optional (config.nix.package != null) config.nix.package ++ ["/run/current-system/sw"]
   );
   servicePath =
     if pkgs.stdenv.hostPlatform.isLinux
@@ -149,7 +149,6 @@
     ALBEDO_HOME = albedoHome;
     PATH = servicePath;
   };
-  webEnvironment = environment // {PATH = "${servicePath}:/run/current-system/sw/bin";};
   # systemd and the CLI's unit renderer reject newlines and NUL in service values.
   homeHasControlCharacters = builtins.match ".*[[:cntrl:]].*" albedoHome != null;
   logPath = "${albedoHome}/daemon.log";
@@ -313,7 +312,7 @@ in {
         Service = {
           Type = "exec";
           ExecStart = ":" + lib.concatMapStringsSep " " quoteSystemdWord webArgs;
-          Environment = lib.mapAttrsToList (name: value: quoteSystemdWord "${name}=${value}") webEnvironment;
+          Environment = lib.mapAttrsToList (name: value: quoteSystemdWord "${name}=${value}") environment;
           Restart = "on-failure";
           RestartSec = 3;
           KillMode = "process";
@@ -329,7 +328,7 @@ in {
         config = {
           Label = "systems.albedo.web";
           ProgramArguments = webArgs;
-          EnvironmentVariables = webEnvironment;
+          EnvironmentVariables = environment;
           RunAtLoad = true;
           KeepAlive.SuccessfulExit = false;
           AbandonProcessGroup = true;

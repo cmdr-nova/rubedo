@@ -163,7 +163,7 @@
       configuration.home.activation);
   expectedPath = config:
     lib.makeBinPath (
-      [config.home.profileDirectory] ++ lib.optional (config.nix.package != null) config.nix.package
+      [config.home.profileDirectory] ++ lib.optional (config.nix.package != null) config.nix.package ++ ["/run/current-system/sw"]
     );
   # Each scenario is evaluated once: its checks and the strings check.nix
   # renders all read that one evaluation, and only those forced strings are
@@ -302,7 +302,7 @@
         services.albedo.enable = true;
         nix.package = pkgs.nix;
       }).config;
-    expectedNixPath = lib.makeBinPath [withNix.home.profileDirectory pkgs.nix];
+    expectedNixPath = lib.makeBinPath [withNix.home.profileDirectory pkgs.nix "/run/current-system/sw"];
   in
     if isLinux
     then lib.elem "\"PATH=${expectedNixPath}\"" withNix.systemd.user.services.${serviceName}.Service.Environment

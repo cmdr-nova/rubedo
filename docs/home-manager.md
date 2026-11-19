@@ -298,10 +298,12 @@ Imported servers merge into `extensions.json` like other declared settings:
 
 ## Tools available to the daemon
 
-The service PATH includes `home.profileDirectory` and `nix.package` when set.
-Install the tools the agent needs through `home.packages`. The daemon package
-provides its own runtime. The service does not inherit your interactive shell's
-PATH, so migrating from `albedo daemon install` can change which tools it finds.
+The daemon and web service PATH defaults to the Home Manager profile, the
+configured Nix package when present, and `/run/current-system/sw/bin` for
+system-installed commands. Install the tools the agent needs through
+`home.packages`. The daemon package provides its own runtime. The service does
+not inherit your interactive shell's PATH, so migrating from
+`albedo daemon install` can change which tools it finds.
 
 For additional tools, extend the native service environment. On Linux, set
 `systemd.user.sessionVariables.PATH` and include the profile and system paths
