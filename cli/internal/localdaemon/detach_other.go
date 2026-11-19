@@ -21,7 +21,9 @@ func tryLauncherLock(*os.File) (bool, error) {
 }
 func endpointGone(error) bool { return false }
 
-func handOver(*exec.Cmd, *os.File) (*net.UnixConn, <-chan error, bool) { return nil, nil, false }
+func handOver(LocalOptions, *exec.Cmd, *os.File) (*net.UnixConn, <-chan error, bool) {
+	return nil, nil, false
+}
 
 func startStandby(LocalOptions) {}
 

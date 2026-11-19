@@ -33,6 +33,19 @@ npm --prefix web ci
 npm --prefix web run build
 ```
 
+## Run at login
+
+`albedo web install` installs the gateway as a systemd user service on Linux or
+a LaunchAgent on macOS. It serves loopback by default. To serve a home network,
+use `albedo web install --allow 192.168.1.0/24`. If a detached gateway is
+already running, stop it with `albedo web --stop` before installing.
+
+Use `albedo web status` or `albedo web status --json` to check the listener and
+service. `albedo web --stop` stops the gateway until you start it again or log
+in. `albedo web uninstall` removes its CLI-installed registration. The daemon
+continues running. To declare the gateway instead, enable the
+[Home Manager web service](home-manager.md#run-the-web-gateway-at-login).
+
 ## Use it from your other devices
 
 Anyone holding a sign-in link controls the daemon, so only open the client to

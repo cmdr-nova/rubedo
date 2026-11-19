@@ -476,7 +476,7 @@ func splitWords(input string) ([]string, error) {
 		if end >= len(input) {
 			return nil, errors.New("unterminated quoted word")
 		}
-		word, err := strconv.Unquote(strings.NewReplacer(`\$`, `$`, "\\`", "`").Replace(input[:end+1]))
+		word, err := strconv.Unquote(strings.NewReplacer(`\\`, `\\`, `\$`, `$`, "\\`", "`").Replace(input[:end+1]))
 		if err != nil {
 			return nil, err
 		}
@@ -487,7 +487,11 @@ func splitWords(input string) ([]string, error) {
 }
 
 func (s DaemonUnit) Publish(data []byte) (os.FileInfo, error) {
-	directory := filepath.Dir(s.path)
+	return publishServiceFile(s.path, data)
+}
+
+func publishServiceFile(path string, data []byte) (os.FileInfo, error) {
+	directory := filepath.Dir(path)
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		return nil, err
 	}
@@ -509,7 +513,7 @@ func (s DaemonUnit) Publish(data []byte) (os.FileInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = os.Rename(file.Name(), s.path); err != nil {
+	if err = os.Rename(file.Name(), path); err != nil {
 		return nil, err
 	}
 	dir, err := os.Open(directory)
@@ -520,7 +524,7 @@ func (s DaemonUnit) Publish(data []byte) (os.FileInfo, error) {
 	if err = dir.Sync(); err != nil {
 		return nil, err
 	}
-	return os.Lstat(s.path)
+	return os.Lstat(path)
 }
 
 func (s DaemonUnit) Unchanged(info os.FileInfo, data []byte) bool {

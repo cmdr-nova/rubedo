@@ -70,6 +70,9 @@ func (s Service) manager(ctx context.Context, args ...string) (string, error) {
 func (s Service) Start(ctx context.Context) error {
 	if runtime.GOOS == "darwin" {
 		if _, err := s.manager(ctx, "print", s.domain+"/"+s.name); err != nil {
+			if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 113 {
+				return err
+			}
 			_, err = s.manager(ctx, "bootstrap", s.domain, s.path)
 			return err
 		}
@@ -118,6 +121,21 @@ func (s Service) Remove(ctx context.Context) error {
 // Executable preserves moving package links instead of pinning their targets.
 func Executable() (string, error) {
 	if path, err := exec.LookPath(os.Args[0]); err == nil {
+		switch filepath.Base(path) {
+		case "albedo-web", "albedo-acp", "albedo-tui":
+			meta := filepath.Join(filepath.Dir(path), "albedo")
+			if _, lookupErr := exec.LookPath(meta); lookupErr != nil {
+				resolved, resolveErr := filepath.EvalSymlinks(path)
+				if resolveErr != nil {
+					return "", resolveErr
+				}
+				meta = filepath.Join(filepath.Dir(resolved), "albedo")
+			}
+			path, err = exec.LookPath(meta)
+			if err != nil {
+				return "", err
+			}
+		}
 		return filepath.Abs(path)
 	}
 	return os.Executable()
@@ -134,21 +152,61 @@ func unitQuote(text string) string {
 }
 
 func (s Service) Install(ctx context.Context, options ...string) error {
+	return s.writeRegistration(ctx, true, nil, options...)
+}
+
+func (unit WebUnit) Install(ctx context.Context, options ...string) error {
+	return unit.writeRegistration(ctx, true, unit.savedEnvironment, options...)
+}
+
+// Refresh writes the next launch definition without starting a stopped service.
+func (unit WebUnit) Refresh(ctx context.Context, options ...string) error {
+	return unit.writeRegistration(ctx, false, unit.savedEnvironment, options...)
+}
+
+func (s Service) writeRegistration(ctx context.Context, start bool, saved map[string]string, options ...string) error {
+	if runtime.GOOS == "linux" && strings.ContainsAny(s.home, "\n\r") {
+		return errors.New("service home contains a line break")
+	}
 	executable, err := Executable()
 	if err != nil {
 		return err
 	}
 	args := append([]string{executable, s.role, "--foreground", "--service"}, options...)
-	environment := map[string]string{"ALBEDO_HOME": s.home}
+	environment := []string{"ALBEDO_HOME=" + s.home}
 	for _, key := range []string{"PATH", "ALBEDO_ROOT", "ALBEDO_DAEMON", "ALBEDO_WEB_DIST"} {
-		if value := os.Getenv(key); value != "" {
-			// Package wrappers supply their current store defaults at each start.
-			if (key == "ALBEDO_DAEMON" || key == "ALBEDO_WEB_DIST") && strings.HasPrefix(value, "/nix/store/") {
-				continue
-			}
-			environment[key] = value
+		value := os.Getenv(key)
+		// Store defaults come from the package wrapper at launch. Keep a
+		// previously registered override unless the caller supplies a new one.
+		storeDefault := (key == "ALBEDO_DAEMON" || key == "ALBEDO_WEB_DIST") && strings.HasPrefix(value, "/nix/store/")
+		if value == "" || storeDefault {
+			value = saved[key]
+		}
+		if value != "" {
+			environment = append(environment, key+"="+value)
 		}
 	}
+	data := s.renderRegistration(args, environment, false)
+	if _, err := publishServiceFile(s.path, data); err != nil {
+		return err
+	}
+	if runtime.GOOS == "linux" {
+		if _, err := s.manager(ctx, "daemon-reload"); err != nil {
+			return err
+		}
+		if !start {
+			return nil
+		}
+		_, err := s.manager(ctx, "enable", "--now", s.name)
+		return err
+	}
+	if !start {
+		return nil
+	}
+	return s.Start(ctx)
+}
+
+func (s Service) renderRegistration(args, environment []string, legacy bool) []byte {
 	logPath := filepath.Join(s.home, s.role+".log")
 	var data strings.Builder
 	if runtime.GOOS == "darwin" {
@@ -161,13 +219,17 @@ func (s Service) Install(ctx context.Context, options ...string) error {
 			fmt.Fprint(&data, "<string>", xmlText(arg), "</string>")
 		}
 		data.WriteString("</array><key>EnvironmentVariables</key><dict>")
-		for key, value := range environment {
+		for _, entry := range environment {
+			key, value, _ := strings.Cut(entry, "=")
 			fmt.Fprint(&data, "<key>", xmlText(key), "</key><string>", xmlText(value), "</string>")
 		}
-		fmt.Fprint(&data, `</dict>
-<key>RunAtLoad</key><true/>
-<key>KeepAlive</key><true/>
-<key>StandardOutPath</key><string>`, xmlText(logPath), `</string>
+		data.WriteString("</dict>\n<key>RunAtLoad</key><true/>\n")
+		if s.role == "web" && !legacy {
+			data.WriteString("<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n<key>AbandonProcessGroup</key><true/>\n")
+		} else {
+			data.WriteString("<key>KeepAlive</key><true/>\n")
+		}
+		fmt.Fprint(&data, `<key>StandardOutPath</key><string>`, xmlText(logPath), `</string>
 <key>StandardErrorPath</key><string>`, xmlText(logPath), `</string>
 </dict></plist>
 `)
@@ -176,26 +238,22 @@ func (s Service) Install(ctx context.Context, options ...string) error {
 		for _, arg := range args {
 			fmt.Fprint(&data, unitQuote(strings.ReplaceAll(arg, "$", "$$")), " ")
 		}
-		data.WriteString("\nRestart=always\nRestartSec=3\n")
-		for key, value := range environment {
+		if s.role == "web" && !legacy {
+			data.WriteString("\nKillMode=process\nRestart=on-failure\nRestartSec=3\n")
+		} else {
+			data.WriteString("\nRestart=always\nRestartSec=3\n")
+		}
+		for _, entry := range environment {
+			key, value, _ := strings.Cut(entry, "=")
 			fmt.Fprintln(&data, "Environment="+unitQuote(key+"="+value))
 		}
-		fmt.Fprint(&data, "StandardOutput=", unitQuote("append:"+logPath), "\nStandardError=", unitQuote("append:"+logPath), "\n\n[Install]\nWantedBy=default.target\n")
-	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
-		return err
-	}
-	if err := os.WriteFile(s.path, []byte(data.String()), 0o600); err != nil {
-		return err
-	}
-	if runtime.GOOS == "linux" {
-		if _, err := s.manager(ctx, "daemon-reload"); err != nil {
-			return err
+		output := strings.ReplaceAll("append:"+logPath, "%", "%%")
+		if legacy {
+			output = unitQuote("append:" + logPath)
 		}
-		_, err := s.manager(ctx, "enable", "--now", s.name)
-		return err
+		fmt.Fprint(&data, "StandardOutput=", output, "\nStandardError=", output, "\n\n[Install]\nWantedBy=default.target\n")
 	}
-	return s.Start(ctx)
+	return []byte(data.String())
 }
 
 func LingerNote(ctx context.Context) string {

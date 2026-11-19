@@ -4,6 +4,14 @@
   pkgs,
   ...
 }: let
+  inherit (service) web;
+  webArgs =
+    [(lib.getExe' web.package "albedo-web") "--foreground" "--service" "--no-open" "--port" (toString web.port)]
+    ++ lib.optionals (web.allowedNetworks != null) (
+      if web.allowedNetworks == []
+      then ["--local"]
+      else lib.concatMap (network: ["--allow" network]) web.allowedNetworks
+    );
   client = config.programs.albedo;
   service = config.services.albedo;
   jsonFormat = pkgs.formats.json {};
@@ -221,6 +229,26 @@ in {
     };
   };
 
+  options.services.albedo.web = {
+    enable = lib.mkEnableOption "the Albedo web gateway as a login user service";
+    package = lib.mkOption {
+      type = lib.types.package;
+      default = service.package;
+      defaultText = lib.literalExpression "config.services.albedo.package";
+      description = "Package providing albedo-web and its runtime.";
+    };
+    port = lib.mkOption {
+      type = lib.types.port;
+      default = 4317;
+      description = "Web gateway listening port.";
+    };
+    allowedNetworks = lib.mkOption {
+      type = lib.types.nullOr (lib.types.listOf lib.types.str);
+      default = null;
+      description = "By default, follow albedo web: use saved networks, or serve the available tailnet. An empty list serves loopback only. A nonempty list selects the networks to serve.";
+    };
+  };
+
   config = lib.mkMerge [
     (lib.mkIf client.enable {home.packages = [client.package];})
     (lib.mkIf (client.enable || service.enable) {
@@ -228,10 +256,10 @@ in {
         lib.nameValuePair ".albedo/skills/${name}" {inherit source;})
       client.skills;
     })
-    (lib.mkIf service.enable {
+    (lib.mkIf (service.enable || web.enable) {
       assertions = [
         {
-          assertion = unsupportedDocuments == [];
+          assertion = !service.enable || unsupportedDocuments == [];
           message = "Unsupported Albedo settings documents: ${lib.concatStringsSep ", " unsupportedDocuments}. Allowed: ${lib.concatStringsSep ", " allowedDocuments}.";
         }
         {
@@ -276,6 +304,38 @@ in {
         fi
       '';
       home.activation.albedoSettings = lib.hm.dag.entryBetween [nativeActivation] ["linkGeneration" "albedoHome"] settingsMergeScript;
+    })
+    (lib.mkIf (web.enable && pkgs.stdenv.hostPlatform.isLinux) {
+      systemd.user.services.albedo-web = {
+        Unit.Description = "Albedo web gateway";
+        Unit.After = lib.optional service.enable "albedo.service";
+        Service = {
+          Type = "exec";
+          ExecStart = ":" + lib.concatMapStringsSep " " quoteSystemdWord webArgs;
+          Environment = lib.mapAttrsToList (name: value: quoteSystemdWord "${name}=${value}") environment;
+          Restart = "on-failure";
+          RestartSec = 3;
+          KillMode = "process";
+          StandardOutput = "append:${escapeSystemdSpecifiers albedoHome}/web.log";
+          StandardError = "append:${escapeSystemdSpecifiers albedoHome}/web.log";
+        };
+        Install.WantedBy = ["default.target"];
+      };
+    })
+    (lib.mkIf (web.enable && pkgs.stdenv.hostPlatform.isDarwin) {
+      launchd.agents.albedo-web = {
+        enable = true;
+        config = {
+          Label = "systems.albedo.web";
+          ProgramArguments = webArgs;
+          EnvironmentVariables = environment;
+          RunAtLoad = true;
+          KeepAlive.SuccessfulExit = false;
+          AbandonProcessGroup = true;
+          StandardOutPath = "${albedoHome}/web.log";
+          StandardErrorPath = "${albedoHome}/web.log";
+        };
+      };
     })
     (lib.mkIf (service.enable && pkgs.stdenv.hostPlatform.isLinux) {
       systemd.user.services.albedo = {

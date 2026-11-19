@@ -27,13 +27,21 @@ in
     version = "1.0.0";
     src = tuiSource;
     modRoot = "cli";
-    subPackages = ["cmd/albedo"];
-    vendorHash = "sha256-cJ8XAVYtp1DIW4shqRfimqg9MOjw7P+gqGq3qH9MVZ0=";
+    subPackages = ["cmd/albedo" "cmd/albedo-acp" "cmd/albedo-server" "cmd/albedo-tui" "cmd/albedo-web"];
+    vendorHash = "sha256-Wk5+qMbSQaD4g08usd83Yiyz22xdBbdubnVgxsn7Wp4=";
     nativeBuildInputs = [python311 makeBinaryWrapper];
     ALBEDO_NO_BROWSER = "1";
     ALBEDO_TEST_DAEMON = "${daemon}/bin/albedo-daemon";
     postInstall = ''
-      wrapProgram $out/bin/albedo --inherit-argv0 \
+      # Keep the dispatcher's siblings together. The server package owns the
+      # public albedo-server command when both packages share a profile.
+      mkdir -p $out/libexec
+      mv $out/bin $out/libexec/albedo
+      mkdir $out/bin
+      for name in albedo albedo-{acp,tui,web}; do
+        ln -s ../libexec/albedo/$name $out/bin/$name
+      done
+      wrapProgram $out/libexec/albedo/albedo-tui --inherit-argv0 \
         ${lib.optionalString (clipboardTools != []) "--prefix PATH : ${lib.makeBinPath clipboardTools}"}
     '';
     meta = {

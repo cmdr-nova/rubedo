@@ -34,7 +34,7 @@ test/quick.sh
 cargo test --quiet --release --locked --manifest-path native/render/Cargo.toml
 native/render/install.sh
 # the Python e2e suite drives the CLI through this binary
-go -C cli build -o bin/albedo ./cmd/albedo
+go -C cli build -o bin/ ./cmd/albedo...
 
 scratch="${ALBEDO_TEST_TMP:-/tmp/albedo-tests}/gate-$$"
 mkdir -p "$scratch"

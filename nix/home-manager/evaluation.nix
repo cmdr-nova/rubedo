@@ -171,6 +171,19 @@
   # check ends, and CI evaluates every system's check in one process (OOM).
   # `checked` scenarios also pass checkConfiguration.
   scenarios = {
+    webOnly = {
+      module.services.albedo.web.enable = true;
+      checks = evaluated: let
+        c = evaluated.config;
+      in [
+        (c.home.activation ? albedoHome)
+        (
+          if isLinux
+          then lib.hasSuffix "\"4317\"" (lib.concatStringsSep " " c.systemd.user.services.albedo-web.Service.ExecStart)
+          else lib.last c.launchd.agents.albedo-web.config.ProgramArguments == "4317"
+        )
+      ];
+    };
     disabled = {
       module = {};
       checks = samePackage;
@@ -295,7 +308,7 @@
     serviceEnabled = configuration.services.albedo.enable;
     serviceDeclared =
       if isLinux
-      then configuration.systemd.user.services != {}
+      then configuration.systemd.user.services ? albedo
       else configuration.launchd.agents.albedo-daemon.enable or false;
     documents = lib.filterAttrs (_: value: value != {}) configuration.services.albedo.settings;
     managesSettings = serviceEnabled && documents != {};

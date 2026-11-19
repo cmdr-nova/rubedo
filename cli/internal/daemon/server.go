@@ -119,7 +119,7 @@ type APIMismatchError struct{ Daemon, Client string }
 
 func (e *APIMismatchError) Error() string {
 	return fmt.Sprintf("the running daemon serves a different API than this albedo CLI was built for (daemon %.12s, CLI %.12s). "+
-		"If the CLI is the older one, rebuild it from the daemon's checkout (go -C cli install ./cmd/albedo); "+
+		"If the CLI is the older one, rebuild it from the daemon's checkout (go -C cli install ./cmd/albedo...); "+
 		"if the daemon is, restart it (albedo daemon --stop, then run albedo again)", e.Daemon, e.Client)
 }
 

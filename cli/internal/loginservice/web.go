@@ -1,0 +1,244 @@
+package loginservice
+
+import (
+	"bytes"
+	"context"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+func (s Service) Name() string { return s.name }
+
+type WebUnit struct {
+	Service
+	SavedOptions     []string
+	savedEnvironment map[string]string
+	Declared         bool
+}
+
+func (unit WebUnit) Registered() bool { return unit.Declared || unit.SavedOptions != nil }
+
+// NeedsInstall distinguishes a disabled unit after a failed first install.
+// An enabled but stopped unit, on the other hand, should stay stopped.
+func (unit WebUnit) NeedsInstall(ctx context.Context) (bool, error) {
+	if !unit.Registered() || runtime.GOOS != "linux" {
+		return !unit.Registered(), nil
+	}
+	state, err := unit.manager(ctx, "show", unit.Name(), "--property=UnitFileState", "--value")
+	return strings.TrimSpace(state) != "enabled", err
+}
+
+// FindWebForControl checks for native overrides before changing a CLI registration.
+func FindWebForControl(ctx context.Context, home string) (WebUnit, error) {
+	unit, err := FindWeb(home)
+	if err != nil || unit.Declared || !unit.Registered() || runtime.GOOS != "linux" {
+		return unit, err
+	}
+	dropIns, err := unit.manager(ctx, "show", unit.Name(), "--property=DropInPaths", "--value")
+	if err == nil && !allowedDaemonDropIns(strings.TrimSpace(dropIns)) {
+		return unit, fmt.Errorf("%s has externally managed systemd overrides", unit.Name())
+	}
+	return unit, err
+}
+
+// FindWeb also checks the stable Home Manager name for the default home.
+func FindWeb(home string) (WebUnit, error) {
+	service, err := For("web", home)
+	unit := WebUnit{Service: service}
+	if err != nil {
+		return unit, err
+	}
+	info, err := os.Lstat(service.path)
+	if err == nil {
+		if !info.Mode().IsRegular() {
+			return unit, fmt.Errorf("refusing foreign web service file %s", service.path)
+		}
+		data, readErr := readServiceFile(service.path)
+		if readErr != nil {
+			return unit, readErr
+		}
+		unit.SavedOptions, unit.savedEnvironment = service.parseWebRegistration(data)
+		if unit.SavedOptions == nil {
+			return unit, fmt.Errorf("unrecognized web service definition at %s; reconcile it through its owner", service.path)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return unit, err
+	}
+	userHome, err := os.UserHomeDir()
+	if err != nil || home != filepath.Join(userHome, ".albedo") {
+		return unit, err
+	}
+	external := service
+	if runtime.GOOS == "darwin" {
+		external.name = "systems.albedo.web"
+		external.path = filepath.Join(filepath.Dir(service.path), external.name+".plist")
+	} else {
+		external.name = "albedo-web.service"
+		external.path = filepath.Join(filepath.Dir(service.path), external.name)
+	}
+	_, err = os.Lstat(external.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return unit, nil
+	}
+	if err != nil {
+		return unit, err
+	}
+	if unit.Registered() {
+		return unit, fmt.Errorf("both %s and %s are registered; reconcile them before managing the web service", service.name, external.name)
+	}
+	return WebUnit{Service: external, Declared: true}, nil
+}
+
+// DeclaredPID checks the loaded declaration before controlling a stable name. The file may
+// already describe a different generation than the manager has loaded.
+func (s Service) DeclaredPID(ctx context.Context) (int, error) {
+	invalid := fmt.Errorf("loaded %s does not match the web gateway for %s; activate its declaration", s.name, s.home)
+	if runtime.GOOS == "darwin" {
+		target := s.domain + "/" + s.name
+		out, err := s.manager(ctx, "print", target)
+		if err != nil {
+			return 0, err
+		}
+		f, err := parseLaunchdFields(out, target)
+		if err != nil {
+			return 0, err
+		}
+		env, err := blockAssignments(f.blocks["environment"], " => ")
+		args := f.blocks["arguments"]
+		direct := len(args) >= 3 && filepath.Base(args[0]) == "albedo-web" && args[1] == "--foreground" && args[2] == "--service"
+		// Home Manager waits for the Nix store before execing the declared binary.
+		wrapped := len(args) == 3 && args[0] == "/bin/sh" && args[1] == "-c" && strings.HasPrefix(args[2], "/bin/wait4path /nix/store && exec /nix/store/") && strings.Contains(args[2], "/bin/albedo-web --foreground --service ")
+		if err != nil || env["ALBEDO_HOME"] != s.home || f.scalars["path"] != s.path || (!direct && !wrapped) {
+			return 0, invalid
+		}
+		if f.scalars["pid"] == "" {
+			return 0, nil
+		}
+		return strconv.Atoi(f.scalars["pid"])
+	}
+	out, err := s.manager(ctx, "show", s.name, "--property=MainPID,FragmentPath,LoadState,NeedDaemonReload,ExecStart,Environment")
+	if err != nil {
+		return 0, err
+	}
+	props := map[string]string{}
+	for line := range strings.SplitSeq(out, "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if ok {
+			props[key] = value
+		}
+	}
+	if props["LoadState"] != "loaded" || props["NeedDaemonReload"] != "no" {
+		return 0, invalid
+	}
+	expected, err := os.Stat(s.path)
+	if err != nil {
+		return 0, err
+	}
+	loaded, err := os.Stat(props["FragmentPath"])
+	if err != nil || !os.SameFile(expected, loaded) {
+		return 0, invalid
+	}
+	env, err := splitWords(props["Environment"])
+	command, _ := strings.CutPrefix(props["ExecStart"], "{ path=")
+	executable, args, ok := strings.Cut(command, " ; argv[]=")
+	if err != nil || !slices.Contains(env, "ALBEDO_HOME="+s.home) || !ok || strings.Count(command, "argv[]=") != 1 || filepath.Base(executable) != "albedo-web" || !strings.HasPrefix(args, executable+" --foreground --service ") {
+		return 0, invalid
+	}
+	return strconv.Atoi(props["MainPID"])
+}
+
+func (s Service) StartDeclared(ctx context.Context) error {
+	if runtime.GOOS == "darwin" {
+		_, err := s.manager(ctx, "kickstart", s.domain+"/"+s.name)
+		return err
+	}
+	return s.Start(ctx)
+}
+
+// State asks the native manager separately from testing the listener's readiness.
+func (s Service) State(ctx context.Context) (string, error) {
+	if runtime.GOOS == "darwin" {
+		target := s.domain + "/" + s.name
+		out, err := s.manager(ctx, "print", target)
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 113 {
+			return "unloaded", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		fields, err := parseLaunchdFields(out, target)
+		if err != nil {
+			return "", err
+		}
+		return fields.scalars["state"], nil
+	}
+	out, err := s.manager(ctx, "show", s.name, "--property=ActiveState", "--value")
+	return strings.TrimSpace(out), err
+}
+
+// Only a definition produced for this home can be refreshed or removed.
+// Older --save registrations used a different restart policy and unordered env.
+func (s Service) parseWebRegistration(data []byte) ([]string, map[string]string) {
+	var args, environment []string
+	if runtime.GOOS == "darwin" {
+		var plist struct {
+			Args         []string `xml:"dict>array>string"`
+			Dictionaries []struct {
+				Keys   []string `xml:"key"`
+				Values []string `xml:"string"`
+			} `xml:"dict>dict"`
+		}
+		if xml.Unmarshal(data, &plist) != nil || len(plist.Dictionaries) == 0 {
+			return nil, nil
+		}
+		args = plist.Args
+		env := plist.Dictionaries[0]
+		if len(env.Keys) != len(env.Values) {
+			return nil, nil
+		}
+		for i, key := range env.Keys {
+			environment = append(environment, key+"="+env.Values[i])
+		}
+	} else {
+		for line := range strings.SplitSeq(string(data), "\n") {
+			if raw, ok := strings.CutPrefix(line, "ExecStart="); ok {
+				var err error
+				args, err = splitWords(strings.NewReplacer("%%", "%", "$$", "$").Replace(raw))
+				if err != nil {
+					return nil, nil
+				}
+			}
+			if raw, ok := strings.CutPrefix(line, "Environment="); ok {
+				value, err := strconv.Unquote(strings.ReplaceAll(raw, "%%", "%"))
+				if err != nil {
+					return nil, nil
+				}
+				environment = append(environment, value)
+			}
+		}
+	}
+	saved := map[string]string{}
+	for _, entry := range environment {
+		key, value, ok := strings.Cut(entry, "=")
+		_, duplicate := saved[key]
+		if !ok || duplicate || !slices.Contains([]string{"PATH", "ALBEDO_HOME", "ALBEDO_ROOT", "ALBEDO_DAEMON", "ALBEDO_WEB_DIST"}, key) {
+			return nil, nil
+		}
+		saved[key] = value
+	}
+	if len(args) < 7 || !filepath.IsAbs(args[0]) || !slices.Equal(args[1:6], []string{"web", "--foreground", "--service", "--no-open", "--port"}) || !slices.Contains(environment, "ALBEDO_HOME="+s.home) {
+		return nil, nil
+	}
+	if bytes.Equal(data, s.renderRegistration(args, environment, false)) || bytes.Equal(data, s.renderRegistration(args, environment, true)) {
+		return args[4:], saved
+	}
+	return nil, nil
+}

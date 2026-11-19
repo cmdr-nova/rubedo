@@ -34,7 +34,7 @@ def measuring():
     """
     os.environ["ALBEDO_NO_BROWSER"] = "1"
     subprocess.run(
-        ["go", "-C", "cli", "build", "-o", "bin/albedo", "./cmd/albedo"], check=True
+        ["go", "-C", "cli", "build", "-o", "bin/", "./cmd/albedo..."], check=True
     )
     try:
         sandbox = Sandbox.open(protected_pids=(os.getpid(), os.getppid()))

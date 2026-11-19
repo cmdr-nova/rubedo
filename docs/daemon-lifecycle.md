@@ -1,5 +1,11 @@
 # Daemon attachment and local startup
 
+The CLI launches its sibling `albedo-server` when it needs to start the daemon.
+Running `albedo-server` directly runs the daemon in the foreground. It replaces
+itself with the selected Gleam runtime launcher. `ALBEDO_DAEMON` selects that
+underlying launcher. Existing connections and daemon stop operations can run
+without the server executable.
+
 Albedo's API connection and its local process launcher have separate jobs. A
 client can attach to a supplied endpoint without reading local installation
 files, starting a process, or replacing one.
@@ -210,8 +216,9 @@ started. A client disconnect cannot stop a daemon shared by other clients.
 
 [`build_identity`](../apps/albedo/src/albedo/lifecycle/build_identity.gleam)
 owns the digest recipe, shared with the
-[CLI candidate reader](../cli/cmd/albedo/build_identity.go). Both hash compiled
-runtime output, not source files. A package edit becomes visible after rebuild.
+[CLI candidate reader](../cli/internal/entrypoint/build_identity.go). Both hash
+compiled runtime output, not source files. A package edit becomes visible after
+rebuild.
 
 The output is the directory containing the `albedo` application and its sibling
 applications. Discovery selects every immediate child with an `ebin` directory,

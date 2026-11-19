@@ -33,37 +33,37 @@ func TestServeArgsCarryTheOptions(t *testing.T) {
 		{
 			name:    "loopback",
 			options: webui.Options{Port: 4317},
-			want:    []string{"web", "--serve", "--no-open", "--port", "4317"},
+			want:    []string{"--serve", "--no-open", "--port", "4317"},
 		},
 		{
 			name:    "this machine only",
 			options: webui.Options{Port: 4317, Local: true},
-			want:    []string{"web", "--serve", "--no-open", "--port", "4317", "--local"},
+			want:    []string{"--serve", "--no-open", "--port", "4317", "--local"},
 		},
 		{
 			name:    "shared with networks",
 			options: webui.Options{Port: 4317, Allow: []string{"10.0.0.0/8", "100.64.0.0/10"}},
-			want:    []string{"web", "--serve", "--no-open", "--port", "4317", "--allow", "10.0.0.0/8", "--allow", "100.64.0.0/10"},
+			want:    []string{"--serve", "--no-open", "--port", "4317", "--allow", "10.0.0.0/8", "--allow", "100.64.0.0/10"},
 		},
 		{
 			name:    "shared and published",
 			options: webui.Options{Port: 4317, Allow: []string{"10.0.0.0/8"}, Public: "https://albedo.example"},
-			want:    []string{"web", "--serve", "--no-open", "--port", "4317", "--allow", "10.0.0.0/8", "--public-url", "https://albedo.example"},
+			want:    []string{"--serve", "--no-open", "--port", "4317", "--allow", "10.0.0.0/8", "--public-url", "https://albedo.example"},
 		},
 		{
 			name:    "declared proxy",
 			options: webui.Options{Port: 4317, Public: "https://albedo.example:443"},
-			want:    []string{"web", "--serve", "--no-open", "--port", "4317", "--public-url", "https://albedo.example"},
+			want:    []string{"--serve", "--no-open", "--port", "4317", "--public-url", "https://albedo.example"},
 		},
 		{
 			name:    "tailnet https",
 			options: webui.Options{Port: 4317, Public: "https://albedo.example.ts.net", TailnetHTTPS: true},
-			want:    []string{"web", "--serve", "--no-open", "--port", "4317", "--tailnet-https"},
+			want:    []string{"--serve", "--no-open", "--port", "4317", "--tailnet-https"},
 		},
 		{
 			name:    "an origin that no longer parses",
 			options: webui.Options{Port: 4317, Public: "ftp://albedo.example"},
-			want:    []string{"web", "--serve", "--no-open", "--port", "4317"},
+			want:    []string{"--serve", "--no-open", "--port", "4317"},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -79,7 +79,7 @@ func TestBackgroundWebAttachesToTheRecordedOrigin(t *testing.T) {
 	recordedWeb(t, webui.Options{Port: 4317, Public: public})
 	var out bytes.Buffer
 	streams := Streams{In: strings.NewReader(""), Out: &out, Err: io.Discard}
-	if err := Execute(t.Context(), []string{"web", "--port", "4317"}, Dependencies{}, streams); err != nil {
+	if err := ExecuteComponent(t.Context(), WebRoot, []string{"--port", "4317"}, Dependencies{}, streams); err != nil {
 		t.Fatal(err)
 	}
 	key, err := os.ReadFile(webui.KeyPath())
@@ -95,12 +95,11 @@ func TestBackgroundWebTreatsAllowedNetworksAsASet(t *testing.T) {
 	recordedWeb(t, webui.Options{Port: 4317, Allow: []string{"10.0.0.0/8", "100.64.0.0/10"}})
 	streams := Streams{In: strings.NewReader(""), Out: io.Discard, Err: io.Discard}
 	args := []string{
-		"web",
 		"--allow", "100.64.0.0/10",
 		"--allow", "10.0.0.0",
 		"--allow", "100.64.0.0/10",
 	}
-	if err := Execute(t.Context(), args, Dependencies{}, streams); err != nil {
+	if err := ExecuteComponent(t.Context(), WebRoot, args, Dependencies{}, streams); err != nil {
 		t.Fatalf("the same networks in another order conflicted: %v", err)
 	}
 }
@@ -108,7 +107,7 @@ func TestBackgroundWebTreatsAllowedNetworksAsASet(t *testing.T) {
 func TestBackgroundWebRefusesDifferentOptions(t *testing.T) {
 	recordedWeb(t, webui.Options{Port: 4317})
 	streams := Streams{In: strings.NewReader(""), Out: io.Discard, Err: io.Discard}
-	err := Execute(t.Context(), []string{"web", "--port", "5000"}, Dependencies{}, streams)
+	err := ExecuteComponent(t.Context(), WebRoot, []string{"--port", "5000"}, Dependencies{}, streams)
 	if err == nil || !strings.Contains(err.Error(), "different options") {
 		t.Fatalf("a different port returned %v", err)
 	}

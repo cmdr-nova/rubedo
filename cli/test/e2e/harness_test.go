@@ -105,7 +105,7 @@ func bootSuite() (func() (string, bool), error) {
 	// Build the exact CLI the scenarios drive, so the suite never depends on
 	// (or races with) a stale cli/bin/albedo.
 	suite.cli = filepath.Join(temp, "bin", "albedo")
-	build := exec.Command("go", "build", "-o", suite.cli, "./cmd/albedo")
+	build := exec.Command("go", "build", "-o", filepath.Dir(suite.cli)+"/", "./cmd/albedo...")
 	build.Dir = filepath.Join(root, "cli")
 	if out, buildErr := build.CombinedOutput(); buildErr != nil {
 		return teardown, fmt.Errorf("building ./cmd/albedo: %w\n%s", buildErr, out)

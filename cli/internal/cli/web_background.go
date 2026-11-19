@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"albedo/cli/internal/config"
+	"albedo/cli/internal/loginservice"
 	"albedo/cli/internal/qr"
 	"albedo/cli/internal/webui"
 
@@ -20,21 +21,23 @@ import (
 
 func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options, save, stop, rotate, noOpen bool) error {
 	home := config.HomeDir()
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		return err
+	lock, lockErr := serverLock("web-control")
+	if lockErr != nil {
+		return lockErr
 	}
-	service, serviceErr := userLoginService("web")
-	if serviceErr != nil && save {
+	defer lock.Close()
+	unit, serviceErr := loginservice.FindWebForControl(cmd.Context(), home)
+	if serviceErr != nil {
 		return serviceErr
 	}
-	if serviceErr == nil {
-		installed, err := service.Installed()
-		if err != nil {
-			return err
+	if unit.Declared {
+		if save || cmd.Flags().Changed("local") || cmd.Flags().Changed("port") || cmd.Flags().Changed("allow") || cmd.Flags().Changed("public-url") || cmd.Flags().Changed("tailnet-https") {
+			return fmt.Errorf("%s is externally managed; change its declaration", unit.Name())
 		}
-		if save || installed {
-			return managedWeb(cmd, deps, service, options, save, stop, rotate, noOpen, installed)
-		}
+		return declaredWeb(cmd, deps, unit, stop, rotate, noOpen)
+	}
+	if save || unit.Registered() {
+		return managedWeb(cmd, deps, unit, options, save, stop, rotate, noOpen)
 	}
 	manifest, manifestErr := webui.ReadManifest(webui.ManifestPath())
 	alive := manifestErr == nil && webui.ManifestAlive(manifest)
@@ -93,7 +96,7 @@ func backgroundWeb(cmd *cobra.Command, deps Dependencies, options webui.Options,
 // origin that no longer parses is left out, rather than handed to the child to
 // reject.
 func serveArgs(options webui.Options) []string {
-	args := []string{"web", "--serve", "--no-open", "--port", strconv.Itoa(options.Port)}
+	args := []string{"--serve", "--no-open", "--port", strconv.Itoa(options.Port)}
 	for _, network := range options.Allow {
 		args = append(args, "--allow", network)
 	}

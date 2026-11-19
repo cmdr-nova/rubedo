@@ -30,6 +30,9 @@ keep that link to yourself. It keeps serving after this command exits.
 Use --stop to stop it, --new-link to sign browsers out, or --foreground to
 serve in this terminal until Ctrl-C.
 
+Use install to run at login, status to inspect the gateway and service, and
+uninstall to remove the CLI-installed service.
+
 In a terminal it also draws a QR code of the link another device can reach (the
 tailnet name, else the first network address) so a phone can scan it.
 
@@ -210,5 +213,6 @@ The client is read from web/dist in the albedo checkout, or from ALBEDO_WEB_DIST
 	command.MarkFlagsMutuallyExclusive("stop", "new-link")
 	command.MarkFlagsMutuallyExclusive("foreground", "new-link")
 	command.MarkFlagsMutuallyExclusive("save", "foreground", "serve", "stop")
+	command.AddCommand(webInstall(), webUninstall(), webStatus())
 	return command
 }

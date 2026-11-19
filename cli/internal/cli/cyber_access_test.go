@@ -27,7 +27,11 @@ func TestCyberAccessFlagsRejectBeforeConnection(t *testing.T) {
 			calls++
 			return nil, errors.New("unexpected connection")
 		}}}
-		err := Execute(t.Context(), args, deps, Streams{In: strings.NewReader(""), Out: io.Discard, Err: io.Discard})
+		command := NewRoot
+		if args[0] == "new" || args[0] == "resume" {
+			command = TUIRoot
+		}
+		err := ExecuteComponent(t.Context(), command, args, deps, Streams{In: strings.NewReader(""), Out: io.Discard, Err: io.Discard})
 		if err == nil || calls != 0 {
 			t.Fatalf("%v: err=%v connections=%d", args, err, calls)
 		}

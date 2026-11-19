@@ -38,7 +38,7 @@
   deps = callPackage ../../nix/packages/gleam-deps.nix {} (builtins.fromTOML (builtins.readFile ../../apps/albedo/manifest.toml));
 in
   stdenv.mkDerivation {
-    pname = "albedo-server";
+    pname = "albedo-daemon";
     inherit (builtins.fromTOML (builtins.readFile ./gleam.toml)) version;
     src = daemonSource;
     sourceRoot = "source/apps/albedo";

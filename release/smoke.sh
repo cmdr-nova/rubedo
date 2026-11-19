@@ -35,6 +35,11 @@ if [ -e /dev/fuse ]; then fuse=(--device /dev/fuse --cap-add SYS_ADMIN); fi
     esac
     export HOME=/root ALBEDO_HOME=/tmp/albedo-home ALBEDO_NO_BROWSER=1
     albedo --help >/tmp/help.txt && head -n 1 /tmp/help.txt
+    for component in tui web acp; do albedo "$component" --help >/dev/null; done
+    case "$NAME" in
+      *.AppImage) ;;
+      *) for component in tui web acp server; do "albedo-$component" --help >/dev/null; done ;;
+    esac
     albedo daemon
     pid="$(sed -n "s/.*\"pid\": *\([0-9]*\).*/\1/p" "$ALBEDO_HOME/daemon.json")"
     test -n "$pid" && kill -0 "$pid"

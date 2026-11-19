@@ -2,7 +2,7 @@
 //// relative paths and bytes of every regular file under every runtime app's
 //// `ebin/` and `priv/` trees, symlinks followed, or the builder's sealed
 //// sidecar. The CLI hashes its candidate build with the same recipe
-//// (cli/cmd/albedo/build_identity.go). The shared fixture in
+//// (cli/internal/entrypoint/build_identity.go). The shared fixture in
 //// apps/albedo/test/fixtures/build-digest pins the two implementations together.
 
 import albedo/composition/extension_cache

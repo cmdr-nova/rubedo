@@ -19,15 +19,22 @@ nix profile install git+https://tangled.org/okami.mom/albedo
 albedo
 ```
 
-The package includes the terminal client, the daemon, the web client, the Python
-the kernel runs on, and a headless Chrome for browser work.
+The package installs `albedo` and four companion commands. `albedo-tui` opens
+the terminal client, `albedo-web` serves the browser client, `albedo-acp` speaks
+ACP over stdio, and `albedo-server` runs the daemon in the foreground. It also
+includes Python for the kernel and headless Chrome for browser work.
 
 To declare Albedo in your configuration and run its daemon as a login service,
 see [Manage Albedo with home-manager](home-manager.md).
 
 ## Without Nix
 
-There are no prebuilt packages yet, so this builds from source. You need:
+The deb, rpm, and Arch packages install `albedo-web`, `albedo-acp`,
+`albedo-server`, and `albedo-tui` under `/usr/bin`. Before upgrading, move any
+private wrappers you placed at those paths into `~/.local/bin`. Arch refuses the
+conflicting files. Debian and RPM upgrades can replace them.
+
+To build from a checkout, you need:
 
 - [Gleam](https://gleam.run) 1.19 or newer, with Erlang/OTP 29
 - [Go](https://go.dev) 1.26 or newer
@@ -39,16 +46,17 @@ git clone https://tangled.org/okami.mom/albedo
 cd albedo
 uv sync --locked --project python
 (cd apps/albedo && gleam build)
-go -C cli install -ldflags "-X main.buildRoot=$(pwd)" ./cmd/albedo
+go -C cli install -ldflags "-X main.buildRoot=$(pwd)" ./cmd/albedo...
 albedo
 ```
 
-`go install` puts `albedo` in `~/go/bin`, so that directory must be on your
-`PATH`. The `-ldflags` part tells the client where the checkout is, because the
-daemon runs from it: keep the checkout, and keep `gleam` on your `PATH`. If you
-move the checkout, set `ALBEDO_ROOT` to its new path. Run
-`uv sync --locked --project python` again when an update changes the kernel
-lockfile.
+`go install` puts all five commands in `~/go/bin` by default. Keep them together
+and put that directory on your `PATH`. If your update script builds only
+`./cmd/albedo`, change it to `./cmd/albedo...` before upgrading. The `-ldflags`
+part tells the client where the checkout is, because the daemon runs from it:
+keep the checkout, and keep `gleam` on your `PATH`. If you move the checkout,
+set `ALBEDO_ROOT` to its new path. Run `uv sync --locked --project python` again
+when an update changes the kernel lockfile.
 
 ## First run
 

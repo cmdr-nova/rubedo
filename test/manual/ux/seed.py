@@ -82,7 +82,7 @@ def find_cli(base: Path | None = None, explicit: str | Path | None = None) -> Pa
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return candidate.resolve()
     raise FileNotFoundError(
-        f"{CLI} is missing: go -C cli build -o bin/albedo ./cmd/albedo"
+        f"{CLI} is missing: go -C cli build -o bin/ ./cmd/albedo..."
     )
 
 
@@ -373,6 +373,13 @@ def seed(base: Path) -> None:
     (base / "bin").mkdir(exist_ok=True)
     pinned_cli = base / "bin/albedo"
     if cli.resolve() != pinned_cli.resolve():
+        for name in ("albedo-server", "albedo-web", "albedo-tui", "albedo-acp"):
+            component = cli.with_name(name)
+            destination = pinned_cli.with_name(name)
+            if component.is_file():
+                shutil.copy2(component, destination)
+            else:
+                destination.unlink(missing_ok=True)
         shutil.copy2(cli, pinned_cli)
     print("daemon snapshot", flush=True)
     executable = sh(

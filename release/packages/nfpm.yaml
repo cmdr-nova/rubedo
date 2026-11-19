@@ -21,6 +21,22 @@ contents:
     dst: /usr/bin/albedo
     file_info:
       mode: 0755
+  - src: @LAUNCHER@
+    dst: /usr/bin/albedo-web
+    file_info:
+      mode: 0755
+  - src: @LAUNCHER@
+    dst: /usr/bin/albedo-acp
+    file_info:
+      mode: 0755
+  - src: @LAUNCHER@
+    dst: /usr/bin/albedo-server
+    file_info:
+      mode: 0755
+  - src: @LAUNCHER@
+    dst: /usr/bin/albedo-tui
+    file_info:
+      mode: 0755
 overrides:
   deb:
     recommends: [git, procps, openssh-client]

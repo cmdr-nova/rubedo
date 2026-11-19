@@ -9,6 +9,9 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,6 +20,38 @@ import (
 
 	"albedo/cli/internal/daemon"
 )
+
+// A client-only installation can still use a running daemon. A broken or
+// missing web companion must fail locally, even with another copy on PATH.
+func TestPartialInstallation(t *testing.T) {
+	dir := t.TempDir()
+	client := filepath.Join(dir, "albedo")
+	if err := os.Link(suite.cli, client); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) (string, error) {
+		cmd := exec.CommandContext(t.Context(), client, args...)
+		cmd.Env = append(slices.Clone(suite.env), "PATH="+filepath.Dir(suite.cli)+":"+os.Getenv("PATH"))
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := run("sessions", "--json"); err != nil || !json.Valid([]byte(out)) {
+		t.Fatalf("attach without server: %v: %s", err, out)
+	}
+	web := filepath.Join(dir, "albedo-web")
+	for _, code := range []int{127, 126} {
+		if code == 126 {
+			if err := os.WriteFile(web, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		out, err := run("web", "--help")
+		status, ok := errors.AsType[*exec.ExitError](err)
+		if !ok || status.ExitCode() != code || !strings.Contains(out, web) {
+			t.Fatalf("expected %s and status %d, got %q, %v", web, code, out, err)
+		}
+	}
+}
 
 func listedSessionPrefix(t *testing.T, id string) string {
 	t.Helper()

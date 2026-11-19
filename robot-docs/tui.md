@@ -2,7 +2,9 @@
 
 The Go terminal client lives in
 [`cli/internal/tui`](../cli/internal/tui/app.go). It uses Bubble Tea models and
-the daemon client. The [web client](web.md) is another client of the daemon.
+the daemon client. The dispatcher launches the sibling `albedo-tui` for the
+default interface and the `new`, `resume`, and `login` commands. The
+[web client](web.md) is another client of the daemon.
 
 ## Application and screens
 

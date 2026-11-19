@@ -401,7 +401,7 @@ nix develop
 scratch=$(mktemp -d /tmp/albedo-checklist.XXXXXX)
 ALBEDO_TEST_DAEMON=$(test/snapshot-daemon.sh "$scratch/daemon")
 export ALBEDO_TEST_DAEMON ALBEDO_NO_BROWSER=1
-go -C cli build -o bin/albedo ./cmd/albedo
+go -C cli build -o bin/ ./cmd/albedo...
 python3 e2e/run.py checklist_test.py
 test/reap-daemons.sh "$scratch"
 exit

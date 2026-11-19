@@ -4,4 +4,9 @@
 export ALBEDO_DAEMON="${ALBEDO_DAEMON:-/usr/lib/albedo/bin/albedo-daemon}"
 export ALBEDO_WEB_DIST="${ALBEDO_WEB_DIST:-/usr/lib/albedo/web}"
 export PATH="/usr/lib/albedo/bin:$PATH"
-exec /usr/lib/albedo/bin/albedo "$@"
+launcher=$(readlink -f -- "$0") || exit 1
+case ${launcher##*/} in
+  albedo-acp | albedo-server | albedo-tui | albedo-web) command=${launcher##*/} ;;
+  *) command=albedo ;;
+esac
+exec "/usr/lib/albedo/bin/$command" "$@"

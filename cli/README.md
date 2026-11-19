@@ -3,9 +3,18 @@
 The Go client provides the terminal client, command-line workflows, ACP adapter,
 and local web server for the daemon.
 
+Build or install all five executables with `go build -o bin/ ./cmd/albedo...` or
+`go install ./cmd/albedo...` from this directory. Keep them together. The
+dispatcher resolves companions beside its executable when needed. A missing
+companion exits 127 and an unlaunchable companion exits 126.
+
 - [`cmd/albedo`](cmd/albedo/main.go) builds the `albedo` executable.
   [`internal/cli`](internal/cli) parses commands and dispatches application
   workflows.
+- `albedo-tui` owns interactive open, new, resume and login.
+- `albedo-web` serves the browser client and `albedo-acp` serves editor stdio.
+- `albedo-server` replaces itself with the selected foreground Gleam runtime.
+  `albedo daemon` manages the lifecycle.
 - [`internal/tui`](internal/tui/app.go) owns the interactive terminal
   application. [`internal/daemon`](internal/daemon) adapts the daemon HTTP and
   event protocols.

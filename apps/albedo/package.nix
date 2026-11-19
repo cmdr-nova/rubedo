@@ -10,7 +10,7 @@
   }: {
     gleamProjects."apps/albedo" = mkGleamPackage {
       dir = ./.;
-      name = "albedo-server";
+      name = "albedo-daemon";
       check = false;
       package = pkgs.callPackage ./shipment.nix {
         inherit beamPackages gleam;

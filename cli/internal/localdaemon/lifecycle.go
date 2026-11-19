@@ -2,6 +2,7 @@
 package localdaemon
 
 import (
+	"albedo/cli/internal/component"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/loginservice"
 	"context"
@@ -47,6 +48,7 @@ type Discovery struct {
 type LocalOptions struct {
 	HomeDir     string
 	ProjectRoot string
+	UseServer   bool
 }
 
 type LocalErrorKind string
@@ -233,25 +235,23 @@ func daemonCommand(options LocalOptions) (*exec.Cmd, error) {
 
 // LocalCommand selects the local daemon executable without launching its server.
 func LocalCommand(ctx context.Context, options LocalOptions, args ...string) (*exec.Cmd, error) {
-	executable := os.Getenv("ALBEDO_DAEMON")
-	if executable == "" {
-		if options.ProjectRoot == "" {
-			return nil, errors.New("set ALBEDO_DAEMON to its full executable path or ALBEDO_ROOT to a source checkout")
+	var executable string
+	var err error
+	if options.UseServer {
+		executable, err = component.Path("server")
+		if err == nil {
+			// Validate the selected runtime before a service or upgrade can be started.
+			_, err = RuntimeExecutable(options.ProjectRoot)
 		}
-		root, err := filepath.Abs(options.ProjectRoot)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := exec.LookPath("gleam"); err != nil {
-			return nil, fmt.Errorf("source daemon requires gleam: %w", err)
-		}
-		executable = filepath.Join(root, "apps", "albedo", "priv", "bin", "albedo-daemon")
+		args = append([]string{"--"}, args...)
+	} else {
+		executable, err = RuntimeExecutable(options.ProjectRoot)
 	}
-	executable, err := resolveDaemonExecutable(executable)
 	if err != nil {
 		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, executable, args...)
+
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
 		switch key {
@@ -262,6 +262,24 @@ func LocalCommand(ctx context.Context, options LocalOptions, args ...string) (*e
 	}
 	cmd.Env = append(cmd.Env, "ALBEDO_HOME="+options.HomeDir)
 	return cmd, nil
+}
+
+func RuntimeExecutable(projectRoot string) (string, error) {
+	executable := os.Getenv("ALBEDO_DAEMON")
+	if executable == "" {
+		if projectRoot == "" {
+			return "", errors.New("set ALBEDO_DAEMON to its full executable path or ALBEDO_ROOT to a source checkout")
+		}
+		root, err := filepath.Abs(projectRoot)
+		if err != nil {
+			return "", err
+		}
+		if _, err := exec.LookPath("gleam"); err != nil {
+			return "", fmt.Errorf("source daemon requires gleam: %w", err)
+		}
+		executable = filepath.Join(root, "apps", "albedo", "priv", "bin", "albedo-daemon")
+	}
+	return resolveDaemonExecutable(executable)
 }
 
 func waitForPoll(ctx context.Context) error {
@@ -521,7 +539,7 @@ func startLocal(parent context.Context, cmd *exec.Cmd, options LocalOptions, dea
 		return nil, err
 	}
 	// A standby of this build becomes the daemon; anything else boots cold.
-	handover, exited, warm := handOver(cmd, logFile)
+	handover, exited, warm := handOver(options, cmd, logFile)
 	if warm {
 		defer handover.Close()
 	} else if err := cmd.Start(); err != nil {

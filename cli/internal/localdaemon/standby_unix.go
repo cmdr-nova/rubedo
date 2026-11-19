@@ -51,10 +51,14 @@ func standbyBase() string {
 	return base
 }
 
-// sealedDigest is the build seal of the application a daemon executable runs:
+// runtimeDigest is the build seal of the application a daemon executable runs:
 // a packaged wrapper's <package>/lib/albedo/albedo, a test snapshot's
 // <dir>/albedo, or the app around <app>/priv/bin. Unsealed builds have none.
-func sealedDigest(executable string) string {
+func runtimeDigest(options LocalOptions) string {
+	executable, err := RuntimeExecutable(options.ProjectRoot)
+	if err != nil {
+		return ""
+	}
 	resolved, err := filepath.EvalSymlinks(executable)
 	if err != nil {
 		return ""
@@ -102,8 +106,8 @@ func environment(entries []string) map[string]string {
 // would have started with. It reports false, and nothing has started, when no
 // standby answers in time or one refuses. A taken handover reports the
 // daemon's exit on the returned channel.
-func handOver(cmd *exec.Cmd, log *os.File) (*net.UnixConn, <-chan error, bool) {
-	digest := sealedDigest(cmd.Path)
+func handOver(options LocalOptions, cmd *exec.Cmd, log *os.File) (*net.UnixConn, <-chan error, bool) {
+	digest := runtimeDigest(options)
 	if digest == "" {
 		return nil, nil, false
 	}
@@ -195,7 +199,7 @@ func startStandby(options LocalOptions) {
 	if err != nil {
 		return
 	}
-	digest := sealedDigest(cmd.Path)
+	digest := runtimeDigest(options)
 	if digest == "" {
 		return
 	}

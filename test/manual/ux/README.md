@@ -18,7 +18,7 @@ Use the checkout's development shell. Build the CLI before seeding:
 nix develop
 export ALBEDO_UX=/tmp/albedo-review
 export ALBEDO_NO_BROWSER=1
-go -C cli build -o bin/albedo ./cmd/albedo
+go -C cli build -o bin/ ./cmd/albedo...
 python3 test/manual/ux/seed.py
 ```
 

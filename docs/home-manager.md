@@ -37,6 +37,39 @@ daemon home and service name. It does not change this module's
 directory with mode 0700, preserves an existing directory, and keeps data when
 you disable the service.
 
+## Run the web gateway at login
+
+`services.albedo.web.enable` declares a separate `albedo-web.service` systemd
+user unit on Linux or `systems.albedo.web` LaunchAgent on macOS. It runs
+`albedo-web` in the foreground with its browser opener disabled. The gateway
+connects to the local daemon and can start it on demand. Set
+`services.albedo.enable` as well to manage that daemon through Home Manager.
+
+```nix
+{
+  services.albedo.enable = true;
+  services.albedo.web = {
+    enable = true;
+    port = 4317;
+  };
+}
+```
+
+By default, `services.albedo.web.allowedNetworks` is `null`. Like `albedo web`,
+the gateway uses saved networks first. With none saved it serves the tailnet
+when available, or loopback alone otherwise. Set `allowedNetworks = [];` for
+loopback only, or set a list such as `[ "192.168.1.0/24" ]` to select networks.
+The package defaults to `services.albedo.package`. The gateway uses the same
+home and writes to `web.log`. Use `albedo web status --json` to inspect it and
+`albedo web` to open the sign-in link.
+
+Before enabling the declaration, stop a detached gateway with
+`albedo web --stop` or remove a CLI-installed web service with
+`albedo web uninstall`. An existing listener prevents the declared gateway from
+starting. If you already activated with a detached gateway running, disable the
+web declaration and activate, stop the old gateway, then enable the declaration
+and activate again.
+
 ## Install skills
 
 `programs.albedo.skills` links named skill directories into `~/.albedo/skills`

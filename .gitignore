@@ -23,6 +23,7 @@ __pycache__/
 !/apps/albedo/priv/bin/albedo-build
 !/apps/albedo/priv/bin/albedo-daemon
 /cli/bin/albedo
+/cli/bin/albedo-*
 
 /.direnv
 /.envrc

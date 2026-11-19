@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"albedo/cli/internal/component"
 	"albedo/cli/internal/daemon"
 	"albedo/cli/internal/webui"
 	tea "charm.land/bubbletea/v2"
@@ -90,7 +91,7 @@ func findOrStartWeb(ctx context.Context) (string, error) {
 	if manifest, err := webui.ReadManifest(path); err == nil && webui.ManifestAlive(manifest) {
 		return manifest.URL, nil
 	}
-	executable, err := os.Executable()
+	executable, err := component.Path("web")
 	if err != nil {
 		return "", fmt.Errorf("cannot find albedo web: %w", err)
 	}
@@ -114,7 +115,7 @@ func launchWeb(ctx context.Context, executable, path string, extra ...string) (s
 	if err != nil {
 		return "", fmt.Errorf("cannot start albedo web: %w", err)
 	}
-	command := exec.Command(executable, append([]string{"web", "--no-open"}, extra...)...)
+	command := exec.Command(executable, append([]string{"--no-open"}, extra...)...)
 	command.Stdout, command.Stderr, command.Env = log, log, os.Environ()
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := command.Start(); err != nil {

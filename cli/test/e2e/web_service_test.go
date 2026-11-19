@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -145,5 +146,100 @@ func TestWebLoginServiceStartsStopsAndForgets(t *testing.T) {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("forget left %s: %v", path, err)
 		}
+	}
+}
+
+func TestWebServiceCommands(t *testing.T) {
+	loginManager(t)
+	dist := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dist, "index.html"), []byte("web service fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	suite.env = append(suite.env, "ALBEDO_WEB_DIST="+dist)
+	if runtime.GOOS == "linux" {
+		fault := filepath.Join(suite.home, "service-stub-fail")
+		if err := os.WriteFile(fault, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, _, installErr := runCLI("web", "install", "--port", "0")
+		if err := os.Remove(fault); err != nil {
+			t.Fatal(err)
+		}
+		if installErr == nil {
+			t.Fatal("install succeeded with unavailable service manager")
+		}
+	}
+	cli(t, "web", "install", "--port", "0")
+	t.Cleanup(func() { cli(t, "web", "uninstall") })
+	status := func() (int, string) {
+		t.Helper()
+		var data struct {
+			State string
+			PID   int
+		}
+		if err := json.Unmarshal([]byte(cli(t, "web", "status", "--json")), &data); err != nil {
+			t.Fatal(err)
+		}
+		return data.PID, data.State
+	}
+	original, _ := status()
+	if original == 0 {
+		t.Fatal("installed web gateway did not start")
+	}
+	cli(t, "web", "install", "--port", "0")
+	if pid, _ := status(); pid != original {
+		t.Fatal("refresh replaced the running gateway")
+	}
+	cli(t, "web", "--stop")
+	suite.env = append(suite.env, "ALBEDO_WEB_DIST=")
+	cli(t, "web", "install")
+	if pid, state := status(); pid != 0 || state == "active" || state == "running" {
+		t.Fatal("refresh started a stopped gateway")
+	}
+	cli(t, "web", "--no-open")
+	manifest, err := webui.ReadManifest(filepath.Join(suite.home, "web.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.Get(manifest.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil || string(body) != "web service fixture" {
+		t.Fatalf("refreshed service lost its configured web assets: %v", err)
+	}
+	cli(t, "web", "uninstall")
+	if pid, state := status(); pid != 0 || state != "" {
+		t.Fatal("uninstall left a registration")
+	}
+}
+
+func TestDeclaredWebRegistrationCannotBeReplacedByCLI(t *testing.T) {
+	userHome := t.TempDir()
+	home := filepath.Join(userHome, ".albedo")
+	configHome := filepath.Join(userHome, ".config")
+	path := filepath.Join(configHome, "systemd", "user", "albedo-web.service")
+	if runtime.GOOS == "darwin" {
+		path = filepath.Join(userHome, "Library", "LaunchAgents", "systems.albedo.web.plist")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const original = "externally declared"
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"install", "uninstall", "--save"} {
+		cmd := exec.CommandContext(t.Context(), suite.cli, "web", action)
+		cmd.Env = append(slices.Clone(suite.env), "HOME="+userHome, "XDG_CONFIG_HOME="+configHome, "ALBEDO_HOME="+home)
+		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "external") {
+			t.Fatalf("%s: %s (%v)", action, out, err)
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != original {
+		t.Fatalf("web registration changed: %q (%v)", data, err)
 	}
 }

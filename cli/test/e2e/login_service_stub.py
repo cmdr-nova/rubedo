@@ -389,7 +389,17 @@ if role == "daemon" or command == "daemon-reload":
 
 record = json.loads(state.read_text()) if state.exists() else {}
 command = args[0]
+if command == "show" and "--property=DropInPaths" in args:
+    sys.exit(0)
+if command == "show" and "--property=ActiveState" in args:
+    print("active" if record else "inactive")
+    sys.exit(0)
+if command == "show" and "--property=UnitFileState" in args:
+    print("enabled" if (root / (role + "-enabled")).exists() else "disabled")
+    sys.exit(0)
 if command == "print":
+    if record:
+        print(args[-1] + " = {\n\tstate = running\n}")
     sys.exit(0 if record else 113)
 if command in {"stop", "bootout"}:
     if record:
@@ -400,8 +410,13 @@ if command in {"stop", "bootout"}:
             time.sleep(0.02)
         state.unlink()
     sys.exit(0)
-if command in {"disable", "daemon-reload"}:
+if command == "disable":
+    (root / (role + "-enabled")).unlink(missing_ok=True)
     sys.exit(0)
+if command == "daemon-reload":
+    sys.exit(0)
+if command == "enable":
+    (root / (role + "-enabled")).touch()
 if command in {"start", "kickstart"} and record:
     sys.exit(0)
 if command == "bootstrap":

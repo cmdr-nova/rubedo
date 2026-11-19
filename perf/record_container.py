@@ -27,9 +27,16 @@ def build(directory):
     """Build inside nix develop and retain only runtime executables and their closures."""
     snapshot = directory / "daemon"
     subprocess.run([str(ROOT / "test/snapshot-daemon.sh"), str(snapshot)], check=True)
-    cli = directory / "albedo"
     subprocess.run(
-        ["go", "-C", str(ROOT / "cli"), "build", "-o", str(cli), "./cmd/albedo"],
+        [
+            "go",
+            "-C",
+            str(ROOT / "cli"),
+            "build",
+            "-o",
+            str(directory) + "/",
+            "./cmd/albedo...",
+        ],
         check=True,
     )
     commands = (
@@ -202,7 +209,11 @@ def launch(args):
             mounts = [
                 (source, source, True),
                 (directory / "daemon", directory / "daemon", True),
-                (directory / "albedo", directory / "albedo", True),
+                *(
+                    (binary, binary, True)
+                    for binary in sorted(directory.glob("albedo*"))
+                    if binary.is_file()
+                ),
                 (bridge_directory, Path("/bridge"), True),
                 (output, Path("/recordings"), False),
             ]

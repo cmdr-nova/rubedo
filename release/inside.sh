@@ -134,7 +134,7 @@ chmod +x /tools/bin/uv
 uv export --project python --locked --no-dev --no-emit-project --python "$tree/python/bin/python3" --output-file /tmp/kernel-requirements.txt >/dev/null
 uv pip install --system --python "$tree/python/bin/python3" --require-hashes --no-deps -r /tmp/kernel-requirements.txt
 
-CGO_ENABLED=0 go -C cli build -trimpath -ldflags "-s -w" -o "$tree/bin/albedo" ./cmd/albedo
+CGO_ENABLED=0 go -C cli build -trimpath -ldflags "-s -w" -o "$tree/bin/" ./cmd/albedo...
 (cd web && npm ci --no-audit --no-fund >/tmp/npm.log 2>&1 && npm run build >>/tmp/npm.log 2>&1) ||
   {
     tail -n 40 /tmp/npm.log

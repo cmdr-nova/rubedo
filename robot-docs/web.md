@@ -5,7 +5,9 @@ local web server. It shares session behavior with the [terminal client](tui.md).
 
 ## Server and authentication
 
-[`albedo web`](../cli/internal/cli/web.go) starts or connects to the web server.
+[`albedo web`](../cli/internal/cli/web.go) runs the sibling `albedo-web`
+executable, which starts or connects to the web server. The executable accepts
+the same options when invoked directly.
 [`webui.Server`](../cli/internal/webui/server.go) serves the built client and
 uses a launch key to sign a browser in with an HTTP-only, same-site cookie.
 `--new-link` rotates the key. The server checks the request host and checks the
@@ -17,6 +19,30 @@ forwarding. The daemon token is not sent to the browser. A page script with the
 web cookie can still make API requests, so the server's content security policy
 and the client's handling of untrusted transcript content are security
 boundaries.
+
+## Gateway lifecycle
+
+`albedo web install` installs a login service on Linux or macOS and waits for
+the gateway to listen. The default is loopback on port 4317. Use `--port` and
+repeatable `--allow` on the install command to choose its listener. Installing
+again writes the definition for its next load and preserves the current process
+or stopped state. A refresh from another shell keeps the saved
+`ALBEDO_WEB_DIST`, `ALBEDO_DAEMON`, and `ALBEDO_ROOT` overrides when that shell
+supplies no replacement. On macOS, stopping and starting the CLI service reloads
+the plist. Stop a detached gateway before installing.
+
+On Linux, retrying an install that left the unit disabled enables and starts it.
+An enabled, stopped unit stays stopped on refresh. The CLI checks for systemd
+drop-ins before controlling an existing CLI registration and refuses unsupported
+overrides. [Web service discovery](../cli/internal/loginservice/web.go) owns
+these checks.
+
+`albedo web status` and `status --json` inspect the service registration,
+manager state, and live listener without starting a daemon. `albedo web --stop`
+stops the gateway. `albedo web uninstall` removes the CLI registration. The
+older `--allow … --save` and `--save` commands still save and forget the
+daemon's network preferences. Home Manager owns its own service definition. See
+[Home Manager web service](../docs/home-manager.md#run-the-web-gateway-at-login).
 
 ## Session navigation
 

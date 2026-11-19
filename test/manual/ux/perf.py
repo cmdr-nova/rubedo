@@ -969,7 +969,7 @@ def _seed_fresh_base(base: Path) -> Path:
         print("cli build", flush=True)
         seed_mod.sh(
             *seed_mod.dev_argv(
-                "go", "-C", "cli", "build", "-o", "bin/albedo", "./cmd/albedo"
+                "go", "-C", "cli", "build", "-o", "bin/", "./cmd/albedo..."
             ),
             cwd=seed_mod.ROOT,
         )

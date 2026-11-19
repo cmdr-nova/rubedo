@@ -28,11 +28,11 @@ The CLI uses the Charm stack.
 
 ```sh
 # build native go cli
-go -C cli build -o bin/albedo ./cmd/albedo
+go -C cli build -o bin/ ./cmd/albedo...
 ./cli/bin/albedo
 
 # or to install it globally
-go -C cli install ./cmd/albedo
+go -C cli install ./cmd/albedo...
 albedo
 ```
 
@@ -46,7 +46,7 @@ ALBEDO_ROOT=/path/to/albedo albedo
 or embed the root at install time:
 
 ```sh
-go -C cli install -ldflags "-X main.buildRoot=$(pwd)" ./cmd/albedo
+go -C cli install -ldflags "-X main.buildRoot=$(pwd)" ./cmd/albedo...
 ```
 
 The default Nix package includes the client, compiled server, Python runtime,

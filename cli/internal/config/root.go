@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"os"
@@ -17,7 +17,7 @@ func isAlbedoRoot(dir string) bool {
 	return false
 }
 
-func findProjectRoot() string {
+func ProjectRoot(buildRoot string) string {
 	if env := os.Getenv("ALBEDO_ROOT"); env != "" && isAlbedoRoot(env) {
 		return env
 	}
