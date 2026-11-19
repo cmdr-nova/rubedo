@@ -49,13 +49,18 @@ c.close()`
 	backup := filepath.Join(home, "backups", "albedo-before-image-store-1.sqlite")
 	protected := filepath.Join(home, "backups", "albedo-before-image-store-2.sqlite")
 	unrelated := filepath.Join(home, "backups", "personal.sqlite")
-	for _, path := range []string{live, orphan, recent, backup, protected, unrelated} {
+	// Startup's copies before breaking migrations are backups too; a crash's
+	// partial copy is not.
+	breaking := filepath.Join(home, "backups", "albedo-before-breaking-1.sqlite")
+	recentBreaking := filepath.Join(home, "backups", "albedo-before-breaking-2.sqlite")
+	partial := filepath.Join(home, "backups", "albedo-before-breaking-3.sqlite.partial")
+	for _, path := range []string{live, orphan, recent, backup, protected, unrelated, breaking, recentBreaking, partial} {
 		if err := os.WriteFile(path, []byte("data"), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	old := time.Now().Add(-31 * 24 * time.Hour)
-	for _, path := range []string{live, orphan, backup, unrelated} {
+	for _, path := range []string{live, orphan, backup, unrelated, breaking, partial} {
 		if err := os.Chtimes(path, old, old); err != nil {
 			t.Fatal(err)
 		}
@@ -67,7 +72,7 @@ c.close()`
 	if len(p.DB.Sessions) != 1 || p.DB.Sessions[0].Bytes != 20 || p.DB.Images != 4 {
 		t.Fatalf("unexpected storage estimates: %+v", p.DB)
 	}
-	if len(p.OldKernels) != 1 || p.OldKernels[0].Path != orphan || len(p.OldBackups) != 1 || p.OldBackups[0].Path != backup || p.RecentBackupCount != 1 || p.RecentBackups != 4 || p.DB.FreePages == 0 {
+	if len(p.OldKernels) != 1 || p.OldKernels[0].Path != orphan || len(p.OldBackups) != 2 || p.OldBackups[0].Path != breaking || p.OldBackups[1].Path != backup || p.RecentBackupCount != 2 || p.RecentBackups != 8 || p.DB.FreePages == 0 {
 		t.Fatalf("unsafe candidates or missing free pages: %+v", p)
 	}
 	service := testService(home)
@@ -94,12 +99,12 @@ c.close()`
 		t.Fatalf("vacuum retained ownership: %v", err)
 	}
 	helper.close()
-	for _, path := range []string{orphan, backup} {
+	for _, path := range []string{orphan, backup, breaking} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Errorf("should remove %s: %v", path, err)
 		}
 	}
-	for _, path := range []string{live, recent, protected, unrelated} {
+	for _, path := range []string{live, recent, protected, unrelated, recentBreaking, partial} {
 		if _, err := os.Stat(path); err != nil {
 			t.Errorf("should retain %s: %v", path, err)
 		}

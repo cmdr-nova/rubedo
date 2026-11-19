@@ -174,6 +174,17 @@ and deletes older ones, along with any `.partial` file a crash left. Partial
 files never count toward the three. A home with no record yet is a new home, or
 one from before the record whose first startup backfills it. Neither is copied.
 
+The storage report counts these copies as migration backups, along with the
+`albedo-before-image-store-<ms>.sqlite` copies from the image-store upgrade.
+Both the daemon's report
+([storage_report.gleam](../apps/albedo/src/albedo/storage/storage_report.gleam))
+and the CLI's offline report and cleanup
+([storage.go](../cli/internal/storage/storage.go)) list a finished copy older
+than 30 days as an old backup that `albedo storage prune --backups` may remove,
+and count newer ones as recent backups. They never list `.partial` files, which
+startup removes. Keep the two name rules in step when adding a new kind of
+backup.
+
 To roll back across a breaking migration, stop the daemon, put the copy in place
 of `albedo.sqlite`, and remove `albedo.sqlite-wal` and `albedo.sqlite-shm`.
 Anything the newer build wrote after the copy is lost.

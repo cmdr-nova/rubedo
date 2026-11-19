@@ -196,8 +196,13 @@ fn eligible(kind: StorageKind, name: String, known: set.Set(String)) -> Bool {
     Kernel ->
       string.ends_with(name, ".state")
       && !set.contains(known, scalars.take(name, scalars.length(name) - 6))
+    // Copies taken before breaking migrations (session/registry) and before
+    // the image-store upgrade. A `.partial` copy is startup's to remove.
     Backup ->
-      string.starts_with(name, "albedo-before-image-store-")
+      {
+        string.starts_with(name, "albedo-before-breaking-")
+        || string.starts_with(name, "albedo-before-image-store-")
+      }
       && string.ends_with(name, ".sqlite")
   }
 }

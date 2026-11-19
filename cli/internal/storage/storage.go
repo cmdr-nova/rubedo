@@ -205,7 +205,7 @@ func (s *Service) offlineReport(ctx context.Context, owned bool) (daemon.Storage
 		return p, err
 	}
 	p.Backups, p.OldBackups, err = storageFiles(ctx, filepath.Join(home, "backups"), func(name string, info os.FileInfo) bool {
-		if !strings.HasPrefix(name, "albedo-before-image-store-") || !strings.HasSuffix(name, ".sqlite") {
+		if !migrationBackup(name) {
 			return false
 		}
 		if info.ModTime().Before(cutoff) {
@@ -241,4 +241,11 @@ func (s *Service) offlineReport(ctx context.Context, owned bool) (daemon.Storage
 		}
 	}
 	return p, nil
+}
+
+// migrationBackup reports whether name is a finished copy the daemon took
+// before breaking migrations or before the image-store upgrade. A `.partial`
+// copy is startup's to remove.
+func migrationBackup(name string) bool {
+	return (strings.HasPrefix(name, "albedo-before-breaking-") || strings.HasPrefix(name, "albedo-before-image-store-")) && strings.HasSuffix(name, ".sqlite")
 }
