@@ -2,7 +2,10 @@
 
 Expiry deletes files the daemon cannot recreate, so the bugs worth catching are
 the ones that delete too much (a live kernel's file) or nothing at all (a type
-mismatch once made the sweep a no-op), and only the real daemon exercises both.
+mismatch once made the sweep a no-op). Which files a sweep deletes, given the
+sessions it was told about, is checked in
+apps/albedo/test/albedo/lifecycle/expiry_test.gleam; these cases keep the wiring
+from a real session's idle save and last activity to that decision.
 """
 
 import os
@@ -92,28 +95,6 @@ class StateExpiryTests(unittest.TestCase):
         self.turn(idle, "recall it")
         self.assertEqual(turn_notes(self.provider.requests[-1]["request"]), [LOST])
 
-    def test_old_orphan_state_goes_at_startup_and_a_young_one_stays(self):
-        kernels = self.app.home / "kernels"
-        kernels.mkdir(exist_ok=True)
-        old, young = kernels / "orphan-old.state", kernels / "orphan-young.state"
-        for path in (old, young):
-            path.write_bytes(b"x")
-        kept = Path(f"{young}.originals")
-        with_primary = Path(f"{old}.originals")
-        archive_only = kernels / "retired-swap.state.originals"
-        for folder in (kept, with_primary, archive_only):
-            folder.mkdir()
-            (folder / "original.state").write_bytes(b"original")
-        two_days_ago = time.time() - 2 * 86400
-        os.utime(archive_only, (two_days_ago, two_days_ago))
-        os.utime(old, (two_days_ago, two_days_ago))
-        self.app.restart()
-        self.assertFalse(old.exists(), "an old orphan survived startup")
-        self.assertTrue(young.exists(), "a young orphan was deleted")
-        self.assertTrue((kept / "original.state").exists())
-        self.assertFalse(with_primary.exists())
-        self.assertFalse(archive_only.exists())
-
 
 # exclusive: changes daemon retention/idle timing and restarts the daemon
 @exclusive
@@ -140,18 +121,6 @@ class StateRetentionTests(unittest.TestCase):
         )
         self.app.__enter__()
         self.addCleanup(self.app.__exit__, None, None, None)
-
-    def test_saved_pastes_older_than_the_retention_are_deleted(self):
-        folder = self.app.home / "pastes" / "some-session"
-        folder.mkdir(parents=True)
-        old, young = folder / "old-1.md", folder / "young-1.md"
-        for path in (old, young):
-            path.write_text("pasted")
-        eleven_days_ago = time.time() - 11 * 86400
-        os.utime(old, (eleven_days_ago, eleven_days_ago))
-        self.app.restart()
-        wait_until(lambda: not old.exists(), 15, "an expired paste was kept")
-        self.assertTrue(young.exists(), "a paste inside its retention was deleted")
 
     def test_a_session_inside_its_retention_keeps_an_old_file(self):
         session = self.app.session()

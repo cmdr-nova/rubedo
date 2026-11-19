@@ -416,6 +416,7 @@ fn expire(
         })
       reclaim(
         sweep.home,
+        sweep.now_seconds,
         unloaded,
         protected,
         list.map(infos, fn(info) { info.id }),
@@ -424,13 +425,16 @@ fn expire(
   }
 }
 
+/// Delete the kernel state files `reclaim_files` selects at `now`, in system
+/// seconds, and log what went.
 pub fn reclaim(
   home: String,
+  now: Int,
   expired: List(String),
   protected: List(String),
   known: List(String),
 ) -> Nil {
-  let #(count, bytes) = reclaim_files(home, expired, protected, known)
+  let #(count, bytes) = reclaim_files(home, now, expired, protected, known)
   case count > 0 {
     True ->
       io.println(
@@ -450,12 +454,12 @@ pub fn reclaim(
 /// goes with it. Answers how many state files went and their bytes.
 fn reclaim_files(
   home: String,
+  now: Int,
   expired: List(String),
   protected: List(String),
   known: List(String),
 ) -> #(Int, Int) {
   let folder = disk.join(home, "kernels")
-  let now = albedo_clock.system_seconds()
   let due = fn(id, modified) {
     case list.contains(expired, id) {
       True -> !list.contains(protected, id)

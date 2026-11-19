@@ -824,6 +824,7 @@ pub fn start(
     let _ =
       maintenance.reclaim(
         config.home,
+        albedo_clock.system_seconds(),
         [],
         [],
         list.map(saved, fn(info) { info.id }),
