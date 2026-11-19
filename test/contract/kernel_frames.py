@@ -248,14 +248,16 @@ def near_valid_kernel_packets(draw: st.DrawFn) -> bytes:
         ).encode()
     if choice == 4:
         bad = draw(st.sampled_from([float("nan"), float("inf"), float("-inf")]))
-        return albedo_link.encode(
+        # Written past albedo_link.encode, which refuses what the daemon
+        # cannot read: the daemon must still reject it without crashing.
+        return json.dumps(
             {"seq": 1, "ack": 0, "frame": {"type": "job", "id": "", "x": bad}}
-        )
+        ).encode()
     if choice == 5:
         lone = draw(st.characters(min_codepoint=0xD800, max_codepoint=0xDFFF))
-        return albedo_link.encode(
+        return json.dumps(
             {"seq": 1, "ack": 0, "frame": {"type": "job", "id": lone}}
-        )
+        ).encode()
     if choice == 6:
         depth = draw(st.integers(1, 20_000))
         return (
