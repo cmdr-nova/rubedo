@@ -530,8 +530,10 @@ func (s DaemonUnit) parseLaunchd(output string) (*LaunchdObservation, error) {
 					return invalid(key)
 				}
 			case "inherited environment":
-				if len(values) > 1 || (len(values) == 1 && (values["SSH_AUTH_SOCK"] == "" || ambiguousLaunchd(values["SSH_AUTH_SOCK"]))) {
-					return invalid(key)
+				for name, value := range values {
+					if (name != "SSH_AUTH_SOCK" && name != "DISPLAY") || value == "" || ambiguousLaunchd(value) {
+						return invalid(key)
+					}
 				}
 			case "semaphores":
 				if len(values) != 1 || values["successful exit"] != "0" {

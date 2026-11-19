@@ -144,6 +144,12 @@ update Albedo or remove the agent with `albedo daemon uninstall` to stop them.
 Clients bootstrap an owned agent that is not loaded, or kickstart a loaded idle
 one. They never replace a loaded registration.
 
+The [loaded-registration parser](../cli/internal/loginservice/daemon_launchd.go)
+accepts inherited `SSH_AUTH_SOCK` and `DISPLAY` values when they are nonempty
+and contain no control characters or braces. Other inherited environment keys
+refuse service changes. These inherited values are not part of the captured
+service definition.
+
 `daemon --stop` sends the authenticated shutdown to that one daemon instance. It
 never asks launchd to end the service. The agent stays loaded and idle, and
 kernels survive for the next start. `--kernels` ends the kernels too, and it

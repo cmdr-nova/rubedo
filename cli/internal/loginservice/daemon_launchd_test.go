@@ -129,6 +129,20 @@ func TestLaunchdEnvironmentErrorDoesNotExposeValue(t *testing.T) {
 	}
 }
 
+func TestLaunchdInheritedDisplay(t *testing.T) {
+	base := nativeCapture(t, "idle")
+	for _, inherited := range []string{
+		"\t\tDISPLAY => /private/tmp/com.apple.launchd.fixture/org.xquartz:0\n",
+		"\t\tDISPLAY => /private/tmp/com.apple.launchd.fixture/org.xquartz:0\n\t\tSSH_AUTH_SOCK => /tmp/fixture.sock\n",
+	} {
+		input := strings.Replace(base, "\t\tSSH_AUTH_SOCK => /tmp/fixture.sock\n", inherited, 1)
+		job, err := fixtureUnit.parseLaunchd(input)
+		if err != nil || job.State != "not running" || job.ExitCode == nil || *job.ExitCode != 0 {
+			t.Fatalf("inherited DISPLAY: %+v %v", job, err)
+		}
+	}
+}
+
 func TestLaunchdRejectsMalformedOrContradictoryOutput(t *testing.T) {
 	base := nativeCapture(t, "idle")
 	running := nativeCapture(t, "running")
@@ -139,26 +153,30 @@ func TestLaunchdRejectsMalformedOrContradictoryOutput(t *testing.T) {
 		return strings.Replace(input, old, replacement, 1)
 	}
 	for name, input := range map[string]string{
-		"truncated":               strings.TrimSuffix(base, "}\n"),
-		"trailing text":           base + "extra\n",
-		"duplicate scalar":        edit(base, "\tstate = not running", "\tstate = not running\n\tstate = running"),
-		"duplicate block":         edit(base, "\tsemaphores = {", "\tsemaphores = {\n\t\tsuccessful exit => 0\n\t}\n\tsemaphores = {"),
-		"duplicate block entry":   edit(base, "\t\tsuccessful exit => 0", "\t\tsuccessful exit => 0\n\t\tsuccessful exit => 0"),
-		"nested coalition state":  edit(base, "\t\ttype = resource", "\t\ttype = resource\n\t\tstate = {"),
-		"injected environment":    edit(base, "\t\tOSLogRateLimit => 64", "\t\tERL_FLAGS => secret\n\t\tOSLogRateLimit => 64"),
-		"inherited injection":     edit(base, "\t\tSSH_AUTH_SOCK", "\t\tDYLD_INSERT_LIBRARIES => x\n\t\tSSH_AUTH_SOCK"),
-		"unknown state":           edit(base, "state = not running", "state = waiting"),
-		"running without pid":     edit(base, "state = not running", "state = running"),
-		"not running with pid":    edit(running, "state = running", "state = not running"),
-		"pid overflow":            edit(running, "pid = 47506", "pid = 2147483648"),
-		"pid without runs":        edit(running, "runs = 1", "runs = 0"),
-		"signed runs":             edit(base, "runs = 1", "runs = +1"),
-		"exit code past 255":      edit(base, "last exit code = 0", "last exit code = 256"),
-		"signal past 31":          edit(base, "last exit code = 0", "last terminating signal = Unknown: 32"),
-		"exit and signal":         edit(base, "last exit code = 0", "last exit code = 0\n\tlast terminating signal = Killed: 9"),
-		"suspended start":         edit(base, "\truns = 1", "\tstarted suspended = 1\n\truns = 1"),
-		"other uid domain":        edit(base, "\tdomain = gui/", "\tdomain = gui/9"),
-		"arguments past contract": edit(base, "\t\t--serve", "\t\t--serve\n\t\t--debug"),
+		"truncated":                   strings.TrimSuffix(base, "}\n"),
+		"trailing text":               base + "extra\n",
+		"duplicate scalar":            edit(base, "\tstate = not running", "\tstate = not running\n\tstate = running"),
+		"duplicate block":             edit(base, "\tsemaphores = {", "\tsemaphores = {\n\t\tsuccessful exit => 0\n\t}\n\tsemaphores = {"),
+		"duplicate block entry":       edit(base, "\t\tsuccessful exit => 0", "\t\tsuccessful exit => 0\n\t\tsuccessful exit => 0"),
+		"nested coalition state":      edit(base, "\t\ttype = resource", "\t\ttype = resource\n\t\tstate = {"),
+		"injected environment":        edit(base, "\t\tOSLogRateLimit => 64", "\t\tERL_FLAGS => secret\n\t\tOSLogRateLimit => 64"),
+		"inherited injection":         edit(base, "\t\tSSH_AUTH_SOCK", "\t\tDYLD_INSERT_LIBRARIES => x\n\t\tSSH_AUTH_SOCK"),
+		"inherited unknown alone":     edit(base, "SSH_AUTH_SOCK => /tmp/fixture.sock", "DYLD_INSERT_LIBRARIES => secret"),
+		"inherited empty display":     edit(base, "SSH_AUTH_SOCK => /tmp/fixture.sock", "DISPLAY => "),
+		"inherited display control":   edit(base, "SSH_AUTH_SOCK => /tmp/fixture.sock", "DISPLAY => secret\x1b"),
+		"inherited duplicate display": edit(base, "SSH_AUTH_SOCK => /tmp/fixture.sock", "DISPLAY => :0\n\t\tDISPLAY => :1"),
+		"unknown state":               edit(base, "state = not running", "state = waiting"),
+		"running without pid":         edit(base, "state = not running", "state = running"),
+		"not running with pid":        edit(running, "state = running", "state = not running"),
+		"pid overflow":                edit(running, "pid = 47506", "pid = 2147483648"),
+		"pid without runs":            edit(running, "runs = 1", "runs = 0"),
+		"signed runs":                 edit(base, "runs = 1", "runs = +1"),
+		"exit code past 255":          edit(base, "last exit code = 0", "last exit code = 256"),
+		"signal past 31":              edit(base, "last exit code = 0", "last terminating signal = Unknown: 32"),
+		"exit and signal":             edit(base, "last exit code = 0", "last exit code = 0\n\tlast terminating signal = Killed: 9"),
+		"suspended start":             edit(base, "\truns = 1", "\tstarted suspended = 1\n\truns = 1"),
+		"other uid domain":            edit(base, "\tdomain = gui/", "\tdomain = gui/9"),
+		"arguments past contract":     edit(base, "\t\t--serve", "\t\t--serve\n\t\t--debug"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := fixtureUnit.parseLaunchd(input); err == nil {
