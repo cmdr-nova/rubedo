@@ -40,6 +40,11 @@ pub fn new() -> Watch {
   Watch(None, None, 0)
 }
 
+/// A watch that uses `settings` instead of reading the saved ones.
+pub fn with_settings(settings: Settings) -> Watch {
+  Watch(Some(settings), None, 0)
+}
+
 /// Bindings that only wait for or read back earlier work: a step that calls
 /// nothing else is waiting, not repeating, and ends a run.
 const waiting = [
