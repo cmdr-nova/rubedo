@@ -25,53 +25,88 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import albedo_link  # noqa: E402
+import hypothesis_profiles  # noqa: E402
+from hypothesis import given, settings, strategies as st  # noqa: E402
+
+
+# Frames from every coalescing kind, on a few keys so copies replace each
+# other, and must-deliver kinds; padding varies the size against the bound.
+outbox_frames = st.builds(
+    lambda kind, key, pad: {
+        "type": kind,
+        **({albedo_link.COALESCE[kind]: key} if albedo_link.COALESCE.get(kind) else {}),
+        "id" if kind in ("done", "call", "blob") else "pad_key": key,
+        "pad": "z" * pad,
+    },
+    st.sampled_from(["mirror", "trace", "jobs", "cells", "done", "call", "blob"]),
+    st.sampled_from(["a", "b"]),
+    st.integers(0, 120),
+)
+outbox_operations = st.lists(
+    st.one_of(
+        # A clip's part carries raw bytes after its frame, which count too.
+        st.tuples(st.just("add"), outbox_frames, st.integers(0, 300)),
+        st.tuples(st.just("ack"), st.integers(0, 30), st.just(0)),
+        st.tuples(st.just("refused"), st.just({}), st.just(0)),
+    ),
+    max_size=30,
+)
 
 
 class OutboxTest(unittest.TestCase):
-    def test_ack_drops_everything_up_to_it(self):
-        outbox = albedo_link.Outbox()
-        for n in range(4):
-            outbox.add({"type": "call", "id": str(n)})
-        outbox.ack(2)
-        self.assertEqual([seq for seq, _, _ in outbox.pending()], [3, 4])
+    """The kernel's unacknowledged frames, against a list model.
 
-    def test_mirrors_and_traces_keep_only_their_newest_copy(self):
-        outbox = albedo_link.Outbox()
-        outbox.add({"type": "mirror", "handle": "a", "tail": "1"})
-        outbox.add({"type": "mirror", "handle": "b", "tail": "1"})
-        outbox.add({"type": "done", "id": "c1"})
-        outbox.add({"type": "mirror", "handle": "a", "tail": "2"})
-        frames = [data for _, data, _ in outbox.pending()]
-        self.assertEqual(len(frames), 3)
-        self.assertIn(b'"tail":"2"', frames[-1])
-        self.assertNotIn(b'"handle":"a","tail":"1"', b"".join(frames))
+    The contract (albedo_link.Outbox): a coalescing frame replaces its older
+    unacknowledged copy; past the frame or byte bound the oldest coalescing
+    frames go first, and a must-deliver frame goes only when nothing else is
+    left, never the newest, each counted in `dropped`; an ack drops what it
+    covers; a frame the encoder refuses changes nothing.
+    """
 
-    def test_the_bound_sheds_coalescing_frames_before_deliveries(self):
-        outbox = albedo_link.Outbox(frames=3)
-        outbox.add({"type": "done", "id": "c1"})
-        outbox.add({"type": "mirror", "handle": "a"})
-        outbox.add({"type": "call", "id": "x"})
-        outbox.add({"type": "job", "id": "j"})
-        kinds = [data for _, data, _ in outbox.pending()]
-        self.assertEqual(len(kinds), 3)
-        self.assertFalse(any(b"mirror" in data for data in kinds))
-        self.assertEqual(outbox.dropped, 0)
-        outbox.add({"type": "done", "id": "c2"})
-        self.assertEqual(outbox.dropped, 1)
-        self.assertNotIn(b'"c1"', b"".join(data for _, data, _ in outbox.pending()))
+    @settings(max_examples=hypothesis_profiles.cases(200))
+    @given(st.integers(1, 5), st.integers(20, 400), outbox_operations)
+    def test_the_outbox_keeps_what_the_model_keeps(self, frames, size, operations):
+        outbox = albedo_link.Outbox(frames, size)
+        model: list[tuple[int, object, int]] = []  # seq, coalescing key, bytes
+        seq = dropped = 0
+        for operation, frame, extra in operations:
+            if operation == "ack":
+                outbox.ack(frame)
+                model = [entry for entry in model if entry[0] > frame]
+            elif operation == "refused":
+                with self.assertRaises(ValueError):
+                    outbox.add({"type": "call", "id": "x", "nan": float("nan")})
+            else:
+                payload = b"p" * extra if frame["type"] == "blob" else None
+                seq += 1
+                field = albedo_link.COALESCE.get(frame["type"], False)
+                key = None
+                if field is not False:
+                    key = (frame["type"], frame.get(field) if field else None)
+                    model = [entry for entry in model if entry[1] != key]
+                cost = len(json.dumps(frame, separators=(",", ":"))) + len(
+                    payload or b""
+                )
+                model.append((seq, key, cost))
 
-    def test_the_bound_sheds_the_oldest_coalescing_frame_first(self):
-        outbox = albedo_link.Outbox(frames=3)
-        outbox.add({"type": "mirror", "handle": "a"})
-        outbox.add({"type": "mirror", "handle": "b"})
-        outbox.add({"type": "done", "id": "c1"})
-        outbox.add({"type": "mirror", "handle": "c"})
-        frames = b"".join(data for _, data, _ in outbox.pending())
-        self.assertNotIn(b'"handle":"a"', frames)
-        self.assertIn(b'"handle":"b"', frames)
-        self.assertIn(b'"handle":"c"', frames)
-        self.assertEqual(outbox.dropped, 0)
+                def over():
+                    total = sum(entry[2] for entry in model)
+                    return len(model) > frames or total > size
+
+                while over() and any(entry[1] is not None for entry in model):
+                    model.remove(next(e for e in model if e[1] is not None))
+                while over() and len(model) > 1:
+                    model.pop(0)
+                    dropped += 1
+                self.assertEqual(outbox.add(frame, payload)[0], seq)
+            self.assertEqual(
+                [entry[0] for entry in outbox.pending()],
+                [entry[0] for entry in model],
+                operations,
+            )
+            self.assertEqual(outbox.dropped, dropped)
 
     def test_a_replayed_daemon_frame_is_not_applied_twice(self):
         inbound = albedo_link.Inbound()
@@ -116,15 +151,6 @@ class UnreadableFrameTest(unittest.TestCase):
         for value in self.UNREADABLE:
             with self.subTest(value=value), self.assertRaises(ValueError):
                 albedo_link.encode({"type": "call", "id": "c", "args": {"x": value}})
-
-    def test_a_refused_frame_leaves_the_outbox_unchanged(self):
-        outbox = albedo_link.Outbox()
-        outbox.add({"type": "call", "id": "a"})
-        with self.assertRaises(ValueError):
-            outbox.add({"type": "call", "id": "b", "args": {"x": float("nan")}})
-        seq, _ = outbox.add({"type": "call", "id": "c"})
-        self.assertEqual(seq, 2)
-        self.assertEqual([seq for seq, _, _ in outbox.pending()], [1, 2])
 
     def test_text_outside_ascii_still_crosses(self):
         frame = {"type": "call", "id": "c", "args": {"x": "é\u2028😀"}}
