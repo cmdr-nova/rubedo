@@ -58,7 +58,7 @@ def record(home: str) -> tuple[int, str] | str:
     if not isinstance(data, dict):
         return f"{path} names no daemon port and token"
     port, token = data.get("port"), data.get("token")
-    if not isinstance(port, int) or not isinstance(token, str):
+    if type(port) is not int or not isinstance(token, str):
         return f"{path} names no daemon port and token"
     return port, token
 
