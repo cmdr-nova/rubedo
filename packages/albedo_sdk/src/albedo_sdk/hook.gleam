@@ -72,9 +72,10 @@ pub type Given {
   Given(by: String, text: String)
 }
 
-/// Asks every hook in order. The first block, rewrite or halt wins, a later
-/// hook sees the arguments an earlier one rewrote, and a crashed hook is a
-/// note. Context comes back under the extension that wrote it
+/// Asks every hook in order. Rewrites chain: each hook sees the arguments
+/// the previous rewrite left, and the last rewrite is what runs, so a later
+/// hook that approves a call approves what executes. The first block and the
+/// first halt win over any rewrite, and a crashed hook is a note. Context comes back under the extension that wrote it
 /// (`Answer.context`), so the transcript never shows it as the user's.
 pub fn ask(hooks: List(Hook), event: Event) -> Answer {
   let #(_, answer) =
@@ -103,7 +104,7 @@ pub fn ask(hooks: List(Hook), event: Event) -> Answer {
 fn merge(first: Verdict, next: Verdict) -> Verdict {
   Verdict(
     block: option.or(first.block, next.block),
-    arguments: option.or(first.arguments, next.arguments),
+    arguments: option.or(next.arguments, first.arguments),
     context: list.append(first.context, next.context),
     notes: list.append(first.notes, next.notes),
     halt: option.or(first.halt, next.halt),
