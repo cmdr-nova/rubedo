@@ -12,8 +12,11 @@ owns the helper process and checks selection and the direct network route.
 The [setup helper](../tools/photon/spectrum.mjs) writes `photon.json` in the
 Albedo home. The
 [pairing reader](../extensions/photon/src/albedo_ext_photon/config.gleam) reads
-the session, project and contact when the manager reconciles. The helper
-exchanges the project credentials for renewable iMessage credentials. The
+the session, project and contact when the manager reconciles. It applies the
+same non-empty project, session and E.164 contact rules as the helper, so a
+hand-edited or partial file is ignored instead of starting a helper that would
+refuse it. The helper exchanges the project credentials for renewable iMessage
+credentials. The
 [local status endpoint](../extensions/photon/src/albedo_ext_photon/status.gleam)
 reports ready after the helper finishes its first replay and the daemon
 acknowledges its checkpoint.

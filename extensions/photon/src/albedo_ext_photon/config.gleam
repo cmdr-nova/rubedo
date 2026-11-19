@@ -8,6 +8,7 @@ import albedo_sdk/settings
 import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/json
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
@@ -29,14 +30,32 @@ pub fn pair() -> Option(Pair) {
         use raw <- result.try(bit_array.to_string(bytes))
         json.parse(raw, {
           use project <- decode.field("projectId", decode.string)
+          use secret <- decode.field("projectSecret", decode.string)
           use session <- decode.field("session", decode.string)
           use recipient <- decode.field("recipient", decode.string)
-          decode.success(Pair(session, "spectrum:" <> project, recipient))
+          use assigned <- decode.field(
+            "assignedNumber",
+            decode.optional(decode.string),
+          )
+          decode.success(#(project, secret, session, recipient, assigned))
         })
         |> result.replace_error(Nil)
       }
+      // The helper reads the same file and refuses a pairing that the daemon
+      // accepted here. Reject it first so a malformed file cannot put the
+      // manager in a loop that starts a helper which is certain to exit.
       case decoded {
-        Ok(pair) if pair.server != "spectrum:" -> validated(pair)
+        Ok(#(project, secret, session, recipient, assigned)) ->
+          case
+            project != ""
+            && secret != ""
+            && session != ""
+            && e164(recipient)
+            && valid_assigned(assigned)
+          {
+            True -> Some(Pair(session, "spectrum:" <> project, recipient))
+            False -> None
+          }
         _ -> None
       }
     }
@@ -48,6 +67,30 @@ fn validated(pair: Pair) -> Option(Pair) {
   case pair.session != "" && pair.server != "" && pair.recipient != "" {
     True -> Some(pair)
     False -> None
+  }
+}
+
+// The same international number the helper's `readPairing` accepts.
+fn e164(value: String) -> Bool {
+  let codepoints =
+    list.map(string.to_utf_codepoints(value), string.utf_codepoint_to_int)
+  case codepoints {
+    [43, first, ..rest] if first >= 49 && first <= 57 ->
+      list.length(rest) >= 7
+      && list.length(rest) <= 14
+      && list.all(rest, is_digit)
+    _ -> False
+  }
+}
+
+fn is_digit(code: Int) -> Bool {
+  code >= 48 && code <= 57
+}
+
+fn valid_assigned(assigned: Option(String)) -> Bool {
+  case assigned {
+    None -> True
+    Some(value) -> e164(value)
   }
 }
 
