@@ -194,13 +194,18 @@ pub fn clips_past_the_room_stay_back_test() -> Nil {
   }
   let assert Ok(picture) =
     types.stored_image("image/png", "p", 900, fn() { Error(Nil) }, 2, 3, 600)
+  let limits = types.ImageLimits(..types.any_images, clip_budget: 12_582_912)
   let #(kept, errors) =
-    python_tool.within_room([clip(60), picture, clip(50), clip(40)], 100)
+    python_tool.within_room(
+      [clip(60), picture, clip(50), clip(40)],
+      100,
+      limits,
+    )
   kept |> should.equal([clip(60), picture, clip(40)])
   let assert [error] = errors
   let assert True =
     error
-    == "audio/wav clip not attached: these clips take 0 MiB, and the session's clips already hold 64 MiB of the 64 MiB one request carries; await commands.shake() lists the session's media and drops what it no longer needs"
-  let #(kept, _) = python_tool.within_room([clip(60)], 0)
+    == "audio/wav clip not attached: these clips take 0 MiB, and the session's clips already hold 12 MiB of the 12 MiB one request carries; await commands.shake() lists the session's media and drops what it no longer needs"
+  let #(kept, _) = python_tool.within_room([clip(60)], 0, limits)
   kept |> should.equal([])
 }

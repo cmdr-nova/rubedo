@@ -74,6 +74,7 @@ class Capture:
         media: tuple[str, ...] = (),
         max_fps: float | None = None,
         clip_room: int | None = None,
+        max_clip_bytes: int = MAX_CLIP_BYTES,
     ) -> None:
         self.id: str = id
         self.kind: str = kind
@@ -82,6 +83,7 @@ class Capture:
         self.media: tuple[str, ...] = media
         self.max_fps: float | None = max_fps
         self.clip_room: int | None = clip_room
+        self.max_clip_bytes: int = min(max_clip_bytes, MAX_CLIP_BYTES)
         self.data: bytearray = bytearray()
         self._tail: bytearray | None = None
         self.seen: int = 0
@@ -297,6 +299,13 @@ class Capture:
         self._check_fps(fps)
         read = [self._read(data) for data in items]
         typed = [(data, self._type(data, fps)) for data in read]
+        for data, mime in typed:
+            if image_type(data) is None and len(data) > self.max_clip_bytes:
+                raise ValueError(
+                    f"this {len(data)}-byte {mime} is over the "
+                    f"{self.max_clip_bytes / MIB:.1f} MiB this model takes in one clip; "
+                    "cut or encode it smaller before showing it"
+                )
         for data in read:
             self._check_shown(data, fps)
         self._check_room(read)

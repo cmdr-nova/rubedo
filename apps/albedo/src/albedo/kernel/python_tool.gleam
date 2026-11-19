@@ -202,7 +202,7 @@ fn outcome_output(
             None -> #([image, ..kept.0], kept.1)
           }
         })
-      let #(images, over) = within_room(images, context.clip_room)
+      let #(images, over) = within_room(images, context.clip_room, limits)
       python.Outcome(
         ..outcome,
         images: images,
@@ -244,8 +244,9 @@ fn outcome_output(
 pub fn within_room(
   images: List(types.Image),
   room: Int,
+  limits: types.ImageLimits,
 ) -> #(List(types.Image), List(String)) {
-  let held = types.request_clip_budget - room
+  let held = limits.clip_budget - room
   let #(_, kept, over) =
     list.fold(images, #(0, [], []), fn(acc, image) {
       let #(adding, kept, over) = acc
@@ -254,7 +255,9 @@ pub fn within_room(
       case types.media_kind(image) {
         types.Picture -> #(adding, [image, ..kept], over)
         _ ->
-          case types.clip_budget_refusal(held, adding + size) {
+          case
+            types.clip_budget_refusal(limits.clip_budget, held, adding + size)
+          {
             None -> #(adding + size, [image, ..kept], over)
             Some(reason) -> #(adding, kept, [
               mime_type

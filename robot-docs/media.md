@@ -36,11 +36,20 @@ read again is matched by `albedo_image.matches` against its first bytes only.
 
 A clip holds at most `types.max_clip_bytes` (20 MiB) decoded, a picture
 `types.max_image_bytes` (5 MiB); `types.max_bytes(mime)` picks the bound, and
-validation, uploads and stored rows all read it. A cell attaches at most 4
-pictures and clips together. Its pictures hold 5 MiB together, which keeps the
-result inside the kernel link's 8 MiB frame. Each clip may hold 20 MiB and a
-cell's clips 40 MiB together, because clips cross the link in raw parts beside
-the result (see [Kernel](kernel.md#session-layer)). The kernel's
+validation, uploads and stored rows all read it. That is albedo's own ceiling,
+for kernel memory, base64 in json, and resends. A wire may declare a lower cap
+in `types.ImageLimits.max_clip_bytes` where its provider has one, and the openai
+wire does for Azure's 20 MB audio files. The raw upload route cannot know the
+model, so it keeps the ceiling, and the wire's cap holds where a message names
+the clip or a cell attaches it: `types.media_refusal` refuses a larger clip, the
+daemon sends the cap in each `execute` message as `max_clip_bytes`, and
+`show_media` raises past it. A request leaves out a clip in its history past the
+cap, after its copy is swapped in, with
+`[N clip(s) omitted: this model takes clips of at most X MiB]`. A cell attaches
+at most 4 pictures and clips together. Its pictures hold 5 MiB together, which
+keeps the result inside the kernel link's 8 MiB frame. Each clip may hold 20 MiB
+and a cell's clips 40 MiB together, because clips cross the link in raw parts
+beside the result (see [Kernel](kernel.md#session-layer)). The kernel's
 [`clip_type`](../python/albedo_capture.py) ports the Gleam reader so the cell
 fails at the call.
 [`clip_header_parity_test`](../apps/albedo/test/albedo/composition/clip_header_parity_test.gleam)
@@ -121,10 +130,24 @@ encoders send a tool result's clips in the following user turn, labelled
 
 ### The clip budget
 
-A request carries at most `types.request_clip_budget` (64 MiB) of clips as
-base64. Antigravity answered a 100 MB request with a 75 MiB WAV inline; no other
-wire's ceiling has been measured, so the budget is one constant rather than a
-per-wire limit.
+A request carries at most `types.ImageLimits.clip_budget` of clips as base64.
+Each wire declares its budget beside `max_edge`, leaving the rest of its
+provider's request limit, which counts the whole body, to text and pictures.
+[`runtime.upstream`](../apps/albedo/src/albedo/runtime.gleam) holds it to
+`types.request_clip_budget` (64 MiB), albedo's own ceiling: every turn sends the
+whole history's clips again, even where a provider takes far more. Every reader
+below takes the budget from the session's limits. A wire that carries no clips
+leaves both bounds at albedo's ceilings.
+
+| Wire                               | Budget              | Source                                                                                                                                                                                             |
+| ---------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Vertex                             | 400 MiB, held to 64 | [500 MiB a request, base64 included](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/model-reference/inference)                                                                         |
+| Antigravity's Gemini models        | 64 MiB              | Measured: a 100 MB request with a 75 MiB WAV inline went through                                                                                                                                   |
+| OpenCode Go                        | 12 MiB              | Nothing published. Its edge took 16 MB bodies and refused about 17 MB ([#54784](https://github.com/anomalyco/opencode/issues/54784), [#59067](https://github.com/anomalyco/opencode/issues/59067)) |
+| OpenAI-compatible Chat Completions | 64 MiB              | Nothing published for `input_audio`                                                                                                                                                                |
+
+The `clip_budget` a `/shake` listing reports is the budget of the session's
+current model, or albedo's ceiling when the session has no provider.
 
 The budget is kept where clips arrive, so a request never has to leave an older
 clip out to make room for a newer one. That would change an earlier message and
@@ -155,10 +178,10 @@ that would take that past the budget is refused:
 Inputs already waiting in the queue are not counted, so two messages queued
 behind a running turn can together pass the budget.
 
-A history can still hold more than the budget: after a switch to a model that is
-sent larger copies or the originals, or once ffmpeg is gone. Then
-`types.within_clip_budget` keeps a request's clips newest first within it, and
-the older ones become
+A history can still hold more than the budget: after a switch to a wire with a
+smaller budget, or to a model that is sent larger copies or the originals, or
+once ffmpeg is gone. Then `types.within_clip_budget` keeps a request's clips
+newest first within it, and the older ones become
 `[N clip(s) omitted: newer clips fill this request's media budget]`. While the
 history is past the budget every new clip is refused, so each request trims it
 the same way and its prefix stays cached. `runtime`'s wrapper applies

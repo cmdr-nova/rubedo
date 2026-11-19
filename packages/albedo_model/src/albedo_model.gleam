@@ -62,12 +62,16 @@ pub const max_image_bytes = 5_242_880
 
 pub const max_image_encoded_bytes = 6_990_508
 
-/// 20 MiB holds minutes of compressed audio or a short video.
+/// albedo's ceiling on one clip, whatever its wire takes: it crosses the
+/// kernel link, sits in json as base64 and goes with every request. 20 MiB
+/// holds minutes of compressed audio or a short video.
 pub const max_clip_bytes = 20_971_520
 
 pub const max_clip_encoded_bytes = 27_962_028
 
-/// antigravity took a 100 MB request. clips may take 64 MiB of it.
+/// albedo's ceiling on the base64 clips one request carries, however much
+/// its wire takes: every turn sends the whole history's clips again.
+/// antigravity took a 100 MB request.
 pub const request_clip_budget = 67_108_864
 
 pub const max_image_edge = 16_384
@@ -80,8 +84,12 @@ const max_image_pixels = 40_000_000
 /// `max_images` is how many one request may carry, when the provider says.
 /// `vision` is what a renderer needs to size images for the provider.
 /// `media` is the clip types the wire carries, and `frame_rate` whether it
-/// can ask the model to sample a video at a rate. `fidelity` is what the
-/// model takes in of a clip: a wire leaves it `full_fidelity`, and
+/// can ask the model to sample a video at a rate. `clip_budget` is the base64
+/// bytes of clips one request may carry, leaving the rest of the provider's
+/// request limit to text and pictures, and `max_clip_bytes` the most one clip
+/// may hold decoded; `runtime.upstream` holds both to albedo's ceilings. A wire
+/// without clips leaves them at the ceilings. `fidelity` is what the model
+/// takes in of a clip: a wire leaves it `full_fidelity`, and
 /// `runtime.upstream` fills it from the model facts.
 pub type ImageLimits {
   ImageLimits(
@@ -90,6 +98,8 @@ pub type ImageLimits {
     vision: VisionProfile,
     media: List(String),
     frame_rate: Bool,
+    clip_budget: Int,
+    max_clip_bytes: Int,
     fidelity: Fidelity,
   )
 }
@@ -148,7 +158,16 @@ pub const gemini_vision = VisionProfile(GeminiGeometry, False, 200)
 /// The bounds albedo itself validates images against, for a provider that
 /// states none of its own.
 pub const any_images =
-  ImageLimits(max_image_edge, None, default_vision, [], False, full_fidelity)
+  ImageLimits(
+    max_image_edge,
+    None,
+    default_vision,
+    [],
+    False,
+    request_clip_budget,
+    max_clip_bytes,
+    full_fidelity,
+  )
 
 /// Anthropic takes an 8000px image alone, but once a request carries more
 /// than 20 images every one of them, old turns and tool results included,
@@ -162,6 +181,8 @@ pub const anthropic_images =
     vision: anthropic_vision,
     media: [],
     frame_rate: False,
+    clip_budget: request_clip_budget,
+    max_clip_bytes: max_clip_bytes,
     fidelity: full_fidelity,
   )
 
@@ -201,6 +222,13 @@ pub fn media_refusal(limits: ImageLimits, image: Image) -> Option(String) {
   case media_kind(image), clip_fps(image), limits.fidelity.max_fps {
     Picture, _, _ -> image_refusal(limits, image)
     _, _, _ if !readable -> Some("this model does not read " <> image.mime_type)
+    _, _, _ if image.bytes > limits.max_clip_bytes ->
+      Some(
+        "this model takes clips of at most "
+        <> mebibytes(limits.max_clip_bytes)
+        <> ", not "
+        <> mebibytes(image.bytes),
+      )
     _, None, _ -> None
     _, Some(_), None -> Some("this model takes no fps for a video")
     _, Some(fps), Some(most) if fps >. most ->
@@ -276,20 +304,24 @@ fn sampled(most: Option(Float), image: Image) -> #(Image, String) {
 }
 
 /// clips are refused on arrival. this trims only a history already over the
-/// budget, after a switch to larger copies or originals, or with ffmpeg gone.
-pub fn within_clip_budget(inputs: List(Input)) -> List(Input) {
+/// budget, after a switch to a smaller one, to larger copies or originals, or
+/// with ffmpeg gone. a clip past the per-clip cap goes too.
+pub fn within_clip_budget(
+  inputs: List(Input),
+  limits: ImageLimits,
+) -> List(Input) {
   inputs
   |> list.reverse
   |> list.map_fold(0, fn(spent, input) {
     case input {
       UserImage(text, images) ->
-        case budgeted(spent, images) {
+        case budgeted(limits, spent, images) {
           #(spent, _, "") -> #(spent, input)
           #(spent, [], note) -> #(spent, User(text <> note))
           #(spent, kept, note) -> #(spent, UserImage(text <> note, kept))
         }
       ToolOutput(id, output, images) ->
-        case budgeted(spent, images) {
+        case budgeted(limits, spent, images) {
           #(spent, _, "") -> #(spent, input)
           #(spent, kept, note) -> #(spent, ToolOutput(id, output <> note, kept))
         }
@@ -300,17 +332,41 @@ pub fn within_clip_budget(inputs: List(Input)) -> List(Input) {
   |> list.reverse
 }
 
-fn budgeted(spent: Int, images: List(Image)) -> #(Int, List(Image), String) {
-  let #(spent, kept, dropped) =
-    list.fold(list.reverse(images), #(spent, [], 0), fn(acc, image) {
-      let #(spent, kept, dropped) = acc
+fn budgeted(
+  limits: ImageLimits,
+  spent: Int,
+  images: List(Image),
+) -> #(Int, List(Image), String) {
+  let #(spent, kept, large, dropped) =
+    list.fold(list.reverse(images), #(spent, [], 0, 0), fn(acc, image) {
+      let #(spent, kept, large, dropped) = acc
       let size = image_size(image)
-      case media_kind(image), spent + size <= request_clip_budget {
-        Picture, _ -> #(spent, [image, ..kept], dropped)
-        _, True -> #(spent + size, [image, ..kept], dropped)
-        _, False -> #(spent, kept, dropped + 1)
+      case media_kind(image) {
+        Picture -> #(spent, [image, ..kept], large, dropped)
+        _ if image.bytes > limits.max_clip_bytes -> #(
+          spent,
+          kept,
+          large + 1,
+          dropped,
+        )
+        _ if spent + size <= limits.clip_budget -> #(
+          spent + size,
+          [image, ..kept],
+          large,
+          dropped,
+        )
+        _ -> #(spent, kept, large, dropped + 1)
       }
     })
+  let large_note = case large {
+    0 -> ""
+    _ ->
+      "\n["
+      <> int.to_string(large)
+      <> " clip(s) omitted: this model takes clips of at most "
+      <> mebibytes(limits.max_clip_bytes)
+      <> "]"
+  }
   let note = case dropped {
     0 -> ""
     _ ->
@@ -318,11 +374,15 @@ fn budgeted(spent: Int, images: List(Image)) -> #(Int, List(Image), String) {
       <> int.to_string(dropped)
       <> " clip(s) omitted: newer clips fill this request's media budget]"
   }
-  #(spent, kept, note)
+  #(spent, kept, large_note <> note)
 }
 
-pub fn clip_budget_refusal(held: Int, adding: Int) -> Option(String) {
-  case adding > 0 && held + adding > request_clip_budget {
+pub fn clip_budget_refusal(
+  budget: Int,
+  held: Int,
+  adding: Int,
+) -> Option(String) {
+  case adding > 0 && held + adding > budget {
     False -> None
     True ->
       Some(
@@ -331,7 +391,7 @@ pub fn clip_budget_refusal(held: Int, adding: Int) -> Option(String) {
         <> ", and the session's clips already hold "
         <> mebibytes(held)
         <> " of the "
-        <> mebibytes(request_clip_budget)
+        <> mebibytes(budget)
         <> " one request carries",
       )
   }

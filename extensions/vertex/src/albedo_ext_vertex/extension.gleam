@@ -22,6 +22,11 @@ type Config {
   Config(project: Option(String), location: Option(String))
 }
 
+/// a request takes 500 MiB with its base64 and an inline part 256 MB, so 400
+/// MiB of clips leave text and pictures their room.
+/// https://docs.cloud.google.com/vertex-ai/generative-ai/docs/model-reference/inference
+const clip_budget = 419_430_400
+
 pub fn extension() -> extension.Extension {
   extension.Extension(
     "vertex",
@@ -80,6 +85,8 @@ fn resolve(
         types.gemini_vision,
         types.gemini_clips,
         True,
+        clip_budget,
+        types.max_clip_bytes,
         types.full_fidelity,
       ),
       extension.NoCeiling,

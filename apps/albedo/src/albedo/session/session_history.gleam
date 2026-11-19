@@ -146,7 +146,7 @@ pub fn clip_room(
       runtime.clips_held(state.host, limits, carried(state, entries))
     None -> 0
   }
-  types.request_clip_budget - held
+  limits.clip_budget - held
 }
 
 fn carried(

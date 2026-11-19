@@ -35,6 +35,10 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 
+/// a 100 MB request carrying a 75 MiB WAV inline went through. nothing is
+/// published, so clips keep 64 MiB of it.
+const clip_budget = 67_108_864
+
 pub type Access {
   Access(token: String, project: String, email: String)
 }
@@ -304,6 +308,8 @@ fn upstream(
           types.gemini_vision,
           types.gemini_clips,
           True,
+          clip_budget,
+          types.max_clip_bytes,
           types.full_fidelity,
         )
       family.GptOss ->
@@ -313,6 +319,8 @@ fn upstream(
           types.openai_vision,
           [],
           False,
+          types.request_clip_budget,
+          types.max_clip_bytes,
           types.full_fidelity,
         )
     },

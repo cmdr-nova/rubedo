@@ -107,6 +107,7 @@ fn resolve(
         ..types.any_images,
         media: wire.media(context.model),
         frame_rate: wire.frame_rate(context.model),
+        clip_budget: wire.clip_budget,
       ),
     )
   // Claude models are served on the Messages route, which caches only the

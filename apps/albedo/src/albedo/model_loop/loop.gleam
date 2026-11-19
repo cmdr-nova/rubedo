@@ -649,7 +649,7 @@ fn converse(
               list.find(turn.call_indices, fn(binding) { binding.0 == call.id })
             case output_index {
               Ok(binding) -> {
-                let room = types.request_clip_budget - held
+                let room = limits.clip_budget - held
                 use item <- result.map(run_tool(
                   state,
                   id,

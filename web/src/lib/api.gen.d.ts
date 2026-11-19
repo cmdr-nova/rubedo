@@ -1136,7 +1136,7 @@ export interface paths {
         };
         /**
          * List the pictures and clips a session's history holds
-         * @description Each stored picture or clip once, by the first hex digits of its payload hash, with every row that shows it. `clips_held` is the base64 bytes of the clips the session's next request carries, as its model is sent them, which `clip_budget` bounds; null when the session has no provider.
+         * @description Each stored picture or clip once, by the first hex digits of its payload hash, with every row that shows it. `clips_held` is the base64 bytes of the clips the session's next request carries, as its model is sent them, which `clip_budget` bounds; null when the session has no provider. `clip_budget` is what the wire of the session's current model takes, held to albedo's own 64 MiB, or that ceiling without a provider.
          */
         get: operations["getSessionMedia"];
         put?: never;

@@ -132,8 +132,11 @@ SPOKEN_WAV = wav(200_000)
 SPOKEN_WAV_DATA = base64.b64encode(SPOKEN_WAV).decode()
 SHORT_MP3 = mp3(3)
 SHORT_MP3_DATA = base64.b64encode(SHORT_MP3).decode()
-# just under 20 MiB: two fill most of the 64 MiB budget as base64, a third won't fit.
-FULL_FRAMES = 50_000
+# two fill most of opencode go's 12 MiB clip budget as base64, a third won't fit.
+FULL_FRAMES = 11_000
+# about 5 MiB as base64: three fit the 64 MiB budget an openai chat profile has,
+# two fit opencode go's.
+WAV_FRAMES = 2_050_000
 SHAKEN_WAV = "[audio/wav clip removed by shake]"
 FFMPEG = """#!/bin/sh
 tools=$(dirname "$0")
@@ -207,7 +210,14 @@ class MediaInputTests(unittest.TestCase):
                     "apiKey": "go-key",
                     "model": model,
                     "protocol": "chat_completions",
-                }
+                },
+                # the openai wire keeps albedo's own 64 MiB clip budget.
+                "open": {
+                    "baseUrl": provider.url,
+                    "apiKey": "open-key",
+                    "model": CHAT,
+                    "protocol": "chat_completions",
+                },
             },
             prepare=offline,
         )
@@ -230,13 +240,14 @@ class MediaInputTests(unittest.TestCase):
         calls = app.root / "media-tools" / "calls"
         return calls.read_text().splitlines() if calls.exists() else []
 
-    def use(self, app: Albedo, session: str, model: str) -> None:
+    def use(self, app: Albedo, session: str, model: str, profile: str = "") -> None:
         with app.api(f"/sessions/{session}/configuration") as response:
             response.read()
             etag = response.headers["ETag"]
+        change = {"model": model, **({"provider_profile": profile} if profile else {})}
         app.api(
             f"/sessions/{session}/configuration",
-            {"model": model},
+            change,
             method="PATCH",
             headers={"If-Match": etag},
         ).close()
@@ -433,8 +444,9 @@ class MediaInputTests(unittest.TestCase):
         self.assertIn("attached audio/wav, 52 bytes", cell_result(result)["output"])
 
     def test_a_cell_shows_a_clip_larger_than_a_result_frame(self) -> None:
-        # past the kernel link's 8 MiB frame, so the clip crosses in raw parts.
-        frames = 31_000
+        # past the kernel link's 8 MiB frame, so the clip crosses in raw parts,
+        # and within opencode go's 12 MiB budget as base64.
+        frames = 20_400
         code = f"{inspect.getsource(mp3)}\nprint(show_media(mp3({frames})))"
         app, provider = self.start(
             GEMINI,
@@ -450,7 +462,7 @@ class MediaInputTests(unittest.TestCase):
             if answered(request)
         ]
         clip = mp3(frames)
-        self.assertGreater(len(clip), 12 * 1024 * 1024)
+        self.assertGreater(len(clip), 8 * 1024 * 1024)
         self.assertEqual(
             [
                 (mime, hashlib.sha256(base64.b64decode(data)).hexdigest())
@@ -756,6 +768,8 @@ class MediaInputTests(unittest.TestCase):
     def test_a_long_wav_is_sized_by_how_long_it_plays(self) -> None:
         app, provider = self.start(GEMINI, lambda request: text("ok"))
         session = app.session()
+        # opencode go's 12 MiB clip budget takes no 13 MB wav, the openai wire's does.
+        self.use(app, session, GEMINI, "open")
         route = f"/sessions/{session}/configuration"
         with app.api(route) as response:
             etag = response.headers["ETag"]
@@ -1175,12 +1189,12 @@ class MediaInputTests(unittest.TestCase):
         # the history's clips count toward the budget too.
         refused = self.problem(lambda: self.send(app, session, "a third", uploads[2]))
         self.assertEqual((refused["status"], refused["code"]), (409, "media_budget"))
-        self.assertIn("already hold 53 MiB of the 64 MiB", refused["detail"])
+        self.assertIn("already hold 11.7 MiB of the 12 MiB", refused["detail"])
         edited = self.edit_queued(app, provider, session, [{"upload": uploads[2]}])
         self.assertEqual((edited["status"], edited["code"]), (409, "media_budget"))
         listed = self.media(app, session)
         self.assertEqual(listed["clips_held"], 2 * len(base64.b64encode(full)))
-        self.assertEqual(listed["clip_budget"], 64 * 1024 * 1024)
+        self.assertEqual(listed["clip_budget"], 12 * 1024 * 1024)
 
         # past the kernel's check, the daemon holds the clip back itself.
         code = (
@@ -1210,7 +1224,7 @@ class MediaInputTests(unittest.TestCase):
             )
         )
         adding = len(base64.b64encode(mp3(30_000))) / 2**20
-        room = (64 * 2**20 - listed["clips_held"]) / 2**20
+        room = (12 * 2**20 - listed["clips_held"]) / 2**20
         self.assertIn(
             f"these clips take {adding:.1f} MiB as base64, and the session's next "
             f"request has room for {room:.1f} MiB more; await commands.shake()",
@@ -1245,7 +1259,7 @@ class MediaInputTests(unittest.TestCase):
         [first, sent] = asking(provider, "after compaction")
         self.assertEqual(inline(first), [])
         [result] = self.cell_results(sent)
-        self.assertEqual(result["output"].strip(), str(64 * 1024 * 1024))
+        self.assertEqual(result["output"].strip(), str(12 * 1024 * 1024))
         self.assertEqual(self.media(app, session)["clips_held"], 0)
         provider.script = lambda request: text("ok")
 
@@ -1266,7 +1280,7 @@ class MediaInputTests(unittest.TestCase):
         # chat is sent small copies, so three long wavs fit beside each other.
         self.encodes(app, "mp3", mp3(3))
         session = app.session()
-        clips = [wav(10_400_000 + index) for index in range(3)]
+        clips = [wav(WAV_FRAMES + index) for index in range(3)]
         for index, clip in enumerate(clips):
             upload = operation_id()
             self.upload(app, session, upload, "audio/wav", clip).close()
@@ -1301,6 +1315,61 @@ class MediaInputTests(unittest.TestCase):
         )
         refused = self.problem(lambda: self.attach(app, session, "audio/wav", WAV_DATA))
         self.assertEqual((refused["status"], refused["code"]), (409, "media_budget"))
+
+    def test_a_switch_to_a_wire_with_a_smaller_budget_trims_the_same_each_time(
+        self,
+    ) -> None:
+        app, provider = self.start(GEMINI_LONG, lambda request: text("ok"))
+        session = app.session()
+        self.use(app, session, CHAT_LONG, "open")
+        self.assertEqual(self.media(app, session)["clip_budget"], 64 * 1024 * 1024)
+        # no ffmpeg copy, so every clip goes as it is.
+        clips = [wav(WAV_FRAMES + index) for index in range(3)]
+        for index, clip in enumerate(clips):
+            upload = operation_id()
+            self.upload(app, session, upload, "audio/wav", clip).close()
+            with self.send(app, session, f"clip {index}", upload) as response:
+                self.assertEqual(response.status, 202)
+            app.idle(session)
+
+        self.use(app, session, GEMINI_LONG, "go")
+        listed = self.media(app, session)
+        self.assertEqual(listed["clip_budget"], 12 * 1024 * 1024)
+        self.assertGreater(listed["clips_held"], listed["clip_budget"])
+        provider.requests.clear()
+        for words in ("first after", "second after"):
+            app.prompt(session, words).close()
+            app.idle(session)
+        first, second = (
+            asking(provider, "first after")[0],
+            asking(provider, "second after")[-1],
+        )
+        sent = [
+            hashlib.sha256(base64.b64decode(data)).hexdigest()
+            for _, data in inline(first)
+        ]
+        self.assertEqual(sent, [hashlib.sha256(clip).hexdigest() for clip in clips[1:]])
+        self.assertIn(
+            "[1 clip(s) omitted: newer clips fill this request's media budget]",
+            json.dumps(first["contents"][0]),
+        )
+        self.assertEqual(
+            second["contents"][: len(first["contents"])], first["contents"]
+        )
+        refused = self.problem(lambda: self.attach(app, session, "audio/wav", WAV_DATA))
+        self.assertEqual((refused["status"], refused["code"]), (409, "media_budget"))
+        self.assertIn("of the 12 MiB one request carries", refused["detail"])
+
+        room = "import albedo_cells\nprint(albedo_cells.CELL.get().clip_room)"
+        provider.script = lambda request: (
+            text("done") if answered(request) else python(room)
+        )
+        app.prompt(session, "how much room").close()
+        app.idle(session)
+        [result] = self.cell_results(
+            next(r for r in asking(provider, "how much room") if answered(r))
+        )
+        self.assertEqual(result["output"].strip(), "0")
 
     def test_shake_drops_media_by_kind_and_by_id(self) -> None:
         picture = png(2, 2)

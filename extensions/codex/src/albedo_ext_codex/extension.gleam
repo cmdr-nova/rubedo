@@ -268,6 +268,8 @@ fn resolve(
         types.openai_vision,
         [],
         False,
+        types.request_clip_budget,
+        types.max_clip_bytes,
         types.full_fidelity,
       ),
     )

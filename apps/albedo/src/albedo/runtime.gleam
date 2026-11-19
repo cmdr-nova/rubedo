@@ -980,7 +980,7 @@ pub fn execute(
       code,
       timeout_ms,
       types.any_images,
-      types.request_clip_budget,
+      types.any_images.clip_budget,
       False,
       False,
     )
@@ -2636,6 +2636,14 @@ pub fn upstream(
           upstream.images.media,
           upstream.endpoint <> "\n" <> model,
         ),
+        clip_budget: int.min(
+          upstream.images.clip_budget,
+          types.request_clip_budget,
+        ),
+        max_clip_bytes: int.min(
+          upstream.images.max_clip_bytes,
+          types.max_clip_bytes,
+        ),
         fidelity: media_facts.fidelity(
           provider,
           upstream.endpoint,
@@ -2702,7 +2710,7 @@ fn readable_requests(
       request.input
       |> list.map(types.readable_input(limits, _))
       |> media_copies.apply(ledger, limits, _)
-      |> types.within_clip_budget
+      |> types.within_clip_budget(limits)
     types.Request(..request, input:)
   }
   extension.Upstream(

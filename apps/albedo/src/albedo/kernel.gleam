@@ -143,7 +143,7 @@ pub fn execute(
     timeout_ms,
     False,
     types.any_images,
-    types.request_clip_budget,
+    types.any_images.clip_budget,
     False,
     None,
   )
@@ -200,6 +200,7 @@ fn run(
           #("media", json.array(images.media, json.string)),
           #("max_fps", json.nullable(images.fidelity.max_fps, json.float)),
           #("clip_room", json.int(int.max(clip_room, 0))),
+          #("max_clip_bytes", json.int(images.max_clip_bytes)),
           #("snapshots", json.bool(snapshots)),
           #("timeout_ms", json.int(timeout_ms)),
         ])

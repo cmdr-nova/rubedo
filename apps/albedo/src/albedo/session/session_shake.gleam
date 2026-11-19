@@ -27,8 +27,8 @@ pub fn shake(
     Ok(media) ->
       case selectors {
         [] -> {
-          let #(state, held) = held(state)
-          #(state, Ok(listing(media, held)))
+          let #(state, clips) = clips(state)
+          #(state, Ok(listing(media, clips)))
         }
         _ ->
           case busy(state), chosen(media, selectors) {
@@ -173,7 +173,7 @@ fn drop(
           view.StaleContext,
           "/sessions/" <> state.info.id <> "/context",
         )
-      let #(state, held) = held(state)
+      let #(state, clips) = clips(state)
       let ids = ids(media)
       let gone =
         list.filter(media, fn(item) { list.contains(dropped, item.hash) })
@@ -186,7 +186,7 @@ fn drop(
       #(
         state,
         Ok(
-          answer(left, held, message, [
+          answer(left, clips, message, [
             #("shaken", json.array(gone, fn(item) { entry(item, ids) })),
             #("rows", json.int(rows)),
           ]),
@@ -196,7 +196,7 @@ fn drop(
   }
 }
 
-fn listing(media: List(images.Media), held: option.Option(Int)) -> json.Json {
+fn listing(media: List(images.Media), clips: Clips) -> json.Json {
   let ids = ids(media)
   let lines =
     list.map(media, fn(item) {
@@ -218,18 +218,18 @@ fn listing(media: List(images.Media), held: option.Option(Int)) -> json.Json {
         "; ",
       )
     })
-  let held_text = case held {
+  let held_text = case clips.held {
     Some(held) ->
       "; its clips take "
       <> size_text(held)
       <> " of the "
-      <> size_text(types.request_clip_budget)
+      <> size_text(clips.budget)
       <> " of clips a request carries"
     None -> ""
   }
   answer(
     media,
-    held,
+    clips,
     case media {
       [] -> "This session's history holds no stored pictures or clips."
       _ ->
@@ -253,15 +253,15 @@ fn size_text(bytes: Int) -> String {
 
 fn answer(
   media: List(images.Media),
-  held: option.Option(Int),
+  clips: Clips,
   message: String,
   extra: List(#(String, json.Json)),
 ) -> json.Json {
   let ids = ids(media)
   json.object([
     #("media", json.array(media, fn(item) { entry(item, ids) })),
-    #("clips_held", json.nullable(held, json.int)),
-    #("clip_budget", json.int(types.request_clip_budget)),
+    #("clips_held", json.nullable(clips.held, json.int)),
+    #("clip_budget", json.int(clips.budget)),
     #("message", json.string(message)),
     ..extra
   ])
@@ -292,22 +292,30 @@ fn entry(item: images.Media, ids: Int) -> json.Json {
   ])
 }
 
-fn held(
+/// what the session's next request carries of clips, and the budget its
+/// model's wire allows, albedo's own without a provider.
+type Clips {
+  Clips(held: option.Option(Int), budget: Int)
+}
+
+fn clips(
   state: session_state.State(message),
-) -> #(session_state.State(message), option.Option(Int)) {
+) -> #(session_state.State(message), Clips) {
   case session_provider.configured_client(state) {
-    Error(_) -> #(state, None)
-    Ok(#(state, client)) ->
+    Error(_) -> #(state, Clips(None, types.request_clip_budget))
+    Ok(#(state, client)) -> {
+      let budget = client.images.clip_budget
       case session_history.ensure_history(state) {
-        Error(_) -> #(state, None)
+        Error(_) -> #(state, Clips(None, budget))
         Ok(state) -> #(
           state,
-          Some(
-            types.request_clip_budget
-            - session_history.clip_room(state, client.images),
+          Clips(
+            Some(budget - session_history.clip_room(state, client.images)),
+            budget,
           ),
         )
       }
+    }
   }
 }
 

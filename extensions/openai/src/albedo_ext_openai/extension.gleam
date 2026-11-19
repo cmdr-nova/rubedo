@@ -156,6 +156,8 @@ fn resolve(
           types.Responses -> []
         },
         False,
+        types.request_clip_budget,
+        max_clip_bytes(connection.client.base_url),
         types.full_fidelity,
       ),
       output: output_ceiling(connection.client.base_url),
@@ -191,6 +193,26 @@ fn vision_profile(base_url: String) -> types.VisionProfile {
     True, _ -> types.openai_vision
     _, True -> types.VisionProfile(types.DefaultGeometry, False, 90)
     False, False -> types.default_vision
+  }
+}
+
+/// openai publishes no input_audio limit. azure takes audio files of at most
+/// 20 MB.
+/// https://learn.microsoft.com/en-us/azure/foundry/openai/audio-completions-quickstart
+fn max_clip_bytes(base_url: String) -> Int {
+  let host = host_of(base_url)
+  case
+    list.any(
+      [
+        ".openai.azure.com",
+        ".cognitiveservices.azure.com",
+        ".services.ai.azure.com",
+      ],
+      string.ends_with(host, _),
+    )
+  {
+    True -> 20_000_000
+    False -> types.max_clip_bytes
   }
 }
 

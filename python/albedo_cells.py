@@ -9,7 +9,7 @@ import albedo_bundle
 import albedo_state
 from albedo_values import Unencodable, decode, encode
 import albedo_capture
-from albedo_capture import Capture, CELL_PREVIEW, PREVIEW
+from albedo_capture import Capture, CELL_PREVIEW, MAX_CLIP_BYTES, PREVIEW
 import albedo_link
 import albedo_memory
 import albedo_notices
@@ -1474,6 +1474,7 @@ class Cells:
             media=() if outer is None else outer.media,
             max_fps=None if outer is None else outer.max_fps,
             clip_room=None if outer is None else outer.room_left(),
+            max_clip_bytes=MAX_CLIP_BYTES if outer is None else outer.max_clip_bytes,
         )
         remember(capture)
         capture.trace.snapshots = outer is not None and outer.trace.snapshots
@@ -2763,6 +2764,7 @@ async def serve() -> None:
             media=tuple(message.get("media", [])),
             max_fps=message.get("max_fps"),
             clip_room=message.get("clip_room"),
+            max_clip_bytes=message.get("max_clip_bytes", MAX_CLIP_BYTES),
         )
         capture.trace.snapshots = message.get("snapshots", False)
         capture.interruption = ""

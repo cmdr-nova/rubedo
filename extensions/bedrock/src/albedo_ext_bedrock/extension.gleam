@@ -225,6 +225,8 @@ fn resolve(
             types.anthropic_vision,
             [],
             False,
+            types.request_clip_budget,
+            types.max_clip_bytes,
             types.full_fidelity,
           )
         _ -> types.anthropic_images

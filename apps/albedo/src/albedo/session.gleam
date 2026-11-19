@@ -4986,11 +4986,10 @@ fn over_clip_budget(
     // an unreadable history fails the turn when it starts instead.
     Error(_) -> #(state, None)
     Ok(state) -> {
-      let held =
-        types.request_clip_budget - session_history.clip_room(state, limits)
+      let held = limits.clip_budget - session_history.clip_room(state, limits)
       #(
         state,
-        types.clip_budget_refusal(held, adding)
+        types.clip_budget_refusal(limits.clip_budget, held, adding)
           |> option.map(fn(reason) {
             refusal.MediaBudget(
               reason
