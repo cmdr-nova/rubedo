@@ -1708,6 +1708,7 @@ fn call(
     state.run_id,
     reset_progress,
     salvage,
+    albedo_clock.sleep,
     first,
     accepted_timeouts,
   )
@@ -1725,7 +1726,7 @@ type Called {
 }
 
 /// How a provider call ended for its turn.
-type Attempt(a) {
+pub type Attempt(a) {
   Answered(a)
   /// The stream broke after it showed output; `kept` is what was committed
   /// of it, and the turn goes on from there at attempt `next`.
@@ -1878,13 +1879,15 @@ const accepted_timeout_retries = 1
 
 /// Reissue transient transport and gateway failures. A failed attempt that
 /// showed nothing is sent again as it was; one that showed output keeps it
-/// through `salvage`, and the call resumes from it instead.
-fn retry_stream(
+/// through `salvage`, and the call resumes from it instead. `sleep` waits
+/// out each backoff; the loop passes `albedo_clock.sleep`.
+pub fn retry_stream(
   run: fn(Int) -> Result(a, types.Error),
   publish: fn(view.Event) -> Bool,
   run_id: String,
   reset_progress: fn(Int) -> Nil,
   salvage: fn(String) -> Result(#(Int, List(types.Input)), String),
+  sleep: fn(Int) -> Nil,
   attempt: Int,
   accepted_timeouts: Int,
 ) -> Result(Attempt(a), types.Error) {
@@ -1924,7 +1927,7 @@ fn retry_stream(
             False -> Error(types.Cancelled)
             True -> {
               reset_progress(attempt)
-              albedo_clock.sleep(delay)
+              sleep(delay)
               case kept {
                 [] ->
                   retry_stream(
@@ -1933,6 +1936,7 @@ fn retry_stream(
                     run_id,
                     reset_progress,
                     salvage,
+                    sleep,
                     attempt + 1,
                     accepted_timeouts,
                   )
