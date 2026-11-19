@@ -614,7 +614,7 @@ pub fn output_room(
   use window <- option.map(window)
   let prompt =
     size.estimate_request(
-      size.Route(endpoint, request.model),
+      size.Route(endpoint, request.model, size.by_bytes),
       option.unwrap(request.instructions, ""),
       request.tools,
       request.input,

@@ -47,9 +47,22 @@ fails at the call.
 holds the two to one answer over fixtures cut from real encoder output. Change
 both readers together.
 
-Size estimates count a clip at one token per 400 decoded bytes in
-[`size.gleam`](../packages/albedo_model/src/albedo_model/size.gleam), because
-its header gives no duration. Provider usage corrects the estimate.
+Size estimates price a clip by how long it plays, at the rates its wire
+publishes in `types.Fidelity.tokens`: Gemini bills 32 tokens a second of audio
+([audio](https://ai.google.dev/gemini-api/docs/audio)) and 70 a video frame at
+default media resolution
+([media resolution](https://ai.google.dev/gemini-api/docs/generate-content/media-resolution)),
+at the clip's frame rate or 1 fps, with its sound. `clip.duration_ms` reads the
+duration from a WAV's byte rate and data size, FLAC's STREAMINFO, an MP4's
+`mvhd`, an MP3's Xing or Info frame count or its first frame's bitrate, and an
+AAC stream's ADTS frames. Ogg and WebM keep theirs where only a full parse finds
+it. [`runtime/clip_cost`](../apps/albedo/src/albedo/runtime/clip_cost.gleam)
+reads a clip's payload once per daemon to learn it and gives the loop's
+`size.Route` the pricer, so an estimate does not change when a copy is made. A
+clip with no duration, or on a wire with no published rate such as Chat
+Completions, counts a token per 400 decoded bytes in
+[`size.gleam`](../packages/albedo_model/src/albedo_model/size.gleam). Provider
+usage corrects the estimate ([compaction](compaction.md#request-preparation)).
 
 ## Which models read clips
 

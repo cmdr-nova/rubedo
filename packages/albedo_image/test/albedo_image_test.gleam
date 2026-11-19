@@ -4,6 +4,7 @@
 //// clips over fixtures from real encoders.
 
 import albedo_image.{Image}
+import albedo_image/clip
 import gleam/bit_array
 import gleam/list
 import gleam/string
@@ -154,4 +155,27 @@ pub fn a_clip_is_read_only_where_media_may_go_and_matches_when_stored_test() -> 
   let cut = <<"RIFF":utf8, 44:little-size(32), "WAVE":utf8, chunks:bits>>
   assert albedo_image.inspect_media(bit_array.base64_encode(cut, True), limit)
     == Error(Nil)
+}
+
+@external(erlang, "file", "read_file")
+fn read_file(path: String) -> Result(BitArray, a)
+
+/// each fixture is a 1.5 second tone, but mp3 and aac headers also count the
+/// frames the encoder pads with
+pub fn a_clip_plays_as_long_as_its_container_says_test() -> Nil {
+  [
+    #("wav.wav", Ok(1500)),
+    #("flac.flac", Ok(1500)),
+    #("cbr.mp3", Ok(1656)),
+    #("vbr.mp3", Ok(1656)),
+    #("audio.m4a", Ok(1500)),
+    #("adts.aac", Ok(1664)),
+    #("video.mp4", Ok(1500)),
+    #("opus.ogg", Error(Nil)),
+    #("video.webm", Error(Nil)),
+  ]
+  |> list.each(fn(case_) {
+    let assert Ok(bytes) = read_file("test/fixtures/clips/" <> case_.0)
+    assert #(case_.0, clip.duration_ms(bytes)) == case_
+  })
 }

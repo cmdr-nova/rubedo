@@ -180,9 +180,18 @@ const settled = 3
 const prior = 1500
 
 /// The route a correction is learned for: where the requests go, and the
-/// model that reads them.
+/// model that reads them. `clips` prices a clip in tokens where the route's
+/// wire publishes a rate; a clip it does not price is measured by its bytes.
 pub type Route {
-  Route(endpoint: String, model: String)
+  Route(
+    endpoint: String,
+    model: String,
+    clips: fn(types.Image) -> option.Option(Int),
+  )
+}
+
+pub fn by_bytes(_clip: types.Image) -> option.Option(Int) {
+  option.None
 }
 
 /// A route's moving average ratio, the largest ratio seen, and how many
@@ -218,7 +227,7 @@ pub fn correction(route: Route) -> Correction {
 /// Learns from one call on `route`: the provider reported `input` tokens for
 /// a request whose instructions, tools and inputs were `request`.
 pub fn observe(route: Route, input: Int, request: types.Request) -> Nil {
-  let crude = crude_request(request)
+  let crude = crude_request(request, route.clips)
   case crude > 0 && input > 0 {
     False -> Nil
     True -> {
@@ -243,7 +252,9 @@ pub fn observe(route: Route, input: Int, request: types.Request) -> Nil {
 pub fn estimate(route: Route, inputs: List(types.Input)) -> Size {
   let correction = correction(route)
   Estimated(
-    list.fold(inputs, 0, fn(sum, input) { sum + crude_input(input) })
+    list.fold(inputs, 0, fn(sum, input) {
+      sum + crude_input(input, route.clips)
+    })
       * per_mille(correction)
       / 1000,
     correction,
@@ -260,14 +271,17 @@ pub fn estimate_request(
 ) -> Size {
   let correction = correction(route)
   Estimated(
-    crude_request(types.Request(
-      route.model,
-      option.Some(instructions),
-      inputs,
-      tools,
-      option.None,
-      types.defaults,
-    ))
+    crude_request(
+      types.Request(
+        route.model,
+        option.Some(instructions),
+        inputs,
+        tools,
+        option.None,
+        types.defaults,
+      ),
+      route.clips,
+    )
       * per_mille(correction)
       / 1000,
     correction,
@@ -289,11 +303,16 @@ fn per_mille(correction: Correction) -> Int {
   }
 }
 
-// The crude measure: four bytes a token, a little framing per item, and
-// images by 512-pixel tiles. Only `estimate` and `observe` read it, the one
+// The crude measure: four bytes a token, a little framing per item, images
+// by 512-pixel tiles, and clips at their route's rate. A clip its route does
+// not price costs a token per 400 bytes, between compressed speech and a
+// lightly compressed video. Only `estimate` and `observe` read it, the one
 // through the correction the other learns.
 
-fn crude_request(request: types.Request) -> Int {
+fn crude_request(
+  request: types.Request,
+  clips: fn(types.Image) -> option.Option(Int),
+) -> Int {
   crude_text(option.unwrap(request.instructions, ""))
   + list.fold(request.tools, 0, fn(sum, tool) {
     sum
@@ -301,39 +320,40 @@ fn crude_request(request: types.Request) -> Int {
     + crude_text(tool.description)
     + crude_text(json.to_string(tool.parameters))
   })
-  + list.fold(request.input, 0, fn(sum, input) { sum + crude_input(input) })
+  + list.fold(request.input, 0, fn(sum, input) {
+    sum + crude_input(input, clips)
+  })
 }
 
 fn crude_text(text: String) -> Int {
   { string.byte_size(text) + 3 } / 4
 }
 
-fn crude_input(input: types.Input) -> Int {
+fn crude_input(
+  input: types.Input,
+  clips: fn(types.Image) -> option.Option(Int),
+) -> Int {
   case input {
     types.User(text) | types.Assistant(text) -> crude_text(text) + 12
     types.UserImage(text, images) ->
-      crude_text(text) + crude_images(images) + 12
+      crude_text(text) + crude_images(images, clips) + 12
     types.ToolOutput(id, output, images) ->
-      crude_text(id <> output) + crude_images(images) + 12
+      crude_text(id <> output) + crude_images(images, clips) + 12
     types.Replay(item) -> { types.replay_bytes(item) + 3 } / 4 + 12
   }
 }
 
-fn crude_images(images: List(types.Image)) -> Int {
+fn crude_images(
+  images: List(types.Image),
+  clips: fn(types.Image) -> option.Option(Int),
+) -> Int {
   list.fold(images, 0, fn(sum, image) {
     let #(_, width, height, bytes) = types.image_meta(image)
     case types.media_kind(image) {
       types.Picture -> sum + 20 + image_tiles(width, height)
-      _ -> sum + 20 + clip_tokens(bytes)
+      _ -> sum + 20 + option.lazy_unwrap(clips(image), fn() { bytes / 400 })
     }
   })
-}
-
-// A clip's tokens follow its duration, which its header does not give.
-// Gemini counts 32 a second of audio and about 300 of video; a token per 400
-// bytes sits between compressed speech and a lightly compressed video.
-fn clip_tokens(bytes: Int) -> Int {
-  bytes / 400
 }
 
 fn image_tiles(width: Int, height: Int) -> Int {

@@ -56,3 +56,16 @@ pub fn a_stored_rate_is_capped_or_dropped_with_a_note_test() -> Nil {
   assert dropped_note
     == "out\n[1 video sent without its 20 fps: this model samples at its own rate]"
 }
+
+pub fn a_clip_costs_its_seconds_at_the_wire_rate_test() -> Nil {
+  let assert Ok(audio) =
+    types.stored_image("audio/wav", "a", 8, fn() { Error(Nil) }, 0, 0, 6)
+  let assert Ok(sampled) = types.with_fps(video(), Some(5.0))
+  let gemini = types.gemini_fidelity
+  assert types.clip_tokens(gemini, audio, 1500) == Some(48)
+  // one frame a second, and the part of a second left over gets one too
+  assert types.clip_tokens(gemini, video(), 1500) == Some(48 + 2 * 70)
+  assert types.clip_tokens(gemini, sampled, 1500) == Some(48 + 8 * 70)
+  assert types.clip_tokens(types.chat_fidelity, audio, 1500) == None
+  assert types.clip_tokens(types.full_fidelity, video(), 1500) == None
+}

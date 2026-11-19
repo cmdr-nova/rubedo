@@ -102,12 +102,19 @@ pub type ImageLimits {
 /// one past what the model uses goes out as a smaller copy made to these
 /// bounds (`runtime/media_copies`). `max_fps` is the most frames a second a
 /// request may ask a video to be sampled at; `None` when the wire cannot ask.
+/// `tokens` is what the model is billed for a clip, when its provider says.
 pub type Fidelity {
   Fidelity(
     audio: Option(AudioCopy),
     video: Option(VideoCopy),
     max_fps: Option(Float),
+    tokens: Option(ClipTokens),
   )
+}
+
+/// Tokens for a second of `audio` and for each video `frame` sampled.
+pub type ClipTokens {
+  ClipTokens(audio: Int, frame: Int)
 }
 
 /// Audio copied as mono MP3 at `rate` Hz and `kbps`, from clips of the
@@ -124,7 +131,7 @@ pub type VideoCopy {
 }
 
 /// A model that takes every clip whole, or a wire nobody measured.
-pub const full_fidelity = Fidelity(None, None, None)
+pub const full_fidelity = Fidelity(None, None, None, None)
 
 /// Gemini reduces audio to 16 kbps and merges its channels
 /// (ai.google.dev/gemini-api/docs/audio), so a 16 kHz mono MP3 at 32 kbps
@@ -134,12 +141,15 @@ pub const full_fidelity = Fidelity(None, None, None)
 /// counted a 768 px tile of a picture as 258, so frames at that edge keep
 /// what even the high setting reads. Google Cloud's reference types
 /// `videoMetadata.fps` as a double above 0 and at most 24; ai.google.dev
-/// states no range.
+/// states no range. Audio costs 32 tokens a second
+/// (ai.google.dev/gemini-api/docs/audio) and a frame 70
+/// (ai.google.dev/gemini-api/docs/media-resolution).
 pub const gemini_fidelity =
   Fidelity(
     Some(AudioCopy(gemini_audio_sources, 16_000, 32)),
     Some(VideoCopy(768, 1.0, AudioCopy([], 16_000, 32))),
     Some(24.0),
+    Some(ClipTokens(audio: 32, frame: 70)),
   )
 
 const gemini_audio_sources = [
@@ -150,7 +160,7 @@ const gemini_audio_sources = [
 /// lossless type it reads, is copied, at 64 kbps and 24 kHz mono, the rate its
 /// Realtime API takes audio at; an MP3 may already be all the model hears.
 pub const chat_fidelity =
-  Fidelity(Some(AudioCopy(["audio/wav"], 24_000, 64)), None, None)
+  Fidelity(Some(AudioCopy(["audio/wav"], 24_000, 64)), None, None, None)
 
 /// How a provider reads and carries images, beyond what it refuses:
 /// `geometry` is the vision stack whose glyph legibility frames are sized for,
@@ -476,6 +486,33 @@ pub opaque type Image {
 /// frames a second, above 0.
 pub type ClipOptions {
   ClipOptions(fps: Float)
+}
+
+/// The tokens `fidelity`'s model is billed for `clip`, which plays for
+/// `duration_ms`: its seconds of sound, and for a video its frames at the
+/// rate the clip asks for or the wire samples at by default. `None` for a
+/// picture, or when the wire publishes no rate.
+pub fn clip_tokens(
+  fidelity: Fidelity,
+  clip: Image,
+  duration_ms: Int,
+) -> Option(Int) {
+  use tokens <- option.then(fidelity.tokens)
+  let sound = duration_ms * tokens.audio / 1000
+  case media_kind(clip) {
+    Picture -> None
+    Audio -> Some(sound)
+    Video -> {
+      let fps =
+        option.or(
+          clip_fps(clip),
+          option.map(fidelity.video, fn(video) { video.fps }),
+        )
+        |> option.unwrap(1.0)
+      let frames = float.ceiling(int.to_float(duration_ms) *. fps /. 1000.0)
+      Some(sound + float.round(frames) * tokens.frame)
+    }
+  }
 }
 
 /// The frames a second `image`, a video, asks to be sampled at.

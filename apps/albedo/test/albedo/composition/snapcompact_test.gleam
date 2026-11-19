@@ -119,7 +119,7 @@ pub fn pagination_with_no_usable_cells_returns_no_pages_test() -> Nil {
 
 /// Rows sized as a provider-less session sizes them.
 fn sizing() -> compaction.Sizing {
-  compaction.estimated_sizing(size.Route("", "model"), "", [])
+  compaction.estimated_sizing(size.Route("", "model", size.by_bytes), "", [])
 }
 
 pub fn split_tail_keeps_whole_units_within_budget_test() -> Nil {

@@ -11,7 +11,7 @@ import gleam/option.{None, Some}
 import gleam/string
 
 fn route(name: String) -> size.Route {
-  size.Route("https://example.test/" <> name, "model-" <> name)
+  size.Route("https://example.test/" <> name, "model-" <> name, size.by_bytes)
 }
 
 fn request(bytes: Int) -> types.Request {
@@ -33,7 +33,12 @@ pub fn reports_settle_the_correction_on_the_provider_ratio_test() -> Nil {
   list.each([1, 2, 3, 4, 5, 6, 7, 8], fn(_) {
     let sent = request(40_000)
     let assert size.Estimated(crude, _) =
-      size.estimate_request(size.Route("crude", "crude"), "", [], sent.input)
+      size.estimate_request(
+        size.Route("crude", "crude", size.by_bytes),
+        "",
+        [],
+        sent.input,
+      )
     // A route with no reports estimates at its prior; undo it to get the
     // crude count the provider ratio is taken against.
     size.observe(learning, crude * 1000 / 1500 * 2, sent)

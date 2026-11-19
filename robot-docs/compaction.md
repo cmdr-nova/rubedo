@@ -37,11 +37,12 @@ continues it only while it starts with the same inputs. Rows are priced from the
 reported usage of the calls that wrote and first sent them
 (`requests.row_costs`), else estimated.
 [`size`](../packages/albedo_model/src/albedo_model/size.gleam) is the one module
-that estimates: a crude length measure times a correction each response teaches
-for its route and model, priced high until a route has reported three times and
-held within one to four times the crude measure. Each observation's `size` says
-how much of it was counted, reported or estimated, with the correction the
-estimate used (see [the context inspector](context.md)).
+that estimates: a crude length measure, with clips priced by their route
+(`size.Route.clips`, see [media](media.md)), times a correction each response
+teaches for its route and model, priced high until a route has reported three
+times and held within one to four times the crude measure. Each observation's
+`size` says how much of it was counted, reported or estimated, with the
+correction the estimate used (see [the context inspector](context.md)).
 
 Each strategy's observation names where it compacts as `trigger_tokens`, in the
 same measure as the observation size's `tokens`. For `rolling`, `snapcompact`
@@ -230,5 +231,6 @@ or a saved summary does not guarantee continued access to an image payload.
 - [Change guidance](contributing.md)
 - [Context inspector](context.md)
 - [Extensions](extensions.md)
+- [Media input](media.md)
 - [Python kernel state](kernel-state.md)
 - [Plugins](plugins.md)

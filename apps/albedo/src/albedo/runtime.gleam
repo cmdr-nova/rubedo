@@ -12,6 +12,7 @@ import albedo/observation/bus
 import albedo/runtime/admission
 import albedo/runtime/boot
 import albedo/runtime/catalog as session_catalog
+import albedo/runtime/clip_cost
 import albedo/runtime/kernels
 import albedo/runtime/media_copies
 import albedo/runtime/preparation
@@ -28,7 +29,6 @@ import albedo/workspace/worktree
 import albedo_clock
 import albedo_env
 import albedo_model as types
-import albedo_model/size
 import albedo_process
 import albedo_process/memo
 import albedo_protect
@@ -2926,7 +2926,7 @@ fn view_scoped(
           extension.unscoped(runtime.ledger),
           option.lazy_unwrap(sizing, fn() {
             compaction.estimated_sizing(
-              size.Route(option.unwrap(endpoint, ""), model),
+              clip_cost.route(option.unwrap(endpoint, ""), model, images),
               instructions,
               tools(prepared),
             )

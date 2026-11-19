@@ -3,6 +3,7 @@
 
 import gleam/bit_array
 import gleam/int
+import gleam/list
 import gleam/result
 
 pub fn mime(bytes: BitArray) -> Result(String, Nil) {
@@ -346,3 +347,193 @@ fn adts(bytes: BitArray) -> Bool {
     _ -> False
   }
 }
+
+/// ogg and webm only give their length after a full parse, which this skips.
+pub fn duration_ms(bytes: BitArray) -> Result(Int, Nil) {
+  case bytes {
+    <<"RIFF":utf8, _:size(32), "WAVE":utf8, chunks:bytes>> ->
+      wav_duration(chunks, 0)
+    <<
+      "fLaC":utf8,
+      _:size(32),
+      _:size(80),
+      rate:size(20),
+      _:size(8),
+      samples:size(36),
+      _:bits,
+    >>
+      if rate > 0 && samples > 0
+    -> Ok(samples * 1000 / rate)
+    <<_:size(32), "ftyp":utf8, _:bytes>> ->
+      box(bytes, "moov") |> result.try(box(_, "mvhd")) |> result.try(movie)
+    _ -> {
+      let stream = skip_id3(bytes)
+      case stream {
+        <<0xFF, second, _:bytes>> ->
+          case frame_type(second) {
+            Ok("audio/mpeg") -> mp3_duration(stream)
+            Ok("audio/aac") -> adts_duration(stream, 0, 0)
+            _ -> Error(Nil)
+          }
+        _ -> Error(Nil)
+      }
+    }
+  }
+}
+
+/// data has to come after fmt, or there is no byte rate to divide by.
+fn wav_duration(chunks: BitArray, byte_rate: Int) -> Result(Int, Nil) {
+  case chunks {
+    <<"data":utf8, size:little-size(32), _:bits>> if byte_rate > 0 ->
+      Ok(size * 1000 / byte_rate)
+    <<kind:bytes-size(4), size:little-size(32), rest:bytes>> ->
+      case rest {
+        <<body:bytes-size(size), _:bytes-size(size % 2), tail:bytes>> ->
+          case kind, body {
+            <<"fmt ":utf8>>, <<_:size(64), rate:little-size(32), _:bits>> ->
+              wav_duration(tail, rate)
+            _, _ -> wav_duration(tail, byte_rate)
+          }
+        _ -> Error(Nil)
+      }
+    _ -> Error(Nil)
+  }
+}
+
+fn box(bytes: BitArray, kind: String) -> Result(BitArray, Nil) {
+  let wanted = <<kind:utf8>>
+  case bytes {
+    <<1:size(32), found:bytes-size(4), size:size(64), rest:bytes>>
+      if size >= 16
+    -> box_body(rest, size - 16, found == wanted, kind)
+    <<0:size(32), found:bytes-size(4), rest:bytes>> if found == wanted ->
+      Ok(rest)
+    <<size:size(32), found:bytes-size(4), rest:bytes>> if size >= 8 ->
+      box_body(rest, size - 8, found == wanted, kind)
+    _ -> Error(Nil)
+  }
+}
+
+fn box_body(
+  rest: BitArray,
+  size: Int,
+  found: Bool,
+  kind: String,
+) -> Result(BitArray, Nil) {
+  case rest, found {
+    <<body:bytes-size(size), _:bytes>>, True -> Ok(body)
+    <<_:bytes-size(size), tail:bytes>>, False -> box(tail, kind)
+    _, _ -> Error(Nil)
+  }
+}
+
+fn movie(header: BitArray) -> Result(Int, Nil) {
+  let length = case header {
+    <<0, _:size(24), _:size(64), scale:size(32), length:size(32), _:bits>> ->
+      Ok(#(scale, length, 0xFFFFFFFF))
+    <<1, _:size(24), _:size(128), scale:size(32), length:size(64), _:bits>> ->
+      Ok(#(scale, length, 0xFFFFFFFFFFFFFFFF))
+    _ -> Error(Nil)
+  }
+  case length {
+    Ok(#(scale, length, unknown)) if scale > 0 && length != unknown ->
+      Ok(length * 1000 / scale)
+    _ -> Error(Nil)
+  }
+}
+
+fn mp3_duration(stream: BitArray) -> Result(Int, Nil) {
+  case stream {
+    <<
+      0xFF,
+      second,
+      index:size(4),
+      rate_index:size(2),
+      _:size(2),
+      mode:size(2),
+      _:bits,
+    >> -> {
+      let version = int.bitwise_and(int.bitwise_shift_right(second, 3), 3)
+      let mpeg1 = version == 3
+      use kbps <- result.try(mp3_bitrate(mpeg1, index))
+      use rate <- result.try(mp3_rate(version, rate_index))
+      let samples = case mpeg1 {
+        True -> 1152
+        False -> 576
+      }
+      let side = case mpeg1, mode == 3 {
+        True, True -> 17
+        True, False -> 32
+        False, True -> 9
+        False, False -> 17
+      }
+      case stream {
+        <<
+          _:bytes-size(4),
+          _:bytes-size(side),
+          tag:bytes-size(4),
+          flags:size(32),
+          frames:size(32),
+          _:bits,
+        >>
+          if { tag == <<"Xing">> || tag == <<"Info">> } && flags % 2 == 1
+        -> Ok(frames * samples * 1000 / rate)
+        _ -> Ok(bit_array.byte_size(stream) * 8 / kbps)
+      }
+    }
+    _ -> Error(Nil)
+  }
+}
+
+fn mp3_bitrate(mpeg1: Bool, index: Int) -> Result(Int, Nil) {
+  let table = case mpeg1 {
+    True -> [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
+    False -> [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
+  }
+  case index {
+    0 | 15 -> Error(Nil)
+    _ -> list.drop(table, index - 1) |> list.first
+  }
+}
+
+fn mp3_rate(version: Int, index: Int) -> Result(Int, Nil) {
+  let rates = case version {
+    3 -> [44_100, 48_000, 32_000]
+    2 -> [22_050, 24_000, 16_000]
+    _ -> [11_025, 12_000, 8000]
+  }
+  list.drop(rates, index) |> list.first
+}
+
+/// the field counts raw blocks minus one, and each block is 1024 samples.
+fn adts_duration(bytes: BitArray, samples: Int, rate: Int) -> Result(Int, Nil) {
+  case bytes {
+    <<>> if rate > 0 -> Ok(samples * 1000 / rate)
+    <<
+      0xFFF:size(12),
+      _:size(1),
+      0:size(2),
+      _:size(1),
+      _:size(2),
+      index:size(4),
+      _:size(8),
+      length:size(13),
+      _:size(11),
+      blocks:size(2),
+      _:bits,
+    >>
+      if length >= 7
+    ->
+      case bytes, list.drop(adts_rates, index) |> list.first {
+        <<_:bytes-size(length), tail:bytes>>, Ok(rate) ->
+          adts_duration(tail, samples + 1024 * { blocks + 1 }, rate)
+        _, _ -> Error(Nil)
+      }
+    _ -> Error(Nil)
+  }
+}
+
+const adts_rates = [
+  96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000,
+  11_025, 8000, 7350,
+]

@@ -15,6 +15,7 @@ import albedo/observation/events as view
 import albedo/observation/stream_trace
 import albedo/observation/tool_progress
 import albedo/runtime
+import albedo/runtime/clip_cost
 import albedo/storage/requests
 import albedo/usage/cache_fade
 import albedo/usage/usage
@@ -1396,7 +1397,7 @@ fn prepare(
 
 /// The route this turn's sizes are learned and estimated for.
 fn route(state: Loop) -> size.Route {
-  size.Route(state.upstream.endpoint, state.model)
+  clip_cost.route(state.upstream.endpoint, state.model, state.upstream.images)
 }
 
 /// How big this turn's requests and rows are: the provider's count of a
@@ -2196,7 +2197,7 @@ pub fn rebuild_observed(
     Some(tokens) -> {
       let estimated =
         compaction.estimated_sizing(
-          size.Route(upstream.endpoint, model),
+          clip_cost.route(upstream.endpoint, model, upstream.images),
           prompt_text(prompt_for(pin, kernel)),
           runtime.tools(kernel),
         )

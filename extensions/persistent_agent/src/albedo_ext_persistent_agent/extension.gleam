@@ -1058,7 +1058,7 @@ fn form(
       // the estimate the call's route has learned from its reported usage.
       let tokens =
         size.estimate(
-          size.Route(call.endpoint, call.request.model),
+          size.Route(call.endpoint, call.request.model, size.by_bytes),
           list.map(rows, fn(row) { row.entry.input }),
         )
         |> size.tokens

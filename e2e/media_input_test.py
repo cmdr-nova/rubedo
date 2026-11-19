@@ -693,6 +693,39 @@ class MediaInputTests(unittest.TestCase):
             inline(asking(provider, "still there")[-1]), [("audio/wav", WAV_DATA)]
         )
 
+    def test_a_long_wav_is_sized_by_how_long_it_plays(self) -> None:
+        app, provider = self.start(GEMINI, lambda request: text("ok"))
+        session = app.session()
+        route = f"/sessions/{session}/configuration"
+        with app.api(route) as response:
+            etag = response.headers["ETag"]
+        app.api(
+            route,
+            {"context_window": 60000},
+            method="PATCH",
+            headers={"If-Match": etag},
+        ).close()
+        for words in ("first", "second"):
+            app.prompt(session, words).close()
+            app.idle(session)
+        # gemini bills audio at 32 tokens a second: 75 seconds of CD audio is 2,400
+        # tokens, where 400 bytes a token would give 33,000.
+        fmt = struct.pack("<HHIIHH", 1, 2, 44100, 176400, 4, 16)
+        data = b"\x00" * (176400 * 75)
+        chunks = b"fmt " + struct.pack("<I", 16) + fmt + b"data"
+        chunks += struct.pack("<I", len(data)) + data
+        cd = b"RIFF" + struct.pack("<I", 4 + len(chunks)) + b"WAVE" + chunks
+        upload = operation_id()
+        self.upload(app, session, upload, "audio/wav", cd).close()
+        self.send(app, session, "listen", upload).close()
+        app.idle(session)
+        with app.api(f"/sessions/{session}/context") as response:
+            self.assertEqual(json.load(response)["compaction"]["status"], "not_needed")
+        self.assertEqual(
+            [len(asking(provider, words)) for words in ("first", "listen")], [3, 1]
+        )
+        self.assertEqual(len(provider.requests), 3)
+
     def test_a_clip_with_no_copy_is_sent_as_it_is(self) -> None:
         app, provider = self.start(GEMINI, lambda request: text("ok"))
         session = app.session()

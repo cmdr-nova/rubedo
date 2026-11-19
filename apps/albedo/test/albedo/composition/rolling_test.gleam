@@ -156,7 +156,12 @@ pub fn long_eviction_summarizes_in_chunks_test() -> Nil {
   let assert Ok(compaction.SummaryRequest(_, Some(previous), _, _, _, _)) =
     process.receive(requests, 0)
   previous |> should.equal("after " <> int.to_string(list.length(first)))
-  let sizing = compaction.estimated_sizing(size.Route("", "model-a"), "", [])
+  let sizing =
+    compaction.estimated_sizing(
+      size.Route("", "model-a", size.by_bytes),
+      "",
+      [],
+    )
   should.be_true(size.total_tokens(size.total(sizing.inputs(first))) <= 1000)
   runtime.stop(host)
 }
@@ -170,6 +175,7 @@ pub fn image_estimate_uses_dimensions_not_base64_transport_size_test() -> Nil {
     compaction.input_bytes(input) > 5 * 1024 * 1024
   transport_includes_payload |> should.equal(True)
   let estimate_excludes_payload =
-    size.tokens(size.estimate(size.Route("", "model"), [input])) < 2000
+    size.tokens(size.estimate(size.Route("", "model", size.by_bytes), [input]))
+    < 2000
   estimate_excludes_payload |> should.equal(True)
 }

@@ -36,7 +36,7 @@ fn host(capacity: Int) -> #(runtime.Runtime, runtime.Session) {
 /// The route these tests' estimates are made for, taught that the provider
 /// counts what the crude measure does, so a test reads sizes it can predict.
 fn route() -> size.Route {
-  let route = size.Route("", "model")
+  let route = size.Route("", "model", size.by_bytes)
   let request =
     types.Request(
       "model",
@@ -1019,7 +1019,7 @@ fn lcm_storage(ledger: store.Store) -> storage.Storage {
 /// this much.
 fn python_pinned() -> Int {
   size.estimate_request(
-    size.Route("", "model"),
+    size.Route("", "model", size.by_bytes),
     python_tool.instructions,
     [python_tool.tool().definition],
     [],

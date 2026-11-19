@@ -50,7 +50,11 @@ pub fn visual_trigger_prefers_provider_count_test() -> Nil {
       fn() { False },
       None,
       extension.unscoped(runtime.ledger(host)),
-      compaction.estimated_sizing(size.Route("", "model"), "", []),
+      compaction.estimated_sizing(
+        size.Route("", "model", size.by_bytes),
+        "",
+        [],
+      ),
     )
   let large =
     list.map([1, 2, 3], fn(_) { types.User(string.repeat("x", 40_000)) })
