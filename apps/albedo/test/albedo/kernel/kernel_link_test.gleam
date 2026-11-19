@@ -241,3 +241,43 @@ pub fn failed_execute_persistence_returns_error_without_advancing_out_test() -> 
   assert result
     == Error(driver.Unavailable("kernel ledger persistence failed: disk full"))
 }
+
+/// A link that hands each reply frame it persists to `frames`.
+fn recording_link(frames: Subject(String)) -> link.Link {
+  link.Link(
+    ..failing_link(link.Fresh, Ok(Nil), Ok(Nil)),
+    reply: fn(_, _, frame, _) {
+      process.send(frames, frame)
+      Ok(Nil)
+    },
+  )
+}
+
+pub fn a_reply_too_deep_for_the_kernel_fails_its_call_test() -> Nil {
+  // The kernel's reader cannot take this reply. Sent as it came, it would
+  // detach the kernel and come back on every reattach, so the call would
+  // never end. It goes out as a failed reply instead, and the call is done.
+  let frames = process.new_subject()
+  let state =
+    driver.detached(
+      process.self(),
+      recording_link(frames),
+      fn(_, _) { "{\"ok\":true}" },
+      "k1",
+    )
+  let deep =
+    "{\"ok\":true,\"value\":"
+    <> string.repeat("[", 100_000)
+    <> string.repeat("]", 100_000)
+    <> "}"
+  let replied = driver.host_reply("c1", deep, state)
+  assert replied.out == 1
+  let assert Ok(frame) = process.receive(frames, 0)
+  let assert Ok(#(False, "too_deep")) =
+    json.parse(frame, {
+      use ok <- decode.subfield(["value", "ok"], decode.bool)
+      use code <- decode.subfield(["value", "code"], decode.string)
+      decode.success(#(ok, code))
+    })
+  Nil
+}
