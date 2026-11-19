@@ -117,6 +117,12 @@ and are read by `wire.decode` and `frame.read`. The contract checks four things:
   include truncation, wrong binary sizes, NaN, lone surrogates, deep nesting,
   and trailing bytes.
 
+The `similarity` contract checks that
+[`similarity.at_least`](../apps/albedo/src/albedo/model_loop/similarity.gleam)
+answers as `difflib.SequenceMatcher(None, a, b).ratio() >= threshold` does,
+autojunk included, at and on either side of each pair's ratio. Repetition
+detection depends on that ratio.
+
 To add a contract, follow these steps:
 
 1. Give it a Gleam module under `apps/albedo/test/albedo/contract/`, with its
