@@ -8,6 +8,8 @@ _: {
     ...
   }: {
     devShells.default = pkgs.mkShell {
+      # The native calendar fixture needs named zones even without system zone data.
+      TZDIR = "${pkgs.tzdata}/share/zoneinfo";
       UV_TEST_WHEELS = config.packages.albedo-kernel-python.testWheels;
       packages =
         # The test environment comes first, so `python3` is the one with the

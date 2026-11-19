@@ -64,8 +64,7 @@ QUIET = {"verbose", "quiet", "print-build-logs", "log-format", "show-trace"}
 QUIET |= {"debug", "accept-flake-config", "no-write-lock-file", "no-update-lock-file"}
 # flags that write into the repository the ref names, not into the workspace
 WRITING = {"commit-lock-file"}
-# nix's own spellings of commands the flag table lists under another name,
-# by the command they are spelled under
+# Alternate paths for commands the flag table does not list under their own names.
 ALIASES = {
     (): {"shell": ["env", "shell"], "dev-shell": ["develop"]},
     ("profile",): {"install": ["add"]},
@@ -283,10 +282,15 @@ def read(words: list[str], table: FlagTable) -> Command:
         elif word.startswith("-") and word != "-":
             raise Unreadable(word)
         else:
-            names = ALIASES.get(tuple(path), {}).get(word, [word])
+            names = [word]
+            if word not in node["commands"]:
+                names = ALIASES.get(tuple(path), {}).get(word, names)
             if not positional and names[0] in node["commands"]:
                 for name in names:
-                    node = node["commands"][name]
+                    sub = node["commands"].get(name)
+                    if sub is None:
+                        raise Unreadable(word)
+                    node = sub
                 path.extend(names)
                 named.append(index)
             elif node["commands"]:
@@ -295,7 +299,7 @@ def read(words: list[str], table: FlagTable) -> Command:
                 positional.append(index)
             index += 1
             continue
-        if name == "command" and path in (["develop"], ["env", "shell"]):
+        if name == "command" and path in (["develop"], ["shell"], ["env", "shell"]):
             program = words[index + 1 :]
             flags.setdefault(name, []).append(index)
             index = len(words)

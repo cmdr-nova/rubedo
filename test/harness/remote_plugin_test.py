@@ -10,6 +10,8 @@ import hashlib
 import inspect
 import io
 import json
+import shlex
+import shutil
 import struct
 import os
 import sys
@@ -455,11 +457,14 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         # marker while the locked package itself is unusable.
         dill = next(previous.glob("lib*/python*/site-packages/dill/__init__.py"))
         dill.rename(dill.with_suffix(".broken"))
+        executable = shutil.which("uv")
+        if executable is None:
+            raise RuntimeError("loopback SSH tests need the development shell's uv")
         uv = Path(self.home, "uv-fails-sync")
         uv.write_text(
             "#!/bin/sh\n"
             'if [ "$1" = sync ]; then echo "fixture wheel unavailable" >&2; exit 42; fi\n'
-            'exec uv "$@"\n'
+            f'exec {shlex.quote(executable)} "$@"\n'
         )
         uv.chmod(0o755)
         with patch.object(albedo_uv, "ensure_uv", return_value=str(uv)):

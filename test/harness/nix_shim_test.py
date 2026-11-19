@@ -61,8 +61,9 @@ class RewriteTest(unittest.TestCase):
             "profile install .#x": "profile install --output-lock-file LOCK REF#x",
             # another flake is locked too: the workspace's lock is left alone
             "build .#a nixpkgs#b": "build --no-write-lock-file REF#a nixpkgs#b",
-            "shell --inputs-from . nixpkgs#hello -c hello": (
-                "shell --no-write-lock-file --inputs-from REF nixpkgs#hello -c hello"
+            "shell --inputs-from . nixpkgs#hello -c echo --not-a-nix-flag": (
+                "shell --no-write-lock-file --inputs-from REF nixpkgs#hello "
+                "-c echo --not-a-nix-flag"
             ),
             "why-depends .#a nixpkgs#b": "why-depends --no-write-lock-file REF#a nixpkgs#b",
         }
@@ -110,6 +111,47 @@ class RewriteTest(unittest.TestCase):
         for line in ["frobnicate .", "build --frobnicate"]:
             with self.subTest(line), self.assertRaises(albedo_nix.Unreadable):
                 self.read(line)
+
+
+class CommandNamesTest(unittest.TestCase):
+    def test_an_advertised_name_takes_priority_over_its_alias(self):
+        leaf = albedo_nix.FlagTable(flags={}, short={}, args=[], commands={})
+        table: albedo_nix.FlagTable = {
+            **leaf,
+            "commands": {
+                "shell": leaf,
+                "env": {**leaf, "commands": {"shell": leaf}},
+                "profile": {**leaf, "commands": {"install": leaf, "add": leaf}},
+            },
+        }
+        for words in (["shell"], ["profile", "install"]):
+            with self.subTest(words):
+                self.assertEqual(albedo_nix.read(words, table).path, words)
+
+    def test_known_aliases_work_when_only_the_alternate_paths_are_advertised(self):
+        install = albedo_nix.FlagTable(
+            flags={}, short={}, args=["installables"], commands={}
+        )
+        shell: albedo_nix.FlagTable = {
+            **install,
+            "flags": {"command": 0},
+            "short": {"c": "command"},
+        }
+        table: albedo_nix.FlagTable = {
+            **install,
+            "commands": {
+                "profile": {**install, "commands": {"add": install}},
+                "env": {**install, "commands": {"shell": shell}},
+                "develop": shell,
+            },
+        }
+        profile = albedo_nix.read(["profile", "install", ".#x"], table)
+        self.assertEqual(profile.path, ["profile", "add"])
+        for name, path in [("shell", ["env", "shell"]), ("dev-shell", ["develop"])]:
+            with self.subTest(name):
+                command = albedo_nix.read([name, ".#x", "-c", "echo", "--flag"], table)
+                self.assertEqual(command.path, path)
+                self.assertEqual(command.program, ["echo", "--flag"])
 
 
 class ShimProcessTest(unittest.TestCase):
