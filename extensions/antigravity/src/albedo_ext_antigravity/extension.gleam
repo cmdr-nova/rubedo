@@ -622,9 +622,8 @@ fn account(credential: Dynamic) -> oauth.Account {
   }
 }
 
-/// "suspended by Google" for a suspended account; else each meter still
-/// limited, by meter name, or, for a credential without per-meter marks, its
-/// legacy `limitedUntil`.
+/// "suspended by Google" for a suspended account; else its account-wide
+/// `limitedUntil` and each meter still limited, by meter name.
 fn limit_detail(credential: Dynamic, now: Int) -> String {
   case is_suspended(credential) {
     True -> "suspended by Google"
@@ -647,28 +646,28 @@ fn meter_detail(credential: Dynamic, now: Int) -> String {
       decode.at(["limitedMeters"], decode.dict(decode.string, decode.dynamic)),
     )
     |> result.unwrap(dict.new())
-  case dict.is_empty(meters) {
-    True ->
-      case decode.run(credential, decode.at(["limitedUntil"], decode.int)) {
-        Ok(until) if until > now -> "limited until " <> oauth.local_time(until)
-        _ -> ""
-      }
-    False ->
-      meters
-      |> dict.to_list
-      |> list.sort(fn(left, right) { string.compare(left.0, right.0) })
-      |> list.filter_map(fn(meter) {
-        case decode.run(meter.1, decode.int) {
-          Ok(until) if until > now ->
-            Ok(
-              "limited on "
-              <> accounts.meter_title(meter.0)
-              <> " until "
-              <> oauth.local_time(until),
-            )
-          _ -> Error(Nil)
-        }
-      })
-      |> string.join(" · ")
+  // A mark without a meter limits the whole account, beside any meter's.
+  let account = case
+    decode.run(credential, decode.at(["limitedUntil"], decode.int))
+  {
+    Ok(until) if until > now -> ["limited until " <> oauth.local_time(until)]
+    _ -> []
   }
+  meters
+  |> dict.to_list
+  |> list.sort(fn(left, right) { string.compare(left.0, right.0) })
+  |> list.filter_map(fn(meter) {
+    case decode.run(meter.1, decode.int) {
+      Ok(until) if until > now ->
+        Ok(
+          "limited on "
+          <> accounts.meter_title(meter.0)
+          <> " until "
+          <> oauth.local_time(until),
+        )
+      _ -> Error(Nil)
+    }
+  })
+  |> list.append(account, _)
+  |> string.join(" · ")
 }

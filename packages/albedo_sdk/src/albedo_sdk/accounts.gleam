@@ -297,9 +297,9 @@ pub fn limited(value: Dynamic, now: Int) -> Bool {
 }
 
 /// When a raw account's limit for `meter` ends, in Unix milliseconds, or 0.
-/// Without a meter, the latest of its legacy and per-meter limits. A meter
-/// falls back to the legacy `limitedUntil` while the account has no
-/// `limitedMeters` object.
+/// `limitedUntil` is a mark no meter was named for, so it limits every meter:
+/// a meter's limit is the later of it and the meter's own mark. Without a
+/// meter, the latest of all of them.
 pub fn until_of(value: Dynamic, meter: Option(String)) -> Int {
   let legacy = integer(value, "limitedUntil") |> result.unwrap(0)
   case meters(value), meter {
@@ -309,6 +309,7 @@ pub fn until_of(value: Dynamic, meter: Option(String)) -> Int {
         decode.run(until, decode.int) |> result.replace_error(Nil)
       })
       |> result.unwrap(0)
+      |> int.max(legacy)
     Error(_), Some(_) -> legacy
     Ok(meters), None ->
       dict.values(meters)

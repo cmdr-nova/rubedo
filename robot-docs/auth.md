@@ -145,6 +145,11 @@ request retains its captured label. A snapshot is not a revocation lease: it
 cannot prevent an already selected request from using a subsequently deleted
 key.
 
+A saved account records a limit on one meter in `limitedMeters`, or in
+`limitedUntil` when the limit named no meter. A `limitedUntil` mark limits the
+whole account, so a meter's limit ends at the later of the two
+([`accounts.until_of`](../packages/albedo_sdk/src/albedo_sdk/accounts.gleam)).
+
 Environment and inline limits use the process registry in
 [`accounts.gleam`](../packages/albedo_sdk/src/albedo_sdk/accounts.gleam) rather
 than credential persistence. Environment marking rechecks the captured variable,
