@@ -1,9 +1,13 @@
 """Every input a session will read waits in its inbox, where people see,
-reorder and drop it before the session takes it."""
+reorder and drop it before the session takes it.
+
+The queue's order under posts, reorders, drops, edits, and takes, and the
+batches a turn or step takes, are checked in process by
+apps/albedo/test/albedo/session/queue_test.gleam. These cases keep the HTTP
+journey and holds, which live in the session actor and survive a crash."""
 
 import base64
 import json
-import re
 import threading
 import time
 import unittest
@@ -121,48 +125,6 @@ class QueueTests(unittest.TestCase):
         later = next(request for request in said if "first waiting" in request)
         self.assertLess(later.index("last waiting"), later.index("first waiting"))
         self.assertFalse(any("with an image" in request for request in said))
-
-    def test_clearing_the_queue_cancels_what_waits(self):
-        session = self.app.session()
-        self.app.prompt(session, "hold the turn").close()
-        self.assertTrue(self.started.wait(10))
-        waiting = [
-            self.put_input(session, {"kind": "message", "text": f"waiting {index}"})
-            for index in range(3)
-        ]
-        cleared = self.queue(session, method="DELETE")
-        self.assertEqual(cleared["items"], [])
-        for input_id in waiting:
-            with self.app.api(f"/sessions/{session}/inputs/{input_id}") as response:
-                self.assertEqual(json.load(response)["delivery"], "cancelled")
-        self.gate.set()
-        self.app.idle(session)
-        said = json.dumps([record["request"] for record in self.provider.requests])
-        self.assertFalse(any(f"waiting {index}" in said for index in range(3)))
-
-    def test_a_long_queue_reaches_the_model_in_bounded_batches_in_order(self):
-        session = self.app.session()
-        self.app.prompt(session, "hold the turn").close()
-        self.assertTrue(self.started.wait(10))
-        for index in range(70):
-            self.put_input(session, {"kind": "message", "text": f"queued {index:02} ."})
-        self.assertEqual(self.queue(session)["total"], 70)
-        self.gate.set()
-        self.app.idle(session)
-        self.assertEqual(self.queue(session)["items"], [])
-        seen = []
-        for record in self.provider.requests:
-            said = json.dumps(record["request"]["input"])
-            present = [
-                int(index) for index in re.findall(r"queued ([0-9]{2}) \.", said)
-            ]
-            new = [index for index in present if index not in seen]
-            # No step takes more than one batch from the inbox.
-            self.assertLessEqual(len(new), 64)
-            seen.extend(new)
-            # What a request repeats from history keeps its order.
-            self.assertEqual(present, sorted(set(present)))
-        self.assertEqual(seen, list(range(70)))
 
     def test_a_held_message_waits_for_its_edit_and_keeps_its_place(self):
         def script(request):
