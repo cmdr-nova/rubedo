@@ -5,8 +5,12 @@
 
 import albedo_model as types
 import albedo_sdk/message_content
+import albedo_sdk/projection
+import albedo_sdk/transcript
 import gleam/json
+import gleam/list
 import gleam/option
+import gleam/string
 import gleeunit/should
 
 fn responses(body: String) -> types.ReplayItem {
@@ -32,4 +36,38 @@ pub fn a_message_item_is_still_an_answer_test() -> Nil {
     )
   message_content.output_text(item) |> should.equal("use the first route")
   message_content.thinking_text(item) |> should.equal("")
+}
+
+/// Copilot's Gemini route keeps its thinking in `reasoning_text`. Moved to
+/// another profile, the answer and that thinking both reach the new model as
+/// portable text.
+pub fn chat_reasoning_text_stays_portable_on_another_profile_test() -> Nil {
+  let assert Ok(item) =
+    json.parse(
+      "{\"role\":\"assistant\",\"content\":\"answer\",\"reasoning_text\":\"weigh it\"}",
+      types.replay_decoder(types.ChatCompletions),
+    )
+  let entry =
+    transcript.Entry(
+      types.Replay(item),
+      option.None,
+      option.Some("first"),
+      option.None,
+      option.None,
+      option.None,
+      False,
+    )
+  let assert Ok(inputs) =
+    projection.for_model([entry], "second", types.ChatCompletions, fn(item) {
+      item
+    })
+  let texts =
+    list.filter_map(inputs, fn(input) {
+      case input {
+        types.Assistant(text) -> Ok(text)
+        _ -> Error(Nil)
+      }
+    })
+  assert list.any(texts, string.contains(_, "weigh it"))
+  assert list.any(texts, string.contains(_, "answer"))
 }
