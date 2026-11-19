@@ -6,6 +6,7 @@ import albedo_ext_schedule/extension as schedule
 import albedo_ext_schedule/ledger
 import albedo_sdk/storage
 import albedo_sdk/store
+import gleam/list
 import gleam/option.{None, Some}
 import gleeunit/should
 import sqlight
@@ -40,5 +41,31 @@ pub fn schedules_are_session_scoped_and_advance_once_test() -> Nil {
   })
   |> should.be_ok
   ledger.list(db, "a", 200) |> should.equal(Ok([]))
+  store.close(ledger_store)
+}
+
+/// The dispatcher leaves a job due when its session cannot be reached or its
+/// inbox is full. When 25 such jobs were the oldest due, the first page of
+/// 25 held only them on every tick, and a later due job never ran.
+pub fn due_jobs_past_the_oldest_25_are_still_offered_test() -> Nil {
+  let assert Ok(ledger_store) =
+    store.start(
+      ":memory:",
+      "CREATE TABLE sessions(id TEXT PRIMARY KEY,stage TEXT NOT NULL DEFAULT 'idle'); INSERT INTO sessions(id) VALUES('stuck'),('healthy');",
+      core_store.tables(),
+    )
+  let db = storage.new(ledger_store, "schedule", schedule.tables)
+  let assert Ok(_) = ledger.initialise(db)
+  let stuck =
+    list.index_map(list.repeat(Nil, 26), fn(_, delay) {
+      let assert Ok(job) =
+        ledger.save(db, "stuck", None, "once", "unreachable", delay, None)
+      job
+    })
+  let assert Ok(healthy) =
+    ledger.save(db, "healthy", None, "once", "run me", 40, None)
+  let assert Ok(due) = ledger.due(db, healthy.next_at)
+  assert list.length(due) == list.length(stuck) + 1
+  assert list.contains(due, healthy)
   store.close(ledger_store)
 }

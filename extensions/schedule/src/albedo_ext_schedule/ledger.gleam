@@ -150,37 +150,22 @@ pub fn for_sessions(
   )
 }
 
-/// The first 25 due jobs, leaving out sessions a transfer is still
-/// importing. A page that holds an importing session's jobs is read again
-/// without that session, so its jobs never crowd out others that are due.
+/// Every due job, leaving out sessions a transfer is still importing. The
+/// dispatcher leaves a job due when its session cannot be reached or its
+/// inbox is full, so a page of the oldest would let such jobs crowd out every
+/// later one.
 pub fn due(db: storage.Storage, time: Int) -> Result(List(Job), String) {
-  due_without(db, time, [])
-}
-
-fn due_without(
-  db: storage.Storage,
-  time: Int,
-  skipped: List(String),
-) -> Result(List(Job), String) {
   use jobs <- result.try(storage.read(
     db,
-    "SELECT "
-      <> columns
-      <> " FROM schedules WHERE next_at<=? AND session NOT IN (SELECT value FROM json_each(?)) ORDER BY next_at LIMIT 25",
-    [
-      sqlight.int(time),
-      sqlight.text(json.to_string(json.array(skipped, json.string))),
-    ],
+    "SELECT " <> columns <> " FROM schedules WHERE next_at<=? ORDER BY next_at",
+    [sqlight.int(time)],
     decoder(),
   ))
-  use importing <- result.try(sessions.importing(
+  use importing <- result.map(sessions.importing(
     db,
     list.map(jobs, fn(job) { job.session }) |> list.unique,
   ))
-  case set.is_empty(importing) {
-    True -> Ok(jobs)
-    False -> due_without(db, time, list.append(skipped, set.to_list(importing)))
-  }
+  list.filter(jobs, fn(job) { !set.contains(importing, job.session) })
 }
 
 /// Validate text and repetition, plus a relative delay when supplied.
