@@ -1,88 +1,135 @@
 ---
 name: writing-tests
-description: Decide what test to write, keep, or delete in albedo. Use when adding tests for a change, reviewing test coverage, or pruning the suite. Default to an end-to-end scenario through the real daemon on the shared harness in e2e; write a unit test only for a cross-cutting invariant or bug-prone logic that E2E cannot reach.
+description: Decide what test to write, keep, or delete in albedo. Use when adding tests for a change, reviewing coverage, or pruning the suite. Keep a test only when it fails for a plausible defect in required behavior that no cheaper test catches. Put each check in the cheapest tier that can observe the defect, and prefer generated inputs and reference models over hand-picked examples.
 ---
 
 # Writing tests
 
-albedo's tests are mostly end-to-end: the real daemon, driven through the real
-CLI and HTTP API, with a scripted fake model provider standing in for the
-network. Unit tests are the exception. Each one has to catch a real bug that the
-E2E suite would miss.
+Keep a test only when it fails for a plausible defect in required behavior, and
+no cheaper test already fails for that defect. Every test costs gate time,
+memory, and an edit on each refactor. Skip a test whose maintenance cost exceeds
+the failures it is likely to catch, and say briefly what significant behavior
+you left untested.
 
-## Where a test goes
+## Pick the cheapest tier that can see the defect
 
-1. **E2E scenario (default).** If the behaviour can be seen from outside the
-   daemon (a turn, a tool call, the Python namespace, history, events, agents
-   and mail, extensions, MCP, webhooks, compaction, restart, or teardown), add a
-   test method to `e2e/<area>_test.py` using `e2e/harness.py`. Script the
-   provider's replies, drive the daemon, and assert on what a user or the model
-   would observe. Read the harness module docstring for its API. Don't copy its
-   plumbing into your test.
-2. **Invariant unit test.** Write one for a whole-system rule that no single run
-   exercises. The model is exposed to an API, so it must be documented. A
-   registry must be complete. Two lists that must agree actually agree.
-3. **Logic unit test.** Write one for a small piece of logic that is easy to get
-   wrong and that E2E can't reach, or would only reach flakily. Examples are a
-   wire-format parser, a tricky state machine, clock- or race-dependent code, or
-   a regression that came back once. Test it through the public function, with
-   real inputs.
+Test through the narrowest interface that exposes the failure.
 
-When a behaviour matters and isn't covered end to end, move it into an E2E
-scenario rather than keep or write a unit test.
+1. **Pure logic.** Codecs, parsers, line and offset arithmetic, budgets,
+   ordering, deduplication, data migrations. Test the public function in its own
+   package.
+2. **State machines in process.** Session admission, turns, kernel jobs,
+   compaction, history edits, transfer. Write the interaction as a list of
+   operations, replay it against the owner and against a simple model, and
+   compare after each step. Inject the clock, the provider, and failures.
+3. **Contracts across a language or wire boundary.** Values between Gleam and
+   Python, SSE, ACP, the HTTP API. Generate many values, pass the whole batch
+   through each side once, and compare. Start each process once per batch, not
+   once per case.
+4. **The real daemon end to end** (`e2e/`). Wiring that exists only in the
+   assembled system: boot, restart and recovery, a real turn through the CLI or
+   web transport, moves between versions, and discovery of installed extensions.
+   Keep one scenario per seam or user journey. Do not use end-to-end scenarios
+   to enumerate the cases of logic a lower tier can reach.
 
-## An invariant checked end to end
+When an owner cannot be tested in tier 1 or 2 because it reads the clock, the
+network, or a process directly, add that seam. Do not write an end-to-end
+scenario for each case instead.
 
-`e2e/api_docs_test.py` is the example to follow. A whole-system rule can often
-be checked on the real daemon rather than in a unit test. That test enables
-every installed extension. It reads the model's real Python namespace from a
-cell and the text the model was given from the provider request. It then fails
-for each public call the model is never told about. That rule spans every
-plugin, and a normal run can't notice when it breaks. The bug has actually
-happened before (`files.write`, `cells.last_id`, and bash's `timeout` were all
-real but undocumented). It keeps no list of plugins or of instruction files, so
-a new extension is covered without editing it. It uses no mocks of the thing
-under test and says why it exists in its docstring.
+## Choose the oracle
+
+Derive expected results from the documented contract or from examples worked out
+by hand. Never copy the implementation's logic into an assertion or a model.
+
+- **Example.** Use one when the contract fixes a specific answer, and for each
+  regression. A regression test must fail on the original defect and pass with
+  the fix. Check this before committing it.
+- **Property.** State a rule that holds for every input: encode then decode
+  returns the value, normalizing twice equals normalizing once, input order does
+  not change the result, an invariant survives every operation.
+- **Reference model.** Compare with something too simple to share the bug: a
+  list for an index, a full recomputation for an incremental summary, a linear
+  scan for a query, exhaustive search over small instances for a planner.
+- **Operation sequences.** For caches, queues, lifecycles, and other state
+  machines, replay generated histories against a model such as a map. They catch
+  ordering and interleaving bugs that single-operation examples miss.
+- **Conformance suite.** When provider adapters, storage backends, or a fake and
+  the real thing must agree, run one parametrized suite against all of them.
+  Prefer a fake checked by that suite to a mock.
+- **Compatibility fixtures.** Commit payloads and databases written by old
+  versions and check that current code reads them. Never regenerate them with
+  current code. That only tests the code against itself.
+
+Assert what the contract requires. Check exact strings, structure, or call order
+only when the contract fixes them. Check error kinds or codes, not messages.
+After an error, check the postconditions too: state unchanged, no partial write,
+and a retry that is idempotent where promised. Use a snapshot only when the
+captured output is itself the behavior.
+
+## Write generated tests that find bugs
+
+- Make operands interact. Use small key and value domains so overwrites,
+  duplicates, and reuse happen. Mix existing, missing, removed, and fresh ids.
+  Favor empty, single, duplicate, unsorted, maximum-size, and multibyte inputs.
+- Vary how a state is reached, not only what it contains. Vary when reads
+  happen, since a read can fill a cache or force deferred work and hide the bug.
+- Build valid structures, then break one constraint at a time. Fuzz every parser
+  and decoder that accepts untrusted input with unconstrained input as well, and
+  assert it neither crashes nor hangs.
+- Look at what the generator produces. Count the interesting events, such as
+  overwrites, cache hits after a change, and rejected inputs. More cases do not
+  fix a generator that rarely builds the interaction.
+- Check sensitivity once. Plant a plausible defect, such as a skipped
+  invalidation or a dropped overwrite, confirm the test fails, and revert it.
+- Keep the gate deterministic: a fixed seed, a small budget, and a replay of
+  every saved counterexample. Print the seed on failure so the log alone
+  reproduces it. Run fresh seeds and long budgets outside the gate.
+- Commit each shrunk counterexample as a named example regression. A later
+  generator change may stop producing it.
+- Use the property library the language already has in the project. Adding one
+  is a project decision, not something to do for a single test.
+
+Large exploratory suites belong on a discovery branch, not on `main`. That
+includes unoptimized models, operation grammars, and fault schedules meant to
+run for hours. Each confirmed bug leaves that branch as one change: a
+deterministic regression test in the cheapest tier and the smallest complete
+fix.
 
 ## Delete, or don't write
 
-- The test restates the implementation, so any refactor breaks it and no bug
-  does.
-- It asserts on constants, copy, formatting, or default values.
-- It covers trivial getters, constructors, record plumbing, or JSON round trips
-  of our own types.
-- It mocks the unit under test until the assertion is a tautology.
-- It duplicates another test, or a behaviour an E2E scenario already exercises.
-- It's a snapshot of rendered output with no rule behind it.
+- No plausible defect fails it. It asserts constants, copy, defaults,
+  formatting, source text, or record plumbing.
+- It restates the implementation, so a refactor breaks it and a bug does not.
+- It mocks the unit under test, or mocks more than the external boundary.
+- Another test already fails for the same defect. Extend an existing test before
+  adding an overlapping one. When a property or model test covers a group of
+  example tests, delete the examples and keep the named regressions.
+- It snapshots rendered output with no rule behind it.
+- It sleeps to wait for asynchronous work, or waits on a deadline that is not
+  the behavior under test.
+
+To decide on a test whose value is unclear, plant the defect it claims to catch.
+Delete the test if nothing fails, or if a cheaper or broader test fails too.
+Prune one area per change, run the affected suites, and say in the commit
+message which defects the remaining tests cover. When you delete a test module,
+delete the support modules, probes, and fake servers that only it used.
 
 ## Conventions
 
-- Start each test module with a docstring that says which bug it catches and why
-  E2E can't.
-- Tests share one daemon by default. Isolate them with their own session,
-  workspace, and provider route. A test that changes global state (config.json,
-  extensions.json, creds, the environment) or restarts the daemon is
-  `@exclusive`: it gets a fresh daemon that boots after its fixture's `prepare`,
-  is thrown away afterwards, and so never restores what it changed. When every
-  test of an exclusive class prepares the same environment and settings and
-  needs only to be alone on its daemon (it reads the active provider or lists
-  every session), mark the class `@exclusive_class` instead: its tests take
-  turns on one daemon, whose sessions are deleted between them, and a test that
-  restarts it, changes a settings file, or fails gets the next test a fresh one.
-  A test in such a class that boots differently stays `@exclusive`. A fake
-  server whose address goes into the daemon's settings comes from
-  `daemon_resource(name, make)`, so every test on that daemon uses the same one;
-  reset what it records in `setUp`. Never boot a daemon yourself; the runner
-  (`e2e/run.py`) hands them out. Every test may run beside any other, exclusive
-  or not, so keep fixture state such as gates and scripted replies on the test
-  instance, never in module globals.
-- One area per E2E file, and one behaviour per test method, with a name that
-  states the behaviour.
-- No live network or credentials. Anything that needs them belongs in
-  `test/manual`, which is opt-in.
+- Name the behavior in the test name. Start each module with a docstring that
+  names the defect class it catches and why a cheaper tier cannot. Comment a
+  test only when its reason is not obvious.
+- One area per end-to-end file, named after that area. `./test.sh` selects
+  end-to-end files by name and by `e2e/areas.toml`.
+- End-to-end tests share one daemon. Isolate each with its own session,
+  workspace, and provider route. Mark a test `@exclusive` when it changes global
+  state (config.json, extensions.json, creds, the environment) or restarts the
+  daemon. Mark a class `@exclusive_class` when its tests prepare the same
+  environment and only need to be alone on a daemon. Get a fake server whose
+  address goes into settings from `daemon_resource(name, make)`, and a second
+  daemon from `peer_daemon(name)`. Never boot a daemon yourself. Keep fixture
+  state on the test instance, never in module globals. Read the `e2e/harness.py`
+  docstring for the API.
+- No live network or credentials. Those experiments belong in `test/manual`.
 - Every check that must pass is listed in `test.sh`. Add new suites there.
-  `./test.sh` runs only the e2e files a change touches, matched by name or by
-  `e2e/areas.toml`, so name an e2e file after its area, and run the affected
-  suite and report real results before calling the work done.
-- When you delete a test module, also delete the test-only support modules only
-  it used, such as `test/**/albedo_*_test_support.erl` and fake servers.
+- Run the affected suites and report real results before calling the work done.

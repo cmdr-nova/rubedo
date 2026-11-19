@@ -89,10 +89,12 @@ heading, and whitespace checks, not new tests that assert documentation wording.
 
 ## Choose and run tests
 
-Follow the [writing-tests skill](.agents/skills/writing-tests/SKILL.md). Prefer
-a scenario through the real daemon and shared harness in `e2e`. Unit tests need
-a cross-cutting invariant or bug-prone logic that an end-to-end scenario cannot
-exercise reliably.
+Follow the [writing-tests skill](.agents/skills/writing-tests/SKILL.md). Keep a
+test only when it fails for a plausible defect that no cheaper test catches. Put
+each check in the cheapest tier that can observe the defect: pure logic, an
+in-process state machine, a cross-language contract, or the real daemon in
+`e2e`. Keep end-to-end scenarios for wiring that exists only in the assembled
+system.
 
 Keep reusable Python fixtures in `_support.py` modules. Keep test state on the
 test instance. Use the harness's exclusive modes for global settings or daemon

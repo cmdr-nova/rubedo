@@ -294,16 +294,16 @@ See [saved pastes and uploads](kernel-state.md#saved-pastes-and-uploads) and the
 
 ## Test the observable change
 
-Use the shared real-daemon harness for externally visible behavior. Do not copy
-daemon startup plumbing into a test. Keep upgrade scenarios while their old
-formats remain supported. See [testing](testing.md),
-[migrations](migrations.md), and the repository's
-[test policy](../.agents/skills/writing-tests/SKILL.md).
+Put each check in the cheapest tier that can observe the defect, as the
+repository's test policy describes. Use the shared real-daemon harness for
+wiring that exists only in the assembled system. Do not copy daemon startup
+plumbing into a test. Keep upgrade scenarios while their old formats remain
+supported. See [testing](testing.md), [migrations](migrations.md), and the
+repository's [test policy](../.agents/skills/writing-tests/SKILL.md).
 
-Use focused unit tests for cross-cutting invariants or bug-prone logic that an
-end-to-end scenario cannot exercise reliably. Do not add tests that only restate
-constants, copy, or record plumbing. Keep live-provider experiments under
-`test/manual`.
+Prefer generated inputs checked against a property or a simple reference model
+over lists of examples. Do not add tests that only restate constants, copy, or
+record plumbing. Keep live-provider experiments under `test/manual`.
 
 Run the relevant checks before submitting a change. Keep generated audit and
 benchmark reports under `/tmp`. Retain a measurement in documentation only with

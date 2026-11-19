@@ -110,10 +110,10 @@ decision. For streams, check reset, stale generations, callback failure, and
 overflow where affected.
 
 Use controlled transport tests for malformed responses and uncertain network
-outcomes a healthy daemon cannot reliably produce. Keep focused parser and
-concurrency tests only where they catch failures the end-to-end scenario cannot
-reach. Do not add tests that require exact prose, Markdown headings, or source
-indentation.
+outcomes a healthy daemon cannot reliably produce. Put parser and concurrency
+checks in the cheapest tier that reaches them, and keep the end-to-end scenario
+for the wiring. Do not add tests that require exact prose, Markdown headings, or
+source indentation.
 
 Run the relevant tests and the repository commit gate. Report what ran and which
 failure boundaries remain untested. Link
