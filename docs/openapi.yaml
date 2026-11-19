@@ -10911,7 +10911,8 @@ components:
           description:
             Networks `albedo web` serves to besides this machine, as CIDR or an
             address whose trailing zero octets stand for any (10.0.0.0 is
-            10.0.0.0/8).
+            10.0.0.0/8). A bare unspecified address (0.0.0.0) is refused;
+            0.0.0.0/0 or ::/0 allows every client.
           type: array
           items:
             type: string
@@ -10922,7 +10923,8 @@ components:
           description:
             Networks `albedo proxy` serves to besides this machine, as CIDR or
             an address whose trailing zero octets stand for any (10.0.0.0 is
-            10.0.0.0/8).
+            10.0.0.0/8). A bare unspecified address (0.0.0.0) is refused;
+            0.0.0.0/0 or ::/0 allows every client.
           type: array
           items:
             type: string
@@ -10953,7 +10955,8 @@ components:
           description:
             Networks `albedo web` serves to besides this machine, as CIDR or an
             address whose trailing zero octets stand for any (10.0.0.0 is
-            10.0.0.0/8).
+            10.0.0.0/8). A bare unspecified address (0.0.0.0) is refused;
+            0.0.0.0/0 or ::/0 allows every client.
           type: array
           items:
             type: string
@@ -10964,7 +10967,8 @@ components:
           description:
             Networks `albedo proxy` serves to besides this machine, as CIDR or
             an address whose trailing zero octets stand for any (10.0.0.0 is
-            10.0.0.0/8).
+            10.0.0.0/8). A bare unspecified address (0.0.0.0) is refused;
+            0.0.0.0/0 or ::/0 allows every client.
           type: array
           items:
             type: string

@@ -44,6 +44,7 @@ devices on the tailnet open that link. --local serves this machine only.
 listens on this machine's addresses inside that network and prints a link for
 each, and only devices on an allowed network may connect. A network is CIDR
 (10.0.0.0/8) or an address whose trailing zeros stand for any (10.0.0.0).
+A bare 0.0.0.0 or :: is refused; give 0.0.0.0/0 or ::/0 to allow every client.
 Repeat it for several. --save remembers the networks and installs a login
 service; --save alone forgets them and removes the service.
 Anyone holding a link controls the daemon, so only open it to your own devices.
