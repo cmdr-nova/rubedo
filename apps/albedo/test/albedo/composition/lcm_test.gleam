@@ -185,6 +185,72 @@ pub fn lcm_fork_inside_summary_reuses_only_complete_child_nodes_test() -> Nil {
   runtime.stop(host)
 }
 
+/// A fork keeps the memories formed ahead of need inside its checkpoint, as
+/// a rewind does, with their rows remapped to the branch's; one reaching
+/// past the checkpoint stays behind. It holds with or without published
+/// nodes to copy.
+pub fn lcm_fork_keeps_pending_memories_inside_the_checkpoint_test() -> Nil {
+  let #(host, _) = host(2000)
+  let ledger = runtime.ledger(host)
+  save(host, [
+    types.User("first"),
+    types.Assistant("one"),
+    types.User("second"),
+    types.Assistant("two"),
+  ])
+  let assert Ok([first, second, third, fourth]) =
+    conversation.load_sources(ledger, "lcm-test")
+  let lcm = lcm_storage(ledger)
+  let assert Ok(_) =
+    graph.save_pending(
+      lcm,
+      "lcm-test",
+      first.source.seq,
+      second.source.seq,
+      "inside",
+      True,
+      Some(7),
+    )
+  let assert Ok(_) =
+    graph.save_pending(
+      lcm,
+      "lcm-test",
+      third.source.seq,
+      fourth.source.seq,
+      "across",
+      False,
+      None,
+    )
+  let followers = runtime.followers(host)
+  let assert Ok(_) =
+    history.fork(ledger, followers, "lcm-test", "unpublished", third.source.seq)
+  let assert Ok([branch_first, branch_second, _]) =
+    conversation.load_sources(ledger, "unpublished")
+  let assert Ok([kept]) = graph.pending(lcm, "unpublished")
+  #(kept.first_seq, kept.last_seq, kept.summary, kept.cut_off, kept.written_by)
+  |> should.equal(#(
+    branch_first.source.seq,
+    branch_second.source.seq,
+    "inside",
+    True,
+    Some(7),
+  ))
+
+  let assert Ok(_) =
+    graph.save_leaves(lcm, "lcm-test", [
+      graph.Leaf(first.source.seq, first.source.seq, "published", False, None),
+    ])
+  let assert Ok(_) =
+    history.fork(ledger, followers, "lcm-test", "published", fourth.source.seq)
+  let assert Ok(published) = graph.pending(lcm, "published")
+  list.map(published, fn(memory) { memory.summary })
+  |> should.equal(["inside", "across"])
+  // The source keeps its own.
+  let assert Ok(source) = graph.pending(lcm, "lcm-test")
+  list.length(source) |> should.equal(2)
+  runtime.stop(host)
+}
+
 /// A ledger from before `cut_off` gains it, and the backfill marks only the
 /// summaries that end with the cut-off mark, once.
 pub fn the_cut_off_flag_is_backfilled_once_from_the_mark_test() -> Nil {

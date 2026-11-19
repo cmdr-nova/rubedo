@@ -124,12 +124,13 @@ bring back the old summary. See the
 [`lcm-memory`](../extensions/lcm/src/albedo_ext_lcm/memory.gleam) extension
 follows forks and rewinds for that graph through a
 [`FollowPlugin`](plugins.md#daemon-contributions), whichever strategy is active.
-A fork copies the nodes whose whole source span it keeps. A rewind drops the
-nodes that reach past the cut, and their complete children become the frontier
-again. See [`graph.follow`](../packages/albedo_lcm/src/albedo_lcm/graph.gleam).
-The graph's tables belong to `lcm-memory`. `coding-lcm` and `persistent-agent`
-declare its owner, so the graph's functions run under its storage handle
-whichever strategy calls them.
+A fork copies the nodes and pending memories whose whole source span it keeps. A
+rewind drops the nodes and pending memories that reach past the cut, and the
+complete children of a dropped node become the frontier again. See
+[`graph.follow`](../packages/albedo_lcm/src/albedo_lcm/graph.gleam). The graph's
+tables belong to `lcm-memory`. `coding-lcm` and `persistent-agent` declare its
+owner, so the graph's functions run under its storage handle whichever strategy
+calls them.
 
 `persistent-agent` consolidates memories while they take more than
 `memoryTokens` and stops once they fit it. Six tenths of `memoryTokens` only
