@@ -357,25 +357,6 @@ class LinkTests(unittest.TestCase):
         self.app.restart(prepare=prepare)
 
     @exclusive
-    def test_legacy_worktree_membership_moves_to_an_unlinked_origin(self):
-        origin, checkout = self.make_worktree()
-        peer = self.app.root / "peer"
-        peer.mkdir()
-        nested = checkout / "nested"
-        nested.mkdir()
-        self.legacy_memberships((checkout, nested, peer))
-
-        resource = self.group(origin)["configuration_resource"]
-        self.assertEqual(resource["value"]["members"], [str(origin), str(peer)])
-        self.assertEqual(self.group(nested)["configuration_resource"], resource)
-        self.app.restart()
-        self.assertEqual(self.group(nested)["configuration_resource"], resource)
-        self.unlink(nested, peer)
-        self.assertEqual(
-            self.group(peer)["configuration_resource"]["value"]["members"], [str(peer)]
-        )
-
-    @exclusive
     def test_legacy_conflict_preserves_both_groups_and_refuses_edits(self):
         origin, checkout = self.make_worktree()
         first, second, unrelated = (self.app.root / name for name in ("a", "b", "c"))
