@@ -786,6 +786,35 @@ class MediaInputTests(unittest.TestCase):
         )
         self.assertEqual(len(provider.requests), 3)
 
+    def test_the_context_prices_each_kind_of_media_as_its_model_hears_it(
+        self,
+    ) -> None:
+        app, provider = self.start(GEMINI, lambda request: text("ok"))
+        session = app.session()
+        # ten seconds of movie: a 1000 timescale and a duration of 10000.
+        mvhd = b"mvhd" + bytes(12) + struct.pack(">II", 1000, 10_000) + bytes(80)
+        moov = struct.pack(">I", 8 + 4 + len(mvhd)) + b"moov"
+        movie = mp4()[:20] + moov + struct.pack(">I", 4 + len(mvhd)) + mvhd
+        media = [
+            ("image/png", png(1, 1)),
+            # fifteen seconds of 8 kHz audio, under the size a copy is made from.
+            ("audio/wav", wav(120_000)),
+            ("video/mp4", movie),
+        ]
+        uploads = [operation_id() for _ in media]
+        for upload, (mime, data) in zip(uploads, media):
+            self.upload(app, session, upload, mime, data).close()
+        self.send_all(app, session, "look and listen", uploads).close()
+        app.idle(session)
+        with app.api(f"/sessions/{session}/context") as response:
+            context = json.load(response)
+        # a picture's 512 px tile, gemini's 32 tokens a second of sound and 66 a
+        # frame at 1 fps, each with 20 for its part.
+        self.assertEqual(
+            context["media_tokens"],
+            {"images": 255 + 20, "audio": 15 * 32 + 20, "video": 10 * (32 + 66) + 20},
+        )
+
     def test_a_compaction_names_the_clips_it_summarized(self) -> None:
         app, provider = self.start(GEMINI, lambda request: text("ok"))
         clip = f"\\n[clip audio/wav, {len(WAV)} bytes; binary omitted]"

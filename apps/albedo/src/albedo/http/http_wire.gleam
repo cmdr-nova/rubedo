@@ -478,6 +478,7 @@ pub fn context(snapshot: context_snapshot.Snapshot) -> json.Json {
       window,
       compacted,
       sections,
+      media,
       _,
       _,
     ) ->
@@ -511,6 +512,7 @@ pub fn context(snapshot: context_snapshot.Snapshot) -> json.Json {
             ])
           }),
         ),
+        #("media_tokens", context_snapshot.media_json(media)),
         #("reason", json.null()),
       ])
   }

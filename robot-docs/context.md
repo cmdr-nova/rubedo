@@ -33,6 +33,15 @@ correction. It is null while the strategy has none. Clients show each part for
 what it is and label the estimate; they do not recover how a number was taken
 from text.
 
+A ready summary's `media_tokens` gives the tokens the request's pictures, audio
+and video take, by kind, priced on the request's route with
+[`size.image_tokens`](../packages/albedo_model/src/albedo_model/size.gleam), the
+pricer sizing uses: pictures by tiles, clips by how long they play where the
+wire publishes a rate (see [media](media.md#formats-and-limits)). The numbers
+are before any correction. Only what the request carries counts: clips a
+compaction summarized or a model does not read are left out. A client cannot
+price a clip itself, since it does not know how long the clip plays.
+
 ## Local API
 
 The session request handler in
@@ -54,4 +63,6 @@ in [`context_inspector.go`](../cli/internal/tui/context_inspector.go).
 - [All topics](README.md)
 - [Change guidance](contributing.md)
 - [Compaction](compaction.md)
+- [Audio and video input](media.md)
 - [Provider requests](provider-requests.md)
+- [Web client](web.md)

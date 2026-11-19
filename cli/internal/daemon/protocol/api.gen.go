@@ -846,6 +846,13 @@ type ContextCompaction struct {
 	TriggerTokens *Counter `json:"trigger_tokens" nullable:"true"`
 }
 
+// ContextMediaTokens Tokens the prepared request's pictures, audio and video take, priced the way the daemon sizes requests for the session's model before any correction. Clips are priced by how long they play where the model's wire publishes a rate. Sent with a ready snapshot.
+type ContextMediaTokens struct {
+	Audio  Counter `json:"audio"`
+	Images Counter `json:"images"`
+	Video  Counter `json:"video"`
+}
+
 // ContextRead defines model for ContextRead.
 type ContextRead = json.RawMessage
 
@@ -881,13 +888,16 @@ type ContextSummary struct {
 	CapturedAt          *Timestamp        `json:"captured_at" nullable:"true"`
 	Compaction          ContextCompaction `json:"compaction"`
 	ContextWindowTokens *Counter          `json:"context_window_tokens" nullable:"true"`
-	Model               *ID               `json:"model" nullable:"true"`
-	Protocol            *string           `json:"protocol" nullable:"true"`
-	Provider            *ID               `json:"provider" nullable:"true"`
-	Reason              *SafeReason       `json:"reason" nullable:"true"`
-	Sections            []ContextSection  `json:"sections"`
-	SnapshotID          *ID               `json:"snapshot_id" nullable:"true"`
-	State               string            `json:"state"`
+
+	// MediaTokens Tokens the prepared request's pictures, audio and video take, priced the way the daemon sizes requests for the session's model before any correction. Clips are priced by how long they play where the model's wire publishes a rate. Sent with a ready snapshot.
+	MediaTokens *ContextMediaTokens `json:"media_tokens,omitempty"`
+	Model       *ID                 `json:"model" nullable:"true"`
+	Protocol    *string             `json:"protocol" nullable:"true"`
+	Provider    *ID                 `json:"provider" nullable:"true"`
+	Reason      *SafeReason         `json:"reason" nullable:"true"`
+	Sections    []ContextSection    `json:"sections"`
+	SnapshotID  *ID                 `json:"snapshot_id" nullable:"true"`
+	State       string              `json:"state"`
 }
 
 // ContextWindow defines model for ContextWindow.

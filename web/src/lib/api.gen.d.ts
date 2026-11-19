@@ -4942,6 +4942,12 @@ export interface components {
             page_count: components["schemas"]["Counter"];
             preview: components["schemas"]["Preview"];
         };
+        /** @description Tokens the prepared request's pictures, audio and video take, priced the way the daemon sizes requests for the session's model before any correction. Clips are priced by how long they play where the model's wire publishes a rate. Sent with a ready snapshot. */
+        ContextMediaTokens: {
+            images: components["schemas"]["Counter"];
+            audio: components["schemas"]["Counter"];
+            video: components["schemas"]["Counter"];
+        };
         ContextSummary: {
             /** @enum {string} */
             state: "pending" | "ready";
@@ -4953,6 +4959,7 @@ export interface components {
             context_window_tokens: components["schemas"]["Counter"] | null;
             compaction: components["schemas"]["ContextCompaction"];
             sections: components["schemas"]["ContextSection"][];
+            media_tokens?: components["schemas"]["ContextMediaTokens"];
             reason: components["schemas"]["SafeReason"] | null;
         } & unknown;
         ContextSectionPage: {

@@ -15309,6 +15309,22 @@ components:
       required:
         [id, label, kind, source, item_count, utf8_bytes, page_count, preview]
       additionalProperties: false
+    ContextMediaTokens:
+      type: object
+      description:
+        Tokens the prepared request's pictures, audio and video take, priced the
+        way the daemon sizes requests for the session's model before any
+        correction. Clips are priced by how long they play where the model's
+        wire publishes a rate. Sent with a ready snapshot.
+      properties:
+        images:
+          $ref: '#/components/schemas/Counter'
+        audio:
+          $ref: '#/components/schemas/Counter'
+        video:
+          $ref: '#/components/schemas/Counter'
+      required: [images, audio, video]
+      additionalProperties: false
     ContextSummary:
       type: object
       properties:
@@ -15347,6 +15363,8 @@ components:
           items:
             $ref: '#/components/schemas/ContextSection'
           maxItems: 1000
+        media_tokens:
+          $ref: '#/components/schemas/ContextMediaTokens'
         reason:
           anyOf:
             - $ref: '#/components/schemas/SafeReason'

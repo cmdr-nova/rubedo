@@ -564,13 +564,14 @@ pub fn start(
       tool_progress_finish_fn(owner, run_id, messages),
       commit_fn(owner, ledger, run_id, messages, waiting: 10_000),
       fits_fn(owner, ledger, run_id, messages, waiting: 10_000),
-      fn(provider, protocol, request, observation, compacted) {
+      fn(provider, protocol, route, request, observation, compacted) {
         let snapshot =
           context_snapshot.from_request(
             Some(usage.now()),
             provider,
             conversation.protocol(protocol),
             protocol,
+            route,
             request,
             observation,
           )

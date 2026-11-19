@@ -347,13 +347,24 @@ fn crude_images(
   images: List(types.Image),
   clips: fn(types.Image) -> option.Option(Int),
 ) -> Int {
-  list.fold(images, 0, fn(sum, image) {
-    let #(_, width, height, bytes) = types.image_meta(image)
-    case types.media_kind(image) {
-      types.Picture -> sum + 20 + image_tiles(width, height)
-      _ -> sum + 20 + option.lazy_unwrap(clips(image), fn() { bytes / 400 })
-    }
-  })
+  list.fold(images, 0, fn(sum, image) { sum + crude_image(image, clips) })
+}
+
+/// What one picture or clip adds to the crude measure of a request on
+/// `route`, before any correction.
+pub fn image_tokens(route: Route, image: types.Image) -> Int {
+  crude_image(image, route.clips)
+}
+
+fn crude_image(
+  image: types.Image,
+  clips: fn(types.Image) -> option.Option(Int),
+) -> Int {
+  let #(_, width, height, bytes) = types.image_meta(image)
+  case types.media_kind(image) {
+    types.Picture -> 20 + image_tiles(width, height)
+    _ -> 20 + option.lazy_unwrap(clips(image), fn() { bytes / 400 })
+  }
 }
 
 fn image_tiles(width: Int, height: Int) -> Int {

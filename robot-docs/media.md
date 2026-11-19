@@ -49,7 +49,7 @@ both readers together.
 
 Size estimates price a clip by how long it plays, at the rates the model's
 [media facts](#copies-a-model-takes-in) give in `types.Fidelity.tokens`: the
-shipped Gemini entries bill 32 tokens a second of audio and 70 a video frame
+shipped Gemini entries bill 32 tokens a second of audio and 66 a video frame
 (258 before Gemini 3), at the clip's frame rate or the copy's, with its sound.
 `clip.duration_ms` reads the duration from a WAV's byte rate and data size,
 FLAC's STREAMINFO, an MP4's `mvhd`, an MP3's Xing or Info frame count or its
@@ -61,7 +61,9 @@ pricer, so an estimate does not change when a copy is made. A clip with no
 duration, or for a model with no token rates, counts a token per 400 decoded
 bytes in [`size.gleam`](../packages/albedo_model/src/albedo_model/size.gleam).
 Provider usage corrects the estimate
-([compaction](compaction.md#request-preparation)).
+([compaction](compaction.md#request-preparation)). The context summary reports
+the same prices by kind as `media_tokens`
+([context inspector](context.md#request-composition)).
 
 Text that stands in for summarized media names each picture or clip with
 `compaction.media_notes`, such as
@@ -184,7 +186,7 @@ A `media` section names each part, and leaves out what the model does not have:
   "audio": { "sources": ["audio/wav"], "rate": 16000, "kbps": 32 },
   "video": { "edge": 768, "fps": 1, "audio": { "rate": 16000, "kbps": 32 } },
   "maxFps": 24,
-  "tokens": { "audioSecond": 32, "frame": 70 }
+  "tokens": { "audioSecond": 32, "frame": 66 }
 }
 ```
 
@@ -200,17 +202,21 @@ The shipped entries:
 | Entry          | Matches            | Audio copy                              | Video copy                                                                   | Tokens                        |
 | -------------- | ------------------ | --------------------------------------- | ---------------------------------------------------------------------------- | ----------------------------- |
 | `gemini-2`     | `gemini-2*` models | Any audio as mono 16 kHz MP3 at 32 kbps | H.264 MP4 at the request's frame rate or 1, within 768 px, with 16 kHz sound | 32 a second, 258 a frame      |
-| `gemini`       | `gemini-*` models  | As `gemini-2`                           | As `gemini-2`                                                                | 32 a second, 70 a frame       |
+| `gemini`       | `gemini-*` models  | As `gemini-2`                           | As `gemini-2`                                                                | 32 a second, 66 a frame       |
 | `audio-copies` | Every other model  | WAV as mono 24 kHz MP3 at 64 kbps       | None                                                                         | None, so priced by their size |
 
 Both Gemini entries take a `maxFps` of 24, the bound Google Cloud's reference
-gives `videoMetadata.fps`. Their sources are in the entries' provenance. Gemini
-reduces audio to 16 kbps and merges its channels, and samples video at 1 frame a
-second unless a request asks for another rate. Gemini 2 counts a 768 px picture
-tile as 258 tokens, so frames within that edge keep what even the high media
-resolution reads. OpenAI documents no sample rate for `input_audio`, so only a
-WAV, the lossless type it reads, is copied, at the 24 kHz its Realtime API
-takes. An MP3 may already be all the model hears.
+gives `videoMetadata.fps`. Their sources are in the entries' provenance. The
+Gemini 3 figure is measured: with no `mediaResolution` set, Antigravity's
+`gemini-3.8-flash-medium` billed 66 tokens a frame on 2026-11-18, the figure
+Google's video page gives, not the 70 of its media resolution page. The Gemini 2
+figure is documented only. Gemini reduces audio to 16 kbps and merges its
+channels, and samples video at 1 frame a second unless a request asks for
+another rate. Gemini 2 counts a 768 px picture tile as 258 tokens, so frames
+within that edge keep what even the high media resolution reads. OpenAI
+documents no sample rate for `input_audio`, so only a WAV, the lossless type it
+reads, is copied, at the 24 kHz its Realtime API takes. An MP3 may already be
+all the model hears.
 
 Override an entry by its ID, or add one, in `$ALBEDO_HOME/model-facts.json`. A
 new ID goes first, so
@@ -433,6 +439,7 @@ the clipboard names files on another machine, so only images paste there.
 ## Related pages
 
 - [All topics](README.md)
+- [Context inspector](context.md)
 - [Models](models.md)
 - [Model facts](model-facts.md)
 - [Kernel](kernel.md)

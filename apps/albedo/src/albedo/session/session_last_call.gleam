@@ -7,11 +7,13 @@
 
 import albedo/model_loop/loop
 import albedo/runtime
+import albedo/runtime/clip_cost
 import albedo/session/session_history
 import albedo/session/session_provider
 import albedo/session/session_state
 import albedo/storage/requests
 import albedo_model as types
+import albedo_model/size
 import albedo_sdk/compaction
 import albedo_sdk/extension
 import albedo_sdk/transcript
@@ -53,12 +55,23 @@ pub fn restore_context(
   state: session_state.State(message),
 ) -> #(
   session_state.State(message),
-  Option(#(types.Request, Option(compaction.Observation), types.Protocol)),
+  Option(
+    #(types.Request, Option(compaction.Observation), types.Protocol, size.Route),
+  ),
 ) {
   case rebuild(state) {
     Ok(#(state, Some(rebuilt))) -> #(
       state,
-      Some(#(rebuilt.request, rebuilt.observation, rebuilt.upstream.protocol)),
+      Some(#(
+        rebuilt.request,
+        rebuilt.observation,
+        rebuilt.upstream.protocol,
+        clip_cost.route(
+          rebuilt.upstream.endpoint,
+          rebuilt.request.model,
+          rebuilt.upstream.images,
+        ),
+      )),
     )
     Ok(#(state, None)) -> #(state, None)
     Error(_) -> #(state, None)

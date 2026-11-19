@@ -5,7 +5,13 @@
 capture(Inputs) ->
     Request = albedo_openai:request(<<"fixture">>, Inputs),
     'albedo@observation@context_snapshot':from_request(
-        {some, 1234}, <<"fixture">>, <<"responses">>, responses, Request, none
+        {some, 1234},
+        <<"fixture">>,
+        <<"responses">>,
+        responses,
+        {route, <<"">>, <<"fixture">>, fun 'albedo_model@size':by_bytes/1},
+        Request,
+        none
     ).
 
 payload(Prefix, Index, Bytes) ->

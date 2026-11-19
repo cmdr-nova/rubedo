@@ -6887,13 +6887,14 @@ fn context_read(state: State) -> #(State, context_snapshot.Snapshot) {
   {
     None, None, None ->
       case session_last_call.restore_context(state) {
-        #(state, Some(#(request, observation, protocol))) -> {
+        #(state, Some(#(request, observation, protocol, route))) -> {
           let rebuilt =
             context_snapshot.from_request(
               Some(usage.now()),
               state.info.provider,
               conversation.protocol(protocol),
               protocol,
+              route,
               request,
               observation,
             )

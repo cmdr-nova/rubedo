@@ -85,6 +85,12 @@ pub type Compaction {
   )
 }
 
+/// The crude tokens the request's pictures and clips take on its route, by
+/// kind, as sizing prices them.
+pub type Media {
+  Media(images: Int, audio: Int, video: Int)
+}
+
 pub type Snapshot {
   Pending(reason: String)
   Ready(
@@ -96,6 +102,7 @@ pub type Snapshot {
     context_window_tokens: Option(Int),
     compaction: Compaction,
     sections: List(Section),
+    media: Media,
     retained_tool_calls: List(String),
     retained_clips: List(String),
   )
@@ -236,6 +243,7 @@ fn ready(
     non_negative(context_window_tokens),
     compaction,
     sections,
+    Media(0, 0, 0),
     [],
     [],
   )
@@ -261,6 +269,7 @@ pub fn from_request(
   provider: String,
   protocol_name: String,
   protocol: types.Protocol,
+  route: size.Route,
   request: types.Request,
   observation: Option(context_size.Observation),
 ) -> Snapshot {
@@ -271,13 +280,15 @@ pub fn from_request(
         _ -> Error(Nil)
       }
     })
-  let clips =
+  let images =
     list.flat_map(request.input, fn(input) {
       case input {
         types.UserImage(_, images) | types.ToolOutput(_, _, images) -> images
         _ -> []
       }
     })
+  let clips =
+    images
     |> list.filter(fn(image) { types.media_kind(image) != types.Picture })
     |> list.map(types.image_identity)
   let sections =
@@ -299,9 +310,25 @@ pub fn from_request(
     )
   {
     Ready(..) as snapshot ->
-      Ready(..snapshot, retained_tool_calls: calls, retained_clips: clips)
+      Ready(
+        ..snapshot,
+        media: media(route, images),
+        retained_tool_calls: calls,
+        retained_clips: clips,
+      )
     pending -> pending
   }
+}
+
+fn media(route: size.Route, images: List(types.Image)) -> Media {
+  list.fold(images, Media(0, 0, 0), fn(media, image) {
+    let tokens = size.image_tokens(route, image)
+    case types.media_kind(image) {
+      types.Picture -> Media(..media, images: media.images + tokens)
+      types.Audio -> Media(..media, audio: media.audio + tokens)
+      types.Video -> Media(..media, video: media.video + tokens)
+    }
+  })
 }
 
 fn tools_section(
@@ -533,6 +560,7 @@ pub fn summary(snapshot: Snapshot) -> json.Json {
       context_window_tokens,
       compacted,
       sections,
+      media,
       _,
       _,
     ) ->
@@ -549,10 +577,19 @@ pub fn summary(snapshot: Snapshot) -> json.Json {
             #("model", json.string(model)),
             #("compaction", compaction_json(compacted)),
             #("sections", json.array(sections, section_json)),
+            #("media_tokens", media_json(media)),
           ],
         ]),
       )
   }
+}
+
+pub fn media_json(media: Media) -> json.Json {
+  json.object([
+    #("images", json.int(media.images)),
+    #("audio", json.int(media.audio)),
+    #("video", json.int(media.video)),
+  ])
 }
 
 pub type SectionPage {

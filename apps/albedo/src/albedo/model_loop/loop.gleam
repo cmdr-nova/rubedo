@@ -100,6 +100,7 @@ pub type Loop {
     record_context: fn(
       String,
       types.Protocol,
+      size.Route,
       types.Request,
       Option(compaction.Observation),
       Bool,
@@ -460,6 +461,7 @@ fn converse(
   state.record_context(
     state.profile,
     state.upstream.protocol,
+    route(state),
     request,
     prepared.observation,
     prepared.compacted,
@@ -880,6 +882,7 @@ pub fn compact(
   state.record_context(
     state.profile,
     state.upstream.protocol,
+    route(state),
     types.Request(
       ..compacted,
       options: types.Options(

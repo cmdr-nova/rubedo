@@ -154,7 +154,7 @@ fn run_case(hold_by_hook: Bool, empty_after_reset: Bool) -> #(Int, Int) {
       fn(_) { Nil },
       fn(_, _, _, _, _) { Ok(#(1, Some(1))) },
       fn(_) { Ok(1) },
-      fn(_, _, _, _, _) { Nil },
+      fn(_, _, _, _, _, _) { Nil },
       fn() {
         let assert Ok(send_steer) = process.receive(steer_pending, 100)
         process.send(steer_pending, False)
