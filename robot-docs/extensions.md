@@ -288,9 +288,10 @@ The SDK also provides these helpers.
   Albedo's own facts about models, merged by
   [`sdk/layered_table`](../packages/albedo_sdk/src/albedo_sdk/layered_table.gleam)
   from the shipped default, a remote copy, and local overrides.
-  [`sdk/context_limits`](../packages/albedo_sdk/src/albedo_sdk/context_limits.gleam)
-  and [`sdk/cache_ttl`](../packages/albedo_sdk/src/albedo_sdk/cache_ttl.gleam)
-  read its context window and prompt-cache lifetime sections. See
+  [`sdk/context_limits`](../packages/albedo_sdk/src/albedo_sdk/context_limits.gleam),
+  [`sdk/cache_ttl`](../packages/albedo_sdk/src/albedo_sdk/cache_ttl.gleam) and
+  [`sdk/media_facts`](../packages/albedo_sdk/src/albedo_sdk/media_facts.gleam)
+  read its context window, prompt-cache lifetime and clip sections. See
   [model facts](model-facts.md).
 - [`sdk/location`](../packages/albedo_sdk/src/albedo_sdk/location.gleam): Where
   a session works, a local path or `[user@]host:/path`, parsed, normalized, and

@@ -47,22 +47,21 @@ fails at the call.
 holds the two to one answer over fixtures cut from real encoder output. Change
 both readers together.
 
-Size estimates price a clip by how long it plays, at the rates its wire
-publishes in `types.Fidelity.tokens`: Gemini bills 32 tokens a second of audio
-([audio](https://ai.google.dev/gemini-api/docs/audio)) and 70 a video frame at
-default media resolution
-([media resolution](https://ai.google.dev/gemini-api/docs/generate-content/media-resolution)),
-at the clip's frame rate or 1 fps, with its sound. `clip.duration_ms` reads the
-duration from a WAV's byte rate and data size, FLAC's STREAMINFO, an MP4's
-`mvhd`, an MP3's Xing or Info frame count or its first frame's bitrate, and an
-AAC stream's ADTS frames. Ogg and WebM keep theirs where only a full parse finds
-it. [`runtime/clip_cost`](../apps/albedo/src/albedo/runtime/clip_cost.gleam)
-reads a clip's payload once per daemon to learn it and gives the loop's
-`size.Route` the pricer, so an estimate does not change when a copy is made. A
-clip with no duration, or on a wire with no published rate such as Chat
-Completions, counts a token per 400 decoded bytes in
-[`size.gleam`](../packages/albedo_model/src/albedo_model/size.gleam). Provider
-usage corrects the estimate ([compaction](compaction.md#request-preparation)).
+Size estimates price a clip by how long it plays, at the rates the model's
+[media facts](#copies-a-model-takes-in) give in `types.Fidelity.tokens`: the
+shipped Gemini entries bill 32 tokens a second of audio and 70 a video frame
+(258 before Gemini 3), at the clip's frame rate or the copy's, with its sound.
+`clip.duration_ms` reads the duration from a WAV's byte rate and data size,
+FLAC's STREAMINFO, an MP4's `mvhd`, an MP3's Xing or Info frame count or its
+first frame's bitrate, and an AAC stream's ADTS frames. Ogg and WebM keep theirs
+where only a full parse finds it.
+[`runtime/clip_cost`](../apps/albedo/src/albedo/runtime/clip_cost.gleam) reads a
+clip's payload once per daemon to learn it and gives the loop's `size.Route` the
+pricer, so an estimate does not change when a copy is made. A clip with no
+duration, or for a model with no token rates, counts a token per 400 decoded
+bytes in [`size.gleam`](../packages/albedo_model/src/albedo_model/size.gleam).
+Provider usage corrects the estimate
+([compaction](compaction.md#request-preparation)).
 
 ## Which models read clips
 
@@ -160,25 +159,58 @@ the same way and its prefix stays cached. `runtime`'s wrapper applies
 ### Copies a model takes in
 
 A clip is sent with every request after it, and a model often takes in less of
-it than the file holds. Each wire declares how much in `types.ImageLimits`
-`fidelity`, beside the types it reads:
+it than the file holds. How much is a fact about the model, not the wire, so it
+is the `media` section of the [model facts](model-facts.md), read by
+[`media_facts`](../packages/albedo_sdk/src/albedo_sdk/media_facts.gleam). A wire
+declares only what its protocol carries: the clip types in `media`, and in
+`types.ImageLimits.frame_rate` whether it can ask for a video's frame rate.
+[`runtime.upstream`](../apps/albedo/src/albedo/runtime.gleam) fills
+`types.ImageLimits.fidelity` from the first `media` entry that matches the
+profile's extension, the endpoint's host and the model, and drops its `maxFps`
+when the wire cannot send a rate. A model no entry matches is sent its clips
+whole and priced by their size. Everything after reads the fidelity from the
+limits.
 
-| Wire                               | Audio copy                              | Video copy                                                                            |
-| ---------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------- |
-| Gemini (`types.gemini_fidelity`)   | Any audio as mono 16 kHz MP3 at 32 kbps | H.264 MP4 at the request's frame rate, within 768 px, with mono 16 kHz AAC at 32 kbps |
-| Chat Completions (`chat_fidelity`) | WAV as mono 24 kHz MP3 at 64 kbps       | None                                                                                  |
-| Every other wire (`full_fidelity`) | None                                    | None                                                                                  |
+A `media` section names each part, and leaves out what the model does not have:
 
-Gemini reduces audio to 16 kbps and merges its channels
-([audio](https://ai.google.dev/gemini-api/docs/audio)), and samples video at 1
-frame a second unless a request asks for another rate
-([video](https://ai.google.dev/gemini-api/docs/video-understanding)). A Gemini 3
-frame costs 70 tokens at default media resolution and 280 at high
-([media resolution](https://ai.google.dev/gemini-api/docs/generate-content/media-resolution)).
-Gemini 2 counted a 768 px picture tile as 258, so frames at that edge keep what
-even the high setting reads. OpenAI documents no sample rate for `input_audio`,
-so only a WAV, the lossless type it reads, is copied, at the 24 kHz its Realtime
-API takes. An MP3 may already be all the model hears.
+```json
+{
+  "audio": { "sources": ["audio/wav"], "rate": 16000, "kbps": 32 },
+  "video": { "edge": 768, "fps": 1, "audio": { "rate": 16000, "kbps": 32 } },
+  "maxFps": 24,
+  "tokens": { "audioSecond": 32, "frame": 70 }
+}
+```
+
+- `audio`: the clip types copied, and the copy's sample rate in hertz and
+  bitrate in kbps.
+- `video`: the copy's longest edge in pixels, its frame rate when the request
+  asks for none, and its sound.
+- `maxFps`: the fastest rate a request may ask the model to sample a video at.
+- `tokens`: what a second of audio and a video frame cost.
+
+The shipped entries:
+
+| Entry          | Matches            | Audio copy                              | Video copy                                                                   | Tokens                        |
+| -------------- | ------------------ | --------------------------------------- | ---------------------------------------------------------------------------- | ----------------------------- |
+| `gemini-2`     | `gemini-2*` models | Any audio as mono 16 kHz MP3 at 32 kbps | H.264 MP4 at the request's frame rate or 1, within 768 px, with 16 kHz sound | 32 a second, 258 a frame      |
+| `gemini`       | `gemini-*` models  | As `gemini-2`                           | As `gemini-2`                                                                | 32 a second, 70 a frame       |
+| `audio-copies` | Every other model  | WAV as mono 24 kHz MP3 at 64 kbps       | None                                                                         | None, so priced by their size |
+
+Both Gemini entries take a `maxFps` of 24, the bound Google Cloud's reference
+gives `videoMetadata.fps`. Their sources are in the entries' provenance. Gemini
+reduces audio to 16 kbps and merges its channels, and samples video at 1 frame a
+second unless a request asks for another rate. Gemini 2 counts a 768 px picture
+tile as 258 tokens, so frames within that edge keep what even the high media
+resolution reads. OpenAI documents no sample rate for `input_audio`, so only a
+WAV, the lossless type it reads, is copied, at the 24 kHz its Realtime API
+takes. An MP3 may already be all the model hears.
+
+Override an entry by its ID, or add one, in `$ALBEDO_HOME/model-facts.json`. A
+new ID goes first, so
+`{"id": "mine", "match": {"model": "gemini-3*"}, "media": {...}}` changes what
+Gemini 3 models get from the next request. A changed copy has a new profile, so
+its clips are encoded again once.
 
 [`runtime/media_copies`](../apps/albedo/src/albedo/runtime/media_copies.gleam)
 swaps each clip for its copy in `runtime`'s request wrapper, after the type gate
@@ -186,12 +218,13 @@ and before the budget, so every request to the upstream carries the same clips,
 and the budget counts what is sent. A route's `count` is not asked about a
 request that carries clips: each sizing would upload them again, so the usage
 earlier requests reported and the estimate size it instead. A clip of at least
-256 KiB is copied when its wire names a copy for it and reads the copy's type.
-The copy is used only when it is a valid clip of the planned type at most three
-quarters of the original's size. The message that carries it gains a note, such
-as `[1 clip(s) sent re-encoded as 16 kHz mono MP3]`. The transcript, history
-reads, the history image route and stored rows keep the original, so a session
-that switches to a model that takes more sends the original again.
+256 KiB is copied when its model's facts name a copy for it and its wire reads
+the copy's type. The copy is used only when it is a valid clip of the planned
+type at most three quarters of the original's size. The message that carries it
+gains a note, such as `[1 clip(s) sent re-encoded as 16 kHz mono MP3]`. The
+transcript, history reads, the history image route and stored rows keep the
+original, so a session that switches to a model that takes more sends the
+original again.
 
 Copies are kept in `image_copies`, keyed by the original payload's hash and a
 profile naming the encoder version and its bounds, such as `1:mp3:16000:32`. The
@@ -282,13 +315,14 @@ have left for clips as `clip_room` ([the clip budget](#the-clip-budget)).
 
 `show_media(..., fps=N)`, `rem.show_media(path, fps=N)` and
 `api.attach_media(data, fps)` ask the model to sample the call's videos at `N`
-frames a second. A wire that can ask declares its bound as
-`types.Fidelity.max_fps`: the Gemini wires (Vertex, Antigravity's Gemini models
-and OpenCode Go's Gemini route) declare 24, the bound Google Cloud's reference
-gives `videoMetadata.fps`. Every other wire declares none. The daemon sends the
-bound in each `execute` message as `max_fps`. The call raises, attaching
-nothing, when the model takes no rate, when `N` is not above 0 or is past the
-bound, or when any item of the call is a picture or audio.
+frames a second. The bound is `types.Fidelity.max_fps`, the `maxFps` of the
+model's [media facts](#copies-a-model-takes-in), kept only on a wire whose
+`types.ImageLimits.frame_rate` says it can ask: the Gemini wires (Vertex,
+Antigravity's Gemini models and OpenCode Go's Gemini route). Every other wire
+has none. The daemon sends the bound in each `execute` message as `max_fps`. The
+call raises, attaching nothing, when the model takes no rate, when `N` is not
+above 0 or is past the bound, or when any item of the call is a picture or
+audio.
 
 The rate travels with the clip: a base64 result entry is
 `{"data": base64, "fps": N}` and a raw part's is `{"clip": digest, "fps": N}`,
@@ -394,6 +428,7 @@ the clipboard names files on another machine, so only images paste there.
 
 - [All topics](README.md)
 - [Models](models.md)
+- [Model facts](model-facts.md)
 - [Kernel](kernel.md)
 - [Migrations](migrations.md)
 - [Web client](web.md)

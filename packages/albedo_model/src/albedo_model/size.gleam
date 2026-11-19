@@ -180,8 +180,8 @@ const settled = 3
 const prior = 1500
 
 /// The route a correction is learned for: where the requests go, and the
-/// model that reads them. `clips` prices a clip in tokens where the route's
-/// wire publishes a rate; a clip it does not price is measured by its bytes.
+/// model that reads them. `clips` prices a clip in tokens where the model's
+/// facts give a rate; a clip it does not price is measured by its bytes.
 pub type Route {
   Route(
     endpoint: String,

@@ -121,6 +121,7 @@ fn resolve(
       types.anthropic_images.max_images,
       types.anthropic_vision,
       [],
+      False,
       types.full_fidelity,
     ),
     output: extension.NoCeiling,

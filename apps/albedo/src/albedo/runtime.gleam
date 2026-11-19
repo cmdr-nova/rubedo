@@ -39,6 +39,7 @@ import albedo_sdk/extension
 import albedo_sdk/follow
 import albedo_sdk/hook
 import albedo_sdk/key_environment.{type KeyEnvironment}
+import albedo_sdk/media_facts
 import albedo_sdk/oauth
 import albedo_sdk/profiles as configuration
 import albedo_sdk/settings
@@ -2634,6 +2635,12 @@ pub fn upstream(
           info,
           upstream.images.media,
           upstream.endpoint <> "\n" <> model,
+        ),
+        fidelity: media_facts.fidelity(
+          provider,
+          upstream.endpoint,
+          model,
+          upstream.images.frame_rate,
         ),
       ),
     )

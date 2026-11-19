@@ -224,6 +224,7 @@ fn resolve(
             Some(20),
             types.anthropic_vision,
             [],
+            False,
             types.full_fidelity,
           )
         _ -> types.anthropic_images

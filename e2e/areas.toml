@@ -890,6 +890,7 @@
   "context_test.py",
   "media_input_test.py",
 ]
+"packages/albedo_sdk/src/albedo_sdk/media_facts.gleam" = ["media_input_test.py"]
 "apps/albedo/priv/model-facts.json" = [
   "cache_ttl_test.py",
   "media_input_test.py",

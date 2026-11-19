@@ -303,7 +303,8 @@ fn upstream(
           None,
           types.gemini_vision,
           types.gemini_clips,
-          types.gemini_fidelity,
+          True,
+          types.full_fidelity,
         )
       family.GptOss ->
         types.ImageLimits(
@@ -311,6 +312,7 @@ fn upstream(
           None,
           types.openai_vision,
           [],
+          False,
           types.full_fidelity,
         )
     },

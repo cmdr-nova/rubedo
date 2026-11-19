@@ -10,6 +10,10 @@ host, and model, and carries one or more sections:
 - `context`: a default context window, read by
   [`context_limits`](../packages/albedo_sdk/src/albedo_sdk/context_limits.gleam).
   See [context windows](#context-windows).
+- `media`: the copies a model is sent of a long clip, the fastest frame rate it
+  samples, and what a clip costs, read by
+  [`media_facts`](../packages/albedo_sdk/src/albedo_sdk/media_facts.gleam). See
+  [copies a model takes in](media.md#copies-a-model-takes-in).
 
 [`model_facts`](../packages/albedo_sdk/src/albedo_sdk/model_facts.gleam) owns
 the layers, the merge, matching, and the remote copy. Each section's module owns
@@ -74,12 +78,13 @@ background refresh. When `modelFacts` is absent or `null`, the `cacheTtl`
 section from before this table is read in its place, with the same fields. A URL
 it names that serves the old cache table still works.
 
-Reading the cache section (`cache_ttl.table`) starts a background refresh of a
-stale copy. Context lookups do not, since every catalog answer makes one.
-`model_facts.reload`, which `/reload` runs, fetches the copy now and reports a
-failure. A failed fetch keeps the previous copy. A fetched body is committed
-only when it is valid JSON that passes the layer check. A successful replacement
-invalidates every section's caches even if the file revision appears unchanged.
+Reading the cache section (`cache_ttl.table`) or a model's media facts
+(`media_facts.fidelity`) starts a background refresh of a stale copy. Context
+lookups do not, since every catalog answer makes one. `model_facts.reload`,
+which `/reload` runs, fetches the copy now and reports a failure. A failed fetch
+keeps the previous copy. A fetched body is committed only when it is valid JSON
+that passes the layer check. A successful replacement invalidates every
+section's caches even if the file revision appears unchanged.
 [`sdk/cached_fetch`](../packages/albedo_sdk/src/albedo_sdk/cached_fetch.gleam)
 does the fetch.
 
@@ -102,5 +107,6 @@ context entries.
 
 - [All topics](README.md)
 - [Prompt cache TTL table](cache-ttl.md)
+- [Audio and video input](media.md)
 - [Models](models.md)
 - [Change guidance](contributing.md)

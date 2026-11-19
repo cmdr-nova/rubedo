@@ -106,7 +106,7 @@ fn resolve(
       types.ImageLimits(
         ..types.any_images,
         media: wire.media(context.model),
-        fidelity: wire.fidelity(context.model),
+        frame_rate: wire.frame_rate(context.model),
       ),
     )
   // Claude models are served on the Messages route, which caches only the

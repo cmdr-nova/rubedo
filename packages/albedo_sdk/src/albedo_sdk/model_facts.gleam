@@ -88,6 +88,17 @@ pub fn first(
   |> option.from_result
 }
 
+/// A whole number above 0; `expected` says what it counts.
+pub fn positive(expected: String) -> decode.Decoder(Int) {
+  decode.int
+  |> decode.then(fn(value) {
+    case value > 0 {
+      True -> decode.success(value)
+      False -> decode.failure(0, expected)
+    }
+  })
+}
+
 /// The host an entry's `host` patterns are matched against.
 pub fn host(endpoint: String) -> String {
   case uri.parse(endpoint) {

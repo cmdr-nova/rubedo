@@ -79,12 +79,17 @@ const max_image_pixels = 40_000_000
 /// provider applies as a conversation grows, not the one for a lone image.
 /// `max_images` is how many one request may carry, when the provider says.
 /// `vision` is what a renderer needs to size images for the provider.
+/// `media` is the clip types the wire carries, and `frame_rate` whether it
+/// can ask the model to sample a video at a rate. `fidelity` is what the
+/// model takes in of a clip: a wire leaves it `full_fidelity`, and
+/// `runtime.upstream` fills it from the model facts.
 pub type ImageLimits {
   ImageLimits(
     max_edge: Int,
     max_images: Option(Int),
     vision: VisionProfile,
     media: List(String),
+    frame_rate: Bool,
     fidelity: Fidelity,
   )
 }
@@ -111,26 +116,8 @@ pub type VideoCopy {
   VideoCopy(edge: Int, fps: Float, audio: AudioCopy)
 }
 
-/// unmeasured wires get this too and send their clips whole.
+/// a model the model facts do not describe is sent its clips whole.
 pub const full_fidelity = Fidelity(None, None, None, None)
-
-/// 16 kHz mono at 32 kbps keeps all the audio gemini hears, and 768 px frames
-/// keep what even gemini's high media resolution reads.
-pub const gemini_fidelity =
-  Fidelity(
-    Some(AudioCopy(gemini_audio_sources, 16_000, 32)),
-    Some(VideoCopy(768, 1.0, AudioCopy([], 16_000, 32))),
-    Some(24.0),
-    Some(ClipTokens(audio: 32, frame: 70)),
-  )
-
-const gemini_audio_sources = [
-  "audio/wav", "audio/mpeg", "audio/aac", "audio/flac", "audio/ogg", "audio/mp4",
-]
-
-/// openai gives no sample rate for input_audio. copies use 24 kHz.
-pub const chat_fidelity =
-  Fidelity(Some(AudioCopy(["audio/wav"], 24_000, 64)), None, None, None)
 
 /// How a provider reads and carries images, beyond what it refuses:
 /// `geometry` is the vision stack whose glyph legibility frames are sized for,
@@ -161,7 +148,7 @@ pub const gemini_vision = VisionProfile(GeminiGeometry, False, 200)
 /// The bounds albedo itself validates images against, for a provider that
 /// states none of its own.
 pub const any_images =
-  ImageLimits(max_image_edge, None, default_vision, [], full_fidelity)
+  ImageLimits(max_image_edge, None, default_vision, [], False, full_fidelity)
 
 /// Anthropic takes an 8000px image alone, but once a request carries more
 /// than 20 images every one of them, old turns and tool results included,
@@ -174,6 +161,7 @@ pub const anthropic_images =
     max_images: Some(100),
     vision: anthropic_vision,
     media: [],
+    frame_rate: False,
     fidelity: full_fidelity,
   )
 

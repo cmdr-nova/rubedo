@@ -431,6 +431,95 @@
       "source": "https://hyper.charm.land/docs/models.html",
       "note": "Gateway with no caching docs. Placeholder until measured.",
       "checked": "2026-09-28"
+    },
+    {
+      "id": "gemini-2",
+      "match": {
+        "model": "gemini-2*"
+      },
+      "media": {
+        "audio": {
+          "sources": [
+            "audio/wav",
+            "audio/mpeg",
+            "audio/aac",
+            "audio/flac",
+            "audio/ogg",
+            "audio/mp4"
+          ],
+          "rate": 16000,
+          "kbps": 32
+        },
+        "video": {
+          "edge": 768,
+          "fps": 1,
+          "audio": {
+            "rate": 16000,
+            "kbps": 32
+          }
+        },
+        "maxFps": 24,
+        "tokens": {
+          "audioSecond": 32,
+          "frame": 258
+        }
+      },
+      "evidence": "documented",
+      "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/capabilities/video-understanding",
+      "note": "Documented only, not measured: Google gives models before Gemini 3 258 tokens a video frame at default media resolution (66 at low), on this page and on https://ai.google.dev/gemini-api/docs/video-understanding, and 32 tokens a second of audio (https://ai.google.dev/gemini-api/docs/audio). Gemini reduces audio to 16 kbps mono, so 16 kHz MP3 at 32 kbps keeps all it hears, and samples video at 1 fps unless a request asks; Google Cloud's reference takes a videoMetadata.fps of at most 24. A 768 px picture tile counts as 258, so frames within 768 px keep what the model reads.",
+      "checked": "2026-11-19"
+    },
+    {
+      "id": "gemini",
+      "match": {
+        "model": "gemini-*"
+      },
+      "media": {
+        "audio": {
+          "sources": [
+            "audio/wav",
+            "audio/mpeg",
+            "audio/aac",
+            "audio/flac",
+            "audio/ogg",
+            "audio/mp4"
+          ],
+          "rate": 16000,
+          "kbps": 32
+        },
+        "video": {
+          "edge": 768,
+          "fps": 1,
+          "audio": {
+            "rate": 16000,
+            "kbps": 32
+          }
+        },
+        "maxFps": 24,
+        "tokens": {
+          "audioSecond": 32,
+          "frame": 66
+        }
+      },
+      "evidence": "measured",
+      "source": "provider_requests: antigravity gemini-3.8-flash-medium (streamGenerateContent), a 4 s 320x180 H.264 video with no sound and \"Say ok.\", 2026-11-18",
+      "note": "Gemini 3 and later bill a video frame at 66 tokens with no mediaResolution set: the measurement read 268 prompt tokens at the default 1 fps, 2644 at fps 10 and 136 at fps 0.5 (4x66+4, 40x66+4, 2x66+4). That matches the 66 on https://ai.google.dev/gemini-api/docs/video-understanding, not the 70 the media resolution page gives. A second of audio is 32 tokens (https://ai.google.dev/gemini-api/docs/audio). Copies as for Gemini 2: 16 kHz mono MP3 at 32 kbps, video within 768 px at 1 fps unless a request asks, and a videoMetadata.fps of at most 24.",
+      "checked": "2026-11-18"
+    },
+    {
+      "id": "audio-copies",
+      "match": {},
+      "media": {
+        "audio": {
+          "sources": ["audio/wav"],
+          "rate": 24000,
+          "kbps": 64
+        }
+      },
+      "evidence": "implemented",
+      "source": "https://platform.openai.com/docs/guides/audio",
+      "note": "Every other model that hears: OpenAI documents no sample rate for Chat Completions input_audio, so only a WAV, the lossless type it reads, is copied, at the 24 kHz its Realtime API takes. An MP3 may already be all the model hears. No token rates are published, so clips are priced by their size.",
+      "checked": "2026-11-19"
     }
   ]
 }

@@ -249,7 +249,7 @@ fn tiers_decoder() -> decode.Decoder(List(Tier)) {
 fn tier_decoder() -> decode.Decoder(Tier) {
   use seconds <- decode.field(
     "seconds",
-    positive_int("a positive number of seconds"),
+    model_facts.positive("a positive number of seconds"),
   )
   use write <- decode.optional_field(
     "write",
@@ -262,7 +262,7 @@ fn tier_decoder() -> decode.Decoder(Tier) {
 fn survival_decoder() -> decode.Decoder(Survival) {
   use typical <- decode.field(
     "typical",
-    positive_int("a positive number of seconds"),
+    model_facts.positive("a positive number of seconds"),
   )
   use max <- decode.optional_field("max", None, decode.optional(decode.int))
   decode.success(Survival(typical, max))
@@ -274,16 +274,6 @@ fn multiplier() -> decode.Decoder(Float) {
     case value >. 0.0 {
       True -> decode.success(value)
       False -> decode.failure(0.0, "a positive multiplier")
-    }
-  })
-}
-
-fn positive_int(expected: String) -> decode.Decoder(Int) {
-  decode.int
-  |> decode.then(fn(value) {
-    case value > 0 {
-      True -> decode.success(value)
-      False -> decode.failure(0, expected)
     }
   })
 }

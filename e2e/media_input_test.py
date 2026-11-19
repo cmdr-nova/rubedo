@@ -654,6 +654,66 @@ class MediaInputTests(unittest.TestCase):
         with sqlite3.connect(app.home / "albedo.sqlite") as db:
             self.assertEqual(db.execute(copies).fetchall(), [])
 
+    def facts(self, app: Albedo, *entries: dict) -> None:
+        """A local model-facts.json of `entries`, gone once the test ends."""
+        path = app.home / "model-facts.json"
+        path.write_text(json.dumps({"entries": list(entries)}))
+        self.addCleanup(path.unlink, missing_ok=True)
+
+    def test_a_local_model_fact_changes_the_copy_a_model_is_sent(self) -> None:
+        app, provider = self.start(GEMINI, lambda request: text("ok"))
+        self.facts(
+            app,
+            {
+                "id": "fixture-hearing",
+                "match": {"model": GEMINI},
+                "media": {
+                    "audio": {"sources": ["audio/wav"], "rate": 22000, "kbps": 48}
+                },
+            },
+        )
+        self.encodes(app, "mp3", mp3(3))
+        session = app.session()
+        self.attach(app, session, "audio/wav", SPOKEN_WAV_DATA).close()
+        app.idle(session)
+        sent = asking(provider, "listen")[-1]
+        self.assertIn(
+            "[1 clip(s) sent re-encoded as 22 kHz mono MP3]", json.dumps(sent)
+        )
+        [run] = self.encoded(app)
+        self.assertIn("-ac 1 -ar 22000 -c:a libmp3lame -b:a 48k", run)
+
+    def test_a_wire_without_frame_rates_drops_the_models_bound(self) -> None:
+        show = f"import base64\nshow_media(base64.b64decode({WEBM_DATA!r}), fps=5)"
+        app, provider = self.start(
+            GEMINI,
+            lambda request: text("done") if answered(request) else python(show),
+        )
+        self.facts(
+            app,
+            {"id": "fixture-slow", "match": {"model": GEMINI}, "media": {"maxFps": 2}},
+            {"id": "fixture-chat", "match": {"model": CHAT}, "media": {"maxFps": 24}},
+        )
+        session = app.session()
+        app.prompt(session, "on gemini").close()
+        app.idle(session)
+        self.assertIn(
+            "this model samples a video at 2 fps at most, not 5",
+            json.dumps(asking(provider, "on gemini")[-1]),
+        )
+
+        self.use(app, session, CHAT)
+        show = f"import base64\nshow_media(base64.b64decode({WAV_DATA!r}), fps=1)"
+        provider.script = lambda request: (
+            text("done") if request["messages"][-1]["role"] == "tool" else python(show)
+        )
+        app.prompt(session, "on chat").close()
+        app.idle(session)
+        self.assertIn(
+            "ValueError: this model takes no fps for a video",
+            json.dumps(asking(provider, "on chat")[-1]),
+        )
+
     def test_a_copy_finished_after_its_clip_is_deleted_is_not_kept(self) -> None:
         app, provider = self.start(GEMINI, lambda request: text("ok"))
         self.encodes(app, "mp3", mp3(3))

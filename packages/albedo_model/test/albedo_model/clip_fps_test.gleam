@@ -7,11 +7,21 @@ fn video() -> types.Image {
   image
 }
 
+/// gemini 3's rates from the shipped model facts
+const gemini =
+  types.Fidelity(
+    Some(types.AudioCopy(["audio/wav"], 16_000, 32)),
+    Some(types.VideoCopy(768, 1.0, types.AudioCopy([], 16_000, 32))),
+    Some(24.0),
+    Some(types.ClipTokens(audio: 32, frame: 66)),
+  )
+
 fn limits(max_fps: option.Option(Float)) -> types.ImageLimits {
   types.ImageLimits(
     ..types.any_images,
     media: types.gemini_clips,
-    fidelity: types.Fidelity(..types.gemini_fidelity, max_fps:),
+    frame_rate: True,
+    fidelity: types.Fidelity(..gemini, max_fps:),
   )
 }
 
@@ -57,15 +67,15 @@ pub fn a_stored_rate_is_capped_or_dropped_with_a_note_test() -> Nil {
     == "out\n[1 video sent without its 20 fps: this model samples at its own rate]"
 }
 
-pub fn a_clip_costs_its_seconds_at_the_wire_rate_test() -> Nil {
+pub fn a_clip_costs_its_seconds_at_the_models_rate_test() -> Nil {
   let assert Ok(audio) =
     types.stored_image("audio/wav", "a", 8, fn() { Error(Nil) }, 0, 0, 6)
   let assert Ok(sampled) = types.with_fps(video(), Some(5.0))
-  let gemini = types.gemini_fidelity
   assert types.clip_tokens(gemini, audio, 1500) == Some(48)
   // one frame a second, and the part of a second left over gets one too
-  assert types.clip_tokens(gemini, video(), 1500) == Some(48 + 2 * 70)
-  assert types.clip_tokens(gemini, sampled, 1500) == Some(48 + 8 * 70)
-  assert types.clip_tokens(types.chat_fidelity, audio, 1500) == None
+  assert types.clip_tokens(gemini, video(), 1500) == Some(48 + 2 * 66)
+  assert types.clip_tokens(gemini, sampled, 1500) == Some(48 + 8 * 66)
+  let unpriced = types.Fidelity(..gemini, tokens: None)
+  assert types.clip_tokens(unpriced, audio, 1500) == None
   assert types.clip_tokens(types.full_fidelity, video(), 1500) == None
 }

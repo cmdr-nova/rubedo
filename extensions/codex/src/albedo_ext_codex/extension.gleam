@@ -267,6 +267,7 @@ fn resolve(
         None,
         types.openai_vision,
         [],
+        False,
         types.full_fidelity,
       ),
     )

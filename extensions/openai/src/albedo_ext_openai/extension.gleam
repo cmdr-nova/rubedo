@@ -155,10 +155,8 @@ fn resolve(
           types.ChatCompletions -> types.chat_audio
           types.Responses -> []
         },
-        case connection.client.protocol {
-          types.ChatCompletions -> types.chat_fidelity
-          types.Responses -> types.full_fidelity
-        },
+        False,
+        types.full_fidelity,
       ),
       output: output_ceiling(connection.client.base_url),
       count: case connection.client.protocol {

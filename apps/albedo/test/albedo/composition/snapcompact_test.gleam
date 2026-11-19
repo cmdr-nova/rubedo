@@ -42,6 +42,7 @@ pub fn a_full_frame_renders_inside_the_provider_edge_test() -> Nil {
       max_images: None,
       vision: types.default_vision,
       media: [],
+      frame_rate: False,
       fidelity: types.full_fidelity,
     )
   use model <- list.each(["gemini-3-pro", "gpt-5", "claude-opus-5-5"])

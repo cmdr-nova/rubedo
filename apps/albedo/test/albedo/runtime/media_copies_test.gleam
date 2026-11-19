@@ -10,6 +10,7 @@ import gleam/bit_array
 import gleam/erlang/process
 import gleam/int
 import gleam/list
+import gleam/option.{Some}
 import gleam/string
 import sqlight
 
@@ -148,7 +149,10 @@ fn hear_clip(ledger: store.Store, samples: Int) -> List(types.Input) {
     types.ImageLimits(
       ..types.any_images,
       media: types.gemini_clips,
-      fidelity: types.gemini_fidelity,
+      fidelity: types.Fidelity(
+        ..types.full_fidelity,
+        audio: Some(types.AudioCopy(["audio/wav"], 16_000, 32)),
+      ),
     )
   media_copies.apply(ledger, limits, [types.UserImage("hear", [clip(samples)])])
 }
