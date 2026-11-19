@@ -11,6 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 import ctypes
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -96,6 +97,19 @@ class OutboxTest(unittest.TestCase):
         self.assertEqual(book.external_jobs, [item])
         book.observe({"type": "jobs", "live": 0, "awaited": 0})
         self.assertEqual(book.external_jobs, [])
+
+
+class DeepFrameTest(unittest.TestCase):
+    def test_a_frame_nested_past_the_reader_is_refused_as_invalid(self):
+        """A host reply holding deeply nested data is valid JSON the daemon
+        writes, but Python's reader recurses on it. Its RecursionError would
+        escape the session, which handles only the errors of a bad stream."""
+        depth = 100_000
+        data = b'{"seq":1,"ack":0,"frame":{"type":"reply","id":"r","value":'
+        data += b'{"ok":true,"value":' + b"[" * depth + b"]" * depth + b"}}}"
+        stream = io.BytesIO(struct.pack(">I", len(data)) + data)
+        with self.assertRaises(ValueError):
+            albedo_link.read_frame(stream.read)
 
 
 class SocketLinkTest(unittest.TestCase):
