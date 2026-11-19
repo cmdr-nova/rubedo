@@ -215,10 +215,11 @@ preparation after the strategy commits.
 ## Image retention
 
 [`images.elide_evicted`](../apps/albedo/src/albedo/storage/images.gleam) can
-replace evicted tool-output images with a marker while retaining their text.
-Unreferenced payloads are then released. User uploads are excluded from that
-cleanup. The same module implements age-based tool-image expiry, and runs the
-payload reads and inserts that
+replace evicted tool-output images with a marker while retaining their text. A
+fit row scaled from a picture no row of the session shows any more becomes its
+note. Unreferenced payloads, scaled copies included, are then released. User
+uploads are excluded from that cleanup. The same module implements age-based
+tool-image expiry, and runs the payload reads and inserts that
 [`sdk/images`](../packages/albedo_sdk/src/albedo_sdk/images.gleam) exposes
 ([core table operations](extensions.md#core-table-operations)). A transcript row
 or a saved summary does not guarantee continued access to an image payload.

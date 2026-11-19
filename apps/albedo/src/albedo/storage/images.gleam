@@ -395,11 +395,29 @@ fn elide_rows(
       elide_cell(db, row.1)
     }),
   )
-  use _ <- result.try(release(
-    db,
-    list.flat_map(evicted, fn(row) { row.3 }) |> list.unique,
-  ))
+  let hashes = list.flat_map(evicted, fn(row) { row.3 }) |> list.unique
+  use gone <- result.try(not_shown(db, session, hashes))
+  use fitted <- result.try(unfit(db, session, gone))
+  use _ <- result.try(release(db, list.append(hashes, fitted.1)))
   Ok(list.length(evicted))
+}
+
+/// Which of `hashes` no row of the session's history shows any more, so a
+/// fit made from one has nothing left to stand in for.
+fn not_shown(
+  db: sqlight.Connection,
+  session: String,
+  hashes: List(String),
+) -> Result(List(String), String) {
+  use <- bool.guard(hashes == [], Ok([]))
+  use rows <- result.map(store.rows(
+    db,
+    "SELECT payload FROM transcript WHERE session=? AND instr(payload,CAST('stored_data' AS BLOB))>0 AND row_class IS NOT 'image_fit'",
+    [sqlight.text(session)],
+    decode.field(0, decode.bit_array, decode.success),
+  ))
+  let shown = image_codec.referenced(rows, hashes)
+  list.filter(hashes, fn(hash) { !list.contains(shown, hash) })
 }
 
 /// Where a session's history shows one stored picture or clip: the

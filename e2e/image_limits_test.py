@@ -456,6 +456,74 @@ print('byte overflow preserved')
             self.assertEqual(fit_rows(app, session), [])
             self.assertEqual(stored(app, scaled | {source}), set())
 
+    def test_an_evicted_tool_image_takes_its_fit_with_it(self):
+        shown, shown_hash = unique_wide(17)
+        uploaded, uploaded_hash = unique_wide(19)
+
+        def reply(request):
+            body = json.dumps(request)
+            if "<newly-evicted-history>" in body:
+                return text("older conversation summary")
+            if request["input"][-1].get("type") == "function_call_output":
+                return text("done")
+            prompts = [
+                item.get("content")
+                for item in request["input"]
+                if item.get("role") == "user"
+                and not harness.has_note(json.dumps(item.get("content")))
+            ]
+            if harness.strip_timestamp(prompts[-1]) == "show":
+                return python(
+                    "import base64\nshow_image("
+                    + ", ".join(
+                        f"base64.b64decode({data!r})" for data in (shown, uploaded)
+                    )
+                    + ")"
+                )
+            return text("ok")
+
+        provider = Provider(reply)
+        self.addCleanup(provider.close)
+        profile = {
+            "baseUrl": provider.url,
+            "apiKey": "fixture-key",
+            "model": "fixture-model",
+            "protocol": "responses",
+        }
+        loose, strict = f"loose-{provider.route}", f"strict-{provider.route}"
+        with Albedo(
+            provider,
+            protocol="responses",
+            providers={loose: profile, strict: dict(profile, imageEdge=1000)},
+        ) as app:
+            session = app.session()
+            app.api(
+                f"/sessions/{session}/inputs/{operation_id()}",
+                {
+                    "kind": "message",
+                    "text": "keep this upload",
+                    "images": [{"mime_type": "image/png", "data": uploaded}],
+                },
+                method="PUT",
+            ).close()
+            app.idle(session)
+            app.prompt(session, "show").close()
+            app.idle(session)
+            switch(app, session, strict)
+            for words in ("fit them", "second", "third", "fourth"):
+                app.prompt(session, words).close()
+                app.idle(session)
+            fits = fit_rows(app, session)
+            self.assertEqual(len(fits), 2)
+            [shown_fit] = [fit for fit in fits if shown_hash in fit]
+            [kept_fit] = [fit for fit in fits if uploaded_hash in fit]
+
+            self.assertEqual(app.compact(session, {})["state"], "compacted")
+            app.idle(session)
+            self.assertEqual(fit_rows(app, session), [kept_fit])
+            self.assertEqual(stored(app, shown_fit), set())
+            self.assertEqual(stored(app, kept_fit), kept_fit)
+
     def test_an_image_cut_short_is_refused_where_it_is_attached(self):
         # A PNG cut off by a capped read kept a readable header, so it was
         # attached, and every later request carried an image the provider
