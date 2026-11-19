@@ -10,3 +10,8 @@ dependencies = [
 
 [tool.uv]
 package = false
+
+# Test-only packages: the development shell's Python has them, the shipped
+# kernel environment does not (python/package.nix).
+[dependency-groups]
+test = ["hypothesis>=6"]

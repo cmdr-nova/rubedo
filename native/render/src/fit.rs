@@ -204,6 +204,36 @@ fn scaled(width: u32, height: u32, edge: u32) -> (u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(crate::property::config(256))]
+
+        // An image larger than the edge shrinks so its longer side lands on
+        // the edge, keeps its aspect within rounding, and never loses a side.
+        #[test]
+        fn scaled_fits_the_longer_side_to_the_edge(
+            width in 1u32..20_000,
+            height in 1u32..20_000,
+            edge in 1u32..20_000,
+        ) {
+            let (w, h) = scaled(width, height, edge);
+            let longer = width.max(height);
+            prop_assert_eq!(w.max(h), longer.min(edge));
+            prop_assert!(w >= 1 && h >= 1);
+            if longer <= edge {
+                prop_assert_eq!((w, h), (width, height));
+            } else {
+                // w / edge differs from width / longer by at most half a pixel.
+                let exact = |side: u32, got: u32| {
+                    (got as i64 * longer as i64 - side as i64 * edge as i64).abs() * 2
+                        <= longer as i64
+                        || got == 1
+                };
+                prop_assert!(exact(width, w) && exact(height, h));
+            }
+        }
+    }
 
     #[test]
     fn the_longer_edge_lands_on_the_limit() {

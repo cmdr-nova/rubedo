@@ -105,6 +105,8 @@ aws_sigv4 = { path = "../../packages/aws_sigv4" }
 
 [dev_dependencies]
 gleeunit = ">= 1.0.0 and < 2.0.0"
+qcheck = ">= 1.0.5 and < 2.0.0"
+albedo_property = { path = "../../packages/albedo_property" }
 
 # Commit lint profile. See robot-docs/gleam-lint.md for review and audit modes.
 [tools.glinter]

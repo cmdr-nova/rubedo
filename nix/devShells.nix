@@ -10,7 +10,9 @@ _: {
     devShells.default = pkgs.mkShell {
       UV_TEST_WHEELS = config.packages.albedo-kernel-python.testWheels;
       packages =
-        [config.packages.albedo-kernel-python]
+        # The test environment comes first, so `python3` is the one with the
+        # test-only packages. The kernel environment keeps its role aliases.
+        [config.packages.albedo-kernel-python-test config.packages.albedo-kernel-python]
         ++ (with pkgs; [
           go
           gopls

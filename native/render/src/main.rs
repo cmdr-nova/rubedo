@@ -27,6 +27,8 @@ mod fit;
 mod grid;
 mod highlight;
 mod layout;
+#[cfg(test)]
+mod property;
 mod raster;
 
 use highlight::{Colors, Language};

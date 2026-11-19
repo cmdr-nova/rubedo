@@ -1,0 +1,17 @@
+name = "albedo_property"
+version = "0.1.0"
+description = "Run qcheck properties under the repository's seed and budget convention: a fixed gate seed, ALBEDO_PROPERTY_SEED and ALBEDO_PROPERTY_CASES overrides, and the seed printed with every failure"
+# The albedo repository's licence; see robot-docs/workspace-packages.md.
+licences = ["AGPL-3.0-only"]
+gleam = ">= 1.19.0"
+target = "erlang"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+gleam_erlang = ">= 1.3.0 and < 2.0.0"
+qcheck = ">= 1.0.5 and < 2.0.0"
+albedo_env = { path = "../albedo_env" }
+albedo_protect = { path = "../albedo_protect" }
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"
