@@ -2500,6 +2500,17 @@ pub fn handle_frame(received: kernel_frame.Frame, state: State) -> State {
         False, False ->
           case link_call(state, id) {
             link.Answered -> state
+            // It ran, but its reply is gone: fail it rather than run it twice
+            // or leave the cell waiting for an answer that never comes.
+            link.Dropped ->
+              host_reply(
+                id,
+                wire.failed_reply(
+                  "unknown",
+                  "this call's reply was dropped while the kernel was detached; its outcome is unknown",
+                ),
+                state,
+              )
             link.Unknown ->
               host_reply(
                 id,

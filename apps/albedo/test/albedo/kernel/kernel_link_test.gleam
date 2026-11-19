@@ -75,6 +75,36 @@ pub fn the_replay_limit_counts_utf8_bytes_test() -> Nil {
   store.close(ledger)
 }
 
+pub fn a_replayed_call_whose_reply_the_outbox_dropped_is_not_answered_test() -> Nil {
+  let #(ledger, record) = recorded()
+  link.call(ledger, record, "c1") |> should.equal(link.Fresh)
+  let assert Ok(_) =
+    link.reply(ledger, record, "c1", 1, "{\"type\":\"reply\"}", 0)
+  // While the kernel is detached, newer frames push the reply out of the
+  // outbox: one frame past its 64 MiB, which drops every older one.
+  let assert Ok(_) =
+    link.persist(
+      ledger,
+      record,
+      2,
+      json.string(string.repeat("x", 67_108_864)) |> json.to_string,
+      0,
+      None,
+    )
+  let assert Ok([2]) =
+    store.read(
+      ledger,
+      "SELECT seq FROM kernel_outbox",
+      [],
+      decode.field(0, decode.int, decode.success),
+    )
+  // The kernel sends the call again. No reply is on its way, so the call
+  // must not read as answered, which would leave the cell waiting for good,
+  // and it must not run a second time either.
+  link.call(ledger, record, "c1") |> should.equal(link.Dropped)
+  store.close(ledger)
+}
+
 pub fn a_call_an_earlier_daemon_never_answered_is_unknown_test() -> Nil {
   let #(ledger, record) = recorded()
   link.call(ledger, record, "c1") |> should.equal(link.Fresh)

@@ -370,7 +370,11 @@ call started by an earlier daemon whose effects are unknown. The latter is not
 evidence that the call had no effect.
 
 The outbox retains at most 2,048 frames and 67,108,864 bytes per kernel. Past
-either limit it drops the oldest frames.
+either limit it drops the oldest frames. A dropped frame can be the reply to a
+host call. When the kernel sends that call again, the ledger reads it as
+answered with its reply dropped, and the driver fails the call with an `unknown`
+outcome. It neither runs the call twice nor leaves the cell waiting for a reply
+that will not come.
 
 A host call's reply nests at most 512 levels of arrays and objects, counting the
 reply's own `{"ok", ...}` object. `wire.reply` in

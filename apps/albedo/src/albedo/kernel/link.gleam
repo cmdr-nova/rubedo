@@ -60,6 +60,9 @@ pub type CallState {
   Fresh
   /// Answered already; the reply is still in the outbox.
   Answered
+  /// Answered already, but the outbox dropped the reply past its limits
+  /// while the kernel was detached: the call ran and nothing will answer it.
+  Dropped
   /// Started by an earlier daemon that never answered: effects unknown.
   Unknown
   /// The ledger could not record or read the call claim: do not run it.
@@ -908,12 +911,24 @@ pub fn call(storage: store.Store, record: Record, id: String) -> CallState {
       case
         store.read(
           storage,
-          "SELECT reply_seq FROM kernel_calls WHERE kernel=? AND call=?",
-          [sqlight.text(record.kernel), sqlight.text(id)],
-          decode.field(0, decode.optional(decode.int), decode.success),
+          // Whether the reply frame is still in the outbox, when answered.
+          "SELECT reply_seq, EXISTS(SELECT 1 FROM kernel_outbox o
+             WHERE o.session=? AND o.kernel=c.kernel AND o.seq=c.reply_seq)
+           FROM kernel_calls c WHERE kernel=? AND call=?",
+          [
+            sqlight.text(record.session),
+            sqlight.text(record.kernel),
+            sqlight.text(id),
+          ],
+          {
+            use reply <- decode.field(0, decode.optional(decode.int))
+            use kept <- decode.field(1, sqlight.decode_bool())
+            decode.success(#(reply, kept))
+          },
         )
       {
-        Ok([option.Some(_)]) -> Answered
+        Ok([#(option.Some(_), True)]) -> Answered
+        Ok([#(option.Some(_), False)]) -> Dropped
         Ok(_) -> Unknown
         Error(_) -> Unavailable
       }
