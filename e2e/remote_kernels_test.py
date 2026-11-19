@@ -164,8 +164,16 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
 
 def write(path, content):
-    path.write_text(content)
-    path.chmod(0o755)
+    """Install an executable script, replacing any earlier one atomically.
+
+    The wrappers under the class's shared local-bin are rewritten for each
+    test while an earlier test's ssh may still be running the old file.
+    Writing through it in place fails with ETXTBSY; a rename does not.
+    """
+    staged = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    staged.write_text(content)
+    staged.chmod(0o755)
+    os.replace(staged, path)
 
 
 def processes(*needles, script=None):
