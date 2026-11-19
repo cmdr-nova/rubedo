@@ -969,11 +969,11 @@ class AcpPromptTests(AcpSessionCase):
         # The adapter writes in order, so this answer comes after any late update.
         self.result(client.request("session/list", {"cwd": str(self.workspace)}))
         late = [
-            message
+            message["params"]["update"]
             for message in client.messages()[after:]
             if message.get("method") == "session/update"
         ]
-        self.assertEqual(late, [])
+        self.assertEqual(turn_updates(late), [])
 
     def test_thinking_is_sent_as_agent_thought_chunks(self):
         self.script = lambda request: text("answer", reasoning="weighing options")

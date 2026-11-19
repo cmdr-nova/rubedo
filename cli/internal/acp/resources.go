@@ -132,7 +132,7 @@ func (s *session) publishTitle(title string) {
 	}
 	s.resources.title = title
 	s.resources.sent |= titleResource
-	update := sdk.SessionSessionInfoUpdate{SessionUpdate: string(updateSessionInfo)}
+	update := sdk.SessionSessionInfoUpdate{SessionUpdate: string(updateSessionInfo), Title: sdk.PatchNull[string]()}
 	if title != "" {
 		update.Title = sdk.PatchSet(title)
 	}
