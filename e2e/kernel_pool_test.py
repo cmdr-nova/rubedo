@@ -2,11 +2,9 @@
 
 import ast
 import json
-import os
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-import socket
 import subprocess
 import sys
 import time
@@ -27,31 +25,13 @@ from harness import (
 from inspect_support import Inspection
 from kernel_support import MARKER, ModelCells, editable_daemon, process_name
 
-# An ssh that runs its command here with no environment of its own. Host
-# `oldhost` reaches an unsupported platform with old Python, so remote.connect degrades
-# to command mode: a connection that holds no process or descriptor.
-FAKE_SSH = """#!/bin/sh
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -o) shift 2 ;;
-    -*) shift ;;
-    *) break ;;
-  esac
-done
-target=$1
-shift
-path={path}
-[ "$target" = oldhost ] && path={old}:$path
-exec env -i HOME={home} PATH="$path" SHELL={old}/loginsh /bin/sh -c "$*"
-"""
-
 
 # exclusive: boots an editable daemon copy with its spare pool configured
 @exclusive_class
 class KernelPoolTests(ModelCells, unittest.TestCase):
     bundle: Path
 
-    def boot(self, *, spares=1, ssh=False, zygote=None, scale=None):
+    def boot(self, *, spares=1, zygote=None, scale=None):
         self.cells = []
 
         def script(request):
@@ -76,32 +56,6 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
                 app.env["ALBEDO_KERNEL_ZYGOTE"] = zygote
             if scale is not None:
                 app.env["ALBEDO_TEST_TIME_SCALE"] = scale
-            if ssh:
-                # On the daemon's PATH, so a kernel's environment is unchanged
-                # by connecting and only the connection itself can keep it.
-                local, old, home = (app.root / name for name in ("bin", "old", "rhome"))
-                for directory in (local, old, home):
-                    directory.mkdir()
-                path = f"{app.daemon.env['PATH']}"
-                (local / "ssh").write_text(
-                    FAKE_SSH.format(path=path, old=old, home=home)
-                )
-                (old / "python3").write_text("#!/bin/sh\necho 3.9\n")
-                (old / "uname").write_text(
-                    '#!/bin/sh\n[ "$1" = -m ] && echo unsupported || echo Linux\n'
-                )
-                # A login shell that sources no profile, which could reset PATH.
-                (old / "loginsh").write_text(
-                    '#!/bin/sh\n[ "$1" = -l ] && shift\nexec /bin/sh "$@"\n'
-                )
-                for script in (
-                    local / "ssh",
-                    old / "python3",
-                    old / "uname",
-                    old / "loginsh",
-                ):
-                    script.chmod(0o755)
-                app.daemon.env["PATH"] = f"{local}{os.pathsep}{path}"
 
         self.provider = Provider(script)
         self.addCleanup(self.provider.close)
@@ -198,122 +152,6 @@ class KernelPoolTests(ModelCells, unittest.TestCase):
         self.value("del os.environ['DENSITY_EPHEMERAL_SECRET']\n42")
         wait_until(
             lambda: not alive(pid), 15, "restoring the environment did not unpin"
-        )
-
-    def test_user_thread_survives_turn_end(self):
-        self.boot()
-        self.ready()
-        pid = self.value(
-            "import os, threading\n_gate=threading.Event()\n_worker=threading.Thread(target=_gate.wait, daemon=True)\n_worker.start()\nos.getpid()"
-        )
-        time.sleep(1.2)
-        self.assertTrue(alive(pid), "a running user thread was terminated")
-        self.assertEqual(self.value("(os.getpid(), _worker.is_alive())"), (pid, True))
-        self.value("_gate.set()\n_worker.join()\ndel _gate, _worker\n42")
-        wait_until(
-            lambda: not alive(pid), 15, "a finished user thread pinned its kernel"
-        )
-
-    def test_listening_socket_survives_turn_end(self):
-        self.boot()
-        self.ready()
-        pid, port = self.value(
-            "import os, socket\n_server=socket.socket()\n_server.bind(('127.0.0.1', 0))\n_server.listen()\n(os.getpid(), _server.getsockname()[1])"
-        )
-        time.sleep(1.2)
-        self.assertTrue(alive(pid), "a listening server was terminated")
-        with socket.create_connection(("127.0.0.1", port), timeout=2):
-            pass
-        self.assertEqual(self.value("os.getpid()"), pid)
-        self.value("_server.close()\ndel _server\n42")
-        wait_until(lambda: not alive(pid), 15, "a closed server pinned its kernel")
-
-    def test_user_timer_survives_turn_end(self):
-        self.boot()
-        self.ready()
-        pid = self.value(
-            "import os\n_timer=asyncio.get_running_loop().call_later(300, lambda: None)\nos.getpid()"
-        )
-        time.sleep(1.2)
-        self.assertTrue(alive(pid), "a scheduled user callback was discarded")
-        self.assertEqual(self.value("os.getpid()"), pid)
-        self.value("_timer.cancel()\ndel _timer\n42")
-        wait_until(
-            lambda: not alive(pid), 15, "a cancelled user timer pinned its kernel"
-        )
-
-    def test_user_async_task_survives_turn_end(self):
-        self.boot()
-        self.ready()
-        pid = self.value(
-            "import os\n_task=asyncio.create_task(asyncio.sleep(300))\nos.getpid()"
-        )
-        time.sleep(1.2)
-        self.assertTrue(alive(pid), "a user asyncio task was cancelled")
-        self.assertEqual(self.value("(os.getpid(), _task.done())"), (pid, False))
-        self.value(
-            "_task.cancel()\nawait asyncio.gather(_task, return_exceptions=True)\ndel _task\n42"
-        )
-        wait_until(lambda: not alive(pid), 15, "a finished user task pinned its kernel")
-
-    def test_owned_cua_driver_survives_turn_end(self):
-        from cua_test import FAKE_DRIVER
-
-        self.boot()
-        route = f"/sessions/{self.session}/configuration"
-        with self.app.api(route) as response:
-            response.read()
-            etag = response.headers["ETag"]
-        self.app.api(
-            route,
-            {"selection": {"extensions": {"cua": True}}},
-            method="PATCH",
-            headers={"If-Match": etag},
-        ).close()
-        self.app.api(f"/sessions/{self.session}/reload", {"target": "session"}).close()
-        self.ready()
-        driver = self.app.workspace / "fake-cua-driver"
-        driver.write_text(FAKE_DRIVER)
-        driver.chmod(0o755)
-        pid = self.value(
-            f"cua.configure(executable={str(driver)!r}, socket='/tmp/fake-density-cua.sock')\nawait cua.health()\nos.getpid()"
-        )
-        time.sleep(1.2)
-        self.assertTrue(alive(pid), "an owned desktop driver was ended")
-        self.assertEqual(self.value("await cua.health()\nos.getpid()"), pid)
-        self.value("await cua.close()\n42")
-        wait_until(
-            lambda: not alive(pid), 15, "a closed desktop driver pinned its kernel"
-        )
-
-    def test_owned_browser_survives_turn_end(self):
-        self.boot()
-        self.ready()
-        pid = self.value(
-            "_browser=await browser.spawn()\n_page=await _browser.new_page()\nos.getpid()"
-        )
-        time.sleep(1.2)
-        self.assertTrue(alive(pid), "an owned browser was ended")
-        self.assertEqual(self.value("await _page.evaluate('1+1')"), 2)
-        self.value("await _browser.close()\ndel _page, _browser\n42")
-        wait_until(lambda: not alive(pid), 15, "a closed browser pinned its kernel")
-
-    # exclusive: boots with a fake ssh on its PATH
-    @exclusive
-    def test_open_remote_connection_survives_turn_end(self):
-        self.boot(ssh=True)
-        self.ready()
-        pid = self.value(
-            "_rem = await remote.connect('oldhost')\nassert _rem._stdin is None\nos.getpid()"
-        )
-        time.sleep(1.2)
-        self.assertTrue(alive(pid), "an open remote connection was ended")
-        self.assertEqual(
-            self.value("(os.getpid(), len(remote.connections()))"), (pid, 1)
-        )
-        self.value("await _rem.close()\ndel _rem\n42")
-        wait_until(
-            lambda: not alive(pid), 15, "a closed remote connection pinned its kernel"
         )
 
     def jobs_api(self, path, **query):
