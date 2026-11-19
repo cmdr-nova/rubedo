@@ -15,7 +15,6 @@ import albedo_model as types
 import albedo_model/replay
 import albedo_property
 import albedo_sdk/message_content
-import gleam/dict
 import gleam/int
 import gleam/json
 import gleam/list
