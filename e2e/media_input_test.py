@@ -786,6 +786,28 @@ class MediaInputTests(unittest.TestCase):
         )
         self.assertEqual(len(provider.requests), 3)
 
+    def test_a_compaction_names_the_clips_it_summarized(self) -> None:
+        app, provider = self.start(GEMINI, lambda request: text("ok"))
+        clip = f"\\n[clip audio/wav, {len(WAV)} bytes; binary omitted]"
+        # rolling recaps the user messages it summarized; coding-lcm keeps the
+        # rows themselves when its summarizer answers nothing.
+        for strategy, summary in (("rolling", "ok"), ("coding-lcm", "")):
+            provider.script = lambda request, summary=summary: text(
+                summary if "newly-evicted-history" in json.dumps(request) else "ok"
+            )
+            session = app.session()
+            self.attach(app, session, "audio/wav", WAV_DATA).close()
+            app.idle(session)
+            for words in ("first", "second", "third"):
+                app.prompt(session, words + " " + "x" * 6000).close()
+                app.idle(session)
+            response = app.compact(session, {"strategy": strategy})
+            self.assertEqual(response["state"], "compacted")
+            app.idle(session)
+            app.prompt(session, "after").close()
+            app.idle(session)
+            self.assertIn(clip, json.dumps(provider.requests[-1]), strategy)
+
     def test_a_clip_with_no_copy_is_sent_as_it_is(self) -> None:
         app, provider = self.start(GEMINI, lambda request: text("ok"))
         session = app.session()

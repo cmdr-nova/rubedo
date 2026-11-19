@@ -1086,11 +1086,7 @@ pub fn render_summary_input(input: types.Input) -> String {
       <> id
       <> "]\n"
       <> summary_output(output)
-      <> string.concat(
-        list.map(images, fn(image) {
-          "\n[" <> describe_image(image) <> "; binary omitted]"
-        }),
-      )
+      <> media_notes(images)
     types.Replay(item) -> render_replay(item)
   }
 }
@@ -1125,6 +1121,16 @@ fn render_replay(item: types.ReplayItem) -> String {
       "[assistant provider item]\n"
       <> summary_output(json.to_string(types.replay_json(item)))
   }
+}
+
+/// A line for each picture or clip naming what it was, for text that stands
+/// in for the media.
+pub fn media_notes(images: List(types.Image)) -> String {
+  string.concat(
+    list.map(images, fn(image) {
+      "\n[" <> describe_image(image) <> "; binary omitted]"
+    }),
+  )
 }
 
 fn describe_image(image: types.Image) -> String {

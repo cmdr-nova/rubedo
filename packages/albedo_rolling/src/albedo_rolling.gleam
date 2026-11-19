@@ -480,10 +480,10 @@ fn recap(evicted: List(types.Input)) -> List(types.Input) {
     |> list.filter_map(fn(input) {
       case input {
         types.User(text) -> Ok(tool.excerpt(text, recap_chars_per_message))
-        types.UserImage(text, _) ->
+        types.UserImage(text, images) ->
           Ok(
             tool.excerpt(text, recap_chars_per_message)
-            <> "\n[image omitted from recap]",
+            <> compaction.media_notes(images),
           )
         _ -> Error(Nil)
       }

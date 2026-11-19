@@ -63,6 +63,12 @@ bytes in [`size.gleam`](../packages/albedo_model/src/albedo_model/size.gleam).
 Provider usage corrects the estimate
 ([compaction](compaction.md#request-preparation)).
 
+Text that stands in for summarized media names each picture or clip with
+`compaction.media_notes`, such as
+`[clip audio/wav, 48044 bytes; binary omitted]`: a summarizer's input, rolling's
+recap of the user messages it summarized, and the source `coding-lcm` and
+`persistent-agent` keep verbatim when their summarizer answers nothing.
+
 ## Which models read clips
 
 `types.ImageLimits.media` names the clip types a session's provider reads. Each

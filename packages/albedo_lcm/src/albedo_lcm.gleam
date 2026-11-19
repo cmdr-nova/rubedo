@@ -1208,9 +1208,17 @@ fn kept_verbatim(
 /// A transcript row as the conversation shows it.
 pub fn source_text(input: types.Input) -> Result(String, Nil) {
   case input {
-    types.User(text) | types.UserImage(text, _) -> Ok("[user] " <> text)
-    types.ToolOutput(id, output, _) ->
-      Ok("[tool output " <> id <> "] " <> output)
+    types.User(text) -> Ok("[user] " <> text)
+    types.UserImage(text, images) ->
+      Ok("[user] " <> text <> compaction.media_notes(images))
+    types.ToolOutput(id, output, images) ->
+      Ok(
+        "[tool output "
+        <> id
+        <> "] "
+        <> output
+        <> compaction.media_notes(images),
+      )
     other ->
       message_content.visible_assistant_text(other)
       |> option.map(fn(text) { "[assistant] " <> text })
