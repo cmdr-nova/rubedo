@@ -719,7 +719,7 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(supported.returncode, 0, supported.stderr)
             older = json.loads(supported.stdout)
             self.assertEqual(older["db"]["sessions"], [{"id": "older", "bytes": 7}])
-            self.assertEqual(older["db"]["images"], 2)
+            self.assertEqual(older["db"]["images"], 6)
             tools = Path(directory) / "tools"
             tools.mkdir()
             python = tools / "python3"

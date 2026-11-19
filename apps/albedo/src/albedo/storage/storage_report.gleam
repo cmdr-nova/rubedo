@@ -298,7 +298,8 @@ pub fn observe(db: store.Store, home: String) -> Result(Observation, String) {
   Ok(Observation(database, files))
 }
 
-fn projection(db: sqlight.Connection) -> Result(Database, String) {
+/// The database half of the report, read on `db` in one snapshot.
+pub fn projection(db: sqlight.Connection) -> Result(Database, String) {
   use tables <- result.try(
     store.rows(db, "SELECT name FROM sqlite_master WHERE type='table'", [], {
       use value <- decode.field(0, decode.string)
@@ -315,7 +316,7 @@ fn projection(db: sqlight.Connection) -> Result(Database, String) {
     },
   )
   let transcript =
-    "COALESCE((SELECT SUM(LENGTH(payload)) FROM transcript WHERE session=s.id),0)"
+    "COALESCE((SELECT SUM(octet_length(payload)) FROM transcript WHERE session=s.id),0)"
   let cells = case list.contains(tables, "cells") {
     False -> "0"
     True ->
@@ -326,11 +327,11 @@ fn projection(db: sqlight.Connection) -> Result(Database, String) {
   }
   let fork_traces = case list.contains(tables, "transcript_traces") {
     True ->
-      "COALESCE((SELECT SUM(LENGTH(CAST(payload AS BLOB))) FROM transcript_traces WHERE session=s.id),0)"
+      "COALESCE((SELECT SUM(octet_length(payload)) FROM transcript_traces WHERE session=s.id),0)"
     False -> "0"
   }
   let prompts =
-    "COALESCE((SELECT SUM(LENGTH(context)) FROM session_prompts WHERE session=s.id AND kind='pinned'),0)"
+    "COALESCE((SELECT SUM(octet_length(context)) FROM session_prompts WHERE session=s.id AND kind='pinned'),0)"
   use sessions <- result.try(
     store.rows(
       db,
@@ -363,7 +364,7 @@ fn projection(db: sqlight.Connection) -> Result(Database, String) {
     ),
   )
   use images <- result.try(case list.contains(tables, "images") {
-    True -> scalar(db, "SELECT COALESCE(SUM(LENGTH(data)),0) FROM images")
+    True -> scalar(db, "SELECT COALESCE(SUM(octet_length(data)),0) FROM images")
     False -> Ok(0)
   })
   use free_pages <- result.try(scalar(db, "PRAGMA freelist_count"))

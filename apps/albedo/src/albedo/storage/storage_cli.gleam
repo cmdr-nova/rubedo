@@ -314,7 +314,8 @@ fn columns(
   }
 }
 
-fn projection(connection: sqlight.Connection) -> Result(json.Json, String) {
+/// The offline report's database half, read on `connection`.
+pub fn projection(connection: sqlight.Connection) -> Result(json.Json, String) {
   use tables <- result.try(
     store.rows(
       connection,
@@ -330,7 +331,7 @@ fn projection(connection: sqlight.Connection) -> Result(json.Json, String) {
   use _ <- result.try(columns(connection, "transcript", ["session", "payload"]))
   // Older layouts kept the pinned prompt on the session row.
   let pinned = case list.contains(session_columns, "pinned_context") {
-    True -> "COALESCE(length(pinned_context),0)"
+    True -> "COALESCE(octet_length(pinned_context),0)"
     False -> "0"
   }
   use sessions <- result.try(
@@ -368,7 +369,7 @@ fn projection(connection: sqlight.Connection) -> Result(json.Json, String) {
   use sessions <- result.try(add_sizes(
     connection,
     sessions,
-    "SELECT session,COALESCE(sum(length(payload)),0) FROM transcript GROUP BY session",
+    "SELECT session,COALESCE(sum(octet_length(payload)),0) FROM transcript GROUP BY session",
   ))
   use sessions <- result.try(case list.contains(tables, "session_prompts") {
     False -> Ok(sessions)
@@ -379,7 +380,7 @@ fn projection(connection: sqlight.Connection) -> Result(json.Json, String) {
       add_sizes(
         connection,
         sessions,
-        "SELECT session,COALESCE(sum(length(context)),0) FROM session_prompts WHERE kind='pinned' GROUP BY session",
+        "SELECT session,COALESCE(sum(octet_length(context)),0) FROM session_prompts WHERE kind='pinned' GROUP BY session",
       )
     }
   })
@@ -396,7 +397,7 @@ fn projection(connection: sqlight.Connection) -> Result(json.Json, String) {
       add_sizes(
         connection,
         sessions,
-        "SELECT session,COALESCE(sum(length(CAST(payload AS BLOB))),0) FROM transcript_traces GROUP BY session",
+        "SELECT session,COALESCE(sum(octet_length(payload)),0) FROM transcript_traces GROUP BY session",
       )
     }
   })
@@ -424,7 +425,10 @@ fn projection(connection: sqlight.Connection) -> Result(json.Json, String) {
     False -> Ok(0)
     True -> {
       use _ <- result.try(columns(connection, "images", ["data"]))
-      scalar(connection, "SELECT COALESCE(sum(length(data)),0) FROM images")
+      scalar(
+        connection,
+        "SELECT COALESCE(sum(octet_length(data)),0) FROM images",
+      )
     }
   })
   use free_pages <- result.try(scalar(connection, "PRAGMA freelist_count"))
