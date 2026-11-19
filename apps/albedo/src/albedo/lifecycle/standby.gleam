@@ -346,14 +346,23 @@ fn split_loop(data: BitArray, pieces: List(Piece)) -> #(List(Piece), BitArray) {
   case decode.run(binary_match(data, mark), decode.at([0], decode.int)) {
     Ok(at) if size - at >= whole -> {
       let assert Ok(before) = bit_array.slice(data, 0, at)
-      let assert Ok(<<token:bytes-size(token_bytes), 0, rest:bytes>>) =
+      let assert Ok(after) =
         bit_array.slice(
           data,
           at + bit_array.byte_size(mark),
           size - at - bit_array.byte_size(mark),
         )
-        as "malformed flush mark"
-      split_loop(rest, [Mark(token), Output(before), ..pieces])
+      case after {
+        <<token:bytes-size(token_bytes), 0, rest:bytes>> ->
+          split_loop(rest, [Mark(token), Output(before), ..pieces])
+        // Output that only looks like a mark's start is output. Searching
+        // resumes one byte on, so a real mark inside it is still found.
+        _ -> {
+          let assert Ok(rest) = bit_array.slice(data, at + 1, size - at - 1)
+          let assert Ok(start) = bit_array.slice(data, 0, at + 1)
+          split_loop(rest, [Output(start), ..pieces])
+        }
+      }
     }
     Ok(at) -> {
       let assert Ok(before) = bit_array.slice(data, 0, at)
