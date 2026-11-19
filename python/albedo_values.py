@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import dataclasses
 import importlib
+import math
 from typing import cast
 
 import albedo_api
@@ -30,6 +31,16 @@ def encode(value: object, depth: int = 0) -> object:
         return {
             "__class__": "albedo_api.OutputPage",
             "fields": {"text": str(value), "next_offset": value.next_offset},
+        }
+    if isinstance(value, float) and not math.isfinite(value):
+        # JSON has no NaN or infinity that every reader takes.
+        return {"__float__": repr(value)}
+    if isinstance(value, str) and not _utf8(value):
+        # A lone surrogate, as a path decoded with surrogateescape holds.
+        return {
+            "__str__": base64.b64encode(value.encode("utf-8", "surrogatepass")).decode(
+                "ascii"
+            )
         }
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
@@ -71,6 +82,14 @@ def encode(value: object, depth: int = 0) -> object:
     raise Unencodable
 
 
+def _utf8(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _load_class(marker: str) -> type[object]:
     """The class a wire marker names; both bundles are identical, so it exists."""
     parts = marker.split(".")
@@ -109,6 +128,19 @@ def decode(value: object, depth: int = 0) -> object:
                 return base64.b64decode(value["__bytes__"], validate=True)
             except ValueError as error:
                 raise InvalidValue("invalid remote byte encoding") from error
+        if set(value) == {"__float__"} and value.get("__float__") in (
+            "nan",
+            "inf",
+            "-inf",
+        ):
+            return float(value["__float__"])
+        if set(value) == {"__str__"} and isinstance(value.get("__str__"), str):
+            try:
+                return base64.b64decode(value["__str__"], validate=True).decode(
+                    "utf-8", "surrogatepass"
+                )
+            except ValueError as error:
+                raise InvalidValue("invalid remote text encoding") from error
         if set(value) == {"__class__", "fields"} and isinstance(
             value.get("__class__"), str
         ):

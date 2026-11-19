@@ -369,6 +369,17 @@ pending frames. The ledger distinguishes a fresh call, an answered call, and a
 call started by an earlier daemon whose effects are unknown. The latter is not
 evidence that the call had no effect.
 
+The daemon reads frames with OTP's `json`, which refuses NaN, the infinities,
+and the escape of a lone surrogate, and it abandons a kernel whose frame it
+cannot read. [`albedo_link`](../python/albedo_link.py) therefore refuses NaN and
+the infinities in any frame. It refuses a lone surrogate in a host `call`, whose
+arguments name what the call acts on, so the call fails in the cell. Text
+another frame only shows, such as a file-change trace naming a path decoded with
+surrogateescape, crosses with each lone surrogate as U+FFFD. A remote call's
+result is a value, so [`albedo_values`](../python/albedo_values.py) carries a
+non-finite float and a string holding lone surrogates as markers. The caller
+reads them back exactly.
+
 The outbox retains at most 2,048 frames and 67,108,864 bytes per kernel. Past
 either limit it drops the oldest frames. A dropped frame can be the reply to a
 host call. When the kernel sends that call again, the ledger reads it as

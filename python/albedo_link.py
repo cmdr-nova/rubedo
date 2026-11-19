@@ -66,6 +66,33 @@ def encode(value: object) -> bytes:
     return text.encode()
 
 
+def encode_frame(frame: Mapping[str, object]) -> bytes:
+    """A frame the kernel sends, as `encode` writes it.
+
+    Text a frame only shows, such as a file-change trace naming a path
+    decoded with surrogateescape or an error that quotes one, crosses with
+    each lone surrogate as U+FFFD. A host call's arguments name what the
+    call acts on, so a `call` frame is refused instead, as `encode` refuses
+    NaN in any frame.
+    """
+    try:
+        return encode(frame)
+    except UnicodeEncodeError:
+        if frame.get("type") == "call":
+            raise
+        return encode(_displayable(frame))
+
+
+def _displayable(value: object) -> object:
+    if isinstance(value, str):
+        return "".join("\ufffd" if "\ud800" <= c <= "\udfff" else c for c in value)
+    if isinstance(value, dict):
+        return {_displayable(k): _displayable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_displayable(item) for item in value]
+    return value
+
+
 def envelope(seq: int, ack: int, frame: bytes) -> bytes:
     return b'{"seq":%d,"ack":%d,"frame":%s}' % (seq, ack, frame)
 
@@ -156,7 +183,7 @@ class Outbox:
     def add(
         self, frame: Mapping[str, object], payload: bytes | None = None
     ) -> tuple[int, bytes]:
-        data = encode(frame)
+        data = encode_frame(frame)
         self.seq += 1
         kind = frame.get("type")
         key: object = None
@@ -268,7 +295,7 @@ class StdioLink:
         self.jobs = JobBook()
 
     def send(self, frame: dict[str, object]) -> None:
-        data = encode(frame)
+        data = encode_frame(frame)
         with self.lock:
             self.jobs.observe(frame)
             write_frame(self.control_out.write, data)

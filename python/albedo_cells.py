@@ -1935,7 +1935,8 @@ def _invoke_reply(
     """
     try:
         wire = encode(result)
-        encoded = json.dumps(wire, ensure_ascii=True)
+        # As the link writes it, so a value that passes here is one it sends.
+        encoded = albedo_link.encode(wire)
     except (Unencodable, TypeError, ValueError, RecursionError):
         reply: dict[str, object] = {
             "type": "invoked",

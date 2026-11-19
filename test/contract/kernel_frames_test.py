@@ -141,6 +141,34 @@ class KernelFramesTest(unittest.TestCase):
                 albedo_link.encode(frame)
         self.assert_sent_or_refused(frames)
 
+    def test_text_a_frame_only_shows_crosses_with_lone_surrogates_replaced(
+        self,
+    ) -> None:
+        # A file-change trace naming a path decoded with surrogateescape was
+        # refused whole, and before 2dc0961f9 it made the daemon abandon the
+        # kernel. Only a host call, whose arguments name what it acts on, is
+        # refused instead.
+        path = os.fsdecode(b"/tmp/\xff")
+        trace = {
+            "type": "trace",
+            "id": "s/c",
+            "trace": {"activities": [{"kind": "read", "target": path}]},
+        }
+        packet = albedo_link.envelope(1, 0, albedo_link.encode_frame(trace))
+        [result] = self.read([packet])
+        self.assertEqual(result["outcome"], "framed", result)
+        frame = json.loads(result["frame"])
+        self.assertEqual(frame["trace"]["activities"][0]["target"], "/tmp/\ufffd")
+        with self.assertRaises(ValueError):
+            albedo_link.encode_frame(
+                {
+                    "type": "call",
+                    "id": "k",
+                    "method": "files.read",
+                    "args": {"path": path},
+                }
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

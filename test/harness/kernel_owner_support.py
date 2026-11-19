@@ -20,6 +20,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 KERNEL = ROOT / "python" / "albedo_kernel.py"
@@ -32,7 +33,7 @@ import scratch  # noqa: E402
 scratch.claim("harness")
 MAX_FRAME = 8 * 1024 * 1024
 
-Frame = dict[str, object]
+Frame = dict[str, Any]
 Host = Callable[[str, object], object]
 
 
