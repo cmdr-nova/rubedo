@@ -1335,7 +1335,6 @@
   "persistent_agent_test.py",
   "shell_commands_test.py",
   "queue_test.py",
-  "notes_test.py",
   "job_wake_test.py",
   "cell_background_test.py",
   "kernel_restart_test.py",

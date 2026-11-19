@@ -219,9 +219,14 @@ those failures. A passing run prints these lines, each from the named test:
   `late_cleanup_success_keeps_another_generations_failure_and_retry_test`, both
   in `runtime_ownership_test`.
 
-This list covers the listener and kernel lifecycle reports. When one of them
-comes from a different test, or a new one appears, find the test that printed it
-before treating it as expected.
+- `notes: scripted failure` comes from
+  `notes_follow_what_each_compaction_evicted_test` in
+  [notes_test](../apps/albedo/test/albedo/composition/notes_test.gleam), whose
+  summarizer fails some rewrites on purpose.
+
+This list covers the listener, kernel lifecycle and notes reports. When one of
+them comes from a different test, or a new one appears, find the test that
+printed it before treating it as expected.
 
 ## Fixture teardown
 

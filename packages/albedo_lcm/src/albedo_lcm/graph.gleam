@@ -308,8 +308,8 @@ pub fn follow(
   }
 }
 
-/// Copy only summary nodes whose complete source span survives a transcript
-/// fork. The fork transaction owns this connection, so either transcript and
+/// Copy only summary nodes and pending memories whose complete source span
+/// survives a transcript fork. The fork transaction owns this connection, so either transcript and
 /// remapped graph both commit or neither does. A node crossing the checkpoint
 /// is omitted; its complete children can still become the branch frontier.
 fn inherit_fork_prefix(
@@ -351,7 +351,7 @@ fn inherit_fork_prefix(
         },
       )
   })
-  case nodes {
+  use _ <- result.try(case nodes {
     [] -> Ok(Nil)
     _ ->
       inherit_nodes(
@@ -364,7 +364,62 @@ fn inherit_fork_prefix(
         nodes,
         dict.from_list(voices),
       )
+  })
+  case installed {
+    [1] ->
+      inherit_pending(db, source, branch, checkpoint, source_seqs, branch_seqs)
+    _ -> Ok(Nil)
   }
+}
+
+/// Copy the pending memories whose whole span survives the fork, as a
+/// rewind keeps them, with their rows remapped to the branch's.
+fn inherit_pending(
+  db: sqlight.Connection,
+  source: String,
+  branch: String,
+  checkpoint: Int,
+  source_seqs: List(Int),
+  branch_seqs: List(Int),
+) -> Result(Nil, String) {
+  use pending <- result.try(
+    storage.rows(
+      db,
+      "SELECT first_seq,last_seq,summary,cut_off,written_by FROM lcm_pending_memory WHERE session=? AND last_seq<=? ORDER BY first_seq,id",
+      [sqlight.text(source), sqlight.int(checkpoint)],
+      {
+        use first <- decode.field(0, decode.int)
+        use last <- decode.field(1, decode.int)
+        use summary <- decode.field(2, decode.string)
+        use cut_off <- decode.field(3, sqlight.decode_bool())
+        use written_by <- decode.field(4, decode.optional(decode.int))
+        decode.success(#(first, last, summary, cut_off, written_by))
+      },
+    ),
+  )
+  use <- bool.guard(pending == [], Ok(Nil))
+  use seq_map <- result.try(
+    list.strict_zip(source_seqs, branch_seqs)
+    |> result.map(dict.from_list)
+    |> result.replace_error("fork transcript copy changed its source row count"),
+  )
+  list.try_each(pending, fn(memory) {
+    let #(first, last, summary, cut_off, written_by) = memory
+    use first <- result.try(mapped(seq_map, first))
+    use last <- result.try(mapped(seq_map, last))
+    storage.run(
+      db,
+      "INSERT INTO lcm_pending_memory(session,first_seq,last_seq,summary,cut_off,written_by) VALUES(?,?,?,?,?,?)",
+      [
+        sqlight.text(branch),
+        sqlight.int(first),
+        sqlight.int(last),
+        sqlight.text(summary),
+        sqlight.bool(cut_off),
+        sqlight.nullable(sqlight.int, written_by),
+      ],
+    )
+  })
 }
 
 fn inherit_nodes(

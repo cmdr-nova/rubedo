@@ -40,6 +40,10 @@ pub type Cursor {
     entry_offset: Int,
     only_continuations: Bool,
     rows: Int,
+    /// On a backwards page, how many of the newest entries this read finds a
+    /// newer page already showed: a row with more entries than a page holds
+    /// is shown over several pages, newest entries first.
+    hidden: Int,
   )
 }
 
@@ -52,6 +56,7 @@ fn history_cursor_decoder() -> decode.Decoder(Cursor) {
   use entry_offset <- decode.field("entry_offset", decode.int)
   use only_continuations <- decode.field("only_continuations", decode.bool)
   use rows <- decode.field("rows", decode.int)
+  use hidden <- decode.optional_field("hidden", 0, decode.int)
   decode.success(Cursor(
     upper,
     continuation_upper,
@@ -61,6 +66,7 @@ fn history_cursor_decoder() -> decode.Decoder(Cursor) {
     entry_offset,
     only_continuations,
     rows,
+    hidden,
   ))
 }
 
@@ -81,6 +87,7 @@ pub fn token(
       #("entry_offset", json.int(cursor.entry_offset)),
       #("only_continuations", json.bool(cursor.only_continuations)),
       #("rows", json.int(cursor.rows)),
+      #("hidden", json.int(cursor.hidden)),
     ])
     |> json.to_string
   json.string(sdk_http_api.page_token(
@@ -125,15 +132,33 @@ pub fn project(
     _ -> entries
   }
   let #(skipped, shown) = case cursor.direction, cursor.entry_offset {
-    "before", 0 -> newest(projected, limit)
+    "before", 0 ->
+      newest(
+        list.take(projected, list.length(projected) - cursor.hidden),
+        limit,
+      )
     _, offset -> #(offset, list.drop(projected, offset) |> list.take(limit))
   }
-  let first_position = case cursor.direction, shown {
-    "before", [first, ..] -> first.position
-    _, _ ->
+  // A backwards page that starts inside a row continues with that row's
+  // earlier entries: the older page reads the row again and leaves out the
+  // entries from here on, which this page and newer ones show.
+  let #(first_position, hidden) = case cursor.direction, shown {
+    "before", [first, ..] ->
+      case list.drop(projected, skipped - 1) |> list.first, skipped > 0 {
+        Ok(before), True if before.position == first.position -> #(
+          first.position + 1,
+          list.count(list.drop(projected, skipped), fn(entry) {
+            entry.position == first.position
+          }),
+        )
+        _, _ -> #(first.position, 0)
+      }
+    _, _ -> #(
       list.first(source.entries)
-      |> result.map(fn(entry) { entry.source.seq })
-      |> result.unwrap(cursor.position)
+        |> result.map(fn(entry) { entry.source.seq })
+        |> result.unwrap(cursor.position),
+      0,
+    )
   }
   let last_position =
     list.last(source.entries)
@@ -157,6 +182,7 @@ pub fn project(
           0,
           False,
           limit,
+          hidden,
         ),
       )
     False -> json.null()
@@ -187,6 +213,7 @@ pub fn project(
               continuation_after: after,
               entry_offset: 0,
               only_continuations: True,
+              hidden: 0,
             ),
           )
         }
@@ -209,6 +236,7 @@ pub fn project(
                   0,
                   False,
                   limit,
+                  0,
                 ),
               )
             False -> json.null()
@@ -270,6 +298,31 @@ fn newest(
   }
 }
 
+/// The cursor a `token` of this session's `view` at `limit` carries, as
+/// `token` wrote it.
+pub fn cursor_of(
+  secret: String,
+  id: String,
+  view: String,
+  limit: Int,
+  token: String,
+) -> Result(Cursor, sdk_http_api.Failure) {
+  use state <- result.try(
+    sdk_http_api.page_state(
+      secret,
+      "/sessions/" <> id <> "/history?" <> view <> ":" <> int.to_string(limit),
+      token,
+    )
+    |> result.map_error(fn(_) {
+      sdk_http_api.invalid("history continuation does not belong to this view")
+    }),
+  )
+  json.parse(state, history_cursor_decoder())
+  |> result.map_error(fn(_) {
+    sdk_http_api.invalid("invalid history continuation")
+  })
+}
+
 pub fn history(
   secret: String,
   storage: Result(store.Store, Refusal),
@@ -305,29 +358,7 @@ pub fn history(
       |> result.map_error(refusal.failure),
     )
     use cursor <- result.try(case list.key_find(parameters, "next") {
-      Ok(token) -> {
-        use state <- result.try(
-          sdk_http_api.page_state(
-            secret,
-            "/sessions/"
-              <> id
-              <> "/history?"
-              <> view
-              <> ":"
-              <> int.to_string(limit),
-            token,
-          )
-          |> result.map_error(fn(_) {
-            sdk_http_api.invalid(
-              "history continuation does not belong to this view",
-            )
-          }),
-        )
-        json.parse(state, history_cursor_decoder())
-        |> result.map_error(fn(_) {
-          sdk_http_api.invalid("invalid history continuation")
-        })
-      }
+      Ok(token) -> cursor_of(secret, id, view, limit, token)
       Error(_) -> {
         use snapshot <- result.try(
           history.snapshot(storage.host(ledger), id)
@@ -354,6 +385,7 @@ pub fn history(
           0,
           False,
           limit,
+          0,
         ))
       }
     })

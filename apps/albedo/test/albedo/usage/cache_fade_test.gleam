@@ -10,11 +10,17 @@ import albedo/runtime
 import albedo/storage/requests
 import albedo/usage/cache_fade.{Fade, Step}
 import albedo_model as types
+import albedo_property
 import albedo_sdk/cache_ttl
 import albedo_sdk/model_facts
 import albedo_sdk/request_history
+import gleam/int
+import gleam/json
+import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/order
 import gleeunit/should
+import qcheck
 
 @external(erlang, "albedo_runtime_test_support", "temporary_database")
 fn temporary_database() -> String
@@ -192,4 +198,153 @@ pub fn unmarked_providers_fade_by_their_table_entry_test() -> Nil {
   // Nothing known: no fading at all.
   cache_fade.fade(None, [], Some(usage(4096, 0, 0)), unmeasured, 1000, 9000)
   |> should.equal(None)
+}
+
+// The rules every fading keeps -----------------------------------------------
+
+type FadeCase {
+  FadeCase(
+    entry: Option(cache_ttl.Entry),
+    marks: List(types.CacheMark),
+    usage: Option(types.Usage),
+    measured: Option(Int),
+    started_ms: Int,
+    finished_ms: Int,
+  )
+}
+
+fn pick(values: List(a)) -> qcheck.Generator(a) {
+  let assert [first, ..rest] = list.map(values, qcheck.return)
+  qcheck.from_generators(first, rest)
+}
+
+fn entry_generator() -> qcheck.Generator(Option(cache_ttl.Entry)) {
+  use policy <- qcheck.bind(
+    pick([
+      cache_ttl.Refresh,
+      cache_ttl.Fixed,
+      cache_ttl.Evict,
+      cache_ttl.Unknown,
+    ]),
+  )
+  use clock <- qcheck.bind(pick([cache_ttl.Request, cache_ttl.Response]))
+  use tiers <- qcheck.bind(
+    qcheck.option_from(qcheck.generic_list(
+      pick([300, 1800, 3600]) |> qcheck.map(cache_ttl.Tier(_, None)),
+      qcheck.bounded_int(0, 2),
+    )),
+  )
+  use survival <- qcheck.bind(
+    qcheck.option_from({
+      use typical <- qcheck.bind(qcheck.bounded_int(1, 900))
+      use more <- qcheck.map(qcheck.option_from(qcheck.bounded_int(1, 3600)))
+      cache_ttl.Survival(typical, option.map(more, fn(more) { typical + more }))
+    }),
+  )
+  use known <- qcheck.map(qcheck.bool())
+  case known {
+    False -> None
+    True ->
+      Some(cache_ttl.Entry(..claude(), policy:, clock:, tiers:, survival:))
+  }
+}
+
+fn usage_generator() -> qcheck.Generator(Option(types.Usage)) {
+  qcheck.option_from({
+    use read <- qcheck.bind(qcheck.option_from(qcheck.bounded_int(0, 30_000)))
+    use write_5m <- qcheck.bind(qcheck.bounded_int(0, 5000))
+    use write_1h <- qcheck.map(
+      qcheck.option_from(qcheck.bounded_int(0, 20_000)),
+    )
+    types.Usage(
+      ..usage(option.unwrap(read, 0), write_5m, option.unwrap(write_1h, 0)),
+      cached_input_tokens: read,
+      cache_write_1h_tokens: write_1h,
+    )
+  })
+}
+
+fn fade_case_generator() -> qcheck.Generator(FadeCase) {
+  use entry <- qcheck.bind(entry_generator())
+  use marks <- qcheck.bind(qcheck.generic_list(
+    pick([300, 3600]) |> qcheck.map(types.CacheMark(types.SystemSpan, _)),
+    qcheck.bounded_int(0, 3),
+  ))
+  use usage <- qcheck.bind(usage_generator())
+  use measured <- qcheck.bind(qcheck.option_from(qcheck.bounded_int(0, 40_000)))
+  use started_ms <- qcheck.bind(qcheck.bounded_int(0, 10_000))
+  use took <- qcheck.map(qcheck.bounded_int(0, 10_000))
+  FadeCase(entry, marks, usage, measured, started_ms, started_ms + took)
+}
+
+/// Whatever the table and the call say: the steps come in time order, the
+/// count only falls, never rises above what the call read, and ends at
+/// nothing whenever a lifetime bounds it; moving the anchor moves nothing
+/// else, and the stored form reads back the same.
+pub fn every_fade_only_falls_and_survives_storage_test() -> Nil {
+  use case_ <- albedo_property.run(400, fade_case_generator())
+  let FadeCase(entry, marks, usage, measured, started_ms, finished_ms) = case_
+  let faded =
+    cache_fade.fade(
+      entry,
+      marks,
+      usage,
+      fn() { measured },
+      started_ms,
+      finished_ms,
+    )
+  let bounded =
+    marks != []
+    || case entry {
+      Some(entry) ->
+        cache_ttl.clock_tier(entry) != None
+        || case entry.survival {
+          Some(cache_ttl.Survival(_, Some(_))) -> True
+          _ -> False
+        }
+      None -> False
+    }
+  case faded {
+    None -> {
+      // Only a call nothing bounds may have no fading.
+      { marks == [] } |> should.be_true
+    }
+    Some(fade) -> {
+      let afters = list.map(fade.steps, fn(step) { step.after_ms })
+      afters |> should.equal(list.unique(list.sort(afters, int_compare)))
+      let known =
+        list.filter_map(fade.steps, fn(step) {
+          option.to_result(step.cached, Nil)
+        })
+      known |> should.equal(list.sort(known, fn(a, b) { int_compare(b, a) }))
+      let read = case usage {
+        Some(types.Usage(cached_input_tokens: Some(read), ..)) -> read
+        _ -> 0
+      }
+      list.all(known, fn(cached) { cached <= read }) |> should.be_true
+      let assert Ok(last) = list.last(fade.steps)
+      case bounded {
+        True -> last.cached |> should.equal(Some(0))
+        False -> Nil
+      }
+      fade.anchor_ms
+      |> should.equal(case fade.from_start {
+        True -> started_ms
+        False -> finished_ms
+      })
+      cache_fade.reanchor(fade, started_ms + 7, finished_ms + 11)
+      |> should.equal(
+        Fade(..fade, anchor_ms: case fade.from_start {
+          True -> started_ms + 7
+          False -> finished_ms + 11
+        }),
+      )
+      json.parse(json.to_string(cache_fade.to_json(fade)), cache_fade.decoder())
+      |> should.equal(Ok(fade))
+    }
+  }
+}
+
+fn int_compare(a: Int, b: Int) -> order.Order {
+  int.compare(a, b)
 }

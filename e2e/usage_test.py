@@ -8,12 +8,11 @@ installed again after the backfill, an hour stamped after today counted in
 the lines but not the days, and days that begin at UTC midnight instead
 of the client's. None of this is visible from one session's request records.
 
-The selector half catches what a narrowed read gets wrong: scopes that follow
-the filter instead of the window, so a client cannot offer the scope it is not
-showing; an account matched without its provider, so one provider's account
-selects another's; a value that a percent-decoded query turns into a different
-value (a `+` arriving as a space); a list cut short without saying so; and day
-totals taken from the hundred lines shown rather than from every hour matched.
+The query half catches a window or selector the route accepts out of range,
+and a value that a percent-decoded query turns into a different value (a `+`
+arriving as a space). What a summary counts from the hourly totals (client
+days, future hours, filters, scopes, the cuts) is compared with a model in
+apps/albedo/test/albedo/usage/usage_hours_test.gleam.
 """
 
 import contextlib
@@ -239,31 +238,6 @@ class UsageSummaryTests(unittest.TestCase):
         self.assertEqual(after["calls"], before["calls"] + 1)
         self.assertEqual(after["input_tokens"], before["input_tokens"] + 100)
 
-    def test_an_hour_stamped_after_today_is_in_no_list(self):
-        # A clock set back leaves hours stamped later than now. The days end at
-        # today, so the lines and scopes must end there too, or a model would
-        # be counted in a list the days cannot show.
-        now = int(time.time() * 1000) // 3_600_000 * 3_600_000
-        self.seed((ANTHROPIC, "", "opus", 1, 100, 10))
-        self.seed((OPENAI, "", "gpt", 1, 400, 40), hour=now + 2 * DAY_MS)
-        summary = self.usage(encode({"days": 2}))
-        self.assertEqual([line["model"] for line in summary["lines"]], ["opus"])
-        self.assertEqual(summary["scopes"], [{"provider": ANTHROPIC, "account": None}])
-        self.assertEqual(sum(day["calls"] for day in summary["days"]), 1)
-
-    def test_days_begin_at_the_clients_midnight(self):
-        utc = self.usage("?days=2")
-        ahead = self.usage("?days=2&utc_offset_minutes=300")
-        behind = self.usage("?days=2&utc_offset_minutes=-480")
-        for summary, offset in ((utc, 0), (ahead, 300), (behind, -480)):
-            self.assertEqual(summary["utc_offset_minutes"], offset)
-            now = millis(summary["generated_at"])
-            today = (now + offset * 60_000) // DAY_MS * DAY_MS - offset * 60_000
-            self.assertEqual(
-                [millis(day["start"]) for day in summary["days"]],
-                [today - DAY_MS, today],
-            )
-
     def test_the_window_is_bounded_and_checked(self):
         self.assertEqual(len(self.usage()["days"]), 7)
         self.assertEqual(len(self.usage("?days=90")["days"]), 90)
@@ -274,78 +248,17 @@ class UsageSummaryTests(unittest.TestCase):
             "?utc_offset_minutes=900",
             "?utc_offset_minutes=-721",
             "?hours=1",
+            # An account belongs to a provider, and neither may be empty.
+            "?account=ada%40example.com",
+            "?account=",
+            "?provider=",
+            "?provider=&account=",
         ):
             with self.subTest(query=query):
                 with self.assertRaises(urllib.error.HTTPError) as caught:
                     self.usage(query)
                 self.assertEqual(caught.exception.code, 400)
                 caught.exception.close()
-
-    def test_scopes_list_the_whole_window_while_the_filter_narrows_the_days_and_lines(
-        self,
-    ):
-        self.seed(
-            (ANTHROPIC, "ada@example.com", "opus", 1, 100, 10),
-            (ANTHROPIC, "grace@example.com", "opus", 1, 200, 20),
-            (OPENAI, "ada@example.com", "gpt", 1, 400, 40),
-            (GEMINI, "", "gemini-pro", 1, 800, 80),
-        )
-        whole = self.usage(encode({"days": 1}))
-        self.assertEqual(
-            whole["scopes"],
-            [
-                {"provider": ANTHROPIC, "account": "ada@example.com"},
-                {"provider": ANTHROPIC, "account": "grace@example.com"},
-                {"provider": GEMINI, "account": None},
-                {"provider": OPENAI, "account": "ada@example.com"},
-            ],
-        )
-        self.assertFalse(whole["scopes_truncated"])
-        self.assertFalse(whole["lines_truncated"])
-        self.assertEqual(whole["days"][0]["calls"], 4)
-        self.assertEqual(whole["days"][0]["input_tokens"], 1500)
-        self.assertEqual(
-            [
-                (line["provider"], line["account"], line["model"])
-                for line in whole["lines"]
-            ],
-            [
-                (GEMINI, None, "gemini-pro"),
-                (OPENAI, "ada@example.com", "gpt"),
-                (ANTHROPIC, "grace@example.com", "opus"),
-                (ANTHROPIC, "ada@example.com", "opus"),
-            ],
-        )
-
-        # One provider: the days and the lines count only its rows, and every
-        # scope stays on offer.
-        anthropic = self.usage(encode({"days": 1, "provider": ANTHROPIC}))
-        self.assertEqual(anthropic["scopes"], whole["scopes"])
-        self.assertEqual(anthropic["days"][0]["calls"], 2)
-        self.assertEqual(anthropic["days"][0]["input_tokens"], 300)
-        self.assertEqual(
-            [line["account"] for line in anthropic["lines"]],
-            ["grace@example.com", "ada@example.com"],
-        )
-
-        # One account of one provider: the same label under another provider is
-        # another scope, and only the named provider's rows are counted.
-        ada = self.usage(
-            encode({"days": 1, "provider": OPENAI, "account": "ada@example.com"})
-        )
-        self.assertEqual([line["model"] for line in ada["lines"]], ["gpt"])
-        self.assertEqual(ada["days"][0]["input_tokens"], 400)
-        self.assertEqual(ada["scopes"], whole["scopes"])
-
-        # A provider with no use in the window: zeroed days and no lines, and
-        # still every scope, because the scopes are read before the filter.
-        unused = self.usage(
-            encode({"days": 1, "provider": "nobody:https://example.invalid"})
-        )
-        self.assertEqual(unused["lines"], [])
-        self.assertEqual(unused["days"][0]["calls"], 0)
-        self.assertEqual(unused["days"][0]["input_tokens"], 0)
-        self.assertEqual(unused["scopes"], whole["scopes"])
 
     def test_scope_values_are_matched_exactly_even_with_an_ampersand_a_quote_or_a_plus(
         self,
@@ -373,71 +286,6 @@ class UsageSummaryTests(unittest.TestCase):
         self.assertEqual(
             [line["model"] for line in self.usage(raw)["lines"]], ["spaced"]
         )
-
-    def test_an_empty_account_selects_the_rows_without_one_and_needs_its_provider(self):
-        self.seed(
-            (GEMINI, "", "gemini-pro", 1, 800, 80),
-            (GEMINI, "ada@example.com", "gemini-pro", 1, 100, 10),
-        )
-        # The provider alone is every account of it, which is not the same as
-        # its rows without an account at all.
-        pooled = self.usage(encode({"days": 1, "provider": GEMINI}))
-        self.assertEqual(len(pooled["lines"]), 2)
-        self.assertEqual(pooled["days"][0]["input_tokens"], 900)
-        without = self.usage(encode({"days": 1, "provider": GEMINI, "account": ""}))
-        self.assertEqual(len(without["lines"]), 1)
-        self.assertIsNone(without["lines"][0]["account"])
-        self.assertEqual(without["days"][0]["input_tokens"], 800)
-
-        for query in (
-            "?account=ada%40example.com",
-            "?account=",
-            "?provider=",
-            "?provider=&account=",
-        ):
-            with self.subTest(query=query):
-                with self.assertRaises(urllib.error.HTTPError) as caught:
-                    self.usage(query)
-                self.assertEqual(caught.exception.code, 400)
-                caught.exception.close()
-
-    def test_the_lines_are_cut_at_a_hundred_while_the_days_total_every_row(self):
-        provider = "cap:https://example.com/v1"
-        self.seed(
-            *[(provider, "", f"model-{index:03}", 1, 5, 1) for index in range(100)]
-        )
-        exact = self.usage(encode({"days": 7}))
-        self.assertEqual(len(exact["lines"]), 100)
-        self.assertFalse(exact["lines_truncated"])
-        self.assertEqual(exact["days"][-1]["calls"], 100)
-
-        self.seed(
-            *[(provider, "", f"model-{index:03}", 1, 5, 1) for index in range(100, 120)]
-        )
-        cut = self.usage(encode({"days": 7}))
-        self.assertEqual(len(cut["lines"]), 100)
-        self.assertTrue(cut["lines_truncated"])
-        # The totals come from the hours, not from the hundred lines shown.
-        self.assertEqual(cut["days"][-1]["calls"], 120)
-        self.assertEqual(cut["days"][-1]["input_tokens"], 120 * 5)
-        self.assertEqual(sum(line["input_tokens"] for line in cut["lines"]), 100 * 5)
-
-    def test_the_scopes_are_cut_at_two_hundred_and_say_so(self):
-        self.seed(*[(f"scope:{index:03}", "", "one", 1, 1, 1) for index in range(200)])
-        exact = self.usage(encode({"days": 7}))
-        self.assertEqual(len(exact["scopes"]), 200)
-        self.assertFalse(exact["scopes_truncated"])
-
-        self.seed(
-            *[(f"scope:{index:03}", "", "one", 1, 1, 1) for index in range(200, 210)]
-        )
-        cut = self.usage(encode({"days": 7}))
-        self.assertEqual(len(cut["scopes"]), 200)
-        self.assertTrue(cut["scopes_truncated"])
-        # Sorted by provider, so the first two hundred are still the ones shown,
-        # and the day still totals every row.
-        self.assertEqual(cut["scopes"], exact["scopes"])
-        self.assertEqual(cut["days"][-1]["calls"], 210)
 
 
 if __name__ == "__main__":
