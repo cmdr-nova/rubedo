@@ -1265,8 +1265,9 @@ def _encode_arg(value: Any) -> Any:
 def _remote_path(connection: RemoteConnection, path: str) -> str:
     """The remote spelling of a workspace path; anything else passes through."""
     remote_cwd = connection.target.get("remote_cwd")
-    if remote_cwd and path.startswith(str(Path.cwd())):
-        return str(Path(remote_cwd) / Path(path).relative_to(Path.cwd()))
+    local = Path(path)
+    if remote_cwd and local.is_relative_to(Path.cwd()):
+        return str(Path(remote_cwd) / local.relative_to(Path.cwd()))
     return path
 
 
