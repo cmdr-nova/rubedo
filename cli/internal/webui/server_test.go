@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -167,6 +168,62 @@ func TestNetworksReadAsCIDROrTrailingZeros(t *testing.T) {
 	for _, text := range []string{"", "lan", "fe80::1", "10.0.0"} {
 		if _, err := ParseNetwork(text); err == nil {
 			t.Errorf("%q was accepted", text)
+		}
+	}
+}
+
+// TestABareUnspecifiedAddressIsRefused pins that --allow 0.0.0.0 or :: does
+// not open the listener to every client through the trailing-zeros shorthand:
+// no client connects from the unspecified address, so the bare form is a
+// mistake, and the error names the CIDR that does mean every client.
+func TestABareUnspecifiedAddressIsRefused(t *testing.T) {
+	for text, hint := range map[string]string{"0.0.0.0": "0.0.0.0/0", "::": "::/0", "0:0::0": "::/0", "::ffff:0.0.0.0": "0.0.0.0/0"} {
+		network, err := ParseNetwork(text)
+		if err == nil {
+			t.Errorf("%q read as %v, want a refusal", text, network)
+			continue
+		}
+		if !strings.Contains(err.Error(), hint) {
+			t.Errorf("%q refused with %q, want it to suggest %s", text, err, hint)
+		}
+	}
+	for _, text := range []string{"0.0.0.0/0", "::/0"} {
+		if _, err := ParseNetwork(text); err != nil {
+			t.Errorf("%q: %v", text, err)
+		}
+	}
+}
+
+// TestTrailingZerosNeverWidenPastTheGivenOctets checks the shorthand over
+// seeded random addresses: the network holds the address, keeps every octet
+// up to the last nonzero one, and is never the whole address space.
+func TestTrailingZerosNeverWidenPastTheGivenOctets(t *testing.T) {
+	random := rand.New(rand.NewPCG(1, 2))
+	for range 10000 {
+		var octets [4]byte
+		for i := range octets {
+			if random.IntN(3) > 0 {
+				octets[i] = byte(random.IntN(256))
+			}
+		}
+		ip := net.IPv4(octets[0], octets[1], octets[2], octets[3])
+		network, err := ParseNetwork(ip.String())
+		if ip.IsUnspecified() {
+			if err == nil {
+				t.Fatalf("%s read as %v, want a refusal", ip, network)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", ip, err)
+		}
+		ones, _ := network.Mask.Size()
+		kept := 4
+		for kept > 0 && octets[kept-1] == 0 {
+			kept--
+		}
+		if !network.Contains(ip) || ones != 8*kept || ones == 0 {
+			t.Fatalf("%s read as %v", ip, network)
 		}
 	}
 }

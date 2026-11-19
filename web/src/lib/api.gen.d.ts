@@ -3168,9 +3168,9 @@ export interface components {
             thinking: boolean;
             tools: boolean;
             dismissed_notices: components["schemas"]["ID"][];
-            /** @description Networks `albedo web` serves to besides this machine, as CIDR or an address whose trailing zero octets stand for any (10.0.0.0 is 10.0.0.0/8). */
+            /** @description Networks `albedo web` serves to besides this machine, as CIDR or an address whose trailing zero octets stand for any (10.0.0.0 is 10.0.0.0/8). A bare unspecified address (0.0.0.0) is refused; 0.0.0.0/0 or ::/0 allows every client. */
             web_allow?: string[];
-            /** @description Networks `albedo proxy` serves to besides this machine, as CIDR or an address whose trailing zero octets stand for any (10.0.0.0 is 10.0.0.0/8). */
+            /** @description Networks `albedo proxy` serves to besides this machine, as CIDR or an address whose trailing zero octets stand for any (10.0.0.0 is 10.0.0.0/8). A bare unspecified address (0.0.0.0) is refused; 0.0.0.0/0 or ::/0 allows every client. */
             proxy_allow?: string[];
         };
         UISettingsPatch: {
@@ -3179,9 +3179,9 @@ export interface components {
             thinking?: boolean;
             tools?: boolean;
             dismissed_notices?: components["schemas"]["ID"][];
-            /** @description Networks `albedo web` serves to besides this machine, as CIDR or an address whose trailing zero octets stand for any (10.0.0.0 is 10.0.0.0/8). */
+            /** @description Networks `albedo web` serves to besides this machine, as CIDR or an address whose trailing zero octets stand for any (10.0.0.0 is 10.0.0.0/8). A bare unspecified address (0.0.0.0) is refused; 0.0.0.0/0 or ::/0 allows every client. */
             web_allow?: string[];
-            /** @description Networks `albedo proxy` serves to besides this machine, as CIDR or an address whose trailing zero octets stand for any (10.0.0.0 is 10.0.0.0/8). */
+            /** @description Networks `albedo proxy` serves to besides this machine, as CIDR or an address whose trailing zero octets stand for any (10.0.0.0 is 10.0.0.0/8). A bare unspecified address (0.0.0.0) is refused; 0.0.0.0/0 or ::/0 allows every client. */
             proxy_allow?: string[];
         };
         DeclaredSetting: {

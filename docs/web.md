@@ -63,6 +63,9 @@ albedo web --allow 192.168.1.0/24
 albedo web --allow 10.0.0.0 --allow 100.64.0.0   # trailing zeros mean any: 10.0.0.0/8
 ```
 
+A bare `0.0.0.0` or `::` is refused. Give `0.0.0.0/0` or `::/0` to allow every
+client.
+
 - **Every time you log in**: `--save` remembers the allowed networks and
   installs a login service, so the client is always there. `albedo web --save`
   with nothing else forgets them and removes the service.

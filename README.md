@@ -167,7 +167,8 @@ albedo web --save                                # forget the saved networks
 A network is CIDR, or an address whose trailing zeros stand for any (`10.0.0.0`
 is `10.0.0.0/8`). It then also listens on this machine's addresses in those
 networks, prints a sign-in link for each, and refuses devices from anywhere
-else. Set `ALBEDO_WEB_DIST` to serve a client built somewhere else.
+else. A bare `0.0.0.0` or `::` is refused; give `0.0.0.0/0` or `::/0` to allow
+every client. Set `ALBEDO_WEB_DIST` to serve a client built somewhere else.
 
 What it does: new sessions (pick a folder, provider, model and effort), live
 chats with images, `/` commands and a model picker in the composer, reviews of a

@@ -118,10 +118,20 @@ func inside(networks []*net.IPNet, ip net.IP) bool {
 // ParseNetwork reads a network as CIDR, or as an IPv4 address whose trailing
 // zero octets stand for any: 10.0.0.0 is 10.0.0.0/8, 100.64.0.0 is
 // 100.64.0.0/16, and an address with no zero octets is that address alone.
+// A bare unspecified address (0.0.0.0, ::) is refused rather than read as
+// every client: no client connects from it, so it is a listener address typed
+// where a network belongs, and 0.0.0.0/0 or ::/0 says "everyone" on purpose.
 func ParseNetwork(text string) (*net.IPNet, error) {
 	if strings.Contains(text, "/") {
 		_, network, err := net.ParseCIDR(text)
 		return network, err
+	}
+	if ip := net.ParseIP(text); ip != nil && ip.IsUnspecified() {
+		every := "::/0"
+		if ip.To4() != nil {
+			every = "0.0.0.0/0"
+		}
+		return nil, fmt.Errorf("%q is no client's address; to allow every client, give %s", text, every)
 	}
 	ip := net.ParseIP(text).To4()
 	if ip == nil {
