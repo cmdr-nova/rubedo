@@ -191,12 +191,17 @@ def in_login_shell(script: str) -> str:
     # reading from its open handle, and the exec below leaves no process behind
     # whose command line still holds it.
     login = f'rm -f "$0"; exec 1>&3 2>&4 3>&- 4>&-; {script}'
+    # A heredoc ends at its delimiter on a line of its own, so the script's
+    # own text must not hold one; extend the delimiter until it does not.
+    delimiter = "ALBEDO-REMOTE"
+    while re.search(f"^{re.escape(delimiter)}$", script, re.MULTILINE):
+        delimiter += "-x"
     outer = (
         'f=$(mktemp "${TMPDIR:-/tmp}/albedo-remote-XXXXXX" 2>/dev/null) || exit 1\n'
         "trap 'rm -f -- \"$f\"' EXIT HUP INT TERM\n"
-        "cat > \"$f\" <<'ALBEDO-REMOTE' || exit 1\n"
+        f"cat > \"$f\" <<'{delimiter}' || exit 1\n"
         f"{login}\n"
-        "ALBEDO-REMOTE\n"
+        f"{delimiter}\n"
         "exec 3>&1 4>&2 1>/dev/null 2>&1\n"
         'exec "${SHELL:-/bin/sh}" -l -c "/bin/sh $f"\n'
     )

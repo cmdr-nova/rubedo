@@ -5,6 +5,7 @@ environment, so every remote command would fail there as it did on
 parse `exec 1>&3 2>&4`, so a login shell exits 1 with no output at all."""
 
 import os
+import shlex
 from pathlib import Path
 import subprocess
 import sys
@@ -63,6 +64,17 @@ class LoginShellTest(unittest.TestCase):
             )
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertEqual(list(Path(scratch).iterdir()), [])
+
+    def test_a_script_holding_the_heredoc_delimiter_is_delivered_verbatim(self):
+        # The heredoc that carries the script ends at its delimiter on a line
+        # of its own, so a script that holds that line truncated delivery to
+        # an empty run. The delimiter must move out of the script's way.
+        payload = "before\nALBEDO-REMOTE\nALBEDO-REMOTE-x\nafter"
+        script = "printf %s " + shlex.quote(payload)
+        with self.subTest(script=script):
+            done = self.run_command("/bin/sh", albedo_ssh.in_login_shell(script))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout, payload)
 
 
 if __name__ == "__main__":
