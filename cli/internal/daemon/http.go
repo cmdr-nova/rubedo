@@ -142,9 +142,14 @@ func operationRequest(ctx context.Context, snapshot ConnectionSnapshot, operatio
 	return req, nil
 }
 
+type rawBody []byte
+
 func encodeOperation(operation operation) ([]byte, error) {
 	if operation.Body == nil {
 		return nil, nil
+	}
+	if raw, ok := operation.Body.(rawBody); ok {
+		return raw, nil
 	}
 	return json.Marshal(operation.Body)
 }

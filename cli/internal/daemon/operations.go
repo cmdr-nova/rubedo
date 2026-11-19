@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,13 @@ type OperationHandle struct {
 	kind            string
 	sessionID       string
 	attachmentToken string
+	// kept on the handle. a retry puts the same upload ids again.
+	uploads []upload
+}
+
+type upload struct {
+	id    string
+	image ImageAttachment
 }
 
 func (handle *OperationHandle) ID() string       { return handle.id }
@@ -42,17 +50,45 @@ func operationID() (string, error) {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:]), nil
 }
 
-// messageImages sends each image inline, as base64 in the message.
-func messageImages(images []ImageAttachment) ([]protocol.MessageImage, error) {
-	encoded := make([]protocol.MessageImage, len(images))
+// a clip can be 20 MiB, which a remote daemon takes a while to receive.
+const uploadTimeout = 2 * time.Minute
+
+func messageUploads(images []ImageAttachment) ([]protocol.MessageImage, []upload, error) {
+	named := make([]protocol.MessageImage, len(images))
+	uploads := make([]upload, len(images))
 	for i, image := range images {
-		data, err := json.Marshal(protocol.ImageUpload{MimeType: string(image.MimeType), Data: image.Data})
+		id, err := operationID()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		encoded[i] = data
+		named[i], err = json.Marshal(protocol.UploadReference{Upload: id})
+		if err != nil {
+			return nil, nil, err
+		}
+		uploads[i] = upload{id: id, image: image}
 	}
-	return encoded, nil
+	return named, uploads, nil
+}
+
+// a repeat of an id with the same bytes is fine. a retry can resend.
+func putUploads(ctx context.Context, conn *Connection, session string, uploads []upload) error {
+	for _, item := range uploads {
+		data, err := base64.StdEncoding.DecodeString(item.image.Data)
+		if err != nil {
+			return fmt.Errorf("attachment is not base64: %w", err)
+		}
+		err = executeMutation(ctx, conn, operation{Name: "upload attachment", Body: rawBody(data), Policy: authRecovery, Timeout: uploadTimeout, BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
+			return protocol.NewPutUploadRequestWithBody(base, session, item.id, string(item.image.MimeType), body)
+		}}, []int{http.StatusOK}, func([]byte, int) error { return nil })
+		// the message itself was never sent, its outcome is not in doubt.
+		if uncertain, ok := errors.AsType[*UncertainOutcomeError](err); ok {
+			err = uncertain.Cause
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func NewSubmission(session string, fields SubmissionRequest) (*OperationHandle, error) {
@@ -69,16 +105,18 @@ func NewSubmission(session string, fields SubmissionRequest) (*OperationHandle, 
 		kind = "message"
 	}
 	var body any
+	var pending []upload
 	switch kind {
 	case "message":
 		if fields.Content == nil {
 			return nil, errors.New("message input requires text")
 		}
-		uploaded, err := messageImages(fields.Images)
+		named, uploads, err := messageUploads(fields.Images)
 		if err != nil {
 			return nil, err
 		}
-		body = protocol.MessageInputRequest{Kind: kind, Text: *fields.Content, Images: uploaded, Pastes: fields.Pastes, ClientID: optionalText(fields.ClientID)}
+		pending = uploads
+		body = protocol.MessageInputRequest{Kind: kind, Text: *fields.Content, Images: named, Pastes: fields.Pastes, ClientID: optionalText(fields.ClientID)}
 	case "continue":
 		body = protocol.ContinueInputRequest{Kind: kind, ClientID: optionalText(fields.ClientID)}
 	case "skill":
@@ -92,7 +130,7 @@ func NewSubmission(session string, fields SubmissionRequest) (*OperationHandle, 
 	if err != nil {
 		return nil, err
 	}
-	handle := &OperationHandle{id: id, kind: kind, sessionID: session}
+	handle := &OperationHandle{id: id, kind: kind, sessionID: session, uploads: pending}
 	handle.operation = operation{Name: "admit input", BuildRequest: func(base string, body io.Reader) (*http.Request, error) {
 		return protocol.NewPutInputRequestWithBody(base, session, id, &protocol.PutInputParams{}, "application/json", body)
 	}, Body: json.RawMessage(payload), Policy: receiptRecovery, Handle: handle}

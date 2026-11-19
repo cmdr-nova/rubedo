@@ -40,6 +40,9 @@ func Submit(ctx context.Context, conn *Connection, id string, payload Submission
 }
 
 func SubmitOperation(ctx context.Context, conn *Connection, handle *OperationHandle) (SendResult, error) {
+	if err := putUploads(ctx, conn, handle.sessionID, handle.uploads); err != nil {
+		return SendResult{}, err
+	}
 	return executeReceipt(ctx, conn, handle, []int{http.StatusAccepted}, func(body []byte, status int) (SendResult, error) {
 		result, err := decodeSubmission(body, status)
 		if err == nil && result.OperationID != handle.ID() {

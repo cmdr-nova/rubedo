@@ -38,11 +38,14 @@ func (c *ChatClient) ReleaseQueuedInput(ctx context.Context, id string) error {
 
 // EditQueuedInput replaces a waiting message in place with the message sent.
 func (c *ChatClient) EditQueuedInput(ctx context.Context, id, text string, images []ImageAttachment, pastes []string) error {
-	uploaded, err := messageImages(images)
+	named, uploads, err := messageUploads(images)
 	if err != nil {
 		return err
 	}
-	body := protocol.MessageInputRequest{Kind: "message", Text: text, Images: uploaded, Pastes: pastes}
+	if err = putUploads(ctx, c.conn, c.agentID, uploads); err != nil {
+		return err
+	}
+	body := protocol.MessageInputRequest{Kind: "message", Text: text, Images: named, Pastes: pastes}
 	var result struct {
 		Input protocol.Input `json:"input"`
 	}

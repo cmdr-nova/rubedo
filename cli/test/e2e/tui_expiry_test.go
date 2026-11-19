@@ -5,6 +5,7 @@
 package e2e
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -23,7 +24,7 @@ func operationRequests(proxy *acknowledgementProxy) []string {
 	proxy.mu.Lock()
 	defer proxy.mu.Unlock()
 	return slices.DeleteFunc(slices.Clone(proxy.requests), func(request string) bool {
-		if strings.Contains(request, "/visits/") {
+		if strings.Contains(request, "/visits/") || strings.Contains(request, "/uploads/") {
 			return true
 		}
 		if strings.HasPrefix(request, "PUT /sessions/") {
@@ -210,7 +211,7 @@ func TestTUIRejectedSubmissionRestoresPromptAndImage(t *testing.T) {
 	driver := newTUIDriver(t)
 	t.Cleanup(func() { driver.App.Chat.Close() })
 	driver.connected()
-	image := daemon.ImageAttachment{Data: "invalid", ImageMetadata: daemon.ImageMetadata{MimeType: daemon.ImagePNG, Width: 1, Height: 1, Bytes: 1}}
+	image := daemon.ImageAttachment{Data: base64.StdEncoding.EncodeToString([]byte("not a png")), ImageMetadata: daemon.ImageMetadata{MimeType: daemon.ImagePNG, Width: 1, Height: 1, Bytes: 1}}
 	driver.App.Chat.TextArea.SetValue("restore this rejected image ")
 	driver.pasteImage(&image)
 	send := func() tui.ChatTurnSentMsg {
