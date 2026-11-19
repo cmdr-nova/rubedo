@@ -135,6 +135,7 @@ pub type Message {
   Rewarm(String)
   Existing(String, Subject(Result(Option(session.Session), Refusal)))
   /// Saved profiles were renamed, old name first; sessions on them follow.
+  ChatNameChanged
   RenameProfiles(List(#(String, String)))
   SessionDeleted(String)
   /// What an agent asks of other sessions, through the agents seam. A spawn or
@@ -395,6 +396,15 @@ fn serve(state: State, message: Message) -> actor.Next(State, a) {
       }
     }
     WorkerDown(_) -> actor.continue(state)
+    ChatNameChanged -> {
+      dict.each(state.sessions, fn(_, entry) {
+        case entry.1 {
+          Some(worker) -> session.chat_name_changed(worker)
+          None -> Nil
+        }
+      })
+      actor.continue(state)
+    }
     RenameProfiles(renames) -> {
       let sessions =
         dict.map_values(state.sessions, fn(_, entry) {
@@ -520,7 +530,7 @@ fn refuse(state: State, message: Message) -> Nil {
       )
     Create(_, _, _, reply) -> process.send(reply, Error(closed))
     Lookup(_, reply) -> process.send(reply, Error(refusal.DaemonShuttingDown))
-    Adopt(_) | Rewarm(_) | RenameProfiles(_) -> Nil
+    Adopt(_) | Rewarm(_) | RenameProfiles(_) | ChatNameChanged -> Nil
     Existing(_, reply) -> process.send(reply, Error(refusal.DaemonShuttingDown))
     AgentOp(_, _, reply) -> process.send(reply, Error(closed))
     HoldAgent(_, _, reply) ->
@@ -2122,6 +2132,10 @@ fn selected_effort(
         False -> Error(refusal.EffortUnsupported)
       }
   }
+}
+
+pub fn chat_name_changed(registry: Subject(Message)) -> Nil {
+  process.send(registry, ChatNameChanged)
 }
 
 /// Tells every held session that saved profiles were renamed, once the store

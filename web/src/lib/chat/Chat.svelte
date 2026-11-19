@@ -102,6 +102,7 @@
   } from './attachments';
   import { fullStamp, stamp } from '../format';
   import LiveFace from '../LiveFace.svelte';
+  import { chatName } from '../settings/chat-name.svelte';
   import { prefs } from '../prefs.svelte';
   import { overlayScrollbars } from '../scrollbars';
   import { face, formatElapsed } from '../moods';
@@ -1671,7 +1672,7 @@
                 data-block={group.key}
               >
                 {#if group.plate}<span class="plate agent"
-                    >{prefs.assistantName.trim() || 'albedo'}</span
+                    >{chatName.name.trim() || 'albedo'}</span
                   >{/if}
                 <Markdown text={group.text} />
               </div>

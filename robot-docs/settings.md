@@ -5,6 +5,9 @@ Session-specific choices also use SQL-backed configuration. See
 [commands](commands.md) for command access and [sessions](sessions.md) for
 session state.
 
+The `ui` group persists `assistant_name` in `picker.json`. An empty or absent
+name displays as `albedo` in chat.
+
 ## HTTP resources
 
 [`settings/settings.gleam`](../apps/albedo/src/albedo/settings/settings.gleam)

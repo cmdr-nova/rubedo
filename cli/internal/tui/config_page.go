@@ -26,6 +26,7 @@ import (
 // default applies again, and every save carries the group validator last
 // read.
 type ConfigPageModel struct {
+	UI   daemon.UIPreferences
 	Conn *daemon.Connection
 	Form *configForm
 	// Sections are the group as the daemon last reported it, and the
@@ -68,12 +69,14 @@ func (p configPlace) key() string {
 }
 
 type configLoadedMsg struct {
+	UI       daemon.UIPreferences
 	Settings daemon.ExtensionSettings
 	Err      error
 	Gen      int
 }
 
 type configSavedMsg struct {
+	UI       *daemon.UIPreferences
 	Err      error
 	Prefs    *terminalPrefs
 	Settings daemon.ExtensionSettings
@@ -87,9 +90,10 @@ type ChatOpenConfigPageMsg struct{}
 // The row a declared field draws as, and the one a declared section with no
 // fields draws as, so its problem is visible without enter.
 const (
-	configNoFields = "no declared settings"
-	configTagWidth = 24
-	configAddEntry = "add an entry"
+	chatDisplaySection = "/settings/ui"
+	configNoFields     = "no declared settings"
+	configTagWidth     = 24
+	configAddEntry     = "add an entry"
 )
 
 // configCategories are the headings /config groups sections under, in the
@@ -103,6 +107,7 @@ var configCategories = []struct {
 	{daemon.SettingAgents, "Agents"},
 	{daemon.SettingModelsAndCaching, "Models & caching"},
 	{daemon.SettingTools, "Tools"},
+	{"chat_display", "Chat"},
 	{configTerminal, "Terminal"},
 }
 
@@ -137,7 +142,11 @@ func (m ConfigPageModel) loadCmd(gen int) tea.Cmd {
 			return configLoadedMsg{Err: errors.New("daemon connection unavailable"), Gen: gen}
 		}
 		settings, err := daemon.GetExtensionSettings(context.Background(), m.Conn)
-		return configLoadedMsg{Settings: settings, Err: err, Gen: gen}
+		if err != nil {
+			return configLoadedMsg{Err: err, Gen: gen}
+		}
+		ui, err := daemon.GetUI(context.Background(), m.Conn)
+		return configLoadedMsg{UI: ui, Settings: settings, Err: err, Gen: gen}
 	}
 }
 
@@ -148,6 +157,7 @@ func (m ConfigPageModel) Update(msg tea.Msg) (ConfigPageModel, tea.Cmd) {
 			return m, nil
 		}
 		m.Error = ""
+		m.UI = msg.UI
 		m.adopt(msg.Settings, "")
 		return m, nil
 
@@ -166,6 +176,9 @@ func (m ConfigPageModel) Update(msg tea.Msg) (ConfigPageModel, tea.Cmd) {
 			// The daemon refused the value: the form stays open with it.
 			m.Error = msg.Err.Error()
 			return m, nil
+		}
+		if msg.UI != nil {
+			m.UI = *msg.UI
 		}
 		if msg.Prefs != nil {
 			prefs = *msg.Prefs
@@ -311,10 +324,23 @@ func (m ConfigPageModel) save(section, key string, value json.RawMessage) (Confi
 	m.Saving, m.Error = true, ""
 	m.Generation = nextPageGeneration()
 	gen, etag := m.Generation, m.ETag
-	if section == prefsFile {
-		sections := slices.DeleteFunc(slices.Clone(m.Sections), func(s daemon.ExtensionSettingsSection) bool { return s.Name == prefsFile })
+	if section == prefsFile || section == chatDisplaySection {
+		sections := slices.DeleteFunc(slices.Clone(m.Sections), func(s daemon.ExtensionSettingsSection) bool {
+			return s.Name == prefsFile || s.Name == chatDisplaySection
+		})
 		return m, func() tea.Msg {
-			saved, err := saveTerminalPref(key, value)
+			if section == chatDisplaySection {
+				var name string
+				if len(value) > 0 {
+					if err := json.Unmarshal(value, &name); err != nil {
+						return configSavedMsg{Err: err, Gen: gen}
+					}
+				}
+				name = strings.TrimSpace(name)
+				saved, err := daemon.PatchUI(context.Background(), m.Conn, daemon.UIPreferencesPatch{AssistantName: &name, ETag: m.UI.ETag})
+				return configSavedMsg{Settings: daemon.ExtensionSettings{Sections: sections, ETag: etag}, UI: &saved, Err: err, Gen: gen}
+			}
+			saved, err := savePicks(value)
 			return configSavedMsg{Settings: daemon.ExtensionSettings{Sections: sections, ETag: etag}, Prefs: &saved, Err: err, Gen: gen}
 		}
 	}
@@ -328,7 +354,23 @@ func (m ConfigPageModel) save(section, key string, value json.RawMessage) (Confi
 // the same row, on follow when given, or where it was when its row is gone.
 // Sections keep the daemon's order within their category.
 func (m *ConfigPageModel) adopt(settings daemon.ExtensionSettings, follow string) {
-	m.Sections, m.ETag = append(slices.Clone(settings.Sections), terminalSection()), settings.ETag
+	var name daemon.SettingValue
+	if m.UI.AssistantName != "" {
+		name.Text = &m.UI.AssistantName
+	}
+	chat := daemon.ExtensionSettingsSection{
+		Name:     chatDisplaySection,
+		Category: "chat_display",
+		Label:    "Display",
+		Fields: []daemon.ExtensionSetting{{
+			Key:         "assistant_name",
+			Label:       "Assistant name",
+			Description: "Sender label shared by chats on this daemon. Press Ctrl+X to restore albedo.",
+			Kind:        daemon.SettingText,
+			Saved:       name,
+		}},
+	}
+	m.Sections, m.ETag = append(slices.Clone(settings.Sections), chat, terminalSection()), settings.ETag
 	slices.SortStableFunc(m.Sections, func(a, b daemon.ExtensionSettingsSection) int {
 		ai, _ := configCategory(a.Category)
 		bi, _ := configCategory(b.Category)

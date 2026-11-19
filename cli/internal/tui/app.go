@@ -126,6 +126,7 @@ func (m *AppModel) newChatModel(session *daemon.Session) ChatModel {
 		chat.pendingContinuations = maps.Clone(pending.continuations)
 		delete(m.pendingBySession, session.ID)
 	}
+	chat.Flags.AssistantName = m.UI.AssistantName
 	chat.Flags.Thinking = m.UI.Thinking
 	chat.Flags.Tools = m.UI.Tools
 	chat.Notices = slices.Clone(m.Notices)
@@ -418,13 +419,8 @@ func (m *AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.State = AppStateChat
 		return m, nil
 	case ConfigPageDoneMsg:
-		if m.Chat.Flags.AssistantName != prefs.AssistantName {
-			m.Chat.Flags.AssistantName = prefs.AssistantName
-			m.Chat.rebuildSettledLines()
-			m.Chat.refreshViewportContent()
-		}
 		m.State = AppStateChat
-		return m, nil
+		return m, m.refreshSettingsCmd()
 
 	case ExtensionPickerChangedMsg:
 		m.CatalogGen++

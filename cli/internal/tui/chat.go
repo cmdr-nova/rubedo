@@ -317,7 +317,7 @@ func NewChatModel(session *daemon.Session, client *daemon.ChatClient) ChatModel 
 		Viewport:     vp,
 		TextArea:     ta,
 		CommandMenu:  NewCommandMenuModel(),
-		Flags:        DisplayFlags{AssistantName: prefs.AssistantName},
+		Flags:        DisplayFlags{},
 		Follow:       true,
 		transcript:   newTranscriptState(),
 		btw:          btwState{exchange: session.SideQuestion},

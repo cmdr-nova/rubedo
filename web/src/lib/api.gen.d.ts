@@ -3103,6 +3103,8 @@ export interface components {
             };
         };
         UISettings: {
+            /** @description Sender label shared by web and terminal chats. Empty uses albedo. */
+            assistant_name?: string;
             thinking: boolean;
             tools: boolean;
             dismissed_notices: components["schemas"]["ID"][];
@@ -3112,6 +3114,8 @@ export interface components {
             proxy_allow?: string[];
         };
         UISettingsPatch: {
+            /** @description Sender label shared by web and terminal chats. Empty uses albedo. */
+            assistant_name?: string;
             thinking?: boolean;
             tools?: boolean;
             dismissed_notices?: components["schemas"]["ID"][];

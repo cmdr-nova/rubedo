@@ -75,8 +75,8 @@ with the same rows and keys as the daemon's sections. A pick there writes the
 file instead of the daemon, so it takes no settings validator. The saved value
 applies to every open screen at once, without a restart.
 
-**Assistant name** sets the sender label above replies in the terminal. Press
-Ctrl+X on the field to restore `albedo`.
+Under Chat, **Assistant name** sets the sender label for all web and terminal
+clients connected to the daemon. Press Ctrl+X on the field to restore `albedo`.
 
 `model names` picks `ids`, the default, `lowercase`, or `names`, which `/config`
 shows as how each writes one model, and `tui.json` stores by name. With `ids`,

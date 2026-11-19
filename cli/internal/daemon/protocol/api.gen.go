@@ -4404,7 +4404,9 @@ type Turn struct {
 
 // UISettings defines model for UISettings.
 type UISettings struct {
-	DismissedNotices []ID `json:"dismissed_notices"`
+	// AssistantName Sender label shared by web and terminal chats. Empty uses albedo.
+	AssistantName    *string `json:"assistant_name,omitempty"`
+	DismissedNotices []ID    `json:"dismissed_notices"`
 
 	// ProxyAllow Networks `albedo proxy` serves to besides this machine, as CIDR or an address whose trailing zero octets stand for any (10.0.0.0 is 10.0.0.0/8).
 	ProxyAllow []string `json:"proxy_allow,omitempty"`
@@ -4424,7 +4426,9 @@ type UISettingsChange struct {
 
 // UISettingsPatch defines model for UISettingsPatch.
 type UISettingsPatch struct {
-	DismissedNotices PatchField[[]ID] `json:"dismissed_notices,omitempty"`
+	// AssistantName Sender label shared by web and terminal chats. Empty uses albedo.
+	AssistantName    PatchField[string] `json:"assistant_name,omitempty"`
+	DismissedNotices PatchField[[]ID]   `json:"dismissed_notices,omitempty"`
 
 	// ProxyAllow Networks `albedo proxy` serves to besides this machine, as CIDR or an address whose trailing zero octets stand for any (10.0.0.0 is 10.0.0.0/8).
 	ProxyAllow PatchField[[]string] `json:"proxy_allow,omitempty"`

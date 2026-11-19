@@ -125,6 +125,10 @@ test('inactive-board children and older roots stay observed without mounted chat
   `),
   );
   imports.set(
+    './settings/chat-name.svelte',
+    moduleURL('export const chatName = { refresh() {} };'),
+  );
+  imports.set(
     './boards.svelte',
     moduleURL('export const boards = globalThis.__sessionAttention.boards;'),
   );

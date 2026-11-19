@@ -19,6 +19,14 @@
   } from '../prefs.svelte';
   import { SIZE_MAX, SIZE_MIN, TEXT_DEFAULTS } from '../type';
 
+  import { chatName } from './chat-name.svelte';
+  let draftName = $state<string | null>(null);
+  let editETag = '';
+  async function saveName() {
+    if (draftName === null || chatName.saving) return;
+    if (await chatName.save(draftName, editETag)) draftName = null;
+    else editETag = chatName.etag;
+  }
   const assistantNameId = $props.id();
   let { section }: { section: 'appearance' | 'layout' | 'notifications' } =
     $props();
@@ -220,10 +228,27 @@
       <input
         id={assistantNameId}
         class="text-field"
-        bind:value={prefs.assistantName}
+        value={draftName ?? chatName.name}
+        disabled={!chatName.etag || chatName.saving}
+        oninput={(event) => {
+          if (draftName === null) editETag = chatName.etag;
+          draftName = event.currentTarget.value;
+        }}
+        onchange={saveName}
+        onkeydown={(event) => {
+          if (event.key === 'Enter') event.currentTarget.blur();
+        }}
         placeholder="albedo"
         maxlength="80"
       />
+      <small class="note">shared by all clients on this daemon</small>
+      {#if chatName.error}<p role="alert">
+          {chatName.error}
+          <button
+            onclick={draftName === null ? () => chatName.refresh() : saveName}
+            >retry</button
+          >
+        </p>{/if}
     </div>
     <div class="group">
       <h3 id="theme-label">theme</h3>

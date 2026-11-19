@@ -89,6 +89,14 @@ func (m *AppModel) ApplyUI(prefs daemon.UIPreferences) {
 		m.SessionGen++ // Earlier listings predate these acknowledged session facts.
 	}
 	if prefs.ETag != "" {
+		if m.UI.AssistantName != prefs.AssistantName {
+			m.UI.AssistantName = prefs.AssistantName
+			if m.Chat.SessionID != "" {
+				m.Chat.Flags.AssistantName = prefs.AssistantName
+				m.Chat.rebuildSettledLines()
+				m.Chat.refreshViewportContent()
+			}
+		}
 		m.UI.Thinking, m.UI.Tools, m.UI.ETag = prefs.Thinking, prefs.Tools, prefs.ETag
 		if prefs.DismissedNotices != nil {
 			m.UI.DismissedNotices = slices.Clone(prefs.DismissedNotices)

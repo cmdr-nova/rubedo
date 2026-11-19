@@ -13,6 +13,7 @@ import type { HistoryEntry, Usage } from './context';
 import { followSessions, type StreamEvent } from './stream';
 import { busy } from './live.svelte';
 import { notifications } from './notifications.svelte';
+import { chatName } from './settings/chat-name.svelte';
 import { boards } from './boards.svelte';
 
 export type Link = 'connecting' | 'online' | 'offline' | 'unauthorized';
@@ -155,6 +156,7 @@ class Sessions {
   }
 
   #resume() {
+    void chatName.refresh();
     this.#stopStream ??= followSessions(
       (events) => this.#apply(events),
       (connected) => {
@@ -326,6 +328,7 @@ class Sessions {
       } else if (event.type === 'mail')
         notifications.mail(event.data, [...patched, ...agents.values()]);
       else if (event.type === 'invalidate') {
+        if (event.data?.urls?.includes('/settings')) void chatName.refresh();
         const ids: string[] = Array.isArray(event.data?.session_ids)
           ? event.data.session_ids
           : [];
@@ -338,8 +341,10 @@ class Sessions {
           continue;
         }
         this.#later();
-      } else if (event.type === 'reset' || event.type === 'overflow')
+      } else if (event.type === 'reset' || event.type === 'overflow') {
+        void chatName.refresh();
         this.#later();
+      }
     }
     if (patched !== this.list) this.list = patched;
     if (agents !== this.agents) this.agents = agents;

@@ -436,7 +436,7 @@ class SettingsTest(unittest.TestCase):
     def test_preferences_and_visits_survive_restart_and_session_deletion(self):
         picker = self.app.home / "picker.json"
         picker.write_text(json.dumps({"unrelated": {"keep": True}}))
-        self.patch("ui", {"thinking": True})
+        self.patch("ui", {"thinking": True, "assistant_name": "Luna"})
         self.change({"preferences": {"pinned": True, "archived": True}})
         for _ in range(3):
             self.app.api(
@@ -445,7 +445,9 @@ class SettingsTest(unittest.TestCase):
         self.app.restart()
         self.assertEqual(json.loads(picker.read_text())["unrelated"], {"keep": True})
         session = self.read(f"/sessions/{self.session}")
-        self.assertTrue(self.group("ui")["thinking"])
+        ui = self.group("ui")
+        self.assertTrue(ui["thinking"])
+        self.assertEqual(ui["assistant_name"], "Luna")
         self.assertEqual(
             (
                 session["preferences"]["pinned"],

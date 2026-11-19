@@ -272,6 +272,7 @@ pub type Message {
   /// work that will wake it: its extensions hear its last turn call again.
   Rewarm
   /// Saved profiles were renamed, old name first.
+  ChatNameChanged
   RenameProfiles(List(#(String, String)))
   ReadCapture(Subject(Result(Unobserved, Refusal)))
   CaptureIn(Option(sqlight.Connection), Subject(Result(Unobserved, Refusal)))
@@ -1198,6 +1199,10 @@ pub fn rewarm(session: Session) -> Nil {
   process.send(session, Rewarm)
 }
 
+pub fn chat_name_changed(session: Session) -> Nil {
+  process.send(session, ChatNameChanged)
+}
+
 pub fn rename_profiles(
   session: Session,
   renames: List(#(String, String)),
@@ -2094,6 +2099,12 @@ fn handle(
             Ok(state) -> actor.continue(restore_last_call(state))
           }
       }
+    ChatNameChanged ->
+      actor.continue(session_state.invalidate(
+        state,
+        view.StaleSettings,
+        "/settings/ui",
+      ))
     RenameProfiles(renames) -> {
       let previous = state.info.provider
       let state = session_history.rename_profiles(state, renames)

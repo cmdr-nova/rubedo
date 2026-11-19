@@ -82,6 +82,7 @@ pub fn settings(
           ]
           "models" -> ["raised_caps", "compact_at"]
           _ -> [
+            "assistant_name",
             "thinking",
             "tools",
             "dismissed_notices",
@@ -192,6 +193,16 @@ pub fn settings(
             #("warnings", json.array(warnings, fn(value) { value })),
           ])
         let fields = list.filter(fields, fn(field) { field.0 != "validation" })
+        case
+          group,
+          decode.run(
+            patch,
+            decode.field("assistant_name", decode.string, decode.success),
+          )
+        {
+          "ui", Ok(_) -> registry.chat_name_changed(registry)
+          _, _ -> Nil
+        }
         bus.invalidate(["/settings", "/sessions"], [], True)
         Ok(sdk_http_api.reply(
           200,

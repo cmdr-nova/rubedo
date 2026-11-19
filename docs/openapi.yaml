@@ -10582,6 +10582,12 @@ components:
     UISettings:
       type: object
       properties:
+        assistant_name:
+          description:
+            Sender label shared by web and terminal chats. Empty uses albedo.
+          type: string
+          maxLength: 80
+          pattern: '^[^\x00-\x1f\x7f-\x9f]*$'
         thinking:
           type: boolean
         tools:
@@ -10618,6 +10624,12 @@ components:
     UISettingsPatch:
       type: object
       properties:
+        assistant_name:
+          description:
+            Sender label shared by web and terminal chats. Empty uses albedo.
+          type: string
+          maxLength: 80
+          pattern: '^[^\x00-\x1f\x7f-\x9f]*$'
         thinking:
           type: boolean
         tools:
