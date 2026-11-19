@@ -147,3 +147,34 @@ pub fn repeated_call_ids_across_turns_keep_each_turns_result_test() -> Nil {
     ]),
   )
 }
+
+/// Two provider responses with a row between them are two blocks even when
+/// that row is a late result that moves back to an earlier call: the first
+/// response's unanswered call gets its placeholder before the second one, so
+/// Chat Completions sees each assistant message's tool messages right after
+/// it.
+pub fn a_moved_result_does_not_join_the_responses_around_it_test() -> Nil {
+  let reply = {
+    let assert Ok(item) =
+      json.parse(
+        json.to_string(replay.message(json.string("reply"), "", None, [])),
+        types.replay_decoder(types.ChatCompletions),
+      )
+    types.Replay(item)
+  }
+  let inputs = [
+    calls(["toolu_a"]),
+    types.ToolOutput("toolu_a", "ran", []),
+    calls(["toolu_c"]),
+    types.ToolOutput("toolu_a", "ran twice", []),
+    reply,
+  ]
+  shape(tool_results.pair(inputs))
+  |> should.equal([
+    #("calls", "toolu_a"),
+    #("result", "toolu_a"),
+    #("calls", "toolu_c"),
+    #("result", "toolu_c"),
+    #("calls", ""),
+  ])
+}
