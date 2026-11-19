@@ -64,8 +64,8 @@ pub fn handle(ref: Int) -> String {
   "c" <> int.to_string(ref)
 }
 
-/// The channel's handle, numbering it when it is new. A name that is known
-/// replaces one that is not.
+/// The channel's handle, numbering it when it is new and recording any
+/// observed names.
 pub fn channel(
   connection: sqlight.Connection,
   bot: String,
@@ -73,15 +73,44 @@ pub fn channel(
   name: Option(String),
   guild: Option(String),
 ) -> Result(Channel, String) {
+  number_channel(connection, bot, id, name, guild, observed: True)
+}
+
+/// Number a configured channel, using its subscription labels only to fill
+/// missing names.
+pub fn configured_channel(
+  connection: sqlight.Connection,
+  bot: String,
+  id: String,
+  name: Option(String),
+  guild: Option(String),
+) -> Result(Channel, String) {
+  number_channel(connection, bot, id, name, guild, observed: False)
+}
+
+fn number_channel(
+  connection: sqlight.Connection,
+  bot: String,
+  id: String,
+  name: Option(String),
+  guild: Option(String),
+  observed observed: Bool,
+) -> Result(Channel, String) {
   storage.one(
     connection,
-    "INSERT INTO discord_channel_refs(bot,channel_id,ref,guild_name,channel_name) VALUES(?,?,(SELECT coalesce(max(ref),0)+1 FROM discord_channel_refs WHERE bot=?),?,?) ON CONFLICT(bot,channel_id) DO UPDATE SET guild_name=coalesce(excluded.guild_name,guild_name),channel_name=coalesce(excluded.channel_name,channel_name) RETURNING ref,channel_name,guild_name",
+    "INSERT INTO discord_channel_refs(bot,channel_id,ref,guild_name,channel_name)
+     VALUES(?,?,(SELECT coalesce(max(ref),0)+1 FROM discord_channel_refs WHERE bot=?),?,?)
+     ON CONFLICT(bot,channel_id) DO UPDATE SET
+       guild_name=coalesce(CASE WHEN ?6 THEN excluded.guild_name END,guild_name,excluded.guild_name),
+       channel_name=coalesce(CASE WHEN ?6 THEN excluded.channel_name END,channel_name,excluded.channel_name)
+     RETURNING ref,channel_name,guild_name",
     [
       sqlight.text(bot),
       sqlight.text(id),
       sqlight.text(bot),
       sqlight.nullable(sqlight.text, guild),
       sqlight.nullable(sqlight.text, name),
+      sqlight.bool(observed),
     ],
     {
       use ref <- decode.field(0, decode.int)

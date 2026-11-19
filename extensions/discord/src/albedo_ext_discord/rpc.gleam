@@ -283,7 +283,7 @@ fn numbered(
   use rows <- result.try(stored(ledger.channels(db, bot.id)))
   storage.query(db, fn(connection) {
     list.try_map(rows, fn(row) {
-      refs.channel(
+      refs.configured_channel(
         connection,
         bot.id,
         row.channel_id,

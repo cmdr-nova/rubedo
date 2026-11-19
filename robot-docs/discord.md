@@ -34,9 +34,15 @@ instructions from the user or blanket approval for an action.
 
 [`discord.py`](../python/albedo_plugins/discord.py) exposes `send`, `dm`,
 `history`, `react`, `channels`, and `status`. Channels can be addressed by
-handle or name. Messages use numbers. `send` and `dm` require text or files. The
-binding accepts at most ten files, each at most 10 MiB, and checks that each
-path is a file. Host failures raise `DiscordError`.
+handle or name.
+[`refs.gleam`](../extensions/discord/src/albedo_ext_discord/refs.gleam) keeps
+the handle when a message or reaction supplies a new channel or server name.
+Listing and name lookup use those names. Subscription labels fill only missing
+names. If a name matches more than one channel, use a handle.
+
+Messages use numbers. `send` and `dm` require text or files. The binding accepts
+at most ten files, each at most 10 MiB, and checks that each path is a file.
+Host failures raise `DiscordError`.
 
 A turn that needs no user-facing output ends with the core `end_turn()` once the
 model is finished (after replying on Discord or deciding no answer is needed).
