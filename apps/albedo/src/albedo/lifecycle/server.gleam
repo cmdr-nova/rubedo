@@ -46,6 +46,7 @@ import albedo/transfer/transfers
 import albedo/workspace/linked_summaries
 import albedo/workspace/locations
 import albedo/workspace/worktree
+import albedo_bytes/scalars
 import albedo_clock
 import albedo_env
 import albedo_process/within
@@ -557,12 +558,16 @@ fn admitted(
             "content encoding is unsupported",
           )
         Ok(compressed) ->
-          case body_length(req, admission.body_limit, failure) {
+          case body_length(req.headers, admission.body_limit, failure) {
             Error(refusal) -> refusal
             Ok(length) -> {
               let read = case length {
-                Some(_) ->
-                  mist.read_body(req, admission.body_limit)
+                // Mist reads the header itself and takes an unparsable value
+                // as zero, so it gets the length without its whitespace.
+                Some(length) ->
+                  req
+                  |> request.set_header("content-length", int.to_string(length))
+                  |> mist.read_body(admission.body_limit)
                   |> result.map(fn(read) { read.body })
                 None -> {
                   use _ <- result.try(mist.stream(req))
@@ -604,19 +609,24 @@ fn admitted(
   }
 }
 
-fn body_length(
-  req: request.Request(mist.Connection),
+/// A request's body framing: `Some(length)` for a fixed-length body and `None`
+/// for a chunked one, which `http_api.read_chunked` decodes itself. Transfer
+/// codings are case-insensitive (RFC 9112 section 7), and a field value
+/// excludes surrounding whitespace.
+pub fn body_length(
+  headers: List(#(String, String)),
   limit: Int,
-  failure: fn(Int, String, String) -> response.Response(mist.ResponseData),
-) -> Result(Option(Int), response.Response(mist.ResponseData)) {
+  failure: fn(Int, String, String) -> refusal,
+) -> Result(Option(Int), refusal) {
   let lengths =
-    list.filter(req.headers, fn(header) {
+    list.filter(headers, fn(header) {
       string.lowercase(header.0) == "content-length"
     })
   let encodings =
-    list.filter(req.headers, fn(header) {
+    list.filter(headers, fn(header) {
       string.lowercase(header.0) == "transfer-encoding"
     })
+  let chunked = fn(value) { string.lowercase(trim_ows(value)) == "chunked" }
   case
     list.length(lengths) > 1
     || list.length(encodings) > 1
@@ -625,7 +635,16 @@ fn body_length(
     True -> Error(failure(400, "invalid_request", "ambiguous request framing"))
     False ->
       case encodings, lengths {
-        [#(_, "chunked")], [] -> Ok(None)
+        [#(_, coding)], [] ->
+          case chunked(coding) {
+            True -> Ok(None)
+            False ->
+              Error(failure(
+                400,
+                "unsupported_transfer_encoding",
+                "transfer encoding is unsupported",
+              ))
+          }
         [_, ..], _ ->
           Error(failure(
             400,
@@ -634,6 +653,7 @@ fn body_length(
           ))
         [], [] -> Ok(Some(0))
         [], [#(_, value)] -> {
+          let value = trim_ows(value)
           let valid =
             value != ""
             && list.all(string.to_graphemes(value), fn(digit) {
@@ -656,6 +676,18 @@ fn body_length(
         }
         _, _ ->
           Error(failure(400, "invalid_request", "invalid request framing"))
+      }
+  }
+}
+
+/// A field value without the spaces and tabs around it.
+fn trim_ows(value: String) -> String {
+  case value {
+    " " <> rest | "\t" <> rest -> trim_ows(rest)
+    _ ->
+      case string.ends_with(value, " ") || string.ends_with(value, "\t") {
+        True -> trim_ows(scalars.take(value, scalars.length(value) - 1))
+        False -> value
       }
   }
 }
