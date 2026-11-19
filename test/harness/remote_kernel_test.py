@@ -5,106 +5,13 @@ call races, live references and typed values without an SSH server.
 """
 
 import json
-import select
 import struct
-import subprocess
 import sys
-import tempfile
 import time
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-KERNEL = ROOT / "python" / "albedo_kernel.py"
-
-sys.path.insert(0, str(ROOT / "test"))
-import scratch  # noqa: E402
-
-# Temporary workspaces and homes go under this run's scratch directory, which
-# is removed at exit.
-scratch.claim("harness")
-MAX_FRAME = 8 * 1024 * 1024
-
-
-class OwnerChannel:
-    """A minimal owner: speak the kernel's control frames over stdio.
-
-    Frames the owner is not looking for stay buffered, so looking for one kind
-    never discards another (mirrors and job events interleave with replies).
-    """
-
-    def __init__(self, modules):
-        self.workspace = tempfile.mkdtemp(prefix="albedo-owner-")
-        self.process = subprocess.Popen(
-            [sys.executable, "-u", str(KERNEL), json.dumps(modules)],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            bufsize=0,
-            cwd=self.workspace,
-        )
-        self.buffered = []
-
-    def close(self):
-        if self.process.poll() is None:
-            self.send({"type": "shutdown"})
-        self.process.wait(timeout=10)
-        assert self.process.stdin is not None
-        assert self.process.stdout is not None
-        assert self.process.stderr is not None
-        self.process.stdin.close()
-        self.process.stdout.close()
-        self.process.stderr.close()
-        self.buffered.clear()
-
-    def send(self, message):
-        data = json.dumps(message).encode()
-        assert self.process.stdin is not None
-        self.process.stdin.write(struct.pack(">I", len(data)) + data)
-        self.process.stdin.flush()
-
-    def recv(self):
-        assert self.process.stdout is not None
-        # Local startup is ~70 ms, but a contended VM can delay a process for
-        # much longer; the protocol has no useful progress frame before ready.
-        if not select.select([self.process.stdout], [], [], 30)[0]:
-            raise AssertionError("kernel did not send a frame within 30 seconds")
-        header = self.read_exact(4)
-        size = struct.unpack(">I", header)[0]
-        assert size <= MAX_FRAME, "control frame exceeds the ceiling"
-        return json.loads(self.read_exact(size))
-
-    def read_exact(self, size):
-        assert self.process.stdout is not None
-        data = bytearray()
-        while len(data) < size:
-            chunk = self.process.stdout.read(size - len(data))
-            if not chunk:
-                raise AssertionError("kernel closed the channel during a frame")
-            data.extend(chunk)
-        return bytes(data)
-
-    def wait_for(self, predicate, timeout=10.0):
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            for index, frame in enumerate(self.buffered):
-                if predicate(frame):
-                    return self.buffered.pop(index)
-            self.buffered.append(self.recv())
-        raise AssertionError(
-            f"no matching frame; buffered: {[f.get('type') for f in self.buffered]}"
-        )
-
-    def recv_reply(self, call_id):
-        return self.wait_for(
-            lambda f: (
-                f.get("id") == call_id and f["type"] in ("invoked", "introspected")
-            )
-        )
-
-    def invoke(self, call_id, **frame):
-        self.send({"type": "invoke", "id": call_id, **frame})
-        return self.recv_reply(call_id)
+from kernel_owner_support import MAX_FRAME, OwnerChannel  # noqa: E402
 
 
 def python(source):

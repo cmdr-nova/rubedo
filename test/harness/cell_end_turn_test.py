@@ -8,7 +8,7 @@ and confirms real refusals like "no turn is running" do not fall back.
 
 import unittest
 
-from remote_kernel_test import OwnerChannel
+from kernel_owner_support import OwnerChannel
 
 
 class CellEndTurnTest(unittest.TestCase):

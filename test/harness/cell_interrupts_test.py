@@ -8,7 +8,7 @@ record was dropped with it.
 
 import unittest
 
-from remote_kernel_test import OwnerChannel
+from kernel_owner_support import OwnerChannel
 
 LIMIT_ONE = """
 import albedo_cells as kernel

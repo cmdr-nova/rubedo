@@ -6,7 +6,7 @@ execute ID, a transport race the daemon E2E harness cannot reliably induce.
 
 import unittest
 
-from remote_kernel_test import OwnerChannel
+from kernel_owner_support import OwnerChannel
 
 
 class CellJournalResultTest(unittest.TestCase):

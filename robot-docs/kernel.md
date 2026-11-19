@@ -530,6 +530,15 @@ with `driver.detached`, run it with `driver.serve`, and call `handle_frame`,
 driver's mailbox for its `Stop` and `Rebind` requests. Update them with the
 request shapes.
 
+[kernel_owner_support.py](../test/harness/kernel_owner_support.py) starts a real
+kernel process over stdio with no daemon and speaks the owner frames to it.
+`Kernel.execute` runs a cell, answers its host calls, and returns the `done`
+frame. Test kernel-side behavior there, such as memory caps, spills, paged
+values, jobs, and the cell API, as
+[kernel_memory_test.py](../test/harness/kernel_memory_test.py) does. Keep an
+end-to-end scenario only for what crosses the daemon: replacement, release,
+reattach, and where a detached kernel writes under `ALBEDO_HOME`.
+
 A launcher reaching EOF permits a socket connection attempt. Protocol readiness
 and runtime publication happen afterward. Request cancellation withdraws its
 waiter while runtime reconciliation retains responsibility for the launch. A

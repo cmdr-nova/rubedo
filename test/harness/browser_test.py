@@ -21,7 +21,7 @@ from albedo_plugins.browser import spawn, render, one  # noqa: E402
 from albedo_plugins.browser.errors import NotActionable  # noqa: E402
 from albedo_plugins.browser import paths  # noqa: E402
 from albedo_plugins.browser.launch import _command  # noqa: E402
-from remote_kernel_test import OwnerChannel  # noqa: E402
+from kernel_owner_support import OwnerChannel  # noqa: E402
 
 
 class BrowserIntegrationTest(unittest.IsolatedAsyncioTestCase):

@@ -6,7 +6,7 @@ these checks use the real kernel through the shared owner channel.
 
 import unittest
 
-from remote_kernel_test import OwnerChannel
+from kernel_owner_support import OwnerChannel
 
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAAElFTkSuQmCC"
 IMAGE = f"show_image(__import__('base64').b64decode({PNG!r}))\n"

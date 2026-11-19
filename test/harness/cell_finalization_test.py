@@ -9,7 +9,7 @@ so these checks patch them inside a real kernel driven through its owner channel
 
 import unittest
 
-from remote_kernel_test import OwnerChannel
+from kernel_owner_support import OwnerChannel
 
 # Run as a cell: the cell's own finalization meets the patched helpers.
 BREAK_FINALIZERS = """

@@ -6,7 +6,7 @@ so these checks drive the real kernel through its owner channel.
 
 import unittest
 
-from remote_kernel_test import OwnerChannel
+from kernel_owner_support import OwnerChannel
 
 INSPECT = """
 import albedo_cells as kernel
