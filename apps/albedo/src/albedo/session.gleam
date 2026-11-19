@@ -4957,7 +4957,7 @@ fn family_closed(state: State) -> Result(Bool, String) {
 fn refused_image(
   state: State,
   submission: Submission,
-) -> #(State, Option(operations.Rejection)) {
+) -> #(State, Option(Refusal)) {
   case submission.images {
     [] -> #(state, None)
     images ->
@@ -4970,10 +4970,7 @@ fn refused_image(
               types.media_refusal(client.images, image) |> option.to_result(Nil)
             })
           {
-            Ok(reason) -> #(
-              state,
-              Some(operations.Rejection(409, "image_rejected", reason)),
-            )
+            Ok(reason) -> #(state, Some(refusal.ImageRejected(reason)))
             Error(Nil) -> over_clip_budget(state, client.images, images)
           }
       }
@@ -4984,7 +4981,7 @@ fn over_clip_budget(
   state: State,
   limits: types.ImageLimits,
   images: List(types.Image),
-) -> #(State, Option(operations.Rejection)) {
+) -> #(State, Option(Refusal)) {
   let adding =
     runtime.clips_held(state.host, limits, [types.UserImage("", images)])
   use <- bool.guard(adding == 0, #(state, None))
@@ -4998,11 +4995,9 @@ fn over_clip_budget(
         state,
         types.clip_budget_refusal(held, adding)
           |> option.map(fn(reason) {
-            operations.Rejection(
-              409,
-              "media_budget",
+            refusal.MediaBudget(
               reason
-                <> "; /shake lists the session's media and drops what it no longer needs",
+              <> "; /shake lists the session's media and drops what it no longer needs",
             )
           }),
       )
@@ -6582,7 +6577,7 @@ fn admit_operation(
           Some(session_creation.rejection(
             refusal.AttachmentWorkspaceUnsupported,
           ))
-        _, Some(rejection), _ -> Some(rejection)
+        _, Some(refused), _ -> Some(session_creation.rejection(refused))
         _, _, turn.Reject(turn.Oversized) ->
           Some(operations.Rejection(
             413,
@@ -7070,16 +7065,13 @@ fn edit_input_in(
   submission: Submission,
 ) -> #(State, Result(Nil, Refusal)) {
   let id = option.unwrap(submission.submission_id, "")
-  let edited = {
-    use _ <- result.try(waiting_message(state, id))
-    use replaced <- result.try(
-      inbox.replace(runtime.ledger(state.host), state.info.id, submission)
-      |> refusal.storage,
-    )
-    case replaced {
-      True -> Ok(Nil)
-      False -> Error(refusal.InputNotWaiting)
-    }
+  let #(state, edited) = case waiting_message(state, id) {
+    Error(refused) -> #(state, Error(refused))
+    Ok(Nil) ->
+      case refused_image(state, submission) {
+        #(state, Some(refused)) -> #(state, Error(refused))
+        #(state, None) -> #(state, replace_input(state, submission))
+      }
   }
   case edited {
     // A hold the edit could not use stays until it is released or lapses.
@@ -7088,6 +7080,17 @@ fn edit_input_in(
       edited,
     )
     Error(_) -> #(state, edited)
+  }
+}
+
+fn replace_input(state: State, submission: Submission) -> Result(Nil, Refusal) {
+  use replaced <- result.try(
+    inbox.replace(runtime.ledger(state.host), state.info.id, submission)
+    |> refusal.storage,
+  )
+  case replaced {
+    True -> Ok(Nil)
+    False -> Error(refusal.InputNotWaiting)
   }
 }
 

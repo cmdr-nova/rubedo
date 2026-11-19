@@ -54,6 +54,11 @@ pub type Refusal {
   AttachmentInvalid(detail: String)
   AttachmentsTooLarge
   AttachmentWorkspaceUnsupported
+  /// The session's model does not read one of a message's images or clips.
+  ImageRejected(detail: String)
+  /// A message's clips would take the session's next request past its clip
+  /// budget.
+  MediaBudget(detail: String)
   /// A message names an upload the session does not hold: never made,
   /// expired, or taken by a message it accepted.
   UploadUnknown
@@ -285,6 +290,8 @@ pub fn failure(refusal: Refusal) -> sdk_http_api.Failure {
       sdk_http_api.Failure(400, "image_invalid", "image payload is invalid")
     AttachmentInvalid(detail) ->
       sdk_http_api.Failure(400, "attachment_invalid", detail)
+    ImageRejected(detail) -> sdk_http_api.Failure(409, "image_rejected", detail)
+    MediaBudget(detail) -> sdk_http_api.Failure(409, "media_budget", detail)
     UploadUnknown ->
       sdk_http_api.Failure(
         409,

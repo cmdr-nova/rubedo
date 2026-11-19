@@ -6949,7 +6949,7 @@ type ClientInterface interface {
 
 	// EditInputWithBody Put an edited message in place of a waiting one
 	//
-	// Replaces a person's typed message that still waits, keeping its id and its place in the queue, and releases any hold on it. 409 input_not_waiting once the session read it or it was cancelled.
+	// Replaces a person's typed message that still waits, keeping its id and its place in the queue, and releases any hold on it. 409 input_not_waiting once the session read it or it was cancelled. Its images and clips are checked as a new message's are, so 409 image_rejected or media_budget refuse them the same way.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -6958,7 +6958,7 @@ type ClientInterface interface {
 
 	// EditInput Put an edited message in place of a waiting one
 	//
-	// Replaces a person's typed message that still waits, keeping its id and its place in the queue, and releases any hold on it. 409 input_not_waiting once the session read it or it was cancelled.
+	// Replaces a person's typed message that still waits, keeping its id and its place in the queue, and releases any hold on it. 409 input_not_waiting once the session read it or it was cancelled. Its images and clips are checked as a new message's are, so 409 image_rejected or media_budget refuse them the same way.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -10303,7 +10303,7 @@ func (c *Client) CancelInput(ctx context.Context, sessionID ID, inputID ID, para
 
 // EditInputWithBody Put an edited message in place of a waiting one
 //
-// Replaces a person's typed message that still waits, keeping its id and its place in the queue, and releases any hold on it. 409 input_not_waiting once the session read it or it was cancelled.
+// Replaces a person's typed message that still waits, keeping its id and its place in the queue, and releases any hold on it. 409 input_not_waiting once the session read it or it was cancelled. Its images and clips are checked as a new message's are, so 409 image_rejected or media_budget refuse them the same way.
 //
 // Takes any type of body and a specified content type.
 //
@@ -10322,7 +10322,7 @@ func (c *Client) EditInputWithBody(ctx context.Context, sessionID ID, inputID ID
 
 // EditInput Put an edited message in place of a waiting one
 //
-// Replaces a person's typed message that still waits, keeping its id and its place in the queue, and releases any hold on it. 409 input_not_waiting once the session read it or it was cancelled.
+// Replaces a person's typed message that still waits, keeping its id and its place in the queue, and releases any hold on it. 409 input_not_waiting once the session read it or it was cancelled. Its images and clips are checked as a new message's are, so 409 image_rejected or media_budget refuse them the same way.
 //
 // Takes a body of the `application/json` content type.
 //

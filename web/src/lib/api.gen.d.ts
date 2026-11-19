@@ -837,7 +837,7 @@ export interface paths {
         put?: never;
         /**
          * Put an edited message in place of a waiting one
-         * @description Replaces a person's typed message that still waits, keeping its id and its place in the queue, and releases any hold on it. 409 input_not_waiting once the session read it or it was cancelled.
+         * @description Replaces a person's typed message that still waits, keeping its id and its place in the queue, and releases any hold on it. 409 input_not_waiting once the session read it or it was cancelled. Its images and clips are checked as a new message's are, so 409 image_rejected or media_budget refuse them the same way.
          */
         post: operations["editInput"];
         delete?: never;

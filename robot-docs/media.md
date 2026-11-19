@@ -90,7 +90,8 @@ A new clip is refused where it arrives:
   checks a cell's clips again with `types.media_refusal` and reports the ones it
   drops in `image_errors`.
 - A message's image is refused with 409 `image_rejected` by the session's
-  `refused_image` check, whether it came inline or as an upload.
+  `refused_image` check, whether it came inline or as an upload, and whether the
+  message is new or an edit of one still waiting.
 
 Gemini nests only pictures in a function response. The
 [Gemini](../packages/albedo_gemini/src/albedo_gemini/request.gleam) and

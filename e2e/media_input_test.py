@@ -19,6 +19,7 @@ import json
 import os
 import sqlite3
 import struct
+import threading
 import time
 import unittest
 import urllib.error
@@ -287,6 +288,39 @@ class MediaInputTests(unittest.TestCase):
             call().close()
         return {"status": refused.exception.code, **json.load(refused.exception)}
 
+    def edit_queued(
+        self, app: Albedo, provider: Provider, session: str, images: list[dict]
+    ) -> dict:
+        """The problem refusing an edit that puts `images` in a message waiting
+        behind a running turn."""
+        started, release = threading.Event(), threading.Event()
+
+        def hold(request: dict):
+            started.set()
+            release.wait(timeout=30)
+            return text("ok")
+
+        provider.script = hold
+        app.prompt(session, "hold on").close()
+        try:
+            self.assertTrue(started.wait(timeout=30))
+            waiting = operation_id()
+            app.api(
+                f"/sessions/{session}/inputs/{waiting}",
+                {"kind": "message", "text": "waiting"},
+                method="PUT",
+            ).close()
+            return self.problem(
+                lambda: app.api(
+                    f"/sessions/{session}/inputs/{waiting}/edit",
+                    {"kind": "message", "text": "edited", "images": images},
+                    method="POST",
+                )
+            )
+        finally:
+            release.set()
+            app.idle(session)
+
     def media(self, app: Albedo, session: str) -> dict:
         with app.api(f"/sessions/{session}/media") as response:
             return json.load(response)
@@ -443,6 +477,10 @@ class MediaInputTests(unittest.TestCase):
             "this model does not read audio/wav", json.load(refused.exception)["detail"]
         )
         self.assertEqual(len(provider.requests), sent)
+        edited = self.edit_queued(
+            app, provider, session, [{"mime_type": "audio/wav", "data": WAV_DATA}]
+        )
+        self.assertEqual((edited["status"], edited["code"]), (409, "image_rejected"))
 
         show = f"import base64\nshow_media(base64.b64decode({WAV_DATA!r}))"
         provider.script = lambda request: (
@@ -973,6 +1011,8 @@ class MediaInputTests(unittest.TestCase):
         refused = self.problem(lambda: self.send(app, session, "a third", uploads[2]))
         self.assertEqual((refused["status"], refused["code"]), (409, "media_budget"))
         self.assertIn("already hold 53 MiB of the 64 MiB", refused["detail"])
+        edited = self.edit_queued(app, provider, session, [{"upload": uploads[2]}])
+        self.assertEqual((edited["status"], edited["code"]), (409, "media_budget"))
         listed = self.media(app, session)
         self.assertEqual(listed["clips_held"], 2 * len(base64.b64encode(full)))
         self.assertEqual(listed["clip_budget"], 64 * 1024 * 1024)

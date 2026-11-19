@@ -3040,7 +3040,9 @@ paths:
       description:
         Replaces a person's typed message that still waits, keeping its id and
         its place in the queue, and releases any hold on it. 409
-        input_not_waiting once the session read it or it was cancelled.
+        input_not_waiting once the session read it or it was cancelled. Its
+        images and clips are checked as a new message's are, so 409
+        image_rejected or media_budget refuse them the same way.
       parameters:
         - name: input_id
           in: path
