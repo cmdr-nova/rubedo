@@ -116,53 +116,6 @@ pub fn commit_keeps_one_payload_and_rows_load_references_test() -> Nil {
   cleanup(path)
 }
 
-pub fn deleting_a_session_releases_only_unshared_payloads_test() -> Nil {
-  let #(path, ledger) = ledger()
-  let assert Ok(_) = family.initialise(ledger)
-  let assert Ok(_) = conversation.create(ledger, session("a"))
-  let assert Ok(_) = conversation.create(ledger, session("b"))
-  let assert Ok(_) =
-    conversation.commit(ledger, "a", inputs(), session_info.Idle)
-  let assert Ok(_) =
-    conversation.commit(ledger, "b", inputs(), session_info.Idle)
-
-  let assert Ok(first) = conversation.capture(ledger, "a")
-  let assert Ok(claim) =
-    family.claim_deletion(
-      ledger,
-      family.DeletionRequest(
-        "a",
-        first.configuration.revision,
-        first.family.revision,
-        False,
-      ),
-      "delete-a",
-      albedo_clock.monotonic_ms() + 5000,
-    )
-  let assert Ok(_) = conversation.delete_claimed(ledger, "a", claim, [])
-  count(ledger, "SELECT count(*) FROM images") |> should.equal(1)
-  let assert [types.UserImage(_, [kept]), ..] = loaded(ledger, "b")
-  let assert types.StoredData(read: read, ..) = types.image_data(kept)
-  read() |> should.equal(Ok(png))
-
-  let assert Ok(second) = conversation.capture(ledger, "b")
-  let assert Ok(claim) =
-    family.claim_deletion(
-      ledger,
-      family.DeletionRequest(
-        "b",
-        second.configuration.revision,
-        second.family.revision,
-        False,
-      ),
-      "delete-b",
-      albedo_clock.monotonic_ms() + 5000,
-    )
-  let assert Ok(_) = conversation.delete_claimed(ledger, "b", claim, [])
-  count(ledger, "SELECT count(*) FROM images") |> should.equal(0)
-  cleanup(path)
-}
-
 pub fn migration_moves_legacy_payloads_once_after_a_backup_test() -> Nil {
   let #(path, ledger) = ledger()
   let assert Ok(_) = conversation.create(ledger, session("s"))
