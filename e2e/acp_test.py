@@ -1414,6 +1414,8 @@ class AcpCancelTests(AcpSessionCase):
             message
             for message in client.messages()[answered:]
             if message.get("method") == "session/update"
+            # Session titles can arrive independently after the turn finishes.
+            and message["params"]["update"]["sessionUpdate"] != "session_info_update"
         ]
         self.assertEqual(late, [])
         self.assertEqual(len(self.provider.requests), 1)

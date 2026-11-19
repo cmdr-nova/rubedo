@@ -260,12 +260,15 @@ class KernelInvokeTest(unittest.TestCase):
         # machine) must not take the interrupt meant for the cell.
         code = (
             "import albedo_proc, signal, time\n"
+            "from pathlib import Path\n"
             "runtime = signal.getsignal(signal.SIGINT).__globals__\n"
             "token, steps = albedo_proc.leader_token, []\n"
             "def slow_token(pid):\n"
             "    if not steps:\n"
             "        try:\n"
-            "            time.sleep(0.6)\n"
+            "            Path('job-step-ready').touch()\n"
+            "            while runtime['interrupt_capture'] is None:\n"
+            "                time.sleep(0.01)\n"
             "        except KeyboardInterrupt:\n"
             "            steps.append('interrupted')\n"
             "            raise\n"
@@ -275,8 +278,14 @@ class KernelInvokeTest(unittest.TestCase):
             "job = run(sys.executable, '-c', 'import time; time.sleep(10)')\n"
             "await job\n"
         )
+        self.channel.send({"type": "execute", "id": "slow-step", "code": code})
+        marker = Path(self.channel.workspace, "job-step-ready")
+        deadline = time.monotonic() + 10
+        while not marker.exists():
+            self.assertLess(time.monotonic(), deadline, "job never reached its step")
+            time.sleep(0.01)
         self.channel.send(
-            {"type": "execute", "id": "slow-step", "code": code, "timeout_ms": 200}
+            {"type": "interrupt", "id": "slow-step", "reason": "deadline"}
         )
         result = self.channel.wait_for(lambda frame: frame["type"] == "done")
         self.channel.send(
