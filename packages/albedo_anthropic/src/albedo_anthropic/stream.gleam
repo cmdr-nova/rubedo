@@ -329,7 +329,21 @@ fn update(
 }
 
 fn finish(state: State) -> Result(types.Turn, types.Error) {
-  let blocks = list.reverse(state.blocks)
+  // The loop executes any nonempty tool_calls regardless of finish. A reply
+  // stopped for its token limit, a refusal, or a pause never finished its
+  // calls, so neither they nor their blocks are published or replayed.
+  let blocks = case state.reason {
+    None | Some("tool_use") | Some("end_turn") | Some("stop_sequence") ->
+      state.blocks
+    Some(_) ->
+      list.filter(state.blocks, fn(block) {
+        case block {
+          Tool(..) -> False
+          _ -> True
+        }
+      })
+  }
+  let blocks = list.reverse(blocks)
   let calls =
     list.filter_map(blocks, fn(block) {
       case block {

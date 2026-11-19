@@ -291,7 +291,10 @@ Two packages hold the model contract every provider protocol shares.
   a provider stream's `Reducer`, which turns each payload of a response body
   into `albedo_model` events and settles the turn on a terminal payload or when
   the body ends. A wire builds one with `wrap` from a state value and its two
-  transitions.
+  transitions. The model loop runs any tool calls a turn carries, whatever its
+  finish, so a reducer publishes calls only from a turn that finished to call
+  tools. A reply stopped by its token limit, a filter, or a refusal carries no
+  calls, and its replay keeps no call blocks without results.
   [`albedo_model_stream/http`](../packages/albedo_model_stream/src/albedo_model_stream/http.gleam)
   is the streaming HTTP pump every provider wire shares. `exchange` opens the
   request over the `Transport` its caller passes, the connection options and a
