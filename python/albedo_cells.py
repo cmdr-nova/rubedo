@@ -1512,7 +1512,9 @@ class Cells:
                 )
                 for image, fps in zip(capture.images, capture.fps):
                     try:
-                        _ = outer.attach(image, fps)
+                        note = outer.attach(image, fps)
+                        if note.startswith("not attached"):
+                            outer.write(f"[image from cell {cell['id']} {note}]\n")
                     except ValueError as dropped:
                         outer.write(
                             f"[image from cell {cell['id']} dropped: {dropped}]\n"

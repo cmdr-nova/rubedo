@@ -974,6 +974,27 @@ class MediaInputTests(unittest.TestCase):
         )
         self.assertEqual(len(inline(sent)), 4)
 
+    def test_a_nested_cell_names_where_its_overflow_went(self) -> None:
+        inner = "show_media(" + ", ".join(repr(png(n, n)) for n in (5, 6)) + ")\n"
+        outer = (
+            "show_media(" + ", ".join(repr(png(n, n)) for n in (2, 3, 4)) + ")\n"
+            "saved = (await cells.list(limit=2))[1]['id']\n"
+            "await cells.run(saved, replacements=[('fail()', 'pass')], "
+            "allow_partial=True)\n"
+        )
+        cells = iter([python(inner + "fail()\n"), python(outer)])
+        app, provider = self.start(GEMINI, lambda request: next(cells, text("done")))
+        session = app.session()
+        app.prompt(session, "nest them").close()
+        app.idle(session)
+        [_, result] = self.cell_results(asking(provider, "nest them")[-1])
+        self.assertEqual(result["status"], "ok", result["output"])
+        self.assertRegex(
+            result["output"],
+            r"\[image from cell \w+ not attached, this cell's 4 attachments "
+            r"is full: saved to \S+",
+        )
+
     def test_chat_completions_sends_audio_as_input_audio(self) -> None:
         app, provider = self.start(CHAT, lambda request: text("ok"))
         session = app.session()
