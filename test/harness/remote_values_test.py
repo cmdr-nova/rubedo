@@ -7,7 +7,14 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
-from albedo_values import decode, encode  # noqa: E402
+from albedo_values import InvalidValue, Unencodable, decode, encode  # noqa: E402
+
+
+def nested(depth: int) -> object:
+    value: object = "leaf"
+    for _ in range(depth):
+        value = [value]
+    return value
 
 
 class RemoteValueTests(unittest.TestCase):
@@ -22,3 +29,27 @@ class RemoteValueTests(unittest.TestCase):
     def test_plain_dict_keeps_keys_that_resemble_output_page_fields(self) -> None:
         value = {"__output_page__": "x", "next_offset": 4}
         self.assertEqual(decode(json.loads(json.dumps(encode(value)))), value)
+
+    def test_plain_values_round_trip_across_json(self) -> None:
+        value = {"next_offset": 4, "items": [1, "two", None]}
+        self.assertEqual(decode(json.loads(json.dumps(encode(value)))), value)
+
+    def test_nesting_within_the_encode_cap_round_trips(self) -> None:
+        value = nested(30)
+        self.assertEqual(decode(json.loads(json.dumps(encode(value)))), value)
+
+    def test_nesting_beyond_the_encode_cap_cannot_encode(self) -> None:
+        with self.assertRaises(Unencodable):
+            encode(nested(40))
+
+    def test_deeply_nested_wire_input_raises_invalid_value(self) -> None:
+        # A hostile or buggy peer can send nesting `encode` never produces;
+        # decoding it must refuse, not exhaust the stack.
+        with self.assertRaises(InvalidValue) as raised:
+            decode(json.loads(json.dumps(nested(40))))
+        self.assertIn("nests too deeply", str(raised.exception))
+
+    def test_decode_of_legal_shapes_still_reaches_the_cap_and_no_earlier(self) -> None:
+        self.assertEqual(decode(nested(32)), nested(32))
+        with self.assertRaises(InvalidValue):
+            decode(nested(40))

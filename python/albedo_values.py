@@ -95,8 +95,14 @@ def _load_class(marker: str) -> type[object]:
     return cast(type[object], obj)
 
 
-def decode(value: object) -> object:
-    """Rebuild real objects from wire values, so remote results read like local ones."""
+def decode(value: object, depth: int = 0) -> object:
+    """Rebuild real objects from wire values, so remote results read like local ones.
+
+    Nesting deeper than `encode` allows raises `InvalidValue` instead of
+    exhausting the stack on what a peer sends.
+    """
+    if depth > 32:
+        raise InvalidValue("remote value nests too deeply")
     if isinstance(value, dict):
         if set(value) == {"__bytes__"} and isinstance(value.get("__bytes__"), str):
             try:
@@ -108,14 +114,22 @@ def decode(value: object) -> object:
         ):
             try:
                 return _load_class(value["__class__"])(
-                    **{key: decode(item) for key, item in value["fields"].items()}
+                    **{
+                        key: decode(item, depth + 1)
+                        for key, item in value["fields"].items()
+                    }
                 )
             except Exception:
-                return {key: decode(item) for key, item in value["fields"].items()}
+                return {
+                    key: decode(item, depth + 1)
+                    for key, item in value["fields"].items()
+                }
         if set(value) == {"__record__", "fields"} and isinstance(
             value.get("__record__"), str
         ):
-            fields = {key: decode(item) for key, item in value["fields"].items()}
+            fields = {
+                key: decode(item, depth + 1) for key, item in value["fields"].items()
+            }
             try:
                 return _load_class(value["__record__"])(fields)
             except Exception:
@@ -123,12 +137,12 @@ def decode(value: object) -> object:
         if set(value) == {"__list__", "items"} and isinstance(
             value.get("__list__"), str
         ):
-            items = [decode(item) for item in value["items"]]
+            items = [decode(item, depth + 1) for item in value["items"]]
             try:
                 return _load_class(value["__list__"])(items)
             except Exception:
                 return items
-        return {key: decode(item) for key, item in value.items()}
+        return {key: decode(item, depth + 1) for key, item in value.items()}
     if isinstance(value, list):
-        return [decode(item) for item in value]
+        return [decode(item, depth + 1) for item in value]
     return value
