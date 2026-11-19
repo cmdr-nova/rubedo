@@ -645,6 +645,22 @@ pub fn known_migrations(
   ])
 }
 
+/// Creates core's tables on `ledger`, as startup does before its data
+/// migrations. In-process tests build a daemon's schema through it.
+pub fn initialise_core(ledger: store.Store) -> Result(Nil, String) {
+  use _ <- result.try(
+    startup.measure("conversation schema", fn() {
+      conversation.initialise(ledger)
+    }),
+  )
+  use _ <- result.try(quota.initialise(ledger))
+  use _ <- result.try(mail.initialise(ledger))
+  use _ <- result.try(family.initialise(ledger))
+  use _ <- result.try(worktree.initialise(storage.host(ledger)))
+  use _ <- result.try(transfers.initialise(ledger))
+  moves.initialise(ledger)
+}
+
 /// Schema and one-time migrations, before any session starts.
 pub fn prepare_storage(
   config: Config,
@@ -662,19 +678,7 @@ pub fn prepare_storage(
       )
     }),
   )
-  let initialise = fn() {
-    use _ <- result.try(
-      startup.measure("conversation schema", fn() {
-        conversation.initialise(ledger)
-      }),
-    )
-    use _ <- result.try(quota.initialise(ledger))
-    use _ <- result.try(mail.initialise(ledger))
-    use _ <- result.try(family.initialise(ledger))
-    use _ <- result.try(worktree.initialise(storage.host(ledger)))
-    use _ <- result.try(transfers.initialise(ledger))
-    moves.initialise(ledger)
-  }
+  let initialise = fn() { initialise_core(ledger) }
   // Existing transcript recovery keeps its bounded commits and resumes after interruption.
   use _ <- result.try(case existing {
     0 -> store.initialise(ledger, initialise)
