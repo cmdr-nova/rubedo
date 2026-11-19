@@ -1,10 +1,16 @@
 """A compaction whose session's last request is still cached asks for its
 summaries at the end of that request, so the provider reads the history it
-summarizes from cache; once the cache has lapsed, the summary goes out as a
-request of its own."""
+summarizes from cache.
+
+Catches a replayed summary request that differs from the last turn's in its
+input prefix, tools, tool choice or instructions, and a cache table that never
+reaches the strategy. Only the assembled daemon has the loop, the cache table,
+the strategy and the summarizer together. When a summary is offered the cached
+request, and when it is not, is `compaction.prepare`'s contract, checked in
+`apps/albedo/test/albedo/composition/compaction_prepare_test.gleam`; the lapse
+itself is `cache_ttl.lifetime`'s."""
 
 import json
-import time
 import unittest
 
 from harness import Albedo, Provider, exclusive, text
@@ -38,8 +44,6 @@ def reply(request):
         return text("replayed leaf")
     if NOTES in sent:
         return text("replayed notes")
-    if EVICTED in sent:
-        return text("separate summary")
     return text("ordinary answer")
 
 
@@ -92,16 +96,6 @@ class SummaryReplayTests(unittest.TestCase):
         shown = json.dumps(self.provider.requests[-1]["request"]["input"])
         self.assertIn("replayed leaf", shown)
         self.assertIn("replayed notes", shown)
-
-    def test_a_lapsed_cache_summarizes_separately(self):
-        session = self.converse(1)
-        # The lifetime counts with a tenth spare, so 0.9s is already too late.
-        time.sleep(1.2)
-        calls = self.compact(session)
-        self.assertFalse(any(LEAF in json.dumps(call["input"]) for call in calls))
-        separate = [call for call in calls if EVICTED in json.dumps(call["input"])]
-        self.assertTrue(separate, calls)
-        self.assertEqual(separate[0].get("tool_choice"), "none")
 
 
 if __name__ == "__main__":
