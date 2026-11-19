@@ -238,6 +238,41 @@ pub fn the_kernel_refuses_broken_daemon_frames(peer: Peer) -> Nil {
   })
 }
 
+/// Regression for 5ee6ab6c8: a host reply the daemon encodes without
+/// complaint but nested deeper than Python's `json.loads` recurses. The
+/// kernel's reader raised RecursionError, which its socket session does not
+/// handle, so the session thread died with a traceback. The reader must
+/// refuse it like any frame it cannot take.
+///
+/// This checks only the kernel's reader. Refusing the frame detaches the
+/// session, so keeping such a reply from being sent at all is the daemon's
+/// job.
+pub fn a_reply_nested_past_the_kernel_reader_reaches_it_as_too_deep(
+  peer: Peer,
+) -> Nil {
+  // wire.reply replaces a host reply deeper than the kernel's reader with a
+  // failed one, so the kernel reads the frame and its call fails at once
+  // instead of the link detaching and the reply coming back on every attach.
+  let nested =
+    list.repeat(Nil, 5000)
+    |> list.fold(json.null(), fn(inner, _) { json.preprocessed_array([inner]) })
+  let reply = wire.Reply(id: "deep", value: rpc.reply(Ok(nested)))
+  let assert [result] =
+    peer.call(peer, contract, "daemon_packets", [
+      packet_case(encode_packet(Sequenced(seq: 1, ack: 0, frame: reply)), None),
+    ])
+  let assert Ok(#("frame", "deep", False, "too_deep")) =
+    decode.run(result, {
+      use outcome <- decode.field("outcome", decode.string)
+      use id <- decode.subfield(["frame", "id"], decode.string)
+      use ok <- decode.subfield(["frame", "value", "ok"], decode.bool)
+      use code <- decode.subfield(["frame", "value", "code"], decode.string)
+      decode.success(#(outcome, id, ok, code))
+    })
+    as albedo_json.encode(result)
+  Nil
+}
+
 fn framed_result() -> decode.Decoder(#(String, Option(Int), Option(BitArray))) {
   use outcome <- decode.field("outcome", decode.string)
   use seq <- decode.optional_field("seq", None, decode.map(decode.int, Some))

@@ -9,6 +9,7 @@ Gleam (apps/albedo/test/albedo/contract/kernel_frames.gleam).
 
 import base64
 import json
+import os
 from pathlib import Path
 import sys
 from typing import cast
@@ -22,6 +23,7 @@ sys.path.insert(0, str(HERE.parents[1] / "python"))
 import hypothesis_profiles  # noqa: E402,F401
 from hypothesis import given, settings, strategies as st  # noqa: E402
 
+import albedo_link  # noqa: E402
 import kernel_frames  # noqa: E402
 from kernel_frames import b64, kernel_packets, near_valid_kernel_packets  # noqa: E402
 from support import GleamPeer  # noqa: E402
@@ -95,6 +97,49 @@ class KernelFramesTest(unittest.TestCase):
     ) -> None:
         for packet, result in zip(packets, self.read(packets)):
             self.assertNotEqual(result["outcome"], "crashed", (packet[:200], result))
+
+    def assert_sent_or_refused(self, frames: list[dict]) -> None:
+        """Each frame the kernel's encoder accepts is one the daemon reads.
+
+        A frame the daemon cannot read makes the driver abandon the kernel
+        with its namespace, so `albedo_link.encode` must refuse it with
+        ValueError before it is sequenced, and the call fails in the cell.
+        """
+        sent = []
+        for frame in frames:
+            try:
+                sent.append(albedo_link.envelope(1, 0, albedo_link.encode(frame)))
+            except ValueError:
+                continue
+        for packet, result in zip(sent, self.read(sent)):
+            self.assertEqual(result["outcome"], "framed", (packet[:200], result))
+
+    @settings(max_examples=hypothesis_profiles.cases(25))
+    @given(st.lists(kernel_frames.unreadable_call_frames, min_size=1, max_size=20))
+    def test_the_kernel_sends_only_frames_the_daemon_reads(
+        self, frames: list[dict]
+    ) -> None:
+        self.assert_sent_or_refused(frames)
+
+    def test_the_kernel_refuses_nan_infinity_and_lone_surrogates(self) -> None:
+        # Regression for 2dc0961f9: json.dumps wrote these, OTP's json refused
+        # them, and the driver abandoned the kernel. A surrogateescape path is
+        # how a lone surrogate reaches a host call in practice.
+        values = [
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            os.fsdecode(b"/tmp/\xff"),
+            "\ud800",
+        ]
+        frames = [
+            {"type": "call", "id": "k", "method": "files.read", "args": {"path": v}}
+            for v in values
+        ]
+        for frame in frames:
+            with self.assertRaises(ValueError, msg=repr(frame)):
+                albedo_link.encode(frame)
+        self.assert_sent_or_refused(frames)
 
 
 if __name__ == "__main__":

@@ -37,6 +37,11 @@ fn properties() -> List(#(String, String, fn(Peer) -> Nil)) {
       "code similarity agrees with difflib",
       similarity.at_least_agrees_with_difflib,
     ),
+    #(
+      kernel_frames.contract,
+      "a reply nested past the kernel's reader reaches it as too_deep",
+      kernel_frames.a_reply_nested_past_the_kernel_reader_reaches_it_as_too_deep,
+    ),
   ]
 }
 

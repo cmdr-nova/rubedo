@@ -219,6 +219,35 @@ def kernel_packets(draw: st.DrawFn) -> dict[str, object]:
     }
 
 
+# Values a host call's arguments can hold that JSON writers disagree on:
+# NaN and the infinities, and lone surrogates, as a path decoded with
+# surrogateescape carries.
+awkward_text = st.text(
+    st.characters(min_codepoint=0xD800, max_codepoint=0xDFFF) | st.characters(),
+    max_size=4,
+)
+awkward_scalars = (
+    st.floats()
+    | st.sampled_from([float("nan"), float("inf"), float("-inf")])
+    | awkward_text
+)
+awkward_values = st.recursive(
+    awkward_scalars | scalars,
+    lambda inner: (
+        st.lists(inner, max_size=3) | st.dictionaries(awkward_text, inner, max_size=3)
+    ),
+    max_leaves=6,
+)
+unreadable_call_frames = st.fixed_dictionaries(
+    {
+        "type": st.just("call"),
+        "id": ids,
+        "method": st.text(max_size=8),
+        "args": st.dictionaries(awkward_text, awkward_values, max_size=3),
+    }
+)
+
+
 def _nested(depth: int) -> bytes:
     return b"[" * depth + b"]" * depth
 
@@ -247,9 +276,8 @@ def near_valid_kernel_packets(draw: st.DrawFn) -> bytes:
             {"seq": seq, "ack": 0, "frame": {"type": "job", "id": ""}}
         ).encode()
     if choice == 4:
+        # What a kernel wrote before albedo_link.encode refused these.
         bad = draw(st.sampled_from([float("nan"), float("inf"), float("-inf")]))
-        # Written past albedo_link.encode, which refuses what the daemon
-        # cannot read: the daemon must still reject it without crashing.
         return json.dumps(
             {"seq": 1, "ack": 0, "frame": {"type": "job", "id": "", "x": bad}}
         ).encode()
