@@ -1,0 +1,47 @@
+{
+  "providers": {
+    "anthropic-api-a": {
+      "extension": "anthropic-api",
+      "baseUrl": "http://127.0.0.1:9/a",
+      "model": "claude-fixture",
+      "protocol": "chat_completions",
+      "apiKey": "a-key"
+    },
+    "anthropic-api-b": {
+      "extension": "anthropic-api",
+      "baseUrl": "http://127.0.0.1:9/b",
+      "model": "claude-fixture",
+      "protocol": "chat_completions",
+      "apiKey": "b-key"
+    },
+    "opencode-go-a": {
+      "extension": "opencode-go",
+      "baseUrl": "http://127.0.0.1:9/a",
+      "model": "qwen-fixture",
+      "protocol": "chat_completions",
+      "apiKey": "a-key"
+    },
+    "opencode-go-b": {
+      "extension": "opencode-go",
+      "baseUrl": "http://127.0.0.1:9/b",
+      "model": "qwen-fixture",
+      "protocol": "chat_completions",
+      "apiKey": "b-key"
+    },
+    "alibaba-a": {
+      "extension": "alibaba",
+      "baseUrl": "http://127.0.0.1:9/a",
+      "model": "fixture-model",
+      "protocol": "chat_completions",
+      "apiKey": "a-key"
+    },
+    "alibaba-b": {
+      "extension": "alibaba",
+      "baseUrl": "http://127.0.0.1:9/b",
+      "model": "fixture-model",
+      "protocol": "chat_completions",
+      "apiKey": "b-key"
+    }
+  },
+  "active": "anthropic-api-a"
+}

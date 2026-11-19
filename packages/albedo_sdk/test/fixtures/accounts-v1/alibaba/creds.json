@@ -1,0 +1,9 @@
+{
+  "accounts": {
+    "alibaba": {
+      "key": "legacy-ali",
+      "baseUrl": "http://127.0.0.1:9/v1/legacy",
+      "limitedUntil": 456
+    }
+  }
+}

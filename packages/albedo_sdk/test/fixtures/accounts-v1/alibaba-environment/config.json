@@ -1,0 +1,10 @@
+{
+  "providers": {
+    "ali": {
+      "extension": "alibaba",
+      "baseUrl": "http://127.0.0.1:9/v1",
+      "model": "fixture-model"
+    }
+  },
+  "active": "ali"
+}

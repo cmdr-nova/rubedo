@@ -1,0 +1,20 @@
+{
+  "providers": {
+    "fixture": {
+      "extension": "openai",
+      "baseUrl": "http://127.0.0.1:9/v1",
+      "apiKey": "fixture-key"
+    },
+    "ali-a": {
+      "extension": "alibaba",
+      "apiKey": "ali-a",
+      "baseUrl": ""
+    },
+    "ali-b": {
+      "extension": "alibaba",
+      "apiKey": "ali-b",
+      "baseUrl": "http://127.0.0.1:9/v1"
+    }
+  },
+  "active": "fixture"
+}

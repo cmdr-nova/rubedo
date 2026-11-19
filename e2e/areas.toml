@@ -568,7 +568,6 @@
   "folders_test.py",
   "transfer_test.py",
   "mcp_test.py",
-  "account_migration_test.py",
   "python_test.py",
 ]
 # Group publication and crash recovery of settings and credentials.
@@ -577,7 +576,6 @@
   "daemon_test.py",
   "credentials_test.py",
   "accounts_test.py",
-  "account_migration_test.py",
 ]
 "packages/albedo_file/src/albedo_file/revision.gleam" = [
   "model_catalogs_test.py",
@@ -750,7 +748,7 @@
   "integration_test.py",
   "context_test.py",
   "prompt_test.py",
-  "key_endpoints_test.py",
+  "opencode_zen_test.py",
   "output_ceiling_test.py",
   "compaction_progress_test.py",
   "provider_protocols_test.py",
@@ -771,7 +769,7 @@
   "perplexity_test.py",
   "opencode_go_login_test.py",
   "bedrock_effort_catalog_test.py",
-  "key_endpoints_test.py",
+  "opencode_zen_test.py",
 ]
 "packages/albedo_env/src/albedo_env.gleam" = [
   "proxy_test.py",
@@ -780,7 +778,7 @@
   "perplexity_test.py",
   "opencode_go_login_test.py",
   "bedrock_effort_catalog_test.py",
-  "key_endpoints_test.py",
+  "opencode_zen_test.py",
 ]
 "packages/albedo_sdk/src/albedo_sdk/credentials.gleam" = [
   "credentials_test.py",
@@ -831,7 +829,7 @@
   "integration_test.py",
   "context_test.py",
   "prompt_test.py",
-  "key_endpoints_test.py",
+  "opencode_zen_test.py",
   "output_ceiling_test.py",
 ]
 "extensions/opencode_go/src/albedo_ext_opencode_go/**" = [
@@ -841,35 +839,29 @@
 "extensions/perplexity/src/albedo_ext_perplexity/**" = [
   "perplexity_test.py",
   "web_search_test.py",
-  "key_endpoints_test.py",
 ]
 "extensions/claude/src/albedo_ext_claude/search.gleam" = ["web_search_test.py"]
 "e2e/_claude_search_support.py" = ["web_search_test.py"]
 "e2e/fixtures/claude_search/**" = ["web_search_test.py"]
 "extensions/anthropic_api/src/albedo_ext_anthropic_api/**" = [
   "anthropic_api_test.py",
-  "key_endpoints_test.py",
 ]
-"extensions/mistral/src/albedo_ext_mistral/**" = [
-  "mistral_test.py",
-  "key_endpoints_test.py",
-]
+"extensions/mistral/src/albedo_ext_mistral/**" = ["mistral_test.py"]
 "packages/albedo_sdk/src/albedo_sdk/auth_accounts.gleam" = [
   "account_rotation_test.py",
   "accounts_test.py",
 ]
 "packages/albedo_sdk/src/albedo_sdk/key_accounts.gleam" = [
   "anthropic_api_test.py",
-  "key_endpoints_test.py",
+  "opencode_zen_test.py",
   "account_rotation_test.py",
   "fast_mode_test.py",
   "perplexity_test.py",
 ]
 "packages/albedo_sdk/src/albedo_sdk/credential_store.gleam" = [
   "anthropic_api_test.py",
-  "key_endpoints_test.py",
+  "opencode_zen_test.py",
   "account_rotation_test.py",
-  "account_migration_test.py",
   "accounts_test.py",
   "credentials_test.py",
   "mcp_oauth_test.py",
@@ -900,13 +892,11 @@
 ]
 "packages/albedo_sdk/src/albedo_sdk/account_migration.gleam" = [
   "anthropic_api_test.py",
-  "key_endpoints_test.py",
-  "account_migration_test.py",
+  "credentials_test.py",
 ]
 # The settings store's reads, raising API and group commits.
 "packages/albedo_sdk/src/albedo_sdk/settings_store.gleam" = [
   "settings_test.py",
-  "account_migration_test.py",
   "credentials_test.py",
   "mcp_oauth_test.py",
   "profile_rename_test.py",
@@ -953,7 +943,7 @@
   "integration_test.py",
   "context_test.py",
   "prompt_test.py",
-  "key_endpoints_test.py",
+  "opencode_zen_test.py",
   "github_copilot_test.py",
   "mistral_test.py",
   "perplexity_test.py",
@@ -1116,7 +1106,7 @@
   "provider_protocols_test.py",
   "fast_mode_test.py",
   "bedrock_effort_catalog_test.py",
-  "key_endpoints_test.py",
+  "opencode_zen_test.py",
   "accounts_test.py",
 ]
 "packages/albedo_sdk/src/albedo_sdk/history.gleam" = [
@@ -1418,7 +1408,7 @@
   "context_test.py",
   "prompt_test.py",
   "output_ceiling_test.py",
-  "key_endpoints_test.py",
+  "opencode_zen_test.py",
 ]
 "e2e/provider_events.py" = [
   "antigravity_test.py",
@@ -1427,6 +1417,6 @@
   "context_test.py",
   "prompt_test.py",
   "output_ceiling_test.py",
-  "key_endpoints_test.py",
+  "opencode_zen_test.py",
 ]
 "e2e/*.py" = []

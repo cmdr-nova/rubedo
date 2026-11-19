@@ -1,0 +1,45 @@
+{
+  "providers": {
+    "fixture": {
+      "extension": "openai",
+      "baseUrl": "http://127.0.0.1:9/v1",
+      "apiKey": "same-key",
+      "model": "fixture-model",
+      "protocol": "chat_completions"
+    },
+    "same": {
+      "extension": "openai",
+      "baseUrl": "http://127.0.0.1:9/v1",
+      "apiKey": "same-key"
+    },
+    "codex": {
+      "extension": "codex"
+    },
+    "claude": {
+      "extension": "claude"
+    },
+    "empty": {
+      "extension": "antigravity"
+    },
+    "pinned": {
+      "extension": "codex",
+      "accountId": "codex-two"
+    },
+    "explicit": {
+      "extension": "codex",
+      "accountIds": ["codex-two"]
+    },
+    "go-a": {
+      "extension": "opencode-go",
+      "apiKey": "go-a"
+    },
+    "go-b": {
+      "extension": "opencode-go",
+      "apiKey": "go-b"
+    },
+    "go-oauth": {
+      "extension": "opencode-go"
+    }
+  },
+  "active": "fixture"
+}
