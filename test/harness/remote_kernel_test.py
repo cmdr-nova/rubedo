@@ -11,7 +11,10 @@ import time
 import unittest
 from pathlib import Path
 
-from kernel_owner_support import MAX_FRAME, OwnerChannel  # noqa: E402
+from kernel_owner_support import MAX_FRAME, ROOT, OwnerChannel  # noqa: E402
+
+sys.path.insert(0, str(ROOT / "python"))
+from albedo_plugins.remote import _encode_arg  # noqa: E402
 
 
 def python(source):
@@ -82,6 +85,32 @@ class KernelInvokeTest(unittest.TestCase):
         self.assertFalse(self.channel.invoke("missing")["ok"])
         self.channel.send({"type": "introspect", "id": "still-open", "extra": []})
         self.assertIn("run", self.channel.recv_reply("still-open")["names"])
+
+    def test_a_dict_argument_arrives_as_the_dict_it_was(self):
+        # Keys came back as strings, and a dict shaped like a reference, a
+        # pending call or bytes was read as one.
+        self.channel.send(
+            {
+                "type": "execute",
+                "id": "echo",
+                "code": "def echo(x):\n    return repr(x)",
+            }
+        )
+        self.channel.wait_for(lambda f: f["type"] == "done" and f["id"] == "echo")
+        for n, value in enumerate(
+            (
+                {1: "a", None: "b", 2.5: "c", b"k": "d"},
+                {"__bytes__": "aGk="},
+                {"__ref__": "h1"},
+                {"pending": "p1"},
+                {"__dict__": []},
+            )
+        ):
+            with self.subTest(value=value):
+                wire = json.loads(json.dumps(_encode_arg(value)))
+                reply = self.channel.invoke(f"echo{n}", name="echo", args=[wire])
+                self.assertTrue(reply["ok"], reply)
+                self.assertEqual(reply["value"], repr(value))
 
     def test_pending_targets_resolve_calls_raced_ahead_of_their_reply(self):
         self.channel.send(

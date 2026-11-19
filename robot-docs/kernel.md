@@ -378,7 +378,9 @@ another frame only shows, such as a file-change trace naming a path decoded with
 surrogateescape, crosses with each lone surrogate as U+FFFD. A remote call's
 result is a value, so [`albedo_values`](../python/albedo_values.py) carries a
 non-finite float and a string holding lone surrogates as markers. The caller
-reads them back exactly.
+reads them back exactly. A plain dict whose keys a JSON object cannot hold, or
+whose key set reads as a marker, crosses as its key and value pairs. That holds
+for results and for the arguments a remote call sends.
 
 The outbox retains at most 2,048 frames and 67,108,864 bytes per kernel. Past
 either limit it drops the oldest frames. A dropped frame can be the reply to a

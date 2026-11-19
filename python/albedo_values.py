@@ -47,7 +47,18 @@ def encode(value: object, depth: int = 0) -> object:
     if isinstance(value, (bytes, bytearray, memoryview)):
         return {"__bytes__": base64.b64encode(bytes(value)).decode("ascii")}
     if isinstance(value, dict) and type(value) is dict:
-        return {str(key): encode(item, depth + 1) for key, item in value.items()}
+        if all(isinstance(key, str) and _utf8(key) for key in value) and (
+            frozenset(value) not in _MARKERS
+        ):
+            return {key: encode(item, depth + 1) for key, item in value.items()}
+        # Keys a JSON object cannot hold as they are, or a key set the decoder
+        # reads as a marker: the pairs, each key encoded as a value.
+        return {
+            "__dict__": [
+                [encode(key, depth + 1), encode(item, depth + 1)]
+                for key, item in value.items()
+            ]
+        }
     if isinstance(value, albedo_api.Record):
         cls = type(value)
         return {
@@ -80,6 +91,21 @@ def encode(value: object, depth: int = 0) -> object:
         except (TypeError, ValueError, AttributeError):
             raise Unencodable from None
     raise Unencodable
+
+
+# The key sets `decode` reads as something other than a plain dict.
+_MARKERS = {
+    frozenset(keys)
+    for keys in (
+        ["__bytes__"],
+        ["__float__"],
+        ["__str__"],
+        ["__dict__"],
+        ["__class__", "fields"],
+        ["__record__", "fields"],
+        ["__list__", "items"],
+    )
+}
 
 
 def _utf8(text: str) -> bool:
@@ -141,6 +167,18 @@ def decode(value: object, depth: int = 0) -> object:
                 )
             except ValueError as error:
                 raise InvalidValue("invalid remote text encoding") from error
+        if set(value) == {"__dict__"} and isinstance(value.get("__dict__"), list):
+            pairs = [
+                (decode(pair[0], depth + 1), decode(pair[1], depth + 1))
+                for pair in value["__dict__"]
+                if isinstance(pair, list) and len(pair) == 2
+            ]
+            if len(pairs) != len(value["__dict__"]):
+                raise InvalidValue("invalid remote dict encoding")
+            try:
+                return dict(pairs)
+            except TypeError as error:
+                raise InvalidValue("unhashable remote dict key") from error
         if set(value) == {"__class__", "fields"} and isinstance(
             value.get("__class__"), str
         ):

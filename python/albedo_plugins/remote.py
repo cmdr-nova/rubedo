@@ -1232,6 +1232,12 @@ class RemoteConnection:
         return str(self.target["host"])
 
 
+# The key sets the remote's argument reader takes for something else.
+_ARG_MARKERS = {
+    frozenset(keys) for keys in (["__ref__"], ["pending"], ["__bytes__"], ["__dict__"])
+}
+
+
 def _encode_arg(value: Any) -> Any:
     """References pass as references; everything else must already be wire data."""
     if isinstance(value, RemoteRef):
@@ -1251,7 +1257,20 @@ def _encode_arg(value: Any) -> Any:
     if isinstance(value, list):
         return [_encode_arg(item) for item in value]
     if isinstance(value, dict) and type(value) is dict:
-        return {key: _encode_arg(item) for key, item in value.items()}
+        if all(isinstance(key, str) for key in value) and (
+            frozenset(value) not in _ARG_MARKERS
+        ):
+            return {key: _encode_arg(item) for key, item in value.items()}
+        # Keys a JSON object cannot hold, or a key set the remote reads as a
+        # reference, a pending call or bytes: the pairs.
+        pairs = []
+        for key, item in value.items():
+            if not (isinstance(key, (str, int, float, bytes)) or key is None):
+                raise RemoteError(
+                    f"cannot pass a dict keyed by {type(key).__name__} to a remote call"
+                )
+            pairs.append([_encode_arg(key), _encode_arg(item)])
+        return {"__dict__": pairs}
     try:
         json.dumps(value)
         return value

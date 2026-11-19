@@ -2009,6 +2009,15 @@ async def _owner_args(value: object) -> object:
             return resolved
         if set(value) == {"__bytes__"} and isinstance(value.get("__bytes__"), str):
             return decode(value)
+        if set(value) == {"__dict__"} and isinstance(value["__dict__"], list):
+            # A dict whose keys JSON cannot hold, or shaped like a marker.
+            pairs = cast(list[object], value["__dict__"])
+            if not all(isinstance(pair, list) and len(pair) == 2 for pair in pairs):
+                raise ValueError("invalid owner dict argument")
+            return {
+                await _owner_args(key): await _owner_args(item)
+                for key, item in cast(list[list[object]], pairs)
+            }
         return {key: await _owner_args(item) for key, item in value.items()}
     if isinstance(value, list):
         return [await _owner_args(item) for item in value]
