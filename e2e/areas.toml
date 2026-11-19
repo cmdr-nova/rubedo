@@ -132,13 +132,11 @@
   "kernel_admission_test.py",
   "kernel_prepare_test.py",
   "kernel_stop_test.py",
-  "kernel_stop_load_test.py",
 ]
 "apps/albedo/src/albedo/runtime/albedo_runtime_admission.erl" = [
   "kernel_admission_test.py",
   "kernel_prepare_test.py",
   "kernel_stop_test.py",
-  "kernel_stop_load_test.py",
 ]
 "apps/albedo/src/albedo/runtime/reload.gleam" = [
   "extensions_test.py",

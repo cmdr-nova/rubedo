@@ -1,5 +1,11 @@
 """Releasing many kernels at once on a saturated machine confirms every stop.
 
+    python3 e2e/run.py ../test/manual/kernel_stop_load.py
+
+STOP_LOAD_SESSIONS and STOP_LOAD_BURNERS set the kernels and the CPU burners.
+It takes about 16 s and saturates every core, so it is not in the gate; the
+helper's concurrent stops are checked there by signal_helper_test.
+
 A stop ends the kernel's process groups through a helper. When the helper was a
 fresh Python interpreter per stop, a burst of stops competed with the kernel
 boots for the CPU, missed its deadline, and left the session refusing to open
@@ -9,12 +15,14 @@ under CPU load shows that, so this runs through an inspected daemon.
 
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import unittest
 
-from harness import ROOT, Albedo, Provider, exclusive, python, text
-from inspect_support import Inspection
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
+from harness import ROOT, Albedo, Provider, exclusive, python, text  # noqa: E402
+from inspect_support import Inspection  # noqa: E402
 
 SESSIONS = int(os.environ.get("STOP_LOAD_SESSIONS", "24"))
 BURNERS = int(os.environ.get("STOP_LOAD_BURNERS", str(os.cpu_count() or 4)))
@@ -45,7 +53,7 @@ class StopUnderLoadTests(unittest.TestCase):
                 for _ in range(BURNERS)
             ]
             try:
-                probe = Inspection(app, ROOT / "e2e/albedo_stop_load_probe.erl")
+                probe = Inspection(app, ROOT / "test/manual/albedo_stop_load_probe.erl")
                 ids = ",".join(f'<<"{session}">>' for session in sessions)
                 report = json.loads(
                     probe.evaluate(
