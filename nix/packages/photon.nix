@@ -11,6 +11,7 @@ buildNpmPackage {
       ../../tools/photon/package.json
       ../../tools/photon/package-lock.json
       ../../tools/photon/albedo-photon
+      ../../tools/photon/normalize-photo.js
       ../../tools/photon/bridge.mjs
       ../../tools/photon/spectrum.mjs
     ];

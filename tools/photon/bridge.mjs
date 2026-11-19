@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -115,7 +116,9 @@ async function downloadPhoto(client, item, remaining) {
   // ImageIO handles the iPhone camera's HEIC format and orientation on macOS.
   if (
     process.platform === 'darwin' &&
-    (item.mimeType !== 'image/png' || size > modelImageLimit)
+    (item.mimeType !== 'image/png' ||
+      size > modelImageLimit ||
+      bytes.includes(Buffer.from('eXIf')))
   ) {
     const dir = await mkdtemp(join(tmpdir(), 'albedo-photon-'));
     try {
@@ -123,8 +126,14 @@ async function downloadPhoto(client, item, remaining) {
       const dest = join(dir, 'photo.jpg');
       await writeFile(src, bytes);
       await run(
-        '/usr/bin/sips',
-        ['-s', 'format', 'jpeg', '-Z', '2000', src, '--out', dest],
+        '/usr/bin/osascript',
+        [
+          '-l',
+          'JavaScript',
+          fileURLToPath(new URL('./normalize-photo.js', import.meta.url)),
+          src,
+          dest,
+        ],
         { timeout: 15000 },
       );
       bytes = await readFile(dest);

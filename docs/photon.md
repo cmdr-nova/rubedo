@@ -9,7 +9,7 @@ progress.
 
 Send a photo on its own or with a caption. Albedo passes the still image to the
 paired model when it supports image input. On macOS it also converts iPhone HEIC
-photos to JPEG.
+photos to JPEG with the camera orientation applied to the pixels.
 
 ## Use an existing Photon line
 
