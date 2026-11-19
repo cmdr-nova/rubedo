@@ -45,10 +45,13 @@ alone defines that order: extensions in composition order, the harness base
 first and then the selection in registry order. Within one extension its
 `HookPlugin` hooks come in plugin order, before its managed contribution's hook.
 Whether a hook is static or managed never moves it past another extension's
-hook. Do not reorder hooks elsewhere. The first block, argument replacement, and
-halt each win in the final verdict. Each hook's replacement updates the event
-passed to the next hook, even if an earlier replacement already won. Context and
-notes accumulate. A crashed hook adds a note and otherwise proceeds.
+hook. Do not reorder hooks elsewhere. Argument replacements chain: each hook's
+replacement updates the event passed to the next hook, and the last replacement
+is the one the call runs with. The arguments that execute are therefore exactly
+the ones the last hook evaluated, so a gating hook placed after a rewriting one
+approves what runs. The first block and the first halt each win in the final
+verdict, whatever replacements came before or after. Context and notes
+accumulate. A crashed hook adds a note and otherwise proceeds.
 
 `hook.route` handles kernel inner-call reports and returns a halt as a refusal.
 Outer notes are published to the user by
