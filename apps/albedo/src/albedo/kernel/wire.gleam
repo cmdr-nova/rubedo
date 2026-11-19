@@ -6,15 +6,153 @@
 //// refusal travel unwrapped. The driver owns the sequence state.
 ////
 //// a zero first byte marks a binary packet, since json text never starts with one.
+////
+//// `encode` writes every frame the daemon sends a kernel. The kernel reads
+//// them with `albedo_protocol.parse_incoming`, and `test/contract` checks the
+//// two sides against each other.
 
+import albedo/kernel/frame as kernel_frame
 import albedo_protect
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string_tree.{type StringTree}
+
+/// A frame the daemon sends a kernel, before its sequence envelope.
+pub type Outgoing {
+  /// Run a cell.
+  Execute(
+    id: String,
+    code: String,
+    durable: Bool,
+    max_edge: Int,
+    text_only: Bool,
+    media: List(String),
+    max_fps: Option(Float),
+    clip_room: Int,
+    max_clip_bytes: Int,
+    snapshots: Bool,
+    timeout_ms: Int,
+  )
+  /// The answer to the kernel's host call `id`: `value` is the host's reply,
+  /// already encoded as `{"ok": true, "value": ...}` or
+  /// `{"ok": false, "code": ..., "message": ...}`.
+  Reply(id: String, value: String)
+  Interrupt(id: String, reason: InterruptReason)
+  Shutdown
+  JobStop(id: String)
+  /// Ask the kernel something it answers with a frame of the same type.
+  Ask(id: String, question: Question)
+  /// Save the namespace to `path`.
+  Snapshot(id: String, path: String)
+  /// Revive the namespace saved at `path`, with the archive of original
+  /// files at `originals` when the kernel can read it.
+  Restore(id: String, path: String, originals: Option(String))
+}
+
+/// Why the daemon interrupts a cell.
+pub type InterruptReason {
+  Deadline
+  Cancelled
+}
+
+/// What an `Ask` asks.
+pub type Question {
+  JobList
+  /// One page of job `job`'s output; `offset` None for the page that ends it.
+  JobRead(job: String, offset: Option(Int), limit: Int)
+  /// Cell `cell`'s result after a restart.
+  CellClaim(cell: String)
+}
+
+/// The kind of answer a question gets back.
+pub fn question_kind(question: Question) -> kernel_frame.AskKind {
+  case question {
+    JobList -> kernel_frame.JobList
+    JobRead(..) -> kernel_frame.JobRead
+    CellClaim(..) -> kernel_frame.CellClaim
+  }
+}
+
+/// `frame` as the JSON text the envelope carries.
+pub fn encode(frame: Outgoing) -> String {
+  case frame {
+    Execute(..) ->
+      json.object([
+        #("type", json.string("execute")),
+        #("id", json.string(frame.id)),
+        #("code", json.string(frame.code)),
+        #("durable", json.bool(frame.durable)),
+        #("max_edge", json.int(frame.max_edge)),
+        #("text_only", json.bool(frame.text_only)),
+        #("media", json.array(frame.media, json.string)),
+        #("max_fps", json.nullable(frame.max_fps, json.float)),
+        #("clip_room", json.int(frame.clip_room)),
+        #("max_clip_bytes", json.int(frame.max_clip_bytes)),
+        #("snapshots", json.bool(frame.snapshots)),
+        #("timeout_ms", json.int(frame.timeout_ms)),
+      ])
+      |> json.to_string
+    // The host's reply is spliced in as it came, not decoded and encoded
+    // again.
+    Reply(id:, value:) ->
+      "{\"type\":\"reply\",\"id\":"
+      <> json.to_string(json.string(id))
+      <> ",\"value\":"
+      <> value
+      <> "}"
+    Interrupt(id:, reason:) ->
+      typed("interrupt", id, [
+        #(
+          "reason",
+          json.string(case reason {
+            Deadline -> "deadline"
+            Cancelled -> "cancelled"
+          }),
+        ),
+      ])
+    Shutdown ->
+      json.object([#("type", json.string("shutdown"))]) |> json.to_string
+    JobStop(id:) -> typed("job_stop", id, [])
+    Ask(id:, question:) ->
+      typed(kernel_frame.ask_name(question_kind(question)), id, case question {
+        JobList -> []
+        JobRead(job:, offset:, limit:) ->
+          case offset {
+            None -> []
+            Some(at) -> [#("offset", json.int(at))]
+          }
+          |> list.append([
+            #("job", json.string(job)),
+            #("limit", json.int(limit)),
+          ])
+        CellClaim(cell:) -> [#("cell", json.string(cell))]
+      })
+    Snapshot(id:, path:) ->
+      typed("snapshot", id, [#("path", json.string(path))])
+    Restore(id:, path:, originals:) ->
+      typed("restore", id, [
+        #("path", json.string(path)),
+        ..case originals {
+          None -> []
+          Some(archive) -> [#("originals", json.string(archive))]
+        }
+      ])
+  }
+}
+
+fn typed(
+  kind: String,
+  id: String,
+  fields: List(#(String, json.Json)),
+) -> String {
+  json.object([#("type", json.string(kind)), #("id", json.string(id)), ..fields])
+  |> json.to_string
+}
 
 /// One message from the kernel or its bridge.
 pub type Incoming {

@@ -8,6 +8,7 @@ import albedo/kernel/python_tree
 import albedo/kernel/spare
 import albedo/kernel/state_file
 import albedo/kernel/supervision.{type Remote, Remote}
+import albedo/kernel/wire
 import albedo/workspace/ssh
 import albedo_bytes/ids
 import albedo_bytes/scalars
@@ -190,21 +191,19 @@ fn run(
       Error(Invalid("cell must be <= 1 MiB; timeout must be 1..3600000 ms"))
     False -> {
       let command =
-        json.object([
-          #("type", json.string("execute")),
-          #("id", json.string(id)),
-          #("code", json.string(code)),
-          #("durable", json.bool(durable)),
-          #("max_edge", json.int(images.max_edge)),
-          #("text_only", json.bool(images.max_images == Some(0))),
-          #("media", json.array(images.media, json.string)),
-          #("max_fps", json.nullable(images.fidelity.max_fps, json.float)),
-          #("clip_room", json.int(int.max(clip_room, 0))),
-          #("max_clip_bytes", json.int(images.max_clip_bytes)),
-          #("snapshots", json.bool(snapshots)),
-          #("timeout_ms", json.int(timeout_ms)),
-        ])
-        |> json.to_string
+        wire.encode(wire.Execute(
+          id:,
+          code:,
+          durable:,
+          max_edge: images.max_edge,
+          text_only: images.max_images == Some(0),
+          media: images.media,
+          max_fps: images.fidelity.max_fps,
+          clip_room: int.max(clip_room, 0),
+          max_clip_bytes: images.max_clip_bytes,
+          snapshots:,
+          timeout_ms:,
+        ))
       use response <- result.try(execute_native(
         kernel,
         id,
@@ -297,7 +296,7 @@ pub fn snapshot(
   path: String,
   timeout_ms: Int,
 ) -> Result(Saved, Error) {
-  state(kernel, "snapshot", path, timeout_ms, [])
+  state(kernel, wire.Snapshot(id: "snapshot", path:), timeout_ms)
 }
 
 /// Revive a namespace written earlier. A missing file is an ordinary Invalid error.
@@ -306,28 +305,22 @@ pub fn restore(
   path: String,
   timeout_ms: Int,
 ) -> Result(Saved, Error) {
-  state(kernel, "restore", path, timeout_ms, [])
+  state(kernel, wire.Restore(id: "restore", path:, originals: None), timeout_ms)
 }
 
 fn state(
   kernel: Kernel,
-  kind: String,
-  path: String,
+  frame: wire.Outgoing,
   timeout_ms: Int,
-  fields: List(#(String, json.Json)),
 ) -> Result(Saved, Error) {
-  let command =
-    json.object([
-      #("type", json.string(kind)),
-      #("id", json.string(kind)),
-      #("path", json.string(path)),
-      ..fields
-    ])
-    |> json.to_string
+  let id = case frame {
+    wire.Snapshot(id:, ..) | wire.Restore(id:, ..) -> id
+    _ -> "state"
+  }
   use response <- result.try(execute_native(
     kernel,
-    kind,
-    command,
+    id,
+    wire.encode(frame),
     timeout_ms,
     None,
   ))
@@ -1170,16 +1163,14 @@ pub fn upgrade(
           |> result.replace_error(Nil)
           |> result.try(location.ssh_target)
           |> option.from_result
-        let fields = case target {
-          None -> [#("originals", json.string(archive))]
-          Some(_) -> []
+        let originals = case target {
+          None -> Some(archive)
+          Some(_) -> None
         }
         use restored <- result.try(state(
           kernel,
-          "restore",
-          path,
+          wire.Restore(id: "restore", path:, originals:),
           state_timeout,
-          fields,
         ))
         use _ <- result.try(case target, restored.original_sha256 {
           Some(target), Some(digest) ->

@@ -67,7 +67,7 @@ import gleam/erlang/process.{type Monitor, type Pid, type Subject, type Timer}
 import gleam/erlang/reference.{type Reference}
 import gleam/float
 import gleam/int
-import gleam/json.{type Json}
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -440,8 +440,7 @@ pub type Request {
   OpenClaims(reply: Subject(Nil))
   Ask(
     reply: Subject(Result(String, String)),
-    kind: kernel_frame.AskKind,
-    fields: List(#(String, Json)),
+    question: wire.Question,
     within: Within,
   )
   Rebind(reply: Subject(Nil), host: fn(String, Dynamic) -> String)
@@ -643,7 +642,7 @@ pub fn stop_job(kernel: Kernel, id: String) -> Result(Nil, StopError) {
 
 /// The kernel's job book as the kernel's own JSON reply.
 pub fn job_list(kernel: Kernel) -> Result(String, String) {
-  ask(kernel, kernel_frame.JobList, [], Within(ask_timeout_ms))
+  ask(kernel, wire.JobList, Within(ask_timeout_ms))
 }
 
 /// One page of a job's output. `offset` is None for the page that ends it.
@@ -653,12 +652,7 @@ pub fn job_read(
   offset: Option(Int),
   limit: Int,
 ) -> Result(String, String) {
-  let fields = [#("job", json.string(id)), #("limit", json.int(limit))]
-  let fields = case offset {
-    None -> fields
-    Some(at) -> [#("offset", json.int(at)), ..fields]
-  }
-  ask(kernel, kernel_frame.JobRead, fields, Within(ask_timeout_ms))
+  ask(kernel, wire.JobRead(job: id, offset:, limit:), Within(ask_timeout_ms))
 }
 
 /// Starts the deadline every `cell_claim` until the next call shares, so one
@@ -671,16 +665,15 @@ pub fn open_claims(kernel: Kernel) -> Nil {
 /// A cell whose call a restart lost: the kernel's done frame for it, after
 /// backgrounding it if it still runs, as the kernel's own JSON reply.
 pub fn cell_claim(kernel: Kernel, id: String) -> Result(String, String) {
-  ask(kernel, kernel_frame.CellClaim, [#("cell", json.string(id))], Claims)
+  ask(kernel, wire.CellClaim(cell: id), Claims)
 }
 
 fn ask(
   kernel: Kernel,
-  kind: kernel_frame.AskKind,
-  fields: List(#(String, Json)),
+  question: wire.Question,
   within: Within,
 ) -> Result(String, String) {
-  case call(kernel, Ask(_, kind, fields, within)) {
+  case call(kernel, Ask(_, question, within)) {
     Ok(result) -> result
     Error(Nil) -> Error("lost")
   }
@@ -1694,7 +1687,7 @@ fn requested(request: Request, state: State) -> Nil {
       loop(state)
     }
     StopJob(reply, id) -> stop_one_job(reply, id, state)
-    Ask(reply, _, _, _) if state.conn == None -> {
+    Ask(reply, _, _) if state.conn == None -> {
       process.send(reply, Error("kernel is unreachable"))
       loop(state)
     }
@@ -1707,29 +1700,23 @@ fn requested(request: Request, state: State) -> Nil {
         ),
       )
     }
-    Ask(reply, kind, fields, Claims) -> {
+    Ask(reply, question, Claims) -> {
       case recovery.claim_wait(state.claims_by, albedo_clock.monotonic_ms()) {
         Ok(left) ->
           process.send(
             requests(process.self()),
-            Ask(reply, kind, fields, Within(left)),
+            Ask(reply, question, Within(left)),
           )
         Error(Nil) ->
           process.send(reply, Error("the recovery's claim deadline passed"))
       }
       loop(state)
     }
-    Ask(reply, kind, fields, Within(timeout)) -> {
+    Ask(reply, question, Within(timeout)) -> {
       // The caller is not monitored: a dead caller only costs a reply
       // nobody reads.
       let rid = "ask-" <> int.to_string(native.unique())
-      let frame =
-        json.object([
-          #("type", json.string(kernel_frame.ask_name(kind))),
-          #("id", json.string(rid)),
-          ..fields
-        ])
-      case send(frame, state) {
+      case send(wire.Ask(id: rid, question:), state) {
         Ok(sent) -> {
           let timer =
             albedo_clock.send_after(
@@ -1794,7 +1781,7 @@ fn requested(request: Request, state: State) -> Nil {
       conn_close(state.conn)
       process.send(reply, Nil)
     }
-    Interrupt -> loop(interrupt_active(state, "cancelled"))
+    Interrupt -> loop(interrupt_active(state, wire.Cancelled))
   }
 }
 
@@ -1831,15 +1818,7 @@ fn stop_one_job(
           loop(state)
         }
         True, Some(_) ->
-          case
-            send(
-              json.object([
-                #("type", json.string("job_stop")),
-                #("id", json.string(id)),
-              ]),
-              state,
-            )
-          {
+          case send(wire.JobStop(id:), state) {
             Ok(sent) -> {
               let tag = reference.new()
               let timer =
@@ -1876,9 +1855,9 @@ fn ticked(tick: Tick, state: State) -> Nil {
           // Nobody can hear the cell right now. It keeps running. The
           // interrupt waits in the outbox (or the busy kernel's socket) and
           // its result is journaled when it arrives.
-          loop(answer_detached(interrupt_active(state, "deadline")))
+          loop(answer_detached(interrupt_active(state, wire.Deadline)))
         Some(active) if active.tag == tag ->
-          loop(interrupt_active(state, "deadline"))
+          loop(interrupt_active(state, wire.Deadline))
         _ -> loop(state)
       }
     CellKill(tag) ->
@@ -1990,7 +1969,7 @@ fn kernel_event(event: native.Event, state: State) -> Nil {
 fn caller_down(down: process.Down, state: State) -> Nil {
   case state.active {
     Some(active) if active.caller == down.monitor ->
-      loop(interrupt_active(state, "cancelled"))
+      loop(interrupt_active(state, wire.Cancelled))
     _ ->
       case remove_stop_caller(down.monitor, state) {
         Ok(next) -> loop(next)
@@ -2628,12 +2607,7 @@ fn handle_call(
 /// directly.
 pub fn host_reply(id: String, reply: String, state: State) -> State {
   let seq = state.out + 1
-  let frame =
-    "{\"type\":\"reply\",\"id\":"
-    <> json.to_string(json.string(id))
-    <> ",\"value\":"
-    <> reply
-    <> "}"
+  let frame = wire.encode(wire.Reply(id:, value: reply))
   let persisted = case dict.get(state.calls, id) {
     // Lost with the daemon, it is answered again when the kernel resends.
     Ok(True) -> Ok(Nil)
@@ -2742,8 +2716,11 @@ fn journal(frame: Dynamic, state: State) -> State {
 }
 
 /// Sequences, persists, and (when attached) writes one frame.
-fn send(message: Json, state: State) -> Result(State, #(String, State)) {
-  send_encoded(json.to_string(message), state, None)
+fn send(
+  message: wire.Outgoing,
+  state: State,
+) -> Result(State, #(String, State)) {
+  send_encoded(wire.encode(message), state, None)
 }
 
 fn send_encoded(
@@ -2761,7 +2738,7 @@ fn send_encoded(
   }
 }
 
-fn send_best_effort(message: Json, state: State) -> State {
+fn send_best_effort(message: wire.Outgoing, state: State) -> State {
   case send(message, state) {
     Ok(sent) -> sent
     Error(#(_, kept)) -> kept
@@ -2779,7 +2756,7 @@ fn write(state: State, data: StringTree) -> Nil {
   }
 }
 
-fn interrupt_active(state: State, reason: String) -> State {
+fn interrupt_active(state: State, reason: wire.InterruptReason) -> State {
   case state.active {
     None -> state
     Some(active) -> {
@@ -2789,14 +2766,7 @@ fn interrupt_active(state: State, reason: String) -> State {
           2000,
           CellKill(active.tag),
         )
-      send_best_effort(
-        json.object([
-          #("type", json.string("interrupt")),
-          #("id", json.string(active.id)),
-          #("reason", json.string(reason)),
-        ]),
-        state,
-      )
+      send_best_effort(wire.Interrupt(id: active.id, reason:), state)
     }
   }
 }
@@ -2957,14 +2927,7 @@ fn backstop(id: String, token: Reference, state: State) -> State {
           backstop_kill_ms,
           BackstopKill(id, token),
         )
-      send_best_effort(
-        json.object([
-          #("type", json.string("interrupt")),
-          #("id", json.string(id)),
-          #("reason", json.string("deadline")),
-        ]),
-        state,
-      )
+      send_best_effort(wire.Interrupt(id:, reason: wire.Deadline), state)
     }
     _, _ -> state
   }
@@ -3567,7 +3530,7 @@ fn shutdown_state(
 /// callbacks never run and the stop waits out its whole grace for an exit
 /// nobody asked for.
 fn request_shutdown(state: State) -> State {
-  let frame = json.to_string(json.object([#("type", json.string("shutdown"))]))
+  let frame = wire.encode(wire.Shutdown)
   case send_encoded(frame, state, None) {
     Ok(sent) -> sent
     Error(#(_, kept)) -> {
