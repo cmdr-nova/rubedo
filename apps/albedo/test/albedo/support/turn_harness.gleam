@@ -70,6 +70,9 @@ pub type Harness {
 @external(erlang, "albedo_runtime_test_support", "temporary_workspace")
 fn temporary_workspace() -> String
 
+@external(erlang, "file", "make_dir")
+fn make_dir(path: String) -> dynamic.Dynamic
+
 @external(erlang, "albedo_runtime_test_support", "cleanup_workspace")
 fn cleanup_workspace(path: String) -> Nil
 
@@ -283,6 +286,8 @@ pub fn start(
   let home = temporary_workspace()
   let workspace = temporary_workspace()
   let script = script_server(replies)
+  // The daemon makes the folder its kernels save state into at startup.
+  let _ = make_dir(home <> "/kernels")
   // The session resolves its provider through a saved profile.
   let assert Ok(Nil) =
     albedo_file.write_private(home <> "/config.json", <<

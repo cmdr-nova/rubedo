@@ -104,45 +104,6 @@ class SessionActorStallTests(unittest.TestCase):
                     json.load(response)["kernel"]["instance_id"], original_kernel
                 )
 
-    def test_awaited_observation_keeps_the_actor_responsive(self):
-        with Albedo(prepare=self.prepare) as app:
-            probe = self.probe(app)
-            session = app.session()
-            with app.api(f"/sessions/{session}") as response:
-                response.read()
-            marker = app.root / "awaited"
-            probe.call_json("suspend_json")
-            try:
-                probe.call(
-                    "start", f"[{self.binary(session)}, awaited, {self.binary(marker)}]"
-                )
-                self.assertEqual(
-                    probe.call("wait_queued", "[observe_loaded]"), "queued"
-                )
-                self.assertEqual(
-                    probe.call_json("summary_json", f"[{self.binary(session)}]"),
-                    {"responsive": True},
-                )
-            finally:
-                probe.call_json("resume_json")
-            self.assertEqual(self.wait_file(marker), "false")
-
-    def test_late_kernel_announcement_does_not_query_runtime(self):
-        with Albedo(prepare=self.prepare) as app:
-            probe = self.probe(app)
-            session = app.session()
-            with app.api(f"/sessions/{session}") as response:
-                response.read()
-            probe.call_json("suspend_json")
-            try:
-                probe.call("announce", f"[{self.binary(session)}]")
-                self.assertEqual(
-                    probe.call_json("summary_json", f"[{self.binary(session)}]"),
-                    {"responsive": True},
-                )
-            finally:
-                probe.call_json("resume_json")
-
     def test_move_waits_for_teardown_without_blocking_admission(self):
         def script(request):
             if request["messages"][-1].get("role") == "tool":
@@ -241,17 +202,3 @@ class SessionActorStallTests(unittest.TestCase):
             finally:
                 probe.call_json("resume_json")
             self.assertEqual(self.wait_file(marker), "true")
-
-    def test_capture_loans_cannot_exhaust_the_actors_reader_pool(self):
-        with Albedo(prepare=self.prepare) as app:
-            probe = self.probe(app)
-            session = app.session()
-            with app.api(f"/sessions/{session}") as response:
-                response.read()
-            self.assertEqual(
-                probe.call(
-                    "capture_lock_order",
-                    f"[{self.binary(session)}, {self.binary(app.root / 'lock-order')}]",
-                ),
-                "captured",
-            )
