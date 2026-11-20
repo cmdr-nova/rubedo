@@ -224,6 +224,10 @@ those failures. A passing run prints these lines, each from the named test:
   `kernel cleanup late-cleanup: unconfirmed` from
   `late_cleanup_success_keeps_another_generations_failure_and_retry_test`, both
   in `runtime_ownership_test`.
+- `kernel_unresponsive` and `kernel_wedged` for the kernel `model` come from the
+  unresponsive-kernel scenarios in
+  [driver_model_test](../apps/albedo/test/albedo/kernel/driver_model_test.gleam),
+  which end a stand-in `sleep` process on purpose.
 
 - `notes: scripted failure` comes from
   `notes_follow_what_each_compaction_evicted_test` in

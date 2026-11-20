@@ -14,12 +14,16 @@ import albedo/kernel/driver
 import albedo/kernel/launch
 import albedo/kernel/link
 import albedo/kernel/native
+import albedo/kernel/process_probe
+import albedo/kernel/supervision
+import albedo/kernel/wedge
 import albedo/kernel/wire
 import albedo_property
 import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode
+import gleam/erlang/charlist
 import gleam/erlang/process.{type Subject}
 import gleam/erlang/reference
 import gleam/int
@@ -501,4 +505,168 @@ pub fn the_driver_answers_each_waiter_once_and_ignores_stale_timers_test() -> Ni
 /// A cell the kernel backgrounds stays on the driver's backstop.
 pub fn a_backgrounded_cell_is_interrupted_at_its_backstop_test() -> Nil {
   check([Exec(0), Done(0, Background), BackstopFires(0, True)])
+}
+
+// Unresponsive kernels, on the test clock.
+
+/// A process to stand in for the kernel: the driver samples it, and ends it
+/// when the kernel is wedged.
+fn stand_in() -> Int {
+  let assert Ok(pid) =
+    os_cmd(charlist.from_string(
+      "setsid sleep 600 >/dev/null 2>&1 < /dev/null & echo $!",
+    ))
+    |> charlist.to_string
+    |> string.trim
+    |> int.parse
+  pid
+}
+
+fn alive(pid: Int) -> Bool {
+  os_cmd(charlist.from_string(
+    "kill -0 " <> int.to_string(pid) <> " 2>/dev/null && echo yes",
+  ))
+  |> charlist.to_string
+  |> string.trim
+  == "yes"
+}
+
+@external(erlang, "os", "cmd")
+fn os_cmd(command: charlist.Charlist) -> charlist.Charlist
+
+/// The harness with its kernel at `pid`, sampled as having used `cpu`
+/// milliseconds of CPU at each step's time.
+fn sampled(harness: Harness, pid: Int, cpu: fn(Int) -> Int) -> Harness {
+  let now = harness.now
+  Harness(
+    ..harness,
+    state: driver.State(
+      ..harness.state,
+      target: Some(supervision.Proc(
+        pid: Some(pid),
+        pgid: Some(pid),
+        leader: None,
+        command: "",
+        service: False,
+        cell: None,
+        started: None,
+      )),
+      clock: driver.Clock(..harness.state.clock, sample: fn(_) {
+        process_probe.Live(Some(cpu(now)))
+      }),
+    ),
+  )
+}
+
+/// Probe ticks every five seconds until `until`, with no pong: returns the
+/// harness, or Error when the driver ended.
+fn silent_until(
+  harness: Harness,
+  until: Int,
+  pid: Int,
+  cpu: fn(Int) -> Int,
+) -> Result(Harness, Int) {
+  case harness.now >= until {
+    True -> Ok(harness)
+    False -> {
+      let harness =
+        sampled(Harness(..harness, now: harness.now + 5000), pid, cpu)
+      let state =
+        driver.State(
+          ..harness.state,
+          clock: driver.Clock(..harness.state.clock, now: {
+            let now = harness.now
+            fn() { now }
+          }),
+        )
+      case driver.step(state, driver.FromTimer(driver.ProbeTick)) {
+        driver.Continue(next) ->
+          silent_until(Harness(..harness, state: next), until, pid, cpu)
+        driver.Halt -> Error(harness.now)
+      }
+    }
+  }
+}
+
+/// Native code computing with the interpreter held cannot send the
+/// kernel's own background notice: the driver answers the waiting turn as
+/// backgrounded once the cell has run past the background threshold, keeps
+/// the cell to its deadline, and ends the kernel when the interrupt there
+/// does not stop it.
+pub fn a_kernel_spinning_in_native_code_is_backgrounded_then_held_to_its_deadline_test() -> Nil {
+  let pid = stand_in()
+  let reply = process.new_subject()
+  let harness = start()
+  let harness =
+    step(
+      harness,
+      driver.FromCaller(driver.Execute(
+        reply,
+        "s/spin",
+        wire.encode(wire.Execute(
+          id: "s/spin",
+          code: "spin()",
+          durable: False,
+          max_edge: 0,
+          text_only: True,
+          media: [],
+          max_fps: None,
+          clip_room: 0,
+          max_clip_bytes: 0,
+          snapshots: False,
+          timeout_ms: 300_000,
+        )),
+        300_000,
+        None,
+      )),
+    )
+  // Full CPU across the silence: spinning.
+  let full = fn(now) { now }
+  let assert Ok(harness) = silent_until(harness, 55_000, pid, full)
+  assert process.receive(reply, 0) == Error(Nil)
+  let assert Ok(harness) = silent_until(harness, 60_000, pid, full)
+  let assert Ok(Ok(answer)) = process.receive(reply, 0)
+  let assert Ok(#(status, output)) =
+    json.parse(answer, {
+      use status <- decode.field("status", decode.string)
+      use output <- decode.field("output", decode.string)
+      decode.success(#(status, output))
+    })
+  assert status == "backgrounded"
+  assert string.contains(output, "native code is holding the interpreter")
+  assert string.contains(output, "deadline (300 s)")
+  let assert Ok(running) = dict.get(harness.state.running, "s/spin")
+  let #(harness, _) = frames(harness)
+  // At its deadline the driver interrupts it, then ends what did not stop.
+  let harness = Harness(..harness, now: 300_000)
+  let harness =
+    step(harness, driver.FromTimer(driver.Backstop("s/spin", running.timer)))
+  let #(_, sent) = frames(harness)
+  assert sent == ["interrupt"]
+  assert alive(pid)
+  let ended =
+    driver.step(
+      harness.state,
+      driver.FromTimer(driver.BackstopKill("s/spin", running.timer)),
+    )
+  assert ended == driver.Halt
+  assert !alive(pid)
+}
+
+/// A kernel found busy since a restart (no hello, its process still there)
+/// is bounded by nothing: asleep in native code, it is ended once it has
+/// been silent for the idle limit, and not before.
+pub fn a_kernel_asleep_with_nothing_bounding_it_is_ended_at_the_idle_limit_test() -> Nil {
+  let pid = stand_in()
+  let harness = start()
+  let harness =
+    Harness(..harness, state: driver.State(..harness.state, busy: True))
+  // No CPU across the silence: asleep.
+  let none = fn(_) { 0 }
+  let limit = wedge.idle_limit_ms()
+  // The first ping goes out at 5 s and the window opens at the first miss.
+  let assert Error(ended_at) = silent_until(harness, limit + 30_000, pid, none)
+  assert ended_at >= limit + 10_000
+  assert ended_at <= limit + 15_000
+  assert !alive(pid)
 }

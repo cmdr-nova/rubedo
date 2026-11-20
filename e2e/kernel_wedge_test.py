@@ -1,5 +1,12 @@
 """A kernel that cannot run Python is diagnosed, held to its deadline, and replaced.
 
+The verdicts and what each one leads to are checked on a test clock in
+apps/albedo/test/albedo/kernel/driver_model_test.gleam: a kernel spinning in
+native code backgrounded for its waiter and held to its deadline, and one
+asleep with nothing bounding it ended at the idle limit. This keeps the one
+journey only a real process shows: a kernel holding the GIL asleep in C,
+probed, reported, ended at its deadline, and replaced with its variables.
+
 Native code can hold the interpreter so that nothing the daemon sends gets
 through: no interrupt, no deadline timer, no background notice. The port owner
 probes the kernel's link while it has work and reads the process when the probe
@@ -26,7 +33,6 @@ from harness import (
     Provider,
     Reply,
     alive,
-    exclusive,
     exclusive_class,
     has_note,
     latest_user,
@@ -42,15 +48,6 @@ ASLEEP_SETUP = (
     "while hold.process is None:\n"
     "    await asyncio.sleep(0.01)\n"
     "pathlib.Path({marker!r}).write_text(f'{{os.getpid()}} {{hold.process.pid}}')"
-)
-
-# Records the pid, then backtracks forever in the regex engine, which holds
-# the GIL and never checks for signals: the kernel computes at full CPU and
-# cannot say anything.
-SPINNING = (
-    "import os, pathlib, re\n"
-    "pathlib.Path({marker!r}).write_text(str(os.getpid()))\n"
-    "re.match(r'(a+)+$', 'a' * 40 + '!')"
 )
 
 PROBE = "import os\n(globals().get('survivor'), os.getpid())"
@@ -214,74 +211,4 @@ class KernelWedgeTests(Wedges):
         survivor, held, pid = ast.literal_eval(after["value"])
         self.assertEqual(survivor, 41, "the replacement did not restore the save")
         self.assertFalse(held)
-        self.assertNotEqual(pid, kernel)
-
-    def test_a_kernel_spinning_in_native_code_is_backgrounded_for_the_model_then_held_to_its_deadline(
-        self,
-    ):
-        marker = self.app.workspace / "spinning"
-
-        # The deadline outlasts the verdict; on the test clock it is 3 s away.
-        result, _ = self.cell(SPINNING.format(marker=str(marker)), timeout_ms=60_000)
-
-        (kernel,) = pids(marker)
-        self.addCleanup(end, kernel)
-        # The kernel could not send its own background notice; the owner did,
-        # so the turn ended instead of waiting out the deadline.
-        self.assertEqual(result["status"], "backgrounded", result)
-        self.assertIn("has not answered", result["output"])
-        self.assertIn("deadline (60 s)", result["output"])
-        self.assertIn("kernel_unresponsive", self.log())
-        self.assertIn("spinning", self.log())
-        self.assertNotIn("kernel_wedged", self.log())
-        # At the deadline the owner interrupts, and ends what will not stop.
-        harness.wait_until(self.wakes, 20, "the deadline never woke the session")
-        wake = self.wakes()[-1]
-        self.assertIn("status=interrupted", wake)
-        self.assertIn("ran past its deadline of 60 s", wake)
-        self.assert_ended(kernel)
-        self.assertIn("kernel_wedged", self.log())
-        self.app.idle(self.session)
-
-        cell_id = result["cell_id"]
-        after, _ = self.cell(f"print((await cells.info({cell_id!r}))['status'])")
-        self.assertEqual(after["output"].strip(), "interrupted")
-
-
-# exclusive: restarts the daemon
-@exclusive
-class KernelWedgeAfterDaemonRestartTests(Wedges):
-    def setUp(self):
-        # Nothing bounds a kernel busy since a restart: it gets the idle limit,
-        # 1 s on this test clock.
-        self.boot(prepare=lambda app: app.env.update(ALBEDO_IDLE_SECONDS="20"))
-
-    def test_a_kernel_busy_after_a_restart_because_it_is_asleep_is_ended_after_the_idle_limit(
-        self,
-    ):
-        gate = self.app.workspace / "busy-gate"
-        first, _ = self.cell(
-            "import ctypes, os, threading, time\n"
-            "def hold():\n"
-            f"    while not os.path.exists({str(gate)!r}):\n"
-            "        time.sleep(0.05)\n"
-            "    ctypes.PyDLL(None).sleep(600)  # libc sleep, GIL held\n"
-            "threading.Thread(target=hold, daemon=True).start()\n"
-            "os.getpid()"
-        )
-        kernel = int(first["value"])
-        self.addCleanup(end, kernel)
-
-        self.app.restart(prepare=lambda _: gate.touch())
-        self.log_offset = 0
-
-        # Reattached, no hello: busy. The probe finds it asleep; once silent
-        # for the idle limit it is ended, where the daemon used to wait for
-        # it forever, and the next cell boots a working kernel.
-        self.assert_ended(kernel)
-        log = self.log()
-        self.assertIn("kernel_busy_at_attach", log)
-        self.assertIn("{idle,asleep}", log)
-        after, _ = self.cell(PROBE)
-        _, pid = ast.literal_eval(after["value"])
         self.assertNotEqual(pid, kernel)
