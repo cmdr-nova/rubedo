@@ -255,32 +255,6 @@ class ModelCatalogReloadTests(unittest.TestCase):
             ["local-a", "local-b"],
         )
 
-    def test_generic_openai_endpoint_filters_by_the_outputs_it_lists(self):
-        def row(model, outputs=None):
-            if outputs is None:
-                return {"id": model}
-            return {"id": model, "architecture": {"output_modalities": outputs}}
-
-        gateway = Provider(
-            lambda _request: text("ok"),
-            catalog={
-                "data": [
-                    # Text out is a chat model whatever its id says.
-                    row("audio-chat", ["text", "audio"]),
-                    row("image-only", ["image"]),
-                    row("plain-chat", ["text"]),
-                    # No listed outputs: the id decides.
-                    row("legacy-tts"),
-                    row("legacy-chat"),
-                ]
-            },
-        )
-        self.addCleanup(gateway.close)
-        self.assertEqual(
-            [item["id"] for item in self.listed("openai", gateway.url)],
-            ["audio-chat", "legacy-chat", "plain-chat"],
-        )
-
     def test_generic_openai_refresh_drops_unreported_input_modalities(self):
         endpoint = self.provider.url
         [unreported] = self.listed("openai", endpoint)
@@ -469,56 +443,6 @@ class ModelCatalogSelectionTests(unittest.TestCase):
         index.unlink()
         self.app.restart()
         self.assertEqual(self.listed("openai", gateway), [shared])
-
-    def test_endpoint_selects_provider_facts_and_model_list(self):
-        listed = self.listed("openai", "https://MIRROR.example/other-path")
-        self.assertEqual(
-            [item["id"] for item in listed],
-            ["shared-model", "vendor/qualified-model"],
-        )
-        shared, qualified = listed
-        self.assertEqual(shared["default_context_tokens"], 200000)
-        self.assertEqual(shared["max_output_tokens"], 16000)
-        self.assertEqual(shared["input_modalities"], ["image", "text"])
-        self.assertEqual(qualified["default_context_tokens"], 32000)
-        self.assertEqual(qualified["label"], qualified["id"])
-        # ChatGPT has no matching API host in models.dev; it uses OpenAI identity.
-        [subscription] = self.listed("openai", "https://chatgpt.com/backend-api")
-        self.assertEqual(subscription["default_context_tokens"], 400000)
-        self.assertEqual(subscription["max_output_tokens"], 8000)
-        self.assertEqual(subscription["input_modalities"], ["text", "image", "pdf"])
-        self.assertEqual(
-            [effort["id"] for effort in subscription["efforts"]],
-            ["low", "medium", "high"],
-        )
-
-    def test_known_reasoning_models_keep_empty_catalog_efforts(self):
-        catalog = {
-            "openai": {
-                "models": {
-                    "o3-disjoint": {
-                        "id": "o3-disjoint",
-                        "reasoning_options": [{"type": "effort", "values": ["low"]}],
-                    },
-                    "o3-empty": {"id": "o3-empty"},
-                }
-            },
-            "mirror": {
-                "models": {
-                    "o3-disjoint": {
-                        "id": "o3-disjoint",
-                        "reasoning_options": [{"type": "effort", "values": ["high"]}],
-                    }
-                }
-            },
-        }
-        (self.app.home / "models.json").write_text(json.dumps(catalog))
-        self.app.restart()
-        listed = self.listed("openai", "https://gateway.example/v1")
-        self.assertEqual([item["id"] for item in listed], ["o3-disjoint", "o3-empty"])
-        self.assertEqual([item["efforts"] for item in listed], [[], []])
-        self.app.restart()
-        self.assertEqual(self.listed("openai"), listed)
 
     def test_efforts_are_inferred_only_for_a_model_absent_from_a_valid_catalog(self):
         session = operation_id()

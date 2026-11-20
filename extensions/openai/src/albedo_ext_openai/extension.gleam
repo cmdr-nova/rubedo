@@ -477,7 +477,10 @@ fn modalities_file(endpoint: String) -> String {
 // Keep non-chat entitlements out of every compatible endpoint's picker: a
 // model that lists its outputs is a chat model when it produces text, and the
 // id name filter judges only the models whose row lists none.
-fn is_chat_model(id: String, produces: List(#(String, List(String)))) -> Bool {
+pub fn is_chat_model(
+  id: String,
+  produces: List(#(String, List(String))),
+) -> Bool {
   id != "auto"
   && case list.key_find(produces, id) {
     Ok(outputs) -> list.contains(outputs, "text")
