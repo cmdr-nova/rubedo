@@ -16,7 +16,7 @@ import albedo_model as types
 import albedo_property
 import gleam/erlang/process
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{None}
 import gleam/string
 import qcheck.{type Generator}
 
