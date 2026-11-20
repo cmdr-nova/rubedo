@@ -356,6 +356,12 @@ pub fn child(harness: Harness, name: String) -> String {
 /// restart would.
 pub fn restart(harness: Harness) -> Harness {
   session.close(harness.session)
+  reopen(harness)
+}
+
+/// Start a session actor on the store after the last one stopped by itself,
+/// as the next lookup does after a rewind.
+pub fn reopen(harness: Harness) -> Harness {
   let assert Ok(info) =
     history.get(storage.host(runtime.ledger(harness.host)), harness.id)
   let assert Ok(worker) = session.start(harness.host, info, harness.home)
