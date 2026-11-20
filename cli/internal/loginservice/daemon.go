@@ -114,6 +114,22 @@ func (s DaemonUnit) Reload(ctx context.Context) error {
 	return err
 }
 
+// Systemctl runs one `systemctl --user` command, given without "--user", and
+// answers its combined output.
+type Systemctl func(ctx context.Context, args ...string) (string, error)
+
+// systemctl stands in for the user manager of daemon units when set.
+var systemctl Systemctl
+
+// UseSystemctl answers daemon-unit manager calls with run instead of executing
+// systemctl, until restore is called. It exists for in-process tests of the
+// service reconciler, which must not run in parallel with each other.
+func UseSystemctl(run Systemctl) (restore func()) {
+	previous := systemctl
+	systemctl = run
+	return func() { systemctl = previous }
+}
+
 func (s DaemonUnit) command(ctx context.Context, budget time.Duration, args ...string) (string, error) {
 	name := os.Getenv("ALBEDO_SYSTEMCTL")
 	if name == "" {
@@ -121,7 +137,15 @@ func (s DaemonUnit) command(ctx context.Context, budget time.Duration, args ...s
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, name, append([]string{"--user"}, args...)...).CombinedOutput()
+	var output []byte
+	var err error
+	if run := systemctl; run != nil {
+		var text string
+		text, err = run(ctx, args...)
+		output = []byte(text)
+	} else {
+		output, err = exec.CommandContext(ctx, name, append([]string{"--user"}, args...)...).CombinedOutput()
+	}
 	if err != nil {
 		return "", fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(output)))
 	}
@@ -162,16 +186,18 @@ func (s DaemonUnit) observe(ctx context.Context) (Observation, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return observation, err
 	}
-	name := os.Getenv("ALBEDO_SYSTEMCTL")
-	if name == "" {
-		name = "systemctl"
-	}
-	if _, err = exec.LookPath(name); (errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist)) && observation.File == AbsentFile {
-		return observation, nil
-	}
-	if observation.File == AbsentFile && os.Getenv("ALBEDO_SYSTEMCTL") == "" {
-		if _, bootErr := os.Stat("/run/systemd/system"); errors.Is(bootErr, os.ErrNotExist) {
+	if systemctl == nil {
+		name := os.Getenv("ALBEDO_SYSTEMCTL")
+		if name == "" {
+			name = "systemctl"
+		}
+		if _, err = exec.LookPath(name); (errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist)) && observation.File == AbsentFile {
 			return observation, nil
+		}
+		if observation.File == AbsentFile && os.Getenv("ALBEDO_SYSTEMCTL") == "" {
+			if _, bootErr := os.Stat("/run/systemd/system"); errors.Is(bootErr, os.ErrNotExist) {
+				return observation, nil
+			}
 		}
 	}
 	output, err := s.command(ctx, 15*time.Second, "show", s.name, "--all", "--property="+properties)
