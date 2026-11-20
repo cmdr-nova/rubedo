@@ -1,12 +1,12 @@
 """Perplexity is a model provider over its Agent API and a web search backend
 over its Search API, on one API key.
 
-The Agent API speaks the OpenAI Responses schema as Perplexity documents it, so
-the assertions here are on what the daemon sends: the route, the body's own
-shape (`type` on every input item, no fields Perplexity does not take), and how
-a tool call and its result are replayed. The model list is the one the Agent API
-publishes. A key saved through `/auth/keys` is what authenticates both halves,
-and the Search API's answers become the search's sources.
+What only the running daemon wires together stays here: the Agent API output
+ceiling that the catalog gives an Anthropic model, a lasting limit attributed
+to an environment key the daemon never saves, and a key saved through
+`/auth/keys` authenticating the Search API, whose answers become the search's
+sources. The Agent API body, priority tier, refusals and model list are checked
+at the wire (extensions/perplexity/test/albedo_ext_perplexity/wire_test.gleam).
 
 The search order and the saved key are global, so the class is exclusive.
 """
@@ -15,21 +15,17 @@ import ast
 import json
 import threading
 import unittest
-import urllib.parse
-import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from harness import (
     Albedo,
     Provider,
     daemon_resource,
-    error,
     exclusive,
     exclusive_class,
     operation_id,
     python,
     quota_error,
-    strip_timestamp,
     text,
 )
 
@@ -207,21 +203,6 @@ class PerplexityTests(unittest.TestCase):
         self.assertEqual(saved["kind"], "key")
         return account
 
-    def pinned(self, app, account):
-        route = "/settings/providers"
-        with app.api(route) as response:
-            revision = response.headers["ETag"]
-        with app.api(
-            route,
-            {"profiles": {app.profile: {"account_id": account}}},
-            method="PATCH",
-            headers={
-                "If-Match": revision,
-                "Content-Type": "application/merge-patch+json",
-            },
-        ) as response:
-            json.load(response)
-
     def ask(self, app, prompt="hello"):
         session = app.session()
         app.prompt(session, prompt).close()
@@ -238,99 +219,6 @@ class PerplexityTests(unittest.TestCase):
             if part["kind"] == "json" and part["field"] == "result"
         ]
         return results[-1]["output"]
-
-    def test_priority_toggle_changes_real_agent_requests_without_changing_model(self):
-        app, provider = self.start(
-            [text("standard"), text("priority"), text("standard again")]
-        )
-        session = app.session()
-        route = f"/sessions/{session}/fast-mode"
-        for wanted in (False, True, False):
-            with app.api(route) as response:
-                resource = json.load(response)
-                revision = response.headers["ETag"]
-            self.assertEqual(resource["support"]["status"], "supported")
-            self.assertEqual(resource["support"]["mode"], "priority")
-            if resource["fast"] != wanted:
-                with app.api(
-                    route,
-                    {"state": "toggle"},
-                    method="PATCH",
-                    headers={"If-Match": revision},
-                ) as response:
-                    self.assertEqual(json.load(response)["fast"], wanted)
-            app.prompt(session, f"priority requested: {wanted}").close()
-            app.idle(session)
-            sent = provider.requests[-1]
-            self.assertTrue(sent["path"].endswith("/agent"))
-            self.assertEqual(sent["request"]["model"], MODEL)
-            if wanted:
-                self.assertEqual(sent["request"]["service_tier"], "priority")
-            else:
-                self.assertNotIn("service_tier", sent["request"])
-        self.assertEqual(len(provider.requests), 3)
-
-    def test_unsupported_priority_model_is_rejected_before_an_agent_request(self):
-        app, provider = self.start([])
-        settings = "/settings/providers"
-        with app.api(settings) as response:
-            revision = response.headers["ETag"]
-        with app.api(
-            settings,
-            {"profiles": {app.profile: {"model": "perplexity/kimi-k3"}}},
-            method="PATCH",
-            headers={
-                "If-Match": revision,
-                "Content-Type": "application/merge-patch+json",
-            },
-        ) as response:
-            json.load(response)
-        session = app.session()
-        route = f"/sessions/{session}/fast-mode"
-        with app.api(route) as response:
-            initial = json.load(response)
-            revision = response.headers["ETag"]
-        self.assertEqual(initial["support"]["status"], "unsupported")
-        with self.assertRaises(urllib.error.HTTPError) as caught:
-            app.api(
-                route, {"state": "on"}, method="PATCH", headers={"If-Match": revision}
-            )
-        self.assertEqual(caught.exception.code, 400)
-        self.assertEqual(json.load(caught.exception)["code"], "fast_unsupported")
-        with app.api(route) as response:
-            self.assertFalse(json.load(response)["fast"])
-            self.assertEqual(response.headers["ETag"], revision)
-        self.assertEqual(provider.requests, [])
-
-    def test_the_agent_api_gets_perplexitys_own_responses_body(self):
-        app, provider = self.start([text("an answer")])
-        session = self.ask(app, "what is new")
-        [request] = provider.requests
-        self.assertTrue(request["path"].endswith("/agent"), request["path"])
-        self.assertEqual(request["authorization"], f"Bearer {KEY}")
-        self.assertEqual(request["model"], MODEL)
-        body = request["request"]
-        self.assertTrue(body["stream"])
-        self.assertFalse(body["store"])
-        # The trainer's catalogued ceiling, as every provider here sends it.
-        self.assertEqual(body["max_output_tokens"], 128000)
-        self.assertTrue(body["instructions"])
-        # Perplexity discriminates its input items by type, and takes none of
-        # the OpenAI fields it documents no support for.
-        self.assertEqual(len(body["input"]), 1)
-        self.assertEqual(body["input"][0]["type"], "message")
-        self.assertEqual(body["input"][0]["role"], "user")
-        self.assertEqual(strip_timestamp(body["input"][0]["content"]), "what is new")
-        for absent in ("include", "parallel_tool_calls", "text", "prompt_cache_key"):
-            self.assertNotIn(absent, body)
-        answers = [
-            entry
-            for entry in app.history(session)["items"]
-            if entry["kind"] == "assistant"
-        ]
-        self.assertEqual(
-            answers[-1]["content"], [{"kind": "text", "text": "an answer"}]
-        )
 
     def test_an_anthropic_model_gets_the_cap_its_agent_api_requires(self):
         app, provider = self.start([text("capped")])
@@ -355,38 +243,6 @@ class PerplexityTests(unittest.TestCase):
         # Exactly what models.dev publishes for that model: a wrong field would
         # still be a positive number.
         self.assertEqual(body["max_output_tokens"], 32000)
-
-    def test_an_unsupported_model_names_the_model_picker(self):
-        # The Agent API answers 400, not 404, for a model its catalog dropped;
-        # the person is told to pick another rather than handed the raw body.
-        app, _provider = self.start(
-            [
-                error(
-                    400,
-                    'validation failed: model "openai/does-not-exist" is not supported',
-                )
-            ]
-        )
-        session = app.session()
-        app.prompt(session, "hi").close()
-        snapshot = app.idle(session, timeout=60)
-        errors = [
-            line["text"]
-            for line in snapshot["activity"]["lines"]
-            if line["kind"] == "error"
-        ]
-        self.assertTrue(
-            any("choose another in /model" in text for text in errors), errors
-        )
-
-    # exclusive: its profile has no key, unlike the class daemon's
-    @exclusive
-    def test_a_saved_key_account_serves_the_agent_api(self):
-        app, provider = self.start([text("keyed")], key=False)
-        # The account's own endpoint is where a pinned key sends its requests.
-        self.pinned(app, self.put_key(app, endpoint=provider.url))
-        self.ask(app)
-        self.assertEqual(provider.requests[0]["authorization"], f"Bearer {KEY}")
 
     # exclusive: the daemon environment and profile have no saved key
     @exclusive
@@ -435,32 +291,6 @@ class PerplexityTests(unittest.TestCase):
             self.assertNotIn(
                 "environment-fixture-key", path.read_text() if path.exists() else ""
             )
-
-    def test_a_tool_call_replays_beside_its_result(self):
-        app, provider = self.start([python("print(6 * 7)"), text("it is 42")])
-        self.ask(app, "multiply")
-        self.assertEqual(len(provider.requests), 2)
-        replay = provider.requests[1]["request"]["input"]
-        call = next(item for item in replay if item.get("type") == "function_call")
-        self.assertEqual(call["name"], "python")
-        self.assertEqual(call["call_id"], "fixture-call-1")
-        result = next(
-            item for item in replay if item.get("type") == "function_call_output"
-        )
-        self.assertEqual(result["call_id"], "fixture-call-1")
-        self.assertIn("42", result["output"])
-
-    def test_the_model_list_is_the_one_the_agent_api_lists(self):
-        app, provider = self.start([])
-        query = urllib.parse.urlencode(
-            {"provider": "perplexity", "endpoint": provider.url}
-        )
-        with app.api(f"/models?{query}") as response:
-            listed = [item["id"] for item in json.load(response)["items"]]
-        # The API's own list, not models.dev's `perplexity` / `perplexity-agent`
-        # namespaces, which a later-registered catalog would have answered with.
-        self.assertEqual(listed, [MODEL, "perplexity/kimi-k3"])
-        self.assertNotIn("sonar-retired", listed)
 
     # exclusive: prepares its own web-search settings
     @exclusive

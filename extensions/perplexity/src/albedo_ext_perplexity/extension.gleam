@@ -159,7 +159,7 @@ fn pool_mode(
   )
 }
 
-fn explain(error: types.Error) -> Option(String) {
+pub fn explain(error: types.Error) -> Option(String) {
   case error {
     types.Refused(types.CredentialRejected, ..) ->
       Some(
@@ -230,7 +230,7 @@ fn models(home: String, endpoint: String) -> Result(List(String), String) {
   }
 }
 
-fn model_ids(body: BitArray) -> Result(List(String), String) {
+pub fn model_ids(body: BitArray) -> Result(List(String), String) {
   use ids <- result.try(model_catalog.ids(body, fn(id) { id != "" }))
   case ids {
     [] -> Error("endpoint listed no models")
