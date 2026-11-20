@@ -96,6 +96,36 @@ func TestCancelAnswersCompactWithoutWaitingForTheDaemon(t *testing.T) {
 	}
 }
 
+// A session lost during a compaction answers the compaction with the
+// failure. The compaction's own result, or a cancel, arriving before that
+// answer is written must not answer the request again.
+func TestALostCompactionIsAnsweredOnce(t *testing.T) {
+	for _, late := range []string{"result", "cancel"} {
+		var st sessionState
+		effects, _ := st.acceptCompact(requestID("1"))
+		compaction := effects[0].(compactEffect).activity
+		answers := 0
+		count := func(effects []effect) {
+			for _, item := range effects {
+				switch item.(type) {
+				case respondEffect, finishEffect:
+					answers++
+				}
+			}
+		}
+		count(st.markLost("observation_uncertain", "stream closed"))
+		if late == "result" {
+			count(st.completeCompact(compaction, daemon.CompactionResult{}, nil, "s", true))
+		} else {
+			count(st.cancel())
+		}
+		count(st.responseWritten(compaction))
+		if answers != 1 || st.active != nil {
+			t.Fatalf("%s after loss: %d answers, active %v", late, answers, st.active)
+		}
+	}
+}
+
 func TestFinishingActivityDefersTheNextPrompt(t *testing.T) {
 	var st sessionState
 	st.active = &activity{request: requestID("1"), phase: activityFinishing}

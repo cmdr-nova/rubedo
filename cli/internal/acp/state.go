@@ -257,7 +257,9 @@ func (st *sessionState) cancel() []effect {
 		effects = append(effects, respondEffect{request: st.queued.request, result: promptCancelled()})
 		st.queued = nil
 	}
-	if st.active != nil && st.active.kind == compactActivity {
+	// A compaction already answered (the session was lost) waits only for
+	// that answer's write.
+	if st.active != nil && st.active.kind == compactActivity && st.active.phase != activityFinishing {
 		effects = append(effects, respondEffect{request: st.active.request, result: promptCancelled()})
 		st.active = nil
 	}
@@ -421,7 +423,7 @@ func (st *sessionState) turnCompleted(turnID string, submissionIDs []string, out
 }
 
 func (st *sessionState) completeCompact(a *activity, result daemon.CompactionResult, err error, sessionID string, compactionEnabled bool) []effect {
-	if st.active != a || a.kind != compactActivity {
+	if st.active != a || a.kind != compactActivity || a.phase == activityFinishing {
 		return nil
 	}
 	st.active = nil
