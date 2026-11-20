@@ -118,7 +118,7 @@ fn apply(
                 )
               }
           }
-          let state = session_prompt.remember_prompt(state)
+          let state = session_prompt.remember_prompt_with(state, tools)
           #(
             reloaded(state),
             Ok(Reloaded(

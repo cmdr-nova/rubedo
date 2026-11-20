@@ -9,6 +9,7 @@ import albedo/runtime
 import albedo/session/session_history
 import albedo/session/session_state
 import albedo/storage/requests
+import albedo_model as types
 import albedo_sdk/context_block.{type ContextBlock}
 import albedo_sdk/history
 import albedo_sdk/storage
@@ -146,14 +147,25 @@ fn changes(previous: String, current: String) -> String {
 pub fn remember_prompt(
   state: session_state.State(message),
 ) -> session_state.State(message) {
-  case
-    session_state.composition(state),
-    runtime.peek_prompt(state.host, state.info.id)
-  {
-    Some(kernel), Some(#(instructions, context)) -> {
+  case session_state.composition(state) {
+    Some(kernel) -> remember_prompt_with(state, runtime.tools(kernel))
+    None -> state
+  }
+}
+
+/// `remember_prompt` for a composition that offers `tools`. A reload that
+/// leaves no kernel running still knows the tools it applied; without this
+/// the kernel that later arrives finds the old prompt saved and announces
+/// the change a second time.
+pub fn remember_prompt_with(
+  state: session_state.State(message),
+  tools: List(types.Tool),
+) -> session_state.State(message) {
+  case runtime.peek_prompt(state.host, state.info.id) {
+    Some(#(instructions, context)) -> {
       let #(ledger, session) = #(runtime.ledger(state.host), state.info.id)
       let prompt = conversation.PinnedPrompt(instructions, context)
-      let tools = requests.tools_hash(runtime.tools(kernel))
+      let tools = requests.tools_hash(tools)
       session_state.write_then(
         state,
         fn() { conversation.remember_prompt(ledger, session, prompt, tools) },
@@ -169,7 +181,7 @@ pub fn remember_prompt(
         },
       )
     }
-    _, _ -> state
+    None -> state
   }
 }
 
