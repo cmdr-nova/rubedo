@@ -1,0 +1,186 @@
+//// OpenAPI encodings, the daemon's side of the contract.
+////
+//// docs/openapi.yaml is what clients are generated from, and the daemon's
+//// encoders must produce what it describes for every variant, not only the
+//// ones an end-to-end scenario happens to reach. The property generates
+//// session events (`observation/events.encode`) across their variants and
+//// their values' edges, sends each batch to `test/contract/openapi_encodings.py`
+//// with the component schema it claims, and requires every one to validate.
+//// The validation is the Go end-to-end contract's own
+//// (`cli/internal/testwire`), run once per batch in one process.
+
+import albedo/contract/peer.{type Peer}
+import albedo/observation/events
+import albedo/session/session_activity
+import albedo/storage/operations
+import albedo_model as types
+import albedo_property
+import gleam/dynamic/decode
+import gleam/json
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/string
+import qcheck.{type Generator}
+
+pub const contract = "openapi_encodings"
+
+/// Text with escapes, control characters and two- to four-byte scalars.
+fn text() -> Generator(String) {
+  qcheck.string_from(
+    qcheck.from_generators(qcheck.codepoint_from_strings("a", [" "]), [
+      qcheck.codepoint_from_strings("\"", ["\\", "\n", "\u{0001}"]),
+      qcheck.codepoint_from_strings("é", ["€", "𝄞"]),
+    ]),
+  )
+}
+
+fn id() -> Generator(String) {
+  qcheck.from_generators(qcheck.return("run-1"), [
+    qcheck.return("01a0fcea-2b00-7000-8000-000000000001"),
+    qcheck.map(qcheck.bounded_int(0, 999), fn(n) { "m" <> string.inspect(n) }),
+  ])
+}
+
+fn count() -> Generator(Int) {
+  qcheck.from_generators(qcheck.return(0), [
+    qcheck.bounded_int(1, 100),
+    qcheck.return(9_007_199_254_740_991),
+  ])
+}
+
+fn option(generator: Generator(a)) -> Generator(Option(a)) {
+  qcheck.option_from(generator)
+}
+
+fn pick(values: List(a)) -> Generator(a) {
+  let assert [first, ..rest] = list.map(values, qcheck.return)
+  qcheck.from_generators(first, rest)
+}
+
+fn money() -> Generator(Option(Float)) {
+  option(pick([0.0, 0.0001, 12.5]))
+}
+
+fn event() -> Generator(events.Event) {
+  qcheck.from_generators(
+    qcheck.map4(
+      pick([
+        session_activity.Idle,
+        session_activity.Preparing,
+        session_activity.Interrupting,
+        session_activity.Compacting,
+        session_activity.Generating,
+        session_activity.Running,
+      ]),
+      option(id()),
+      qcheck.bool(),
+      option(text()),
+      fn(phase, run, interrupt, blocking) {
+        events.Status(session_activity.Status(
+          phase,
+          run,
+          interrupt,
+          blocking,
+          None,
+        ))
+      },
+    ),
+    [
+      qcheck.map3(id(), id(), text(), events.Text),
+      qcheck.map4(id(), id(), text(), option(count()), events.Thinking),
+      qcheck.map4(id(), count(), text(), count(), events.Retry),
+      qcheck.map3(
+        id(),
+        pick(["agent", "hook", "kernel"]),
+        text(),
+        fn(entry, origin, body) { events.Note(entry, origin, body, None) },
+      ),
+      qcheck.map3(money(), money(), money(), fn(charged, counted, listed) {
+        events.Usage(None, case charged, counted, listed {
+          None, None, None -> None
+          _, _, _ -> Some(types.Cost(charged, counted, listed))
+        })
+      }),
+      qcheck.map3(
+        count(),
+        qcheck.generic_list(id(), qcheck.bounded_int(0, 3)),
+        qcheck.bool(),
+        events.Committed,
+      ),
+      qcheck.map3(
+        id(),
+        pick([
+          operations.Completed,
+          operations.Interrupted,
+          operations.Failed,
+          operations.Abandoned,
+        ]),
+        qcheck.generic_list(id(), qcheck.bounded_int(0, 3)),
+        events.TurnCompleted,
+      ),
+      qcheck.map3(
+        option(id()),
+        pick([
+          events.SessionError,
+          events.TurnPersistenceFailed,
+          events.TurnFailed,
+          events.SalvageFailed,
+          events.HistoryPublicationFailed,
+          events.ToolPublicationFailed,
+        ]),
+        text(),
+        events.Failure,
+      ),
+      qcheck.map2(
+        pick([
+          events.StaleSession,
+          events.StaleContext,
+          events.StaleSettings,
+          events.StaleCatalog,
+          events.StaleExtension,
+        ]),
+        pick(["/sessions/s", "/sessions/s/context", "/settings/ui"]),
+        events.Invalidate,
+      ),
+      qcheck.return(events.ToolProgress(None)),
+      qcheck.return(events.Glances([])),
+      qcheck.map2(count(), text(), fn(evicted, summary) {
+        events.Compacted(None, evicted, summary)
+      }),
+    ],
+  )
+}
+
+pub fn session_events_match_their_schema(peer: Peer) -> Nil {
+  use batch <- albedo_property.run(
+    40,
+    qcheck.generic_list(
+      qcheck.tuple2(event(), qcheck.bounded_int(1, 1_000_000)),
+      qcheck.bounded_int(1, 30),
+    ),
+  )
+  let encoded =
+    list.map(batch, fn(item) {
+      let #(event, sequence) = item
+      events.encode("session", sequence, event)
+    })
+  let results =
+    peer.call(
+      peer,
+      contract,
+      "validate",
+      list.map(encoded, fn(value) {
+        json.object([
+          #("schema", json.string("SessionEvent")),
+          #("value", value),
+        ])
+      }),
+    )
+  list.zip(encoded, results)
+  |> list.each(fn(pair) {
+    let #(value, result) = pair
+    let assert Ok(error) = decode.run(result, decode.string)
+    assert error == ""
+      as { json.to_string(value) <> " does not match SessionEvent: " <> error }
+  })
+}

@@ -126,6 +126,16 @@ answers as `difflib.SequenceMatcher(None, a, b).ratio() >= threshold` does,
 autojunk included, at and on either side of each pair's ratio. Repetition
 detection depends on that ratio.
 
+The `openapi_encodings` contract checks the daemon's wire encoders against
+[`docs/openapi.yaml`](../docs/openapi.yaml). Its Gleam side,
+[`openapi_encodings.gleam`](../apps/albedo/test/albedo/contract/openapi_encodings.gleam),
+generates session events across their variants and sends each batch with the
+component schema it claims. The Python side hands the batch to one Go process,
+[`wirecheck`](../cli/internal/testwire/wirecheck/main.go), which validates with
+the same [`testwire.Contract`](../cli/internal/testwire/openapi.go) the Go
+end-to-end suite uses for live responses. Extend its generators when an encoder
+gains a variant or a field.
+
 To add a contract, follow these steps:
 
 1. Give it a Gleam module under `apps/albedo/test/albedo/contract/`, with its

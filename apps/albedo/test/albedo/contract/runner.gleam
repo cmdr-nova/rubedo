@@ -10,6 +10,7 @@
 //// does not start the Python peer.
 
 import albedo/contract/kernel_frames
+import albedo/contract/openapi_encodings
 import albedo/contract/peer.{type Peer}
 import albedo/contract/similarity
 import albedo_env
@@ -41,6 +42,11 @@ fn properties() -> List(#(String, String, fn(Peer) -> Nil)) {
       kernel_frames.contract,
       "a reply nested past the kernel's reader reaches it as too_deep",
       kernel_frames.a_reply_nested_past_the_kernel_reader_reaches_it_as_too_deep,
+    ),
+    #(
+      openapi_encodings.contract,
+      "session events match their OpenAPI schema",
+      openapi_encodings.session_events_match_their_schema,
     ),
   ]
 }

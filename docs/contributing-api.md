@@ -98,10 +98,16 @@ buffers.
 
 ## Verify the change
 
-Use the [shared real-daemon harness](../robot-docs/testing.md) for observable
-workflows. Extend an existing scenario where possible. Validate actual responses
-and decoded SSE payloads against the contract. A hand-built example does not
-replace checking a real response.
+Put each check in the cheapest tier that can observe its defect
+([test tiers](../robot-docs/testing.md)). Check identity, admission and stream
+rules against the owning module in process. When an encoder gains a variant or a
+field, add it to the generator of the
+[`openapi_encodings` contract](../robot-docs/testing.md#cross-language-contracts),
+which validates every generated value against `docs/openapi.yaml`. Use the
+shared real-daemon harness for wiring only the assembled daemon has, and extend
+an existing scenario where possible. The Go end-to-end suite validates the real
+responses it meets against the contract; a hand-built example does not replace
+either check.
 
 Exercise the failure modes the operation introduces. For durable mutations,
 check response loss, same-ID replay, conflicting intent, and post-failure state.

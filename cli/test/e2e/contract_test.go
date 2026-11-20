@@ -10,103 +10,30 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
-	"github.com/google/jsonschema-go/jsonschema"
-	"go.yaml.in/yaml/v3"
+	"albedo/cli/internal/testwire"
 )
 
 type wireContract struct {
-	document map[string]any
+	*testwire.Contract
 	mu       sync.Mutex
-	schemas  map[string]*jsonschema.Resolved
 	failures []error
 }
 
 func loadWireContract(root string) (*wireContract, error) {
-	data, err := os.ReadFile(filepath.Join(root, "docs", "openapi.yaml"))
+	contract, err := testwire.LoadContract(root)
 	if err != nil {
 		return nil, err
 	}
-	var document map[string]any
-	if err := yaml.Unmarshal(data, &document); err != nil {
-		return nil, err
-	}
-	return &wireContract{document: document, schemas: make(map[string]*jsonschema.Resolved)}, nil
-}
-
-func (contract *wireContract) dereference(value map[string]any) map[string]any {
-	if reference, ok := value["$ref"].(string); ok {
-		var current any = contract.document
-		for part := range strings.SplitSeq(strings.TrimPrefix(reference, "#/"), "/") {
-			current = current.(map[string]any)[strings.ReplaceAll(strings.ReplaceAll(part, "~1", "/"), "~0", "~")]
-		}
-		return current.(map[string]any)
-	}
-	return value
-}
-
-func schemaReferences(value any) any {
-	switch value := value.(type) {
-	case map[string]any:
-		result := make(map[string]any, len(value))
-		for key, child := range value {
-			if key == "$ref" {
-				result[key] = strings.Replace(child.(string), "#/components/schemas/", "#/$defs/", 1)
-			} else {
-				result[key] = schemaReferences(child)
-			}
-		}
-		return result
-	case []any:
-		result := make([]any, len(value))
-		for index, child := range value {
-			result[index] = schemaReferences(child)
-		}
-		return result
-	default:
-		return value
-	}
-}
-
-func (contract *wireContract) validate(schema map[string]any, value any) error {
-	encoded, err := json.Marshal(schema)
-	if err != nil {
-		return err
-	}
-	key := string(encoded)
-	contract.mu.Lock()
-	resolved := contract.schemas[key]
-	if resolved == nil {
-		root := schemaReferences(schema).(map[string]any)
-		root["$defs"] = schemaReferences(contract.document["components"].(map[string]any)["schemas"])
-		root["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-		encoded, err = json.Marshal(root)
-		var parsed jsonschema.Schema
-		if err == nil {
-			err = json.Unmarshal(encoded, &parsed)
-		}
-		if err == nil {
-			resolved, err = parsed.Resolve(nil)
-		}
-		if err == nil {
-			contract.schemas[key] = resolved
-		}
-	}
-	contract.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	return resolved.Validate(value)
+	return &wireContract{Contract: contract}, nil
 }
 
 func (contract *wireContract) responseSchema(request *http.Request, response *http.Response) (map[string]any, error) {
-	paths := contract.document["paths"].(map[string]any)
+	paths := contract.Document["paths"].(map[string]any)
 	// A literal segment beats a parameter, as it does in routing, so a path
 	// like /history/content is not read as /history/{entry_id}.
 	var operation map[string]any
@@ -140,7 +67,7 @@ func (contract *wireContract) responseSchema(request *http.Request, response *ht
 	if !ok {
 		return nil, fmt.Errorf("undocumented response %s", response.Status)
 	}
-	definition = contract.dereference(definition)
+	definition = contract.Dereference(definition)
 	content, ok := definition["content"].(map[string]any)
 	if !ok {
 		return nil, nil
@@ -151,7 +78,7 @@ func (contract *wireContract) responseSchema(request *http.Request, response *ht
 		return nil, fmt.Errorf("undocumented response media type %q", mediaType)
 	}
 	if mediaType == "text/event-stream" {
-		return contract.dereference(media["itemSchema"].(map[string]any)), nil
+		return contract.Dereference(media["itemSchema"].(map[string]any)), nil
 	}
 	if mediaType != "application/json" && mediaType != "application/problem+json" {
 		return nil, nil
@@ -225,7 +152,7 @@ func (body *contractBody) check(data []byte) {
 				}
 			}
 		}
-		err = body.contract.validate(schema, value)
+		err = body.contract.Validate(schema, value)
 	}
 	body.contract.record(body.request, err)
 }
@@ -244,7 +171,7 @@ func (body *contractBody) streamLine(line []byte) {
 			body.frame["data"] = strings.Join(body.data, "\n")
 		}
 		if len(body.frame) != 0 {
-			body.contract.record(body.request, body.contract.validate(body.schema, body.frame))
+			body.contract.record(body.request, body.contract.Validate(body.schema, body.frame))
 			if data, ok := body.frame["data"].(string); ok && data != "[DONE]" {
 				body.check([]byte(data))
 			}
@@ -318,11 +245,11 @@ func TestOpenAPIRejectsDriftInRealDaemonResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := suite.contract.validate(schema, problem); err != nil {
+	if err := suite.contract.Validate(schema, problem); err != nil {
 		t.Fatal(err)
 	}
 	delete(problem, "code")
-	if err := suite.contract.validate(schema, problem); err == nil {
+	if err := suite.contract.Validate(schema, problem); err == nil {
 		t.Fatal("contract accepted a problem missing its required code")
 	}
 }
