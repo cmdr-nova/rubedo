@@ -305,14 +305,45 @@ class LifecycleTest(unittest.TestCase):
             self.assertNotEqual(app.connection["pid"], previous["pid"])
             self.assertNotEqual(app.connection["token"], previous["token"])
 
-    def test_package_rebuild_offers_upgrade_and_unchanged_build_keeps_sessions(self):
+    def test_an_upgrade_offered_for_a_package_rebuild_keeps_sessions_and_effects(
+        self,
+    ):
+        # The CLI compares its build's digest with the daemon's. An unchanged
+        # build attaches without asking; a rebuilt dependency (the root's own
+        # files unchanged) is offered as an upgrade, and yes drains the old
+        # daemon into the new build. An idle session keeps its history, and
+        # one running an uncertain tool recovers it once: its input committed,
+        # its turn abandoned with a restart note, its effect applied once.
+        fixture = {}
         builds = []
 
         def prepare(app):
             builds.append(PackageBuild(app))
 
-        with Albedo(prepare=prepare) as app:
+        def script(request):
+            messages = request["messages"]
+            if any(
+                "daemon restart" in str(message.get("content", ""))
+                for message in messages
+            ):
+                return text("recovered after upgrade")
+            if messages[-1]["role"] == "tool":
+                return text("tool finished")
+            if "apply an effect" in str(messages[-1].get("content", "")):
+                return python(
+                    "from pathlib import Path\nimport threading\n"
+                    f"with Path({str(fixture['effect'])!r}).open('a') as effect:\n"
+                    "    effect.write('effect applied\\n')\n"
+                    "    effect.flush()\n"
+                    "threading.Event().wait(60)"
+                )
+            return text("ok")
+
+        provider = Provider(script)
+        self.addCleanup(provider.close)
+        with Albedo(provider, prepare=prepare) as app:
             build = builds[0]
+            fixture["effect"] = app.workspace / "effect"
             previous = dict(app.connection)
             session = app.session()
             app.prompt(session, "keep this session through the package upgrade").close()
@@ -328,6 +359,28 @@ class LifecycleTest(unittest.TestCase):
             self.assertEqual(
                 json.loads((app.home / "daemon.json").read_text()), previous
             )
+
+            # Another session's tool has applied its effect and still runs.
+            working = app.session()
+            operation = operation_id()
+            app.api(
+                f"/sessions/{working}/inputs/{operation}",
+                {"kind": "message", "text": "apply an effect then wait"},
+                method="PUT",
+            ).close()
+            deadline = time.monotonic() + 20
+            while (
+                not fixture["effect"].exists()
+                or fixture["effect"].read_text() != "effect applied\n"
+            ):
+                if time.monotonic() > deadline:
+                    app._fail("tool never published its external effect")
+                time.sleep(0.02)
+            self.assertEqual(
+                json.load(app.api(f"/sessions/{working}?tail=0"))["status"]["phase"],
+                "running",
+            )
+
             root_files = {
                 str(path.relative_to(build.output)): hashlib.sha256(
                     path.read_bytes()
@@ -359,89 +412,12 @@ class LifecycleTest(unittest.TestCase):
             self.assertFalse(alive(previous["pid"]))
             self.assertEqual(Inspection(app).evaluate(expression), "after")
             self.assertEqual(app.history(session)["items"], history)
-            app.prompt(session, "continue after upgrade").close()
-            app.idle(session)
-            unchanged = TerminalCommand(app, "daemon")
-            self.assertEqual(unchanged.process.wait(timeout=20), 0)
-            os.close(unchanged.master)
-            self.assertEqual(
-                json.loads((app.home / "daemon.json").read_text())["pid"],
-                app.connection["pid"],
-            )
 
-    def test_restart_confirmation_cannot_replace_a_newer_daemon(self):
-        with Albedo() as app:
-            terminal = TerminalCommand(app, "daemon")
-            terminal.prompt()
-            app.restart()
-            replacement = dict(app.connection)
-            self.assertNotEqual(terminal.answer("y"), 0)
-            self.assertEqual(
-                json.loads((app.home / "daemon.json").read_text()), replacement
-            )
-            self.assertEqual(app.api("/server").status, 200)
-
-    def test_explicit_upgrade_recovers_history_receipt_and_uncertain_tool_without_repeating_effect(
-        self,
-    ):
-        fixture = {}
-        builds = []
-
-        def prepare(app):
-            builds.append(PackageBuild(app))
-
-        def script(request):
-            messages = request["messages"]
-            if any(
-                "daemon restart" in str(message.get("content", ""))
-                for message in messages
-            ):
-                return text("recovered after upgrade")
-            if messages[-1]["role"] == "tool":
-                return text("tool finished")
-            return python(
-                "from pathlib import Path\nimport threading\n"
-                f"with Path({str(fixture['effect'])!r}).open('a') as effect:\n"
-                "    effect.write('effect applied\\n')\n"
-                "    effect.flush()\n"
-                "threading.Event().wait(60)"
-            )
-
-        provider = Provider(script)
-        self.addCleanup(provider.close)
-        with Albedo(provider, prepare=prepare) as app:
-            fixture["effect"] = app.workspace / "effect"
-            session = app.session()
-            operation = operation_id()
-            app.api(
-                f"/sessions/{session}/inputs/{operation}",
-                {"kind": "message", "text": "apply an effect then wait"},
-                method="PUT",
-            ).close()
-            deadline = time.monotonic() + 20
-            while (
-                not fixture["effect"].exists()
-                or fixture["effect"].read_text() != "effect applied\n"
-            ):
-                if time.monotonic() > deadline:
-                    app._fail("tool never published its external effect")
-                time.sleep(0.02)
-            self.assertTrue(
-                json.load(app.api(f"/sessions/{session}?tail=0"))["status"]["phase"]
-                == "running"
-            )
-            previous = dict(app.connection)
-            builds[0].rebuild("after")
-            terminal = TerminalCommand(app, "daemon")
-            terminal.prompt()
-            self.assertEqual(terminal.answer("y"), 0)
-            app.daemon._refresh()
-            self.assertNotEqual(app.connection["pid"], previous["pid"])
-            app.idle(session)
-            receipt = json.load(app.api(f"/sessions/{session}/inputs/{operation}"))
+            app.idle(working)
+            receipt = json.load(app.api(f"/sessions/{working}/inputs/{operation}"))
             self.assertEqual(receipt["delivery"], "committed")
             self.assertEqual(receipt["turn"]["state"], "abandoned")
-            entries = app.history(session)["items"]
+            entries = app.history(working)["items"]
             self.assertEqual(
                 sum(entry["input_id"] == operation for entry in entries), 1
             )
@@ -463,3 +439,25 @@ class LifecycleTest(unittest.TestCase):
                 )
             )
             self.assertEqual(fixture["effect"].read_text(), "effect applied\n")
+
+            app.prompt(session, "continue after upgrade").close()
+            app.idle(session)
+            unchanged = TerminalCommand(app, "daemon")
+            self.assertEqual(unchanged.process.wait(timeout=20), 0)
+            os.close(unchanged.master)
+            self.assertEqual(
+                json.loads((app.home / "daemon.json").read_text())["pid"],
+                app.connection["pid"],
+            )
+
+    def test_restart_confirmation_cannot_replace_a_newer_daemon(self):
+        with Albedo() as app:
+            terminal = TerminalCommand(app, "daemon")
+            terminal.prompt()
+            app.restart()
+            replacement = dict(app.connection)
+            self.assertNotEqual(terminal.answer("y"), 0)
+            self.assertEqual(
+                json.loads((app.home / "daemon.json").read_text()), replacement
+            )
+            self.assertEqual(app.api("/server").status, 200)
