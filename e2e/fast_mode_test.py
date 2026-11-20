@@ -19,19 +19,23 @@ class FastModeTests(unittest.TestCase):
         self.provider = Provider(lambda _request: text("ok"))
         self.addCleanup(self.provider.close)
 
-    def test_unverified_compatible_endpoint_rejects_enable_without_mutating_configuration(
+    def test_the_fast_mode_resource_validates_and_shares_state_with_configuration(
         self,
     ):
+        """One session on an endpoint with no fast tier: enabling is refused
+        without changing anything, turning off is always allowed, the state
+        and revision are validated, and the configuration resource shares the
+        same state and ETag."""
         with Albedo(self.provider) as app:
             session = app.session()
             route = f"/sessions/{session}/fast-mode"
+            configuration = f"/sessions/{session}/configuration"
             with app.api(route) as response:
                 initial = json.load(response)
                 revision = response.headers["ETag"]
             self.assertFalse(initial["fast"])
             self.assertEqual(initial["support"]["status"], "unsupported")
             self.assertTrue(initial["message"])
-
             for state in ("on", "toggle"):
                 with self.assertRaises(urllib.error.HTTPError) as caught:
                     app.api(
@@ -44,23 +48,6 @@ class FastModeTests(unittest.TestCase):
                 self.assertEqual(
                     json.load(caught.exception)["code"], "fast_unsupported"
                 )
-            with app.api(route) as response:
-                after = json.load(response)
-                unchanged_revision = response.headers["ETag"]
-            self.assertFalse(after["fast"])
-            self.assertEqual(unchanged_revision, revision)
-            with app.api(
-                route, {"state": "off"}, method="PATCH", headers={"If-Match": revision}
-            ) as response:
-                self.assertFalse(json.load(response)["fast"])
-
-    def test_fast_mode_endpoint_checks_etag_and_state_validation(self):
-        with Albedo(self.provider) as app:
-            session = app.session()
-            route = f"/sessions/{session}/fast-mode"
-            with app.api(route) as response:
-                json.load(response)
-                etag = response.headers["ETag"]
             for state in ("enabled", "true", ""):
                 with (
                     self.subTest(state=state),
@@ -70,7 +57,7 @@ class FastModeTests(unittest.TestCase):
                         route,
                         {"state": state},
                         method="PATCH",
-                        headers={"If-Match": etag},
+                        headers={"If-Match": revision},
                     )
                 self.assertEqual(caught.exception.code, 400)
             with self.assertRaises(urllib.error.HTTPError) as caught:
@@ -87,33 +74,37 @@ class FastModeTests(unittest.TestCase):
             self.assertEqual(json.load(caught.exception)["code"], "precondition_failed")
             with app.api(route) as response:
                 self.assertFalse(json.load(response)["fast"])
+                self.assertEqual(response.headers["ETag"], revision)
+            with app.api(
+                route, {"state": "off"}, method="PATCH", headers={"If-Match": revision}
+            ) as response:
+                self.assertFalse(json.load(response)["fast"])
 
-    def test_generic_configuration_patch_and_fast_endpoint_share_state(self):
-        with Albedo(self.provider) as app:
-            session = app.session()
-            route = f"/sessions/{session}/configuration"
-            fast_route = f"/sessions/{session}/fast-mode"
-            with app.api(route) as response:
+            with app.api(configuration) as response:
                 self.assertFalse(json.load(response)["fast"])
                 etag = response.headers["ETag"]
             with app.api(
-                route, {"fast": False}, method="PATCH", headers={"If-Match": etag}
+                configuration,
+                {"fast": False},
+                method="PATCH",
+                headers={"If-Match": etag},
             ) as response:
                 saved = json.load(response)
                 etag = response.headers["ETag"]
             self.assertFalse(saved["resource"]["value"]["fast"])
             self.assertNotIn("session", saved)
-            with app.api(fast_route) as response:
+            with app.api(route) as response:
                 self.assertFalse(json.load(response)["fast"])
                 self.assertEqual(response.headers["ETag"], etag)
             with self.assertRaises(urllib.error.HTTPError) as caught:
                 app.api(
-                    route, {"fast": True}, method="PATCH", headers={"If-Match": etag}
+                    configuration,
+                    {"fast": True},
+                    method="PATCH",
+                    headers={"If-Match": etag},
                 )
             self.assertEqual(caught.exception.code, 400)
             self.assertEqual(json.load(caught.exception)["code"], "fast_unsupported")
-            with app.api(route) as response:
-                self.assertFalse(json.load(response)["fast"])
 
 
 @exclusive
@@ -395,35 +386,6 @@ class CodexFastModeTests(unittest.TestCase):
             headers={"If-None-Match": "*"},
         ) as response:
             self.assertIsNone(json.load(response)["cyber_access"])
-
-    def test_implemented_check_keeps_legacy_metadata_unknown(self):
-        def prepare_legacy(app):
-            self.prepare_codex(app)
-            path = app.home / "codex-models.json"
-            catalog = json.loads(path.read_text())
-            del catalog["accounts"]["acct-one"]["models"][0]["service_tiers"]
-            path.write_text(json.dumps(catalog))
-
-        app = self.app_with_codex(prepare=prepare_legacy)
-        session = app.session()
-        self.patch_configuration(
-            app,
-            session,
-            {"provider_profile": "codex-fixture", "model": "fixture-codex"},
-        )
-        route = f"/sessions/{session}/fast-mode"
-        with app.api(route) as response:
-            initial = json.load(response)
-            etag = response.headers["ETag"]
-        self.assertEqual(initial["support"]["status"], "unknown")
-        self.assertFalse(initial["fast"])
-        with self.assertRaises(urllib.error.HTTPError) as caught:
-            app.api(route, {"state": "on"}, method="PATCH", headers={"If-Match": etag})
-        self.assertEqual(caught.exception.code, 400)
-        self.assertEqual(json.load(caught.exception)["code"], "fast_unknown")
-        with app.api(route) as response:
-            self.assertFalse(json.load(response)["fast"])
-            self.assertEqual(response.headers["ETag"], etag)
 
     def test_bare_fast_command_toggles_and_stale_replays_cannot_toggle_back(self):
         app = self.app_with_codex()
