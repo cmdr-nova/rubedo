@@ -193,8 +193,11 @@ class GeneratedTitleTests(_NamingCase):
 
         def reply(request):
             started.set()
-            if not release.wait(15):
-                raise AssertionError("title response was not released")
+            # The test holds the title open across its own waits (a turn
+            # whose cell boots a kernel under load can take most of `idle`'s
+            # 30 s), and its cleanup always releases it, so the gate needs
+            # no deadline of its own.
+            release.wait()
             return text(title)
 
         provider.title_script = reply
@@ -315,8 +318,8 @@ class GeneratedTitleTests(_NamingCase):
 
             def gated_retitle(request):
                 started.set()
-                if not release.wait(15):
-                    raise AssertionError("retitle response was not released")
+                # Released by the test or its cleanup; see gated_provider.
+                release.wait()
                 return text("Uploader backoff")
 
             provider.title_script = gated_retitle
