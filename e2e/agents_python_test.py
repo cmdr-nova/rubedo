@@ -607,6 +607,14 @@ class AgentsPythonTests(unittest.TestCase):
                         records.append(
                             {
                                 "user": latest_user(item["request"]),
+                                # Letters that join a running turn arrive with
+                                # its next step, ahead of whatever note that
+                                # step adds, so they need not be the latest.
+                                "said": " ".join(
+                                    str(m.get("content", ""))
+                                    for m in messages
+                                    if m.get("role") == "user"
+                                ),
                                 "tool": " ".join(
                                     str(m.get("content", ""))
                                     for m in messages
@@ -656,13 +664,13 @@ class AgentsPythonTests(unittest.TestCase):
                     self.assertIn("GATE_PASSED", passed)
                     wait_for(
                         lambda: any(
-                            'from="worker"' in r["user"]
-                            and "verified done" in r["user"]
+                            'from="worker"' in r["said"]
+                            and "verified done" in r["said"]
                             for r in observed()
                         ),
                     )
                     self.assertFalse(
-                        any("premature done" in r["user"] for r in observed())
+                        any("premature done" in r["said"] for r in observed())
                     )
                 except Exception:
                     print("DEBUG_OBSERVED:", json.dumps(observed(), indent=2))
