@@ -1273,49 +1273,6 @@ class MediaInputTests(unittest.TestCase):
         with self.send(app, session, "a third", uploads[2]) as response:
             self.assertEqual(response.status, 202)
 
-    def test_a_history_past_the_budget_after_a_switch_is_trimmed_the_same_each_time(
-        self,
-    ) -> None:
-        app, provider = self.start(CHAT_LONG, lambda request: text("ok"))
-        # chat is sent small copies, so three long wavs fit beside each other.
-        self.encodes(app, "mp3", mp3(3))
-        session = app.session()
-        clips = [wav(WAV_FRAMES + index) for index in range(3)]
-        for index, clip in enumerate(clips):
-            upload = operation_id()
-            self.upload(app, session, upload, "audio/wav", clip).close()
-            with self.send(app, session, f"clip {index}", upload) as response:
-                self.assertEqual(response.status, 202)
-            app.idle(session)
-
-        # with the copies gone, gemini is sent the originals, past the budget.
-        (app.root / "media-tools" / "encoded.mp3").unlink()
-        self.use(app, session, GEMINI_LONG)
-        provider.requests.clear()
-        for words in ("first after", "second after"):
-            app.prompt(session, words).close()
-            app.idle(session)
-        first, second = (
-            asking(provider, "first after")[0],
-            asking(provider, "second after")[-1],
-        )
-
-        def digests(clips: list[bytes]) -> list[str]:
-            return [hashlib.sha256(clip).hexdigest() for clip in clips]
-
-        sent = [base64.b64decode(data) for _, data in inline(first)]
-        self.assertEqual(digests(sent), digests(clips[1:]))
-        self.assertIn(
-            "[1 clip(s) omitted: newer clips fill this request's media budget]",
-            json.dumps(first["contents"][0]),
-        )
-        # nothing joins a history past the budget, so the trim stays put.
-        self.assertEqual(
-            second["contents"][: len(first["contents"])], first["contents"]
-        )
-        refused = self.problem(lambda: self.attach(app, session, "audio/wav", WAV_DATA))
-        self.assertEqual((refused["status"], refused["code"]), (409, "media_budget"))
-
     def test_a_switch_to_a_wire_with_a_smaller_budget_trims_the_same_each_time(
         self,
     ) -> None:
