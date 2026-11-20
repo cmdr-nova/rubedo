@@ -75,7 +75,7 @@ import gleam/set
 import gleam/string
 import gleam/string_tree.{type StringTree}
 
-const protocol = 1
+pub const protocol = 1
 
 /// Bridge, kernel and plugins, end to end. A kernel that exits fails at once
 /// (exit status), and the bridge itself fails one that dies before it binds.
@@ -2392,6 +2392,32 @@ fn identity_fields(target: Proc, epoch: Option(Int)) -> Dynamic {
 /// A kernel speaking another protocol, or running another bundle than the
 /// bridge that reached it, is stale: the session swaps it at its next idle
 /// moment. A protocol difference outranks a bundle one.
+/// What a kernel's hello says it is out of step with: the protocol it
+/// declares, or none, and the bundle it runs against the one expected. The
+/// protocol is checked first, since a kernel on another protocol cannot be
+/// trusted to name its bundle.
+pub fn skew_of(
+  declared_protocol: Result(Int, a),
+  bundle: Option(String),
+  expected: Option(String),
+) -> Option(Stale) {
+  case declared_protocol, bundle {
+    Ok(declared), _ if declared != protocol -> Some(Protocol)
+    Error(_), _ -> Some(Protocol)
+    _, bundle if bundle != expected -> Some(Bundle)
+    _, _ -> None
+  }
+}
+
+/// A kernel found stale for `found` after `previous`: another protocol is
+/// never forgotten, since only its frozen frames work.
+pub fn restale(previous: Option(Stale), found: Stale) -> Stale {
+  case previous {
+    Some(Protocol) -> Protocol
+    _ -> found
+  }
+}
+
 fn skew(greeting: Dynamic, state: State) -> State {
   let declared_protocol =
     decode.run(greeting, decode.at(["protocol"], decode.int))
@@ -2399,12 +2425,8 @@ fn skew(greeting: Dynamic, state: State) -> State {
     Some(_) as expected -> expected
     None -> state.bundle
   }
-  let found = case declared_protocol, field_string(greeting, "bundle") {
-    Ok(declared), _ if declared != protocol -> Some(Protocol)
-    Error(_), _ -> Some(Protocol)
-    _, bundle if bundle != expected -> Some(Bundle)
-    _, _ -> None
-  }
+  let found =
+    skew_of(declared_protocol, field_string(greeting, "bundle"), expected)
   case found {
     None -> state
     Some(found) -> {
@@ -2414,10 +2436,7 @@ fn skew(greeting: Dynamic, state: State) -> State {
         field_dynamic(greeting, "protocol") |> option.unwrap(none_atom()),
         field_dynamic(greeting, "bundle") |> option.unwrap(none_atom()),
       ))
-      State(..state, stale: case state.stale {
-        Some(Protocol) -> Some(Protocol)
-        _ -> Some(found)
-      })
+      State(..state, stale: Some(restale(state.stale, found)))
     }
   }
 }

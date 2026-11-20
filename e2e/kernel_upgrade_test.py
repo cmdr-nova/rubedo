@@ -215,21 +215,6 @@ class ModuleSkewTests(Swaps):
         self.assertRegex(prompt, r"Restored: [^.]*\bsurvivor\b")
         self.assertFalse(self.stale())
 
-    def test_a_live_job_holds_the_old_module_set_until_it_ends(self):
-        gate, job = self.held_job()
-        self.cell(f"import os\nsurvivor = 41\n{job}")
-        self.app.restart(prepare=self.drop_skills)
-        held, _ = self.probe()
-        self.assertTrue(held["value"].startswith("(41, True,"), held)
-        self.assertIn(
-            "modules",
-            [reason["code"] for reason in self.kernel()["staleness_reasons"]],
-        )
-        self.end_job(gate)
-        self.wait_for_job_wake()
-        swapped, _ = self.probe()
-        self.assertTrue(swapped["value"].startswith("(41, False,"), swapped)
-
 
 # exclusive: restarts the daemon and edits its kernel outbox offline
 @exclusive

@@ -5,12 +5,15 @@
 //// one case of each, and the boundaries and timers they cannot place are
 //// checked here as properties over small domains.
 
+import albedo/kernel as python
+import albedo/kernel/driver
 import albedo/kernel/process_probe.{
   type Sample, Halted, Live, Unsampled, Vanished,
 }
 import albedo/kernel/recovery
 import albedo/kernel/termination
 import albedo/kernel/wedge
+import albedo/runtime/state as runtime_state
 import albedo_property
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
@@ -322,4 +325,41 @@ fn to_dynamic(verdict: Verdict) -> Dynamic {
         #(dynamic.string("gone"), dynamic.string("yes")),
       ])
   }
+}
+
+// Kernels out of step with the daemon.
+
+/// A kernel's hello against the daemon's protocol and bundle, worked out by
+/// hand: another or a missing protocol wins over any bundle, since such a
+/// kernel's bundle field cannot be trusted; a bundle other than the one
+/// expected, or none, is stale; a match is current.
+pub fn a_hello_says_what_its_kernel_is_out_of_step_with_test() -> Nil {
+  let current = Ok(driver.protocol)
+  let other = Ok(driver.protocol + 1)
+  let missing = Error(Nil)
+  assert driver.skew_of(current, Some("a"), Some("a")) == None
+  assert driver.skew_of(current, Some("b"), Some("a")) == Some(driver.Bundle)
+  assert driver.skew_of(current, None, Some("a")) == Some(driver.Bundle)
+  assert driver.skew_of(current, Some("a"), None) == Some(driver.Bundle)
+  assert driver.skew_of(current, None, None) == None
+  assert driver.skew_of(other, Some("a"), Some("a")) == Some(driver.Protocol)
+  assert driver.skew_of(other, Some("b"), Some("a")) == Some(driver.Protocol)
+  assert driver.skew_of(missing, Some("a"), Some("a")) == Some(driver.Protocol)
+  // Once on another protocol, a kernel stays so whatever is found later.
+  assert driver.restale(Some(driver.Protocol), driver.Bundle) == driver.Protocol
+  assert driver.restale(Some(driver.Bundle), driver.Modules) == driver.Modules
+  assert driver.restale(None, driver.Bundle) == driver.Bundle
+}
+
+/// The next open swaps a stale kernel unless live jobs keep it, and a kernel
+/// on another protocol goes whatever runs, since it cannot be supervised.
+pub fn live_jobs_hold_a_stale_kernel_unless_it_speaks_another_protocol_test() -> Nil {
+  let jobs = fn(count) { fn() { count } }
+  assert !runtime_state.swaps(None, jobs(0))
+  assert runtime_state.swaps(Some(python.Bundle), jobs(0))
+  assert !runtime_state.swaps(Some(python.Bundle), jobs(1))
+  assert runtime_state.swaps(Some(python.Modules), jobs(0))
+  assert !runtime_state.swaps(Some(python.Modules), jobs(2))
+  assert runtime_state.swaps(Some(python.Protocol), jobs(3))
+  assert runtime_state.swaps(Some(python.Protocol), jobs(0))
 }

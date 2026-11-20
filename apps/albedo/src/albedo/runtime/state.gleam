@@ -582,10 +582,16 @@ pub fn without_session(state: State, id: String) -> State {
 /// Live jobs keep an older bundle or module set; a
 /// kernel on another protocol goes regardless, since it cannot be supervised.
 pub fn upgradable(session: Session) -> Bool {
-  case python.stale(session.kernel) {
+  swaps(python.stale(session.kernel), fn() { python.job_count(session.kernel) })
+}
+
+/// Whether a kernel stale for `stale` is swapped at the next open:
+/// `live_jobs` is asked only when it decides.
+pub fn swaps(stale: Option(python.Stale), live_jobs: fn() -> Int) -> Bool {
+  case stale {
     None -> False
     Some(python.Protocol) -> True
-    Some(_) -> python.job_count(session.kernel) == 0
+    Some(_) -> live_jobs() == 0
   }
 }
 
