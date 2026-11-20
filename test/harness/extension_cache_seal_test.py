@@ -106,6 +106,35 @@ class ExtensionCacheSealTest(unittest.TestCase):
             "   {ok, nil} -> true; {error, _} -> true end end, Checks),"
         )
 
+    def test_a_sealed_build_boots_from_its_cache_through_the_code_snapshot(self):
+        # The daemon copies its mutable applications into code-cache before
+        # it reads its extension declarations, so the copy must carry the
+        # sealed cache and its key, or a sealed build that is not a pinned
+        # Nix store path constructs every declaration again. A description
+        # marked inside the cache shows which one was read.
+        self.seal()
+        cache = self.albedo / ".extensions.etf"
+        mark = "declared by the sealed extension cache"
+        self.vm(
+            f"{{ok, Bytes}} = file:read_file({json.dumps(str(cache))}),"
+            " {Key, {config, Extensions, Defaults}} = binary_to_term(Bytes),"
+            ' Marked = [case element(2, E) of <<"view">> ->'
+            f" setelement(3, E, <<{json.dumps(mark)}>>); _ -> E end || E <- Extensions],"
+            f" ok = file:write_file({json.dumps(str(cache))},"
+            " term_to_binary({Key, {config, Marked, Defaults}})),"
+        )
+        home = self.out / "home"
+        home.mkdir()
+        self.vm(
+            'os:unsetenv("ALBEDO_PRELOAD"),'
+            f" nil = 'albedo@lifecycle@boot_code':prepare(<<{json.dumps(str(home))}/utf8>>),"
+            f" {{ok, _}} = file:read_file({json.dumps(str(home / 'code-cache/albedo/.extensions-key'))}),"
+            " {ok, {config, Loaded, _}} = 'albedo@composition@extension_cache':load(),"
+            f' [<<{json.dumps(mark)}>>] = [element(3, E) || E <- Loaded, element(2, E) =:= <<"view">>],'
+            " Albedo = code:lib_dir(albedo),"
+            f" true = lists:prefix({json.dumps(str(home))}, Albedo),"
+        )
+
     def test_a_changed_dependency_leaves_the_old_cache_unread(self):
         digest, key = self.seal()
         stale = (self.albedo / ".extensions.etf").read_bytes()
