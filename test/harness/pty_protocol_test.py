@@ -90,6 +90,10 @@ class PtyProtocolTest(unittest.TestCase):
         self.assertEqual(len(helper.output_frames(1)), 2)
         helper.send(b"\x05" + struct.pack("!H", 3))
         self.assertEqual(len(helper.output_frames(1)), 3)
+        # Grants add up: two before any output is read release both.
+        helper.send(b"\x05" + struct.pack("!H", 1))
+        helper.send(b"\x05" + struct.pack("!H", 2))
+        self.assertEqual(len(helper.output_frames(1)), 3)
 
 
 if __name__ == "__main__":
