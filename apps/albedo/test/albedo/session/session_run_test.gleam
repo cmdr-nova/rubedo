@@ -1,5 +1,12 @@
-//// Worker call timeouts and helper cleanup require acknowledgment races and
-//// process monitors that the external E2E API cannot control.
+//// The worker's calls to its session actor, and provider-helper cleanup.
+////
+//// Defects: a publish that stops streaming on a merely slow owner, or keeps
+//// a tool gate open once cancelled; progress that continues past a stall,
+//// a cancel, or a dead owner, or is sent once cancelled; a commit or drain
+//// retried after a stall (it may already be saved), or that hangs or claims
+//// success when the owner stops after acknowledging; a provider helper left
+//// running after the owner dies or the run is cancelled. Acknowledgment races
+//// and monitors are only reachable in process.
 
 import albedo/storage/core_store
 import albedo_sdk/session_info
@@ -9,13 +16,17 @@ import albedo/observation/events
 import albedo/session/session_run
 import albedo/session/turn
 import albedo_model as types
+import albedo_property
 import albedo_sdk/extension
 import albedo_sdk/store
 import gleam/erlang/process.{type Subject}
 import gleam/list
 import gleam/option.{None}
 import gleam/otp/actor
+import gleam/result
+import gleam/string
 import gleeunit/should
+import qcheck
 
 fn server(mode: fn(message) -> actor.Next(Nil, message)) -> Subject(message) {
   let assert Ok(started) =
@@ -33,6 +44,10 @@ type Owner {
     answer: Subject(Result(#(Int, option.Option(Int)), String)),
     ack: Subject(Nil),
   )
+  Drain(
+    answer: Subject(Result(#(Int, List(types.Input)), String)),
+    ack: Subject(Nil),
+  )
   Commits(reply: Subject(Int))
   Unused
 }
@@ -48,7 +63,7 @@ fn messages() -> session_run.Messages(Owner) {
     fits: fn(_, _, _, _) { Unused },
     salvage: fn(_, _, _, _) { Unused },
     context: fn(_, _, _, _) { Unused },
-    drain: fn(_, _, _) { Unused },
+    drain: fn(_, answer, ack) { Drain(answer, ack) },
     pin: fn(_, _, _) { Unused },
     sent: fn(_, _, _) { Unused },
     shell_delivery: fn(_, _, _) { Unused },
@@ -60,151 +75,9 @@ fn messages() -> session_run.Messages(Owner) {
   )
 }
 
-fn publish(owner: Subject(Owner)) -> Bool {
-  publish_after(owner, turn.latch())
-}
-
-fn publish_after(owner: Subject(Owner), stop: turn.Latch) -> Bool {
-  session_run.publish_fn(owner, "run", messages(), stop, waiting: 20)(
-    events.Checkpoint,
-  )
-}
-
-pub fn publish_passes_the_owner_answer_through_test() -> Nil {
-  let answering = fn(keep_going) {
-    server(fn(message) {
-      case message {
-        Publish(reply) -> process.send(reply, keep_going)
-        _ -> Nil
-      }
-      actor.continue(Nil)
-    })
-  }
-  list.each([True, False], fn(keep_going) {
-    session_run.publish_fn(
-      answering(keep_going),
-      "run",
-      messages(),
-      turn.latch(),
-      waiting: 2000,
-    )(events.Checkpoint)
-    |> should.equal(keep_going)
-  })
-}
-
-pub fn publish_keeps_streaming_through_a_stalled_owner_test() -> Nil {
-  server(fn(_) { actor.continue(Nil) })
-  |> publish
-  |> should.be_true
-}
-
-/// A cancelled session actor that stalls must not let a tool gate open: the
-/// kernel interrupt cannot stop a tool outside the kernel.
-pub fn publish_fails_closed_on_a_stall_once_cancelled_test() -> Nil {
-  let pid = process.spawn(fn() { Nil })
-  let assert turn.Running(run) =
-    turn.Running(turn.new_run(
-      "run",
-      pid,
-      process.monitor(pid),
-      turn.latch(),
-      turn.Turn(None),
-    ))
-    |> turn.cancel([])
-  server(fn(_) { actor.continue(Nil) })
-  |> publish_after(run.stop)
-  |> should.be_false
-}
-
-pub fn publish_stops_the_stream_when_the_owner_dies_test() -> Nil {
-  server(fn(_) { actor.stop() })
-  |> publish
-  |> should.be_false
-}
-
 fn ledger() -> store.Store {
   let assert Ok(ledger) = store.start(":memory:", "", core_store.tables())
   ledger
-}
-
-fn commit(owner: Subject(Owner)) -> Result(#(Int, option.Option(Int)), String) {
-  session_run.commit_fn(owner, ledger(), "run", messages(), waiting: 20)(
-    [],
-    session_info.Tool,
-    None,
-    None,
-    conversation.no_follow,
-  )
-}
-
-pub fn a_dead_owner_ends_the_turn_instead_of_the_worker_test() -> Nil {
-  let dies = fn() { server(fn(_) { actor.stop() }) }
-  commit(dies())
-  |> should.equal(Error("commit unconfirmed: the session stopped"))
-  session_run.drain_fn(dies(), ledger(), "run", messages(), waiting: 20)()
-  |> should.equal(Error("steering unconfirmed: the session stopped"))
-}
-
-/// A stalled commit may still land, so it must be sent exactly once.
-pub fn a_stalled_commit_ends_the_turn_without_a_retry_test() -> Nil {
-  let assert Ok(started) =
-    actor.new(0)
-    |> actor.on_message(fn(commits, message) {
-      case message {
-        Commit(..) -> actor.continue(commits + 1)
-        Commits(reply) -> {
-          process.send(reply, commits)
-          actor.continue(commits)
-        }
-        _ -> actor.continue(commits)
-      }
-    })
-    |> actor.start
-  commit(started.data)
-  |> should.equal(Error(
-    "commit unconfirmed after a session stall; it may still be saved",
-  ))
-  actor.call(started.data, 1000, Commits) |> should.equal(1)
-}
-
-/// A commit the session took waits for the store, however slow: only the
-/// acknowledgment has a deadline.
-pub fn an_acknowledged_commit_waits_for_its_answer_test() -> Nil {
-  let owner =
-    server(fn(message) {
-      case message {
-        Commit(answer, ack) -> {
-          process.send(ack, Nil)
-          process.spawn(fn() {
-            process.sleep(100)
-            process.send(answer, Ok(#(7, None)))
-          })
-          Nil
-        }
-        _ -> Nil
-      }
-      actor.continue(Nil)
-    })
-  commit(owner) |> should.equal(Ok(#(7, None)))
-}
-
-pub fn a_session_that_stops_after_acknowledging_ends_the_turn_test() -> Nil {
-  let owner =
-    server(fn(message) {
-      case message {
-        Commit(_, ack) -> {
-          process.send(ack, Nil)
-          actor.stop()
-        }
-        _ -> actor.continue(Nil)
-      }
-    })
-  commit(owner)
-  |> should.equal(Error("commit unconfirmed: the session stopped"))
-}
-
-fn cancel(stop: turn.Latch) -> Nil {
-  cancel_worker(stop, process.self())
 }
 
 /// Cancels a run whose worker is `pid`, which the cancel wakes.
@@ -218,130 +91,376 @@ fn cancel_worker(stop: turn.Latch, pid: process.Pid) -> Nil {
   process.demonitor_process(monitor)
 }
 
-pub fn progress_timeout_stops_delivery_at_the_first_fragment_test() -> Nil {
-  let assert Ok(started) =
-    actor.new(0)
-    |> actor.on_message(fn(count, message) {
-      case message {
-        Progress(_) -> actor.continue(count + 1)
-        Commits(reply) -> {
-          process.send(reply, count)
-          actor.continue(count)
-        }
-        _ -> actor.continue(count)
-      }
-    })
-    |> actor.start
-  let progress =
-    session_run.tool_progress_delta_fn(
-      started.data,
-      "run",
-      messages(),
-      turn.latch(),
-      waiting: 20,
-    )
-  // This is the transport's continuation rule: a refusal stops delivery.
-  let continued = case progress(0, 1, 0, "python", "first") {
-    True -> progress(0, 1, 0, "python", "second")
-    False -> False
+/// One call the worker makes.
+type Call {
+  CallPublish
+  CallProgress
+  CallRunning
+  CallCommit
+  CallDrain
+}
+
+/// How the owner treats the message a call sends.
+type Behaviour {
+  Answer(keep_going: Bool)
+  /// Never answers.
+  Stall
+  /// Stops without answering.
+  Die
+  /// Acknowledges a commit or drain, then stops before answering.
+  AckThenStop
+  /// Acknowledges a commit or drain and answers later, as a slow store does.
+  AckLate
+  /// Raises the run's stop latch, then answers to go on.
+  RaiseThenAnswer
+  /// Not scripted: a message the model said would not be sent.
+  Unexpected
+}
+
+type Step {
+  /// The run is cancelled.
+  Raise
+  Send(call: Call, behaviour: Behaviour)
+}
+
+type Outcome {
+  Kept(Bool)
+  Committed(Result(Nil, String))
+}
+
+/// What the worker sees, written from session_run's documented policy:
+/// publish tolerates a stall until cancelled; progress refuses on a stall,
+/// a cancel, or a missing owner, and sends nothing once cancelled; a commit
+/// or drain is sent once and fails on a stall or a stopped owner.
+fn expect(
+  call: Call,
+  behaviour: Behaviour,
+  alive: Bool,
+  raised: Bool,
+) -> #(Outcome, Bool, Bool, Bool) {
+  // #(outcome, message sent, owner alive after, raised after)
+  let what = case call {
+    CallDrain -> "steering "
+    _ -> "commit "
   }
-  continued |> should.be_false
-  actor.call(started.data, 1000, Commits) |> should.equal(1)
+  let stopped = what <> "unconfirmed: the session stopped"
+  let stalled =
+    what <> "unconfirmed after a session stall; it may still be saved"
+  let committed = fn(result) { Committed(result) }
+  case call, alive {
+    CallPublish, False | CallProgress, False | CallRunning, False -> #(
+      Kept(False),
+      False,
+      False,
+      raised,
+    )
+    CallCommit, False | CallDrain, False -> #(
+      committed(Error(stopped)),
+      False,
+      False,
+      raised,
+    )
+    CallProgress, True | CallRunning, True if raised -> #(
+      Kept(False),
+      False,
+      True,
+      True,
+    )
+    CallPublish, True ->
+      case behaviour {
+        Answer(keep) -> #(Kept(keep), True, True, raised)
+        Stall -> #(Kept(!raised), True, True, raised)
+        Die | AckThenStop -> #(Kept(False), True, False, raised)
+        AckLate -> #(Kept(True), True, True, raised)
+        RaiseThenAnswer -> #(Kept(True), True, True, True)
+        Unexpected -> panic as "never generated"
+      }
+    CallProgress, True | CallRunning, True ->
+      case behaviour {
+        Answer(keep) -> #(Kept(keep), True, True, raised)
+        Stall -> #(Kept(False), True, True, raised)
+        Die | AckThenStop -> #(Kept(False), True, False, raised)
+        AckLate -> #(Kept(True), True, True, raised)
+        RaiseThenAnswer -> #(Kept(False), True, True, True)
+        Unexpected -> panic as "never generated"
+      }
+    CallCommit, True | CallDrain, True ->
+      case behaviour {
+        Answer(_) | AckLate -> #(committed(Ok(Nil)), True, True, raised)
+        RaiseThenAnswer -> #(committed(Ok(Nil)), True, True, True)
+        Stall -> #(committed(Error(stalled)), True, True, raised)
+        Die | AckThenStop -> #(committed(Error(stopped)), True, False, raised)
+        Unexpected -> panic as "never generated"
+      }
+  }
 }
 
-pub fn running_timeout_refuses_continuation_test() -> Nil {
-  let owner = server(fn(_) { actor.continue(Nil) })
-  session_run.tool_progress_running_fn(
-    owner,
-    "run",
-    messages(),
-    turn.latch(),
-    waiting: 20,
-  )(0, 1, 0, "tool", "python")
-  |> should.be_false
+type Scripted {
+  Scripted(behaviours: List(Behaviour), received: Int)
 }
 
-pub fn cancelled_progress_sends_no_request_test() -> Nil {
+/// The owner: each protocol message takes the next scripted behaviour.
+fn scripted_owner(
+  behaviours: List(Behaviour),
+  stop: turn.Latch,
+  worker: process.Pid,
+) -> Subject(Owner) {
   let assert Ok(started) =
-    actor.new(0)
-    |> actor.on_message(fn(count, message) {
+    actor.new(Scripted(behaviours, 0))
+    |> actor.on_message(fn(state, message) {
       case message {
-        Progress(reply) -> {
-          process.send(reply, True)
-          actor.continue(count + 1)
-        }
         Commits(reply) -> {
-          process.send(reply, count)
-          actor.continue(count)
+          process.send(reply, state.received)
+          actor.continue(state)
         }
-        _ -> actor.continue(count)
+        Unused -> actor.continue(state)
+        _ -> {
+          // A message the model did not expect finds the script empty and
+          // is refused, so the call's outcome or the final count fails.
+          let #(behaviour, rest) = case state.behaviours {
+            [behaviour, ..rest] -> #(behaviour, rest)
+            [] -> #(Unexpected, [])
+          }
+          let state = Scripted(rest, state.received + 1)
+          let acknowledges = case message {
+            Commit(..) | Drain(..) -> True
+            _ -> False
+          }
+          case behaviour {
+            Stall -> actor.continue(state)
+            Die -> actor.stop()
+            AckThenStop if !acknowledges -> actor.stop()
+            _ -> {
+              case behaviour {
+                RaiseThenAnswer -> cancel_worker(stop, worker)
+                _ -> Nil
+              }
+              let keep = case behaviour {
+                Answer(keep) -> keep
+                Unexpected -> False
+                _ -> True
+              }
+              case message, behaviour {
+                Publish(reply), _ | Progress(reply), _ -> {
+                  process.send(reply, keep)
+                  actor.continue(state)
+                }
+                Commit(_, ack), AckThenStop | Drain(_, ack), AckThenStop -> {
+                  process.send(ack, Nil)
+                  actor.stop()
+                }
+                Commit(answer, ack), AckLate -> {
+                  process.send(ack, Nil)
+                  process.spawn(fn() {
+                    process.sleep(20)
+                    process.send(answer, Ok(#(7, None)))
+                  })
+                  actor.continue(state)
+                }
+                Drain(answer, ack), AckLate -> {
+                  process.send(ack, Nil)
+                  process.spawn(fn() {
+                    process.sleep(20)
+                    process.send(answer, Ok(#(7, [])))
+                  })
+                  actor.continue(state)
+                }
+                Commit(answer, ack), Unexpected -> {
+                  process.send(ack, Nil)
+                  process.send(answer, Error("unexpected"))
+                  actor.continue(state)
+                }
+                Drain(answer, ack), Unexpected -> {
+                  process.send(ack, Nil)
+                  process.send(answer, Error("unexpected"))
+                  actor.continue(state)
+                }
+                Commit(answer, ack), _ -> {
+                  process.send(ack, Nil)
+                  process.send(answer, Ok(#(7, None)))
+                  actor.continue(state)
+                }
+                Drain(answer, ack), _ -> {
+                  process.send(ack, Nil)
+                  process.send(answer, Ok(#(7, [])))
+                  actor.continue(state)
+                }
+                _, _ -> actor.continue(state)
+              }
+            }
+          }
+        }
       }
     })
     |> actor.start
-  let owner = started.data
-  let stop = turn.latch()
-  cancel(stop)
-  session_run.tool_progress_delta_fn(
-    owner,
-    "run",
-    messages(),
-    stop,
-    waiting: 20,
-  )(0, 1, 0, "python", "fragment")
-  |> should.be_false
-  session_run.tool_progress_running_fn(
-    owner,
-    "run",
-    messages(),
-    stop,
-    waiting: 20,
-  )(0, 1, 0, "tool", "python")
-  |> should.be_false
-  // The reply follows every request already sent by this process.
-  actor.call(owner, 1000, Commits) |> should.equal(0)
+  started.data
 }
 
-pub fn cancellation_before_progress_acknowledgment_refuses_continuation_test() -> Nil {
+fn call(
+  owner: Subject(Owner),
+  ledger: store.Store,
+  stop: turn.Latch,
+  call: Call,
+  behaviour: Behaviour,
+) -> Outcome {
+  // A stall costs the whole wait, so only a stalling owner gets a short one.
+  let waiting = case behaviour {
+    Stall -> 30
+    _ -> 10_000
+  }
+  let ok = fn(result: Result(a, String)) {
+    Committed(result.replace(result, Nil))
+  }
+  case call {
+    CallPublish ->
+      Kept(session_run.publish_fn(owner, "run", messages(), stop, waiting:)(
+        events.Checkpoint,
+      ))
+    CallProgress ->
+      Kept(session_run.tool_progress_delta_fn(
+        owner,
+        "run",
+        messages(),
+        stop,
+        waiting:,
+      )(0, 1, 0, "python", "fragment"))
+    CallRunning ->
+      Kept(session_run.tool_progress_running_fn(
+        owner,
+        "run",
+        messages(),
+        stop,
+        waiting:,
+      )(0, 1, 0, "tool", "python"))
+    CallCommit ->
+      ok(session_run.commit_fn(owner, ledger, "run", messages(), waiting:)(
+        [],
+        session_info.Tool,
+        None,
+        None,
+        conversation.no_follow,
+      ))
+    CallDrain ->
+      ok(session_run.drain_fn(owner, ledger, "run", messages(), waiting:)())
+  }
+}
+
+/// qcheck draws a seed and a length; a linear congruential generator
+/// expands them so every call meets every behaviour.
+fn steps() -> qcheck.Generator(List(Step)) {
+  use #(seed, length) <- qcheck.map(qcheck.tuple2(
+    qcheck.bounded_int(0, 1_000_000),
+    qcheck.bounded_int(1, 10),
+  ))
+  expand(seed, length, [])
+}
+
+fn expand(seed: Int, left: Int, steps: List(Step)) -> List(Step) {
+  case left {
+    0 -> list.reverse(steps)
+    _ -> {
+      let #(a, seed) = roll(seed, 12)
+      let #(b, seed) = roll(seed, 7)
+      let step = case a {
+        0 -> Raise
+        _ -> {
+          let assert Ok(call) =
+            list.drop(
+              [
+                CallPublish,
+                CallPublish,
+                CallProgress,
+                CallRunning,
+                CallCommit,
+                CallDrain,
+              ],
+              a % 6,
+            )
+            |> list.first
+          let assert Ok(behaviour) =
+            list.drop(
+              [
+                Answer(True),
+                Answer(False),
+                Stall,
+                Die,
+                AckThenStop,
+                AckLate,
+                RaiseThenAnswer,
+              ],
+              b,
+            )
+            |> list.first
+          Send(call, behaviour)
+        }
+      }
+      expand(seed, left - 1, [step, ..steps])
+    }
+  }
+}
+
+fn roll(seed: Int, n: Int) -> #(Int, Int) {
+  let seed = { seed * 1_103_515_245 + 12_345 } % 2_147_483_648
+  #({ seed / 65_536 } % n, seed)
+}
+
+/// Each call's outcome follows the documented policy, and the owner
+/// receives exactly the messages the policy sends: none is retried, and a
+/// cancelled run sends no progress.
+pub fn worker_calls_follow_the_owner_protocol_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(300)
+  use steps <- albedo_property.run(150, steps())
   let stop = turn.latch()
-  let owner =
-    server(fn(message) {
-      case message {
-        Progress(reply) -> {
-          cancel(stop)
-          process.send(reply, True)
+  let ledger = ledger()
+  // The owner pops one behaviour per message it receives; the model says
+  // which calls send one.
+  let #(_, _, sent, script) =
+    list.fold(steps, #(True, False, 0, []), fn(state, step) {
+      let #(alive, raised, sent, script) = state
+      case step {
+        Raise -> #(alive, True, sent, script)
+        Send(c, behaviour) -> {
+          let #(_, message, alive, raised) = expect(c, behaviour, alive, raised)
+          case message {
+            True -> #(alive, raised, sent + 1, [behaviour, ..script])
+            False -> #(alive, raised, sent, script)
+          }
         }
-        _ -> Nil
       }
-      actor.continue(Nil)
     })
-  session_run.tool_progress_delta_fn(
-    owner,
-    "run",
-    messages(),
-    stop,
-    waiting: 1000,
-  )(0, 1, 0, "python", "fragment")
-  |> should.be_false
-  let other_stop = turn.latch()
-  let other_owner =
-    server(fn(message) {
-      case message {
-        Progress(reply) -> {
-          cancel(other_stop)
-          process.send(reply, True)
+  let owner = scripted_owner(list.reverse(script), stop, process.self())
+  let #(alive, _) =
+    list.fold(steps, #(True, False), fn(state, step) {
+      let #(alive, raised) = state
+      case step {
+        Raise -> {
+          cancel_worker(stop, process.self())
+          #(alive, True)
         }
-        _ -> Nil
+        Send(c, behaviour) -> {
+          let #(want, _, alive, raised) = expect(c, behaviour, alive, raised)
+          let got = call(owner, ledger, stop, c, behaviour)
+          assert got == want
+            as {
+              string.inspect(Send(c, behaviour))
+              <> " in "
+              <> string.inspect(steps)
+              <> ": "
+              <> string.inspect(got)
+            }
+          #(alive, raised)
+        }
       }
-      actor.continue(Nil)
     })
-  session_run.tool_progress_running_fn(
-    other_owner,
-    "run",
-    messages(),
-    other_stop,
-    waiting: 1000,
-  )(0, 1, 0, "tool", "python")
-  |> should.be_false
+  case alive {
+    True -> {
+      assert actor.call(owner, 5000, Commits) == sent
+      let assert Ok(pid) = process.subject_owner(owner)
+      process.unlink(pid)
+      process.kill(pid)
+    }
+    False -> Nil
+  }
 }
 
 fn idle_provider(started: Subject(process.Pid)) -> extension.Upstream {
