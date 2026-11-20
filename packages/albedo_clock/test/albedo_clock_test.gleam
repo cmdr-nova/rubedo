@@ -39,3 +39,21 @@ pub fn utc_text_and_rfc3339_round_trip_test() -> Nil {
   let assert "1970-01-01T00:00:00.000Z" = albedo_clock.format_rfc3339(-5)
   Nil
 }
+
+/// Malformed text is refused, and an out-of-range field rolls over as the
+/// calendar does rather than failing.
+pub fn rfc3339_parsing_refuses_malformed_text_test() -> Nil {
+  let assert Ok(1_767_225_600_000) =
+    albedo_clock.parse_rfc3339("2026-01-01T00:00:00Z")
+  let assert Ok(1_767_225_600_123) =
+    albedo_clock.parse_rfc3339("2026-01-01T05:45:00.123+05:45")
+  let assert Error(Nil) = albedo_clock.parse_rfc3339("")
+  let assert Error(Nil) = albedo_clock.parse_rfc3339("malformed")
+  let assert Ok(2_026_166_400_000) =
+    albedo_clock.parse_rfc3339("2026-99-01T00:00:00Z")
+  let assert Ok(1_772_409_600_000) =
+    albedo_clock.parse_rfc3339("2026-02-30T00:00:00Z")
+  let assert #(#(2026, 1, 1), #(0, 0, 0)) =
+    albedo_clock.utc_parts(1_767_225_600)
+  Nil
+}

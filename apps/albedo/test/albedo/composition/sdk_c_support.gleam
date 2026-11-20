@@ -37,7 +37,7 @@ fn make_dir(path: String) -> Dynamic
 @external(erlang, "gleam@function", "identity")
 fn coerce(value: a) -> b
 
-/// Runs `sdk_calendar_test.<function>` in a fresh VM under time zone
+/// Runs `stamp_zones_test.<function>` in a fresh VM under time zone
 /// `zone`: libc caches TZ, so each zone needs its own VM.
 pub fn zone(zone: String, function: String) -> Nil {
   let assert Ok(erl) = subprocess.on_path("erl")
@@ -51,7 +51,7 @@ pub fn zone(zone: String, function: String) -> Nil {
         path,
         [
           "-eval",
-          "'albedo@composition@sdk_calendar_test':" <> function <> "(), halt().",
+          "'albedo@composition@stamp_zones_test':" <> function <> "(), halt().",
         ],
       ]),
       None,

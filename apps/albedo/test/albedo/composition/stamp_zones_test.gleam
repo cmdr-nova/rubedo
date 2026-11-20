@@ -1,8 +1,9 @@
-//// Calendar and stamp edge cases need fixed instants and separate timezone VMs.
-//// These bytes appear in cached memory prefixes and message metadata.
+//// The LCM and Discord stamps across daylight-saving changes and fractional
+//// offsets. Each zone needs its own VM, since libc caches TZ. These bytes
+//// appear in cached memory prefixes and message metadata. RFC 3339 parsing
+//// is checked in albedo_clock's own tests.
 
 import albedo/composition/sdk_c_support
-import albedo_clock
 import albedo_ext_discord/ingest
 import albedo_lcm/graph
 import gleam/option.{None, Some}
@@ -55,20 +56,6 @@ pub fn kathmandu() -> Nil {
 pub fn utc() -> Nil {
   assert graph.stamp(1_767_225_600_000) == "Thu Jan 1 2026, 12:00am UTC"
   assert ingest.local_stamp(None, 1_767_225_600_000) == "12:00am UTC"
-}
-
-pub fn rfc3339_parser_rejects_malformed_input_test() -> Nil {
-  assert albedo_clock.parse_rfc3339("2026-01-01T00:00:00Z")
-    == Ok(1_767_225_600_000)
-  assert albedo_clock.parse_rfc3339("2026-01-01T05:45:00.123+05:45")
-    == Ok(1_767_225_600_123)
-  assert albedo_clock.parse_rfc3339("") == Error(Nil)
-  assert albedo_clock.parse_rfc3339("malformed") == Error(Nil)
-  assert albedo_clock.parse_rfc3339("2026-99-01T00:00:00Z")
-    == Ok(2_026_166_400_000)
-  assert albedo_clock.parse_rfc3339("2026-02-30T00:00:00Z")
-    == Ok(1_772_409_600_000)
-  assert albedo_clock.utc_parts(1_767_225_600) == #(#(2026, 1, 1), #(0, 0, 0))
 }
 
 pub fn newfoundland() -> Nil {

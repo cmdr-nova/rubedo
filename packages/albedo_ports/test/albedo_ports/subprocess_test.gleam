@@ -21,6 +21,14 @@ pub fn output_past_the_cap_is_dropped_test() -> Nil {
   Nil
 }
 
+pub fn a_command_keeps_its_output_whatever_its_status_test() -> Nil {
+  let assert #(0, "success") =
+    subprocess.execute("sh", ["-c", "printf success"], None, Some(1000))
+  let assert #(7, "failure") =
+    subprocess.execute("sh", ["-c", "printf failure; exit 7"], None, Some(1000))
+  Nil
+}
+
 pub fn a_command_past_its_deadline_is_killed_test() -> Nil {
   let assert subprocess.TimedOut =
     subprocess.run("/bin/sh", ["-c", "sleep 30"], None, [], 50, None)
