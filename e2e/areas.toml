@@ -127,14 +127,8 @@
   "integration_test.py",
   "move_versions_test.py",
 ]
-"apps/albedo/src/albedo/runtime/admission.gleam" = [
-  "kernel_admission_test.py",
-  "kernel_prepare_test.py",
-  "kernel_stop_test.py",
-]
+"apps/albedo/src/albedo/runtime/admission.gleam" = ["kernel_stop_test.py"]
 "apps/albedo/src/albedo/runtime/albedo_runtime_admission.erl" = [
-  "kernel_admission_test.py",
-  "kernel_prepare_test.py",
   "kernel_stop_test.py",
 ]
 "apps/albedo/src/albedo/runtime/reload.gleam" = [
@@ -144,7 +138,6 @@
 ]
 "apps/albedo/src/albedo/runtime/requests.gleam" = [
   "session_delete_test.py",
-  "kernel_admission_test.py",
   "session_actor_test.py",
 ]
 "apps/albedo/src/albedo/runtime/shared.gleam" = []
@@ -325,7 +318,6 @@
   "kernel_pool_test.py",
   "kernel_fallback_test.py",
   "kernel_lazy_test.py",
-  "kernel_admission_test.py",
   "kernel_stop_test.py",
   "kernel_restart_test.py",
   "kernel_reset_test.py",
@@ -431,7 +423,6 @@
   "kernel_pool_test.py",
   "kernel_fallback_test.py",
   "kernel_lazy_test.py",
-  "kernel_admission_test.py",
   "kernel_stop_test.py",
   "kernel_restart_test.py",
   "kernel_reset_test.py",
@@ -977,7 +968,6 @@
   "storage_concurrency_test.py",
   "session_actor_test.py",
   "session_status_test.py",
-  "kernel_admission_test.py",
   "daemon_test.py",
 ]
 # Accept and Accept-Encoding negotiation and content validators on every

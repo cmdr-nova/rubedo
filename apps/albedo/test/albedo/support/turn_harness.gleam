@@ -26,6 +26,7 @@ import albedo_sdk/transcript
 import gleam/dynamic
 import gleam/erlang/process.{type Subject}
 import gleam/int
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string
@@ -109,6 +110,36 @@ pub fn text_turn(body: String) -> types.Turn {
     finish: types.Complete,
     thought_ms: None,
     call_indices: [],
+  )
+}
+
+/// A reply that calls the python tool with `code`.
+pub fn python(call_id: String, code: String) -> Reply {
+  let arguments = json.to_string(json.object([#("code", json.string(code))]))
+  let item =
+    types.replay_item(
+      types.Responses,
+      dynamic.properties([
+        #(dynamic.string("type"), dynamic.string("function_call")),
+        #(dynamic.string("id"), dynamic.string("fc_" <> call_id)),
+        #(dynamic.string("call_id"), dynamic.string(call_id)),
+        #(dynamic.string("name"), dynamic.string("python")),
+        #(dynamic.string("arguments"), dynamic.string(arguments)),
+      ]),
+    )
+  Reply(
+    [types.ArgumentsDelta(0, "python", arguments)],
+    Ends(
+      types.Turn(
+        response_id: None,
+        output: [item],
+        tool_calls: [types.ToolCall(call_id, "python", arguments)],
+        usage: None,
+        finish: types.ToolCalls,
+        thought_ms: None,
+        call_indices: [#(call_id, 0)],
+      ),
+    ),
   )
 }
 
