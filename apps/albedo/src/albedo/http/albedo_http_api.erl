@@ -11,7 +11,7 @@
     zstd_end/1,
     zstd_decompress/2,
     stream_socket/1,
-    chunked_source/1
+    body_source/1
 ]).
 
 %% The window a frame declares is the memory its decoder must hold: a client
@@ -37,12 +37,12 @@ stream_socket({connection, _, Socket, Transport, _}) ->
 
 %% The bytes mist buffered past the request head, and a reader for more from
 %% the same socket, for a body mist has not started reading.
-chunked_source({connection, {initial, Buffered}, Socket, Transport, _}) ->
+body_source({connection, {initial, Buffered}, Socket, Transport, _}) ->
     Receive = fun(Amount, Timeout) ->
         'glisten@transport':receive_timeout(Transport, Socket, Amount, Timeout)
     end,
     {ok, {Buffered, Receive}};
-chunked_source(_) ->
+body_source(_) ->
     {error, nil}.
 
 zstd_compress(Data) -> zstd:compress(Data, zstd_params()).

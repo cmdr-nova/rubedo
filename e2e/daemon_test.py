@@ -527,6 +527,39 @@ class DaemonTest(unittest.TestCase):
                         (status, 200),
                     )
 
+    def test_pipelined_requests_answer_the_first_and_close(self):
+        # Mist cannot keep bytes read past a request for its next read, so
+        # a request sent behind another in one write used to become part of
+        # the first body: 400 for GET and chunked, 500 for a fixed length.
+        with Albedo() as app:
+            token = app.connection["token"]
+            session = app.session()
+            address = urllib.parse.urlsplit(app.base)
+            head = f"Host: {address.netloc}\r\nAuthorization: Bearer {token}\r\n"
+            get = f"GET /server HTTP/1.1\r\n{head}\r\n".encode()
+            for name, framing, body in (
+                ("get", None, b""),
+                ("fixed", "Content-Length: 2", b"{}"),
+                ("chunked", "Transfer-Encoding: chunked", b"2\r\n{}\r\n0\r\n\r\n"),
+            ):
+                with self.subTest(name):
+                    if framing is None:
+                        first = get
+                    else:
+                        visit = f"/sessions/{session}/visits/{operation_id()}"
+                        first = (
+                            f"PUT {visit} HTTP/1.1\r\n{head}"
+                            f"Content-Type: application/json\r\n{framing}\r\n\r\n"
+                        ).encode() + body
+                    with socket.create_connection(
+                        (address.hostname, address.port), timeout=5
+                    ) as connection:
+                        connection.sendall(first + get)
+                        status, headers, _ = read_response_details(connection)
+                        self.assertEqual(status, 200)
+                        self.assertEqual(headers["connection"], "close")
+                        self.assertEqual(connection.recv(1), b"")
+
     def test_empty_and_incomplete_bodies_are_handled_at_ingress(self):
         with Albedo() as app:
             token = {"Authorization": "Bearer " + app.connection["token"]}

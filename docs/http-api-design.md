@@ -162,6 +162,9 @@ data frames have a 1 MiB limit. The limits on each OpenAPI operation apply as
 well. HTTP body framing accepts valid fixed-length and chunked requests,
 enforcing the same byte limit while reading. Ambiguous framing, unsupported
 content encoding, and incomplete bodies fail without executing the operation.
+The daemon does not process pipelined requests. When a request arrives with
+bytes behind it, the daemon answers that request with `Connection: close` and
+discards the rest unread, so a client resends them on a new connection.
 
 zstd is the one content coding. A JSON or text response of at least 1 KiB is
 compressed when `Accept-Encoding` admits `zstd`, and so is a session or
