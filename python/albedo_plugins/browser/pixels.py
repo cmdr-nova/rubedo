@@ -103,3 +103,75 @@ def blocks(png: bytes) -> list[tuple[float, ...]]:
 def difference(a: list[tuple[float, ...]], b: list[tuple[float, ...]]) -> list[float]:
     """How far each block's colour moved, in 0-255 channel units."""
     return [max(abs(x - y) for x, y in zip(p, q)) for p, q in zip(a, b)]
+
+
+class ChangeDetector:
+    """Decides wait_for_change from block frames, with no clock or browser.
+
+    The first frame fed is the reference. The next `calibration` frames learn
+    how far each block moves on its own; from then on a block counts as
+    changed when it has moved more than that plus `tolerance`. The `floor`
+    frames after them measure the fraction that changes anyway, the noise
+    floor. Each later frame has changed enough once its fraction reaches the
+    noise floor plus `min_change`.
+    """
+
+    def __init__(
+        self,
+        min_change: float,
+        tolerance: float,
+        calibration: int,
+        floor: int,
+    ) -> None:
+        self.min_change = min_change
+        self.tolerance = tolerance
+        self.calibration = calibration
+        self.floor_frames = floor
+        self.fed = 0
+        self.first: list[tuple[float, ...]] = []
+        self.noise: list[float] = []
+        self.limits: list[float] = []
+        self.floor: float | None = None
+        self.most = 0.0
+
+    @property
+    def measuring(self) -> bool:
+        """Whether the next frame still calibrates or measures the floor."""
+        return self.fed <= self.calibration + self.floor_frames
+
+    def changed(self, frame: list[tuple[float, ...]]) -> float:
+        """The fraction of blocks that moved past their limits."""
+        moved = difference(self.first, frame)
+        return sum(m > limit for m, limit in zip(moved, self.limits)) / len(moved)
+
+    def feed(self, frame: list[tuple[float, ...]]) -> float | None:
+        """Take the next frame. Returns the changed fraction once a frame
+        after calibration changed enough, otherwise None."""
+        self.fed += 1
+        if self.fed == 1:
+            self.first = frame
+            self.noise = [0.0] * len(frame)
+        elif self.fed <= 1 + self.calibration:
+            self.noise = list(map(max, self.noise, difference(self.first, frame)))
+        if self.fed == 1 + self.calibration:
+            self.limits = [n + self.tolerance for n in self.noise]
+            self.floor = 0.0
+        if self.fed <= 1 + self.calibration:
+            return None
+        floor = self.floor or 0.0
+        if self.fed <= 1 + self.calibration + self.floor_frames:
+            self.floor = max(floor, self.changed(frame))
+            return None
+        fraction = self.changed(frame)
+        self.most = max(self.most, fraction)
+        if fraction >= floor + self.min_change:
+            return fraction
+        return None
+
+    def shortfall(self) -> str:
+        """What a wait that timed out saw, for its error."""
+        measured = "unmeasured" if self.floor is None else f"{self.floor:.1%}"
+        return (
+            f"Region did not change enough: max change {self.most:.1%},"
+            f" noise floor {measured}, wanted {self.min_change:.1%}."
+        )

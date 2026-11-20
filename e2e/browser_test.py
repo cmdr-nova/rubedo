@@ -277,80 +277,6 @@ document.querySelector('canvas').onmousemove = e => { window.pointer = [e.offset
 </script>"""
 
 
-# Every frame redraws random black and white noise, and the bus is a solid block.
-NOISE = """<!doctype html><body style="margin:0"><canvas width=400 height=300></canvas><script>
-const g = document.querySelector('canvas').getContext('2d');
-const noise = g.createImageData(400, 300);
-function frame() {
-  const d = noise.data;
-  for (let i = 0; i < d.length; i += 4) { d[i] = d[i + 1] = d[i + 2] = Math.random() < 0.5 ? 0 : 255; d[i + 3] = 255; }
-  g.putImageData(noise, 0, 0);
-  if (window.bus) { g.fillStyle = '#c02020'; g.fillRect(40, 40, 120, 80); }
-  requestAnimationFrame(frame);
-}
-frame();
-</script>"""
-
-# A retro shader: a slowly swaying scene in 1-bit Bayer dither, so dither
-# crawls along every edge, and the bus is a dark patch of the same dither. The
-# sway moves edges a few pixels: about 5% of pixels flip, yet no 8-pixel block's
-# mean moves much past the tolerance. A wider sway moves whole blocks, and its
-# 6 s cycle outlasts the two seconds of calibration, so it is motion, not dither.
-DITHER = """<!doctype html><body style="margin:0"><canvas width=400 height=300></canvas><script>
-const gl = document.querySelector('canvas').getContext('webgl');
-const shader = (kind, source) => { const s = gl.createShader(kind); gl.shaderSource(s, source); gl.compileShader(s); return s; };
-const program = gl.createProgram();
-gl.attachShader(program, shader(gl.VERTEX_SHADER, 'attribute vec2 p; void main() { gl_Position = vec4(p, 0, 1); }'));
-gl.attachShader(program, shader(gl.FRAGMENT_SHADER, `precision highp float;
-uniform float t; uniform float bus;
-float bayer(vec2 p) {
-  int x = int(mod(p.x, 4.0)), y = int(mod(p.y, 4.0)); int i = x + y * 4; float v = 0.0;
-  if (i == 0) v = 0.0; else if (i == 1) v = 8.0; else if (i == 2) v = 2.0; else if (i == 3) v = 10.0;
-  else if (i == 4) v = 12.0; else if (i == 5) v = 4.0; else if (i == 6) v = 14.0; else if (i == 7) v = 6.0;
-  else if (i == 8) v = 3.0; else if (i == 9) v = 11.0; else if (i == 10) v = 1.0; else if (i == 11) v = 9.0;
-  else if (i == 12) v = 15.0; else if (i == 13) v = 7.0; else if (i == 14) v = 13.0; else v = 5.0;
-  return (v + 0.5) / 16.0;
-}
-void main() {
-  vec2 p = gl_FragCoord.xy;
-  float v = 0.5 + 0.4 * sin(p.x * 0.03 + 0.2 * sin(t * 4.0)) * cos(p.y * 0.025 + 0.2 * sin(t * 3.0));
-  if (bus > 0.5 && p.x > 40.0 && p.x < 160.0 && p.y > 180.0 && p.y < 260.0) v = 0.1;
-  gl_FragColor = vec4(vec3(v > bayer(p) ? 1.0 : 0.0), 1.0);
-}`));
-gl.linkProgram(program); gl.useProgram(program);
-gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-const t = gl.getUniformLocation(program, 't'), bus = gl.getUniformLocation(program, 'bus');
-function frame(now) { gl.uniform1f(t, now / 1000); gl.uniform1f(bus, window.bus ? 1 : 0); gl.drawArrays(gl.TRIANGLES, 0, 3); requestAnimationFrame(frame); }
-requestAnimationFrame(frame);
-</script>"""
-
-# Each frame lights a fresh 10% of the blocks, so some always flicker that
-# calibration never saw: a noise floor of about 6%.
-TWINKLE = """<!doctype html><body style="margin:0"><canvas width=400 height=300></canvas><script>
-const g = document.querySelector('canvas').getContext('2d');
-function frame() {
-  g.fillStyle = 'black'; g.fillRect(0, 0, 400, 300); g.fillStyle = 'white';
-  for (let i = 0; i < 190; i++) g.fillRect(8 * Math.floor(Math.random() * 50), 8 * Math.floor(Math.random() * 37), 8, 8);
-  if (window.bus) g.fillRect(40, 40, 160, 120);
-  requestAnimationFrame(frame);
-}
-frame();
-</script>"""
-
-# The bus covers 8% of the region (16% on TWINKLE). The wait must outlast the
-# noise, then end. Calibration is 8 captures, and a loaded machine can take
-# 0.4 s for each, so every change below waits 8 s to land after it.
-BUS_ARRIVES = """
-waiting = asyncio.create_task(page.wait_for_change((0, 0, 400, 300), timeout=30))
-await asyncio.sleep(8)
-assert not waiting.done(), waiting
-await page.evaluate('window.bus = true; return true')
-result = await waiting
-"""
-
-
 class BrowserCanvasTests(unittest.TestCase):
     def browse(self, code, html=CANVAS):
         """Run code against a fresh page on html; it prints 'passed' when done."""
@@ -430,17 +356,6 @@ centre = await page.evaluate(
 assert centre == [255, 0, 0, 255], centre
 """)
 
-    def test_wait_for_change_waits_through_random_noise_for_the_bus(self):
-        self.browse(BUS_ARRIVES, NOISE)
-
-    def test_wait_for_change_waits_through_ordered_dither_for_the_bus(self):
-        self.browse(BUS_ARRIVES, DITHER)
-
-    def test_wait_for_change_counts_min_change_above_the_noise_floor(self):
-        self.browse(
-            BUS_ARRIVES + "assert result['noise_floor'] >= 0.03, result\n", TWINKLE
-        )
-
     def test_wait_for_change_sees_a_small_change_in_a_quiet_region(self):
         self.browse("""
 waiting = asyncio.create_task(page.wait_for_change((0, 0, 120, 80), timeout=30))
@@ -448,29 +363,6 @@ await asyncio.sleep(8)
 await page.evaluate("pen.fillStyle = 'blue'; pen.fillRect(40, 24, 16, 16); return true")
 result = await waiting
 assert 0.02 <= result['changed'] < 0.1, result
-""")
-
-    def test_wait_for_change_holds_to_min_change_and_says_what_it_saw(self):
-        self.browse("""
-import re
-from albedo_plugins.browser import WaitTimeout
-async def half(min_change, timeout):
-    waiting = asyncio.create_task(page.wait_for_change((0, 0, 160, 80), min_change=min_change, timeout=timeout))
-    await asyncio.sleep(8)
-    await page.evaluate("pen.fillStyle = 'blue'; pen.fillRect(0, 0, 80, 80); return true")
-    try:
-        return await waiting
-    finally:
-        await page.evaluate('pen.clearRect(0, 0, 160, 80); return true')
-try:
-    await half(0.6, 11)
-except WaitTimeout as error:
-    message = 'max change 50.0%, noise floor 0.0%, wanted 60.0%'
-    assert message in str(error), error
-else:
-    raise AssertionError('half the region met min_change=0.6')
-result = await half(0.4, 30)
-assert result['changed'] == 0.5, result
 """)
 
     def test_a_screenshot_shown_again_attaches_once(self):

@@ -946,41 +946,23 @@ class Page:
             shot = await self.cdp.send("Page.captureScreenshot", params)
             return pixels.blocks(base64.b64decode(shot["data"]))
 
-        def changed(blocks: list[tuple[float, ...]]) -> float:
-            moved = pixels.difference(first, blocks)
-            return sum(m > limit for m, limit in zip(moved, limits)) / len(moved)
-
-        most, floor = 0.0, None
+        detector = pixels.ChangeDetector(min_change, tolerance, CALIBRATION, FLOOR)
         try:
             async with asyncio.timeout(timeout):
-                first = await capture()
-                noise = [0.0] * len(first)
-                for _ in range(CALIBRATION):
-                    await asyncio.sleep(CALIBRATION_STEP)
-                    moved = pixels.difference(first, await capture())
-                    noise = list(map(max, noise, moved))
-                limits = [n + tolerance for n in noise]
-                floor = 0.0
-                for _ in range(FLOOR):
-                    await asyncio.sleep(CALIBRATION_STEP)
-                    floor = max(floor, changed(await capture()))
+                detector.feed(await capture())
                 while True:
-                    await asyncio.sleep(interval)
-                    fraction = changed(await capture())
-                    most = max(most, fraction)
-                    if fraction >= floor + min_change:
+                    measuring = detector.measuring
+                    await asyncio.sleep(CALIBRATION_STEP if measuring else interval)
+                    fraction = detector.feed(await capture())
+                    if fraction is not None:
                         return {
                             "waited": round(time.monotonic() - started, 2),
                             "changed": round(fraction, 4),
-                            "noise_floor": round(floor, 4),
+                            "noise_floor": round(detector.floor or 0.0, 4),
                         }
         except TimeoutError as exc:
-            measured = "unmeasured" if floor is None else f"{floor:.1%}"
             raise WaitTimeout(
-                f"Region did not change enough: max change {most:.1%},"
-                f" noise floor {measured}, wanted {min_change:.1%}.",
-                region=region,
-                timeout=timeout,
+                detector.shortfall(), region=region, timeout=timeout
             ) from exc
 
     async def _hit(self, cdp: CDPSession, x: float, y: float, viewport: JSON) -> JSON:
