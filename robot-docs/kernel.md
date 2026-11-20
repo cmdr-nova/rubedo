@@ -543,9 +543,18 @@ labels. Put new policy in a Gleam policy module, and keep the bindings in
 
 The test supports under `apps/albedo/test/albedo/kernel` build a driver state
 with `driver.detached`, run it with `driver.serve`, and call `handle_frame`,
-`host_reply`, and `record_lost` directly. The e2e probes under `e2e` read the
-driver's mailbox for its `Stop` and `Rebind` requests. Update them with the
-request shapes.
+`host_reply`, and `record_lost` directly. The driver reads time, arms its
+timers, and samples its kernel's process through the state's `Clock`
+(`driver.real_clock` in the daemon). `driver.step` handles one `Message` the way
+the loop does and returns `Continue(state)` or `Halt`, so a test can deliver
+each request, frame, and tick itself. The loop also calls `arm_probe` before it
+waits. A test that stands in as the kernel's relay, with
+`conn: Some(Relay(self))`, receives the frames the driver writes as
+`launch.Command` messages.
+[driver_model_test](../apps/albedo/test/albedo/kernel/driver_model_test.gleam)
+replays generated cell lifecycles this way against a model. The e2e probes under
+`e2e` read the driver's mailbox for its `Stop` and `Rebind` requests. Update
+them with the request shapes.
 
 [kernel_owner_support.py](../test/harness/kernel_owner_support.py) starts a real
 kernel process over stdio with no daemon and speaks the owner frames to it.

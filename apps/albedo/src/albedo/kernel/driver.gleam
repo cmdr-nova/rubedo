@@ -287,6 +287,34 @@ pub type RemoteJob {
 /// The protected table holding the driver's last published facts.
 pub type Table
 
+/// Where the driver reads time, arms its timers, and samples its kernel's
+/// process. `start` and `detached` use the real ones; a test replaces them
+/// to place every tick and verdict itself.
+pub type Clock {
+  Clock(
+    /// Monotonic milliseconds.
+    now: fn() -> Int,
+    /// Wall-clock milliseconds, for start times shown to people.
+    wall: fn() -> Int,
+    /// Deliver a tick to this driver after exactly that many milliseconds.
+    after: fn(Int, Tick) -> process.Timer,
+    /// A local kernel's process, by pid.
+    sample: fn(Int) -> process_probe.Sample,
+  )
+}
+
+/// The clock a running daemon uses.
+pub fn real_clock() -> Clock {
+  Clock(
+    now: albedo_clock.monotonic_ms,
+    wall: albedo_clock.system_ms,
+    after: fn(milliseconds, tick) {
+      process.send_after(ticks(process.self()), milliseconds, tick)
+    },
+    sample: process_probe.sample,
+  )
+}
+
 /// One driver's state. Test supports under test/harness build it with
 /// `detached` and drive the loop with `serve`.
 pub type State {
@@ -350,6 +378,7 @@ pub type State {
     exited: Bool,
     lost: Bool,
     claims_by: Int,
+    clock: Clock,
   )
 }
 
@@ -419,6 +448,7 @@ pub fn detached(
     exited: False,
     lost: False,
     claims_by: 0,
+    clock: real_clock(),
   )
 }
 
@@ -493,12 +523,24 @@ pub fn ticks(kernel: Kernel) -> Subject(Tick) {
   )
 }
 
-type Message {
+/// What reaches a driver: the input of one `step`.
+pub type Message {
   FromCaller(Request)
   FromTimer(Tick)
   FromKernel(native.Event)
   Down(process.Down)
   Ignored
+}
+
+/// What a driver does after one message: go on with this state, or end.
+pub type Next {
+  Continue(State)
+  Halt
+}
+
+/// A driver that ended in `ended`, such as `abandon`.
+fn halted(_ended: Nil) -> Next {
+  Halt
 }
 
 /// Owner events in the daemon log, printed as Erlang terms.
@@ -1121,12 +1163,7 @@ fn boot_driver(boot: Boot, reply: Subject(Result(Kernel, Error))) -> Nil {
   }
   case open_bridge(state, mode) {
     Ok(opened) ->
-      startup(
-        opened,
-        mode,
-        reply,
-        albedo_clock.monotonic_ms() + startup_timeout_ms,
-      )
+      startup(opened, mode, reply, state.clock.now() + startup_timeout_ms)
     Error(reason) -> process.send(reply, Error(Unavailable(reason)))
   }
 }
@@ -1300,8 +1337,7 @@ fn handshake(state: State, conn: Conn, first: List(String)) -> State {
     conn: Some(conn),
     acked: state.in_seq,
     greeted: False,
-    hello_by: albedo_clock.monotonic_ms()
-      + albedo_clock.delay_ms(reattach_max_ms),
+    hello_by: state.clock.now() + albedo_clock.delay_ms(reattach_max_ms),
   )
 }
 
@@ -1331,10 +1367,7 @@ fn startup(
   deadline: Int,
 ) -> Nil {
   let after =
-    int.max(
-      1,
-      hello_deadline(state, mode, deadline) - albedo_clock.monotonic_ms(),
-    )
+    int.max(1, hello_deadline(state, mode, deadline) - state.clock.now())
   let selector =
     process.new_selector()
     |> process.select_map(ticks(process.self()), StartTick)
@@ -1627,11 +1660,11 @@ fn loop(state: State) -> Nil {
     |> process.select_monitors(Down)
     |> process.select_other(fn(_) { Ignored })
   case process.selector_receive(selector, albedo_clock.delay_ms(100)) {
-    Ok(FromCaller(request)) -> requested(request, state)
-    Ok(FromTimer(tick)) -> ticked(tick, state)
-    Ok(FromKernel(event)) -> kernel_event(event, state)
-    Ok(Down(down)) -> caller_down(down, state)
-    Ok(Ignored) -> loop(state)
+    Ok(message) ->
+      case step(state, message) {
+        Continue(state) -> loop(state)
+        Halt -> Nil
+      }
     Error(Nil) -> {
       // Drop frame decoding and host-call garbage after a quiet burst.
       let _ = native.hibernate()
@@ -1640,13 +1673,26 @@ fn loop(state: State) -> Nil {
   }
 }
 
-fn requested(request: Request, state: State) -> Nil {
+/// Handle one message, as the driver's loop does, and say what comes next.
+/// The loop arms the liveness probe before it waits; a test that steps the
+/// driver itself calls `arm_probe` where the loop would.
+pub fn step(state: State, message: Message) -> Next {
+  case message {
+    FromCaller(request) -> requested(request, state)
+    FromTimer(tick) -> ticked(tick, state)
+    FromKernel(event) -> kernel_event(event, state)
+    Down(down) -> caller_down(down, state)
+    Ignored -> Continue(state)
+  }
+}
+
+fn requested(request: Request, state: State) -> Next {
   case request {
     Execute(reply, id, data, timeout, save) ->
       case state.active {
         Some(_) -> {
           process.send(reply, Error(Busy))
-          loop(state)
+          Continue(state)
         }
         None -> {
           let cell = option.map(save, fn(source) { #(id, source) })
@@ -1654,9 +1700,8 @@ fn requested(request: Request, state: State) -> Nil {
             Ok(sent) -> {
               let tag = reference.new()
               let timer =
-                albedo_clock.send_after(
-                  ticks(process.self()),
-                  timeout,
+                state.clock.after(
+                  albedo_clock.delay_ms(timeout),
                   CellDeadline(tag),
                 )
               let caller = monitor_subject(reply)
@@ -1665,43 +1710,38 @@ fn requested(request: Request, state: State) -> Nil {
                   ..sent,
                   active: Some(Active(reply, tag, timer, caller, id)),
                 )
-              loop(starting(id, data, timeout, sent))
+              Continue(starting(id, data, timeout, sent))
             }
             Error(#(reason, kept)) -> {
               process.send(reply, Error(Unavailable(persistence_error(reason))))
-              loop(kept)
+              Continue(kept)
             }
           }
         }
       }
     OsPid(reply) -> {
       process.send(reply, os_pid_value(state))
-      loop(state)
+      Continue(state)
     }
     JobCount(reply) -> {
       process.send(reply, job_count_value(state))
-      loop(state)
+      Continue(state)
     }
     Observe(reply) -> {
       process.send(reply, observation_value(state))
-      loop(state)
+      Continue(state)
     }
     StopJob(reply, id) -> stop_one_job(reply, id, state)
     Ask(reply, _, _) if state.conn == None -> {
       process.send(reply, Error("kernel is unreachable"))
-      loop(state)
+      Continue(state)
     }
     OpenClaims(reply) -> {
       process.send(reply, Nil)
-      loop(
-        State(
-          ..state,
-          claims_by: albedo_clock.monotonic_ms() + claim_timeout_ms,
-        ),
-      )
+      Continue(State(..state, claims_by: state.clock.now() + claim_timeout_ms))
     }
     Ask(reply, question, Claims) -> {
-      case recovery.claim_wait(state.claims_by, albedo_clock.monotonic_ms()) {
+      case recovery.claim_wait(state.claims_by, state.clock.now()) {
         Ok(left) ->
           process.send(
             requests(process.self()),
@@ -1710,7 +1750,7 @@ fn requested(request: Request, state: State) -> Nil {
         Error(Nil) ->
           process.send(reply, Error("the recovery's claim deadline passed"))
       }
-      loop(state)
+      Continue(state)
     }
     Ask(reply, question, Within(timeout)) -> {
       // The caller is not monitored: a dead caller only costs a reply
@@ -1719,12 +1759,8 @@ fn requested(request: Request, state: State) -> Nil {
       case send(wire.Ask(id: rid, question:), state) {
         Ok(sent) -> {
           let timer =
-            albedo_clock.send_after(
-              ticks(process.self()),
-              timeout,
-              AskTimeout(rid),
-            )
-          loop(
+            state.clock.after(albedo_clock.delay_ms(timeout), AskTimeout(rid))
+          Continue(
             State(
               ..sent,
               asking: dict.insert(sent.asking, rid, Asker(reply, timer)),
@@ -1733,21 +1769,21 @@ fn requested(request: Request, state: State) -> Nil {
         }
         Error(#(reason, kept)) -> {
           process.send(reply, Error(persistence_error(reason)))
-          loop(kept)
+          Continue(kept)
         }
       }
     }
     Rebind(reply, host) -> {
       process.send(reply, Nil)
-      loop(State(..state, host:))
+      Continue(State(..state, host:))
     }
     Events(reply) -> {
       process.send(reply, list.reverse(state.events))
-      loop(State(..state, events: []))
+      Continue(State(..state, events: []))
     }
     GetStale(reply) -> {
       process.send(reply, state.stale)
-      loop(state)
+      Continue(state)
     }
     MarkStale(reply, reason) -> {
       let next = case state.stale {
@@ -1755,33 +1791,39 @@ fn requested(request: Request, state: State) -> Nil {
         Some(_) -> state
       }
       process.send(reply, Nil)
-      loop(next)
+      Continue(next)
     }
     StopJobs(reply) ->
       case shutdown_state(state, supervision.term_ms, supervision.kill_ms) {
-        #(Ok(Nil), _, jobs) ->
+        #(Ok(Nil), _, jobs) -> {
           process.send(
             reply,
             Ok(dict.keys(jobs) |> list.sort(string.compare) |> list.take(200)),
           )
+          Halt
+        }
         #(Error(reason), retained, _) -> {
           process.send(reply, Error(reason))
-          loop(notice(state, retained))
+          Continue(notice(state, retained))
         }
       }
     Stop(reply) ->
       case shutdown_state(state, supervision.term_ms, supervision.kill_ms) {
-        #(Ok(Nil), _, _) -> process.send(reply, Ok(Nil))
+        #(Ok(Nil), _, _) -> {
+          process.send(reply, Ok(Nil))
+          Halt
+        }
         #(Error(reason), retained, _) -> {
           process.send(reply, Error(reason))
-          loop(notice(state, retained))
+          Continue(notice(state, retained))
         }
       }
     Detach(reply) -> {
       conn_close(state.conn)
       process.send(reply, Nil)
+      Halt
     }
-    Interrupt -> loop(interrupt_active(state, wire.Cancelled))
+    Interrupt -> Continue(interrupt_active(state, wire.Cancelled))
   }
 }
 
@@ -1789,7 +1831,7 @@ fn stop_one_job(
   reply: Subject(Result(Nil, StopError)),
   id: String,
   state: State,
-) -> Nil {
+) -> Next {
   case dict.get(state.groups, id) {
     Ok(group) -> {
       let answer =
@@ -1800,7 +1842,7 @@ fn stop_one_job(
           supervision.kill_ms,
         ))
       process.send(reply, result.map_error(answer, StopFailed))
-      loop(state)
+      Continue(state)
     }
     Error(Nil) -> {
       let known =
@@ -1811,25 +1853,24 @@ fn stop_one_job(
       case list.contains(known, id), state.conn {
         False, _ -> {
           process.send(reply, Error(JobNotFound))
-          loop(state)
+          Continue(state)
         }
         True, None -> {
           process.send(reply, Error(StopFailed("kernel is unreachable")))
-          loop(state)
+          Continue(state)
         }
         True, Some(_) ->
           case send(wire.JobStop(id:), state) {
             Ok(sent) -> {
               let tag = reference.new()
               let timer =
-                albedo_clock.send_after(
-                  ticks(process.self()),
-                  remote_stop_timeout_ms,
+                state.clock.after(
+                  albedo_clock.delay_ms(remote_stop_timeout_ms),
                   StopTimeout(id, tag),
                 )
               let waiter = StopWaiter(reply, tag, timer, monitor_subject(reply))
               let waiters = dict.get(sent.stopping, id) |> result.unwrap([])
-              loop(
+              Continue(
                 State(
                   ..sent,
                   stopping: dict.insert(sent.stopping, id, [waiter, ..waiters]),
@@ -1838,7 +1879,7 @@ fn stop_one_job(
             }
             Error(#(reason, kept)) -> {
               process.send(reply, Error(StopFailed(persistence_error(reason))))
-              loop(kept)
+              Continue(kept)
             }
           }
       }
@@ -1846,7 +1887,7 @@ fn stop_one_job(
   }
 }
 
-fn ticked(tick: Tick, state: State) -> Nil {
+fn ticked(tick: Tick, state: State) -> Next {
   let unreachable_now = state.conn == None || state.busy
   case tick {
     CellDeadline(tag) ->
@@ -1855,40 +1896,41 @@ fn ticked(tick: Tick, state: State) -> Nil {
           // Nobody can hear the cell right now. It keeps running. The
           // interrupt waits in the outbox (or the busy kernel's socket) and
           // its result is journaled when it arrives.
-          loop(answer_detached(interrupt_active(state, wire.Deadline)))
+          Continue(answer_detached(interrupt_active(state, wire.Deadline)))
         Some(active) if active.tag == tag ->
-          loop(interrupt_active(state, wire.Deadline))
-        _ -> loop(state)
+          Continue(interrupt_active(state, wire.Deadline))
+        _ -> Continue(state)
       }
     CellKill(tag) ->
       case state.active {
         Some(active) if active.tag == tag && unreachable_now ->
-          loop(answer_detached(state))
+          Continue(answer_detached(state))
         // The kernel could not even answer a probe: the caller is told why,
         // and what to expect, rather than that the kernel is lost.
         Some(active) if active.tag == tag && state.unresponsive != None ->
-          wedged(Deadline(active.id), state)
+          halted(wedged(Deadline(active.id), state))
         Some(active) if active.tag == tag -> {
           // A forced stop loses the execution. Its groups are supervised
           // before the caller is answered, so the kernel is gone by then.
           process.demonitor_process(active.caller)
           report(Escalated, shutdown(state, escalate_term_ms, escalate_kill_ms))
           process.send(active.reply, Error(Lost))
+          Halt
         }
-        _ -> loop(state)
+        _ -> Continue(state)
       }
     ProbeTick ->
       case probe_tick(State(..state, probe_armed: False)) {
-        Over -> Nil
-        Continued(next) -> loop(notice(state, next))
+        Over -> Halt
+        Continued(next) -> Continue(notice(state, next))
       }
-    Backstop(id, token) -> loop(backstop(id, token, state))
+    Backstop(id, token) -> Continue(backstop(id, token, state))
     BackstopKill(id, token) ->
       case dict.get(state.running, id) {
-        Ok(cell) if cell.timer == token -> wedged(Deadline(id), state)
+        Ok(cell) if cell.timer == token -> halted(wedged(Deadline(id), state))
         // It ended between the interrupt and now, or went to the background
         // again since: nothing to do.
-        _ -> loop(state)
+        _ -> Continue(state)
       }
     ReattachTimer(token) ->
       case
@@ -1898,21 +1940,21 @@ fn ticked(tick: Tick, state: State) -> Nil {
         )
       {
         True -> reattach(State(..state, reattach: None))
-        False -> loop(state)
+        False -> Continue(state)
       }
     HelloTimeout(conn) ->
       case state.conn == Some(conn) && !state.greeted {
         True -> no_hello(state)
-        False -> loop(state)
+        False -> Continue(state)
       }
-    FlushAck -> loop(flush_ack(state))
-    HostReply(id, answer) -> loop(host_reply(id, answer, state))
+    FlushAck -> Continue(flush_ack(state))
+    HostReply(id, answer) -> Continue(host_reply(id, answer, state))
     AskTimeout(rid) ->
       case dict.get(state.asking, rid) {
-        Error(Nil) -> loop(state)
+        Error(Nil) -> Continue(state)
         Ok(asker) -> {
           process.send(asker.reply, Error("the kernel did not answer in time"))
-          loop(State(..state, asking: dict.delete(state.asking, rid)))
+          Continue(State(..state, asking: dict.delete(state.asking, rid)))
         }
       }
     StopTimeout(id, tag) -> {
@@ -1928,54 +1970,55 @@ fn ticked(tick: Tick, state: State) -> Nil {
             [] -> dict.delete(state.stopping, id)
             _ -> dict.insert(state.stopping, id, remaining)
           }
-          loop(State(..state, stopping:))
+          Continue(State(..state, stopping:))
         }
-        _ -> loop(state)
+        _ -> Continue(state)
       }
     }
     // A launch that reports after startup has nobody to record it.
-    LaunchIdentity(_, _) -> loop(state)
+    LaunchIdentity(_, _) -> Continue(state)
   }
 }
 
-fn kernel_event(event: native.Event, state: State) -> Nil {
+fn kernel_event(event: native.Event, state: State) -> Next {
   case event {
     native.Data(data) ->
       case bit_array.byte_size(data) <= max_frame {
-        False -> abandon(state)
+        False -> halted(abandon(state))
         True ->
           case read_wire(data, state) {
             WFrame(frame, next) ->
               case restarts(frame) {
                 True -> restart(frame, next)
-                False -> loop(notice(next, handle_frame(frame, next)))
+                False -> Continue(notice(next, handle_frame(frame, next)))
               }
-            WHello(greeting, next) -> loop(notice(next, hello(greeting, next)))
-            WPong(seq, next) -> loop(probe_answered(seq, next))
+            WHello(greeting, next) ->
+              Continue(notice(next, hello(greeting, next)))
+            WPong(seq, next) -> Continue(probe_answered(seq, next))
             WRefused(reason, next) -> {
               native.log(KernelRefusedAttach(reason))
-              abandon(next)
+              halted(abandon(next))
             }
-            WSkip(next) -> loop(next)
-            WInvalid -> abandon(state)
+            WSkip(next) -> Continue(next)
+            WInvalid -> halted(abandon(state))
           }
       }
-    native.Eol(_) | native.NoEol(_) -> abandon(state)
+    native.Eol(_) | native.NoEol(_) -> halted(abandon(state))
     native.Exited(status) -> bridge_lost(state, status == gone_status)
-    native.Closed | native.Other(_) -> loop(state)
+    native.Closed | native.Other(_) -> Continue(state)
   }
 }
 
-fn caller_down(down: process.Down, state: State) -> Nil {
+fn caller_down(down: process.Down, state: State) -> Next {
   case state.active {
     Some(active) if active.caller == down.monitor ->
-      loop(interrupt_active(state, wire.Cancelled))
+      Continue(interrupt_active(state, wire.Cancelled))
     _ ->
       case remove_stop_caller(down.monitor, state) {
-        Ok(next) -> loop(next)
+        Ok(next) -> Continue(next)
         // The owner, or anything else this driver watched: let the kernel
         // and its jobs go.
-        Error(Nil) -> abandon(state)
+        Error(Nil) -> halted(abandon(state))
       }
   }
 }
@@ -1985,17 +2028,19 @@ fn caller_down(down: process.Down, state: State) -> Nil {
 /// The connection went away. "Gone" from the bridge says the kernel is gone
 /// too. Anything else is a dropped connection, and the kernel is attached
 /// again.
-fn bridge_lost(state: State, gone_reported: Bool) -> Nil {
+fn bridge_lost(state: State, gone_reported: Bool) -> Next {
   case gone_reported && gone(state) {
     True ->
-      abandon(notice(
-        state,
-        State(..state, conn: None, exited: True, lost: True),
-      ))
+      halted(
+        abandon(notice(
+          state,
+          State(..state, conn: None, exited: True, lost: True),
+        )),
+      )
     False -> {
       let lost =
         lost_at(reattach_later(State(..state, conn: None, busy: False)))
-      loop(notice(state, lost))
+      Continue(notice(state, lost))
     }
   }
 }
@@ -2006,9 +2051,8 @@ fn bridge_lost(state: State, gone_reported: Bool) -> Nil {
 fn reattach_later(state: State) -> State {
   let token = reference.new()
   let _ =
-    albedo_clock.send_after(
-      ticks(process.self()),
-      backoff(state),
+    state.clock.after(
+      albedo_clock.delay_ms(backoff(state)),
       ReattachTimer(token),
     )
   State(..state, reattach: Some(token))
@@ -2029,7 +2073,7 @@ fn lost_at(state: State) -> State {
       place(state),
       state.give_up,
       state.grace,
-      albedo_clock.monotonic_ms(),
+      state.clock.now(),
     ),
   )
 }
@@ -2038,20 +2082,20 @@ fn backoff(state: State) -> Int {
   recovery.backoff(place(state), state.retries)
 }
 
-fn reattach(state: State) -> Nil {
+fn reattach(state: State) -> Next {
   case
     recovery.reattach(
       place(state),
       state.retries,
       state.give_up,
-      albedo_clock.monotonic_ms(),
+      state.clock.now(),
     )
   {
-    recovery.Expire -> expire(state)
+    recovery.Expire -> halted(expire(state))
     recovery.Orphan -> {
       native.log(KernelUnreachable(state.kernel, link_orphan(state)))
       let _ = release(state)
-      Nil
+      Halt
     }
     recovery.AttachAgain -> attach_again(state)
   }
@@ -2078,14 +2122,17 @@ fn release(state: State) -> State {
   state
 }
 
-fn attach_again(state: State) -> Nil {
+fn attach_again(state: State) -> Next {
   let tried = State(..state, retries: state.retries + 1)
   case open_bridge(state, AttachMode) {
     Ok(opened) ->
-      loop(notice(state, await_hello(State(..opened, retries: tried.retries))))
+      Continue(notice(
+        state,
+        await_hello(State(..opened, retries: tried.retries)),
+      ))
     Error(reason) -> {
       native.log(BridgeFailed(reason))
-      loop(reattach_later(tried))
+      Continue(reattach_later(tried))
     }
   }
 }
@@ -2095,7 +2142,7 @@ fn attach_again(state: State) -> Nil {
 /// try, so its tries run out. A busy one (a long call holding the GIL, say)
 /// is waited for on this connection without spending tries, since ending it
 /// would lose its computation.
-fn no_hello(state: State) -> Nil {
+fn no_hello(state: State) -> Next {
   case recovery.no_hello(held_up(state)) {
     recovery.ConfirmLoss -> {
       conn_close(state.conn)
@@ -2106,7 +2153,7 @@ fn no_hello(state: State) -> Nil {
       bridge_lost(state, False)
     }
     recovery.AwaitHello ->
-      loop(notice(state, await_hello(State(..state, busy: True))))
+      Continue(notice(state, await_hello(State(..state, busy: True))))
   }
 }
 
@@ -2143,9 +2190,8 @@ fn await_hello(state: State) -> State {
   case state.remote, state.conn {
     None, Some(conn) -> {
       let _ =
-        albedo_clock.send_after(
-          ticks(process.self()),
-          reattach_max_ms,
+        state.clock.after(
+          albedo_clock.delay_ms(reattach_max_ms),
           HelloTimeout(conn),
         )
       state
@@ -2223,8 +2269,7 @@ fn schedule_ack(state: State) -> State {
   case state.flush_armed {
     True -> state
     False -> {
-      let _ =
-        albedo_clock.send_after(ticks(process.self()), ack_delay_ms, FlushAck)
+      let _ = state.clock.after(albedo_clock.delay_ms(ack_delay_ms), FlushAck)
       State(..state, flush_armed: True)
     }
   }
@@ -2668,7 +2713,7 @@ fn track(received: kernel_frame.Frame, state: State) -> State {
           let group =
             supervision.Proc(
               ..supervision.group_of(frame),
-              started: Some(albedo_clock.system_ms()),
+              started: Some(state.clock.wall()),
             )
           owns(state, dict.insert(state.groups, id, group))
         }
@@ -2766,11 +2811,7 @@ fn interrupt_active(state: State, reason: wire.InterruptReason) -> State {
     None -> state
     Some(active) -> {
       let _ =
-        albedo_clock.send_after(
-          ticks(process.self()),
-          2000,
-          CellKill(active.tag),
-        )
+        state.clock.after(albedo_clock.delay_ms(2000), CellKill(active.tag))
       send_best_effort(wire.Interrupt(id: active.id, reason:), state)
     }
   }
@@ -2809,10 +2850,10 @@ fn starting(id: String, data: String, timeout: Int, state: State) -> State {
           id,
           Started(
             timeout:,
-            at: albedo_clock.monotonic_ms(),
+            at: state.clock.now(),
             summary: first_line(code),
             durable:,
-            started_at: albedo_clock.system_ms(),
+            started_at: state.clock.wall(),
             title: cell_title.first_line(code),
           ),
         ),
@@ -2885,13 +2926,13 @@ fn backgrounded(
   synthesized: Bool,
   state: State,
 ) -> State {
-  let left = int.max(0, entry.at + entry.timeout - albedo_clock.monotonic_ms())
+  let left = int.max(0, entry.at + entry.timeout - state.clock.now())
   let due = case synthesized {
     True -> albedo_clock.delay_ms(left)
     False -> left + albedo_clock.delay_ms(backstop_grace_ms)
   }
   let token = reference.new()
-  let _ = process.send_after(ticks(process.self()), due, Backstop(id, token))
+  let _ = state.clock.after(due, Backstop(id, token))
   State(
     ..state,
     running: dict.insert(
@@ -2918,18 +2959,16 @@ fn backstop(id: String, token: Reference, state: State) -> State {
     Ok(cell), None if cell.timer == token -> {
       // Out of reach: the kernel keeps running it. Look again once attached.
       let _ =
-        albedo_clock.send_after(
-          ticks(process.self()),
-          reattach_max_ms,
+        state.clock.after(
+          albedo_clock.delay_ms(reattach_max_ms),
           Backstop(id, token),
         )
       state
     }
     Ok(cell), Some(_) if cell.timer == token -> {
       let _ =
-        albedo_clock.send_after(
-          ticks(process.self()),
-          backstop_kill_ms,
+        state.clock.after(
+          albedo_clock.delay_ms(backstop_kill_ms),
           BackstopKill(id, token),
         )
       send_best_effort(wire.Interrupt(id:, reason: wire.Deadline), state)
@@ -2951,13 +2990,12 @@ fn watched(state: State) -> Bool {
 /// One probe timer at a time, only while attached with watched work. It is
 /// armed on the way into every receive, so no path has to remember it. An
 /// idle attached kernel costs nothing.
-fn arm_probe(state: State) -> State {
+pub fn arm_probe(state: State) -> State {
   case state.probe_armed, state.conn {
     False, Some(_) ->
       case watched(state) {
         True -> {
-          let _ =
-            albedo_clock.send_after(ticks(process.self()), probe_ms, ProbeTick)
+          let _ = state.clock.after(albedo_clock.delay_ms(probe_ms), ProbeTick)
           State(..state, probe_armed: True)
         }
         False -> state
@@ -3014,7 +3052,7 @@ fn probe_answered(seq: Int, state: State) -> State {
 
 fn probe_missed(state: State) -> Probed {
   let misses = state.probe_misses + 1
-  let now = albedo_clock.monotonic_ms()
+  let now = state.clock.now()
   let sample = sample(state)
   let first = wedge.window(state.probe_cpu, sample, now)
   let state = State(..state, probe_misses: misses, probe_cpu: first)
@@ -3066,13 +3104,13 @@ fn unbounded(state: State) -> Bool {
 }
 
 fn silent_ms(state: State) -> Int {
-  wedge.silent_ms(state.probe_cpu, albedo_clock.monotonic_ms())
+  wedge.silent_ms(state.probe_cpu, state.clock.now())
 }
 
 fn synthesize_background(verdict: wedge.Verdict, state: State) -> State {
   case state.active {
     Some(active) -> {
-      let now = albedo_clock.monotonic_ms()
+      let now = state.clock.now()
       let threshold = wedge.background_threshold_ms()
       case dict.get(state.started, active.id) {
         Ok(entry) if now - entry.at >= threshold -> {
@@ -3134,7 +3172,7 @@ fn restarts(frame: kernel_frame.Frame) -> Bool {
 /// a new kernel. The kernel and its jobs end first and the caller hears the
 /// result after, so the session's next cell finds this driver gone and
 /// boots a fresh kernel.
-fn restart(frame: kernel_frame.Frame, state: State) -> Nil {
+fn restart(frame: kernel_frame.Frame, state: State) -> Next {
   let done = maps_without([dynamic.string("restart")], frame.body)
   case frame.id, state.active {
     Some(id), Some(active) if active.id == id -> {
@@ -3150,9 +3188,10 @@ fn restart(frame: kernel_frame.Frame, state: State) -> Nil {
         ),
       )
       process.send(active.reply, Ok(encode_dynamic(done)))
+      Halt
     }
     _, _ ->
-      loop(notice(
+      Continue(notice(
         state,
         handle_frame(kernel_frame.Frame(..frame, body: done), state),
       ))
@@ -3165,7 +3204,7 @@ fn answer_wedged(note: String, state: State) -> State {
       let _ = process.cancel_timer(active.timer)
       process.demonitor_process(active.caller)
       let ran = case dict.get(state.started, active.id) {
-        Ok(entry) -> seconds(albedo_clock.monotonic_ms() - entry.at)
+        Ok(entry) -> seconds(state.clock.now() - entry.at)
         Error(Nil) -> 0.0
       }
       process.send(
@@ -3196,7 +3235,7 @@ fn journal_wedged(note: String, state: State) -> Nil {
   case dict.is_empty(state.running) {
     True -> Nil
     False -> {
-      let now = albedo_clock.monotonic_ms()
+      let now = state.clock.now()
       let cells =
         dict.to_list(state.running)
         |> list.map(fn(entry) {
@@ -3359,7 +3398,7 @@ fn wedged_note(why: Why, state: State) -> String {
 /// A local kernel's process, from /proc on Linux and ps elsewhere.
 fn sample(state: State) -> process_probe.Sample {
   case state.remote, local_pid(state) {
-    None, Some(pid) -> process_probe.sample(pid)
+    None, Some(pid) -> state.clock.sample(pid)
     _, _ -> process_probe.Unsampled
   }
 }
