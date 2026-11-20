@@ -59,7 +59,7 @@ func certificateCovers(domain, name string) bool {
 // CurrentTailnet asks the tailscale CLI who this machine is, and reports
 // false when it is not installed, not running or not signed in.
 func CurrentTailnet(ctx context.Context) (Tailnet, bool) {
-	out, err := runTailscale(ctx, "status", "--json", "--peers=false")
+	out, err := tailscale(ctx, "status", "--json", "--peers=false")
 	if err != nil {
 		return Tailnet{}, false
 	}
@@ -107,7 +107,7 @@ func (s Serve) Claim(ctx context.Context) (*url.URL, error) {
 	if root.ours == "" {
 		// tailscale serve exits 0 after printing how to enable HTTPS when
 		// the tailnet has not, so the config read back is the answer.
-		output, err := runTailscale(ctx, "serve", "--bg", "--https=443", s.target)
+		output, err := tailscale(ctx, "serve", "--bg", "--https=443", s.target)
 		if err == nil {
 			root, err = s.root(ctx)
 		}
@@ -135,12 +135,12 @@ func (s Serve) Release(ctx context.Context) error {
 	if err != nil || root.ours == "" {
 		return err
 	}
-	_, err = runTailscale(ctx, "serve", "--https=443", "--set-path", "/", "off")
+	_, err = tailscale(ctx, "serve", "--https=443", "--set-path", "/", "off")
 	return err
 }
 
 func (s Serve) root(ctx context.Context) (serveRoot, error) {
-	status, err := runTailscale(ctx, "serve", "status", "--json")
+	status, err := tailscale(ctx, "serve", "status", "--json")
 	if err != nil {
 		return serveRoot{}, err
 	}
@@ -193,6 +193,9 @@ func parseServeRoot(status []byte, target string) (serveRoot, error) {
 	slices.Sort(busy)
 	return serveRoot{busy: busy}, nil
 }
+
+// tailscale runs a tailscale command; tests replace it with a fake tailscaled.
+var tailscale = runTailscale
 
 // runTailscale runs the tailscale CLI, keeping its own message on failure,
 // which names the fix (not signed in, https off, no permission).

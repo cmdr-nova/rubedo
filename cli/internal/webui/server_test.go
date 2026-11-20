@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math/rand/v2"
 	"net"
@@ -353,20 +354,82 @@ func TestUnreachableDaemonNamesWhyItWasNotFound(t *testing.T) {
 	}
 }
 
-func TestStaticAssetsAreCachedButTheShellIsNot(t *testing.T) {
+// The shell (index.html) must revalidate by its bytes: Nix gives every
+// release's files the same epoch mtime, and two releases' pages can have equal
+// sizes, so a date or size validator would keep an old page after an upgrade.
+// For generated pairs of pages of equal length written with the same mtime, a
+// request carrying the earlier page's ETag (strong or weak) and an old
+// If-Modified-Since gets 304 only when the bytes are unchanged, and the new
+// bytes otherwise; HEAD answers the same without a body. Hashed assets are
+// immutable and may revalidate by date.
+func TestTheShellRevalidatesByItsBytesAndAssetsAreImmutable(t *testing.T) {
 	server, _ := newServer(t, nil)
+	index := filepath.Join(server.dist, "index.html")
 	if err := os.MkdirAll(filepath.Join(server.dist, "assets"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(server.dist, "assets", "index-abc.js"), []byte("1"), 0o600); err != nil {
+	asset := filepath.Join(server.dist, "assets", "index-abc.js")
+	if err := os.WriteFile(asset, []byte("1"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for path, cache := range map[string]string{"/": "no-cache", "/assets/index-abc.js": "public, max-age=31536000, immutable"} {
-		response := httptest.NewRecorder()
-		server.ServeHTTP(response, request(http.MethodGet, path, ""))
-		if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != cache {
-			t.Errorf("%s: %d with cache %q", path, response.Code, response.Header().Get("Cache-Control"))
+	epoch := time.Unix(1, 0)
+	_ = os.Chtimes(asset, epoch, epoch)
+	const legacyDate = "Thu, 01 Jan 1970 00:00:01 GMT"
+	serve := func(method, path string, headers map[string]string) *httptest.ResponseRecorder {
+		call := request(method, path, server.key)
+		for name, value := range headers {
+			call.Header.Set(name, value)
 		}
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, call)
+		return response
+	}
+	write := func(page string) {
+		if err := os.WriteFile(index, []byte(page), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Chtimes(index, epoch, epoch)
+	}
+	random := rand.New(rand.NewPCG(3, 4))
+	for range 50 {
+		pick := func() string { return "<!doctype html><p>" + string(rune('a'+random.IntN(3))) + "</p>" }
+		before, after := pick(), pick()
+		write(before)
+		first := serve(http.MethodGet, "/", nil)
+		write(after)
+		for _, etag := range []string{first.Header().Get("ETag"), "W/" + first.Header().Get("ETag")} {
+			for _, method := range []string{http.MethodGet, http.MethodHead} {
+				response := serve(method, "/", map[string]string{"If-None-Match": etag, "If-Modified-Since": legacyDate})
+				if response.Header().Get("Cache-Control") != "no-cache" || response.Header().Get("Last-Modified") != "" {
+					t.Fatalf("shell headers %v", response.Header())
+				}
+				if before == after {
+					if response.Code != http.StatusNotModified || response.Body.Len() != 0 {
+						t.Fatalf("%s of an unchanged page with %s: %d", method, etag, response.Code)
+					}
+					continue
+				}
+				body := after
+				if method == http.MethodHead {
+					body = ""
+				}
+				if response.Code != http.StatusOK || response.Body.String() != body || response.Header().Get("Content-Length") != fmt.Sprint(len(after)) || response.Header().Get("ETag") == first.Header().Get("ETag") {
+					t.Fatalf("%s of a changed page with %s: %d %q %v", method, etag, response.Code, response.Body.String(), response.Header())
+				}
+			}
+		}
+	}
+	if response := serve(http.MethodGet, "/assets/index-abc.js", nil); response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" {
+		t.Errorf("asset: %d with cache %q", response.Code, response.Header().Get("Cache-Control"))
+	}
+	if response := serve(http.MethodGet, "/assets/index-abc.js", map[string]string{"If-Modified-Since": legacyDate}); response.Code != http.StatusNotModified {
+		t.Errorf("asset revalidation by date: %d", response.Code)
+	}
+	if err := os.Remove(index); err != nil {
+		t.Fatal(err)
+	}
+	if response := serve(http.MethodGet, "/", nil); response.Code != http.StatusNotFound {
+		t.Errorf("missing shell: %d", response.Code)
 	}
 }
 
