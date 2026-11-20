@@ -1,4 +1,9 @@
-"""Extension catalog, commands, live reload, and compaction through a real daemon."""
+"""Extension catalog, commands, live reload, and compaction through a real daemon.
+
+The work note, compaction, prompt pin, and kernel-binding cases moved to the
+in-process turn harness: apps/albedo/test/albedo/session/work_note_test,
+compaction_turn_test, prompt_pin_test, and model_loop/binding_call_test.
+"""
 
 import json
 import sqlite3
@@ -11,15 +16,12 @@ import urllib.parse
 
 from harness import (
     Albedo,
-    before_note,
     cell_output,
     exclusive,
     latest_user,
-    notes_in,
     operation_id,
     Provider,
     python,
-    strip_timestamp,
     text,
 )
 
@@ -65,13 +67,6 @@ def scripted(request):
             "assert '/late' not in names, names\n"
             "hot_marker = 'kernel-kept-running'\nprint('BEFORE_RELOAD_OK')"
         )
-    if "hot probe after reload" in prompt:
-        return python(
-            "names = [c['name'] for c in await commands.catalog()]\n"
-            "assert '/late' in names, names\n"
-            "assert hot_marker == 'kernel-kept-running', 'kernel was restarted'\n"
-            "print('AFTER_RELOAD_OK')"
-        )
     if "discord status probe" in prompt:
         return python(
             "try:\n"
@@ -97,8 +92,6 @@ def scripted(request):
         return python("print(json.dumps(await lcm.grep('first turn')))")
     if "fold list probe" in prompt:
         return python("print(json.dumps(await lcm.list()))")
-    if "call display as a tool" in prompt:
-        return python("display()", tool_name="display")
     return text("older conversation summary")
 
 
@@ -118,19 +111,6 @@ def assert_result_follows_call(test, request):
         if "capabilities changed" in str(item.get("content", ""))
     ]
     test.assertGreater(note, call + 1)
-
-
-def capability_notes(request):
-    """The capability notes a request carries as inputs of their own; the
-    rolling recap may quote a summarized one too."""
-    return [
-        item["content"]
-        for item in request["input"]
-        if item.get("role") == "user"
-        and strip_timestamp(str(item.get("content", ""))).startswith(
-            '<system-note origin="capabilities changed">'
-        )
-    ]
 
 
 class ExtensionTests(unittest.TestCase):
@@ -195,18 +175,6 @@ class ExtensionTests(unittest.TestCase):
 
     def extensions(self):
         return self.snapshot()["selection"]["effective"]["extensions"]
-
-    def section_text(self, section):
-        snapshot = self.get(f"/sessions/{self.sid}/context")
-        descriptor = next(row for row in snapshot["sections"] if row["id"] == section)
-        chunks = []
-        for page in range(descriptor["page_count"]):
-            chunks.append(
-                self.get(
-                    f"/sessions/{self.sid}/context/{snapshot['snapshot_id']}/sections/{section}?page={page}"
-                )["text"]
-            )
-        return "".join(chunks)
 
     def activate(self, name, *, arguments="", client_id=None):
         catalog = self.get(f"/sessions/{self.sid}/catalog?kind=skills")["discovery"]
@@ -429,110 +397,6 @@ class ExtensionTests(unittest.TestCase):
                 self.change(fields, session)
         self.assertEqual(self.get(f"/sessions/{session}")["model"], "o3-mini")
 
-    def test_work_page_queues_agent_note_without_starting_turn(self):
-        route = "/extensions/work/items?" + urllib.parse.urlencode(
-            {"workspace": str(self.app.workspace)}
-        )
-        page = self.get(route)["page"]
-        self.assertEqual(page["title"], "work")
-        before = len(self.provider.requests)
-        added = self.post(
-            route, {"title": "write the release notes", "session_id": self.sid}
-        )
-        self.assertEqual(
-            added["notification"], {"state": "queued", "code": None, "detail": None}
-        )
-        failed = self.post(
-            route, {"title": "notify nobody", "notify_session_id": "missing-session"}
-        )
-        self.assertEqual(failed["notification"]["state"], "failed")
-        self.assertEqual(failed["notification"]["code"], "notification_failed")
-        self.assertTrue(failed["notification"]["detail"])
-        self.assertEqual(len(self.provider.requests), before)
-        (request,) = self.turn("anything new on the ledger?")
-        context = json.dumps(request["input"])
-        self.assertIn("The user added work item", context)
-        note = next(
-            item["content"]
-            for item in request["input"]
-            if item.get("role") == "user"
-            and "The user added work item" in item.get("content", "")
-        )
-        # wrapped once: a second tag would end the first match early
-        self.assertEqual(notes_in(strip_timestamp(note)), [strip_timestamp(note)])
-        self.assertLess(
-            context.index("The user added work item"),
-            context.index("anything new on the ledger?"),
-        )
-        titles = {item["value"]["title"] for item in self.get(route)["items"]}
-        self.assertTrue({"write the release notes", "notify nobody"} <= titles)
-
-    def test_work_resources_are_scoped_to_each_workspace(self):
-        workspaces = [self.app.root / "work-one", self.app.root / "work-two"]
-        for workspace in workspaces:
-            workspace.mkdir()
-            self.app.session(workspace)
-        routes = [
-            "/extensions/work/items?"
-            + urllib.parse.urlencode({"workspace": str(workspace)})
-            for workspace in workspaces
-        ]
-        self.post(routes[0], {"title": "first workspace item"})
-        self.assertIn("first workspace item", json.dumps(self.get(routes[0])))
-        self.assertNotIn("first workspace item", json.dumps(self.get(routes[1])))
-        self.post(routes[1], {"title": "second workspace item"})
-        self.assertNotIn("second workspace item", json.dumps(self.get(routes[0])))
-        self.assertIn("second workspace item", json.dumps(self.get(routes[1])))
-
-    def test_manual_compaction_preserves_durable_history_and_reuses_summary(self):
-        cursor = self.app.stream_page(self.sid)
-        for prompt in ("first turn", "second turn", "third turn", "fourth turn"):
-            self.turn(prompt)
-        original = self.app.history(self.sid)["items"]
-        before = len(self.provider.requests)
-        outcome = self.compact()
-        self.assertEqual(
-            (outcome["effective_strategy"], outcome["state"]), ("rolling", "compacted")
-        )
-        self.assertFalse(outcome["selection_applied"])
-        self.assertIsNone(outcome["failure"])
-        self.assertEqual(outcome["observation"]["strategy"], "rolling")
-        self.assertGreater(outcome["observation"]["evicted_entries"], 0)
-        self.assertEqual(len(self.provider.requests), before + 2)
-        current = self.app.history(self.sid)["items"]
-        self.assertEqual(
-            [
-                entry
-                for entry in current
-                if entry["position"] <= original[-1]["position"]
-            ],
-            original,
-        )
-        (request,) = self.turn("after manual compaction")
-        self.assertIn("older conversation summary", json.dumps(request["input"]))
-        context = self.get(f"/sessions/{self.sid}/context")
-        self.assertEqual(
-            (context["state"], context["compaction"]["status"]), ("ready", "compacted")
-        )
-        events = self.app.stream_page(self.sid, cursor)["events"]
-        compacted = next(
-            event["data"] for event in events if event["type"] == "compacted"
-        )
-        self.assertEqual(compacted, outcome["observation"])
-        self.assertGreater(compacted["evicted_entries"], 0)
-        self.assertIn("older conversation summary", compacted["summary"])
-        self.assertIn("older conversation summary", self.section_text("history"))
-
-    def test_rolling_prefix_stays_cached_across_turns_after_compaction(self):
-        for prompt in ("first turn", "second turn", "third turn", "fourth turn"):
-            self.turn(prompt)
-        self.assertEqual(self.compact()["state"], "compacted")
-        (first,) = self.turn("fifth turn")
-        (second,) = self.turn("sixth turn")
-        sent = first["input"]
-        self.assertIn("[older conversation summary;", json.dumps(sent))
-        self.assertEqual(second["input"][: len(sent)], sent)
-
     def test_builtin_skill_is_listed_and_yields_to_a_workspace_skill_of_the_same_name(
         self,
     ):
@@ -574,142 +438,6 @@ class ExtensionTests(unittest.TestCase):
         self.assertEqual(shipped["shadowed_by"], selected["id"])
         (request,) = self.turn("after override")
         self.assertNotIn("duplicate skill", json.dumps(request["input"]))
-
-    # exclusive: restarts the daemon
-    @exclusive
-    def test_reload_pins_system_prompt_until_compaction(self):
-        self.turn("first turn")
-        catalog_route = f"/sessions/{self.sid}/catalog?kind=skills"
-        original_catalog = self.get(catalog_route)["discovery"]
-        late = self.app.workspace / ".agents/skills/late/SKILL.md"
-        late.parent.mkdir(parents=True)
-        late.write_text(
-            "---\nname: late\ndescription: added after the session opened\n---\nLATE_BODY\n"
-        )
-        self.skill.write_text(
-            SKILL.replace(
-                "catalog-only fixture description", "updated demo description"
-            )
-        )
-        self.assertNotIn("/late", {c["slash_name"] for c in self.commands()})
-        fresh_catalog = self.get(catalog_route)["discovery"]
-        self.assertNotEqual(fresh_catalog["revision"], original_catalog["revision"])
-        late_row = next(
-            row
-            for row in fresh_catalog["candidates"]
-            if row["preference_key"] == "late"
-        )
-        self.assertTrue(late_row["eligible"])
-        self.assertEqual(
-            self.get(catalog_route)["discovery"]["revision"], fresh_catalog["revision"]
-        )
-        requests = self.turn("hot probe before reload", expected=2)
-        self.assertIn("BEFORE_RELOAD_OK", self.output(requests[-1]))
-        cached = requests[-1]
-        reloaded = self.reload()
-        self.assertEqual(reloaded["session"]["state"], "applied")
-        self.assertIn("/late", {c["slash_name"] for c in self.commands()})
-        current_catalog = self.get(catalog_route)["discovery"]
-        self.assertEqual(current_catalog["revision"], fresh_catalog["revision"])
-        self.assertEqual(
-            next(
-                row["id"]
-                for row in current_catalog["candidates"]
-                if row["preference_key"] == "late"
-            ),
-            late_row["id"],
-        )
-        (request,) = self.turn("after session reload")
-        self.assertEqual(request["instructions"], cached["instructions"])
-        updates = [
-            item["content"]
-            for item in request["input"]
-            if item.get("role") == "user"
-            # a note on its own, not one riding on a prompt
-            and before_note(strip_timestamp(str(item.get("content", "")))) == ""
-            and "capabilities changed" in item["content"]
-        ]
-        self.assertEqual(len(updates), 1)
-        self.assertIn("commands.catalog()", updates[0])
-        self.assertIn("updated demo description", updates[0])
-        self.assertIn("<name>demo</name>", updates[0])
-        self.assertIn("/late", updates[0])
-        self.assertNotIn("catalog-only fixture description", updates[0])
-        self.assertNotIn("LATE_BODY", updates[0])
-        self.assertNotIn("BODY_MUST_NOT_AUTOLOAD", updates[0])
-        requests = self.turn("hot probe after reload", expected=2)
-        self.assertIn("AFTER_RELOAD_OK", self.output(requests[-1]))
-        newer = self.app.workspace / ".agents/skills/newer/SKILL.md"
-        newer.parent.mkdir(parents=True)
-        newer.write_text(
-            "---\nname: newer\ndescription: another live skill\n---\nNEWER_BODY\n"
-        )
-        late.unlink()
-        self.reload()
-        (request,) = self.turn("after second reload")
-        self.assertEqual(request["instructions"], cached["instructions"])
-        update = next(
-            item["content"]
-            for item in reversed(request["input"])
-            if item.get("role") == "user"
-            and "capabilities changed" in str(item.get("content", ""))
-        )
-        self.assertIn("another live skill", update)
-        self.assertIn("supersedes any earlier version", update)
-        self.assertNotIn("<command>/late</command>", update)
-        self.assertNotIn("  /late ", update)
-        self.assertNotIn("catalog-only fixture description", update)
-        self.assertNotIn("NEWER_BODY", update)
-        self.assertIn("/newer", update)
-        self.assertEqual(
-            sum(
-                "capabilities changed" in str(item.get("content", ""))
-                for item in request["input"]
-                if item.get("role") == "user"
-            ),
-            2,
-        )
-        self.restart()
-        (request,) = self.turn("reload pin survives restart")
-        self.assertEqual(request["instructions"], cached["instructions"])
-        self.turn("one more turn before compaction")
-        self.compact()
-        self.app.idle(self.sid)
-        snapshot = self.section_text("instructions")
-        self.assertNotIn("added after the session opened", snapshot)
-        self.assertIn("updated demo description", snapshot)
-        self.assertIn("another live skill", snapshot)
-        (request,) = self.turn("after compaction following reload")
-        self.assertNotIn("added after the session opened", request["instructions"])
-        self.assertIn("updated demo description", request["instructions"])
-        self.assertIn("another live skill", request["instructions"])
-        (request,) = self.turn("pin stays released")
-        self.assertIn("another live skill", request["instructions"])
-
-    # exclusive: restarts the daemon
-    @exclusive
-    def test_restart_keeps_sent_system_prompt_until_compaction(self):
-        for index in range(3):
-            self.turn(f"older turn {index}")
-        self.compact()
-        self.app.idle(self.sid)
-        (sent,) = self.turn("turn after compaction")
-        self.assertIn("[older conversation summary;", json.dumps(sent["input"]))
-        self.skill.write_text(
-            SKILL.replace(
-                "catalog-only fixture description", "edited while the daemon was down"
-            )
-        )
-        self.restart()
-        (request,) = self.turn("first turn after restart")
-        self.assertEqual(request["instructions"], sent["instructions"])
-        updates = capability_notes(request)
-        self.assertEqual(len(updates), 1)
-        self.assertIn("edited while the daemon was down", updates[0])
-        self.restart()
-        (request,) = self.turn("unchanged restart")
-        self.assertEqual(request["instructions"], sent["instructions"])
-        self.assertEqual(capability_notes(request), updates)
 
     # exclusive: crashes and restarts the daemon
     @exclusive
@@ -775,39 +503,6 @@ class ExtensionTests(unittest.TestCase):
             ]
         self.assertEqual(classes, ["other", "user"])
 
-    # exclusive: changes global compaction settings and restarts the daemon
-    @exclusive
-    def test_auto_compaction_releases_pin_on_first_turn_after_restart(self):
-        def reply(request):
-            response = scripted(request)
-            response.usage = {"input_tokens": 48000, "output_tokens": 2}
-            return response
-
-        self.provider.script = reply
-        for index in range(4):
-            self.turn(f"older turn {index}: " + "history " * 8000)
-        self.skill.write_text(
-            SKILL.replace(
-                "catalog-only fixture description", "reloaded skill description"
-            )
-        )
-        self.reload()
-        settings_path = self.app.home / "extensions.json"
-        settings = json.loads(settings_path.read_text())
-        settings["rolling"] = {"contextWindowTokens": 50000}
-        settings_path.write_text(json.dumps(settings))
-        self.restart()
-        before = len(self.provider.requests)
-        self.app.prompt(self.sid, "first turn after restart").close()
-        self.app.idle(self.sid)
-        requests = [entry["request"] for entry in self.provider.requests[before:]]
-        self.assertGreater(len(requests), 1, "expected automatic summarization")
-        self.assertIn("reloaded skill description", requests[-1]["instructions"])
-        self.assertNotIn(
-            "catalog-only fixture description", requests[-1]["instructions"]
-        )
-        self.assertIn("older conversation summary", json.dumps(requests[-1]["input"]))
-
     @exclusive
     def test_failed_snapshot_retains_kernel_and_saved_choice_for_retry(self):
         self.turn("hot probe before reload", expected=2)
@@ -830,39 +525,6 @@ class ExtensionTests(unittest.TestCase):
         self.assertEqual(applied["state"], "applied", applied)
         self.assertNotEqual(self.snapshot()["kernel"]["instance_id"], before)
         self.assertNotIn("/demo", [entry["slash_name"] for entry in self.commands()])
-
-    def test_compacting_a_session_that_never_ran_a_cell_opens_no_kernel(self):
-        self.turn("first turn")
-        self.turn("second turn")
-        self.change({"selection": {"extensions": {"coding-lcm": True}}})
-        report = self.compact("coding-lcm")
-        self.assertEqual(report["state"], "compacted", report)
-        self.assertEqual(self.snapshot()["kernel"]["state"], "none")
-
-    @exclusive
-    def test_compaction_applies_saved_strategy_and_keeps_matching_kernel(self):
-        self.turn("first turn")
-        # A cell opens the kernel the compaction must keep.
-        self.turn("hot probe before reload", expected=2)
-        before = self.snapshot()["kernel"]["instance_id"]
-        self.change({"selection": {"extensions": {"coding-lcm": True}}})
-        # Saving is separate from applying. Named compaction must compare with
-        # the loaded strategy, even when the desired choice already matches.
-        report = self.compact("coding-lcm")
-        self.assertTrue(report["selection_applied"], report)
-        self.assertEqual(report["effective_strategy"], "coding-lcm", report)
-        self.assertEqual(report["state"], "compacted", report)
-        after = self.snapshot()["kernel"]["instance_id"]
-        self.assertEqual(after, before)
-
-    def test_calling_a_kernel_binding_by_tool_name_runs_it_in_the_kernel(self):
-        """A Python binding is no tool, but a call naming it runs as its cell."""
-        requests = self.turn("call display as a tool", expected=2)
-        tool_names = {tool["name"] for tool in requests[0]["tools"]}
-        self.assertNotIn("display", tool_names)
-        # The fixture passes {"code": ...}, which display itself rejects.
-        ran = json.dumps(requests[1]["input"])
-        self.assertIn("display() got an unexpected keyword argument", ran)
 
     # exclusive: writes global defaults and restarts the daemon
     @exclusive

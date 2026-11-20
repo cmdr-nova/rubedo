@@ -8,6 +8,7 @@
 //// can stop the actor and start a new one on the same store. Nothing here
 //// is a fake of the unit under test: only the provider is scripted.
 
+import albedo/composition/extensions
 import albedo/history/conversation
 import albedo/lifecycle/host_memory
 import albedo/runtime
@@ -130,6 +131,12 @@ pub fn text_turn(body: String) -> types.Turn {
 
 /// A reply that calls the python tool with `code`.
 pub fn python(call_id: String, code: String) -> Reply {
+  call(call_id, "python", code)
+}
+
+/// A reply that calls tool `name` with `{"code": code}`, as a model that
+/// names a tool it was not offered would.
+pub fn call(call_id: String, name: String, code: String) -> Reply {
   let arguments = json.to_string(json.object([#("code", json.string(code))]))
   let item =
     types.replay_item(
@@ -138,17 +145,17 @@ pub fn python(call_id: String, code: String) -> Reply {
         #(dynamic.string("type"), dynamic.string("function_call")),
         #(dynamic.string("id"), dynamic.string("fc_" <> call_id)),
         #(dynamic.string("call_id"), dynamic.string(call_id)),
-        #(dynamic.string("name"), dynamic.string("python")),
+        #(dynamic.string("name"), dynamic.string(name)),
         #(dynamic.string("arguments"), dynamic.string(arguments)),
       ]),
     )
   Reply(
-    [types.ArgumentsDelta(0, "python", arguments)],
+    [types.ArgumentsDelta(0, name, arguments)],
     Ends(
       types.Turn(
         response_id: None,
         output: [item],
-        tool_calls: [types.ToolCall(call_id, "python", arguments)],
+        tool_calls: [types.ToolCall(call_id, name, arguments)],
         usage: None,
         finish: types.ToolCalls,
         thought_ms: None,
@@ -348,11 +355,30 @@ pub fn start(
   start_with_catalog(replies, extensions, Catalog([], None))
 }
 
+/// `start`, with the extensions named in `off` installed but left out of
+/// the default selection, as the daemon installs optional ones.
+pub fn start_with_optional(
+  replies: List(Reply),
+  extensions: List(extension.Extension),
+  off: List(String),
+) -> Harness {
+  boot(replies, extensions, Catalog([], None), off)
+}
+
 /// `start`, with a provider that offers `catalog`.
 pub fn start_with_catalog(
   replies: List(Reply),
   extensions: List(extension.Extension),
   catalog: Catalog,
+) -> Harness {
+  boot(replies, extensions, catalog, [])
+}
+
+fn boot(
+  replies: List(Reply),
+  added: List(extension.Extension),
+  catalog: Catalog,
+  off: List(String),
 ) -> Harness {
   let model = case catalog.models {
     [#(first, _), ..] -> first
@@ -389,11 +415,17 @@ pub fn start_with_catalog(
         ),
       ),
     )
+  let installed = [provider_extension(script, catalog), ..added]
   let assert Ok(host) =
-    runtime.start_with_extensions(home <> "/albedo.db", [
-      provider_extension(script, catalog),
-      ..extensions
-    ])
+    runtime.start_with_config(
+      home <> "/albedo.db",
+      extensions.Config(
+        installed,
+        installed
+          |> list.map(fn(installed) { installed.name })
+          |> list.filter(fn(name) { !list.contains(off, name) }),
+      ),
+    )
   session_fixture.initialise(host)
   let id = "session-" <> int.to_string(int.random(1_000_000_000))
   // A new session inherits its profile's effort, as one created over HTTP
