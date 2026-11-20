@@ -91,26 +91,38 @@ pub fn apply(
     |> result.replace_error(Unknown),
   )
   settings.update(section(), encode, fn(prior) {
-    let current = ranked(providers, prior)
-    let index =
-      current
-      |> list.take_while(fn(entry) { entry.provider.name != name })
-      |> list.length
-    let changed = case change {
-      Up -> swap(current, index - 1)
-      Down -> swap(current, index)
-      Toggle ->
-        list.map(current, fn(entry) {
-          case entry.provider.name == name {
-            True -> Ranked(..entry, on: !entry.on)
-            False -> entry
-          }
-        })
-    }
-    Ok(preference_for(prior, changed))
+    Ok(changed(prior, providers, name, change))
   })
   |> result.map(ranked(providers, _))
   |> result.map_error(Unsaved)
+}
+
+/// The preference after `change` to the provider `name`, among the
+/// `providers` installed now. A provider not installed keeps its place in the
+/// saved order and its saved off switch.
+pub fn changed(
+  prior: Preference,
+  providers: List(web_search.Provider),
+  name: String,
+  change: Change,
+) -> Preference {
+  let current = ranked(providers, prior)
+  let index =
+    current
+    |> list.take_while(fn(entry) { entry.provider.name != name })
+    |> list.length
+  let next = case change {
+    Up -> swap(current, index - 1)
+    Down -> swap(current, index)
+    Toggle ->
+      list.map(current, fn(entry) {
+        case entry.provider.name == name {
+          True -> Ranked(..entry, on: !entry.on)
+          False -> entry
+        }
+      })
+  }
+  preference_for(prior, next)
 }
 
 /// `ranked` with the entries at `index` and `index + 1` traded places; the

@@ -1,0 +1,160 @@
+//// The user's web search provider order under generated histories of moves
+//// and switches, with providers installed and removed in between
+//// (web-search.md). The defects: a provider listed twice or lost, a move that
+//// is not one adjacent swap, a switch that flips another provider, a
+//// provider turned off still tried, and a provider not installed now losing
+//// its saved place or its off switch.
+
+import albedo_ext_web_search/order.{type Change, Down, Preference, Toggle, Up}
+import albedo_property
+import albedo_sdk/web_search
+import gleam/list
+import gleam/set
+import gleam/string
+import qcheck.{type Generator}
+
+const names = ["exa", "perplexity", "codex", "claude", "antigravity"]
+
+type Op {
+  Change(name: String, change: Change)
+  /// Only these providers are installed from now on.
+  Install(names: List(String))
+}
+
+pub fn the_order_keeps_each_provider_once_and_moves_only_what_was_asked_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(3600)
+  use #(saved, ops) <- albedo_property.run(
+    300,
+    qcheck.tuple2(
+      qcheck.tuple2(
+        qcheck.generic_list(name(), qcheck.bounded_int(0, 6)),
+        qcheck.generic_list(name(), qcheck.bounded_int(0, 3)),
+      ),
+      qcheck.generic_list(op(), qcheck.bounded_int(1, 20)),
+    ),
+  )
+  let start = #(Preference(saved.0, saved.1), names)
+  let _ =
+    list.fold(ops, start, fn(state, op) {
+      let #(preference, installed) = state
+      case op {
+        Install(chosen) -> #(preference, list.unique(chosen))
+        Change(target, change) -> {
+          let providers = providers(installed)
+          let before = order.ranked(providers, preference)
+          let next = order.changed(preference, providers, target, change)
+          let after = order.ranked(providers, next)
+          check(before, after, target, change, installed)
+          // A provider not installed keeps its saved place and switch.
+          let hidden = fn(p: order.Preference) {
+            #(
+              list.filter(list.unique(p.order), fn(n) {
+                !list.contains(installed, n)
+              }),
+              set.from_list(
+                list.filter(p.off, fn(n) { !list.contains(installed, n) }),
+              ),
+            )
+          }
+          assert hidden(next) == hidden(preference)
+            as "a provider not installed lost its place or its switch"
+          #(next, installed)
+        }
+      }
+    })
+  Nil
+}
+
+fn check(
+  before: List(order.Ranked),
+  after: List(order.Ranked),
+  target: String,
+  change: Change,
+  installed: List(String),
+) -> Nil {
+  let listed = fn(ranked: List(order.Ranked)) {
+    list.map(ranked, fn(entry) { entry.provider.name })
+  }
+  let on = fn(ranked: List(order.Ranked)) {
+    list.filter(ranked, fn(entry) { entry.on }) |> listed
+  }
+  assert list.sort(listed(after), string.compare)
+    == list.sort(list.unique(installed), string.compare)
+    as "a provider is listed twice or lost"
+  assert listed(list.filter(after, fn(entry) { entry.on }))
+    == list.map(order.tried(after), fn(provider) { provider.name })
+    as "the order tried is not the order listed, without the ones turned off"
+  let before_names = listed(before)
+  case list.contains(before_names, target), change {
+    False, _ -> {
+      assert after == before as "a provider not installed moved others"
+    }
+    True, Toggle -> {
+      assert listed(after) == before_names
+      assert set.from_list(on(after))
+        == case list.contains(on(before), target) {
+          True -> set.delete(set.from_list(on(before)), target)
+          False -> set.insert(set.from_list(on(before)), target)
+        }
+    }
+    True, Up -> {
+      assert listed(after) == swapped(before_names, target, -1)
+    }
+    True, Down -> {
+      assert listed(after) == swapped(before_names, target, 0)
+    }
+  }
+}
+
+/// `names` with `target` traded with its neighbour above (-1) or below (0);
+/// unchanged at either end.
+fn swapped(names: List(String), target: String, offset: Int) -> List(String) {
+  let index = list.take_while(names, fn(n) { n != target }) |> list.length
+  let at = index + offset
+  case at >= 0 && at + 1 < list.length(names) {
+    False -> names
+    True -> {
+      let #(before, rest) = list.split(names, at)
+      let assert [first, second, ..after] = rest
+      list.flatten([before, [second, first], after])
+    }
+  }
+}
+
+fn providers(installed: List(String)) -> List(web_search.Provider) {
+  // Installed in registry order.
+  list.filter(names, list.contains(installed, _))
+  |> list.map(fn(name) {
+    web_search.Provider(name, name, fn(_) { Error("unused") })
+  })
+}
+
+fn op() -> Generator(Op) {
+  qcheck.from_weighted_generators(
+    #(
+      6,
+      qcheck.map2(
+        name(),
+        qcheck.from_generators(qcheck.return(Up), [
+          qcheck.return(Down),
+          qcheck.return(Toggle),
+        ]),
+        Change,
+      ),
+    ),
+    [
+      #(
+        1,
+        qcheck.map(
+          qcheck.generic_list(name(), qcheck.bounded_int(1, 5)),
+          Install,
+        ),
+      ),
+    ],
+  )
+}
+
+fn name() -> Generator(String) {
+  let assert [first, ..rest] = names
+  qcheck.from_generators(qcheck.return(first), list.map(rest, qcheck.return))
+}

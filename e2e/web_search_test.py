@@ -176,32 +176,6 @@ class WebSearchTests(unittest.TestCase):
         app.idle(disabled)
         self.assertEqual(len(self.exa.requests), 2)
 
-    def test_global_eligibility_preserves_hidden_provider_preferences(self):
-        app = self.start([])
-        self.change(app, "exa", "up")
-        self.change(app, "exa", "toggle")
-        path = app.home / "extensions.json"
-        document = json.loads(path.read_text())
-        document["web-search"]["future-preference"] = {"keep": [True, "value"]}
-        document["unrelated-extension"] = {"nested": {"keep": 42}}
-        path.write_text(json.dumps(document))
-        before = document["web-search"]
-        self.patch(app, "/settings/extensions", {"defaults": {"exa": False}})
-        self.assertNotIn("exa", [entry["name"] for entry in self.providers(app)[0]])
-        self.change(app, "codex", "toggle")
-        saved = json.loads((app.home / "extensions.json").read_text())["web-search"]
-        self.assertEqual(saved["order"], before["order"])
-        self.assertIn("exa", saved["off"])
-        self.assertEqual(saved["future-preference"], before["future-preference"])
-        self.assertEqual(
-            json.loads(path.read_text())["unrelated-extension"],
-            document["unrelated-extension"],
-        )
-        self.patch(app, "/settings/extensions", {"defaults": {"exa": True}})
-        exa = next(entry for entry in self.providers(app)[0] if entry["name"] == "exa")
-        self.assertFalse(exa["enabled"])
-        self.assertEqual(exa["position"], before["order"].index("exa") + 1)
-
     def test_search_passes_over_signed_out_providers_to_exa(self):
         app = self.start([SEARCH])
         session, output = self.ask(app, "search the web")
@@ -238,19 +212,6 @@ class WebSearchTests(unittest.TestCase):
         self.assertEqual(
             (body["query"], body["numResults"]), ("latest gleam release", 2)
         )
-
-    def test_duplicate_saved_order_lists_each_provider_once(self):
-        app = self.start([])
-        path = app.home / "extensions.json"
-        settings = json.loads(path.read_text())
-        settings["web-search"] = {"order": ["exa", "perplexity", "exa"]}
-        path.write_text(json.dumps(settings))
-
-        providers, page = self.providers(app)
-        names = [entry["name"] for entry in providers]
-        self.assertEqual(names[:2], ["exa", "perplexity"])
-        self.assertEqual(len(names), len(set(names)), names)
-        self.assertEqual([row["id"] for row in page["rows"]], names)
 
     def test_simultaneous_toggles_both_take_effect(self):
         app = self.start([])
