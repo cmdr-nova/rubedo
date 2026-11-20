@@ -87,12 +87,6 @@ class AcpClient:
                     f"adapter no longer reads stdin: {error}\n{self.stderr()}"
                 ) from error
 
-    def write_fragmented(self, data: bytes, size: int, pause: float = 0.02) -> None:
-        """Write raw bytes in pieces, so the adapter reads a partial line."""
-        for offset in range(0, len(data), size):
-            self.write(data[offset : offset + size])
-            time.sleep(pause)
-
     def expect(self, request_id: Any) -> None:
         """Mark where a response to ``request_id`` may start, before it is sent."""
         with self._cond:
@@ -104,9 +98,8 @@ class AcpClient:
         params: Any = None,
         *,
         id: Any = None,
-        fragment: int = 0,
     ) -> Any:
-        """Send a request and return its id. ``fragment`` splits the write."""
+        """Send a request and return its id."""
         if id is None:
             id = next(self._ids)
         message: dict[str, Any] = {"jsonrpc": "2.0", "id": id, "method": method}
@@ -114,10 +107,7 @@ class AcpClient:
             message["params"] = params
         data = json.dumps(message).encode() + b"\n"
         self.expect(id)
-        if fragment:
-            self.write_fragmented(data, fragment)
-        else:
-            self.write(data)
+        self.write(data)
         return id
 
     def notify(self, method: str, params: Any = None) -> None:

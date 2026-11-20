@@ -206,6 +206,13 @@ func TestParseSetupAcceptsNullMCPServers(t *testing.T) {
 		if _, refusal := parseSetup(request{Method: name, Params: params}); refusal != nil {
 			t.Fatalf("%s rejected null mcpServers: %v", name, refusal)
 		}
+		// A relative cwd is refused before any session exists.
+		for _, cwd := range []string{"relative/project", "", "./x", "~/x"} {
+			params := json.RawMessage(`{"cwd":"` + cwd + `","mcpServers":[]}`)
+			if _, refusal := parseSetup(request{Method: name, Params: params}); refusal == nil || refusal.Code != -32602 {
+				t.Fatalf("%s accepted cwd %q: %v", name, cwd, refusal)
+			}
+		}
 	}
 }
 

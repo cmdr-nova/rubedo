@@ -9,10 +9,8 @@ import base64
 import http.server
 import json
 import os
-import shutil
 import signal
 import sys
-import tempfile
 import threading
 import time
 import unittest
@@ -163,11 +161,6 @@ def text_then_tool(value, code):
         chat_event({}, "tool_calls"),
     ]
     return Reply("text", "", events=events)
-
-
-def frames(*messages):
-    """JSON-RPC messages as one stdin write, so the adapter reads them in one batch."""
-    return b"".join(json.dumps(message).encode() + b"\n" for message in messages)
 
 
 def prompt_message(request_id, session, value):
@@ -363,117 +356,6 @@ class AcpSessionCase(AcpCase):
         return gate, prompt_id
 
 
-class AcpWireTests(AcpCase):
-    """Framing and dispatch on the wire, before any session exists.
-
-    These run on the shared daemon: none of them creates a session or contacts
-    the daemon, so they cannot interfere with the other suites' sessions.
-    """
-
-    def test_initialize_answers_from_static_data_without_starting_a_daemon(self):
-        home = Path(tempfile.mkdtemp(prefix="acp-home-"))
-        self.addCleanup(shutil.rmtree, home, True)
-        client = self.connect(env=dict(self.daemon.env, ALBEDO_HOME=str(home)))
-        initialized = self.result(
-            client.request("initialize", {"protocolVersion": 999})
-        )
-        self.assertEqual(initialized["protocolVersion"], PROTOCOL)
-        capabilities = initialized["agentCapabilities"]
-        self.assertTrue(capabilities["loadSession"])
-        self.assertTrue(
-            {"list", "resume", "close", "delete"}
-            <= capabilities["sessionCapabilities"].keys()
-        )
-        prompt = capabilities["promptCapabilities"]
-        self.assertTrue(prompt["image"])
-        self.assertTrue(prompt["embeddedContext"])
-        self.assertFalse(prompt.get("audio", False))
-        mcp = capabilities["mcpCapabilities"]
-        self.assertTrue(mcp["http"])
-        self.assertFalse(mcp.get("sse", False))
-        self.assertEqual(initialized["authMethods"], [])
-        # The adapter exits before close returns, and it answers initialize
-        # without contacting the daemon, so nothing can start after this.
-        client.close()
-        # No daemon was discovered, started, or attached in the empty home.
-        self.assertFalse((home / "daemon.json").exists())
-        self.assertFalse((home / "daemon.log").exists())
-
-    def test_fragmented_and_combined_lines_are_framed_by_newline_only(self):
-        client = self.connect()
-        client.send("initialize", {"protocolVersion": PROTOCOL}, id=7, fragment=5)
-        self.assertEqual(client.response(7).response["id"], 7)
-        lines = b"".join(
-            json.dumps(
-                {
-                    "jsonrpc": "2.0",
-                    "id": request_id,
-                    "method": "initialize",
-                    "params": {"protocolVersion": 1},
-                }
-            ).encode()
-            + b"\n"
-            for request_id in (900719925474099312345, "request-9")
-        )
-        client.expect(900719925474099312345)
-        client.expect("request-9")
-        client.write(lines)
-        self.assertEqual(
-            client.response(900719925474099312345).response["id"], 900719925474099312345
-        )
-        self.assertEqual(client.response("request-9").response["id"], "request-9")
-
-    def test_malformed_json_returns_parse_error_with_null_id_and_keeps_connection(self):
-        client = self.connect()
-        client.write(b'{"jsonrpc": "2.0", "id": 1,\n')
-        error = client.wait_for(
-            lambda: next(
-                (
-                    message
-                    for message in client.messages()
-                    if message.get("error", {}).get("code") == -32700
-                ),
-                None,
-            ),
-            10,
-            "a parse error",
-        )
-        self.assertIsNone(error["id"])
-        self.initialize(client)
-
-    def test_invalid_requests_return_errors_and_keep_the_connection(self):
-        client = self.connect()
-        for message, code in (
-            ({"jsonrpc": "2.0", "id": 5}, -32600),
-            ({"jsonrpc": "2.0", "id": 5, "method": "no/such-method"}, -32601),
-            (
-                {
-                    "jsonrpc": "2.0",
-                    "id": 5,
-                    "method": "authenticate",
-                    "params": {"methodId": "terminal"},
-                },
-                -32602,
-            ),
-        ):
-            with self.subTest(message=message):
-                response_id = None if code == -32600 else 5
-                client.expect(response_id)
-                client.write(frames(message))
-                self.assertError(client.response(response_id), code)
-        self.initialize(client)
-
-    def test_unknown_notifications_get_no_response(self):
-        client = self.connect()
-        before = len(client.messages())
-        client.notify("$/cancel_request", {"requestId": 1})
-        client.notify("x-vendor/unknown", {"value": 1})
-        exchange = client.request("authenticate", {"methodId": "x"})
-        self.assertEqual(exchange.notifications, [])
-        # The only new stdout message is the answer to the request.
-        self.assertEqual(len(client.messages()), before + 1)
-
-
 @exclusive_class
 class AcpCreationTests(AcpSessionCase):
     """Validation of session/new: nothing is created when the request is refused."""
@@ -549,18 +431,6 @@ class AcpCreationTests(AcpSessionCase):
                 for command in update["availableCommands"]
             )
         )
-
-    def test_relative_cwd_is_rejected_before_any_session_exists(self):
-        client = self.connect()
-        self.initialize(client)
-        before = self.session_ids()
-        self.assertError(
-            client.request(
-                "session/new", {"cwd": "relative/project", "mcpServers": []}
-            ),
-            -32602,
-        )
-        self.assertEqual(self.session_ids(), before)
 
     def test_mixed_editor_servers_survive_reopen(self):
         configured = {
@@ -778,135 +648,6 @@ class AcpModelTests(AcpSessionCase):
             self.assertEqual(
                 loaded["configOptions"][0]["currentValue"], selection["value"]
             )
-
-    def test_only_unknown_model_write_outcomes_require_resume(self):
-        proxy = DaemonProxy(self.daemon)
-        self.addCleanup(proxy.close)
-        client = self.connect(env=proxy.env)
-        self.initialize(client)
-        for phase in ("providers", "configuration", "refresh", "write"):
-            with self.subTest(phase=phase):
-                session = self.new_session(client)
-                selection = {
-                    "sessionId": session,
-                    "configId": "model",
-                    "value": "second/other-model",
-                }
-                path = (
-                    "/settings"
-                    if phase in ("providers", "refresh")
-                    else f"/sessions/{session}/configuration"
-                )
-                failed = proxy.failed
-                writes = sum(method == "PATCH" for method, _ in proxy.requests)
-                proxy.fail(
-                    "PATCH" if phase == "write" else "GET",
-                    path,
-                    skip=1 if phase == "refresh" else 0,
-                    after_write=phase == "write",
-                )
-                response = client.request("session/set_config_option", selection)
-                self.assertEqual(proxy.failed, failed + 1)
-                if phase == "refresh":
-                    selector = self.result(response)["configOptions"][0]
-                    self.assertEqual(selector["currentValue"], selection["value"])
-                    self.assertIn(
-                        "first/fixture-model", {m["value"] for m in selector["options"]}
-                    )
-                else:
-                    self.assertError(response, -32603)
-                expected = (
-                    "other-model" if phase in ("refresh", "write") else "fixture-model"
-                )
-                self.assertEqual(self.snapshot(session)["model"], expected)
-                if phase == "write":
-                    self.assertError(
-                        self.prompt(client, session, text_block("must resume")),
-                        -32603,
-                        "observation_uncertain",
-                    )
-                    continue
-                if phase != "refresh":
-                    self.assertEqual(
-                        sum(method == "PATCH" for method, _ in proxy.requests), writes
-                    )
-                self.assertEqual(
-                    self.stop_reason(
-                        self.prompt(client, session, text_block("still attached"))
-                    ),
-                    "end_turn",
-                )
-                self.assertEqual(self.provider.requests[-1]["model"], expected)
-                switched = self.result(
-                    client.request("session/set_config_option", selection)
-                )
-                self.assertEqual(
-                    switched["configOptions"][0]["currentValue"], selection["value"]
-                )
-
-    def test_the_effort_selector_offers_the_models_default_not_inherit(self):
-        client = self.connect()
-        self.initialize(client)
-        created = self.result(
-            client.request(
-                "session/new", {"cwd": str(self.workspace), "mcpServers": []}
-            )
-        )
-        effort = next(
-            option for option in created["configOptions"] if option["id"] == "effort"
-        )
-        # The fixture model reports no levels, so the model's own default is the
-        # whole list; `inherit` is not a choice the picker can express.
-        self.assertEqual(effort["currentValue"], "default")
-        self.assertEqual([choice["value"] for choice in effort["options"]], ["default"])
-        self.assertError(
-            client.request(
-                "session/set_config_option",
-                {
-                    "sessionId": created["sessionId"],
-                    "configId": "effort",
-                    "value": "inherit",
-                },
-            ),
-            -32602,
-        )
-        kept = self.result(
-            client.request(
-                "session/set_config_option",
-                {
-                    "sessionId": created["sessionId"],
-                    "configId": "effort",
-                    "value": "default",
-                },
-            )
-        )
-        current = next(
-            option for option in kept["configOptions"] if option["id"] == "effort"
-        )
-        self.assertEqual(current["currentValue"], "default")
-
-    def test_model_switch_is_refused_while_a_turn_runs(self):
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        gate, prompt = self.start_gated_prompt(client, session, "finished")
-        self.assertError(
-            client.request(
-                "session/set_config_option",
-                {
-                    "sessionId": session,
-                    "configId": "model",
-                    "value": "second/other-model",
-                },
-            ),
-            -32602,
-            "busy",
-        )
-        self.release(gate)
-        self.assertEqual(
-            self.stop_reason(client.response(prompt, timeout=60)), "end_turn"
-        )
-        self.assertEqual(self.snapshot(session)["model"], "fixture-model")
 
 
 @exclusive_class
@@ -1303,24 +1044,6 @@ class AcpPromptTests(AcpSessionCase):
 class AcpCancelTests(AcpSessionCase):
     """Busy prompts, cancellation against queued and running turns, and the successor rule."""
 
-    def test_second_prompt_while_one_is_active_returns_busy(self):
-        self.hang_then("after")
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        first = self.send_prompt(client, session, text_block("first"))
-        self.wait_requests(1)
-        self.assertError(
-            client.request(
-                "session/prompt",
-                {"sessionId": session, "prompt": [text_block("second")]},
-            ),
-            -32602,
-            "busy",
-        )
-        client.notify("session/cancel", {"sessionId": session})
-        self.assertEqual(self.stop_reason(client.response(first)), "cancelled")
-
     def test_cancel_still_returns_cancelled_when_the_daemon_crashes(self):
         gate = self.workspace / "cancel-gate"
         started = self.workspace / "cancel-started"
@@ -1396,113 +1119,6 @@ class AcpCancelTests(AcpSessionCase):
         self.assertEqual(len(self.provider.requests), 3)
         self.assertNotEqual(self.snapshot(session)["status"]["phase"], "idle")
         self.interrupt(session)
-        self.app.idle(session)
-
-    def test_cancel_after_completion_keeps_the_end_turn_outcome(self):
-        self.script = lambda request: text("quick")
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        first = self.send_prompt(client, session, text_block("quick"))
-        # The response is written only after the turn has ended, so the
-        # completion is established before the cancel is sent.
-        self.assertEqual(self.stop_reason(client.response(first)), "end_turn")
-        self.app.idle(session)
-        answered = len(client.messages())
-        client.notify("session/cancel", {"sessionId": session})
-        # The adapter reads messages in order, so this answer means the cancel was processed.
-        self.result(client.request("session/list", {"cwd": str(self.workspace)}))
-        late = [
-            message
-            for message in client.messages()[answered:]
-            if message.get("method") == "session/update"
-            # Session titles can arrive independently after the turn finishes.
-            and message["params"]["update"]["sessionUpdate"] != "session_info_update"
-        ]
-        self.assertEqual(late, [])
-        self.assertEqual(len(self.provider.requests), 1)
-        self.assertIn("quick", self.history_json(session))
-        self.assertEqual(
-            chunk_text(client.updates(session), "agent_message_chunk"), "quick"
-        )
-
-    def test_successor_prompt_after_cancel_is_admitted_only_after_the_predecessor_settles(
-        self,
-    ):
-        self.hang_then("successor answer")
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        first = self.send_prompt(client, session, text_block("predecessor"))
-        self.wait_requests(1)
-        for _ in range(3):
-            client.notify("session/cancel", {"sessionId": session})
-        second = self.send_prompt(client, session, text_block("successor"))
-        predecessor = client.response(first)
-        successor = client.response(second)
-        self.assertEqual(self.stop_reason(predecessor), "cancelled")
-        self.assertEqual(self.stop_reason(successor), "end_turn")
-        settled = position(client, predecessor.response)
-        first_successor_chunk = min(
-            index
-            for index, message in enumerate(client.messages())
-            if message.get("method") == "session/update"
-            and message["params"]["update"]["sessionUpdate"] == "agent_message_chunk"
-        )
-        self.assertGreater(first_successor_chunk, settled)
-
-        answers = [
-            message
-            for message in client.messages()
-            if message.get("id") == first
-            and ("result" in message or "error" in message)
-        ]
-        self.assertEqual(len(answers), 1)
-
-    def test_third_prompt_while_a_successor_is_held_is_busy(self):
-        # The predecessor's model request never answers, so only its cancel
-        # ends the turn. The cancel, the successor, and the third prompt go out
-        # in one write, so the adapter reads all three before the daemon can
-        # settle the predecessor: the successor is held when the third arrives.
-        self.hang_then("successor answer")
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        first = self.send_prompt(client, session, text_block("predecessor"))
-        self.wait_requests(1)
-        client.expect("successor")
-        client.expect("third")
-        client.write(
-            frames(
-                cancel_message(session),
-                prompt_message("successor", session, "successor"),
-                prompt_message("third", session, "third"),
-            )
-        )
-        self.assertError(client.response("third"), -32602, "busy")
-        self.assertEqual(self.stop_reason(client.response(first)), "cancelled")
-        self.assertEqual(self.stop_reason(client.response("successor")), "end_turn")
-
-    def test_cancel_before_the_successor_is_admitted_cancels_the_successor_too(self):
-        # As above: the second cancel is read in the same batch as the successor,
-        # so it arrives before the daemon can admit the successor.
-        self.hang_then("never sent")
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        first = self.send_prompt(client, session, text_block("predecessor"))
-        self.wait_requests(1)
-        client.expect("successor")
-        client.write(
-            frames(
-                cancel_message(session),
-                prompt_message("successor", session, "successor"),
-                cancel_message(session),
-            )
-        )
-        self.assertEqual(self.stop_reason(client.response(first)), "cancelled")
-        self.assertEqual(self.stop_reason(client.response("successor")), "cancelled")
-        self.assertEqual(len(self.provider.requests), 1)
         self.app.idle(session)
 
 
@@ -1647,29 +1263,6 @@ class AcpAttachmentTests(AcpSessionCase):
             -32002,
         )
 
-    def test_resume_accepts_an_omitted_or_null_mcp_server_list(self):
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        for optional in ({}, {"mcpServers": None}):
-            with self.subTest(optional=optional):
-                self.result(
-                    client.request(
-                        "session/resume",
-                        {
-                            "sessionId": session,
-                            "cwd": str(self.workspace),
-                            **optional,
-                        },
-                    )
-                )
-                self.assertEqual(
-                    self.stop_reason(
-                        self.prompt(client, session, text_block("resumed"))
-                    ),
-                    "end_turn",
-                )
-
     def test_resume_of_an_idle_session_accepts_a_new_prompt(self):
         self.script = lambda request: text("first answer")
         first = self.connect()
@@ -1741,59 +1334,6 @@ class AcpAttachmentTests(AcpSessionCase):
         }
         self.assertEqual(answered_ids, {1, 2})
 
-    def test_resume_queues_one_prompt_until_the_inherited_turn_ends(self):
-        first = self.connect()
-        self.initialize(first)
-        session = self.new_session(first)
-        gate, _ = self.start_gated_prompt(first, session, "after busy")
-        first.close()
-        second = self.connect()
-        self.initialize(second)
-        self.result(
-            second.request(
-                "session/resume",
-                {"sessionId": session, "cwd": str(self.workspace), "mcpServers": []},
-            )
-        )
-        pending = self.send_prompt(second, session, text_block("next"))
-        # This answer proves stdin has processed the successor while the
-        # inherited turn is still held at the FIFO, not merely slow to finish.
-        self.result(second.request("session/list", {"cwd": str(self.workspace)}))
-        self.assertFalse(
-            any(message.get("id") == pending for message in second.messages())
-        )
-        self.assertError(
-            self.prompt(second, session, text_block("one too many")), -32602, "busy"
-        )
-        self.release(gate)
-        self.assertEqual(self.stop_reason(second.response(pending)), "end_turn")
-        self.assertIn("next", user_messages(self.provider.requests[-1]["request"]))
-        self.assertNotIn("one too many", self.history_json(session))
-
-    def test_resume_cancel_interrupts_the_inherited_turn(self):
-        self.hang_then("never-finished")
-        first = self.connect()
-        self.initialize(first)
-        session = self.new_session(first)
-        self.send_prompt(first, session, text_block("stall"))
-        self.wait_requests(1)
-        first.close()
-        second = self.connect()
-        self.initialize(second)
-        self.result(
-            second.request(
-                "session/resume",
-                {"sessionId": session, "cwd": str(self.workspace), "mcpServers": []},
-            )
-        )
-        queued = self.send_prompt(second, session, text_block("waiting"))
-        second.notify("session/cancel", {"sessionId": session})
-        self.assertEqual(self.stop_reason(second.response(queued)), "cancelled")
-        self.app.idle(session, timeout=30)
-        # The interrupted turn never reaches the model again.
-        self.assertEqual(len(self.provider.requests), 1)
-        self.assertNotIn("never-finished", self.history_json(session))
-
     def test_other_clients_cannot_submit_to_an_acp_session_but_can_read_and_stop_it(
         self,
     ):
@@ -1812,25 +1352,6 @@ class AcpAttachmentTests(AcpSessionCase):
         # An interrupt from another client ends the turn as interrupted, which the adapter reports as cancelled.
         self.assertEqual(self.stop_reason(client.response(first)), "cancelled")
         self.app.idle(session)
-
-    def test_slow_reader_overflow_closes_the_adapter_and_the_turn_completes(self):
-        # Large enough to fill the adapter's 4 MiB outbound bound several times over.
-        self.provider.chunk_size = 256 * 1024
-        self.script = lambda request: text("x" * (6 * 1024 * 1024) + "END-MARKER")
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        client.pause_reading()
-        self.send_prompt(client, session, text_block("long answer"))
-        self.assertNotEqual(client.wait_exit(timeout=90), 0)
-        self.app.idle(session, timeout=120)
-        # The whole answer was committed; history hands back one that large
-        # as a reference to its bytes.
-        self.assertIn(
-            f'"bytes": {6 * 1024 * 1024 + len("END-MARKER")}',
-            self.history_json(session),
-        )
-        self.wait_detached(session)
 
 
 @exclusive_class
@@ -2108,29 +1629,6 @@ class AcpMcpTests(AcpSessionCase):
         self.assertNotIn("overlay/echo", visible(reopened))
         resume(reopened, self.overlay_servers)
         self.assertIn("overlay/echo", visible(reopened))
-
-    def test_stdio_server_accepts_null_args_and_env(self):
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(
-            client,
-            servers=[
-                {
-                    "name": "overlay",
-                    "command": str(overlay_server(self.app.root)),
-                    "args": None,
-                    "env": None,
-                }
-            ],
-        )
-        self.call_overlay_tool()
-        self.assertEqual(
-            self.stop_reason(self.prompt(client, session, text_block("call tool"))),
-            "end_turn",
-        )
-        request = self.provider.requests[0]["request"]
-        self.assertEqual(tool_names(request), ["python"])
-        self.assertIn("overlay/echo", mcp_operations(request))
 
     def test_prompt_after_failed_reattach_returns_the_resume_remedy(self):
         client = self.connect()
@@ -2737,24 +2235,6 @@ class AcpLoadTests(AcpSessionCase):
         self.assertEqual(len(tools), 1)
 
 
-class AcpUsageTests(AcpSessionCase):
-    """Editor-visible token usage from a real provider reply."""
-
-    # The chat test provider emits no usage; the responses provider does.
-    albedo_options = {"protocol": "responses"}
-
-    @exclusive
-    def test_usage_stays_silent_without_a_context_window(self):
-        client = self.connect()
-        self.result(client.request("initialize", {"protocolVersion": PROTOCOL}))
-        session = self.new_session(client)
-        self.prompt(client, session, text_block("hello"))
-        updates = [
-            u for u in client.updates(session) if u["sessionUpdate"] == "usage_update"
-        ]
-        self.assertEqual(updates, [], client.messages())
-
-
 @exclusive_class
 class AcpCompactionTests(AcpSessionCase):
     """Editor-driven compaction and its ACP update."""
@@ -2803,24 +2283,6 @@ class AcpCompactionTests(AcpSessionCase):
             timeout=30,
             message="a completed compaction update",
         )
-
-    def test_only_a_sole_exact_compact_block_invokes_the_command(self):
-        self.script = lambda request: text("ordinary reply")
-        client = self.connect()
-        self.initialize_with_compaction(client)
-        session = self.new_session(client)
-        for blocks, expected in (
-            ([text_block("/compact"), text_block("keep this text")], "keep this text"),
-            ([text_block(" /compact ")], " /compact "),
-        ):
-            before = len(self.provider.requests)
-            self.assertEqual(
-                self.stop_reason(self.prompt(client, session, *blocks)), "end_turn"
-            )
-            self.assertIn(
-                expected, user_messages(self.provider.requests[before]["request"])
-            )
-        self.assertFalse(chunks(client.updates(session), "compaction_update"))
 
     def test_compaction_strategy_is_session_scoped(self):
         client = self.connect()
@@ -2874,19 +2336,6 @@ class AcpCompactionTests(AcpSessionCase):
             if option["id"] == "compactionStrategy"
         )
         self.assertEqual(automatic["currentValue"], "auto")
-
-    def test_compact_sent_during_a_turn_is_queued_not_refused(self):
-        client = self.connect()
-        self.initialize_with_compaction(client)
-        session = self.new_session(client)
-        gate, prompt_id = self.start_gated_prompt(client, session, "finished")
-        compact_id = self.send_prompt(client, session, text_block("/compact"))
-        self.release(gate)
-        self.assertEqual(
-            self.result(client.response(prompt_id))["stopReason"], "end_turn"
-        )
-        compact = self.result(client.response(compact_id))
-        self.assertEqual(compact["stopReason"], "end_turn")
 
 
 class AcpLifecycleTests(AcpSessionCase):

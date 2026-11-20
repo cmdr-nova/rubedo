@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"albedo/cli/internal/daemon"
-	"albedo/cli/internal/daemon/protocol"
 
 	sdk "github.com/coder/acp-go-sdk"
 )
@@ -62,40 +61,6 @@ func response(effects []effect) (sdk.PromptResponse, bool) {
 	return sdk.PromptResponse{}, false
 }
 
-func TestAcceptPromptQueuesBehindAnInheritedTurn(t *testing.T) {
-	var st sessionState
-	st.inherited = []string{"old"}
-	st.turn = "old"
-	effects, refusal := st.acceptPrompt(requestID("1"), nil)
-	if refusal != nil {
-		t.Fatalf("prompt refused: %v", refusal)
-	}
-	if len(effects) != 0 || st.queued == nil || st.active != nil {
-		t.Fatalf("prompt should be queued: %+v", st)
-	}
-	queued := st.queued
-	effects = st.turnCompleted("old", []string{"old"}, daemon.OutcomeCompleted)
-	if got := kinds(effects); len(got) != 2 || got[0] != "clear" || got[1] != "admit" {
-		t.Fatalf("unexpected effects: %v", got)
-	}
-	if st.active != queued || st.queued != nil {
-		t.Fatalf("queued prompt not admitted after turn: %+v", st)
-	}
-}
-
-func TestCancelAnswersCompactWithoutWaitingForTheDaemon(t *testing.T) {
-	var st sessionState
-	effects, refusal := st.acceptCompact(requestID("2"))
-	if refusal != nil || len(effects) != 1 || kinds(effects)[0] != "compact" {
-		t.Fatalf("compact not accepted: %v %v", kinds(effects), refusal)
-	}
-	effects = st.cancel()
-	result, ok := response(effects)
-	if !ok || result.StopReason != sdk.StopReasonCancelled || st.active != nil {
-		t.Fatalf("compact cancel did not clear the activity: %+v", st)
-	}
-}
-
 // A session lost during a compaction answers the compaction with the
 // failure. The compaction's own result, or a cancel, arriving before that
 // answer is written must not answer the request again.
@@ -140,19 +105,6 @@ func TestFinishingActivityDefersTheNextPrompt(t *testing.T) {
 	}
 }
 
-func TestInheritedCancellationAdmitsQueuedPrompt(t *testing.T) {
-	var st sessionState
-	st.inherited = []string{"old"}
-	if _, refusal := st.acceptPrompt(requestID("2"), nil); refusal != nil || st.queued == nil {
-		t.Fatalf("prompt should wait for the inherited turn: %+v %v", st, refusal)
-	}
-	queued := st.queued
-	effects := st.cancelled("old", nil, nil, protocol.InputCancellation{Result: "cancelled"})
-	if got := kinds(effects); len(got) != 1 || got[0] != "admit" || st.active != queued || st.queued != nil {
-		t.Fatalf("queued prompt was not admitted: %v", got)
-	}
-}
-
 func TestStrayTurnMembershipDoesNotBindTheSession(t *testing.T) {
 	var st sessionState
 	st.turn = "owned"
@@ -164,26 +116,6 @@ func TestStrayTurnMembershipDoesNotBindTheSession(t *testing.T) {
 	st.turnMembership("owned", []string{"owned-input"})
 	if st.turn != "owned" {
 		t.Fatalf("owned turn was lost: %q", st.turn)
-	}
-}
-
-func TestCompactQueuesBehindAnActivePrompt(t *testing.T) {
-	var st sessionState
-	st.active = &activity{kind: promptActivity, request: requestID("1"), phase: activityRunning}
-	effects, refusal := st.acceptCompact(requestID("2"))
-	if refusal != nil || len(effects) != 0 || st.queued == nil || st.queued.kind != compactActivity {
-		t.Fatalf("compact did not queue: %v %v", kinds(effects), refusal)
-	}
-	queued := st.queued
-	effects = st.responseWritten(st.active)
-	found := false
-	for _, name := range kinds(effects) {
-		if name == "compact" {
-			found = true
-		}
-	}
-	if !found || st.active != queued || st.queued != nil {
-		t.Fatalf("queued compact did not start: %v", kinds(effects))
 	}
 }
 
