@@ -1,0 +1,12 @@
+{
+  "providers": {
+    "fixture": {
+      "extension": "openai",
+      "baseUrl": "http://127.0.0.1:9/v1",
+      "apiKey": "fixture-key",
+      "model": "fixture-model",
+      "protocol": "chat_completions"
+    }
+  },
+  "active": "fixture"
+}

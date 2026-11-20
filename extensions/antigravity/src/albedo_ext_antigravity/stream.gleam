@@ -225,8 +225,21 @@ fn calls(blocks: List(Block)) -> List(types.ToolCall) {
 }
 
 fn finish(state: State) -> Result(types.Turn, types.Error) {
-  let blocks = list.reverse(state.blocks)
-  let calls = calls(state.blocks)
+  // The loop executes any nonempty tool_calls regardless of finish. A reply
+  // stopped for its token limit, a filter, or a failure never finished its
+  // calls, so neither they nor their parts are published or replayed.
+  let published = case state.finish {
+    None | Some("STOP") -> state.blocks
+    Some(_) ->
+      list.filter(state.blocks, fn(block) {
+        case block {
+          Call(..) -> False
+          _ -> True
+        }
+      })
+  }
+  let blocks = list.reverse(published)
+  let calls = calls(published)
   case blocks, state.finish {
     // An empty body is a failed attempt the loop may retry, not an answer.
     [], None -> Error(types.UnexpectedEnd)

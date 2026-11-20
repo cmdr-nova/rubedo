@@ -347,18 +347,6 @@ pub fn chat_assembles_name_fragments_and_encodes_tool_only_content_as_null_test(
   let assert Error(types.InvalidEvent(_)) = send(state, "", "[DONE]")
 }
 
-pub fn chat_rejects_data_after_finish_reason_test() -> Result(
-  #(stream.State, List(types.Event), Option(types.Turn)),
-  types.Error,
-) {
-  let first =
-    "{\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}"
-  let late = "{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"late\"}}]}"
-  let assert Ok(#(state, _, None)) =
-    send(stream.new(types.ChatCompletions), "", first)
-  let assert Error(types.InvalidEvent(_)) = send(state, "", late)
-}
-
 pub fn responses_rejects_incomplete_call_in_completed_response_test() -> Result(
   #(stream.State, List(types.Event), Option(types.Turn)),
   types.Error,

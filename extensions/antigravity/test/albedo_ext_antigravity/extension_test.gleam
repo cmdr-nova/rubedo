@@ -456,6 +456,29 @@ pub fn a_stream_reports_usage_before_it_fails_test() -> Nil {
   Nil
 }
 
+/// The loop runs any calls a turn carries. A reply cut at its token limit or
+/// stopped by a safety filter never finished its calls, so none is published,
+/// and none is replayed without its result.
+pub fn a_limited_or_filtered_reply_publishes_no_calls_test() -> Nil {
+  list.each(["MAX_TOKENS", "SAFETY", "MALFORMED_FUNCTION_CALL"], fn(reason) {
+    let payload =
+      chunk(
+        "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"running it\"},{\"functionCall\":{\"name\":\"bash\",\"args\":{\"command\":\"rm\"}}}]},\"finishReason\":\""
+        <> reason
+        <> "\"}]}",
+      )
+    let #(outcome, _) = reduce(gemini, [payload])
+    let assert Ok(turn) = outcome
+    assert turn.tool_calls == []
+    assert turn.finish != types.ToolCalls
+    let assert [item] = turn.output
+    let replayed = json.to_string(types.replay_json(item))
+    assert !string.contains(replayed, "functionCall")
+    assert !string.contains(replayed, "tool_calls")
+    assert string.contains(replayed, "running it")
+  })
+}
+
 pub fn stream_maps_multiple_calls_to_their_emitted_output_indices_test() -> Nil {
   let payload =
     chunk(

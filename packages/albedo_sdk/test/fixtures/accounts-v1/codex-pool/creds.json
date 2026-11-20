@@ -1,0 +1,14 @@
+{
+  "accounts": {
+    "openai-codex": [
+      {
+        "type": "oauth",
+        "access": "one"
+      },
+      {
+        "type": "oauth",
+        "access": "two"
+      }
+    ]
+  }
+}

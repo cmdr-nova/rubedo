@@ -1,0 +1,34 @@
+{
+  "accounts": {
+    "openai-codex": [
+      {
+        "type": "oauth",
+        "access": "one"
+      },
+      {
+        "type": "oauth",
+        "access": "two",
+        "_albedo_account_id": "codex-two"
+      }
+    ],
+    "anthropic": {
+      "type": "oauth",
+      "access": "claude"
+    },
+    "opencode-go": [
+      {
+        "type": "oauth",
+        "access": "go-oauth"
+      },
+      {
+        "key": "legacy-go",
+        "limitedUntil": 123
+      }
+    ]
+  },
+  "providers": {
+    "fixture": {
+      "apiKey": "older-key"
+    }
+  }
+}
