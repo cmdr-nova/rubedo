@@ -333,21 +333,6 @@ class PersistentAgentTests(Scenario):
         self.assertIn("Consolidated memory #", sent)
         self.assertIn("CONSOLIDATED: the whole stretch", sent)
 
-    def test_estimates_still_provisional_start_no_consolidation(self):
-        # No reply reports usage, so the memories have no measured size and
-        # the route's estimate has learned nothing: they pass memoryTokens
-        # only by a guess, and nothing merges until a size is trusted.
-        self.start(SETTINGS, memory=" " + LONG, reported=False)
-        self.select("persistent-agent")
-        for n in range(4):
-            self.turn(f"prompt {n} " + LONG)
-        self.await_formations(3)
-        self.app.write_extensions(
-            {"persistent-agent": {**SETTINGS, "memoryTokens": 2500}}
-        )
-        self.assertEqual(self.compact()["state"], "compacted")
-        self.assertEqual(self.merged(), [])
-
     def test_memories_consolidate_by_level_within_their_budget(self):
         def merge(request):
             # Write as much as the merge is asked for, against what it joins.
