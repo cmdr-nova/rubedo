@@ -2,6 +2,7 @@
 //// offers a move, the move itself (`transfer/moves.gleam` drives it), and the
 //// protocol a target answers to a source's preflight.
 
+import albedo/http/http_acp
 import albedo/http/http_api
 import albedo/http/http_transfers
 import albedo/refusal
@@ -128,6 +129,9 @@ pub fn start(
   req: request.Request(BitArray),
 ) -> response.Response(mist.ResponseData) {
   http_api.answer({
+    // Moving an editor-owned session takes it from the editor, so only the
+    // attachment holder may, as for its configuration.
+    use _ <- result.try(http_acp.guard_unless_holder(registry, session, req))
     use #(id, target, profiles) <- result.try(
       sdk_http_api.body(req, ["transfer_id", "target", "profiles"], {
         use id <- decode.field("transfer_id", decode.string)

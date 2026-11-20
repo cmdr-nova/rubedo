@@ -167,9 +167,10 @@ The session actor checks the attachment token when authorizing ACP cancellation.
 A missing or lost attachment returns `attachment_lost`. An enabled overlay that
 must be restored returns `overlay_reattach_required`. A failed reload can return
 `overlay_installed_reload_failed`. The attachment holder may also compact its
-own session through the compaction route and set its fast mode, which changes
-what its turns cost. A client without a token still gets `acp_owned`; a wrong
-token gets `attachment_lost`. See
+own session through the compaction route, set its fast mode, which changes what
+its turns cost, and move it to another daemon, which takes it from the editor. A
+client without a token still gets `acp_owned`; a wrong token gets
+`attachment_lost`. See
 [`acp_session.gleam`](../apps/albedo/src/albedo/acp/acp_session.gleam).
 
 ## MCP overlays

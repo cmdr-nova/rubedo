@@ -392,6 +392,30 @@ class AcpAttachmentTest(unittest.TestCase):
         with patch(editor.headers()) as response:
             self.assertEqual(response.status, 200)
 
+    def test_moving_an_editor_session_belongs_to_the_editor(self):
+        # A move takes the session away from the editor attached to it.
+        editor, stranger = AcpClient(self.app), AcpClient(self.app)
+        session_id, _ = editor.create()
+
+        def move(headers, target="host:/srv/albedo"):
+            return self.app.api(
+                f"/sessions/{session_id}/move",
+                {"transfer_id": operation_id(), "target": target},
+                method="POST",
+                headers=headers,
+            )
+
+        refused(self, lambda: move({}), 409, "acp_owned")
+        refused(self, lambda: move(stranger.headers()), 409, "attachment_lost")
+        # The holder passes the ownership check and meets the move's own
+        # validation, here of a target that names no host.
+        refused(
+            self,
+            lambda: move(editor.headers(), target="no-host"),
+            400,
+            "invalid_request",
+        )
+
     def test_acp_prompt_is_refused_outside_acp_sessions(self):
         editor = AcpClient(self.app)
         plain = self.app.session()

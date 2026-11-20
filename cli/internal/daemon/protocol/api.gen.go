@@ -7087,7 +7087,7 @@ type ClientInterface interface {
 
 	// MoveSessionToDaemonWithBody Move a session and its same-workspace descendants to another host's daemon
 	//
-	// The source daemon drives the move to the end whether or not the client stays, and a restart resumes it from its state. A repeat with the same transfer id and target answers the move as it stands. Once active the sessions here are marked moved and refuse new input (409 session_moved).
+	// The source daemon drives the move to the end whether or not the client stays, and a restart resumes it from its state. A repeat with the same transfer id and target answers the move as it stands. Once active the sessions here are marked moved and refuse new input (409 session_moved). A move takes an ACP session from its editor, so only the attachment holder may move one; another client gets 409 `acp_owned`, and a token that no longer holds the attachment gets 409 `attachment_lost`.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -7096,7 +7096,7 @@ type ClientInterface interface {
 
 	// MoveSessionToDaemon Move a session and its same-workspace descendants to another host's daemon
 	//
-	// The source daemon drives the move to the end whether or not the client stays, and a restart resumes it from its state. A repeat with the same transfer id and target answers the move as it stands. Once active the sessions here are marked moved and refuse new input (409 session_moved).
+	// The source daemon drives the move to the end whether or not the client stays, and a restart resumes it from its state. A repeat with the same transfer id and target answers the move as it stands. Once active the sessions here are marked moved and refuse new input (409 session_moved). A move takes an ACP session from its editor, so only the attachment holder may move one; another client gets 409 `acp_owned`, and a token that no longer holds the attachment gets 409 `attachment_lost`.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -10587,7 +10587,7 @@ func (c *Client) ShakeSessionMedia(ctx context.Context, sessionID ID, body Shake
 
 // MoveSessionToDaemonWithBody Move a session and its same-workspace descendants to another host's daemon
 //
-// The source daemon drives the move to the end whether or not the client stays, and a restart resumes it from its state. A repeat with the same transfer id and target answers the move as it stands. Once active the sessions here are marked moved and refuse new input (409 session_moved).
+// The source daemon drives the move to the end whether or not the client stays, and a restart resumes it from its state. A repeat with the same transfer id and target answers the move as it stands. Once active the sessions here are marked moved and refuse new input (409 session_moved). A move takes an ACP session from its editor, so only the attachment holder may move one; another client gets 409 `acp_owned`, and a token that no longer holds the attachment gets 409 `attachment_lost`.
 //
 // Takes any type of body and a specified content type.
 //
@@ -10606,7 +10606,7 @@ func (c *Client) MoveSessionToDaemonWithBody(ctx context.Context, sessionID ID, 
 
 // MoveSessionToDaemon Move a session and its same-workspace descendants to another host's daemon
 //
-// The source daemon drives the move to the end whether or not the client stays, and a restart resumes it from its state. A repeat with the same transfer id and target answers the move as it stands. Once active the sessions here are marked moved and refuse new input (409 session_moved).
+// The source daemon drives the move to the end whether or not the client stays, and a restart resumes it from its state. A repeat with the same transfer id and target answers the move as it stands. Once active the sessions here are marked moved and refuse new input (409 session_moved). A move takes an ACP session from its editor, so only the attachment holder may move one; another client gets 409 `acp_owned`, and a token that no longer holds the attachment gets 409 `attachment_lost`.
 //
 // Takes a body of the `application/json` content type.
 //

@@ -72,7 +72,7 @@ export interface paths {
         put?: never;
         /**
          * Move a session and its same-workspace descendants to another host's daemon
-         * @description The source daemon drives the move to the end whether or not the client stays, and a restart resumes it from its state. A repeat with the same transfer id and target answers the move as it stands. Once active the sessions here are marked moved and refuse new input (409 session_moved).
+         * @description The source daemon drives the move to the end whether or not the client stays, and a restart resumes it from its state. A repeat with the same transfer id and target answers the move as it stands. Once active the sessions here are marked moved and refuse new input (409 session_moved). A move takes an ACP session from its editor, so only the attachment holder may move one; another client gets 409 `acp_owned`, and a token that no longer holds the attachment gets 409 `attachment_lost`.
          */
         post: operations["moveSessionToDaemon"];
         delete?: never;
