@@ -11,45 +11,71 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import hypothesis_profiles  # noqa: E402, F401  (loads the gate profile)
 import resources  # noqa: E402
+from hypothesis import given, strategies as st  # noqa: E402
+
+MIB = resources.MIB
+# Below this much available memory one E2E lane does not fit its budget.
+FLOOR = resources.E2E_LANE_MEMORY * 8 // 3
+
+
+def plan_or_none(cpus, memory, quota):
+    try:
+        return resources.plan(cpus, memory, quota)
+    except ValueError as error:
+        assert "available memory" in str(error)
+        return None
+
+
+# Hosts from one CPU to far past the caps, memory around the floor and up to
+# 128 GiB, and a quota that may be anything up to the host's processors.
+hosts = st.integers(1, 512).flatmap(
+    lambda cpus: st.tuples(
+        st.just(cpus),
+        st.one_of(
+            st.integers(0, 4096), st.integers(4096, 131072), st.just(FLOOR // MIB)
+        ).map(lambda mib: mib * MIB),
+        st.integers(1, cpus),
+    )
+)
 
 
 class ResourceTests(unittest.TestCase):
-    def test_big_hosts_are_capped_and_memory_reduces_all_lanes(self):
-        ordinary = resources.plan(24, 4096 * resources.MIB, 10)
-        large = resources.plan(256, 64 * 1024 * resources.MIB, 256)
-        small = resources.plan(256, 1400 * resources.MIB, 256)
+    @given(hosts, st.integers(0, 131072).map(lambda mib: mib * MIB))
+    def test_lanes_follow_memory_and_cpus_and_fit_the_budget(self, host, more):
+        cpus, memory, quota = host
+        workers = plan_or_none(cpus, memory, quota)
+        # Too little memory for one E2E lane is refused, never a zero plan.
         self.assertEqual(
-            (ordinary["shared"], ordinary["exclusive"], ordinary["go"]), (3, 6, 3)
+            workers is None, memory * 3 // 4 // 2 < resources.E2E_LANE_MEMORY
         )
-        self.assertEqual(large, resources.plan(512, 128 * 1024 * resources.MIB, 512))
+        if workers is None:
+            return
+        lanes = workers["shared"]
+        self.assertTrue(1 <= lanes <= 4)
+        self.assertLessEqual(lanes, max(1, cpus // 4))
+        self.assertEqual((workers["exclusive"], workers["go"]), (2 * lanes, lanes))
         for field in resources.FIELDS:
-            self.assertLessEqual(small[field], large[field])
-            self.assertGreaterEqual(small[field], 1)
-        with self.assertRaisesRegex(ValueError, "available memory"):
-            resources.plan(1, 0, 1)
-        self.assertLess(small["exclusive"], ordinary["exclusive"])
-
-    def test_computing_lanes_follow_the_cpu_quota_not_the_host(self):
-        # A CI runner shows the host's 10 processors but may run on 4.
-        quota = resources.plan(10, 16 * 1024 * resources.MIB, 4)
-        host = resources.plan(10, 16 * 1024 * resources.MIB, 10)
-        self.assertEqual(quota["shared"], host["shared"])
-        self.assertLessEqual(quota["gleam"], 4 * 4)
-        self.assertLessEqual(quota["build"], 4)
-        self.assertLess(quota["gleam"], host["gleam"])
-
-    def test_concurrent_reservations_fit_one_shared_budget(self):
-        for memory in (1400, 2048, 4096, 8192, 65536):
-            with self.subTest(memory=memory):
-                workers = resources.plan(256, memory * resources.MIB, 256)
-                reserved = (
-                    workers["shared"] * resources.E2E_LANE_MEMORY // resources.MIB
-                    + workers["gleam"] * 4
-                    + workers["harness"] * 32
-                    + workers["build"] * 128
-                )
-                self.assertLessEqual(reserved, memory * 3 // 4)
+            self.assertGreaterEqual(workers[field], 1)
+        # Computing lanes follow the quota; waiting E2E lanes follow the host.
+        self.assertLessEqual(workers["gleam"], 4 * quota)
+        self.assertLessEqual(workers["build"], quota)
+        host_wide = resources.plan(cpus, memory, cpus)
+        for field in ("shared", "exclusive", "go", "harness"):
+            self.assertEqual(workers[field], host_wide[field])
+        # Every reservation together fits three quarters of the memory.
+        reserved = (
+            lanes * resources.E2E_LANE_MEMORY
+            + workers["gleam"] * 4 * MIB
+            + workers["harness"] * 32 * MIB
+            + workers["build"] * 128 * MIB
+        )
+        self.assertLessEqual(reserved, memory * 3 // 4)
+        # More memory never takes a lane away.
+        richer = resources.plan(cpus, memory + more, quota)
+        for field in resources.FIELDS:
+            self.assertGreaterEqual(richer[field], workers[field])
 
     def test_a_frozen_plan_is_not_rediscovered(self):
         frozen = {name: "1" for name in resources.ENVIRONMENT}
