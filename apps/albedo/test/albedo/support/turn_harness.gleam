@@ -55,8 +55,9 @@ pub opaque type ScriptMessage {
   Next(request: types.Request, reply: Subject(Option(Reply)))
   Push(List(Reply))
   Requests(reply: Subject(List(types.Request)))
-  NextTitle(reply: Subject(Option(Reply)))
+  NextTitle(request: types.Request, reply: Subject(Option(Reply)))
   PushTitles(List(Reply))
+  TitleRequests(reply: Subject(List(types.Request)))
 }
 
 pub type Harness {
@@ -157,7 +158,7 @@ fn script_server(replies: List(Reply)) -> Subject(ScriptMessage) {
   process.spawn(fn() {
     let inbox = process.new_subject()
     process.send(ready, inbox)
-    serve(inbox, replies, [], [])
+    serve(inbox, replies, [], [], [])
   })
   let assert Ok(inbox) = process.receive(ready, 5000)
   inbox
@@ -168,37 +169,43 @@ fn serve(
   replies: List(Reply),
   requests: List(types.Request),
   titles: List(Reply),
+  asked: List(types.Request),
 ) -> Nil {
   case process.receive_forever(inbox) {
     Next(request, reply) ->
       case replies {
         [next, ..rest] -> {
           process.send(reply, Some(next))
-          serve(inbox, rest, [request, ..requests], titles)
+          serve(inbox, rest, [request, ..requests], titles, asked)
         }
         [] -> {
           process.send(reply, None)
-          serve(inbox, [], [request, ..requests], titles)
+          serve(inbox, [], [request, ..requests], titles, asked)
         }
       }
-    Push(more) -> serve(inbox, list.append(replies, more), requests, titles)
+    Push(more) ->
+      serve(inbox, list.append(replies, more), requests, titles, asked)
     Requests(reply) -> {
       process.send(reply, list.reverse(requests))
-      serve(inbox, replies, requests, titles)
+      serve(inbox, replies, requests, titles, asked)
     }
-    NextTitle(reply) ->
+    NextTitle(request, reply) ->
       case titles {
         [next, ..rest] -> {
           process.send(reply, Some(next))
-          serve(inbox, replies, requests, rest)
+          serve(inbox, replies, requests, rest, [request, ..asked])
         }
         [] -> {
           process.send(reply, None)
-          serve(inbox, replies, requests, [])
+          serve(inbox, replies, requests, [], [request, ..asked])
         }
       }
     PushTitles(more) ->
-      serve(inbox, replies, requests, list.append(titles, more))
+      serve(inbox, replies, requests, list.append(titles, more), asked)
+    TitleRequests(reply) -> {
+      process.send(reply, list.reverse(asked))
+      serve(inbox, replies, requests, titles, asked)
+    }
   }
 }
 
@@ -212,7 +219,7 @@ fn upstream(script: Subject(ScriptMessage)) -> extension.Upstream {
         // script, so a test scripts only its turns; with none pushed it is
         // "Harness title".
         True ->
-          case process.call(script, 5000, NextTitle) {
+          case process.call(script, 5000, NextTitle(request, _)) {
             Some(reply) -> Some(reply)
             None -> Some(text("Harness title"))
           }
@@ -408,6 +415,11 @@ pub fn push_titles(harness: Harness, replies: List(Reply)) -> Nil {
   process.send(harness.script, PushTitles(replies))
 }
 
+/// Every title request the provider was sent, oldest first.
+pub fn title_requests(harness: Harness) -> List(types.Request) {
+  process.call(harness.script, 5000, TitleRequests)
+}
+
 /// Every request the provider was sent, oldest first.
 pub fn requests(harness: Harness) -> List(types.Request) {
   process.call(harness.script, 5000, Requests)
@@ -415,13 +427,18 @@ pub fn requests(harness: Harness) -> List(types.Request) {
 
 /// Send a person's message, as `PUT /sessions/{id}/inputs/{input}` does.
 pub fn say(harness: Harness, text: String) -> String {
+  say_from(harness, text, turn.Chat)
+}
+
+/// Send a message from `source`, such as a scheduled prompt.
+pub fn say_from(harness: Harness, text: String, source: turn.Source) -> String {
   let input = uuid_v7()
   let submission =
     turn.Submission(
       text,
       text,
       "harness",
-      turn.Chat,
+      source,
       [],
       Some(input),
       Some(input),
