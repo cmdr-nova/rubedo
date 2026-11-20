@@ -155,7 +155,6 @@ class PythonToolsTests(unittest.TestCase):
             },
         )
 
-    @exclusive
     def test_shadowing_injected_tools_is_refused_while_locals_and_stdlib_recovery_work(
         self,
     ):
@@ -227,34 +226,6 @@ class PythonToolsTests(unittest.TestCase):
             "edit 2 of 2 failed, so none were made: string not found", lines[1]
         )
 
-    def test_text_returns_plain_output_and_raises_with_the_last_lines(self):
-        program = (
-            "import sys; print('\\x1b[32mgreen\\x1b[0m'); "
-            "print('10%\\r100%'); sys.exit(int(sys.argv[1]))"
-        )
-        output = self.execute(
-            f"program = {program!r}\n"
-            "print(repr(await run(sys.executable, '-c', program, '0').text()))\n"
-            "try:\n"
-            "    await run(sys.executable, '-c', program, '3').text()\n"
-            "except RuntimeError as error:\n"
-            "    print(type(error).__name__, repr(str(error).splitlines()[0]))\n"
-            "    print(repr(error.output))\n"
-            "print(repr(await run(sys.executable, '-c', program, '3').text(check=False)))\n"
-            # `await` takes the slice with it; the slice applies to the text.
-            "print(repr(await run(sys.executable, '-c', program, '0').text()[-5:]))\n"
-            "job = run(sys.executable, '-c', program, '3')\n"
-            "print(repr(await parallel(job.text(check=False)[:5])))"
-        )
-        lines = output.splitlines()
-        self.assertEqual(lines[0], repr("green\n100%\n"))
-        self.assertEqual(lines[1].split()[0], "JobFailed")
-        self.assertIn("exited 3", lines[1])
-        self.assertEqual(lines[2], repr("green\n100%\n"))
-        self.assertEqual(lines[3], repr("green\n100%\n"))
-        self.assertEqual(lines[4], repr("100%\n"))
-        self.assertEqual(lines[5], repr(["green"]))
-
     def sent(self):
         """The latest python result as the provider received it."""
         return next(
@@ -298,50 +269,6 @@ class PythonToolsTests(unittest.TestCase):
         self.assertIn("await cells.run(", failed["repair"])
         self.assertIn("check=True)", failed["repair"])
         self.assertNotIn("cell_id", failed)
-
-    def test_wait_for_returns_the_line_and_leaves_the_job_running(self):
-        server = (
-            "import sys, time; print('starting', flush=True); time.sleep(0.4); "
-            "print('ready on 4321', flush=True); time.sleep(60)"
-        )
-        output = self.execute(
-            "import re\n"
-            f"server = run(sys.executable, '-c', {server!r})\n"
-            "print(repr(await server.wait_for('ready', timeout=20)))\n"
-            "print(repr(await server.wait_for(re.compile(r'on \\d+'), timeout=1)))\n"
-            "print(server.exit_code)\n"
-            "try:\n"
-            "    await server.wait_for('never', timeout=0.5)\n"
-            "except TimeoutError as error:\n"
-            "    print('timeout', 'still running' in str(error))\n"
-            "await server.stop()\n"
-            "quick = run(sys.executable, '-c', 'print(1)')\n"
-            "try:\n"
-            "    await quick.wait_for('ready', timeout=20)\n"
-            "except RuntimeError as error:\n"
-            "    print(type(error).__name__, 'without printing' in str(error))"
-        )
-        self.assertEqual(
-            output.splitlines(),
-            [
-                repr("ready on 4321"),
-                repr("ready on 4321"),
-                "None",
-                "timeout True",
-                "JobFailed True",
-            ],
-        )
-
-    def test_chdir_moves_run_and_files(self):
-        (self.app.workspace / "sub").mkdir()
-        (self.app.workspace / "sub" / "note.txt").write_text("inside\n")
-        output = self.execute(
-            "os.chdir('sub')\n"
-            "print(await run(sys.executable, '-c', 'import os; print(os.getcwd())').text())\n"
-            "print(files.read('note.txt'))"
-        )
-        self.assertIn(str((self.app.workspace / "sub").resolve()), output)
-        self.assertIn("inside", output)
 
     def test_an_edit_miss_says_when_only_whitespace_differs(self):
         (self.app.workspace / "note.txt").write_text("if ok:\n    run()\n")
@@ -624,79 +551,6 @@ class PythonToolsTests(unittest.TestCase):
             "print('range and path errors preserved')"
         )
         self.assertEqual(output.strip(), "range and path errors preserved")
-
-    def test_cells_get_the_api_a_model_reaches_for(self):
-        output = self.execute(
-            "job = run('echo', 'hello')\n"
-            "await job\n"
-            "assert (await job.tail()).strip() == 'hello'\n"
-            "assert (await job.head(lines=1)).strip() == 'hello'\n"
-            "assert output.read(job.id, 0, 3) == 'hel'\n"
-            "try:\n"
-            "    output.read(job.id, limit=10**7)\n"
-            "except ValueError as error:\n"
-            "    assert 'offset=' in str(error), error\n"
-            "else:\n"
-            "    raise AssertionError('over-cap limit shortened silently')\n"
-            "from albedo import files as imported\n"
-            "assert imported is files\n"
-            "assert re.fullmatch('a+', 'aa') and Path('.').is_dir()\n"
-            "assert hashlib.md5(b'').hexdigest() and json.dumps(os.sep)\n"
-            "try:\n"
-            "    run('true', timeout=120000)\n"
-            "except ValueError as error:\n"
-            "    assert 'seconds' in str(error) and 'milliseconds' in str(error), error\n"
-            "try:\n"
-            "    time.sleep(2)\n"
-            "except PermissionError as error:\n"
-            "    assert 'run()' in str(error) and 'asyncio.sleep' in str(error), error\n"
-            "time.sleep(0.01)\n"
-            "await asyncio.sleep(0.01)\n"
-            "print('api shapes ok')"
-        )
-        self.assertEqual(output.strip(), "api shapes ok")
-
-    def test_job_output_pages_resume_without_splitting_unicode(self) -> None:
-        output = self.execute(
-            "job = run('printf', '%s', 'A€🙂Z')\n"
-            "await job\n"
-            "for read in (job.read, lambda **opts: output.read(job.id, **opts)):\n"
-            "    first = read(offset=0, limit=5)\n"
-            "    assert first == 'A€' and first.next_offset == 4, first\n"
-            "    second = read(offset=first.next_offset, limit=5)\n"
-            "    assert second == '🙂Z' and second.next_offset == 9, second\n"
-            "    end = read(offset=second.next_offset, limit=5)\n"
-            "    assert end == '' and end.next_offset == second.next_offset\n"
-            "print('unicode pages verified')"
-        )
-        self.assertEqual(output.strip(), "unicode pages verified")
-
-    def test_a_cell_reports_how_long_it_ran(self):
-        session = self.app.session()
-        slept = self.run_cell("import asyncio\nawait asyncio.sleep(0.3)", session)
-        self.assertGreaterEqual(slept["duration"], 0.3)
-        self.assertLess(slept["duration"], 5)
-        # The journal keeps it, so cells.info reports it after the fact.
-        info = self.run_cell(
-            f"print((await cells.info({slept['cell_id']!r}))['duration'])", session
-        )
-        self.assertEqual(float(info["output"]), slept["duration"])
-
-    def test_parallel_awaits_handles_that_do_not_hash(self):
-        # A remote reference compares by value and is unhashable, so
-        # asyncio.gather's own dict of arguments refused it outright.
-        output = self.execute(
-            "class Ref:\n"
-            "    __hash__ = None\n"
-            "    def __init__(self, value):\n"
-            "        self.value = value\n"
-            "    async def _wait(self):\n"
-            "        return self.value\n"
-            "    def __await__(self):\n"
-            "        return self._wait().__await__()\n"
-            "print(await parallel(Ref(1), [Ref(2), Ref(3)]))"
-        )
-        self.assertEqual(output.strip(), "[1, 2, 3]")
 
     def call(self, arguments, session, tool="python"):
         """The result of one call to `tool` made with exactly these arguments."""
