@@ -464,12 +464,10 @@
 # OpenAI-compatible /models lists and the host cache of them.
 "packages/albedo_sdk/src/albedo_sdk/model_lists.gleam" = [
   "model_catalogs_test.py",
-  "mistral_test.py",
   "network_test.py",
 ]
 "packages/albedo_openai/src/albedo_openai/catalog.gleam" = [
   "model_catalogs_test.py",
-  "mistral_test.py",
 ]
 "packages/albedo_http/src/albedo_http/proxy.gleam" = ["network_test.py"]
 "packages/albedo_http/src/albedo_http/route.gleam" = ["network_test.py"]
@@ -720,7 +718,6 @@
   "compaction_progress_test.py",
   "provider_protocols_test.py",
   "model_catalogs_test.py",
-  "mistral_test.py",
 ]
 "packages/albedo_bytes/src/albedo_bytes/ids.gleam" = [
   "webhooks_test.py",
@@ -731,7 +728,6 @@
 "packages/albedo_sdk/src/albedo_sdk/key_environment.gleam" = [
   "proxy_test.py",
   "github_copilot_test.py",
-  "mistral_test.py",
   "perplexity_test.py",
   "opencode_go_login_test.py",
   "bedrock_effort_catalog_test.py",
@@ -740,7 +736,6 @@
 "packages/albedo_env/src/albedo_env.gleam" = [
   "proxy_test.py",
   "github_copilot_test.py",
-  "mistral_test.py",
   "perplexity_test.py",
   "opencode_go_login_test.py",
   "bedrock_effort_catalog_test.py",
@@ -750,7 +745,6 @@
   "credentials_test.py",
   "accounts_test.py",
   "github_copilot_test.py",
-  "mistral_test.py",
   "opencode_go_login_test.py",
   "provider_protocols_test.py",
   "model_catalogs_test.py",
@@ -758,7 +752,6 @@
 "packages/albedo_sdk/src/albedo_sdk/oauth.gleam" = [
   "github_copilot_test.py",
   "opencode_go_login_test.py",
-  "mistral_test.py",
   "integration_test.py",
   "context_test.py",
   "prompt_test.py",
@@ -811,7 +804,6 @@
 "extensions/anthropic_api/src/albedo_ext_anthropic_api/**" = [
   "anthropic_api_test.py",
 ]
-"extensions/mistral/src/albedo_ext_mistral/**" = ["mistral_test.py"]
 "packages/albedo_sdk/src/albedo_sdk/auth_accounts.gleam" = [
   "account_rotation_test.py",
   "accounts_test.py",
@@ -910,7 +902,6 @@
   "prompt_test.py",
   "opencode_zen_test.py",
   "github_copilot_test.py",
-  "mistral_test.py",
   "perplexity_test.py",
 ]
 "extensions/antigravity/src/albedo_ext_antigravity/**" = [
@@ -928,7 +919,6 @@
   "github_copilot_test.py",
   "bedrock_effort_catalog_test.py",
   "fast_mode_test.py",
-  "mistral_test.py",
   "opencode_go_login_test.py",
   "model_catalogs_test.py",
   "provider_protocols_test.py",
@@ -1014,7 +1004,6 @@
   "github_copilot_test.py",
   "bedrock_effort_catalog_test.py",
   "fast_mode_test.py",
-  "mistral_test.py",
   "opencode_go_login_test.py",
   "model_catalogs_test.py",
   "provider_protocols_test.py",

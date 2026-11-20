@@ -246,7 +246,7 @@ fn models(
 
 /// The ids that chat and call tools, sorted and deduplicated. Invalid JSON and
 /// a body without a `data` list are both refused as the wrong shape.
-fn chat_model_ids(body: BitArray) -> Result(List(String), String) {
+pub fn chat_model_ids(body: BitArray) -> Result(List(String), String) {
   use rows <- result.try(
     json.parse_bits(body, decode.at(["data"], decode.list(decode.dynamic)))
     |> result.replace_error("unexpected /models response shape"),

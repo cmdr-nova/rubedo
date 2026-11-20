@@ -205,9 +205,16 @@ fn replay(
   }
 }
 
+/// The body Mistral is sent for `request` in `session`: the request in
+/// Mistral's shape, encoded with only the fields Mistral documents.
+pub fn body(session: String, request: Request) -> Result(StringTree, Error) {
+  use request <- result.try(prepare(request))
+  encode(session, ChatCompletions, request)
+}
+
 /// The shared Chat Completions reducer, fed each chunk once its content
 /// chunks are read as text and reasoning.
-fn reducer() -> Reducer {
+pub fn reducer() -> Reducer {
   albedo_model_stream.wrap(
     stream.new(ChatCompletions),
     fn(state, data) { stream.feed(state, sse.Event("", chunk(data))) },
