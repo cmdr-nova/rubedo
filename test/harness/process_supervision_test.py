@@ -228,8 +228,14 @@ class SupervisionTest(unittest.TestCase):
         )
 
     def test_ladder_reports_gone_and_refuses_reuse(self):
-        self.assertFalse(albedo_proc.alive(albedo_proc.Group(999_999)))
-        ending = run(albedo_proc.terminate([albedo_proc.Group(999_999)]))
+        # A group this test made and reaped, not a guessed number: a guessed
+        # pgid can belong to a live process on a host with a large pid range,
+        # and terminate would signal it.
+        ended = run(asyncio.create_subprocess_exec("true", start_new_session=True))
+        run(ended.wait())
+        gone = albedo_proc.Group(ended.pid)
+        self.assertFalse(albedo_proc.alive(gone))
+        ending = run(albedo_proc.terminate([gone]))
         self.assertEqual(ending[0].signals, ())
         self.assertTrue(ending[0].gone)
         leader = run(
