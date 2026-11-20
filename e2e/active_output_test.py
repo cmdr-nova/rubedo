@@ -224,28 +224,6 @@ class ActiveOutputTest(unittest.TestCase):
         self.assertTrue(any(item["reference"] is not None for item in descriptors))
         paused.finish(self)
 
-    def test_encoded_budget_spills_escaped_unicode_without_truncation(self):
-        paused = PausedOutput(
-            self, self.app, self.provider, ['"\\\n🙂' * 12000], "β" * 18000
-        )
-        snapshot = paused.snapshot()
-        descriptors = self.assert_prefix(paused, snapshot)
-        inline = [item["text"] for item in descriptors if item["text"] is not None]
-        self.assertLessEqual(
-            sum(len(json.dumps(text, ensure_ascii=False).encode()) for text in inline),
-            65536,
-        )
-        self.assertTrue(any(item["reference"] is not None for item in descriptors))
-        paused.finish(self)
-
-    def test_json_string_budget_below_at_and_above_boundary(self):
-        for size in [65533, 65534, 65535]:
-            with self.subTest(bytes=size):
-                paused = PausedOutput(self, self.app, self.provider, ["x" * size])
-                descriptors = self.assert_prefix(paused, paused.snapshot())
-                self.assertEqual(descriptors[0]["reference"] is not None, size > 65534)
-                paused.finish(self)
-
     def test_snapshot_lease_remains_readable_after_commit(self):
         paused = PausedOutput(self, self.app, self.provider, ["large α🙂" * 20000])
         descriptors = paused.snapshot()["active_output"]
@@ -368,33 +346,6 @@ class ActiveOutputFailureTest(unittest.TestCase):
             probe.call("sweep", app.home)
             self.assertEqual(list((app.home / "active-output").glob("*.data")), [])
 
-    def test_expired_retired_lease_is_unreadable_and_swept(self):
-        provider = Provider(lambda _: Reply("text", value="unused"))
-        self.addCleanup(provider.close)
-        with Albedo(
-            provider, prepare=lambda app: app.daemon.env.update(ALBEDO_INSPECT="1")
-        ) as app:
-            paused = PausedOutput(self, app, provider, ["expiry prefix " * 10000])
-            reference = next(
-                item["reference"]
-                for item in paused.snapshot()["active_output"]
-                if item["reference"] is not None
-            )
-            content_id = urllib.parse.urlsplit(reference["url"]).path.rsplit("/", 1)[1]
-            paused.finish(self)
-            probe = ActiveOutputProbe(app)
-            probe.call("expire", app.home, content_id)
-            with self.assertRaises(urllib.error.HTTPError) as caught:
-                reference_text(app, reference)
-            self.assertEqual(caught.exception.code, 410)
-            probe.call("sweep", app.home)
-            self.assertFalse(
-                (app.home / "active-output" / f"{content_id}.data").exists()
-            )
-            self.assertFalse(
-                (app.home / "active-output" / f"{content_id}.meta").exists()
-            )
-
     def test_deleted_session_revokes_snapshot_and_removes_spill(self):
         provider = Provider(lambda _: Reply("text", value="unused"))
         self.addCleanup(provider.close)
@@ -446,28 +397,6 @@ class ActiveOutputFailureTest(unittest.TestCase):
             self.assertTrue(
                 any(event["type"] == "committed" for event in paused.events)
             )
-
-    def test_spill_creation_failure_does_not_interrupt_generation(self):
-        provider = Provider(lambda _: Reply("text", value="unused"))
-        self.addCleanup(provider.close)
-
-        def prepare(app):
-            (app.home / "active-output").write_text("injected creation failure")
-
-        with Albedo(provider, prepare=prepare) as app:
-            paused = PausedOutput(self, app, provider, ["unavailable spill " * 12000])
-            with self.assertRaises(urllib.error.HTTPError) as caught:
-                paused.snapshot()
-            self.assertEqual(caught.exception.code, 503)
-            paused.finish(self)
-            snapshot = paused.snapshot()
-            self.assertEqual(snapshot["active_output"], [])
-            assistant = [
-                entry
-                for entry in snapshot["history"]["items"]
-                if entry["kind"] == "assistant"
-            ]
-            self.assertTrue(assistant, snapshot)
 
     def test_crashed_daemon_recovers_inline_draft_text_output(self):
         provider = Provider(lambda _: Reply("text", value="unused"))

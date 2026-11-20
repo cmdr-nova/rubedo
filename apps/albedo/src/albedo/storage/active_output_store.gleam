@@ -106,7 +106,7 @@ pub fn create(
       case meta_count(home) < meta_limit {
         True -> Nil
         False -> {
-          cleanup(home)
+          cleanup(home, albedo_clock.system_ms())
           let assert True = meta_count(home) < meta_limit
           Nil
         }
@@ -182,7 +182,7 @@ pub fn append(
               let base = case current + size <= disk {
                 True -> current
                 False -> {
-                  cleanup(home)
+                  cleanup(home, albedo_clock.system_ms())
                   usage(home)
                 }
               }
@@ -212,14 +212,23 @@ pub fn append(
 
 /// Keep `id` readable for `session` for the lease period.
 pub fn lease(home: String, session: String, id: String) -> Result(Nil, String) {
+  lease_at(home, session, id, albedo_clock.system_ms())
+}
+
+/// `lease` at wall-clock time `now`, in milliseconds. Every expiry decision
+/// in this module has such a variant, so a test can step past the 15-minute
+/// lease without waiting; the daemon calls the plain names.
+pub fn lease_at(
+  home: String,
+  session: String,
+  id: String,
+  now: Int,
+) -> Result(Nil, String) {
   guarded(fn() {
     locked(home, fn() {
       let meta = metadata(home, id)
       let assert True = meta_session(meta) == session
-      save(
-        meta_path(home, id),
-        map_put(atom("expires"), albedo_clock.system_ms() + lease_ms, meta),
-      )
+      save(meta_path(home, id), map_put(atom("expires"), now + lease_ms, meta))
       Ok(Nil)
     })
   })
@@ -228,16 +237,21 @@ pub fn lease(home: String, session: String, id: String) -> Result(Nil, String) {
 /// The owner is done with `id`. A leased content stays until its lease ends.
 /// Otherwise it goes now.
 pub fn release(home: String, id: String) -> Nil {
+  release_at(home, id, albedo_clock.system_ms())
+}
+
+/// `release` at wall-clock time `now`.
+pub fn release_at(home: String, id: String, now: Int) -> Nil {
   let _ =
     albedo_protect.attempt(fn() {
-      locked(home, fn() { release_unlocked(home, id) })
+      locked(home, fn() { release_unlocked(home, id, now) })
     })
   Nil
 }
 
-fn release_unlocked(home: String, id: String) -> Nil {
+fn release_unlocked(home: String, id: String, now: Int) -> Nil {
   let meta = metadata(home, id)
-  case meta_expires(meta) > albedo_clock.system_ms() {
+  case meta_expires(meta) > now {
     True -> {
       let updated =
         meta
@@ -267,6 +281,19 @@ pub fn read(
   limit: Int,
   cutoff: Int,
 ) -> Result(#(String, Int, Bool), ReadFailure) {
+  read_at(home, session, id, offset, limit, cutoff, albedo_clock.system_ms())
+}
+
+/// `read` at wall-clock time `now`.
+pub fn read_at(
+  home: String,
+  session: String,
+  id: String,
+  offset: Int,
+  limit: Int,
+  cutoff: Int,
+  now: Int,
+) -> Result(#(String, Int, Bool), ReadFailure) {
   let outcome =
     albedo_protect.attempt(fn() {
       let assert True = valid_id(id)
@@ -275,10 +302,7 @@ pub fn read(
       let opened =
         locked(home, fn() {
           use meta <- result.try(read_metadata(home, id))
-          case
-            meta_session(meta) == session
-            && meta_expires(meta) > albedo_clock.system_ms()
-          {
+          case meta_session(meta) == session && meta_expires(meta) > now {
             False -> Error(Expired)
             True -> {
               let assert True = cutoff <= file_size(data_path(home, id))
@@ -318,13 +342,18 @@ pub fn read(
 /// recoverable spills within `lease_ms`) and recounts usage. Later sweeps
 /// filter outside the lock and recheck inside it.
 pub fn maintenance(home: String) -> Nil {
+  maintenance_at(home, albedo_clock.system_ms())
+}
+
+/// `maintenance` at wall-clock time `now`.
+pub fn maintenance_at(home: String, now: Int) -> Nil {
   let recovered = #(atom("albedo_active_output"), atom("recovered"), home)
   let _ =
     albedo_protect.attempt(fn() {
       case get_recovered(recovered, False) {
         False ->
           locked(home, fn() {
-            cleanup(home)
+            cleanup(home, now)
             case is_dir(directory(home)) {
               True -> save(usage_path(home), disk_bytes(home))
               False -> Nil
@@ -338,8 +367,9 @@ pub fn maintenance(home: String) -> Nil {
               list.each(names, fn(name) {
                 let _ =
                   albedo_protect.attempt(fn() {
-                    case removable(home, name) {
-                      True -> locked(home, fn() { cleanup_file(home, name) })
+                    case removable(home, name, now) {
+                      True ->
+                        locked(home, fn() { cleanup_file(home, name, now) })
                       False -> Nil
                     }
                   })
@@ -503,7 +533,10 @@ pub fn finish_recovery(
       locked(home, fn() {
         list.unique(list.append(ids, extra))
         |> list.each(fn(id) {
-          let _ = albedo_protect.attempt(fn() { release_unlocked(home, id) })
+          let _ =
+            albedo_protect.attempt(fn() {
+              release_unlocked(home, id, albedo_clock.system_ms())
+            })
           Nil
         })
       })
@@ -544,11 +577,11 @@ pub fn revoke(home: String, session: String) -> Nil {
 
 // ---- cleanup --------------------------------------------------------------------
 
-fn cleanup(home: String) -> Nil {
+fn cleanup(home: String, now: Int) -> Nil {
   case list_dir(directory(home)) {
     Ok(names) ->
       list.each(names, fn(name) {
-        let _ = albedo_protect.attempt(fn() { cleanup_file(home, name) })
+        let _ = albedo_protect.attempt(fn() { cleanup_file(home, name, now) })
         Nil
       })
     Error(_) -> Nil
@@ -557,7 +590,7 @@ fn cleanup(home: String) -> Nil {
 
 /// Whether nothing holds `name`: an undecodable or expired `.meta`, a `.data`
 /// without its `.meta`, an expired unheld draft, or a temporary file.
-fn removable(home: String, name: String) -> Bool {
+fn removable(home: String, name: String, now: Int) -> Bool {
   case extension(name) {
     ".meta" -> {
       let id = rootname(name)
@@ -570,10 +603,8 @@ fn removable(home: String, name: String) -> Bool {
             && owner_alive(map_get_strict(atom("owner"), meta))
           let keep_recoverable =
             meta_bool(atom("recoverable"), meta, False)
-            && spill_fresh(data_path(home, id), meta)
-          !alive
-          && !keep_recoverable
-          && meta_expires(meta) <= albedo_clock.system_ms()
+            && spill_fresh(data_path(home, id), meta, now)
+          !alive && !keep_recoverable && meta_expires(meta) <= now
         }
       }
     }
@@ -587,7 +618,7 @@ fn removable(home: String, name: String) -> Bool {
         False -> False
         True ->
           case read_file(join(directory(home), name)) {
-            Ok(bytes) -> draft_removable(bytes)
+            Ok(bytes) -> draft_removable(bytes, now)
             Error(_) -> True
           }
       }
@@ -596,17 +627,16 @@ fn removable(home: String, name: String) -> Bool {
   }
 }
 
-fn spill_fresh(path: String, meta: Dynamic) -> Bool {
+fn spill_fresh(path: String, meta: Dynamic, now: Int) -> Bool {
   case disk.info(path) {
     Ok(info) if info.size > 0 ->
-      info.modified_seconds + lease_ms / 1000 > albedo_clock.system_seconds()
-    _ ->
-      meta_int(atom("created"), meta, 0) + lease_ms > albedo_clock.system_ms()
+      info.modified_seconds + lease_ms / 1000 > now / 1000
+    _ -> meta_int(atom("created"), meta, 0) + lease_ms > now
   }
 }
 
-fn cleanup_file(home: String, name: String) -> Nil {
-  case removable(home, name) {
+fn cleanup_file(home: String, name: String, now: Int) -> Nil {
+  case removable(home, name, now) {
     False -> Nil
     True ->
       case extension(name) {
@@ -795,7 +825,7 @@ fn decode_draft(bytes: BitArray) -> Option(Draft) {
   }
 }
 
-fn draft_removable(bytes: BitArray) -> Bool {
+fn draft_removable(bytes: BitArray, now: Int) -> Bool {
   let decoder = {
     use created <- decode.field("created", decode.int)
     use inst <- decode.optional_field("instance", "", decode.string)
@@ -810,7 +840,7 @@ fn draft_removable(bytes: BitArray) -> Bool {
         Ok(#(created, inst, owner)) -> {
           let alive =
             inst != "" && inst == instance_hex() && pid_string_alive(owner)
-          !alive && created + lease_ms <= albedo_clock.system_ms()
+          !alive && created + lease_ms <= now
         }
       }
   }
