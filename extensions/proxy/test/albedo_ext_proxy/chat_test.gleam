@@ -208,3 +208,20 @@ pub fn a_named_effort_is_read_as_one_or_refused_test() -> Nil {
     == Ok(Some(types.NoReasoning))
   assert effort("\"reasoning_effort\":\"turbo\"") == Error(Nil)
 }
+
+/// SDKs send history and provider extras the proxy does not use: a refusal
+/// and reasoning text on an assistant turn, provider routing, cache keys and
+/// thinking switches. Reading the request must not refuse them, and the tool
+/// turn still pairs with its result.
+pub fn sdk_extras_are_accepted_and_history_still_pairs_test() -> Nil {
+  let assert Ok(completion) =
+    parse(
+      "{\"model\":\"p/m\",\"messages\":[{\"role\":\"system\",\"content\":\"be brief\"},{\"role\":\"user\",\"content\":\"list files\"},{\"role\":\"assistant\",\"content\":null,\"refusal\":null,\"reasoning_content\":\"checking\",\"tool_calls\":[{\"id\":\"call-1\",\"type\":\"function\",\"function\":{\"name\":\"bash\",\"arguments\":\"{}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"call-1\",\"content\":\"a.txt\"}],\"stream\":true,\"include_reasoning\":true,\"enable_thinking\":true,\"chat_template_kwargs\":{\"enable_thinking\":true},\"provider\":{\"order\":[\"z-ai\"]},\"prompt_cache_key\":\"conversation\",\"reasoning\":{\"enabled\":true}}",
+    )
+  let assert [
+    types.User("list files"),
+    types.Replay(_),
+    types.ToolOutput("call-1", "a.txt", []),
+  ] = inputs(completion)
+  assert completion.request.instructions == Some("be brief")
+}
