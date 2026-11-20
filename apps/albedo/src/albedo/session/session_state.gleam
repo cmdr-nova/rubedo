@@ -128,6 +128,10 @@ pub type State(message) {
     workspace_reset: Option(List(message)),
     /// A remote workspace readiness probe running outside the actor.
     workspace_probe: Option(String),
+    /// A `StartQueued` the actor sent itself and has not handled yet. Reads
+    /// answered before it report the session preparing, not idle, so a
+    /// client never hears that an input waiting to start is done.
+    start_pending: Bool,
     releasing: Option(List(message)),
     checkpointing: Option(List(message)),
     closing: Bool,
@@ -496,7 +500,8 @@ pub fn current_status(state: State(message)) -> session_activity.Status {
     state.activity,
     state.booting != None
       || state.workspace_reset != None
-      || state.holding_failure,
+      || state.holding_failure
+      || state.start_pending,
     blocking,
   )
 }

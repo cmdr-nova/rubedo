@@ -13,7 +13,8 @@
     hold_readers/1,
     release_readers/1,
     wait_capture/0,
-    capture_lock_order/2
+    capture_lock_order/2,
+    summary_behind/2
 ]).
 
 suspend(Pid) ->
@@ -49,6 +50,20 @@ start(Session, Kind, Reply) ->
         'gleam@erlang@process':send(Reply, iolist_to_binary(io_lib:format("~tp", [Outcome])))
     end),
     nil.
+
+%% With the actor suspended, wait for a message tagged `Tag` in its mailbox,
+%% queue a summary read behind it, resume the actor, and return that read.
+summary_behind(Session, Tag) ->
+    {ok, Owner} = 'gleam@erlang@process':subject_owner(Session),
+    <<"queued">> = wait_queued(Owner, Tag),
+    Parent = self(),
+    spawn(fun() -> Parent ! {summary_behind, 'albedo@session':summary(Session)} end),
+    <<"queued">> = wait_queued(Owner, read_summary),
+    ok = sys:resume(Owner),
+    receive
+        {summary_behind, Summary} -> Summary
+    after 30000 -> error(summary_not_answered)
+    end.
 
 %% Whether the actor answers a summary read within a second.
 responsive(Session) ->

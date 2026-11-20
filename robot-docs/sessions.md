@@ -110,6 +110,17 @@ unfinished assistant row within the 15-minute `lease_ms` retention window.
 Persistence and recovery can fail, so callers must handle the returned results
 rather than infer success from a requested transition.
 
+A session's status phase
+([`session_activity.status`](../apps/albedo/src/albedo/session/session_activity.gleam))
+is `idle` only when nothing it already accepted is about to run. While the actor
+boots a kernel, resets a moved workspace, holds a failure, or has sent itself
+the start of a queued turn that it has not handled yet
+(`session_state.start_pending`), the phase is `preparing`. Clients and tests may
+wait for `idle` to mean that every admitted input has run. Start a queued turn
+through `queue_start` in
+[`session.gleam`](../apps/albedo/src/albedo/session.gleam), not with a bare
+`StartQueued` send.
+
 Session deletion coordinates closure with the runtime and durable state.
 [`session_deletion.gleam`](../apps/albedo/src/albedo/session/session_deletion.gleam)
 owns the daemon deletion path. Agent code cannot invoke deletion through

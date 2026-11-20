@@ -744,7 +744,8 @@ pub fn start(
     ))
     let unheld =
       list.take_while(waiting, fn(row) { !dict.has_key(held_map, row.id) })
-    case turn.starts_turn(unheld) {
+    let start_pending = turn.starts_turn(unheld)
+    case start_pending {
       False -> Nil
       True -> process.send(self, StartQueued)
     }
@@ -805,6 +806,7 @@ pub fn start(
         boot_token: 0,
         workspace_reset: None,
         workspace_probe: None,
+        start_pending:,
         releasing: None,
         checkpointing: None,
         closing: False,
@@ -1645,8 +1647,7 @@ fn upgraded_kernel(
       "/sessions/" <> state.info.id,
     )
   list.each(parked, process.send(state.self, _))
-  process.send(state.self, StartQueued)
-  answer(state, reply, refusal.storage(outcome))
+  answer(queue_start(state), reply, refusal.storage(outcome))
 }
 
 /// Replace the session's kernel with an empty one, stopping what runs first.
@@ -2186,7 +2187,10 @@ fn handle(
       }
     WorkspaceReady(token, purpose, result) ->
       actor.continue(workspace_ready(state, token, purpose, result))
-    StartQueued -> actor.continue(start_queued(state))
+    StartQueued ->
+      actor.continue(start_queued(
+        session_state.State(..state, start_pending: False),
+      ))
     AdmitOperation(operation, submission, committed, reply) ->
       admit_operation(state, operation, submission, committed, reply)
     AdmitACP(operation, submission, digest, committed, reply) ->
@@ -2232,9 +2236,8 @@ fn handle(
               case outcome {
                 Ok(_) -> {
                   acp_attachments.reloaded(state.info.id)
-                  process.send(state.self, StartQueued)
                   answer(
-                    session_state.State(..state, blocked_until: 0),
+                    session_state.State(..queue_start(state), blocked_until: 0),
                     reply,
                     Ok(Nil),
                   )
@@ -6006,6 +6009,13 @@ fn children_working(host: runtime.Runtime, id: String) -> Bool {
   }
 }
 
+/// Ask the actor to start what waits in the inbox once it has handled the
+/// messages already queued; until then the session reads as preparing.
+fn queue_start(state: State) -> State {
+  process.send(state.self, StartQueued)
+  session_state.State(..state, start_pending: True)
+}
+
 fn start_queued(state: State) -> State {
   use <- bool.lazy_guard(
     state.pending_agent_close != None
@@ -6335,8 +6345,7 @@ fn workspace_reset(
   case applied {
     Ok(state) -> {
       list.each(parked, process.send(state.self, _))
-      process.send(state.self, StartQueued)
-      state |> follow_up |> session_state.announce
+      state |> queue_start |> follow_up |> session_state.announce
     }
     Error(#(state, error)) ->
       list.fold(parked, state, fn(state, message) {
@@ -6380,9 +6389,9 @@ fn finish_workspace(
     True -> {
       // Inputs a missing folder blocked try the new one now, not when
       // their 15 s retry comes round.
-      case queue_starts(state) {
-        False -> Nil
-        True -> process.send(state.self, StartQueued)
+      let state = case queue_starts(state) {
+        False -> state
+        True -> queue_start(state)
       }
       let state =
         session_state.State(
@@ -6651,8 +6660,8 @@ fn admission_committed(
               outcome.acceptance_order,
               TitleFinished,
             )
-          process.send(state.self, StartQueued)
           state
+          |> queue_start
           |> session_state.emit(view.Input(
             outcome,
             Some(session_submission.display(submission)),

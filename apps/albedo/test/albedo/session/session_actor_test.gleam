@@ -15,6 +15,7 @@
 import albedo/history/conversation
 import albedo/runtime
 import albedo/session
+import albedo/session/session_activity
 import albedo/session/session_configuration
 import albedo/session/session_workspace
 import albedo/support/turn_harness as h
@@ -65,10 +66,17 @@ fn wait_capture() -> String
 @external(erlang, "albedo_session_stall", "capture_lock_order")
 fn capture_lock_order(session: session.Session, home: String) -> String
 
+@external(erlang, "albedo_session_stall", "summary_behind")
+fn summary_behind(
+  session: session.Session,
+  tag: Tag,
+) -> Result(session.Summary, String)
+
 type Tag {
   ObserveLoaded
   Reset
   Delete
+  WorkspaceReset
 }
 
 fn runtime_pid(harness: h.Harness) -> Pid {
@@ -130,6 +138,46 @@ pub fn unload_checks_children_without_blocking_the_parent_test() -> Nil {
   resume(pid)
   assert answered
   assert process.receive(outcome, 20_000) == Ok("true")
+  h.stop(harness)
+}
+
+/// A move resets the session's kernel; an input admitted meanwhile waits for
+/// the reset, and once it lands the actor sends itself the start of that
+/// input's turn. A read answered in between must not call the session idle:
+/// a client waiting for idle would take the input for done. The runtime is
+/// held so the reset lands while the actor is suspended, with the read
+/// queued right behind it.
+pub fn a_read_between_a_reset_and_the_next_start_is_not_idle_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(120)
+  let harness =
+    h.start([h.python("c1", "x = 1"), h.text("one"), h.text("two")], [])
+  let _ = h.say(harness, "before move")
+  h.idle(harness, 30_000)
+  let destination = harness.workspace <> "/destination"
+  let _ = make_dir(destination)
+  let assert Ok(observed) =
+    conversation.capture(runtime.ledger(harness.host), harness.id)
+  let version =
+    session_configuration.Version(
+      observed.configuration.revision,
+      observed.family.revision,
+    )
+  let runtime_pid = runtime_pid(harness)
+  let assert Ok(session_pid) = process.subject_owner(harness.session)
+  suspend(runtime_pid)
+  process.spawn(fn() {
+    session.change_workspace(
+      harness.session,
+      session_workspace.Request(harness.id, version, destination),
+    )
+  })
+  assert wait_queued(runtime_pid, Delete) == "queued"
+  let _ = h.say(harness, "after move")
+  suspend(session_pid)
+  resume(runtime_pid)
+  let assert Ok(summary) = summary_behind(harness.session, WorkspaceReset)
+  assert summary.status.phase != session_activity.Idle
+  h.idle(harness, 30_000)
   h.stop(harness)
 }
 

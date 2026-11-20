@@ -201,6 +201,7 @@ fn state(home: String, host: runtime.Runtime) -> session_state.State(Nil) {
     boot_token: 0,
     workspace_reset: None,
     workspace_probe: None,
+    start_pending: False,
     releasing: None,
     checkpointing: None,
     closing: False,
