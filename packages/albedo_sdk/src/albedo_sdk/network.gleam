@@ -13,7 +13,7 @@ import gleam/dict.{type Dict}
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/uri
 
@@ -179,7 +179,7 @@ fn check(network: Network) -> Result(Network, String) {
 /// saved value or unknown proxy name is an error, never a direct connection.
 pub fn resolve(service: Service) -> Result(Route, String) {
   use network <- result.try(settings.load_section(section()))
-  first(network, [dict.get(network.services, service_key(service))])
+  route(network, None, service)
 }
 
 /// A model request's route: `profiles[profile]`, else `resolve(service)`.
@@ -188,10 +188,25 @@ pub fn resolve_model(
   service: Service,
 ) -> Result(Route, String) {
   use network <- result.try(settings.load_section(section()))
-  first(network, [
-    dict.get(network.profiles, profile),
-    dict.get(network.services, service_key(service)),
-  ])
+  route(network, Some(profile), service)
+}
+
+/// The route `network` gives `service`, for a model request of `profile`
+/// when there is one: `profiles[profile]`, else `services[service]`, else
+/// `services["default"]`, else direct. It reads no settings.
+pub fn route(
+  network: Network,
+  profile: Option(String),
+  service: Service,
+) -> Result(Route, String) {
+  let by_profile = case profile {
+    Some(profile) -> [dict.get(network.profiles, profile)]
+    None -> []
+  }
+  first(
+    network,
+    list.append(by_profile, [dict.get(network.services, service_key(service))]),
+  )
 }
 
 fn first(

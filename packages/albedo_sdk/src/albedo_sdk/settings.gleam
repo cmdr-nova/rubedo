@@ -417,7 +417,10 @@ fn json_object(value: Dynamic) -> Dict(String, Dynamic) {
 @external(erlang, "json", "decode")
 fn decode_json(bytes: BitArray) -> Dynamic
 
-fn parse(section: Section(a), value: Dynamic) -> Result(a, String) {
+/// `section`'s config from a saved value, checked as `load_section` checks
+/// it. Pure, so an owner's policy over its config can be tested without a
+/// settings file.
+pub fn parse(section: Section(a), value: Dynamic) -> Result(a, String) {
   use values <- result.try(
     decode.run(value, decode.dict(decode.string, decode.dynamic))
     |> result.replace_error(section.name <> " settings must be an object"),

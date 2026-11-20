@@ -50,6 +50,13 @@ models.dev catalog), and each provider or search extension's id, such as
 `claude`, `codex`, `openai`, or `exa`; an unknown id is refused. Tool jobs, SSH
 commands, and the browser opened for OAuth are not routed.
 
+A model request takes its profile's route, else its service's, else `default`,
+else goes direct. The first one set wins, `direct` included, so `direct` on a
+service bypasses a default proxy. `network.route` applies that order to an
+already parsed section and reads no settings. `resolve` and `resolve_model` load
+the section and call it. Test the policy there, through `settings.parse`, rather
+than with a daemon per combination.
+
 ## Failures
 
 An invalid saved value fails every routed call rather than connecting directly,
