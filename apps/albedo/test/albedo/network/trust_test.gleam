@@ -2,11 +2,13 @@
 // TLS client and the kernel's SSL_CERT_FILE trust, matched by public key.
 // E2E cannot reach a server chained to those roots without the network.
 import albedo/network/trust
+import albedo_property
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/erlang/atom
 import gleam/list
 import gleeunit/should
+import qcheck
 
 /// `trust.without_blocked` over certificates of one type: DER binaries, or
 /// the records `public_key:cacerts_get/0` answers.
@@ -107,27 +109,54 @@ fn der(base64: String) -> BitArray {
   der
 }
 
-pub fn compromised_roots_are_dropped_and_others_kept_test() -> Nil {
-  let roots = [der(emsign_g3), der(comodo_aaa), der(emsign_c3)]
-  without_blocked(roots) |> should.equal([der(emsign_c3)])
+/// A certificate in the test's pool: whether it stays in the store.
+type Known {
+  Known(base64: String, kept: Bool)
 }
 
-// public_key:cacerts_get() hands out #cert{der, otp} records.
-pub fn store_records_are_matched_by_their_der_test() -> Nil {
-  let record = fn(base64) { #(atom.create("cert"), der(base64), Nil) }
-  without_blocked([record(emsign_g3), record(emsign_c3)])
-  |> should.equal([record(emsign_c3)])
-}
-
-// One store cert the strict decoder rejects must not fail every TLS client.
-pub fn malformed_store_certs_are_kept_test() -> Nil {
-  let certs = [der(emsign_c3_utf8_country), der(emsign_g3)]
-  without_blocked(certs) |> should.equal([der(emsign_c3_utf8_country)])
-}
-
-pub fn malformed_blocked_roots_are_dropped_test() -> Nil {
-  without_blocked([der(emsign_g3_utf8_country), der(emsign_c3)])
-  |> should.equal([der(emsign_c3)])
+/// Any mix of the fixtures, repeated and in any order, in either form the
+/// store hands out, loses exactly the blocked roots, the undecodable
+/// certificates, and the blocked roots the strict decoder rejects, and keeps
+/// every other certificate, malformed or not, in order. One store cert the
+/// strict decoder rejects must not fail every TLS client.
+pub fn exactly_the_blocked_and_undecodable_certificates_are_dropped_test() -> Nil {
+  let pool = [
+    Known(emsign_g3, False),
+    Known(comodo_aaa, False),
+    Known(emsign_g3_utf8_country, False),
+    Known(emsign_c3, True),
+    Known(emsign_c3_utf8_country, True),
+  ]
+  let garbage = <<"not a certificate">>
+  use #(picks, records) <- albedo_property.run(
+    100,
+    qcheck.tuple2(
+      qcheck.generic_list(qcheck.bounded_int(0, 5), qcheck.bounded_int(0, 8)),
+      qcheck.bool(),
+    ),
+  )
+  let chosen =
+    list.map(picks, fn(pick) {
+      case list.drop(pool, pick) {
+        [known, ..] -> #(der(known.base64), known.kept)
+        [] -> #(garbage, False)
+      }
+    })
+  let expected =
+    list.filter(chosen, fn(entry) { entry.1 })
+    |> list.map(fn(entry) { entry.0 })
+  case records {
+    // public_key:cacerts_get() hands out #cert{der, otp} records.
+    True -> {
+      let record = fn(der) { #(atom.create("cert"), der, Nil) }
+      assert without_blocked(list.map(chosen, fn(entry) { record(entry.0) }))
+        == list.map(expected, record)
+    }
+    False -> {
+      assert without_blocked(list.map(chosen, fn(entry) { entry.0 }))
+        == expected
+    }
+  }
 }
 
 // SSL_CERT_FILE is read block by block: one block that does not decode is
@@ -140,11 +169,5 @@ pub fn a_bundle_with_a_broken_block_is_still_filtered_test() -> Nil {
   let pem = block(emsign_c3) <> block("not base64 at all!!") <> block(emsign_g3)
   trust.certificates(bit_array.from_string(pem))
   |> without_blocked
-  |> should.equal([der(emsign_c3)])
-}
-
-// A certificate nothing can decode cannot be shown not to hold a blocked key.
-pub fn undecodable_certificates_are_dropped_test() -> Nil {
-  without_blocked([<<"not a certificate">>, der(emsign_c3)])
   |> should.equal([der(emsign_c3)])
 }
