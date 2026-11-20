@@ -130,7 +130,9 @@ session and profile choices stay strings, `inherit`, `default` or a level name.
 Session configuration, child and peer creation, profile settings and the proxy
 parse a level name with `types.parse_effort` when it arrives and refuse one it
 does not name; `runtime.resolve_effort` turns the saved choice into the turn's
-effort.
+effort. It reads the profile, the model's levels, and the catalog, and leaves
+the decision to the pure `runtime.decide_effort`, which reads those only when
+the choice needs them.
 
 A provider sends the effort a request asks for when the model takes it, and
 otherwise applies its own rule with what its catalog knows about the model.

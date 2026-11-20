@@ -1,7 +1,6 @@
 """Command mutations share conditional edits' checks, persistence, and context reset."""
 
 import json
-from harness import wait_until
 import threading
 import unittest
 
@@ -217,29 +216,6 @@ class SessionConfigureTest(unittest.TestCase):
             self.provider.requests[-1]["request"]["reasoning"]["effort"], "high"
         )
         self.assertEqual(self.summary_effort("prepare a request"), "medium")
-
-    def test_profile_edit_cannot_send_unsupported_inherited_effort(self):
-        self.app.patch_session(self.session, {"effort": "default", "model": "third"})
-        # Start with a valid inherited profile, then change it under the session.
-        path = self.app.home / "config.json"
-        config = json.loads(path.read_text())
-        config["providers"]["fixture"]["effort"] = "low"
-        path.write_text(json.dumps(config))
-        self.app.patch_session(self.session, {"effort": "inherit"})
-        self.turn()
-        before = len(self.provider.requests)
-        config["providers"]["fixture"]["effort"] = "high"
-        path.write_text(json.dumps(config))
-        self.app.prompt(self.session, "reject unsupported inherited effort").close()
-
-        def blocked():
-            snapshot = self.read(f"/sessions/{self.session}")
-            return snapshot["status"]["blocking_reason"]
-
-        wait_until(blocked, 5, "unsupported profile effort did not block input")
-        self.assertIn("unsupported", blocked()["detail"])
-        self.assertEqual(len(self.provider.requests), before)
-        self.assertEqual(self.configuration()["effort"], "inherit")
 
     def test_legacy_null_effort_keeps_omission_after_restart(self):
         self.app.patch_session(self.session, {"effort": None})

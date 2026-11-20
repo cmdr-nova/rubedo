@@ -2473,10 +2473,60 @@ pub fn resolve_effort(
       |> result.map(fn(p) { p.effort })
       |> result.map_error(EffortProfile)
   })
+  decide_effort(
+    choice,
+    configured,
+    fn() { profile_efforts(runtime, home, profile, provider, model) },
+    fn() {
+      let endpoint = case profile {
+        "" -> None
+        _ ->
+          configuration.settings(home, profile, {
+            use url <- decode.optional_field("baseUrl", "", decode.string)
+            decode.success(url)
+          })
+          |> result.unwrap("")
+          |> extension.clean_endpoint
+      }
+      let info =
+        global(runtime)
+        |> result.unwrap([])
+        |> extension.provider_model_info(provider, model, endpoint)
+      option.then(info, fn(info) {
+        option.then(info.default_effort, fn(level) {
+          case
+            info.default_effort_source == "albedo"
+            || list.contains(info.efforts, level)
+          {
+            True -> Some(level)
+            False -> None
+          }
+        })
+      })
+    },
+    provider,
+  )
+}
+
+/// The effort requests ask for, from the session's saved `choice` and its
+/// profile's `configured` effort. `inherit` takes the profile's, which must
+/// be one the model `supported` lists; `default` takes the catalog's
+/// default for the model, or none; a level asks for itself; and a legacy
+/// null omits the effort, except that Codex sessions saved before intents
+/// keep the medium they were encoded as. `supported` and `catalog_default`
+/// are read only when the choice needs them.
+pub fn decide_effort(
+  choice: Option(String),
+  configured: Option(String),
+  supported: fn() -> List(types.Effort),
+  catalog_default: fn() -> Option(types.Effort),
+  provider: String,
+) -> Result(Option(types.Effort), EffortError) {
   use _ <- result.try(case choice, configured {
     Some("inherit"), Some(level) if level != "default" && level != "inherit" -> {
-      let efforts = profile_efforts(runtime, home, profile, provider, model)
-      case types.parse_effort(level) |> result.map(list.contains(efforts, _)) {
+      case
+        types.parse_effort(level) |> result.map(list.contains(supported(), _))
+      {
         Ok(True) -> Ok(Nil)
         _ -> Error(SavedEffortUnsupported)
       }
@@ -2492,35 +2542,7 @@ pub fn resolve_effort(
     value -> value
   }
   case choice {
-    Some("default") -> {
-      let endpoint = case profile {
-        "" -> None
-        _ ->
-          configuration.settings(home, profile, {
-            use url <- decode.optional_field("baseUrl", "", decode.string)
-            decode.success(url)
-          })
-          |> result.unwrap("")
-          |> extension.clean_endpoint
-      }
-      let info =
-        global(runtime)
-        |> result.unwrap([])
-        |> extension.provider_model_info(provider, model, endpoint)
-      let default =
-        option.then(info, fn(info) {
-          option.then(info.default_effort, fn(level) {
-            case
-              info.default_effort_source == "albedo"
-              || list.contains(info.efforts, level)
-            {
-              True -> Some(level)
-              False -> None
-            }
-          })
-        })
-      Ok(default)
-    }
+    Some("default") -> Ok(catalog_default())
     // Codex historically encoded null as medium. Keep old saved sessions stable.
     None if provider == "codex" -> Ok(Some(types.Medium))
     None -> Ok(None)
