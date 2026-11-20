@@ -788,11 +788,10 @@ func (w *serviceWorld) checkVerdict(command string, before state, err error) {
 				w.t.Fatal("refreshing the definition started a stopped service")
 			}
 		}
-		if !before.managed && !after.enabled {
-			w.t.Fatal("install left a service it does not run disabled")
-		}
-		if before.managed && slices.Contains(w.callVerbs(before), "enable") {
-			w.t.Fatal("refreshing a running service changed its enablement")
+		// Every installation ends enabled, including one that completes an
+		// earlier attempt whose start reply was lost.
+		if !after.enabled {
+			w.t.Fatal("install left the service disabled")
 		}
 	case "uninstall":
 		w.tally["uninstall ok"]++

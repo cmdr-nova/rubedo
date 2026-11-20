@@ -129,7 +129,10 @@ enable, the installer may restore its unchanged file if the original process is
 unchanged and no job appeared. After either attempt, it leaves configuration in
 place and reports what it could observe. Running `install` again reloads a unit
 file the user manager has not loaded, such as one left by an install whose own
-reload failed.
+reload failed. It also enables a disabled service without restarting it, which
+finishes an install that started the service but failed before enabling it. To
+stop the service from starting with the user manager, run
+`albedo daemon uninstall`.
 
 An uninstall that removed the file but whose reload failed leaves the old
 definition loaded with no process. Running `albedo daemon uninstall` again

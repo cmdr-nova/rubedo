@@ -345,7 +345,9 @@ func (connector *connector) Install(parent context.Context) (string, error) {
 		}
 		connection.HTTPClient().CloseIdleConnections()
 	}
-	if class != localdaemon.ManagedService && after.Properties["UnitFileState"] != "enabled" {
+	// Enable even a running service: an earlier install may have started it
+	// and then failed before enabling it.
+	if after.Properties["UnitFileState"] != "enabled" {
 		attemptedStartOrEnable = true
 		if err = view.Unit.Run(ctx, "enable"); err != nil {
 			return fail(err)
