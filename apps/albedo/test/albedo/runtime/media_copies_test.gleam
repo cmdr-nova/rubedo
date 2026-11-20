@@ -4,14 +4,17 @@ import albedo/runtime/media_copies
 import albedo_env
 import albedo_file
 import albedo_model as types
+import albedo_property
 import albedo_sdk/image
 import albedo_sdk/store
 import gleam/bit_array
+import gleam/dict
 import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/option.{Some}
 import gleam/string
+import qcheck
 import sqlight
 
 @external(erlang, "albedo_runtime_test_support", "temporary_database")
@@ -194,4 +197,182 @@ fn wav(samples: Int) -> BitArray {
     data:little-size(32),
     0:size({ data * 8 }),
   >>
+}
+
+// Copies over generated requests ---------------------------------------------
+
+/// what each encode does is the file `mode`: a copy, a kill, or a copy too
+/// large to be worth sending
+const scripted_ffmpeg =
+  "#!/bin/sh
+tools=$(dirname \"$0\")
+echo run >> \"$tools/calls\"
+mode=$(cat \"$tools/mode\" 2>/dev/null)
+[ \"$mode\" = die ] && kill -9 $$
+for out; do :; done
+if [ \"$mode\" = large ]; then cp \"$tools/large.mp3\" \"$out\"; else cp \"$tools/encoded.mp3\" \"$out\"; fi
+"
+
+type Mode {
+  Copies
+  Dies
+  TooLarge
+}
+
+type Op {
+  /// a request sends clip `clip` to model `model`
+  Hear(clip: Int, model: Int)
+  /// later encodes behave like this
+  Set(mode: Mode)
+  /// the ten minutes before an interrupted encode is retried pass
+  Expire
+}
+
+type Copy {
+  Copied
+  /// encoded, but no smaller: the original is sent from now on
+  Kept
+  /// cut short: the original is sent until the retry time
+  Waiting
+}
+
+/// two models that take MP3 copies at different rates, and one that copies
+/// only FLAC, so a WAV goes to it as it is
+fn model_limits(model: Int) -> types.ImageLimits {
+  let audio = case model {
+    0 -> types.AudioCopy(["audio/wav"], 16_000, 32)
+    1 -> types.AudioCopy(["audio/wav"], 24_000, 64)
+    _ -> types.AudioCopy(["audio/flac"], 16_000, 32)
+  }
+  types.ImageLimits(
+    ..types.any_images,
+    media: types.gemini_clips,
+    fidelity: types.Fidelity(..types.full_fidelity, audio: Some(audio)),
+  )
+}
+
+fn op_generator() -> qcheck.Generator(Op) {
+  qcheck.from_weighted_generators(
+    #(5, {
+      use clip <- qcheck.bind(qcheck.bounded_int(0, 1))
+      use model <- qcheck.map(qcheck.bounded_int(0, 2))
+      Hear(clip, model)
+    }),
+    [
+      #(
+        2,
+        qcheck.from_generators(qcheck.return(Set(Copies)), [
+          qcheck.return(Set(Dies)),
+          qcheck.return(Set(TooLarge)),
+        ]),
+      ),
+      #(1, qcheck.return(Expire)),
+    ],
+  )
+}
+
+pub fn each_clip_is_copied_once_per_model_profile_test() -> Nil {
+  use ledger, tools <- with_ffmpeg(scripted_ffmpeg)
+  let assert Ok(Nil) =
+    albedo_file.write_private(tools <> "/large.mp3", mp3(1000))
+  use ops <- albedo_property.run(
+    40,
+    qcheck.generic_list(op_generator(), qcheck.bounded_int(1, 14)),
+  )
+  // each case starts with no copies, no encodes, and copies that work
+  let assert Ok(Nil) = store.write(ledger, "DELETE FROM image_copies", [])
+  let assert Ok(Nil) = albedo_file.write_private(tools <> "/calls", <<>>)
+  let assert Ok(Nil) = albedo_file.write_private(tools <> "/mode", <<"copy">>)
+  list.fold(ops, #(dict.new(), Copies, 0), fn(state, op) {
+    let #(copies, mode, encodes) = state
+    case op {
+      Set(mode) -> {
+        let name = case mode {
+          Copies -> "copy"
+          Dies -> "die"
+          TooLarge -> "large"
+        }
+        let assert Ok(Nil) =
+          albedo_file.write_private(tools <> "/mode", <<name:utf8>>)
+        #(copies, mode, encodes)
+      }
+      Expire -> {
+        let assert Ok(Nil) =
+          store.write(
+            ledger,
+            "UPDATE image_copies SET retry_at=0 WHERE retry_at IS NOT NULL",
+            [],
+          )
+        #(dict.filter(copies, fn(_, copy) { copy != Waiting }), mode, encodes)
+      }
+      Hear(index, model) -> {
+        let samples = case index {
+          0 -> 200_000
+          _ -> 200_001
+        }
+        let #(copies, encodes, sent_copy) = case model {
+          2 -> #(copies, encodes, False)
+          _ ->
+            case dict.get(copies, #(index, model)) {
+              Ok(Copied) -> #(copies, encodes, True)
+              Ok(_) -> #(copies, encodes, False)
+              Error(Nil) -> {
+                let made = case mode {
+                  Copies -> Copied
+                  Dies -> Waiting
+                  TooLarge -> Kept
+                }
+                #(
+                  dict.insert(copies, #(index, model), made),
+                  encodes + 1,
+                  made == Copied,
+                )
+              }
+            }
+        }
+        let assert [types.UserImage(text, [sent])] =
+          media_copies.apply(ledger, model_limits(model), [
+            types.UserImage("hear", [clip(samples)]),
+          ])
+        #(types.image_meta(sent).0, string.contains(text, "re-encoded"))
+        |> should_equal(case sent_copy {
+          True -> #("audio/mpeg", True)
+          False -> #("audio/wav", False)
+        })
+        calls(tools) |> should_equal(encodes)
+        #(copies, mode, encodes)
+      }
+    }
+  })
+  Nil
+}
+
+fn should_equal(a: a, b: a) -> Nil {
+  assert a == b
+}
+
+/// a copy that saved nothing is final: the original goes from then on, and
+/// only an encode cut short is tried again
+pub fn only_an_interrupted_encode_is_tried_again_test() -> Nil {
+  use ledger, tools <- with_ffmpeg(scripted_ffmpeg)
+  let assert Ok(Nil) =
+    albedo_file.write_private(tools <> "/large.mp3", mp3(1000))
+  let assert Ok(Nil) = albedo_file.write_private(tools <> "/mode", <<"large">>)
+  let sent = fn() {
+    let assert [types.UserImage(_, [sent])] =
+      media_copies.apply(ledger, model_limits(0), [
+        types.UserImage("hear", [clip(200_000)]),
+      ])
+    types.image_meta(sent).0
+  }
+  sent() |> should_equal("audio/wav")
+  let assert Ok(Nil) =
+    store.write(
+      ledger,
+      "UPDATE image_copies SET retry_at=0 WHERE retry_at IS NOT NULL",
+      [],
+    )
+  let assert Ok(Nil) = albedo_file.write_private(tools <> "/mode", <<"copy">>)
+  sent() |> should_equal("audio/wav")
+  calls(tools) |> should_equal(1)
 }
