@@ -265,20 +265,33 @@ pub fn running(
       phase: Running,
       dirty: False,
     )
-  let calls = case
-    dict.has_key(projection.calls, output_index)
-    || dict.size(projection.calls) < 32
-  {
-    True -> dict.insert(projection.calls, output_index, call)
-    False -> projection.calls
+  // A call past the limit disables previews for the attempt, as an excess
+  // generating call does, and is still tracked: every running snapshot this
+  // publishes must stay in `snapshots` until the call finishes.
+  let overflow =
+    !dict.has_key(projection.calls, output_index)
+    && dict.size(projection.calls) >= 32
+  let projection = case overflow {
+    True ->
+      Projection(
+        Some(attempt),
+        Some(step),
+        False,
+        dict.from_list([#(output_index, call)]),
+      )
+    False ->
+      Projection(
+        Some(attempt),
+        Some(step),
+        projection.enabled,
+        dict.insert(projection.calls, output_index, call),
+      )
   }
-  let projection =
-    Projection(Some(attempt), Some(step), projection.enabled, calls)
   let snapshot = case call.name {
     "" -> None
     _ -> Some(snapshot(call))
   }
-  Update(projection, snapshot, scope_changed)
+  Update(projection, snapshot, scope_changed || overflow)
 }
 
 pub fn flush_dirty(projection: Projection) -> #(Projection, List(Snapshot)) {

@@ -11,6 +11,7 @@
 
 import albedo/contract/kernel_frames
 import albedo/contract/peer.{type Peer}
+import albedo/contract/similarity
 import albedo_env
 import albedo_protect
 import gleam/dynamic/decode
@@ -30,6 +31,11 @@ fn properties() -> List(#(String, String, fn(Peer) -> Nil)) {
       kernel_frames.contract,
       "the kernel refuses broken daemon frames",
       kernel_frames.the_kernel_refuses_broken_daemon_frames,
+    ),
+    #(
+      similarity.contract,
+      "code similarity agrees with difflib",
+      similarity.at_least_agrees_with_difflib,
     ),
   ]
 }

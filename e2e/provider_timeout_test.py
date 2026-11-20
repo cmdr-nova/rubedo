@@ -1,11 +1,12 @@
-"""Provider timeouts: where a call was when its budget ran out decides how often
-it is retried.
+"""Provider timeouts: a real socket that stalls after its headers is classified
+as a call the provider accepted, retried once, and recorded as such.
 
-Catches: a call the provider accepted and then went silent on (a model thinking
-past the budget, billed the whole time) being re-sent through the whole retry
-ladder, the error that reaches the user not saying what happened, and request
-rows that cannot tell a dead connection from a silent model. Only a real socket
-that stalls before or after its headers shows these.
+Catches: a silent model (thinking past the budget, billed the whole time) being
+re-sent through the whole retry ladder, the error that reaches the user not
+saying what happened, and request rows that cannot tell a dead connection from a
+silent model. The ladder itself, given each attempt's error, is checked in
+apps/albedo/test/albedo/model_loop/retry_stream_test.gleam; only the socket's
+classification and the rows need the daemon.
 """
 
 import json
@@ -74,39 +75,6 @@ class ProviderTimeoutTest(unittest.TestCase):
                 " the request; it may be thinking past the timeout. Try a lower"
                 " effort, or retry"
             ],
-        )
-
-    def test_salvaging_a_broken_stream_keeps_the_accepted_timeout_budget(self):
-        def broken():
-            yield {"type": "response.created", "response": {"id": "fixture"}}
-            yield {
-                "type": "response.output_text.delta",
-                "output_index": 0,
-                "content_index": 0,
-                "delta": "partial answer",
-            }
-            raise ConnectionResetError("scripted provider stream broke")
-
-        silent = Reply("text", "never", hang=True)
-        provider, rows, _ = self.run_turn(
-            [silent, Reply("text", events=broken()), silent]
-        )
-        self.assertEqual(len(provider.requests), 3, json.dumps(rows))
-        self.assertIn("partial answer", json.dumps(provider.requests[2]["request"]))
-        self.assertEqual([row["outcome"] for row in rows], ["failed"] * 3)
-
-    def test_a_provider_that_never_answers_gets_the_whole_retry_ladder(self):
-        provider, rows, errors = self.run_turn(Reply("text", "never", silent=True))
-        self.assertEqual(len(provider.requests), 8)
-        self.assertEqual(len(rows), 8)
-        for row in rows:
-            self.assertEqual(
-                row["failure"]["detail"], "Timeout awaiting headers after 1000 ms"
-            )
-            self.assertIsNone(row["first_byte_ms"])
-        self.assertEqual(
-            errors,
-            ["the provider request timed out awaiting headers (1 s) on every attempt"],
         )
 
 

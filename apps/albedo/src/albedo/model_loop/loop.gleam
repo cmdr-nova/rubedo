@@ -16,6 +16,7 @@ import albedo/observation/stream_trace
 import albedo/observation/tool_progress
 import albedo/runtime
 import albedo/runtime/clip_cost
+import albedo/session/turn
 import albedo/storage/requests
 import albedo/usage/cache_fade
 import albedo/usage/usage
@@ -40,6 +41,7 @@ import gleam/bool
 import gleam/dict
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/process
 import gleam/int
 import gleam/io
 import gleam/json
@@ -1708,6 +1710,7 @@ fn call(
     state.run_id,
     reset_progress,
     salvage,
+    backoff,
     first,
     accepted_timeouts,
   )
@@ -1725,7 +1728,7 @@ type Called {
 }
 
 /// How a provider call ended for its turn.
-type Attempt(a) {
+pub type Attempt(a) {
   Answered(a)
   /// The stream broke after it showed output; `kept` is what was committed
   /// of it, and the turn goes on from there at attempt `next`.
@@ -1878,13 +1881,15 @@ const accepted_timeout_retries = 1
 
 /// Reissue transient transport and gateway failures. A failed attempt that
 /// showed nothing is sent again as it was; one that showed output keeps it
-/// through `salvage`, and the call resumes from it instead.
-fn retry_stream(
+/// through `salvage`, and the call resumes from it instead. `sleep` waits
+/// out each backoff; the loop passes `backoff`.
+pub fn retry_stream(
   run: fn(Int) -> Result(a, types.Error),
   publish: fn(view.Event) -> Bool,
   run_id: String,
   reset_progress: fn(Int) -> Nil,
   salvage: fn(String) -> Result(#(Int, List(types.Input)), String),
+  sleep: fn(Int) -> Nil,
   attempt: Int,
   accepted_timeouts: Int,
 ) -> Result(Attempt(a), types.Error) {
@@ -1924,7 +1929,7 @@ fn retry_stream(
             False -> Error(types.Cancelled)
             True -> {
               reset_progress(attempt)
-              albedo_clock.sleep(delay)
+              sleep(delay)
               case kept {
                 [] ->
                   retry_stream(
@@ -1933,6 +1938,7 @@ fn retry_stream(
                     run_id,
                     reset_progress,
                     salvage,
+                    sleep,
                     attempt + 1,
                     accepted_timeouts,
                   )
@@ -1946,6 +1952,18 @@ fn retry_stream(
     }
     Ok(value) -> Ok(Answered(value))
   }
+}
+
+/// Wait out a retry's backoff, or less once the run is stopped. A stop raises
+/// the worker's latch and wakes it (`turn.cancel` and `turn.cancel_call`), so
+/// the wait ends at once and the next attempt finds the run cancelled, rather
+/// than holding an interrupted turn for up to 16 s.
+pub fn backoff(delay_ms: Int) -> Nil {
+  let _ =
+    process.new_selector()
+    |> turn.select_stop(Nil)
+    |> process.selector_receive(albedo_clock.delay_ms(delay_ms))
+  Nil
 }
 
 fn accepted_timeout(error: types.Error) -> Bool {

@@ -10,7 +10,7 @@ import urllib.error
 from datetime import datetime
 from urllib.parse import urlencode
 
-from harness import Albedo, Provider, Reply, latest_user, quota_error, text
+from harness import Albedo, Provider, latest_user, quota_error, text
 
 FIRST = {
     "input_tokens": 100,
@@ -115,45 +115,5 @@ class ProviderRequestsTest(unittest.TestCase):
                     self.assertAlmostEqual(usage["tokens_per_second"], 50 * 1000 / span)
                 else:
                     self.assertIsNone(usage["tokens_per_second"])
-        finally:
-            provider.close()
-
-    def test_a_failing_gateway_is_retried_with_doubling_waits(self):
-        failures = []
-
-        def script(request):
-            if len(failures) < 4:
-                failures.append(1)
-                return Reply("error", "gateway down", status=503)
-            return text("recovered")
-
-        provider = Provider(script)
-        try:
-            with Albedo(provider, protocol="responses") as app:
-                session = app.session(name="requests test")
-                app.prompt(session, "hello").close()
-                app.idle(session, timeout=60)
-                rows = self.rows(app, session)["items"]
-                self.assertEqual(
-                    [row["outcome"] for row in rows], ["failed"] * 4 + ["completed"]
-                )
-                self.assertEqual({row["http_status"] for row in rows[:4]}, {503})
-                self.assertTrue(rows[4]["transcript_positions"])
-                # Each wait doubles from 250ms, measured from the failed
-                # attempt's end to the next one's start.
-                gaps = [
-                    (
-                        datetime.fromisoformat(
-                            after["started_at"].replace("Z", "+00:00")
-                        )
-                        - datetime.fromisoformat(
-                            before["ended_at"].replace("Z", "+00:00")
-                        )
-                    ).total_seconds()
-                    * 1000
-                    for before, after in zip(rows, rows[1:])
-                ]
-                for gap, wait in zip(gaps, (250, 500, 1000, 2000)):
-                    self.assertGreaterEqual(gap, wait)
         finally:
             provider.close()

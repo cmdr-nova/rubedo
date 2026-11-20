@@ -164,8 +164,9 @@ window, including newlines. It does not count JSON escapes, bytes, grapheme
 clusters, or terminal columns.
 
 OpenAPI defines preview and event bounds. Excess generating calls disable
-previews for that attempt while execution continues. Full arguments and results
-remain in durable history.
+previews for that attempt while execution continues. A call that starts running
+past that limit disables them the same way and keeps its running progress. Full
+arguments and results remain in durable history.
 
 First appearance and transition to running publish immediately. Other preview
 updates coalesce over 100 ms. Attachment captures updates awaiting publication.
