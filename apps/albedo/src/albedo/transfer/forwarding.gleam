@@ -407,7 +407,22 @@ fn reachable(db: store.Store, peer: String) -> Result(Nil, String) {
 /// target with letters waiting (after a restart, or a pusher that stopped
 /// as one was queued). The dispatcher calls it on its tick.
 pub fn sweep(db: store.Store) -> Nil {
-  let cutoff = albedo_clock.system_ms() - albedo_clock.delay_ms(bounce_after_ms)
+  bounce_expired(db, albedo_clock.system_ms())
+  store.read(
+    db,
+    "SELECT DISTINCT peer FROM mail_outbox WHERE direction='push' AND delivered_at IS NULL AND bounced_at IS NULL",
+    [],
+    decode.field(0, decode.string, decode.success),
+  )
+  |> result.unwrap([])
+  |> list.each(push(db, _))
+}
+
+/// Bounces, as of `now` in wall-clock milliseconds, every letter still
+/// undelivered a day after it was queued. `sweep` passes the clock; a test
+/// passes the time it needs.
+pub fn bounce_expired(db: store.Store, now: Int) -> Nil {
+  let cutoff = now - albedo_clock.delay_ms(bounce_after_ms)
   let expired =
     store.read(
       db,
@@ -440,14 +455,6 @@ pub fn sweep(db: store.Store) -> Nil {
     }
     bounce(db, peer, letter, reason)
   })
-  store.read(
-    db,
-    "SELECT DISTINCT peer FROM mail_outbox WHERE direction='push' AND delivered_at IS NULL AND bounced_at IS NULL",
-    [],
-    decode.field(0, decode.string, decode.success),
-  )
-  |> result.unwrap([])
-  |> list.each(push(db, _))
 }
 
 /// Writes back to a letter's sender that it was not delivered, from its
