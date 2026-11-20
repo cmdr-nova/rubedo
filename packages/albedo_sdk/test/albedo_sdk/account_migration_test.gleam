@@ -259,15 +259,8 @@ type Account {
 /// Startup turns any old home into one a second start leaves byte for byte,
 /// keeps every secret the home held, binds each profile only to keys saved
 /// for its own endpoint, and leaves a plain profile added later plain.
-///
-/// An eunit generator, so a discovery budget is not cut at eunit's five
-/// seconds.
-pub fn migrating_any_old_home_is_stable_and_loses_no_secret_test_() -> #(
-  Atom,
-  Int,
-  fn() -> Nil,
-) {
-  #(atom.create("timeout"), 3600, migrating_any_old_home)
+pub fn migrating_any_old_home_is_stable_and_loses_no_secret_test_() -> albedo_property.Timed {
+  albedo_property.within(3600, migrating_any_old_home)
 }
 
 fn migrating_any_old_home() -> Nil {

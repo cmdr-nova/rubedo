@@ -46,12 +46,8 @@ type Read {
   )
 }
 
-pub fn a_chat_stream_reads_back_the_turn_it_encodes_at_any_chunking_test_() -> #(
-  Atom,
-  Int,
-  fn() -> Nil,
-) {
-  timeout(fn() {
+pub fn a_chat_stream_reads_back_the_turn_it_encodes_at_any_chunking_test_() -> albedo_property.Timed {
+  albedo_property.within(3600, fn() {
     use #(turn, cuts) <- albedo_property.run(300, qcheck.tuple2(turn(), cuts()))
     let read = read(encode(turn), cuts)
     let assert None = read.error as "a valid stream failed"
@@ -98,12 +94,8 @@ pub fn a_chat_stream_reads_back_the_turn_it_encodes_at_any_chunking_test_() -> #
 
 /// A stream cut short, or one that keeps talking after its finish, fails and
 /// never yields calls to execute, whatever was streamed before.
-pub fn a_broken_chat_stream_never_yields_executable_calls_test_() -> #(
-  Atom,
-  Int,
-  fn() -> Nil,
-) {
-  timeout(fn() {
+pub fn a_broken_chat_stream_never_yields_executable_calls_test_() -> albedo_property.Timed {
+  albedo_property.within(3600, fn() {
     use #(turn, mutation, cuts) <- albedo_property.run(
       300,
       qcheck.tuple3(turn(), qcheck.bounded_int(0, 4), cuts()),
@@ -529,13 +521,3 @@ fn one_of(values: List(String)) -> Generator(String) {
   let assert [first, ..rest] = values
   qcheck.from_generators(qcheck.return(first), list.map(rest, qcheck.return))
 }
-
-/// An eunit test with a timeout long enough for a discovery budget.
-fn timeout(run: fn() -> Nil) -> #(Atom, Int, fn() -> Nil) {
-  #(atom_create("timeout"), 3600, run)
-}
-
-pub type Atom
-
-@external(erlang, "erlang", "binary_to_atom")
-fn atom_create(name: String) -> Atom

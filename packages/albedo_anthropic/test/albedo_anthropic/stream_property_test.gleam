@@ -36,14 +36,8 @@ type Message {
   )
 }
 
-pub type Atom
-
-pub fn a_messages_stream_reads_back_the_blocks_it_encodes_test_() -> #(
-  Atom,
-  Int,
-  fn() -> Nil,
-) {
-  timeout(fn() {
+pub fn a_messages_stream_reads_back_the_blocks_it_encodes_test_() -> albedo_property.Timed {
+  albedo_property.within(3600, fn() {
     use #(message, interleave) <- albedo_property.run(
       300,
       qcheck.tuple2(message(), qcheck.bool()),
@@ -111,12 +105,8 @@ pub fn a_messages_stream_reads_back_the_blocks_it_encodes_test_() -> #(
 
 /// Every strict prefix of a stream that ends before `message_stop` settles as
 /// an unexpected end, and an error event fails the stream.
-pub fn a_cut_or_failed_messages_stream_yields_no_turn_test_() -> #(
-  Atom,
-  Int,
-  fn() -> Nil,
-) {
-  timeout(fn() {
+pub fn a_cut_or_failed_messages_stream_yields_no_turn_test_() -> albedo_property.Timed {
+  albedo_property.within(3600, fn() {
     use #(message, cut, fail) <- albedo_property.run(
       300,
       qcheck.tuple3(message(), qcheck.small_non_negative_int(), qcheck.bool()),
@@ -417,10 +407,3 @@ fn one_of(values: List(String)) -> Generator(String) {
   let assert [first, ..rest] = values
   qcheck.from_generators(qcheck.return(first), list.map(rest, qcheck.return))
 }
-
-fn timeout(run: fn() -> Nil) -> #(Atom, Int, fn() -> Nil) {
-  #(atom_create("timeout"), 3600, run)
-}
-
-@external(erlang, "erlang", "binary_to_atom")
-fn atom_create(name: String) -> Atom

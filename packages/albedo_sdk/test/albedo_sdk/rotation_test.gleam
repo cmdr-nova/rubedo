@@ -55,12 +55,8 @@ type Pool {
 
 pub type Atom
 
-pub fn a_request_moves_through_its_pool_only_as_rotation_allows_test_() -> #(
-  Atom,
-  Int,
-  fn() -> Nil,
-) {
-  #(atom_create("timeout"), 3600, fn() {
+pub fn a_request_moves_through_its_pool_only_as_rotation_allows_test_() -> albedo_property.Timed {
+  albedo_property.within(3600, fn() {
     use case_ <- albedo_property.run(500, case_())
     let #(result, attempts, pauses) = run(case_)
     let assert [first, ..] = attempts
@@ -131,7 +127,12 @@ fn check_steps(attempts: List(Attempt), pauses: List(Int), case_: Case) -> Nil {
           #(pauses, hops - 1)
         }
         Brief | Unattributed -> {
-          assert !moved as "a limit with no room moved the request"
+          // With hops spent, the retry after the wait goes to the pool's
+          // current account, which may be a ready sibling.
+          assert !moved
+            || hops == 0
+            && !dict.has_key(this.limited, next.account.id)
+            as "a limit with no room moved the request"
           let assert [_, ..rest] = pauses as "a retry came without a wait"
           #(rest, hops)
         }
