@@ -105,8 +105,8 @@ index. `migration.unknown` picks its options from the files present:
   them: `mode=ro&readonly_shm=1`. This reads the log's commits and changes
   neither file.
 - A `-wal` with commits but no `-shm`: SQLite cannot read the log without
-  writing an index. The check fails and startup stops, rather than miss a record
-  that only the log holds.
+  writing an index. If it stays that way, the check fails and startup stops,
+  rather than miss a record that only the log holds.
 - A `-wal` that exists but cannot be read: the check fails the same way. Only a
   `-wal` that is not there at all (`enoent`) counts as absent.
 
@@ -114,7 +114,10 @@ The home lock keeps other daemons out, but not every program. Another program's
 last connection can checkpoint and delete the log after the check picks
 `readonly_shm=1` and before it opens, and the open then fails. When the files
 then call for other options, the check reads again with those, up to three
-times.
+times. SQLite closes by checkpointing, deleting the `-shm` and then the log, so
+for a moment a closing connection leaves a log of commits with no index. The
+check waits 20 ms and looks again within the same three attempts; only a log
+still unindexed after them is treated as a crash's.
 
 The read is bounded at 30 seconds. A read that takes longer is killed, and the
 check fails.

@@ -249,6 +249,32 @@ pub fn the_check_reads_a_crashed_homes_log_without_writing_test() -> Nil {
   cleanup(unreadable)
 }
 
+/// Another program's last connection closes by checkpointing, deleting the
+/// `-shm` index and then the log. A check that looks in between sees a log of
+/// commits with no index. It waits for the close to finish and reads the
+/// record, rather than refusing the home as if a crash had left it so.
+pub fn a_check_that_meets_a_closing_log_waits_for_it_test() -> Nil {
+  let live = temporary_database()
+  let assert Ok(writer) = sqlight.open(live)
+  let assert Ok(_) =
+    sqlight.exec(
+      "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE breaking_migrations(name TEXT PRIMARY KEY,recorded_at INTEGER NOT NULL); INSERT INTO breaking_migrations VALUES('from_the_future',0); PRAGMA wal_checkpoint(TRUNCATE); CREATE TABLE later(id INTEGER);",
+      writer,
+    )
+  // The files mid-close: everything checkpointed, the index already gone,
+  // the log not yet.
+  let closing = temporary_database()
+  list.each(["", "-wal"], fn(suffix) {
+    let assert Ok(_) = copy(live <> suffix, closing <> suffix)
+  })
+  let _ = albedo_sqlite.close(writer)
+  cleanup(live)
+  let finish_close = fn() { albedo_file.delete(closing <> "-wal") }
+  migration.read_waiting(closing, 3, finish_close)
+  |> should.equal(Ok(["from_the_future"]))
+  cleanup(closing)
+}
+
 /// A copy that fails leaves nothing under the backup's name, nor its
 /// partial, and records nothing: the home is copied again next time.
 pub fn a_failed_backup_leaves_nothing_test() -> Nil {
