@@ -48,7 +48,7 @@ import albedo_sdk/storage
 import albedo_sdk/store
 import gleam/dict
 import gleam/dynamic/decode
-import gleam/erlang/process.{type Subject}
+import gleam/erlang/process.{type Pid, type Subject}
 import gleam/erlang/reference
 import gleam/int
 import gleam/io
@@ -261,6 +261,8 @@ pub type Options {
     spares: Int,
     /// Monotonic milliseconds, for how long spares stay wanted.
     now: fn() -> Int,
+    /// Warms one spare kernel, preloading the given modules.
+    start_spare: fn(Pid, List(String)) -> Result(python.Spare, python.Error),
   )
 }
 
@@ -271,6 +273,7 @@ pub fn default_options() -> Options {
     open_kernel: kernels.open_with_spare,
     spares: spare_target(),
     now: albedo_clock.monotonic_ms,
+    start_spare: python.start_spare,
   )
 }
 
@@ -280,7 +283,7 @@ pub fn start_with_options(
   config: extensions.Config,
   options: Options,
 ) -> Result(Runtime, actor.StartError) {
-  let Options(open_kernel:, spares:, now:) = options
+  let Options(open_kernel:, spares:, now:, start_spare:) = options
   let installed = config.extensions
   let default_enabled = config.default_enabled
   // Extension setup includes schema creation and may wait on a busy disk.
@@ -389,6 +392,7 @@ pub fn start_with_options(
         working: dict.new(),
         open_kernel: open_kernel,
         now: now,
+        start_spare: start_spare,
       ))
       // Admitted workers are monitored; their exits arrive beside messages.
       |> actor.selecting(

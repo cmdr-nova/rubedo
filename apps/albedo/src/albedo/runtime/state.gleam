@@ -434,6 +434,10 @@ pub type State {
     open_kernel: KernelOpener,
     /// Monotonic milliseconds, for `spare_demand`.
     now: fn() -> Int,
+    /// Warms one spare kernel for the runtime, preloading these modules, on
+    /// a spare worker: `python.start_spare` in the daemon.
+    start_spare: fn(process.Pid, List(String)) ->
+      Result(python.Spare, python.Error),
   )
 }
 

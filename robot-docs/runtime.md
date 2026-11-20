@@ -27,7 +27,7 @@ The synchronous `open_session` waits up to 180 seconds and returns
 A boot worker opens the kernel through the state's `open_kernel`,
 `kernels.open_with_spare` in the daemon.
 [`runtime.start_with_options`](../apps/albedo/src/albedo/runtime.gleam) takes
-another, a spare count, and a monotonic clock in place of
+another, a spare count, a spare starter, and a monotonic clock in place of
 `runtime.default_options()`. A test can hold a boot, fail it, or hand back a
 kernel of its own, as
 [kernel_open_test](../apps/albedo/test/albedo/runtime/kernel_open_test.gleam)

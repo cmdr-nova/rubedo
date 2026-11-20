@@ -7,6 +7,7 @@
 //// The seeds cover empty input, Unicode text, leading zero bytes, and signed
 //// 64-bit overflow. albedo_bytes tests the digests and ids they build on.
 
+import albedo/composition/sdk_c_support
 import albedo_ext_antigravity/wire as antigravity_wire
 import albedo_ext_proxy/extension as proxy
 import albedo_ext_webhooks/ledger as webhooks
@@ -85,5 +86,6 @@ pub fn credential_text_reads_only_string_fields_test() -> Nil {
   decode.run(credential, lenient) |> should.equal(Ok(#("sk-1", "")))
 }
 
-@external(erlang, "albedo_sdk_c_test_support", "webhook_headers")
-pub fn non_binary_webhook_headers_are_false_test() -> Nil
+pub fn non_binary_webhook_headers_are_false_test() -> Nil {
+  sdk_c_support.webhook_headers()
+}

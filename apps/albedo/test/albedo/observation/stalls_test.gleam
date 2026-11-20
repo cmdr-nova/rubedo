@@ -1,0 +1,99 @@
+//// The VM's one system monitor cannot be driven through the HTTP API: this
+//// proves a stall names its labelled process and a burst stays bounded.
+
+import albedo/observation/stalls
+import albedo_process
+import albedo_protect
+import gleam/dynamic.{type Dynamic}
+import gleam/erlang/process.{type Subject}
+import gleam/list
+import gleam/option.{None}
+import gleam/string
+
+/// The VM's system monitor before a test, so it can be put back.
+@external(erlang, "erlang", "system_monitor")
+fn current_monitor() -> Dynamic
+
+/// Puts back what `current_monitor` read: `undefined` or `{Pid, Options}`.
+@external(erlang, "erlang", "system_monitor")
+fn restore(previous: Dynamic) -> Dynamic
+
+@external(erlang, "erlang", "garbage_collect")
+fn garbage_collect() -> Bool
+
+fn with_monitor(options: stalls.Options, body: fn() -> a) -> a {
+  let previous = current_monitor()
+  let monitor = stalls.start(options)
+  albedo_protect.finally(body, fn() {
+    process.kill(monitor)
+    let _ = restore(previous)
+    Nil
+  })
+}
+
+/// The first line naming `needle`; other tests' processes are heard too.
+fn await(lines: Subject(String), needle: String) -> String {
+  let assert Ok(line) = process.receive(lines, 10_000) as "no stall reported"
+  case string.contains(line, needle) {
+    True -> line
+    False -> await(lines, needle)
+  }
+}
+
+pub fn names_the_process_with_a_large_heap_test() -> Nil {
+  let lines = process.new_subject()
+  // Only the fixture's heap passes this bound; long schedules and
+  // collections and busy ports are off, and the budget is unbounded, so
+  // other tests' events on a loaded machine cannot crowd the fixture out.
+  let options =
+    stalls.Options(
+      ..stalls.defaults(),
+      large_heap: 3_000_000,
+      long_gc: 3_600_000,
+      long_schedule: 3_600_000,
+      busy_port: False,
+      max_lines: 1_000_000,
+      report: process.send(lines, _),
+      name: None,
+    )
+  use <- with_monitor(options)
+  process.spawn_unlinked(fn() {
+    albedo_process.label("albedo_session", "stalled-fixture")
+    let big = list.repeat(0, 2_000_000)
+    let _ = garbage_collect()
+    let _ = list.length(big)
+    Nil
+  })
+  assert string.contains(await(lines, "stalled-fixture"), "large_heap")
+}
+
+/// The lines a window reported, up to the one counting what it left out.
+fn until_left_out(lines: Subject(String), count: Int) -> Int {
+  let assert Ok(line) = process.receive(lines, 10_000)
+    as "the window never closed"
+  case string.contains(line, "left out") {
+    True -> count
+    False -> until_left_out(lines, count + 1)
+  }
+}
+
+pub fn a_burst_is_limited_to_the_window_budget_test() -> Nil {
+  let lines = process.new_subject()
+  let options =
+    stalls.Options(
+      ..stalls.defaults(),
+      large_heap: 10_000,
+      window_ms: 1000,
+      report: process.send(lines, _),
+      name: None,
+    )
+  use <- with_monitor(options)
+  list.each(list.repeat(Nil, 60), fn(_) {
+    process.spawn_unlinked(fn() {
+      let _ = list.length(list.repeat(0, 200_000))
+      let _ = garbage_collect()
+      Nil
+    })
+  })
+  assert until_left_out(lines, 0) <= 10
+}

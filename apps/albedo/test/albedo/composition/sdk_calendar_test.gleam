@@ -1,13 +1,15 @@
 //// Calendar and stamp edge cases need fixed instants and separate timezone VMs.
 //// These bytes appear in cached memory prefixes and message metadata.
 
+import albedo/composition/sdk_c_support
 import albedo_clock
 import albedo_ext_discord/ingest
 import albedo_lcm/graph
 import gleam/option.{None, Some}
 
-@external(erlang, "albedo_sdk_c_test_support", "zone")
-fn zone(name: String, function: String) -> Nil
+fn zone(name: String, function: String) -> Nil {
+  sdk_c_support.zone(name, function)
+}
 
 pub fn stamps_match_native_timezone_vectors_test() -> Nil {
   zone("America/New_York", "new_york")

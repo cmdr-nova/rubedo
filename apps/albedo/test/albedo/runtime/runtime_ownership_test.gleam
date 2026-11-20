@@ -14,6 +14,7 @@ import albedo/runtime
 import albedo/runtime/admission
 import albedo/runtime/boot
 import albedo/runtime/kernels
+import albedo/runtime/ownership_support
 import albedo/runtime/state as runtime_state
 import albedo/session/session_fixture
 import albedo_protect
@@ -39,39 +40,49 @@ fn temporary_workspace() -> String
 @external(erlang, "albedo_runtime_test_support", "cleanup_workspace")
 fn cleanup_workspace(path: String) -> Nil
 
-@external(erlang, "albedo_runtime_ownership_test_support", "suspend")
-fn suspend(pid: Pid) -> Nil
+fn suspend(pid: Pid) -> Nil {
+  ownership_support.suspend(pid)
+}
 
-@external(erlang, "albedo_runtime_ownership_test_support", "resume")
-fn resume(pid: Pid) -> Nil
+fn resume(pid: Pid) -> Nil {
+  ownership_support.resume(pid)
+}
 
-@external(erlang, "albedo_runtime_ownership_test_support", "kernel_pid")
-fn kernel_pid(session: runtime.Session) -> Pid
+fn kernel_pid(session: runtime.Session) -> Pid {
+  ownership_support.kernel_pid(session)
+}
 
-@external(erlang, "albedo_runtime_ownership_test_support", "rebind_caller")
-fn rebind_caller(kernel: Pid) -> Pid
+fn rebind_caller(kernel: Pid) -> Pid {
+  ownership_support.rebind_caller(kernel)
+}
 
-@external(erlang, "albedo_runtime_ownership_test_support", "release_and_await_finished")
 fn release_and_await_finished(
   worker: Pid,
   runtime: Pid,
   release: fn() -> Nil,
-) -> Nil
+) -> Nil {
+  ownership_support.release_and_await_finished(worker, runtime, release)
+}
 
-@external(erlang, "albedo_runtime_ownership_test_support", "with_runtime_cleanup")
-fn with_runtime_cleanup(runtime: Pid, workspace: String, run: fn() -> a) -> a
+fn with_runtime_cleanup(runtime: Pid, workspace: String, run: fn() -> a) -> a {
+  ownership_support.with_runtime_cleanup(runtime, workspace, run)
+}
 
-@external(erlang, "albedo_runtime_ownership_test_support", "new_gate")
-fn new_gate() -> Subject(Nil)
+fn new_gate() -> Subject(Nil) {
+  ownership_support.new_gate()
+}
 
-@external(erlang, "albedo_runtime_ownership_test_support", "await_gate")
-fn await_gate(gate: Subject(Nil)) -> Nil
+fn await_gate(gate: Subject(Nil)) -> Nil {
+  ownership_support.await_gate(gate)
+}
 
-@external(erlang, "albedo_runtime_ownership_test_support", "submitted_count")
-fn submitted_count(owner: Pid) -> Int
+fn submitted_count(owner: Pid) -> Int {
+  ownership_support.submitted_count(owner)
+}
 
-@external(erlang, "albedo_runtime_ownership_test_support", "admission_barrier")
-fn admission_barrier(host: runtime.Runtime) -> Nil
+fn admission_barrier(host: runtime.Runtime) -> Nil {
+  ownership_support.admission_barrier(host)
+}
 
 /// What a preparation reports to the test: the resource process an owned
 /// plugin started, the preparation process that started it, and each time a
@@ -638,15 +649,17 @@ pub fn release_reset_reopen_forget_and_stop_close_at_the_right_time_test() -> Ni
   cleanup_workspace(workspace)
 }
 
-@external(erlang, "albedo_runtime_ownership_test_support", "unknown_spare_budget")
-fn unknown_spare_budget() -> Nil
+fn unknown_spare_budget() -> Nil {
+  ownership_support.unknown_spare_budget()
+}
 
 pub fn an_unknown_spare_allocation_retains_budget_without_blocking_stop_test() -> Nil {
   unknown_spare_budget()
 }
 
-@external(erlang, "albedo_runtime_ownership_test_support", "runtime_state")
-fn read_runtime_state(owner: Pid) -> runtime_state.State
+fn read_runtime_state(owner: Pid) -> runtime_state.State {
+  ownership_support.runtime_state(owner)
+}
 
 /// Different generations can retire resources for the same session. The
 /// session cleanup map has one entry, but every monitored stop consumes a
@@ -708,17 +721,21 @@ pub fn concurrent_retirements_of_one_session_keep_the_stop_bound_test() -> Nil {
 
 /// The real runtime is suspended, so none of its queue checks can run.
 /// Producer reservations must still refuse a burst and settle every callback.
-@external(erlang, "albedo_runtime_ownership_test_support", "cleanup_anchor_bound")
-pub fn cleanup_intents_retain_their_bounded_preparation_slots_test() -> Nil
+pub fn cleanup_intents_retain_their_bounded_preparation_slots_test() -> Nil {
+  ownership_support.cleanup_anchor_bound()
+}
 
-@external(erlang, "albedo_runtime_ownership_test_support", "teardown_during_cancel")
-pub fn owner_teardown_during_cancellation_does_not_crash_its_caller_test() -> Nil
+pub fn owner_teardown_during_cancellation_does_not_crash_its_caller_test() -> Nil {
+  ownership_support.teardown_during_cancel()
+}
 
-@external(erlang, "albedo_runtime_ownership_test_support", "await_cancelled")
-fn await_cancelled(pool: admission.Pool) -> Nil
+fn await_cancelled(pool: admission.Pool) -> Nil {
+  ownership_support.await_cancelled(pool)
+}
 
-@external(erlang, "albedo_runtime_ownership_test_support", "await_cleanup_credits")
-fn await_cleanup_credits(pool: admission.Pool, count: Int) -> Nil
+fn await_cleanup_credits(pool: admission.Pool, count: Int) -> Nil {
+  ownership_support.await_cleanup_credits(pool, count)
+}
 
 pub fn relay_requester_death_withdraws_without_runtime_probe_traffic_test() -> Nil {
   let workspace = temporary_workspace()
@@ -980,8 +997,9 @@ pub fn runtime_death_answers_accepted_preparation_once_test() -> Nil {
   process.send(release, Nil)
 }
 
-@external(erlang, "albedo_runtime_ownership_test_support", "await_stopped")
-fn await_stopped(host: runtime.Runtime, id: String) -> Nil
+fn await_stopped(host: runtime.Runtime, id: String) -> Nil {
+  ownership_support.await_stopped(host, id)
+}
 
 pub fn saturated_preparation_ingress_does_not_drop_owned_cleanup_test() -> Nil {
   let workspace = temporary_workspace()
@@ -1041,8 +1059,9 @@ pub fn observations_progress_while_all_preparation_workers_are_gated_test() -> N
   runtime.stop(host)
 }
 
-@external(erlang, "albedo_runtime_ownership_test_support", "await_shutdown")
-fn await_shutdown(host: runtime.Runtime) -> Nil
+fn await_shutdown(host: runtime.Runtime) -> Nil {
+  ownership_support.await_shutdown(host)
+}
 
 pub fn shutdown_with_queued_preparations_settles_every_request_once_test() -> Nil {
   let workspace = temporary_workspace()
@@ -1094,8 +1113,9 @@ pub fn oversized_callback_is_refused_without_retaining_a_ticket_test() -> Nil {
   runtime.stop(host)
 }
 
-@external(erlang, "albedo_runtime_ownership_test_support", "await_deferred")
-fn await_deferred(host: runtime.Runtime, id: String) -> Nil
+fn await_deferred(host: runtime.Runtime, id: String) -> Nil {
+  ownership_support.await_deferred(host, id)
+}
 
 pub fn a_dead_requesters_deferred_reload_never_prepares_again_test() -> Nil {
   let workspace = temporary_workspace()

@@ -1,6 +1,7 @@
 //// The Anthropic native Messages wire shape is not exercised by the E2E fake
 //// provider, so these tests guard exact paid-mode encoding without credentials.
 
+import albedo/composition/sdk_c_support
 import albedo_bytes/digest
 import albedo_ext_claude/fast
 import albedo_ext_claude/wire
@@ -109,8 +110,9 @@ pub fn count_body_is_the_prompt_in_claudes_encoding_without_generation_test() ->
   assert !string.contains(text, "\"speed\"")
 }
 
-@external(erlang, "albedo_sdk_c_test_support", "home")
-fn with_home(run: fn(String) -> Nil) -> Nil
+fn with_home(run: fn(String) -> Nil) -> Nil {
+  sdk_c_support.home(run)
+}
 
 /// Anthropic's count endpoint refuses uploaded files, so a request with an
 /// image the account has uploaded is not counted at all; the same image not

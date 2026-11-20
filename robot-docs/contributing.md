@@ -48,6 +48,15 @@ and encode JSON at the wire boundary. Do not encode an observation to JSON and
 parse it again to add fields. See
 [`command.StateOp`](../packages/albedo_sdk/src/albedo_sdk/command.gleam).
 
+Tests follow the same rule. Write a test, or a test support module, in Gleam,
+with `@external` bindings for the OTP calls it needs. Do not `-include` a
+generated Gleam record header in Erlang, and do not build or match a Gleam value
+as a positional tuple there. `gleam build` does not recompile an Erlang file
+when only the header it includes changes, so after a record change the test runs
+a stale module and fails with `badrecord`. A Gleam module that reads another
+process's mailbox coerces each message to its Gleam type and matches the
+constructor, so the compiler keeps it in step with the type.
+
 Carry a refusal as a typed value from the place that decides it. Daemon
 operations return a [`Refusal`](../apps/albedo/src/albedo/refusal.gleam)
 variant, and `refusal.failure` is the only place that chooses its HTTP status,

@@ -9,6 +9,7 @@
 //// versions with their inspection probes are not needed.
 
 import albedo/runtime
+import albedo/runtime/ownership_support
 import albedo/session
 import albedo/support/turn_harness as h
 import albedo_model as types
@@ -18,11 +19,13 @@ import gleam/list
 import gleam/option.{None}
 import gleam/string
 
-@external(erlang, "albedo_runtime_ownership_test_support", "suspend")
-fn suspend(pid: Pid) -> Nil
+fn suspend(pid: Pid) -> Nil {
+  ownership_support.suspend(pid)
+}
 
-@external(erlang, "albedo_runtime_ownership_test_support", "resume")
-fn resume(pid: Pid) -> Nil
+fn resume(pid: Pid) -> Nil {
+  ownership_support.resume(pid)
+}
 
 @external(erlang, "albedo_turn_lifecycle_test_support", "queue_length")
 fn queue_length(pid: Pid) -> Int

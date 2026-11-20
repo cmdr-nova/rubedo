@@ -266,7 +266,7 @@ fn start(
         Some(request),
         fn() {
           albedo_protect.attempt(fn() {
-            python.start_spare(runtime_owner, preload)
+            state.start_spare(runtime_owner, preload)
           })
           |> result.replace_error(python.Unavailable("spare worker exited"))
           |> result.flatten

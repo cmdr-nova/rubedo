@@ -2,16 +2,19 @@
 //// values, including unknown JSON shapes, an unreadable cache must not be
 //// replaced, and Codex's cache moves from a legacy Unicode home.
 
+import albedo/composition/sdk_c_support
 import albedo_ext_bedrock/profiles
 import albedo_file
 import gleam/dynamic/decode
 import gleam/json
 
-@external(erlang, "albedo_sdk_c_test_support", "home")
-fn home(run: fn(String) -> Nil) -> Nil
+fn home(run: fn(String) -> Nil) -> Nil {
+  sdk_c_support.home(run)
+}
 
-@external(erlang, "albedo_sdk_c_test_support", "mode")
-fn mode(path: String) -> Int
+fn mode(path: String) -> Int {
+  sdk_c_support.mode(path)
+}
 
 pub fn bedrock_cache_preserves_entries_and_ignores_non_objects_test() -> Nil {
   home(fn(home) {
@@ -43,13 +46,15 @@ pub fn unreadable_existing_cache_is_not_replaced_test() -> Nil {
   unreadable_cache(home)
 }
 
-@external(erlang, "albedo_sdk_c_test_support", "unreadable_cache")
-fn unreadable_cache(home: String) -> Nil
+fn unreadable_cache(home: String) -> Nil {
+  sdk_c_support.unreadable_cache(home)
+}
 
 pub fn codex_migrates_legacy_unicode_home_cache_test() -> Nil {
   use home <- home
   codex_legacy(home)
 }
 
-@external(erlang, "albedo_sdk_c_test_support", "codex_legacy")
-fn codex_legacy(home: String) -> Nil
+fn codex_legacy(home: String) -> Nil {
+  sdk_c_support.codex_legacy(home)
+}

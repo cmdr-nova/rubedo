@@ -11,6 +11,7 @@
 import albedo/composition/extensions
 import albedo/runtime
 import albedo/runtime/state as runtime_state
+import albedo_property
 import gleam/erlang/process.{type Subject}
 
 type Clock {
@@ -50,7 +51,9 @@ fn spare_ready(host: runtime.Runtime, tries: Int) -> Bool {
   }
 }
 
-pub fn spares_stay_while_wakes_come_and_go_once_they_stop_test() -> Nil {
+/// A real spare boots here, which can outlast eunit's default limit.
+pub fn spares_stay_while_wakes_come_and_go_once_they_stop_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(60)
   let time = clock()
   let assert Ok(host) =
     runtime.start_with_options(
