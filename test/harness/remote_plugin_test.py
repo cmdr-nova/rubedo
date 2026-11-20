@@ -7,6 +7,7 @@ remote reader to catch abandoned handshake and call futures on reader exits.
 import asyncio
 import contextlib
 import hashlib
+import inspect
 import io
 import json
 import struct
@@ -14,23 +15,29 @@ import os
 import sys
 import tempfile
 import tarfile
+import time
 import subprocess
 import unittest
 from pathlib import Path
+from typing import cast
 from unittest.mock import patch
 from urllib.request import build_opener
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
 from albedo_api import PythonApi  # noqa: E402
+import albedo_capture  # noqa: E402
+import albedo_cells  # noqa: E402
 from albedo_capture import Capture  # noqa: E402
 import albedo_ssh  # noqa: E402
 import albedo_uv  # noqa: E402
 
-from albedo_plugins import remote  # noqa: E402
+from albedo_plugins import remote, run as local_run  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "test"))
+import hypothesis_profiles  # noqa: E402
 import scratch  # noqa: E402
+from hypothesis import given, settings, strategies as st  # noqa: E402
 from fixtures.uv_release.uv_release_support import UvRelease  # noqa: E402
 
 # Temporary workspaces and homes go under this run's scratch directory, which
@@ -827,6 +834,440 @@ class RemotePluginTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertNotIn(job.id, remote._fallback_jobs)
         self.assertNotIn(job.id, remote._fallback_live)
+
+
+async def outcome(call, *args, **kwargs) -> tuple[str, object]:
+    """What a job read gave: its value, or the kind of error it refused with."""
+    try:
+        value = call(*args, **kwargs)
+        if inspect.isawaitable(value):
+            value = await value
+    except Exception as error:  # noqa: BLE001 - the refusal is the result
+        # A remote refusal arrives as RemoteExecutionError naming the
+        # remote one.
+        return ("refused", getattr(error, "ename", type(error).__name__))
+    return ("value", str(value))
+
+
+def captured(job: object) -> Capture:
+    """A local job's capture, with the spill state the kernel's capture keeps."""
+    return cast(Capture, getattr(job, "capture"))
+
+
+def end_processes(argv: list[bytes]) -> None:
+    """Kill this user's processes whose command line is exactly `argv`."""
+    for entry in Path("/proc").iterdir():
+        try:
+            if (entry / "cmdline").read_bytes().split(b"\0")[:-1] == argv:
+                os.kill(int(entry.name), 9)
+        except (OSError, ValueError):
+            pass
+
+
+# Sizes on each side of the preview window, the whole-read and pipe replay
+# limit, and the in-memory retention, then small ones.
+EDGES = [0, 1, 65535, 65536, 65537, 1048575, 1048576, 1048577, 2097152 + 10]
+outputs = st.builds(
+    lambda chunk, size: (chunk * (size // len(chunk) + 1))[:size],
+    st.binary(min_size=1, max_size=40)
+    | st.sampled_from([b"x", b"\x00", b"line \xce\xb1\n"]),
+    st.sampled_from(EDGES) | st.integers(0, 3000),
+)
+reads = st.lists(
+    st.tuples(st.integers(-1, 2097162), st.sampled_from([0, 1, 9, 65536, 65537])),
+    max_size=3,
+)
+previews = st.lists(
+    st.tuples(
+        st.sampled_from(["head", "tail"]),
+        st.integers(0, 70000),
+        st.none() | st.integers(0, 3),
+    ),
+    max_size=3,
+)
+
+
+class RemoteJobEquivalenceTest(unittest.TestCase):
+    """A job run on a remote host, or by a connection that fell back to
+    running each command over ssh, reads exactly like the same job run here:
+    the same bytes saved, pages, previews and refusals, exit code, and stage
+    outcomes. The host is this machine through a loopback ssh."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.home = tempfile.mkdtemp(prefix="albedo-remote-home-")
+        cls.workspace = Path(tempfile.mkdtemp(prefix="albedo-remote-ws-"))
+        environment = patch.dict(
+            os.environ,
+            {
+                "HOME": cls.home,
+                "PATH": str(Path(FAKE_SSH).parent) + os.pathsep + os.environ["PATH"],
+                "ALBEDO_HOME": os.path.join(cls.home, ".albedo"),
+                "ALBEDO_SSH": "loopback",
+                "SHELL": "/bin/sh",
+            },
+        )
+        environment.start()
+        cls.addClassCleanup(environment.stop)
+        opener = patch("urllib.request._opener", build_opener(UvRelease()))
+        opener.start()
+        cls.addClassCleanup(opener.stop)
+        cls.loop = asyncio.new_event_loop()
+        cls.addClassCleanup(cls.loop.close)
+        # Jobs capture as the kernel's do, spilling past 1 MiB to a directory
+        # the kernel names at boot.
+        previous = albedo_capture.SPILL_DIR
+        albedo_capture.prune_spills(tempfile.mkdtemp(prefix="albedo-spills-"))
+        cls.addClassCleanup(setattr, albedo_capture, "SPILL_DIR", previous)
+        api = PythonApi(
+            cls.loop,
+            daemon_host,
+            FakeHostError,
+            albedo_cells.background_capture,
+            64 * 1024,
+            lambda _event: None,
+            lambda close: None,
+            lambda cls: None,
+            2,
+            ["run", "files", "work", "skills", "remote"],
+        )
+        remote.configured.clear()
+        remote.connections.clear()
+        remote.setup(api)
+        local_run.setup(api)
+        connect = remote.Remote().connect
+        cls.rem = cls.run_async(connect(python=sys.executable))
+        cls.fallback = cls.run_async(
+            connect(python=sys.executable, modules=["definitely-not-a-module"])
+        )
+        assert "degraded" in repr(cls.fallback), repr(cls.fallback)
+        cls.addClassCleanup(lambda: cls.run_async(cls.fallback.close()))
+        cls.addClassCleanup(lambda: cls.run_async(cls.rem.close()))
+        cls.starts = {
+            "local": local_run.run,
+            "remote": cls.rem.run,
+            "fallback": cls.fallback.run,
+        }
+
+    @classmethod
+    def run_async(cls, coroutine):
+        return cls.loop.run_until_complete(coroutine)
+
+    def written(self, data: bytes) -> str:
+        path = self.workspace / f"data-{hashlib.sha256(data).hexdigest()}"
+        path.write_bytes(data)
+        return str(path)
+
+    async def observe(self, job, data, reads, previews, label):
+        await job
+        saved = Path(await job.save(str(self.workspace / f"saved-{label}")))
+        observed = {
+            "exit": (job.exit_code, job.timed_out),
+            "saved": saved.read_bytes() == data,
+            "whole": await outcome(job.read),
+        }
+        for offset, limit in reads:
+            observed[f"read {offset} {limit}"] = await outcome(
+                job.read, offset=offset, limit=limit
+            )
+        for kind, n, lines in previews:
+            observed[f"{kind} {n} {lines}"] = await outcome(
+                getattr(job, kind), n, lines=lines
+            )
+        return observed
+
+    @settings(max_examples=hypothesis_profiles.cases(15))
+    @given(outputs, st.integers(0, 255), reads, previews)
+    def test_a_job_reads_the_same_wherever_it_ran(self, data, code, reads, previews):
+        program = (
+            "import sys; sys.stdout.buffer.write(open(sys.argv[1], 'rb').read());"
+            " sys.stdout.flush(); sys.exit(int(sys.argv[2]))"
+        )
+        path = self.written(data)
+
+        async def case():
+            seen = {}
+            for label, start in self.starts.items():
+                job = start(sys.executable, "-c", program, path, str(code))
+                seen[label] = await self.observe(job, data, reads, previews, label)
+            return seen
+
+        seen = self.run_async(case())
+        self.assertTrue(seen["local"]["saved"])
+        self.assertEqual(seen["local"]["exit"], (code, False))
+        self.assertEqual(seen["remote"], seen["local"])
+        self.assertEqual(seen["fallback"], seen["local"])
+
+    @settings(max_examples=hypothesis_profiles.cases(10))
+    @given(
+        outputs.filter(lambda data: len(data) <= 1048576),
+        st.integers(0, 3),
+        st.integers(0, 3),
+        st.binary(max_size=200),
+    )
+    def test_a_pipeline_ends_the_same_wherever_it_ran(
+        self, data, upstream, downstream, stdin
+    ):
+        producer = (
+            "import sys; sys.stdin.buffer.read();"
+            " sys.stdout.buffer.write(open(sys.argv[1], 'rb').read());"
+            " sys.exit(int(sys.argv[2]))"
+        )
+        copy = (
+            "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read());"
+            " sys.exit(int(sys.argv[1]))"
+        )
+        path = self.written(data)
+
+        async def case():
+            seen = {}
+            for label in ("local", "remote"):
+                start = self.starts[label]
+                job = start(
+                    sys.executable, "-c", producer, path, str(upstream), stdin=stdin
+                ).pipe(sys.executable, "-c", copy, str(downstream))
+                observed = await self.observe(job, data, [], [], label)
+                stages = await job.stage_outcomes()
+                observed["stages"] = [
+                    (stage["exit_code"], stage["timed_out"]) for stage in stages
+                ]
+                seen[label] = observed
+            return seen
+
+        seen = self.run_async(case())
+        self.assertEqual(
+            seen["local"]["stages"], [(upstream, False), (downstream, False)]
+        )
+        self.assertTrue(seen["local"]["saved"])
+        self.assertEqual(seen["remote"], seen["local"])
+
+    def test_a_late_pipe_refuses_past_the_replay_limit_wherever_it_ran(self):
+        program = (
+            'import sys; sys.stdout.buffer.write(b"x" * (int(sys.argv[1]) - 1)'
+            ' + b"\\xff")'
+        )
+        count = "import sys; print(len(sys.stdin.buffer.read()))"
+
+        async def case(start):
+            exact = start(sys.executable, "-c", program, "1048576")
+            await exact
+            piped = await exact.pipe(sys.executable, "-c", count).text()
+            over = start(sys.executable, "-c", program, "1048577")
+            await over
+            try:
+                await over.pipe(sys.executable, "-c", count)
+            except Exception as error:
+                return piped.strip(), str(error)
+            raise AssertionError("a late pipe past the replay limit was accepted")
+
+        for label in ("local", "remote"):
+            with self.subTest(label):
+                piped, refusal = self.run_async(case(self.starts[label]))
+                self.assertEqual(piped, "1048576")
+                self.assertIn("pipe replay limit", refusal)
+                self.assertIn("job.save(path)", refusal)
+
+    def test_output_past_the_disk_cap_refuses_the_same_wherever_it_ran(self):
+        # 16 MiB are kept on disk; past that, reads and saves refuse instead
+        # of returning a prefix, and a save leaves its destination alone.
+        program = "import sys; sys.stdout.buffer.write(b'c' * (16777216 + 1))"
+        cap = 16777216
+
+        async def case(label):
+            destination = self.workspace / f"kept-{label}"
+            destination.write_bytes(b"keep me")
+            job = self.starts[label](sys.executable, "-c", program)
+            await job
+            seen = {
+                "end": await outcome(job.read, offset=cap + 1, limit=0),
+                "whole": await outcome(job.read),
+                "save": await outcome(job.save, str(destination)),
+                "kept": await outcome(job.read, offset=cap - 10, limit=10),
+                "lost": await outcome(job.read, offset=cap, limit=1),
+            }
+            self.assertEqual(destination.read_bytes(), b"keep me", label)
+            return seen
+
+        spills = Path(self.home, ".albedo-remote", "output")
+        earlier = set(spills.iterdir()) if spills.is_dir() else set()
+        local = self.run_async(case("local"))
+        self.assertEqual(local["kept"], ("value", "c" * 10))
+        self.assertEqual(local["whole"], ("refused", "ValueError"))
+        self.assertEqual(local["save"], ("refused", "ValueError"))
+        self.assertEqual(local["lost"], ("refused", "ValueError"))
+        for label in ("remote", "fallback"):
+            with self.subTest(label):
+                self.assertEqual(self.run_async(case(label)), local)
+        # The remote kernel spills in its user's home: a shared /tmp directory
+        # another user owns would refuse every spill.
+        self.assertTrue(spills.is_dir() and set(spills.iterdir()) - earlier, spills)
+
+    def test_a_pipe_attached_at_once_streams_past_retention(self):
+        program = "print('s' * 2000000, end='')"
+        for label in ("local", "remote"):
+            with self.subTest(label):
+                whole = self.workspace / f"whole-{label}.txt"
+                job = self.starts[label](sys.executable, "-c", program).pipe(
+                    "tee", str(whole)
+                )
+                self.run_async(job)
+                self.assertEqual(whole.read_bytes(), b"s" * 2000000)
+
+    def test_a_running_job_and_a_failed_rename_leave_the_destination(self):
+        async def case(label):
+            start = self.starts[label]
+            kept = self.workspace / f"protected-{label}"
+            kept.write_bytes(b"keep me")
+            running = start(sys.executable, "-c", "import time; time.sleep(0.5)")
+            early = await outcome(running.save, str(kept))
+            await running
+            directory = self.workspace / f"not-a-file-{label}"
+            directory.mkdir()
+            (directory / "keep").write_bytes(b"preserved")
+            before = set(self.workspace.iterdir())
+            into_directory = await outcome(running.save, str(directory))
+            self.assertEqual(set(self.workspace.iterdir()), before, label)
+            self.assertEqual((directory / "keep").read_bytes(), b"preserved", label)
+            self.assertEqual(kept.read_bytes(), b"keep me", label)
+            return early, into_directory
+
+        local = self.run_async(case("local"))
+        self.assertEqual(local[0][0], "refused")
+        self.assertEqual(local[1][0], "refused")
+        self.assertEqual(self.run_async(case("remote")), local)
+
+    def test_a_fallback_job_keeps_stdin_stderr_and_exit_status(self):
+        program = (
+            "import hashlib, sys;"
+            " print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest());"
+            " print('stderr preserved', file=sys.stderr); sys.exit(7)"
+        )
+        for data in ("héllo\n" * 10000, b"binary\x00\xff" * 20000):
+            with self.subTest(kind=type(data).__name__):
+                job = self.fallback.run(sys.executable, "-c", program, stdin=data)
+                self.run_async(asyncio.wait_for(job, 5))
+                expected = data.encode() if isinstance(data, str) else data
+                text = job.read()
+                self.assertIn(hashlib.sha256(expected).hexdigest(), text)
+                self.assertIn("stderr preserved", text)
+                self.assertEqual((job.exit_code, job.timed_out), (7, False))
+
+    def test_a_fallback_deadline_ends_while_a_descendant_holds_output(self):
+        # The loopback ssh's shell leaves its sleep holding stdout after the
+        # client is killed: the deadline reports the client's exit instead of
+        # waiting for an end of output that never comes.
+        job = self.fallback.run("sleep", "8894", timeout=0.2)
+        self.addCleanup(end_processes, [b"sleep", b"8894"])
+        self.run_async(asyncio.wait_for(job, 5))
+        self.assertTrue(job.timed_out)
+        self.assertIsNotNone(job.exit_code)
+        self.assertIn("the remote command may still be running", job.tail())
+
+    def test_a_spill_reads_live_and_a_damaged_one_refuses(self):
+        # Past 1 MiB a job's output goes to a spill file: pages read it while
+        # the job runs, and a spill that failed, shrank or vanished refuses a
+        # page or a save rather than answer short.
+        async def refuses(call, *args, message, **kwargs):
+            try:
+                value = call(*args, **kwargs)
+                if inspect.isawaitable(value):
+                    await value
+            except Exception as error:
+                self.assertIn(message, str(error))
+            else:
+                self.fail("accepted incomplete output")
+
+        protected = self.workspace / "protected-spill.bin"
+        protected.write_bytes(b"keep me")
+        release = self.workspace / "release-writer"
+        program = (
+            "import sys, time; from pathlib import Path;"
+            " sys.stdout.buffer.write(b'x' * 2097152); sys.stdout.flush();"
+            f" [time.sleep(0.01) for _ in iter(lambda: Path({str(release)!r}).exists(), True)];"
+            " sys.stdout.buffer.write(b'end'); sys.stdout.flush()"
+        )
+
+        async def live_spill():
+            live = local_run.run(sys.executable, "-c", program)
+            while live.capture.seen < 2097152:
+                await asyncio.sleep(0.01)
+            self.assertIsNone(live.duration)
+            self.assertEqual(live.read(offset=1048576 - 2, limit=10), "x" * 10)
+            await refuses(live.save, protected, message="await job")
+            spill = captured(live).spill
+            assert spill is not None
+            self.assertEqual(Path(spill).stat().st_mode & 0o077, 0)
+            # The disk fails after a whole prefix reached the spill.
+            with patch.object(
+                captured(live)._spill_file, "write", side_effect=OSError("disk full")
+            ):
+                release.touch()
+                await live
+            self.assertIsNone(captured(live)._spill_file)
+            self.assertEqual(live.tail(3), "end")
+            await refuses(
+                live.read, offset=1048576, limit=1, message="refusing incomplete output"
+            )
+            await refuses(live.save, protected, message="refusing incomplete output")
+
+        async def unopened_spill():
+            blocked = self.workspace / "not-a-spill-directory"
+            blocked.write_text("blocked")
+            with patch.object(albedo_capture, "SPILL_DIR", str(blocked)):
+                failed = local_run.run(
+                    sys.executable, "-c", "print('f' * 2097152, end='')"
+                )
+                await failed
+            self.assertEqual(failed.tail(10), "f" * 10)
+            self.assertIsNone(captured(failed).spill)
+            await refuses(
+                failed.read,
+                offset=1048576,
+                limit=1,
+                message="refusing incomplete output",
+            )
+            await refuses(failed.save, protected, message="refusing incomplete output")
+
+        async def damaged_spill(damage):
+            job = local_run.run(sys.executable, "-c", "print('s' * 2097152, end='')")
+            await job
+            path = captured(job).spill
+            assert path is not None
+            spill = Path(path)
+            if damage == "shorten":
+                spill.write_bytes(b"short")
+            else:
+                spill.unlink()
+            message = "incomplete" if damage == "shorten" else "No such file"
+            before = set(self.workspace.iterdir())
+            await refuses(job.read, offset=1048576, limit=10, message=message)
+            await refuses(job.save, protected, message=message)
+            self.assertEqual(set(self.workspace.iterdir()), before)
+
+        self.run_async(live_spill())
+        self.run_async(unopened_spill())
+        for damage in ("shorten", "remove"):
+            with self.subTest(damage):
+                self.run_async(damaged_spill(damage))
+        self.assertEqual(protected.read_bytes(), b"keep me")
+
+    def test_pruning_removes_only_expired_spill_files(self):
+        previous = albedo_capture.SPILL_DIR
+        self.addCleanup(setattr, albedo_capture, "SPILL_DIR", previous)
+        directory = Path(tempfile.mkdtemp(prefix="albedo-prune-"))
+        old, fresh = directory / "old.txt", directory / "fresh.txt"
+        old.write_text("old")
+        fresh.write_text("fresh")
+        nested = directory / "nested"
+        nested.mkdir()
+        (nested / "keep.txt").write_text("keep")
+        stale = time.time() - albedo_capture.SPILL_KEEP - 1
+        os.utime(old, (stale, stale))
+        os.utime(nested, (stale, stale))
+        albedo_capture.prune_spills(str(directory))
+        self.assertFalse(old.exists())
+        self.assertEqual(fresh.read_text(), "fresh")
+        self.assertEqual((nested / "keep.txt").read_text(), "keep")
 
 
 if __name__ == "__main__":
