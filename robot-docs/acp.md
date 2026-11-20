@@ -159,7 +159,9 @@ command is still offered if the first command read fails. See
 owns writer attachments and overlays in a daemon-lifetime actor. The normal
 lease is 20 seconds and heartbeat interval is 5 seconds, before test time
 scaling. Attachments and overlays are not durable across a daemon or attachment
-actor restart.
+actor restart. The actor reads lease deadlines through the clock passed to
+`start_with_clock`; `start` passes the monotonic clock, and a test passes a fake
+one to cross a deadline without waiting for it.
 
 The session actor checks the attachment token when authorizing ACP cancellation.
 A missing or lost attachment returns `attachment_lost`. An enabled overlay that

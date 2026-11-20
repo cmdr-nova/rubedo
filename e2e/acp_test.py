@@ -1593,19 +1593,6 @@ class AcpAttachmentTests(AcpSessionCase):
         self.app.idle(session)
         self.assertIn("finished after sigterm", self.history_json(session))
 
-    def test_killed_adapter_keeps_the_attachment_until_its_lease_expires(self):
-        client = self.connect()
-        self.initialize(client)
-        session = self.new_session(client)
-        gate, _ = self.start_gated_prompt(client, session, "finished after kill")
-        client.kill()
-        # A killed adapter cannot release; the lease still holds the attachment.
-        self.assertEqual(self.acp_state(session)["attachment"], "attached")
-        self.wait_detached(session, timeout=60)
-        self.release(gate)
-        self.app.idle(session)
-        self.assertIn("finished after kill", self.history_json(session))
-
     def test_a_second_adapter_is_refused_while_the_attachment_is_live(self):
         first = self.connect()
         self.initialize(first)

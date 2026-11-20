@@ -75,7 +75,12 @@ type Entry {
 }
 
 type State {
-  State(entries: Dict(String, Entry), default_readiness: Readiness)
+  State(
+    entries: Dict(String, Entry),
+    default_readiness: Readiness,
+    /// Monotonic milliseconds. Lease deadlines are read only through it.
+    now: fn() -> Int,
+  )
 }
 
 pub opaque type Message {
@@ -139,6 +144,14 @@ fn started(key: #(String, String), default: Bool) -> Bool
 fn mark_started(key: #(String, String), value: Bool) -> Atom
 
 pub fn start() -> Result(actor.Started(Subject(Message)), actor.StartError) {
+  start_with_clock(albedo_clock.monotonic_ms)
+}
+
+/// `start` with lease deadlines read from `now`, monotonic milliseconds, so
+/// a test can move time past a lease without waiting for it.
+pub fn start_with_clock(
+  now: fn() -> Int,
+) -> Result(actor.Started(Subject(Message)), actor.StartError) {
   let key = #("albedo_acp_attachments", "started")
   // Cached runtimes survive this actor's restart, but never a new daemon VM.
   let default_readiness = case started(key, False) {
@@ -148,7 +161,7 @@ pub fn start() -> Result(actor.Started(Subject(Message)), actor.StartError) {
       Ready
     }
   }
-  actor.new(State(dict.new(), default_readiness))
+  actor.new(State(dict.new(), default_readiness, now))
   |> actor.on_message(handle)
   |> actor.named(name())
   |> actor.start
@@ -274,14 +287,14 @@ pub fn save_catalogue(
 }
 
 fn handle(state: State, message: Message) -> actor.Next(State, Message) {
-  let now = albedo_clock.monotonic_ms()
+  let now = state.now()
   case message {
     Attach(ledger, session, digest, reply) -> {
       case store.query(ledger, family.open_in(_, session)) {
         Error(reason) ->
           reply_with(state, reply, Error(SessionUnavailable(reason)))
         Ok(_) -> {
-          let now = albedo_clock.monotonic_ms()
+          let now = state.now()
           let entry = entry(state, session)
           case entry.attachment {
             Some(held) if held.deadline > now ->

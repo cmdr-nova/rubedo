@@ -1,18 +1,37 @@
-//// Cache lifetime and stale asynchronous saves are not visible over HTTP.
-//// Force replacements, deletion claims and callbacks through the real actor.
+//// The ACP attachment actor (`acp_attachments`): who may write to an ACP
+//// session, for how long, and the editor's MCP overlay. The contract is
+//// robot-docs/acp.md "Ownership and recovery" and "MCP overlays".
+////
+//// The defects are a second writer admitted while a lease is live, a lease
+//// that outlives or falls short of its deadline, a re-attach that changes the
+//// holder's generation, an overlay published for a stale generation or an
+//// expired lease, a late catalogue save that changes an overlay it does not
+//// belong to, a deletion claim taken while an editor holds the session, and
+//// state that survives an actor restart. The end-to-end tests waited out the
+//// real 20 s lease; the actor reads its clock through `start_with_clock`, so
+//// a fake clock crosses the boundary exactly, one millisecond either side.
+////
+//// The actor has one registered name, so every test here runs in this
+//// module, in order.
 
 import albedo/acp/acp
 import albedo/acp/acp_attachments as attachments
 import albedo/session/family
 import albedo/storage/core_store
+import albedo_property
 import albedo_sdk/editor_mcp
 import albedo_sdk/store
 import gleam/bit_array
-import gleam/dict
+import gleam/dict.{type Dict}
 import gleam/dynamic
 import gleam/erlang/process
-import gleam/option.{None, Some}
+import gleam/int
+import gleam/list
+import gleam/option.{type Option, None, Some}
+import gleam/set.{type Set}
 import gleeunit/should
+import qcheck.{type Generator}
+import sqlight
 
 pub fn catalogues_follow_the_accepted_overlay_test() -> Nil {
   let ledger = session_store()
@@ -67,25 +86,6 @@ pub fn catalogues_follow_the_accepted_overlay_test() -> Nil {
   store.close(ledger)
 }
 
-pub fn cleanup_claim_excludes_later_attachments_test() -> Nil {
-  let ledger = session_store()
-  let assert Ok(started) = attachments.start()
-  let digest = acp.Digest(<<4, 5, 6>>)
-  let assert Ok(Ok(_)) = attachments.attach(ledger, "session", digest)
-  attachments.claim_unused("session", ledger, 1, "cleanup")
-  |> should.equal(Ok(None))
-  let assert Ok(_) = attachments.release("session", digest)
-  let assert Ok(Some(claim)) =
-    attachments.claim_unused("session", ledger, 1, "cleanup")
-  let assert Ok(Error(attachments.SessionUnavailable(_))) =
-    attachments.attach(ledger, "session", digest)
-  let assert Ok(_) = family.release_deletion(ledger, claim)
-  let assert Ok(Ok(_)) = attachments.attach(ledger, "session", digest)
-  process.unlink(started.pid)
-  process.kill(started.pid)
-  store.close(ledger)
-}
-
 pub fn interrupted_cleanup_releases_its_committed_claim_test() -> Nil {
   let ledger = session_store()
   let assert Ok(started) = attachments.start()
@@ -109,7 +109,7 @@ fn session_store() -> store.Store {
   let assert Ok(ledger) =
     store.start(
       ":memory:",
-      "CREATE TABLE sessions(id TEXT PRIMARY KEY, deletion_id TEXT, acp INTEGER, input_order INTEGER, created_at INTEGER); CREATE TABLE transcript(session TEXT); CREATE TABLE session_family(parent TEXT); INSERT INTO sessions VALUES('session',NULL,1,0,0);",
+      "CREATE TABLE sessions(id TEXT PRIMARY KEY, deletion_id TEXT, acp INTEGER, input_order INTEGER, created_at INTEGER); CREATE TABLE transcript(session TEXT); CREATE TABLE session_family(parent TEXT); INSERT INTO sessions VALUES('session',NULL,1,0,0),('a',NULL,1,0,0),('b',NULL,1,0,0);",
       core_store.tables(),
     )
   ledger
@@ -132,3 +132,468 @@ fn sys_suspend(pid: process.Pid) -> dynamic.Dynamic
 /// `sys:resume/1` answers `ok`, which no caller reads.
 @external(erlang, "sys", "resume")
 fn sys_resume(pid: process.Pid) -> dynamic.Dynamic
+
+// ---- lease and overlay model ----------------------------------------------------
+
+type Generation {
+  Current
+  Stale
+}
+
+type Op {
+  Attach(session: String, digest: Int)
+  Renew(session: String, digest: Int)
+  Release(session: String, digest: Int)
+  Holds(session: String, digest: Int)
+  Read(session: String)
+  Advance(ms: Int)
+  /// Move the clock to the session's lease deadline plus `offset`.
+  ToDeadline(session: String, offset: Int)
+  Publish(session: String, digest: Int, generation: Generation, servers: Int)
+  Reloaded(session: String)
+  Forget(session: String)
+  SaveCatalogue(session: String, current: Bool, known: Bool)
+  ClaimUnused(session: String)
+  ReleaseClaim(session: String)
+  Restart
+}
+
+type Held {
+  Held(digest: Int, generation: Int, deadline: Int)
+}
+
+type Entry {
+  Entry(
+    held: Option(Held),
+    overlay: Option(attachments.Overlay),
+    readiness: attachments.Readiness,
+  )
+}
+
+type Model {
+  Model(
+    now: Int,
+    entries: Dict(String, Entry),
+    claimed: Set(String),
+    /// Every generation and revision the actor has handed out.
+    generations: List(Int),
+    revisions: List(Int),
+    catalogue: Int,
+  )
+}
+
+const lease_ms = 20_000
+
+fn session_name() -> Generator(String) {
+  qcheck.from_generators(qcheck.constant("a"), [qcheck.constant("b")])
+}
+
+fn digest_index() -> Generator(Int) {
+  qcheck.bounded_int(1, 2)
+}
+
+fn op() -> Generator(Op) {
+  let s = session_name()
+  let d = digest_index()
+  qcheck.from_weighted_generators(#(6, qcheck.map2(s, d, Attach)), [
+    #(5, qcheck.map2(s, d, Renew)),
+    #(2, qcheck.map2(s, d, Release)),
+    #(3, qcheck.map2(s, d, Holds)),
+    #(2, qcheck.map(s, Read)),
+    #(
+      3,
+      qcheck.map(
+        qcheck.from_generators(qcheck.constant(1), [
+          qcheck.constant(4999),
+          qcheck.constant(lease_ms - 1),
+          qcheck.constant(lease_ms),
+          qcheck.constant(lease_ms + 1),
+        ]),
+        Advance,
+      ),
+    ),
+    #(
+      4,
+      qcheck.map4(
+        s,
+        d,
+        qcheck.from_generators(qcheck.constant(Current), [
+          qcheck.constant(Stale),
+        ]),
+        qcheck.bounded_int(0, 2),
+        Publish,
+      ),
+    ),
+    #(6, qcheck.map2(s, qcheck.bounded_int(-1, 1), ToDeadline)),
+    #(1, qcheck.map(s, Reloaded)),
+    #(1, qcheck.map(s, Forget)),
+    #(2, qcheck.map3(s, qcheck.bool(), qcheck.bool(), SaveCatalogue)),
+    #(2, qcheck.map(s, ClaimUnused)),
+    #(1, qcheck.map(s, ReleaseClaim)),
+    #(1, qcheck.constant(Restart)),
+  ])
+}
+
+fn digest(index: Int) -> acp.Digest {
+  acp.Digest(<<index>>)
+}
+
+fn servers(count: Int) -> List(editor_mcp.McpServer) {
+  list.take(
+    [
+      editor_mcp.McpServer("x", "/x", [], []),
+      editor_mcp.McpServer("y", "/y", [], []),
+    ],
+    count,
+  )
+}
+
+fn catalogues(count: Int) -> attachments.Catalogues {
+  list.take(
+    [
+      #("x", "fx", bit_array.from_string("x0")),
+      #("y", "fy", bit_array.from_string("y0")),
+    ],
+    count,
+  )
+}
+
+pub fn leases_and_overlays_follow_the_model_test_() -> albedo_property.Timed {
+  use <- albedo_property.within(120)
+  check_model(200, qcheck.generic_list(op(), qcheck.bounded_int(5, 50)))
+}
+
+/// A renewal moves the deadline to a full lease from the renewal, so the
+/// holder survives its original deadline.
+pub fn a_renewal_extends_the_lease_from_the_renewal_time_test() -> Nil {
+  check_model(
+    1,
+    qcheck.constant([
+      Attach("a", 1),
+      ToDeadline("a", -1),
+      Renew("a", 1),
+      ToDeadline("a", -1),
+      Attach("a", 2),
+    ]),
+  )
+}
+
+fn check_model(cases: Int, generator: Generator(List(Op))) -> Nil {
+  let ledger = session_store()
+  let clock = new_clock()
+  // A first start in this VM reports Ready; every later one, as after an
+  // actor restart, reports ReattachRequired. Start once so every case
+  // begins after a restart.
+  let assert Ok(first) =
+    attachments.start_with_clock(fn() { read_clock(clock) })
+  stop(first.pid)
+  use operations <- albedo_property.run(cases, generator)
+  set_clock(clock, 1_000_000)
+  let assert Ok(Nil) =
+    store.query(ledger, fn(db) {
+      store.exec(db, "UPDATE sessions SET deletion_id=NULL")
+    })
+  let assert Ok(started) =
+    attachments.start_with_clock(fn() { read_clock(clock) })
+  let model =
+    Model(
+      now: 1_000_000,
+      entries: dict.new(),
+      claimed: set.new(),
+      generations: [0],
+      revisions: [0],
+      catalogue: 0,
+    )
+  let #(_, pid) =
+    list.fold(operations, #(model, started.pid), fn(state, operation) {
+      let #(model, pid) = state
+      let #(model, pid) = step(ledger, clock, model, pid, operation)
+      // Reads change nothing, so check every holder and view after each step:
+      // a lease that ends early or late shows up at once.
+      list.each(["a", "b"], fn(session) {
+        let #(model, _) = step(ledger, clock, model, pid, Read(session))
+        list.each([1, 2], fn(index) {
+          step(ledger, clock, model, pid, Holds(session, index))
+        })
+      })
+      #(model, pid)
+    })
+  stop(pid)
+}
+
+fn step(
+  ledger: store.Store,
+  clock: Clock,
+  model: Model,
+  pid: process.Pid,
+  operation: Op,
+) -> #(Model, process.Pid) {
+  let entry = fn(session) {
+    dict.get(model.entries, session)
+    |> result_unwrap(Entry(None, None, attachments.ReattachRequired))
+  }
+  let live = fn(session) {
+    case entry(session).held {
+      Some(held) if held.deadline > model.now -> Some(held)
+      _ -> None
+    }
+  }
+  let holds = fn(session, index) {
+    case live(session) {
+      Some(held) if held.digest == index -> Some(held)
+      _ -> None
+    }
+  }
+  let put = fn(model: Model, session, entry) {
+    Model(..model, entries: dict.insert(model.entries, session, entry))
+  }
+  case operation {
+    Attach(session, index) -> {
+      let actual = attachments.attach(ledger, session, digest(index))
+      case set.contains(model.claimed, session), live(session) {
+        True, _ -> {
+          let assert Ok(Error(attachments.SessionUnavailable(_))) = actual
+          #(model, pid)
+        }
+        False, Some(held) if held.digest != index -> {
+          assert actual == Ok(Error(attachments.AttachmentHeld))
+          #(model, pid)
+        }
+        False, Some(held) -> {
+          let assert Ok(Ok(#(lease, generation))) = actual
+          assert lease == attachments.Lease(5000, lease_ms)
+          assert generation == held.generation
+          let held = Held(..held, deadline: model.now + lease_ms)
+          #(put(model, session, Entry(..entry(session), held: Some(held))), pid)
+        }
+        False, None -> {
+          let assert Ok(Ok(#(_, generation))) = actual
+          assert !list.contains(model.generations, generation)
+          let held = Held(index, generation, model.now + lease_ms)
+          let model =
+            Model(..model, generations: [generation, ..model.generations])
+          #(put(model, session, Entry(..entry(session), held: Some(held))), pid)
+        }
+      }
+    }
+    Renew(session, index) -> {
+      let actual = attachments.renew(session, digest(index))
+      case holds(session, index) {
+        Some(held) -> {
+          assert actual == Ok(Ok(Nil))
+          let held = Held(..held, deadline: model.now + lease_ms)
+          #(put(model, session, Entry(..entry(session), held: Some(held))), pid)
+        }
+        None -> {
+          assert actual == Ok(Error(Nil))
+          #(model, pid)
+        }
+      }
+    }
+    Release(session, index) -> {
+      assert attachments.release(session, digest(index)) == Ok(Nil)
+      case entry(session).held {
+        // A holder may release an expired lease too; it was still its own.
+        Some(held) if held.digest == index -> #(
+          put(model, session, Entry(..entry(session), held: None)),
+          pid,
+        )
+        _ -> #(model, pid)
+      }
+    }
+    Holds(session, index) -> {
+      assert attachments.holds(session, digest(index))
+        == option.is_some(holds(session, index))
+      #(model, pid)
+    }
+    Read(session) -> {
+      let current = entry(session)
+      assert attachments.read(session)
+        == #(
+          attachments.View(option.is_some(live(session)), current.readiness),
+          current.overlay,
+        )
+      #(model, pid)
+    }
+    Advance(ms) -> {
+      set_clock(clock, model.now + ms)
+      #(Model(..model, now: model.now + ms), pid)
+    }
+    ToDeadline(session, offset) ->
+      case entry(session).held {
+        Some(held) if held.deadline + offset > model.now -> {
+          let now = held.deadline + offset
+          set_clock(clock, now)
+          #(Model(..model, now:), pid)
+        }
+        _ -> #(model, pid)
+      }
+    Publish(session, index, which, count) -> {
+      let offered = case which, entry(session).held {
+        Current, Some(held) -> held.generation
+        _, _ -> list.fold(model.generations, 0, int.min) - 1
+      }
+      let actual =
+        attachments.publish(
+          session,
+          digest(index),
+          offered,
+          servers(count),
+          catalogues(count),
+        )
+      case holds(session, index) {
+        Some(held) if held.generation == offered -> {
+          let assert Ok(Ok(overlay)) = actual
+          assert !list.contains(model.revisions, overlay.revision)
+          assert overlay.servers == servers(count)
+          assert overlay.catalogues
+            == dict.from_list(
+              list.map(catalogues(count), fn(item) {
+                #(#(item.0, item.1), item.2)
+              }),
+            )
+          let kept = case count {
+            0 -> None
+            _ -> Some(overlay)
+          }
+          let model =
+            Model(..model, revisions: [overlay.revision, ..model.revisions])
+          #(
+            put(
+              model,
+              session,
+              Entry(
+                ..entry(session),
+                overlay: kept,
+                readiness: attachments.ReloadPending,
+              ),
+            ),
+            pid,
+          )
+        }
+        _ -> {
+          assert actual == Ok(Error(Nil))
+          #(model, pid)
+        }
+      }
+    }
+    Reloaded(session) -> {
+      attachments.reloaded(session)
+      case dict.get(model.entries, session) {
+        Ok(current) -> #(
+          put(model, session, Entry(..current, readiness: attachments.Ready)),
+          pid,
+        )
+        Error(Nil) -> #(model, pid)
+      }
+    }
+    Forget(session) -> {
+      attachments.forget(session)
+      #(Model(..model, entries: dict.delete(model.entries, session)), pid)
+    }
+    SaveCatalogue(session, current, known) -> {
+      let bytes = bit_array.from_string(int.to_string(model.catalogue))
+      let model = Model(..model, catalogue: model.catalogue + 1)
+      let revision = case current, entry(session).overlay {
+        True, Some(overlay) -> overlay.revision
+        _, _ -> list.fold(model.revisions, 0, int.min) - 1
+      }
+      let key = case known {
+        True -> #("x", "fx")
+        False -> #("x", "unvalidated")
+      }
+      attachments.save_catalogue(session, revision, key.0, key.1, bytes)
+      case entry(session).overlay {
+        Some(overlay) if overlay.revision == revision ->
+          case dict.has_key(overlay.catalogues, key) {
+            True -> {
+              let overlay =
+                attachments.Overlay(
+                  ..overlay,
+                  catalogues: dict.insert(overlay.catalogues, key, bytes),
+                )
+              #(
+                put(
+                  model,
+                  session,
+                  Entry(..entry(session), overlay: Some(overlay)),
+                ),
+                pid,
+              )
+            }
+            False -> #(model, pid)
+          }
+        _ -> #(model, pid)
+      }
+    }
+    ClaimUnused(session) -> {
+      let actual = attachments.claim_unused(session, ledger, 1, "claim")
+      case live(session), set.contains(model.claimed, session) {
+        None, False -> {
+          let assert Ok(Some(_)) = actual
+          #(Model(..model, claimed: set.insert(model.claimed, session)), pid)
+        }
+        _, _ -> {
+          assert actual == Ok(None)
+          #(model, pid)
+        }
+      }
+    }
+    ReleaseClaim(session) -> {
+      let assert Ok(Nil) =
+        store.write(ledger, "UPDATE sessions SET deletion_id=NULL WHERE id=?", [
+          sqlight.text(session),
+        ])
+      #(Model(..model, claimed: set.delete(model.claimed, session)), pid)
+    }
+    Restart -> {
+      stop(pid)
+      let assert Ok(started) =
+        attachments.start_with_clock(fn() { read_clock(clock) })
+      #(Model(..model, entries: dict.new()), started.pid)
+    }
+  }
+}
+
+fn result_unwrap(result: Result(a, Nil), default: a) -> a {
+  case result {
+    Ok(value) -> value
+    Error(Nil) -> default
+  }
+}
+
+/// Stop the actor and wait until its name is free again.
+fn stop(pid: process.Pid) -> Nil {
+  let monitor = process.monitor(pid)
+  process.unlink(pid)
+  process.kill(pid)
+  let assert Ok(_) =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(down) { down })
+    |> process.selector_receive(5000)
+  Nil
+}
+
+type Clock
+
+fn new_clock() -> Clock {
+  atomics_new(1, [])
+}
+
+fn read_clock(clock: Clock) -> Int {
+  atomics_get(clock, 1)
+}
+
+fn set_clock(clock: Clock, value: Int) -> Nil {
+  let _ = atomics_put(clock, 1, value)
+  Nil
+}
+
+@external(erlang, "atomics", "new")
+fn atomics_new(size: Int, options: List(Nil)) -> Clock
+
+@external(erlang, "atomics", "get")
+fn atomics_get(clock: Clock, index: Int) -> Int
+
+@external(erlang, "atomics", "put")
+fn atomics_put(clock: Clock, index: Int, value: Int) -> dynamic.Dynamic

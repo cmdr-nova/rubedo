@@ -420,25 +420,6 @@ class AcpAttachmentTest(unittest.TestCase):
         self.assertEqual(stored_with(self.app.home, editor.token), [])
 
 
-@exclusive
-class AcpLeaseExpiryTest(unittest.TestCase):
-    def test_expired_lease_drops_the_writer_only(self):
-        # Use the real lease: globally scaling every daemon timer also races
-        # setup and empty-session cleanup, rather than isolating lease expiry.
-        with Albedo() as app:
-            first, second = AcpClient(app), AcpClient(app)
-            session_id, _ = first.create()
-            first.prompt(session_id, [{"type": "text", "text": "keep this session"}])
-            app.idle(session_id)
-            lease = first.attach(session_id)["lease"]
-            time.sleep(lease["lease_ms"] / 1000 + 0.3)
-            refused(self, lambda: first.renew(session_id), 409, "attachment_lost")
-            self.assertEqual(
-                session_read(app, session_id)["acp"]["attachment"], "detached"
-            )
-            second.attach(session_id)
-
-
 class Gate:
     """A provider that answers each request only once the test opens it."""
 
