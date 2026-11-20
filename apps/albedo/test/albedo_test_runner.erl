@@ -48,10 +48,12 @@ main() ->
         [{inorder, Timed}, {inparallel, workers(), [{inorder, M} || M <- Modules -- Timed]}],
         Options
     ),
-    albedo_test_home:cleanup(),
+    %% A module that saved settings in the shared home fails the run even when
+    %% every test passed: the other modules' compositions read that home.
+    Shared = albedo_test_home:cleanup(),
     erlang:halt(
-        case Result of
-            ok -> 0;
+        case {Result, Shared} of
+            {ok, []} -> 0;
             _ -> 1
         end
     ).

@@ -97,10 +97,13 @@ for collect in [
             (repository / "test/resources.py").write_bytes(
                 (ROOT / "test/resources.py").read_bytes()
             )
-            sources = [
-                ROOT / "apps/albedo/test/albedo_test_runner.erl",
-                ROOT / "apps/albedo/test/albedo_test_home.erl",
-            ]
+            # The real test home is a Gleam module; the runner needs only its
+            # cleanup, which reports no files left in the shared home.
+            home = repository / "albedo_test_home.erl"
+            home.write_text(
+                "-module(albedo_test_home).\n-export([cleanup/0]).\ncleanup() -> [].\n"
+            )
+            sources = [ROOT / "apps/albedo/test/albedo_test_runner.erl", home]
             subprocess.run(
                 ["erlc", "-Werror", "-o", directory, *map(str, sources)],
                 check=True,
@@ -148,7 +151,7 @@ for collect in [
                             *paths,
                             "-noshell",
                             "-eval",
-                            "albedo_test_home:isolate(), albedo_test_runner:main().",
+                            "albedo_test_runner:main().",
                         ],
                         cwd=root,
                         env={**os.environ, "ALBEDO_TEST_TMP": str(root / "scratch")},

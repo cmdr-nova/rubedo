@@ -5,10 +5,8 @@
 //// The runtime opens kernels through a test opener (`start_with_options`)
 //// that hands back real drivers with no kernel behind them, so the test can
 //// suspend one and hold its stop at will. Its sessions have no conversation
-//// rows, so preparing them keys no saved settings: parallel test modules
-//// rewrite those in the shared home, and a change during a preparation
-//// refuses it by design (robot-docs/runtime.md, "Preparation and kernels"). E2E reached this by suspending a
-//// real kernel's driver through an inspected daemon.
+//// rows, so preparing them keys no saved settings. E2E reached this by
+//// suspending a real kernel's driver through an inspected daemon.
 
 import albedo/composition/extensions
 import albedo/kernel/driver

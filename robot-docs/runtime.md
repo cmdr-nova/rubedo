@@ -62,8 +62,8 @@ When the two keys differ, the preparation closes the composition in its worker
 and fails with "composition inputs changed during preparation", so waiters for
 it get that error, and the session's next preparation reads the inputs as they
 are then. The runtime does not prepare it again by itself, so a run of changes
-cannot keep an open waiting: each preparation is one attempt. Tests that share a
-home must account for this; see
+cannot keep an open waiting: each preparation is one attempt. So tests that
+share a home never save settings in it; see
 [the shared home in `gleam test`](testing.md#the-shared-home-in-gleam-test).
 
 The recheck compares the inputs at two instants, so it catches most changes

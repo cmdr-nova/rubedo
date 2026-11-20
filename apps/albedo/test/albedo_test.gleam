@@ -1,6 +1,7 @@
 import albedo/lifecycle/host_install
 import albedo_ports/subprocess
 import albedo_sdk/priv
+import albedo_test_home
 import gleam/int
 import gleam/io
 import gleam/option.{None}
@@ -12,7 +13,7 @@ pub fn main() -> Nil {
   // Tests read shipped files and start Python helpers as the daemon does.
   host_install.install()
   ensure_renderer()
-  isolate_home()
+  albedo_test_home.isolate()
   run()
 }
 
@@ -58,9 +59,6 @@ fn ensure_renderer() -> Nil {
 
 @external(erlang, "filelib", "is_file")
 fn is_file(path: String) -> Bool
-
-@external(erlang, "albedo_test_home", "isolate")
-fn isolate_home() -> Nil
 
 @external(erlang, "albedo_test_runner", "main")
 fn run() -> Nil

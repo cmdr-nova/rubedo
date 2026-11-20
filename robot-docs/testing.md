@@ -250,18 +250,31 @@ no cache for that work.
 
 [albedo_test_runner](../apps/albedo/test/albedo_test_runner.erl) runs test
 modules in parallel in one VM, and
-[albedo_test_home](../apps/albedo/test/albedo_test_home.erl) gives them all one
-`ALBEDO_HOME`. Modules that save settings write that home while others run. A
-composition preparation that keys a session's saved settings refuses when they
-change under it, by design (see
+[albedo_test_home](../apps/albedo/test/albedo_test_home.gleam) gives them all
+one `ALBEDO_HOME`, with a `HOME` inside it. Every module reads that home's saved
+settings. A composition preparation that keys a session's saved settings refuses
+when they change under it, by design (see
 [preparation and kernels](runtime.md#preparation-and-kernels)), and its waiters
-get "composition inputs changed" with no kernel booted.
+get "composition inputs changed" with no kernel booted. A module that saved
+settings there would fail other modules' preparations at random.
 
-A runtime test whose subject is not composition should not give its session a
-conversation row. Without one the preparation keys no saved settings, as in
-[kernel_open_test](../apps/albedo/test/albedo/runtime/kernel_open_test.gleam).
-Do not retry a refused preparation to hide the race. A test that needs the row,
-such as a reload test, stays exposed to a settings write from another module.
+So no module may write settings in the shared home. A module that saves settings
+gives itself a private home: pass a temporary directory as the `home` argument,
+as
+[configuration_test](../apps/albedo/test/albedo/session/configuration_test.gleam)
+and [turn_harness](../apps/albedo/test/albedo/support/turn_harness.gleam) do, or
+run in a disposable VM with its own `ALBEDO_HOME`, as
+[settings_update_test](../apps/albedo/test/albedo/settings/settings_update_test.gleam)
+does for code that reads only the environment. Do not change `ALBEDO_HOME` or
+`HOME` in the shared VM.
+
+When the run ends, `albedo_test_home` looks for the settings documents
+(`config.json`, `extensions.json`, `capabilities.json`, `creds.json`,
+`settings-revisions.json`, `hooks.json`, and the `.settings-recovery` record) in
+the shared home, and for `.albedo`, `.agents`, `AGENTS.md`, and `CLAUDE.md` in
+its `HOME`. The run fails and names any it finds, even when every test passed,
+so a writer is caught on the first run rather than by a rare timing. Do not
+retry a refused preparation to hide the race.
 
 ## Expected reports in `gleam test`
 

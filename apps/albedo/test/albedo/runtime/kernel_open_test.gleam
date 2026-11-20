@@ -137,10 +137,8 @@ fn scenario(waiters: Int, cancelled: List(Int), outcome: Outcome) -> Nil {
       ),
     )
   session_fixture.initialise(host)
-  // No conversation row: the preparation keys no saved settings, which
-  // parallel test modules rewrite in the shared home. A change during a
-  // preparation refuses it by design (robot-docs/runtime.md, "Preparation
-  // and kernels"), and every waiter would be answered with no boot.
+  // No conversation row: the preparation keys no saved settings, so the
+  // boot is the only thing these waiters wait for.
   let answers =
     list.repeat(Nil, waiters)
     |> list.map(fn(_) {
