@@ -104,8 +104,15 @@ ENVIRONMENT = (
 )
 
 
-def plan(cpus: int, memory: int, build_cpus: int) -> dict[str, int]:
-    """Return lane limits, leaving a quarter of available memory unused."""
+def plan(cpus: int, memory: int, quota_cpus: int) -> dict[str, int]:
+    """Return lane limits, leaving a quarter of available memory unused.
+
+    `cpus` counts the host's processors and `quota_cpus` the ones this cgroup
+    may run on at once. E2E lanes mostly wait on daemons, so they follow the
+    host. Gleam modules and builds compute, and many Gleam tests wait a fixed
+    time for an event, so they follow the quota: a runner limited to 4 CPUs
+    that ran 80 modules at once missed those waits.
+    """
     budget = memory * 3 // 4
     # Half is for both E2E lanes; the rest is shared by unit suites and builds.
     e2e_budget = budget // 2
@@ -119,9 +126,9 @@ def plan(cpus: int, memory: int, build_cpus: int) -> dict[str, int]:
         shared=lanes,
         exclusive=2 * lanes,
         go=lanes,
-        gleam=max(1, min(128, cpus * 8, unit_budget // (4 * MIB))),
+        gleam=max(1, min(128, quota_cpus * 4, unit_budget // (4 * MIB))),
         harness=max(1, min(32, cpus * 2, unit_budget // (32 * MIB))),
-        build=max(1, min(8, build_cpus, unit_budget // (128 * MIB))),
+        build=max(1, min(8, quota_cpus, unit_budget // (128 * MIB))),
     )
 
 
@@ -129,7 +136,7 @@ def limits() -> dict[str, int]:
     frozen = {f: os.environ.get(n) for f, n in zip(FIELDS, ENVIRONMENT)}
     if all(frozen.values()):
         return {f: max(1, int(v)) for f, v in frozen.items() if v}
-    # Scenarios wait on I/O; quota limits active build threads instead.
+    # Scenarios wait on I/O; the quota limits what computes (see plan).
     values = plan(cpu_count(include_quota=False), available_memory(), cpu_count())
     for field, name in zip(FIELDS, ENVIRONMENT):
         if name in os.environ:

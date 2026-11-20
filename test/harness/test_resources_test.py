@@ -30,6 +30,15 @@ class ResourceTests(unittest.TestCase):
             resources.plan(1, 0, 1)
         self.assertLess(small["exclusive"], ordinary["exclusive"])
 
+    def test_computing_lanes_follow_the_cpu_quota_not_the_host(self):
+        # A CI runner shows the host's 10 processors but may run on 4.
+        quota = resources.plan(10, 16 * 1024 * resources.MIB, 4)
+        host = resources.plan(10, 16 * 1024 * resources.MIB, 10)
+        self.assertEqual(quota["shared"], host["shared"])
+        self.assertLessEqual(quota["gleam"], 4 * 4)
+        self.assertLessEqual(quota["build"], 4)
+        self.assertLess(quota["gleam"], host["gleam"])
+
     def test_concurrent_reservations_fit_one_shared_budget(self):
         for memory in (1400, 2048, 4096, 8192, 65536):
             with self.subTest(memory=memory):

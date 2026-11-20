@@ -183,9 +183,12 @@ renderer that is already installed.
 and available memory. It reserves one quarter of memory and gives half of the
 rest to end-to-end lanes. A lane is one test on the shared daemon, two exclusive
 daemons, and one Go scenario. `E2E_LANE_MEMORY` is what one lane adds to the
-gate's peak, and the plan rejects a host where one lane does not fit.
-`ALBEDO_TEST_*_JOBS` variables can override the calculated limits. These limits
-control concurrency, not process memory allocations.
+gate's peak, and the plan rejects a host where one lane does not fit. End-to-end
+lanes follow the host's processor count because they mostly wait on daemons.
+Gleam modules and builds follow the cgroup's CPU quota, since many Gleam tests
+wait a fixed time for an event and miss it when far more modules run than the
+quota can schedule. `ALBEDO_TEST_*_JOBS` variables can override the calculated
+limits. These limits control concurrency, not process memory allocations.
 
 Measure the gate before changing a cost in the plan:
 
