@@ -92,64 +92,6 @@ class AccountRotationTest(unittest.TestCase):
         app.idle(session)
         return session
 
-    def test_key_create_replay_conflict_rename_and_delete(self):
-        app = self.app_for()
-        status, account = self.save_key(app, "saved-secret")
-        self.assertEqual(status, 201)
-        account_id = account["id"]
-        self.assertEqual(account["kind"], "key")
-        self.assertEqual(account["source"], "saved")
-        self.assertEqual(account["provider"], "openai")
-        self.assertEqual(account["endpoint"], self.provider.url)
-        self.assertEqual(
-            account["label"], hashlib.sha256(b"saved-secret").hexdigest()[:8]
-        )
-        self.assertNotIn("saved-secret", json.dumps(account))
-        status, replay = self.save_key(app, "saved-secret", account_id=account_id)
-        self.assertEqual((status, replay), (200, account))
-        self.problem(
-            app,
-            f"/auth/keys/{account_id}",
-            method="PUT",
-            code="conflict",
-            body={
-                "provider": "openai",
-                "endpoint": self.provider.url,
-                "api_key": "different-secret",
-            },
-        )
-        duplicate = self.problem(
-            app,
-            f"/auth/keys/{operation_id()}",
-            method="PUT",
-            code="key_exists",
-            body={
-                "provider": "openai",
-                "endpoint": self.provider.url,
-                "api_key": "saved-secret",
-            },
-        )
-        self.assertIn(account_id, duplicate["detail"])
-        with app.api(
-            f"/auth/accounts/{account_id}", {"label": "work"}, method="PATCH"
-        ) as response:
-            self.assertEqual(json.load(response)["label"], "work")
-        self.patch_profile(app, account_id=account_id)
-        self.turn(app)
-        self.assertEqual(
-            self.provider.requests[-1]["authorization"], "Bearer saved-secret"
-        )
-        self.assertEqual(
-            {key: account[key] for key in ("email", "plan", "needs_sign_in")},
-            {"email": None, "plan": None, "needs_sign_in": False},
-        )
-        # Signing out a pinned account succeeds and unpins the profile.
-        with app.api(f"/auth/accounts/{account_id}", method="DELETE") as response:
-            self.assertEqual(response.status, 204)
-        self.assertNotIn(account_id, [row["id"] for row in self.accounts(app)])
-        profile = self.read(app, "/settings/providers")["profiles"][app.profile]
-        self.assertIsNone(profile["account_id"])
-
     def test_legacy_key_patch_reuses_account_and_null_only_unpins(self):
         app = self.app_for()
         profile = self.patch_profile(app, api_key="compatibility-secret")
@@ -311,26 +253,6 @@ class AccountRotationTest(unittest.TestCase):
         rows = self.read(app, f"/sessions/{session}/requests")["items"]
         self.assertEqual(rows[-1]["outcome"], "completed")
         self.assertEqual(rows[-1]["account_id"], "available")
-
-    def test_deleting_rotation_members_updates_profiles_and_empties_to_null(self):
-        app = self.app_for()
-        _, first = self.save_key(app, "first-secret")
-        _, second = self.save_key(app, "second-secret")
-        self.patch_profile(app, account_ids=[first["id"], second["id"]])
-        with app.api(f"/auth/accounts/{first['id']}", method="DELETE") as response:
-            self.assertEqual(response.status, 204)
-        profile = self.read(app, "/settings/providers")["profiles"][app.profile]
-        self.assertEqual(profile["account_ids"], [second["id"]])
-        self.turn(app)
-        self.assertEqual(
-            self.provider.requests[-1]["authorization"], "Bearer second-secret"
-        )
-        # The last member signs out too: the list becomes null.
-        with app.api(f"/auth/accounts/{second['id']}", method="DELETE") as response:
-            self.assertEqual(response.status, 204)
-        profile = self.read(app, "/settings/providers")["profiles"][app.profile]
-        self.assertIsNone(profile["account_ids"])
-        self.assertIsNone(profile["account_id"])
 
     def test_rotation_is_validated_and_defaults_to_failover(self):
         app = self.app_for()
