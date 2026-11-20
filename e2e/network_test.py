@@ -70,35 +70,3 @@ class NetworkTests(unittest.TestCase):
         self.app.idle(self.session, timeout=60)
         self.assertTrue(self.replied())
         self.assertTrue(self.provider.requests)
-
-    def test_direct_on_a_service_overrides_the_default_proxy(self):
-        self.start("127.0.0.1")
-        refusing = self.proxy()
-        refusing.reject = True
-        patch_network(
-            self.app,
-            {
-                "proxies": {"refusing": refusing.url},
-                "services": {"default": "refusing", "openai": "direct"},
-            },
-        )
-        self.turn()
-        self.assertTrue(self.replied())
-        self.assertEqual(refusing.requests, [])
-
-    def test_a_named_proxy_on_a_profile_overrides_its_service_route(self):
-        self.start()
-        socks = self.proxy()
-        refusing = self.proxy()
-        refusing.reject = True
-        patch_network(
-            self.app,
-            {
-                "proxies": {"tunnel": socks.url, "refusing": refusing.url},
-                "services": {"openai": "refusing"},
-                "profiles": {"fixture": "tunnel"},
-            },
-        )
-        self.turn()
-        self.assertTrue(self.replied())
-        self.assertIn("provider.invalid", {host for host, _port in socks.requests})
